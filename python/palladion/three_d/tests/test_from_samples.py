@@ -218,10 +218,61 @@ def test_a_palettes_own_values_are_its_range():
     assert plain.node.color_by.range == pytest.approx((-.2, .2), abs=.01)
 
 
-def test_a_flip_book_is_not_drawn_yet():
+def ball(n):
+    """A closed ball of so many rings."""
+    u, v = np.linspace(0, np.pi, n), np.linspace(0, 2 * np.pi, 2 * n)
+    x = np.stack([np.sin(u)[:, None] * np.cos(v), np.sin(u)[:, None] * np.sin(v), np.repeat(np.cos(u)[:, None], 2 * n, 1)], -1)
+    return x.reshape(-1, 3), grid(n, 2 * n)
+
+
+def own_faces(root, sample):
+    digest, size, points, triangles = sample.faces
+    data = (root / "sha256" / digest[:2] / digest).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == digest and len(data) == size
+    m = fb.ShapeMesh.GetRootAs(data)
+    assert m.Bare() and m.Points() == points and m.IndicesLength() == 3 * triangles and m.VerticesIsNone()
+    return m.IndicesAsNumpy().reshape(-1, 3)
+
+
+def test_a_flip_book_has_faces_of_its_own_at_each_moment(own_store):
+    moments = [ball(12), ball(20)]
+    heat = [np.arange(len(p)) / len(p) for p, _ in moments]
+    book = P.Mesh.flip_book(24, ((dict(place=p, velocity=-p, heat=h), f) for (p, f), h in zip(moments, heat, strict=True)), color_by="heat", palette=[P.BLUE, P.RED])
+    shape = book.node.shape
+    assert shape.constant is None and not shape.carried and shape.step == 705_600_000 // 24 and len(shape.samples) == 2
+    for s, (p, f) in zip(shape.samples, moments, strict=True):
+        got, tri = read(own_store, s), own_faces(own_store, s)
+        assert len(got["place"]) == len(p) and len(tri) == len(f)
+        one = lambda x: np.sort(x.view([("", x.dtype)] * 9).ravel())  # noqa: E731
+        assert (one(np.round(got["place"][tri].reshape(-1, 9), 3) + 0.) == one(np.round(p[f].reshape(-1, 9).astype(np.float64), 3) + 0.)).mean() > .5  # the others at a rounding's edge
+        assert np.abs(got["velocity"] + got["place"]).max() < 4e-3
+        away = np.linalg.norm(got["place"], axis=1)
+        assert (np.abs((got["normal"] * got["place"]).sum(1)) > .97 * away).all()  # it is round
+        assert s.fastest == pytest.approx((1, 1, 1), abs=.03)
+    flat = P.Mesh.flip_book(24, moments, normals="flat").node.shape.samples[0]
+    assert flat.faces[2] == 3 * flat.faces[3] == 3 * len(moments[0][1]) and flat.fastest == (0, 0, 0)
+
+
+def test_the_package_names_the_faces_of_each_moment(own_store):
+    scene = P.Scene()
+    scene.add(P.Mesh.flip_book(12, [ball(6), (np.zeros((0, 3)), np.zeros((0, 3), int)), ball(9)]))
+    package, resources, surface, s = source_of(scene)
+    assert s.Mesh() is None and s.SamplesLength() == 3 and not resources
+    for k, points in enumerate((72, 3, 162)):
+        m = s.Samples(k)
+        assert m.Count() == points and package.Blobs(m.Mesh()).Role() == b"faces" and package.Blobs(m.Points()).Role() == b"shape"
+
+
+def test_a_flip_book_says_what_is_wrong(own_store):
     points, faces = waves()
-    with pytest.raises(NotImplementedError, match="flip book"):
+    with pytest.raises(DiagnosticError, match="flip_book"):
         P.Mesh.from_samples(24, [(points[0], faces), (points[1], faces)], None)
+    with pytest.raises(DiagnosticError, match="moment 1 is no pair"):
+        P.Mesh.flip_book(24, [(points[0], faces), points[1]])
+    with pytest.raises(DiagnosticError, match="moment 1 says place and no values, and the first place, velocity"):
+        P.Mesh.flip_book(24, [(dict(place=points[0], velocity=points[0]), faces), (points[1], faces)])
+    with pytest.raises(DiagnosticError, match="there is no moment"):
+        P.Mesh.flip_book(24, [])
 
 
 @pytest.mark.parametrize("change, says", [

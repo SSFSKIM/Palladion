@@ -19,6 +19,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace testing;
 constexpr std::uint32_t kSteps = 12;
+constexpr double kCell = .01;
 
 struct Folder {
   static inline int count = 0;
@@ -29,7 +30,7 @@ struct Folder {
 /// Half a litre in a cup that is turned by `tip` within half a second, over a floor.
 std::unique_ptr<Plan> plan_of(double tip, std::uint32_t steps = kSteps) {
   Liquid l;
-  l.cell = .01, l.steps = steps;
+  l.cell = kCell, l.steps = steps;
   l.shapes = {cup(.05, .1, .003), {}}, l.bodies = {0, 1};
   l.shapes[1].kind = GasShape::Kind::Box, l.shapes[1].size = {5, 5, .1f};
   l.fills = {{.shape = -1, .from = {0, 0, .23f}, .litres = .5}};
@@ -121,7 +122,7 @@ TEST(Liquid, ItStandsStillAndLevel) {
   go(f.at, *plan, *d);
   std::vector<Digest> digests;
   const LiquidMesh m = drawn(f.at, *plan, digests).back();
-  EXPECT_NEAR(held(m), .5, .015);
+  EXPECT_NEAR(held(m), .5 + 1e3 * .1 * kCell * (M_PI * .05 * .05 + 2 * .5e-3 / .05), .015);  // it reaches a hair into what it wets
   double lo = 1e9, hi = -1e9, fast = 0;
   for (const auto& p : m.points) {
     fast = std::max(fast, double(std::hypot(p.v[0], p.v[1], p.v[2])));

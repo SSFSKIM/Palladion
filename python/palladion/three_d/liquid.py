@@ -1,0 +1,122 @@
+"""Water, milk, wine and what else runs, falls, splashes and comes to rest level: `P.Liquid`.
+
+It is stuff that the engine works out, moment after moment, from where it is as the scene begins and from how the things that hold it
+move. Metres and seconds."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.core import Node, Surface, bakes, invocation, shapes
+from palladion.mobject.frame import is_live
+from palladion.mobject.handle import Mobject
+from palladion.mobject.values import fold, is_expr
+from palladion.theme.colors import WHITE
+
+from .clear import ROUGHNESS, Clear, clear_of
+from .cloth import _nodes
+from .coloring import SurfaceHandle, surface_look
+from .solids import _refuse
+
+
+@dataclass(frozen=True)
+class _Kind:
+    weight: float  # kilograms a cubic metre
+    tension: float  # newtons a metre, against air
+    clear: tuple[float, str] | None = None  # its index, and what white light has become once through as much of it as there is
+    color: str = "#ffffff"  # of one that nothing is seen through
+    roughness: float = .12
+
+
+KINDS = {
+    "water": _Kind(998, .0728, (1.333, "#f3f9fb")), "tea": _Kind(1000, .070, (1.333, "#c8701c")), "coffee": _Kind(1010, .065, (1.335, "#3a1a08")),
+    "wine": _Kind(990, .052, (1.344, "#5c0512")), "white wine": _Kind(990, .052, (1.344, "#f0e2a0")), "beer": _Kind(1010, .045, (1.340, "#e0951e")),
+    "whisky": _Kind(940, .035, (1.36, "#e6a748")), "oil": _Kind(915, .032, (1.47, "#e8d256")), "milk": _Kind(1030, .047, None, "#f7f3e8"),
+    "juice": _Kind(1040, .050, None, "#f08c1c"), "ink": _Kind(1050, .045, None, "#0c0e16", .06), "blood": _Kind(1060, .056, None, "#6a0508", .08),
+}
+_FINE, _DRAFT = 40, 14  # cells across what it fills
+_LEAST = .0008  # metres
+
+
+class Liquid(SurfaceHandle):
+    """What runs, falls, splashes and comes to rest by itself: `P.Liquid(jug, "water", level=.8)` stands in a jug, a glass, a tub, any solid,
+    mesh, model or group of them with a hollow that holds it as it stands when the scene begins, and is poured where that is tilted, thrown
+    where it is flung. Move the vessel, and the liquid goes by that alone.
+
+    `kind` is "water", "tea", "coffee", "wine", "white wine", "beer", "whisky" or "oil", which are clear, or "milk", "juice", "ink" or
+    "blood". `clear=` is another look of a clear one, a name or a `P.Clear`, `color=` the colour of one that nothing is seen through, and the
+    other words of a solid's look work as they do there.
+
+    How much of it there is: `level`, from 0, the hollow's bottom, to 1, its brim, .8 if you say nothing; or `litres`. With `whole=True` it has no
+    vessel: all that lies in the skin of the thing is liquid as the scene begins, and falls, `P.Liquid(block, whole=True, touches=floor)`; hide
+    the thing itself then, or leave it as the stone of that shape. Several things in a list are filled each to that level.
+
+    `touches` is what else it meets, one or a list: the glass it is poured into, the table, the floor, moving or not. What isn't named lets it
+    through. `finest` is how small the smallest is that it shows, metres; left out, a fortieth of what it fills. Half of that is about
+    ten times as much to work out, and `--draft` takes it coarser. `settle` is how many seconds it has been going when it is first seen.
+
+    It lies in the scene: a place, a turn or a size of its own does nothing to it, so a group of a jug and its water may be moved whole. It fades by
+    its `opacity`. A liquid that others act on, two liquids that mix, and one that carries what floats are not worked out yet."""
+
+    def __init__(self, fills, kind: str = "water", *, level=None, litres=None, whole: bool = False, touches=None, finest: float | None = None,
+                 settle: float = 0, color=None, clear=None, material=None, metalness=0.0, roughness=ROUGHNESS, opacity=None, casts_shadows: bool = True,
+                 key: str | None = None, **over):
+        bakes.made = True
+        what = type(self).__name__
+        if kind not in KINDS:
+            _refuse(f"P.{what}(kind={kind!r}): there are {', '.join(KINDS)}")
+        k = KINDS[kind]
+        for name, v, low, high, says in (("level", level, 0, 1, "from 0, the hollow's bottom, to 1, its brim"), ("litres", litres, 0, math.inf, "a number above 0"),
+                                         ("finest", finest, 0, math.inf, "metres, a number above 0")):
+            if v is not None and (is_expr(v) or isinstance(v, bool) or not (math.isfinite(v) and low < v <= high)):
+                _refuse(f"P.{what}({name}={v!r}): {says}")
+        if is_expr(settle) or not (math.isfinite(settle) and settle >= 0):
+            _refuse(f"P.{what}(settle={settle!r}): seconds, a number not below 0")
+        if (level is not None) + (litres is not None) + bool(whole) > 1:
+            _refuse(f"P.{what}: level=, litres= and whole=True each say how much of it there is. Give one of them")
+        things, touched = list(fills) if isinstance(fills, (list, tuple)) else [fills], _nodes(touches) or ()
+        if not things or not all(isinstance(t, (Mobject, Node)) for t in things):
+            _refuse(f"P.{what}({fills!r}): what it fills, a solid, a mesh, a model or a group of them, one or a list")
+        if not all(isinstance(t, Node) for t in touched):
+            _refuse(f"P.{what}(touches={touches!r}): solids and meshes of the scene, one or a list")
+        size = _size(what, things) if finest is None or clear is None else 0.
+        each = tuple(bakes.Fill(tuple(_nodes(t)), bool(whole), float(litres or 0), 0. if whole or litres else float(.8 if level is None else level)) for t in things)
+
+        node = Surface(mesh=(np.zeros(9), np.arange(3, dtype=np.uint32), np.zeros(0)), double_sided=True, casts_shadows=casts_shadows, key=key, type_name=what)
+        node.shape = shapes.Shape(None, shapes.write_own([shapes.NOTHING], normals="smooth", crease=None, exact=False), 1, False, ())
+        node.sample_time = X.time()
+        cell = max(size / (_DRAFT if invocation.draft() else _FINE), _LEAST) if finest is None else float(finest)
+        node.liquid = bakes.Liquid(cell=cell, fills=each, weight=k.weight, tension=0., settle=float(settle), touches=tuple(touched), draft=invocation.draft() and finest is None)
+        if clear is None and color is None and material is None and k.clear is not None:
+            clear = Clear(ior=k.clear[0], tint=k.clear[1], after=.6 * size)
+        elif clear is not None and (clear := clear_of(clear)).after is None and not clear.thin:
+            clear = Clear(clear, after=.6 * size)
+        if clear is None and material is None and roughness is ROUGHNESS:
+            roughness = k.roughness
+        surface_look(node, what, material=material, clear=clear, color=color, default=k.color if k.clear is None else WHITE, metalness=metalness, roughness=roughness, **over)
+        node.closed = True
+        if opacity is not None:
+            node.opacity = opacity
+        super().__init__(node)
+
+    def _has_own_points(self) -> bool:
+        return False  # it is where what it fills is
+
+    def _points(self) -> np.ndarray:
+        return np.zeros((0, 3))
+
+
+def _size(what: str, things) -> float:
+    """The side between the longest and the shortest of the first thing."""
+    first = things[0]
+    if isinstance(first, Mobject):
+        sides = [fold(v) for v in (first.width, first.depth, first.height)]
+        if not is_live(*sides):
+            if (d := sorted(map(float, sides))[1]) > 0:
+                return d
+            _refuse(f"P.{what}({first!r}): it has no size")
+    _refuse(f"P.{what}({first!r}): how large that is follows a value, so say how small the smallest is that the liquid shows, finest=, in metres, and clear=P.Clear(\"water\", after=...)")

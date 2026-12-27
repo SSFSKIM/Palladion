@@ -16,7 +16,7 @@ namespace palladion::sim {
 /// How much of it lies where, as it begins.
 struct LiquidFill {
   std::int32_t shape = -1;      // all that lies in one of the shapes; else
-  std::int32_t vessel = -1;     // in the largest hollow of one that would hold water as it stands; or else in the hollow round a place:
+  std::vector<std::uint32_t> vessel;  // in the largest hollow among some that would hold water as they stand; or else in the hollow round a place:
   std::array<float, 3> from{};  // it lies within that. The liquid stands level there, as high as so much of it stands,
   double litres = 0;            // or where this is 0,
   double level = 0;             // so high in the scene; of a vessel so high in its hollow, from 0 to 1

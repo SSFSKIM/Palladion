@@ -173,8 +173,10 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       if (!liquid->fills() || !liquid->fills()->size()) wrong("is of a liquid that is nowhere as it begins");
       for (std::uint32_t k = 0; liquid->fills() && k < liquid->fills()->size(); ++k) {
         const S::LiquidFill& f = *liquid->fills()->Get(k);
-        if (f.of() >= count || !nodes->Get(f.of())->kind_as_Surface() || own.contains(f.of())) wrong("fills " + called(f.of()) + ", which is no surface that holds something");
-        if (!not_below(f.litres()) || !(f.level() >= 0 && f.level() <= 1)) wrong("fills " + called(f.of()) + " with no amount there is: litres not below 0, or a level from 0 to 1");
+        if (!f.of() || !f.of()->size()) wrong("fills nothing");
+        for (std::uint32_t i = 0; f.of() && i < f.of()->size(); ++i)
+          if (const std::uint32_t of = f.of()->Get(i); of >= count || !nodes->Get(of)->kind_as_Surface() || own.contains(of)) wrong("fills " + called(of) + ", which is no surface that holds something");
+        if (!not_below(f.litres()) || !(f.level() >= 0 && f.level() <= 1)) wrong("fills something with no amount there is: litres not below 0, or a level from 0 to 1");
       }
     } else if (const S::StiffSolver* stiff = b->solver_as_StiffSolver()) {
       std::vector<std::vector<char>> had(gives);

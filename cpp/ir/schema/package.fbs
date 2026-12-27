@@ -2123,8 +2123,8 @@ table LiquidSolver {
   fills:[LiquidFill] (id: 3);     // where it is as it begins
 }
 table LiquidFill {
-  of:uint (id: 0);                // a Surface
-  whole:bool (id: 1);             // all that lies in its skin; else its largest hollow that holds water as it stands, in which it lies level:
+  of:[uint] (id: 0);              // Surfaces, one at least
+  whole:bool (id: 1);             // all that lies in their skins; else the largest hollow among them that holds water as they stand, in which it lies level:
   litres:double (id: 2);          // so much; or, where this is 0,
   level:double (id: 3);           // so high, from the hollow's bottom, 0, to its brim, 1
 }

@@ -51,16 +51,17 @@ struct Hollow {
   D3 from{};
   double bottom = 0, brim = 0;
 };
-Hollow hollow_of(const Walls& walls, std::uint32_t k) {
+Hollow hollow_of(const Walls& walls, std::span<const std::uint32_t> of) {
   // From all round its box inwards, the lowest first: water in a place stands as high as the highest place of the lowest way out.
   constexpr double kAcross = 64;
-  if (walls.at[k].scale == 0) throw std::runtime_error("the vessel that a liquid is to fill isn't there as it begins");
   D3 low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
-  for (std::size_t c = 0; c < 8; ++c) {
-    const auto& b = walls.shapes.boxes[k];
-    const D3 x = gas::rows(walls.at[k].to, {b[c & 1][0], b[c >> 1 & 1][1], b[c >> 2 & 1][2]});
-    for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], x[a]), high[a] = std::max(high[a], x[a]);
-  }
+  for (const std::uint32_t k : of)
+    for (std::size_t c = 0; c < 8 && walls.at[k].scale > 0; ++c) {
+      const auto& b = walls.shapes.boxes[k];
+      const D3 x = gas::rows(walls.at[k].to, {b[c & 1][0], b[c >> 1 & 1][1], b[c >> 2 & 1][2]});
+      for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], x[a]), high[a] = std::max(high[a], x[a]);
+    }
+  if (low[0] > high[0]) throw std::runtime_error("the vessel that a liquid is to fill isn't there as it begins");
   const double e = std::max(walls.e, std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]}) / kAcross);
   std::array<std::int32_t, 3> n;
   for (std::size_t a = 0; a < 3; ++a) n[a] = std::int32_t(std::ceil((high[a] - low[a]) / e)) + 4, low[a] -= 2 * e;
@@ -132,9 +133,9 @@ Start start_of(const Liquid& l, const gas::Shapes& shapes, std::span<const gas::
       if (at[k].scale > 0) bottom = std::min(bottom, gas::rows(at[k].to, {b[c & 1][0], b[c >> 1 & 1][1], b[c >> 2 & 1][2]})[2]);
     }
   for (LiquidFill f : l.fills) {
-    if (f.vessel >= 0) {
-      if (std::uint32_t(f.vessel) >= l.shapes.size()) throw std::runtime_error("the liquid fills a vessel that there is not");
-      const Hollow h = hollow_of(walls, std::uint32_t(f.vessel));
+    if (!f.vessel.empty()) {
+      if (std::ranges::any_of(f.vessel, [&](std::uint32_t k) { return k >= l.shapes.size(); })) throw std::runtime_error("the liquid fills a vessel that there is not");
+      const Hollow h = hollow_of(walls, f.vessel);
       for (std::size_t a = 0; a < 3; ++a) f.from[a] = float(h.from[a]);
       if (f.litres <= 0) f.level = h.bottom + f.level * (h.brim - h.bottom);
     }

@@ -1320,9 +1320,13 @@ std::unique_ptr<sim::Plan> liquid_run(const Setup& u, const S::LiquidSolver& sol
   };
   for (const S::LiquidFill* f : *solver.fills()) {
     sim::LiquidFill to;
-    const std::int32_t k = std::int32_t(thing(f->of(), !f->whole(), f->whole()));
-    (f->whole() ? to.shape : to.vessel) = k, to.litres = f->litres(), to.level = f->level();
-    liquid.fills.push_back(to);
+    to.litres = f->litres(), to.level = f->level();
+    for (const std::uint32_t node : *f->of()) {
+      const std::size_t k = thing(node, !f->whole(), f->whole());
+      if (f->whole()) to.shape = std::int32_t(k), liquid.fills.push_back(to);
+      else to.vessel.push_back(std::uint32_t(k));
+    }
+    if (!f->whole()) liquid.fills.push_back(std::move(to));
   }
   for (std::uint32_t k = 0; b.reads() && k < b.reads()->size(); ++k) {
     const S::BakeBody* q = b.reads()->Get(k)->what_as_BakeBody();

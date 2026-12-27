@@ -863,7 +863,8 @@ class LiquidPlan final : public Plan {
     const Liquid& l = f_.l;
     for (const double v : {l.cell, l.tension, l.weight, double(l.bricks), double(l.particles), l.step, double(l.settle), double(l.shapes.size()), double(f_.solids), double(l.fills.size())}) add(&v, sizeof v);
     for (const LiquidFill& f : l.fills)
-      for (const double v : {double(f.shape), double(f.vessel), double(f.from[0]), double(f.from[1]), double(f.from[2]), f.litres, f.level}) add(&v, sizeof v);
+      for (const double v : {double(f.shape), double(f.vessel.size()), double(f.from[0]), double(f.from[1]), double(f.from[2]), f.litres, f.level}) add(&v, sizeof v);
+    for (const LiquidFill& f : l.fills) add(f.vessel.data(), f.vessel.size() * sizeof(std::uint32_t));
     add(f_.constant.data(), f_.constant.size());
     const Bytes first = bytes_of(given_(1));
     add(first.data(), first.size());

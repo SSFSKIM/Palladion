@@ -1,5 +1,5 @@
 """Simulations (package.fbs Bake, Wind, Pin): what is worked out once, moment after moment, and then drawn as an author's own
-samples are. Here a scene's cloths and smokes become what a package says of them (`settle`); the engine works them out."""
+samples are. Here a scene's cloths, smokes and liquids become what a package says of them (`settle`); the engine works them out."""
 
 from __future__ import annotations
 
@@ -113,13 +113,15 @@ class Vent(Tracker):
         self.form, self.size, self.unrest, self.of = self.FORMS[form], tuple(map(float, size)), float(unrest), of
 
 
-def among(said: Cloth | Smoke | Piece, made: dict) -> Cloth | Smoke | Piece:
+def among(said: Cloth | Smoke | Liquid | Piece, made: dict) -> Cloth | Smoke | Liquid | Piece:
     """The same of a copy: what was copied with it, `made` by the original's id, is what it touches and hangs from."""
     of = lambda things: tuple(made.get(id(q), q) for q in things)  # noqa: E731
     if isinstance(said, Piece):
         return replace(said, breaks=tuple(replace(q, other=made.get(id(q.other), q.other)) for q in said.breaks), beside=of(said.beside))
     if isinstance(said, Smoke):
         return replace(said, touches=of(said.touches))
+    if isinstance(said, Liquid):
+        return replace(said, touches=of(said.touches), fills=tuple(replace(f, of=of(f.of)) for f in said.fills))
     copies, pins = {id(q) for q in made.values()}, []
     for p in said.pins:
         if id(p) in made:
@@ -142,6 +144,29 @@ class Smoke:
     dries: float = 0.0
     cools: float = 0.8
     settle: float = 0.0  # seconds that it has been coming out when it is first seen
+    touches: tuple[Node, ...] = ()
+    draft: bool = False
+
+
+@dataclass(frozen=True)
+class Fill:
+    """Where a liquid is as it begins: package.fbs LiquidFill."""
+
+    of: tuple[Node, ...]
+    whole: bool = False
+    litres: float = 0.
+    level: float = 0.
+
+
+@dataclass(frozen=True)
+class Liquid:
+    """What is said of a surface that is a liquid's: `Surface.liquid`. The numbers are package.fbs LiquidSolver's."""
+
+    cell: float
+    fills: tuple[Fill, ...]
+    weight: float = 1000.
+    tension: float = 0.
+    settle: float = 0.  # seconds before the scene begins
     touches: tuple[Node, ...] = ()
     draft: bool = False
 
@@ -233,7 +258,7 @@ class Copied:
 
 
 class Bake(Tracker):
-    """The run of one cloth, of one smoke, or of stiff bodies: then `gives` are their tables, and `things` each with the node that leads it, none of copies."""
+    """The run of one cloth, of one smoke, of one liquid, or of stiff bodies: then `gives` are their tables, and `things` each with the node that leads it, none of copies."""
 
     KIND = fb.NodeKind.Bake
 
@@ -322,14 +347,14 @@ def moves(root: Node) -> bool:
     stack = [root] if made else []
     while stack:
         n = stack.pop()
-        if any(n.__dict__.get(name) is not None for name in ("cloth", "smoke", "loose")):
+        if any(n.__dict__.get(name) is not None for name in ("cloth", "smoke", "liquid", "loose")):
             return True
         stack.extend(n.children)
     return False
 
 
 def settle(core) -> None:
-    """Before the wire is written: makes the run of each cloth, each smoke and all that is loose together, of the winds that are there."""
+    """Before the wire is written: makes the run of each cloth, each smoke, each liquid and all that is loose together, of the winds that are there."""
     if not made:
         return
     nodes, stack = [], [core.root]
@@ -348,7 +373,13 @@ def settle(core) -> None:
     frame = core.frame
     step = frame * max(1, math.ceil(FLICKS_PER_SECOND / frame / 30 - 1e-9))  # 24, 25 or 30 samples a second
     for n in nodes:
-        cloth, smoke = (n.__dict__.get(name) for name in ("cloth", "smoke"))
+        cloth, smoke, liquid = (n.__dict__.get(name) for name in ("cloth", "smoke", "liquid"))
+        if liquid is not None:
+            _lies_in_the_scene(core, n)
+            n.shape.step = step
+            run = Bake(n, [], step=step, settle=math.ceil(liquid.settle * FLICKS_PER_SECOND / step - 1e-6), type_name=n.type_name)
+            run.site = n.site
+            core.root.add(run)
         if cloth is None and smoke is None:
             continue
         blows = [w for w in winds if (w.only is None or n in w.only) and (w.exclude is None or n not in w.exclude)]
@@ -368,6 +399,13 @@ def settle(core) -> None:
         if with_it:
             with_it.beside = run
         core.root.add(run)
+
+
+def _lies_in_the_scene(core, n: Surface) -> None:
+    """A liquid is where it is: what moves its vessel moves it by that, and whoever moves both would move it twice."""
+    n.give(Group(type_name="Lead"), ("translation", "rotation", "angle", "scale", "skew"))
+    if n.parent is not core.root:
+        raise NotImplementedError(f"P.{n.type_name}: it lies in a group with a space of its own. Add it to the scene itself, and only what it fills to the group: it goes along by that")
 
 
 def _together(cloths: list[Surface], loose: dict[int, list[Node]]) -> dict[int, tuple[Node, ...]]:
@@ -473,9 +511,10 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
         fb.BakeWindStart(b)
         fb.BakeWindAddNode(b, emitter.node_index[id(w)])
         read(fb.BakeInput.BakeWind, fb.BakeWindEnd(b))
-    cloth = isinstance(n.gives, Surface)
-    said = n.gives.cloth if cloth else n.gives.smoke
-    solver = (_cloth if cloth else _smoke)(emitter, n, read)
+    liquid = n.gives.__dict__.get("liquid")
+    cloth = isinstance(n.gives, Surface) and liquid is None
+    said = liquid or (n.gives.cloth if cloth else n.gives.smoke)
+    solver = (_liquid if liquid else _cloth if cloth else _smoke)(emitter, n, read)
     around, loose = (*said.touches, *said.met) if cloth else said.touches, None
     if cloth and n.beside is not None:
         things = [thing for thing, _ in n.beside.things]
@@ -490,10 +529,10 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
     given = emitter.node_index[id(n.gives)]
     gives = b.CreateNumpyVector(np.array([given], np.uint32))
     fb.BakeStart(b)
-    fb.BakeAddSolverType(b, fb.BakeSolver.ClothSolver if cloth else fb.BakeSolver.GasSolver)
+    fb.BakeAddSolverType(b, fb.BakeSolver.LiquidSolver if liquid else fb.BakeSolver.ClothSolver if cloth else fb.BakeSolver.GasSolver)
     fb.BakeAddSolver(b, solver)
     fb.BakeAddReads(b, reads)
-    if cloth:  # smoke lies in the scene, wherever it comes out
+    if cloth:  # smoke lies in the scene, wherever it comes out, and so does a liquid
         fb.BakeAddSpace(b, given)
         fb.BakeAddCarry(b, said.inertia)
         if said.from_rest:
@@ -712,6 +751,25 @@ def _smoke(emitter, n: Bake, read) -> int:
     for name in ("cell", "dark", "heavy", "lasts", "dries", "cools"):
         getattr(fb, "GasSolverAdd" + name.capitalize())(b, float(getattr(smoke, name)))
     return fb.GasSolverEnd(b)
+
+
+def _liquid(emitter, n: Bake, read) -> int:
+    b, liquid, fills = emitter.b, n.gives.liquid, []
+    for f in liquid.fills:
+        of = b.CreateNumpyVector(np.array([emitter.node_index[id(q)] for q in _skins(emitter, n.gives, f.of, "fills")], np.uint32))
+        fb.LiquidFillStart(b)
+        fb.LiquidFillAddOf(b, of)
+        fb.LiquidFillAddWhole(b, f.whole)
+        fb.LiquidFillAddLitres(b, f.litres)
+        fb.LiquidFillAddLevel(b, f.level)
+        fills.append(fb.LiquidFillEnd(b))
+    fills = emitter.vector(fb.LiquidSolverStartFillsVector, fills)
+    fb.LiquidSolverStart(b)
+    fb.LiquidSolverAddCell(b, liquid.cell)
+    fb.LiquidSolverAddWeight(b, liquid.weight)
+    fb.LiquidSolverAddTension(b, liquid.tension)
+    fb.LiquidSolverAddFills(b, fills)
+    return fb.LiquidSolverEnd(b)
 
 
 # What a smoke is before it has been worked out: a file with nothing in it (cpp/ir/include/palladion/ir/field_block.h).

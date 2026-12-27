@@ -1,0 +1,93 @@
+"""Liquids (`P.Liquid`): what a script says of one and what the package then holds. What the engine makes of it is
+cpp/daemon/jobs/tests/bakes_test.cpp's and cpp/sim/tests/liquid_gpu_test.cpp's."""
+
+import pytest
+
+import palladion as P
+from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
+
+from .test_cloth import FLICKS, Package, own_store  # noqa: F401  (a store of its own for each test)
+
+CUP = [(0, 0), (.05, 0), (.05, .12), (.046, .12), (.046, .005), (0, .005)]
+
+
+def cup():
+    return P.SolidOfRevolution(CUP)
+
+
+def poured(*things, **scene):
+    s = P.Scene(**scene)
+    s.add(*things)
+    s.wait(1)
+    return Package(s)
+
+
+def test_a_liquid_is_a_run_and_a_surface_whose_moments_have_their_own_faces():
+    glass, bowl, floor = cup(), cup().shift((.3, 0, 0)), P.Box(4, 4, .1).shift((0, 0, -.05))
+    p = poured(glass, bowl, floor, P.Liquid(glass, "milk", litres=.2, touches=[bowl, floor], settle=.5))
+    at, bake = p.of("Bake")
+    k = bake.Gives(0)
+    s = p.table(fb.SampledMesh, p.table(fb.Surface, p.nodes[k].Kind()).Source())
+    assert s.Mesh() is None and s.SamplesLength() == 1 and s.SampleStep() == FLICKS // 30 and s.Samples(0).Count() == 3
+    assert (bake.Space(), bake.Step(), bake.Settle(), bake.SolverType()) == (0xFFFFFFFF, FLICKS // 30, 15, fb.BakeSolver.LiquidSolver)
+    solver = p.table(fb.LiquidSolver, bake.Solver())
+    assert solver.Cell() == pytest.approx(.1 / 40) and solver.Weight() == 1030 and solver.FillsLength() == 1
+    f = solver.Fills(0)
+    assert (p.nodes[f.Of(0)].TypeName(), f.OfLength(), f.Whole(), f.Litres(), f.Level()) == (p.nodes[1].TypeName(), 1, False, .2, 0)
+    assert [r.Node() for r in p.reads(bake)] != [] and f.Of(0) not in [r.Node() for r in p.reads(bake)]
+    assert bake.Gravity().Z() == pytest.approx(-9.81, abs=.01)
+
+
+def test_how_much_and_of_what():
+    box = P.Cube(side_length=.5)
+    p = poured(box, P.Liquid(box, whole=True), P.Liquid(P.Group(a := cup(), b := cup().shift((1, 0, 0))), "tea"), a, b)
+    first, second = (p.table(fb.LiquidSolver, p.of("Bake", k)[1].Solver()).Fills(0) for k in range(2))
+    assert first.Whole() and second.Level() == .8 and second.OfLength() == 2  # a group is one thing
+    look = P.Liquid(cup()).clear
+    assert look.ior == 1.333 and look.after == pytest.approx(.06)
+    assert P.Liquid(cup(), clear="whisky").clear.after == pytest.approx(.06)
+    assert P.Liquid(cup(), "juice").clear is None and P.Liquid(cup(), color=P.RED).clear is None
+
+
+def test_it_goes_by_its_vessel_alone_and_a_copy_by_the_copys():
+    s = P.Scene()
+    glass = cup()
+    both = P.Group(glass, P.Liquid(glass))
+    other = both.copy().shift((.5, 0, 0))
+    s.add(both, other)
+    s.play(both.animate.shift((0, .2, 0)))
+    p = Package(s)
+    filled = []
+    for k in range(2):
+        bake = p.of("Bake", k)[1]
+        filled.append(p.table(fb.LiquidSolver, bake.Solver()).Fills(0).Of(0))
+    assert filled[0] != filled[1]
+
+
+def test_the_wire_may_be_written_twice():
+    s = P.Scene()
+    glass = cup()
+    s.add(glass, P.Liquid(glass))
+    s.wait(1)
+    assert s.to_wire() == s.to_wire()
+
+
+@pytest.mark.parametrize("make, says", [
+    (lambda: P.Liquid(cup(), "lava"), "there are water"),
+    (lambda: P.Liquid(cup(), level=1.2), "brim"),
+    (lambda: P.Liquid(cup(), level=.5, litres=1), "Give one of them"),
+    (lambda: P.Liquid((1, 2)), "what it fills"),
+    (lambda: P.Liquid(cup(), touches="floor"), "solids and meshes"),
+])
+def test_what_makes_no_sense_is_said(make, says):
+    with pytest.raises(DiagnosticError, match=says):
+        make()
+
+
+def test_what_it_fills_has_to_be_there():
+    s = P.Scene()
+    s.add(P.Liquid(cup()))
+    s.wait(1)
+    with pytest.raises(Exception, match="fills"):
+        s.to_wire()
