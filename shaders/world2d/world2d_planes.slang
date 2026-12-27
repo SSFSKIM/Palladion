@@ -9,8 +9,7 @@ void findPlanes(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (at >= g.count * g.planes) return;
     const uint tile = g.begin + at / g.planes, p = at % g.planes;
     planeWords(tile)[p] = foundPlane(p, uint2(tile % across(), tile / across()));
-    if (p == 0u) meets()[MEET_TILES + allTiles() + tile] = 0u;  // as none has been marked
-    if (p == 0u && tile == 0u) meets()[0] = kMeetColumns, meets()[1] = 0u, meets()[2] = 1u, meets()[MEET_COUNT] = 0u;
+    if (p == 0u) clearAsked(tile);
 }
 
 #define LAY(NAME, TURNS, BLURS, SMEARS, MEETS)  \
@@ -28,3 +27,9 @@ LAY(laySmearedBlurredTurnedPlanes, true, true, true, false)
 // Of the tiles that `lay` marks, which are few: with all that a layer may ask, as one that needs less loses little there.
 LAY(meetPlanes, true, true, false, true)
 LAY(meetSmearedPlanes, true, true, true, true)
+
+// The pixels that ask their looks.
+[shader("compute")] [numthreads(64, 1, 1)]
+void looksAll(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { layByLooks<true>(group, lane); }
+[shader("compute")] [numthreads(16, 1, 1)]
+void looksFew(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { layByLooks<false>(group, lane); }
