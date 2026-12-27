@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <numbers>
 #include <random>
@@ -23,6 +24,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/solids.h"
 #include "palladion/scene/frame_program.h"
 #include "table_build.h"
 
@@ -593,6 +595,65 @@ struct Off {
   std::size_t pixels = 0, bad = 0;  // where lines are; and those off by more than 8 codes
 };
 
+// ---- what engine.solids gives its readers (view3d/solids.h), written down as a frame is drawn
+struct Solids {
+  struct Tile {
+    float least, most;
+    U veiled, pad;
+  };
+  std::vector<Tile> tiles;
+  std::vector<U> asked;
+  std::vector<float> solid;          // four a pixel, of two pictures side by side
+  std::vector<std::uint16_t> veil;  // likewise
+};
+constexpr const char* kSolidsRead = "solids.read";
+/// `base` with engine.solids registered once more, as kSolidsRead, which leaves what it was given and gives in `to`.
+std::shared_ptr<const graph::RegistrySnapshot> watched(const graph::RegistrySnapshot& base, const std::shared_ptr<Solids>& to, Shape shape) {
+  using namespace graph;
+  namespace v3 = view3d;
+  Registry r(base);
+  std::string why;
+  Implementation i = *r.implementation(v3::kSolids, v3::kSolids);
+  i.id = i.group = kSolidsRead;
+  const auto [across, down] = v3::solid_tiles(shape.width, shape.height);
+  const std::uint64_t tiles = across * down, pixels = 2 * shape.width * shape.height;
+  const std::vector<std::uint64_t> sizes{sizeof(Solids::Tile) * tiles, 4 * tiles, 16 * pixels, 8 * pixels};
+  const auto passes = std::make_shared<U>(0);
+  auto& x = i.exec;
+  x.plan = [=, plan = x.plan](std::span<const NodeShape> nodes, const PlanContext& pc) {
+    Fragment f = plan(nodes, pc);
+    *passes = U(f.passes.size());
+    const auto out = [](U k) { return SlotRef::output(graph::Port::Main, k); };
+    JudgedPoint read{"solids.read", {}};
+    for (const SlotRef& from : {SlotRef::input(1, 0, v3::SolidTilesOf), out(v3::SolidsAsked), out(v3::SolidsSolid), out(v3::SolidsVeil)}) {
+      const U slot = U(f.slots.size());
+      f.slots.push_back({"read" + std::to_string(slot), gpu::SlotKind::Bytes, gpu::Memory::Readback});
+      f.passes.push_back({"solids.read", gpu::PassKind::Copy, 0, Axis::None, {{from, gpu::Access::Read, gpu::kStageCopy}, {SlotRef::own(slot), gpu::Access::Write, gpu::kStageCopy}}, {}, {}});
+      read.readbacks.push_back(slot);
+    }
+    f.judged = {read};
+    return f;
+  };
+  x.sizes = [=, own = x.sizes](const SizeContext& c) {
+    Sizes s = own(c);
+    if (s.error.empty()) s.slots.insert(s.slots.end(), sizes.begin(), sizes.end());
+    return s;
+  };
+  x.record = [=, own = x.record](RecordContext& c) {
+    if (c.template_index < *passes) return own(c);
+    c.list.copy(c.pass, 0, 0, sizes[c.template_index - *passes]);
+  };
+  x.judge = [=](U, std::span<const std::span<const std::byte>> read) {
+    const auto keep = [&](U k, auto& v) { v.resize(read[k].size() / sizeof v[0]), std::memcpy(v.data(), read[k].data(), v.size() * sizeof v[0]); };
+    keep(0, to->tiles), keep(1, to->asked), keep(2, to->solid), keep(3, to->veil);
+    return Judgement{};
+  };
+  EXPECT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+  auto made = r.freeze(&why);
+  EXPECT_TRUE(made) << why;
+  return made;
+}
+
 class LinesOnTheGpu : public ::testing::Test {
  protected:
   static void SetUpTestSuite() { device = gpu::testkit::open().release(); }
@@ -604,7 +665,7 @@ class LinesOnTheGpu : public ::testing::Test {
   }
 
   /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn.
-  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false) {
+  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false, const std::shared_ptr<Solids>& solids = nullptr) {
     out.assign(std::size_t(3) * s.shape.width * s.shape.height, 0);
     Drawing drawing(s);
     ir::Diagnostics d;
@@ -624,7 +685,10 @@ class LinesOnTheGpu : public ::testing::Test {
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
     if (workers->brought.finish) registry = add_finish(*registry);
+    if (solids) registry = watched(*registry, solids, s.shape);
     const auto preset = make_preset("preview", *registry, *device, [&](S::PresetT& p) {
+      for (auto& line : p.implementations)
+        if (solids && line->node == view3d::kSolids) line->implementations = {kSolidsRead};
       p.settings->output_width = s.shape.width, p.settings->output_height = s.shape.height;
       p.settings->shutter_steps = s.steps, p.settings->shutter_angle = 360;
     });
@@ -871,6 +935,83 @@ TEST_F(LinesOnTheGpu, BehindWhatGoesBy) {
   for (const bool light : {false, true})
     for (const bool moves : {false, true})
       EXPECT_LT(against(passed_by(light, moves), std::string(light ? "light-" : "") + (moves ? "both-pass" : "passed-by")).mean, 6);
+}
+/// What solid stands before them is a product of its own, whoever reads it: of a tile no more than is so of every place in it all through the shutter, and of
+/// a pixel how near the thing is that stands there then.
+TEST_F(LinesOnTheGpu, WhatSolidStandsAtAPixel) {
+  Shot s = passed_by(false, true);
+  s.panels[2].v = s.panels[2].v + D3{0, 0, 2};  // one leans
+  const auto got = std::make_shared<Solids>();
+  std::vector<std::uint8_t> picture;
+  draw(s, picture, nullptr, true, got);
+  if (HasFatalFailure()) return;
+  const U W = s.shape.width, H = s.shape.height;
+  const auto [across, down] = view3d::solid_tiles(W, H);
+  ASSERT_EQ(got->tiles.size(), across * down);
+  ASSERT_EQ(got->solid.size(), 8u * W * H);
+  const double f = H / 2. / std::tan(kFov / 2);
+  // One over the distance of the nearest one there, solid or glass; and which it is.
+  const auto stands = [&](double X, double Y, double t, bool glass) {
+    std::pair<double, int> is{0, -1};
+    const D3 ray{(X - W / 2.) / f, -(Y - H / 2.) / f, -1};
+    for (std::size_t k = 0; k < s.panels.size(); ++k) {
+      const Panel& p = s.panels[k];
+      if ((p.alpha < 1) != glass) continue;
+      const D3 from = p.at + t * p.goes - D3{0, 0, kEye}, n = cross(p.u, p.v);
+      const double z = dot(n, from) / dot(n, ray);
+      const D3 at = z * ray - from;
+      const double u = dot(cross(at, p.v), n) / dot(n, n), v = dot(cross(p.u, at), n) / dot(n, n);
+      if (z > kNear && u >= 0 && u <= 1 && v >= 0 && v <= 1 && 1 / z > is.first) is = {1 / z, int(k)};
+    }
+    return is;
+  };
+  const auto clear = [&](double X, double Y, double t, bool glass) {  // of all edges
+    const int own = stands(X, Y, t, glass).second;
+    for (const D2 d : {D2{1.2, 0}, D2{-1.2, 0}, D2{0, 1.2}, D2{0, -1.2}, D2{1, 1}, D2{-1, 1}, D2{1, -1}, D2{-1, -1}})
+      if (stands(X + d[0], Y + d[1], t, glass).second != own) return false;
+    return true;
+  };
+  constexpr D2 places[4] = {{.375, .125}, {.875, .375}, {.125, .625}, {.625, .875}};
+  std::size_t outside = 0, wrong = 0, checked = 0, veils = 0, veiled = 0, asked = 0;
+  double wider = 0;
+  std::vector<D2> truth(across * down, D2{1e9, 0});
+  for (U y = 0; y < H; ++y)
+    for (U x = 0; x < W; ++x) {
+      const U tile = y / 16 * across + x / 16;
+      const auto& t = got->tiles[tile];
+      if (x % 16 == 0 && y % 16 == 0) asked += got->asked[tile] != 0;
+      for (U m = 0; m < 8; ++m) {
+        const U half = m & 1, place = (m >> 1 & 1) == 0 ? 3 * half : 1 + half;
+        const double X = x + places[place][0], Y = y + places[place][1], when = (m + .5) / 8, want = stands(X, Y, when, false).first;
+        truth[tile] = {std::min(truth[tile][0], want), std::max(truth[tile][1], want)};
+        outside += want < t.least - 1e-6 || want > t.most + 1e-6;
+        if (!(got->asked[tile] & 1) || !clear(X, Y, when, false)) continue;
+        const double is = got->solid[4 * (std::size_t(y) * 2 * W + x + m / 4 * W) + m % 4];
+        ++checked;
+        if (std::fabs(is - want) > .01 * want + 1e-5 && ++wrong <= 5) ADD_FAILURE() << "at " << x << "," << y << " in eighth " << m << ": " << is << " for " << want;
+      }
+      const auto half = [](std::uint16_t h) { return h == 0 ? 0. : std::ldexp(1 + (h & 1023) / 1024., (h >> 10) - 15); };  // none is negative
+      if (got->asked[tile] & 2)
+        for (U q = 0; q < 4; ++q) {
+          const double X = x + .5, Y = y + .5, when = (q + .5) / 4;
+          if (!clear(X, Y, when, true) || !clear(X, Y, when, false)) continue;
+          const auto glass = stands(X, Y, when, true), solid = stands(X, Y, when, false);
+          const bool is = glass.second >= 0 && glass.first > solid.first;
+          const auto* v = &got->veil[4 * (std::size_t(y) * 2 * W + x + q / 2 * W) + 2 * (q % 2)];
+          ++veiled;
+          if (is ? std::fabs(half(v[0]) - glass.first) > .01 * glass.first || std::fabs(half(v[1]) - (1 - s.panels[glass.second].alpha)) > .02 : half(v[1]) < .99)
+            if (++veils <= 5) ADD_FAILURE() << "glass at " << x << "," << y << " in quarter " << q << ": " << half(v[0]) << " lets " << half(v[1]) << " through, for " << (is ? glass.first : 0.);
+        }
+    }
+  for (U k = 0; k < across * down; ++k) wider += got->tiles[k].most - got->tiles[k].least - (truth[k][1] - truth[k][0]);
+  std::printf("[solids] %zu of %u tiles asked for; %zu places outside of what their tile says, which says %.4f more than is so in the mean; %zu of %zu pixels' distances wrong, %zu of %zu of glass\n",
+              asked, across * down, outside, wider / (across * down), wrong, checked, veils, veiled);
+  EXPECT_GT(asked, 10u);
+  EXPECT_LT(asked, across * down);
+  EXPECT_EQ(outside, 0u);
+  EXPECT_LE(wrong, checked / 500);
+  EXPECT_LE(veils, veiled / 500);
+  EXPECT_GT(veiled, 1000u);
 }
 TEST_F(LinesOnTheGpu, OfLight) {
   EXPECT_LT(against(crossing(true, 1), "light").mean, 6);
