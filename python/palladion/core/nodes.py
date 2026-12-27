@@ -2648,6 +2648,12 @@ class Surface(Node):
 
         return bodies.of(self) is not None
 
+    def no_sheet(self) -> None:
+        """States nothing of the light that goes through it any more, as for a shader's surface, which is no sheet."""
+        self.own_through = True
+        for gone in (P.Translucency, P.TranslucentColor):
+            self._props.pop(gone, None)
+
     def made_inside(self, of) -> None:
         """Says what its body is made of inside, an `Inside`, in the place of a colour stated for its cut faces."""
         self.inside = of
