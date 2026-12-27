@@ -32,8 +32,8 @@ V = fb.PathVerb
 #: From where to where of the way: what is painted small in the first one goes (in the second it comes as long before the end), what is painted large goes over, what is small
 #: of the first outline goes, its gaps close.
 SMALL, LARGE, CORNERS, CLOSES = (.12, .5), (.2, .68), (0.0, .44), (0.0, .32)
-#: On so many squares each way what a drawing is from far, which is blurred by so much of its size.
-FAR, BLUR = 96, .07
+#: On so many squares each way what a drawing is from far, which is blurred by so much of its size; and by so much on the way there.
+FAR, BLUR, NEAR = 96, .07, .02
 #: How far apart the places of an outline are at the most, and how far off it the line between two of them, in squares of the contour's.
 STEP, OFF = 2.5, .02
 #: A stroke wider than so many of these squares is bent as a shape: it grows wider and narrower with what it is part of.
@@ -222,18 +222,21 @@ def stage(first: Drawn, second: Drawn, curve: Curve, r) -> N.Group:
         own, left = (1.0 - over, over), None
     else:
         a, b = SMALL
-        own = 1.0 - eased(r, a, b), eased(r, 1 - b, 1 - a)
-        left, over = 1.0 - own[0] - own[1], eased(r, *LARGE)
+        c, d = a + .5 * (b - a), a + .7 * (b - a)
+        own = 1.0 - eased(r, a, d), eased(r, 1 - d, 1 - a)
+        near = 1.0 - eased(r, c, b) - own[0], eased(r, 1 - b, 1 - c) - own[1]
+        left, over = 1.0 - own[0] - own[1] - near[0] - near[1], eased(r, *LARGE)
     sides = [_Side(d, curve, of, r, out) for of, d in enumerate((first, second))]
     if left is not None:
         ground = N.Group(type_name="Ground")
         ground.isolate, ground.blend = True, fb.BlendMode.PlusLighter
-        ground.visible = X.where(left > 0.0, 1.0, 0.0)
+        ground.visible = X.where(left + near[0] + near[1] > 0.0, 1.0, 0.0)
         into = ground
         for side in sides:
             into = side.clipped(into)
-        for side, much in zip(sides, (left * (1.0 - over), left * over)):
-            into.add(side.far("Ground", _polygons(curve.rings, xy(side.parts), "Ground"), much))
+        for side, much, some in zip(sides, (left * (1.0 - over), left * over), near):
+            for pixels, share in ((side.bent.pixels, much), (side.bent.near, some)):
+                into.add(side.far(_polygons(curve.rings, xy(side.parts), "Ground"), share, pixels))
         out.add(ground)
     for side, much in zip(sides, own):
         side.draw(out, much)
@@ -247,14 +250,18 @@ class _Bent:
         way, side = Way(curve, of), curve.sides[of]
         cell = side.cell
         self.net = net([(ring_verbs(line.counts), line.ends[of] / side.size + side.middle) for line in curve.lines], way, moves=way.poses(), margin=2 * cell)
-        self.pixels, self.place = _from_far(side)
+        self.beside = _beside(side) if side.gaps else None
+        self.pixels, self.place = _from_far(side, BLUR, self.beside)
+        self.near = _from_far(side, NEAR, self.beside)[0]
         self.counts = range(len(AT)) if curve.one else [k for k in range(4) if k != 3 - of]  # which parts count while its gaps close
 
         def told(places):
             w = way.weights(places.reshape(-1, 2)).reshape(*places.shape[:2], -1, 2)[:, :, self.counts]
             return np.moveaxis(w, 0, 1).reshape(places.shape[1], -1)
 
-        self.gaps = [([told(np.broadcast_to(p, (len(TOLD), *p.shape))) for p in g.whole], None if g.closing is None else told(g.closing)) for g in side.gaps]
+        self.gaps = [([told(np.broadcast_to(p, (len(TOLD), *p.shape))) for p in g.whole], told(g.closing), [told(np.broadcast_to(p, (len(TOLD), *p.shape))) for p in g.within]) for g in side.gaps]
+        #: In how many things that stand in gaps each gap lies.
+        self.deep = [sum(bool(_within(p, g.whole[0][:1])[0]) for h in side.gaps if h is not g for p in h.within) for g in side.gaps]
         its = [((id(p), part), got) for p in drawing.leaves if len(p.points) for part, got in flat(p, cell)]
         weights = way.weights(np.concatenate([places for _, (_, places, _) in its]))
         cuts = np.cumsum([0, *(len(places) for _, (_, places, _) in its)])
@@ -271,47 +278,52 @@ class _Side:
         self.grows = 1.0 if abs(curve.grows - 1) < 1e-6 else X.exp((r if of == 0 else r - 1.0) * math.log(curve.grows))
         n = self.bent.net
         self.rest = N.RestMesh(n.places, n.triangles, moving(n.weights.astype(np.float32), xy(self.parts)))
-        self.paint, self.place = N.ImagePaint(self.bent.pixels), self.bent.place
-        out.add(self.rest, self.paint)
+        self.place, self.out, self.paints = self.bent.place, out, {}
+        out.add(self.rest)
         #: How far its gaps have closed; and how much each place at which that is told counts, with each of the four that counts then.
         self.closed = t = eased(r, *CLOSES) if of == 0 else 1.0 - eased(r, 1 - CLOSES[1], 1 - CLOSES[0])
         last = len(TOLD) - 1
         hats = [X.maximum(1.0 - X.abs(t * float(last) - float(k)), 0.0) for k in range(last + 1)]
         self.closing = xy([h * self.parts[k] for h in hats for k in self.bent.counts])
-        self.gaps = self.bent.gaps
+        self.gaps, self.deep = self.bent.gaps, self.bent.deep
 
-    def far(self, name: str, shape: N.LinearPath, much) -> N.LinearPath:
-        shape.rest, shape.fill_paint = self.rest, N.PaintUse(self.paint, self.place, "rest")
+    def far(self, shape: N.LinearPath, much, pixels: np.ndarray) -> N.LinearPath:
+        """A shape painted with one of the drawing's pictures, by so much."""
+        if (paint := self.paints.get(id(pixels))) is None:
+            paint = self.paints[id(pixels)] = N.ImagePaint(pixels)
+            self.out.add(paint)
+        shape.rest, shape.fill_paint = self.rest, N.PaintUse(paint, self.place, "rest")
         shape.fill_opacity, shape.stroke_opacity, shape.stroke_width, shape.blend = much, 0.0, 0.0, fb.BlendMode.PlusLighter
         shape.visible = X.where(much > 0.0, 1.0, 0.0)
         return shape
 
     def clipped(self, into: N.Group) -> N.Group:
         """In `into`, a group in which nothing is drawn where this one's gaps still are."""
-        its = [closing for _, closing in self.gaps if closing is not None]
-        if not its:
+        if not self.gaps:
             return into
         c = self.curve
         far = 6 * max(1.0, c.grows) * max(np.abs(line.parts).max() for line in c.lines)
-        g = N.Group(type_name="Gaps")
         n = len(self.closing)
         big = np.array([(-far, -far), (far, -far), (far, far), (-far, far)])
-        rings = [np.c_[np.zeros((4, n)), big], *(np.c_[closing[::-1], np.zeros((len(closing), 2))] for closing in its)]
-        clip = _polygons(rings, [*self.closing, (1.0, 0.0), (0.0, 1.0)], "Clip")
-        clip.group_part, clip.visible = fb.Part.Clip, X.where(self.closed < 1.0, 1.0, 0.0)
-        g.add(clip)
-        into.add(g)
-        return g
+        for deep in range(max(self.deep) + 1):
+            its = [gap for gap, d in zip(self.gaps, self.deep) if d == deep]
+            rings = [np.c_[np.zeros((4, n)), big], *(np.c_[p, np.zeros((len(p), 2))] for _, closing, within in its for p in (closing[::-1], *within))]
+            clip = _polygons(rings, [*self.closing, (1.0, 0.0), (0.0, 1.0)], "Clip")
+            clip.group_part, clip.visible = fb.Part.Clip, X.where(self.closed < 1.0, 1.0, 0.0)
+            g = N.Group(type_name="Gaps")
+            g.add(clip)
+            into.add(g)
+            into = g
+        return into
 
     def draw(self, out: N.Group, much) -> None:
         core = N.Group(type_name="Drawing")
         core.isolate, core.blend, core.layer_opacity = True, fb.BlendMode.PlusLighter, much
         core.visible = X.where(much > 0.0, 1.0, 0.0)
-        for closes in (True, False):  # what has closed is as the paint beside it; and where something stands in a gap, paint comes up round it
-            if its := [w for whole, closing in self.gaps if (closing is not None) == closes for w in whole]:
-                shape = self.far("Closed", _polygons(its, self.closing, "Closed"), eased(self.closed, 0.0, .01 if closes else .7))
-                shape.blend = fb.BlendMode.Normal
-                (self.clipped(core) if closes else core).add(shape)
+        if self.gaps:  # what has closed is as the paint beside it
+            shape = self.far(_polygons([w for whole, _, _ in self.gaps for w in whole], self.closing, "Closed"), eased(self.closed, 0.0, .01), self.bent.beside)
+            shape.blend = fb.BlendMode.Normal
+            self.clipped(core).add(shape)
         for t in self.drawing.tops:
             if (made := copied(t, self._line, self.rest, self.grows)) is not None:
                 core.add(made)
@@ -405,27 +417,50 @@ def around(line: np.ndarray, half: np.ndarray, closed: bool, node, slack: float)
     return [np.vstack([right, ends[0], left[::-1], ends[1]])]
 
 
-def _from_far(side: Silhouette) -> tuple[np.ndarray, tuple]:
-    """What a drawing is from far, as a paint, and how it lies in the drawing's coordinates. What isn't painted has the colour of what is nearest."""
+def _from_far(side: Silhouette, much: float, beside: np.ndarray | None) -> tuple[np.ndarray, tuple]:
+    """What a drawing is from far, as a paint, and how it lies in the drawing's coordinates. A gap has the colour of what is painted beside it, and what is outside that of what is nearest."""
     from scipy import ndimage
 
-    look = side.look.astype(float)
-    n = look.shape[0]
+    a = _few(side)
+    if beside is not None:
+        a = a + np.maximum(side.most - a[..., 3:], 0) * np.concatenate([beside[::-1, :, :3] / 255.0, np.ones((FAR, FAR, 1))], 2)
+    s = much * FAR
+    return _spread(a, a[..., 3], ((s, 1.0), (3 * s, 1e-3), (12 * s, 1e-6)), side)
+
+
+def _beside(side: Silhouette) -> np.ndarray:
+    """What is painted beside its gaps, in them: the colour of what is nearest, but not of what stands in one."""
+    from scipy import ndimage
+
+    a = _few(side)
+    n = side.look.shape[0]
+    stand = ndimage.map_coordinates(side._stand.astype(float), np.meshgrid(*[(np.arange(FAR) + .5) * n / FAR - .5] * 2, indexing="ij"), order=1)
+    stand = ndimage.maximum_filter(stand, 5) > .02
+    return _spread(a, a[..., 3] * ~stand, ((.7, 1.0), (2, 1e-3), (6, 1e-6), (18, 1e-9)), side)[0]
+
+
+def _few(side: Silhouette) -> np.ndarray:
+    """What a drawing looks like on few squares."""
+    from scipy import ndimage
+
+    n = side.look.shape[0]
     k = max(1, int(n / FAR / 2))
-    few = np.stack([ndimage.uniform_filter(c, k) for c in np.moveaxis(look, 2, 0)], 2)
-    at = (np.arange(FAR) + .5) * n / FAR - .5
-    y, x = np.meshgrid(at, at, indexing="ij")
-    a = np.stack([ndimage.map_coordinates(c, [y, x], order=1) for c in np.moveaxis(few, 2, 0)], 2)
-    on, s = (a[..., 3] > .02).astype(float), BLUR * FAR
+    at = np.meshgrid(*[(np.arange(FAR) + .5) * n / FAR - .5] * 2, indexing="ij")
+    return np.stack([ndimage.map_coordinates(ndimage.uniform_filter(c.astype(float), k), at, order=1) for c in np.moveaxis(side.look, 2, 0)], 2)
+
+
+def _spread(a: np.ndarray, much: np.ndarray, wides: Sequence[tuple], side: Silhouette) -> tuple[np.ndarray, tuple]:
+    from scipy import ndimage
+
     total = weight = 0
-    for wide, share in ((s, 1.0), (3 * s, 1e-3), (12 * s, 1e-6)):
+    a = a * (much / np.maximum(a[..., 3], 1e-6))[..., None]
+    for wide, share in wides:
         total = total + share * np.stack([ndimage.gaussian_filter(c, wide, mode="constant") for c in np.moveaxis(a, 2, 0)], 2)
-        weight = weight + share * ndimage.gaussian_filter(on, wide, mode="constant")
-    a = total / np.maximum(weight, 1e-12)[..., None]
-    colour = a[..., :3] / np.maximum(a[..., 3:], 1e-6)
+    weight = np.maximum(total[..., 3:], 1e-300)
+    colour = np.where(total[..., 3:] > 1e-200, total[..., :3] / weight, .5)
     alpha = np.full((*a.shape[:2], 1), 1.0 if side.most > .98 else side.most)
     pixels = np.rint(np.clip(np.concatenate([colour, alpha], 2), 0, 1) * 255).astype(np.uint8)[::-1]
-    size = n * side.cell
+    size = side.look.shape[0] * side.cell
     return pixels, (size, 0.0, 0.0, size, *map(float, side.low))
 
 

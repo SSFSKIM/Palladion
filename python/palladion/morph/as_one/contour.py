@@ -38,12 +38,13 @@ TOLD = (0.0, .25, .5, .75, 1.0)
 
 
 class Gap(NamedTuple):
-    """A gap in its own drawing's coordinates: the line round all of it, a little under what is painted beside it, and the places of a line that closes, at each of `TOLD`; None of a gap
-    in which something stands, that doesn't close from its edge: paint comes up in all of it. `hole`: its edge, of one that lies within the drawing with nothing in it."""
+    """A gap in its own drawing's coordinates: the line round all of it, a little under what is painted beside it, and the places of a line that closes, at each of `TOLD`. `hole`: its edge, of
+    one that lies within the drawing with nothing in it. `within`: the lines round what stands in it, which it closes on."""
 
     whole: list
-    closing: np.ndarray | None
+    closing: np.ndarray
     hole: np.ndarray | None = None
+    within: list = []
 
 
 class Silhouette:
@@ -90,6 +91,8 @@ class Silhouette:
         whole = sum(map(area, found))
         #: The closed lines round its pieces, the largest first.
         self.outer = [self._out(p) for p in sorted(found, key=area, reverse=True) if area(p) > max(DUST * whole, 12)]
+        #: What stands in a gap, which its paint doesn't come from.
+        self._stand = np.zeros_like(full)
         self.gaps = [gap for its in keep for gap in self._gap(*its, field, a)]
 
     def colours(self, places: np.ndarray) -> np.ndarray:
@@ -103,6 +106,123 @@ class Silhouette:
 
     def _out(self, p: np.ndarray) -> np.ndarray:
         return self.low + (p + .5) * self.cell
+
+    def _onto(self, at, room, stand, a, whole) -> list[Gap]:
+        """How a gap closes in which something stands: the edge round it moves in until it meets that. It goes the way of a potential that is 0 on the edge and 1 on what stands there, whose
+        lines never cross; at each moment it is where that is so much."""
+        from scipy import ndimage
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.linalg import spsolve
+
+        k = max(1, int(math.ceil(math.sqrt(room.sum() / 12000))))  # on larger squares
+        h, w = (-(-n // k) + 2 for n in room.shape)
+        big = [np.pad(x, ((0, (h - 2) * k - x.shape[0]), (0, (w - 2) * k - x.shape[1]))).reshape(h - 2, k, w - 2, k).mean((1, 3)) for x in (room.astype(float), stand.astype(float))]
+        free, on = (np.pad(x, 1) for x in (big[0] > .5, big[1] >= .5))
+        free &= ~on
+        number = np.full((h, w), -1)
+        ys, xs = np.nonzero(free)
+        number[ys, xs] = np.arange(len(ys))
+        i, j, right = [np.arange(len(ys))], [np.arange(len(ys))], np.zeros(len(ys))
+        v = [np.full(len(ys), 4.0)]
+        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+            y, x = ys + dy, xs + dx
+            m = number[y, x]
+            right += on[y, x]
+            i.append(np.nonzero(m >= 0)[0])
+            j.append(m[m >= 0])
+            v.append(np.full(len(j[-1]), -1.0))
+        i, j, v = map(np.concatenate, (i, j, v))
+        field = on.astype(float)
+        field[ys, xs] = spsolve(coo_matrix((v, (i, j)), (len(ys), len(ys))).tocsr(), right)
+        slopes = np.gradient(ndimage.gaussian_filter(field, .7))[::-1]
+        to = lambda p: ((p + .5) / k + .5).T[::-1]  # noqa: E731
+
+        def ways(p, sign):
+            """Where each goes along the slope, told at some heights."""
+            q = p.copy()
+            levels = np.linspace(0, 1, 33)
+            out = np.full((len(levels), len(p), 2), np.nan)
+            last = np.where(sign > 0, np.zeros(len(p)), 1.0)
+            out[0 if sign > 0 else -1] = p
+            for _ in range(int(3 * max(room.shape) / (.35 * k))):
+                d = np.stack([ndimage.map_coordinates(c, to(q), order=1) for c in slopes], 1)
+                d /= np.maximum(np.linalg.norm(d, axis=1), 1e-9)[:, None]
+                there = q + sign * .35 * k * d
+                now = np.clip(ndimage.map_coordinates(field, to(there), order=1), 0, 1)
+                now = np.maximum(now, last) if sign > 0 else np.minimum(now, last)
+                low, up = np.minimum(last, now), np.maximum(last, now)
+                for n_, level in enumerate(levels):
+                    m = (low < level) & (level <= up) if sign > 0 else (low <= level) & (level < up)
+                    if m.any():
+                        u = ((level - last) / np.where(now == last, 1, now - last))[m, None]
+                        out[n_, m] = q[m] * (1 - u) + there[m] * u
+                moved = (now != last) | (now < .02) & (sign > 0) | (now > .98) & (sign < 0)
+                q = np.where(moved[:, None], there, q)
+                last = now
+                if (last > .995).all() if sign > 0 else (last < .005).all():
+                    break
+            rows = np.arange(len(levels))
+            for m in range(len(p)):  # what isn't reached is as the nearest that is
+                for c in (0, 1):
+                    ok = np.isfinite(out[:, m, c])
+                    out[:, m, c] = np.interp(rows, rows[ok], out[ok, m, c])
+            return out
+
+        rim = lambda x: [p[_needed(p, .2, 5)] for p in lines(x) if len(p) > 6]  # noqa: E731
+        gap = np.where(room | stand, np.where(stand, 1.0, 1 - a), 0)
+        edge = max(rim(gap), key=lambda p: abs(area(p)))
+        filled = ndimage.binary_fill_holes(stand & (a > .5))
+        isles = [p for p in rim(np.where(ndimage.binary_erosion(filled, iterations=2), 1.0, np.where(stand, a, 0))) if area(p) > 0]
+        if not isles:
+            return []
+        first, second = ways(edge, 1), ways(np.concatenate(isles), -1)
+        # the ones that come from what stands there begin where they meet the edge: in their order along it
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.roll(edge, -1, 0) - edge, axis=1))]
+        d, n = np.roll(edge, -1, 0) - edge, len(edge)
+        x = second[0]
+        u = np.clip(((x[:, None] - edge[None]) * d[None]).sum(2) / np.maximum((d ** 2).sum(1), 1e-12), 0, 1)
+        near = np.linalg.norm(edge[None] + u[..., None] * d[None] - x[:, None], axis=2)
+        m = near.argmin(1)
+        r = np.arange(len(x))
+        good = near[r, m] < 3 * k
+        second[0] = edge[m] + u[r, m][:, None] * d[m]
+        along = s[m] + u[r, m] * np.linalg.norm(d[m], axis=1)
+        every = np.concatenate([first, second[:, good]], 1)[:, np.argsort(np.r_[s[:n], along[good]], kind="stable")]
+        told = every[np.rint(np.array(TOLD) * (len(every) - 1)).astype(int)]
+        # each to its place on what it closes on, a little within the edge
+        of, last = np.empty(told.shape[1], int), np.empty(told.shape[1:])
+        best = np.full(len(of), np.inf)
+        for i, p in enumerate(isles):
+            d = np.roll(p, -1, 0) - p
+            x = told[-1][:, None] - p[None]
+            u = np.clip((x * d[None]).sum(2) / np.maximum((d ** 2).sum(1), 1e-12), 0, 1)
+            off = np.linalg.norm(x - u[..., None] * d[None], axis=2)
+            m = off.argmin(1)
+            r = np.arange(len(m))
+            mine = off[r, m] < best
+            best[mine], of[mine] = off[r, m][mine], i
+            on = p[m] + u[r, m][:, None] * d[m] + .8 * np.stack([-d[m, 1], d[m, 0]], 1) / np.maximum(np.linalg.norm(d[m], axis=1), 1e-9)[:, None]
+            last[mine] = on[mine]
+        runs = np.split(np.arange(len(of)), np.flatnonzero(np.diff(of)) + 1)
+        keep = np.concatenate([x for x in runs if len(x) > 2])
+        told, of, last = told[:, keep], of[keep], last[keep]
+        told = told + (np.array(TOLD) ** 4)[:, None, None] * (last - told[-1])
+        # Where it parts round two of them, it lies on itself from the one to the other.
+        jumps = [i for i in range(len(of)) if of[i] != of[i - 1]]  # from i - 1 to i
+        turn = jumps[0] if jumps else 0
+        told, of, jumps = np.roll(told, -turn, 1), np.roll(of, -turn), [j - turn for j in jumps]
+        for i in range(1, len(TOLD) - 1):
+            told[i] = np.concatenate([ndimage.gaussian_filter1d(x, 1.0, axis=0, mode="nearest" if jumps else "wrap") for x in np.split(told[i], jumps[1:])])
+        for i in jumps:
+            back = [j for j in jumps if j > i and of[j] == of[i - 1] and of[j - 1] == of[i]]
+            if not back:
+                continue
+            j = min(back, key=lambda j: np.linalg.norm(told[-1, j] - told[-1, i - 1]) + np.linalg.norm(told[-1, j - 1] - told[-1, i]))
+            for x, y in ((i - 1, j), (i, j - 1)):
+                off = np.linalg.norm(told[:, x] - told[:, y], axis=1) < 4 * k
+                on = np.logical_or.accumulate(off)
+                told[on, x] = told[on, y] = (told[on, x] + told[on, y]) / 2
+        return [Gap(whole, self._out(told + at), None, [self._out(p + at) for p in isles])]
 
     def _gap(self, box, g, mouth, field, a) -> list[Gap]:
         """How a gap closes: each place of its edge runs down its own way through the gap, all of them to one place."""
@@ -144,8 +264,15 @@ class Silhouette:
 
         whole = [self._out(p + at) for p in whole if abs(area(p)) > 2]
         islands, n = ndimage.label(np.pad(~room, 1, constant_values=True))
-        if any((islands == i).sum() >= 6 for i in range(1, n + 1) if i != islands[0, 0]):
-            return [Gap(whole, None)]
+        islands = islands[1:-1, 1:-1]
+        outside = islands[0, 0] or 1
+        isles = [i for i in range(1, n + 1) if i != outside]
+        small = [i for i in isles if (islands == i).sum() < 6]
+        room |= np.isin(islands, small)
+        if len(isles) > len(small):
+            stand = (islands > 0) & (islands != outside) & ~np.isin(islands, small)
+            self._stand[tuple(slice(k, k + d) for k, d in zip(at[::-1], stand.shape))] |= stand & (a > .02)
+            return self._onto(at, room, stand, a, whole)
         number, ys, xs, far, before = ways(room)
         room[ys[~np.isfinite(far)], xs[~np.isfinite(far)]] = False
         edge = np.where(room, np.where(g, 1 - a, 1.0), 0)
