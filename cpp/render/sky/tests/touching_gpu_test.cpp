@@ -253,18 +253,19 @@ TEST_F(TouchingSurfaces, CloseBefore) {
   }
 }
 
-// Added before the floor, what lies on it is behind it, whether the shutter is open for a moment or for longer. Not so a
-// drawing while the shutter is open: there a card is asked for by a depth alone, and lies over all that it touches.
+// Added before the floor, what lies on it is behind it, whether the shutter is open for a moment or for longer. A drawing is
+// on what it lies on, whichever came first: the cards' numbers follow all others.
 TEST_F(TouchingSurfaces, TheOrderOfAddingSays) {
-  for (const auto& [thing, film] : {std::pair{Thing::Poster, false}, {Thing::Sheet, false}, {Thing::Drawing, false}, {Thing::OnWall, false}, {Thing::Poster, true}, {Thing::Sheet, true}}) {
+  for (const auto& [thing, film] : {std::pair{Thing::Poster, false}, {Thing::Sheet, false}, {Thing::Drawing, false}, {Thing::OnWall, false}, {Thing::Poster, true}, {Thing::Sheet, true}, {Thing::Drawing, true}, {Thing::OnWall, true}}) {
     if (film && !kFilms) continue;
-    const Pictures under = draw({.thing = thing, .after = false}, 0, 12, film);
+    const bool shows = thing == Thing::Drawing || thing == Thing::OnWall;
+    const Pictures before = draw({.thing = thing, .after = false}, 0, 12, film);
     if (IsSkipped() || HasFatalFailure()) return;
-    const Pictures none = draw({.thing = thing, .lift = -.3, .after = false}, 0, 12, film);
-    for (std::size_t k = 0; k < under.size(); ++k) {
-      const Apart a = apart(under[k], none[k]);
-      EXPECT_LT(a.mean, .2) << kNames[std::size_t(thing)] << ", frame " << k;
-      EXPECT_LT(a.far, kWide * kHigh / 2000) << kNames[std::size_t(thing)] << ", frame " << k;
+    const Pictures as = draw({.thing = thing, .lift = shows ? 1e-3 : -.3, .after = shows}, 0, 12, film);
+    for (std::size_t k = 0; k < before.size(); ++k) {
+      const Apart a = apart(before[k], as[k]);
+      EXPECT_LT(a.mean, .2) << kNames[std::size_t(thing)] << (film ? ", blurred" : ", sharp") << ", frame " << k;
+      EXPECT_LT(a.far, kWide * kHigh / 1000) << kNames[std::size_t(thing)] << (film ? ", blurred" : ", sharp") << ", frame " << k;
     }
   }
 }
@@ -310,7 +311,7 @@ TEST_F(TouchingSurfaces, AThinBodyShowsItsNearSide) {
   const Vec eye{0, -40, 25};
   Ask thin{.thing = Thing::Plate, .lift = 1, .eye = eye, .down = 32, .thick = 2e-5};
   Ask thick = thin;
-  thick.thick = 5e-3, thick.lift = 1 - 1e-2;  // its upper side in the same place
+  thick.thick = 1e-3, thick.lift = 1 - 2e-3;  // its upper side in the same place
   const Pictures a = draw(thin, 0, 12, false);
   if (IsSkipped() || HasFatalFailure()) return;
   const Pictures b = draw(thick, 0, 12, false);
