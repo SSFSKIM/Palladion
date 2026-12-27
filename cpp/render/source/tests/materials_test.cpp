@@ -1287,6 +1287,9 @@ struct Swarm : eval::test::Rows {
   bool rolling = false;
   bool marks = false;  // painted in brush marks, in the soft shadow of a card that stands still
   bool flashes = false;  // each card's own colour comes and goes; a common control changes the metal
+  bool shared = true;    // and that control does; else only what a card reads of its row
+  std::optional<double> instant = {};  // of the frame, 0 to 1: all as it is then
+  auto clock() { return instant ? b.constant(*instant) : b.time() * 60.; }
   bool carved = false;  // out of a Matter, each with a metal, a polish and a light of its own
   bool beside = false;  // the floor goes along, whatever the copies do
   bool halves = false;  // red without the lamp and green with it, under a card that goes past
@@ -1341,7 +1344,7 @@ struct Swarm : eval::test::Rows {
     if (flashes) {
       const auto zero = b.constant(0.);
       pkg->composition->nodes[metal]->properties.clear();
-      base(metal, P::ShaderElement, eval::test::expr({(b.time() * 30.).id, zero.id, zero.id, zero.id}));
+      base(metal, P::ShaderElement, eval::test::expr({(shared ? clock() * .5 : zero).id, zero.id, zero.id, zero.id}));
     }
     if (!told) return shader;
     give("turn", 2, 2), give("size", 3, 1), give("at", 4, 3);
@@ -1429,7 +1432,7 @@ struct Swarm : eval::test::Rows {
         std::vector<U> out;
         for (U x = 0; x < width; ++x) {
           const auto v = b.column(reads(rows, U(column), x));
-          out.push_back((flashes && column == 0 ? v * (b.time() * 60.) : v).id);
+          out.push_back((flashes && column == 0 ? v * clock() : v).id);
         }
         while (out.size() < 4) out.push_back(b.constant(0).id);
         return eval::test::expr(out);
@@ -1462,7 +1465,7 @@ struct Swarm : eval::test::Rows {
           v.resize(4, 0);
           if (flashes && column == 0) {
             std::vector<U> out;
-            for (double x : v) out.push_back((b.time() * (60. * x)).id);
+            for (double x : v) out.push_back((clock() * x).id);
             return eval::test::expr(out);
           }
           return constant(v);
@@ -1492,17 +1495,25 @@ void expect_near(const Pictures& a, const Pictures& b) {
 }
 
 TEST_F(Materials, ChangingPaintOnCopiesFollowsTheSameClockAsTheIndividualCards) {
-  for (const bool fast : {false, true}) {
-    SCOPED_TRACE(fast);
-    const Ask ask{.steps = 4, .two_views = fast};
-    Pictures copies, nodes;
-    Swarm rows, individual;
-    rows.flashes = individual.flashes = true;
-    individual.copies = false;
-    ASSERT_NO_FATAL_FAILURE(draw(rows.open(1), ask, copies));
-    ASSERT_NO_FATAL_FAILURE(draw(individual.open(1), ask, nodes));
-    expect_near(copies, nodes);
-  }
+  // What all copies are told may hold while what each reads of its row changes, and nothing moves.
+  for (const bool shared : {true, false})
+    for (const bool fast : {false, true}) {
+      SCOPED_TRACE(std::string(fast ? "two views" : "plain steps") + (shared ? ", a shared number too" : ", by the row alone"));
+      const auto drawn = [&](bool copies, std::optional<double> instant, Pictures& out) {
+        Swarm s;
+        s.flashes = true, s.copies = copies, s.shared = shared, s.instant = instant;
+        draw(s.open(1), {.steps = 4, .two_views = fast}, out);
+      };
+      Pictures copies, nodes, first, last;
+      ASSERT_NO_FATAL_FAILURE(drawn(true, {}, copies));
+      ASSERT_NO_FATAL_FAILURE(drawn(false, {}, nodes));
+      expect_near(copies, nodes);
+      // Both could have stopped at one step: it is the whole exposure's paint, neither the first step's nor the last's.
+      ASSERT_NO_FATAL_FAILURE(drawn(true, .125, first));
+      ASSERT_NO_FATAL_FAILURE(drawn(true, .875, last));
+      EXPECT_GT(apart(copies.at(0), first.at(0)).second, copies.at(0).size() / 50);
+      EXPECT_GT(apart(copies.at(0), last.at(0)).second, copies.at(0).size() / 50);
+    }
 }
 
 TEST_F(Materials, ACopyWearsTheMaterialWithItsRowsNumbers) {

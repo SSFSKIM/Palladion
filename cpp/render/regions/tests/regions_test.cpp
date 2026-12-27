@@ -4,6 +4,7 @@
 #include <random>
 #include <type_traits>
 #include <algorithm>
+#include "palladion/eval/tables.h"
 #include "palladion/render/regions/regions.h"
 
 namespace palladion::render::regions {
@@ -88,6 +89,21 @@ TEST_F(Motion, WhatAStillSurfaceShowsMayChange) {
   scene3->cutters[0].place.resize(3);
   EXPECT_EQ(changes(frame, preset, {}).backdrop, full);
   EXPECT_EQ(changes(frame, preset, of_it).backdrop, own);
+}
+
+TEST_F(Motion, WhatAStillCopysRowTellsItsShaderMayChange) {
+  // The call that all copies share holds, and so do their places; what each reads of its row is another number at each step.
+  auto call = std::make_shared<scene::ShaderCall>();
+  call->values = {0};
+  auto places = std::make_shared<eval::RowWork>(), numbers = std::make_shared<eval::RowWork>();
+  auto copied = std::make_shared<scene::Copied>();
+  copied->places = places, copied->numbers = numbers;
+  draws[1].shader = call, draws[1].copied = copied;
+  hold(draws);
+  EXPECT_TRUE(changes(frame, preset, {}).backdrop.empty());
+  numbers->steps = 3;
+  hold(draws);
+  EXPECT_EQ(changes(frame, preset, [](size_t, Region&) { return true; }).backdrop, full);  // where they stand is known on the GPU alone
 }
 
 TEST_F(Motion, CameraMotionIsIndependentOfResidentDraws) {
