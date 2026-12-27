@@ -4,6 +4,7 @@
 #include "there.slang"
 #include "keeps_arrived.slang"
 #include "../view3d/arrived_join.slang"
+import palladion.gpu.push;
 
 struct Push {
     SurfaceCamera* camera;
