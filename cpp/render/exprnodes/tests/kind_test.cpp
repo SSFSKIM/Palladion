@@ -24,10 +24,15 @@ TEST(ExprKind, IsDeclaredAsD15States) {
   EXPECT_EQ(k->stage, Stage::Data);
   EXPECT_EQ(k->conversion, Conversion::None);
   EXPECT_EQ(k->scene_form, SceneForm::None);
-  ASSERT_EQ(k->inputs.size(), 1u);
-  EXPECT_TRUE(k->inputs[0].list) << "what is made in the frame for the fields its formulas read";
-  ASSERT_EQ(k->params.size(), 2u);
-  EXPECT_TRUE(k->params[1].shape) << "whether they read any";
+  const bool fields = k->id == "engine.expr_surface";  // the other kind's formulas read none
+  ASSERT_EQ(k->inputs.size(), fields ? 1u : 0u);
+  if (fields) {
+    EXPECT_TRUE(k->inputs[0].list) << "what is made in the frame for the fields its formulas read";
+  }
+  ASSERT_EQ(k->params.size(), fields ? 2u : 1u);
+  if (fields) {
+    EXPECT_TRUE(k->params[1].shape) << "whether they read any";
+  }
   EXPECT_EQ(k->params[0].name, "surfaces");
   EXPECT_EQ(k->params[0].type, ParamType::Hash);
   EXPECT_FALSE(k->params[0].shape) << "a value";
