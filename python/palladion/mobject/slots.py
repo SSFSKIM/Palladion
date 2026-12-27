@@ -149,7 +149,7 @@ def copy_slot(copy, item, v) -> None:
 def copied_at_pose(copy, real, played) -> None:
     """`copy` was made of `played`, `real` as the plays before it leave it: what a play moved was put
     where it stands."""
-    if _slotted(copy) and _apart(_stands(real), _stands(played)):
+    if _slotted(copy) and (real.node is None or _apart(_stands(real), _stands(played))):
         note_shift(copy)
 
 

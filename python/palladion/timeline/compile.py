@@ -781,7 +781,7 @@ class Compiler(PresenceMixin):
         self._say_what_comes_back()
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
         if "lens" in self.__dict__ and self.lens.changers:
-            Followers(self).go_over()
+            self.followers = Followers(self).go_over()
         self._stand()
         own_time.lower(self)  # every clip is written, and what the frame reaches goes by it
         self.trackers()

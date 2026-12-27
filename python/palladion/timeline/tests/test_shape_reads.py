@@ -253,18 +253,23 @@ def test_a_paint_that_goes_by_the_one_before_leaves_it_unread_beside_a_change() 
                 a.get_stroke_width()
 
 
-def test_a_part_that_an_earlier_change_took_is_not_known_again() -> None:
+def test_a_part_that_became_nothing_is_not_known_until_a_change_takes_it_up_again(tmp_path, pld_ir) -> None:
+    from palladion.animation.tests.ink import ink, middle, run
+
     a, b = P.Square().shift(P.LEFT), P.Square().shift(P.RIGHT)
     s, h = P.Scene(fps=10), P.VGroup(a, b)
     s.add(h)
-    s.play(P.Transform(h, P.VGroup(P.Circle())))
-    s.play(P.Transform(h, P.VGroup(P.Square().shift(3 * P.LEFT), P.Square().shift(4 * P.RIGHT))))
-    assert np.allclose(h.get_center(), [.5, 0, 0])
-    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+    s.play(P.Transform(h, P.VGroup(P.Circle())), run_time=.2)
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN.*leaves nothing of"):
         b.get_center()
-    s.play(b.animate.shift(P.UP))
-    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
-        h.get_center()
+    s.play(P.Transform(h, P.VGroup(P.Square().shift(3 * P.LEFT), P.Square().shift(4 * P.RIGHT))), run_time=.2)
+    assert np.allclose(h.get_center(), [.5, 0, 0]) and np.allclose(b.get_center(), [4, 0, 0])
+    s.play(b.animate.shift(P.UP), run_time=.2)
+    assert np.allclose(h.get_center(), [.5, .5, 0]) and np.allclose(b.get_center(), [4, 1, 0])
+    s.wait(.1)
+    ev = run(s, tmp_path, pld_ir)
+    assert [len(ink(ev, f, b)) for f in (0, 1, 2, 3)] == [1, 1, 0, 1]
+    assert np.allclose(middle(ev, 6, b)[:2], [4, 1]) and np.allclose(middle(ev, 6, a)[:2], [-3, 0])
 
 
 @pytest.mark.parametrize("n", (1, 2))

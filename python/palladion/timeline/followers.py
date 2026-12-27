@@ -90,14 +90,17 @@ class Followers:
         self._stages: dict[tuple, list] = {}
         self.gone: dict[int, list] = {}  # id of a node -> the changes that take its object off
         self._readers: dict[int, list] | None = None  # id of a node -> the nodes that read it
+        self.windows: dict[int, tuple] = {}  # id of what shows a part of the picture (`P.View(window)`) -> which, middle and height
 
-    def go_over(self) -> None:
+    def go_over(self) -> Followers:
         """Rewrites the reads of what something takes the place of. After presence: its clips are read too."""
+        from palladion.mobject import inset
+
         from .presence import _read_targets
         from .view import replace_reads
 
         if not self.members.moments:
-            return
+            return self
         for moment in self.members.moments:
             for c in moment.changes:
                 for m in {id(m): m for s, _ in c.went for m in _family(s).values() if m.node is not None}.values():
@@ -115,6 +118,12 @@ class Followers:
             if new:
                 replace_reads(n, lambda e, new=new: new.get(e.owner) if e.op == X.Op.Read else None, alone=True)
                 self._reads.pop(id(n), None)
+        for n, shown in inset.windows(self.compiler.core.root):
+            if any(isinstance(e, X.Expr) for e in shown):
+                self.windows[id(n)] = X.replace_leaves(shown, lambda e, n=n: self._now(n, e.owner) if e.op == X.Op.Read and hasattr(
+                    e.owner, "channel") and self._concerns(e.owner) else None)
+                self.compiler.extra_exprs += self.windows[id(n)]
+        return self
 
     # -- what is read --------------------------------------------------------------------------------------
     def _nodes(self) -> list[Node]:

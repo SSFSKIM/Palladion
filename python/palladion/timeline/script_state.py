@@ -652,9 +652,13 @@ class ScriptState:
         self._taken: list = []  # the plays, in order
         self._schedule: list = []  # (the play, the item) of each updater item, in order
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
-        self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
+        self.worn: set[int] = set()  # ids of what a change of shape gave other parts than its own: its shadow, whole, is what it draws
         self.drawn: dict = {}  # id(handle) -> `mobject.pose.Drawn`, of what a play or a line drew as another object
-        self._inside: dict[int, object] = {}  # id(a part of such a source) -> the source, whose shadow has other parts
+        self._inside: dict[int, object] = {}  # id(a part that the script's object was made with) -> that object
+        self.made_of: dict[int, tuple] = {}  # id of one of those -> `(whether it draws an outline of its own, its members, the text that it is)` since
+        self.vanished: set[int] = set()  # ids of those that have become nothing, which a later change may take up again
+        self.lettered: dict[int, _Unknown] = {}  # id of a text that another drawing took the place of -> why its letters are not told
+        self._drawings: dict[int, object] = {}  # while an edit acts on shadows: id of each -> the object it is of
         self.in_layers: dict[int, tuple] = {}  # id(a part of a layer) -> (it, the last item that changed it)
         self.redrawn: set[int] = set()  # ids of what a play gave another outline, so that its node stands otherwise than its shadow's
         self.turned: dict[int, list] = {}  # id(real) -> what turned its node (`mobject.turn_to`)
@@ -675,6 +679,8 @@ class ScriptState:
 
     def touch(self, h):
         """`h`'s shadow, made with its outermost owner's (and that owner's family) the first time."""
+        if id(h) in self._drawings:
+            return h
         got = self.memo.get(id(h))
         if got is not None and _is_handle(got):
             return got
@@ -896,7 +902,7 @@ class ScriptState:
         stands over one that refuses some; two that refuse some refuse what either does."""
         from palladion.mobject.membership import reachable
 
-        mark = _Unknown(item, why, reads, remedy)
+        mark, h = _Unknown(item, why, reads, remedy), self._drawings.get(id(h), h)
         for real in reachable([h]):
             for x in (real, *_own_values(real)):
                 self._mark(x, mark)
@@ -904,7 +910,7 @@ class ScriptState:
 
     def _mark(self, real, mark: _Unknown, marks=None) -> None:
         marks = self.unknown if marks is None else marks
-        real = self.made_for(real)
+        real = self.made_for(self._drawings.get(id(real), real))
         cur = marks.get(id(real))
         if cur is None or (cur.reads is not None and mark.reads is None):
             marks[id(real)] = mark
@@ -919,12 +925,29 @@ class ScriptState:
         for owner in _owners_above(h):
             self._mark(owner, mark, self.item_unknown if getattr(owner, "LAYS_OUT", False) else None)
 
+    def _its(self, h, family: list | None = None) -> list:
+        """What `h` holds, as `membership.reachable` or of `family`, but nothing of the parts that an object was made with where
+        a change of shape has given it others: what it draws since is in its shadow whole."""
+        from palladion.mobject.membership import reachable
+
+        if id(h) in self.worn:
+            return [h]
+        family = reachable([h]) if family is None else family
+        below = {id(x) for whole in family if id(whole) in self.worn for x in reachable([whole])[1:]} if self.worn else ()
+        return [x for x in family if id(x) not in below]
+
     def _marks(self, family):
         """Each object a read of `family` depends on that is not known here, with why."""
+        from palladion.mobject.membership import reachable
+
         within = {id(x) for x in family}
         for x in _contributors(family):
             for marks in (self.unknown, self.item_unknown) if id(x) in within else (self.unknown,):
                 if (mark := marks.get(id(x))) is not None:
+                    yield x, mark
+        for whole in [x for x in family if id(x) in self.worn] if self.worn and self.unknown else ():
+            for x in reachable([whole])[1:]:  # what draws a part of it is a part of what draws the whole
+                if id(x) in self.worn and id(x) not in within and (mark := self.unknown.get(id(x))) is not None:
                     yield x, mark
 
     def regrouped(self, old: dict) -> None:
@@ -1118,6 +1141,8 @@ class ScriptState:
                 self._fits_now(leaf, waiting)
                 if self.worn and leaf.decision.kind != _NOOP:
                     self._apart_from_its_whole(leaf.item)
+            if self.worn and all(leaf.decision.kind != _REPLACE for leaf in unit):
+                self._on_the_drawings([leaf for leaf in unit if leaf.tangle is None])
             self.along.before(unit)
             if (len(unit) > 1 or unit[0].spans) and self._together(unit, writing):
                 self._goes_by(unit, unit[0].kept)
@@ -1134,9 +1159,31 @@ class ScriptState:
                 self._went()
             if self.along.all or self.along.came:
                 self.along.after(unit)
+            self._drawings.clear()
         self.witnesses.clear()
         self._answers.clear()
         self._standing.clear()
+
+    def _on_the_drawings(self, unit) -> None:
+        """Has the edits of `unit` act on what is drawn by now for what they name, the shadows themselves, where a change of
+        shape has given one of those other parts than the script's object has."""
+        from palladion.mobject.membership import reachable
+
+        for leaf in unit:
+            d = leaf.decision
+            if d.kind not in (_EDIT, _POINTS_MOVED) or self._marked(d.subject, whole=False) or any(
+                    self._marked(op, whole=False, operand=True) for op in d.operands):
+                continue
+            views = {id(h): self.touch(h) for h in _operands(leaf.item) if not self.worn.isdisjoint(map(id, reachable([h])))}
+            if not views:
+                continue
+            with settling_reads():
+                leaf.item, was = _bound(leaf.item, views), leaf.item
+            for h in (h for h in was.mobjects if id(h) in views):
+                real = {id(self.memo[id(x)]): x for x in reversed(self._its(h)) if _is_handle(self.memo.get(id(x)))}
+                self._drawings.update((id(x), real.get(id(x), h)) for x in reachable([views.get(id(h), h)]))
+            leaf.decision = self._decide(leaf.item, leaf.end)
+            leaf.decision.operands = [views.get(id(h), h) for h in d.operands]
 
     def _note_over(self, item, play) -> None:
         """Notes on `item`, one that starts with `play` and brings something into an object drawn as one, how that is placed
@@ -1280,7 +1327,7 @@ class ScriptState:
         (what its updaters move is `moved_by`'s to say)."""
         from palladion.mobject.membership import reachable
 
-        family = reachable([h])
+        family = self._its(h)
         if any(mark.refuses("get_corner", h, x) for x, mark in self._marks(counted(h, family))):
             return None
         return self._made_for_read(h, family, {})
@@ -1488,6 +1535,8 @@ class ScriptState:
         cut = self._prepared(change, writing)
         if cut is not None:
             cut.publish()
+        if self.worn:
+            self._on_the_drawings(leaves)
         if self._together(leaves, writing):
             return True
         for leaf in leaves:
@@ -2113,7 +2162,7 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         try:
-            family = without_along(h, reachable([h]))
+            family = without_along(h, self._its(h))
         except ValueError:
             family = []
         for _, mark in self._marks(family):
@@ -2126,7 +2175,7 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         try:
-            family = without_along(h, reachable([h]))
+            family = without_along(h, self._its(h))
         except ValueError:
             return True
         if any(whole or mark.fields is None for _, mark in self._marks(family)):
@@ -2203,8 +2252,10 @@ class ScriptState:
 
         found = [x for h in _touched(item) for x in reachable([h])]
         its = {id(x) for x in found}
-        wholes = [w for k in its if (w := self._inside.get(k)) is not None]  # and of letters, which none had asked for by then
-        wholes += [o for o in _contributors(found) if id(o) in self.worn]
+        nothing = self.vanished if item._reshapes is None else ()  # an edit of what draws nothing is one of nothing of the whole
+        apart = [x for h in _touched(item) for x in self._its(h) if id(x) not in self.worn and id(x) not in nothing]  # what draws the others is a part of what draws the whole
+        wholes = [w for x in apart if (w := self._inside.get(id(x))) is not None]  # and of letters, which none had asked for by then
+        wholes += [o for o in _contributors(apart) if id(o) in self.worn]
         for whole in {id(w): w for w in wholes if id(w) not in its}.values():
             self._mark(whole, _Unknown(item, f"acts on a part of {whole!r} alone, whose parts are not those it was made with "
                                              "since a play gave it another form", _PAINT if _paints_only(item) else None,
@@ -2224,9 +2275,9 @@ class ScriptState:
 
         from .settled import TRANSFORM
 
-        h = self.made_for(h)
-        shadow = self.touch(h)
-        self._played_on(item, h)
+        h = h if id(h) in self._drawings else self.made_for(h)
+        shadow, real = self.touch(h), self._drawings.get(id(h), h)
+        self._played_on(item, real)
         missing = {i for i, v in enumerate(result) if v is None}
         if isinstance(prop, tuple):  # a node of its gradient's, or a value of its light's
             from palladion.paint.node import light_with, part_with
@@ -2259,6 +2310,10 @@ class ScriptState:
             setattr(shadow.node, prop, result if len(result) > 1 else result[0])
             if prop in TRANSFORM:
                 shadow._cut_view = None
+        if real is not h:  # what draws it is not the script's: a field of that says nothing to a read
+            if missing:
+                self.mark_unknown(real, item, reason or f"goes by a value that is not known at this line ({prop})")
+            return
         mark = self.unknown.get(id(h))
         if not missing and mark is None:
             return
@@ -2393,33 +2448,114 @@ class ScriptState:
                     widen(m, fold(1 / wider), [L for L, _ in edits])
 
     def _replaced(self, item) -> None:
-        """Manim's source is left wearing the target's state, its points aligned to the
-        target's: its shadow is a copy of the target as it stands, its box known and its
-        points not; its members and owners are no longer known (Manim's are aligned to the
-        target's family)."""
+        """The source is drawn as the target stands from here on: its shadow is a copy of that, and the shadow of each of its
+        parts the part of the copy that it draws, by the alignment that the film goes by (`morph.family`). What a part of the
+        source has become nothing by, and which letter of a text draws which, is not known here."""
         from palladion.mobject.copying import copy_placed
         from palladion.mobject.membership import reachable
-        from palladion.mobject.plain_reads import Off
+        from palladion.mobject.typeset import Typeset
 
         source, target = item.mobjects[0], item.target_mobject
-        with Off():
-            worn = copy_placed(self._worn(item), {})
-        self._drew(item, source, worn._carriers(), True)
+        a = self._tree(source)
         self._played_on(item, *reachable([source, target]))
-        mark = _Unknown(item, f"leaves {source!r} wearing {target!r}'s points, whose members and owners are not as "
-                              f"they were: read {target!r}")
-        for real in reachable([source])[1:]:
-            self._mark(real, mark)
+        made: dict = {}
+        parts = reachable([source])[1:]
+        self.vanished.discard(id(source))
+        for real in parts:
+            self.worn.discard(id(real))
+            self.made_of.pop(id(real), None)
+            self.vanished.discard(id(real))
             self._inside[id(real)] = source
-        self._mark_above(source, mark)
+            self.unknown.pop(id(real), None)
+        with settling_reads():
+            now = self._worn(item)
+            worn = copy_placed(now, made)
+            its = self._goes_over(item, a, now, made)
+            worn = its.get(id(self.made_for(source)), (source, worn))[1]
+        self._drew(item, source, worn._carriers(), True)
+        for real in parts:
+            if id(real) in self.vanished:
+                self._mark(real, _Unknown(item, f"leaves nothing of {real!r}", remedy=f"Read {source!r} or {target!r}. "))
+            elif id(real) not in its:
+                self._mark(real, _Unknown(item, f"leaves {real!r} as a part of {target!r} that is not told at this line",
+                                          remedy=f"Read {source!r} or {target!r}. "))
         self.unknown.pop(id(source), None)  # what an earlier play left unknown of it is overwritten
-        self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
-                                          "this build does not follow at the script's line", _POINTS))
-        if (lost := self._wears(source, worn, item)) is not None:
+        lost = self._wears(source, worn, item)
+        for k, (real, new) in its.items():
+            if real is not source:
+                z, shows = own_z(self.state(real)), vars(self.state(real)).get("_visible", True)
+                new._z_index = z
+                if new.node is not None and new is not worn:
+                    new.node.z_index = z
+                    if shows is not vars(new).get("_visible", True):
+                        new._put_visible(shows)
+                self.memo[k] = new
+            self.worn.add(k)
+        for real in (source, *parts):
+            if isinstance(real, Typeset):
+                self.lettered[id(real)] = _Unknown(item, f"leaves {real!r} as another drawing, and which of its letters draws which "
+                                                         "part of that is not told at this line", remedy=f"Read {target!r}. ")
+        if lost is not None:
             self._mark(source, lost)
-        self.worn.add(id(source))
         self.redrawn.update(id(x) for x in reachable([source]))
-        self.pinned.append(source)
+        self.pinned += [source, *made.values()]
+
+    def _tree(self, h):
+        """The family of `h` as the film finds it (`morph.family`), a text as one drawing."""
+        from palladion.mobject.typeset import Typeset
+        from palladion.morph.family import _Mob, tree
+
+        real = self.made_for(h)
+        points, kids, text = self.made_of.get(id(real)) or (
+            True, (), h if isinstance(h, Typeset) or h.__dict__.get("_lazy") else None)
+        if text is not None:
+            return _Mob(h, True, opens=lambda: tree(text).kids)
+        if id(real) not in self.made_of:
+            points, kids = bool(h._has_own_points()), h.submobjects
+        return _Mob(h, points, [self._tree(x) for x in kids])
+
+    def _goes_over(self, item, a, now, made: dict) -> dict:
+        """`{id: (it, what draws it now)}` of what the source holds, `a` its family, once each part has gone over to the one of
+        `now`, the target as it stands, that the film pairs it with; `made`: the copies of those. Notes what each is made of."""
+        from palladion.morph.family import _align
+
+        b, first, its = self._tree(now), set(), {}
+        texts = {id(m) for m in _walked(a) if m.opens is not None}
+        _align(a, b, type(item).__name__)
+
+        def go(m, t, copied: bool, letter: bool) -> tuple:
+            """`(what stands for m from here on in what holds it, what draws that)`, each None where that is nothing."""
+            h, new = m.handle, None if t.handle is None else made.get(id(t.handle), t.handle)
+            goes, copied = t.faded or t.point, copied or h is None or m.faded or m.point or id(h) in first
+            real = None if copied else self.made_for(h)
+            if real is not None:
+                first.add(id(h))
+            below = [go(k, u, copied, letter or id(m) in texts) for k, u in zip(m.kids, t.kids, strict=True)]
+            kids, drawn = ([x for x in xs if x is not None] for xs in zip(*below, strict=True)) if below else ([], [])
+            if any(u.handle is t.handle and not (u.faded or u.point) for u in t.kids):  # its own outline is a part of it now
+                grouped[id(new)] = new = _as_group(new, drawn)
+            if real is not None and real.node is not None and t.handle is not None and id(t.handle) in made and new.node is None \
+                    and len(one := _shapes_of(new)) == 1:
+                new = grouped[id(made[id(t.handle)])] = one[0]  # an object that has no parts for the script, as it is drawn
+            if real is not None:
+                goes = goes or bool(m.kids) and not m.points and not drawn
+                if goes and m is not a and not letter:
+                    self.vanished.add(id(real))
+                elif not letter and t.handle is not None and id(t.handle) in made:
+                    its[id(real)] = real, new
+                self.made_of[id(real)] = (m.points, kids, new if t.opens is not None else None)
+                return h, None if goes else new  # one that became nothing too, which a later change takes up again
+            if goes and not kids:
+                return None if t.faded else new, None
+            return (new, new) if new is not None else (kids[0], drawn[0]) if kids else (None, None)
+
+        grouped: dict[int, object] = {}  # id of what draws an outline -> the group of it and what it held
+        go(a, b, False, False)
+        if grouped:
+            for u in _walked(b):
+                if (x := made.get(id(u.handle))) is not None and id(x) not in grouped and any(id(k) in grouped for k in x._submobjects):
+                    x._submobjects = [grouped.get(id(k), k) for k in x._submobjects]
+        return its
 
     # -- the value a number shows ------------------------------------------------------
     def shown(self, number) -> float | None:
@@ -2603,8 +2739,7 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         try:
-            # A source that wears its target answers from it; its own members say nothing of it.
-            family = _handles(h) if copy_memo is not None else [h] if id(h) in self.worn else counted(h, reachable([h]))
+            family = self._its(h, _handles(h)) if copy_memo is not None else counted(h, self._its(h))
         except ValueError:
             if inside_edit:
                 return None
@@ -2617,13 +2752,17 @@ class ScriptState:
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
         for x, mark in self._marks(family):
             edit, placing = self._copying
-            letter = id(x) in self.worn and not any(x is y for y in family)  # `h` is a part of what looks like another now
-            if (letter or mark.refuses(name, h, x)) and not (placing and (
+            if mark.refuses(name, h, x) and not (placing and (
                     mark.reads is _POINTS or x is h and self.unplaced(h) and len(mark.fields) == 1)):
                 _refuse_unknown(h, name, x, mark, edit)
             partly = True
         contributors = [*_contributors(family)]
         self._went_by(contributors)
+        if self.lettered:
+            within = {id(x) for x in reachable([h])}
+            for x in contributors:
+                if (mark := self.lettered.get(id(x))) is not None and id(x) not in within:
+                    _refuse_unknown(h, name, x, mark)
         for x in contributors:
             placed = placed or self.shadowed(x)
             taken = taken or "_taken_by" in vars(x)
@@ -2810,6 +2949,35 @@ class _Moved:
             if (above := scene_affine(shadow)) is not None:  # drawn in a layout: in its coordinates
                 points = (points - above[1]) @ np.linalg.inv(above[0]).T
             shadow._set_points(points)
+
+
+def _as_group(x, drawn: list):
+    """`x`, an object that draws an outline of its own, as the group of `drawn`, of which it is the first, with that outline alone."""
+    from palladion.mobject import VGroup
+    from palladion.mobject.collection import projection
+
+    out = VGroup()
+    out.match_style(x)
+    for m in [*x._submobjects]:
+        x.remove(m)
+    out._submobjects = drawn
+    return projection(out, drawn) if hasattr(type(x), "_correspond") else out
+
+
+def _shapes_of(h) -> list:
+    """What draws `h`, a text as one."""
+    from palladion.mobject.typeset import Typeset
+
+    if isinstance(h, Typeset) or h.node is not None:
+        return [h]
+    return [x for m in h.submobjects for x in _shapes_of(m)]
+
+
+def _walked(m):
+    """`m`, a member of a family, and what it holds."""
+    yield m
+    for k in m.kids:
+        yield from _walked(k)
 
 
 def _is_handle(v) -> bool:

@@ -660,7 +660,7 @@ class Lens:
                     continue
                 if (play := redrawn.get(id(read.node))) is not None and item is not play and not before(item, play):
                     points[id(node), id(play)] = node, read.node, play
-                if (change := left.get(id(read.node))) is not None and item is not change.item \
+                if not read.captured and (change := left.get(id(read.node))) is not None and item is not change.item \
                         and id(node) not in left and not before(item, change.item):
                     stays[id(node), id(change)] = node, change
 

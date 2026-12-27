@@ -593,8 +593,8 @@ def _belonging(compiler, layers: list, root: Node) -> dict:
         x.nodes.append(n)
 
     for x in sorted(layers, key=lambda x: x.first is not None and x.first.inherited):
-        nodes = [_with_what_carries(n) for n in family_nodes([x.handle], "at_distance") if _shown(n, root, off)
-                 and not isinstance(n, Tracker)]
+        nodes = [_with_what_carries(n) for n in (*family_nodes([x.handle], "at_distance"), *compiler.shapes.carriers([x.handle]))
+                 if _shown(n, root, off) and not isinstance(n, Tracker)]
         if x.first is not None and x.first.inherited and any(_layer_of(n, of) is not None for n in nodes):
             layers.remove(x)  # a copy of a part, put into what has a distance: a part again
             continue
@@ -611,11 +611,11 @@ def _belonging(compiler, layers: list, root: Node) -> dict:
     # What takes the place of one of them, and what draws it meanwhile, and what is made about it.
     pairs = [(new, old) for it in compiler.items for f in ("replaces", "introduces_at_end") if hasattr(it, f)
              for new, old in getattr(it, f)() if old is not None]
-    moved = True
+    moved, empty = True, {id(x.handle): x for x in layers if not x.nodes}
     while moved:
         moved = False
         for new, old in pairs:
-            x = next((l for n in family_nodes([old], "at_distance") if (l := _layer_of(n, of)) is not None), None)
+            x = next((l for n in family_nodes([old], "at_distance") if (l := _layer_of(n, of)) is not None), empty.get(id(old)))
             if x is None:
                 continue
             for n in family_nodes([new], "at_distance"):
@@ -670,7 +670,7 @@ def _refuse_turned(compiler, layers: list, of: dict, pairs: list) -> None:
     pairs = [(new, old) for new, old in pairs if type(old) is not Mobject]  # not of what draws a morph
 
     def standing(h):
-        return next((l for n in family_nodes([h], "at_distance") if (l := _layer_of(n, of)) is not None), None)
+        return next((l for n in family_nodes([h], "at_distance") if (l := _layer_of(n, of)) is not None), by.get(id(h)))
 
     def refuse(old, new, site) -> None:
         _refuse(f"{_said(old)} turns into {_said(new)}, and the two stand differently before the camera, so that the shape would jump "

@@ -1151,17 +1151,28 @@ class _Before:
         shapes = self.compiler.__dict__.get("shapes")
         ways = () if shapes is None else shapes.ways  # what holds one is written at this instant, from what it finds
 
+        def moved(r) -> bool:
+            """Whether a step of the instant moves what `r` reads, or that by which a part of it stands that has become nothing."""
+            return self._reached(r, but) or shapes is not None and bool(shapes._gone) and r.channel.endswith("_box") and r.drawing is None and any(
+                self._stands_by(n, but) is not None for n in _subtree(r.node))
+
         def before(r):
-            return X.read(replace(r, node=self._copy(r), frame=r.frame and self.copies[id(r.frame)])) if self._reached(r, but) else X.read(r)
+            return X.read(replace(r, node=self._copy(r), frame=r.frame and self.copies[id(r.frame)])) if moved(r) else X.read(r)
 
         def leaf(e):
             if e.op != X.Op.Read or not which(e.owner) or id(e.owner.node) in ways:
                 return None
             if (its := self._stand_ins(e.owner)) == [e.owner]:
-                return before(e.owner) if self._reached(e.owner, but) else None
-            return reduce(X.minimum if e.owner.component < 3 else X.maximum, map(before, its)) if any(self._reached(r, but) for r in its) else None
+                return before(e.owner) if moved(e.owner) else None
+            return reduce(X.minimum if e.owner.component < 3 else X.maximum, map(before, its)) if any(map(moved, its)) else None
 
         return X.replace_leaves(exprs, leaf)
+
+    def _stands_by(self, node, but=None):
+        """The leaf by which `node`, which has become nothing, stands then, where a step of the instant other than `but` moves
+        that; or None."""
+        leaf = self.compiler.shapes.stands_by(node, self.compiler.item_of.get(id(self.interval)))
+        return leaf if leaf is not None and self._reached(N.ReadTarget(leaf, "anchor_box", Node.translation.pid, 0, False), but) else None
 
     # -- what the instant's steps reach
     def _late(self, iv) -> bool:
@@ -1297,9 +1308,9 @@ class _Before:
         self.copies.update(within)
         shapes = self.compiler.__dict__.get("shapes")
         for old, new in pairs if shapes is not None else ():  # and what stands for it where it has become nothing
-            if (first := shapes.copied(old, new, self.copies)) is not None and id(first) not in self.copies \
-                    and self._reached(r := N.ReadTarget(first, "anchor_box", Node.translation.pid, 0, False), None):
-                self._copy(r)
+            shapes.copied(old, new, self.copies)
+            if (leaf := self._stands_by(old)) is not None and id(leaf) not in self.copies:
+                self._copy(N.ReadTarget(leaf, "anchor_box", Node.translation.pid, 0, False))
         self._kept_for(within.values())
         self._holder(top.parent).add(copy)
         for pose in list(core._layout_poses):

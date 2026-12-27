@@ -861,9 +861,10 @@ class RoleBox(ReadTarget):
     role: object = None
     attachment: bool = False
     epoch: int = 0  # how often the script had changed the role's members (`timeline.regroup`) when it was read
+    by: int | None = None  # `_made_seq` of the edit that finds it as it begins
 
     def _key(self):
-        return (*super()._key(), id(self.role), self.attachment, self.epoch)
+        return (*super()._key(), id(self.role), self.attachment, self.epoch, self.by)
 
     @property
     def group(self):
@@ -1330,10 +1331,11 @@ class _View:
             # Running views can serve a concrete edge instead of a read.
             # Only a symbolic, live edge needs a role at compile time.
             value = node.read_box(which, d, captured=c)
-            if not c and is_expr(value) and value.op == X.Op.Read:
-                value = X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False,
+            if is_expr(value) and value.op == X.Op.Read:
+                value = X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, c,
                                        role=role, attachment=getattr(self._vs, "attachment", False),
-                                       epoch=len(vars(role).get("_stood", ()))))
+                                       epoch=len(vars(role).get("_stood", ())),
+                                       by=getattr(self._vs.builder, "_made_seq", None) if c else None))
             return Lin.of(value)
 
         lo = [edge(d) for d in range(3)]
