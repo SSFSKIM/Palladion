@@ -10433,7 +10433,7 @@ def ColumnReadEnd(builder):
 # then turned, then put at its place, in this node's space. What moves a child moves it in every copy alike. A Surface
 # below it may say its BaseColor, Metalness, Roughness, Emission and Opacity by expressions of the row (a Column leaf without a
 # row), and a Shader that surfaces below it alone wear its values: those are each copy's own. One with an Opacity of its own
-# throws no shadow. The columns are those of its table, 0xFFFFFFFF for none.
+# throws a shadow as faint as it is. The columns are those of its table, 0xFFFFFFFF for none.
 class Copies(object):
     __slots__ = ['_tab']
 
