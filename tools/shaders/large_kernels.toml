@@ -1,0 +1,9 @@
+# The kernels over 2.5 MB of SPIR-V (kernel_sizes.py), each with its size in megabytes, rounded up. None is today, and a new one is
+# made smaller, not named here. Where one has to be named for a while:
+#
+#     [[group]]
+#     why = "what makes them so large, and what will make them smaller"
+#     [group.mb]
+#     "pld_view3d_shaders/gather_through csFitted" = 2.61
+#
+# The list only gets shorter: a kernel that grew past its size here fails, and so does one that is under the limit again and still named.
