@@ -64,47 +64,53 @@ void lqFree(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
 }
 groupshared int gHow[512], gMass[512], gLean[1536], gMany[512];
 groupshared uint gTied[384];  // of 16 places along each axis, the first four before the brick's: which no wall parts from the next along x; then y; then z
-bool tied(int3 c, int a) { const uint i = uint(a) * 4096 + uint(c.x + 4) + 16 * uint(c.y + 4) + 256 * uint(c.z + 4); return (gTied[i >> 5] >> (i & 31) & 1) != 0; }
-/// Whether one of the eight places that a particle sees hangs together with a place, from each to the next along one axis after the other.
-bool reached(int3 to_, int3 n0, uint seen) {
-    int best = 99;
-    int3 from = 0;
-    for (int i = 0; i < 8; i++) {
-        const int3 c = n0 + corner(i), d = abs(c - to_);
-        if ((seen >> i & 1) != 0 && all(c >= -4) && all(c <= 11) && d.x + d.y + d.z < best) best = d.x + d.y + d.z, from = c;
-    }
-    if (best == 99) return false;
-    for (int turn = 0; turn < 3; turn++) {
-        int3 c = from;
-        bool whole = true;
-        for (int n = 0; n < best && whole; n++) {
-            int a = turn;
-            if (c[a] == to_[a]) a = (a + 1) % 3;
-            if (c[a] == to_[a]) a = (a + 1) % 3;
-            const int by = to_[a] > c[a] ? 1 : -1;
-            int3 low = c;
-            c[a] += by, low[a] = min(low[a], c[a]);
-            whole = tied(low, a);
+/// Of the 6 x 6 x 6 places round the eight that a particle sees, the first of those at n0 (from the brick's first): which hang together with one that it sees, from each to
+/// the next and never back. A layer's 36 places in a word.
+void hangs(int3 n0, uint seen, out uint64_t s[6]) {
+    uint64_t t[18];
+    for (int z = 0; z < 6; z++) {
+        for (int a = 0; a < 3; a++) {
+            t[6 * a + z] = 0;
+            for (int y = 0; y < 6; y++) {
+                const int3 c = n0 + int3(-2, y - 2, z - 2) + 4;  // among the 16 of each axis
+                if (any(c.yz < 0) || any(c.yz > 15)) continue;
+                const uint row = gTied[a * 128 + (c.y >> 1) + 8 * c.z] >> (16 * (c.y & 1)) & 0xffff;
+                t[6 * a + z] |= uint64_t((c.x < 0 ? row << -c.x : row >> c.x) & 63) << (6 * y);
+            }
         }
-        if (whole) return true;
+        s[z] = 0;
+        for (int i = 0; i < 4 && (z == 2 || z == 3); i++) if ((seen >> (4 * (z - 2) + i) & 1) != 0) s[z] |= uint64_t(1) << (2 + (i & 1) + 6 * (2 + (i >> 1)));
     }
-    return false;
+    const uint64_t left = 0x0c30c30c3ull, right = 0xc30c30c30ull, low = 0xfffull, high = 0xfff000000ull;
+    for (int turn = 0; turn < 2; turn++) {
+        for (int z = 0; z < 6; z++) {
+            uint64_t v = s[z];
+            for (int n = 0; n < 2; n++) v |= ((v & t[z]) << 1 & right) | (v >> 1 & t[z] & left);
+            for (int n = 0; n < 2; n++) v |= ((v & t[6 + z]) << 6 & high) | (v >> 6 & t[6 + z] & low);
+            s[z] = v;
+        }
+        s[4] |= s[3] & t[15], s[5] |= s[4] & t[16], s[1] |= s[2] & t[13], s[0] |= s[1] & t[12];
+    }
 }
 /// A particle to the places of a brick in its reach. `u`: where it is, in places from the brick's first; y: in metres.
 void bring(uint slot, Brick b, float3 y, float3 u) {
     const float R = 1.5 * G.h;
     const int3 lo = max(int3(ceil(u - 3)), 0), hi = min(int3(floor(u + 3)), 7);
     if (any(hi < lo)) return;
-    uint seen = 255;
     int3 n0 = 0;
-    if (b.near != 0) { const Eight eight = about(0, 3, y, b.near, G.steps); seen = eight.seen, n0 = eight.n0 - place(b) * 8; }
+    uint64_t hang[6];
+    const bool wall = b.near != 0 && wallFar(b.near, G.steps, y) < R;
+    if (wall) { const Eight eight = about(0, 3, y, b.near, G.steps); n0 = eight.n0 - place(b) * 8; hangs(n0, eight.seen, hang); }
     for (int z = lo.z; z <= hi.z; z++) for (int w = lo.y; w <= hi.y; w++) for (int v = lo.x; v <= hi.x; v++) {
         const uint to_ = in8(int3(v, w, z));
         const float3 d = (u - float3(v, w, z)) / 3;  // by its reach
         const float g = dot(d, d);
         if (g >= 1 || gHow[to_] == 0) continue;
         // No wall is between them where none is as near to the one as the other is.
-        if (gHow[to_] == 2 && G.solid[slot * 512 + to_] < sqrt(g) * R && !reached(int3(v, w, z), n0, seen)) continue;
+        if (wall && gHow[to_] == 2 && G.solid[slot * 512 + to_] < sqrt(g) * R) {
+            const int3 e = int3(v, w, z) - n0 + 2;
+            if (any(e < 0) || any(e > 5) || (hang[e.z] >> (e.x + 6 * e.y) & 1) == 0) continue;
+        }
         const float m = (1 - g) * (1 - g) * (1 - g) * 65536;
         const int3 by = int3(round(d * m));
         InterlockedAdd(gMass[to_], int(m)), InterlockedAdd(gLean[3 * to_], by.x), InterlockedAdd(gLean[3 * to_ + 1], by.y), InterlockedAdd(gLean[3 * to_ + 2], by.z);
