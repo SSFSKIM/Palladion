@@ -286,6 +286,16 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
   return sizeof f + more;
 }
 
+// csOwn over its list, whose arguments are in the use `sizes` at `at`. In parts, where one ends, in `ends`: its threads take their surfaces
+// in turn, as many threads as trace.slang's opensGroup says.
+void dispatch_own(const RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline, Push& p, A& ends, U sizes, A at) {
+  if (!c.tmpl.cut) return e.dispatchIndirect(pipeline, &p, sizeof p, sizes, at);
+  const std::array<U, 2> part{U(std::min<A>(64 * c.chunk.end, UINT32_MAX)), 1};
+  const A few = std::clamp<A>(512, c.chunk.begin, c.chunk.end);
+  std::memcpy(&ends, part.data(), sizeof ends);
+  e.dispatch(pipeline, &p, sizeof p, U(few - c.chunk.begin + (c.chunk.end - few + 3) / 4));
+}
+
 void record(RecordContext& c) {
   if (c.template_index < kBefore) {
     c.list.fill(c.pass, 0, c.template_index ? kOwnHead : kTileHead, 0);
@@ -341,15 +351,12 @@ void record(RecordContext& c) {
   if (over != Over::Whole) {
     A& to = s.part == Of::Edge ? p.edge : s.part == Of::Seen ? p.seen : p.between;
     if (to) throw std::logic_error("shadows: a pass has no room for where its part begins");
-    auto part = rays::parts::part(c, over);
-    if (c.tmpl.cut && std::string_view(s.entry) == "csOwn") {  // where it ends: its threads take their surfaces in turn, as many threads as trace.slang's opensGroup says
-      part[0] = U(std::min<A>(64 * c.chunk.end, UINT32_MAX));
-      const A few = std::clamp<A>(512, c.chunk.begin, c.chunk.end);
-      std::memcpy(&to, part.data(), sizeof to);
-      e->dispatch(pipeline, &p, sizeof p, U(few - c.chunk.begin + (c.chunk.end - few + 3) / 4));
+    if (std::string_view(s.entry) == "csOwn") {
+      dispatch_own(c, *e, pipeline, p, to, sizes, 4 * (s.over - kList));
       e->end();
       return;
     }
+    const auto part = rays::parts::part(c, over);
     std::memcpy(&to, part.data(), sizeof to);
   }
   const U side = over == Over::List ? 8 : s.over;
@@ -378,10 +385,9 @@ namespace second {
 
 // from_first.slang's.
 struct Push {
-  A frame, own, rest, others, was_others, was_rest;
-  U after, was_room;
-  A light, was_light, k, s, more, was_k, was_more, turn;
-  A copies;
+  A frame, own, rest, others, was_others, was_rest, turn, copies;
+  U first_row, was_room;
+  A light, was_light, k, s, more, was_k, was_more;
 };
 static_assert(sizeof(Push) == 128 && sizeof(Push) == shaders::push::from_first::gFrom::size && sizeof(Push) <= gpu::kPushBytes);
 enum : U { Seen, First, Taken, Scenes, Copied };  // ports
@@ -389,7 +395,7 @@ enum : U { Values, Own, Report, Turn };
 enum : U { Clear, FromFirst, Ask, Say };  // passes
 enum : U { UValues, UOwn, UK, US, UMore, UOthers, ULight, URest, UScene, UWasK = UScene, UWasMore, UWasOthers, UWasLight, UWasRest };
 
-Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   const U scenes = U(nodes[0].inputs.at(Scenes).size());
   const bool copies = !nodes[0].inputs.at(Copied).empty();
   Fragment f;
@@ -414,24 +420,30 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   if (copies) uses.push_back({SlotRef::input(Copied), Read, cs});
   uses.push_back({SlotRef::own(Turn), Write, cs});
   pass("from_first", gpu::PassKind::Compute, std::move(uses));
-  uses = view(cs | gpu::kStageIndirect, ReadWrite);
+  rays::parts::tell(f.passes.back(), pc.device_class, rays::parts::Over::Rows);
+  uses = view(rays::parts::held(pc.device_class) ? cs : cs | gpu::kStageIndirect, ReadWrite);
   uses[UOwn].access = Read;
   if (copies) uses.push_back({SlotRef::input(Copied), Read, cs});
   for (U k = 0; k < scenes; ++k) uses.push_back({SlotRef::input(Scenes, std::int32_t(k)), Read, cs});
   uses.push_back({SlotRef::own(Turn), ReadWrite, cs});
   pass("own", gpu::PassKind::Compute, std::move(uses));
+  rays::parts::tell(f.passes.back(), pc.device_class, rays::parts::Over::List);
   pass("report", gpu::PassKind::Copy, {{SlotRef::own(Own), Read, copy}, {SlotRef::own(Report), Write, copy}});
   f.judged = {{"shadows", {Report}}};
   f.capacities = {"own", "rest"};
   return f;
 }
 
-Sizes sizes(const SizeContext& c) {
+Sizes sizes(const SizeContext& c, const Rays& rays) {
   const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
   const Node& n = *c.nodes[0];
   const A more = moved(scene, n.params[kStep].u, n.params[kFrom].u) ? A(48) * scene.draw_count + 4 * view3d::chunk_draws(view_of(c.frame)).size() : 0;
   Sizes s;
   s.slots = {values_room(n, c.frame) + sizeof(Was) + more, kOwnHead + 8 * own_room(c), kOwnHead, kTileHead};
+  using namespace rays::parts;
+  constexpr A kFound = 8'000;  // of a pixel that looks for its places in the first view: provisional
+  count(s, "shadows.from_first", (c.height + 7) / 8, (c.width + 7) / 8 * 64 * kFound);
+  count(s, "shadows.own", own_room(c) / 64, 64 * (kPixel + rays.own * asked_of(scene, n).lamps.size() * kRay * (some_glass(n) ? 2 : 1)));
   return s;
 }
 
@@ -448,12 +460,12 @@ void record(RecordContext& c) {
     Push p{};
     p.frame = address(UValues), p.own = address(UOwn), p.rest = address(URest), p.others = address(UOthers);
     p.was_others = address(UWasOthers), p.was_rest = address(UWasRest);
-    p.after = U(values_room(n, c.frame));
+    p.first_row = rays::parts::part(c, rays::parts::Over::Rows)[0];
     p.was_room = U(c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + UWasRest].slot].bytes / 4);
     p.light = handle(ULight), p.was_light = handle(UWasLight), p.k = handle(UK), p.s = handle(US), p.more = handle(UMore);
     p.was_k = handle(UWasK), p.was_more = handle(UWasMore), p.turn = address(U(c.uses.size() - 1));
     if (copies) p.copies = address(U(c.uses.size()) - 2);
-    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    rays::parts::dispatch(c, *e, c.pipelines[0], &p, sizeof p, rays::parts::Over::Rows, (c.width + 7) / 8, (c.height + 7) / 8);
   } else {
     shadows::Push p{};  // no `spare`: nothing is shared after these rays
     p.frame = address(UValues), p.own = address(UOwn), p.rest = address(URest), p.others = address(UOthers);
@@ -462,7 +474,7 @@ void record(RecordContext& c) {
     const U scenes = U(n.inputs.at(Scenes).size());
     if (scenes) p.scene = handle(UScene + copies), p.glass = handle(UScene + copies + scenes - 1);
     p.tiles = address(U(c.uses.size() - 1));
-    e->dispatchIndirect(c.pipelines[1 + variant(n)], &p, sizeof p, c.uses[UOwn][0], 0);
+    dispatch_own(c, *e, c.pipelines[1 + variant(n)], p, p.seen, c.uses[UOwn][0], 0);
   }
   e->end();
 }
@@ -706,7 +718,7 @@ void register_shadows(Registry& r) {
     Implementation again;
     again.kind = kLampSharesFromFirst;
     again.id = group_of(asked);
-    again.classes = {gpu::DeviceClass::VulkanCore};
+    again.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
     again.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
     again.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {kLampSharesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
     auto& y = again.exec;
@@ -719,13 +731,15 @@ void register_shadows(Registry& r) {
     y.cpu = [asked](const CpuContext& c) {
       const Node& n = *c.nodes[0];
       const A after = upload(c, asked, n.inputs.at(second::Scenes).size(), second::Own, second::Copied);
+      const U where = U(after);
+      std::memcpy(c.stream[0].data() + offsetof(Frame, point) + offsetof(CastPoint, pad), &where, sizeof where);
       const auto& d = *regions::FrameContext::from(c.frame).description;
       const auto& view = view_of(c.frame);
       const U step = n.params[kStep].u, from = n.params[kFrom].u;
       const auto camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(from, d.view->steps.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
       put_was(camera, *d.scene3, step, from, moved(*d.scene3, step, from) ? view3d::chunk_draws(view) : std::vector<U>{}, copies_of(n, c.frame, view, second::Copied), c.stream[0].data() + after);
     };
-    y.sizes = second::sizes, y.record = second::record, y.judge = judge;
+    y.sizes = [asked](const SizeContext& c) { return second::sizes(c, asked); }, y.record = second::record, y.judge = judge;
     require(r.add_implementation(std::move(again), &error));
   }
   register_placed(r);
@@ -754,9 +768,8 @@ void register_shadows(Registry& r) {
   register_many(r);
   register_clouds(r);
   const std::string first = group_of(kRays[0]);
-  // A second view's is Vulkan's alone, as the shutter of two views is.
-  for (const char* kind : {kLampSharesKind, kLampSharesFromFirst}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {first}, &error));
-  require(r.prefer(kLampSharesKind, gpu::DeviceClass::AppleTile, {first}, &error));
+  for (const char* kind : {kLampSharesKind, kLampSharesFromFirst})
+    for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) require(r.prefer(kind, cls, {first}, &error));
 }
 
 }  // namespace palladion::render::shadows
