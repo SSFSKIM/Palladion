@@ -1799,24 +1799,23 @@ TEST(Ahead, AnEditThatTakesOneOverMayBeCancelled) {
   ASSERT_TRUE(r.ok) << r.violation;
   expectClosed(r, true);
 }
-// ahead/early: what is made ahead is read before the verdict on it, and that falls: it overflowed (one), or what it was made of
-// did (chain), or its attempt is cancelled at any point (cancel). Whoever read it is drawn again, whoever waits for it isn't
+// ahead/early: what is made ahead is read before the verdict on it, and that falls: it overflowed (one; alone: with a single
+// frame to read it), or what it was made of did (chain), or its attempt is cancelled at any point (cancel). Whoever read it is drawn again, whoever waits for it isn't
 // left waiting, and no frame that didn't read it is touched.
 WorldConfig aheadEarly(const std::string& what) {
-  WorldConfig w = what == "chain" ? aheadChain("two", 6) : aheadOfAll("", 2, 6);
+  WorldConfig w = what == "chain" ? aheadChain("two", 6) : aheadOfAll("", what == "alone" ? 1 : 2, 6);
   w.name = "ahead/early/" + what;
-  w.maxStates = longRun() ? w.maxStates : std::min<std::uint64_t>(w.maxStates, 1'000'000);
   if (what == "cancel") w.cancels = 1;
   else w.products[kK] = UnitPlan{1, 1, 1, true, 2};
   w.core.standsAfter = 0;
   w.core.retryLimit = 1;
-  return w;
+  return what == "alone" ? w : longWorld(w);
 }
 TEST(Ahead, IsReadEarlyAndItsVerdictFalls) {
-  for (const std::string what : {"one", "chain", "cancel"}) {
+  for (const std::string what : {"alone", "one", "chain", "cancel"}) {
     const Result r = run(aheadEarly(what));
     ASSERT_TRUE(r.ok) << r.violation;
-    expectComplete(r);
+    expectClosed(r, what != "alone");
     EXPECT_GT(r.witness.earlyReads, 0u) << what;
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"}) << what;
   }
