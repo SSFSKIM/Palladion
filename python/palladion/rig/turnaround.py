@@ -42,7 +42,8 @@ from .points import Place
 from .reads import Pair, held, hold, place_of, write
 from .skeleton import SIDES, _list
 from .spring import Spring
-from .twins import back, onto, pairs
+from .twins import back, large, onto, pairs
+from .uncovers import drawn, uncovers
 from .view import Beside, Kept, Own, View, from_there
 
 #: How far from its view a drawing holds, in radians: so far a gaze takes the head round past the last one.
@@ -565,18 +566,32 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
                     out[k == i][how] = goes, _ = returning(lies[k][how], skins, head, way, about, hidden), ((False, how), (False, on[0]), (True, on[1]))
                     if not whole:
                         back([(lies[k][how], h, shape) for h, shape, *_ in seen[k].view._as.art[how]], goes, skins, head, way)
+    puts: dict = {}
     for what in (w for w in ("head", "hair") if founds[w] is not None):
         edges = [founds[w] for w in (("head",) if what == "head" else ("head", "hair")) if founds[w] is not None]
         for k, other, way in ((i, j, 1), (j, i, -1)):
-            for n, (own, its) in twins[k][what].items():
+            for n, (own, its, _) in twins[k][what].items():
                 how, nth, (lie, *_) = paths[k][what][n]
                 goes, ((_, there),) = out[k == i][how]
-                goes.put(nth, lie, lies[other][there], *own.onto(its))
+                by = nth, lie, lies[other][there], *own.onto(its)
+                goes.put(*by)
+                puts[k, (how, nth)] = goes, *by
             for n, by in onto([p for *_, p in paths[k][what]], twins[k][what], founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]), what == "hair").items():
                 how, nth, _ = paths[k][what][n]
                 out[k == i][how][0].alone[nth] = by
                 if what == "hair":
                     out[k == i][how][0].goes.add(nth)
+    # What lies behind the cheek in the one and before it in the other comes out from behind it.
+    if both := [((i, paths[i][what][n][:2]), (j, paths[j][what][m][:2])) for what, them in twins[i].items() for n, (*_, m) in them.items()]:
+        alike, order = {key: n for n, pair in enumerate(both) for key in pair}, {i: [], j: []}
+        for k in (i, j):
+            for how, p in shown[k]:
+                art, (goes, *_) = seen[k].view._as.art[how], out[k == i].get(how, (None,))
+                nth = next(n for n, (h, *_) in enumerate(art) if h is p.h)
+                if goes is None or nth not in goes.goes:  # it is gone there
+                    under = nth < large([(None, h, shape) for h, shape, *_ in art])
+                    order[k].append(((how, nth), drawn(p.h, p.shape, lies[k][how], alike.get((k, (how, nth)), _part(how)), goes, under, nth)))
+        uncovers(order, both, puts)
     return out, max((founds[w].apart[0] for w in ("head", "hair") if founds[w] is not None), default=0.0)
 
 
