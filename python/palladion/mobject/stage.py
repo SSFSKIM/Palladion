@@ -10,8 +10,8 @@ from palladion.core import Node
 from palladion.core.nodes import Space
 
 from . import at_line
-from .handle import Mobject, family_nodes
-from .membership import _OWNER
+from .handle import Mobject
+from .membership import _OWNER, everything
 from .owner import Owner
 
 _ANY = [False]  # whether this process has a stage: a scene of none pays nothing
@@ -63,7 +63,7 @@ class Stage(Owner):
     def add(self, *mobjects) -> Stage:
         at_line.stop(self)
         for m in mobjects:
-            if isinstance(m, Stage) or isinstance(m, Mobject) and any(isinstance(x, Stage) for x in m.get_family()):
+            if isinstance(m, Stage) or isinstance(m, Mobject) and any(isinstance(x, Stage) for x in everything([m])):
                 raise ValueError(f"{self!r}: a stage stands beside the scene, on no other: show {m!r} there by a view of it, "
                                  "`cell.add(P.View(other))`")
         return super().add(*mobjects)
@@ -130,7 +130,8 @@ def of(m) -> Stage | None:
         return m
     if isinstance(m, Node):
         return getattr(m, _OWNER, None)
-    for n in family_nodes([m], "P.Stage"):
+    for x in everything([m]):
+        n = (x._equation if vars(x).get("_lazy") else x).node  # a part stands where its equation does
         while n is not None:
             if isinstance(owner := getattr(n, _OWNER, None), Stage):
                 return owner
