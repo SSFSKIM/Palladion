@@ -455,20 +455,90 @@ std::string examined_paint(const Kernel& k, const std::string& values, const std
   return s + ");\n    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at, pldPush.pldPoint[" + std::to_string(std::uint32_t(kPaintSeed)) + "]);\n}\n";
 }
 
-/// And the picture of it.
+/// And the picture of it. A pixel is asked at four places, a group of eight by eight pixels at once, and where their answers part, or lie off
+/// the line between those of the pixels beside it, at twelve more, which all threads of the group share among them: `at` is where, `finer` how
+/// much of the pixel's side a place stands for. The answers go through shared memory, so that nothing but the author's code is alive while it
+/// runs. A type that draws its own edges, and one too dear for sixteen looks (pushed with `first`), is asked in the middle alone.
 std::string shipped_paint(const Kernel& k, const std::string& values, const std::string& pushed, const std::string& fill) {
   return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n"
          "struct PldPush { float4 turn; float4 from; float4 boxTurn; uint width; uint rows; uint first; uint seed; PldValues* pldValues; " + pushed + "uint2* output; };\n"
          "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
+         "static const bool kPldEdges = (" + k.type_name + "::reads & kAskedOnce) == 0u;\n"
+         // Of the sixteen the four that a line a quarter of a pixel wide can't pass between, and then the others: quarters of the pixel and
+         // where in it, 16ths from its corner, two bytes each.
+         "static const uint kPldPlaces[16] = { 0x0206u, 0x060eu, 0x0a02u, 0x0e0au,\n"
+         "                                     0x0301u, 0x0109u, 0x000du, 0x0702u, 0x0506u, 0x040au, 0x0b05u, 0x0909u, 0x080eu, 0x0f01u, 0x0d05u, 0x0c0du };\n"
+         "groupshared uint2 gPldAsked[256];\n"
+         "groupshared uint4 gPldSum[64];\n"
+         "groupshared uint gPldParts[64];\n"
+         "groupshared uint gPldList[64];\n"
+         "groupshared Atomic<uint> gPldCount;\n"
+         "uint4 pldWide(uint2 v) { return uint4(v.x & 0xffffu, v.x >> 16, v.y & 0xffffu, v.y >> 16); }\n"
+         "uint pldMost(int4 v) { v = abs(v); return uint(max(max(v.x, v.y), max(v.z, v.w))); }\n"
          "[shader(\"compute\")] [numthreads(8, 8, 1)]\n"
-         "void " + kEntry + "(uint3 t : SV_DispatchThreadID) {\n"
-         "    if (t.x >= pldPush.width || t.y >= pldPush.rows) return;\n"
-         "    const uint2 xy = uint2(t.x, pldPush.first + t.y);\n"
+         "void " + kEntry + "(uint3 t : SV_DispatchThreadID, uint3 pldIn : SV_GroupThreadID, uint pldThread : SV_GroupIndex) {\n"
+         "    const uint pldRow = pldPush.first & 0x7fffffffu;\n"
+         "    const bool pldEdges = kPldEdges && (pldPush.first >> 31) == 0u, pldShown = t.x < pldPush.width && t.y < pldPush.rows;\n"
          "    const float4 a = pldPush.turn, b = pldPush.boxTurn, from = pldPush.from;\n"
          "    " + k.type_name + ".Params p;\n" + k.asked + fill +
-         "    const PaintPoint at = PaintPoint(a.xy * float(xy.x) + a.zw * float(xy.y) + from.xy, a.xy, a.zw, b.xy * float(xy.x) + b.zw * float(xy.y) + from.zw, b.xy, b.zw);\n"
-         "    const uint4 v = uint4(saturate(" + k.type_name + "::eval(p, at, pldPush.seed)) * 65535.0 + 0.5);\n"
-         "    pldPush.output[xy.y * pldPush.width + xy.x] = uint2(v.x | v.y << 16, v.z | v.w << 16);\n"
+         "    uint pldRounds = 1u, pldMine = ~0u, pldTotal = 0u;\n"
+         "    if (pldThread == 0u) gPldCount.store(0u);\n"
+         "    uint4 pldSum = 0u;\n"
+         "    for (uint pldRound = 0u; pldRound < pldRounds && pldRound < 4u; ++pldRound) {\n"
+         "        for (uint pldK = 0u; pldK < (pldEdges ? 4u : 1u); ++pldK) {\n"
+         "            uint pldOf = pldThread, pldPlace = pldK;\n"
+         "            const uint pldAsk = 256u * (pldRound - 1u) + 4u * pldThread + pldK;\n"
+         "            if (pldRound != 0u) {\n"
+         "                if (pldAsk >= pldTotal) break;\n"
+         "                pldOf = gPldList[pldAsk / 12u], pldPlace = 4u + pldAsk % 12u;\n"
+         "            } else if (!pldShown) break;\n"
+         "            const uint2 xy = uint2(t.x, pldRow + t.y) - pldIn.xy + uint2(pldOf & 7u, pldOf >> 3);\n"
+         "            const float finer = !pldEdges ? 1.0 : pldRound == 0u ? 0.5 : 0.25;\n"
+         "            const float2 at_ = float2(xy) + (pldEdges ? (float2(kPldPlaces[pldPlace] >> 8, kPldPlaces[pldPlace] & 255u) - 8.0) / 16.0 : float2(0.0));\n"
+         "            PaintPoint at = PaintPoint(a.xy * at_.x + a.zw * at_.y + from.xy, a.xy * finer, a.zw * finer, b.xy * at_.x + b.zw * at_.y + from.zw, b.xy * finer, b.zw * finer);\n"
+         "            at.steps = 1.0 / finer;\n"
+         "            const uint4 v = uint4(saturate(" + k.type_name + "::eval(p, at, pldPush.seed)) * 65535.0 + 0.5);\n"
+         "            gPldAsked[4u * pldThread + pldK] = uint2(v.x | v.y << 16, v.z | v.w << 16);\n"
+         "        }\n"
+         "        if (!pldEdges) break;\n"
+         "        GroupMemoryBarrierWithGroupSync();\n"
+         "        if (pldRound == 0u) {\n"
+         "            uint4 least = 65535u, greatest = 0u;\n"
+         "            if (pldShown) [ForceUnroll] for (uint n = 0u; n < 4u; ++n) {\n"
+         "                const uint4 v = pldWide(gPldAsked[4u * pldThread + n]);\n"
+         "                pldSum += v, least = min(least, v), greatest = max(greatest, v);\n"
+         "            }\n"
+         "            gPldSum[pldThread] = pldSum;\n"
+         "            GroupMemoryBarrierWithGroupSync();\n"
+         "            bool pldParts = pldShown && pldMost(int4(greatest) - int4(least)) > 8u * 257u;\n"
+         "            [ForceUnroll] for (uint way = 0u; way < 2u; ++way) {\n"
+         "                const uint one = way == 0u ? 1u : 8u, x = way == 0u ? pldIn.x : pldIn.y;\n"
+         "                const bool last = way == 0u ? t.x + 1u >= pldPush.width : t.y + 1u >= pldPush.rows;\n"
+         "                if (!pldShown || pldParts) continue;\n"
+         "                const uint from_ = x == 0u ? pldThread + one : x == 7u || last ? pldThread - one : pldThread;\n"
+         "                const bool there = x == 0u ? (way == 0u ? t.x + 2u < pldPush.width : t.y + 2u < pldPush.rows) : x > 1u || !last;\n"
+         "                if (!there) continue;\n"
+         "                const int4 bent = int4(gPldSum[from_ - one]) + int4(gPldSum[from_ + one]) - 2 * int4(gPldSum[from_]);\n"
+         "                pldParts = pldMost(bent) > 2u * 4u * 4u * 257u;\n"
+         "            }\n"
+         "            if (pldParts) pldMine = gPldCount.add(1u), gPldList[pldMine] = pldThread;\n"
+         "            GroupMemoryBarrierWithGroupSync();\n"
+         "            pldTotal = 12u * gPldCount.load(), pldRounds = 1u + (pldTotal + 255u) / 256u;\n"
+         "        } else if (pldMine != ~0u) {\n"
+         "            const uint low = 256u * (pldRound - 1u);\n"
+         "            for (uint n = 12u * pldMine; n < 12u * pldMine + 12u; ++n)\n"
+         "                if (n >= low && n < low + 256u) pldSum += pldWide(gPldAsked[n - low]);\n"
+         "        }\n"
+         "        GroupMemoryBarrierWithGroupSync();\n"
+         "    }\n"
+         "    if (!pldShown) return;\n"
+         "    uint2 pldAnswer = gPldAsked[4u * pldThread];\n"
+         "    if (pldEdges) {\n"
+         "        const uint many = pldMine != ~0u ? 16u : 4u;\n"
+         "        const uint4 v = (pldSum + many / 2u) / many;\n"
+         "        pldAnswer = uint2(v.x | v.y << 16, v.z | v.w << 16);\n"
+         "    }\n"
+         "    pldPush.output[(pldRow + t.y) * pldPush.width + t.x] = pldAnswer;\n"
          "}\n";
 }
 
@@ -560,7 +630,7 @@ Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool re
 const char* kernel_name(Point p, Format f, bool repeats) {
   if (p == kMaterial) return surface_kernel();  // found_points.slang's and material_points.slang's layout
   if (p == kPainted) return painted_kernel();
-  if (p == kPaint) return "paint.v1";
+  if (p == kPaint) return "paint.v2";
   if (p == kAlongRay) return "along_ray.v1";
   if (p == kMatter) return kAskers[0].kernel();
   if (repeats) return p != kDataTexel ? "frame_passes" : f <= kHalf4 ? "data_passes.half" : "data_passes";

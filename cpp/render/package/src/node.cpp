@@ -336,8 +336,18 @@ Fragment plan_paint(std::span<const NodeShape> shapes, const PlanContext& pc) {
   f.passes.push_back(std::move(p));
   return f;
 }
+/// Whether a paint is asked at up to sixteen places of a pixel (shaderc's shipped_paint): not one that draws its own edges, nor one so dear
+/// that the thinnest strip of a wide picture would last a tenth of a second so. It hangs on the shader alone, so that a picture's size doesn't
+/// change how its edges look.
+constexpr std::uint64_t kPlaces = 16, kPaintAcross = 4096;
+bool asked_often(const Shader& shader) {
+  const std::uint64_t each = shader.row->operations() * operation_price(gpu::DeviceClass::AppleTile).value() + shader.row->texture_reads() * read_price().value();
+  return !(shader.row->reads() & eval::kAskedOnce) && each < 100'000'000'000'000 / (kPlaces * kFinest * kPaintAcross);
+}
 std::vector<Count> paint_counts(const Shader& shader, std::array<std::uint32_t, 2> size) {
   auto all = counts(shader, nullptr, size[0], size[1]);
+  if (asked_often(shader))
+    for (std::size_t k : {1, 2}) all[k].total *= 6, *all[k].worst *= kPlaces;  // four, and the rest along the edges
   const std::uint64_t row = 32 * std::uint64_t(size[0]);
   all[1].total += row * size[1], *all[1].worst += row;
   return all;
@@ -395,7 +405,7 @@ void record_paint(RecordContext& c, const Impl& im) {
   std::memcpy(&push[0], node.params[kTurn].f.data(), 16);
   std::memcpy(&push[4], node.params[kFrom].f.data(), 16);
   std::memcpy(&push[8], node.params[kBoxTurn].f.data(), 16);
-  push[12] = width, push[13] = rows, push[14] = first, push[15] = call.of->seed;
+  push[12] = width, push[13] = rows, push[14] = first | (asked_often(shader) ? 0 : 1u << 31), push[15] = call.of->seed;
   std::size_t at = 16;
   const auto put = [&](std::uint64_t v) {
     if (at + 2 > push.size()) throw std::logic_error("package shaders: a paint's pushed block past its room");
