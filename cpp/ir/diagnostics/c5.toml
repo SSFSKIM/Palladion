@@ -47,8 +47,8 @@ fix = "Where it should light what stands around it, have a lamp or the sky throw
 
 [SHADER_NOT_SENT_ON]
 severity = "info"
-summary = "The light that a surface sends on to what stands round it is measured as the film is built, and there what its shader draws can't be asked: it reads what another shader makes in several passes or over a grid, or a row of its Copies gives its numbers. Then it sends light on as bright as its own color= is, and without a colour. The surface itself is drawn as the shader says."
-fix = "Nothing, where what stands round it needs no colour of it. Else give the surface a color= as bright as what the shader draws on the whole, or have what the shader reads made in one pass."
+summary = "The light that a surface sends on to what stands round it is measured as the film is built, and there what its shader draws can't be asked: it reads what another shader makes in passes of more than 4 million texels in all, or rows of its Copies give its numbers, or it ends in a fault. Then it sends light on as bright as its own color= is, and without a colour. The surface itself is drawn as the shader says."
+fix = "Nothing, where what stands round it needs no colour of it. Else give the surface a color= as bright as what the shader draws on the whole, or have what the shader reads made in fewer passes or smaller."
 
 [SHADER_LOOKS_NOT_DRAWN]
 severity = "warning"

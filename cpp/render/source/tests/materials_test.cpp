@@ -522,7 +522,7 @@ struct Marble : IMatter {
   const auto all = opens->of(*evaluator);
   ASSERT_TRUE(all);
   const auto says = all->says(shader, [&](U v, U k) { return now.nodes[v][P::ShaderElement][k]; });
-  ASSERT_TRUE(says);
+  ASSERT_TRUE(says && says->opens());
   std::vector<float> colors;
   for (U y = 0; y < kHigh; ++y)
     for (U x = 0; x < kWide; ++x) {

@@ -12,9 +12,9 @@
 
 namespace palladion::scene {
 
-/// The code that is run at one place (wire.fbs Compiled.examined), of a source by its hash in the package and a type of it; empty where
-/// there is none.
-using ExaminedCode = std::function<std::span<const std::uint8_t>(const ir::Hash& source, std::string_view type, schema::ShaderPoint point)>;
+/// The code that is run at one place (wire.fbs Compiled.examined), of a source by its hash in the package and a type of it, and of a
+/// DataTexel whether for texels of 32 bits (`full`) or fewer; empty where there is none.
+using ExaminedCode = std::function<std::span<const std::uint8_t>(const ir::Hash& source, std::string_view type, schema::ShaderPoint point, bool full)>;
 std::unique_ptr<const eval::OpensShaderSays> shader_says(ExaminedCode examined);
 
 }  // namespace palladion::scene

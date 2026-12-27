@@ -673,7 +673,7 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, const LightOption
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
   const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = options.kept, .threads = options.threads, .blobs = options.blobs, .says = options.says});
   if (!sent) return false;
-  if (sent->places.empty()) return true;
+  if (eval::sends_nothing(*package->package(), *sent)) return true;
   auto out = std::make_unique<schema::SentLightT>();
   for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));
   out->reaches = sent->reaches, out->near = sent->near, out->frames = sent->frames;

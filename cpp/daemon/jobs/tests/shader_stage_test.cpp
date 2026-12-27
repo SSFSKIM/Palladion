@@ -726,7 +726,17 @@ TEST(ShaderStage, ABodySendsOnWhatItIsMadeOf) {
     std::array<double, 3> glow{};              // of the skin
     bool carved = false;                     // the skin is made of it, and nothing is cut
     bool dark = false;                       // no lamp nor sky
+    bool changes = false;                    // the glow that is stated goes on to another
+    bool heavy = false;                      // its shader reads what one makes in passes too large to ask
   };
+  static const std::string kLarge = R"(import palladion.shader;
+struct Large : IDataPasses {
+    struct Params { float x; };
+    typealias Texel = float;
+    static int passes(Params p, int2 extent) { return 2; }
+    static float eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float> before, uint seed) { return p.x; }
+};
+)";
   const auto numbers = [](const Of& of) {
     et::Package s;
     s.base(s.camera(), P::Translation, et::constant({0, 0, 9}));
@@ -744,9 +754,16 @@ TEST(ShaderStage, ABodySendsOnWhatItIsMadeOf) {
     block({1.4, -1.5, 0}, {1.6, 1.5, 2.5}, {.7, .7, .7});  // which the cut faces
     const auto solid = block({-1, -1, 0}, {of.carved ? .2 : 1, 1, 2}, of.color);
     S::SurfaceT& surface = *s.pkg->composition->nodes[solid]->kind.AsSurface();
-    s.base(solid, P::Emission, et::constant({of.glow[0], of.glow[1], of.glow[2]}));
+    if (of.changes) s.tween(solid, P::Emission, s.frames(2), et::constant({0, 0, 0}), et::constant({0, 1, 0}));
+    else if (!of.dark) s.base(solid, P::Emission, et::constant({of.glow[0], of.glow[1], of.glow[2]}));
     std::uint32_t shader = 0;
-    if (!of.says.empty()) shader = s.shader(At::Matter, "In", "import palladion.shader;\nstruct In : IMatter {\n    struct Params { float x; };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        " + of.says + "\n    }\n};\n"), s.shader_value(shader, "x", {1});
+    if (!of.says.empty()) shader = s.shader(At::Matter, "In", kLarge + "struct In : IMatter {\n    struct Params { float x;" + (of.heavy ? " Tex2D large;" : "") + " };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        " + of.says + "\n    }\n};\n"), s.shader_value(shader, "x", {1});
+    if (of.heavy) {
+      const std::uint32_t large = s.shader(At::DataTexel, "Large", kLarge);
+      s.shader_of(large).width = s.shader_of(large).height = 2048;
+      s.shader_value(large, "x", {1});
+      s.shader_texture(shader, "large", {}, large);
+    }
     if (of.carved) {
       if (!of.says.empty()) s.pkg->composition->nodes[solid]->kind.AsSurface()->shader = shader;
     } else {
@@ -769,7 +786,7 @@ TEST(ShaderStage, ABodySendsOnWhatItIsMadeOf) {
       }
     }
     if (!of.dark) s.base(s.light(0, S::LightKind::Sky), P::Illuminance, et::constant({1}));
-    s.t().root = s.frames(1);
+    s.t().root = s.frames(of.changes ? 2 : 1);
     ir::Diagnostics d;
     const auto b = [&] {
       jobs::BuildOptions o;
@@ -804,6 +821,11 @@ TEST(ShaderStage, ABodySendsOnWhatItIsMadeOf) {
     // Where there is no other light, too; and nothing is measured where nothing shines.
     EXPECT_FALSE(numbers({.says = shines, .carved = carved, .dark = true}).empty()) << carved;
     EXPECT_TRUE(numbers({.says = blue, .carved = carved, .dark = true}).empty()) << carved;
+    EXPECT_FALSE(numbers({.says = "Matter m;\n        if (at.place.z > 1.0) m.light = float3(2.0, 0.0, 0.0);\n        return m;", .carved = carved, .dark = true}).empty()) << carved;
+    // One that can't be asked sends as much as its own colour, and none of it.
+    const double grey = .2126 * .9 + .7152 * .4 + .0722 * .05;
+    EXPECT_LT(apart(numbers({.says = "return Matter(p.large.Load(int3(0, 0, 0)).x * float3(0.0, 0.0, 1.0));", .carved = carved, .heavy = true}),
+                    carved ? numbers({.color = {grey, grey, grey}, .carved = true}) : numbers({.says = "return Matter(float3(" + std::to_string(grey) + "));"})), 5e-3) << carved;
     // Where it says one colour and where another: the place counts, which every wall round it has its own of.
     const auto low = numbers({.says = "return at.place.z < 1.0 ? Matter(float3(0.0, 0.0, 1.0)) : Matter(float3(1.0, 0.0, 0.0));", .carved = carved});
     EXPECT_GT(apart(low, numbers({.says = blue, .carved = carved})), .01) << carved;
@@ -812,6 +834,17 @@ TEST(ShaderStage, ABodySendsOnWhatItIsMadeOf) {
     const auto deep = numbers({.says = "return at.depth < 0.02 ? Matter(float3(0.0, 0.0, 1.0)) : Matter(float3(1.0, 0.0, 0.0));", .carved = carved});
     EXPECT_GT(apart(deep, numbers({.says = carved ? "return Matter(float3(0.0, 1.0, 0.0));" : blue, .carved = carved})), .01) << carved;
     EXPECT_GT(apart(numbers({.says = shines, .carved = carved}), plain), .1) << carved;
+    // The skin is at a depth of 0, though a cell of it isn't; and what the shader says stays as it is where the glow that it takes the place of changes.
+    if (carved) {
+      const auto lit = numbers({.says = shines, .carved = true});
+      EXPECT_LT(apart(numbers({.says = "Matter m;\n        m.light = at.depth <= 0.0 ? float3(2.0, 0.0, 0.0) : float3(0.0, 0.0, 0.0);\n        return m;", .carved = true}), lit), 1e-6);
+      const auto all = [](const std::vector<float>& v) {
+        double sum = 0;
+        for (const float x : v) sum += std::abs(double(x));
+        return sum;
+      };
+      EXPECT_NEAR(all(numbers({.says = shines, .carved = true, .changes = true})) / all(lit), 1, .05);  // measured by other rays
+    }
     // It is asked for light as one is that states so much, and not only met by chance: the same rays find the same.
     if (carved) EXPECT_LT(apart(numbers({.says = shines, .carved = true}), numbers({.glow = {2, 0, 0}, .carved = true})), 2e-3);
     EXPECT_EQ(low, numbers({.says = "return at.place.z < 1.0 ? Matter(float3(0.0, 0.0, 1.0)) : Matter(float3(1.0, 0.0, 0.0));", .carved = carved}));
@@ -836,7 +869,8 @@ void told(et::Package& s, std::uint32_t shader, const std::function<void(const e
   ASSERT_TRUE(opens);
   const auto all = opens->of(*scene);
   ASSERT_TRUE(all);
-  with(all->says(shader, [&](std::uint32_t v, std::uint32_t k) { return now.nodes[v][P::ShaderElement][k]; }).get());
+  const auto says = all->says(shader, [&](std::uint32_t v, std::uint32_t k) { return now.nodes[v][P::ShaderElement][k]; });
+  with(says && says->opens() ? says.get() : nullptr);
 }
 
 // What a surface's material says at a point, with all that it reads: a picture and its smaller copies, what another shader makes, a table,
@@ -897,6 +931,47 @@ struct Tiles : ISurfaceMaterial {
     // One that answers to the light is not asked; nor is this one a Matter.
     EXPECT_FALSE(says->inside({}, 0, 0).color);
   });
+}
+
+// One type that makes a texture of 16 bits a number and another of 32: each is told as its own holds it, whichever comes first.
+TEST(ShaderStage, ATextureIsToldInItsOwnPrecision) {
+  const std::string text = R"(import palladion.shader;
+struct Third : IDataTexel {
+    struct Params { float of; };
+    typealias Texel = float;
+    static float eval(Params p, uint2 xy, uint2 extent, uint seed) { return p.of / 3.0; }
+};
+struct Two : IMatter {
+    struct Params { Tex2D coarse, fine; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        Matter m = Matter(float3(0.5));
+        m.light = float3(p.coarse.Load(int3(0, 0, 0)).x);
+        if (at.place.x > 0.5) m.light = float3(p.fine.Load(int3(0, 0, 0)).x);
+        return m;
+    }
+};
+)";
+  for (const bool fine_first : {false, true}) {
+    et::Package s;
+    s.camera();
+    std::array<std::uint32_t, 2> made{};
+    for (const bool fine : {fine_first, !fine_first}) {
+      const std::uint32_t m = made[fine] = s.shader(At::DataTexel, "Third", text);
+      s.shader_of(m).format = fine ? S::TexelFormat::Float : S::TexelFormat::Half;
+      s.shader_value(m, "of", {1});
+    }
+    const std::uint32_t shader = s.shader(At::Matter, "Two", text), thing = s.surface(0, s.b.param(0), s.b.param(1), s.b.param(0) * 0.0, 5);
+    s.shader_texture(shader, "coarse", {}, made[0]), s.shader_texture(shader, "fine", {}, made[1]);
+    s.pkg->composition->nodes[thing]->kind.AsSurface()->shader = shader;
+    s.pkg->composition->nodes[thing]->domain = S::RadiometricDomain::SceneReferred;
+    told(s, shader, [&](const ev::ShaderSays* says) {
+      ASSERT_TRUE(says);
+      const auto coarse = says->inside({0, 0, 0}, 0, 0).light, fine = says->inside({1, 0, 0}, 0, 0).light;
+      ASSERT_TRUE(coarse && fine);
+      EXPECT_NEAR((*coarse)[1], 0.333251953125f, 3e-6f) << fine_first;
+      EXPECT_NEAR((*fine)[1], 1 / 3.f, 3e-6f) << fine_first;
+    });
+  }
 }
 
 // Numbers on a grid that another shader makes, in one pass and in several, each reading the one before: held between what the grid

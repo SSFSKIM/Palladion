@@ -7,6 +7,7 @@
 #include <mutex>
 #include <optional>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -198,7 +199,12 @@ shaderc::RunTexture texture_of(shaderc::RunTexture made, const MadeField& field)
 
 class Says final : public eval::ShaderSays {
  public:
-  Says(std::shared_ptr<const shaderc::Asked> asked, float seconds, bool matter) : asked_(std::move(asked)), seconds_(seconds), matter_(matter) {}
+  using Open = std::function<std::pair<std::shared_ptr<const shaderc::Asked>, float>()>;
+  Says(Open open, bool matter) : open_(std::move(open)), matter_(matter) {}
+  bool opens() const override {
+    std::call_once(once_, [&] { std::tie(asked_, seconds_) = open_(); });
+    return asked_ != nullptr;
+  }
   Sent inside(const std::array<float, 3>& place, float width, float depth) const override {
     const auto o = matter_ ? asked_->inside({place, width, seconds_, depth}) : std::nullopt;
     return o ? Sent{o->color, o->light} : Sent{};
@@ -229,8 +235,10 @@ class Says final : public eval::ShaderSays {
   }
 
  private:
-  const std::shared_ptr<const shaderc::Asked> asked_;
-  const float seconds_;
+  const Open open_;
+  mutable std::once_flag once_;
+  mutable std::shared_ptr<const shaderc::Asked> asked_;
+  mutable float seconds_ = 0;
   const bool matter_;
 };
 
@@ -246,21 +254,21 @@ class OfScene final : public eval::SceneSays {
     const auto call = detail::material_at(plan_, shader, [&](std::uint32_t value, S::PropertyId, std::uint32_t component) { return given(value, component); });
     if (!call->finite) return nullptr;
     const std::lock_guard hold(lock_);
-    const auto [had, fresh] = said_.try_emplace(call->hash);
-    if (fresh) had->second = asked(*call);
-    return had->second;
+    auto& had = said_[call->hash];
+    if (!had) {
+      had = std::make_shared<Says>([this, call] { return asked(*call); }, point == S::ShaderPoint::Matter);
+      had->hash = call->hash, had->reads_depth = call->reads_depth, had->uses_base = call->uses_base;
+    }
+    return had;
   }
 
  private:
-  std::shared_ptr<const eval::ShaderSays> asked(const ShaderCall& call) const {
+  std::pair<std::shared_ptr<const shaderc::Asked>, float> asked(const ShaderCall& call) const {
+    const std::lock_guard hold(opening_);
     auto g = kernel(call);
-    if (!g) return nullptr;
+    if (!g) return {};
     const auto of = call.point == S::ShaderPoint::Matter ? &shaderc::Asked::matter : &shaderc::Asked::surface;
-    auto code = of(g->code, std::move(g->words), std::move(g->with));
-    if (!code) return nullptr;
-    auto out = std::make_shared<Says>(std::move(code), g->seconds, call.point == S::ShaderPoint::Matter);
-    out->hash = call.hash, out->reads_depth = call.reads_depth, out->uses_base = call.uses_base;
-    return out;
+    return {of(g->code, std::move(g->words), std::move(g->with)), g->seconds};
   }
   /// The texture that one makes, once for all who read it.
   std::optional<shaderc::RunTexture> made(const ShaderCall& call) const {
@@ -277,9 +285,10 @@ class OfScene final : public eval::SceneSays {
     } else if (auto code = shaderc::Asked::texture(g->code, std::move(g->words), std::move(g->with), call.width, call.height, call.seed)) {
       out = texture_of(std::move(code), call);
     }
-    if (out) out->single = call.format >= S::TexelFormat::Float && call.format <= S::TexelFormat::Float4;
+    if (out) out->single = full(call);
     return had->second = std::move(out);
   }
+  static bool full(const ShaderCall& call) { return call.point == S::ShaderPoint::DataTexel && call.format >= S::TexelFormat::Float && call.format <= S::TexelFormat::Float4; }
   /// What a kernel is asked with; nothing where it can't be.
   struct Kernel {
     std::span<const std::uint8_t> code;
@@ -289,7 +298,7 @@ class OfScene final : public eval::SceneSays {
   };
   std::optional<Kernel> kernel(const ShaderCall& call) const {
     const S::BakedShader& row = *e_.pkg->baked()->shaders()->Get(call.shader);
-    Kernel out{.code = examined_(e_.container->resources[row.source()->index()].hash, row.type_name()->string_view(), row.point()), .words = params_words(row, call)};
+    Kernel out{.code = examined_(e_.container->resources[row.source()->index()].hash, row.type_name()->string_view(), row.point(), full(call)), .words = params_words(row, call)};
     if (out.code.empty()) return std::nullopt;
     auto& [code, words, with, seconds] = out;
     // Its numbers, without the engine's own, which are told with the place; and what its handles stand for: both in the order of its fields.
@@ -355,8 +364,8 @@ class OfScene final : public eval::SceneSays {
   const eval::SceneEvaluator::Impl& e_;
   const detail::ShaderPlan plan_;
   const ExaminedCode& examined_;
-  mutable std::mutex lock_;
-  mutable std::map<Hash, std::shared_ptr<const eval::ShaderSays>> said_;                // by the call's
+  mutable std::mutex lock_, opening_;  // of said_, and of the rest
+  mutable std::map<Hash, std::shared_ptr<Says>> said_;                                 // by the call's
   mutable std::map<Hash, std::optional<shaderc::RunTexture>> made_;                    // likewise
   mutable std::map<Hash, std::shared_ptr<const std::vector<float>>> numbers_;          // by the sample's
   mutable std::map<std::pair<Hash, bool>, std::shared_ptr<const shaderc::RunTexture>> pictures_;  // and whether it is a colour

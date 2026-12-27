@@ -90,6 +90,8 @@ struct SentLightOptions {
 /// only seen: what is measured is kept off by things, and a little glow would darken the light from all round of the whole scene, and
 /// have it drawn for the price of that.
 bool wants_sent_light(const schema::ScenePackage& package);
+/// Of one that was wanted because a shader might say a light: whether none did, so that the scene is as one that wants none.
+bool sends_nothing(const schema::ScenePackage& package, const SentLight& light);
 /// The first surface that shines and would light others, in a package that isn't measured for its lights throw no shadows.
 std::optional<std::uint32_t> glow_that_lights_nothing(const schema::ScenePackage& package);
 /// Of a package with its other bakes. No places where the camera sees nothing that is lit.

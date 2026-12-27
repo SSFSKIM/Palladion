@@ -1,6 +1,6 @@
 // What a package's shader says at a place, worked out on this processor by the kernel that the checker tries it with (wire.fbs
-// Compiled.examined). A build asks it where it needs to know what a thing looks like and no frame is drawn: every machine is told the
-// same, and none needs a GPU for it. A place takes some microseconds.
+// Compiled.examined). A build asks it where it needs to know what a thing looks like and no frame is drawn: it needs no GPU, and
+// machines are told the same but for how their mathematics libraries round a sine. A place takes some microseconds.
 #pragma once
 #include <array>
 #include <cstdint>

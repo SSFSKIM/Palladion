@@ -17,6 +17,9 @@ class SceneEvaluator;
 class ShaderSays {
  public:
   virtual ~ShaderSays() = default;
+  /// Whether it can be asked at all. Its code and what it reads are made ready at the first call of this, which goes before any
+  /// question: who wants to know only whether two are alike looks at `hash`.
+  virtual bool opens() const = 0;
   /// What a body that is made of it sends, as light (light_colour.slang): the share of even light that comes back of it, and light of its
   /// own in cd/m2. Not whichever it leaves as the body states it.
   struct Sent {
@@ -58,8 +61,8 @@ class SceneSays {
   virtual ~SceneSays() = default;
   /// A component of what the ShaderValue node `value` is then.
   using Given = std::function<double(std::uint32_t value, std::uint32_t component)>;
-  /// Of the Shader node `shader`, a Matter (then `inside` is asked) or an ISurfaceMaterial (then `surface` is). Null where it can't be
-  /// asked: one that answers to the light, or that reads what a shader makes in several passes or over a grid's axes.
+  /// Of the Shader node `shader`, a Matter (then `inside` is asked) or an ISurfaceMaterial (then `surface` is). Null for one
+  /// that answers to the light. This outlives it.
   virtual std::shared_ptr<const ShaderSays> says(std::uint32_t shader, const Given& given) const = 0;
 };
 

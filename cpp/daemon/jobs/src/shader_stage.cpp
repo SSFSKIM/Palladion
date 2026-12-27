@@ -380,7 +380,7 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
              y.space == (s->point == S::ShaderPoint::AlongRay) && y.matter == (s->point == S::ShaderPoint::Matter) && y.material == is_material(s->point) && y.paint == (s->point == S::ShaderPoint::Paint);
     });
     const W::CompiledT& c = *x->got->compiled;
-    s->source = std::make_unique<S::ResourceRef>(x->source);  // the one its row names
+    s->source = std::make_unique<S::ResourceRef>(*rows[row_of.at({x->hash, x->type})]->source);  // the one its row names
     s->point = S::ShaderPoint(c.point);
     if (x->texel) s->format = S::TexelFormat(c.format);
     for (const auto& f : c.fields)
@@ -397,9 +397,9 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
 
 std::unique_ptr<const eval::OpensShaderSays> ShaderStage::says() const {
   if (sources_.empty()) return nullptr;
-  return scene::shader_says([this](const ir::Hash& source, std::string_view type, S::ShaderPoint point) -> std::span<const std::uint8_t> {
+  return scene::shader_says([this](const ir::Hash& source, std::string_view type, S::ShaderPoint point, bool full) -> std::span<const std::uint8_t> {
     const auto x = std::ranges::find_if(sources_, [&](const Source& y) {
-      return y.hash == source && y.type == type && y.matter == (point == S::ShaderPoint::Matter) && y.material == is_material(point) && y.texel == (point == S::ShaderPoint::DataTexel);
+      return y.hash == source && y.type == type && y.matter == (point == S::ShaderPoint::Matter) && y.material == is_material(point) && y.texel == (point == S::ShaderPoint::DataTexel) && y.full == (y.texel && full);
     });
     return x == sources_.end() ? std::span<const std::uint8_t>() : std::span<const std::uint8_t>(x->got->compiled->examined);
   });
