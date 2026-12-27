@@ -179,7 +179,7 @@ def test_cards(tmp_path):
 
 def test_2d_that_changes_within_the_shutter(tmp_path):
     # A square that fades in over the frame. Over the view it mixes in encoded values at each instant, whose light is then
-    # averaged; on a card it is laid as light, and --held keeps the card's drawings as they were at the opening.
+    # averaged; on a card it is laid as light, and the card's drawings stay as they were at the opening unless --unheld lets them move.
     from palladion.expr import maximum, time
 
     def fading(**kw):
@@ -197,14 +197,14 @@ def test_2d_that_changes_within_the_shutter(tmp_path):
     want = encoded(np.mean(decoded(shares * color + (1 - shares) * encoded(behind)), axis=0))
     assert np.allclose(picture[9, 16], want, atol=1e-3)
     card = lambda: InWorld(fading(color=color), key="card")
-    _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=options)
+    _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=(*options, "--unheld"))
     assert np.allclose(picture[9, 16], encoded(0.5 * decoded(color) + 0.5 * behind), atol=2e-3)
-    _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=(*options, "--held"))
+    _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=options)
     assert np.allclose(picture[9, 16], encoded(behind), atol=1e-4)
     # One that is gone before the frame ends is there to its end while it is held.
     gone = square(color=color)
     gone.node.fill_opacity = maximum(1 - 120 * time(), 0)
-    _, picture, _ = draw(tmp_path, sheet(), InWorld(gone, key="card"), sun(), camera(), size=WIDE, options=(*options, "--held"))
+    _, picture, _ = draw(tmp_path, sheet(), InWorld(gone, key="card"), sun(), camera(), size=WIDE, options=options)
     assert np.allclose(picture[9, 16], color, atol=1e-4)
 
 
@@ -328,7 +328,7 @@ def test_footage_on_a_surface(tmp_path, monkeypatch):
     floor = Box(18, 18, .2, color=VideoPaint(str(made))).shift((0, 0, -.1))
     run, picture, _ = draw(tmp_path, floor, sun(), camera(), options=("--surface", "matte"))
     assert run.returncode == 0, run.stderr
-    wanted = srgb_to_linear(np.array([0x40, 0x80, 0xc0]) / 255) * 2 / np.pi
+    wanted = np.array(srgb_to_linear((0x40 / 255, 0x80 / 255, 0xc0 / 255))) * 2 / np.pi
     assert np.allclose(picture, encoded(wanted), atol=8e-3), picture[2, 4]
 
 
@@ -634,7 +634,7 @@ def test_a_shutter(tmp_path, shutter):
     _, picture, record = draw(tmp_path, sheet(), lamp, camera(), options=shutter)
     assert np.allclose(picture, encoded(0.5 * 2 / math.pi), atol=1e-4)
     assert record["shutter"] == ("exact" if shutter[1] == "exact" else {"steps": 4, "angle": 360})
-    assert record["held_at_opening"] is False
+    assert record["held_at_opening"] is True
 
 
 def test_what_is_held_at_the_opening(tmp_path):
@@ -648,9 +648,9 @@ def test_what_is_held_at_the_opening(tmp_path):
 
     lit = 0.5 * 2 / math.pi
     options = ("--shutter", "exact", "--instants", "64")
-    _, picture, record = draw(tmp_path, fading(), sun(), camera(), options=(*options, "--held"))
+    _, picture, record = draw(tmp_path, fading(), sun(), camera(), options=options)
     assert np.allclose(picture, encoded(0.5 * lit), atol=1e-4) and record["held_at_opening"] is True
-    _, picture, _ = draw(tmp_path, fading(), sun(), camera(), options=options)
+    _, picture, _ = draw(tmp_path, fading(), sun(), camera(), options=(*options, "--unheld"))
     assert np.allclose(picture, encoded(0.125 * lit), atol=2e-3)
 
 
@@ -1101,7 +1101,7 @@ scene.play(x.animate.set_value(1), run_time=1, rate_func=P.linear)
 P.run(scene)
 """)
     out = tmp_path / "out"
-    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--shutter", "exact", "--held", "--size", "16x9", "--threads", "2", "--out", out, "--look", "none", "--unchecked"], capture_output=True, text=True)
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--shutter", "exact", "--size", "16x9", "--threads", "2", "--out", out, "--look", "none", "--unchecked"], capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     picture = np.fromfile(out / "picture.f32", "<f4").reshape(9, 16, 3)
     assert np.allclose(picture[4, 8], encoded(.125), atol=2e-3), picture[4, 8]

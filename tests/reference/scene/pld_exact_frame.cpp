@@ -39,7 +39,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 33";
+constexpr const char* kRenderer = "exact-3d 34";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -78,7 +78,8 @@ const char* kUsage =
     "  --shutter N|exact     the engine's N steps, or every instant (none: the opening alone)\n"
     "  --angle DEGREES       how much of the frame the shutter is open (360)\n"
     "  --instants N          so many stand for every instant (64)\n"
-    "  --held                background, exposure, materials and opacities as they are at the opening\n"
+    "  --unheld              background, exposure, materials, opacities and cards' drawings move within the shutter too, where the light page\n"
+    "                        holds them as they are at the opening (--held, the default); a shader's numbers move either way\n"
     "  --grid                a formula surface as the package's u_samples by v_samples, not as itself\n"
     "  --finer N             a formula surface's triangles N times closer than 0.01 pixel asks (1)\n"
     "  --surface KIND        matte: every surface is base / pi alone; mirror: D V alone, F = 1\n"
@@ -226,7 +227,7 @@ int run(int argc, char** argv) {
   std::int64_t frame = -1;
   std::array<int, 4> crop{};  // x, y, width, height; none without a width
   std::string light;
-  bool unchecked = false, fronts = false, terms = false, linear = false, exact = false, held = false;
+  bool unchecked = false, fronts = false, terms = false, linear = false, exact = false, held = true;
   int steps = 0, angle = 360, instants = 64, motion = 0;
   std::string surface;
   std::optional<std::uint32_t> of_view;
@@ -311,6 +312,7 @@ int run(int argc, char** argv) {
     } else if (a == "--angle") angle = std::stoi(next());
     else if (a == "--instants") instants = std::stoi(next());
     else if (a == "--held") held = true;
+    else if (a == "--unheld") held = false;
     else if (a == "--grid") choices.grid = true;
     else if (a == "--finer") choices.finer = std::stoi(next());
     else if (a == "--linear") linear = true;
@@ -509,6 +511,7 @@ int run(int argc, char** argv) {
     for (const std::string& s : beside) std::printf("not measured: %s\n", s.c_str());
     return 0;
   }
+  held = held && (exact || steps > 1);  // without a shutter there is no other instant
   // The instants: the engine's steps, or for the exact shutter the middles of so many equal parts of it.
   const std::int64_t opens = evaluator->grid().frame_start(frame);
   const auto times_of = [&](int many) -> std::vector<std::int64_t> {
