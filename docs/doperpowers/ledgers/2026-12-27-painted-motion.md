@@ -29,3 +29,19 @@ For half a frame's exposure, the average displacement from opening is 8 pixels. 
 The expression is live, not sampled at the same moments as the positions. On this branch `cpp/scene/src/worker.cpp` sets the opening; `cpp/scene/src/writer.cpp` records one set of shader values; `cpp/render/materials/src/materials.cpp` passes one block of words. The package declares frame-instant parameters. A live pose expression by itself therefore isn't a shutter-accurate material attachment. Using the receiving surface's own coordinates works for this rigid stripe, not for one drawing spanning independently deforming receivers.
 
 Promote step-matched inputs to engineering. Keep the ability to hold a value by design. Exercise the same moving stripe, rate changes during the exposure, and independently timed views. Check the *profile* as well as position, the cost and keys, including a film that doesn't request the new behavior. No pass needs to find the attachment again in the rendered image.
+
+## The first correction
+
+The centre comparison above isolates timing, **not width**. A plain Box uses a unit mesh scaled by the side lengths. The reference half originally used `at.own.x` unscaled, making it narrower than the half in metres even at one step. Matching their centres after the timing fix still left a 60-level peak difference. For a profile comparison use `.72 * at.own.x` on the upper half. This explains why testing a moving origin and testing the entire streak are separate requirements.
+
+On the L4 again, same motion and exposure, release built on `4dbc43495b` with the per-step writer and uploads of `visual/shutter-values` (before the single-view addition). Average each scan over nine adjacent rows centred on y = 200 or 340, then compare the two profiles in the same 69-pixel strip. For the centre use the positive weights above. For the peak difference compare the actual channel means, without the baseline subtraction.
+
+| Frame | Upper centre | Lower centre | Peak difference, levels out of 255 |
+|---|---:|---:|---:|
+| 9 | 391.443 | 391.475 | 0.74 |
+| 12 | 487.488 | 487.506 | 0.67 |
+| 15 | 583.502 | 583.518 | 0.63 |
+
+A separate regression in `cpp/render/source/tests/materials_test.cpp` compares two channels of the same pixels on a plate with a moving parent. It checks that the mark broadens and that the profiles agree. On Vulkan through the CPU driver, worst channel differences before the change were 228 levels at eight plain steps and 130 with two views requested. Both now pass the three-level tolerance. This comparison does not depend on the unit box, an encoder, or the character SDK.
+
+**Scope.** This test follows a feature fixed in the receiver's space. Hardware that shades a single representative view at the actual middle can still only show one position of paint that slides across a stationary receiver. Two views can show two positions, not necessarily a streak. A next step is to shade a fixed hit at additional instants, not to redo visibility for every instant. The [timing rule](../specs/2026-12-24-3d-light-definition.md) separates the shader's numerical inputs from held fields, effects and a copy's per-row look.
