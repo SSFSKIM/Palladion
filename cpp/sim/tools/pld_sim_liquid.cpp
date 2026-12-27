@@ -132,7 +132,7 @@ void picture(const std::string& name, const Grid& g, const std::vector<Cup>& cup
 int main(int argc, char** argv) try {
   if (argc < 5) return std::fprintf(stderr, "pld_sim_liquid SCENE CELL SECONDS DIR [key=value ...]\n"), 2;
   const std::string scene = argv[1], dir = argv[4];
-  std::map<std::string, double> o{{"tip", 20}, {"tipping", 1}, {"back", 1}, {"litres", 1}, {"wall", .003}, {"tension", 0}, {"each", 4}, {"W", 480}, {"block", .25}, {"slow", 1}, {"mesh", 0}};
+  std::map<std::string, double> o{{"tip", 20}, {"tipping", 1}, {"back", 1}, {"litres", 1}, {"wall", .003}, {"tension", 0}, {"each", 4}, {"W", 480}, {"block", .25}, {"slow", 1}, {"mesh", 0}, {"g", 9.81}, {"R", .02}, {"wets", .7}};
   if (scene == "jug") o["tip"] = 105, o["tipping"] = 3;
   for (int i = 5; i < argc; ++i) {
     const std::string a = argv[i];
@@ -141,7 +141,7 @@ int main(int argc, char** argv) try {
     o[a.substr(0, eq)] = std::atof(a.c_str() + eq + 1);
   }
   sim::Liquid l;
-  l.cell = std::atof(argv[2]), l.steps = std::uint32_t(std::lround(24 * std::atof(argv[3]))), l.tension = o["tension"];
+  l.cell = std::atof(argv[2]), l.steps = std::uint32_t(std::lround(24 * std::atof(argv[3]))), l.tension = o["tension"], l.wets = o["wets"];
   const double wall = o["wall"], deg = M_PI / 180;
   std::vector<std::function<std::array<float, 12>(double)>> way;
   std::vector<Cup> cups;
@@ -171,9 +171,20 @@ int main(int argc, char** argv) try {
     for (const auto& a : at) way.push_back([a](double) { return tipped(0, a[0], a[1], a[2]); });
     l.fills = {{.shape = 6}};
     view = {{0, 0, .4}, 4, .5, .3, .7}, floor = 0;
+  } else if (scene == "drop" || scene == "bead") {  // what tension does to a long drop: it swings about a ball's shape; and to one that lies on a floor
+    const double R = o["R"], over = scene == "drop" ? 1.2 : 1;
+    std::vector<std::array<double, 2>> line;
+    for (int i = 0; i <= 32; ++i) line.push_back({R / std::sqrt(over) * std::sin(M_PI * i / 32), -R * over * std::cos(M_PI * i / 32)});
+    line.front()[0] = line.back()[0] = 0;
+    l.shapes = {sim::testing::turned(line, 64, float(R / 40)), {}}, l.fills = {{.shape = 0}};
+    l.shapes[1].kind = sim::GasShape::Kind::Box, l.shapes[1].size = {5, 5, .1f};
+    if (scene == "bead") l.bodies = {1};
+    way = {[R, bead = scene == "bead"](double) { return tipped(0, .001, .0007, bead ? .9 * R : 0); }, [](double) { return tipped(0, 0, 0, -.1); }};
+    view = {{0, 0, scene == "bead" ? R / 2 : 0}, 8 * R, .5, .2, .7}, floor = scene == "bead" ? 0 : -1;
   } else return std::fprintf(stderr, "no scene %s\n", scene.c_str()), 2;
   const auto plan = sim::liquid_plan(l, [&](std::uint32_t n) {
     sim::LiquidGiven q;
+    q.gravity = o["g"];
     const double e = 1e-4;
     for (const auto& w : way) {
       sim::GasPose p;
@@ -217,7 +228,7 @@ int main(int argc, char** argv) try {
     const Grid g(s, l.cell);
     double top = 0, slope = 0, lo = 1e9, hi = -1e9;
     int cols = 0;
-    if (scene != "dam") {  // how level it stands: in the cup that holds it at the end
+    if (scene == "still" || scene == "jug") {  // how level it stands: in the cup that holds it at the end
       const auto to = scene == "still" ? way[0](k / 24.) : way[2](0);
       const double R = scene == "still" ? .06 : .055, tip = std::asin(double(to[2]));
       for (double x = -.7; x <= .701; x += .1)
@@ -240,6 +251,19 @@ int main(int argc, char** argv) try {
     const auto m = solver->measures();
     std::printf("%5.2f s: %4.0f ms, steps of %.2f ms, %u rounds, %zu bricks, fastest %.3f m/s, %.2e J, %.4f l and %.4f flying; level %.5f, %.3f to %.3f mm off, slopes %.4f\n", k / 24., took * 1e3, m.shortest * 1e3, m.touching, s.bricks.size(), m.fastest,
                 ke * 125 * std::pow(l.cell, 3), s.litres, s.flying / 8 * std::pow(l.cell, 3) * 1e3, cols ? top / cols : 0, cols ? (lo - top / cols) * 1e3 : 0, cols ? (hi - top / cols) * 1e3 : 0, cols ? std::sqrt(slope / cols) : 0);
+    if (scene == "drop" || scene == "bead") {  // half its axes, as an ellipsoid of the same spread has them
+      std::array<double, 3> one{}, two{};
+      double all = 0;
+      for (int i = 0; i < int(g.v.size()); ++i) {
+        const double w = std::clamp(.5 - g.v[std::size_t(i)] / g.e, 0., 1.);
+        if (w == 0) continue;
+        const V x = g.low + V{double(i % g.n[0]), double(i / g.n[0] % g.n[1]), double(i / g.n[0] / g.n[1])} * g.e;
+        all += w;
+        for (std::size_t a = 0; a < 3; ++a) one[a] += w * x[a], two[a] += w * x[a] * x[a];
+      }
+      for (std::size_t a = 0; a < 3; ++a) one[a] /= all, two[a] = std::sqrt(5 * (two[a] / all - one[a] * one[a]));
+      std::printf("        half as wide as %.3f, %.3f and %.3f mm; its middle at %.3f, %.3f, %.3f mm\n", two[0] * 1e3, two[1] * 1e3, two[2] * 1e3, one[0] * 1e3, one[1] * 1e3, one[2] * 1e3);
+    }
     std::fflush(stdout);
     if (shown) {
       if (!cups.empty()) cups[0].to = way[0](k / 24.);

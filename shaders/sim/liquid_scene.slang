@@ -70,7 +70,8 @@ struct Scene {
     uint shapeN, solids, steps;      // solids: a bit for each shape that it goes round; the parts of a step
     float h, dt, sheet, ppc;         // metres; seconds; how thick half a sheet is; particles in a full cell
     float toInt, toSpeed;            // a speed to a whole number, and back
-    float gravity, middle, sigma;    // how hard it pulls downwards, metres a second squared; how high the liquid's middle is; tension by density
+    float gravity, middle, sigma, wets;  // how hard it pulls downwards, metres a second squared; how high the liquid's middle is; tension by density; the cosine
+                                     // of the angle in which its surface meets a wall: 1, it creeps over all; -1, it draws up into a ball
     float dense, cfl;
     uint turn;                       // which half of the particles is the one that is
 };

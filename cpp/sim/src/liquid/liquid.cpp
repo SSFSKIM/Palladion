@@ -30,6 +30,7 @@ using gas::Where;
 // The study's numbers.
 constexpr double kCfl = 3;          // cells that the fastest goes in a step
 constexpr double kLongest = .01;    // seconds of a step
+constexpr double kRipple = .4;      // of the time in which the shortest ripple there is goes a cell on
 constexpr double kPart = .5;        // cells that the fastest goes in a part of a step, in which nothing goes through a wall
 constexpr double kDense = .35;      // so full of drops it has to be to be liquid again
 constexpr double kBack = .2, kMostBack = .02;  // of what a pool lacks how much it gets in a step, and cells that its surface goes for it at most
@@ -59,7 +60,7 @@ std::uint64_t put(Bytes& out, const std::vector<T>& v) {
 }
 Fixed fixed_of(Liquid l) {
   Fixed out;
-  if (!(l.cell > 0) || !(l.step > 0) || !(l.weight > 0) || !(l.tension >= 0) || l.bricks < 1000 || l.particles < 1000) throw std::runtime_error("the liquid's cells, steps or weight are none");
+  if (!(l.cell > 0) || !(l.step > 0) || !(l.weight > 0) || !(l.tension >= 0) || !(std::abs(l.wets) <= 1) || l.bricks < 1000 || l.particles < 1000) throw std::runtime_error("the liquid's cells, steps or weight are none");
   if (l.shapes.size() > 32) throw std::runtime_error("the liquid has " + std::to_string(l.shapes.size()) + " things that it fills or goes round, and 32 at most fit");
   if (l.fills.empty()) throw std::runtime_error("nothing says where the liquid is as it begins");
   static_cast<Shapes&>(out) = gas::shapes_of(l.shapes, "that the liquid fills or goes round");
@@ -270,6 +271,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     while (t < T * (1 - 1e-9)) {
       const double left = T - t, wall = fastest_wall(t);
       double want = kLongest;
+      if (f_.l.tension > 0) want = std::min(want, kRipple * std::sqrt(f_.l.weight * h() * h() * h() / f_.l.tension));
       for (int i = 0; i < 3; ++i) want = std::min(want, kCfl * h() / std::max(fastest_ + given_.gravity * want + wall, .05));
       dt_ = left / std::ceil(left / want - 1e-9);
       parts_ = std::clamp(std::uint32_t(std::ceil((fastest_ + given_.gravity * dt_ + wall) * dt_ / (kPart * h()))), 1u, kMostParts);
@@ -434,7 +436,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     s.h = float(h()), s.dt = float(dt_), s.sheet = float(sheet()), s.ppc = 8;
     const double fast = 1.5 * fastest_ + given_.gravity * dt_ + .1;
     s.to_int = float(kOne / fast), s.to_speed = float(fast);
-    s.gravity = float(given_.gravity), s.middle = float(.5 * (low_[2] + high_[2]) * h()), s.sigma = float(f_.l.tension / f_.l.weight), s.dense = float(kDense), s.cfl = float(kCfl), s.turn = turn_;
+    s.gravity = float(given_.gravity), s.middle = float(.5 * (low_[2] + high_[2]) * h()), s.sigma = float(f_.l.tension / f_.l.weight), s.wets = float(f_.l.wets), s.dense = float(kDense), s.cfl = float(kCfl), s.turn = turn_;
     return s;
   }
   void send(std::uint32_t array, std::uint64_t at, std::span<const std::uint8_t> bytes) {
@@ -861,7 +863,7 @@ class LiquidPlan final : public Plan {
       add(spirv.bytes.data(), 32), add(msl.bytes.data(), 32);
     }
     const Liquid& l = f_.l;
-    for (const double v : {l.cell, l.tension, l.weight, double(l.bricks), double(l.particles), l.step, double(l.settle), double(l.shapes.size()), double(f_.solids), double(l.fills.size())}) add(&v, sizeof v);
+    for (const double v : {l.cell, l.tension, l.wets, l.weight, double(l.bricks), double(l.particles), l.step, double(l.settle), double(l.shapes.size()), double(f_.solids), double(l.fills.size())}) add(&v, sizeof v);
     for (const LiquidFill& f : l.fills)
       for (const double v : {double(f.shape), double(f.vessel.size()), double(f.from[0]), double(f.from[1]), double(f.from[2]), f.litres, f.level}) add(&v, sizeof v);
     for (const LiquidFill& f : l.fills) add(f.vessel.data(), f.vessel.size() * sizeof(std::uint32_t));

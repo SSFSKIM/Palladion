@@ -85,6 +85,14 @@ void lqOwn(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     G.own[slot * 64 + li] = d;
 }
 
+/// How far the surface is, with what lies in a wall or behind one as if the surface met that wall in the angle in which the liquid wets it.
+float beyond(float3 y, float3 x, uint mask, uint when, float none) {
+    const float3 z = outside(mask, when, y);
+    if (!parted(mask, when, x, z)) return at(0, 3, z, mask, when, none) - length(y - z) * G.wets;
+    const float3 up = wayOut(mask, when, x);
+    const float deep = max(0, -dot(y - x, up));
+    return at(0, 3, y + up * deep, mask, when, none) - deep * G.wets;
+}
 /// The surface's curvature, one by metres, positive for a ball of liquid.
 float bent(float3 x, uint mask, uint when) {
     const float e = G.h;
@@ -92,7 +100,9 @@ float bent(float3 x, uint mask, uint when) {
     float v[19];
     static const int3 to_[19] = { int3(0), int3(1, 0, 0), int3(-1, 0, 0), int3(0, 1, 0), int3(0, -1, 0), int3(0, 0, 1), int3(0, 0, -1), int3(1, 1, 0), int3(1, -1, 0), int3(-1, 1, 0), int3(-1, -1, 0),
                                   int3(1, 0, 1), int3(1, 0, -1), int3(-1, 0, 1), int3(-1, 0, -1), int3(0, 1, 1), int3(0, 1, -1), int3(0, -1, 1), int3(0, -1, -1) };
-    for (int i = 0; i < 19; i++) v[i] = at(0, 3, x + e * float3(to_[i]), mask, when, none);
+    const float3 from = outside(mask, when, x);
+    const bool alone = mask == 0 || wallFar(mask, when, x) > 1.5 * e;
+    for (int i = 0; i < 19; i++) v[i] = alone ? at(0, 3, x + e * float3(to_[i]), mask, when, none) : beyond(x + e * float3(to_[i]), from, mask, when, none);
     const float3 g = float3(v[1] - v[2], v[3] - v[4], v[5] - v[6]) * .5, s = float3(v[1] + v[2], v[3] + v[4], v[5] + v[6]) - 2 * v[0];
     const float xy = .25 * (v[7] - v[8] - v[9] + v[10]), xz = .25 * (v[11] - v[12] - v[13] + v[14]), yz = .25 * (v[15] - v[16] - v[17] + v[18]), l = dot(g, g);
     const float k = (s.x * (g.y * g.y + g.z * g.z) + s.y * (g.x * g.x + g.z * g.z) + s.z * (g.x * g.x + g.y * g.y) - 2 * (xy * g.x * g.y + xz * g.x * g.z + yz * g.y * g.z)) / (l * sqrt(l) + 1e-20 * e);
