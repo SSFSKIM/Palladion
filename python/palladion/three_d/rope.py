@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.core import Group as GroupNode
 from palladion.core import Surface, bakes, rigs
+from palladion.mobject import at_line
 from palladion.mobject.collection import Group
 from palladion.mobject.handle import Mobject
 from palladion.mobject.owner import Owner
@@ -18,7 +19,7 @@ from palladion.rows import Rows
 from . import tubes
 from .coloring import surface_look
 from .copies import Copies
-from .joints import _amount, _place
+from .joints import _amount, _in_scene, _own, _place, _stands
 from .solids import _refuse
 
 
@@ -59,7 +60,9 @@ class Rope(Group):
 
     `radius` is half its thickness. `kind` is hemp, cotton, nylon, cable (of steel wires) or rubber, which says what it weighs, how stiffly it
     bends, how it grips and how it looks; `strands` how many it is laid of, 0 for a smooth one. `stiff` is how many times as stiffly as its kind
-    it bends. What hangs on it later holds on with `P.Hinge(lantern, rope, at=...)`."""
+    it bends. What hangs on it later holds on with `P.Hinge(lantern, rope, at=...)`.
+
+    It may be moved, turned and sized before it is loose, by itself or in a group: twice as large it is twice as long and as thick."""
 
     def __init__(self, *places, ties=(True, True), length: float | None = None, radius: float = .01, kind: str = "hemp", strands: int | None = None, color=None,
                  roughness: float | None = None, metalness: float | None = None, stiff: float = 1., key: str | None = None):
@@ -87,34 +90,68 @@ class Rope(Group):
             _refuse(f"P.Rope(radius={radius!r}): a rope of {long:.4g} m is several times as long as it is thick")
         n = int(np.clip(round(long / (5 * r)), 4, 240))
         knots = _along(curve, n) if curve is not None else p[0] + np.linspace(0, 1, n + 1)[:, None] * (p[1] - p[0]) if long < way * (1 + 1e-6) else _hangs(p[0], p[1], long, n)
-        c = float(np.linalg.norm(np.diff(knots, axis=0), axis=1).mean())
-        self.length, self.radius, self._ties, self._knots, self._c = c * n, r, tuple(None if t is False else t for t in ties), knots, c
+        self._ties, self._strands, self._lay, self._stiff = tuple(None if t is False else t for t in ties), strands, K.lay, stiff * K.stiff
         self.stuff = (K.density, K.friction, .1, 1e-3)
 
         # Its rods, and how each stands: along z, turned about it as little as may be from one to the next.
         d = np.diff(knots, axis=0)
         d /= np.linalg.norm(d, axis=1, keepdims=True)
-        middles = (knots[1:] + knots[:-1]) / 2
-        x = tubes.frames(middles, d)
-        self._turns = np.stack([x, np.cross(d, x), d], -1)
-        starts = np.concatenate([middles, _quaternions(self._turns)], 1)
-        look = Surface(**dict(zip(("positions", "indices"), _rod(r, c / 2), strict=True)), normals="smooth", type_name="Rod")
+        x = tubes.frames((knots[1:] + knots[:-1]) / 2, d)
+        rows = self._lies(knots, np.stack([x, np.cross(d, x), d], -1), r)
+        look = Surface(**dict(zip(("positions", "indices"), _rod(r, self._c / 2), strict=True)), normals="smooth", type_name="Rod")
         look.visible = False
-        self.rods = Copies(_Rod(look), Rows(place=starts[:, :3], turn=starts[:, 3:]))
+        self.rods = Copies(_Rod(look), rows)
 
         # The skin that is drawn, and the rig that bends it: a joint a rod.
-        skin, mesh, rest = _skin(n, c, r, strands, K.lay)
-        rig = rigs.Rig(_program(n, c), dict(enumerate(starts[:, [0, 1, 2, 6, 3, 4, 5]].reshape(-1).tolist())), (), key="rig")
+        program, skin, mesh, rest = self._bends()
+        starts = np.concatenate([rows.table.columns[k].values for k in (0, 1)], 1)
+        rig = rigs.Rig(program, dict(enumerate(starts[:, [0, 1, 2, 6, 3, 4, 5]].reshape(-1).tolist())), (), key="rig")
         drawn = rigs.BentSurface(rigs.Bent(rig, 0, skin, mesh, 0), mesh=rest, uvs=np.zeros(2 * len(rest[0]) // 3), closed=True, type_name="Mesh")
         surface_look(drawn, "Rope", material=None, color=color, default=K.color, roughness=K.roughness if roughness is None else roughness, metalness=K.metalness if metalness is None else metalness)
-        self._rig = rig
+        self._rig, self._skin = rig, drawn
         super().__init__(self.rods, _Drawn(GroupNode(rig, drawn, key=key, type_name="Rope")))
 
+    def _lies(self, knots: np.ndarray, turns: np.ndarray, r: float) -> Rows:
+        """It goes by these places, each of its rods turned so. Gives where its rods stand."""
+        c = float(np.linalg.norm(np.diff(knots, axis=0), axis=1).mean())
+        self.length, self.radius, self._knots, self._turns, self._c = c * len(turns), r, knots, turns, c
         # How stiffly it bends: E I over a rod's length, which three ties beside its middle make of how stiffly they pull (sim/stiff.cpp, joints_of).
-        mass = K.density * math.pi * r * r * c
+        mass = self.stuff[0] * math.pi * r * r * c
         pulls = 2.5 * 3000**2 * mass / 8 * (1 - _EASES)
-        bends = stiff * K.stiff * math.pi / 4 * r**4 / c
+        bends = self._stiff * math.pi / 4 * r**4 / c
         self._aside = min(math.sqrt(2 * bends / pulls), c)
+        return Rows(place=(knots[1:] + knots[:-1]) / 2, turn=_quaternions(turns))
+
+    def _bends(self) -> tuple:
+        n = len(self._turns)
+        return _program(n, self._c), *_skin(n, self._c, self.radius, self._strands, self._lay)
+
+    def _settle(self) -> None:
+        """Where it was moved, turned and sized to since it was made becomes where it lies, in the space that its rods and its skin are both drawn in."""
+        rods, drawn = self.rods.node, self._submobjects[1].node
+        state = at_line.script()
+        at = _stands(rods)
+        for m in self._submobjects:
+            for n in (m.node, m.node if state is None else state.state(m).node):
+                there = None if at is None else _stands(n)
+                if there is None or any(np.abs(a - b).max() > 1e-9 * max(1, np.abs(b).max()) for a, b in zip(there, at, strict=True)):
+                    _refuse(f"P.Loose({self!r}): a play or a value has moved the rope, or a part of it, before this line. Make it loose first, held, and let it go when it should fall")
+        L, t = at
+        size = abs(float(np.linalg.det(L))) ** (1 / 3)
+        if not size > 0 or np.abs(L @ L.T - size**2 * np.eye(3)).max() > 1e-9 * size**2 or np.linalg.det(L) < 0:
+            _refuse(f"P.Loose({self!r}): the rope is stretched, skewed or mirrored. Size it the same every way, or make it of other places")
+        if (L != np.eye(3)).any() or t.any():
+            rows = self._lies(self._knots @ L.T + t, L / size @ self._turns, self.radius * size)
+        else:
+            rows = Rows(place=self.rods.rows.table.columns[0].values, turn=self.rods.rows.table.columns[1].values)
+        self.rods.rows, rods.table = rows, rows.table  # a copy's are its own
+        if size != 1:
+            look = self.rods.submobjects[0].node
+            look.mesh = (look.mesh[0] * size, *look.mesh[1:])
+            self._rig.program, skin, mesh, self._skin.mesh = self._bends()
+            self._skin.bent = replace(self._skin.bent, skin=skin, mesh=mesh)
+        for n in (rods, drawn):
+            n.translation, n.rotation, n.angle, n.skew, n.scale = (0., 0., 0.), (0., 0., 0., 1.), 0., (0., 0., 0.), (1., 1., 1.)
 
     def _follow(self) -> None:
         """From now on it is where its rods are."""
@@ -123,37 +160,39 @@ class Rope(Group):
         self._rig.values = {7 * i + k: X.lift(v) for i in range(len(self._turns))
                             for k, v in enumerate([*(table.read(name["place"], j, row=i) for j in range(3)), *(table.read(name["turn"], j, row=i) for j in (3, 0, 1, 2))])}
 
-    def _rod_at(self, at: np.ndarray) -> tuple:
-        """The rod that is nearest to a place of the scene: its node, its row, and where the place is in its own space."""
-        a, d = self._knots[:-1], np.diff(self._knots, axis=0)
+    def _held_at(self, places: np.ndarray) -> tuple:
+        """The rod that is nearest to some places of the scene: its node, its row, and where they are in its own space."""
+        places = _own(self.rods.node.parent, places)
+        at, a, d = places.mean(0), self._knots[:-1], np.diff(self._knots, axis=0)
         s = np.clip(((at - a) * d).sum(1) / (d * d).sum(1), 0, 1)
         i = int(np.argmin(np.linalg.norm(a + s[:, None] * d - at, axis=1)))
-        return self.rods.node, i, self._in_rod(i, at)
+        return self.rods.node, i, (places - (self._knots[i] + self._knots[i + 1]) / 2) @ self._turns[i]
 
-    def _in_rod(self, i: int, at: np.ndarray) -> np.ndarray:
-        return (at - (self._knots[i] + self._knots[i + 1]) / 2) @ self._turns[i]
+    def _half_way(self) -> np.ndarray:
+        """The place of the scene that is as far along it from either end."""
+        n = len(self._knots) - 1
+        return _in_scene(self.rods.node.parent, (self._knots[[n // 2]] + self._knots[[(n + 1) // 2]]) / 2)[0]
 
-    def _joints(self, named) -> list[bakes.Joint]:
-        """What holds its rods to each other and its ends to what they are tied to. `named`: of a thing, what the run knows it by."""
-        from .joints import _own
-
+    def _joints(self, tied: dict) -> list[bakes.Joint]:
+        """What holds its rods to each other and its ends to what they are tied to. `tied`: by the id of a thing, what the run knows it by."""
         n, h, node = len(self._turns), self._c / 2, self.rods.node
         a = 2 * math.pi * np.arange(3) / 3
         ring = np.stack([self._aside * np.cos(a), self._aside * np.sin(a)], 1)
         places = np.concatenate([ring, np.full((3, 1), h), ring, np.full((3, 1), -h)], 1)
         out = [bakes.Joint(node, node, places, slows=3., eases=_EASES, a_row=i, b_row=i + 1) for i in range(n - 1)]
         held = []
-        for tie, row, at, own in ((self._ties[0], 0, self._knots[0], -h), (self._ties[1], n - 1, self._knots[-1], h)):
+        for tie, row, at, own in ((self._ties[0], 0, self._knots[:1], -h), (self._ties[1], n - 1, self._knots[-1:], h)):
             if tie is None:
                 continue
-            b = None if tie is True else named(tie)
+            b = None if tie is True else tied[id(tie)]
+            other, other_row, there = None, None, at
             if isinstance(b, Rope):
-                other, other_row, there = b._rod_at(at)
-                out.append(bakes.Joint(node, other, np.array([[0, 0, own, *there]]), eases=_EASES, a_row=row, b_row=other_row))
-                continue
-            there = _own(node.parent if b is None else b.node, at[None])[0]
-            out.append(bakes.Joint(node, None if b is None else b.node, np.array([[0, 0, own, *there]]), eases=_EASES, a_row=row))
-            held.append((b, there))
+                other, other_row, there = b._held_at(_in_scene(node.parent, at))
+            elif b is not None:
+                other, there = b.node, _own(b.node, _in_scene(node.parent, at))
+            out.append(bakes.Joint(node, other, np.array([[0, 0, own, *there[0]]]), eases=_EASES, a_row=row, b_row=other_row))
+            if not isinstance(b, Rope):
+                held.append((b, there[0]))
         if len(held) == 2:  # so that something heavy hangs from it no lower than it is long
             (a, at), (b, to) = held if held[0][0] is not None and held[0][0].node.__dict__.get("loose") is not None else held[::-1]
             if a is not None and a.node.__dict__.get("loose") is not None and a is not b:
@@ -167,6 +206,9 @@ class _Rod(Owner):
 
 class _Drawn(Mobject):
     """The rope as it is seen."""
+
+    def _point_groups(self, anchors: bool) -> list:
+        return []  # it is where its rods are, and those say how far it reaches
 
 
 def _quaternions(R: np.ndarray) -> np.ndarray:
@@ -235,9 +277,36 @@ def _hangs(a: np.ndarray, b: np.ndarray, length: float, n: int) -> np.ndarray:
         m = math.sqrt(lo * hi)
         lo, hi = (m, hi) if links(m, lowest(m))[0].sum() < across else (lo, m)
     x, z = links(m, lowest(m))
-    out = np.concatenate([(np.r_[0, np.cumsum(x)] / x.sum() * across)[:, None] * way / across, np.r_[0, np.cumsum(z)][:, None]], 1) + a
+    if abs(x.sum() - across) > 1e-10 * length:
+        x, z = _loops(across, high, c, n)
+    out = np.concatenate([np.r_[0, np.cumsum(x)][:, None] * way / across, np.r_[0, np.cumsum(z)][:, None]], 1) + a
+    if np.abs(out[-1] - b).max() > 1e-6 * c:
+        _refuse(f"P.Rope(length={length!r}): its ends are {across:.4g} m apart, too near for it to hang through between them. Name places that it goes through instead")
     out[-1] = b
     return out
+
+
+def _loops(across: float, high: float, c: float, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Where the ends are nearer to each other than a link is long, one of them would lie level below, wider than that: the links then turn round below by
+    a little more than from straight down to straight up, so that both sides lean in to the ends."""
+    i = np.arange(n) + .5
+
+    def links(over: float, a: float):
+        turn = (1 + over) * np.arctan((i - a) / .5)
+        return c * np.cos(turn), c * np.sin(turn)
+
+    def lowest(over: float) -> float:
+        lo, hi = -2. * n, 3. * n
+        for _ in range(90):
+            m = (lo + hi) / 2
+            lo, hi = (m, hi) if links(over, m)[1].sum() > high else (lo, m)
+        return (lo + hi) / 2
+
+    lo, hi = 0., .5
+    for _ in range(90):
+        m = (lo + hi) / 2
+        lo, hi = (m, hi) if links(m, lowest(m))[0].sum() > across else (lo, m)
+    return links(m, lowest(m))
 
 
 def _rings(radii: np.ndarray, heights: np.ndarray, sides: int, turned=0.) -> tuple:

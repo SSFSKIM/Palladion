@@ -200,7 +200,7 @@ def _name(memo: dict) -> None:
                 n.lit = lit.under(memo)
             if (edged := n.__dict__.get("edged")) is not None:
                 n.edged = edged.under(memo)
-            for simulated in ("cloth", "smoke"):
+            for simulated in ("cloth", "smoke", "piece"):
                 if (said := n.__dict__.get(simulated)) is not None:
                     setattr(n, simulated, bakes.among(said, memo))
             for name in n.NAMES:
