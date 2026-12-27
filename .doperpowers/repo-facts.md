@@ -275,6 +275,10 @@ requirements and never relaxes a plan.
   - The hosted check `premerge (linux)` runs the role's premerge on parallel runners, its lanes
     (`ci_lanes` in `ci/hosts.toml`), and its last job passes only when the lanes together ran all
     of it (`tools/gate ci-verify`). A new premerge job on `linux` joins the lane without `jobs`.
+    On a pull request it runs only for a landing's branch, or while the pull request carries the label `hosted`, which counts
+    from the next push. Any other pull request's jobs are skipped and take none of the runners that all of the owner's
+    projects share. For one run on any branch: `gh workflow run gate --ref <branch>`; its result stands on the commit, where
+    `tools/land` reads it. A push to `main` of documents alone (`docs/`, the root's `CLAUDE.md`) starts none.
     A landing's pull request keeps what its runs compile, on both hosted platforms and also when a run fails or is
     superseded, so its next run compiles only what changed; its branch is known by its name, `c1/<nn>-landing`.
     Rerun one lane locally with `tools/gate run premerge --host linux --as linux --skip-consumers
@@ -283,7 +287,7 @@ requirements and never relaxes a plan.
     shard's slice and record it for the check; anything else on their lines runs whole in every
     shard.
   - `mac-hosted`: GitHub's hosted macOS runner, without the GPU tests, an advisory check no landing
-    waits for (`ci_advisory`). It runs on landing pull requests and on `main`; on any other branch,
+    waits for (`ci_advisory`). It runs where `premerge (linux)` does; for one run on any branch,
     `gh workflow run mac-hosted --ref <branch>`. It has TeX. A gate run given no `--host` leaves it out.
   - The mini is shared with other projects' CI, and Palladion's jobs come first there (the
     owner's ruling of 2026-12-08). The gate's jobs run at normal priority and wait for no line
@@ -468,7 +472,9 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
      `--post --resume --run-dir <its directory>`, which reruns only what did not pass and builds
      again the tree it reads (seconds, when nothing else has been built there); give the
      same `--machine`, and name the job and its reason in the landing message;
-   - wait for the hosted check `premerge (linux)`.
+   - wait for the hosted check `premerge (linux)`. It runs by itself on a branch named `c1/<nn>-landing`; on any other start
+     it by hand, `gh workflow run gate --ref <branch>`, once the head is pushed. A skipped check is not a green one:
+     `tools/land` refuses it.
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
    - a main checkout with changes, or a local `main` ahead of `origin/main`;
    - a head missing any green premerge context;
