@@ -359,7 +359,11 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
     const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16)), view = extent + 2 * int(gLight.margin);
     const int2 corner = int2(t.xy) * 4 - ((int(gLight.margin) + 3) & ~3);
     if (any(corner >= extent + int(gLight.margin))) return;
-    const bool shows = cards && all(corner >= 0) && all(corner < extent) && gLight.cards->words != 0u && CardBits(gLight.cards, uint2(corner)).more();
+    bool shows = false;
+    if (cards && all(corner >= 0) && all(corner < extent) && gLight.cards->words != 0u) {
+        CardBits bits = CardBits(gLight.cards, uint2(corner));
+        shows = bits.more();
+    }
     if (!shows && dark(corner, leastOf<VEIL>())) return;
     const bool layered = (gLight.flags & GLASS_MOVES) != 0u;
     Glowing still, solid, layer, stillVeil, solidVeil, layerVeil;
