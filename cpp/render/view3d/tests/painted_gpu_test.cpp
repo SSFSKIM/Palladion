@@ -155,13 +155,13 @@ struct Drawer {
     for (U attempts = 1;; ++attempts) {
       ASSERT_LE(attempts, 4u) << "drawn again with what it asked for, and that was too small";
       Frame f;
-      f.capacities = known.capacities;
+      f.capacities = known.capacities, f.demands = known.demands;
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, {.width = width, .height = height, .steps = steps, .two_views = steps > 1 && !each, .lit = lit, .cards = Ask::Cards::Pictures}, f));
       std::vector<std::pair<std::string, A>> demands;
       out.clear();
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out, nullptr, &demands));
       if (demands.empty()) return void(ran = f.ran());
-      known.capacities = f.capacities;
+      known.capacities = f.capacities, known.demands = f.demands;
     }
   }
 };

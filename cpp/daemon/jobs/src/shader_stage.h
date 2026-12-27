@@ -9,10 +9,15 @@
 #include <vector>
 
 #include "palladion/eval/shader_says.h"
+#include "palladion/eval/surface_answers.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/shaderc/client.h"
+
+namespace palladion::scene {
+struct ShaderCall;
+}
 
 namespace palladion::daemon::jobs::detail {
 
@@ -28,7 +33,10 @@ class ShaderStage {
   /// SHADER_SOURCE at the shader's own line; SHADER_COMPILER where a shader ended the compiler or none could be asked.
   bool write(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 
-  /// Then: what they say at a place, for the stages that ask. It holds what this one does, and goes before it.
+  /// Then: what they say at a place, for the stages that ask. Each holds what this one does, and goes before it. What the materials among
+  /// them answer at points of their surfaces, worked out in this process (shader_answers.cpp); empty where there is none.
+  eval::OpenSurfaceAnswers answers() const;
+  /// And what the bodies made of one send from inside.
   std::unique_ptr<const eval::OpensShaderSays> says() const;
 
   /// Each shader run on what the built scene gives it at moments of it, and over its fields' ranges (cpp/shaderc check.h).
@@ -44,12 +52,19 @@ class ShaderStage {
     std::string file;          // the one that holds the type
     std::set<std::string> quiet;  // those that want no advice: they hold a line `// advice: off`
     std::string type;
+    ir::Hash formulas;  // Shader.formula_key
+    std::string fault;  // of a formula that no code can be written for
     bool texel = false, full = false, material = false, paint = false, space = false, matter = false;
     std::uint32_t node = 0;  // the first that names it
     std::future<std::shared_ptr<const shaderc::wire::ReplyT>> reply;
     std::shared_ptr<const shaderc::wire::ReplyT> got;
   };
+  class Answers;
+  /// The source that a call in the built package is of, or null.
+  const Source* source_of(const ir::Container& package, const scene::ShaderCall& call) const;
+
   std::vector<Source> sources_;
+  std::vector<ir::Hash> keys_;  // Shader.formula_key, by node
 };
 
 }  // namespace palladion::daemon::jobs::detail

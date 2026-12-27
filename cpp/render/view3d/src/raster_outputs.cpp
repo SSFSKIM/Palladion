@@ -70,7 +70,6 @@ void shade(FusedForm& f, FusedOutput o) {
       return in;
     }, fused::Backdrop::Shaded);
   };
-  if (loop::linear(o)) f.exec.judge = loop::judge_row_cells;
 }
 
 void take_colours(FusedForm& f, FusedOutput o) {
@@ -89,6 +88,7 @@ void take_colours(FusedForm& f, FusedOutput o) {
     g.passes = {raster_step::pass(pc.device_class, nodes.front()),
                 fused::pass(o, pc.device_class, step::raster_uses(kTables, SlotRef::own(raster_step::kColor), nodes[kComposite], kComposite), kOutput)};
     g.passes[Compose].name = id;
+    fused::tell_rows(o, g);
     return g;
   };
   f.exec.record = [o](RecordContext& c) {
@@ -115,6 +115,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   const bool shaded = id_step::shades(cls);
   if (shaded) shade(f, o);
   else take_colours(f, o);
+  if (loop::linear(o) || loop::planar(o)) f.exec.judge = loop::judge_row_cells;
   f.exec.fits = [o](const FitContext& c) {
     // A group that shades its square has no pixel before it, which chroma at the top left reads: the chain draws those.
     if (linear(o) && loop::chroma_top_left(fused::output_of(o, c.frame)))
@@ -131,7 +132,8 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
     s.error = composite.error.empty() ? fused::refusal(o, c) : composite.error;
     if (!s.error.empty()) return s;
     s.slots.push_back(composite.slots.at(0) + fused::block_bytes(o, c.frame));
-    if (loop::linear(o)) s.slots.push_back(loop::row_cells_bytes(fused::cells(fused::Backdrop::Shaded), c.width, c.height));
+    if (const auto* of = fused::cells(o, shaded ? fused::Backdrop::Shaded : fused::Backdrop::Read))
+      s.slots.push_back(loop::row_cells_bytes(*of, c.width, c.height));
     s.counts = counts(o, c.frame, c.width, c.height);
     return s;
   };
