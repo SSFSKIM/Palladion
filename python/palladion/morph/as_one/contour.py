@@ -12,7 +12,8 @@ say, runs back along itself into the line. Then a place of the line is, at the s
 
     (1 - r) large1 + r large2 + small1 (1 -> 0 early) + small2 (0 -> 1 late)
 
-a sum of four, for every place, and nothing can open, cross over or appear. **What lies inside goes along** by mean value coordinates of the line, which say each place as a mean of
+a sum of four, for every place, and nothing can open or appear. Between two drawings of **one thing** nothing is small: each stretch of the line turns and grows from
+the one direction and length to the other (`_turning`), told at a few shares, so a limb swings and doesn't shrink on its way. **What lies inside goes along** by mean value coordinates of the line, which say each place as a mean of
 the line's: at both ends that is where it was drawn, and in between it is within the line as it is within its own."""
 
 from __future__ import annotations

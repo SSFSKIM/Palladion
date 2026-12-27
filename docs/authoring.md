@@ -161,7 +161,7 @@ Rewrite either sentence and every action moves with its word. Watch the scene wi
 - **A phrase said twice.** `voice.cue("the area", 2)` is the second place. Without a number it is the first, with a warning that shows both. In a loop over cases the cue comes from the case: `voice.cue(f"{n} people")`.
 - **Actions on one object may overlap.** Two shifts add up, a figure goes on turning while it walks, and a move to a place ends there whatever else runs. Of two that change one colour, opacity or value, the later goes on from where the first is, and what comes back while it leaves stays. What two actions can't do together is refused at its line: put one after the other, in one `Sequential` or by `.at(first.end)`.
 - **A sound effect** is `scene.add_sound("knock.wav", at=knock.end, gain=-6)`, the gain in decibels. Nothing waits for it.
-- **Which equation is on screen.** `TransformMatchingTex(a, b)` and `Transform(a, b)` keep `a`, now looking like `b`: rewrite and fade `a`. `ReplacementTransform(a, b)` leaves `b`. While `a` turns into `b` it can be moved, turned and painted, and a second `Transform` of it may begin.
+- **Which equation is on screen.** `TransformMatchingTex(a, b)` and `Transform(a, b)` keep `a`, now looking like `b`: rewrite and fade `a`. `ReplacementTransform(a, b)` leaves `b`. While `a` turns into `b` it can be moved, turned and painted, and a second `Transform` of it may begin. Two drawings not made of matching parts go [as one shape](#one-drawing-into-another).
 - **After a play**, a plain read such as `dot.get_center()` or `note.next_to(dot)` answers where the plays so far left the object, so later parts can be made and placed between plays. A plain line acts at that moment: `scene.add(mark)`, `note.set_color(P.RED)`, `x.set_value(3)`. Within a play the same is written `P.Do(note.set_color, P.RED).at(cue)`.
 
 ## Name each curve beside itself
@@ -818,7 +818,7 @@ P.run(scene)
 - Its middle is at the origin. `height=` or `width=` sizes it. `fill_color=` and the other colours paint the whole file.
 - Gradients, clips, masks, shadows, blurs and images are the file's. SVG has no stroke whose width changes along it; a path may say one itself, `data-widths="0 .5 1 .2"`, a share of `stroke-width` for each point of its `d`, control points included. What could not be carried is said once, by element and line; `strict=True` stops there.
 - **A typeface that is neither in the file nor here is a limit.** Its text is set in a face of the same widths where there is one (Arial, Helvetica, Times, Courier, Calibri, Cambria, Verdana and their like), else in a plain one, and the import says which took the place of which. For the typeface itself, turn the text into outlines in the drawing program and export again.
-- A path turns into another shape, `P.ReplacementTransform(fox["mouth"], other)`; a whole `<g>` fades into one, `P.FadeTransform`.
+- A path turns into another shape, `P.ReplacementTransform(fox["mouth"], other)`; a whole `<g>` or file into another drawing [as one shape](#one-drawing-into-another).
 
 ### A picture from a file
 
@@ -833,10 +833,32 @@ scene.play(P.FadeIn(photo), lake.animate(run_time=6).scale(1.2))
 P.run(scene)
 ```
 
-- PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square. A picture has its own colours: no `set_color` changes them. It turns into another with `P.FadeTransform`.
+- PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square. A picture has its own colours: no `set_color` changes them. It [turns into another drawing](#one-drawing-into-another) with `P.Transform`.
 - `crop=(x, y, width, height)`, in pixels, takes one part of a sheet, and `.at_pixel(x, y)` is where a pixel of the picture is in the scene.
 - Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many. A frame of 1080p shows 135 pixels a unit, of 4K 270; what is finer isn't seen, and makes the film's package larger by 4 bytes a pixel. What is empty about a painting costs nothing.
 - `arm.copy().fade_to("#3b2145", .4)` is the picture four tenths of the way to a colour, what is empty staying so: an arm or a leg on the far side. It has no pixels of its own.
+
+### One drawing into another
+
+```python
+import palladion as P
+
+scene = P.Scene()
+cloud, ship = P.SVGMobject("art/cloud.svg", height=4), P.ImageMobject("art/ship.png", height=5)
+scene.play(P.FadeIn(cloud))
+scene.play(P.Transform(cloud, ship.shift(2*P.RIGHT), as_one=True, path_arc=.6), run_time=1.6)
+scene.play(cloud.animate.shift(4*P.LEFT))            # cloud is what is on the screen, now the ship
+P.run(scene)
+```
+
+`Transform` pairs the parts of two objects, which is right where they are made of matching parts. `as_one=True` is for two drawings that aren't: a logo and an animal, two key drawings of one figure. The whole of the one is one shape that bends into the other, as an in-between artist draws it. With a picture on either side it goes so by itself.
+
+- **Two things**, a cloud and a ship: details melt first, the outline turns into the other one, and its details come up at the end. **Two drawings of one thing**, a figure in two poses, are told by their looks: limbs turn, and the paint goes over at once in the middle.
+- **`same=[((0, 2), (.3, 2.4))]`** says places that are the same, each where it is seen as the change begins, the first drawing's before the second's. `same=["tail"]` goes by a part both have, and `same=[(fox["tail"], cat["brush"])]` by parts of other names. It means `as_one` too. The build warns, with the place, where a pair has nothing alike to go by; give it one there, or one more key drawing between the two.
+- The object moves, turns, fades and takes a tint meanwhile, and a second change `as_one` may begin before the first is over. `ReplacementTransform` does the same and leaves the second object, with its parts.
+- After `Transform(a, b, as_one=True)`, `a` is one thing: act on the whole of it. For `b`'s parts afterwards, write `ReplacementTransform` and go on with `b`.
+- Refused, with what to write in its place: text and formulas, a graph that is still computed, light on a drawing, a film or a shader as its paint, a shadow or glow that a part has by itself (give it to the whole), `lag_ratio=`. Where it can't, `P.FadeTransform` fades the one into the other.
+- It looks best short, .6 to 1.5 s, on something that also moves. A figure that takes pose after pose is a [figure](#a-figure-that-acts).
 
 ### Your own video
 
@@ -1779,6 +1801,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | draw a whole group at once | `P.Create(group, lag_ratio=0)` |
 | write at another pace | `P.Write(eq, run_time=1)`: it takes 1 s, and 2 s from 15 letters on |
 | let the letters go one after another | `P.FadeIn(text, lag_ratio=.1)`, `text.animate(lag_ratio=.1).set_color(P.RED)`; in a group, a text is one member |
+| turn a logo, a picture or a drawing into another | `P.Transform(a, b, as_one=True)`, [as one shape](#one-drawing-into-another) |
 | bring something back as it was | `saved = mob.copy()` before it changes, then `P.Transform(mob, saved)`; `scene.camera.frame` too; its place and size alone: `home = mob.placement`, later `mob.animate.set(placement=home)` |
 | let many things flow along a line | `cells = P.Flow(cell, along=vessel, count=200, speed=.6)`; `cells.animate.set(speed=0)` stops them, `cells[17]` is one to follow |
 | stand something at a place of a line | `spot = curve.at(share=.3)`, or `distance=2`; `spot.place`, `spot.turn`, `spot.beside(.2)` |

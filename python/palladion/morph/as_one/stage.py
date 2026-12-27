@@ -3,11 +3,12 @@
 Its edge is one curve at every moment (`contour`), and what is painted goes along with it, by mean value coordinates of the curve. So at every share of the way both drawings fill the same
 curve, whatever they have in them, and their shares, added, are one everywhere.
 
-**Two drawings of two things**, a cloud and a ship. From back to front: 1. the ground, the curve painted with what each drawing is from far, the first one's going over into the second's;
-2. the first drawing, bent, whole at the beginning and gone by the middle; where a gap of it has closed, what it is from far; 3. the second, the same from the end.
+**Two drawings of two things**, a cloud and a ship. From back to front: 1. the ground, the curve painted with soft pictures of the
+two: the first grows a little soft, then is what it looks like from far, which goes over into the second's, and that grows clear again; 2. the first drawing, bent, whole at the
+beginning and gone by the middle, a gap of it that has closed filled with the paint beside it; 3. the second, the same from the end. No detail of the two is ever seen at once.
 
-**Two drawings of one thing**, two poses of a man. A limb turns, and stays as long as it is; what is painted inside goes to its own place in the other drawing; and the paint of the one goes
-over into the other's at once."""
+**Two drawings of one thing**, two poses of a man. A limb turns, and stays as long as it is; what is painted inside goes to its own place in the other drawing (`inside`); and the paint of the one goes
+over into the other's at once, about the middle."""
 
 from __future__ import annotations
 

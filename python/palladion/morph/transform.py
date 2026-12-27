@@ -79,7 +79,9 @@ class ReplacementTransform(Morphing):
     look. What acts on the target meanwhile (`target.animate.shift(...)`, a colour, a value it follows) adds to that.
 
     Between two sets of bars (`ax.plot_bars`) that differ in number, the bars split and join
-    where they stand."""
+    where they stand.
+
+    `as_one=True`, and `same=`, take two drawings over as one shape, as they do for a `Transform`. The target keeps its parts."""
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
@@ -146,6 +148,13 @@ class Transform(Morphing):
 
     Where the target has more parts, `mobject[i]` and `len(mobject)` stay what they were: what is added belongs to the
     part it grew out of, and moves and is coloured with it. Where it has fewer, the parts left over end as nothing.
+
+    **`as_one=True`** is for two drawings that aren't made of matching parts, a logo and an animal, two key drawings of one
+    figure: the whole of `mobject` is one shape that bends into the target, its paint going over on the way. Where either is or
+    holds a picture (`ImageMobject`) it goes so without being asked, for a picture has no parts. `same=[((0, 2), (.3, 2.4)), ...]`
+    says places that are the same, each where it is seen as the change begins; a part, or the name of one that both have, stands
+    for its middle. It implies `as_one`. Afterwards `mobject` draws the target as one thing: what acts on one of its former parts
+    is refused, and a `ReplacementTransform` leaves an object with parts.
 
     `saved = m.copy()` after a play keeps `m` as that play leaves it, and `Transform(m, saved)`
     brings `m` back to it (Manim's `save_state` and `Restore`); the camera's frame too,
