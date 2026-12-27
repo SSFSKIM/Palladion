@@ -19,10 +19,30 @@ target_link_libraries(pld-exact-frame PRIVATE pld_reference_scene pld_reference_
 target_compile_definitions(pld-exact-frame PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
 set_target_properties(pld-exact-frame PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-pld_test(pld_reference_scene_test SOURCES tests/scene_test.cpp tests/lobes_test.cpp tests/lines_test.cpp tests/finish_test.cpp tests/look_test.cpp tests/schema_test.cpp tests/skin_test.cpp tests/clear_test.cpp tests/moving_test.cpp tests/formulas_test.cpp DEPS pld_reference_scene pld_eval pld_eval_depth pld_ir_build LABELS reference exact)  # ci/areas.toml says when a gate run has them
+# One binary, run by ctest as shards: gtest's own sharding deals its cases in turn (cpp/scene/CMakeLists.txt has the same). In
+# release all of them take 10,200 processor seconds (WhatSurfacesSendOn 1,100 of them, TheGlowOfWhatALampStandsIn 900), a shard
+# 190 to 1,450 and at most 0.9 GB; each draws with eight threads. The limit is eight times what the longest takes alone on a
+# hosted runner's four processors. Deal and measure anew where one grows past 2,000. The label `exact`: ci/areas.toml says when a
+# gate run has them.
+add_executable(pld_reference_scene_test tests/scene_test.cpp tests/lobes_test.cpp tests/lines_test.cpp tests/finish_test.cpp tests/look_test.cpp tests/schema_test.cpp tests/skin_test.cpp tests/clear_test.cpp tests/moving_test.cpp tests/formulas_test.cpp)
+target_compile_options(pld_reference_scene_test PRIVATE -Wall -Wextra)
+target_link_libraries(pld_reference_scene_test PRIVATE pld_reference_scene pld_eval pld_eval_depth pld_ir_build GTest::gtest_main)
+set_target_properties(pld_reference_scene_test PROPERTIES PLD_SHARED_RUST ON BUILD_RPATH_USE_ORIGIN ON)  # as pld_test's
 target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
-set_tests_properties(pld_reference_scene_test PROPERTIES TIMEOUT 2400  # over 600 s on a hosted runner
-  ENVIRONMENT "GTEST_FILTER=-ExactSceneSchema.*")
+set(_pld_reference_scene_costs 1331 547 728 187 281 1451 1408 767 1157 741 737 822)  # processor seconds in release
+list(LENGTH _pld_reference_scene_costs _pld_reference_scene_shards)
+math(EXPR _pld_reference_scene_last "${_pld_reference_scene_shards} - 1")
+foreach(i RANGE ${_pld_reference_scene_last})
+  list(GET _pld_reference_scene_costs ${i} _pld_reference_scene_cost)
+  add_test(NAME pld_reference_scene_test_shard_${i} COMMAND pld_reference_scene_test --gtest_filter=*)
+  set_tests_properties(pld_reference_scene_test_shard_${i} PROPERTIES LABELS "reference;exact" TIMEOUT 3000 COST ${_pld_reference_scene_cost}
+    ENVIRONMENT "GTEST_TOTAL_SHARDS=${_pld_reference_scene_shards};GTEST_SHARD_INDEX=${i}")
+endforeach()
+add_test(NAME pld_reference_scene_shards_cover
+  COMMAND ${CMAKE_COMMAND} -DCTEST=${CMAKE_CTEST_COMMAND} -DBUILD=${CMAKE_BINARY_DIR}
+          -DBIN=$<TARGET_FILE:pld_reference_scene_test> -DDIR=${CMAKE_CURRENT_BINARY_DIR}
+          -DPREFIX=pld_reference_scene_test_shard_ -P ${CMAKE_SOURCE_DIR}/cpp/scene/tests/shards_cover.cmake)
+set_tests_properties(pld_reference_scene_shards_cover PROPERTIES LABELS "reference;exact" TIMEOUT 120)
 # The one file of shaders/ that is read here: what authors write against, which every package holds (C9, 2026-12-25).
 target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_PACKAGE_MODULE="${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang")
 # What the package can hold against what this renderer knows of: a second's work, wherever the schema or the SDK changes.
@@ -30,7 +50,7 @@ add_test(NAME pld_reference_scene_schema COMMAND pld_reference_scene_test --gtes
 set_tests_properties(pld_reference_scene_schema PROPERTIES LABELS "reference;exact-reads")
 add_test(NAME pld_exact_frame_python
   COMMAND "${PALLADION_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-set_tests_properties(pld_exact_frame_python PROPERTIES LABELS "reference;exact-reads" TIMEOUT 2400  # 840 s on a loaded machine, the solids cut open and the air 320 of them
+set_tests_properties(pld_exact_frame_python PROPERTIES LABELS "reference;exact-reads" TIMEOUT 4800  # 1,150 processor seconds, about two at once; the solids cut open and the air 250 of its 670 s
   ENVIRONMENT "PLD_IR=$<TARGET_FILE:pld-ir>;PLD_EXACT_FRAME=$<TARGET_FILE:pld-exact-frame>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python:${CMAKE_SOURCE_DIR}/python/palladion_materializer/src")
 # It takes nothing of the engine's renderer: neither a header nor a library.
 add_test(NAME pld_exact_frame_apart
