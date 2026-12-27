@@ -46,7 +46,7 @@ Look lookPast(uint tile, uint2 pixel, uint v, float2 on, float t, float away, fl
     to.code = float(its.y);
 #else
     const float2 its = r.near0.Load(p);
-    const float solid = depthOf(its.x, g.p->range[v]), code = its.y;
+    const float solid = depthOf(its.x, g.p->range[v]), code = abs(its.y);
     const bool some = code != 0.0, told = true;
     to.code = code;
 #endif
