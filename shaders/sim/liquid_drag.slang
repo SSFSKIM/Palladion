@@ -1,14 +1,15 @@
 // What thick liquids do beside flowing: each part drags on the next. The speeds on the faces are those that leave the least of what they differ
 // from what they were, by weight, and of what the liquid's shearing and stretching takes, all of it (Batty and Bridson 2008), so that nothing
-// drags on it at the air and it folds and coils; at a wall it stands with the wall. Solved together with the pressure in turns: P.a's
-// order is the pressure's own (liquid_solve.slang), and its numbers are counted by the same lqAll.
+// drags on it at the air and it folds and coils; at a wall it stands with the wall. Solved together with the pressure in turns, by the same rounds
+// (liquid_solve.slang), whose numbers the same lqAll counts.
 //
-// It lies in what is free at that time: `u0` the speeds, `u1` what is left, `push` the way, the second half of `before` that by the equations, `known1`
-// their diagonal, `known0` what is asked of each (liquid_flow.slang, lqAsk).
+// It lies in what is free at that time: `u0` the speeds, `u1` what is left, `push` the way, `known1` the equations' diagonal; `known0` what is asked of each
+// (liquid_flow.slang, lqAsk) and then the way by the equations; the second half of `before` what is left, by its diagonal and then by the equations.
 #include "liquid_scene.slang"
 
 float* way() { return (float*)G.push; }
-float* asked() { return G.before + G.flows * 192; }
+float* its() { return (float*)G.known0; }
+float* turned() { return G.before + G.flows * 192; }
 float* diagonal() { return (float*)G.known1; }
 float thick() { return G.dt * G.drag / (G.h * G.h); }
 
@@ -64,46 +65,50 @@ Row rowOf(uint slot, int a, int3 c) {
     }
     return r;
 }
-float those(Row r, float* q) {
-    float s = 0;
-    for (int i = 0; i < 14; i++) if (r.at[i] != NONE) s += r.by[i] * q[r.at[i]];
-    return s;
-}
-groupshared float gT[192];
-void told3(uint slot, uint li, float3 v, bool most) {
-    gT[li] = v.x, gT[64 + li] = v.y, gT[128 + li] = v.z;
-    GroupMemoryBarrierWithGroupSync();
-    if (li != 0) return;
-    float s = 0;
-    for (uint i = 0; i < 192; i++) s = most ? max(s, gT[i]) : s + gT[i];
-    G.dots[slot] = s;
-}
-/// P.a 0: the rows' diagonal, what is asked less what the speeds as they are give already; and the most of it, as a speed. 1: z.r. 2: the way by
-/// the equations, and how much of it lies along the way. 3: on along it, and the most that is left. 4: the next way.
+groupshared float3 gT[192];
+/// P.a 0: the rows' diagonal, and what is asked less what the speeds as they are give already. 1: on along the way by what the last round said, and the next
+/// way. 2: what is left, each by its diagonal, by the equations, and the brick's parts of the round's sums (liquid_solve.slang, lqApply); the most that is left, as a speed.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqDrag(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint slot = inRows(gid.xy);
+    if (slot >= G.flows || (G.num[6] != 0 && P.a != 0)) return;
     const int3 c = un4(li);
-    float3 v = 0;
-    if (slot < G.flows && !(G.num[6] != 0 && P.a != 0))
+    if (P.a == 1) {
+        const float b = G.num[3], t = G.num[2];
         for (int a = 0; a < 3; a++) {
             const uint me = slot * 192 + 64 * a + li;
-            if (P.a == 0) {
-                const Row r = rowOf(slot, a, c);
-                diagonal()[me] = r.diag > 1e-6 ? r.diag : 0;
-                float left = 0;
-                if (r.diag > 1e-6) left = ((float*)G.known0)[me] + r.given - r.diag * G.u0[me] + those(r, G.u0);
-                G.u1[me] = left, way()[me] = 0;
-                v[a] = r.diag > 1e-6 ? abs(left) / r.diag : 0;
-                continue;
-            }
             const float d = diagonal()[me];
             if (d <= 0) continue;
-            if (P.a == 1) v[a] = G.u1[me] * G.u1[me] / d;
-            else if (P.a == 2) { const float q = d * way()[me] - those(rowOf(slot, a, c), way()); asked()[me] = q, v[a] = q * way()[me]; }
-            else if (P.a == 3) { G.u0[me] += G.num[2] * way()[me]; const float r = G.u1[me] - G.num[2] * asked()[me]; G.u1[me] = r, v[a] = abs(r) / d; }
-            else way()[me] = G.u1[me] / d + (G.num[3] != 0 ? G.num[3] * way()[me] : 0);
+            const float p = G.u1[me] / d + (b != 0 ? b * way()[me] : 0), q = turned()[me] + (b != 0 ? b * its()[me] : 0);
+            way()[me] = p, its()[me] = q, G.u0[me] += t * p, G.u1[me] -= t * q;
         }
-    if (P.a != 4) told3(min(slot, G.flows - 1), li, v, P.a == 0 || P.a == 3);
+        return;
+    }
+    [loop] for (int a = 0; a < 3; a++) {
+        const uint me = slot * 192 + 64 * a + li;
+        const Row r = rowOf(slot, a, c);
+        const bool there = r.diag > 1e-6;
+        float s = 0;
+        for (int i = 0; i < 14; i++) if (r.at[i] != NONE) {
+            const uint k = r.at[i];
+            const float d = P.a == 0 ? 1 : diagonal()[k];
+            s += r.by[i] * (P.a == 0 ? G.u0[k] : d > 0 ? G.u1[k] / d : 0);
+        }
+        float3 v = 0;
+        if (P.a == 0) {
+            diagonal()[me] = there ? r.diag : 0;
+            G.u1[me] = there ? ((float*)G.known0)[me] + r.given - r.diag * G.u0[me] + s : 0;
+        } else if (there) {
+            const float left = G.u1[me], y = left / r.diag, w = left - s;
+            turned()[me] = w, v = float3(y * left, y * w, abs(y));
+        }
+        gT[64 * a + li] = v;
+    }
+    if (P.a == 0) return;
+    GroupMemoryBarrierWithGroupSync();
+    if (li != 0) return;
+    float3 s = 0;
+    for (uint i = 0; i < 192; i++) s = float3(s.xy + gT[i].xy, max(s.z, gT[i].z));
+    for (uint k = 0; k < 3; k++) G.dots[3 * slot + k] = s[k];
 }

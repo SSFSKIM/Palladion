@@ -37,6 +37,7 @@ pld_test(pld_sim_cloth_gpu_test SOURCES tests/cloth_gpu_test.cpp DEPS pld_sim pl
 pld_test(pld_sim_cloth_test SOURCES tests/cloth_test.cpp DEPS pld_sim)
 pld_test(pld_sim_gas_test SOURCES tests/gas_test.cpp DEPS pld_sim)
 pld_test(pld_sim_gas_gpu_test SOURCES tests/gas_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
+pld_test(pld_sim_liquid_test SOURCES tests/liquid_test.cpp DEPS pld_sim)
 pld_test(pld_sim_liquid_gpu_test SOURCES tests/liquid_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 pld_test(pld_sim_stiff_test SOURCES tests/stiff_test.cpp DEPS pld_sim)
 pld_test(pld_sim_stiff_gpu_test SOURCES tests/stiff_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)

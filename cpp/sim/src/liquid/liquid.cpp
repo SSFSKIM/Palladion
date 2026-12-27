@@ -174,7 +174,7 @@ using Pipe = std::shared_ptr<gpu::Pipeline>;
 struct Kernels {
   Pipe mark, mark_up, sum_blocks, sum_tops, slots, beside, tally, cells, place, solid, links, open;  // bricks
   Pipe to_faces, faces, own, film, full, ask, rows, project, spread, along, move, apart;                   // flow
-  Pipe coarse, smooth, down, up, bottom, vectors, all, drag;                                         // solve
+  Pipe coarse, relax, down, bottom, apply, all, drag;                                         // solve
   Pipe carry, free, mend, take, said, give, into, distance;                                          // skin
   Pipe lone, shape, count, points, sides, drops;                                                     // mesh
 };
@@ -189,8 +189,8 @@ Kernels kernels_on(gpu::Device& d) {
   make(k.to_faces, liquid_flow(), "lqToFaces"), make(k.faces, liquid_flow(), "lqFaces"), make(k.own, liquid_flow(), "lqOwn"), make(k.film, liquid_flow(), "lqFilm");
   make(k.full, liquid_flow(), "lqFull"), make(k.ask, liquid_flow(), "lqAsk"), make(k.rows, liquid_flow(), "lqRows"), make(k.project, liquid_flow(), "lqProject");
   make(k.spread, liquid_flow(), "lqSpread"), make(k.along, liquid_flow(), "lqAlong"), make(k.move, liquid_flow(), "lqMove"), make(k.apart, liquid_flow(), "lqApart");
-  make(k.coarse, liquid_solve(), "lqCoarse"), make(k.smooth, liquid_solve(), "lqSmooth"), make(k.down, liquid_solve(), "lqDown"), make(k.up, liquid_solve(), "lqUp");
-  make(k.bottom, liquid_solve(), "lqBottom"), make(k.vectors, liquid_solve(), "lqVectors"), make(k.all, liquid_solve(), "lqAll");
+  make(k.coarse, liquid_solve(), "lqCoarse"), make(k.relax, liquid_solve(), "lqRelax"), make(k.down, liquid_solve(), "lqDown");
+  make(k.bottom, liquid_solve(), "lqBottom"), make(k.apply, liquid_solve(), "lqApply"), make(k.all, liquid_solve(), "lqAll");
   make(k.drag, liquid_drag(), "lqDrag");
   make(k.carry, liquid_skin(), "lqCarry"), make(k.free, liquid_skin(), "lqFree"), make(k.mend, liquid_skin(), "lqMend"), make(k.take, liquid_skin(), "lqTake");
   make(k.said, liquid_skin(), "lqSaid"), make(k.give, liquid_skin(), "lqGive"), make(k.into, liquid_skin(), "lqInto"), make(k.distance, liquid_skin(), "lqDistance");
@@ -201,7 +201,7 @@ Kernels kernels_on(gpu::Device& d) {
 }
 
 // The record's first pointers, in its order, and how large what they point at is.
-enum Array : std::uint32_t { P0, P1, Phi0, Phi1, Bricks0, Bricks1, Table0, Table1, Far0, Far1, U0, U1, Known0, Known1, Pushes, Mass, Faces, Cells, Open, Wall, Solid, Own, D, A0, A1, A2, Z, R, X, S, Q, Work,
+enum Array : std::uint32_t { P0, P1, Phi0, Phi1, Bricks0, Bricks1, Table0, Table1, Far0, Far1, U0, U1, Known0, Known1, Pushes, Mass, Faces, Cells, Open, Wall, Solid, Own, D, A0, A1, A2, Z, Y, R, X, S, Q, W, Work,
                              First, Tally, Key, Sums, Tops, Dots, Num, Count, SaidOf, Give, Shut, Before, Points, Sides, Poses, kArrays };
 struct Room {
   std::uint32_t particles = 0, flows = 0, pool = 0, table = 0;  // the first level's slots; those of all; places of all levels
@@ -216,13 +216,13 @@ std::uint64_t words_of(std::uint32_t a, const Room& r) {
     case Bricks0: case Bricks1: return p * 32;
     case Table0: case Table1: return t;
     case U0: case U1: case Known0: case Known1: case Pushes: case Mass: case Faces: case Open: case Wall: return f * 192;
-    case Cells: case Own: case X: case S: case Q: case Tally: return f * 64;
-    case D: case A0: case A1: case A2: case Z: case R: return p * 64;
+    case Cells: case Own: case X: case S: case Q: case W: case Tally: return f * 64;
+    case D: case A0: case A1: case A2: case Z: case Y: case R: return p * 64;
     case First: return f * 64 + 1;
     case Key: return n;
     case Sums: return std::max(t, f);
     case Tops: return kMostTops + 1;
-    case Dots: return f + 1100;
+    case Dots: return 3 * (f + 1100);
     case Num: return 16;
     case Count: return 32;
     case SaidOf: return f * 8;
@@ -680,55 +680,46 @@ class LiquidSolver final : public Solver, public LiquidState {
     run(k_.all, {.a = what, .b = f, .c = 0, .d = room_.flows}, blocks);
     run(k_.all, {.a = what, .b = blocks, .c = room_.flows, .d = kNone}, 1);
   }
-  void solve(bool goes_on = false) {
-    const std::uint32_t f = lay_.flows, L = lay_.levels;
-    for (const std::uint32_t a : {D, A0, A1, A2}) card_->fill(at_[a] + std::uint64_t(f) * 256, std::uint64_t(lay_.start[L] - f) * 256, 0);
-    for (std::uint32_t l = 0; l + 1 < L; ++l) run(k_.coarse, {.a = l}, bricks_on(l));
-    run(k_.vectors, {.a = 0}, f), all(goes_on ? 5 : 0);
-    std::uint32_t rounds = 0, now = likely_;
-    for (;;) {
-      for (std::uint32_t i = 0; i < now; ++i) {
-        for (std::uint32_t l = 0; l + 1 < L; ++l) run(k_.smooth, {.a = l, .b = 0, .c = 1}, bricks_on(l)), run(k_.smooth, {.a = l, .b = 1}, bricks_on(l)), run(k_.down, {.a = l}, bricks_on(l));
-        run(k_.bottom, {}, 1);
-        for (std::uint32_t l = L - 1; l-- > 0;) run(k_.up, {.a = l}, bricks_on(l)), run(k_.smooth, {.a = l, .b = 1}, bricks_on(l)), run(k_.smooth, {.a = l, .b = 0}, bricks_on(l));
-        run(k_.vectors, {.a = 1}, f), all(1);
-        run(k_.vectors, {.a = 4}, f);
-        run(k_.vectors, {.a = 2}, f), all(2);
-        run(k_.vectors, {.a = 3}, f), all(3);
-      }
-      rounds += now;
+  // Rounds until the card says that little enough is left: `likely` at once, then a few more.
+  template <class F>
+  std::uint32_t rounds(std::uint32_t likely, std::uint32_t more, F round) {
+    card_->fill(at_[Num] + 24, 4, 0);  // not done
+    for (std::uint32_t done = 0, now = likely;; now = std::min(more, kMostRounds + 1 - done)) {
+      for (std::uint32_t i = 0; i < now; ++i) round(done + i);
+      done += now;
       card_->read(at_[Num], 64);
       const Bytes b = finish();
       std::array<float, 16> num;
       std::memcpy(num.data(), b.data(), 64);
-      if (num[6] != 0 || rounds >= kMostRounds) {
-        rounds_ = std::uint32_t(num[7]), likely_ = std::clamp(rounds_ + 1, 4u, 30u), left_ = num[5] > 0 ? num[4] / num[5] : 0;
-        measures_.touching = std::max(measures_.touching, rounds_);
-        break;
-      }
-      now = std::min(4u, kMostRounds - rounds);
+      if (num[6] == 0 && done <= kMostRounds) continue;
+      left_ = num[5] > 0 ? num[4] / num[5] : 0;
+      return std::uint32_t(num[7]);
     }
   }
-
+  void solve(bool goes_on = false) {
+    const std::uint32_t f = lay_.flows;
+    std::uint32_t top = 0;  // the first level that one group does all of
+    while (bricks_on(top) > 8) ++top;
+    if (top > 0)
+      for (const std::uint32_t a : {D, A0, A1, A2}) card_->fill(at_[a] + std::uint64_t(f) * 256, std::uint64_t(lay_.start[top + 1] - f) * 256, 0);
+    for (std::uint32_t l = 0; l < top; ++l) run(k_.coarse, {.a = l}, bricks_on(l));
+    rounds_ = rounds(likely_, 3, [&](std::uint32_t i) {
+      for (std::uint32_t l = 0; l < top; ++l) run(k_.relax, {.a = l, .b = 0, .c = l == 0 && i > 0}, bricks_on(l)), run(k_.down, {.a = l}, bricks_on(l));
+      run(k_.bottom, {.a = top, .c = top == 0 && i > 0}, 1);
+      for (std::uint32_t l = top; l-- > 0;) run(k_.relax, {.a = l, .b = 1}, bricks_on(l));
+      run(k_.apply, {}, f), all(i > 0 ? 1 : goes_on ? 5 : 0);
+    });
+    likely_ = std::clamp(rounds_ + 1, 4u, 30u);
+    measures_.touching = std::max(measures_.touching, rounds_);
+  }
   void drag(bool goes_on) {
     const std::uint32_t f = lay_.flows;
-    run(k_.drag, {.a = 0}, f), all(goes_on ? 6 : 4);
-    for (std::uint32_t rounds = 0, now = dragged_;; now = std::min(8u, kMostRounds - rounds)) {
-      for (std::uint32_t i = 0; i < now; ++i) {
-        run(k_.drag, {.a = 1}, f), all(1);
-        run(k_.drag, {.a = 4}, f);
-        run(k_.drag, {.a = 2}, f), all(2);
-        run(k_.drag, {.a = 3}, f), all(3);
-      }
-      rounds += now;
-      card_->read(at_[Num], 64);
-      const Bytes b = finish();
-      std::array<float, 16> num;
-      std::memcpy(num.data(), b.data(), 64);
-      if (num[6] == 0 && rounds < kMostRounds) continue;
-      dragged_ = std::clamp(std::uint32_t(num[7]) + 1, 4u, 60u);
-      break;
-    }
+    run(k_.drag, {.a = 0}, f);
+    const std::uint32_t n = rounds(dragged_, 8, [&](std::uint32_t i) {
+      if (i > 0) run(k_.drag, {.a = 1}, f);
+      run(k_.drag, {.a = 2}, f), all(i > 0 ? 1 : goes_on ? 6 : 4);
+    });
+    dragged_ = std::clamp(n + 1, 4u, 60u);
   }
 
   // ---- A step --------------------------------------------------------------------------------------------------------

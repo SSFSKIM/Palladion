@@ -38,16 +38,16 @@ struct Scene {
     float* solid;                    // 512 a brick: how far the walls are
     float* own;                      // 64 a brick: the surface's distance where a cell stands
     float* d; float* a[3];           // 64 a brick of every level: the equations' diagonal, and what goes to the next cell along each axis
-    float* z; float* r;              // and of every level what the cycle finds, and is asked
-    float* x; float* s; float* q;    // 64 a brick
+    float* z; float* y; float* r;    // and of every level what the cycle finds on its way down and back, and is asked
+    float* x; float* s; float* q; float* w;  // 64 a brick: what is sought; the way; that, and `y`, by the equations
     float* work;                     // 512 a brick
     uint* first;                     // of each cell its first particle; one more behind
     uint* tally;                     // of each cell how many
     uint* key;                       // of each particle its cell
     uint* sums;                      // of the running sum of the table's marks, or the bricks' particles
     uint* tops;                      // and of its blocks
-    float* dots;                     // a brick's part of a sum over all
-    float* num;                      // the solve's numbers: 0 z.r, 1 the last, 2 step, 3 share of the last way, 4 the most that is left, 5 where that is little enough, 6 done, 7 rounds, 8 and 9 what was little enough for the pressure and for the drag
+    float* dots;                     // three numbers a brick, its parts of sums over all
+    float* num;                      // the solve's numbers: 0 y.r, 2 how far along the way, 3 share of the last way, 4 the most that is left, 5 where that is little enough, 6 done, 7 rounds, 8 and 9 what was little enough for the pressure and for the drag
     uint* count;
     Said* said;
     float* give;                     // of each brick how far its surface is to go outwards

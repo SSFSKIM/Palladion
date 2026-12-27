@@ -1,5 +1,6 @@
 // The solve: conjugate gradients, prepared by a cycle over levels whose equations are sums of the finer ones', so that thin walls, slits and drops
-// need no case of their own. Once the rest is small enough whatever is still to come does nothing.
+// need no case of their own. Bricks are relaxed each by itself in the group's own memory, so a level costs three dispatches. Once the rest is small enough whatever is still to come
+// does nothing: `num[6]`, which the solve's beginning clears.
 #include "liquid_scene.slang"
 
 bool done() { return G.num[6] != 0; }
@@ -47,17 +48,58 @@ void lqCoarse(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     G.d[to_] = d < 1e-12 ? 0 : d;
     for (int a = 0; a < 3; a++) G.a[a][to_] = n[a];
 }
-/// One colour of a level's cells. P.a: level, P.b: colour, P.c: nothing is known yet.
+/// On along the way by what the last round said, and the next way (Chronopoulos and Gear, 1989: so that a round asks for its sums once).
+void on(uint me) {
+    const float b = G.num[3], a = G.num[2];
+    const float p = G.y[me] + (b != 0 ? b * G.s[me] : 0), q = G.w[me] + (b != 0 ? b * G.q[me] : 0);
+    G.s[me] = p, G.q[me] = q, G.x[me] += a * p, G.r[me] -= a * q;
+}
+/// What a level's cell has once what the level above found is added: 1.8 times that, as equations by sums are stiffer than true ones.
+float raised(uint l, uint slot, uint i) {
+    const uint me = slot * 64 + i, up = bricks(0)[slot].up;
+    if (!(G.d[me] > 0)) return 0;
+    return G.z[me] + (up < G.pool ? 1.8 * G.y[up * 64 + in4(2 * (inRegion(bricks(0)[slot], l) & 1) + (un4(i) >> 1))] : 0);
+}
+groupshared float gZ[512], gD[512], gR[512], gX[512], gY[512], gA[512];
+/// Of a level P.a, each brick by itself, there and back over its two colours: on the way down (P.b 0) from nothing, on the way back (1) from that and what the level
+/// above found, with those beside it as they were. The one the other's mirror image, as the solve needs it. P.c: goes on first, see `on`.
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void lqSmooth(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
+void lqRelax(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint l = min(P.a, 10), slot = slotOf(l, inRows(gid.xy));
     if (slot >= G.start[l + 1] || done()) return;
-    const int3 c = un4(li);
     const uint me = slot * 64 + li;
-    const bool mine = ((c.x + c.y + c.z) & 1) == int(P.b);
-    if (P.c != 0) { G.z[me] = mine && G.d[me] > 0 ? G.r[me] / G.d[me] : 0; return; }
-    if (mine && G.d[me] > 0) G.z[me] = (G.r[me] + others(G.z, me, cross(slot, li))) / G.d[me];
+    if (P.c != 0) on(me);
+    const int3 c = un4(li);
+    float s = G.r[me], z = 0;
+    if (P.b != 0) {
+        z = raised(l, slot, li);
+        for (int i = 0; i < 6; i++) {
+            const int a = i >> 1, by = (i & 1) != 0 ? 1 : -1;
+            int3 e = c;
+            e[a] += by;
+            if (e[a] >= 0 && e[a] < 4) continue;
+            const uint o = beside4(slot, e);
+            if (o < G.pool) s += G.a[a][by > 0 ? me : o * 64 + in4(e)] * raised(l, o, in4(e));
+        }
+    }
+    gZ[li] = z, gD[li] = G.d[me], gR[li] = s, gX[li] = G.a[0][me], gY[li] = G.a[1][me], gA[li] = G.a[2][me];
+    GroupMemoryBarrierWithGroupSync();
+    const uint colour = uint(c.x + c.y + c.z) & 1;
+    for (uint n = 0; n < 4; n++) {
+        if (colour == ((n + P.b) & 1) && gD[li] > 0) {
+            float v = gR[li];
+            if (c.x > 0) v += gX[li - 1] * gZ[li - 1];
+            if (c.x < 3) v += gX[li] * gZ[li + 1];
+            if (c.y > 0) v += gY[li - 4] * gZ[li - 4];
+            if (c.y < 3) v += gY[li] * gZ[li + 4];
+            if (c.z > 0) v += gA[li - 16] * gZ[li - 16];
+            if (c.z < 3) v += gA[li] * gZ[li + 16];
+            gZ[li] = v / gD[li];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (P.b != 0) G.y[me] = gZ[li]; else G.z[me] = gZ[li];
 }
 /// What is left on level P.a, to the one above.
 [shader("compute")]
@@ -75,95 +117,86 @@ void lqDown(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     }
     G.r[b.up * 64 + in4(2 * (inRegion(b, l) & 1) + o)] = s;
 }
-/// And back: what the level above found.
+/// The first level P.a that has no more than eight bricks, all at once: there and back until little is left to do. P.c as above.
 [shader("compute")]
-[numthreads(64, 1, 1)]
-void lqUp(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
-    const uint l = min(P.a, 10), slot = slotOf(l, inRows(gid.xy));
-    if (slot >= G.start[l + 1] || done()) return;
-    const Brick b = bricks(0)[slot];
-    const uint me = slot * 64 + li;
-    if (b.up >= G.pool || !(G.d[me] > 0)) return;
-    G.z[me] += 1.8 * G.z[b.up * 64 + in4(2 * (inRegion(b, l) & 1) + (un4(li) >> 1))];
-}
-groupshared float gZ[64], gD[64], gR[64], gX[64], gY[64], gA[64];
-/// The coarsest level is one brick: there and back until nothing is left to do.
-[shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(512, 1, 1)]
 void lqBottom(uint li : SV_GroupIndex) {
-    const uint slot = G.start[G.levels - 1], me = slot * 64 + li;
+    const uint l = min(P.a, 10), from = G.start[l], all = min(G.start[l + 1] - from, 8) * 64, me = from * 64 + li;
     if (done()) return;
-    gZ[li] = 0, gD[li] = G.d[me], gR[li] = G.r[me], gX[li] = G.a[0][me], gY[li] = G.a[1][me], gA[li] = G.a[2][me];
+    const bool there = li < all;
+    uint at[6];
+    float s = 0, d = 0;
+    if (there) {
+        if (P.c != 0) on(me);
+        const Cross k = cross(from + li / 64, li & 63);
+        for (int i = 0; i < 6; i++) at[i] = k.at[i] == NONE ? NONE : k.at[i] - from * 64;
+        s = G.r[me], d = G.d[me];
+        gX[li] = G.a[0][me], gY[li] = G.a[1][me], gA[li] = G.a[2][me];
+    }
+    gZ[li] = 0;
     GroupMemoryBarrierWithGroupSync();
-    const int3 c = un4(li);
+    const int3 c = un4(li & 63);
     const int colour = (c.x + c.y + c.z) & 1;
-    for (int n = 0; n < 40; n++) {
-        const int now = n < 20 ? n & 1 : (39 - n) & 1;
-        if (colour == now && gD[li] > 0) {
-            float s = gR[li];
-            if (c.x > 0) s += gX[li - 1] * gZ[li - 1];
-            if (c.x < 3) s += gX[li] * gZ[li + 1];
-            if (c.y > 0) s += gY[li - 4] * gZ[li - 4];
-            if (c.y < 3) s += gY[li] * gZ[li + 4];
-            if (c.z > 0) s += gA[li - 16] * gZ[li - 16];
-            if (c.z < 3) s += gA[li] * gZ[li + 16];
-            gZ[li] = s / gD[li];
+    for (int n = 0; n < 48; n++) {
+        const int now = n < 24 ? n & 1 : (47 - n) & 1;
+        if (there && colour == now && d > 0) {
+            float v = s;
+            if (at[0] < 512) v += gX[at[0]] * gZ[at[0]];
+            if (at[1] < 512) v += gX[li] * gZ[at[1]];
+            if (at[2] < 512) v += gY[at[2]] * gZ[at[2]];
+            if (at[3] < 512) v += gY[li] * gZ[at[3]];
+            if (at[4] < 512) v += gA[at[4]] * gZ[at[4]];
+            if (at[5] < 512) v += gA[li] * gZ[at[5]];
+            gZ[li] = v / d;
         }
         GroupMemoryBarrierWithGroupSync();
     }
-    G.z[me] = gZ[li];
+    if (there) G.y[me] = gZ[li];
 }
 
-groupshared float gS[64];
-void told(uint slot, uint li, float v, bool most) {  // a brick's part of a sum over all, or of the most
-    gS[li] = v;
-    GroupMemoryBarrierWithGroupSync();
-    if (li != 0) return;
-    float s = 0;
-    for (uint i = 0; i < 64; i++) s = most ? max(s, gS[i]) : s + gS[i];
-    G.dots[slot] = s;
-}
-/// P.a 0: the most of what is asked. 1: z.r. 2: q = A s, and s.q. 3: on along the way, and the most that is left. 4: the next way.
+groupshared float3 gS[64];
+/// What the cycle found, by the equations; and a brick's parts of the round's sums: y.r, y.w, and the most that is left.
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void lqVectors(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
-    const uint slot = inRows(gid.xy), me = min(slot, G.flows - 1) * 64 + li;
-    float v = 0;
-    if (slot < G.flows && !(done() && P.a != 0)) {
-        if (P.a == 0) v = abs(G.r[me]);
-        else if (P.a == 1) v = G.z[me] * G.r[me];
-        else if (P.a == 2) {
-            const float q = G.d[me] > 0 ? G.d[me] * G.s[me] - others(G.s, me, cross(slot, li)) : 0;
-            G.q[me] = q, v = q * G.s[me];
-        } else if (P.a == 3) {
-            const float r = G.r[me] - G.num[2] * G.q[me];
-            G.x[me] += G.num[2] * G.s[me], G.r[me] = r, v = abs(r);
-        } else G.s[me] = G.z[me] + (G.num[3] != 0 ? G.num[3] * G.s[me] : 0);
-    }
-    if (P.a != 4) told(min(slot, G.flows - 1), li, v, P.a == 0 || P.a == 3);
+void lqApply(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
+    const uint slot = inRows(gid.xy);
+    if (slot >= G.flows || done()) return;
+    const uint me = slot * 64 + li;
+    const float y = G.y[me], r = G.r[me], w = G.d[me] > 0 ? G.d[me] * y - others(G.y, me, cross(slot, li)) : 0;
+    G.w[me] = w;
+    gS[li] = float3(y * r, y * w, abs(r));
+    GroupMemoryBarrierWithGroupSync();
+    if (li != 0) return;
+    float3 s = 0;
+    for (uint i = 0; i < 64; i++) s = float3(s.xy + gS[i].xy, max(s.z, gS[i].z));
+    for (uint k = 0; k < 3; k++) G.dots[3 * slot + k] = s[k];
 }
-/// All bricks' parts together. P.a: as above, and to begin with: 4, as 0 for a thick liquid's drag; 5 and 6, as 0 and 4 where it goes on from the turn
-/// before, whose "little enough" is still good; P.b: how many there are, P.c: from where on; P.d: where a block's own goes, or none: then it is the last.
+/// All bricks' parts together, and what they say of the next round. P.a 0: of the first, for the pressure; 4: for a thick liquid's drag; 5 and 6, as those where it
+/// goes on from the turn before, whose "little enough" is still good; 1: of a later one. P.b: how many there are, P.c: from where on; P.d: where a block's own goes, or none: then it is the last.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqAll(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
-    const bool first = P.a == 0 || P.a >= 4, most = first || P.a == 3;
+    const bool first = P.a != 1;
+    if (done()) return;
     const uint base = gid.x * 1024 + li * 16;
-    float s = 0;
-    for (uint i = base; i < min(base + 16, P.b); i++) { const float v = G.dots[P.c + i]; s = most ? max(s, v) : s + v; }
+    float3 s = 0;
+    for (uint i = base; i < min(base + 16, P.b); i++) {
+        const uint k = 3 * (P.c + i);
+        s = float3(s.x + G.dots[k], s.y + G.dots[k + 1], max(s.z, G.dots[k + 2]));
+    }
     gS[li] = s;
     GroupMemoryBarrierWithGroupSync();
-    if (li != 0 || (done() && !first)) return;
+    if (li != 0) return;
     s = 0;
-    for (uint i = 0; i < 64; i++) s = most ? max(s, gS[i]) : s + gS[i];
-    if (P.d != NONE) { G.dots[P.d + gid.x] = s; return; }
+    for (uint i = 0; i < 64; i++) s = float3(s.xy + gS[i].xy, max(s.z, gS[i].z));
+    if (P.d != NONE) { for (uint k = 0; k < 3; k++) G.dots[3 * (P.d + gid.x) + k] = s[k]; return; }
     float* n = G.num;
     if (first) {
         const uint keeps = P.a == 0 || P.a == 5 ? 8 : 9;
-        if (P.a == 0 || P.a == 4) n[keeps] = max(s * (P.a == 0 ? 1e-5 : 1e-4), 1e-9);
-        n[4] = s, n[5] = n[keeps], n[6] = s <= n[5] ? 1 : 0, n[7] = 0, n[1] = 0;
-    }
-    else if (P.a == 1) n[3] = n[1] != 0 ? s / n[1] : 0, n[0] = s, n[6] = s > 0 ? 0 : 1;
-    else if (P.a == 2) n[2] = s > 0 ? n[0] / s : 0, n[1] = n[0], n[6] = s > 0 ? 0 : 1;
-    else n[4] = s, n[7] += 1, n[6] = s <= n[5] || n[7] >= 200 ? 1 : 0;
+        if (P.a == 0 || P.a == 4) n[keeps] = max(s.z * (P.a == 0 ? 1e-5 : 1e-4), 1e-9);
+        n[5] = n[keeps], n[7] = 0;
+    } else n[7] += 1;
+    const float share = first ? 0 : s.x / n[0], along_ = s.y - (first ? 0 : share * s.x / n[2]);
+    n[0] = s.x, n[3] = share, n[2] = along_ > 0 ? s.x / along_ : 0, n[4] = s.z;
+    n[6] = s.z <= n[5] || n[7] >= 200 || !(s.x > 0) || !(along_ > 0) ? 1 : 0;
 }

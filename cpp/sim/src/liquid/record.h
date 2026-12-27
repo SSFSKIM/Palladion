@@ -28,7 +28,7 @@ static_assert(sizeof(Brick) == 128 && sizeof(Particle) == 64 && sizeof(Said) == 
 inline constexpr std::uint32_t kLevels = 11;
 struct Scene {
   std::uint64_t p0, p1, phi0, phi1, bricks0, bricks1, table0, table1, far0, far1;
-  std::uint64_t u0, u1, known0, known1, push, mass, faces, cells, open, wall, solid, own, d, a[3], z, r, x, s, q;
+  std::uint64_t u0, u1, known0, known1, push, mass, faces, cells, open, wall, solid, own, d, a[3], z, y, r, x, s, q, w;
   std::uint64_t work, first, tally, key, sums, tops, dots, num, count, said, give, shut, before, point, face, poses, shapes, grids, out;
   std::int32_t org0[3], org1[3];
   std::uint32_t dims[36], wide[3], half, level[12], start[12];
@@ -37,7 +37,7 @@ struct Scene {
   std::uint32_t turn;
   V3 low, high;
 };
-static_assert(sizeof(Scene) == 50 * 8 + 100 * 4);
+static_assert(sizeof(Scene) == 52 * 8 + 100 * 4);
 struct Push {
   std::uint64_t scene = 0;
   std::uint32_t a = 0, b = 0, c = 0, d = 0;

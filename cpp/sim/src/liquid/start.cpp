@@ -161,9 +161,17 @@ Start start_of(const Liquid& l, const gas::Shapes& shapes, std::span<const gas::
     using Next = std::pair<std::int32_t, Place>;
     std::priority_queue<Next, std::vector<Next>, std::greater<>> next;
     std::unordered_set<Place, PlaceHash> asked;
-    Place seed;
-    for (std::size_t a = 0; a < 3; ++a) seed[a] = std::int32_t(std::floor(f.from[a] / e));
-    if (walls.far(middle(seed)) <= 0) throw std::runtime_error("the place from which a liquid is to fill a hollow lies in what holds it");
+    // It begins at the nearest place of the grid that is seen from there: the one it lies in may have its middle in a wall.
+    const D3 from{f.from[0], f.from[1], f.from[2]};
+    Place seed{};
+    double nearest = 1e300;
+    for (std::int32_t i = 0; i < 343 && walls.far(from) > 0; ++i) {
+      const Place q{std::int32_t(std::floor(from[0] / e)) + i % 7 - 3, std::int32_t(std::floor(from[1] / e)) + i / 7 % 7 - 3, std::int32_t(std::floor(from[2] / e)) + i / 49 - 3};
+      const D3 x = middle(q);
+      const double d = std::hypot(x[0] - from[0], x[1] - from[1], x[2] - from[2]);
+      if (d < nearest && walls.far(x) > 0 && !walls.parted(from, x)) nearest = d, seed = q;
+    }
+    if (nearest == 1e300) throw std::runtime_error("the place from which a liquid is to fill a hollow lies in what holds it");
     next.push({seed[2], seed}), asked.insert(seed);
     std::vector<Place> taken;
     std::int32_t up = INT32_MIN, lowest = INT32_MAX;
