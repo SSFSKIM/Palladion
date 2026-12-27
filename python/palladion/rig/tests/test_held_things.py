@@ -362,3 +362,22 @@ def test_a_hat_attached_to_a_figure_goes_by_its_acts(to, pld_ir, tmp_path) -> No
     assert np.allclose(hat.get_center()[:2], says, atol=1e-6)
     x, y, angle, *_ = frames(s, tmp_path, pld_ir, "hat")[-1, 0]
     assert np.allclose((x, y) + np.array(turn((.1, 4.5), angle)), says, atol=2e-3)
+
+
+def test_what_took_the_place_of_a_part_goes_on_with_the_figure(pld_ir, tmp_path) -> None:  # noqa: F811
+    """An act says values, whoever follows them: the star that stands for the face goes where that would have gone."""
+    def shown(replaced: bool) -> np.ndarray:
+        s, g = P.Scene(fps=FPS), girl()
+        face, star = P.Square(.4, key="face").move_to((0, 3.9, 0)), P.Square(.4, key="star").move_to((0, 3.9, 0))
+        g.add(face, on="head")
+        s.add(g)
+        s.play(P.Act(g, {.4: {"head": .4}}))
+        s.wait(.4)
+        s.play(P.ReplacementTransform(face, star) if replaced else P.Act(g, {.2: {"head": .4}}), run_time=.2)
+        s.play(P.Act(g, {.4: {"head": -.3, "body": .2}}))
+        s.play(g.animate.shift((.7, 0, 0)), run_time=.2)
+        s.wait(.1)
+        m = np.array([[float.fromhex(v) for v in r["star" if replaced else "face"]["world"]] for r in values(s, tmp_path, pld_ir)][-1]).reshape(4, 4)
+        return (np.array([0, 3.9, 0, 1]) @ m)[:2]
+
+    assert np.allclose(shown(True), shown(False), atol=2e-3)

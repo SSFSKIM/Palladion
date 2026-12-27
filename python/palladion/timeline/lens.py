@@ -565,7 +565,7 @@ class Lens:
         views = {id(h): self.view(item, h) for h in its}
         changed = any(id(v) != key for key, v in views.items())
         if not _can_prepare(item):
-            if changed and _changes_something(item):
+            if changed and _changes_something(item) and not _sets_values(item):
                 raise NotImplementedError(
                     f"TRANSFORM_CONSUMER: {_site(item)} uses a prebuilt shape or copy of an object one of whose "
                     "members was replaced. Name a VGroup of the replacement's target and the other members.")
@@ -875,6 +875,11 @@ def _changes_something(item) -> bool:
 
     return not isinstance(item, Animation) or any(
         getattr(type(item), k) is not getattr(Animation, k) for k in ("changes", "_plan", "_write_clips", "emit"))
+
+
+def _sets_values(item) -> bool:
+    """Whether `item` is an act or a walk of a figure: it changes the values that the parts of that follow, whoever is one of them."""
+    return any(getattr(type(item), k, False) for k in ("_SETS_VALUES", "_SETS_PLACE", "_COMES_BACK"))
 
 
 def stands_apart(h, item) -> bool:
