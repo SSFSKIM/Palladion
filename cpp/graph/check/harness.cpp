@@ -241,8 +241,8 @@ Outcome execute(const Exec& ex, const Run& run) {
   if (!lowered.plan) return fail("not lowered: " + lowered.error);
   const Plan& plan = *lowered.plan;
 
-  LocalResolver resolver(dev, dev.derivedBudget());
-  resolver.policy = ex.policy, resolver.own_unit = ex.own_unit;
+  LocalResolver fresh(dev, dev.derivedBudget());
+  fresh.policy = ex.policy, fresh.own_unit = ex.own_unit;
   Pick chooser(run.pick);
   CheckFrame frame_data{run.width, run.height};
   InstanceContext ctx;
@@ -253,7 +253,12 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.pipelines = ex.pipelines;
   ctx.device = &dev;  // each unit reserves the device's own need for its graph
   ctx.preset = &*pr;
-  ctx.resolver = &resolver;
+  ctx.resolver = ex.store ? ex.store : &fresh;
+  for (std::uint32_t q = 0; q < plan.products.size(); ++q)
+    if (plan.products[q].storage == Storage::Shared &&
+        std::ranges::find(run.only, plan.nodes[plan.products[q].node].shape.kind) != run.only.end())
+      ctx.only.push_back(q);
+  if (ctx.only.empty() && !run.only.empty()) return fail("the plan stores no product of the kinds it is to make alone");
   ctx.chooser = &chooser;
   ctx.frame = &frame_data;
   ctx.reuse_scratch = ex.reuse_scratch && run.reuse_scratch;
@@ -371,7 +376,7 @@ Outcome execute(const Exec& ex, const Run& run) {
       out.segments = std::uint32_t(u.graph.segments.size());
       for (const gpu::PassDecl& p : u.graph.passes) out.no_address += (p.flags & gpu::kPassNoAddress) != 0;
       for (const Root& root : plan.roots) {
-        if (root.kind == RootKind::CacheWrite) continue;
+        if (root.kind == RootKind::CacheWrite || I.only) continue;
         const std::optional<std::uint32_t> q = root.kind == RootKind::Ids ? plan.nodes[root.node].ids : plan.nodes[root.node].main;
         if (!q) return fail("a root has no product");
         Want w{root.kind, plan.nodes[root.node].shape.kind, {}};

@@ -344,10 +344,11 @@ struct Plan {
 // combinations whose fit retiring idle could make (eligible: the bytes not idle or kept, plus fresh, at most L:
 // reservable room counts lent, claimed and reserved chunks by their bytes and leaves idle and started frees out), each
 // with shortfall (held - retiring) + fresh - L: Wait when frees started cover one (shortfall <= 0); else Batch with
-// the least shortfall (then the fewest loans); Wait when none is eligible. `View`: hasExact(kind, bytes);
+// the least shortfall (then the fewest loans); Wait when none is eligible. `more`: fresh bytes that every combination
+// makes, beside the parts (a chunk of the queue's memory: gpu.h). `View`: hasExact(kind, bytes);
 // loanBytes(kind, bytes), the bytes of the chunk a loan would take (0: none); idleBytes().
 template <class View>
-Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t retiring, uint64_t L, bool loan) {
+Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t retiring, uint64_t L, bool loan, uint64_t more = 0) {
     bool exact[4] = {};
     uint64_t loanB[4] = {}, kept = 0;
     int opt[4], nopt = 0;  // the parts with a choice (fresh or loan)
@@ -370,6 +371,7 @@ Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t reti
         }
         for (int i = 0; i < nopt; ++i)
             if (mask & (1u << i)) p.step[opt[i]] = Step::Loan, p.keep[opt[i]] = loanB[opt[i]];
+        p.fresh = more;
         for (int k = 0; k < 4; ++k) p.fresh += p.step[k] == Step::Fresh ? parts[k] : 0;
         return p;
     };
@@ -379,7 +381,7 @@ Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t reti
     uint64_t best = 0;
     bool covered = false;
     for (unsigned mask = 0; mask < (1u << nopt); ++mask) {
-        uint64_t fresh = 0, keep = kept;
+        uint64_t fresh = more, keep = kept;
         for (int k = 0; k < 4; ++k)
             if (parts[k] && !exact[k]) fresh += parts[k];
         for (int i = 0; i < nopt; ++i)
@@ -405,7 +407,8 @@ Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t reti
     p.shortfall = best;
     return p;
 }
-// A batch's victims: idle chunks, the least recently used first, until their bytes reach the plan's shortfall; never a
+// A batch's victims: idle chunks, the least recently used first, until their bytes reach the plan's shortfall; then, from
+// the most recent of those back, each that the others reach it without stays; never a
 // chunk the plan keeps (per kept part, the most recent idle chunk of the kept shape). Indices into `idle`.
 std::vector<size_t> victims(const Plan& p, const std::vector<Idle>& idle);
 // A View over a list of idle chunks (the model's).
@@ -916,6 +919,9 @@ struct PassOpen {
     std::vector<SlotView> surfaces;  // HandOff: the surfaces' slots it names
     uint64_t srcOffset = 0, dstOffset = 0, size = 0;
     uint32_t level = 0, bytesPerRow = 0, value = 0;
+    // The texture objects whose contents are dead from the lowered dependency marked Barrier::queue on: the images its
+    // recording has in the queue's memory, whose transition out of UNDEFINED is that dependency's.
+    std::span<const uint64_t> dead;
 };
 
 // A Build pass's work as the backend records it (gpu.h, Rays), checked and resolved by the core. A structure is a
@@ -1007,6 +1013,8 @@ struct SegmentRec {
     std::vector<std::vector<Command>> lists;
     std::vector<Command> end;
     std::vector<std::shared_ptr<NativeList>> native;  // per list: its native recording (null on the trace device)
+    // Per slot, whether it is in the queue's memory (gpu.h); null: none is. For who reads what is recorded.
+    std::shared_ptr<const std::vector<uint8_t>> inQueue;
 };
 
 // A staged copy recorded into a command buffer of its own at Staged::commit, on the caller's thread (NX3): a submission
@@ -1139,6 +1147,13 @@ public:
     virtual uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) {
         return (arena.id << 32) + offset + 1;
     }
+    // The same in a chunk of the queue's memory, which work in flight may be using: the backend initialises nothing, and
+    // each recording that uses the texture tells its contents dead where it orders itself (PassOpen::dead).
+    virtual uint64_t placeInQueue(const Allocation& arena, uint64_t offset, const TextureDesc& d) {
+        return placeTexture(arena, offset, d);
+    }
+    // An idle chunk becomes the queue's: what the backend still owes the textures in it at a submission's head goes.
+    virtual void becomesQueue(const Allocation&) {}
     virtual Serial unplaceTexture(uint64_t) { return 0; }  // answers as free does
     // A placed texture the core kept and binds again, in another frame or to another slot: its contents are dead, and
     // its first use is told so (Vulkan: a transition from UNDEFINED at the head of the next submission, as for a new
@@ -1262,7 +1277,6 @@ public:
         error = "the backend has no tile kernels";
         return nullptr;
     }
-    virtual bool savePipelines() { return false; }  // Device's: under no lock of the core's
     // The value a shader's DescriptorHandle<T> takes for a texture object (sampled, or storage).
     virtual uint64_t textureHandle(uint64_t texture, bool storage) = 0;
     // A Timestamp pass's value, once its submission completed: 0 for none (refused), kTimestampNotYet while its check

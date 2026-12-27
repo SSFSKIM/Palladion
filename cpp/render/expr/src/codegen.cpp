@@ -3,12 +3,17 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <stdexcept>
 
+#include "palladion/eval/expr_ops.h"
 #include "palladion/render/expr/abi.h"
 #include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/rows.h"
 
 namespace palladion::render::expr::detail {
+
+std::uint32_t Target::texel(V, V, V) { throw std::logic_error("expr: a kernel that reads textures, for a target that has none"); }
+V Target::component(std::uint32_t, std::uint32_t) { return {}; }
 
 namespace {
 
@@ -32,6 +37,8 @@ struct Walker {
     V i, f, last, scale;  // the sample before it, how far past that, the last sample
     V slope, smooth;      // whether it has a slope, and whether that is the samples' or the segment's
   };
+  V texture_base;                                              // of the step
+  std::map<std::array<std::uint32_t, 4>, std::uint32_t> texels;  // by scope, the texture, the two places
   std::map<std::array<std::uint32_t, 3>, Place> places;  // by scope, the table's first column, the argument
 
   V zero() { return T.flit(0.0f); }
@@ -140,6 +147,35 @@ struct Walker {
     return at ? T.sel(there, v, T.flit(std::nanf(""))) : v;
   }
 
+  /// The nearest whole number modulo 2^32; of what is no number, or endless, 0.
+  V whole_bits(V x) {
+    const V some = T.sel(endless(x), zero(), x), under = T.call(ExprOp::Floor, some);
+    const V n = T.bin(Bin::FAdd, under, T.sel(T.bin(Bin::FLe, T.flit(0.5f), T.bin(Bin::FSub, some, under)), T.flit(1.0f), zero()));
+    const V size = T.un(Un::FAbs, n), over = T.call(ExprOp::Floor, T.bin(Bin::FMul, size, T.flit(0x1p-32f)));
+    const V bits = T.un(Un::FToU, T.bin(Bin::FSub, size, T.bin(Bin::FMul, over, T.flit(0x1p32f))));
+    return T.sel(T.bin(Bin::FLt, n, zero()), T.bin(Bin::IMul, bits, T.ulit(0xFFFFFFFFu)), bits);
+  }
+  V endless(V x) { return T.bin(Bin::Or, T.un(Un::IsNan, x), T.un(Un::IsInf, x)); }
+  /// The shader module's random(seed, 0, int3(a, b, c)): PCG's three-dimensional hash.
+  V chance(std::uint32_t seed, const Dual* const (&of)[3]) {
+    const std::uint32_t with[3] = {seed, 0, seed * 0x85ebca6bu};
+    V v[3], none;
+    for (int k = 0; k < 3; ++k) {
+      if (of[k]) none = none ? T.bin(Bin::Or, none, endless(of[k]->v)) : endless(of[k]->v);
+      const V n = of[k] ? T.bin(Bin::Xor, whole_bits(of[k]->v), T.ulit(with[k])) : T.ulit(with[k]);
+      v[k] = T.bin(Bin::IAdd, T.bin(Bin::IMul, n, T.ulit(1664525u)), T.ulit(1013904223u));
+    }
+    const auto stir = [&] {
+      const V by[3] = {T.bin(Bin::IMul, v[1], v[2]), T.bin(Bin::IMul, v[2], v[0]), T.bin(Bin::IMul, v[0], v[1])};
+      for (int k = 0; k < 3; ++k) v[k] = T.bin(Bin::IAdd, v[k], by[k]);
+    };
+    stir();
+    for (V& x : v) x = T.bin(Bin::Xor, x, T.bin(Bin::Shr, x, T.ulit(16)));
+    stir();
+    const V share = T.bin(Bin::FMul, T.un(Un::UToF, T.bin(Bin::Shr, v[0], T.ulit(8))), T.flit(0x1p-24f));
+    return T.sel(none, T.flit(std::nanf("")), share);
+  }
+
   V whole(V i, std::uint32_t more) { return T.bin(Bin::IAdd, i, T.ulit(more)); }
   V bits_at(V index) { return T.un(Un::BitsFloat, T.load(Buf::Aux, index)); }
 
@@ -207,6 +243,18 @@ struct Walker {
       const Dual* A = n.a != kNone ? &(a_ = operand(s, x, 0, n.a)) : nullptr;
       const Dual* B = n.b != kNone ? &(b_ = operand(s, x, 1, n.b)) : nullptr;
       const Dual* C = n.c != kNone ? &(c_ = operand(s, x, 2, n.c)) : nullptr;
+      if (n.op == eval::kHeld) {
+        r.v = A->v;
+        continue;
+      }
+      if (n.op == eval::kFetch) {
+        const auto [at, fresh] = texels.try_emplace({s, n.index / 4, n.a, n.b});
+        // A place that is no number is the first texel: what is mixed there is none either.
+        const auto whole = [&](V x) { return T.un(Un::FToU, T.sel(T.bin(Bin::FLe, zero(), x), x, zero())); };
+        if (fresh) at->second = T.texel(T.bin(Bin::IAdd, texture_base, T.ulit(n.index / 4)), whole(A->v), whole(B->v));
+        r.v = T.component(at->second, n.index % 4);
+        continue;
+      }
       switch (n.op) {
         case ExprOp::Const: break;  // skipped above
         case ExprOp::Time:
@@ -328,6 +376,9 @@ struct Walker {
         case ExprOp::And: r.v = T.bin(Bin::And, A->v, B->v); break;
         case ExprOp::Or: r.v = T.bin(Bin::Or, A->v, B->v); break;
         case ExprOp::Sampled: r = sampled(s, x, *A); break;
+        case ExprOp::Random: r.v = chance(n.index, {A, B, C}); break;
+        case ExprOp::Field:
+        case ExprOp::ScaleColor: break;  // lowering refused it
         case ExprOp::Column: r.v = value_of_table(n.index, A); break;
         case ExprOp::Select:
           r.v = T.sel(A->v, B->v, C->v);
@@ -405,14 +456,32 @@ void walk_rows(const Lowered& L, Walker& w, Target& T) {
     T.store(add(to, T.ulit(k)), T.sel(absent, T.ulit(0x7FC00000u), T.un(Un::FloatBits, out[k])));
 }
 
-}  // namespace
-
-void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
-  using namespace abi;
-  Walker w{L, o, T, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+Walker walker(const Lowered& L, const EmitOptions& o, Target& T) {
+  Walker w{L, o, T};
   w.val.assign(L.scopes.size(), std::vector<Dual>(L.graph.nodes.size()));
   w.states.resize(L.scopes.size());
   w.index.resize(L.scopes.size());
+  return w;
+}
+
+}  // namespace
+
+Answer walk_place(const Lowered& L, const EmitOptions& o, Target& T, V u, V v) {
+  Walker w = walker(L, o, T);
+  w.u = u, w.v = v, w.leaf_base = T.ulit(0);
+  w.scope(0);
+  Answer out;
+  for (std::uint32_t k = 0; k < 3; ++k) {
+    const Dual one = w.operand(0, kNone, k, L.outputs[k]);
+    out.at[k] = one.v;
+    for (std::uint32_t t = 0; t < 2; ++t) out.slope[t][k] = t < L.params ? w.or_zero(one.t[t]) : w.zero();
+  }
+  return out;
+}
+
+void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
+  using namespace abi;
+  Walker w = walker(L, o, T);
   if (L.rows) return walk_rows(L, w, T);
   auto job = [&](std::uint32_t word) { return T.load(Buf::Job, T.ulit(word)); };
   auto jobf = [&](std::uint32_t word) { return T.un(Un::BitsFloat, job(word)); };
@@ -440,6 +509,7 @@ void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
   w.u = T.sel(points, pu, coord(x, gu, kJobU0, kJobU1));
   w.v = T.sel(points, pv, coord(y, gv, kJobV0, kJobV1));
   w.leaf_base = mul(step, job(kJobLeafStride));
+  if (L.textures) w.texture_base = mul(step, job(kJobTextureStride));
 
   w.scope(0);
 

@@ -9,6 +9,9 @@
 namespace palladion::reference::mix {
 
 inline double held(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+/// An encoded value as light, and back.
+inline double decode(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
+inline double encode(double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
 
 /// `m` after `n`, in SVG's order.
 inline std::array<double, 6> after(const std::array<double, 6>& m, const std::array<double, 6>& n) {

@@ -76,6 +76,15 @@ std::optional<schema::PresetT> builtin_preset(std::string_view name, const Regis
       // One group per kind with a member on every class: the first whose members need nothing, else the first. A
       // device that cannot run it fails to resolve rather than switching to another group.
       for (const std::string& kind : registry.implemented_kinds()) {
+        const auto left_out = [&](const schema::ClassPreferenceT& line) { return line.node == kind && line.implementations.empty(); };
+        if (std::ranges::any_of(registry.preferences(), left_out)) {  // on one class: on every one, as the rest of this preset
+          for (gpu::DeviceClass c : kClasses) {
+            auto line = std::make_unique<schema::ClassPreferenceT>();
+            line->node = kind, line->device_class = schema_class(c);
+            p.class_preferences.push_back(std::move(line));
+          }
+          continue;
+        }
         std::vector<std::string> groups;  // in registration order
         for (const auto& ip : registry.implementations())
           if (const Implementation& i = *ip; i.kind == kind && std::find(groups.begin(), groups.end(), i.group_id()) == groups.end())
@@ -105,8 +114,13 @@ std::optional<schema::PresetT> builtin_preset(std::string_view name, const Regis
         }
       }
     } else {
-      for (const schema::ClassPreferenceT& line : registry.preferences())
-        if (line.node != kExprSurface) p.class_preferences.push_back(std::make_unique<schema::ClassPreferenceT>(line));
+      const std::string tape(expr_group(schema::ExprEvaluator::Tape));
+      for (const schema::ClassPreferenceT& line : registry.preferences()) {
+        if (line.node == kExprSurface) continue;
+        auto own = std::make_unique<schema::ClassPreferenceT>(line);
+        if (own->implementations == std::vector{tape}) own->implementations = {std::string(expr_group(b.evaluator))};
+        p.class_preferences.push_back(std::move(own));
+      }
       for (gpu::DeviceClass c : kClasses) {
         if (std::ranges::none_of(registry.implementations(), [&](const auto& i) { return i->kind == kExprSurface && i->runs_on(c); }))
           continue;
@@ -163,7 +177,9 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
                              (t.implementations[k - 1]->node == i.node ? "is held twice"
                                                                         : "is out of order after '" +
                                                                               t.implementations[k - 1]->node + "'"));
-    if (const std::string_view named = expr_group(t.settings->expr_evaluator); i.node == kExprSurface && i.group != named)
+    const std::string_view named = expr_group(t.settings->expr_evaluator);
+    const bool evaluates = i.node == kExprSurface || i.group == expr_group(schema::ExprEvaluator::Tape) || i.group == expr_group(schema::ExprEvaluator::Kernel);
+    if (evaluates && i.group != named)
       return fail(error, name + ": kind '" + i.node + "' resolved to group '" + i.group + "', and the settings' expr_evaluator names '" +
                              std::string(named) + "': the two differ in bytes, and one preset draws one of them");
   }
@@ -225,6 +241,7 @@ std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, cons
     if (!implemented) continue;
     auto it = lines.find(kind);
     if (it == lines.end()) return fail(error, name + " has no " + on + " line for kind '" + kind + "'");
+    if (it->second->implementations.empty()) continue;  // left out: a graph that holds one has no implementation of it
     // The first group with a member on the class ("first within the class's guarantees"); its needs are then checked,
     // and a later entry is never taken.
     const std::string* chosen = nullptr;

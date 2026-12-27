@@ -93,12 +93,26 @@ fn png(pixels: &[u8], w: u32, h: u32, alpha: bool) -> Vec<u8> {
         true => pixels.chunks_exact(4).flat_map(|p| [0, p[3]]).collect(),
         false => pixels.chunks_exact(4).flat_map(straight).collect(),
     };
+    written(&samples, w, h, if alpha { png::ColorType::GrayscaleAlpha } else { png::ColorType::Rgba })
+}
+
+/// A PNG file of pixels with straight alpha, which it has only where one isn't opaque.
+pub fn file(pixels: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let (pixels, _) = pixels.as_chunks::<4>();
+    if pixels.iter().any(|p| p[3] != 255) {
+        return written(pixels.as_flattened(), w, h, png::ColorType::Rgba);
+    }
+    let colours: Vec<u8> = pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    written(&colours, w, h, png::ColorType::Rgb)
+}
+
+fn written(samples: &[u8], w: u32, h: u32, color: png::ColorType) -> Vec<u8> {
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, w, h);
-    encoder.set_color(if alpha { png::ColorType::GrayscaleAlpha } else { png::ColorType::Rgba });
+    encoder.set_color(color);
     encoder.set_compression(png::Compression::Fast);
     let mut writer = encoder.write_header().expect("a size");
-    writer.write_image_data(&samples).expect("as many samples as the size says");
+    writer.write_image_data(samples).expect("as many samples as the size says");
     writer.finish().expect("a buffer to write to");
     out
 }

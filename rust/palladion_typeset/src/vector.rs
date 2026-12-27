@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use kurbo::{BezPath, PathEl, Point};
 use palladion_vector::shape::{self, FillRule, Join, Op, Region, ShapeError};
 use palladion_vector::svg::parts::{Size, parts};
-use palladion_vector::svg::{Fonts, LIBERATION};
+use palladion_vector::svg::{FACES as SVG_FACES, Fonts};
 use palladion_vector::trace::{self, Colors, Where};
 
 use crate::ffi::PldTsStr;
@@ -152,7 +152,7 @@ unsafe fn slice<'a, T>(ptr: *const T, len: usize) -> Result<&'a [T], Failure> {
 
 /// The faces of both libraries, by their files' names, which is the order a character is looked for in.
 static FONTS: LazyLock<Fonts> = LazyLock::new(|| {
-    let mut files: Vec<(&str, &'static [u8])> = FACES.iter().map(|f| (f.postscript, f.bytes)).chain(LIBERATION).collect();
+    let mut files: Vec<(&str, &'static [u8])> = FACES.iter().map(|f| (f.postscript, f.bytes)).chain(SVG_FACES).collect();
     files.sort_unstable_by_key(|f| f.0);
     Fonts::built_in(files.into_iter().map(|f| f.1))
 });

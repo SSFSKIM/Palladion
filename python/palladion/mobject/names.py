@@ -125,7 +125,7 @@ def selected(part, css: str | None, inside=None):
         found = [m for m in found if _within(m, area)]
         if not found:
             raise KeyError(f"{part!r}: nothing {'' if css is None else f'that fits {css!r} '}lies inside {inside!r}, which is "
-                           f"{_size(inside)}; it is {_size(part)}")
+                           f"{_Sizes()(inside)}; it is {_Sizes()(part)}")
     return VGroup(*dict.fromkeys(found))
 
 
@@ -196,7 +196,8 @@ class Parts:
         return len(self.rows)
 
     def __str__(self) -> str:
-        out = [f"{self.part!r}  {_size(self.part)}"]
+        size = _Sizes()
+        out = [f"{self.part!r}  {size(self.part)}"]
         for m, depth in self.rows:
             e = element(m)
             said = [e.name]
@@ -210,19 +211,59 @@ class Parts:
             part = m.node.group_part
             said += ["clips what it is in"] * (part == fb.Part.Clip) + ["masks what it is in"] * (part == fb.Part.Mask)
             said += ["hidden"] * (m.visible is False)
-            out.append("  " * (depth + 1) + " ".join(said) + f"  {_size(m)}")
+            out.append("  " * (depth + 1) + " ".join(said) + f"  {size(m)}")
         return "\n".join(out)
 
     __repr__ = __str__
 
 
-def _size(m) -> str:
-    try:
-        w, h = float(m.width), float(m.height)
-        x, y = (float(v) for v in m.get_center()[:2])
-    except (TypeError, ValueError):
-        return ""
-    return f"{w:.3g} x {h:.3g} at ({x:.3g}, {y:.3g})"
+class _Sizes:
+    """The size and the middle of each part of one tree, as its own `width`, `height` and `get_center()` say them. Those
+    read every point a layer holds; here each shape is read once, and a layer is as large as what it holds."""
+
+    def __init__(self):
+        self.of: dict = {}
+
+    def __call__(self, m) -> str:
+        try:
+            box = self.box(m)
+            if box is None:
+                w, h = float(m.width), float(m.height)
+                x, y = (float(v) for v in m.get_center()[:2])
+            else:
+                (w, h), (x, y) = box[0, 1] - box[0, 0], (box[1, 0] + box[1, 1]) / 2
+        except (TypeError, ValueError):
+            return ""
+        return f"{w:.3g} x {h:.3g} at ({x:.3g}, {y:.3g})"
+
+    def box(self, m) -> np.ndarray | None:
+        """The least and the largest x and y of its points, then of its anchors; `None` for what has to be asked itself:
+        what moves by a value, holds nothing, or is a group of another kind."""
+        if id(m) not in self.of:
+            self.of[id(m)] = self._box(m)
+        return self.of[id(m)]
+
+    def _box(self, m) -> np.ndarray | None:
+        from .layer import Layer
+
+        if isinstance(m, Layer):
+            if "_own_time" in m.__dict__ or any(m._base_box(k) is not None for k in ("points", "anchor")):
+                return None
+            inner = [self.box(k) for k in m._submobjects]
+            if not inner or any(b is None for b in inner):
+                return None
+            every = np.array(inner)
+            return np.stack([every[:, :, 0].min(0), every[:, :, 1].max(0)], axis=1)
+        if m._submobjects or m._owns_members():
+            return None
+        out = []
+        for anchors in (False, True):
+            groups = [g for g in m._placed_groups(anchors) if len(g[0])]
+            if not groups or any(a.dtype == object or any(o is not None for o in off) for a, off in groups):
+                return None
+            every = np.concatenate([a[:, :2] for a, _ in groups])
+            out.append([every.min(0), every.max(0)])
+        return np.array(out)
 
 
 __all__ = ["Parts", "named", "selected", "walk"]

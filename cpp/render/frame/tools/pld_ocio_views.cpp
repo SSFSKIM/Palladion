@@ -18,7 +18,9 @@
 // the processor's context, so a changed LUT rebuilds and rehashes the views.
 //
 // A view whose config is a .slang file is written by hand, for a transform OpenColorIO has no operators for: the file
-// goes into the output as it is, under the same table, ids and hash.
+// goes into the output as it is, once for all its views, with what it includes from beside it, under the same table,
+// ids and hash. Its <view> is a function of the light, or with the display "light" a call that has the light as x, whose
+// value is display-linear and not that display's code.
 //
 // What it emits is OpenColorIO's own code and data (BSD-3-Clause; LICENSE-OpenColorIO.txt and
 // NOTICE-OpenColorIO.md beside this file), and it ships in the engine image.
@@ -172,30 +174,41 @@ class RecordingIO : public OCIO::ConfigIOProxy {
 };
 
 struct Generated {
-  std::string function;  // float4 -> float4, or a hand-written view's float3 -> float3
-  bool ocio = true;
+  std::string call;    // of the light x: the display's code, or display-linear light
+  bool ocio = true, light = false;
   std::string slang;  // the view's function and its texture declarations
   std::string source;  // what the record states: OCIO version, config, display, view, input
   ir::Hash hash;
 };
 
-// A view written by hand (config: a .slang file of this checkout, view: its function): the file as it is.
-Generated written(const std::string& root, const ViewArg& v, std::set<std::string>& read) {
-  const std::string path = root + "/" + v.config, text = read_file(path);
+// A file with the ones beside it that it includes in their places.
+std::string with_included(const std::string& path, std::set<std::string>& read) {
+  std::string text = read_file(path);
   read.insert(path);
-  if (text.find("float3 " + v.view + "(float3 ") == std::string::npos) throw std::runtime_error(v.name + ": no function " + v.view + " in " + v.config);
+  static const std::regex include(R"re((^|\n)#include "([^"]+)")re");
+  for (std::smatch m; std::regex_search(text, m, include);)
+    text = m.prefix().str() + m[1].str() + with_included(path.substr(0, path.rfind('/') + 1) + m[2].str(), read) + m.suffix().str();
+  return text;
+}
+
+// A view written by hand (config: a .slang file of this checkout, view: its function): the file as it is. `copied`: the files
+// that the output has already.
+Generated written(const std::string& root, const ViewArg& v, std::set<std::string>& read, std::set<std::string>& copied) {
+  const std::string text = with_included(root + "/" + v.config, read), function = v.view.substr(0, v.view.find('('));
+  if (text.find("float3 " + function + "(float3 ") == std::string::npos) throw std::runtime_error(v.name + ": no function " + function + " in " + v.config);
   Generated g;
-  g.function = v.view;
+  g.light = v.display == "light";
+  g.call = g.light ? v.view : v.view + "(x)";
   g.ocio = false;
   g.source = "Palladion, " + v.config + ", function " + v.view + ", display '" + v.display + "', from '" + v.input + "'";
-  g.slang = "\n// " + v.name + ": " + g.source + "\n" + text;
+  g.slang = "\n// " + v.name + ": " + g.source + "\n" + (copied.insert(v.config).second ? text : std::string());
   const std::string key = "palladion.view.v1\n" + v.name + "\n" + g.source + "\n" + text;
   g.hash = ir::blake3({reinterpret_cast<const std::uint8_t*>(key.data()), key.size()});
   return g;
 }
 
-Generated generate(const std::string& root, const ViewArg& v, int index, std::vector<float>& table, std::set<std::string>& read) {
-  if (v.config.ends_with(".slang")) return written(root, v, read);
+Generated generate(const std::string& root, const ViewArg& v, int index, std::vector<float>& table, std::set<std::string>& read, std::set<std::string>& copied) {
+  if (v.config.ends_with(".slang")) return written(root, v, read, copied);
   // The optimisation level is this tool's, not the environment's.
   unsetenv(OCIO::OCIO_OPTIMIZATION_FLAGS_ENVVAR);
   const bool builtin = v.config.starts_with("ocio://");
@@ -266,7 +279,7 @@ Generated generate(const std::string& root, const ViewArg& v, int index, std::ve
     throw std::runtime_error(v.name + ": OpenColorIO's code declares a resource this tool does not emulate");
 
   Generated g;
-  g.function = fn;
+  g.call = fn + "(float4(x, 1.0)).rgb";
   g.source = "OpenColorIO " + std::string(OCIO::GetVersion()) + ", config " + v.config + ", display '" + v.display + "', view '" +
              v.view + "', from '" + v.input + "'";
   g.slang = "\n// " + v.name + ": " + g.source + "\n" + text;
@@ -300,15 +313,15 @@ int main(int argc, char** argv) {
 
     std::vector<float> table;
     std::vector<Generated> gen;
-    std::set<std::string> read;
-    for (size_t k = 0; k < views.size(); ++k) gen.push_back(generate(root, views[k], int(k), table, read));
+    std::set<std::string> read, copied;
+    for (size_t k = 0; k < views.size(); ++k) gen.push_back(generate(root, views[k], int(k), table, read, copied));
 
     std::string slang = kSlangPrelude;
     for (const Generated& g : gen) slang += g.slang;
-    slang += "\n// The view of shader id `id` (2, 3, ...) at scene-linear x: its display's encoded values.\n"
-             "float3 ocioViewTransform(uint id, float3 x) {\n    switch (id) {\n";
+    slang += "\n// The view of shader id `id` (2, 3, ...) at scene-linear x, display-linear. The including module has srgbDecode.\n"
+             "float3 viewLight(uint id, float3 x) {\n    switch (id) {\n";
     for (size_t k = 0; k < views.size(); ++k)
-      slang += "    case " + std::to_string(k + 2) + "u: return " + gen[k].function + (gen[k].ocio ? "(float4(x, 1.0)).rgb;\n" : "(x);\n");
+      slang += "    case " + std::to_string(k + 2) + "u: return " + (gen[k].light ? gen[k].call : "srgbDecode(" + gen[k].call + ")") + ";\n";
     slang += "    default: return float3(0.0);\n    }\n}\n";
 
     std::string all;

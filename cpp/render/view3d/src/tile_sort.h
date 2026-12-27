@@ -19,9 +19,10 @@ using Address = std::uint64_t;
 
 /// tile_class.slang's kinds; listOf's lists, twice as many: again for the tiles that no overlay has anything in.
 inline constexpr U kStill = 0, kAlong = 1, kAlongGlass = 2, kGeneral = 3, kGlass = 4, kPlain = 5, kCovered = 6, kAmongCards = 7, kAmongStill = 8, kKinds = 9, kTileLists = 2 * kKinds;
-/// The picture's kernel of each kind. The first kBoth have one more for bare tiles, and where all of them are by the lights.
+/// The picture's kernel of each kind. The first kBoth have one more for bare tiles, and where all of them are by the lights,
+/// of which a node has `forms`: over given views, which are lit, there is none for what is shown alone.
 inline constexpr U kBoth = kCovered;
-constexpr U picture(U kind, bool one_light, bool bare) { return kind + kBoth * (U(one_light) + 2 * U(bare)); }
+constexpr U picture(U kind, U lights, bool bare, U forms) { return kind + kBoth * (lights + forms * U(bare)); }
 inline constexpr const char* kPictures[] = {"csStill", "csAlong", "csAlongGlass", "csGeneral", "csGlass", "csPlain", "csCovered", "csAmong", "csAmongStill"};
 static_assert(std::size(kPictures) == kKinds);
 /// What a frame has beyond solid things. Which lists can have a tile then, and how many those are.

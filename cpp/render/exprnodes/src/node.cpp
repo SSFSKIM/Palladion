@@ -8,10 +8,9 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
 
 #include "palladion/graph/graph.h"
-#include "palladion/render/expr/columns.h"
+#include "palladion/render/package/node.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_exprnodes_shaders.h"
@@ -38,17 +37,23 @@ struct Impl {
   std::map<ir::Hash, std::uint32_t> kernel_of;  // Kernel: structure -> its index among the evaluate pipelines
 };
 
-Fragment plan(const Impl& im) {
+Fragment plan(const NodeShape& s, const Impl& im) {
   using enum gpu::Access;
   Fragment f;
   f.cpu = true;
   f.slots = {{"input", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  const bool textured = s.param("textured")->u;
+  if (textured) f.slots.push_back({"textures", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   const Coefficients row = im.options.coefficients.value_or(coefficients(im.evaluator));
   for (int k = 0; k < 3; ++k) {
     PassTemplate p;
     p.name = kPassNames[k];
     p.kind = gpu::PassKind::Compute;
     p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute}, {SlotRef::output(Port::Main), k ? ReadWrite : Write, gpu::kStageCompute}};
+    if (textured && !k) {
+      p.uses.push_back({SlotRef::own(1), Read, gpu::kStageCompute}), p.table = 1;
+      for (std::size_t e = 0; e < s.inputs[0].size(); ++e) p.uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, gpu::kStageCompute});
+    }
     // A chunk of the evaluate pass has a dispatch for each kernel at most.
     p.cost = cost_of(Pass(k), row, k ? 1 : std::max<std::uint32_t>(1, std::uint32_t(im.kernel_of.size())));
     p.cut = axis_of(Pass(k));
@@ -67,32 +72,16 @@ const FrameData::Prepared* prepared(const void* frame, const Node& node) {
   return frame_data(regions::FrameContext::from(frame)).find(node.params[0].hash);
 }
 
-const std::vector<std::uint32_t>& aux_of(const Impl& im, const Surface& s) {
-  return im.evaluator == Evaluator::Tape ? s.tape : s.constants;
-}
-
-/// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then every distinct surface's
-/// tape or constants once, then the samples of every table that they read once (expr/columns.h).
+/// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then what the evaluator reads.
 struct Places {
-  std::vector<std::uint32_t> aux;                                  // per entry
-  std::vector<std::pair<const Surface*, std::uint64_t>> distinct;  // and where each one's words go
-  std::map<const std::vector<std::uint32_t>*, std::uint64_t> samples;
-  std::uint64_t leaves = 0, words = 0;
+  std::uint64_t leaves = 0;
+  Auxiliary aux;  // per entry
 };
 Places places(const Impl& im, const FrameData::Prepared& g) {
-  Places p;
-  p.leaves = g.records.size() * (sizeof(Record) / 4);
-  p.words = p.leaves + g.leaves;
-  std::unordered_map<const Surface*, std::uint32_t> seen;
-  for (const FrameData::Entry& e : g.entries) {
-    const auto [it, first] = seen.try_emplace(e.surface, std::uint32_t(p.words));
-    if (first) p.distinct.emplace_back(e.surface, p.words), p.words += aux_of(im, *e.surface).size();
-    p.aux.push_back(it->second);
-  }
-  for (const auto& [surface, at] : p.distinct)
-    for (const auto& column : surface->columns)
-      if (p.samples.try_emplace(column.get(), p.words).second) p.words += column->size();
-  return p;
+  const std::uint64_t leaves = g.records.size() * (sizeof(Record) / 4);
+  std::vector<const Surface*> surfaces;
+  for (const FrameData::Entry& e : g.entries) surfaces.push_back(e.surface);
+  return {leaves, {surfaces, im.evaluator == Evaluator::Tape, leaves + g.leaves}};
 }
 
 std::string too_large(const char* what, std::uint64_t needed, std::uint64_t limit) {
@@ -121,6 +110,8 @@ std::string refusal(const Impl& im, const FrameData& fd, const FrameData::Entry&
     return who + "the package's kernel evaluator holds no kernel of structure " + e.surface->structure.hex();
   if (e.surface->leaf_count != k.leaf_count)
     return who + "leaf_count is " + std::to_string(k.leaf_count) + ", but its kernel has " + std::to_string(e.surface->leaf_count) + " Time and Read nodes";
+  if (e.surface->lowered && e.surface->lowered->textures > k.texture_count)
+    return who + "its kernel reads " + std::to_string(e.surface->lowered->textures) + " textures of fields, and the frame has " + std::to_string(k.texture_count);
   if (k.params.size() != std::uint64_t(steps) * k.leaf_count)
     return who + "the leaf block holds " + std::to_string(k.params.size()) + " values, not steps (" + std::to_string(steps) + ") x leaf_count (" +
            std::to_string(k.leaf_count) + ")";
@@ -146,12 +137,14 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     const std::uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     // Word offsets fit the records' 32 bits (prepass.cpp's output_limit).
     const std::uint64_t words_limit = std::min(limit, 4 * std::uint64_t(0xFFFFFFFFu));
-    const std::uint64_t input = 4 * places(im, *g).words;
+    const std::uint64_t input = 4 * places(im, *g).aux.words;
     if (g->bytes > words_limit) s.error = too_large("streams", g->bytes, words_limit);
     else if (input > words_limit) s.error = too_large(im.evaluator == Evaluator::Tape ? "surfaces, tapes and tables" : "surfaces, constants and tables", input, words_limit);
+    if (s.error.empty() && c.nodes.front()->inputs.at(0).size() != g->made.size()) s.error = "engine.expr_surface: the graph and the frame's data differ in what is made for its surfaces";
     if (!s.error.empty()) return s;
     s.counts = counts_of(work);
     s.slots = {input};
+    if (c.nodes.front()->params[1].u) s.slots.push_back(8 * std::max<std::size_t>(g->textures.size(), 1));
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -176,25 +169,16 @@ void cpu(const CpuContext& c, const Impl& im) {
   for (std::size_t i = 0; i < g->records.size(); ++i) {
     const std::vector<float>& own = g->entries[i].kernel->params;
     Record r = g->records[i];
-    r.leaves = std::uint32_t(leaves), r.aux = at.aux[i];
+    r.leaves = std::uint32_t(leaves), r.aux = at.aux.at[i];
     std::memcpy(in + i * sizeof r, &r, sizeof r);
     if (!own.empty()) std::memcpy(in + 4 * leaves, own.data(), 4 * own.size());
     leaves += own.size();
   }
-  for (const auto& [surface, words] : at.distinct) {
-    if (const auto& aux = aux_of(im, *surface); !aux.empty()) std::memcpy(in + 4 * words, aux.data(), 4 * aux.size());
-    // Its headers count from its own first word, which every sample follows.
-    const std::uint64_t headers = words + (im.evaluator == Evaluator::Tape ? surface->tape_headers : surface->headers);
-    for (std::size_t k = 0; k < surface->columns.size(); ++k) {
-      const std::uint32_t from = std::uint32_t(at.samples.at(surface->columns[k].get()) - words);
-      std::memcpy(in + 4 * (headers + expr::kColumnHeader * k), &from, 4);
-    }
-  }
-  for (const auto& [samples, words] : at.samples) std::memcpy(in + 4 * words, samples->data(), 4 * samples->size());
+  at.aux.write(in);
   if (counts) {  // however the passes are cut, and the bytes written, not the region's size
     counts->expr_prepare_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
     (im.evaluator == Evaluator::Kernel ? counts->kernel_evaluations : counts->tape_evaluations) += g->entries.size();
-    counts->expr_stream_bytes += 4 * at.words;
+    counts->expr_stream_bytes += 4 * at.aux.words;
   }
 }
 
@@ -210,8 +194,27 @@ void record(RecordContext& c, const Impl& im) {
   if (whole > UINT32_MAX || end > whole || begin >= end)
     throw std::logic_error("engine.expr_surface: a chunk [" + std::to_string(begin) + ", " + std::to_string(end) +
                            ") outside its pass's extent " + std::to_string(whole));
+  const bool textured = pass == Pass::Evaluate && !g->textures.empty();
+  std::span<const std::uint64_t> held;  // the handles of the samples that the package holds
+  const package::FrameData* const shaders = textured ? regions::FrameContext::from(c.frame).producers.shaders.get() : nullptr;
+  if (textured && !shaders) throw std::logic_error("engine.expr_surface: surfaces that read fields, in a frame without them (package::FrameData)");
+  if (textured && std::ranges::any_of(g->textures, [](const auto& t) { return t.sample != nullptr; })) {
+    held = shaders->residents()->pin(c);
+    if (held.size() != shaders->residents()->size()) return;  // refused
+  }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
+  std::uint64_t textures = 0;
+  if (textured) {
+    const TableRow row = c.table(*e);
+    if (row.bytes.empty()) return;  // the recording has stopped
+    textures = row.address;
+    for (std::size_t k = 0; k < g->textures.size(); ++k) {
+      const scene::FrameTexture& t = g->textures[k];
+      const std::uint64_t handle = t.sample ? held[shaders->place(*t.sample)] : e->handle(c.uses[3 + std::size_t(std::ranges::find(g->made, t.field->hash) - g->made.begin())].at(0));
+      std::memcpy(row.bytes.data() + 8 * k, &handle, 8);
+    }
+  }
   const std::uint64_t in = e->address(c.uses[0][0]), out = e->address(c.uses[1][0]);
   const auto first = [&](std::uint32_t i) { return i < g->records.size() ? g->records[i].first[axis] : whole; };
   // The last record that starts at or before a unit.
@@ -230,7 +233,7 @@ void record(RecordContext& c, const Impl& im) {
       pipe = c.pipelines[kEvaluate + im.kernel_of.at(g->entries[from].surface->structure)];
     }
     const std::uint64_t last = std::min(end, first(to)), units = last - at;
-    const ExprPush q{in, in, in, in, out, std::uint32_t(at), std::uint32_t(last), from, to - from};
+    const ExprPush q{.job = in, .leaves = in, .aux = in, .uv = in, .out = out, .textures = textures, .unit_base = std::uint32_t(at), .unit_end = std::uint32_t(last), .first = from, .count = to - from};
     const std::uint32_t x = std::uint32_t(std::min<std::uint64_t>(units, kFold)), y = std::uint32_t((units + kFold - 1) / kFold) + im.options.pad_rows;
     if (im.options.observe) im.options.observe(pass, {q, x, y, 1, sizeof q, c.pass, c.chunk});
     e->dispatch(pipe, &q, sizeof q, x, y);
@@ -247,6 +250,7 @@ Implementation make(const Impl& im, const char* id, const char* group, const std
   i.group = group;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {kForm, "", {}};
+  i.forms.inputs.push_back(package::texel_forms());
   i.exec.modules = {fused};
   i.exec.pipelines = {gpu::ComputePipelineDesc{fused, "exprFixupFused", "expr.fixup_fused"},
                       gpu::ComputePipelineDesc{fused, "exprFlagsFused", "expr.flags_fused"}};
@@ -257,7 +261,7 @@ Implementation make(const Impl& im, const char* id, const char* group, const std
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, expr::kKernelEntry, m->id});
   }
   auto shared = std::make_shared<const Impl>(im);
-  i.exec.plan = [shared](std::span<const NodeShape>, const PlanContext&) { return plan(*shared); };
+  i.exec.plan = [shared](std::span<const NodeShape> s, const PlanContext&) { return plan(s[0], *shared); };
   i.exec.sizes = [shared](const SizeContext& c) { return sizes(c, *shared); };
   i.exec.outputs = outputs;
   i.exec.cpu = [shared](const CpuContext& c) { cpu(c, *shared); };
@@ -269,6 +273,7 @@ Implementation make(const Impl& im, const char* id, const char* group, const std
 
 void register_tape(Registry& r, const Options& o) {
   ensure_streams_form(r);
+  package::ensure_texel_forms(r);
   Impl im;
   im.evaluator = Evaluator::Tape;
   im.options = o;
@@ -279,6 +284,7 @@ void register_tape(Registry& r, const Options& o) {
 std::size_t add_kernel_evaluator(Registry& r, std::shared_ptr<const Package> package, const Options& o) {
   if (!package) throw std::logic_error("exprnodes: the kernel evaluator needs its package");
   ensure_streams_form(r);
+  package::ensure_texel_forms(r);
   Impl im;
   im.evaluator = Evaluator::Kernel;
   im.options = o;

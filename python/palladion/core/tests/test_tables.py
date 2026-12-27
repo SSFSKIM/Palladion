@@ -21,12 +21,12 @@ STEP = 705_600_000 // 24
 
 
 def flock(wind) -> Table:
-    t = Table(3, numbers=[10, 11, 40], step=STEP, along=E.time() * .5)
+    t = Table(3, numbers=[10, 11, 40], step=STEP, time=E.time() * .5)
     t.constant("size", np.array([1, 2, 3], np.float32))
     t.sampled("place", 3, "place", rate="speed")
     t.sampled("speed", 3)
-    t.formula("tint", (t.read("size") / 3, t.read("place", 2, row=t.row() - 1), wind), "color")
-    t.formula("name", t.read(NUMBER, row=2))
+    t.formula("tint", (t.cell("size") / 3, t.cell("place", 2, row=t.row() - 1), wind), "color")
+    t.formula("name", t.cell(NUMBER, row=2))
     t.sample({"place": np.zeros((2, 2, 3)), "speed": np.ones((2, 2, 3))}, rows=[0, 2], count=2)
     t.sample({"place": np.ones((3, 3)), "speed": np.ones((3, 3))})
     return t
@@ -50,7 +50,8 @@ def test_a_table_is_written_and_built(tmp_path) -> None:
     comp = package(s).Composition()
     at = next(i for i, n in enumerate(nodes_of(s)) if n.KindType() == fb.NodeKind.Table)
     got = kind_of(nodes_of(s)[at], fb.Table)
-    assert (got.Rows(), got.SampleStep(), got.SampleTime().OutputsLength()) == (3, STEP, 1)
+    assert (got.Rows(), got.SampleStep()) == (3, STEP)
+    assert [nodes_of(s)[at].Properties(i).Id() for i in range(nodes_of(s)[at].PropertiesLength())] == [fb.PropertyId.SampleTime]
     columns = [got.Columns(i) for i in range(got.ColumnsLength())]
     assert [(c.Name(), c.Kind(), c.Width(), c.Source()) for c in columns] == [
         (b"size", fb.ColumnKind.Number, 1, fb.ColumnSource.Constant), (b"place", fb.ColumnKind.Place, 3, fb.ColumnSource.Sampled),
@@ -83,14 +84,14 @@ def test_arrays_of_another_shape_are_refused_as_they_are_given() -> None:
     with pytest.raises(ValueError, match="for 1 samples of 1 rows, 2 wide"):
         t.sample({"place": [(0, 0), (1, 1)]}, rows=[1])
     with pytest.raises(ValueError, match="no column 'colour': it has place"):
-        t.read("colour")
+        t.cell("colour")
 
 
 def test_a_copys_formula_reads_the_copy() -> None:
     nodes = Table(2)
     nodes.constant("place", [0, 1])
     edges = Table(1)
-    edges.formula("end", nodes.read("place", row=1) + edges.read(NUMBER))
+    edges.formula("end", nodes.cell("place", row=1) + edges.cell(NUMBER))
     alone, both = edges.copy(), Group(nodes, edges).copy()
 
     def reads(t: Table) -> list:
@@ -107,7 +108,7 @@ def test_a_table_that_is_not_on_the_scene_is_named() -> None:
     away = Table(1)
     away.constant("size", [1])
     here = Table(1)
-    here.formula("size", away.read("size", row=0))
+    here.formula("size", away.cell("size", row=0))
     s.add(here)
     with pytest.raises(SceneInvalid, match="a value of a table, Table.size.0., is Table"):
         s.to_wire()
@@ -117,7 +118,7 @@ def test_a_frame_needs_what_a_tables_formulas_read() -> None:
     wind, other, away = Tracker(), Tracker(), Table(1)
     away.formula("push", wind.read("value"))
     t = Table(1)
-    t.formula("place", away.read("push", row=0))
+    t.formula("place", away.cell("push", row=0))
     hidden = Group(wind, away, other)
     hidden.visible = 0.0
     s, _ = _scene(1, t, hidden)

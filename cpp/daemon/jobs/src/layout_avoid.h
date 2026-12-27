@@ -88,7 +88,8 @@ struct AvoidWork {
 /// node below it, else the world: every ancestor); the ancestors from that frame up bring only
 /// their Visible and Opacity reads (inherited by the sink). Each node a read targets brings its own
 /// values and the ancestors strictly below the read's frame (eval::read_targets, a box read's
-/// subtree with each node's point frame), transitively; a node reached only as its own frame
+/// subtree with each node's point frame), and what a captured outline is made from
+/// (eval::outline_targets), transitively; a node reached only as its own frame
 /// brings what makes its points, not its placing values (NodeReach::reached's rule). Per node, as
 /// the evaluator's mask is: reaching a node reaches all of its values. A read this cannot follow (a
 /// malformed expression or read) is marked (Reached::opaque).
@@ -137,6 +138,7 @@ class FrameReach {
   std::vector<std::vector<Edge>> own_;      // per node: the reads of its non-placing values and geometry
   std::vector<std::vector<Edge>> place_;    // per node: the reads of its placing values (eval::places)
   std::vector<std::vector<Edge>> inherit_;  // per node: the reads of its Visible and Opacity
+  std::vector<std::vector<eval::ReadTarget>> ends_;  // per node: what its captured outlines are made from
   std::uint32_t view_ = eval::kWorldFrame;
   std::vector<char> holds_;  // per node: the view group or one of its ancestors
   eval::Graph graph_;  // Composition.expr (its reads are what is followed; no table is evaluated)
@@ -153,7 +155,8 @@ class FrameReach {
 /// - the target of every read leaf in every expression of the node (its properties' base values and
 ///   clips, its geometry; its layout lengths only for the sink's own nodes, since every container's
 ///   are a sink of their own): the node read, a box read's whole subtree, and the group itself
-///   where a World or box read composes through it (framed above it); a Morph's endpoints.
+///   where a World or box read composes through it (framed above it); the ends of the outlines it
+///   captures (package.fbs OutlineCapture).
 /// A package with no reads has nothing to follow. A read or an expression this cannot resolve
 /// counts as leaving the group.
 ///
@@ -238,7 +241,7 @@ class SinkReach {
   std::vector<std::vector<std::uint32_t>> reads_;     // per node: the reads of its expressions
   std::vector<std::vector<std::uint32_t>> layout_;    // per node: those of its layout lengths
   std::vector<std::vector<std::uint32_t>> inherit_;   // per node: those of its Visible and Opacity
-  std::vector<std::vector<std::uint32_t>> morphs_;    // per node: a Morph's endpoints
+  std::vector<std::vector<eval::ReadTarget>> ends_;   // per node: what its captured outlines are made from
   std::vector<char> unresolved_, layout_unresolved_;
   std::vector<char> under_, holds_;
   std::vector<std::uint32_t> placed_;  // eval::point_frames

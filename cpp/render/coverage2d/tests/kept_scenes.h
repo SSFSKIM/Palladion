@@ -96,6 +96,17 @@ class KeptScenes {
     KeptScenes wide(77);
     const auto c = wide.content(2100, 9, true, false);
     out.push_back({"kept, four parts", frame({layer(c, even(1, 0, false, 10.3, -7.8), 1, 1), layer(c, even(1, .02, true, 30, 5), 1, 2, .5f)}, 320, 200), 320, 200});
+    {  // and where a blurred picture lies over that corner, which all four read
+      const auto box = [](float half, std::array<float, 4> color) {
+        scene::Draw2 d;
+        d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-half, -half}, {half, -.7f * half}, {half, half}, {-half, .8f * half}}));
+        d.transform = {1, 0, 0, 1, 0, 0}, d.color = color, d.opacity = 1;
+        return d;
+      };
+      scene::Draw2 glow = box(1900, {1, 1, 1, 1});
+      scene::paint_with(glow, scene::make_soft_picture(scene::make_picture_content({box(70, {.9f, .4f, .2f, .8f})}, {}), {11, 6}, schema::Interpolation::Linear, false), even(1.1, .3, false, 4, -9), std::nullopt, .9f, false);
+      out.push_back({"kept, blurred", frame({layer(scene::make_picture_content({box(2100, {.1f, .3f, .5f, 1}), glow}, {}), even(1, 0, false, 10.3, -7.8), 1, 1)}, 320, 200), 320, 200});
+    }
     // One that the front passes can't take, with too many draws in one place, so that the CPU makes it; on one that they can.
     KeptScenes deep(79);
     std::vector<scene::Draw2> heap;

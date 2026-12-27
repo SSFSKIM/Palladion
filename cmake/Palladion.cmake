@@ -37,7 +37,7 @@ add_compile_options(
 
 # The build epoch. Raise it when objects or cache entries made earlier cannot be
 # trusted (2: depfiles that named other checkouts; 3: objects filed under another
-# text's key, PALLADION_SCCACHE_SHARED below). It is part of every C/C++
+# text's key, PALLADION_SHARED_OBJECTS below). It is part of every C/C++
 # and Rust compile command, so every existing build directory recompiles all of
 # its objects in place on its next build and every compiler-cache entry made
 # before misses; and a build directory's Cargo target directory from another
@@ -83,7 +83,7 @@ if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INST
   # and this project's options stay.
   get_cmake_property(_pld_cache_vars CACHE_VARIABLES)
   foreach(v IN LISTS _pld_cache_vars)
-    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|THREAD_SANITIZE|INSTALL|COMPILER|TEST_TIMEOUT|SCCACHE_SHARED)$")
+    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|THREAD_SANITIZE|INSTALL|COMPILER|TEST_TIMEOUT|SHARED_OBJECTS)$")
       unset(${v} CACHE)
     endif()
   endforeach()
@@ -94,12 +94,10 @@ set(PALLADION_CONFIGURED_INSTALL "${PALLADION_INSTALL}" CACHE INTERNAL "")
 # Compiler cache (sccache): one server and cache per machine. SCCACHE_BASEDIRS stays empty: it would share by the key
 # alone and return the storing checkout's dependency file, whose absolute paths leave a later change here unbuilt.
 #
-# PALLADION_SCCACHE_SHARED lets checkouts share what they compile: cmake/sccache-launch then makes the paths of a
-# compile relative to the build directory, so that a hit's dependency file leads to this checkout's own headers. Off
-# for now: sccache reads the headers for its key and the compiler reads them again later, so a header that changes in
-# between (a checkout, a sync) files the new text's object under the old text's key. By absolute paths only the
-# checkout it happened in can meet that object.
-option(PALLADION_SCCACHE_SHARED "Checkouts share compiled objects" OFF)
+# PALLADION_SHARED_OBJECTS lets checkouts share what they compile. sccache reads the headers for its key, and the
+# compiler would read them again later: a header that changes in between (a checkout, a sync) would file the new text's
+# object under the old text's key, for every checkout to meet. So cmake/sccache-launch hands it one self-contained text.
+option(PALLADION_SHARED_OBJECTS "Checkouts share compiled objects" ON)
 # Compiles reach sccache through cmake/sccache-launch, which sends a niced gate
 # job's compiles to a niced server of their own.
 set(PALLADION_SCCACHE "${PALLADION_INSTALL_BIN}/sccache")
@@ -114,7 +112,7 @@ endif()
 file(RELATIVE_PATH _pld_source_from_binary "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}")
 string(REGEX REPLACE "/$" "" _pld_source_from_binary "${_pld_source_from_binary}")
 set(_pld_sccache_shared "")
-if(PALLADION_SCCACHE_SHARED)
+if(PALLADION_SHARED_OBJECTS)
   set(_pld_sccache_shared
     "PALLADION_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
     "PALLADION_BINARY_DIR=${CMAKE_BINARY_DIR}"
@@ -145,28 +143,30 @@ enable_testing()
 # --test-dir, a gate job): a test with no TIMEOUT of its own is given this one, at the end of the
 # configure. ctest names a test it ends ("***Timeout"). Sized from the gate's records (the K0
 # report's "Test bounds"): the slowest test seen without a bound of its own took 119 s in the
-# release build and 400 s in the sanitize build, so the defaults are about five times those. A
+# release build and 400 s in the sanitize build, so the defaults are about five times those. One that
+# runs on a GPU (label gpu, by which gpu-smoke chooses them) has 1800 s in every build: with the
+# driver's cache empty, its first lit pipelines alone take 9 to 11 minutes on an L4. A
 # test that legitimately needs longer sets its own TIMEOUT, with the reason beside it. ctest's
 # --timeout does not lengthen a TIMEOUT; this cache variable does, for a build directory.
 set(PALLADION_TEST_TIMEOUT "" CACHE STRING
-    "Seconds a test without a TIMEOUT of its own may run (empty: 600, or 1800 in the sanitize build)")
+    "Seconds a test without a TIMEOUT of its own may run (empty: 600, or 1800 on a GPU and in the sanitize build)")
 if(NOT PALLADION_TEST_TIMEOUT STREQUAL "" AND NOT PALLADION_TEST_TIMEOUT MATCHES "^[1-9][0-9]*$")
   # ctest takes a TIMEOUT of 0 as none at all.
   message(FATAL_ERROR "PALLADION_TEST_TIMEOUT is '${PALLADION_TEST_TIMEOUT}': a whole number of seconds above 0, or empty")
 endif()
 function(_pld_default_test_timeouts dir)
-  set(bound "${PALLADION_TEST_TIMEOUT}")
-  if(bound STREQUAL "")
-    if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
-      set(bound 1800)
-    else()
-      set(bound 600)
-    endif()
-  endif()
   get_property(tests DIRECTORY "${dir}" PROPERTY TESTS)
   foreach(test IN LISTS tests)
     get_test_property(${test} TIMEOUT DIRECTORY "${dir}" own)
     if(NOT own)
+      get_test_property(${test} LABELS DIRECTORY "${dir}" labels)
+      if(NOT PALLADION_TEST_TIMEOUT STREQUAL "")
+        set(bound "${PALLADION_TEST_TIMEOUT}")
+      elseif(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE OR "gpu" IN_LIST labels)
+        set(bound 1800)
+      else()
+        set(bound 600)
+      endif()
       set_tests_properties(${test} DIRECTORY "${dir}" PROPERTIES TIMEOUT ${bound})
     endif()
   endforeach()
@@ -254,6 +254,9 @@ function(pld_test name)
   add_executable(${name} ${A_SOURCES})
   target_compile_options(${name} PRIVATE -Wall -Wextra)
   target_link_libraries(${name} PRIVATE ${A_DEPS} GTest::gtest_main)
+  # Rust crates from their shared library in the build directory, found from where the test lies: a build directory can
+  # be copied whole, a test out of it cannot.
+  set_target_properties(${name} PROPERTIES PLD_SHARED_RUST ON BUILD_RPATH_USE_ORIGIN ON)
   if("gpu" IN_LIST A_LABELS)
     target_link_libraries(${name} PRIVATE pld_gpu_test_guard)
   endif()
@@ -328,12 +331,27 @@ function(pld_rust_staticlib name)
       VERBATIM)
     add_dependencies(${name}_rust_tests ${name}_cargo)
   endif()
-  add_library(${name} STATIC IMPORTED GLOBAL)
-  set_target_properties(${name} PROPERTIES
-    IMPORTED_LOCATION "${lib}"
-    INTERFACE_INCLUDE_DIRECTORIES "${A_INCLUDE}")
-  target_link_libraries(${name} INTERFACE ${A_NATIVE_LIBS})
-  add_dependencies(${name} ${name}_cargo)
+  add_library(${name}_static STATIC IMPORTED GLOBAL)
+  set_target_properties(${name}_static PROPERTIES IMPORTED_LOCATION "${lib}")
+  target_link_libraries(${name}_static INTERFACE ${A_NATIVE_LIBS})
+  add_dependencies(${name}_static ${name}_cargo)
+  # The same code as one shared library, exporting the C interface (pld_*) alone. A build has some sixty tests that
+  # link the crate, whose code is 75 MB in each when it is linked in: over a third of a build directory.
+  add_library(${name}_shared SHARED EXCLUDE_FROM_ALL "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/rust_shared.cpp")
+  set_target_properties(${name}_shared PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+  target_link_libraries(${name}_shared PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${name}_static>")
+  if(APPLE)
+    target_link_options(${name}_shared PRIVATE "LINKER:-exported_symbol,_pld_*" LINKER:-dead_strip)
+  else()
+    target_link_options(${name}_shared PRIVATE
+      "LINKER:--version-script=${CMAKE_CURRENT_FUNCTION_LIST_DIR}/rust_shared.map" LINKER:--gc-sections)
+    set_target_properties(${name}_shared PROPERTIES LINK_DEPENDS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/rust_shared.map")
+  endif()
+  # What links ${name} gets the static library, so that a program is one file; a test (pld_test) gets the shared one.
+  add_library(${name} INTERFACE)
+  target_include_directories(${name} INTERFACE "${A_INCLUDE}")
+  target_link_libraries(${name} INTERFACE
+    "$<IF:$<BOOL:$<TARGET_PROPERTY:PLD_SHARED_RUST>>,${name}_shared,${name}_static>")
 endfunction()
 
 # The tests pld_rust_staticlib(... TESTS) built, as a ctest test: the stored test

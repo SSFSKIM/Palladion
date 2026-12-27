@@ -51,6 +51,13 @@ def pictures():
                      (640, 308 * 4 // c), (1, 400_000), (200_001, 3)):
             yield f"noise-{w}x{h}x{c}", r.integers(0, 256, (h, w, c), np.uint8)
             yield f"rows-{w}x{h}x{c}", np.repeat(r.integers(0, 256, (h, 1, c), np.uint8) // 200, w, axis=1)
+        # Too large for an agent to be shown as it is, so coded a second time: grain on a slope, as a painted page has it,
+        # beside an area without; and values so uneven that a code of theirs would be longer than 15 bits.
+        grain = np.clip(r.normal((x / 12 + y / 9)[..., None], 6, (1080, 1920, c)), 0, 255).astype(np.uint8)
+        grain[:200, 300:900] = 40
+        yield f"grain-{c}", np.concatenate([grain, grain[:, ::-1]])
+        steep = np.searchsorted(np.cumsum(.5 ** np.arange(1, 40)), r.random((2160, 1920, c))).astype(np.uint8) * 5
+        yield f"steep-{c}", steep
     opaque = r.integers(0, 256, (700, 640, 4), np.uint8)
     opaque[..., 3] = 255
     yield "opaque", opaque
@@ -71,5 +78,7 @@ def test_the_pixels_come_back(name, a, tmp_path):
     opaque = c == 4 and (a[..., 3] == 255).all()  # stored as RGB
     np.testing.assert_array_equal(decode(data), a[..., :3] if opaque else a)
     assert len(data) <= a.size * 9 / 8 + 2 * h + 128  # noise: 9 bits a byte at worst
+    if name.startswith(("grain", "steep")):
+        assert len(data) < a.size * .8
     if name.startswith(("disc", "all255")):
         assert len(data) < a.size / 40

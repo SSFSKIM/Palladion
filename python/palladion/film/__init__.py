@@ -25,6 +25,7 @@ import re
 from pathlib import Path
 
 from palladion.core.finish import film_text
+from palladion.core.lighting import light as named_light
 from palladion.core.lighting import look as named_look
 from palladion.core.timing import to_flicks
 from palladion.expr import call_site
@@ -181,11 +182,13 @@ class Film:
     """`Film(shot, ...)`: the shots in order. Each is a `Shot`, or what `Shot` takes first. Between two there is a cut, or
     the `Dissolve` or `FadeThrough` that stands there; a `FadeThrough` may be the list's first and last too. `music` is a
     `Music`, or what `Music` takes first, or a list of them. `look` is that of every scene that states none of its own
-    (`Scene(look=)`), and so are `scene.camera`'s words for what is done to the whole picture, each for a scene that
-    doesn't say it: `Film(..., bloom=1, grain=1, tint_darks=P.TEAL)`."""
+    (`Scene(look=)`), `light` that of every scene that names none and has no lamp of its own (`Scene(light=)`), and
+    `scene.camera`'s words for what is done to the whole picture are each for a scene that doesn't say it:
+    `Film(..., bloom=1, grain=1, tint_darks=P.TEAL)`."""
 
-    def __init__(self, *shots, music=None, look: str | None = None, **of_the_picture):
+    def __init__(self, *shots, music=None, look: str | None = None, light: str | None = None, **of_the_picture):
         self.look = named_look(look)
+        self.light = named_light(light)
         self.finish = film_text(of_the_picture)
         listed: list[Shot] = []
         self.passages: list[tuple[int, Passage]] = []  # each with the index of the shot before it, -1 at the start

@@ -56,13 +56,11 @@ class Cells {
  public:
   /// `near`: how far a chord may lie from its curve at level 0, a quarter of it at each further one.
   Cells(std::shared_ptr<const Ready> source, P2 size, double near, Means means, double enough)
-      : Cells(std::move(source), size, near, means, enough, nullptr, {}, 1, 0) {}
-  /// Cells of the frame, or of any plane that `through` leads to the picture from. `lay` puts a polygon of the picture's
-  /// there; it is `large` times as large there, at most. Up to level `base` chords and integrals are as at level 0:
-  /// larger cells serve wider discs, whose light still has to be right.
-  Cells(std::shared_ptr<const Ready> source, P2 size, double near, Means means, double enough, std::shared_ptr<const Window::Through> through,
-        std::function<void(std::vector<P2>&)> lay, double large, int base)
-      : base_(base), ready(std::move(source)), size_(size), near_(near / large), means_(means), enough_(enough), through_(std::move(through)), lay_(std::move(lay)),
+      : Cells(std::move(source), size, near, means, enough, nullptr, 0) {}
+  /// Cells of the frame, on which `stack` lays the pieces of `source`, or the one that it is. Up to level `base` chords and
+  /// integrals are as at level 0: larger cells serve wider discs, whose light still has to be right.
+  Cells(std::shared_ptr<const Ready> source, P2 size, double near, Means means, double enough, std::shared_ptr<const Stack> stack, int base)
+      : base_(base), ready(std::move(source)), size_(size), near_(near), means_(means), enough_(enough), stack_(std::move(stack)),
         plain(std::all_of(ready->shaders.begin(), ready->shaders.end(), [](const mix::Shader& s) { return s.constant(); })) {}
   static constexpr int kLevels = 12;
   P2 cell(int level) const { return {size_.x / (1 << level), size_.y / (1 << level)}; }
@@ -85,14 +83,13 @@ class Cells {
 
  private:
   // Past what no code tells the integrals over cells on the frame come no nearer: they are many to a pixel.
-  double enough_at(int finer) const { return through_ ? std::max(enough_, 5e-6 / integral_tolerance(finer)) : enough_; }
+  double enough_at(int finer) const { return stack_ ? std::max(enough_, 5e-6 / integral_tolerance(finer)) : enough_; }
   Rgba split(const Window& of, int finer, int i, int j, int depth, double& left) const;
   P2 size_;
   double near_;
   Means means_;
   double enough_;
-  std::shared_ptr<const Window::Through> through_;
-  std::function<void(std::vector<P2>&)> lay_;
+  std::shared_ptr<const Stack> stack_;
   struct Edges {
     std::once_flag once;
     std::vector<std::vector<Edge>> of;

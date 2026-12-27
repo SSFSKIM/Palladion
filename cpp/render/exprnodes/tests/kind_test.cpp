@@ -22,8 +22,10 @@ TEST(ExprKind, IsDeclaredAsD15States) {
   EXPECT_EQ(k->stage, Stage::Data);
   EXPECT_EQ(k->conversion, Conversion::None);
   EXPECT_EQ(k->scene_form, SceneForm::None);
-  EXPECT_TRUE(k->inputs.empty());
-  ASSERT_EQ(k->params.size(), 1u);
+  ASSERT_EQ(k->inputs.size(), 1u);
+  EXPECT_TRUE(k->inputs[0].list) << "what is made in the frame for the fields its formulas read";
+  ASSERT_EQ(k->params.size(), 2u);
+  EXPECT_TRUE(k->params[1].shape) << "whether they read any";
   EXPECT_EQ(k->params[0].name, "surfaces");
   EXPECT_EQ(k->params[0].type, ParamType::Hash);
   EXPECT_FALSE(k->params[0].shape) << "a value";

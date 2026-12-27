@@ -1,0 +1,118 @@
+# Seed-san, by VirtualCast, Inc., VRM public licence 1.0 (vrm.dev/licenses/1.0), changed and passed on with credit. Drafted by
+# `palladion.figures.vrm` and set by looking at its sheets. The face is drawn: its keys are whole eyes and mouths, and few of them.
+sides = ["left", "right"]
+key_sides = ["L", "R"]
+face_middle = [0, -0.01796, 1.393]
+
+breath = ["chest turn.x -.022", "*Shoulder ~turn.y -.03"]
+
+[body]
+hips = "hips"
+chest = "chest"
+neck = "neck"
+head = [["neck", 0.3], ["head", 0.7]]             # how much of the head's turn each takes
+shoulder = "*Shoulder"
+arm = "*UpperArm"
+forearm = "*LowerArm"
+hand = "*Hand"
+leg = "*UpperLeg"
+shin = "*LowerLeg"
+foot = "*Foot"
+toes = "*Toes"
+twist = { "*LowerArm" = 0.35, "forearm.twist.*" = 0.35 }  # how much of the hand's turn about the forearm each takes
+
+[eyes]
+reach = [26, 18, 20]
+left = ["head", 0.04506, -0.09073, 1.416]
+right = ["head", -0.04507, -0.09073, 1.416]
+
+[fingers]
+index = ["*IndexProximal", "*IndexIntermediate", "*IndexDistal"]
+middle = ["*MiddleProximal", "*MiddleIntermediate", "*MiddleDistal"]
+ring = ["*RingProximal", "*RingIntermediate", "*RingDistal"]
+pinky = ["*LittleProximal", "*LittleIntermediate", "*LittleDistal"]
+thumb = ["*ThumbMetacarpal", "*ThumbProximal", "*ThumbDistal"]
+
+[places]                                          # a point of the figure at rest, and the bone it goes with
+"mouth" = ["head", 0, -0.1079, 1.339]
+"chin" = ["head", 0, -0.1059, 1.297]
+"forehead" = ["head", 0, -0.1166, 1.473]
+"left cheek" = ["head", 0.05588, -0.1059, 1.37]
+"right cheek" = ["head", -0.05588, -0.1059, 1.37]
+"chest" = ["chest", 0, -0.1059, 1.173]
+"belly" = ["hips", 0, -0.1059, 0.9486]
+"left hip" = ["hips", 0.1591, 0.03385, 0.7956]
+"right hip" = ["hips", -0.1591, 0.03385, 0.7956]
+"left foothold" = ["", 0.08961, 0.005362, 0.07585]
+"right foothold" = ["", -0.08961, 0.005362, 0.07585]
+
+[hangs]                                           # from the file's own springs, softer: by how much of what it is short of the ground each bone gives, how often a
+                                                  # second it swings and how soon it stands still, and the round places that it hangs before
+"tail hair" = { bones = ["hair_tail_1", "hair_tail_2", "hair_tail_3", "hair_tail_4", "hair_tail_5", "hair_tail_6"], to = [-0.1875, 0.2551, 1.0482], gives = [0.0, 0.2, 0.25, 0.3, 0.3, 0.3], falls = 0.5, swings = [2.6, 0.35], before = [["chest", 0.0, 0.0797, 1.0734, 0.133], ["chest", 0.065, 0.005, 1.1968, 0.103], ["chest", 0.0, 0.005, 1.1968, 0.103], ["chest", -0.065, 0.005, 1.1968, 0.103]] }
+"robo wire" = { bones = ["robo_wire", "robo_wire.001", "robo_wire.002", "robo_wire.003", "robo_wire.004", "robo_wire.005"], to = [-0.0747, 0.417, 0.4288], gives = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], swings = [2.2, 0.30] }
+"front hair a" = { bones = ["hair_A.001"], to = [0.0011, -0.1095, 1.4111], gives = [0.0], swings = [4.5, 0.4, 0.5] }
+"front hair b" = { bones = ["hair_B.001"], to = [-0.0491, -0.0975, 1.4127], gives = [0.0], swings = [4.5, 0.4, 0.5] }
+"front hair c" = { bones = ["hair_C.001"], to = [0.0528, -0.1043, 1.4249], gives = [0.0], swings = [4.5, 0.4, 0.5] }
+"front hair d" = { bones = ["hair_D.001"], to = [0.0937, -0.0678, 1.3744], gives = [0.0], swings = [4.5, 0.4, 0.5] }
+"front hair e" = { bones = ["hair_E.001"], to = [-0.0778, -0.0794, 1.3731], gives = [0.0], swings = [4.5, 0.4, 0.5] }
+
+[stands]                                          # how it stands when nothing is said
+"left hand" = { at = "left side", relaxed = 1.0 }
+"right hand" = { at = "right side", relaxed = 1.0 }
+"left foot" = { at = "left foothold" }
+"right foot" = { at = "right foothold" }
+
+[face]
+eyeBlink = ["key:blink_* 1"]
+eyeWide = ["key:eye_open 1"]
+eyeLookUp = ["key:look_up 1"]
+eyeLookDown = ["key:look_down 1"]
+eyeLookOutLeft = ["key:look_left .5"]             # one key moves both eyes, and each asks half
+eyeLookOutRight = ["key:look_right .5"]
+eyeLookInLeft = ["key:look_right .5"]
+eyeLookInRight = ["key:look_left .5"]
+browDown = ["key:eye_brow_down_* 1"]
+browOuterUp = ["key:eye_brow_up_* .6"]
+browInnerLift = ["key:eye_brow_up_* .4"]
+mouthSmile = ["key:lip_up 1"]
+mouthFrown = ["key:lip_down .9"]
+mouthStretch = ["key:mouth_wide .8"]
+mouthNarrow = ["key:mouth_short .5"]
+cheekPuff = ["key:cheek_pop 1"]
+jawOpen = ["key:mouse_open 1.2"]
+mouthFunnel = ["key:lip_o 1"]
+mouthPucker = ["key:lip_u .8"]
+pupil = ["key:eye_black_big 1"]
+
+[own]                                             # what this face alone has
+blush = ["key:cheek 1"]
+"star eyes" = ["key:eye_star 1"]
+"dull eyes" = ["key:eye_no_hilight 1"]
+pinpoints = ["key:eye_small 1"]
+gloom = ["key:shock_plane 1"]
+
+[shapes.eyes]
+wide = { eyeWide = 1.0, "key:eye_small" = 0.12 }
+smile = { "key:eye_smile" = 0.35 }
+glad = { "key:eye_smile" = 1.0 }
+squeezed = { "key:eye_V" = 1.0 }
+narrow = { "key:eye_zitome" = 1.0 }
+low = { "key:eye_zitome" = 0.7, eyeBlink = 0.2 }
+angry = { "key:eye_angry" = 1.0 }
+
+[shapes.mouth]
+grin = { "key:lip_e" = 0.75, mouthSmile = 1.0, mouthStretch = 0.6 }
+laugh = { "key:lip_a" = 1.0, mouthSmile = 1.0, mouthStretch = 0.4 }
+smirk = { mouthSmile = 0.5, mouthNarrow = 0.7 }
+sly = { mouthSmile = 1.0, mouthNarrow = 0.3 }
+pout = { mouthFrown = 0.6, mouthNarrow = 1.0 }
+press = { mouthNarrow = 0.6, mouthFrown = 0.2 }
+sneer = { "key:lip_i" = 0.5, mouthFrown = 0.9 }
+snarl = { "key:lip_i" = 1.0, mouthFrown = 1.0 }
+wail = { "key:lip_e" = 0.8, mouthFrown = 1.0 }
+
+[expressions.winking]                             # "glad" is one key for both eyes, a blink isn't
+"right brow" = { up = 0.5 }
+"left brow" = { low = 0.4 }
+"left eye" = "shut"
+mouth = { grin = 0.75 }

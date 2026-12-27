@@ -44,6 +44,7 @@ cmake --preset release > /dev/null && cmake --build --preset release --target pl
 compare="$PWD/build/release/bin/pld-compare" lit=c9-lit-sphere.png rc=0
 cd "$PALLADION_GATE_INPUTS/loop-closedform" || exit 1
 mkdir -p lit/mac lit/l4 && mv mac/loop-closedform/frames/$lit lit/mac/ && mv l4/loop-closedform/frames/$lit lit/l4/ || exit 1
+rm -f l4/loop-closedform/frames/*.areas.png  # edges by area, which a Mac does not draw yet
 "$compare" dir mac/loop-closedform/frames l4/loop-closedform/frames --profile within-1 --json "$PALLADION_ARTIFACTS/loop-closedform-xbackend.json" || rc=$?
 "$compare" image lit/mac/$lit lit/l4/$lit --max-code 8 --max-fraction-over 1:0.0001 --json "$PALLADION_ARTIFACTS/lit-xbackend.json" || rc=$?
 exit $rc'''

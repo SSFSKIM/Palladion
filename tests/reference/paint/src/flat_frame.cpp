@@ -107,7 +107,9 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
   out.traced = int(b.flat.front().traced.size());
   out.traced_departure = b.flat.front().traced_times * height * 0x1p-16;
   if (!b.flat.front().draws.empty()) options.tolerance_codes = 0.5 * tolerance_codes;  // two errors add up
-  const WorldImage behind = draw_layers(b.world, options, only);
+  WorldImage behind = draw_layers(b.world, options, only);
+  for (std::size_t p = 0; p < behind.meet.size(); ++p)
+    if (behind.meet[p] != 0) std::fill_n(&behind.error[p * 3], 3, 255.0F), ++out.meet;
   out.instants = behind.moments;
   // What is flat lies on their light once a pixel; a sum is held at the brighter of white and that light.
   const OverlayImage on_it = Overlay(std::move(b.flat.front()), options).draw(Ground::Nothing, only);

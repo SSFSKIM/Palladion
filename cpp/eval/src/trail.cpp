@@ -75,17 +75,6 @@ void subtree(std::uint32_t node, std::span<const std::vector<std::uint32_t>> chi
   }
 }
 
-// Without clips and masks, which no box but their own counts.
-std::vector<std::vector<std::uint32_t>> content_of(const S::Composition& comp) {
-  const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
-  std::vector<std::vector<std::uint32_t>> out(count);
-  for (std::uint32_t i = 0; i < count; ++i)
-    if (const std::int32_t parent = comp.nodes()->Get(i)->parent();
-        parent >= 0 && std::uint32_t(parent) < i && takes_room(comp.nodes()->Get(i)->part()))
-      out[std::size_t(parent)].push_back(i);
-  return out;
-}
-
 bool is_box(S::ReadChannel c) { return c == S::ReadChannel::AnchorBox || c == S::ReadChannel::PointsBox; }
 
 }  // namespace
@@ -338,8 +327,8 @@ bool check_trails(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!info || info->components < 2)
       bad(which + " steps " + (info ? std::string(info->name) : std::string("an unknown property")) +
           ", which has fewer than 2 components: a trail draws components 0 and 1");
-    else if (tr.property() == S::PropertyId::Rotation)
-      bad(which + " steps rotation, whose playback between samples is an arc: a trail's head is a point on the "
+    else if (is_turn(tr.property()))
+      bad(which + " steps " + std::string(info->name) + ", whose playback between samples is an arc: a trail's head is a point on the "
                   "line between two samples");
     // Trim, dash and warp: not built on a trail yet.
     const S::Path2D& path = *nodes->Get(i)->kind_as_Path2D();

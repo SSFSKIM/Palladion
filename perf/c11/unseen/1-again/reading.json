@@ -1,0 +1,222 @@
+{
+ "cpus": 16,
+ "gpu": "NVIDIA L4, 615.71.10, [Requested functionality has been deprecated]",
+ "set": "1-again",
+ "flags": [],
+ "shots": {
+  "saddle": {
+   "family": "3D with light",
+   "topic": "why a saddle is not a peak",
+   "maker": "Claude Opus"
+  },
+  "hub_gear": {
+   "family": "3D with light",
+   "topic": "a bicycle's hub gear",
+   "maker": "Claude Opus"
+  },
+  "reading_room": {
+   "family": "3D with light",
+   "topic": "a reading room at night",
+   "maker": "Claude Opus"
+  },
+  "container_port": {
+   "family": "3D with light",
+   "topic": "a container port",
+   "maker": "Claude Opus"
+  }
+ },
+ "complete": true,
+ "sizes": {
+  "1920x1080": {
+   "saddle": {
+    "nothing": {
+     "wall_s": 49.270221934013534,
+     "plan_s": 0,
+     "draw_s": 45.2307,
+     "join_s": 0.0531621,
+     "rendered": 3120,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 45.456,
+      "others": 0.06,
+      "bytes": 54767222,
+      "fps": 60.0,
+      "frames": 3120,
+      "rendered": 3120,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 43.213,
+      "others": 0.06,
+      "bytes": 54762964,
+      "fps": 60.0,
+      "frames": 3120,
+      "rendered": 3120,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "first": {
+     "seconds": 45.555,
+     "others": 0.07,
+     "bytes": 54758826,
+     "fps": 60.0,
+     "frames": 3120,
+     "rendered": 3120,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "hub_gear": {
+    "nothing": {
+     "wall_s": 116.35796215198934,
+     "plan_s": 0,
+     "draw_s": 114.045,
+     "join_s": 0.294458,
+     "rendered": 3360,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 110.792,
+      "others": 0.06,
+      "bytes": 372719785,
+      "fps": 60.0,
+      "frames": 3360,
+      "rendered": 3360,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 113.097,
+      "others": 0.05,
+      "bytes": 372709648,
+      "fps": 60.0,
+      "frames": 3360,
+      "rendered": 3360,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "first": {
+     "seconds": 113.213,
+     "others": 0.06,
+     "bytes": 372696260,
+     "fps": 60.0,
+     "frames": 3360,
+     "rendered": 3360,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "reading_room": {
+    "nothing": {
+     "wall_s": 88.80335165798897,
+     "plan_s": 0,
+     "draw_s": 84.1796,
+     "join_s": 0.0914609,
+     "rendered": 3120,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 82.199,
+      "others": 0.05,
+      "bytes": 109567311,
+      "fps": 60.0,
+      "frames": 3120,
+      "rendered": 3120,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 81.872,
+      "others": 0.05,
+      "bytes": 109559477,
+      "fps": 60.0,
+      "frames": 3120,
+      "rendered": 3120,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "first": {
+     "seconds": 83.881,
+     "others": 0.05,
+     "bytes": 109566531,
+     "fps": 60.0,
+     "frames": 3120,
+     "rendered": 3120,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "container_port": {
+    "nothing": {
+     "wall_s": 76.79308872699039,
+     "plan_s": 0,
+     "draw_s": 73.7218,
+     "join_s": 0.186873,
+     "rendered": 3600,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 68.763,
+      "others": 0.07,
+      "bytes": 231870962,
+      "fps": 60.0,
+      "frames": 3600,
+      "rendered": 3600,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 66.738,
+      "others": 0.06,
+      "bytes": 231891565,
+      "fps": 60.0,
+      "frames": 3600,
+      "rendered": 3600,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "first": {
+     "seconds": 70.96,
+     "others": 0.06,
+     "bytes": 231890234,
+     "fps": 60.0,
+     "frames": 3600,
+     "rendered": 3600,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   }
+  }
+ },
+ "commits": {
+  "1920x1080": "82e58d760125560d83c786487a5f615712e69f26"
+ },
+ "passes": {
+  "saddle": [
+   255.8
+  ],
+  "hub_gear": [
+   599.7
+  ],
+  "reading_room": [
+   473.3
+  ],
+  "container_port": [
+   338.8
+  ]
+ }
+}

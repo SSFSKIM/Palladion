@@ -23,7 +23,7 @@ static const char* kUsage = R"(usage:
   pld-compare coverage REFCOV CAND --size WxH [--format F] [--channel K] [--profile f-coverage]
       coverage error of a white-on-black render against exact coverage (pld-exact --coverage)
   pld-compare entity REF CAND --size WxH [--max-fraction X]
-  pld-compare yuv SOURCES DECODED --size WxH --pix-fmt nv12|yuv420p [--timestamps SRC DEC]
+  pld-compare yuv SOURCES DECODED --size WxH --pix-fmt nv12|yuv420p|p010 [--timestamps SRC DEC]
                   [--profile decode|decode-scene|lossless] [--min-psnr X] [--search [--window K]]
       decode-and-compare over the encoder's planes, frames concatenated in each file. The
       nearest-source search (each decoded plane against every source's) runs for --profile
@@ -314,7 +314,7 @@ int main(int argc, char** argv) {
     } else if (mode == "yuv") {
       auto [w, h] = need_size(o, pos[0]);
       YuvLayout layout = o.pix_fmt == "nv12" ? YuvLayout::NV12 : o.pix_fmt == "yuv420p" ? YuvLayout::YUV420P
-                         : throw std::runtime_error("--pix-fmt nv12|yuv420p");
+                         : o.pix_fmt == "p010" ? YuvLayout::P010 : throw std::runtime_error("--pix-fmt nv12|yuv420p|p010");
       bool search = o.search || std::find(o.profiles.begin(), o.profiles.end(), "decode") != o.profiles.end();
       if (o.window && !search) throw std::runtime_error("--window limits the search; add --search");
       DecodeCompare d = decode_compare(read_yuv_frames(pos[0], w, h, layout), read_yuv_frames(pos[1], w, h, layout),

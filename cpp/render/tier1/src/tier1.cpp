@@ -17,6 +17,7 @@
 #include "slug.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/ir/light.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/rhi/shader.h"
 #include "palladion/scene/stop_colours.h"
 #include "palladion/shaders/pld_tier1_shaders.h"
@@ -116,6 +117,7 @@ M4 projection(const S::CameraStep& c, double aspect) {
     p.at(2, 2) = n / (f - n);
     p.at(2, 3) = n * f / (f - n);
     p.at(3, 2) = -1;
+    if (c.shift()) p.at(0, 2) = -2 * c.shift()->x() / aspect, p.at(1, 2) = -2. * c.shift()->y();  // of w, the distance ahead
   } else {
     const double h = c.ortho_height();
     p.at(0, 0) = 2.0 / (h * aspect);
@@ -123,6 +125,7 @@ M4 projection(const S::CameraStep& c, double aspect) {
     p.at(2, 2) = 1.0 / (f - n);
     p.at(2, 3) = f / (f - n);
     p.at(3, 3) = 1;
+    if (c.shift()) p.at(0, 3) = 2 * c.shift()->x() / aspect, p.at(1, 3) = 2. * c.shift()->y();
   }
   return p;
 }
@@ -511,9 +514,17 @@ void light_uniforms(const S::Tier1Section& t, std::uint32_t step, double exposur
   ir::FillValue fill;
   if (const S::FillLight* f = t.fill()) {
     const std::uint32_t at = f->steps() && f->steps()->size() ? f->steps()->Get(step) : 0;
-    fill = {floats(*f->values()->Get(at)), f->lean() ? floats(*f->lean()->Get(at)) : std::array<float, 3>{}};
+    fill = {floats(*f->values()->Get(at))};
   }
-  const auto open = ir::OpenLight::of(around, fill);
+  ir::SentValue sent;
+  std::size_t places = 0;
+  if (const S::SentAround* s = t.sent()) {
+    places = s->places()->size();
+    constexpr std::size_t kEach = ir::SentValue::kNumbers;
+    const std::size_t from = 3 * kEach * places * (s->steps() && s->steps()->size() ? s->steps()->Get(step) : 0);
+    for (std::size_t i = 0; i < 3 * kEach * places; ++i) sent.at[i / (3 * kEach)][i / kEach % 3][i % kEach] = s->values()->Get(flatbuffers::uoffset_t(from + i));
+  }
+  const auto open = ir::OpenLight::of(around, fill, sent, places);
   for (std::size_t c = 0; c < 3; ++c) u.env[c] = float(open.level[c] * exposure);
   for (std::size_t k = 0; k < 9; ++k) (k < kMaxLights ? u.lightDir[k][3] : u.env[3]) = float(open.slope[k / 3][k % 3] * exposure);
   const std::uint32_t lights = t.lamps() ? t.lamps()->size() : 0;
@@ -988,6 +999,7 @@ struct Tier1Pass::Impl {
         g.box[0] = float(b[0] - pad), g.box[1] = float(b[1] - pad), g.box[2] = float(b[2] + pad), g.box[3] = float(b[3] + pad);
         for (int a = 0; a < 4; ++a) g.band[a] = shape->band[a];
         for (int a = 0; a < 3; ++a) g.color[a] = float(srgb_decode(double(a == 0 ? col.x() : a == 1 ? col.y() : col.z())));
+        if (card->domain() != S::RadiometricDomain::DisplayReferred) ir::turn_to_light(g.color);
         g.color[3] = col.w() * d->opacity();
         g.loc[0] = it->second.first, g.loc[1] = it->second.second, g.loc[2] = shape->bands;
         g.loc[3] = ndraws + 2 * ncards + uint32_t(p.glyphs.size());  // its pixel map's record (prepare)
@@ -1172,7 +1184,8 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   const uint32_t nlights = t1.lamps() ? t1.lamps()->size() : 0;
   for (uint32_t l = 0; l < nlights; ++l)
     if (t1.lamps()->Get(l)->kind() != S::LightKind::Directional)
-      refuse(ir::code("NOT_DRAWN_YET"), "tier1.lamps[" + std::to_string(l) + "]: a Rectangle light");
+      refuse(ir::code("NOT_DRAWN_YET"), "tier1.lamps[" + std::to_string(l) + "]: a " + S::EnumNameLightKind(t1.lamps()->Get(l)->kind()) + " light");
+  if (t1.draw_lamps() && t1.draw_lamps()->size()) refuse(ir::code("NOT_DRAWN_YET"), "tier1.draw_lamps: a lamp for some things and not for others");
   if (nlights > kMaxLights)
     refuse(ir::code("TIER1_LIGHTS_EXCEEDED"), "tier1.lamps: " + std::to_string(nlights) + " lamps, at most " + std::to_string(kMaxLights));
   const uint32_t ndraws = t1.draws() ? t1.draws()->size() : 0;
@@ -1185,7 +1198,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   PreparedPtr p(new Prepared);
   p->draw_count = ndraws + ncards;
   bool per_step = view.steps()->size() > 1 || (t1.sky() && t1.sky()->values()->size() > 1) ||
-                  (t1.fill() && t1.fill()->values()->size() > 1);
+                  (t1.fill() && t1.fill()->values()->size() > 1) || (t1.sent() && t1.sent()->steps() && t1.sent()->steps()->size());
   for (uint32_t l = 0; l < nlights; ++l) per_step = per_step || t1.lamps()->Get(l)->values()->size() > 1;
   for (uint32_t c = 0; c < ncards; ++c) per_step = per_step || t1.cards()->Get(c)->plane()->size() > 1;
   for (uint32_t i = 0; i < ndraws; ++i) {
@@ -1260,6 +1273,8 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       }
       list.interpolation = c->stops()->interpolation();
       tables.push_back(scene::linear_table(list, c->share(), {base.x(), base.y(), base.z(), 1}, kColours));
+      if (t1.draws()->Get(i)->domain() != S::RadiometricDomain::DisplayReferred)
+        for (auto& rgba : tables.back()) ir::turn_to_light(rgba);
       colours[i] = {{c->value(), c->low(), c->high(), nullptr, 1}, p->record_count};
       p->record_count += kColourRecords;
     }
@@ -1305,9 +1320,12 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       r.base[1] = mat.base_color()->y();
       r.base[2] = mat.base_color()->z();
       r.base[3] = mat.base_color()->w();
+      const bool display = d->domain() == S::RadiometricDomain::DisplayReferred;
+      if (!display) ir::turn_to_light(r.base);
       r.emission[0] = float(double(mat.emission()->x()) * exposure);
       r.emission[1] = float(double(mat.emission()->y()) * exposure);
       r.emission[2] = float(double(mat.emission()->z()) * exposure);
+      ir::turn_to_light(r.emission);
       r.emission[3] = mat.roughness();
       r.params[0] = mat.metalness();
       if (const auto& [by, first] = colours[i]; first) {
@@ -1316,7 +1334,6 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
         r.params[1] = place[3];
         r.meta[3] = first;
       }
-      const bool display = d->domain() == S::RadiometricDomain::DisplayReferred;
       r.meta[0] = (d->translucent() ? kFlagTranslucent : 0u) | (display ? kFlagDisplay : 0u);
       const bool mirrored = det3(mul(V, Mo)) < 0;
       r.meta[1] = mirrored ? 1u : 0u;

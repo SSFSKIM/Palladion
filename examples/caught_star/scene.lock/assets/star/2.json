@@ -1,0 +1,42 @@
+{
+  "approval": {"at": "2026-12-25T19:30:05Z", "blob": "sha256:79304cc4c60c88645277b7960613ca1965742726f3693732f625cffbb77e8541", "by": "policy:speech-auto"},
+  "blob": "sha256:79304cc4c60c88645277b7960613ca1965742726f3693732f625cffbb77e8541",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 819201600, "sample_rate": 24000, "samples": 27864},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-2829c6f16e48e4484840064e4b16d750",
+    "cost": {"amount": "6", "unit": "credits"},
+    "delivered_at": "2026-12-25T19:27:59Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:fd1c9ae671d7969109ab4c6682bf4059849f948ef96afe581ea1f6edf49843c1",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "bBXR1ekf99MA1OvbKWKA", "request-id": "rUgBBMEBRlEkHGZygCJI"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {
+      "model": "eleven_multilingual_v2",
+      "provider": "elevenlabs",
+      "settings": {"speed": "0.9", "stability": "0.35", "style": "0.35"},
+      "text": "Tell them what?",
+      "voice": "TX3LPaxmHKxFdv7VOQHJ"
+    }
+  },
+  "request_hash": "sha256:fd1c9ae671d7969109ab4c6682bf4059849f948ef96afe581ea1f6edf49843c1",
+  "size": 55772,
+  "speech": {
+    "alignment_blob": "sha256:beee3beac01e31366d83761a7f6af40d644ffd33f2c261c3373b5143c4399b61",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 188395200, "w": "Tell"},
+      {"c0": 5, "c1": 9, "t0": 220852800, "t1": 311169600, "w": "them"},
+      {"c0": 10, "c1": 15, "t0": 344332800, "t1": 548956800, "w": "what?"}
+    ]
+  },
+  "tier": "final"
+}

@@ -169,7 +169,8 @@ class Font:
         best = min(self.faces, key=far)
         return best, far(best)[3]
 
-    def setting(self, weight: float, slant: str, size: float, line_height: float | None = None) -> tuple[str, int, bool, str]:
+    def setting(self, weight: float, slant: str, size: float, line_height: float | None = None,
+                letter_spacing: float = 0.0) -> tuple[str, int, bool, str]:
         """What a node's style says of a text's face, with `size` its `font_size`: the family, weight and italic of
         `TextStyle`. And what it cannot have of what was asked, for a warning, or ""."""
         face, drawn = self.face(weight, slant)
@@ -185,7 +186,7 @@ class Font:
         if slant != NORMAL and leans == NORMAL:
             lacks.append(f"{slant} is drawn upright: {self.family} has no slanted face")
         plain = self.is_linked and not (self.features or self.fallback)
-        if plain and line_height is None:
+        if plain and line_height is None and not letter_spacing:
             return self.family, round(min(weight, 900)), leans != NORMAL, "; ".join(lacks)
         # what is lent is as heavy and as upright as what it stands beside
         stack = [(self, face, drawn)] + [(f, *f.face(drawn, leans)) for f in _flat(self.fallback)]
@@ -200,6 +201,8 @@ class Font:
             says.append("font-variation-settings: " + ", ".join(f'"{t}" {v:g}' for t, v in sorted(axes.items())))
         if self.features:
             says.append("font-feature-settings: " + ", ".join(f'"{t}" {v}' for t, v in self.features))
+        if letter_spacing:
+            says.append(f"letter-spacing: {letter_spacing:.6g}")
         if line_height is not None:
             says.append(f"line-height: {line_height:.6g}")
         return "; ".join(says), round(min(max(drawn, 1), 1000)), leans != NORMAL, "; ".join(lacks)

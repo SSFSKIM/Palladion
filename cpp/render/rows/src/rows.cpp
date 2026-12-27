@@ -31,6 +31,13 @@ Layout layout_of(const eval::RowWork& w) {
 }
 
 std::vector<std::shared_ptr<const eval::RowWork>> works_of(const scene::Scene3& s) {
+  auto out = copies_works_of(s);
+  for (const scene::Lines& l : s.lines)
+    for (const auto& w : {l.places, l.looks, l.copied ? l.copied->places : nullptr})
+      if (w && std::ranges::none_of(out, [&](const auto& x) { return x->hash == w->hash; })) out.push_back(w);
+  return out;
+}
+std::vector<std::shared_ptr<const eval::RowWork>> copies_works_of(const scene::Scene3& s) {
   std::vector<std::shared_ptr<const eval::RowWork>> out;
   for (const auto& placed : s.runs) {
     if (!placed.run->copied) continue;

@@ -1,16 +1,20 @@
 """Corpus cases whose bare errors are named refusals (MANIM_FORM_UNSUPPORTED or
 MORPH_DUPLICATE_MEMBER) at the author's line, each with its remedy applied as worded and
-built. The scenes are the corpus's own (`gen0200`, `gen0484`, `own0351`, `gen0063`,
-`own0113`), written out."""
+built. Most are the corpus's own scenes (`gen0484`, `own0351`, `gen0063`, `own0113`),
+written out."""
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from palladion import (Add, AnimationGroup, Circle, Dot, FadeIn, FadeOut, FadeTransform, Indicate, LaggedStart,
                        ReplacementTransform, Square, Star, Succession, TransformFromCopy, TransformMatchingShapes,
-                       Triangle, VGroup)
+                       Triangle, VGroup, Wait)
+from palladion.animation.tests.golden import Evaluated
+from palladion.animation.tests.ink import ink
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.rate import smooth
 from palladion.timeline import Parallel, Scene, Sequential
 
 
@@ -24,27 +28,43 @@ def _refused(build, cls, code: str, match: str, item):
     return e
 
 
-def test_a_replacement_a_group_cleans_up_names_the_sequential_which_builds() -> None:
-    from palladion.timeline.presence import PresenceRefused
+def test_a_copy_and_another_change_into_one_object_at_once_name_the_two_forms_that_build() -> None:
+    from palladion.timeline.shapes import ShapeOrder
 
-    def case(remedy: bool):
+    def case(change, how: str):
         s = Scene(fps=30)
-        x0, x1, x2, t1, t2 = Circle(), Square(), Star(), Square(), Circle()
-        g0 = VGroup(x1)
-        s.add(x1)
-        i_a3 = LaggedStart(FadeTransform(x1, t2))
-        i_a5 = LaggedStart(ReplacementTransform(x1, x2))
-        i_a6, i_a7 = ReplacementTransform(g0, x2), TransformFromCopy(g0, x2)
-        i_a8 = Sequential(i_a6, i_a7) if remedy else AnimationGroup(i_a6, i_a7)  # the remedy as worded
-        s.timeline = Sequential(FadeTransform(x0, t1), i_a3, i_a5, i_a8)
-        return s, i_a7
+        a, b, t = Square(), Dot(), Star()
+        s.add(a, b)
+        first, second = change(a, t), TransformFromCopy(b, t.copy() if how == "a copy" else t)
+        s.timeline = Sequential(Sequential(first, second) if how == "later" else Parallel(first, second))
+        return s, second
 
-    s, item = case(False)
-    _refused(s.to_wire, PresenceRefused, "MANIM_FORM_UNSUPPORTED",
-             r"TransformFromCopy replaces Star, which ReplacementTransform puts on screen only when the "
-             r"AnimationGroup.*`Sequential\(ReplacementTransform\(\.\.\.\), TransformFromCopy\(\.\.\.\)\)` in place "
-             r"of the AnimationGroup", item)
-    case(True)[0].to_wire()
+    for change in (ReplacementTransform, TransformFromCopy):
+        s, item = case(change, "at once")
+        _refused(s.to_wire, ShapeOrder, "MANIM_FORM_UNSUPPORTED",
+                 rf"{change.__name__} at .* and TransformFromCopy at .* begin at once and both change the shape of "
+                 r"Star.*Start one of them later, or change a copy", item)
+        for how in ("later", "a copy"):
+            case(change, how)[0].to_wire()
+
+
+def test_two_objects_become_one(pld_ir, tmp_path) -> None:
+    """`play(ReplacementTransform(a, t), ReplacementTransform(b, t))`: each goes its way to the star as
+    if the other had a star of its own, and at the end one star stands there."""
+    films = []
+    for name in ("one", "two"):
+        s = Scene(fps=30)
+        a, b, t = Square().shift((-3, 0, 0)), Dot().shift((3, 0, 0)), Star().shift((0, 2, 0))
+        s.add(a, b)
+        s.timeline = Sequential(Parallel(ReplacementTransform(a, t),
+                                         ReplacementTransform(b, t if name == "one" else t.copy())), Wait(0.5))
+        films.append(Evaluated(pld_ir.exe, s, tmp_path, name=name))
+    for f in range(46):
+        one, two = (ink(ev, f) for ev in films)
+        assert (len(one), len(two)) == ((2, 2) if f < 30 else (1, 2)), f
+        for (_, p, paint), (_, q, other) in zip(one, two):
+            np.testing.assert_allclose(p, q, atol=1e-9, err_msg=f"frame {f}")
+            np.testing.assert_allclose(paint, other, atol=1e-9, err_msg=f"frame {f}")
 
 
 def test_an_animation_of_an_object_never_on_screen_names_add_which_builds() -> None:
@@ -73,54 +93,29 @@ def test_an_animation_of_an_object_never_on_screen_names_add_which_builds() -> N
     s.to_wire()
 
 
+def test_a_copy_that_lands_on_a_fading_circle_leaves_the_fade_as_written(pld_ir, tmp_path) -> None:
+    """own0351 and its FadeIn: a copy of a circle turns, in a LaggedStart, into a second circle that
+    a fade beside the group takes off or brings on. The copy is seen in that second circle, which
+    fades as the fade alone has it."""
+    for fade, seen in ((FadeOut, lambda f: 1 - smooth(f / 30)), (FadeIn, lambda f: smooth(f / 30))):
+        s = Scene(fps=30)
+        x0, x2, t4 = Circle(key="x0"), Circle(key="x2"), Dot()
+        g1 = VGroup(x0)
+        s.add(g1, x0, x2)
+        s.timeline = Sequential(Parallel(fade(x2), LaggedStart(TransformFromCopy(g1, VGroup(t4)),
+                                                               TransformFromCopy(g1, x2))))
+        ev = Evaluated(pld_ir.exe, s, tmp_path, name=fade.__name__)
+        for f in range(31):
+            assert not ev.visible("x2", f) or ev.style("x2", f)[7] == pytest.approx(seen(f), abs=1e-6), (fade, f)
+            assert ev.visible("x2", f) or seen(f) == 0, (fade, f)
+        assert ev.visible("x2", 31) == (fade is FadeIn) and ev.visible("x0", 31)
+
+
 def test_a_lagged_member_reading_live_state_names_the_form_that_builds() -> None:
-    """own0351: a morph in a LaggedStart reads the opacity of its target, which a FadeOut beside
-    the group changes while it plays; the refusal names the fade played after the group, and
-    the corpus case so corrected builds. A member that reads a tracker is named the Parallel
-    beside the group, which builds."""
+    """A member of a group that reads a tracker while it plays is named the Parallel beside the
+    group, which builds."""
     from palladion import UP, ValueTracker
     from palladion.timeline.composition import LiveMemberRefused
-
-    def own0351(remedy: bool):
-        s = Scene(fps=30)
-        x0, x2, t2, t4 = Circle(), Circle(), Star(), Dot()
-        g0, g1, t1, t3 = VGroup(x2), VGroup(x0), VGroup(t2), VGroup(t4)
-        s.add(g1, x0, x2)
-        i_a3 = Succession(Indicate(g0), ReplacementTransform(g1, t1))
-        i_a5, i_a6 = TransformFromCopy(g1, t3), TransformFromCopy(g1, x2)
-        i_a7 = LaggedStart(i_a5, i_a6)
-        # the remedy as worded: the fade after the group, in a Sequential
-        s.timeline = Sequential(i_a3, i_a7, FadeOut(x2)) if remedy else Sequential(i_a3, Parallel(FadeOut(x2), i_a7))
-        return s, i_a6
-
-    s, item = own0351(False)
-    _refused(s.to_wire, LiveMemberRefused, "MANIM_FORM_UNSUPPORTED",
-             r"TransformFromCopy, a member of LaggedStart, writes opacity from state it reads live.*It reads the "
-             r"opacity of Circle, which the FadeOut beside the group changes.*`Sequential\(LaggedStart\("
-             r"TransformFromCopy\(\.\.\.\), TransformFromCopy\(\.\.\.\)\), FadeOut\(x\)\)` in place of "
-             r"`Parallel\(FadeOut\(x\), LaggedStart\(.*a play of its own after the group", item)
-    own0351(True)[0].to_wire()
-
-    # The writer beside the group is named as it is: another animation of the end's opacity
-    # moves after the group in the form named, not a FadeOut that is not there.
-    def other(remedy: bool):
-        s = Scene(fps=30)
-        x0, x2, t4 = Circle(), Circle(), Dot()
-        g1, t3 = VGroup(x0), VGroup(t4)
-        s.add(g1, x0, x2)
-        i_a5, i_a6 = TransformFromCopy(g1, t3), TransformFromCopy(g1, x2)
-        fade = FadeIn(x2)
-        group = LaggedStart(i_a5, i_a6)
-        s.timeline = Sequential(group, fade) if remedy else Parallel(fade, group)
-        return s, i_a6
-
-    s, item = other(False)
-    e = _refused(s.to_wire, LiveMemberRefused, "MANIM_FORM_UNSUPPORTED",
-                 r"It reads the opacity of Circle, which the FadeIn beside the group changes.*"
-                 r"`Sequential\(LaggedStart\(TransformFromCopy\(\.\.\.\), TransformFromCopy\(\.\.\.\)\), "
-                 r"FadeIn\(\.\.\.\)\)` in place of the two side by side", item)
-    assert "FadeOut" not in str(e)
-    other(True)[0].to_wire()  # the remedy as worded
 
     def tracked(remedy: bool):
         t = ValueTracker(0)
@@ -192,17 +187,21 @@ def test_a_drawable_held_twice_names_its_copy_which_builds() -> None:
             s.timeline = Sequential(*head, FadeOut(g0, g1), i_a6)
         return s, i_a6
 
-    s, item = case(0)
+    s, item = case(0, independent=True)
     _refused(s.to_wire, DuplicateMember, "MORPH_DUPLICATE_MEMBER",
              r"ReplacementTransform: <Dot> is in the family of .* twice \(as its member \[0\]\[1\] and as \[1\]\).*"
              r"put a copy of it in the second place \(`\.copy\(\)`\), building the group with `x\.copy\(\)` where it "
              r"holds x as \[1\]", item)
-    s, item = case(1)
+    s, item = case(1, independent=True)
     _refused(s.to_wire, DuplicateMember, "MORPH_DUPLICATE_MEMBER",
              r"<Square> is in the family of .* twice \(as its member \[0\]\[0\] and as \[2\]\)", item)
-    # A different ambiguity remains in the prefix: the same square
-    # cannot be replaced twice simultaneously and then addressed as a
-    # member. Use an independent square for the second transform too.
+    s, x, y = Scene(fps=30), Square(), Dot()  # with another animation of its members beside it, too
+    s.add(VGroup(x, y))
+    g = VGroup(VGroup(x, y), x)
+    item = ReplacementTransform(g, VGroup(Circle(), Circle(), Circle()))
+    s.timeline = Sequential(Parallel(FadeOut(g[0]), item))
+    _refused(s.to_wire, DuplicateMember, "MORPH_DUPLICATE_MEMBER", r"<Square> is in the family of .* twice", item)
+    # The same square replaced twice at once cannot be addressed afterwards as a member of its groups.
     with pytest.raises(OwnerRefused, match="slots cannot be resolved") as err:
         case(2)[0].to_wire()
     assert err.value.kind == "unresolved"

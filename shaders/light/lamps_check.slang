@@ -1,5 +1,6 @@
 // Runs lamps.slang on cases a test states (csLamps), on a picture (csPicture) and for its time (csCost).
 #include "../tier1/half16.slang"
+#include "palladion/light_colour.slang"
 #include "lamps.slang"
 
 struct Case {
@@ -8,7 +9,7 @@ struct Case {
     float3 normal;
     float roughness;
     float3 eye;
-    uint pad;
+    float more;  // what its Specular is over 1
     float3 base;
     uint pad1;
     Lamp lamp;
@@ -40,7 +41,7 @@ void csLamps(uint3 t : SV_DispatchThreadID) {
     // As a view's shading does: the normal it interpolated and the way to the camera, normalized.
     const float3 n = normalize(c.normal);
     const float3 v = normalize(c.eye - c.position);
-    const Scattering s = metalRough(c.base, c.metal, c.roughness, emitted, c.position, n, v);
+    const Scattering s = metalRough(c.base, c.metal, c.roughness, emitted, c.position, n, v, 1.0 + c.more);
     const Lobe lobe = lobeOf(s, table);
     const LampLight light = lampLight<kLampAll>(s, lobe, c.lamp);
     r.diffuse = float4(light.diffusePart(), 0.0);
@@ -63,6 +64,16 @@ void csLamps(uint3 t : SV_DispatchThreadID) {
     gCases.results[t.x] = r;
 }
 
+// A stated colour as light, light as a stated colour, and how bright it is.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csColours(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gCases.count) return;
+    const float3 c = gCases.cases[t.x].base;
+    gCases.results[t.x].total = float4(toLight(c), lightLuminance(c));
+    gCases.results[t.x].bounces = float4(fromLight(c), 0.0);
+}
+
 // A pixel under one directional lamp, as a kernel built for that kind alone shades it.
 static const float3 kEmitted = float3(0.0625, 0.03, 0.2);
 static const float3 kAround = float3(0.3, 0.4, 0.55);
@@ -72,7 +83,7 @@ static const float3 kAround = float3(0.3, 0.4, 0.55);
 void csTotal(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gCases.count) return;
     const Case c = gCases.cases[t.x];
-    const Scattering s = metalRough(c.base, c.metal, c.roughness, kEmitted, c.position, normalize(c.normal), normalize(c.eye - c.position));
+    const Scattering s = metalRough(c.base, c.metal, c.roughness, kEmitted, c.position, normalize(c.normal), normalize(c.eye - c.position), 1.0 + c.more);
     const Lobe lobe = lobeOf(s);
     float3 sum = s.emitted;
     sum += evenLight(s, lobe, kAround).total();

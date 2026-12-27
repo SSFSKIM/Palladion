@@ -499,7 +499,7 @@ TEST(SceneCarry, WhereTheBoundCertifiesProductionKeepsThePlainForm) {
 // -- the readers under a moving view group (property 2, condition (a)) ---------------------------
 
 /// The SDK's camera (its scale and translation tweened, its stroke scale read live from |Scale.x|) over
-/// view_group_scene.h's content (a parametric curve, a curve cut to the view, a moving warp, a morph,
+/// view_group_scene.h's content (a parametric curve, a curve cut to the view, a moving warp, a change of shape,
 /// glyphs, a box read in the group's frame, a lattice), with beside it: a square whose colour tweens
 /// while the camera moves (written again in view, no world read); a group whose own translation
 /// tweens below the group, holding a square and a stroke-only square that cross the switch (an
@@ -1285,8 +1285,9 @@ TEST(SceneCarry, TheExactStrokeReadersGiveWhatTheStrokeFunctionsGiveOnAWholeCopy
     const detail::NodeRef r{n, i, true, &x};
     const eval::EvaluatedNode whole = detail::with_exact(r);
     EXPECT_EQ(bits(detail::stroke_width(r, detail::Reader::W7)), bits(eval::stroke_width(whole))) << "node " << i;
-    EXPECT_EQ(bits(detail::stroke_reach(impl, r, detail::Reader::W2)), bits(eval::stroke_reach(impl, whole, i)));
-    const auto hr = detail::drawn_half_extents(impl, r, detail::Reader::W2), hw = eval::drawn_half_extents(impl, whole, i);
+    const eval::SourcePrep& drawn = impl.nodes[i].drawn(n);
+    EXPECT_EQ(bits(detail::stroke_reach(drawn, r, detail::Reader::W2)), bits(eval::stroke_reach(whole, drawn)));
+    const auto hr = detail::drawn_half_extents(impl, r, detail::Reader::W2), hw = eval::drawn_half_extents(impl, whole, drawn);
     EXPECT_EQ(bits(hr[0]), bits(hw[0])) << "node " << i;
     EXPECT_EQ(bits(hr[1]), bits(hw[1])) << "node " << i;
     strokes += n[P::StrokeWidth][0] != 0;

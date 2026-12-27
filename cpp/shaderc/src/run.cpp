@@ -260,6 +260,8 @@ struct RunnerOps {
       return texel(t.texel(level, std::uint32_t(x), std::uint32_t(y)));
     }
     const RunSampler& s = resource(reg(o[0])[1]).sampler;
+    if (t.single && s.smooth && i->op != OpImageGather)
+      stop("takes the mean of a table's texels, whose numbers have 32 bits, which not every GPU does; read them with Load, give the array as float16, or its sampler smooth=False");
     // As the engine's samplers: enlarged, a square or the mean of four texels; reduced, that mean in two levels.
     const float held = std::clamp(lod, 0.0f, float(t.levels - 1)), between = held - std::floor(held);
     const auto four = [&](std::uint32_t l) {

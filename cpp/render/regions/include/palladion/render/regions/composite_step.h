@@ -3,6 +3,8 @@
 // shaders/regions/compose_step.slang and gets the composite's own pixels; the form's callbacks take from here what that
 // file reads, so neither the arithmetic nor its inputs are written twice.
 #pragma once
+#include <span>
+
 #include "palladion/graph/exec.h"
 #include "palladion/render/regions/regions.h"
 
@@ -23,6 +25,8 @@ std::vector<graph::UseTemplate> raster_uses(U slot, graph::SlotRef raster, const
 graph::Sizes sizes(const graph::SizeContext&);
 /// The bytes of that slot for this frame's view transform, where a kernel that has one adds up the exposure itself.
 std::uint64_t table_bytes(const CompositeFrame&);
+/// The tables of a view transform (CompositeFrame::view), which follow the background there; none for one that has none.
+std::span<const float> look_tables(U view);
 /// The form's CPU work. `spare`: bytes at the slot's end that the form added to it, for itself.
 void upload(const graph::CpuContext&, U slot, std::uint64_t spare = 0);
 /// The values the kernel's push block holds (compose_step.slang says which it names).

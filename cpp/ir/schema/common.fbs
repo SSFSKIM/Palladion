@@ -88,10 +88,13 @@ enum Interpolation : ubyte { Encoded = 0, Linear = 1, OkLab = 2 }
 
 /// How a 2D draw meets what lies below it, in sRGB-encoded values: over it (Normal); its light added, the alpha below
 /// kept (Plus); on it alone, as far as it covers, its alpha kept (Atop: a shadow inside a shape, whose outline then counts
-/// once); or the W3C compositing document's mode of that name. A step's sum saturates at white.
+/// once); or the W3C compositing document's mode of that name, of which PlusLighter adds the alphas as well as the colours,
+/// up to one: over nothing it is Normal, over what is opaque Plus. A step's sum saturates at white.
 enum BlendMode : ubyte {
   Normal = 0, Plus = 1, Screen = 2, Multiply = 3, Darken = 4, Lighten = 5, Overlay = 6, SoftLight = 7,
-  Atop = 8  // colour s a_b + b (1 - a_s), premultiplied, and alpha a_b
+  Atop = 8,  // colour s a_b + b (1 - a_s), premultiplied, and alpha a_b
+  ColorDodge = 9, ColorBurn = 10, HardLight = 11, Difference = 12, Exclusion = 13, Hue = 14, Saturation = 15, Color = 16, Luminosity = 17,
+  PlusLighter = 18
 }
 
 /// What a group's picture is multiplied by: its mask's alpha, or its mask's luminance times its alpha, the luminance
@@ -106,8 +109,9 @@ enum SurfaceValue : ubyte { X = 0, Y = 1, Z = 2, Formula = 3, Vertex = 4 }
 /// up. Rectangle: an evenly bright panel, `width` by `height` in its local XY plane, that shines along its local -Z;
 /// its transform's scale counts towards its size. Sky: light by the height above the horizon alone, from LightColor
 /// overhead and HorizonColor to GroundColor below. Fill: the same light from every side, which only what is near
-/// darkens; an artist's, not of the world. A composition has one Sky or any Environments, and one Fill.
-enum LightKind : ubyte { Directional = 0, Environment = 1, Rectangle = 2, Sky = 3, Fill = 4 }
+/// darkens; an artist's, not of the world. Ball: a lamp at a place, evenly bright all round, whose light may be held to a
+/// cone about its local -Z. A composition has one Sky or any Environments, and one Fill.
+enum LightKind : ubyte { Directional = 0, Environment = 1, Rectangle = 2, Sky = 3, Fill = 4, Ball = 5 }
 
 /// How scene light becomes a picture's colours, by name (palladion/ir/look.h). Display-referred content is the same
 /// under each.

@@ -1,10 +1,11 @@
 // Y10 and overlay producers for the N4 motion slice, not an implementation of either rasterizer.
 #include "overlay_tiles_check.slang"
+#include "beside.slang"
 
 struct ViewPush {
     uint4* store;
     uint2 extent;
-    uint x;       // high bit: leave a stale index wherever there is no edge
+    uint x;       // high bit: leave a stale index wherever there is no edge; the next: light sent at half the pixel, as S says
     uint id;
     uint2 lo;     // outside [lo, hi) the view is wrong, as a region its reader did not ask for may be
     uint2 hi;
@@ -21,13 +22,13 @@ void csView(uint3 t : SV_DispatchThreadID) {
     uint2 p = t.xy;
     if (any(p >= v.extent)) return;
     uint i = p.y * v.extent.x + p.x;
-    uint x = v.x & 0x7fffffffu;
+    uint x = v.x & 0x3fffffffu;
     bool mover = p.x >= x && p.x < x + 6 && p.y >= 9 && p.y < 19;
     bool edge = p.y == 1u || p.y == 9u;
     bool lit = mover || any(p < v.lo) || any(p >= v.hi);
     float light = lit ? 2.0 : 0.0;
     v.ow[p] = float4(0, 0, 0, 1);
-    v.s[p] = float4(light, 0, 0, 0);
+    v.s[p] = float4(light, 0, 0, (v.x >> 30 & 1u) != 0u ? -0.5 * 0.2627 * light : 1.0);  // else the cover, which is not read
     v.edge[p] = edge ? i + 1u : 0u;
     // One past the store, and indices whose address would wrap or leave the allocation.
     static const uint stale[3] = { v.extent.x * v.extent.y + 1u, 0x7fffffffu, 0xffffffffu };
@@ -101,4 +102,32 @@ void csCapture(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= c.extent)) return;
     uint2 p = c.origin + t.xy;
     c.pixels[p.y * c.pitch + p.x] = c.picture.Load(int3(p, 0));
+}
+
+// What the folds over several passes do with their second store (compose_common.slang): three sums of 32 bytes for each thread.
+struct BesidePush {
+    uint4* runs;
+    uint4* out;
+    uint rest;
+    uint count;
+};
+[[vk::push_constant]] ConstantBuffer<BesidePush> b;
+struct Sums { float4 ow; float4 s; };
+Sums* restOf(uint slot) { return (Sums*)beside(uint64_t(b.runs), b.rest) + 3u * slot; }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csBesideWrite(uint i : SV_DispatchThreadID) {
+    if (i >= b.count) return;
+    b.runs[i] = uint4(i);
+    [ForceUnroll] for (uint j = 0; j < 3; ++j) restOf(i)[j] = { float4(i, j, 1, 0), float4(i, j, 2, 0) };
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csBesideRead(uint i : SV_DispatchThreadID) {
+    if (i >= b.count) return;
+    [ForceUnroll] for (uint j = 0; j < 3; ++j) {
+        const Sums at = restOf(i)[j];
+        b.out[6u * i + 2u * j] = asuint(at.ow);
+        b.out[6u * i + 2u * j + 1u] = asuint(at.s);
+    }
 }

@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <map>
+#include <queue>
 #include <set>
 
 #include "palladion/eval/expr_ops.h"
@@ -87,6 +89,11 @@ struct Compiler {
           for (int k = 0; k < 3; ++k)
             if (ops[k] != kNone) *regs[k] = operand(s, ops[k]);
           if (n.op == ExprOp::Sampled) i.b = kColumnHeader * L.column_of[x];  // from the first header on
+          if (n.op == ExprOp::Random) {
+            for (int k = 0; k < 3; ++k)
+              if (*regs[k] < 0) emit({TapeOp::Const, 0, *regs[k] = fresh()});
+            i.a = n.index << 16, i.b = n.index & 0xFFFF0000u;  // the seed, above their registers
+          }
           i.dst = vreg[s][x] = fresh();
           emit(i);
         }
@@ -130,14 +137,13 @@ struct Compiler {
   }
 };
 
-}  // namespace
-
-std::optional<Tape> compile_tape(const Lowered& L, std::string& error) {
-  if (L.max_depth > kTapeCounters) {
-    error = "the expression nests " + std::to_string(L.max_depth) + " loops; the interpreter has " +
-            std::to_string(kTapeCounters) + " loop counters";
-    return std::nullopt;
-  }
+// The code of a formula, and a register of the interpreter's for each of its virtual ones, however many that takes.
+struct Allocated {
+  std::vector<VInstr> code;
+  std::vector<int> phys;
+  std::uint32_t used = 0;
+};
+Allocated allocated(const Lowered& L, std::string& error) {
   Compiler c{L, error, {}, 0, {}, {}, {}, {}};
   c.vreg.assign(L.scopes.size(), std::vector<int>(L.graph.nodes.size(), -1));
   c.states.resize(L.scopes.size());
@@ -182,40 +188,59 @@ std::optional<Tape> compile_tape(const Lowered& L, std::string& error) {
   std::sort(order.begin(), order.end(), [&](int x, int y) { return start[x] < start[y] || (start[x] == start[y] && x < y); });
   std::vector<int> phys(V, -1);
   std::multimap<std::size_t, int> active;  // end -> virtual register
-  std::vector<int> free_regs;
+  // The lowest free register is next, so the tape does not depend on the order frees happened in.
+  std::priority_queue<int, std::vector<int>, std::greater<>> free_regs;
   int used = 0;
   for (int r : order) {
     if (start[r] == SIZE_MAX) continue;  // never written (cannot happen for a valid tape)
     while (!active.empty() && active.begin()->first <= start[r]) {
-      free_regs.push_back(phys[active.begin()->second]);
+      free_regs.push(phys[active.begin()->second]);
       active.erase(active.begin());
     }
     if (free_regs.empty()) {
       phys[r] = used++;
     } else {
-      // The lowest free register, so the tape does not depend on the order frees happened in.
-      auto it = std::min_element(free_regs.begin(), free_regs.end());
-      phys[r] = *it;
-      free_regs.erase(it);
+      phys[r] = free_regs.top();
+      free_regs.pop();
     }
     active.emplace(end[r], r);
   }
-  if (static_cast<std::uint32_t>(used) > kTapeRegisters) {
+  return {std::move(c.code), std::move(phys), static_cast<std::uint32_t>(used)};
+}
+
+}  // namespace
+
+std::uint32_t tape_registers(const Lowered& lowered) {
+  std::string none;
+  return allocated(lowered, none).used;
+}
+
+std::optional<Tape> compile_tape(const Lowered& L, std::string& error) {
+  if (L.textures) return error = "the formula reads a field from point to point, and the interpreter reads no texture", std::nullopt;
+  if (L.max_depth > kTapeCounters) {
+    error = "the expression nests " + std::to_string(L.max_depth) + " loops; the interpreter has " +
+            std::to_string(kTapeCounters) + " loop counters";
+    return std::nullopt;
+  }
+  const Allocated c = allocated(L, error);
+  const auto& [code, phys, used] = c;
+  if (used > kTapeRegisters) {
     error = "the expression needs " + std::to_string(used) + " registers; the interpreter has " +
             std::to_string(kTapeRegisters);
     return std::nullopt;
   }
 
   Tape t;
-  t.instructions = static_cast<std::uint32_t>(c.code.size());
-  t.registers = static_cast<std::uint32_t>(used);
+  t.instructions = static_cast<std::uint32_t>(code.size());
+  t.registers = used;
   t.words = {t.instructions, t.registers, kTapeMagic, 0};
-  for (const VInstr& i : c.code) {
+  for (const VInstr& i : code) {
     const std::uint32_t dst = i.op == TapeOp::Out ? static_cast<std::uint32_t>(i.dst)
                               : i.dst >= 0        ? static_cast<std::uint32_t>(phys[i.dst])
                                                   : 0;
     const std::uint32_t b = i.b + (i.op == static_cast<TapeOp>(ExprOp::Sampled) ? t.headers() : 0);
-    auto field = [&](int reg, std::uint32_t literal) { return reg >= 0 ? static_cast<std::uint32_t>(phys[reg]) : literal; };
+    const std::uint32_t above = i.op == static_cast<TapeOp>(ExprOp::Random) ? 0xFFFF0000u : 0;  // what a register leaves of a field
+    auto field = [&](int reg, std::uint32_t literal) { return reg >= 0 ? static_cast<std::uint32_t>(phys[reg]) | (literal & above) : literal; };
     t.words.insert(t.words.end(), {i.code | dst << 8, field(i.ra, i.a), field(i.rb, b), field(i.rc, i.c)});
   }
   put_headers(t.words, L);
@@ -234,7 +259,8 @@ std::string tape_undefined_read(std::span<const std::uint32_t> tape) {
   std::vector<std::vector<bool>> outer;  // the defined set at each open LoopBegin
   for (std::uint32_t pc = 1; pc <= n; ++pc) {
     const std::uint32_t w0 = tape[4 * pc], op = w0 & 255u, dst = (w0 >> 8) & (kTapeRegisters - 1);
-    const std::uint32_t operands[3] = {tape[4 * pc + 1], tape[4 * pc + 2], tape[4 * pc + 3]};
+    const std::uint32_t held = op == static_cast<std::uint32_t>(ExprOp::Random) ? 0xFFFFu : 0xFFFFFFFFu;  // the seed is above
+    const std::uint32_t operands[3] = {tape[4 * pc + 1] & held, tape[4 * pc + 2] & held, tape[4 * pc + 3]};
     std::uint32_t reads = 0;
     bool writes = true;
     switch (static_cast<TapeOp>(op)) {
@@ -251,9 +277,10 @@ std::string tape_undefined_read(std::span<const std::uint32_t> tape) {
         break;
       default:
         if ((op < static_cast<std::uint32_t>(ExprOp::Add) || op > static_cast<std::uint32_t>(ExprOp::Select)) &&
-            op != static_cast<std::uint32_t>(ExprOp::Mod) && op != static_cast<std::uint32_t>(ExprOp::Sampled))
+            op != static_cast<std::uint32_t>(ExprOp::Mod) && op != static_cast<std::uint32_t>(ExprOp::Sampled) &&
+            op != static_cast<std::uint32_t>(ExprOp::Random))
           return "an unknown op " + std::to_string(op) + " at instruction " + std::to_string(pc);
-        reads = eval::op_row(static_cast<eval::ExprOp>(op)).arity;
+        reads = op == static_cast<std::uint32_t>(ExprOp::Random) ? 3 : eval::op_row(static_cast<eval::ExprOp>(op)).arity;
     }
     for (std::uint32_t k = 0; k < reads; ++k)
       if (operands[k] >= kTapeRegisters || !defined[operands[k]])

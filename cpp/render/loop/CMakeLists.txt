@@ -127,7 +127,7 @@ set_tests_properties(pld_loop_model_shards_cover PROPERTIES TIMEOUT 120)
 
 # The production driver (engine.h): the core on threads against the layer and N3's instances.
 find_package(Threads REQUIRED)
-pld_library(pld_loop_engine SOURCES src/engine.cpp src/residents.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu pld_render_context
+pld_library(pld_loop_engine SOURCES src/engine.cpp src/residents.cpp src/estimates.cpp src/pipelines_ahead.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu pld_render_context
   Threads::Threads DEPS pld_loop_outputs pld_render_tier0 pld_view3d_prepare pld_coverage2d_cpu)
 target_compile_options(pld_loop_engine PRIVATE ${_pld_loop_prefix_map})
 

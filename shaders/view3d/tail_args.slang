@@ -1,3 +1,4 @@
+import palladion.gpu.push;
 import palladion.gpu.bump;
 #include "tail_route.slang"
 
@@ -7,7 +8,7 @@ struct TailArgs {
     uint4 quantum;
     uint firstPage;
     uint count;
-    BumpCounter* nodes;
+    [MayBeNull] BumpCounter* nodes;
     uint stride;
     uint listQuantum;
     uint pad0, pad1;

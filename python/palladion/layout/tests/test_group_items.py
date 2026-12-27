@@ -17,7 +17,7 @@ from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout.item_checks import GroupItemWarning
-from palladion.layout.tests.test_item_animations import centre, films, same_picture  # noqa: F401
+from palladion.layout.tests.test_item_animations import centre, drawn, films, same_picture  # noqa: F401
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
 from palladion.timeline.owners import OwnerRefused
@@ -616,7 +616,7 @@ def any_plays(seed: int, s, g, w) -> None:
     s.play(P.FadeOut(w, run_time=.5))
 
 
-@pytest.mark.parametrize("seed", range(24))
+@pytest.mark.parametrize("seed", [*range(24), 105, 135, 150])  # (the last: letters that became nothing, then a turn of the whole)
 def test_any_plays_of_a_group_are_the_same_in_a_layout_and_outside(seed, films) -> None:  # noqa: F811
     def stage():
         g = P.VGroup(P.Text("ab"), P.VGroup(P.Square(.5), P.MathTex("x")), P.Polygon((0, 0, 0), (.6, 0, 0), (0, .5, 0)))
@@ -637,6 +637,29 @@ def test_any_plays_of_a_group_are_the_same_in_a_layout_and_outside(seed, films) 
         assert found[0] == found[1]
     else:
         same_picture(*found)
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["once", "changed again"])
+@pytest.mark.parametrize("label", [lambda: P.MathTex("x"), lambda: P.Text("ab")], ids=["tex", "text"])
+def test_letters_that_became_nothing_are_no_part_of_their_groups_middle(label, again, films) -> None:  # noqa: F811
+    def middle(k):
+        p = drawn(film, k)
+        return (p[:, :2].min(axis=0) + p[:, 2:4].max(axis=0)) / 2
+
+    whole = P.VGroup(P.Square(1.), P.VGroup(P.Square(.5), label())).arrange(P.DOWN).shift((-3, 1, 0))
+    s = P.Scene(fps=8)
+    s.add(whole)
+    s.play(P.Transform(whole[1], P.Circle(.3).move_to(whole[1])))
+    if again:  # the letters are taken up again, and gone once more
+        s.play(P.Transform(whole[1], P.VGroup(P.Square(.4), P.Text("cde")).arrange(P.RIGHT).move_to((-3, 0, 0))))
+        s.play(whole.animate.scale(.5))
+        s.play(P.Transform(whole[1], P.Circle(.2).move_to((-2, 0, 0))))
+    s.wait(.25)
+    s.play(whole.animate.scale(.5))
+    s.wait(.25)
+    film = films.of(s)
+    at = len(film.frames) - 11  # the last frame before the whole is sized
+    np.testing.assert_allclose(middle(at + 10), middle(at), atol=1e-4)
 
 
 @pytest.mark.parametrize("morph", [P.Transform, P.ReplacementTransform])

@@ -123,8 +123,8 @@ std::vector<std::string> spoken_figures(const Speech& speech) {
   return out;
 }
 
-// What is drawn in space: a surface, light or mist in the air.
-bool solid(S::NodeKind k) { return k == S::NodeKind::Surface || k == S::NodeKind::Density; }
+// What is drawn in space: a surface, light or mist in the air, lines or points of light.
+bool solid(S::NodeKind k) { return k == S::NodeKind::Surface || k == S::NodeKind::Density || k == S::NodeKind::Lines; }
 
 // Whether the pictures tell if a node shows: a path, a text or what is in space, not a lamp or a tracker.
 bool judged(S::NodeKind k) {
@@ -136,10 +136,6 @@ bool judged(S::NodeKind k) {
 std::vector<char> drawn_nodes(const Elements& e, const eval::EvaluatedScene& s, Ink& ink) {
   using P = S::PropertyId;
   std::vector<char> drawn(e.nodes.size());
-  auto morph = [&](std::uint32_t i) -> const S::Morph* {
-    const auto* path = e.nodes[i]->kind_as_Path2D();
-    return path ? path->source_as_Morph() : nullptr;
-  };
   for (std::uint32_t i = 0; i < e.nodes.size(); ++i) {
     const eval::EvaluatedNode& n = s.nodes[i];
     const S::NodeKind kind = e.nodes[i]->kind_type();
@@ -151,22 +147,7 @@ std::vector<char> drawn_nodes(const Elements& e, const eval::EvaluatedScene& s, 
       if (flat(n) && (ink.box(s, i).empty() || ink.off_frame(s, i))) continue;
       if (!flat(n) && n.geometry.kind == eval::NodeGeometry::Kind::None) continue;
     }
-    drawn[i] = 1;
-    // What a morph draws is what it becomes and still what it was, which the script goes on naming; but for words that are
-    // no longer, or not yet, there to read. Where it began at the end of another, it was what that one was.
-    if (const S::Morph* m = morph(i)) {
-      if (m->target() < drawn.size() && (n[P::MorphProgress][0] > 0 || e.text[m->target()] < 0)) drawn[m->target()] = 1;
-      bool gone = n[P::MorphProgress][0] >= 1;
-      std::uint32_t from = m->source();
-      for (std::size_t steps = 0; steps < drawn.size() && from < drawn.size(); ++steps) {
-        const S::Morph* earlier = morph(from);
-        if (!earlier) {
-          if (!gone || e.text[from] < 0) drawn[from] = 1;
-          break;
-        }
-        gone = true, from = earlier->source();
-      }
-    }
+    e.each_shown(i, s, [&](std::uint32_t is) { drawn[is] = 1; });
   }
   for (std::uint32_t i = e.nodes.size(); i-- > 0;)  // parents come first
     if (drawn[i] && e.nodes[i]->parent() >= 0) drawn[std::size_t(e.nodes[i]->parent())] = 1;

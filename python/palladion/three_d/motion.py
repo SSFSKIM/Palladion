@@ -11,9 +11,10 @@ import math
 
 from palladion import expr as X
 from palladion.animation._base import ManimAnimation
+from palladion.core.properties import UNPLACED
+from palladion.mobject.form import LEANED, Form
 from palladion.rate import linear
 from palladion.timeline.animation import Change, moved
-
 
 
 def _share(at, a: float, b: float):
@@ -21,6 +22,17 @@ def _share(at, a: float, b: float):
 
 
 _JUST_PAST = 1e-6  # of a sample: a moment that is one, however it is rounded
+
+
+class _AsInFile(Form):
+    """A part's place, turn and size as the file has them, and nothing of what a turn or a lean had added to these."""
+
+    def __init__(self, node, says: dict):
+        self.says = {**says, "angle": lambda p, _: (0.0,)}
+        super().__init__(node, None, [Change(node, prop, fn) for prop, fn in self.says.items()], own=(LEANED,))
+
+    def _made(self, prop, p, cur) -> tuple:
+        return self.says[prop](p, cur) if prop in self.says else tuple(UNPLACED[prop])
 
 
 class ModelMotion(ManimAnimation):
@@ -61,9 +73,7 @@ class ModelMotion(ManimAnimation):
             part, rest = model._parts_moved[number]
             if id(part) not in held:  # taken out of the model
                 continue
-            for prop in ("translation", "rotation", "scale"):
-                out.append(Change(part.node, prop, given.get(prop) or (lambda p, _, v=rest[prop]: v)))
-            out.append(Change(part.node, "angle", lambda p, _: (0.0,)))  # what a turn in the picture's plane added
+            out += _AsInFile(part.node, {prop: given.get(prop) or (lambda p, _, v=v: v) for prop, v in rest.items()}).changes()
         self._moved = moved(out)
         return out
 

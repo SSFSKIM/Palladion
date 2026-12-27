@@ -12,6 +12,7 @@ from __future__ import annotations
 import difflib
 import re
 from bisect import bisect_right
+from dataclasses import replace
 
 from palladion.morph.family import _Mob
 from palladion.text.ranges import Bytes
@@ -116,7 +117,7 @@ class _Shown:
 
     def _walk(self, m: _Mob) -> None:
         if m.points:
-            self.leaves.append((m, None if m.point or m.faded else self._role(_standing(m.handle))))
+            self.leaves.append((m, None if m.point or m.faded else self._role(m.handle if m.shows is None else m.shows)))
         for k in m.kids:
             self._walk(k)
 
@@ -144,20 +145,6 @@ class _Shown:
     def whole(self) -> bool:
         """Whether some of it is known to be a listing's."""
         return any(role is not None for _, role in self.leaves)
-
-
-def _standing(handle):
-    """The drawing of a listing that `handle` shows: itself, or, after a `Transform` of the listing, the one it became."""
-    from palladion.morph.results import Result
-    from palladion.morph.transform import _FadedCopy
-
-    while isinstance(handle, Result):
-        t = handle.transform
-        pairs = t._ready()
-        pair = pairs[handle.index]
-        handle = (pair.target if float(t._progress(1.0, handle.index, len(pairs))) >= .5 else pair.source).handle
-        handle = handle.handle if isinstance(handle, _FadedCopy) else handle
-    return handle
 
 
 def correspond(old: _Mob, new: _Mob, what: str) -> bool:
@@ -188,14 +175,12 @@ def correspond(old: _Mob, new: _Mob, what: str) -> bool:
     def face(m: _Mob) -> tuple[_Mob, _Mob]:
         if not m.points:
             kids = [face(k) for k in m.kids]
-            return (_Mob(m.handle, False, [x for x, _ in kids], m.faded, m.point, by_role=True),
-                    _Mob(None, False, [y for _, y in kids]))
+            return replace(m, kids=[x for x, _ in kids]), _Mob(None, False, [y for _, y in kids])
         other = pairs.get(id(m))
         kids = [face(k) for k in m.kids]  # the buttons of a window's bar, which its card holds
-        here = _Mob(m.handle, True, [x for x, _ in kids], m.faded, m.point, by_role=True, when=when["stay" if other else "out"])
-        to = _Mob(m.handle, True, [], True, m.point) if other is None else _Mob(other.handle, True, [], other.faded, other.point)
-        to.kids = [y for _, y in kids]
-        return here, to
+        faced = [y for _, y in kids]
+        return replace(m, kids=[x for x, _ in kids], when=when["stay" if other else "out"]), (
+            replace(m, kids=faced, faded=True) if other is None else replace(other, kids=faced))
 
     mine, other = face(old)
     groups = {role[0]: (x, y) for x, y in zip(mine.kids, other.kids, strict=True)
@@ -203,7 +188,7 @@ def correspond(old: _Mob, new: _Mob, what: str) -> bool:
     behind = [m for m, role in come if role is not None and role[0] == "card"]
     for m, role in come:
         x, y = groups.get(role[0] if role is not None else None, (mine, other))
-        pair = _Mob(m.handle, True, [], True, when=when["in"]), _Mob(m.handle, True, [])
+        pair = replace(m, kids=[], faded=True, when=when["in"]), replace(m, kids=[])
         if m in behind:
             mine.kids.insert(0, pair[0])
             other.kids.insert(0, pair[1])
@@ -211,7 +196,6 @@ def correspond(old: _Mob, new: _Mob, what: str) -> bool:
             x.kids.append(pair[0])
             y.kids.append(pair[1])
     old.kids, new.kids = mine.kids, other.kids
-    old.by_role = True
     return True
 
 

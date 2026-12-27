@@ -173,14 +173,20 @@ def test_a_matching_transform_from_an_object_another_scene_added_names_a_copy_on
     builds(case(message)[0])
 
 
-def test_a_target_another_scene_added_still_builds(builds) -> None:
-    """Presence brings the target on at the end (Manim's play adds it), so nothing is
-    refused: the check reads the tree the wire writes."""
-    s, other = Scene(fps=30), Scene(fps=30)
-    sq, ci, _ = _shapes()
-    other.add(ci)
-    s.timeline = Sequential(Add(sq), TransformFromCopy(sq, ci))
-    builds(s)
+def test_a_target_another_scene_added_names_its_copy_which_builds(builds) -> None:
+    """The target is what is on the screen afterwards, and it is drawn by the scene that holds it."""
+    def case(form=None):
+        s, other = Scene(fps=30), Scene(fps=30)
+        sq, ci, _ = _shapes()
+        other.add(ci)
+        item = TransformFromCopy(sq, ci) if form is None else _written(form, sq=sq, ci=ci)
+        s.timeline = Sequential(Add(sq), item)
+        return s, item
+
+    s, item = case()
+    form = _form(_refused(s.to_wire, item, r"TransformFromCopy morphs into <Circle>, which another scene added"))
+    assert form == "TransformFromCopy(sq, ci.copy())"
+    builds(case(form)[0])
 
 
 def test_an_animation_of_an_object_another_scene_added_names_a_copy_on_screen_which_builds(builds) -> None:

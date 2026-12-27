@@ -16,8 +16,12 @@ COLORS = [P.RED, P.GREEN, P.BLUE]
 
 @pytest.fixture
 def film(built, tmp_path):  # noqa: F811
+    def make(s):
+        s.wait(.1)
+        return _run(s, tmp_path, built[0])
+
     with using_measure_provider(TypesetToolProvider(built[1])):
-        yield lambda s: _run(s.wait(.1) or s, tmp_path, built[0])
+        yield make
 
 
 def test_each_round_is_drawn_in_the_next_colour_while_the_last_grows_thin(film):
@@ -88,6 +92,20 @@ def test_it_stays_on_its_object(kind, film):
         for i in range(n):
             a, b = (np.array(ev.node(f"{k}.{i}", f)["world"]) for k in ("x", "line"))
             np.testing.assert_allclose([float.fromhex(v) for v in a], [float.fromhex(v) for v in b], atol=1e-6, err_msg=f"{f} {i}")
+
+
+def test_it_lies_on_a_shape_that_leans_with_what_holds_it(film):
+    s, x = P.Scene(fps=10), P.Polygon([0, 0, 0], [2, 0, 0], [.5, 1.2, 0], key="x")
+    box = P.Layer(P.Layer(x).rotate(.4), P.Dot(P.LEFT)).stretch(2, 0)
+    boundary = P.AnimatedBoundary(x, cycle_rate=5, draw_rate_func=lambda t: 1.)
+    boundary.boundary_copies[1].node.key = "line"
+    s.add(box, boundary)
+    for play in box.animate.flip(), box.animate.rotate(1.1).stretch(.5, 1), x.animate.rotate(.7), P.Rotate(box, .8, axis=P.RIGHT):
+        s.play(play, run_time=.3)
+    ev = film(s)
+    for f in range(len(ev.frames)):
+        a, b = (np.array([float.fromhex(v) for v in ev.node(k, f)["world"]]) for k in ("x", "line"))
+        np.testing.assert_allclose(b, a, atol=1e-6, err_msg=str(f))
 
 
 @pytest.mark.parametrize("before", [True, False], ids=["before the first play", "at a line"])

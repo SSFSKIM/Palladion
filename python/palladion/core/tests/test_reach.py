@@ -45,6 +45,18 @@ def test_what_ended_and_what_has_not_begun_are_left_out_but_for_what_holds() -> 
     assert id(gone) not in r.nodes and id(a) in r.nodes
 
 
+def test_a_stop_without_opacity_is_where_a_light_on_a_shape_ends() -> None:
+    inner, rim, lamp, a = N.GradientStop(), N.GradientStop(), N.FormLamp(), _box()
+    rim.opacity = 0.0
+    form = N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])
+    paint = N.FormPaint(form, N.FormLight(lamp, N.StopList(inner, rim)))
+    a.add(form, paint)
+    a.fill_paint = N.PaintUse(paint)
+    s, _ = _scene(1, lamp, a)
+    r = _reached(s, 0)
+    assert id(inner) in r.nodes and id(rim) in r.nodes
+
+
 def test_a_warp_starts_from_its_outline_and_place_then() -> None:
     a = _box()
     s, (first, second, third) = _scene(3, a)
@@ -89,8 +101,8 @@ def test_a_spring_that_starts_later_is_kept_for_a_read_of_later_still() -> None:
     s, (first, second) = _scene(2, dot)
     spring = dot.spring("translation", target=(1., 0., 0.), during=second, stiffness=40., damping=6.)
     b.translation = tuple(dot.read("translation", i) for i in range(3))
-    b.visible = False
-    s.add(a, b, N.Morph(a, b, during=s.timeline))
+    s.add(a, b)
+    N.draw(b, N.Captured(N.OutlineEnd(a), N.OutlineEnd(b, 1, at_end=True), s.timeline, (1., 0., 0., 0.)))
     assert _kept(_reached(s, 5), spring) == [True]
 
 

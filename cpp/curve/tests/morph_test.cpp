@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@
 #include "morph_check.h"
 
 using namespace palladion::curve;
+using morph_check::morph_points;
 
 namespace {
 
@@ -568,6 +570,26 @@ const std::vector<std::uint8_t> kTwoLines = {0, 3, 0, 3}, kThreeLines = {0, 3, 0
 }  // namespace
 
 // The verbs of Manim's rule: a contour per pair of subpaths, closed when both sides are.
+TEST(Morph, WhatIsOnePointGoesByHowFarOutItLiesInTheScene) {
+  // Two small squares beside one another are two contours, wherever the origin of the coordinates that say them is.
+  const std::vector<double> two = joined({square_points(0, 0, .1), square_points(.3, 0, .1)}), one = square_points(3, 0, 2);
+  const auto off = [](std::vector<double> p) {
+    for (std::size_t i = 0; i < p.size(); ++i) p[i] += i % 2 ? 6e4 : -5e4;
+    return p;
+  };
+  for (const MorphRule rule : {MorphRule::Manim, MorphRule::Topology}) {
+    const Aligned here = align(one, two, rule), there = align(off(one), off(two), rule, {}, {}, {}, {}, {-5e4, 6e4});
+    EXPECT_EQ(here.verbs, there.verbs);
+    const std::vector<double> source = off(here.source), target = off(here.target);
+    ASSERT_EQ(target.size(), there.target.size());
+    for (std::size_t i = 0; i < target.size(); ++i) {
+      EXPECT_NEAR(target[i], there.target[i], 1e-9);
+      EXPECT_NEAR(source[i], there.source[i], 1e-9);
+    }
+  }
+  EXPECT_NE(align(one, two, MorphRule::Manim).verbs, align(off(one), off(two), MorphRule::Manim).verbs);
+}
+
 TEST(Morph, ManimRuleVerbs) {
   const auto square = square_points(0, 0, 1);
   const std::vector<std::uint8_t> closed = {0, 3, 3, 3, 3, 4};
@@ -750,4 +772,154 @@ TEST(Morph, AlignedManimPointsIsTheResultsLayoutBack) {
   EXPECT_THROW(aligned_manim_points({{1}, {0, 0}}), std::invalid_argument);              // no pen
   EXPECT_THROW(aligned_manim_points({{0, 9}, {0, 0}}), std::invalid_argument);           // no such verb
   EXPECT_THROW(aligned_manim_points({{0, 3}, {0, 0, 1, 1}}), std::invalid_argument);  // too few points
+}
+
+// ---- Curves that were cut into pieces ----
+
+namespace {
+
+/// Each curve of `p` cut into as many equal parts of its parameter as `cuts` says.
+std::vector<double> cut_up(const std::vector<double>& p, const std::vector<std::uint32_t>& cuts) {
+  std::vector<double> out;
+  for (std::size_t k = 0; k < cuts.size(); ++k) {
+    Curve c;
+    c.degree = 3;
+    std::copy_n(p.begin() + std::ptrdiff_t(8 * k), 8, c.p.begin());
+    for (std::uint32_t j = 0; j < cuts[k]; ++j) {
+      const Curve q = cuts[k] == 1 ? c : partial(c, double(j) / cuts[k], double(j + 1) / cuts[k]);
+      out.insert(out.end(), q.p.begin(), q.p.end());
+    }
+  }
+  return out;
+}
+
+/// A point of a path at a proportion of its curves, those before a cut counted where it has pieces.
+std::array<double, 2> at(const PathD& path, const std::vector<std::uint32_t>& pieces, double a) {
+  const Spline s = Spline::of(path, pieces);
+  const CurvePos p = s.at_proportion(a);
+  return curve_point(s.curves()[p.index], p.t);
+}
+
+}  // namespace
+
+// Outlines cut into pieces are paired as the outlines they were cut from: at every proportion of the pairs, either end
+// and a mixture lie where the uncut pair's do, and every cut of either side is a joint of the result.
+// A width that goes as the place does is cut as the place is; a side given none has 1 at each point; and what comes out of a
+// point, or goes into one, has the widths it has where it is a shape.
+TEST(Morph, AStrokesWidthsGoWithItsPoints) {
+  std::mt19937_64 rng(5);
+  std::uniform_real_distribution<double> number(-3, 3);
+  const auto shape = [&](int contours, int curves) {
+    std::vector<double> out;
+    for (int c = 0; c < contours; ++c) {
+      double x = number(rng), y = number(rng);
+      for (int k = 0; k < curves; ++k) {
+        out.insert(out.end(), {x, y});
+        for (int i = 0; i < 2; ++i) out.push_back(number(rng)), out.push_back(number(rng));
+        out.insert(out.end(), {x = number(rng), y = number(rng)});
+      }
+    }
+    return out;
+  };
+  const auto by = [](double x, double y) { return 20 + 2 * x - 3 * y; };
+  const auto widths = [&](const std::vector<double>& p) {
+    std::vector<double> out;
+    for (std::size_t k = 0; k < p.size(); k += 2) out.push_back(by(p[k], p[k + 1]));
+    return out;
+  };
+  for (const MorphRule rule : {MorphRule::Manim, MorphRule::Topology})
+    for (int seed = 0; seed < 40; ++seed) {
+      const auto from = shape(1, 1 + int(rng() % 6)), to = shape(1, 1 + int(rng() % 6));
+      const Aligned plain = align(from, to, rule), both = align(from, to, rule, {}, {}, widths(from), widths(to)),
+                    one = align(from, to, rule, {}, {}, {}, widths(to));
+      EXPECT_TRUE(plain.source_widths.empty() && plain.target_widths.empty());
+      for (const Aligned* a : {&both, &one}) {
+        EXPECT_EQ(a->verbs, plain.verbs);
+        EXPECT_EQ(a->source, plain.source);
+        EXPECT_EQ(a->target, plain.target);
+        ASSERT_EQ(a->source_widths.size() * 2, a->source.size());
+        ASSERT_EQ(a->target_widths.size() * 2, a->target.size());
+      }
+      for (std::size_t k = 0; k < both.source_widths.size(); ++k) {
+        EXPECT_NEAR(both.source_widths[k], by(both.source[2 * k], both.source[2 * k + 1]), 1e-9);
+        EXPECT_NEAR(both.target_widths[k], by(both.target[2 * k], both.target[2 * k + 1]), 1e-9);
+        EXPECT_EQ(one.source_widths[k], 1);
+      }
+      EXPECT_EQ(one.target_widths, both.target_widths);
+    }
+  const auto from = shape(1, 3), to = shape(2, 3);
+  const Aligned a = align(from, to, MorphRule::Manim, {}, {}, widths(from), widths(to));
+  std::size_t points = 0;
+  for (std::size_t k = 0; k < a.source_widths.size(); ++k) {
+    const bool point = k > 9;  // the second contour, which has no partner
+    EXPECT_NEAR(a.source_widths[k], point ? a.target_widths[k] : by(a.source[2 * k], a.source[2 * k + 1]), 1e-9) << k;
+    points += point;
+  }
+  EXPECT_EQ(points, 10u);
+  EXPECT_THROW(align(from, to, MorphRule::Manim, {}, {}, std::vector<double>{1, 2}, {}), std::invalid_argument);
+}
+
+TEST(Morph, PairsTheCurvesBeforeACut) {
+  const auto g = golden("v2_align.json");
+  std::mt19937 rng(48);
+  int cut_pairs = 0;
+  for (std::size_t k = 0; k < 3 * g["cases"].a.size(); ++k) {
+    const auto& c = g["cases"].a[k / 3];
+    const std::size_t alone = k % 3;  // cut one side alone, or both
+    SCOPED_TRACE(c["name"].s + ", " + std::to_string(alone));
+    const std::vector<double> a = c["a"].numbers(), b = c["b"].numbers();
+    const Aligned whole = align(a, b, MorphRule::Manim);
+    EXPECT_TRUE(whole.pieces.empty());
+    std::vector<std::uint32_t> ca(a.size() / 8, 1), cb(b.size() / 8, 1);
+    for (std::size_t side = 0; side < 2; ++side)
+      for (std::uint32_t& n : side ? cb : ca)
+        if (alone == 2 || side == alone) n = 1 + rng() % 4;
+    EXPECT_EQ(align(a, b, MorphRule::Manim, std::vector<std::uint32_t>(ca.size(), 1), {}), whole);
+    const std::vector<double> pa = cut_up(a, ca), pb = cut_up(b, cb);
+    const Aligned out = align(pa, pb, MorphRule::Manim, ca, cb);
+    ASSERT_EQ(out.source.size(), out.target.size());
+    ASSERT_EQ(out.pieces.empty(), std::max(ca.empty() ? 1 : *std::max_element(ca.begin(), ca.end()),
+                                           cb.empty() ? 1 : *std::max_element(cb.begin(), cb.end())) == 1);
+    if (out.pieces.empty()) continue;
+    ++cut_pairs;
+    ASSERT_EQ(int(out.pieces.size()), count(whole.verbs, Verb::Cubic));  // the pairs of the uncut shapes
+    double size = 1;
+    for (double v : a) size = std::max(size, std::fabs(v));
+    for (double v : b) size = std::max(size, std::fabs(v));
+    for (double t : {0.0, 0.3, 1.0})
+      for (int k = 0; k <= 40; ++k) {
+        // A shape that closes short of its start draws one more line, cut or not: the counts agree.
+        const auto p = at(path_at(whole, t), {}, k / 40.0), q = at(path_at(out, t), out.pieces, k / 40.0);
+        EXPECT_NEAR(p[0], q[0], 1e-9 * size) << "t " << t << ", proportion " << k / 40.0;
+        EXPECT_NEAR(p[1], q[1], 1e-9 * size) << "t " << t << ", proportion " << k / 40.0;
+      }
+  }
+  EXPECT_GT(cut_pairs, 5);
+}
+
+TEST(Morph, PiecesThatDoNotAddUpAreRefused) {
+  const std::vector<double> line = {0, 0, 1, 0, 2, 0, 3, 0}, apart = {0, 0, 1, 0, 2, 0, 3, 0, 5, 0, 6, 0, 7, 0, 8, 0};
+  const std::vector<std::uint32_t> two = {2}, none = {0, 1}, over = {2};
+  EXPECT_THROW(align(line, line, MorphRule::Manim, two, {}), std::invalid_argument);
+  EXPECT_THROW(align(line, line, MorphRule::Manim, {}, none), std::invalid_argument);
+  EXPECT_THROW(align(apart, line, MorphRule::Manim, over, {}), std::invalid_argument);  // over a subpath's end
+}
+
+// The topology rule counts the same way: the pieces of the result add up to its curves, a pair begins where a curve an
+// author drew does, and both ends keep their shapes.
+TEST(Morph, TheTopologyRuleCountsPairsToo) {
+  const std::vector<double> ring = square_points(0, 0, 2), other = square_points(4, 1, 1);
+  std::vector<std::uint32_t> ca(ring.size() / 8, 3), cb(other.size() / 8, 2);
+  const Aligned whole = align(ring, other, MorphRule::Topology);
+  const Aligned out = align(cut_up(ring, ca), cut_up(other, cb), MorphRule::Topology, ca, cb);
+  std::uint32_t sum = 0;
+  for (std::uint32_t n : out.pieces) sum += n;
+  EXPECT_EQ(int(sum), count(out.verbs, Verb::Cubic));
+  EXPECT_EQ(int(out.pieces.size()), count(whole.verbs, Verb::Cubic));
+  for (int k = 0; k <= 12; ++k) {
+    const auto p = at(target_of(whole), {}, k / 12.0), q = at(target_of(out), out.pieces, k / 12.0);
+    if (k % 3) continue;  // at the author's own corners; between them its cuts lie by length, not by parameter
+    EXPECT_NEAR(p[0], q[0], 1e-9);
+    EXPECT_NEAR(p[1], q[1], 1e-9);
+  }
 }

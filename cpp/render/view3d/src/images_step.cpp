@@ -18,6 +18,8 @@ Module of(const Module& plain) {
   static const auto pairs = std::to_array<std::array<Module, 2>>({
       {view_opaque(), view_opaque_images()}, {view_coded(), view_coded_images()}, {view_under(), view_under_images()},
       {view_see(), view_see_images()}, {view_glass_see(), view_glass_see_images()}, {view_lit_see(), view_lit_see_images()},
+      {view_lit_materials_see(), view_lit_materials_see_images()}, {view_lit_materials_see_air(), view_lit_materials_see_air_images()},
+      {view_lit_see_metal(), view_lit_see_metal_images()},
       {view_tile_draw(), view_tile_draw_images()},
       {view_lit_materials(), view_lit_materials_images()}, {view_opaque_lit_materials(), view_opaque_lit_materials_images()},
       {view_lit_materials_around(), view_lit_materials_around_images()}, {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_images()},
@@ -48,10 +50,13 @@ Module in_air(const Module& plain) {
   static const auto pairs = std::to_array<std::array<Module, 2>>({
       {view_see(), view_see_air()}, {view_cards(), view_cards_air()}, {view_shade(), view_shade_air()}, {view_shade_cards(), view_shade_cards_air()},
       {view_opaque_shade(), view_opaque_shade_air()}, {view_lit(), view_lit_air()}, {view_opaque_lit(), view_opaque_lit_air()},
-      {view_lit_see(), view_lit_see_air()}, {view_lit_cards(), view_lit_cards_air()}, {view_lit_around(), view_lit_around_air()},
+      {view_lit_see(), view_lit_see_air()}, {view_lit_materials_see(), view_lit_materials_see_air()}, {view_lit_cards(), view_lit_cards_air()}, {view_lit_around(), view_lit_around_air()},
       {view_opaque_lit_around(), view_opaque_lit_around_air()}, {view_lit_materials(), view_lit_materials_air()},
       {view_opaque_lit_materials(), view_opaque_lit_materials_air()}, {view_lit_materials_around(), view_lit_materials_around_air()},
-      {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_air()},
+      {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_air()}, {view_shaded_lists(), view_shaded_lists_air()},
+      {view_shaded_tail_32(), view_shaded_tail_32_air()}, {view_shaded_tail_128(), view_shaded_tail_128_air()},
+      {view_shaded_tail_512(), view_shaded_tail_512_air()}, {view_shaded_tail_4096(), view_shaded_tail_4096_air()},
+      {view_shaded_tail_parallel32(), view_shaded_tail_parallel32_air()}, {view_shaded_tail_parallel128(), view_shaded_tail_parallel128_air()},
       // The air is asked by one kernel for any lamps, which leaves no pixel to another.
       {view_lit_suns(), view_lit_air()}, {view_opaque_lit_suns(), view_opaque_lit_air()}, {view_lit_around_suns(), view_lit_around_air()},
       {view_opaque_lit_around_suns(), view_opaque_lit_around_air()},

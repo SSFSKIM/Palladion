@@ -15,9 +15,18 @@
 
 #define G2_DRAW_WORDS 16  // original, path, LastMap (8), flags, colour (4), entity
 #define G2_GRADIENT 0xf00u        // in its flags: not a solid
-#define G2_PAINTED 0xff00u        // not a solid of normal blending
+#define G2_PAINTED 0xff30u        // not a solid of normal blending
+// Bits 8 on of the flags are the paint table's word of what it is, whose bits 24 and 25 don't fit there: they are 4 and 5.
+#define G2_OF_WHAT(what) (((what) << 8) | (((what) >> 20) & 0x30u))
+#define G2_WHAT(flags) (((flags) >> 8) | (((flags) & 0x30u) << 20))
 #define G2_GROUPED 4u             // it lies in a group
 #define G2_WHITE 8u               // a solid of opaque white
+// Tiles where it paints nothing, or hides all below, are told apart (paint_tiles.h): the words of its colour then are the
+// word, from the draws' start, where two bits a tile begin, sixteen tiles a word and each row its own; the first tile's
+// x | y << 16; and the tiles across and down, the same.
+#define G2_TILED 64u
+#define G2_NOTHING 1u
+#define G2_WHOLE 2u
 #define G2_DX_WORDS 8     // tx0, ty0, bw, bh, verb base, path-tile base, row base, reserved
 #define G2_PT_WORDS 4
 #define G2_SEG_WORDS 4
@@ -67,7 +76,8 @@
 #define R_HELD 10   // G2_HELD_WORDS a tile that the cover passes draw
 #define R_COVERS 11 // G2_COVER_WORDS an edge list whose coverage they take
 #define R_ARGS 12   // the indirect dispatches of coverDraws, layTiles and the deep coverDraws, xyz each
-#define R_COUNT 13
+#define R_ROOM 13   // foldAny's arrays
+#define R_COUNT 14
 #define C_PROMISE (C_REG + 2 * R_COUNT)
 #define C_BASE (C_PROMISE + B_COUNT)  // these where a step folds: the colour the draws lie on, 2^-24; alpha 0: nothing
 #define C_ROWS (C_BASE + 4)            // a paint's row of eight words, less its number: in such rows from the draws' start
@@ -79,7 +89,19 @@
 // the pixels lie as if there were none but these.
 #define C_WINDOW (C_COVER + V_COUNT)
 #define C_ABOVE (C_WINDOW + 4)         // by how many bits a colour is held lower than its alpha: 0, or ABOVE_BITS (paint_layout.h)
-#define C_WORDS (C_ABOVE + 1)
+// Of a step whose draws are bounded by what can be seen of them (seen.h), else 0: a draw has no path tile for all of its
+// box then, but one for each tile of its runs. Words there:
+#define C_SEEN (C_ABOVE + 1)      // by draw: its box x | y << 16, width | height << 16, its path tiles, its first of the rows
+#define C_ROW_RUNS (C_ABOVE + 2)  // by row of a draw's box: the first of its runs, those of the next behind them
+#define C_RUNS (C_ABOVE + 3)      // G2_RUN_WORDS a run, in the order of their path tiles
+#define C_RUN_COUNT (C_ABOVE + 4)
+#define C_DEEP (C_ABOVE + 5)      // G2_DEEP_WORDS a tile that `foldAny` folds
+#define C_DEEPS (C_ABOVE + 6)     // how many
+#define C_DEEP_BITS (C_ABOVE + 7) // a bit a tile: whether it is one of those
+#define C_UNNAMED (C_ABOVE + 8)   // whether the step folds for this alone: then no tile's record says that all of it is opaque, as the CPU's don't
+#define C_WORDS (C_ABOVE + 9)
+#define G2_RUN_WORDS 4   // x | end << 16, first path tile, draw, row of tiles
+#define G2_DEEP_WORDS 4  // tile, first word in R_ROOM, entries and steps at most
 
 // Groups (groups.h), and paints. `foldTiles` folds each tile that has some, and
 // `foldDeep` those with more than that has room for. What is left with no level,
@@ -157,7 +179,7 @@
 #define B_SLOTS 14
 #define B_ENTRIES 15
 #define B_MAX_ENT 16
-#define B_PAIRS 17
+#define B_PAIRS 17       // that P6 ranks, by tile in 256s
 #define B_SCAN_DEPTH 18
 #define B_LIVE 19
 #define B_PLACE_STEPS 20
@@ -170,4 +192,5 @@
 #define B_PIXELS 33
 #define B_HEADS 34
 #define B_CHUNK_WORDS 35
-#define B_COUNT 36
+#define B_ROUGH 36       // promised 1: B_PIXELS and B_CHUNK_WORDS are what there is room for, and may be passed (Upload::rough)
+#define B_COUNT 37
