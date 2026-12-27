@@ -114,19 +114,31 @@ uint toldBy(uint2 p, uint lamp, uint turn, uint marks, float light, bool again, 
 
 // ---- The fit --------------------------------------------------------------------------------------------------------
 
-static const uint kSamples = 800u;
+// A lane's own samples, which it alone reads and writes: x and y by the window's half size, then L, each as a sixteenth of a
+// word's bits; and eight bits each, whether there is one, whether it is lit, and its moment.
+static const uint kSlots = 24u, kGiven = 1u, kIsLit = 2u;
 static const uint kMatrix = kTerms * (kTerms + 1u) / 2u, kNearSums = kMatrix + kTerms, kMissed = kNearSums + 6u, kSums = kMissed + 1u;  // a matrix, a slope, and how fast the outline's sum changes
-groupshared float4 sampleOf[kSamples];  // x and y by the window's half size, L
-groupshared uint sampleBits[kSamples / 16u];  // two each: whether there is one, whether it is lit
-#ifdef MOVES
-groupshared float sampleMoment[kSamples];
-#endif
-float momentIn(uint n) {
-#ifdef MOVES
-    return sampleMoment[n];
-#else
-    return 0.0;
-#endif
+groupshared uint2 sampleOf[64][kSlots];
+groupshared uint sampleBits[64][kSlots / 4u];
+struct Ray {
+    float4 at;  // x, y, L
+    float moment;
+    bool given, lit;
+};
+Ray rayIn(uint lane, uint slot) {
+    const uint2 v = sampleOf[lane][slot];
+    const uint bits = sampleBits[lane][slot / 4u] >> (8u * (slot & 3u));
+    Ray o;
+    o.at = float4(int4(int2(v) << 16, int2(v)) >> 16).xzyw * (1.0 / 8192.0);
+    o.given = (bits & kGiven) != 0u, o.lit = (bits & kIsLit) != 0u;
+    o.moment = (float(bits >> 2 & 63u) + .5) / float(kMoments) - .5;
+    return o;
+}
+void keepRay(uint lane, uint slot, Ray v) {
+    const int4 u = int4(round(clamp(v.at, -3.99, 3.99) * 8192.0));
+    sampleOf[lane][slot] = uint2(u.xz & 65535) | uint2(u.yw) << 16;
+    const uint bits = v.given ? kGiven | (v.lit ? kIsLit : 0u) | uint((v.moment + .5) * float(kMoments)) << 2 : 0u, by = 8u * (slot & 3u);
+    sampleBits[lane][slot / 4u] = sampleBits[lane][slot / 4u] & ~(255u << by) | bits << by;
 }
 groupshared float sums[64][kSums];
 groupshared float fitted[kTerms], fittedSum[kSums];
@@ -168,6 +180,54 @@ static const uint kSteps = 7u, kBlunt = 5u;
 static const float kLast = 20.0, kSharp[kSteps] = { 1.5, 2.5, 4.0, 7.0, 12.0, kLast, kLast };
 static const float kHopeless = .8;  // none is trusted that misses half as much
 static const float kBend = .05;  // against a curve that a line would do for
+
+static const uint kSets = 1u, kSetsRare = 4u;
+static const float kSays = 4.0;  // how near the outline's sum is to 0 for a ray that says where it runs
+
+// Where a knot's rays are looked for: `row` x `row` places of a window about its pixel, `reach` pixels to each side.
+struct Window {
+    int2 p;
+    float2 reach;
+    uint row;
+    bool both, same;  // both rays of each pixel; the pixels of a grid common to all knots
+    uint all() { return both ? 800u : 784u; }
+};
+// The `n`th ray of a set; all sets of a window are of different rays. Returns what toldBy says.
+uint rayAt(Window v, Plane m, uint lamp, uint set, uint n, out Ray o) {
+    ShadowFrame* f = g.frame;
+    o = {};
+    const uint i = n % v.row, k = n / v.row % v.row;
+    const uint turn = v.both ? n / 400u : i + k + set & 1u;
+    int2 q = v.p + int2(floor((float2(i, k) + .5) / float(v.row) * 2.0 * v.reach - v.reach));
+    if (v.same) {
+        const int2 apart = int2(v.reach * (2.0 / float(v.row)) + .5);
+        q = (v.p / apart + int2(i, k) - int(v.row) / 2) * apart + apart / 2 * int2(set == 1u || set == 2u ? 1 : 0, set == 1u || set == 3u ? 1 : 0);
+    }
+    if (any(q < 0) || any(q >= int2(size()))) return kUntold;
+    const uint2 of = g.k.Load(int3(q, 0));
+    if (!onPlane(m, q, of)) return kUntold;
+    const Surface s = unpackSurface(of, g.s.Load(int3(q, 0)), kFirstSurface);
+    if (!s.lit || (lightsOf(f, s.triangle) >> lamp & 1u) == 0u) return kUntold;
+    const Spot spot = spotOf(f, uint2(q), s);
+    if (!everFaces(f, lamp, spot)) return kUntold;
+    const bool again = (read(width, q) & kWeighs) != 0u;
+    const uint marks = again ? g.spare[marksAt(uint2(q))] : 0u;
+    Told t;
+    const uint told = toldBy(uint2(q), lamp, again ? turn : 0u, marks, lightOf(read(light, q))[lamp], again, spot, s.place, t);
+    if (told != kTold) return told;
+    o.at = float4((t.at - (float2(v.p) + .5)) / v.reach, t.on), o.moment = t.moment, o.given = true, o.lit = t.lit;
+    return kTold;
+}
+float sumOf(float w[kTerms], Ray r, float4 by) {
+    float t[kTerms], sum = 0.0;
+    terms(r.at, r.moment, by, t);
+    [ForceUnroll] for (uint c = 0; c < kTerms; ++c) sum += w[c] * t[c];
+    return sum;
+}
+bool says(float w[kTerms], Ray r, float4 by) {
+    const float sum = sumOf(w, r, by);
+    return abs(sum) < kSays || (sum > 0.0) != r.lit;
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -213,39 +273,26 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
         float2 reach = both ? float2(10.0) : most ? full : min(full, 24.0);
         uint all = 0u, shone = 0u, veiledRays = 0u;
         float clear = 0.0;
+        uint sets = 1u;  // of 784 rays, that it can look at: where one kind is rare, more
+        Window at0 = { p, reach, 20u, true, false };
+        uint have = 0u;
         for (;;) {
-            const uint row = both ? 20u : 28u;
-            // Of a wide window the pixels are the same for the knots about it, or what one missed and the next met would show as clouds.
-            const int2 apart = 2 * int2(reach / float(row)) + 1;
-            const bool2 same = apart >= 3;
-            reach = select(same, float2(apart) * (.5 * float(row)), reach);
+            if (!both) {
+                // Of a wide window the pixels are the same for the knots about it, or what one missed and the next met would show as clouds.
+                at0.row = 28u, at0.both = false;
+                const int2 apart = 2 * int2(reach / float(at0.row)) + 1;
+                at0.same = apart.x >= 3 || apart.y >= 3;
+                at0.reach = reach = at0.same ? float2(apart) * (.5 * float(at0.row)) : reach;
+            }
             if (at == 0u) groupCount = 0u, groupLit = 0u, groupWrong = 0u, groupVeiled = 0u;
-            if (at < kSamples / 16u) sampleBits[at] = 0u;
             GroupMemoryBarrierWithGroupSync();
             uint count = 0u, lit = 0u, veiled = 0u;
-            for (uint n = at; n < (both ? 800u : 784u); n += 64u) {
-                const uint i = n % row, k = n / row % row;
-                const uint turn = both ? n / 400u : i + k & 1u;
-                const int2 q = select(same, (p / apart + int2(i, k) - int(row) / 2) * apart + apart / 2, p + int2(floor((float2(i, k) + .5) / float(row) * 2.0 * reach - reach)));
-                if (any(q < 0) || any(q >= int2(size()))) continue;
-                const uint2 of = g.k.Load(int3(q, 0));
-                if (!onPlane(m, q, of)) continue;
-                const Surface s = unpackSurface(of, g.s.Load(int3(q, 0)), kFirstSurface);
-                if (!s.lit || (lightsOf(f, s.triangle) >> j & 1u) == 0u) continue;
-                const Spot spot = spotOf(f, uint2(q), s);
-                if (!everFaces(f, j, spot)) continue;
-                const bool again = (read(width, q) & kWeighs) != 0u;
-                const uint marks = again ? g.spare[marksAt(uint2(q))] : 0u;
-                Told t;
-                const uint told = toldBy(uint2(q), j, again ? turn : 0u, marks, lightOf(read(light, q))[j], again, spot, s.place, t);
-                veiled += told == kVeiled ? 1u : 0u;
-                if (told != kTold) continue;
-                sampleOf[n] = float4((t.at - (float2(p) + .5)) / reach, t.on);
-#ifdef MOVES
-                sampleMoment[n] = t.moment;
-#endif
-                InterlockedOr(sampleBits[n / 16u], (t.lit ? 3u : 1u) << (2u * (n & 15u)));
-                ++count, lit += t.lit ? 1u : 0u;
+            have = 0u;
+            for (uint n = at; n < at0.all(); n += 64u, ++have) {
+                Ray r;
+                veiled += rayAt(at0, m, j, 0u, n, r) == kVeiled ? 1u : 0u;
+                keepRay(at, have, r);
+                if (r.given) ++count, lit += r.lit ? 1u : 0u;
             }
             InterlockedAdd(groupCount, count), InterlockedAdd(groupLit, lit), InterlockedAdd(groupVeiled, veiled);
             GroupMemoryBarrierWithGroupSync();
@@ -266,21 +313,44 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             }
             continue;
         }
-        const float less = max(float(min(shone, all - shone)) / float(all), .1);  // of few, what an outline misses is little light, which csLess mends
+        sets = both ? 1u : at0.same && 5u * min(shone, all - shone) < all ? kSetsRare : kSets;
+        float less = max(float(min(shone, all - shone)) / float(all), .1);  // of few, what an outline misses is little light, which csLess mends
         bool hopeless = false;
         for (uint step = 0; step <= kSteps && !hopeless; ++step) {  // the first is a plain fit to -1 and 1
             float a[kSums];
             [ForceUnroll] for (uint c = 0; c < kSums; ++c) a[c] = 0.0;
             float w[kTerms];
             [ForceUnroll] for (uint c = 0; c < kTerms; ++c) w[c] = fitted[c];
+            if (step == kBlunt) {
+                // From here on the outline is sharp, and a ray far from it that it is right of says nothing. So of those looked at, and of more
+                // that weren't yet, the others alone are kept.
+                uint kept = 0u, count = 0u, lit = 0u;
+                for (uint slot = 0u; slot < have; ++slot) {
+                    const Ray r = rayIn(at, slot);
+                    if (r.given && says(w, r, by)) keepRay(at, kept++, r);
+                }
+                for (uint set = 1u; set < sets; ++set)
+                    for (uint n = at; n < at0.all(); n += 64u) {
+                        Ray r;
+                        rayAt(at0, m, j, set, n, r);
+                        if (!r.given) continue;
+                        ++count, lit += r.lit ? 1u : 0u;
+                        if (kept < kSlots && says(w, r, by)) keepRay(at, kept++, r);
+                    }
+                have = kept;
+                InterlockedAdd(groupCount, count), InterlockedAdd(groupLit, lit);
+                GroupMemoryBarrierWithGroupSync();
+                all = groupCount, shone = groupLit;
+                less = max(float(min(shone, all - shone)) / float(all), .1);
+            }
             // The first few, whose outline is blunt, by a third of the rays.
-            for (uint n = at + (step < kBlunt ? 64u * ((at + step) % 3u) : 0u); n < kSamples; n += step < kBlunt ? 192u : 64u) {
-                const uint bits = sampleBits[n / 16u] >> (2u * (n & 15u)) & 3u;
-                if (bits == 0u) continue;
-                const float4 s = sampleOf[n];
+            for (uint slot = step < kBlunt ? (at + step) % 3u : 0u; slot < have; slot += step < kBlunt ? 3u : 1u) {
+                const Ray r = rayIn(at, slot);
+                if (!r.given) continue;
+                const float4 s = r.at;
                 float t[kTerms];
-                terms(s, momentIn(n), by, t);
-                const float weight = clamp(1.5 - length(s.xy), .2, 1.0), v = (bits & 2u) != 0u ? 1.0 : 0.0;
+                terms(s, r.moment, by, t);
+                const float weight = clamp(1.5 - length(s.xy), .2, 1.0), v = r.lit ? 1.0 : 0.0;
                 float slope, bend;
                 if (step == 0u) slope = -(2.0 * v - 1.0) * weight, bend = weight;
                 else {
@@ -343,13 +413,9 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
         float w[kTerms];
         [ForceUnroll] for (uint c = 0; c < kTerms; ++c) w[c] = fitted[c];
         uint wrong = 0u;
-        for (uint n = at; n < kSamples; n += 64u) {
-            const uint bits = sampleBits[n / 16u] >> (2u * (n & 15u)) & 3u;
-            if (bits == 0u) continue;
-            float t[kTerms], sum = 0.0;
-            terms(sampleOf[n], momentIn(n), by, t);
-            [ForceUnroll] for (uint c = 0; c < kTerms; ++c) sum += w[c] * t[c];
-            wrong += (sum > 0.0) != ((bits & 2u) != 0u) ? 1u : 0u;
+        for (uint slot = 0u; slot < have; ++slot) {
+            const Ray r = rayIn(at, slot);
+            if (r.given) wrong += (sumOf(w, r, by) > 0.0) != r.lit ? 1u : 0u;
         }
         InterlockedAdd(groupWrong, wrong);
         GroupMemoryBarrierWithGroupSync();
