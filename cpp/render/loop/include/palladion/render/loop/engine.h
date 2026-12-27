@@ -98,12 +98,14 @@ namespace palladion::render::loop {
 
 // What the demand pass makes of one position: its graph, plan and context.
 struct Described {
-  // The data of the graph's contexts (graph.h), the frame's own first, each with its own settings. None: no node reads any.
+  // The data of the graph's contexts (graph.h), the frame's own first, each with its own settings. None: no node reads any. Null: of
+  // a context that only the frames beside it have.
   std::vector<std::shared_ptr<const regions::FrameContext>> contexts;
   // Of the graph's nodes that are made from another description than the frame's (graph::InstanceContext::node_frame), by
   // hash.
   std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>> others;
-  // By context, the data of the frames beside it whose nodes are in the graph, by their offset (graph/neighbours.h).
+  // By context, the data of the frames beside it whose nodes are in the graph, by their offset (graph/neighbours.h). A context is a
+  // frame's own first picture or a view that it shows, by that frame's count; one beside it may show more than it does.
   std::vector<std::map<std::int32_t, std::shared_ptr<const regions::FrameContext>>> neighbours;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;

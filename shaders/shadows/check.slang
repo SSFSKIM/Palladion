@@ -26,7 +26,10 @@ struct CheckPush {
     uint4* others;  // Surfaces::rest
     uint* rest0;    // LampShares', of two nodes at most
     [MayBeNull] uint* rest1;  // null with one: `where` names no lamp of a second then
-    uint where, room, row, column;  // the first: LampShares'; or with kMany, of engine.many_lamps in `many`, `rest0` and `rest1`, each lamp's place in the scene
+    uint where;       // LampShares'; or with kMany, of engine.many_lamps in `many`, `rest0` and `rest1`, each lamp's place in the scene
+    uint room;        // records of `rest0`, and of `rest1` where it is another's: a frame that has more is drawn again, and what
+    uint aloneRoom;   // lies past them is anybody's. Of kMany's tables, how many lone surfaces they hold
+    uint at;          // the dispatch's first pixel, x | y << 16
     CastScene glass;
     CastScene scene;
     DescriptorHandle<Texture2D<uint2>> k;
@@ -101,7 +104,7 @@ float3 given(ShadowFrame* f, uint lamp, Spot spot, float4 light) {
 void csCheck(uint3 id : SV_DispatchThreadID) {
     ShadowFrame* f = gCheck.frame;
     Looks* looks = gCheck.looks;
-    const uint2 p = id.xy + uint2(gCheck.column, gCheck.row);
+    const uint2 p = id.xy + uint2(gCheck.at & 0xffffu, gCheck.at >> 16);
     if (p.x >= f->camera.width || p.y >= f->camera.height) return;
     float4* colours = (float4*)(looks + 1);
     uint* chunks = (uint*)(colours + looks->draws);
@@ -115,7 +118,7 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
     ManyShares of;
     of.across = (f->camera.width + 7u) / 8u, of.down = (f->camera.height + 7u) / 8u;
     of.tiles = (ManyTile*)gCheck.rest1, of.rest = (uint2*)gCheck.rest0, of.first = gCheck.many;
-    of.room = gCheck.room, of.aloneRoom = ~0u;
+    of.room = gCheck.room, of.aloneRoom = gCheck.aloneRoom;
     of.blocks = uint(sizeof(ManyTile)) * of.across * of.down, of.alone = of.blocks + 4u * 4u * kLampBlockWords * of.across * of.down;
     Seen o = {};
     const uint count = surfaceCount(surfaces, int2(p));
