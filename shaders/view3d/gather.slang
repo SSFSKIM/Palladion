@@ -170,7 +170,7 @@ void joinAt(uint2 cell, bool goes) {
         for (int x = -kAsks; x <= kAsks; ++x) {
             const int2 q = int2(cell) + int2(x, y);
             if (any(q < 0) || any(q >= int2(places())) || arrivedPixel(wordsOf(foundAt(uint2(q), goes), uint2(q))[3]) == 0u) continue;
-            close += f16tof32(wordsOf(foundAt(uint2(q), goes), uint2(q))[2] & 65535u), some += 1.0;
+            close += floats(wordsOf(foundAt(uint2(q), goes), uint2(q))[2]).x, some += 1.0;
         }
     o.close = close / some;
     for (int y = -kAsks; y <= kAsks; ++y)
