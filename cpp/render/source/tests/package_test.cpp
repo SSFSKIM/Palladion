@@ -1483,7 +1483,7 @@ TEST_F(PackageTest, AFinishStandsOverTheCompositeAndUnderWhatIsFixedToTheFrame) 
         ASSERT_EQ(nodes[view3d::kGlowLight].size(), mesh ? 1u : 0u);
         if (mesh) {
           const graph::Node& glow = *nodes[view3d::kGlowLight][0];
-          EXPECT_EQ(std::ranges::count_if(glow.inputs, [](const auto& port) { return port.at(0).from != graph::Input::From::Absent; }), 2);
+          EXPECT_EQ(std::ranges::count_if(glow.inputs, [](const auto& port) { return !port.empty() && port[0].from != graph::Input::From::Absent; }), 2);
           EXPECT_EQ(glow.params[1].f[0], .5f);
         }
         EXPECT_EQ(nodes["engine.overlay2d"].size(), 2u);
