@@ -1,0 +1,312 @@
+"""What a drawing has as one view of a head, beside itself: made from the finished head, thrown away with it, and never written into the drawing (`rig.view`)."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.core import LinearPath
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.ir import schema_fb as fb
+from palladion.rig.parts import all_along
+from palladion.rig.reads import now
+
+from .test_builds import HAIR, SWAY, flat, painted
+from .test_figure import values
+from .test_meets import outline, within
+from .test_turnaround import skull, view
+
+# -- one drawing -----------------------------------------------------------------------------------------------------------------------------------------------------------
+
+#: Heads of one drawing, as an author makes them, in a text of its own: a package says at which line each thing was made.
+ONE = '''
+import math
+import numpy as np
+import palladion as P
+
+EYES = {"right": ((-.35, .1), (.36, .3)), "left": ((.35, .1), (.36, .3))}
+BROWS = {s: [(k * x, y) for x, y in ((-.62, .36), (-.48, .46), (-.32, .5), (-.22, .48), (-.14, .44))] for s, k in (("right", 1), ("left", -1))}
+skull = lambda **kw: P.Ellipse(width=2, height=2.6, fill_color="#eab38a", fill_opacity=1, stroke_width=0, **kw)
+cap = lambda: P.Polygon(*((r * w * math.cos(a), r * h * math.sin(a), 0) for r, w, h, s in ((1, 1.2, 1.5, 1), (1, .84, .96, -1)) for a in np.linspace(.1, math.pi - .1, 24)[::s]), fill_color="#5a3020", fill_opacity=1, stroke_width=0)
+lined = lambda: P.VMobject(fill_color="#eab38a", fill_opacity=1, stroke_width=3).set_points_smoothly([(math.cos(a) * (1.12 if abs(a) < .2 else 1), 1.3 * math.sin(a), 0) for a in np.linspace(0, 2 * math.pi, 41)])
+front = lambda *more, art=skull, **kw: P.Face(art(), *more, eyes=EYES, brows=BROWS, mouth=[(-.2, -.45), (0, -.48), (.2, -.45)], view=0, **kw)
+side = lambda: P.Face(lined(), eyes={"right": ((.72, .1), (.09, .3))}, brows={"right": [(.56, .36), (.62, .46), (.70, .5), (.76, .48), (.80, .44)]}, mouth=[(.62, -.45), (.70, -.48), (.80, -.46)], view=1.57)
+coat = lambda: P.Polygon((-.3, -.7, 0), (-.3, -1.6, 0), (-1.6, -2, 0), (-1.6, -2.8, 0), (1.6, -2.8, 0), (1.6, -2, 0), (.3, -1.6, 0), (.3, -.7, 0), fill_color="#c08058", fill_opacity=1, stroke_width=0)
+
+
+def quarter():
+    return P.Face(skull(), eyes={s: ((x + .3, y), (w * .9, h)) for s, ((x, y), (w, h)) in EYES.items()}, brows={s: [(x + .3, y) for x, y in b] for s, b in BROWS.items()}, mouth=[(.1, -.45), (.3, -.48), (.48, -.45)], view=.4)
+
+
+HEADS = {"front": front, "quarter": quarter, "side": side, "hair": lambda: front().add(cap(), over=1.3, loose=P.Spring(2.4, .3)), "coat": lambda: front(coat(), collar=(0, -1.45)),
+         "alight": lambda: front().set_light(P.Lamp((3, 2)), P.Lamp(direction=(-1, 1, .5), strength=.4)),
+         "behind": lambda: P.Face(skull(), round=((0, 0), 2, 2.6), view=3.14)}
+
+
+def film(kind, of_views):
+    f, s = HEADS[kind](), P.Scene(fps=20)
+    h = P.Head(f, mirrored=False) if of_views else f
+    s.add(h)
+    s.play(h.animate(run_time=.3).set("happy", turn=h.get_pose()["face", ("number", "turn")] + .2, mouth={"oh": .6}))
+    return s, h
+'''
+
+#: Of each what it had before a drawing was anything beside itself (46bbd6e9cd; as many bytes as f89c9b0649 gave a `Face`), as a `Face` and as a `Head` of that alone: how many bytes, and what they say (`told`).
+BYTES = {
+    ("front", False): (123640, "50354825d2be8a73f9d0b61bdd585cf7"), ("front", True): (128504, "eb025369a4ed9335fdfe1253d20c44dd"),
+    ("quarter", False): (124472, "bae7f5f091973e886326e2dc91b00b44"), ("quarter", True): (129464, "bc516532b0291ddca4edeac7cff25cfd"),
+    ("side", False): (83640, "ca0acbca718e39d381624f6ff0fde8d7"), ("side", True): (88120, "70ef88e35d325df10f614760e16c476b"),
+    ("hair", False): (163832, "fbc335e0664d859a77c20663725f4fe1"), ("hair", True): (169592, "a1528bf5699d973c72852040f9f1edd0"),
+    ("coat", False): (159160, "638a118242bda20b2b03769cbe96ade1"), ("coat", True): (163576, "5d2c190a73be2965f34b9e9a2bcbaeed"),
+    ("alight", False): (2040684, "50354825d2be8a73f9d0b61bdd585cf7"), ("alight", True): (2045484, "eb025369a4ed9335fdfe1253d20c44dd"),
+    ("behind", False): (11128, "2887a496466da2a20ce13054ac2f4865"), ("behind", True): (12536, "4473a7f1bdf867611bd3d340e11e4cab")}
+
+
+def film(kind: str, of_views: bool) -> tuple:
+    names = {"__name__": "film"}
+    exec(compile(ONE, "film.py", "exec"), names)
+    return names["film"](kind, of_views)
+
+
+def told(top) -> str:
+    """What draws it, to a millionth: a last digit is another on another machine."""
+    out, stack = hashlib.md5(), [top.node]
+    number = lambda v: out.update((np.round(np.asarray(v, float), 6) + 0.0).tobytes())  # noqa: E731
+    while stack:
+        n = stack.pop()
+        stack += n.children
+        out.update(f"{type(n).__name__} {len(n.children)} {getattr(n, 'blend', None)!r} {getattr(n, 'isolate', None)!r}".encode())
+        if terms := n.__dict__.get("terms"):
+            out.update(np.asarray(n.verbs, np.uint8).tobytes() + np.asarray(n.pieces, np.uint32).tobytes())
+            for m, by in terms:
+                number(m)
+                number(now([1.0 * v for v in by], "a head"))
+    return out.hexdigest()
+
+
+@pytest.mark.parametrize("of_views", [False, True])
+@pytest.mark.parametrize("kind", ["front", "quarter", "side", "hair", "coat", "alight", "behind"])
+def test_one_drawing_keeps_its_bytes(kind, of_views) -> None:
+    s, h = film(kind, of_views)
+    package, (many, says) = s.to_wire(), BYTES[kind, of_views]
+    assert told(h) == says and abs(len(package) - many) <= 64  # one number more or less, as the last digit of a cosine has it on another machine
+
+
+# -- whatever it was in before ---------------------------------------------------------------------------------------------------------------------------------------------
+
+
+def tuft(x: float, y: float = 1.35, **kw):
+    """A lock of its own, whose root is on the head."""
+    return P.Polygon((x - .16, y - .3, 0), (x + .16, y - .3, 0), (x + .3, y + .5, 0), **{"fill_color": "#5a3020", "fill_opacity": 1, "stroke_width": 0} | kw)
+
+
+def dots(*at) -> P.VGroup:
+    return P.VGroup(*(P.Circle(.07, fill_color="#c06040", fill_opacity=1, stroke_width=0).move_to((x, y, 0)) for x, y in at))
+
+
+#: Fronts that have all that a view is besides its drawing: a line that the lips of a profile cut, a lock that goes where the next has none, parts that go to their like.
+FRONTS = {"plain": lambda: view(0),
+          "lined": lambda: view(0, P.Ellipse(width=1.9, height=2.5, fill_color="#eab38a", fill_opacity=1, stroke_width=4)),
+          "locks and dots": lambda: view(0, dots((-.5, -.3), (.5, -.3))).add(HAIR["cap"](), tuft(-.5), tuft(.4), over=1.3, loose=SWAY)}
+SIDES = {.6: lambda: view(.6).add(HAIR["cap"](), over=1.3, loose=SWAY), 1.57: lambda: view(1.57).add(HAIR["cap"](), over=1.3, loose=SWAY)}
+#: What becomes of a front before it is put into a head.
+WAYS = {"a copy": lambda f: f.copy(),
+        "a copy of one that is in a head": lambda f: P.Head(f, view(.6)).views[0].copy(),
+        "out of one that ends before open lips": lambda f: P.Head(f, SIDES[1.57]()).views[0].copy(),
+        "out of a head that acts": lambda f: P.Head(f, SIDES[.6](), SIDES[1.57]()).set("laughing", turn=.25).views[0].copy(),
+        "out of the copy of a head": lambda f: P.Head(f, SIDES[1.57]()).copy().views[0].copy(),
+        "out of two heads": lambda f: P.Head(P.Head(f, view(.6)).views[0].copy(), SIDES[1.57]()).views[0].copy()}
+
+
+def nodes(top) -> list:
+    out, stack = [], [top.node]
+    while stack:
+        out.append(n := stack.pop())
+        stack += n.children
+    return out
+
+
+def fits(top) -> None:
+    """Every matrix of an outline has a row for each of its points."""
+    for n in (n for n in nodes(top) if isinstance(n, LinearPath)):
+        points = sum({fb.PathVerb.MoveTo: 1, fb.PathVerb.CubicTo: 3}.get(v, 0) for v in n.verbs)
+        assert {len(m) for m, _ in n.terms} == {points}
+
+
+@pytest.mark.parametrize("way", WAYS)
+@pytest.mark.parametrize("kind", FRONTS)
+def test_a_view_that_comes_out_of_a_head_is_as_it_was_drawn(kind, way) -> None:
+    new, again = FRONTS[kind](), WAYS[way](FRONTS[kind]())
+    for f in (new, again):
+        f.set("laughing" if way == "out of a head that acts" else "calm")._settle()
+    assert told(again) == told(new) and len(again.trackers) == len(new.trackers) and again._as is None
+    assert [n.base("visible") is True for n in nodes(again)] == [n.base("visible") is True for n in nodes(new)]  # a lock that went is there again
+    assert (again._skin._clip is None) == (new._skin._clip is None)
+    s = P.Scene()
+    s.add(again)
+    s.play(again.animate(run_time=.2).set("happy", turn=.2))
+    s.to_wire()
+
+
+@pytest.mark.parametrize("mirrored", [True, False])
+@pytest.mark.parametrize("way", WAYS)
+@pytest.mark.parametrize("kind", ["plain", "locks and dots"])
+def test_a_head_is_one_whatever_its_views_were_in_before(kind, way, mirrored) -> None:
+    made = lambda front: P.Head(front, SIDES[.6](), SIDES[1.57](), mirrored=mirrored).set("laughing", turn=.4)  # noqa: E731
+    new, again = made(FRONTS[kind]()), made(WAYS[way](FRONTS[kind]()))
+    for h in (new, again):
+        h._settle()
+        fits(h)
+    if way == "out of a head that acts":  # it is copied as it stands there, and does what the new head does from then on
+        again.set("laughing", turn=.4)._settle()
+    assert told(again) == told(new)
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_copies_of_one_front_in_two_heads_have_each_their_own_outlines(first) -> None:
+    """One of the heads has a profile on one side of it, and one on both: the front ends before open lips there on one side, and here on two."""
+    f = FRONTS["lined"]()
+    fronts = f.copy(), f.copy()
+    heads = {mirrored: P.Head(front, SIDES[1.57](), mirrored=mirrored).set("laughing", turn=.7) for front, mirrored in zip(fronts, (first, not first))}
+    for mirrored, h in heads.items():
+        h._settle()
+        fits(h)
+        assert len(h.views[0]._as.endings) == 1 + mirrored
+        new = P.Head(FRONTS["lined"](), SIDES[1.57](), mirrored=mirrored).set("laughing", turn=.7)
+        new._settle()
+        assert told(h) == told(new)
+    twin = heads[True].copy()
+    fits(twin)
+    assert told(twin) == told(heads[True]) and all(v._as.head() is twin and v._as.face is v for v in twin.views)
+
+
+# -- on the way to the next ------------------------------------------------------------------------------------------------------------------------------------------------
+
+
+def lies(path) -> np.ndarray:
+    """Places all along a path as its terms draw it, in its own coordinates."""
+    n = path.node
+    return all_along(n.verbs, sum(np.asarray(m, float) @ now([1.0 * v for v in by], "a head").reshape(-1, 2) for m, by in n.terms))
+
+
+def flat_(p: np.ndarray) -> bool:
+    """Whether nothing is in it: it is a line, or a point."""
+    return bool(np.linalg.svd(p - p.mean(0), compute_uv=False)[1] < 1e-6 * math.sqrt(len(p)))
+
+
+@pytest.mark.parametrize("bare", [(), (0,), (1,), (0, 1)])
+def test_what_one_view_alone_has_is_gone_where_the_next_comes_with_a_skin_or_without(bare) -> None:
+    """The eye and the brow on the far side, which a view from the side doesn't show. `bare`: which of the two is of features alone."""
+    views = [view(.6), view(1.25)]
+    for k in bare:
+        views[k].remove(*views[k]._skin)
+    h = P.Head(*views, mirrored=False).set("happy")
+    (at, i, j), = h._met
+    h.set(turn=at)._settle()
+    a, b = h.views[i], h.views[j]
+    for part in ("eye white", "eye iris", "brow"):
+        assert flat_(lies(a[f"left {part}"])), part
+        assert not flat_(lies(a[f"right {part}"])) and not flat_(lies(b[f"right {part}"]))
+    h.set(turn=.6)._settle()
+    assert not flat_(lies(a["left eye white"]))
+
+
+@pytest.mark.parametrize("has", [0, 1])
+def test_a_mouth_that_one_view_alone_has_is_shut_where_the_next_comes(has) -> None:
+    views = [view(a) for a in (0, .6)]
+    for v in views:
+        v.remove(*v._skin)
+    from .test_head import PLACES
+
+    dumb = P.Face(eyes=PLACES["eyes"], brows=PLACES["brows"], round=((0, 0), 2, 2.6), view=(0, .6)[1 - has])
+    views[1 - has] = dumb
+    h = P.Head(*views, mirrored=False).set(mouth={"oh": 1})
+    (at, i, j), = h._met
+    h.set(turn=at)._settle()
+    assert flat_(lies(h.views[has]["mouth inside"]))
+
+
+def read(path) -> np.ndarray:
+    return all_along([v for _ in range(len(path._pts) // 4) for v in (fb.PathVerb.MoveTo, fb.PathVerb.CubicTo)], path._bent.posed(path)[:, :2])
+
+
+def off(places: np.ndarray, line: np.ndarray) -> float:
+    """How far the farthest of the places is from a line through places."""
+    a, way = line[:-1], np.diff(line, axis=0)
+    along = np.clip(((places[:, None] - a) * way).sum(2) / np.maximum((way ** 2).sum(1), 1e-18), 0, 1)
+    return float(np.linalg.norm(places[:, None] - a - along[..., None] * way, axis=2).min(1).max())
+
+
+@pytest.mark.parametrize("face", ["calm", "laughing"])
+def test_a_script_reads_what_is_drawn(face) -> None:
+    """At a change and before it: a part that goes to its like in the next view, an ear that goes behind the cheek, a lock that goes back to its root, eyes and lips."""
+    ears = lambda *x: [P.Ellipse(width=.4, height=.6, fill_color="#eab38a", fill_opacity=1, stroke_width=0).move_to((a, 0, 0)) for a in x]  # noqa: E731
+    front = view(0, *ears(-1, 1), skull(), dots((-.5, -.3), (.5, -.3))).add(HAIR["cap"](), tuft(-.5), tuft(.4), over=1.3, loose=SWAY)
+    quarter = view(.6, *ears(-.85), skull(), dots((-.1, -.35), (.72, -.35))).add(HAIR["cap"](), tuft(-.3), over=1.3, loose=SWAY)
+    h = P.Head(front, quarter, SIDES[1.57]()).set(face)
+    seen = 0
+    for at, i, j in h._met:
+        for turn in (at - .15, at, at + .05):
+            h.set(turn=turn)._settle()
+            for v in (h.views[i], h.views[j]):
+                for path in (p for p in v.get_family() if p.node is not None and getattr(p, "_bent", None) is not None):
+                    drawn, has = lies(path), read(path)
+                    size = float(np.ptp(outline(path), axis=0).max())
+                    if size < .8:  # of what is larger a curve is drawn in many pieces, and has four points to be read by
+                        seen += 1
+                        middle = lambda p: (p.min(0) + p.max(0)) / 2  # noqa: E731
+                        assert np.abs(middle(drawn) - middle(has)).max() < 2e-3 and off(has, drawn) < .01, (turn, path)  # of a head 2 wide
+    assert seen > 300
+    a, b = P.Head(view(0, dots((-.5, -.3), (.5, -.3))), view(.6, dots((-.1, -.35), (.72, -.35)))).set(turn=.3).views[:2]
+    one, other = (np.array([d.get_center()[:2] for d in v._skin[1]]) for v in (a, b))
+    assert np.allclose(one, other, atol=2e-3)  # each dot is where the other's like is
+
+
+def test_a_slow_turn_that_begins_in_a_change_goes_as_one_that_comes_to_it(pld_ir, tmp_path) -> None:  # noqa: F811
+    """The view that shows is held until the head is well past the middle, and the first frame is one of the head's frames as the others are."""
+    def shown(waits: int) -> list:
+        h, s = P.Head(view(0), view(.6), mirrored=False), P.Scene(fps=20)
+        for o in h:
+            o.node.key = f"view {h.views.index(o[0])}"
+        s.add(h.set(turn=.299))
+        if waits:
+            s.wait(waits / 20)
+        s.play(h.animate(run_time=.1, rate_func=P.linear).set(turn=.301))
+        s.wait(.3)
+        number = lambda v: float.fromhex(v) if isinstance(v, str) else float(v)  # noqa: E731
+        much = lambda p: number(p.get("layer_opacity", [1])[0]) * bool(number(p.get("visible", [1])[0]))  # noqa: E731
+        return [tuple(much(f[f"view {k}"]["properties"]) for k in (0, 1)) for f in values(s, tmp_path, pld_ir)]
+
+    at_once, later = shown(0), shown(5)
+    assert set(at_once) == set(later) == {(1, 0)}
+
+
+#: A lock that hangs before a head drawn from one side alone, by what it is drawn as and whether other hair is there.
+LOCKS = {"drawn": lambda: [tuft(.55)], "drawn, of a line": lambda: [tuft(.55, fill_opacity=0, stroke_width=4, stroke_color="#5a3020")],
+         "painted": lambda: [painted(tuft(.55), size=(1.2, 1.2), at=(.6, 1.4))], "two": lambda: [tuft(-.5), tuft(.55)], "beside the head": lambda: [flat([(1.0, .2), (1.35, .3), (1.3, -.9), (1.05, -.5)], "#5a3020")]}
+
+
+def hair(v) -> list:
+    return [p for p in v._front.get_family() if getattr(p, "_bent", None) is not None]
+
+
+@pytest.mark.parametrize("on", [0, 1])
+@pytest.mark.parametrize("lock", LOCKS)
+def test_a_lock_that_one_view_alone_has_is_within_the_head_where_the_next_comes(lock, on) -> None:
+    """The next has no hair at all, so what stood out would be off the head at once."""
+    made = lambda k, *hair: view((0, .6)[k]).add(*hair, over=1.25, loose=SWAY) if hair else view((0, .6)[k])  # noqa: E731
+    h = P.Head(*(made(k, *LOCKS[lock]()) if k == on else made(k) for k in (0, 1)), mirrored=False)
+    (at, *_), = h._met
+    v, other = h.views[on], h.views[1 - on]
+    for turn in (at, at + .02 * (1, -1)[on]):
+        h.set(turn=turn)._settle()
+        for path in hair(v):
+            if now([path.node.base("visible")], "a lock")[0]:
+                assert np.mean(within(lies(path), lies(other._skin[0]))) > .9, turn
+    h.set(turn=(0, .6)[on])._settle()
+    for path, drawn in zip(hair(v), hair(made(on, *LOCKS[lock]())), strict=True):
+        assert np.allclose(lies(path).max(0), lies(drawn).max(0), atol=1e-6) and now([path.node.base("visible")], "a lock")[0]

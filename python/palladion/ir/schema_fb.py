@@ -414,6 +414,7 @@ class FormShape(object):
     Capsule = 0
     Swell = 1
     Picture = 2
+    Plane = 3
 
 
 class FormLampKind(object):
@@ -4342,6 +4343,10 @@ def FieldSetEnd(builder):
 
 # A piece of a Form. `from` and `to` are places in the form's list of marks; a ball has one mark twice, a Swell and a
 # Picture have `from` alone (a Picture only its z). One whose mark has a radius below 0 isn't there.
+# A Plane has no radii. Its `from` is (n, r), n of length 1 towards the eye, and n . P + r = 0. As a paint's form,
+# `to` is (e, k, 0), e the place that the eye stands 1/k before (k = 0: infinitely far). At q in the drawing,
+#   z = -(n.xy . q + r) / (n.z - k n.xy . (q - e)),   P = (q - z k (q - e), z).
+# The divisor is held above 0: past the horizon the plane is as far away as can be. Strokes move P along the plane.
 class FormPiece(object):
     __slots__ = ['_tab']
 
@@ -4794,8 +4799,17 @@ class FormPaint(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # For a form other than a Plane: a Form of one Plane facing us, n = (0, 0, 1), in the space that holds it, its
+    # parent's. With s = 1 + k r a place (q, height) stands at (e + s (q - e), -r + s height) in that space.
+    # FormPaint
+    def Stands(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def FormPaintStart(builder):
-    builder.StartObject(13)
+    builder.StartObject(14)
 
 def FormPaintAddForm(builder, form):
     builder.PrependUint32Slot(0, form, 4294967295)
@@ -4839,6 +4853,9 @@ def FormPaintAddTorn(builder, torn):
 def FormPaintAddGround(builder, ground):
     builder.PrependUint32Slot(12, ground, 4294967295)
 
+def FormPaintAddStands(builder, stands):
+    builder.PrependUint32Slot(13, stands, 4294967295)
+
 def FormPaintEnd(builder):
     return builder.EndObject()
 
@@ -4847,12 +4864,29 @@ def FormPaintEnd(builder):
 # What takes the lamp from the FormPaint that names it: the capsules of a Form, as far as they are there. The node says
 # where they lie, and how much there is of them: its own Opacity and LayerOpacity, and those above it that aren't above the
 # user too. A mask or a clip takes nothing from it. One that isn't Visible, has no area, or has a number that is not finite
-# casts nothing; so does the user itself, and what casts with the Form that the user is lit by. It may lie in another layer,
-# as a lamp may.
+# casts nothing; so does the user itself, and what casts with the Form that the user is lit by, but for a picture of either. It may
+# lie in another layer, as a lamp may.
 # One that `lies` goes over what it shades wherever it is moved: its marks' heights count from the ground there, the highest
 # that FormPaint.ground stands within a mark's radius of it, 0 where it is lower or none. Each capsule is lifted at both its
 # marks by as much more as the ground stands over the line between its heights at the two, so that one that lies on the rim at
 # both ends does not go through the middle.
+# What is as flat as paper takes it by what it covers: `picture`, the SoftPicture of `node`, tinted (but for glass, below) and no inverse, whose blur is how soft
+# its shadow's edge is. What it is of counts by what it covers, not by its light: in it a FormPaint stands for its surface alone, without
+# lights and casters. So `node` may be the user, or hold it. It lies `height` over the node's plane, or where it `lies` that high over each
+# place that it shades, as hair does over a brow: in the units of the space that the node stands in, its parent's, so that a shutter that is
+# scaled shut stays where it is. A place takes what the picture has where the way from there to the
+# lamp goes through it, less towards the shadow's reach, where it is less than the shadow's softness away and where the lamp comes down to
+# it, and nothing past that. What is thick down to what it lies on, as hair is, lets no light in under it however low the lamp is: its
+# shadow goes no farther than `far` along the form, in the units of `height` (0: as far as the lamp has it go), and grows to that as the lamp
+# goes down. A leaf, a railing, a fringe.
+# `inverse`: it takes what the picture leaves, 1 less that, and all where the picture ends: a wall about a window, the rim of a hollow by
+# the user's own outline. The shadow's reach doesn't count for it, past which a wall doesn't begin to let light by; a far lamp as low as
+# the form's plane sends nothing through it; and one that has no area lets nothing by.
+# One that names its `lamp` takes that lamp alone, a FormLamp of the paint's, and all of it that it covers: neither a light's LightShadowed
+# nor the shadow's reach nor how near it lies makes it less. Blinds before the moon don't darken the candle in the room.
+# Such a one stands over all of the form: with a `height` above 0, a place that is higher takes the lamp as right under it, and one at 0,
+# an opening's rim, leaves alone what comes out of it. As an `inverse` its picture may have its own colours, not tinted, as glass has: what
+# comes through is less by them, red, green and blue each, between what the place is without that light and with it.
 class FormCaster(object):
     __slots__ = ['_tab']
 
@@ -4910,8 +4944,95 @@ class FormCaster(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # FormCaster
+    def Picture(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # FormCaster
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FormCaster
+    def Lamp(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # FormCaster
+    def Inverse(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # FormCaster
+    def Far(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # A Form of one Plane in its parent's space. Its `to` begins four marks: three rows m0, m1, m2, and
+    # (much, crisp, gains, clear). A place H in the sheet is drawn at
+    #   (m0 . (H, 1), m1 . (H, 1)) / d,   d = m2 . (H, 1).
+    # A capsule's marks stand where they are drawn, z along n from there, z and radius both times d. A picture
+    # is read where the way from P to the lamp meets the sheet, only between the two (with a lamp and height above
+    # 0, at P itself where P is past the sheet). Either takes much of what it would. With a lamp and its own
+    # colours, without inverse, a picture of alpha a and straight colour g takes much a (1 - clear g) by channel.
+    # FormCaster
+    def Stands(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Of a sheet's picture: further SoftPictures of the same node, each more blurred than the last. At H read
+    # between them by a blur of max(crisp, gains |H - P|) / d, and over the pixel where it covers more.
+    # FormCaster
+    def Softer(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # FormCaster
+    def SofterAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # FormCaster
+    def SofterLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # FormCaster
+    def SofterIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        return o == 0
+
+    # A tinted picture on a sheet, with a lamp and no inverse: it takes that lamp alone but with the shadows
+    # that name none, so that LightShadowed counts once for all of them together.
+    # FormCaster
+    def Shadow(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def FormCasterStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(13)
 
 def FormCasterAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 4294967295)
@@ -4927,6 +5048,33 @@ def FormCasterAddFilled(builder, filled):
 
 def FormCasterAddLies(builder, lies):
     builder.PrependBoolSlot(4, lies, 0)
+
+def FormCasterAddPicture(builder, picture):
+    builder.PrependUint32Slot(5, picture, 4294967295)
+
+def FormCasterAddHeight(builder, height):
+    builder.PrependFloat64Slot(6, height, 0.0)
+
+def FormCasterAddLamp(builder, lamp):
+    builder.PrependUint32Slot(7, lamp, 4294967295)
+
+def FormCasterAddInverse(builder, inverse):
+    builder.PrependBoolSlot(8, inverse, 0)
+
+def FormCasterAddFar(builder, far):
+    builder.PrependFloat64Slot(9, far, 0.0)
+
+def FormCasterAddStands(builder, stands):
+    builder.PrependUint32Slot(10, stands, 4294967295)
+
+def FormCasterAddSofter(builder, softer):
+    builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(softer), 0)
+
+def FormCasterStartSofterVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def FormCasterAddShadow(builder, shadow):
+    builder.PrependBoolSlot(12, shadow, 0)
 
 def FormCasterEnd(builder):
     return builder.EndObject()

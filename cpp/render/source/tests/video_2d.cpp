@@ -114,6 +114,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   if (views()) parts.two_views = parts.lit = parts.cards = true;
   if (finish) parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), loop::register_finish(r), view3d::register_glow_light(r); };
   if (const char* layers = std::getenv("PLD_LAYERS")) parts.layers = number(layers) != 0;  // 0: everything drawn in every frame
+  if (const char* soft = std::getenv("PLD_SOFT")) parts.soft = number(soft) != 0;  // 0: the processor draws every blurred picture
   return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
     auto& settings = *preset.settings;
     settings.output_width = format.width;

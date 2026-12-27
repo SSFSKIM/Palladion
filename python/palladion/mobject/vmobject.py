@@ -79,7 +79,7 @@ from . import manim_math as mm
 from .frame import (Frame, Placed, Turned, add, add_column, affine_vector, hand, inverse, is_live, less, linear_of, map_rows,
                     matrix_quaternion, moved_place, mul, numbers, stand_plain, tilts, unrounded)
 from .handle import Mobject, _guard_edit
-from .membership import is_item_group, member_read, owner_of, scene_affine, to_scene
+from .membership import alone, is_item_group, member_read, owner_of, scene_affine, to_scene
 from .placement import _stack
 from . import stepping as _stepping
 from .stepping import CALL
@@ -553,13 +553,16 @@ class VMobject(VectorFamily, Mobject):
     def _take_in(self, A: np.ndarray) -> None:
         if A is not self._pts:
             self._learn(A, mixes_z=True)
+            by = linear_of(self.node)
             self._clear_transform()
-            self._pts = A
+            self._pts, self._paint_by = A, by
             self._lower_to_node()
 
     def _paints_go(self, L, edit: bool = True) -> None:
         """Before its points go through `L`: see `paint.node.go`."""
         node = self.node
+        if edit and "_paint_stays" in self.__dict__:  # so a constructor makes it
+            return
         if (node.fill_paint is not None or node.stroke_paint is not None) and not is_live(*L.reshape(-1)):
             go(node, self._pts, L, edit)
 
@@ -674,7 +677,7 @@ class VMobject(VectorFamily, Mobject):
         owners above applied), detached from the path's own array."""
         member_read(self)
         a, T = self._seen(a)
-        if T == _NONE3 and owner_of(self) is None:
+        if T == _NONE3 and alone(self):
             return np.array(a, dtype=object).view(Vector) if a.dtype == object else static(np.array(a))
         return _stack(to_scene(self, [(a, T)]))
 
@@ -682,7 +685,7 @@ class VMobject(VectorFamily, Mobject):
         """One point of the outline in scene coordinates: a float64 array, or a `Vector` (AD3)."""
         member_read(self)
         a, T = self._seen(p.reshape(1, 3))
-        if T == _NONE3 and owner_of(self) is None:
+        if T == _NONE3 and alone(self):
             return point(list(a[0])) if a.dtype == object else static(np.array(a[0], dtype=float))
         return point(list(_stack(to_scene(self, [(a, T)]))[0]))
 
@@ -706,7 +709,14 @@ class VMobject(VectorFamily, Mobject):
             self._alias = self._alias_closed = frozenset()
         if breaks is not None or not keep:
             self._breaks = breaks or ()
-        self._lower_to_node()
+        still = keep and "_paint_stays" not in self.__dict__  # none of them moved: they are reversed, or more of them
+        if still:
+            self._paint_stays = True
+        try:
+            self._lower_to_node()
+        finally:
+            if still:
+                del self._paint_stays
         return self
 
     def _append_points(self, new_points) -> VMobject:
@@ -752,10 +762,10 @@ class VMobject(VectorFamily, Mobject):
         a = points if isinstance(points, np.ndarray) else _rows(points)
         if not a.size:
             return np.zeros((0, 3))
-        if a.dtype != object and owner_of(self) is None and a.shape[-1:] == (3,) and \
+        if a.dtype != object and alone(self) and a.shape[-1:] == (3,) and \
                 (new and not self._in_layout() or not self._live and self._T == _NONE3):
             return a.astype(float).reshape(-1, 3)
-        if a.dtype == object and owner_of(self) is None and a.shape[-1:] == (3,) and self._T == _NONE3 and not self._live:
+        if a.dtype == object and alone(self) and a.shape[-1:] == (3,) and self._T == _NONE3 and not self._live:
             flat, varies, plain = X.folded(a.reshape(-1).tolist(), fold)
             if plain:  # as below, all at once
                 return objects(flat).reshape(-1, 3).view(Vector) if varies else np.array(flat, dtype=float).reshape(-1, 3)
@@ -767,7 +777,11 @@ class VMobject(VectorFamily, Mobject):
             out[i] = list(r)
         return out.view(Vector)
 
+    #: By what linear map the points have just been moved, where the edit knows it, for a paint that goes along: those of a line don't tell.
+    _paint_by = None
+
     def _lower_to_node(self) -> None:
+        by = self.__dict__.pop("_paint_by", None)
         if "_unlowered" in self.__dict__:
             return
         _guard_edit(self)
@@ -775,10 +789,15 @@ class VMobject(VectorFamily, Mobject):
             self._follow_values()  # which says why not
         node = self.node
         verbs, points = self._lower()
+        old = None if node.fill_paint is None and node.stroke_paint is None or "_paint_stays" in self.__dict__ or _MADE[0] else node.points
         if isinstance(node, ExprPath):
             node.verbs, node.points = verbs, tuple(map(lift, X.folded(points.tolist(), fold)[0]))
         else:
             node.verbs, node.points = verbs, points.astype(float, copy=False)
+        if old is not None:
+            from palladion.paint.node import carried
+
+            carried(node, old, by)
 
     def _structure(self, P: np.ndarray) -> list:
         """The subpaths Cairo is told, as (start, end) index pairs of whole curves: a curve
@@ -867,7 +886,7 @@ class VMobject(VectorFamily, Mobject):
         P = self._pts
         if P.dtype == object or self._submobjects or self._bent is not None or _own_way(type(self), _READ_BY):
             return None
-        return P if self.node.is_unplaced() and owner_of(self) is None else None  # not in a stepped bake's call either
+        return P if self.node.is_unplaced() and alone(self) else None  # not in a stepped bake's call either
 
     def _plain_end(self, i: int) -> np.ndarray | None:
         P = self._plain_points()
@@ -960,6 +979,7 @@ class VMobject(VectorFamily, Mobject):
             self._lower_to_node()
             return
         self._fold()
+        self._paint_by = np.identity(3)
         if v.dtype != object and self._T == _NONE3:
             if self._pts.dtype == object:
                 self._map_points(map_rows(self._pts, None, v), mixes_z=False)
@@ -982,17 +1002,19 @@ class VMobject(VectorFamily, Mobject):
         if self._in_layout() and L is not None:
             node = self.node
             P = self._pts if _identity(node) else map_rows(self._pts, linear_of(node))
+            by = L @ linear_of(node)
             # about the shape's own origin; computed whole before anything is written
             P = map_rows(P, L) if objects else func(P.astype(float))
             T = tuple(affine_vector(L, list(node.base("translation")), about))
             self._learn(P, mixes_z=True)
             self._clear_transform()
             self._paints_go(L)
-            self._pts = P
+            self._pts, self._paint_by = P, by
             node.translation = T
             self._lower_to_node()
             return
         self._fold()
+        self._paint_by = L
         if L is not None:
             self._paints_go(L)
         if objects and L is not None:
@@ -1281,7 +1303,7 @@ class VMobject(VectorFamily, Mobject):
         _guard_edit(self)  # refused before any alias is written
         together = not self._live and not vectorized_mobject._live and all(
             a is b if is_expr(a) or is_expr(b) else a == b for a, b in zip(vectorized_mobject._T, self._T, strict=True))
-        if together and owner_of(self) is None and owner_of(vectorized_mobject) is None:
+        if together and alone(self) and alone(vectorized_mobject):
             new = vectorized_mobject._points
         else:  # the other path where it is drawn, in this one's coordinates
             new = self._local_array(vectorized_mobject.points)
@@ -1409,7 +1431,7 @@ class VMobject(VectorFamily, Mobject):
         a turn or a size that follows a value, the points as they are with their map
         (`Placed`): a length is theirs times the size."""
         member_read(self)
-        if owner_of(self) is None:
+        if alone(self):
             return self._seen(self._outline)
         (a, off), = to_scene(self, [self._seen(self._outline)])
         return a, off

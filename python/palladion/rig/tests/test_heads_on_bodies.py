@@ -7,8 +7,10 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import light as L
 from palladion.core import nodes as N
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.ir import schema_fb as fb
 from palladion.rig.chain import Chain
 from palladion.rig.figure import Rig
 from palladion.rig.light import covered
@@ -16,7 +18,7 @@ from palladion.rig.parts import outlines
 from palladion.rig.walk import Walk
 
 from .test_bodies import BODY, FRONT, LIMBS, SIDE_ON
-from .test_builds import HAIR, SWAY, _view_of, insides, painted
+from .test_builds import HAIR, SWAY, _view_of, build, flat, insides, painted, ring
 from .test_lit import as_written
 from .test_turnaround import NECK, skull
 
@@ -164,20 +166,29 @@ def test_shoulders_that_turn_leave_the_neck_where_it_is(faces) -> None:
 
 
 def casters(g, f) -> dict:
-    """What takes the lamp from each part, by names: of a head its own is "head", hair and all, and "inside" that of its hair."""
+    """What takes the lamp from each part, by names: of a head its own is "head", hair and all, and "inside" that of its hair. What throws the
+    outline of all of a head is "head", of one layer on it "hair", and what throws its jaw by itself "jaw". The lips shade
+    what is in a mouth besides."""
     views = getattr(f, "views", [f])
-    names = {id(m.node): m.node.key for m in g.get_family() if m.node is not None and m.node.key}
+    others = {id(h.node) for m in g.get_family() if isinstance(m, P.Face) and not any(m is v for v in views) for h in m.get_family()}  # beside it
+    names = {id(m.node): m.node.key for m in g.get_family() if m.node is not None and m.node.key and id(m.node) not in others}
     for i, v in enumerate(views):
         of = f" {i}" if len(views) > 1 else ""
         own = {id(h.node) for h in insides(v)}
         art = [h for them in v._art.values() for h, *_ in them]
-        names |= {id(h.node): "body" + of for h in outlines(v._under)} | {id(h.node): ("inside" if id(h.node) in own else "neck" if h.node.key == "neck" and len(outlines(v._skin)) + len(outlines(v._behind)) - len(own) > 1 else "head") + of for h in art}
+        names |= {id(h.node): "body" + of for h in outlines(v._under)} | {id(h.node): ("inside" if id(h.node) in own else "more" if h.node.key == "more" else "neck" if h.node.key == "neck" and len(outlines(v._skin)) + len(outlines(v._behind)) - len(own) > 1 else "head") + of for h in art}
+
+    def name(c) -> str:
+        if id(c.node) in names:
+            return names[id(c.node)]
+        i, v = next((i, v) for i, v in enumerate(views) if v.node is (c.node if c.picture is None else c.node.parent))
+        return ("jaw" if c.picture is None else "head" if c.height == v._overhang() else "hair") + (f" {i}" if len(views) > 1 else "")
 
     def look() -> dict:
         out: dict = {}
         for m in g.get_family():
             if m.node is not None and id(m.node) in names and isinstance(paint := getattr(m.node.fill_paint, "node", None), N.FormPaint):
-                out.setdefault(names[id(m.node)], set()).update(names[id(c.node)] for c in paint.casters)
+                out.setdefault(names[id(m.node)], set()).update(name(c) for c in paint.casters if not c.inverse)
         return out
 
     return as_written(look, g)
@@ -187,9 +198,7 @@ def casters(g, f) -> dict:
 @pytest.mark.parametrize("stands", STANDS)
 def test_a_lit_head_shades_its_neck_and_the_coat_and_the_inside_of_its_hair_nothing(stands, by) -> None:
     g, f = figure(by=by, stands=stands)
-    for h in outlines(f._skin) + outlines(f._behind):  # a picture has no name yet
-        if by == "painted" and h.node.key is None and not any(h is s for s in insides(f)):
-            h.node.key = "neck" if where(h)[:, 1].min() < g.skeleton.rest["head"][1] - .2 else "skull"
+    named(f, g.skeleton.rest["head"][1] - .2)
     got = casters(g.set_light(P.Lamp((3, 6), front=2)), f)
     assert not any("inside" in by_ for by_ in got.values())
     assert {"head", "right arm"} <= got["coat"] | {"head"} and "right arm" in got["coat"] and "head" in got["inside"]
@@ -197,6 +206,171 @@ def test_a_lit_head_shades_its_neck_and_the_coat_and_the_inside_of_its_hair_noth
         assert "head" in got["neck"] and "coat" in got["neck"] and "neck" not in got["head"]
     else:
         assert "coat" in got["head"] and "head" not in got["head"]
+    skin = {"head"} | ({"neck"} if stands == "group" else set())  # as one body
+    for name, on in {"hair": skin, "jaw": skin if stands in ("one", "group") else set()}.items():
+        assert {of for of, by_ in got.items() if name in by_} == {n for n in on if n in got}
+
+
+@pytest.mark.parametrize("by", ["drawn", "painted"])
+def test_what_is_laid_on_a_head_shades_what_lies_under_it_from_as_high_as_it_is_laid(by) -> None:
+    f = build("side", by, "body", "bob")
+    lock = P.Polygon((-.2, .9, 0), (.9, .8, 0), (.7, .3, 0), (.1, .5, 0), fill_color="#403020", fill_opacity=1, stroke_width=0)
+    f.add(painted(lock) if by == "painted" else lock, over=1.5)
+    art = [h for them in f._art.values() for h, *_ in them]
+    parts = {name: {id(h.node) for h in art if (on := f._layer(h)) is not None and round(on[1] / f.form.radii[2], 6) == over}
+             for name, over in {"skin": 0, "hair": .3, "lock": .5}.items()}
+    assert all(parts.values())
+
+    def thrown() -> dict:
+        out: dict = {name: set() for name in parts}
+        for name, them in parts.items():
+            for h in art:
+                if id(h.node) in them:
+                    out[name] |= {(round(c.height / f.form.radii[2], 6), round(c.far / c.height, 6), c.lies) for c in h.node.fill_paint.node.casters if c.picture is not None}
+        return out
+
+    got = as_written(thrown, f.set_light(P.Lamp((3, 6), front=2)))
+    high = lambda over: (round(L.LAYER_LIES * over, 6), L.LAYER_FAR, True)  # noqa: E731
+    assert got == {"skin": {high(.3), high(.5)}, "hair": {high(.2)}, "lock": set()}
+
+
+#: What a head may be drawn with besides, and be put in.
+HOOD = [(-1.5, NECK[1] - .4), (-1.5, .2), *ring((1.5, 1.9), (0, 0), 1, 0)[:60], (1.5, .2), (1.5, NECK[1] - .4)]
+LOCKS = [(-.55, .3), (-.55, -1.75), (.55, -1.75), (.55, .3)]
+BUILDS = {"something behind": lambda f, paint: f.add(paint(P.Circle(1.7, fill_color="#30406a", fill_opacity=1, stroke_width=0)), behind=True),
+          "a hood": lambda f, paint: f.add(paint(flat(HOOD, "#445566")), behind=True), "locks before the neck": lambda f, paint: f.add(paint(flat(LOCKS)), over=1.2),
+          "a loose beard on the skin": lambda f, paint: f.add(paint(flat(LOCKS)), loose=SWAY),
+          "a clip": lambda f, paint: f.set_clip(P.Circle(4)), "what fades by itself": lambda f, paint: f._skin.node.__setattr__("opacity", .5)}
+
+
+LONGER = "locks before the neck", "a loose beard on the skin"  # which are part of what the head throws
+
+
+def named(f, neck: float) -> None:
+    """Gives what is drawn on a head and has no name yet one, by whether it goes down as far as a neck."""
+    for h in outlines(f._skin) + outlines(f._behind):
+        if h.node.key is None and not any(h is s for s in insides(f)):
+            h.node.key = "neck" if where(h)[:, 1].min() < neck else "skull"
+
+
+def pictures(f) -> dict:
+    """The pictures that the shadows of what is lit on a head are read from, each by where it is thrown and how high from; but the lips'."""
+    return {(id(m), c.height): c.picture for m in f.get_family() if isinstance(paint := getattr(getattr(m.node, "fill_paint", None), "node", None), N.FormPaint)
+            for c in paint.casters if c.picture is not None and not c.inverse}
+
+
+def held_by(node) -> list:
+    return [node, *(n for c in node.children for n in held_by(c))]
+
+
+@pytest.mark.parametrize("by", ["drawn", "painted"])
+@pytest.mark.parametrize("stands", ["body", "given", "added", "one", "group"])
+@pytest.mark.parametrize("how", BUILDS)
+def test_whatever_a_head_is_drawn_with_it_throws_as_a_head_does(how, stands, by) -> None:
+    got, wide = [], []
+    for more in (lambda f, paint: None, BUILDS[how]):
+        f = build("front", by, stands, "bob")
+        named(f, -2 if stands != "one" else -9)
+        was = {id(h) for h in outlines(f)}
+        more(f, painted if by == "painted" else lambda m: m)
+        for h in outlines(f):
+            if id(h) not in was:
+                h.node.key = "more"
+        got.append({of: by_ for of, by_ in casters(f.set_light(P.Lamp((3, 6), front=2)), f).items() if of != "more"})
+        under = f._under if stands == "body" else f._skin
+        wide.append(as_written(lambda under=under: [h.node.fill_paint.node.shadow for h in outlines(under) if h.node.key != "more" and h.node.fill_paint.node.casters], f))
+    assert got[0] == got[1]
+    assert got[1]["head"] == {"hair"} | ({"jaw"} if stands in ("one", "group") else {"neck"} if stands == "added" else set())  # which is painted over it
+    assert "neck" not in got[1] or stands == "group" or got[1]["neck"] == {"head"}
+    assert stands != "body" or got[1]["body"] == {"head"}
+    assert how in LONGER or np.allclose(*wide)
+
+
+@pytest.mark.parametrize("how", BUILDS)
+def test_a_shadow_is_drawn_from_what_a_head_shows_of_itself(how) -> None:
+    f = build("front", "drawn", "body", "bob")
+    was = {id(h.node) for h in outlines(f)}
+    BUILDS[how](f, lambda m: m)
+    more = [h for h in outlines(f) if id(h.node) not in was]
+
+    def look() -> tuple:
+        them = held_by(next(p.source for (_, high), p in pictures(f).items() if high == f._overhang()))
+        points = np.vstack([np.asarray(n.terms[0][0] if isinstance(n, N.LinearPath) else n.points, float).reshape(-1, 2) for n in them if isinstance(n, N._Path2D) and n.group_part == fb.Part.Content])
+        return points.min(0), points.max(0), [n.group_part for n in them].count(fb.Part.Clip), [n.base("opacity") for n in them].count(.5)
+
+    low, high, clips, fades = as_written(look, f.set_light(P.Lamp((3, 6), front=2)))
+    assert clips == (how == "a clip") and fades == (how == "what fades by itself")
+    assert (high[1] == pytest.approx(1.6, abs=.02)) and (low[1] < -1.7) == (how in LONGER) and (len(more) == 1) == (how not in ("a clip", "what fades by itself"))
+
+
+@pytest.mark.parametrize("by", ["drawn", "painted"])
+@pytest.mark.parametrize("stands", ["given", "one", "group"])
+def test_a_copy_of_a_lit_head_throws_its_own_shadows(stands, by) -> None:
+    f = build("front", by, stands, "bob").set_light(P.Lamp((3, 6), front=2))
+    twin = f.copy().shift(4 * P.RIGHT)
+    both = P.VGroup(f, twin)
+    for v in both:
+        named(v, -2 if stands != "one" else -9)
+
+    def foreign() -> list:
+        """What the one throws on the other."""
+        return [c for v in both for own in [{id(n) for n in held_by(v.node)}] for h in outlines(v) if isinstance(paint := getattr(h.node.fill_paint, "node", None), N.FormPaint)
+                for c in paint.casters if id(c.node) not in own]
+
+    assert as_written(foreign, both) == []
+    one, other = (casters(both, v) for v in both)
+    assert one == other and any("hair" in by_ for by_ in one.values()) and any("jaw" in by_ for by_ in one.values()) == (stands != "given")
+
+
+@pytest.mark.parametrize("stands", STANDS)
+def test_what_an_author_says_throws_is_all_that_does(stands) -> None:
+    def thrown(**casts) -> dict:
+        g, f = figure(stands=stands)
+        return casters(g.set_light(P.Lamp((3, 6), front=2), **{k: v(g, f) for k, v in casts.items()}), f)
+
+    skin = {"head"} | ({"neck"} if stands == "group" else set())  # as one body
+    whole, under = thrown(), "neck" if stands in ("given", "added") else "inside"
+    assert not any(thrown(casts=lambda g, f: []).values())
+    assert set().union(*thrown(casts=lambda g, f: [path(g, "right arm")]).values()) == {"right arm"}
+    assert {of: by for of, by in thrown(casts=lambda g, f: [f]).items()} == {of: by & {"head", "neck", "hair", "jaw"} for of, by in whole.items()}
+    hair = thrown(casts=lambda g, f: [f._front])
+    assert "head" in hair[under] and all("hair" in hair[n] for n in skin if n in hair) and not any("jaw" in by for by in hair.values())
+    if stands != "one":
+        head = thrown(casts=lambda g, f: [next(h for h in outlines(f) if h.node.key == "skull" or h is outlines(f._skin)[-1])])
+        assert "head" in head[under] and not any("hair" in by for by in head.values()) and any("jaw" in by for by in head.values()) == (stands == "group")
+
+
+def test_what_is_named_of_a_head_beside_throws_its_own_outline() -> None:
+    """A coat is lit, and the hair of one who stands before it is said to throw on it."""
+    f, wall = build("front", "drawn", "body", "bob"), P.Rectangle(width=6, height=6, fill_color="#7a3b52", fill_opacity=1, stroke_width=0, key="wall")
+    highest = {}
+    for name, what in {"hair": f._front, "head": f}.items():
+        wall.set_light(P.Lamp((3, 6), front=2), casts=[what])
+
+        def look() -> np.ndarray:
+            c, = [c for c in wall.node.fill_paint.node.casters if c.picture is not None]
+            return np.vstack([np.asarray(n.terms[0][0], float) for n in held_by(c.picture.source) if isinstance(n, N.LinearPath)]).min(0)
+
+        highest[name] = as_written(look, wall, f)
+    assert highest["hair"][1] == pytest.approx(-.75, abs=.02) and highest["head"][1] == pytest.approx(-1.3, abs=.02)
+
+
+def test_each_layer_is_blurred_by_how_high_it_lies_over_what_it_shades() -> None:
+    f = build("side", "drawn", "body", "bob")
+    f.add(lock := P.Polygon((-.2, .9, 0), (.9, .8, 0), (.7, .3, 0), (.1, .5, 0), fill_color="#403020", fill_opacity=1, stroke_width=0), over=1.5)
+    f.set_light(P.Lamp((3, 6), front=2))
+
+    def look() -> dict:
+        return {(round(high / f.form.radii[2], 6), p.blur_sigma[0] / high) for (_, high), p in pictures(f).items()}, len({id(p.source) for p in pictures(f).values()})
+
+    sigmas, sources = as_written(look, f)
+    assert {h for h, _ in sigmas} >= {round(L.LAYER_LIES * v, 6) for v in (.5, .3, .2)} and all(s == pytest.approx(L.LAYER_BLUR) for _, s in sigmas)
+    assert sources == 3 and lock.node is not None  # the hair, the lock, and the head as one
+
+
+def test_a_lamp_far_away_has_a_head_throw_nothing() -> None:
+    g, f = figure()
+    assert not any(casters(g.set_light(P.Lamp(direction=(.5, .8, .3))), f).values())
 
 
 #: Colours of a head, of its neck as somebody draws it, and of a collar that stands up round that.
@@ -237,7 +411,7 @@ def test_a_neck_is_skin_however_it_is_painted_and_its_collar_is_not(stands, by, 
 
 def test_a_view_of_a_head_that_is_not_seen_shades_none() -> None:
     from .test_builds import FOOT as DOWN
-    from .test_builds import build, bust
+    from .test_builds import bust
 
     h = P.Head(build("side", "drawn", "none", "bob"), build("front", "drawn", "none", "bob"), body=bust(), collar=DOWN)
     got = casters(h.set_light(P.Lamp((3, 3), front=2)), h)

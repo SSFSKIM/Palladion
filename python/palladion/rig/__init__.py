@@ -8,6 +8,7 @@ loose (`loose`); what a spoken line does in who says it and who hears it (`speec
 from .acting import Act, Walk
 from .drawn import Drawings
 from .figure import Rig
+from .hang import Hang
 from .head import Face
 from .paces import Paces
 from .parts import Limb
@@ -17,4 +18,4 @@ from .spring import Spring
 from .turnaround import Head
 from .walk import Gait
 
-__all__ = ["Rig", "Limb", "Drawings", "Face", "Head", "Act", "Says", "Hears", "Walk", "Gait", "Paces", "Spring", "mix"]
+__all__ = ["Rig", "Limb", "Drawings", "Face", "Head", "Act", "Says", "Hears", "Walk", "Gait", "Paces", "Spring", "Hang", "mix"]

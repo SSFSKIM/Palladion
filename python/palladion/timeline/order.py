@@ -2,8 +2,8 @@
 
 `Order(play).before(a, b)` is true where `a` cannot end after `b` starts: a `Sequential` lists
 them so, or the anchors and fixed lengths between them leave no other way (`b.at(a.end)`, two
-cues separated by at least `a`’s length and its allowance). It gives no times. Every step it takes
-is a requirement the compile writes for the solve, so the solve can only agree; where it finds
+cues separated by at least `a`’s length and its allowance). It gives no times (`when` has those that the tree tells).
+Every step it takes is a requirement the compile writes for the solve, so the solve can only agree; where it finds
 none, the order is not known here.
 
 What is held to a moment may wait (`late_cues`), so two such moments prove little. Given `assumed`, a
@@ -18,6 +18,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.narration.narration import Narration, NarrationCue
 
 from .animation import Animation, Item, Parallel, Sequential, TimePoint, held, played
+from .clocks import When
 from .composition import AnimationGroup, Succession
 
 
@@ -78,6 +79,11 @@ def length(item, frame: int) -> int | None:
     return flicks if kind == "fixed" and flicks % frame == 0 else None
 
 
+def _holds_turns(item) -> bool:
+    """Whether a member of a lagged group plays one after another, or holds what does: that has intervals of its own whatever clock is outside."""
+    return isinstance(item, AnimationGroup) and (_chain(item) is not None or any(map(_holds_turns, item.animations)))
+
+
 def take_up(assumed: dict, more: dict) -> None:
     """Has `assumed` hold what `more` does as well."""
     for key, (a, b, flicks) in more.items():
@@ -85,7 +91,7 @@ def take_up(assumed: dict, more: dict) -> None:
 
 
 class Order:
-    def __init__(self, play: Item, core, assumed: dict | None = None, *, proved: Order | None = None):
+    def __init__(self, play: Item, core, assumed: dict | None = None, *, proved: Order | None = None, when: When | None = None):
         self.play, self.core = play, core
         self.assumed = assumed  # (id(a), its edge, id(b), its edge) -> (a, b, by how many Flicks the second is later at least)
         self.proved = proved  # this one is as if every moment were kept: the order without that
@@ -94,7 +100,15 @@ class Order:
         self.places: dict[int, tuple] = {}  # id(item) -> (its group, its index there)
         self.edges: dict[tuple, list] = {}  # point -> [(a later point, by at least this many flicks)]
         self._reach: dict[tuple, tuple] = {}  # point -> (how far each point comes after it, the steps to take)
+        self._when = when
         self._walk(play, timed=True)
+
+    @property
+    def when(self) -> When:
+        """The frames at which its items begin and are over (`clocks.When`)."""
+        if self._when is None:
+            self._when = When(self.play, self.core) if self.proved is None else self.proved.when
+        return self._when
 
     # -- the requirements ------------------------------------------------------------------
     def _least(self, a: tuple, b: tuple, flicks: int) -> None:
@@ -124,7 +138,14 @@ class Order:
         chain = _chain(item)
         if timed and chain is None and isinstance(item, Animation):
             self._length(item, start, end)
-        # The members of a lagged group share its one clock: they have no times of their own.
+        # The members of a lagged group share its one clock: they have no times of their own, but for what plays one after another in it.
+        if chain is None and isinstance(item, AnimationGroup):
+            for i, member in enumerate(item.animations):
+                if _holds_turns(member):
+                    self.places[id(member)] = item, i
+                    self._walk(member, False)
+                    self._least(start, (id(member), "start"), 0)
+                    self._least((id(member), "end"), end, 0)
         members = chain if chain is not None else item.items if isinstance(item, Parallel) else ()
         joined = isinstance(item, (Sequential, Parallel, Succession))  # a lag above 1 leaves gaps
         last = start
@@ -222,17 +243,14 @@ class Order:
         group = self.places.get(id(item), (None,))[0]
         if not isinstance(group, AnimationGroup):
             return flicks >= frame
+        exact = True
         while isinstance(group, AnimationGroup):  # a member's bounds are rounded on the group's own clock
-            if not group._linear() or group.run_time != group.max_end_time:
-                return False
+            exact = exact and group._linear() and group.run_time == group.max_end_time
             group = self.places.get(id(group), (None,))[0]
-        return flicks >= 2 * frame
-
-    def since(self, item, edge: str = "start") -> int:
-        """How many flicks after the play `item` begins, or ends, at the least."""
-        a, b = (id(self.play), "start"), (id(item), edge)
-        self._least_after(a, b, T.INT64_MAX)
-        return max(self._reach[a][0].get(b, 0), 0)
+        if exact:
+            return flicks >= 2 * frame
+        begins, over = self.when.frames(item) if flicks and item in self.when else (0, 0)
+        return over - begins >= 3  # one frame less where the solve gives the group one less, and one for the other edge
 
     def no_sooner(self, a, b) -> bool:
         """Whether `b` starts with `a` or after it does."""

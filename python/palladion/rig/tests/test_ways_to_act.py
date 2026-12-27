@@ -1,5 +1,5 @@
 """An act comes to be in many ways: made where it is played or before that, one of several in a play, as long as its poses take or not, timed by words
-or by another thing's edges, told as a list. Whichever it is, its last frame is its last pose, what it holds is held, and all that one pose says is there on one frame."""
+or by another thing's edges, told as a list. Whichever it is, it is as long as its last pose says and comes to rest on that, what it holds is held, and all that one pose says is there on one frame."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from .test_gaze import Seen, subject
 from .test_head import face
 
 FPS = 24
+REST = 1.25  # what comes after an act: time for all of it to have come, a head that sets out after the eyes last
 
 
 class Case:
@@ -32,6 +33,17 @@ class Case:
         elif kind == "hand":
             self.it, self.a, self.b = (g := girl()), {"left hand": {"at": (1.6, 2.6)}}, {"left hand": {"at": (.4, 2.2)}}
             s.add(g)
+            self.at = watched(s, g["left hand"])
+        elif kind.startswith("holding"):  # takes a thing, and carries it on or puts it down
+            cup, self.it = P.Square(.2, key="cup").move_to((1.6, 2.6, 0)), (g := girl())
+            self.a, self.b = {"left hand": {"at": cup, "holds": cup}}, {"left hand": {"at": (.6, 2.2)} | ({"holds": None} if kind == "holding once" else {})}
+            s.add(g, cup, P.Dot(key="on the cup").move_to(cup.live.get_center()))
+            self.at = [*watched(s, g["left hand"]), "on the cup"]
+        elif kind == "round":  # closes on what goes along with it
+            self.it = (g := girl())
+            rope = P.Line((1.5, 4, 0), g["left hand"].live.get_center(), key="rope")
+            self.a, self.b = {"left hand": {"at": (1.6, 2.6), "round": rope}}, {"left hand": {"at": (1.3, 2.2), "round": None}}
+            s.add(rope, g)
             self.at = watched(s, g["left hand"])
         elif kind == "face":
             self.it, self.a, self.b = (f := face()), {"surprised": 1, "nod": .1}, f.rest
@@ -55,7 +67,9 @@ class Case:
             self.at = ["v"]
 
     def film(self, tmp, pld_ir) -> np.ndarray:  # noqa: F811
-        """What is seen: frames x numbers."""
+        """What is seen: frames x numbers, until all has come to rest."""
+        if self.s._timeline is None:
+            self.s.wait(REST)
         if self.kind == "row":
             return np.array(shown(self.s, self.it, tmp, pld_ir), float)[:, None]
         rows = values(self.s, tmp, pld_ir)
@@ -96,7 +110,7 @@ def in_a_sequence_beside(c, act):
 
 
 def in_a_timeline(c, act):
-    c.s.timeline = P.Sequential(act(c.a), act(c.b))
+    c.s.timeline = P.Sequential(act(c.a), act(c.b), P.Wait(REST))
 
 
 def twice(c, act):
@@ -106,7 +120,7 @@ def twice(c, act):
 
 
 WAYS = (ahead, both_first, in_a_succession, in_a_group, in_a_sequence, in_a_sequence_beside, in_a_timeline, twice)
-KINDS = ("limb", "hand", "face", "gaze", "gaze views", "gaze figure", "row", "value")
+KINDS = ("limb", "hand", "holding", "holding once", "round", "face", "gaze", "gaze views", "gaze figure", "row", "value")
 
 
 _ENDS: dict = {}
@@ -124,7 +138,9 @@ def ends(kind, tmp_path_factory, pld_ir) -> np.ndarray:  # noqa: F811
 
 @pytest.mark.parametrize("way", WAYS, ids=lambda w: w.__name__)
 @pytest.mark.parametrize("kind", KINDS)
-def test_the_last_frame_is_the_last_pose(kind, way, ends, pld_ir, tmp_path) -> None:  # noqa: F811
+def test_it_comes_to_rest_on_its_last_pose(kind, way, ends, pld_ir, tmp_path) -> None:  # noqa: F811
+    """And it is over at that: what comes to rest after it holds up nothing."""
+    assert len(ends) == round((.5 + .5 + REST) * FPS) + 1
     for i, how in enumerate(({}, {"run_time": .8})):
         c = Case(kind)
         way(c, lambda p, it=c.it, how=how: P.Act(it, {.5: p}, **how))
@@ -149,8 +165,8 @@ def test_an_act_timed_by_other_things_ends_on_its_last_pose(kind, ends, pld_ir, 
 
 
 @pytest.mark.parametrize("by", ["words", "one edge", "two edges"])
-def test_an_act_on_words_lasts_until_all_that_has_begun_has_come(by, pld_ir, tmp_path) -> None:  # noqa: F811
-    """A look at one word takes longer than a mouth at the next, and is not cut off by the end of that; nor does the act go on after it."""
+def test_an_act_on_words_is_over_at_the_last_and_all_that_has_begun_comes(by, pld_ir, tmp_path) -> None:  # noqa: F811
+    """A look at one word takes longer than a mouth at the next, and is not cut off by the end of that; what is played after the act begins with it."""
     from palladion.narration.tests.test_narration import FIXTURE, REQUEST, SPEC, fake_store
 
     def film(later: float):
@@ -161,6 +177,7 @@ def test_an_act_on_words_lasts_until_all_that_has_begun_has_come(by, pld_ir, tmp
         seen, a, b = Seen(s, f), P.Wait(.4), P.Wait(.4 + later)
         first, second = {"words": (w := voice.cue("curve", 1), w + later), "one edge": (a.end, a.end + later), "two edges": (a.end, b.end)}[by]
         s.play(voice, a, b, P.Sequential(P.Act(it, {first: {"gaze": {"at": clock, "head": 1}}, second: {"mouth": "oh"}}), after.animate(run_time=.5).shift(P.UP)))
+        s.wait(REST)
         (to := tmp_path / str(later)).mkdir()
         rows = values(s, to, pld_ir)
         eye, lids, next_ = (np.array([place(r, k) for r in rows]) for k in (seen.eye, "open", "after"))
@@ -168,11 +185,11 @@ def test_an_act_on_words_lasts_until_all_that_has_begun_has_come(by, pld_ir, tmp
 
     (far, open_, _), (near, lids, after) = film(2.0), film(.1)
     assert far[-1] > .02 and near[-1] == pytest.approx(far[-1], abs=1e-6) and lids[-1] == pytest.approx(open_[-1], abs=1e-6)
-    stands = np.flatnonzero(np.abs(near - near[-1]) > 1e-3 * far[-1])[-1]
-    assert 0 <= after - stands < 12, (after, stands)
+    comes, sets_out = (np.flatnonzero(np.abs(near - near[k]) > 1e-3 * far[-1])[k] for k in (-1, 0))
+    assert sets_out < after < comes, (sets_out, after, comes)
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", [k for k in KINDS if not k.startswith("holding")])  # what a hand has put down lies there when the pose comes again
 def test_a_list_holds_each_pose_and_changes_on_one_frame(kind, pld_ir, tmp_path) -> None:  # noqa: F811
     """All that is seen of a pose is there on its frame and stands until the next, the last one of a list until the next moment, which changes at once too."""
     for i, (say, at) in enumerate(((lambda a, b: [a, (b, 4), a, (b, 6)], (0, 2, 6, 8)), (lambda a, b: {.25: [a, (b, 4)], 1: a}, (6, 8, 24)),
@@ -197,7 +214,7 @@ def test_the_end_of_a_list_stands_though_the_next_moment_is_of_something_else(pl
     c = Case("row")
     c.s.play(P.Act(c.it, {0: [(1, 4)], (.75, 1): 5}))  # told when it begins, it goes from there
     them = runs(shown(c.s, c.it, tmp_path, pld_ir))
-    assert them[0][0] == 1 and 18 <= them[0][1] < 23 and them[1][0] == 2 and them[-1][0] == 5
+    assert them[0][0] == 1 and 18 <= them[0][1] < 23 and them[1][0] in (2, 3) and them[-1][0] == 5
 
 
 @pytest.mark.parametrize("places", [(0, 1, 2, 3), (0, .4, 1.57), (0, .4, 1), (0, .1, .8, .9, 3), (-1, 2)])

@@ -97,8 +97,19 @@ std::vector<Input> made() {
     deep.push_back(star(i % 7 ? 60.f : 9.f, .01f * float(i), i % 2 ? .25f : -.4f, 0,
                         {float(i % 11) / 11, float(i % 13) / 13, float(i % 17) / 17, i % 2 ? .01f : .3f}, i + 1));
   one("deep", std::move(deep), {33, 32});
-  for (auto& s : testing::PaintScenes::all())
-    out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
+  for (auto& s : testing::PaintScenes::all()) {
+    const Size size{uint32_t(s.width), uint32_t(s.height)};
+    out.push_back({s.name, s.frame, 1, size, testing::scene_images});
+    if (s.name != "pools of light" && s.name != "stripes of four pixels" && s.name != "ramps on one another") continue;
+    std::vector<scene::Draw2> draws;  // in a group too: only then is a tile laid from all of its paints together
+    for (const scene::Draw2* d : s.frame->overlay.at(0)->draws) draws.push_back(*d);
+    scene::DrawGroup fade;
+    fade.first = 1, fade.last = uint32_t(draws.size()), fade.opacity = .9f;
+    scene::DescriptionBuilder b;
+    b.view(*s.frame->view);
+    b.overlay_step(std::move(draws), std::nullopt, std::nullopt, {fade});
+    out.push_back({"groups, " + s.name, b.finish(), 1, size, testing::scene_images});
+  }
   for (auto& s : testing::KeptScenes::all())
     out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
   for (uint32_t seed = 0; seed < 80; ++seed) {
@@ -371,6 +382,8 @@ struct Arm {
   bool stepped = false;  // the stepped capture, which has no ids
   bool resident = false;  // the pictures lie in resident memory
   bool alone = false;     // the frame makes what it reads of kept layers by itself
+  bool ids = true;
+  bool soft = false;  // with `resident`: the blurred pictures change with every frame, and it draws them for itself
 };
 
 // One registry and its pipelines on a device, for many frames.
@@ -379,12 +392,12 @@ struct Bench {
   std::shared_ptr<const graph::RegistrySnapshot> reg;
   std::shared_ptr<const graph::Pipelines> pipelines;
   Tuning tuning;
-  bool stepped, alone;
+  bool stepped, alone, ids, soft;
   std::string error;
   std::optional<view3d::TestStore> store;
   uint64_t roomed = 0;  // runs again for a step's room
 
-  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone) {
+  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone), ids(arm.ids && !arm.stepped), soft(arm.soft) {
     if (arm.resident) store.emplace(device);
     pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
   }
@@ -392,7 +405,7 @@ struct Bench {
   template <class F>
   void frame(const Input& in, F&& after) {
     ASSERT_TRUE(pipelines) << error;
-    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped, LightSteps::Cpu, store ? &*store : nullptr, {}, alone);
+    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, ids, LightSteps::Cpu, store ? &*store : nullptr, {}, alone, soft);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
     auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
@@ -464,6 +477,47 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// Without Options::exact a paint that is even in a tile is taken from 25 of its points: what that changes no eye sees, no
+// alpha at a point, and no id but where such a paint begins, a few pixels off; and it is the same to the bit whether ids are asked for or not.
+TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  const auto real = [](uint32_t half) {
+    const uint32_t e = half >> 10 & 31, m = half & 1023;
+    return (half >> 15 ? -1. : 1.) * (e ? std::ldexp(1024. + m, int(e) - 25) : std::ldexp(double(m), -24));
+  };
+  for (Options options : {fronted(), records()}) {
+    options.exact = false;
+    Arm arm;
+    arm.options = options;
+    Bench bench(*d, arm);
+    arm.ids = false;
+    Bench without(*d, arm);
+    size_t differ = 0, all = 0;
+    double most = 0;
+    for (const Input& in : made())
+      bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
+        const auto want = finished(f);
+        ASSERT_EQ(got.y5.size(), want.y5.size()) << in.name;
+        double off = 0;
+        for (size_t i = 0; i < got.y5.size(); ++i)
+          for (const uint32_t at : {0u, 16u}) {
+            const double by = std::fabs(real(got.y5[i] >> at & 0xffff) - real(want.y5[i] >> at & 0xffff));
+            ++all, differ += by != 0, off = std::max(off, by);
+          }
+        EXPECT_LE(off, 1. / 1023) << in.name;
+        most = std::max(most, off);
+        size_t others = 0;
+        for (size_t i = 0; i < got.ids.size(); ++i) others += got.ids[i] != want.ids[i];
+        EXPECT_LE(others, in.name == "groups, pools of light" ? got.ids.size() / 50 : 0) << in.name;
+        without.frame(in, [&](const NodeFrame&, const graph::Instance&, const Pixels& other) { EXPECT_TRUE(other.y5 == got.y5) << in.name << ", without ids"; });
+      });
+    std::printf("{\"arm\": \"%s\", \"values\": %zu, \"differ\": %zu, \"most\": %.6f}\n", options.members == Options::Members::Both ? "front" : "records", all, differ, most);
+    if (!std::getenv("PLD_N5_ONLY")) EXPECT_GT(differ, 1000u);  // it was tried
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
 // So they do where every step's draws are bounded by what can be seen of them (src/seen.h), and not deep ones alone.
 TEST(CoverageCompose, WhatCannotBeSeenIsLeftOut) {
   PLD_GPU_OPEN(d, tk::options());
@@ -531,6 +585,38 @@ TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
     EXPECT_EQ(of_layers > 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
     EXPECT_GT(diff.frames, 20u);
     EXPECT_GT(ranges, 20u);
+    EXPECT_EQ(diff.all(), 0u) << diff.first;
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// Blurred pictures that a frame draws for itself have the cells that the CPU gives them, all of them.
+TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no front passes here";
+  for (const Options& options : {records(), fronted()}) {
+    Arm arm;
+    arm.options = options;
+    arm.resident = arm.soft = true;
+    Bench bench(*d, arm);
+    Differences diff;
+    size_t frames = 0, pictures = 0, colours = 0, alphas = 0, inside = 0;
+    for (const Input& in : made())
+      if (std::ranges::any_of(in.frame->overlay, [](const auto& o) { return o && std::ranges::any_of(o->draws, [](const auto& x) { return scene::needs_pictures(*x); }); }))
+        bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
+          compare(in.name, got, finished(f), diff);
+          if (const auto& soft = f.data->soft()) {
+            ++frames, pictures += soft->pictures().size();
+            for (const auto& m : soft->makers()) inside += m.reads ? m.pictures.size() : 0;
+            for (const auto& p : soft->pictures()) ++(p.of->job.mean.colour ? colours : alphas);
+          }
+        });
+    std::cout << pictures << " pictures in " << frames << " frames, " << colours << " in colour, " << inside << " painted by others\n";
+    EXPECT_GT(frames, 20u);
+    EXPECT_GT(colours, 20u);
+    EXPECT_GT(alphas, 20u);
+    EXPECT_GT(inside, 5u);
     EXPECT_EQ(diff.all(), 0u) << diff.first;
   }
   EXPECT_TRUE(tk::noErrors(*d));
@@ -714,7 +800,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         c.total += n, c.worst = std::max(*c.worst, n);
       };
       std::set<uint32_t> leveled;  // drawn by the kernels of levels: with some, or with a rare paint
-      for (const TileList* l : {&s.lists.few, &s.lists.many, &s.lists.drawn})
+      for (const TileList* l : {&s.lists.few, &s.lists.many, &s.lists.drawn, &s.lists.lit, &s.lists.brush})
         for (uint32_t k = 0; k < l->count; ++k) leveled.insert(s.lists.tiles[l->first + 2 * k]);
       const uint32_t* w = got.found[0].data();
       for (size_t t = 0; t < got.found[0].size() / kFoundWords; ++t, w += kFoundWords) {

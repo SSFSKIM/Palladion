@@ -149,6 +149,8 @@ const USES: usize = 200_000;
 const GRAINS: u64 = 1 << 27;
 /// Pixels of a document's pictures that filters may change, each time counted.
 const PIXELS: u64 = 1 << 28;
+/// How many times a sum of a filter counts one of the two that it adds.
+const MANY: f32 = 8.0;
 /// Dashes of one stroke.
 const DASHES: f64 = 200_000.0;
 
@@ -613,7 +615,27 @@ impl Lower<'_> {
                     {
                         outside(id, input(0), input(1))
                     }
-                    o => return Err(format!("feComposite {}", o.keyword())),
+                    C::Atop if hard(&input(1)) => merge(input(1), inside(id, input(0), input(1))),
+                    _ => {
+                        // How often each of the two is counted, or what either leaves of the other.
+                        let parts = match v.operator {
+                            C::Lighter => [(input(1), 1.0), (input(0), 1.0)],
+                            C::Arithmetic { k1: 0.0, k2, k3, k4: 0.0 } if [k2, k3].iter().all(|k| (0.0..=MANY).contains(k)) => {
+                                [(input(1), k3), (input(0), k2)]
+                            }
+                            C::Xor => [(outside(id, input(1), input(0)), 1.0), (outside(id, input(0), input(1)), 1.0)],
+                            C::Atop => [(outside(id, input(1), input(0)), 1.0), (inside(id, input(0), input(1)), 1.0)],
+                            o => return Err(format!("feComposite {}", o.keyword())),
+                        };
+                        if self.made + parts.iter().map(|(items, by)| weight(items) * by.ceil() as usize).sum::<usize>() > MOST {
+                            self.limited = true;
+                            return Err("a filter of too many layers".into());
+                        }
+                        if linear && parts.iter().all(|(items, by)| !items.is_empty() && *by > 0.0) {
+                            self.altered.push(Remark { what: "layers of a filter merged in linear light".into(), node: id });
+                        }
+                        sum(id, parts)
+                    }
                 },
                 P::Image(v) => {
                     let map = Affine::translate(own.origin().to_vec2()) * f.picture_map(i);
@@ -834,7 +856,8 @@ pub(super) fn complement(node: NodeId, region: Rect, items: Vec<Item>, color: Co
         let [r, g, b] = [color.r, color.g, color.b].map(|v| f32::from(v) / 255.0);
         return flood(node, region, filter::Color { r, g, b, a: 1.0 }, if region.is_zero_area() { 0.0 } else { by as f32 });
     }
-    let soft = Soft { content: items, sigma: [0.0; 2], linear_light: false, tint: Some(color), inverse: true };
+    let content = as_seen(node, items);
+    let soft = Soft { content, sigma: [0.0; 2], linear_light: false, tint: Some(color), inverse: true };
     faded(node, shown(node, Affine::IDENTITY, region, soft), by)
 }
 
@@ -895,8 +918,12 @@ fn placed(node: NodeId, map: Affine, items: Vec<Item>) -> Vec<Item> {
 /// The map and the items of a group that only maps.
 pub(super) fn unplaced(items: &[Item]) -> Option<(Affine, &[Item])> {
     let [Item::Group(g)] = items else { return None };
-    let plain = g.clip.is_none() && g.mask.is_none() && g.opacity == 1.0 && g.blend == Blend::Normal && !g.isolate && !g.hidden;
-    plain.then_some((g.place, &g.items))
+    (places(g) && !g.isolate).then_some((g.place, &g.items))
+}
+
+/// Whether a group does no more than place its items, and keep them apart.
+fn places(g: &Group) -> bool {
+    g.clip.is_none() && g.mask.is_none() && g.opacity == 1.0 && g.blend == Blend::Normal && !g.hidden
 }
 
 pub(super) fn faded(node: NodeId, mut items: Vec<Item>, by: f64) -> Vec<Item> {
@@ -920,6 +947,15 @@ pub(super) fn faded(node: NodeId, mut items: Vec<Item>, by: f64) -> Vec<Item> {
 
 /// The items' alpha in one colour. `full` makes everything they touch opaque.
 pub(super) fn recolored(items: &[Item], color: Color, full: bool) -> Vec<Item> {
+    // One colour can't be added to itself, so the alpha of a sum is taken from its picture.
+    if let Some((first, all)) = items.first().zip(extent(items)).filter(|_| !full && summed(items)) {
+        let node = match first {
+            Item::Draw(d) => d.node,
+            Item::Group(g) => g.node,
+        };
+        let soft = Soft { content: items.to_vec(), sigma: [0.0; 2], linear_light: false, tint: Some(color), inverse: false };
+        return shown(node, Affine::IDENTITY, all, soft);
+    }
     let one = |item: &Item| match item {
         Item::Draw(d) => {
             let mut d = Draw { blend: Blend::Normal, ..d.clone() };
@@ -1143,6 +1179,56 @@ fn shown(node: NodeId, place: Affine, region: Rect, soft: Soft) -> Vec<Item> {
     vec![Item::Draw(Draw { node, place, outline, ink, paint, opacity, blend })]
 }
 
+/// The sum of two layers, each counted so many times, their colours and alphas held to 1: so one that counts for more than one is
+/// there again. The layers of a sum among them are added beside the others, not in a group of their own.
+fn sum(node: NodeId, parts: [(Vec<Item>, f32); 2]) -> Vec<Item> {
+    let mut layers = Vec::new();
+    for (items, by) in parts {
+        let rest = faded(node, items.clone(), by.fract().into());
+        for one in std::iter::repeat_n(items, by as usize).chain([rest]) {
+            match &one[..] {
+                [] => {}
+                [Item::Group(g)] if g.isolate && g.items.iter().all(adds) && places(g) && g.place == Affine::IDENTITY => {
+                    layers.extend(g.items.iter().cloned());
+                }
+                [Item::Draw(d)] if d.blend == Blend::Normal => layers.push(Item::Draw(Draw { blend: Blend::PlusLighter, ..d.clone() })),
+                [Item::Group(g)] if g.blend == Blend::Normal && !g.hidden => {
+                    layers.push(Item::Group(Group { blend: Blend::PlusLighter, ..g.clone() }));
+                }
+                _ => layers.push(Item::Group(Group { blend: Blend::PlusLighter, ..group(node, one) })),
+            }
+        }
+    }
+    match layers.len() {
+        0 => layers,
+        _ => vec![Item::Group(Group { isolate: true, ..group(node, layers) })],
+    }
+}
+
+/// Whether it is a layer of a [`sum`].
+fn adds(item: &Item) -> bool {
+    match item {
+        Item::Draw(d) => d.blend == Blend::PlusLighter,
+        Item::Group(g) => g.blend == Blend::PlusLighter,
+    }
+}
+
+/// Whether what they show has an alpha that a [`sum`] made, or a part of theirs has.
+fn summed(items: &[Item]) -> bool {
+    shows(items).any(|i| adds(i) || matches!(i, Item::Group(g) if summed(&g.items)))
+}
+
+/// The items for the inverse of a picture, in which a paint counts as opaque however faint it is, and a picture as it shows
+/// (package.fbs SoftPicture).
+fn as_seen(node: NodeId, items: Vec<Item>) -> Vec<Item> {
+    match extent(&items) {
+        Some(all) if !hard(&items) && !matches!(&items[..], [Item::Draw(Draw { paint: Ground::Soft(_), .. })]) => {
+            shown(node, Affine::IDENTITY, all, Soft { content: items, sigma: [0.0; 2], linear_light: false, tint: Some(WHITE), inverse: false })
+        }
+        _ => items,
+    }
+}
+
 /// A single blurred picture, moved at most, that nothing cuts short, or not where `seen` lies.
 fn whole(items: &[Item], seen: Option<Rect>) -> Option<(Vec2, &Draw, &Soft)> {
     let [Item::Draw(d)] = items else { return None };
@@ -1324,9 +1410,12 @@ fn outside(node: NodeId, items: Vec<Item>, by: Vec<Item>) -> Vec<Item> {
         }
     }
     let (by, soft) = match whole(&by, Some(all)) {
-        Some((by, d, s)) if d.opacity == 1.0 => (by, Soft { inverse: true, tint: Some(WHITE), ..s.clone() }),
+        Some((by, d, s)) if d.opacity == 1.0 => {
+            (by, Soft { inverse: true, tint: Some(WHITE), content: as_seen(node, s.content.clone()), ..s.clone() })
+        }
         _ => {
-            let soft = Soft { content: by, sigma: [0.0; 2], linear_light: false, tint: Some(WHITE), inverse: true };
+            let content = as_seen(node, by);
+            let soft = Soft { content, sigma: [0.0; 2], linear_light: false, tint: Some(WHITE), inverse: true };
             (Vec2::ZERO, soft)
         }
     };

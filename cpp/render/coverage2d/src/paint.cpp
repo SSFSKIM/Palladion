@@ -212,6 +212,11 @@ std::shared_ptr<const ColourList> make_list(const scene::StopList& stops, schema
   out->words.assign((words + 3) / 4 * 4, 0);
   uint32_t* w = out->words.data();
   w[LIST_ENTRIES] = uint32_t(n);
+  float narrow = 1;
+  for (size_t i = 0; i + 1 < n; ++i)
+    if (const float way = e[i + 1].place - e[i].place; way > 0) narrow = std::min(narrow, way);
+  w[LIST_NARROW] = std::bit_cast<uint32_t>(narrow);
+  w[LIST_BEND] = std::bit_cast<uint32_t>(hard.empty() ? float(bend) : INFINITY);
   for (size_t i = 0; i < cells; ++i) {
     uint32_t* c = w + LIST_HEADER + 4 * i;
     if (!plain[i]) {
@@ -551,6 +556,37 @@ Paint paint_of(const scene::Draw2& d, const scene::Affine2d& px, int width, int 
   return p;
 }
 
+// coverage2d_fold.slang's `evenGradient`, in its order.
+bool even_gradient(uint32_t what, const PlacedGradient& g, uint32_t tile_x, uint32_t tile_y) {
+  if ((what & (EVEN_NEEDS | EVEN_BUT)) != EVEN_NEEDS) return false;
+  const auto real = [&](size_t at) { return std::bit_cast<float>(g.place[at]); };
+  const float x = float(16 * tile_x) + 7.5f, y = float(16 * tile_y) + 7.5f;
+  float t = (g.form[0] * x + g.form[1] * y) + g.form[2];
+  if ((what & 15u) == PAINT_RADIAL) {
+    const float u = (real(PLACE_U) * x + real(PLACE_U + 1) * y) + real(PLACE_U + 2), v = (real(PLACE_V) * x + real(PLACE_V + 1) * y) + real(PLACE_V + 2);
+    const float square = (u * u + v * v) + 0x1p-60f, root = square * inverse_root(square);
+    t = what & PLACE_MINUS ? t - root : t + root;
+  }
+  const uint32_t spread = PAINT_SPREAD(what), bits = PAINT_BITS(what);
+  const List list{g.list->words.data(), 0, bits};
+  float lo = t - EVEN_REACH * g.reach, hi = t + EVEN_REACH * g.reach;
+  if (spread == SPREAD_PAD) lo = std::clamp(lo, 0.f, 1.f), hi = std::clamp(hi, 0.f, 1.f);
+  else {
+    const float period = std::floor(lo);
+    if (std::floor(hi) != period) return false;
+    lo = lo - period, hi = hi - period;
+    if (spread == SPREAD_REFLECT && period - 2.f * std::floor(.5f * period) != 0.f) {
+      const float was = lo;
+      lo = 1.f - hi, hi = 1.f - was;
+    }
+  }
+  const uint32_t first = list.cell_at(lo), last = list.cell_at(hi);
+  if (last - first > EVEN_CELLS) return false;
+  for (uint32_t i = first; i <= last; ++i)
+    if (const uint32_t* c = list.w + LIST_HEADER + 4 * size_t(i); c[0] == CELL_NOT_PLAIN && c[1] == 0) return false;
+  return true;
+}
+
 void light_paint(Paint& p, std::vector<PlacedGradient>& gradients, float brightness, bool above) {
   if (!(brightness >= 0 && (above || brightness <= 1))) throw std::invalid_argument("coverage2d: a brightness that is below 0, or above 1 in a step that stops at white");
   float by = brightness == 1 ? 1.f : encode(brightness);
@@ -658,6 +694,20 @@ std::array<float, 4> read(const PlacedPicture& p, uint32_t what, float x, float 
   for (float& c : out) c = std::clamp(c * kWhole, 0.f, 1.f);
   return out;
 }
+
+}  // namespace
+
+namespace {
+float channel_at(const PlacedPicture& p, float u, float v, uint32_t channel) {
+  constexpr std::array<float, 3> kPoint{};
+  const float x = std::floor(u), y = std::floor(v);
+  return std::clamp(spline(**p.kept, uint32_t(std::clamp(x, 0.f, float(p.kept->width - 3))), uint32_t(std::clamp(y, 0.f, float(p.kept->height - 3))), u - x, v - y, kPoint, channel) * kWhole, 0.f, 1.f);
+}
+}  // namespace
+float coverage_at(const PlacedPicture& p, float u, float v) { return channel_at(p, u, v, 3); }
+std::array<float, 4> colours_at(const PlacedPicture& p, float u, float v) { return {channel_at(p, u, v, 0), channel_at(p, u, v, 1), channel_at(p, u, v, 2), channel_at(p, u, v, 3)}; }
+
+namespace {
 
 // A picture's alphas at the four positions of 3D samples.
 std::array<float, 4> alphas(const PlacedPicture& p, uint32_t what, float x, float y) {
@@ -1021,7 +1071,7 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
     t.words.resize(t.words.size() + (words + 3) / 4 * 4);
     return uint32_t(at);
   };
-  const auto put = [&](const std::vector<uint32_t>& words) {
+  const auto put = [&](std::span<const uint32_t> words) {
     const uint32_t at = place(words.size());
     std::ranges::copy(words, t.words.begin() + ptrdiff_t(at - row_words));
     return at;

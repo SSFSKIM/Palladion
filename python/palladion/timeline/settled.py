@@ -344,6 +344,10 @@ class Cut:
             owner = getattr(t.node, "_palladion_owner", None)  # of a figure, which its joints read for its place alone
             h = owner if getattr(type(owner), "_SETS_VALUES", False) else self._followed(t)
         if h is None:
+            if t.channel == "world" and t.frame is None and (hand := t.node.__dict__.get("_moves_with")) is not None:
+                with self.state.as_it_begins(self):  # what a hand has goes with that (`rig.holding`)
+                    self.item.__dict__.setdefault("_held_at", {})[id(t.node)] = lies = hand.matrix_now()
+                    return lies[t.component]
             if t.channel == "property" and self.state.of_node(t.node) is None and not (
                     self.state.updated or self.state._updater_seen):  # as it was made
                 return self._as_found(_components(t.node.current(t.node.property_names()[t.property]))[t.component])

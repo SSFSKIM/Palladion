@@ -753,13 +753,35 @@ class EffectsMixin:
         """Draws it out of focus: the standard deviation of the blur, in units of the scene."""
         return self._set_casts("blur", None, {"blur": _number("a blur", blur)})
 
+    def set_motion_blur(self, angle=180):
+        """Smears it along its own movement, with all it holds, as a camera's open shutter does, while the rest of the picture stays sharp:
+        `scarf.set_motion_blur()`. `angle` says for how much of each frame the shutter is open: 180 degrees, as a film camera's, 360 for all of it;
+        0 or None ends it. It is so for the whole film, and nothing is seen of it where the thing stands still. A camera that moves smears
+        everything with it. For all that moves there is the run's `--shutter-angle 180`."""
+        from .handle import is_view
+
+        if is_view(self) or _IN_CALL and CALL.get() is not None:
+            raise NotImplementedError("set_motion_blur is of the whole film: say it before the first play, `x.set_motion_blur()`")
+        angle = 0 if angle is None else angle
+        if isinstance(angle, bool) or not isinstance(angle, (int, float)) or not 0 <= angle <= 360:
+            raise ValueError(f"set_motion_blur: a shutter is open for 0 to 360 degrees of each frame, not {angle!r}")
+        if self.node is None:
+            for m in self._submobjects:
+                m.set_motion_blur(angle)
+        elif self.node.KIND in _SOLID:
+            raise NotImplementedError(f"{self!r}: motion blur of one thing alone is of what is drawn in 2D. A video with 3D in it has a shutter of its own for all, "
+                                      "`--preset master-1080p`; every other picture has it by `--shutter-angle 180`")
+        else:
+            self.node.smears = angle
+        return self
+
     def get_blur(self):
         said = self.__dict__.get("_said_casts", {}).get("blur")
         return said if said is not None else 0.0
 
 
     def set_light(self, *lamps, form=None, palette=None, stuff=None, shade="#463e73", more=0.0, edge=1.0,
-                  grain=1.0, brush=1.0, torn=1.0, shadow=0.9, casts=None):
+                  grain=1.0, brush=1.0, torn=1.0, shadow=0.9, casts=None, share=None):
         """Lights it as a painter would: `fox.set_light(lamp, moon)`, the first lamp the one that counts. Its colours in the light
         and in the shade follow from its own colour, the lamps' and `shade`'s, or are said by a `P.Palette(...)`; its form is its
         outline swelled, or a `P.Form(...)`. `stuff="skin"`, "hair", "cloth" or "fur" has them painted as that is; a `P.Face` is
@@ -769,16 +791,28 @@ class EffectsMixin:
         `stuff={"#c98a5a": "skin", "#efe7d6": "hair"}`. `shadow`, from 0 to 1, is how much of the lamps the parts of a drawing
         take from those drawn before them: a beard from the chest, an arm from the sleeve. Of a figure each limb and the head
         throw one wherever they go, and of a group its members, each as one, but for a single shape that lies on another.
-        `casts=[arm, beard]` says by hand which do, and may name what isn't lit with it. `set_light(None)` ends it. What
-        `fox.light` holds may be animated:
+        `casts=[arm, beard]` says by hand which do, and may name what isn't lit with it; on a floor or a wall, `form=P.Ground(...)`, it names
+        what throws one there, in its colours as far as that is `clear`. `share` is how much of the light reaches it, 1 unless you say: `mouth.set_light(share=.4)`,
+        with no lamp named, says it of what lies in a hollow, before or after all of the figure is lit; its shade gets darker too. `set_light(None)` ends the
+        light. What `fox.light` holds may be animated:
         `fox.light.more.animate.set_value(.3)`."""
-        from palladion.light import lit
+        from palladion.light import lit, reached
 
         from .handle import _guard_edit, is_view
 
         if is_view(self) or _IN_CALL and CALL.get() is not None:
             raise NotImplementedError("set_light is said before it is seen: animate the lamp, `lamp.strength`, or `fox.light.more`")
         _guard_edit(self)
+        if share is not None:
+            if not lamps:
+                told = {"form": (form, None), "palette": (palette, None), "stuff": (stuff, None), "shade": (shade, "#463e73"), "more": (more, 0),
+                        "edge": (edge, 1), "grain": (grain, 1), "brush": (brush, 1), "torn": (torn, 1), "shadow": (shadow, .9), "casts": (casts, None)}
+                if odd := [name for name, (v, usual) in told.items() if v is not usual and (usual is None or v != usual)]:
+                    raise ValueError(f"set_light: {odd[0]}= is of a light, so name its lamps too, `set_light(lamp, {odd[0]}=...)`; without "
+                                     "them `share=` says how much of the figure's light a part of it takes")
+            reached(self, share)
+            if not lamps:
+                return self
         lamps = tuple(lamp for lamp in lamps if lamp is not None)
         self.__dict__["_light"] = lit(self, lamps, form, palette, shade, more, edge, grain, brush, torn, stuff, shadow, casts)
         return self
@@ -790,6 +824,29 @@ class EffectsMixin:
         if light is None:
             raise AttributeError(f"{self!r} has no light of its own: `set_light(P.Lamp(...))` gives it one")
         return light
+
+    @property
+    def clear(self):
+        """How much of a lamp's light comes through it to a ground that it throws its shadow on (`floor.set_light(sun, form=P.Ground(...),
+        casts=bottle)`), 0 by itself: `bottle.set(clear=.8)`, or of a part, `lamp["shade"].set(clear=.6)`. So much comes through where nothing but its
+        colour takes it, and its shadow has its colours; what isn't clear of the same drawing throws the shadow it has. A number from 0 to 1, or
+        something that follows a value; a copy keeps it. It changes that shadow alone, and not how the drawing looks, for which `opacity` is the word."""
+        return next((m.node.__dict__["clear"] for m in self.get_family() if m.node is not None and "clear" in m.node.__dict__), 0.0)
+
+    @clear.setter
+    def clear(self, much) -> None:
+        from .handle import _guard_edit, is_view
+
+        if is_view(self) or _IN_CALL and CALL.get() is not None:
+            raise NotImplementedError("clear= is said before it is seen: for one that changes give it a value, `bottle.set(clear=t.value)`, and animate that")
+        much = _number("how clear it is", much)
+        if not is_expr(much) and much > 1:
+            raise ValueError(f"how clear it is goes from 0, not at all, to 1, not {much:g}")
+        _guard_edit(self)
+        if not (nodes := [m.node for m in self.get_family() if m.node is not None]):
+            raise ValueError(f"clear=: {self!r} holds nothing that is drawn")
+        for node in nodes:
+            node.__dict__["clear"] = much
 
     def set_edge(self, soft=True, *, grain=0.0, colors=None):
         """Lets its fill end softly at its outline, `soft` units wide, half of it inside: `shade.set_edge(.3)`; by itself, a
