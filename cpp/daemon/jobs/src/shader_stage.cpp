@@ -250,6 +250,7 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
   std::set<std::tuple<ir::Hash, std::string, ir::Hash, bool, bool, bool, bool, bool, bool>> had;
   std::optional<eval::Graph> whole;
   keys_.resize(comp.nodes()->size());
+  const bool lights = eval::may_want_glows(build.view());
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i) {
     const S::Shader* s = comp.nodes()->Get(i)->kind_as_Shader();
     if (!s) continue;
@@ -283,6 +284,7 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
     q->compile->paint = x.paint;
     q->compile->space = x.space;
     q->compile->matter = x.matter;
+    q->compile->shines = (x.material || x.matter) && lights;
     if (matter) q->compile->seed = scene::shader_seed(x.type);
     q->compile->frame_height = comp.frame_size() ? comp.frame_size()->y() : 8;
     q->compile->metal = true;
@@ -382,6 +384,12 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
     for (const auto& code : c.codes) {
       auto& o = *rows[at->second]->codes.emplace_back(std::make_unique<S::ShaderCodeT>());
       o.kernel = code->kernel.empty() ? c.kernel : code->kernel;
+      o.target = code->metal ? S::ShaderTarget::Metal : S::ShaderTarget::Spirv;
+      o.code = std::make_unique<S::ResourceRef>(binary(*code));
+    }
+    for (const auto& code : c.shining) {
+      auto& o = *rows[at->second]->codes.emplace_back(std::make_unique<S::ShaderCodeT>());
+      o.kernel = shaderc::shining_kernel();
       o.target = code->metal ? S::ShaderTarget::Metal : S::ShaderTarget::Spirv;
       o.code = std::make_unique<S::ResourceRef>(binary(*code));
     }

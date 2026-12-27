@@ -10,5 +10,7 @@ const char* surface_kernel();
 const char* painted_kernel();
 /// That in which a Matter is a surface: a cut face, or that of a thing carved out of it. As surface_kernel.
 const char* matter_kernel();
+/// That in which a surface material, or a Matter that a surface wears, says what light its pieces give (shaders/graph piece_points.slang).
+const char* shining_kernel();
 
 }  // namespace palladion::shaderc

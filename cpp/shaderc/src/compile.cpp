@@ -377,13 +377,13 @@ class Job {
   }
 
   /// The wrapper round the type, linked. Null after its message.
-  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker };
+  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, Shining };
   ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
-    const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker, in_place = far && !in_place_.empty();
+    const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker || of == Of::Shining, in_place = far && !in_place_.empty();
     Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, {}, {}};
     formula_code(kernel, formulas_, q_.formulas, marked);
-    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
-    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker"};
+    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : of == Of::Shining ? shining_wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "shining"};
     const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "") + (marked ? "_marked" : "");
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
@@ -712,6 +712,7 @@ class Job {
     }
     if (counts) count(words_of(counts->get()), words_of(counts_plain->get()), block);
     if (placed_ && m) place();
+    if (point_ == kMaterial && m) shining();
     if (metal) {
       if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);
@@ -765,7 +766,7 @@ class Job {
     out_->operations = all.operations, out_->texture_reads = all.reads;
     if (!all.faults.empty()) return;
     const std::vector<bool> used = pushed_leaves_read(*m, with);
-    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0) | (used[kInColor] || used[kInColor + 1] || used[kInColor + 2] ? kUsesBase : 0) | (draws_by_place(*loops, with) ? kDrawsByPlace : 0);
+    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0) | (used[kInColor] || used[kInColor + 1] || used[kInColor + 2] ? kUsesBase : 0) | (used[kInLit] ? kShines : 0) | (draws_by_place(*loops, with) ? kDrawsByPlace : 0);
     if (used[kInPlace] || used[kInPlace + 1] || used[kInPlace + 2] || used[kInWidth]) {
       out_->fields.push_back(std::make_unique<wire::FieldT>()), tables_.emplace_back();
       out_->fields.back()->name = kRestField, out_->fields.back()->type = kFloat, out_->fields.back()->size = 4, out_->fields.back()->elements = 3;
@@ -793,6 +794,27 @@ class Job {
         if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
         else push(true, "#pragma METAL fp contract(off)\n" + text);
       }
+    }
+    shining();
+  }
+
+  /// Where it was asked for, and the type gives light: the kernel that asks its surfaces' pieces. It runs the code that has been examined, on
+  /// other points.
+  void shining() {
+    if (!q_.shines || !(out_->reads & kShines)) return;
+    const auto shipping = linked_far(Of::Shining);
+    if (!shipping) return;
+    std::optional<Beside> metal;
+    if (q_.metal) metal.emplace(*this, shipping, kMetal);
+    const auto push = [&](bool metal_code, std::string_view code) {
+      auto c = std::make_unique<wire::CodeT>();
+      c->metal = metal_code, c->entry = kEntry, c->code.assign(code.begin(), code.end());
+      out_->shining.push_back(std::move(c));
+    };
+    if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p, true)));
+    if (metal) {
+      if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
+      else push(true, "#pragma METAL fp contract(off)\n" + text);
     }
   }
 
@@ -884,6 +906,7 @@ class Job {
     const std::vector<bool> used = pushed_leaves_read(m, with);
     if (!without(used)) return false;
     if (used[kPointOne]) out_->reads |= kLetsThrough;
+    if (used[kPointLit] && !block.painted) out_->reads |= kShines;
     if (std::any_of(used.begin() + kPointBase, used.begin() + kPointFrame, [](bool b) { return b; })) out_->reads |= kUsesBase;
     if (placed_) out_->reads |= kStatesPlace;
     if (const auto from = used.begin() + kPointWords; block.painted && std::any_of(from + out_->lamps * kLampWords, from + kMostLamps * kLampWords, [](bool b) { return b; }))
@@ -1070,6 +1093,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   slang::IModule* engine = published ? session_->loadModule("palladion/graph/rounding", why.writeRef()) : nullptr;
   if (engine) engine = session_->loadModule("palladion/graph/material_points", why.writeRef());
   if (engine) engine = session_->loadModule("palladion/graph/found_points", why.writeRef());
+  if (engine) engine = session_->loadModule("palladion/graph/piece_points", why.writeRef());
   if (!engine) throw std::runtime_error("the engine's shader modules do not compile: " + blob_text(why));
   // One shader through to both targets, so that what the compiler loads when it first needs it is there for every child.
   wire::CompileT warm;

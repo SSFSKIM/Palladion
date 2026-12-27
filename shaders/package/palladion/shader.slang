@@ -720,6 +720,15 @@ void giveOpacity() {
     }
 }
 public bool gaveOpacity() { return gGaveOpacity; }
+// Likewise whether it gave light of its own: only such a surface is asked what other things get of it.
+static bool gGaveLight = false;
+void giveLight() {
+    __target_switch {
+    case cpp: break;
+    default: gGaveLight = true;
+    }
+}
+public bool gaveLight() { return gGaveLight; }
 
 // How a surface scatters light and what it emits. Made by metalRough and changed by the functions of its own, whose
 // arguments are held to what each can mean; what it holds is the engine's.
@@ -734,7 +743,7 @@ public struct Material {
     internal float share;
 
     // Light of its own, in cd/m2.
-    [mutating] internal void emit(float3 light) { radiance = light; }
+    [mutating] internal void emit(float3 light) { radiance = light, giveLight(); }
     public Material emitting(float3 light) {
         Material m = this;
         m.emit(light);
@@ -774,7 +783,7 @@ public struct Material {
     // This light of its own, in cd/m2, and nothing that lamps, the sky or a fill would add: a screen, a sign, a filament.
     public static Material lightOnly(float3 light) {
         Material m = metalRough(0.0, 0.0, 1.0);
-        m.radiance = light;
+        m.emit(light);
         m.alone = true;
         return m;
     }
@@ -785,6 +794,8 @@ public struct Material {
         m.radiance += more;
         return m;
     }
+    // For the engine: what other things get of its own light, as light and before any exposure.
+    public float3 lights() { return max(toLight(radiance), 0.0) * share; }
     // For the engine: the 16 bytes a surface's material is handed on in, as light: turned to its primaries, and only then held
     // to what each can be; `exposure` times its radiance.
     public uint4 packed(float exposure) {
@@ -1153,6 +1164,7 @@ public struct Matter {
         return Matter(saturate(colorSaid ? ofColor : color), min(waySaid ? ofWay : way, kNoEnd), lightSaid ? ofLight : max(light, 0.0));
     }
     public property bool saysWay { get { return waySaid; } }
+    public property bool saysLight { get { return lightSaid; } }
 }
 static const float kNoEnd = 1e30;
 

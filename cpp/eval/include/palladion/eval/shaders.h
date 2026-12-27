@@ -63,6 +63,8 @@ enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 
 enum ArrivingUses : std::uint32_t { kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22 };
 /// And there, of either kind: its code can return an opacity below 1 (Material.withOpacity).
 inline constexpr std::uint32_t kLetsThrough = 1u << 24;
+/// And there, of a surface's own material and of a Matter: its code can give light of its own.
+inline constexpr std::uint32_t kShines = 1u << 26;
 /// And there, of anything that solids wear: its code draws by where a point lies (shaderc's draws_by_place), so that a line of it may be
 /// thinner than a pixel. A view's points are asked at a second place of their pixels for that alone (render::materials::Often).
 inline constexpr std::uint32_t kDrawsByPlace = 1u << 28;

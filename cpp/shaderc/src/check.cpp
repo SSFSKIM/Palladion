@@ -83,7 +83,7 @@ Point3 surface_point(std::uint32_t k, std::uint32_t reads) {
   at = kPointBase;
   put({k ? r.unit() : 0, k ? r.unit() : 0, k ? r.unit() : 0});
   put({k ? 0.01f + 20 * r.unit() : 1});
-  p.words[kPointOne] = 1;
+  p.words[kPointOne] = p.words[kPointLit] = 1;
   p.where = "at (" + shown(own[0]) + ", " + shown(own[1]) + ", " + shown(own[2]) + ") of a surface's own space";
   if (reads & 1) p.where += ", (u, v) (" + shown(real(p.words[kPointUv])) + ", " + shown(real(p.words[kPointUv + 1])) + ")";
   return p;
@@ -186,7 +186,7 @@ PlaceAsked place_asked(std::uint32_t k, const std::vector<float>& places, const 
     depth = k % 4 == 1 ? 0 : size / 2 * r.unit() * r.unit();
   }
   for (std::size_t a = 0; a < 3; ++a) o.words[kInPlace + a] = bits(at[a]);
-  o.words[kInWidth] = bits(size * kSteps[k % 5]), o.words[kInDepth] = bits(depth), o.words[kInOne] = 1;
+  o.words[kInWidth] = bits(size * kSteps[k % 5]), o.words[kInDepth] = bits(depth), o.words[kInOne] = o.words[kInLit] = 1;
   std::size_t from = 0;
   for (std::uint32_t c = 0; c < 3; ++c) o.words[kInColor + c] = bits(0.5f);
   for (const auto& f : kInsideFields)

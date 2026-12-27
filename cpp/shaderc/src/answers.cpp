@@ -69,7 +69,7 @@ std::array<std::uint32_t, kPointWords + kArrivingWords> words_of(const SurfaceAt
   static_assert(kPointTangent + 4 == kPointBase);
   put(p.base);
   out[at++] = bits(p.frame);
-  out[kPointOne] = 1;
+  out[kPointOne] = out[kPointLit] = 1;
   return out;
 }
 

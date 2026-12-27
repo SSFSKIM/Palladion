@@ -21,6 +21,7 @@ table Compile {
   paint:bool;          // a shape's
   matter:bool;         // what a body is made of
   asks:uint = 1;       // then: which of the kernels that ask it are to be made, a bit for each of wrapper.h's kAskers
+  shines:bool;         // a surface's or a body's: with the kernel that asks its pieces for their light, where the type gives any
   seed:uint;           // and its random numbers' source, which is in the code (scene/hashes.h, shader_seed)
   formulas:[Formula];  // for each field of Params that is a formula and is given
 }
@@ -60,6 +61,9 @@ table Compiled {
   /// for any other.
   places:[Code];
   examined_place:[ubyte];
+  /// Of a surface's material or a Matter that gives light of its own, where it was asked for (Compile.shines): the kernel that asks its
+  /// pieces for it, as `codes`.
+  shining:[Code];
 }
 
 /// What a shader is tried on.

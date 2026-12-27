@@ -142,7 +142,8 @@ class Numbers {
 };
 
 /// In a kernel that has run a surface's shader: only one whose code can give an opacity looks at that word.
-const std::string kAsksOpacity = "    if (gaveOpacity() && pldPush.pldPoint[" + std::to_string(std::uint32_t(kPointOne)) + "] == 0u) pldPush.output[t.xy] = 0u;\n";
+const std::string kAsksOpacity = "    if (gaveOpacity() && pldPush.pldPoint[" + std::to_string(std::uint32_t(kPointOne)) + "] == 0u) pldPush.output[t.xy] = 0u;\n"
+                                 "    if (gaveLight() && pldPush.pldPoint[" + std::to_string(std::uint32_t(kPointLit)) + "] == 0u) pldPush.output[t.xy] = 0u;\n";
 /// A surface's shader on one point.
 std::string examined_surface(const Kernel& k, const std::string& values, const std::string& fill) {
   const bool painted = k.point == kPainted;
@@ -704,7 +705,8 @@ std::string matter_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wi
          "    const Matter m = said.over(" + told(kInColor, 3) + ", " + told(kInWay, 3) + ", " + told(kInLight, 3) + ");\n"
          "    const uint3 more = givenWords(m.light) ^ givenWords(m.color);\n"
          "    pldPush.output[t.xy] = uint4(asuint(min(m.way.x, min(m.way.y, m.way.z))), color.x ^ color.y ^ color.z ^ light.x ^ light.y ^ light.z, more.x ^ more.y ^ more.z, asuint(min(m.light.x, min(m.light.y, m.light.z))));\n"
-         "    if (said.saysWay && pldPush.pldPoint[" + std::to_string(std::uint32_t(kInOne)) + "] == 0u) pldPush.output[t.xy] = 0u;\n}\n";
+         "    if (said.saysWay && pldPush.pldPoint[" + std::to_string(std::uint32_t(kInOne)) + "] == 0u) pldPush.output[t.xy] = 0u;\n"
+         "    if (said.saysLight && pldPush.pldPoint[" + std::to_string(std::uint32_t(kInLit)) + "] == 0u) pldPush.output[t.xy] = 0u;\n}\n";
 }
 
 std::string matter_face(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables) {
@@ -716,6 +718,41 @@ std::string matter_face(const Kernel& k, const std::vector<std::unique_ptr<wire:
                                               // Copies have looks of their own past the draws', and nothing cuts them.
                                               (deep ? "pldPush.view->deeps != 0u && pldLook < pldPush.view->copies ? ((SkinOf*)((uint*)pldPush.view + pldPush.view->deeps) + pldLook)->depth(at.own) : 0.0" : "0.0") +
                                               "), " + std::to_string(k.seed) + "u), look, " + of("inside.way", "0.0") + ", look.lit() ? pldInside : " + of("inside.light", "0.0") + ")");
+}
+
+namespace {
+constexpr const char* kShiningPush =
+    "struct PldPush { uint* points; PieceRun* run; MaterialLook* looks; float* pieces; uint2* keys; };\n"
+    "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n";
+}  // namespace
+
+std::string shining_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables) {
+  const auto [values, pushed, fill, told] = filling(block_of(fields, false, k.point), fields, tables, true, true);
+  const auto of = [&](const char* name, const char* none) { const auto at = told.find(name); return at == told.end() ? std::string(none) : at->second; };
+  const bool matter = k.point == kMatter;
+  const std::string reads = matter ? "0u" : k.type_name + "::reads";
+  const std::string material = !matter ? k.type_name + "::eval(p, at)"
+                                       : "faceOf(" + k.type_name + "::at(p, insideOf(at, " + of(kRestField, "float3x4(0.0)") + ", " + of("at.seconds", "0.0") + ", 0.0), " + std::to_string(k.seed) + "u), look, " + of("inside.way", "0.0") + ", " +
+                                             of("inside.light", "0.0") + ")";
+  return head(k) + "import palladion.graph.material_points;\nimport palladion.graph.piece_points;\n"
+         "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kShiningPush +
+         "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
+         "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n"
+         "    const PieceRun pldRun = pldPush.run[0];\n"
+         "    const uint pldNth = 64u * g.x + i;\n"
+         "    if (pldNth >= pldRun.count) return;\n"
+         "    uint* pldFrom = pldPush.points + (pldRun.at + pldNth * pldRun.words);\n"
+         "    const MaterialLook look = pldPush.looks[pldFrom[0] & 0x7fffffffu];\n"
+         "    PldValues* pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n"
+         "    " + k.type_name + ".Params p;\n" + k.asked + fill +
+         "    const MaterialPoint pldHere = readPiecePoint(pldFrom, " + reads + ", look);\n"
+         "    float3 pldSum = 0.0;\n"
+         "    [loop] for (uint pldK = 0u; pldK < kPiecePlaces; ++pldK) {\n"
+         "        const MaterialPoint at = pieceAside(pldHere, pldK);\n"
+         "        pldSum += " + material + ".lights();\n"
+         "    }\n"
+         "    writePieceLight(pldPush.pieces, pldPush.keys, pldRun.first + pldNth, pldSum / float(kPiecePlaces));\n"
+         "}\n";
 }
 
 std::string passes_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables) {
