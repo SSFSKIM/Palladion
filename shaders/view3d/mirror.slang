@@ -1317,7 +1317,7 @@ float3 comesAlong(Hit h, float3 at, float3 from, float3 way, float wide, float3 
     const float counts = h.far < 1e6 ? reach >= 1e6 ? 1.0 : 1.0 - smoothstep(.5, 1.0, h.far / reach) : 0.0;
     float3 far = 0.0, unused, light = ((GlintLight*)sky())->fill.rgb * h.fill;
     if (counts < 1.0 && reach < 1e6 && sky()->overhead.w > 0.0) {
-        sentBack(sky(), at, 1.5 * way, way, 1.0, 1.0, far, unused);
+        sentBack(sky(), at, way, way, 1.5 * way, 0.0, 1.0, 1.0, unused, far);
         light += far * (1.0 - counts);
     }
     if (counts > 0.0) light += sentBy(h, from, way, wide, share, moment, u) * counts;
