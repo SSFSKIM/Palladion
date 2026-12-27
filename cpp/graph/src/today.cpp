@@ -60,8 +60,9 @@ void register_today_kinds(Registry& r) {
   overlay2d.id = "engine.overlay2d";
   overlay2d.stage = Stage::Layer;
   overlay2d.inputs = {port_of("layers", table(), true, true), port_of("runs", overlay(), true, true), port_of("paints", table(), true, true),
-                      port_of("views", picture(), true, true)};
-  overlay2d.inputs.back().other_contexts = true;
+                      port_of("views", picture(), true, true), port_of("soft", table(), true, true)};
+  overlay2d.inputs[3].other_contexts = true;
+  overlay2d.inputs[4].derived = true;
   overlay2d.params = {param("step", ParamType::Hash), param("frame_size", ParamType::F32, 2), param("middle", ParamType::F32, 2)};
   overlay2d.output = fixed(overlay());
   overlay2d.ids = true;
@@ -211,9 +212,15 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   return (steps == 2 || (steps == 3 && s3.middle) || (steps >= 4 && steps % 4 == 0)) && (scene::moving_steps(d) > 1 || (roots.behind && steps == 3)) && (over < 3 || over == 4 || over == 8);
 }
 
+std::vector<Input> blurred_nodes(GraphBuilder& b, std::span<const BlurredNode> soft) {
+  std::vector<Input> all;
+  for (const BlurredNode& n : soft) all.push_back(Input::of(b.add("engine.soft2d", n.params, {std::vector<Input>(all.begin(), all.begin() + n.reads)})));
+  return all;
+}
+
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
                         std::span<const LayeredStep> layered, std::span<const Params> pictures, std::span<const Params> drawn,
-                        const PassesOf& passes, const WorldInputs* world, const FinishBy& finish) {
+                        const PassesOf& passes, const WorldInputs* world, const FinishBy& finish, std::span<const BlurredNode> soft) {
   GraphBuilder b(registry);
   b.passes = passes;
   const scene::View& view = *d.view;
@@ -409,6 +416,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   std::vector<Input> flat_views;  // those that flat drawings show, on the screen or in the world: their paints count them so
   for (std::size_t v = 0; v < shown_views.size(); ++v)
     if (!roots.views[v].on_surfaces) flat_views.push_back(Input::of(shown_views[v]));
+  const auto blurred = [&] { return blurred_nodes(b, soft); };
   // The overlay: one node per step with draws (equal hashes become one node).
   std::vector<std::optional<NodeRef>> ov(roots.ids_alone ? std::min<std::size_t>(1, d.overlay.size()) : d.overlay.size());
   for (std::size_t k = 0; k < ov.size(); ++k) {
@@ -417,7 +425,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       std::vector<Input> read, seen;
       for (const Params& p : layers) read.push_back(Input::of(b.add(layered[k].alone ? "engine.parts2d" : "engine.layer2d", p)));
       if (views) seen = flat_views;
-      return b.add("engine.overlay2d", {Value::of(step), Value::f32s(view.frame_size), Value::f32s(view.middle)}, {std::move(read), std::move(runs), paints(shaders), std::move(seen)});
+      std::vector<Input> cells = runs.empty() ? blurred() : std::vector<Input>{};
+      return b.add("engine.overlay2d", {Value::of(step), Value::f32s(view.frame_size), Value::f32s(view.middle)},
+                   {std::move(read), std::move(runs), paints(shaders), std::move(seen), std::move(cells)});
     };
     std::vector<Input> runs;
     const bool uncut = k >= layered.size() || layered[k].runs.empty();
@@ -469,7 +479,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       return all;
     };
     std::vector<Input> copies, fresh;
-    if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers), paints(world->drawn_paints), world->drawn_views ? flat_views : std::vector<Input>{}})));
+    if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers), paints(world->drawn_paints), world->drawn_views ? flat_views : std::vector<Input>{}, blurred()})));
     for (const auto& c : world->copies)
       copies.push_back(Input::of(c.drawn ? b.add(kLens2dDrawn, c.params, {fresh}) : b.add(kLens2d, c.params, {kept(c.layers)})));
     std::vector<Input> planes;

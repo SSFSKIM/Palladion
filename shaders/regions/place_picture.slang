@@ -40,13 +40,25 @@ bool gapOf(uint4* samples, out float3 gap) {
 // for a part of the time and nothing shows behind it, that is the thing's own, and all of the exposure goes through the view
 // as before a black wall; before what shows by itself, the thing covers it for its share of the time; k is between the two.
 // Where nothing changed o is W, and opacity stays opacity.
-float3 placePicture(Parts p, float m) {
+// `front`: what stands before all of that and is not in it, its light F and how much it takes of what is behind (V), means over the
+// run: `k` is then O / (1 - W - V), what shows by itself of the room that the thing and they leave, for F shows whatever the thing does.
+#ifdef AIRED
+// Of the pixel at hand (shutter.slang): whether for a part of the time light that the air shows as it is lies over scene light, which is itself shown as it is then
+// (airOverSum). That is no other thing that shows by itself: the light of the rest of the time keeps its share, or what stands still would be brighter wherever
+// such a light went by.
+static bool airMixed = false;
+#endif
+float3 placePicture(Parts p, float m, float4 front = float4(0)) {
     const float3 shown = p.ow.xyz / m;
     const float W = p.ow.w / m, y = lightLuminance(p.s.xyz);
+#ifdef AIRED
+    const float o = y > 0.0 && !airMixed ? saturate(p.s.w / y) : W;
+#else
     const float o = y > 0.0 ? saturate(p.s.w / y) : W;
+#endif
     float3 k = float3(1);
-    if (abs(o - W) > 1.0 / 65536.0) k = saturate(shown / max(1.0 - W, 1.0 / 65536.0));
-    float3 r = shown;
+    if (abs(o - W) > 1.0 / 65536.0) k = saturate(shown / max(1.0 - W - front.w, 1.0 / 65536.0));
+    float3 r = shown + front.xyz;
     // The two covers in turn, the second one seldom, by one copy of the view: a loop whose turns are known before would be two.
     const float3 whole = k * W, own = (1.0 - k) * o;
     const uint end = any(own > 0.0) ? 2u : 1u;
@@ -88,10 +100,12 @@ void gather(inout Places to, Places p, float share = 1.0) {
 bool alike(float3 low, float3 high, float m) { return alikeLight(low, high, m / exposureOfLook()); }
 // A pixel's four places one after another: a kernel holds one at a time, for with all of them in registers fewer of its threads run at
 // once, and that costs more than the reads and the views of all four.
-interface IPlaces { Parts place(uint j); }
+// `one`: whether the view knows without them that all are the first.
+interface IPlaces { Parts place(uint j); bool one(); }
 struct Held : IPlaces {
     Places p;
     Parts place(uint j) { return placeAt(p, j); }
+    bool one() { return !p.apart; }
 };
 // A pixel's light as one, and from what to what its places have of it: `may` where it can stand for them if those are near enough.
 struct Mean {
@@ -104,6 +118,7 @@ Mean onlyOf(Parts p) { return { p, float3(0), float3(0), true }; }
 // what a place covers less of counts for less. Of anything else none, but where all four are one.
 Mean meanOf<P : IPlaces>(P p, float4 q, float m) {
     const Parts first = p.place(0u);
+    if (p.one()) return onlyOf(first);
     Mean mean = { { float4(0), float4(0) }, float3(1e30), float3(0), m == 1.0 };
     bool same = true;
     [ForceUnroll] for (uint j = 0; j < 4; ++j) {

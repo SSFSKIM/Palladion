@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "palladion/daemon/jobs/build.h"
+#include "palladion/gpu/fills.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
@@ -704,8 +705,9 @@ class LinesOnTheGpu : public ::testing::Test {
     if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
-  /// The first frame, in RGB of 8 bits.
-  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, By by = By::Steps, const std::shared_ptr<Solids>& solids = nullptr) {
+  /// The first frame, in RGB of 8 bits. `on`: another device.
+  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, By by = By::Steps, const std::shared_ptr<Solids>& solids = nullptr, gpu::Device* on = nullptr) {
+    gpu::Device* const device = on ? on : LinesOnTheGpu::device;
     const bool views = by != By::Steps;
     out.assign(std::size_t(3) * s.shape.width * s.shape.height, 0);
     Drawing drawing(s);
@@ -1820,6 +1822,26 @@ Shot in_mist(U steps) {
 }
 TEST_F(LinesOnTheGpu, InMist) { EXPECT_LT(against(in_mist(1), "mist").mean, 6); }
 TEST_F(LinesOnTheGpu, InMistInMotion) { EXPECT_LT(against(in_mist(8), "mist-motion").mean, 6); }
+
+/// Nothing of a frame is what lay in memory that nobody wrote: among cards and with a glow, blurred both ways, from one view, and in mist.
+TEST_F(LinesOnTheGpu, ShowNothingThatNobodyWrote) {
+  const gpu::Fills fills;
+  PLD_GPU_OPEN(filled, fills.on(gpu::testkit::options()));
+  Shot glows = among_cards(true, 8);
+  glows.bloom = .3;
+  const Shot mist = in_mist(1), moves = crossing(false, 8);
+  for (const auto& [name, shot, by] : {std::tuple<const char*, const Shot*, By>{"two views", &glows, By::Two}, {"one view", &moves, By::One}, {"eight steps", &glows, By::Steps}, {"in mist", &mist, By::Steps}}) {
+    const gpu::FillsJudged j = fills.judge([&] {
+      std::vector<std::uint8_t> out;
+      draw(*shot, out, nullptr, by, nullptr, filled.get());
+      if (HasFatalFailure()) throw std::runtime_error("it was not drawn");
+      return std::string(out.begin(), out.end());
+    });
+    EXPECT_EQ(j.text(), "") << name;
+    std::printf("%s, %zu slots filled three ways\n", name, j.slots);
+  }
+  EXPECT_TRUE(gpu::testkit::noErrors(*filled));
+}
 
 /// Scenes that nobody chose.
 Shot any(U seed) {

@@ -1068,7 +1068,9 @@ Shape shape_of(const Density& a, const Map& m, const Sight& e, const AirPicture&
                                            : std::array<V3, 7>{V3{0, 0, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
   for (std::size_t k = 0; k < places.size(); ++k) out.at[k] = seen(places[k]);
   const double thin = std::min({length(m.x), length(m.y), one_way ? INFINITY : length(m.z)});
-  if (a.kind == Density::Kind::Ball) out.soft = .5 * thin * px({});
+  // A ball's light rises steeply at its rim: n instants that lie h of its radius apart leave up to a sixth of its light times h^1.5 there as rims
+  // of their own, two and a half codes of white at this.
+  if (a.kind == Density::Kind::Ball) out.soft = .16 * thin * px({});
   if (a.kind == Density::Kind::Halo) out.soft = a.shape[0] * thin * px({});
   if (a.kind == Density::Kind::Cone) out.soft = .5 * std::min(a.shape[0] * px({}), px({0, 0, 1})) * thin;
   if (a.kind == Density::Kind::Shaft) out.soft = std::min(a.shape[0] * length(m.x), a.shape[1] * length(m.y)) * std::min(px({}), px({0, 0, 1}));
