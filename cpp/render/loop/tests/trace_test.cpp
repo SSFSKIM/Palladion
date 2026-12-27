@@ -3282,9 +3282,29 @@ struct ShotRig {
   Rig r;
 
   static constexpr std::uint32_t kPools = 3;
-  static graph::test::ExecOptions exec(ShotRig& w, bool recycle) {
+  static constexpr std::uint64_t kGuess = 1 << 14;  // records of 64 bytes
+  static graph::test::ExecOptions exec(ShotRig& w, bool recycle, bool larger) {
     graph::test::ExecOptions o;
-    o.wrap = [&w, recycle](const std::string& id, graph::Executable& x) {
+    o.wrap = [&w, recycle, larger](const std::string& id, graph::Executable& x) {
+      if (larger && id == "standin.abuf") {
+        x.plan = [inner = x.plan](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
+          graph::Fragment f = inner(s, c);
+          f.node_capacities = true;
+          return f;
+        };
+        x.outputs = [inner = x.outputs](const graph::SizeContext& c) {
+          auto out = inner(c);
+          if (!c.learned[1]) out[0][4] = kGuess * 64;
+          return out;
+        };
+        x.judge = [inner = x.judge](std::uint32_t point, std::span<const std::span<const std::byte>> words) {
+          graph::Judgement j = inner(point, words);
+          gpu::BumpCounterWords store;
+          std::memcpy(&store, words[1].data(), sizeof store);
+          if (j.fits() && store.used < kGuess / 2) j.smaller(1, store.used);
+          return j;
+        };
+      }
       if (recycle && id == "standin.abuf")
         x.plan = [inner = x.plan](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
           graph::Fragment f = inner(s, c);
@@ -3326,10 +3346,11 @@ struct ShotRig {
     };
     return o;
   }
-  // `recycle`: the view's product is recyclable, as the engine's recycled views are.
+  // `recycle`: the view's product is recyclable, as the engine's recycled views are. `larger`: its first guess is far larger
+  // than what the view turns out to need, which a verdict says without having it drawn again (graph::Verdict::smaller).
   explicit ShotRig(bool recycle = false, gpu::DeviceOptions device = {}, const std::function<void(EngineOptions&)>& f = {},
-                   std::uint64_t maxAllocation = 0)
-      : r(0, 0, kPools, 0, {}, false, device, exec(*this, recycle), maxAllocation) {
+                   std::uint64_t maxAllocation = 0, bool larger = false)
+      : r(0, 0, kPools, 0, {}, false, device, exec(*this, recycle, larger), maxAllocation) {
     r.reopen([&](EngineOptions& o) {
       o.publishAll = false;
       o.poolThreads = kPools;
@@ -3472,6 +3493,43 @@ void steadyShotAllocatesNothing(bool recycle, std::uint64_t derived) {
 TEST(TraceLoop, ASteadyShotAllocatesNothing) { steadyShotAllocatesNothing(false, 0); }
 TEST(TraceLoop, ASteadyShotOfRecycledViewsAllocatesNothing) { steadyShotAllocatesNothing(true, 0); }
 TEST(TraceLoop, ASteadyShotAllocatesNothingUnderASmallStore) { steadyShotAllocatesNothing(false, 4 << 20); }
+
+// Two still views are stored larger than they have to be, beside one that each frame has to itself and doesn't store: the two
+// stay as they are, room or not. Then a third comes that every later frame wants too. Where there is room for all, each is drawn once, and no frame twice. Where there is not, the two that would give it are made again, once
+// each, at the size they need, and the third stays: made anew for every frame it would cost more than both.
+TEST(TraceLoop, ProductsLargerThanTheyHaveToBeMakeRoom) {
+  constexpr std::uint32_t kPositions = 32, kThird = 8, kSettled = 20;
+  std::uint64_t two = 0;  // what the store holds before the third comes
+  for (const bool room : {true, false}) {
+    SCOPED_TRACE(room ? "room for all" : "room for the two");
+    gpu::DeviceOptions device;
+    device.budgets.derived = room ? 1 << 26 : two;
+    ShotRig w(false, device, {}, 0, true);
+    w.r.gpu->decide = [](const std::vector<SubmittedSegment>&) {
+      Decision d;
+      d.used = 100, d.held = std::uint32_t(ShotRig::kGuess);
+      return d;
+    };
+    const ViewOf view = [](std::uint32_t p, std::uint32_t k) {
+      return k < 2 ? "still " + std::to_string(k) : p < kThird ? "moving " + std::to_string(p) : std::string("third");
+    };
+    std::uint32_t settled = 0, before = 0;
+    const auto sink = w.add(1, Class::Master, 3, kPositions, 3, view, kMoving, 64, [&](const Output& o) {
+      if (o.position == kThird - 3 && room) two = w.r.w.td->device().derivedBudget().used();
+      if (o.position == kThird - 4) before = w.stored(1)["standin.abuf"];  // no frame has walked that wants the third
+      if (o.position == kSettled) settled = w.draws("standin.abuf");
+    });
+    w.delivered(1, *sink, kPositions);
+    for (const ShotRig::Made& x : w.of(1)) EXPECT_FALSE(x.retry);
+    std::printf("[trace] larger products, %s: %u views drawn, %u of them by position %u\n", room ? "room" : "no room", w.draws("standin.abuf"), settled, kSettled);
+    EXPECT_EQ(before, 2u);
+    EXPECT_EQ(w.draws("standin.abuf"), settled) << "a view is made anew in every frame";
+    if (room) EXPECT_LE(settled, kThird + 4);  // the third may be drawn before anybody else is known to want it
+    const std::uint32_t stored = w.stored(1)["standin.abuf"];  // by each instance, and a frame may have been instantiated twice
+    if (room) EXPECT_EQ(stored, 3u);
+    else EXPECT_GE(stored, 5u);
+  }
+}
 
 // Two scenes of one engine: the heavy one's first frame is drawn twice, and nothing of its sizes reaches the other. An edit
 // of it, which has the name and no product of its own, starts from what was learned before the edit. When the need has
