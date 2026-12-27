@@ -1,0 +1,421 @@
+"""One closed curve on its way between the outlines of two drawings that aren't of one thing.
+
+An in-between artist keeps the silhouette simple while a thing is on its way: what is small of the first outline goes first, what is small of the second comes last,
+and in the middle there is one clean curve. So of each drawing it is told apart
+
+- its **silhouette**, without the gaps it has: one closed line round each of its pieces;
+- the **gaps**: holes, and slits that reach in from outside. A gap closes on its own place, along itself, from its far ends to where it is widest or to its mouth;
+- of the silhouette what is **large**, the line smoothed, and what is **small**, the rest: corners, notches, a flag's points.
+
+The two silhouettes are walked along together (`_together`), each place of the one going with one of the other in order and without a jump, so what only one of them has, an arm
+say, runs back along itself into the line. Then a place of the line is, at the share `r` of the way,
+
+    (1 - r) large1 + r large2 + small1 (1 -> 0 early) + small2 (0 -> 1 late)
+
+a sum of four, for every place, and nothing can open, cross over or appear. **What lies inside goes along** by mean value coordinates of the line, which say each place as a mean of
+the line's: at both ends that is where it was drawn, and in between it is within the line as it is within its own."""
+
+from __future__ import annotations
+
+import math
+from typing import NamedTuple, Sequence
+
+import numpy as np
+
+from palladion.morph.laid.outline import area, lines
+
+#: Squares each way on which the drawings are looked at.
+SQUARES = 512
+#: Gaps as narrow as this, of the drawing's size, are none in its silhouette; and what of the line is smaller than this is small.
+GAPS, SMALL = .05, .028
+#: A slit is a gap where it is so many times deeper than its mouth is wide; else the line follows it.
+DEEP = .8
+#: A piece smaller than this share of all is left where it is.
+DUST = 4e-4
+#: The places at which it is told how far a gap has closed.
+TOLD = (0.0, .25, .5, .75, 1.0)
+
+
+class Gap(NamedTuple):
+    """A gap in its own drawing's coordinates: the line round all of it, a little under what is painted beside it, and the places of a line that closes, at each of `TOLD`; None of a gap
+    in which something stands, that doesn't close from its edge: paint comes up in all of it. `hole`: its edge, of one that lies within the drawing with nothing in it."""
+
+    whole: list
+    closing: np.ndarray | None
+    hole: np.ndarray | None = None
+
+
+class Silhouette:
+    """A drawing as this looks at it. `middle`, `size`: what its coordinates are told by, here and in `Way`."""
+
+    def __init__(self, drawing, middle, size: float):
+        from scipy import ndimage
+
+        self.middle, self.size = np.asarray(middle, float), size
+        x0, y0, x1, y1 = drawing.box
+        self.cell = max(x1 - x0, y1 - y0) / (SQUARES - 24)
+        self.low = np.array([(x0 + x1) / 2, (y0 + y1) / 2]) - SQUARES / 2 * self.cell
+        self.look = drawing(self.low, self.cell, (SQUARES, SQUARES))
+        there = self.look[..., 3][self.look[..., 3] > .02]
+        self.most = float(np.quantile(there, .9)) if len(there) else 1.0
+        a = np.clip(self.look[..., 3] / self.most, 0, 1)
+        k = GAPS / 2 * (SQUARES - 24)
+        big = np.pad(a, 40)
+        near = ndimage.distance_transform_edt(big < .5) <= k
+        shut = np.maximum(np.clip(ndimage.distance_transform_edt(near) - k + .5, 0, 1), big)[40:-40, 40:-40]
+        full = ndimage.binary_fill_holes(shut > .5)
+        gaps, count = ndimage.label(full & (a <= .5))
+        out = ~full
+        keep = []
+        for i, box in enumerate(ndimage.find_objects(gaps), 1):
+            box = tuple(slice(max(0, s.start - 4), s.stop + 4) for s in box)
+            g = gaps[box] == i
+            if g.sum() < 24:
+                continue
+            mouth = ndimage.binary_dilation(g, np.ones((3, 3))) & out[box]
+            if mouth.any():
+                deep = float(ndimage.distance_transform_edt(~mouth)[g].max())
+                wide = mouth.sum() / max(1, ndimage.label(mouth, np.ones((3, 3)))[1])
+                if deep < DEEP * wide or deep < 5:
+                    continue
+            keep.append((box, g, mouth))
+            shut[box] = np.where(ndimage.binary_dilation(g, iterations=2) & full[box], np.maximum(shut[box], full[box]), shut[box])
+        kept = np.zeros_like(full)
+        for box, g, _ in keep:
+            kept[box] |= ndimage.binary_dilation(g, iterations=2)
+        field = np.where(kept, np.maximum(shut, full * 1.0), a)
+        field = np.where(ndimage.binary_erosion(ndimage.binary_fill_holes(field > .5), iterations=2), 1.0, field)
+        found = [p for p in lines(field) if area(p) > 0]
+        whole = sum(map(area, found))
+        #: The closed lines round its pieces, the largest first.
+        self.outer = [self._out(p) for p in sorted(found, key=area, reverse=True) if area(p) > max(DUST * whole, 12)]
+        self.gaps = [gap for its in keep for gap in self._gap(*its, field, a)]
+
+    def _out(self, p: np.ndarray) -> np.ndarray:
+        return self.low + (p + .5) * self.cell
+
+    def _gap(self, box, g, mouth, field, a) -> list[Gap]:
+        """How a gap closes: each place of its edge runs down its own way through the gap, all of them to one place."""
+        from scipy import ndimage
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import dijkstra
+
+        at = np.array([box[1].start, box[0].start])
+        field, a = field[box], a[box]
+        whole = lines(np.minimum(ndimage.maximum_filter(np.where(g, 1 - a, 0), 3), field))
+        room = g.copy()
+        if mouth.any():  # it closes to its widest mouth, and past the silhouette's line there
+            its, n = ndimage.label(mouth, np.ones((3, 3)))
+            widest = its == 1 + int(np.argmax(ndimage.sum_labels(mouth, its, range(1, n + 1))))
+            room |= ndimage.binary_dilation(mouth, iterations=2) & (field < .5) | mouth
+            y, x = np.nonzero(widest)
+            r = np.argmin((y - y.mean()) ** 2 + (x - x.mean()) ** 2)
+            root = y[r], x[r]
+        deep = ndimage.distance_transform_edt(np.pad(room, 1))[1:-1, 1:-1]
+        if not mouth.any():
+            root = np.unravel_index(np.argmax(deep), deep.shape)
+
+        def ways(room):
+            """How far each square is from the root through the gap, and the next one on the way there."""
+            number = np.full(room.shape, -1)
+            ys, xs = np.nonzero(room)
+            number[ys, xs] = np.arange(len(ys))
+            i, j, w = [], [], []
+            for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1), (1, 2), (2, 1), (1, -2), (2, -1)):
+                y, x = ys + dy, xs + dx
+                ok = (y < room.shape[0]) & (x < room.shape[1]) & (x >= 0)
+                ok[ok] = number[y[ok], x[ok]] >= 0
+                i.append(np.nonzero(ok)[0])
+                j.append(number[y[ok], x[ok]])
+                w.append(math.hypot(dy, dx) * (1 + 1.5 / deep[ys[ok], xs[ok]]))
+            i, j, w = map(np.concatenate, (i, j, w))
+            far, before = dijkstra(coo_matrix((w, (i, j)), (len(ys), len(ys))), directed=False, indices=number[root], return_predecessors=True)
+            return number, ys, xs, far, before
+
+        whole = [self._out(p + at) for p in whole if abs(area(p)) > 2]
+        islands, n = ndimage.label(np.pad(~room, 1, constant_values=True))
+        if any((islands == i).sum() >= 6 for i in range(1, n + 1) if i != islands[0, 0]):
+            return [Gap(whole, None)]
+        number, ys, xs, far, before = ways(room)
+        room[ys[~np.isfinite(far)], xs[~np.isfinite(far)]] = False
+        edge = np.where(room, np.where(g, 1 - a, 1.0), 0)
+        edge = np.maximum(edge, np.where(ndimage.binary_dilation(room) & (a > .02) & ~room, 1 - a, 0))
+        rings = [p for p in lines(edge) if len(p) > 6]
+        if not rings:
+            return []
+        ring = max(rings, key=lambda p: abs(area(p)))
+        ring = ring[_needed(ring, .2, 6)]
+        # each place's way, told at even shares of its length, and smoothed along the ring
+        inside = ndimage.distance_transform_edt(~room | (number < 0), return_distances=False, return_indices=True)
+        q = np.clip(np.rint(ring).astype(int), 0, np.array(room.shape)[::-1] - 1)
+        start = number[tuple(inside[:, q[:, 1], q[:, 0]])]
+        told = np.empty((len(TOLD), len(ring), 2))
+        for k, s in enumerate(start):
+            way = []
+            while s >= 0:
+                way.append(s)
+                s = before[s]
+            way = np.vstack([ring[k], np.stack([xs[way], ys[way]], 1).astype(float)])
+            if len(way) > 9:
+                way = np.vstack([way[:1], ndimage.gaussian_filter1d(way, 2.0, axis=0, mode="nearest")[1:-1], way[-1:]])
+            d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(way, axis=0), axis=1))]
+            told[:, k] = np.stack([np.interp(np.array(TOLD) * d[-1], d, way[:, c]) for c in (0, 1)], 1)
+        for i in range(1, len(TOLD) - 1):
+            told[i] = ndimage.gaussian_filter1d(told[i], 2.0, axis=0, mode="wrap")
+        hole = None
+        if not mouth.any():
+            hole = max(lines(np.where(ndimage.binary_dilation(g, iterations=2), 1 - a, 0)), key=lambda p: abs(area(p)))
+            hole = self._out(hole + at)
+        return [Gap(whole, self._out(told + at), hole)]
+
+
+def _needed(p: np.ndarray, slack: float, longest: float) -> np.ndarray:
+    """Which of a closed line's places don't lie on the line between others, and so many more that none are farther apart than `longest`."""
+    n = len(p)
+    if n < 4:
+        return np.ones(n, bool)
+    keep = np.zeros(n + 1, bool)
+    far = int(np.argmax(((p - p[0]) ** 2).sum(1)))
+    keep[[0, far, n]] = True
+    q, todo = np.vstack([p, p[:1]]), [(0, far), (far, n)]
+    while todo:
+        a, b = todo.pop()
+        if b - a < 2:
+            continue
+        d = q[b] - q[a]
+        long = math.hypot(*d)
+        x = q[a + 1:b] - q[a]
+        off = np.abs(x[:, 0] * d[1] - x[:, 1] * d[0]) / long if long > 1e-9 else np.linalg.norm(x, axis=1)
+        k = int(off.argmax())
+        if off[k] <= slack:
+            if long <= longest:
+                continue
+            k = (b - a) // 2 - 1
+        k += a + 1
+        keep[k] = True
+        todo += [(a, k), (k, b)]
+    return keep[:n]
+
+
+class _Round:
+    """A closed line told by how far along it one is, 0 to 1 and round again; and the same line smoothed."""
+
+    N = 2048
+
+    def __init__(self, line: np.ndarray, wide: float):
+        from scipy import ndimage
+
+        self.line = line
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.roll(line, -1, 0) - line, axis=1))]
+        self.long = s[-1]
+        self.s = s / s[-1]
+        even = self(np.arange(self.N) / self.N)
+        k = min(wide / self.long, .06) * self.N
+        once = ndimage.gaussian_filter1d(even, k, axis=0, mode="wrap")
+        self._large = 2 * once - ndimage.gaussian_filter1d(once, k, axis=0, mode="wrap")  # it does not shrink by being smoothed
+
+    def __call__(self, u) -> np.ndarray:
+        q = np.vstack([self.line, self.line[:1]])
+        return np.stack([np.interp(np.mod(u, 1), self.s, q[:, d]) for d in (0, 1)], 1)
+
+    def large(self, u) -> np.ndarray:
+        x = np.mod(u, 1) * self.N
+        i = np.floor(x).astype(int)
+        f = (x - i)[:, None]
+        return self._large[i % self.N] * (1 - f) + self._large[(i + 1) % self.N] * f
+
+
+#: What a pair of places costs, by how far apart they lie and how unlike the ways the lines go there; what it costs that only one of the two goes on; and how a known pair counts.
+APART, TURNED, STILL, KNOWN = 5.0, 1.0, 1.0, 30.0
+
+
+def _together(a: _Round, b: _Round, marks: Sequence[tuple[float, float]] = (), n: int = 256) -> np.ndarray:
+    """Two closed lines along together, once round: how far along each, a row for each step, both going on all the time. By the least sum of what the pairs cost."""
+    from scipy import ndimage
+
+    u = np.arange(n) / n
+    p, q = a.large(u), b.large(u)
+
+    def ways(x):
+        t = np.roll(x, -2, 0) - np.roll(x, 2, 0)
+        return t / np.maximum(np.linalg.norm(t, axis=1), 1e-12)[:, None]
+
+    e = APART * ((p[:, None] - q[None]) ** 2).sum(2) + TURNED * (1 - ways(p) @ ways(q).T)
+    for s, t in marks:  # places known to go together: near the one, only what is as near the other
+        ds, dt = (np.mod(u - x + .5, 1) - .5 for x in (s, t))
+        e += KNOWN * np.exp(-.5 * (ds / .03) ** 2)[:, None] * np.minimum(np.abs(dt)[None], .2) + KNOWN * np.exp(-.5 * (dt / .03) ** 2)[None] * np.minimum(np.abs(ds)[:, None], .2)
+    starts = np.arange(0, n, 8)
+    # for every place of the second that the first one's beginning may go with: rows are steps of the first, columns of the second
+    E = np.stack([np.pad(np.roll(e, -s, 1), ((0, 1), (0, 1)), mode="wrap") for s in starts])
+    cost = np.full((len(starts), n + 3, n + 3), np.inf)
+    cost[:, 2, 2] = E[:, 0, 0]
+    for d in range(1, 2 * n + 1):
+        i = np.arange(max(0, d - n), min(n, d) + 1)
+        j = d - i
+        c = E[:, i, j]
+        cost[:, i + 2, j + 2] = np.minimum(np.minimum(cost[:, i + 1, j + 2], cost[:, i + 2, j + 1]) + .5 * c + STILL / 4, cost[:, i + 1, j + 1] + c)
+    k = int(cost[:, -1, -1].argmin())
+    i = j = n
+    steps = [(i, j)]
+    while i or j:
+        c, w = E[k, i, j], cost[k]
+        i, j = min(((w[i + 1, j + 1] + c, i - 1, j - 1), (w[i + 1, j + 2] + .5 * c + STILL / 4, i - 1, j), (w[i + 2, j + 1] + .5 * c + STILL / 4, i, j - 1)))[1:]
+        steps.append((i, j))
+    s = np.array(steps[::-1][:-1], float) / n
+    # a way without corners: where the one stood still it goes on a little
+    m = len(s)
+    on = s - np.arange(m)[:, None] / m
+    s = ndimage.gaussian_filter1d(on, .025 * m, axis=0, mode="wrap") + np.arange(m)[:, None] / m
+    s = .88 * s + .12 * (np.arange(m)[:, None] / m)
+    return s + (0, starts[k] / n)
+
+
+class Line(NamedTuple):
+    """A closed line on its way, with those of the holes in it that both drawings have: where its places are in the first drawing and in the second, the four of which it is a sum, large
+    and small of each, and how many places each of its rings has. Told about the middles and by the sizes of the two."""
+
+    ends: tuple[np.ndarray, np.ndarray]
+    four: np.ndarray  # places x 4 x 2
+    counts: tuple = ()
+
+
+def pair(first: Silhouette, second: Silhouette, marks: Sequence[tuple] = ()) -> list[Line]:
+    """The lines on their way. Of pieces that only one of the two has each comes out of the other's line at the nearest place, or goes in there."""
+    from scipy.optimize import linear_sum_assignment
+
+    sides = [[(p - s.middle) * s.size for p in s.outer] for s in (first, second)]
+    size = math.sqrt(max(sum(map(area, x)) for x in sides))
+    rounds = [[_Round(p / size, SMALL) for p in x] for x in sides]
+    middles = [np.array([r(np.arange(64) / 64).mean(0) for r in x]) for x in rounds]
+    much = [np.array([area(r.line) for r in x]) for x in rounds]
+    far = ((middles[0][:, None] - middles[1][None]) ** 2).sum(2) + (np.sqrt(much[0])[:, None] - np.sqrt(much[1])[None]) ** 2
+    far -= 4 * ((np.arange(len(much[0])) == 0)[:, None] & (np.arange(len(much[1])) == 0)[None])  # the two largest
+    out, taken = [], (set(), set())
+    known = [((np.asarray(a) - first.middle) * first.size / size, (np.asarray(b) - second.middle) * second.size / size) for a, b in marks]
+    for i, j in zip(*linear_sum_assignment(far)):
+        a, b = rounds[0][i], rounds[1][j]
+        if i and j and min(much[0][i], much[1][j]) < .15 * max(much[0][i], much[1][j]):
+            continue
+        taken[0].add(i)
+        taken[1].add(j)
+        on = []
+        for x, y in known:
+            (s, d), (t, e) = _nearest(a, x), _nearest(b, y)
+            if max(d, e) < .25:
+                on.append((s, t))
+        out.append(_line(a, b, _together(a, b, on), size))
+    for of, (mine, its) in enumerate(zip(rounds, taken)):
+        for k, r in enumerate(mine):
+            if k in its:
+                continue
+            main = rounds[1 - of][0]
+            p = r.line[_needed(r.line, .25 / SQUARES, 9 / SQUARES)]
+            u, _ = _nearest(main, middles[of][k])
+            root = .9 * main(np.array([u]))[0] + .1 * middles[1 - of][0]
+            point = np.broadcast_to(root + 1e-4 * (p - middles[of][k]), p.shape)
+            still = np.zeros_like(p)
+            ends = (p, point) if of == 0 else (point, p)
+            out.append(Line(tuple(x * size for x in ends), np.stack([ends[0], ends[1], still, still], 1) * size, (len(p),)))
+    return _with_holes(out, first, second, size)
+
+
+def _with_holes(out: list[Line], first: Silhouette, second: Silhouette, size: float) -> list[Line]:
+    """The lines with the holes that both drawings have in one place: such a hole goes over into the other, as the outline does. They are no gaps from then on."""
+    its = []
+    for of, s in enumerate((first, second)):
+        for g in s.gaps:
+            if g.hole is None:
+                continue
+            p = (g.hole - s.middle) * s.size
+            p = p[::-1] if area(p) > 0 else p  # round the other way
+            middle = (p.min(0) + p.max(0)) / 2
+            for k, line in enumerate(out):
+                if _within(line.ends[of], middle[None])[0]:
+                    half = means(line.ends[of], middle[None], line.counts) @ line.four.reshape(-1, 8)
+                    its.append((of, g, p, k, half.reshape(4, 2)[:2].mean(0), abs(area(p))))
+                    break
+    left = [x for x in its if x[0] == 0]
+    for _, g, p, k, at, much in sorted(left, key=lambda x: -x[-1]):
+        near = [x for x in its if x[0] == 1 and x[3] == k and np.linalg.norm(x[4] - at) < .5 * math.sqrt(max(much, x[5])) and 1 / 5 < x[5] / much < 5]
+        if not near:
+            continue
+        other = min(near, key=lambda x: np.linalg.norm(x[4] - at))
+        its = [x for x in its if x is not other]
+        a, b = (_Round(q / size, SMALL) for q in (p, other[2]))
+        ring = _line(a, b, _together(a, b), size)
+        was = out[k]
+        out[k] = Line(tuple(np.vstack([x, y]) for x, y in zip(was.ends, ring.ends)), np.concatenate([was.four, ring.four]), (*was.counts, *ring.counts))
+        for s, gap in ((first, g), (second, other[1])):
+            s.gaps = [x for x in s.gaps if x is not gap]
+    return out
+
+
+def _within(line: np.ndarray, points: np.ndarray) -> np.ndarray:
+    """Which places lie in a closed line."""
+    a, z = line[None], np.roll(line, -1, 0)[None]
+    x, y = points[:, 0, None], points[:, 1, None]
+    crosses = (a[..., 1] > y) != (z[..., 1] > y)
+    with np.errstate(all="ignore"):
+        left = x < a[..., 0] + (y - a[..., 1]) * (z[..., 0] - a[..., 0]) / (z[..., 1] - a[..., 1])
+    return (crosses & left).sum(1) % 2 == 1
+
+
+def _nearest(r: _Round, p) -> tuple[float, float]:
+    u = np.arange(r.N) / r.N
+    d = np.linalg.norm(r(u) - p, axis=1)
+    k = int(d.argmin())
+    return u[k], float(d[k])
+
+
+def _line(a: _Round, b: _Round, steps: np.ndarray, size: float) -> Line:
+    """The line of the places that either of the two needs to be as it was drawn."""
+    m = len(steps)
+    v = np.arange(-m, 2 * m + 1)
+    long = np.vstack([steps - 1, steps, steps + 1, steps[:1] + 2])
+    at = [np.arange(m) + 0.0]
+    for d, r in enumerate((a, b)):
+        s = r.s[:-1][_needed(r.line, .25 / SQUARES, 9 / SQUARES)]
+        s = np.concatenate([s - 1, s, s + 1, s + 2])
+        x = np.interp(s, long[:, d], v)
+        at.append(x[(x >= 0) & (x < m)])
+    at = np.unique(np.round(np.concatenate(at), 5))
+    s, t = (np.interp(at, v, long[:, d]) for d in (0, 1))
+    p, q, large1, large2 = a(s), b(t), a.large(s), b.large(t)
+    return Line((p * size, q * size), np.stack([large1, large2, p - large1, q - large2], 1) * size, (len(p),))
+
+
+def means(line: np.ndarray, points: np.ndarray, counts: Sequence[int] = ()) -> np.ndarray:
+    """Mean value coordinates: each point as a mean of the places of a closed line, a row for each. On the line it is what lies between two neighbours. `counts`: how many places
+    each ring has, where it is several, a hole's going round the other way."""
+    line, points = np.asarray(line, float), np.asarray(points, float).reshape(-1, 2)
+    n = len(line)
+    out, near = np.empty((len(points), n)), 1e-14 * np.ptp(line, 0).max() ** 2
+    after = np.arange(1, n + 1)
+    last = np.cumsum(counts or [n]) - 1
+    after[last] = np.r_[0, last[:-1] + 1]
+    before = np.argsort(after)
+    d = line[after] - line
+    long = np.maximum((d ** 2).sum(1), 1e-300)
+    few = max(16, 60000 // n)
+    for at in range(0, len(points), few):
+        x = points[at:at + few]
+        sx, sy = line[:, 0] - x[:, 0, None], line[:, 1] - x[:, 1, None]
+        r = np.sqrt(sx * sx + sy * sy)
+        tx, ty, t = sx[:, after], sy[:, after], r[:, after]
+        with np.errstate(all="ignore"):
+            half = (sx * ty - sy * tx) / (r * t + sx * tx + sy * ty)  # the tangent of half the angle under which each side is seen
+            w = (half + half[:, before]) / r
+            w /= w.sum(1)[:, None]
+        # on the line itself
+        u = np.clip(-(sx * d[:, 0] + sy * d[:, 1]) / long, 0, 1)
+        off = (sx + u * d[:, 0]) ** 2 + (sy + u * d[:, 1]) ** 2
+        k, i = off.argmin(1), np.arange(len(x))
+        on = (off[i, k] < near) | ~np.isfinite(w).all(1)
+        w[on] = 0
+        w[i[on], k[on]] = 1 - u[i[on], k[on]]
+        w[i[on], after[k[on]]] += u[i[on], k[on]]
+        out[at:at + few] = w
+    return out
+
+
+__all__ = ["Gap", "Line", "Silhouette", "means", "pair"]

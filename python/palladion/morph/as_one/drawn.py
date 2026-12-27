@@ -237,6 +237,52 @@ class Drawn:
         return out
 
 
+def copied(p: Piece, line: Callable, rest: N.RestMesh | None, grows, clips: bool = False) -> N.Node | None:
+    """What a piece draws, bent: `line(piece, whether it is a clip or in one)` what has become of its parts, "fill" its outline, "stroke" that of a wide stroke, and none where it draws
+    nothing; `rest` the net its paints lie on, in the drawing's coordinates, and `grows` how much larger all of it is."""
+    kids = [k for x in p.kids if (k := copied(x, line, rest, grows, clips)) is not None]
+    its = {} if p.line is None or not len(p.points) else line(p, clips)
+    if not its and not kids:
+        return None
+    node = p.node
+
+    def painted(g, part: str, of: str) -> None:
+        v = p.value(f"{of}_color")
+        setattr(g, f"{part}_color", v)
+        setattr(g, f"{part}_opacity", p.value(f"{of}_opacity")[0])
+        if (use := getattr(node, f"{of}_paint")) is not None:
+            paint = use.node.copy()
+            g.add(paint)
+            g.rest = rest
+            setattr(g, f"{part}_paint", N.PaintUse(paint, p.place(use), "rest"))
+
+    if "fill" in its:
+        g = its["fill"]
+        for k in ("fill_rule", "join", "cap", "miter_limit", "dash"):
+            setattr(g, k, getattr(node, k))
+        painted(g, "fill", "fill")
+        if "stroke" in its:
+            g.stroke_width, g.stroke_opacity = 0.0, 0.0
+            fill, stroke = g, its["stroke"]
+            painted(stroke, "fill", "stroke")
+            stroke.stroke_width, stroke.stroke_opacity = 0.0, 0.0
+            g = N.Group(type_name=node.type_name)
+            g.add(*([fill] if p.value("fill_opacity")[0] or node.fill_paint is not None else []), stroke)
+        else:
+            painted(g, "stroke", "stroke")
+            g.stroke_width = p.wide * grows
+    else:
+        g = N.Group(type_name=node.type_name)
+    g.isolate, g.blend, g.mask_kind = node.isolate, node.blend, node.mask_kind
+    g.opacity, g.layer_opacity = p.value("opacity")[0], p.value("layer_opacity")[0]
+    for x, what in ((p.clip, fb.Part.Clip), (p.mask, fb.Part.Mask)):
+        if x is not None and (m := copied(x, line, rest, grows, True)) is not None:
+            m.group_part = what
+            g.add(m)
+    g.add(*kids)
+    return g
+
+
 def base(node, prop: str) -> tuple:
     v = node.base(prop)
     return v if isinstance(v, tuple) else (v,)

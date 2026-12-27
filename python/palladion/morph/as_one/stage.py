@@ -27,7 +27,7 @@ from palladion.morph import laid as L
 from palladion.rig.bend import bendables, widths_cut
 from palladion.rig.net import net
 
-from .drawn import Drawn, Piece
+from .drawn import Drawn, Piece, copied
 
 V = fb.PathVerb
 #: The shares of the way at which it is told; a smooth curve goes through them.
@@ -498,39 +498,16 @@ class _Side:
                 into.add(made)
 
     def _made(self, p: Piece, part, rest) -> N.Node | None:
-        kids = [k for x in p.kids if (k := self._made(x, part, rest)) is not None]
-        shape = self.shapes.get(id(p))
-        if shape is not None and part is not None and ((p.points.min(0) - p.wide / 2 > part[1]).any() or (p.points.max(0) + p.wide / 2 < part[0]).any()):
-            shape = None
-        if shape is None and not kids:
-            return None
-        node = p.node
-        if shape is None:
-            g = N.Group(type_name=node.type_name)
-        else:
+        def line(p: Piece, clips: bool):
+            shape = self.shapes.get(id(p))
+            if shape is None or part is not None and not clips and (
+                    (p.points.min(0) - p.wide / 2 > part[1]).any() or (p.points.max(0) + p.wide / 2 < part[0]).any()):
+                return {}
             weights, moves = (shape.weights, values(self.goes)) if part is None else (part[2](shape.weights), part[3])
             widths = None if p.line.widths is None else widths_cut(p.line.verbs, p.points, p.line.widths, shape)
-            g = N.LinearPath(shape.verbs, moving(weights.astype(np.float32), moves), pieces=shape.pieces, widths=widths, type_name=node.type_name)
-            for k in ("fill_rule", "join", "cap", "miter_limit", "dash"):
-                setattr(g, k, getattr(node, k))
-            for prop in ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity"):
-                v = p.value(prop)
-                setattr(g, prop, v if len(v) > 1 else v[0])
-            g.stroke_width = p.wide * self.grows
-            for name in ("fill_paint", "stroke_paint"):
-                if (use := getattr(node, name)) is not None:
-                    paint = use.node.copy()
-                    g.add(paint)
-                    g.rest = rest
-                    setattr(g, name, N.PaintUse(paint, p.place(use), "rest"))
-        g.isolate, g.blend, g.mask_kind = node.isolate, node.blend, node.mask_kind
-        g.opacity, g.layer_opacity = p.value("opacity")[0], p.value("layer_opacity")[0]
-        for x, what in ((p.clip, fb.Part.Clip), (p.mask, fb.Part.Mask)):
-            if x is not None and (m := self._made(x, None if part is None else (np.full(2, -1e18), np.full(2, 1e18), *part[2:]), rest)) is not None:
-                m.group_part = what
-                g.add(m)
-        g.add(*kids)
-        return g
+            return {"fill": N.LinearPath(shape.verbs, moving(weights.astype(np.float32), moves), pieces=shape.pieces, widths=widths, type_name=p.node.type_name)}
+
+        return copied(p, line, rest, self.grows)
 
 
 def _polygon(weights: list, moves, name: str) -> N.LinearPath:
