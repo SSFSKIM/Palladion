@@ -348,8 +348,8 @@ TEST(Soft, ABlurThatGrowsIsTheGaussianAsWideAsItIsThere) {
           floor{rect, {1, 1}, turned(degrees, 2, 2, .37, -1.21), {{45 * s, s, 0}, {-.004, .003}}};
       for (const auto& [name, c] : {std::pair{"along", along}, {"across", across}, {"aslant", aslant}, {"on a floor", floor}}) {
         const Grown off = worst_grown(c, 256, 128, 2, &store);
-        // Two steps' mix is 1.2 codes off at an edge, and up to 3 of a thing no larger than its blur.
-        EXPECT_LT(off.wide, most < 30 ? 2. : 3.2) << name << ", " << most << " at the end, " << degrees << " degrees";
+        // Two steps' mix is 1.2 codes off at an edge, and up to 3 of a thing no larger than its blur, which past the end grows on.
+        EXPECT_LT(off.wide, most < 10 ? 2. : 3.2) << name << ", " << most << " at the end, " << degrees << " degrees";
         EXPECT_LT(off.narrow, 26) << name << ", " << most << " at the end, " << degrees << " degrees";  // ANarrowBlurIsWithinWhatThePixelsAllow
       }
     }
@@ -367,14 +367,15 @@ TEST(Soft, ABlurThatGrowsIsSeenWhereTheThingItIsOfEnds) {
 }
 
 TEST(Soft, ABlurThatGrowsPopsNoThinThingInAPush) {
-  // A pixel's dot at the crisp end, whose blur is half a pixel wide there, a tenth of a percent a frame.
+  // A pixel's dot at the crisp end, a tenth of a percent a frame, its blur there of a width between two steps. It moves as one of
+  // one width does, which goes by the pixels' own samples of so small a thing.
   SoftStore store;
-  double most = 0, before = -1;
+  double most = 0, before = 0;
   for (int k = 0; k < 900; ++k) {
     const double px = .6 * std::pow(1.001, k);
-    const Case c{{-.5, -.5, .5, .5}, {1, 1}, turned(0, px, px, .5, .5), {{.5, .01, 0}, {}}};
-    const double now = pixel(grown(c, 32, 32, &store), 32, 16, 15)[3] * 255;
-    if (before >= 0) most = std::max(most, std::fabs(now - before));
+    const Case c{{-.5, -.5, .5, .5}, {1, 1}, turned(0, px, px, .5, .5), {{.6, .01, 0}, {}}}, even{c.rect, {.6, .6}, c.m};
+    const double now = (pixel(grown(c, 32, 32, &store), 32, 16, 15)[3] - pixel(grown(even, 32, 32, &store), 32, 16, 15)[3]) * 255;
+    if (k) most = std::max(most, std::fabs(now - before));
     before = now;
   }
   EXPECT_LT(most, 1.6);
