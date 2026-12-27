@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include "palladion/eval/tables.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/lines.h"
 #include "table_build.h"
 
@@ -22,8 +23,16 @@ TEST(ViewLinesOfCopies, CopiesThatSayNothingOfARowAreStillPlaced) {
   S::NodeKindUnion k;
   k.Set(std::move(c));
   const auto copies = p.add(std::move(k), 0, "Copies");
+  const auto more = p.table(5);
+  p.constants(more, "spare", Kind::Number, 1, {0, 1, 2, 3, 4});
+  S::CopiesT c2;
+  c2.table = more;
+  S::NodeKindUnion k2;
+  k2.Set(std::move(c2));
+  const auto others = p.add(std::move(k2), 0, "Copies");
   p.camera();
   p.mesh(copies);
+  p.mesh(others);
   const auto built = eval::test::build(p);
   ASSERT_TRUE(built);
   const ir::Container& container = *built->container;
@@ -54,15 +63,24 @@ TEST(ViewLinesOfCopies, CopiesThatSayNothingOfARowAreStillPlaced) {
   ASSERT_TRUE(copied->places->ask->plan.wanted.empty());
   line.copied = copied;
   world->lines.push_back(line);
+  auto second = std::make_shared<scene::Copied>(*copied);
+  second->places = work(tables->placing(*container.package()->composition()->nodes()->Get(others)->kind_as_Copies(), 2));
+  line.copied = second;
+  world->lines.push_back(line);
 
   const auto lines = ViewLines::of(scene::FrameDescription{view, world}, 64, 36, 0);
   ASSERT_TRUE(lines);
-  ASSERT_EQ(lines->draws.size(), 1u);
+  ASSERT_EQ(lines->draws.size(), 2u);
   const ViewLines::Draw& draw = lines->draws[0];
   ASSERT_NE(draw.copies, UINT32_MAX);
   EXPECT_EQ(lines->works.at(draw.copies)->hash, copied->places->hash);
   EXPECT_EQ(draw.draw.count, 12u);
-  EXPECT_EQ(lines->head.points, 12u);
+  EXPECT_EQ(lines->head.points, 32u);
+  // Nothing of either table's rows is wanted: their number alone tells the two works apart.
+  EXPECT_NE(copied->places->hash, second->places->hash);
+  ASSERT_NE(lines->draws[1].copies, UINT32_MAX);
+  EXPECT_EQ(lines->draws[1].draw.count, 20u);
+  EXPECT_EQ(rows::layout_of(*lines->works.at(lines->draws[1].copies)).rows, 5u);
   EXPECT_EQ(draw.draw.child, 1u);
   EXPECT_EQ(lines->places.at(0).below[0][3], 5.f);
 }

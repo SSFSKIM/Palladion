@@ -13,7 +13,7 @@ pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/edge_step.cpp src/s
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
 # What a frame's Lines are made of when copied, on the processor.
-pld_test(pld_view3d_lines_of_copies_test SOURCES tests/lines_of_copies_test.cpp DEPS pld_view3d pld_ir_build pld_eval_testing)
+pld_test(pld_view3d_lines_of_copies_test SOURCES tests/lines_of_copies_test.cpp DEPS pld_view3d pld_rows pld_ir_build pld_eval_testing)
 target_include_directories(pld_view3d_lines_of_copies_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 
 # A coat, a sheen and a gloss drawn out over lit surfaces (layers.h).
