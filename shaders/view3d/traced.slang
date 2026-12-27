@@ -185,8 +185,11 @@ float arriving(Lamp l, uint lamp, Met m, LampWay to, Path path) {
 
 // How a surface sends a lamp's light on to a path. What the path meets after a surface that sends light far apart is taken as rougher than
 // it is, for that light alone and less so with each sample: that a polished thing throws a small lamp's light on what stands about it is
-// found by few paths otherwise, and stands as a dot for each. It leaves out how sharp such light is, never how much of it there is.
-static const float kSoftest = .35;  // the first sample's lobe is that wide, after a matte surface
+// found by few paths otherwise, and stands as a dot for each. A lobe so wide gathers the light from all of the thing that faces within it.
+// Of a bent thing (a tube, a ball) that is a small part, which looks the same from the place that is lit, so it is as much light. On a flat
+// one it would be all of a wall, and the bright shape that a box throws on the floor would be smeared over it: that one is left sharp.
+static const float kSoftest = .35;  // the first sample's lobe is that wide at most, after a matte surface
+static const float kSeenAs = .1;    // and no wider than what faces within it is seen, from the place that is lit
 struct Shape {
     Scattering s;
     Lobe lobe;
@@ -366,7 +369,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     Lamp* lamps = (Lamp*)(MET_WORDS + now->lamps);
     const LobeTableAt table = { (uint4*)(MET_WORDS + f->lobes) };
     const Lobe lobe = lobeOf(m.s, table);
-    const float least = min(w.spread, kSoftest) * pow(1.0 + float(w.path.numbers.index) / 16.0, -1.0 / 6.0);
+    const float least = min(min(w.spread, kSoftest), kSeenAs * m.bent * h.far) * pow(1.0 + float(w.path.numbers.index) / 16.0, -1.0 / 6.0);
     const uint2 mine = f->reach != 0u ? lampsThatLight(MET_WORDS + f->reach, h.draw) : uint2(~0u);
     const Ways ways = waysOf(m.s, lobe);
     const uint at = kSteps + kEachStep * w.step;
