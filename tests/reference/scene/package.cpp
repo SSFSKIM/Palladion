@@ -1208,7 +1208,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           const schema::Inside& inside = *nodes.Get(surface.inside())->kind_as_Inside();
           bool way = false;
           if (inside.shader() != 0xFFFFFFFFu) try {
-              way = Shaders{*package.package(), then, package, kept_->shaders, kept_->images, out.shaders, choices.threads}.gives_way(inside.shader());
+              way = Shaders{*package.package(), then, now.nodes, package, kept_->shaders, kept_->images, out.shaders, choices.threads}.gives_way(inside.shader());
             } catch (const Refused& e) {
               not_drawn(e.what());
             }
@@ -1241,7 +1241,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;
         if (surface.shader() != UINT32_MAX) {
           try {
-            Shaders shaders{*package.package(), then, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
+            Shaders shaders{*package.package(), then, now.nodes, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
             const schema::Shader& shader = shaders.shader(surface.shader());
             reads = shaders.built(shader).reads(), body.looks_at_base = reads & eval::kUsesBase;
             if (shader.point() == schema::ShaderPoint::Matter) {
@@ -1287,7 +1287,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             if (inside.shader() != 0xFFFFFFFFu) {
               const bool by_image = std::any_of(body.images.begin(), body.images.end(), [](const SurfaceImage& of) { return of.kind == SurfaceImage::Kind::Emission; });
               try {
-                Shaders shaders{*package.package(), then, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
+                Shaders shaders{*package.package(), then, now.nodes, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
                 asks_depth = asks_depth || shaders.asks_depth(inside.shader());
                 body.matter = shaders.made_of(
                     inside.shader(), {.rest = body.rest, .light = light ? *light : by_image || body.written ? Vec{} : body.emission, .metalness = body.metalness, .roughness = body.roughness});
@@ -1725,7 +1725,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     std::span<const eval::NodeFacts> facts = kept_->facts;
     std::optional<GridsMade> grids;
     if (reads_made) try {
-        Shaders shaders{*package.package(), now.nodes, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
+        Shaders shaders{*package.package(), now.nodes, now.nodes, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
         grids.emplace(*kept_->graph, outputs, *package.package(), [&](std::uint32_t field, std::uint32_t column) { return shaders.made_numbers(field, column); });
         graph = &grids->graph, facts = grids->facts, outputs = grids->outputs, made = grids->read;
       } catch (const Refused& e) {

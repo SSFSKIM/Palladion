@@ -310,7 +310,7 @@ def test_a_set_beside_the_scene(tmp_path):
     shows.set_fill("#ffffff", opacity=1).stretch_to_fit_width(128 / 9).stretch_to_fit_height(8)
     image = ImagePaint(None, footage=view)
     shows.node.fill_paint = PaintUse(image, None, "box")
-    run, picture, _ = draw(tmp_path, sheet(), sky(), camera(), beside, Mobject(view), Mobject(image), shows, options=options)
+    run, picture, _ = draw(tmp_path, sheet(), sky(), camera(), beside, Mobject(view), Mobject(image), shows, options=options, size=WIDE)
     assert run.returncode == 0, run.stderr
     assert np.allclose(picture, encoded(.5 * (1 / np.pi + far)), atol=6e-3)
 
@@ -321,10 +321,9 @@ def test_footage_on_a_surface(tmp_path, monkeypatch):
     from palladion import Box, VideoPaint
 
     monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
-    made = tmp_path / "home" / "two.mp4"
+    made = tmp_path / "home" / "one.mkv"
     made.parent.mkdir()
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x4080c0:s=64x64:r=2:d=1", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-qp", "0",
-                    "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", made], check=True)
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x4080c0:s=64x64:r=2:d=1", "-vf", "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv,format=yuv420p", "-c:v", "ffv1", made], check=True)
     floor = Box(18, 18, .2, color=VideoPaint(str(made))).shift((0, 0, -.1))
     run, picture, _ = draw(tmp_path, floor, sun(), camera(), options=("--surface", "matte"))
     assert run.returncode == 0, run.stderr
@@ -1079,6 +1078,34 @@ P.run(scene)
     x = np.arange(4096) / 1024 + 1 / 2048  # of four metres, a pixel 256 of them
     tent = np.mean([1 - np.abs(1 - 2 * ((x + d) % 1)) for d in (np.arange(256) + .5) / 1024 - .125], axis=0)
     assert np.allclose(picture[:, 16:], encoded(tent.reshape(16, 256).mean(1)), atol=3e-3), picture[2]
+
+
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
+def test_a_surfaces_shader_has_the_numbers_of_the_instant(tmp_path):
+    # Though the shutter's opening holds all else: a level that rises from 0 to a quarter while it is open shows the mean of that.
+    (tmp_path / "look.slang").write_text("""
+import palladion.shader;
+struct Level : IPaintedSurface {
+    struct Params { float much; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(float3(p.much)); }
+};
+""")
+    package = built(tmp_path, """
+import palladion as P
+x = P.ValueTracker(0)
+scene = P.Scene(fps=4, background="#000000")
+scene.camera.finish = None
+scene.add(P.Box(9, 9, .1, material=P.ShaderMaterial("look.slang", "Level", much=x.value)))
+scene.play(x.animate.set_value(1), run_time=1, rate_func=P.linear)
+P.run(scene)
+""")
+    out = tmp_path / "out"
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--shutter", "exact", "--held", "--size", "16x9", "--threads", "2", "--out", out, "--look", "none", "--unchecked"], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    picture = np.fromfile(out / "picture.f32", "<f4").reshape(9, 16, 3)
+    assert np.allclose(picture[4, 8], encoded(.125), atol=2e-3), picture[4, 8]
 
 
 @pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")

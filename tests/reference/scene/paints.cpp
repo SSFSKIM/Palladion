@@ -55,7 +55,7 @@ ShaderPaints::ShaderPaints(int threads) {
     std::shared_ptr<const Asked>& at = of.paints[shader];
     if (!at) {
       Reading::Shaders told;
-      Shaders shaders{*package.package(), of.now->nodes, package, of.kept, of.images, told, threads};
+      Shaders shaders{*package.package(), of.now->nodes, of.now->nodes, package, of.kept, of.images, told, threads};
       const schema::Shader& s = shaders.shader(shader);
       if (s.point() != schema::ShaderPoint::Paint) throw Refused("a shape painted by a shader of another kind");
       const Code& code = shaders.code(shader);

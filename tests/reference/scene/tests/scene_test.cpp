@@ -598,8 +598,8 @@ TEST(ExactScene, AStackOfGlass) {
   for (const std::uint32_t card : {0u, 2u})
     for (const double deeper : {1.4e-7, 1.65e-7}) {
       w.bodies = {pane(0.01, under, 1)}, w.bodies[0].node = 1;
-      w.cards = {{.name = "card", .node = card, .sheet = std::make_shared<Halves>(Paint{over * 0.5, 0.5}, Paint{over * 0.5, 0.5}), .box = {-9, -9, 9, 9}, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0.01 - deeper}}, .display_referred = true}};
-      expect_code(one_code(w), deeper < 1.5e-7 ? over * 0.5 + under * 0.5 : under, "a card a hair deeper, " + std::to_string(card));
+      w.cards = {{.name = "card", .node = card, .sheet = std::make_shared<Halves>(Paint{over, 1}, Paint{over, 1}), .box = {-9, -9, 9, 9}, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0.01 - deeper}}, .display_referred = true}};
+      expect_code(one_code(w), deeper < 1.5e-7 ? over : under, "a card a hair deeper, " + std::to_string(card));
     }
   w.cards.clear();
   // One-sided, seen from behind: not there.
