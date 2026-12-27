@@ -143,7 +143,7 @@ def test_what_is_said_is_asked_and_what_the_chain_words_is_not(scene, monkeypatc
     three = P.Scene().thing("a", "a cup", height=.1, limits={"triangles": 20_000})
     asked = [[s.request["asked"]["words"] for s in [*x.steps, x]] for x in (one, two, three)]
     assert asked[0] == asked[1]
-    assert asked[0][:2] == asked[2][:2] and asked[0][2] != asked[2][2]  # a new limit buys nothing
+    assert asked[0][:-1] == asked[2][:-1] and asked[0][-1] != asked[2][-1]  # a new limit buys nothing
 
 
 def test_an_origin_said_by_a_word_is_that_whatever_the_thing_is_called(scene):
