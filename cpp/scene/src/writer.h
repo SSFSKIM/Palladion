@@ -493,6 +493,8 @@ class Writer {
   /// step is taken.
   void tier1_first();
   std::shared_ptr<const Scene3> tier1();
+  /// Hands the light of small solids that shine to soft balls in the air, by how small each is seen in the middle of the frame.
+  void small_lamps();
   std::optional<Draw3> draw3d(const Scene& sc, std::uint32_t i);
   /// Whether frames share part x of the 3D objects: nothing of it changes from this one's opening to its last step (D21).
   bool shares_run3(std::uint32_t x) const;
@@ -677,6 +679,7 @@ class Writer {
   std::vector<Lines3> lines3_;  // parallel to scene3_'s lines
   bool cards_finite_ = true;
   std::vector<CameraStep> camera_steps_;
+  std::vector<eval::Mat4> eyes_;  // the camera's own transforms, as many
   std::vector<Cutter> cutters3_;
   bool shows3_ = false;  // a 3D draw, a card, a density or lines
   float exposure_ = 0;

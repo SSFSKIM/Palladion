@@ -585,6 +585,7 @@ void Writer::sections_at(const Scene& sc) {
       sky3_.push_back({reach, {eye[12], eye[13], eye[14]}});
     }
     camera_steps_.push_back(step);
+    eyes_.push_back(world(at(sc, cam), Reader::W9));
     light_->add(sc.time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
                 [&](std::uint32_t i) -> const eval::Mat4& { return world(at(sc, i), Reader::W9); });
     for (std::size_t c = 0; c < o_.cutters.size(); ++c) {
@@ -3673,7 +3674,7 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
 // -- Tier 1 (Realizer::tier1, draw3d, in_card_frame, card) --------------------------------------------
 
 bool Writer::shares_run3(std::uint32_t x) const {
-  if (ctx_.held3.empty()) return false;
+  if (ctx_.held3.empty() || o_.shining_parts[x]) return false;
   std::int64_t from = 0, to = 0;
   return ctx_.held3[x].covers(ctx_.opens, times_.back()) || o_.parts3.holds(x, ctx_.opens, times_.back(), from, to);
 }
@@ -3886,7 +3887,7 @@ void Writer::tier1_first() {
   for (Density& a : scene3_->densities) a.pose.clear();
   for (Lines3& l : lines3_) l.places = {e_.rows, prep(l.node).space_lines->places};
   for (Lines& l : scene3_->lines) l.pose.clear(), l.part.clear();
-  camera_steps_.clear();
+  camera_steps_.clear(), eyes_.clear();
   cutters3_.assign(o_.cutters.size(), {});
   for (std::size_t c = 0; c < cutters3_.size(); ++c) cutters3_[c].shape = prep(o_.cutters[c]).cutter;
   sky3_.clear();
@@ -3915,6 +3916,80 @@ bool shows_light(const Scene3& s) {
 }
 
 }  // namespace
+
+// A solid of one to four pixels is found by some of the raster's samples and not by others, so its light changes from frame to
+// frame as it moves, by a quarter to a twentieth, and its glow and its veil with it. A soft ball in the air holds still at any
+// size (view3d/src/air.cpp). So from 6 of 1080 parts of the frame's height across down to 4 the solid's light goes over to one,
+// as much as its outline sends, right before it. The solid stays where it is, dark, and hides what it hid.
+void Writer::small_lamps() {
+  constexpr double kNone = 6, kAll = 4;
+  // A lamp's light is only seen beside it where the finish spreads it; without one the solid is steadier, and smaller.
+  const double spread = finish_ ? 20 * std::max({double(finish_->bloom), double(finish_->halation), .3 * double(finish_->glare)}) : 0;
+  if (!(spread > 0) || !shows3_ || own3_.empty() || std::ranges::none_of(own3_, [&](std::uint32_t i) { return o_.shining[i] > 0; })) return;
+  using V = std::array<double, 3>;
+  const auto dot = [](const V& a, const V& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  const auto smooth = [](double x) { x = std::clamp(x, 0., 1.); return x * x * (3 - 2 * x); };
+  const std::size_t m = scenes_.size(), n = own3_.size(), middle = m / 2;
+  std::size_t at = 0;
+  for (Run& r : runs3_) {
+    if (r.shared) continue;
+    for (Draw3& d : r.draws) {
+      const std::size_t j = at++;
+      const std::uint32_t i = own3_[j];
+      const auto& light = d.material.emission;
+      const double most = std::max({light[0], light[1], light[2]});
+      if (!(o_.shining[i] > 0) || d.translucent || !d.cut_by.empty() || !(most > 1)) continue;
+      const eval::Bounds& box = node(*scenes_[middle], i).local_bounds;
+      if (box.empty()) continue;
+      // Its ellipsoid at a step: the middle, seen from the eye, and the half axes; then the ball that stands for it.
+      double across = 0;  // of 1080 parts of the frame's height, in the middle of the frame
+      std::vector<Pose> poses(m);
+      for (std::size_t s = 0; s < m; ++s) {
+        const Pose& p = poses3_[s * n + j];
+        const eval::Mat4& eye = eyes_[s];
+        const CameraStep& camera = camera_steps_[s];
+        const auto column = [&](std::size_t c) { return V{p.turn[4 * c], p.turn[4 * c + 1], p.turn[4 * c + 2]}; };
+        V half[3], place = p.at;
+        for (std::size_t c = 0; c < 3; ++c) {
+          const V along = column(c);
+          const double by = .5 * (box.max[c] - box.min[c]), to = .5 * (box.max[c] + box.min[c]);
+          for (std::size_t x = 0; x < 3; ++x) half[c][x] = by * along[x], place[x] += to * along[x];
+        }
+        const V back{eye[8], eye[9], eye[10]};
+        const bool perspective = camera.projection == S::Projection::Perspective;
+        V to = perspective ? V{place[0] - eye[12], place[1] - eye[13], place[2] - eye[14]} : V{-back[0], -back[1], -back[2]};
+        const double far = std::sqrt(dot(to, to));
+        if (!(far > 0) || !std::isfinite(far)) { poses.clear(); break; }
+        for (double& x : to) x /= far;
+        const auto cross = [](const V& a, const V& b) { return V{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+        const double outline = std::sqrt(std::pow(dot(to, cross(half[0], half[1])), 2) + std::pow(dot(to, cross(half[1], half[2])), 2) + std::pow(dot(to, cross(half[2], half[0])), 2));  // over pi
+        const double deep = std::sqrt(std::pow(dot(to, half[0]), 2) + std::pow(dot(to, half[1]), 2) + std::pow(dot(to, half[2]), 2));
+        if (perspective && far <= 2 * deep) { poses.clear(); break; }
+        if (s == middle) across = 1080 * std::sqrt(outline) / (perspective ? far * std::tan(.5 * double(camera.vertical_fov)) : .5 * double(camera.ortho_height));
+        // As wide as it but thin, and as near as its front.
+        constexpr double kWide = 1.3, kThin = .05;
+        const double nearer = 1.05 * deep, by = kWide * (perspective ? (far - nearer) / far : 1);
+        Pose& ball = poses[s];
+        ball = p;
+        for (std::size_t c = 0; c < 3; ++c) {
+          const double along = dot(half[c], to);
+          for (std::size_t x = 0; x < 3; ++x) ball.turn[4 * c + x] = f32(by * (half[c][x] - (1 - kThin) * along * to[x]));
+          ball.at[c] = place[c] - nearer * to[c];
+        }
+      }
+      if (poses.empty() || !(across > 0)) continue;
+      const double share = smooth((kNone - across) / (kNone - kAll)) * smooth((most - 1) / 2) * smooth(spread);
+      if (!(share > 0)) continue;
+      Density a;
+      a.kind = Density::Kind::Ball, a.domain = d.domain, a.entity = d.entity;
+      a.color = light;
+      a.amount = f32(share * o_.shining[i] / (1.3 * 1.3 * (2. / 7)));  // a ball's light is 2/7 of its middle's over its whole outline
+      a.pose = std::move(poses);
+      for (float& v : d.material.emission) v = f32(v * (1 - share));
+      scene3_->densities.push_back(std::move(a));
+    }
+  }
+}
 
 std::shared_ptr<const Scene3> Writer::tier1() {
   Scene3& t = *scene3_;
@@ -3954,6 +4029,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       if (r.shared) drawn_.insert(drawn_.end(), r.shown->drawn.begin(), r.shown->drawn.end());
       else for (std::size_t k = 0; k < r.draws.size(); ++k, ++j) drawn_.push_back({own3_[j], boxes3_[j]});
   }
+  small_lamps();
   auto closed = closed3_.begin();
   for (Run& r : runs3_) {
     if (r.shared) {
