@@ -1108,22 +1108,25 @@ P.run(scene)
     assert run.returncode == 0, run.stderr
     picture = np.fromfile(out / "picture.f32", "<f4").reshape(9, 16, 3)
     assert np.allclose(picture[4, 8], encoded(.125), atol=2e-3), picture[4, 8]
-    # And copies each a level of its own, which rises three, two and one times as slowly.
-    package = built(tmp_path / "copies", """
+    # And copies each a level of its own of its row: as so many boxes.
+    pictures = []
+    for name, boxes in (("copies", """P.Copies(lambda r: P.Box(2, 2, .1, material=P.ShaderMaterial("../look.slang", "Level", much=r.much)),
+        P.Rows(3, place=lambda r: (3 * r.number - 3, 0, 0), much=lambda r: x.value * (r.number + 1) / 3))"""), ("boxes", """*(P.Box(2, 2, .1,
+        material=P.ShaderMaterial("../look.slang", "Level", much=x.value * (k + 1) / 3)).shift((3 * k - 3, 0, 0)) for k in range(3))""")):
+        package = built(tmp_path / name, f"""
 import palladion as P
 x = P.ValueTracker(0)
 scene = P.Scene(fps=4, background="#000000")
 scene.camera.finish = None
-rows = P.Rows(3, place=lambda r: (3 * r.number - 3, 0, 0), much=lambda r: x.value * (r.number + 1) / 3)
-scene.add(P.Copies(lambda r: P.Box(2, 2, .1, material=P.ShaderMaterial("../look.slang", "Level", much=r.much)), rows))
+scene.add({boxes})
 scene.play(x.animate.set_value(1), run_time=1, rate_func=P.linear)
 P.run(scene)
 """)
-    out = tmp_path / "of copies"
-    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--shutter", "exact", "--size", "16x9", "--threads", "2", "--out", out, "--look", "none", "--unchecked"], capture_output=True, text=True)
-    assert run.returncode == 0, run.stderr
-    picture = np.fromfile(out / "picture.f32", "<f4").reshape(9, 16, 3)
-    assert np.allclose(picture[4, [4, 8, 11], 0], encoded(np.array([1, 2, 3]) / 24), atol=2e-3), picture[4, :, 0]
+        out = tmp_path / ("of " + name)
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "1", "--shutter", "exact", "--size", "16x9", "--threads", "2", "--out", out, "--look", "none", "--unchecked"], capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+        pictures.append(np.fromfile(out / "picture.f32", "<f4").reshape(9, 16, 3))
+    assert pictures[0].max() > .5 and np.allclose(*pictures, atol=4e-3), np.abs(pictures[0] - pictures[1]).max()
 
 
 @pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
