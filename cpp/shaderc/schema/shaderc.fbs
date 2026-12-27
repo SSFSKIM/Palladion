@@ -1,5 +1,5 @@
-// What the engine and its shader compiler say to each other (cpp/shaderc). Both are of one build, so nothing here is kept
-// or versioned: the first message names the build. The enums' values are those of the IR's (cpp/ir/schema/package.fbs).
+// What the engine and its shader compiler say to each other (cpp/shaderc). Both are of one build, so nothing here is versioned: the
+// first message names the build. Answers are kept from one process to the next by the bytes of the question and of the program (client.h). The enums' values are those of the IR's (cpp/ir/schema/package.fbs).
 namespace palladion.shaderc.wire;
 
 table File { path:string; text:string; }
