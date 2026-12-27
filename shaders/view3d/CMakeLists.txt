@@ -60,7 +60,7 @@ set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
 # What the kernels of pld_view3d_fused_shaders include: named, or a build that changes it compiles them only the next time.
 set(_shared "")
-foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_types shade triangles shading half16 surfaces lit lamps_of arriving lit_through corners corner_values images cutter surface_image turning places painted_points through surface_place formula_table formula_place moved_place shares)
+foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_types shade triangles shading half16 surfaces lit lamps_of arriving lit_through corners corner_values head_bits images cutter surface_image turning places painted_points through surface_place formula_table formula_place moved_place shares)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
 # What moves hits onto formulas (cpp/render/view3d/src/formula_hits.h).
@@ -74,6 +74,7 @@ add_custom_command(OUTPUT ${_modules} ${_layered} ${_edges} ${_mirror} ${_layere
           card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
           ../../cpp/render/view3d/include/palladion/render/view3d/turning.h
+          ../../cpp/render/view3d/include/palladion/render/view3d/head_bits.h
           edge_types.slang edges.slang edges_plane.slang edges_pick.slang edges_name.slang edges_areas.slang edges_store.slang finished.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h
           open.slang tile_draw.slang tile_fold.slang tile_draw.metal tile_fold.metal glass_pixel.slang glass_samples.slang shape.slang fragments.slang place_build.slang see_through.slang seen.slang ../regions/distinct.slang ../regions/overlay_record.slang ../regions/alike.slang

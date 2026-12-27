@@ -2,6 +2,7 @@
 // images (images.slang) and for a package's shaders (found_point.slang).
 #pragma once
 #include "corners.slang"
+#include "../../cpp/render/view3d/include/palladion/render/view3d/head_bits.h"
 struct ImageHead {
     uint uv[2];          // the corners' u and v, in words from `skin`: two sets
     uint tangent;        // likewise four a corner
@@ -18,12 +19,6 @@ struct ImageHead {
                          // that a shader gives: where the corners are at rest, in words from the draw's vertices, and how
                          // many words apart; 0: there
 };
-static const uint kHeadLines = 1u;  // SurfaceLines come after the images
-static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it
-static const uint kHeadScale = 32u;  // a scale gives its colour
-static const uint kHeadCuts = 2u, kHeadStride = 8u, kHeadLater = 16u;
-static const uint kHeadSheet = 64u;  // a SurfaceSheet (images.slang) comes after the layers
-static const uint kHeadLayers = 1u << 31;  // SurfaceLayers (images.slang) come after the lines
 // 1 << the kind of each of its images whose kind comes after Cut (ImageKind), for which a look's flags have no room.
 PER_PIXEL uint furtherKinds(ImageHead h) { return (h.bits & ~kHeadLayers) >> kHeadLater << 6; }
 

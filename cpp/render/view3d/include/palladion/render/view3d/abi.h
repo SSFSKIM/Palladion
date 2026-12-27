@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 
+#include "palladion/render/view3d/head_bits.h"
+
 namespace palladion::render::view3d::abi {
 
 // places.slang: where a draw stands in the scene's world at a step, and what it looks like. Neither has the camera or the
@@ -146,13 +148,6 @@ struct ImageHead {
                                  // with kHeadScale, first the first record of a scale's colours; without a `value` the stride is then the
                                  // coordinate before the model that it takes for its number
 };
-// Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); from kHeadCuts on how many cutters
-// take part of the draw away, whose shapes come after those with as many CutterPlaces; whether a scale gives its colour, and
-// whether a SurfaceSheet comes last; from kHeadStride on how many words the
-// numbers are apart; and from kHeadLater on, 1 for the first kind of image after Cut, those of its images whose kind a look's flags
-// have no room for.
-inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadCuts = 2, kHeadScale = 32, kHeadSheet = 64, kHeadStride = 8, kHeadLater = 16;
-inline constexpr std::uint32_t kHeadLayers = 1u << 31;  // SurfaceLayers come after the lines
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;
