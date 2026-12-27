@@ -1703,8 +1703,12 @@ bool check_cuts(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
 bool check_clear(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
   bool ok = true;
+  std::vector<std::uint8_t> below(nodes ? nodes->size() : 0);  // 1: a Copies stands above it, 2: something that is cut
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
-    const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
+    const schema::Node& n = *nodes->Get(i);
+    if (n.parent() >= 0 && std::uint32_t(n.parent()) < i) below[i] = below[std::uint32_t(n.parent())];
+    below[i] |= (n.kind_as_Copies() ? 1 : 0) | (n.cut_by() && n.cut_by()->size() ? 2 : 0);
+    const schema::Surface* s = n.kind_as_Surface();
     const schema::ClearBody* c = s ? s->clear() : nullptr;
     if (!c) continue;
     const auto refuse = [&](const std::string& what) {
@@ -1719,6 +1723,10 @@ bool check_clear(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse("given by a formula and without a depth: only a mesh has a mean thickness of its own");
     const char* beside = s->color_by() ? "a colour by value" : s->lines() ? "lines" : s->maps() && s->maps()->size() ? "images" :
                          s->shader() != 0xFFFFFFFFu ? "a shader's material" : nullptr;
+    // What follows light through a body knows where each stands and that its skin is whole.
+    if (!c->thin() && (below[i] & 1)) refuse("below a Copies, and one of those can't be copied yet");
+    if (!c->thin() && (below[i] & 2)) refuse("below a node that is cut, and one of those can't be cut yet");
+    if (!c->thin() && s->source_as_SampledMesh()) refuse("whose points are given over time, which it can't have yet");
     if (beside) refuse(std::string("with ") + beside + " on it: it has one colour all through, and nothing on it");
   }
   return ok;

@@ -61,8 +61,10 @@ struct ClearTable {
     Things scene;      // all that a view shows
     uint roundRoom, mirrorRoom, room;  // records of theirs
     uint has;          // 1: roundRest and what goes with it, 2: mirror, 4: thrown
-    uint pad;
+    uint roundSize;    // LitRound's, and its knots
     LampShares shares;
+    ManyShares many;   // the same of a frame of many lamps, 8 of `has`
+    uint4* knots;
     uint64_t* rows;
 };
 // The counts before the lists: how many the first one has, the second, and the ends that were missed; how many of `rest` there are; and then
@@ -119,15 +121,15 @@ float3 sumIn(uint at) { return float3(g.sums[at], g.sums[at + 1u], g.sums[at + 2
 
 // ---- the light -----------------------------------------------------------------------------------------------------------
 
-float3 skyAlong(float3 way) {
-    if (g.frame->sky == 0u) return SHADED->step[0].env.rgb;
-    const AroundLight c = *sky();
-    return skyRadiance(way.z, c.overhead.rgb, c.horizon.rgb, c.ground.rgb);
-}
-float3 fillAbout(float3 normal) {
+float3 skyFrom(GlintLight* c, float3 way) { return g.frame->sky == 0u ? SHADED->step[0].env.rgb : skyRadiance(way.z, c->overhead.rgb, c->horizon.rgb, c->ground.rgb); }
+float3 skyOver(float3 way) { return skyFrom((GlintLight*)sky(), way); }  // what a matte thing gets of the sky
+float3 skyAlong(float3 way) { return skyFrom(glints(), way); }           // and what a way finds that has been mirrored
+// What things about a place send on to a matte surface there, as the build has measured it, and the stated fill, with nothing in the way.
+float3 fillAbout(float3 at, float3 normal) {
     if (g.frame->sky == 0u) return 0.0;
-    const AroundLight c = *sky();
-    return c.fill.rgb * max(1.0 + dot(c.lean.xyz, normal), 0.0);
+    float3 facing = 0.0, from;
+    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, normal, 1.0, 1.0, facing, from);
+    return sky()->fill.rgb + facing;
 }
 // A lamp as a way can meet it: one without a size is as large as the real sun, or as a thumb far off.
 Lamp metAs(uint k, float3 from) {
@@ -224,7 +226,7 @@ float3 fromLamps(Met m, uint draw, uint moment) {
         if (one.cosine <= 0.0) continue;
         const float3 all = one.total();
         if (bright(all) < 0.02 * whole) continue;
-        if (lampPlace(g.frame->casts[k >> 2], k) == 0u) { light += all; continue; }
+        if (!hasLamp(g.frame->casting, k)) { light += all; continue; }
         const LampWay to = lampWay(lamps()[k], m.from, 0.5);
         if (dot(to.way, m.s.normal) <= 0.0) continue;
         const float under = dot(to.way, m.flat);
@@ -273,27 +275,34 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
             lobe.matte = 1.0;
             const uint2 mine = lampsFor(o.draw);
             float3 lit = 0.0, whole = 0.0, glint = 0.0;
+            const bool many = (table()->has & 8u) != 0u;
+            ManyKnown known = {};
+            if (many) known = manyAt(table()->many, *camera(), p, f, s.position);
             for (uint k = 0; k < g.frame->lamps; ++k) {
                 if (!hasLamp(mine, k)) continue;
                 const LampLight one = lampLight<kLitLamps>(s, lobe, lamps()[k]);
                 if (one.cosine <= 0.0) continue;
-                const uint place = lampPlace(g.frame->casts[k >> 2], k);
-                const float arrives = place == 0u ? 1.0 : lampArrives(table()->shares.part[(place - 1u) / 3u], table()->shares.room, place, p, f);
-                whole += one.diffusePart(), lit += one.diffusePart() * arrives, glint += one.mirroredPart() * arrives;
+                float2 arrives = 1.0;
+                if (many) arrives = hasLamp(known.lamps, k) ? known.share(k) : float2(0.0);
+                else if (hasLamp(g.frame->casting, k) && (table()->has & 16u) != 0u) {
+                    const uint place = lampPlace(g.frame->casts[k >> 2], k);
+                    arrives = shareOf(table()->shares.part[(place - 1u) / 3u], table()->shares.room, place).at(p, f);
+                }
+                whole += one.diffusePart(), lit += one.diffusePart() * arrives.x, glint += one.mirroredPart() * arrives.y;
             }
             const float share = bright(whole) > 0.0 ? saturate(bright(lit) / bright(whole)) : 0.0;
             if ((table()->has & 4u) != 0u) lit += table()->thrown.Load(int3(p, 0)).rgb;
             float3 round, sheen;
             if (g.frame->sky != 0u) {
-                const AroundLight c = *sky();
-                const LitRound from = { table()->roundRest, table()->part, table()->a, table()->b, (table()->has & 1u) != 0u ? table()->roundRoom : 0u, 0u };
+                AroundLight* c = sky();
+                const LitRound from = { table()->roundRest, table()->part, table()->a, table()->b, (table()->has & 1u) != 0u ? table()->roundRoom : 0u, table()->roundSize, table()->knots };
                 Round about = allArrives(s.normal.z);
                 if ((table()->has & 1u) != 0u) about = roundIn(from, p, f, leans, s.normal.z);
                 const LitMirror mirror = { table()->mirrorRest, table()->mirror, table()->mirrorRoom };
                 float4 asked = 0.0;
                 if ((table()->has & 2u) != 0u) asked = mirrorIn(mirror, p, f);
-                round = c.overhead.rgb * about.part.x + c.horizon.rgb * about.part.y + c.ground.rgb * about.part.z + fillAbout(s.normal) * about.part.w;
-                sheen = allRound(sky(), s, lobe, about, asked) - round;
+                round = c->overhead.rgb * about.part.x + c->horizon.rgb * about.part.y + c->ground.rgb * about.part.z + filled(c, about, s.position, s.normal, s.diffuse);
+                sheen = allRound(c, true, glints(), s, lobe, about, asked) - round;
             } else {
                 round = SHADED->step[0].env.rgb, sheen = evenLight(s, lobe, round).mirroredPart();
             }
@@ -431,7 +440,7 @@ void csFill(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
                     float3 to = normalize(mul(float3(r * cos(a), r * sin(a), sqrt(max(1.0 - of.x, 1e-6))), axesAbout(m.s.normal)));
                     to -= m.flat * min(dot(to, m.flat), 0.0);
                     const bool open = firstOn(m.from, normalize(to), 0.0, 1e6, g.frame->moment).far >= 1e9;
-                    gStood[n] = float4(m.s.normal, 1.0), gRound[n] = (open ? skyAlong(to) : float3(0.0)) + fillAbout(m.s.normal);
+                    gStood[n] = float4(m.s.normal, 1.0), gRound[n] = (open ? skyOver(to) : float3(0.0)) + fillAbout(m.s.position, m.s.normal);
                     light = m.s.emitted + fromLamps(m, h.draw, g.frame->moment) + (lobe.matte + lobe.reflected * lobe.bounces) * (1.0 - m.shut) * gRound[n];
                 }
             }
@@ -699,7 +708,7 @@ struct Going {
     float foot, wide;          // how far about the way its light is gathered here, and how fast that grows
 #endif
 };
-static const uint kFor = 1u << 31, kBent = 1u << 30, kTurns = kBent - 1u;  // kBent: a metal has bent it
+static const uint kFor = 1u << 31, kBent = 1u << 30, kMirrored = 1u << 29, kTurns = kMirrored - 1u;  // kBent: a metal has bent it; kMirrored: that or a face has mirrored it
 static const uint kAsked = 1u << 30;  // kAsked, in in_: the lamps on this way have been asked for
 static const uint kStack = 5u;
 // Which of the four kinds of weak ways a pixel follows: each two neighbours of a row or a column, and each two that are followed at first, differ.
@@ -777,7 +786,7 @@ struct Walk {
         wide = sqrt(before_ * before_ + 4.0 * width * width);
 #endif
         seen = mixed(before + 1u);
-        if (first || la > least) push(s.at, s.flat, w.back, a, in_, (tree & ~kTurns) | (tree << 1 & kTurns)); else add(a * fill(w.back, in_));
+        if (first || la > least) push(s.at, s.flat, w.back, a, in_, (tree & ~kTurns) | (tree << 1 & kTurns) | kMirrored); else add(a * fill(w.back, in_));
 #ifdef VIEW_DULL
         // A slope of the face turns what goes through by 1 - eta of itself, and what came in spread out leaves spread by eta.
         const float turn = abs(1.0 - eta) * width;
@@ -869,7 +878,7 @@ struct Walk {
         foot += wide * min(far, 1e4);
 #endif
         if (!some) {
-            ends(strength, 5u, even(), b.through * skyAlong(b.way));
+            ends(strength, 5u, even(), b.through * ((tree & kMirrored) != 0u ? skyAlong(b.way) : g.frame->behind));  // straight through it the eye sees what it sees beside it
             return n > 0u;
         }
         const uint which = solidOf(x.draw);
@@ -906,7 +915,7 @@ struct Walk {
 #ifdef VIEW_DULL
             if (m.s.width > kPolished) wide = sqrt(wide * wide + 4.0 * m.s.width * m.s.width);
 #endif
-            push(m.s.position, m.flat, reflectFrom(b.way, m.s.normal, m.flat), b.through * lobe.reflected * lobe.bounces, b.in_ | kAsked, tree | kBent);
+            push(m.s.position, m.flat, reflectFrom(b.way, m.s.normal, m.flat), b.through * lobe.reflected * lobe.bounces, b.in_ | kAsked, tree | kBent | kMirrored);
         }
         if (place.z > g.frame->near && inside(place.xy)) {
             const float2 c = place.xy - 0.5, f = frac(c);

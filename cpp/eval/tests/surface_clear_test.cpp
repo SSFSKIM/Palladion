@@ -94,6 +94,12 @@ TEST(SurfaceClear, WhatCannotBeDrawnIsRefusedByName) {
          m->paint->node = s.image_paint(image_data(2, 1, std::vector<std::uint8_t>(8, 200)));
          s.solid().maps.push_back(std::move(m));
        }},
+      {"below a node that is cut",
+       [](Glass& s) {
+         S::NodeKindUnion c;
+         c.Set(S::CutterT{});
+         s.pkg->composition->nodes[s.thing]->cut_by = {s.add(std::move(c), 0, "HalfSpace")};
+       }},
       {"it is drawn without light", [](Glass& s) { s.pkg->composition->nodes[s.thing]->domain = S::RadiometricDomain::DisplayReferred; }},
       {"its mesh has a colour at each vertex",
        [](Glass& s) {

@@ -42,8 +42,11 @@ struct ClearFrame {
     float large;              // and where it is enlarged by more than this, what is seen there has to be even,
     float even;               // to this share of it
     uint filters;             // 1: the view is read as wide as neighbours' ways end apart
-    uint pad[3];
-    uint cells, parts;        // rays of one: a square of cells over the solid's disc, and each from as many squared parts of the lamp
+    uint glints;              // the light from all round as it is mirrored, a GlintLight: the AroundLight, which begins as one, where the two are the same
+    uint2 casting;            // the lamps that throw shadows, a bit each
+    uint cells, parts;        // rays of a pair: a square of cells over the solid's disc, and each from as many squared parts of the lamp
+    float3 behind;            // the flat background, as light
+    uint pad;
 };
 struct Solid {  // what the CPU knows of one
     uint draw, triangles;
@@ -73,6 +76,7 @@ uint* words() { return (uint*)g.frame; }
 SurfaceCamera* camera() { return (SurfaceCamera*)(words() + g.frame->lit); }
 Lamp* lamps() { return (Lamp*)(camera() + 1); }
 AroundLight* sky() { return (AroundLight*)(lamps() + g.frame->lamps); }
+GlintLight* glints() { return (GlintLight*)(words() + g.frame->glints); }
 uint2 size() { return uint2(camera()->width, camera()->height); }
 uint pixelOf(int2 p) { return uint(p.y) * size().x + uint(p.x); }
 static const uint kNoShadow = 1u << 16;  // it keeps no lamp's light out

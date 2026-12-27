@@ -5,6 +5,7 @@
 #include <cstring>
 #include <stdexcept>
 
+#include "palladion/ir/light_colour.h"
 #include "palladion/render/rays/met.h"
 #include "palladion/render/view3d/lit.h"
 
@@ -85,6 +86,11 @@ void put_frame(const void* frame, ClearFrame f, U step, U light, U width, std::b
   const Places at = places(view, solids);
   f.lit = sizeof f / 4, f.lamps = view.view3d.lights;
   f.lights = view3d::lit_step::reach_at(view) ? U((sizeof f + view3d::lit_step::reach_at(view)) / 4) : 0;
+  f.glints = U((sizeof f + view3d::lit_step::glints_at(view)) / 4);
+  for (const U lamp : view3d::casting_lamps(s)) f.casting[lamp / 32] |= 1u << lamp % 32;
+  const auto& flat = view.view3d.steps.at(0).background;
+  const auto behind = ir::to_light(std::array{flat[0], flat[1], flat[2]});
+  std::ranges::copy(behind, f.behind);
   f.sky = !view.view3d.around.empty(), f.shaped = f.sky || view3d::has_panel(s);
   // The moment that shows the view's step, or the one next to it of a shutter of more steps than moments.
   U shown = 0;
