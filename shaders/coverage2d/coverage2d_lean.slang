@@ -159,7 +159,8 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
     }
     GroupMemoryBarrierWithGroupSync();
     [loop] for (uint m = images; m != 0u; m &= m - 1u) {
-        const uint j = firstbitlow(m), at = placeIn(sPaint[j]), i = q & 15u;
+        // In range without an image too: where every lane has left a loop, lavapipe still reads what they would all read alike.
+        const uint j = firstbitlow(m) & 31u, at = min(placeIn(sPaint[j]), kPool - IMAGE_HEAD), i = q & 15u;
         const uint4 rows = sRows[j], head = sPool[at + IMAGE_MORE];
         const float4 weights = asfloat(sPool[at + IMAGE_ACROSS + i]);
         uint* copy = addressOf(head.xy) + sPool[at + IMAGE_FIRSTS + 4u + (i >> 2)][i & 3u];
@@ -260,7 +261,7 @@ void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
                         if ((paint & 256u) != 0u) c.w = kOne;
                         c.xyz = min(c.xyz, c.w);
                     } else if (kind == P_IMAGE) c = imageIn(at, q);
-                    else c = sPool[min(at + q, kPool - 1u)];  // in range for the other kinds too: Mesa reads it before it asks which this is
+                    else c = sPool[at + q];
                     if (all(c == 0u)) continue;
                     keep = BLEND_KEEPS(mode) ? 1.0f : float(kOne - c.w) * asfloat(0x33800000u);
                 }
