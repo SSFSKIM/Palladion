@@ -94,7 +94,7 @@ struct EdgeBorrow {
     uint way;      // and its normal in 28 bits
     uint base;
     uint k;        // which of the pixel's
-    uint pad;
+    uint own;      // the nearest of the pixel's own samples that sees another surface of the draw, and one, or 0
 };
 EdgeBorrow* borrowsOf(EdgeList* list) { return (EdgeBorrow*)(list + 1); }
 

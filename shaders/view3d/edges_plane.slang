@@ -63,6 +63,7 @@ TriangleRead readOf(uint id) {
 struct Tri {
     float3 a, b, c;  // the sides across from its first corner, its second and its third
     float3 z;        // the raster's depth
+    float2 low, high;  // the box round its corners, in pixels; all there is where one lies behind the eye
     float3 way;      // its own normal, on the side that its corners wind for: a tube's far wall faces the other way
     uint id, draw;
     bool there;      // it is drawn and touches the pixel
@@ -100,9 +101,11 @@ Tri over(uint id, TriangleRead r, int2 pixel) {
     t.a = a * by, t.b = b * by, t.c = c * by, t.z = t.a * z.x + t.b * z.y + t.c * z.z;
     t.there = mostOf(t.a) >= 0.0 && mostOf(t.b) >= 0.0 && mostOf(t.c) >= 0.0;
     // A thin one's sides meet far out: no further than its corners.
+    t.low = -1e9, t.high = 1e9;
     if (min(v[0].z, min(v[1].z, v[2].z)) > 0.0) {
         const float2 e = v[0].xy / v[0].z, f = v[1].xy / v[1].z, h = v[2].xy / v[2].z;
-        t.there = t.there && all(max(e, max(f, h)) >= -1e-3) && all(min(e, min(f, h)) <= 1.0 + 1e-3);
+        t.low = min(e, min(f, h)), t.high = max(e, max(f, h));
+        t.there = t.there && all(t.high >= -1e-3) && all(t.low <= 1.0 + 1e-3);
     }
     const float3 flat = r.place.normal(cross(r.p[1] - r.p[0], r.p[2] - r.p[0]));
     t.way = flat / max(length(flat), 1e-30);

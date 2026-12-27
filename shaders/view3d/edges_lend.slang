@@ -14,9 +14,10 @@ import palladion.gpu.bump;
 #include "film_over.slang"
 
 float depthAt(float3 z, float2 at) { return dot(z, float3(at, 1.0)); }
-// The nearest sample is one of the same draw, on the surface's plane, that faces the same way. A narrow bevel lies as near to the face beside it as to itself, but to the
-// light it is another surface: where it is seen a few pixels on it has its light from there, and only where it is seen nowhere
-// near from the face beside it.
+// It is one of the same draw, on the surface's plane, that faces the same way. A narrow bevel lies as near to the face beside it as to itself,
+// but to the light it is another surface: where it is seen a few pixels on it has its light from there, and only where it is seen nowhere
+// near from the face beside it. A thing as small as a pixel faces every way in it: then the nearest sample that sees the thing at all is nearer
+// to the truth than what lies behind.
 static const float kLeans = 0.2;  // off that plane by at most this share of the way there: a side of the thing that leans away is another surface
 static const float kFaces = 0.95;
 // The pixels round one, first the nearest eight and then sixteen.
@@ -24,8 +25,9 @@ int2 ringed(uint k) {
     const int ring = k < 8u ? 1 : 2, n = int(k < 8u ? k : k - 8u), side = n / (2 * ring), along = n % (2 * ring) - ring;
     return side == 0 ? int2(along, -ring) : side == 1 ? int2(ring, along) : side == 2 ? int2(-along, ring) : int2(-ring, -along);
 }
-// Of N pixels from the FIRST on the nearest sample that could lend a surface its light, 4 k + s, or ~0. `turned`: of those that face otherwise.
-uint among<let FIRST : uint, let N : uint>(int2 p, EdgeBorrow its, bool sky, float2 middle, inout uint turned) {
+// Of N pixels from the FIRST on the nearest sample that could lend a surface its light, 4 k + s, or ~0. `turned`: of those that
+// face otherwise, and of those that are the draw's and no more.
+uint among<let FIRST : uint, let N : uint>(int2 p, EdgeBorrow its, bool sky, float2 middle, inout uint2 turned) {
     uint2 rest = 0u;
     uint best = ~0u;
     float least = 1e9;
@@ -62,9 +64,10 @@ uint among<let FIRST : uint, let N : uint>(int2 p, EdgeBorrow its, bool sky, flo
         const Tri t = over(other, r, p);
         const float2 there = float2(q) + kEdgeSamples[at % 4u];
         const float z = depthAt(t.z, there);
+        if (turned.y == ~0u) turned.y = 4u * FIRST + at;
         if (abs(depthAt(its.z, there) - z) > kLeans * far * sideOf(z)) continue;
         if (dot(t.way, fromOctahedral(its.way, 14)) > kFaces) return 4u * FIRST + at;
-        if (turned == ~0u) turned = 4u * FIRST + at;
+        if (turned.x == ~0u) turned.x = 4u * FIRST + at;
     }
     return best;
 }
@@ -106,19 +109,23 @@ bool shadedThere(int2 p, uint2 places, uint id, out uint4 words) {
 // The light of a surface that the pixel's samples don't see, in their form. False where nobody knows it.
 bool lent(int2 p, EdgeBorrow its, bool sky, out uint4 words) {
     const float2 middle = middleOf(its.places);
-    uint turned = ~0u, whom = among<0, 8>(p, its, sky, middle, turned);
+    uint2 turned = ~0u;
+    uint whom = among<0, 8>(p, its, sky, middle, turned);
     if (whom == ~0u) whom = among<8, 16>(p, its, sky, middle, turned);
-    if (whom == ~0u) whom = turned;
+    if (whom == ~0u) whom = turned.x;
     float4 film = 0.0;
     words = 0u;
-    bool known = whom != ~0u;
-    if (known) {
-        const int2 q = p + ringed(whom / 4u);
-        words = storedWords(q, whom % 4u), film = filmAt(q, whom % 4u);
-    }
+    bool known = false;
 #ifdef EDGES_SHADES
-    else known = shadedThere(p, its.places, sky ? 0u : its.id, words);
+    if (whom == ~0u) known = shadedThere(p, its.places, sky ? 0u : its.id, words);
 #endif
+    if (whom == ~0u && !known && its.own == 0u) whom = turned.y;
+    if (whom != ~0u || (!known && its.own != 0u)) {
+        known = true;
+        const int2 q = whom != ~0u ? p + ringed(whom / 4u) : p;
+        const uint s = whom != ~0u ? whom % 4u : its.own - 1u;
+        words = storedWords(q, s), film = filmAt(q, s);
+    }
     const float4 here = filmAt(p, nearestTo(its.places));
     if (any(film != here)) words = filmOver(fromUnder(words, film), here);
     return known;

@@ -1,8 +1,8 @@
 // Which places of a pixel each of its surfaces has. A card waits for its memory hundreds of times as long as it counts, and what it can run
 // meanwhile is what has room there: so a pixel is one thread's from its first triangle to its record's places, and it hands nobody a list.
 //
-//   1. The triangles that the pixel's samples and the nearest ones round it see, and from them on across every side that passes through
-//      the pixel, until none is left. Samples miss what is narrow, and at a round thing's rim many triangles lie in one pixel; but what is
+//   1. The triangles that the pixel's samples and the nearest ones round it see, from those beside the pixel the way to it, and from them on
+//      across every side that passes through the pixel, until none is left. Samples miss what is narrow, and at a round thing's rim many triangles lie in one pixel; but what is
 //      seen in part is joined to what isn't.
 //   2. Which of them is nearest at each of 64 places (coverage2d's sample_layout.h), and which triangles show one surface.
 //   3. Which of its samples see each surface. For one that none sees csLend asks round (edges_lend.slang).
@@ -44,8 +44,22 @@ uint2 halfPlane(float3 side) {
     const uint at = halfAt(side, d);
     return halfOf(g.frame->half[at], d);
 }
-// What a triangle has of the pixel by itself: its three sides are read at once.
+// What a triangle has of the pixel by itself. The table rounds by a hundredth of a pixel, which leaves places between small triangles that
+// none has: those are asked place by place, in the squares that they lie in. Of the others all three sides are read at once.
+static const float kSmall = 0.25;
 uint2 covered(Tri t) {
+    if (all(t.high - t.low <= kSmall)) {
+        const uint2 from = uint2(clamp(t.low * 8.0, 0.0, 7.0)), last = uint2(clamp(t.high * 8.0, 0.0, 7.0));
+        uint2 its = 0u;
+        [loop] for (uint k = 0; k < 9u; ++k) {
+            const uint2 cell = from + uint2(k % 3u, k / 3u);
+            if (any(cell > last)) continue;
+            const uint q = kPlaceAt[8u * cell.y + cell.x];
+            const float3 at = float3(placeAt(q), 1.0);
+            if (dot(t.a, at) >= 0.0 && dot(t.b, at) >= 0.0 && dot(t.c, at) >= 0.0) its[q >> 5u] |= 1u << (q & 31u);
+        }
+        return its;
+    }
     float3 d;
     const uint3 at = uint3(halfAt(t.a, d.x), halfAt(t.b, d.y), halfAt(t.c, d.z));
     uint2* half = g.frame->half;
@@ -55,6 +69,17 @@ uint2 covered(Tri t) {
     if (leastOf(t.b) < 0.0) m &= halfOf(b, d.y);
     if (leastOf(t.c) < 0.0) m &= halfOf(c, d.z);
     return m;
+}
+// Of one that lies beside the pixel, as a sample beside it sees it, the side across which the way to the pixel leads: 3 for none.
+uint towards(Tri t) {
+    uint to = 3u;
+    float far = 0.0;
+    [ForceUnroll] for (uint s = 0; s < 3; ++s) {
+        const float3 side = t.side(s);
+        const float its = mostOf(side) / max(length(side.xy), 1e-30);
+        if (its < far) far = its, to = s;
+    }
+    return to;
 }
 float depthAt(float3 z, float2 at) { return dot(z, float3(at, 1.0)); }
 struct Slot {
@@ -265,7 +290,14 @@ void list(int2 p, Laid a, Own own, Whose to, uint base, uint n, uint m) {
         if (k < 4u) counts[k] = its_;
         else counts.x |= its_ << 8u;
         if (its_ > most) most = its_, fifth = uint2(its.draw + 1u, of == kSlots ? 0u : asuint(depthAt(its.z, middleOf(its.places)))), to.bits = (to.bits & ~(3u << kAreaNearest)) | nearestTo(its.places) << kAreaNearest;
-        if (m + k < g.frame->pixels) borrowsOf(g.borrows)[m + k] = { its.places, where, its.id, its.z, its.draw, its.way, base, k, 0u };
+        const float2 middle = middleOf(its.places);
+        uint same = 0u;
+        float least = 1e9;
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+            const float far = distance(kEdgeSamples[s], middle);
+            if (own.draw[s] == its.draw && far < least) least = far, same = s + 1u;
+        }
+        if (m + k < g.frame->pixels) borrowsOf(g.borrows)[m + k] = { its.places, where, its.id, its.z, its.draw, its.way, base, k, same };
     }
     if (refused) return;
     record[kAreaPlaces] = to.places[0], record[kAreaPlaces + 1u] = to.places[1];
@@ -313,13 +345,14 @@ void csEach(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             const uint id = groupMet[k * kLanes + lane];
             const TriangleRead r = readOf(id);
             const Tri t = over(id, r, p);
-            if (!t.there) continue;
-            leave = t.leaves;
+            const uint way = t.there ? 3u : towards(t);
+            if (!t.there && way == 3u) continue;
+            leave = t.there && t.leaves;
             if (leave) break;
             depthsOf(own, t);
             bool last = false;
             if (((t.front ? front : back) >> k & 1u) != 0u) [ForceUnroll] for (uint s = 0; s < 3; ++s) {
-                if (!(leastOf(t.side(s)) < 0.0)) continue;
+                if (t.there ? !(leastOf(t.side(s)) < 0.0) : s != way) continue;
                 const uint next = r.beside[s];
                 if (next == id) {
                     last = true;
@@ -337,6 +370,7 @@ void csEach(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
                 else back |= 1u << at;
             }
             if (crowded) break;
+            if (!t.there) continue;
             const uint2 m = covered(t);
             if (any(m != 0u)) add(a, t, m, last, own);
         }
@@ -362,7 +396,7 @@ void csEach(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
 // ---- One pixel to a group: its threads read as many triangles at once, and every place keeps the nearest that comes. Then each has two of the
 // places, and they put together those that show one surface.
 static const uint kMost = 512u, kTable = 1024u;  // the triangles that a pixel may have; and by a hash of their numbers
-static const uint kSteps = 48u;                  // from what the samples see to the last of them
+static const uint kSteps = 64u;                  // from what the samples see to the last of them
 groupshared uint groupTable[kTable], groupFrom[kTable / 16u];  // and two bits for each: kFront, kBack
 groupshared uint groupNamed[kMost], groupCount;                // as they come
 groupshared uint groupNearest[64], groupSeen[64], groupWhose[64];  // of each place: the nearest depth; and who has it, of those that a sample sees, and of the others
@@ -438,18 +472,20 @@ void csCrowded(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             const uint its = groupNamed[i];
             const TriangleRead r = readOf(its);
             const Tri t = over(its, r, p);
-            if (!t.there) continue;
-            if (t.leaves) {
+            const uint way = t.there ? 3u : towards(t);
+            if (!t.there && way == 3u) continue;
+            if (t.there && t.leaves) {
                 InterlockedOr(groupLeave, 1u);
                 continue;
             }
             const uint faces = t.front ? kFront : kBack;
             bool last = false;
             if ((fromOf(its) & faces) != 0u) [ForceUnroll] for (uint s = 0; s < 3; ++s) {
-                if (!(leastOf(t.side(s)) < 0.0)) continue;
+                if (t.there ? !(leastOf(t.side(s)) < 0.0) : s != way) continue;
                 if (r.beside[s] == its) last = true;
                 else name(r.beside[s], faces);
             }
+            if (!t.there) continue;
             uint2 left = covered(t);
             if (last && any(left != 0u)) InterlockedAdd(groupLasts, 1u);
             while (any(left != 0u)) {
