@@ -31,6 +31,7 @@ struct VerifyMode {
   bool memos = true;               // false: every memo off
   bool empty_memos = false;        // each worker's memos emptied between its frames
   bool formulas = true;            // WorkerOptions::formulas
+  bool all_light = false;          // WorkerOptions::all_light
   std::uint32_t expect = 0;        // a worker is told its next this many frames at a time (Worker::expect)
 };
 

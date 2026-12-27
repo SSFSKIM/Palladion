@@ -91,6 +91,36 @@ struct Levels<let N : uint, let DRAWN : bool> {
     }
 };
 
+// One whole opaque form. The CPU list holds a record as for coverage_drawn. The front passes put
+// the sole entry itself in the list (from the far end), skipping the record and a dependent load.
+void litTile<let DIRECT : uint>(uint3 group, uint q) {
+    const uint slot = slotOf(group);
+    if (slot >= g.count) return;
+    const uint at = g.edged == 0u ? g.list - 2u * slot : g.list + 2u * (g.begin + slot);
+    const uint tile = g.tiles[at];
+    const uint second = g.tiles[at + 1u], entry = g.edged == 0u ? second : g.words[second + 2u];
+    const uint2 p = pixelOf(tile, q);
+    if (inside(p)) {
+        const Row row = rowOf(entry);
+        RestPlace rest = { float2(p), float4(1.0f, 0.0f, 0.0f, 1.0f) };
+        if (DIRECT == FORM_BRUSH && (row.what() & PAINT_BENT) != 0u)
+            rest = restAt(g.paints + netOf(g.paints, g.places, row, PAINT_FORM), p);
+        const uint4 c = formAt<DIRECT>(g.paints, g.places, row, p, rest, uint4(0u));
+        store<true>(tile, q, p, recordOf(c, float4(0.0f)), row.entity(), based() || (entry >> 30) == 1u);
+    }
+#ifdef COVERAGE2D_FOUND
+    if (q < 8u) g.found[8u * tile + q] = q == 0u ? 1u : 0u;
+#endif
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void coverage_lit(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FORM_SIMPLE>(group, q); }
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void coverage_brush(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FORM_BRUSH>(group, q); }
+
 void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint q) {
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
@@ -270,7 +300,8 @@ COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, kMostBelow, true
 COVERAGE2D_LEVELS(coverage_drawn, 256, levelsTile, kMostBelow, true, true)
 COVERAGE2D_LEVELS(coverage_drawn_complex, 32, levelsComplexTile, kMostBelow, true, true)
 
-// The tiles that have one value each (H_VALUE): their draws are solids, and all cover. A lane a tile, whose record it writes.
+// The tiles that have one value each (H_VALUE): their draws are of one colour (EVEN_PAINT), and all cover. A lane a tile, whose
+// record it writes.
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void coverage_values(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
@@ -296,7 +327,14 @@ void coverage_values(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             mode = e.blend;
         } else {
             let row = rowOf(entry);
-            const Drawn d = solidOf(row.color, row.keep(), row.what());
+            Drawn d = solidOf(row.color, row.keep(), row.what());
+            if ((row.what() & 15u) == PAINT_FORM) {
+                const uint2 p = pixelOf(pair[0], 0u);
+                const RestPlace rest = { float2(p), float4(1.0f, 0.0f, 0.0f, 1.0f) };
+                d.color = formAt<FORM_SIMPLE>(g.paints, g.places, row, p, rest, uint4(0u));
+                if (unseen(row, d)) continue;
+                d.keep = float4(BLEND_KEEPS(d.mode) ? 1.0f : float(kOne - d.color.w) * asfloat(0x33800000u));
+            }
             c = d.color;
             mode = d.mode;
             drawPoints<true>(at.top.at, 15u, d, row);

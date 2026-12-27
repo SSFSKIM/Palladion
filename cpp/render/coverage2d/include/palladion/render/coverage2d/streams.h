@@ -11,11 +11,11 @@
 //
 //   empty   a tile no draw reaches: its number. Y5 is the base's, or zero,
 //           and entity is zero.
-//   flat    a tile whose entries are all solids of one colour: number, index
+//   flat    a tile whose entries are all of one colour each: number, index
 //           into `values`
 //   values  a FlatValue each; tiles in a row with the same entries share one
 //   stored  two words for 32 of the frame's tiles: a bit for each that is in
-//           one of the four lists after this one, whose pixels are stored,
+//           one of the six lists after this one, whose pixels are stored,
 //           and how many there are before these 32
 //   edged   a tile with an edged entry, or wholly inside a gradient: number,
 //           its record's first word in `words`
@@ -24,13 +24,14 @@
 //           are PAINT_LEAN, or as good as (coverage2d_lean.slang)
 //   many    the same with any other rare paint (PAINT_RARE)
 //   drawn   and any with a drawn one (PAINT_DRAWN) or a group of such a blend, and all of a step whose colours may pass white
+//   lit, brush  those of drawn with just one whole opaque form of DIRECT_FORM (no complex pixels)
 //   complex, few_complex, many_complex, drawn_complex
 //           those of the four with a complex pixel, again: the same pair. The
 //           record's kHasComplex alone does not put a tile here, since two
 //           edged entries set it even where no pixel is complex.
 //
-// Empty, flat, edged, few, many and drawn tiles together are all the
-// frame's tiles, once each; the last four lists are one after another.
+// Empty, flat, edged, few, many, drawn, lit and brush tiles together are all the
+// frame's tiles, once each; the last six lists are one after another.
 // Where the lists begin is not in the stream; the node pushes it.
 #pragma once
 #include "palladion/render/coverage2d/cpu.h"
@@ -66,12 +67,12 @@ struct ListWork {
 
 struct TileLists {
   uint32_t width = 0, height = 0, tiles_x = 0;
-  TileList empty, flat, values, stored, edged, few, many, drawn, complex, few_complex, many_complex, drawn_complex;
+  TileList empty, flat, values, stored, edged, few, many, drawn, lit, brush, complex, few_complex, many_complex, drawn_complex;
   ListWork edged_work, complex_work;  // of the first three lists, and of the last
   uint64_t level_entries = 0;         // more in the few, many and drawn: a tile's entries and batch entries, by its levels, 2 at least
   uint64_t most_level_entries = 0;    // of one tile
   std::vector<uint32_t> tiles;  // the stream
-  uint32_t stored_tiles() const { return edged.count + few.count + many.count + drawn.count; }
+  uint32_t stored_tiles() const { return edged.count + few.count + many.count + drawn.count + lit.count + brush.count; }
   bool plain = true;            // Paints::plain, and the step has no groups and no colours above white
   uint32_t base = 0;            // 1 + the row of the base; 0: none
   bool above = false;           // Paints::above
@@ -83,7 +84,7 @@ struct TileLists {
 
 // Throws where a tile holds more than kMostLevels.
 TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident = nullptr);
-// Whether a tile has one value: no edge meets it, and no gradient covers it.
+// Whether a tile has one value: no edge meets it, and none of its paints vary.
 bool one_value(const CpuStep& step, size_t tile);
 
 struct StreamBytes {
