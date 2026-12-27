@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion import rate as R
 from palladion.animation.tests.golden import Evaluated
 from palladion.mobject import at_line, turn_to as turning, using_measure_provider
@@ -163,6 +164,72 @@ def test_of_a_group_and_each_part_of_it_in_turn(pld_ir, tmp_path) -> None:
     np.testing.assert_allclose(seen(ev, "b", 15), whole[1].get_vertices(), atol=1e-6)  # its own time is yet to come
     np.testing.assert_allclose(seen(ev, "a", 15), whole.turn_to(0)[0].get_vertices(), atol=1e-6)
     np.testing.assert_allclose(seen(ev, "b", 20), whole[1].get_vertices(), atol=1e-6)
+
+
+@pytest.mark.parametrize("held", [None, P.Layer, P.VGroup])
+def test_what_follows_a_value_comes_home_too(pld_ir, tmp_path, held) -> None:
+    s = P.Scene(fps=10)
+    v, a = P.ValueTracker(0), corner(key="a")
+    of = a if held is None else held(a)
+    of.always.set_x(v.get_value())
+    s.add(v, of)
+    for angle in (.7, -2, 0):
+        s.play(of.animate.turn_to(angle))
+    np.testing.assert_allclose(a.get_vertices(), corner().shift(P.LEFT).get_vertices(), atol=1e-9)
+    s.play(v.animate.set_value(2))
+    for angle in (1, 0):
+        s.play(of.animate.turn_to(angle))
+    home = corner().shift(P.RIGHT).get_vertices()
+    np.testing.assert_allclose(a.get_vertices(), home, atol=1e-9)
+    s.play(a.animate.turn_to(-1))  # and what is in it, by itself
+    s.play(a.animate.turn_to(0))
+    end = 80
+    if held is not P.VGroup:  # a group is moved by the value as it is turned, by `rotate` too
+        s.play(of.animate.turn_to(1))
+        s.play(v.animate.set_value(3))
+        s.play(of.animate.turn_to(-1), v.animate.set_value(2))
+        s.play(of.animate.turn_to(0))
+        end = 120
+    s.wait(.1)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for f in (60, 80, end):
+        np.testing.assert_allclose(seen(ev, "a", f), home, atol=1e-6)
+
+
+BY_A_VALUE = {"plain": lambda v: v, "clamp": lambda v: X.minimum(v - 2, 0.), "where": lambda v: X.where(v > 2, v, 0.),
+              "step": lambda v: 2 * X.floor(v / 2)}
+
+
+@pytest.mark.parametrize("of", BY_A_VALUE)
+@pytest.mark.parametrize("what", ["a part", "the whole", "a dot"])
+def test_a_middle_that_a_value_has_a_say_in_stays_where_it_is(pld_ir, tmp_path, what, of) -> None:
+    s = P.Scene(fps=10)
+    v = P.ValueTracker(1.)
+    a, b = (P.Dot(key="a"), P.Dot(key="b")) if what == "a dot" else (corner(key="a"), corner(key="b").shift(3 * P.RIGHT))
+    g = P.VGroup(a, b)
+    (g if what == "the whole" else b).always.set_x(BY_A_VALUE[of](v.get_value()))
+    g.turn_to(.4)
+    s.add(v, g)
+    turns, at, was = [], 0, .4
+    for angle, value in ((-2, None), (.7, 3.5), (0, None), (1, -2.), (.4, 5.), (0, None)):
+        if value is not None:  # the value goes to where a clamp, a `where` or a step has it otherwise
+            s.play(v.animate.set_value(value))
+            at += 10
+        s.play(g.animate.turn_to(angle))
+        turns.append((at, was, at + 10, angle))
+        at, was = at + 10, angle
+    s.wait(.1)
+    ev = Evaluated(pld_ir, s, tmp_path)
+
+    def middle(f, angle):
+        """That of its box along its own axes, `angle` being how it is turned at `f`."""
+        c, d = math.cos(angle), math.sin(angle)
+        back = np.array([[c, -d], [d, c]])
+        x = np.concatenate([ev.points(k, f)[:, :2] for k in "ab"]) @ back
+        return back @ (x.min(axis=0) + x.max(axis=0)) / 2
+
+    for f, before, last, angle in turns:
+        np.testing.assert_allclose(middle(last, angle), middle(f, before), atol=1e-3 if what == "a dot" else 1e-6, err_msg=f"frames {f} to {last}")
 
 
 @pytest.mark.parametrize("declared", [False, True])
