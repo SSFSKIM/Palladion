@@ -228,6 +228,7 @@ def run(argv: list[str] | None = None) -> int:
     readonly = args.cmd == "plan"
     try:
         with Materializer(home=args.home, store=store, remote=remote, readonly=readonly) as m:
+            m.command = _me(args)
             if args.cmd in ("run", "materialize"):
                 m.say = m.say_aside = _say
             return _command(args, m)

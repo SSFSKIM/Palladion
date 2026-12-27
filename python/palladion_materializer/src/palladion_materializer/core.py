@@ -296,7 +296,8 @@ class Materializer:
         self.say = say  # what happens as it happens, a line each: a purchase or a queue may take an hour
         self.say_aside: Callable[[str], None] | None = None  # what is of no scene at work, where ``say`` names that; none: ``say``
         self.where_to_look: Callable[[str], str] = lambda project: ""  # the command that shows what waits for a choice in a project
-        self.typed: Callable[[Path], str] = lambda lock_dir: "palladion-materializer materialize"  # as it is typed for that lock directory
+        self.command = "palladion-materializer"  # as it is typed again, with the state and the stores that it was told
+        self.typed: Callable[[Path], str] = lambda lock_dir: f"{self.command} materialize"  # as it is typed for that lock directory
         self.chain: list[dict] = []  # the requests at hand, in order: what a step waits for is there
         self._waits: dict[int, tuple[str, float, float]] = {}  # an attempt that is waited for: what was said last, when, since when
         self._to_choose: set[tuple[str, str, str]] = set()
@@ -903,17 +904,19 @@ class Materializer:
             st = binding_status(request, entry, self.store, self.capabilities)
             return replace(st, reason=str(e), inputs_unchecked=True, base=base)
 
-    def _unready(self, request: Mapping[str, Any], lock: LockDirectory) -> str | None:
+    def _unready(self, request: Mapping[str, Any], lock: LockDirectory, *, fetch: bool) -> str | None:
         """Why a thing or a step of it has to wait though its own inputs are bound. Nothing is made of what is stale: the steps under it may be of
         another picture than the one that is picked now, and their parts of one person would be two people's. And nothing is bought from an input
-        that a recipe of the same thing takes as well before that recipe was done: it costs nothing, and says what can't be used."""
+        that a recipe of the same thing takes as well before that recipe was done with it as it is now: it costs nothing, and says what can't be
+        used. ``fetch``: what isn't here is fetched, since only what is here is known to be stale."""
         own, sources = request.get("for", request["id"]), [i["source"] for i in made.sources(request)]
         steps, here = {r["id"]: r for r in self.chain if r.get("for") == own and r["id"] != request["id"]}, lock.header_path.is_file()
+        now = lambda i: self.status(steps[i], lock, hydrate_missing=fetch, remember=fetch)  # noqa: E731
         for i in sorted(under(request["id"], depends_on({"requests": self.chain}))) if steps and here else ():
-            if i in steps and (st := self.status(steps[i], lock, hydrate_missing=False, remember=False)).status == S_STALE:
+            if i in steps and (st := now(i)).status == S_STALE:
                 return f"nothing is made of what is of before a change ({st.reason}): take it again or accept it. {i} is stale: {self.typed(lock.path)} --renew {own}"
         for i, s in steps.items() if request["kind"] != made.KIND else ():
-            if s["kind"] == made.KIND and any(x["source"] in sources for x in made.sources(s)) and not (here and lock.read_asset(i)):
+            if s["kind"] == made.KIND and any(x["source"] in sources for x in made.sources(s)) and not (here and lock.read_asset(i) and now(i).status != S_STALE):
                 return f"{i} is made of the same input and comes first: it costs nothing, and says whether that can be used"
         return None
 
@@ -961,7 +964,7 @@ class Materializer:
         if waiting is not None:  # frozen now, the frame would be the clip's plate (C6-D10)
             return Outcome(rid, "waiting", message=f"its conditioning frame shows {waiting}, which was not bound when "
                            "the frames were built; build again once it is", tier=tier)
-        if (why := self._unready(request, lock)) is not None:
+        if (why := self._unready(request, lock, fetch=persist)) is not None:
             return Outcome(rid, "waiting", message=why, tier=tier)
         try:
             pins = self.conditioner.freeze(request, model_caps, lock, persist=persist)
@@ -1253,7 +1256,7 @@ class Materializer:
             report.outcomes[:] = [x for x in report.outcomes if x.asset != its] + [got]
             # Whatever came of it, the recipe is run on what is bound now, if that is another: somebody may have chosen one meanwhile.
             if got.outcome not in ("locked", "adopted") and lock.snapshot_asset(its)[1] == st.base:
-                then = (f"another take of it is paid for: palladion-materializer approve {its} {got.blob} {where(lock.path)}" if got.code == LOCK_WRITE_PENDING
+                then = (f"another take of it is paid for: {self.command} approve {its} {got.blob} {where(lock.path)}" if got.code == LOCK_WRITE_PENDING
                         else "another take of it isn't there yet")
                 return Outcome(rid, "waiting", message=f"{its} can't be used ({why}), and {then}", tier=o.tier)
             o = self._materialize_one(request, lock, project, scene, regenerate=regenerate, renew=renew)

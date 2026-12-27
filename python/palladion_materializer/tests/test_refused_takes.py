@@ -17,6 +17,7 @@ from palladion_materializer.blobstore.local import BlobStore
 from palladion_materializer.core import Materializer
 from palladion_materializer.formats import dump_bytes, read_lock
 from palladion_materializer.formats.recipes import DEFAULT
+from palladion_materializer.standins import Box, boxes_glb
 
 WHY = "its bones can't be told apart: none reaches the ground on its right"
 
@@ -138,6 +139,34 @@ def test_nothing_is_bought_for_or_from_what_is_stale(env, beneath):
     assert outcomes(env.cli(*line[1:]))["nurse"]["outcome"] == "candidate" and bought(env) == 2
 
 
+def test_nothing_is_bought_of_an_input_that_a_free_step_could_not_use(env):
+    """What that step made of the mesh before is still bound, and says nothing of the new one."""
+    said = chain(env, "g")
+    mesh = next(r for r in said["requests"] if r["id"] == "nurse/mesh")
+    whole = next(r for r in said["requests"] if r["id"] == "nurse")
+    mesh["spec"]["gives"] = [BlobStore(env.home / "blobs").put_bytes(b) for b in (rig("person"), boxes_glb([Box("a", (0, 0, 0), (1, 1, 1))]))]
+    said["requests"].append({**whole, "id": "nurse/look", "for": "nurse", "approve": "on-delivery", "inputs": [asset("nurse/mesh", "mesh")]})
+    whole["recipe"], whole["inputs"] = {"name": "person", "version": DEFAULT["person"].version, "parameters": {}}, [*whole["inputs"], asset("nurse/look", "near")]
+    m, lock = env.checkout("a", manifest(*said["requests"]))
+    env.materialize(m, lock)
+    approve(env, lock, "nurse/picture")
+    assert outcomes(env.materialize(m, lock, "nurse/mesh", "nurse/look"))["nurse/look"]["outcome"] == "locked"
+    env.materialize(m, lock, "nurse/mesh", extra=("--regenerate",))
+    got = outcomes(env.materialize(m, lock, "nurse", extra=("--renew",)))
+    assert got["nurse/look"]["outcome"] == "failed" and got["nurse/skeleton"]["outcome"] == "waiting" and bought(env) == 0
+
+
+def test_nothing_is_bought_of_what_is_stale_where_none_of_it_was_fetched_yet(env):
+    m, lock = begun(env, "g")
+    env.materialize(m, lock, "nurse/mesh")
+    env.materialize(m, lock, "nurse/picture", extra=("--regenerate",))
+    approve(env, lock, "nurse/picture")
+    assert env.cli("closure", "push", "--lock-dir", lock).returncode == 0
+    shutil.rmtree(env.home)
+    got = outcomes(env.materialize(m, lock, extra=("--kind", "skeleton")))["nurse/skeleton"]
+    assert got["outcome"] == "waiting" and "nurse/mesh is stale" in got["message"] and bought(env) == 0
+
+
 def test_a_take_that_another_checkout_paid_for_is_tried_first(env):
     m, lock = begun(env, "bgg")
     env.materialize(m, lock, "nurse/mesh", "nurse/skeleton")
@@ -198,9 +227,10 @@ def test_a_take_whose_checkout_is_gone_is_not_paid_for_again(env):
     shutil.copytree(lock, lock2)
     assert env.materialize(m, lock, faults="DELIVERED:after-commit=kill").returncode == -9
     shutil.rmtree(lock.parent)
-    got = outcomes(env.materialize(m2, lock2))
+    got = outcomes(env.cli("--home", env.home, "materialize", "--manifest", m2, "--lock-dir", lock2))
     assert got["nurse/skeleton"]["code"] == "LOCK_WRITE_PENDING" and got["nurse"]["outcome"] == "waiting" and bought(env) == 2
     line = shlex.split(got["nurse"]["message"].partition("is paid for: ")[2])
+    assert line[1:3] == ["--home", str(env.home)]
     assert outcomes(env.cli(*line[1:]))["nurse/skeleton"]["outcome"] == "locked"
     assert outcomes(env.materialize(m2, lock2))["nurse"]["outcome"] == "candidate" and bought(env) == 2
 
