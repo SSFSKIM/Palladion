@@ -1050,7 +1050,7 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             if (many * (firsts[j] != 0u ? 1u : f->rays) >= (firsts[j] != 0u ? kCalm / 2u : kCalm) && high[j] - low[j] <= 2e-3 && (wide >> j & 1u) == 0u) continue;
             if (room[j] >= kOpen && least[j] >= kEachWay && cover[j] >= kFull * room[j]) continue;
             asks |= 1u << j;
-            if (high[j] - low[j] > .3) crosses |= 1u << j;
+            if (high[j] - low[j] > .02) crosses |= 1u << j;
             row = row && partly[0][j] >= .9, column = column && partly[1][j] >= .9;
         }
         if (asks == 0u) continue;
@@ -1100,13 +1100,14 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
 }
 
 // Whole light or none, by the first few of its own rays and by those it had asked before. `crosses`: the pixels about it differ, so an
-// edge goes by, and it takes sixteen rays that agree on the whole, thirty-two on none: a tenth of a lamp that a place still sees at the
-// foot of a shadow is as much light there as twice what is there without it, and sixteen rays may all miss it.
+// edge goes by. Then the whole is believed after sixteen, and none not before four times as many as it was to ask: a tenth of a lamp
+// that a place still sees at the foot of a shadow is as much light there as twice what is there without it, and as the lamp then
+// stands low, that tenth may be one of its points in fifty.
 static const uint kFirstOwn = 4u;
 bool settledBy(uint asked, Asked o, float before, bool crosses) {
     if (o.sent <= 0.0) return false;
     const bool none = o.arrived == 0.0, whole = o.arrived >= .9999 * o.sent;
-    if (crosses) return asked == 32u && none || asked == 16u && whole;
+    if (crosses) return asked == 4u * kFirstOwn && whole;
     return asked == kFirstOwn ? none && before == 0.0 || whole && before >= .9999 : asked == 2u * kFirstOwn && (none || whole);
 }
 void widen(int2 p, Pixel x, uint k, Surface s, inout Within to) {
@@ -1175,7 +1176,7 @@ void csOwn() {
     const uint many = min(g.work[kOwnMany], f->list);
     uint* owns = part(m->lists);
     int2 p = 0;
-    uint index = 0u, what = 0u, set = 0u, left = 0u, j = 0u, asked = 0u, rays = 0u, pairs = 0u, hefts = 0u;
+    uint index = 0u, what = 0u, set = 0u, left = 0u, j = 0u, asked = 0u, tried = 0u, rays = 0u, pairs = 0u, hefts = 0u;
     Spot spot = {};
     Skin skin = {};
     Slots slots = {};
@@ -1212,7 +1213,7 @@ void csOwn() {
             [ForceUnroll] for (uint k = 0; k < kSlots; ++k) if (askedBy(what >> kRaysAt, k) != 0u) left |= 1u << k;
             for (uint k = 0; k < slots.many; ++k) if (!slots.shared(k) && (slotLamp(slots.names, k) == 0u || !everFaces(f, slots.lamp(k), spot))) left &= ~(1u << k);
             [ForceUnroll] for (uint k = 0; k < kLastSlot; ++k) if (slots.part(k) == 1u && (left >> k & 3u) != 0u) left = left & ~(2u << k) | 1u << k, pairs |= 1u << k;  // the two by the same rays
-            j = firstbitlow(left), asked = 0u, o = {};
+            j = firstbitlow(left), asked = tried = 0u, o = {};
         }
         if (left != 0u) {
             const uint way = wayIn(edgeWord, j);
@@ -1221,19 +1222,24 @@ void csOwn() {
             const uint asks = min(max(raysOf(askedBy(what >> kRaysAt, j)), two ? raysOf(askedBy(what >> kRaysAt, j + 1u)) : 0u), 4u * f->own);
             uint lamp = shared ? drawn(slots.rest, skin, frac((float(asked) + bayer(uint2(p))) * .618034)) : slots.lamp(j);
             if (lamp < 64u) {
-                const CastPoint a = pointFor(f, lamp, spot, ((way == kNoWay ? set : asks * placeOn(way, uint2(p)) + runOf(lineOf(way, uint2(p)))) + asked) & (kPoints - 1u));
+                const CastPoint a = pointAt(f, pointsFor(castLamp(f, 0u, lamp)), ((way == kNoWay ? set : asks * placeOn(way, uint2(p)) + runOf(lineOf(way, uint2(p)))) + tried) & (kPoints - 1u), spot);
                 const float sentBefore = o.sent, arrivedBefore = o.arrived;
                 askOf<false>(lamp, spot, skin, a, o);
                 if (shared && o.sent > sentBefore) o.arrived = arrivedBefore + (o.arrived - arrivedBefore) / (o.sent - sentBefore), o.sent = sentBefore + 1.0;
-                ++asked, ++rays;
+                // Of a lamp half under the surface's horizon only the part above it is asked, by as many rays, or a sliver of that which
+                // is still seen would be missed by all: a lamp that lies on the ground, at the foot of a hill's shadow.
+                ++tried;
+                if (shared || o.sent > sentBefore) ++asked, ++rays;
             } else asked = asks;
-            const bool done = asked >= asks || (asks < 64u && !shared && settledBy(asked, o, all_ || (two && shareIn(light, j) != shareIn(light, j + 1u)) ? -1.0 : shareIn(light, j), (what >> kCrossesAt >> j & 1u) != 0u));
+            const bool crosses = !shared && (what >> kCrossesAt >> j & 1u) != 0u;
+            const uint most = crosses && lamp < 64u && (o.arrived == 0.0 || asked > asks) ? min(4u * asks, kPoints) : asks;
+            const bool done = asked >= most || tried >= kPoints || (asks < 64u && !shared && settledBy(asked, o, all_ || (two && shareIn(light, j) != shareIn(light, j + 1u)) ? -1.0 : shareIn(light, j), crosses));
             if (!done) continue;
             const float2 whole = float2(o.arrived, o.sent), shine = float2(o.shone, o.shines), rest = two ? max(whole - shine, 0.0) : whole;
             const uint first_ = part(m->stake)[65u * tileIndex(uint2(p) / 8u) + j] != 0u ? 1u : f->rays;
             put(slots, j, first_, skin, rest, asked, all_, along, light, hefts);
             if (two) put(slots, j + 1u, first_, skin, shine, asked, all_, along, light, hefts);
-            left &= left - 1u, j = firstbitlow(left), asked = 0u, o = {};
+            left &= left - 1u, j = firstbitlow(left), asked = tried = 0u, o = {};
             if (left != 0u) continue;
         }
         if ((what & kAsksAll) != 0u) {
