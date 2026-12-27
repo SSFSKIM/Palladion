@@ -288,7 +288,9 @@ class Between:
 
 
 def _features(s: Skeleton, st: Stance, bones: Sequence[tuple], view: float, ends: Sequence[str] = ()) -> np.ndarray:
-    return np.concatenate([*(_turned(np.subtract(st.stands[j], st.stands[p]), -st.turn[s.root]) for p, j in bones), [math.hypot(*s.bone(j)) * (st.turn[j] - st.turn[s.root]) for j in ends], [view * AROUND * float(np.ptp(list(s.rest.values()), axis=0).max())]])
+    size = float(np.ptp(list(s.rest.values()), axis=0).max())
+    return np.concatenate([*(_turned(np.subtract(st.stands[j], st.stands[p]), -st.turn[s.root]) for p, j in bones),
+                           [math.hypot(*s.bone(j)) * (st.turn[j] - st.turn[s.root]) for j in ends], [view * AROUND * size]])
 
 
 def neighbours(s: Skeleton, stances: Sequence[Stance], views: Sequence[float] | None = None) -> list[tuple[int, int]]:
