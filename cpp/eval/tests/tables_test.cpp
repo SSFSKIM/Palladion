@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "palladion/eval/tables.h"
+#include "rig_build.h"
 #include "table_build.h"
 
 namespace palladion::eval::test {
@@ -116,6 +117,27 @@ TEST(Tables, WhatANodeIsMayBeARowsOfATable) {
     EXPECT_NEAR(now.nodes[under].world[12], 1, 1e-12);
   }
   EXPECT_FALSE(e->stands_still(under));
+}
+
+TEST(Tables, ARigMayBeToldARowsNumbers) {
+  Rows s;
+  s.camera(), s.light();
+  const auto t = s.table(2);
+  s.column(t, "bend", Kind::Number, 1, S::ColumnSource::Sampled);
+  s.samples(t, {{5, .2}});
+  s.samples(t, {{5, .6}});
+  const auto [rig, mesh] = add_bent(s, s.b.column(s.reads(t, 0), s.b.constant(1)));
+  s.t().root = s.frames(100);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const auto& [at, angle] : {std::pair{0., .2}, {.5, .4}, {1., .6}, {5., .6}}) {
+    const auto now = e->evaluate(std::int64_t(at * double(kStep)));
+    ASSERT_TRUE(now.nodes[mesh].geometry.bent);
+    EXPECT_NEAR(now.nodes[mesh].geometry.bent->at(12 + 5), std::sin(angle), 1e-6) << at;
+  }
+  EXPECT_FALSE(e->stands_still(mesh));
 }
 
 TEST(Tables, ARowComesWholeAndGoesAtTheNextSample) {

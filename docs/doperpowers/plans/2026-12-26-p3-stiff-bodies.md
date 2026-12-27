@@ -144,7 +144,7 @@ several spread over a break are glue, one that is slack a rope. A joint breaks a
 shorter for them; the price is that something heavy hung by something very light sags, by g over that swing squared. The state that a run goes on from has which joints broke.
 
 **Glue is told as the speed of a knock** (`StiffJoint.knock`): the force follows from what a piece weighs and from how large each break is beside the others, and a factor found by trying
-(twenty-seven blocks in a cube, on a corner: at `knock` 2 nothing breaks at 1 m/s, a fifth at 4, most at 9).
+(twenty-seven blocks in a cube, on a corner: at `knock` 2 nothing breaks at 1 m/s, two thirds at 4, nearly all at 9).
 
 **`P.Shards`** (`python/palladion/three_d/shards.py`, `shatter.py`) cuts a closed skin by the nearest of some seeds, in a space that is bent a little. The skin keeps its points to the bit, so that no
 crack shows before it breaks. `P.Loose` takes the breaks as glue.
@@ -156,4 +156,13 @@ pieces takes Python some 5 s at every build.
 **`.hold()` after a release is put off.** Where a thing is as it is taken hold of comes out of the run, so a hand's way that begins there hangs on results before there are any, and a run's names are known before
 it. Ways relative to where it was taken could be done, and are of little use.
 
-**What comes next:** a rope that is seen and lies over things; wind on loose things and `P.Push`; several cloths in a run; limits and motors of hinges.
+**Ropes** (`python/palladion/three_d/rope.py`) are nothing of their own to the solver: a row of short rods (a shape of its own, `StiffShape::Kind::Rod`: a ball drawn along a line), which are `P.Copies` that
+aren't seen, each held to the next by three ties about its middle. How far beside the middle these lie says how stiffly the rope bends and turns. What is drawn is one mesh that a rig bends, as a figure's skin,
+with a joint a rod; the rig is told the rods' rows of the run's table, which a rig could not be before. The same way any thing can be drawn as one skin over loose ones: a chain's sleeve, a caterpillar, a limp doll.
+A rope's ties *ease* (`StiffJoint.eases`): they pull at once with all their stiffness and give way further within .03 s, which is what a rope loses by rubbing in itself. Without it a lantern on a rope bounced for
+seconds, as what the small steps lose is lost at the rods' own swing, a hundred times faster than the lantern's. It hangs at its start as a row of even links hangs, exactly. A rope with a thing of the run
+at an end has a slack tie from end to end beside it, so that a heavy ball doesn't stretch it.
+
+**Not done of ropes:** one that tears (its skin would be drawn across the gap); one that begins loaded where it comes to rest; a rope tied to one of many copies; a cloth of the same run that meets a rope.
+
+**What comes next:** wind on loose things and `P.Push`; several cloths in a run; limits and motors of hinges.

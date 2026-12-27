@@ -15,11 +15,13 @@ from palladion.mobject.copying import copy_node
 from palladion.mobject.frame import linear_of, numbers, quaternion_matrix
 from palladion.mobject.handle import Mobject
 from palladion.mobject.owner import Owner
+from palladion.results import kept_by
 from palladion.theme.colors import color as _color
 
 from .cloth import Cloth
 from .coloring import SurfaceHandle, grid_points, surface_look
 from .copies import Copies
+from . import shatter as shatterer
 from .shatter import _SKIN, shatter
 from .solids import _refuse
 
@@ -64,7 +66,8 @@ class Shards(Group):
         rng = np.random.default_rng((int(seed), 5))
         size = np.ptp(what.points, 0).max()
         seeds, piece = _seeds(what, int(count), _places(at, what), rng)
-        cut = shatter(what.points, what.faces, what.corners, seeds, rough * .5 * piece, max(piece / 4, size / 160), int(seed))
+        cuts = what.points, what.faces, what.corners, seeds, rough * .5 * piece, max(piece / 4, size / 160), int(seed)
+        cut = kept_by("shards", cuts, lambda: shatter(*cuts), shatterer.__file__)
         if not cut:
             _refuse(f"P.Shards({thing!r}): there is nothing in it")
         shards = [what.shard(s, inside) for s in cut]

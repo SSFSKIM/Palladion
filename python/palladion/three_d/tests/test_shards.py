@@ -90,3 +90,17 @@ def test_a_run_has_a_joint_for_each_break():
     assert {q.knock for q in joints} == {1.2, 3.}
     assert len(P.Loose(P.Shards(P.Box(1, 1, 1), 8, holds=0))._run.joints) == 0
     assert {q.knock for q in P.Loose(P.Shards(P.Box(1, 1, 1), 8, holds=float("inf")))._run.joints} == {0.}
+
+
+def test_a_thing_is_cut_once(tmp_path, monkeypatch):
+    from palladion.results import store
+    from palladion.three_d import shards
+
+    monkeypatch.setattr("palladion.results._stores", {})
+    monkeypatch.setattr("palladion.results._store", lambda f=None: store.Store(tmp_path / "results"))
+    cut, real = [], shards.shatter
+    monkeypatch.setattr(shards, "shatter", lambda *a: cut.append(1) or real(*a))
+    first, again, other = (P.Shards(P.Cube(.4), 6, seed=s) for s in (1, 1, 2))
+    assert len(cut) == 2 and len(first) == len(again)
+    a, b = (np.concatenate([np.asarray(m.node.children[0].mesh[0]) for m in s]) for s in (first, again))
+    assert a.tobytes() == b.tobytes()
