@@ -1501,9 +1501,10 @@ P.run(scene)
 
   ```python
   heron = P.Figure(scene.creature("heron", "a grey heron with a long yellow bill", body="bird", wings=2, height=.95))
-  scene.add(heron)
+  post = P.Cylinder(radius=.2, height=1).move_to((1.5, -5, .5))
+  scene.add(heron, post)
   scene.play(P.Act(heron, {(.2, .8): {"wings open": 1}, 1.2: {"flaps": 1}, 1.5: {"flaps": -.8}, (1.8, 2.4): {"wings open": 0, "flaps": 0}}))    # shakes them out and shuts them
-  scene.play(P.Walk(heron, to=(1.5, -5, 2), through=[(.3, -2, 1.4)]))
+  scene.play(P.Walk(heron, to=post, through=[(.3, -2, 1.6)]))
   ```
 
   `P.Walk` flies wherever a place on its way is higher or lower than it stands: it crouches, takes off, beats hard as it climbs and glides as it comes down, rears up and lands, and shuts its wings. `to=post, flies=True` lands on top of a thing; `flies=True` also has it fly from one place to another of the same height. In between it walks. At the last place it lands, unless you say `lands=False`: then it is still on the wing as the shot ends. `"flaps"` is 1 with its wings up and below 0 with them down, `"wings bent"` droops their ends, `"in flight"` lays its body level for a pose of your own. `P.Model` of it stands with its wings wide open. What its picture hides is a guess, a tail above all: look at its page from behind. Without `wings=` a bird has them shut for good, a little finer near.
