@@ -880,23 +880,60 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   return p;
 }
 
-std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store, double coarser) {
+std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store, const SeenBy& seen, double coarser) {
   const scene::SoftPicture& soft = *use.soft;
   auto box = store.box(*soft.content, resources);
   const auto back = inverse(use.place);
   if (nothing && !(box && ((*box)[2] > (*box)[0] || (*box)[3] > (*box)[1]))) box = {{0, 0, 1, 1}};  // cells in which nothing is
   if (!box || !back) return std::nullopt;
-  constexpr double kMost = 1024;  // cells a side: one with less of a blur is as sharp as these are
-  const double least = std::max((*box)[2] - (*box)[0], (*box)[3] - (*box)[1]) / kMost;
+  const Affine2d read = after(*back, into);  // to the picture's space
+  const std::array<double, 2> size{(*box)[2] - (*box)[0], (*box)[3] - (*box)[1]};
+  constexpr double kMost = 1024;  // cells a side: one whose own are no finer is laid in those, whoever reads it
+  const double least = std::max(size[0], size[1]) / kMost;
   if (!(least > 0) || !std::isfinite(least)) return std::nullopt;
-  const double u = coarser * std::max(soft.sigma[0] / ir::kSoftCells, least), v = coarser * std::max(soft.sigma[1] / ir::kSoftCells, least);
+  bool linear = !use.tinted && soft.light == schema::Interpolation::Linear;
   constexpr double kAround = ir::kSoftTaps + kEmptyAround;
-  const Box cells{std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround, std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
-  const bool linear = !use.tinted && soft.light == schema::Interpolation::Linear;
-  CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(cells[2] - cells[0]), uint32_t(cells[3] - cells[1]), {!use.tinted, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
+  std::array<double, 2> cell, wide;  // how large one is, and how wide the blur then is
+  for (size_t k = 0; k < 2; ++k) cell[k] = std::max(soft.sigma[k] / ir::kSoftCells, least), wide[k] = ir::kSoftCells * cell[k];
+  CellsJob job{soft.content, {}, 0, 0, {!use.tinted, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
+  // A sharper one has cells of its own space as large as what the frame's pixels read of it asks for: about .8 of a pixel, so that a pixel
+  // reads an edge a pixel wide, and nothing narrow is lost between two. In steps of a quarter of an octave, so that one is made for
+  // many frames of a camera that comes nearer; and larger ones where a frame full of them were more than `most`.
+  const double most = use.tinted ? 0x1.8p23 : 0x1.8p22;
+  std::optional<Seen> by;
+  if (std::min(soft.sigma[0], soft.sigma[1]) / ir::kSoftCells < least && seen && (by = seen(read, *box))) {
+    const std::array<double, 2> shows{std::min(size[0], by->box[2] - by->box[0]), std::min(size[1], by->box[3] - by->box[1])};
+    const double crowd = std::sqrt(shows[0] * shows[1] / (by->pixel[0] * by->pixel[1]) / most);
+    for (size_t k = 0; k < 2; ++k) {
+      const double pixel = by->pixel[k], fits = std::max({crowd * pixel, shows[k] / 50000, 0x1p-60});
+      const double fine = std::max(std::exp2(.25 * std::floor(4 * std::log2(pixel) - 1)), std::exp2(.25 * std::ceil(4 * std::log2(fits))));
+      cell[k] = std::max(fine, soft.sigma[k] / 2);
+      // A cell is the mean over itself, and the spline that reads it adds a quarter of its square.
+      constexpr double kOwn = 1. / 12 + 1. / 4;
+      const double s = soft.sigma[k] / cell[k];
+      wide[k] = cell[k] * std::sqrt(std::max(s * s, kOwn));
+      (k ? job.across : job.along) = bell_pass(std::max(0., s * s - kOwn), k);
+    }
+    const double s = std::min(1., std::max(soft.sigma[0] / cell[0], soft.sigma[1] / cell[1]));
+    linear = linear && s > 0;
+    job.mean.linear = linear, job.kept = !linear;  // else sharpened for the spline, which an edge would ring with
+    if (linear) job.mean.encoded = 65536 - whole(s * s * (3 - 2 * s));
+  }
+  const double u = coarser * cell[0], v = coarser * cell[1];
+  const Box all{std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround, std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
+  Box cells = all;
+  if (by && ((all[2] - all[0]) * (all[3] - all[1]) > 4. / 3 * most || std::max(all[2] - all[0], all[3] - all[1]) > 60000)) {
+    // Of a very large one what this frame reads, in steps, and some more: what is as high as relief is not told by its pixels' places.
+    constexpr double kBlock = 256;
+    const Box& b = by->box;
+    const Box in = widened({b[0] / u, -b[3] / v, b[2] / u, -b[1] / v}, kAround + (b[2] - b[0]) / u / 16, kAround + (b[3] - b[1]) / v / 16);
+    for (size_t k = 0; k < 2; ++k) cells[k] = std::max(all[k], std::floor(in[k] / kBlock) * kBlock), cells[k + 2] = std::min(all[k + 2], std::ceil(in[k + 2] / kBlock) * kBlock);
+    if (!(cells[2] - cells[0] >= kEmptyAround && cells[3] - cells[1] >= kEmptyAround)) cells = {all[0], all[1], all[0] + kEmptyAround, all[1] + kEmptyAround};  // of its empty margin
+  }
+  job.to = {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, job.width = uint32_t(cells[2] - cells[0]), job.height = uint32_t(cells[3] - cells[1]);
   PlacedCoverage out;
-  out.more = (*box)[2] - (*box)[0] > u || (*box)[3] - (*box)[1] > v;
-  out.sigma = ir::kSoftCells * std::sqrt(u * v * std::fabs(use.place[0] * use.place[3] - use.place[1] * use.place[2]));
+  out.more = size[0] > u || size[1] > v;
+  out.sigma = coarser * std::sqrt(wide[0] * wide[1] * std::fabs(use.place[0] * use.place[3] - use.place[1] * use.place[2]));
   out.picture.place[PICTURE_SIZE] = job.width | job.height << 16, out.picture.place[PICTURE_READS] = 1, out.picture.place[PICTURE_SHARE] = real(1);
   out.picture.kept = store.later(std::move(job), resources);
   out.to = after(after(Affine2d{1 / u, 0, 0, -1 / v, -cells[0] - 1, -cells[1] - 1}, *back), into);

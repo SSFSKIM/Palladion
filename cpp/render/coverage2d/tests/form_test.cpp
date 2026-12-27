@@ -359,6 +359,91 @@ scene::FormCaster pane(double high, bool tinted = true) {
   return c;
 }
 
+// Light through a window: panes that throw on a page (`near`: by a lamp at twice their height) or stand as a sheet before a wall, `size` pixels
+// wide there and `soft`. What it takes of the light at the row 60, from the pane's right edge on.
+struct Pane {
+  double size = 150, soft = 0;
+  bool near = false, sheet = false, colour = false;
+  double wide = 0;  // of a pane that is not as wide as it is high
+  std::vector<double> takes(double edge, SoftStore* store = nullptr) const {
+    const double scale = near ? .5 : 1, across = wide > 0 ? wide : size;
+    scene::Draw2 box = bare();
+    box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{float(-across), float(-size / 2)}, {0, float(-size / 2)}, {0, float(size / 2)}, {float(-across), float(size / 2)}}));
+    if (colour) box.color = {1, .5f, 0, 1};
+    auto pic = std::make_shared<scene::PictureUse>();
+    pic->soft = scene::make_soft_picture(scene::make_picture_content({box}), {soft, soft}, colour ? schema::Interpolation::Linear : schema::Interpolation::Encoded, !colour, false, colour).picture;
+    pic->tinted = !colour;
+    scene::FormCaster c;
+    c.picture = pic, c.place = {scale, 0, 0, scale, scale * edge + (1 - scale) * 80, 60}, c.rise = 50, c.lamp = 0, c.inverse = true;
+    if (sheet) c.place = {1, 0, 0, 1, edge, 60}, c.stands = std::make_shared<const std::array<double, 20>>(std::array<double, 20>{0, 0, 1, -50, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1});
+    auto f = shaded({FormPiece{.shape = Shape::Plane, .from = {0, 0, 1, 0}}}, {near ? 80. : 0., near ? 60. : 0., near ? 100. : 1.}, !near, {c});
+    Placed placed;
+    SoftStore own;
+    const auto d = lit(f);
+    const Paint p = paint_draw(d, {1, 0, 0, 1, 0, 0}, W, H, {}, store ? *store : own, placed);
+    const Paints paints({}, placed.gradients, {}, nullptr, placed.pictures, placed.nets.placed, placed.forms, placed.edges);
+    std::vector<double> out;
+    for (int x = 0; x < W; ++x) out.push_back(1 - colour_at(p, paints, x, 60)[0] * 0x1p-24);
+    return out;
+  }
+  // Where the light ends, beside the edge, and the width that a Gaussian would have, over a pixel's phases.
+  std::array<double, 2> edge() const {
+    constexpr int kPhases = 16;
+    std::vector<double> all(size_t(W * kPhases));
+    for (int k = 0; k < kPhases; ++k) {
+      const auto row = takes(90 + double(k) / kPhases);
+      for (int x = 0; x < W; ++x) all[size_t(x * kPhases + kPhases - 1 - k)] = row[size_t(x)];
+    }
+    const int middle = 90 * kPhases, reach = int((4 + 5 * soft) * kPhases);
+    double sum = 0, mean = 0, square = 0;
+    for (int i = middle - reach; i < middle + reach; ++i) {
+      const double d = all[size_t(i + 1)] - all[size_t(i)], x = double(i + 1 - middle) / kPhases - .5 + 1. / kPhases;
+      sum += d, mean += d * x, square += d * x * x;
+    }
+    EXPECT_NEAR(sum, 1, .002);
+    mean /= sum;
+    return {mean, std::sqrt(std::max(0., square / sum - mean * mean))};
+  }
+};
+
+TEST(Form, LightThroughAWindowIsAsSoftAsWasSaid) {
+  for (const bool sheet : {false, true})
+    for (const bool near : {false, true})
+      for (const bool colour : {false, true})
+        for (const double size : {40., 150., 1500., 40000.})
+          for (const double soft : {0., .2, 1., 2.5, 7.}) {
+            if ((sheet && near) || size < 9 * soft) continue;
+            const Pane pane{size, soft, near, sheet, colour};
+            const auto [at, wide] = pane.edge();
+            const std::string which = (sheet ? "sheet " : near ? "near " : "far ") + std::string(colour ? "colour " : "") + std::to_string(size) + " soft " + std::to_string(soft);
+            if (soft < 1) std::cout << which << ": " << wide << " px\n";
+            EXPECT_NEAR(at, 0, .03) << which;
+            if (soft >= 1) {
+              EXPECT_NEAR(wide, soft, .03 * soft) << which;
+            } else {  // a pixel's own is .29, a cell's .58 of it
+              EXPECT_LT(wide, .5) << which;
+              EXPECT_GT(wide, .35) << which;
+            }
+          }
+}
+
+// What is as narrow as a pixel gives as much light wherever it lies between two, and what moves is made once.
+TEST(Form, ASlatsLightHoldsStillAsItMoves) {
+  for (const double wide : {.5, 1., 1.7, 3.}) {
+    Pane pane{.size = 1200, .wide = wide};
+    SoftStore store;
+    double least = INFINITY, most = 0;
+    for (int k = 0; k < 32; ++k) {
+      double sum = 0;
+      for (const double v : pane.takes(80 + k / 32., &store)) sum += 1 - v;
+      least = std::min(least, sum), most = std::max(most, sum);
+    }
+    EXPECT_NEAR(.5 * (least + most), wide, .02) << wide;
+    EXPECT_LT(most - least, .05 * wide) << wide;
+    EXPECT_EQ(store.made(), 1u) << wide;
+  }
+}
+
 // A pixel along the width of a narrow pane near its vanishing point sees many
 // divisions. Across it the same pixel still resolves one pane from the next.
 TEST(Form, ALongFootprintReadsAlongItsLengthOnly) {

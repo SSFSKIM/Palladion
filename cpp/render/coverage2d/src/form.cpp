@@ -3,6 +3,7 @@
 #include <bit>
 #include <cmath>
 #include <stdexcept>
+#include <tuple>
 
 #include "form.h"
 #include "reads.h"
@@ -130,6 +131,91 @@ struct OnPlane {
     return !(dd - t * (2 * dv - t * vv) > r * r);
   }
 };
+
+// How low and how high the places of a form lie.
+Span heights_of(const std::vector<scene::FormPiece>& pieces) {
+  Span z{0, 0};
+  for (const auto& p : pieces) {
+    const Span one = p.shape == Shape::Picture   ? Span{p.from[2] + std::min(p.low, p.high), p.from[2] + std::max(p.low, p.high)}
+                     : p.shape == Shape::Swell   ? Span{p.from[2], p.from[2]}
+                     : p.shape == Shape::Capsule ? Span{0, std::max(p.from[2] + p.flat * p.from[3], p.to[2] + p.flat * p.to[3])}
+                                                 : Span{0, 0};
+    z = {std::min(z.lo, one.lo), std::max(z.hi, one.hi)};
+  }
+  return z;
+}
+
+// What a form's pixels in `box` read of the picture `c` in the way of its lamps, as form_read.cpp goes there: by some of them. `t`: a pixel's
+// place to the form's. On a plane, and where the drawing `leans`, a pixel reads as much of it as it spans, so there its shorter side counts.
+std::optional<Seen> seen_by(const scene::FormUse& f, const scene::FormCaster& c, const Span& heights, const Affine2d& t, const Box& box, bool leans,
+                            const Affine2d& map, const Box& shows) {
+  using P3 = std::array<double, 3>;
+  const auto row = [](const double* r, const P3& p) { return r[0] * p[0] + r[1] * p[1] + r[2] * p[2]; };
+  const scene::FormPiece* plane = !f.form->pieces.empty() && f.form->pieces.front().shape == Shape::Plane ? &f.form->pieces.front() : nullptr;
+  const auto meets = [&](double X, double Y, double z, const scene::FormLight& l) -> std::optional<std::array<double, 2>> {
+    P3 p{t[0] * X + t[2] * Y + t[4], t[1] * X + t[3] * Y + t[5], z};
+    if (plane) {
+      const auto &n = plane->from, &e = plane->to;
+      const double d = n[2] - e[2] * (n[0] * (p[0] - e[0]) + n[1] * (p[1] - e[1]));
+      if (!(d > PLANE_HORIZON)) return std::nullopt;
+      p[2] = -(n[0] * p[0] + n[1] * p[1] + n[3]) / d;
+      p = {p[0] - p[2] * e[2] * (p[0] - e[0]), p[1] - p[2] * e[2] * (p[1] - e[1]), p[2]};
+    }
+    P3 v = l.lamp;
+    if (!l.far) for (size_t k = 0; k < 3; ++k) v[k] -= p[k];
+    std::array<double, 2> at;
+    if (c.stands) {
+      const double* s = c.stands->data();
+      const double off = -(row(s, p) + s[3]), along = row(s, v);
+      const bool here = c.over_all && off * along <= 0;
+      if (!here && !(off * along > 0 && (l.far || std::fabs(off) < std::fabs(along)))) return std::nullopt;
+      const double by = here ? 0 : off / along;
+      const P3 h{p[0] + by * v[0], p[1] + by * v[1], p[2] + by * v[2]};
+      const double den = row(s + 12, h) + s[15];
+      if (!(den > 1e-9)) return std::nullopt;
+      at = {(row(s + 4, h) + s[7]) / den, (row(s + 8, h) + s[11]) / den};
+    } else {
+      const double high = std::max(c.rise - (c.lies ? 0 : p[2]), c.over_all ? 0x1p-20 : 0.);
+      const double way = std::hypot(std::max(v[2], 0.), high * (c.far > 0 ? std::hypot(v[0], v[1]) / c.far : 0));
+      if (!(high > 0 && way > high * 0x1p-12) || (!l.far && high > way)) return std::nullopt;
+      at = {p[0] + high / way * v[0], p[1] + high / way * v[1]};
+    }
+    return std::array{map[0] * at[0] + map[2] * at[1] + map[4], map[1] * at[0] + map[3] * at[1] + map[5]};
+  };
+  const int each = plane ? 8 : c.stands ? 4 : 1;  // where nothing curves the corners tell all
+  const bool spans = leans || c.stands;
+  Box all{INFINITY, INFINITY, -INFINITY, -INFINITY};
+  std::array<std::array<double, 2>, 2> pixel{{{INFINITY, INFINITY}, {INFINITY, INFINITY}}};  // of those that read where it shows something, and of all
+  const std::array<double, 4> near{shows[0] - .25 * (shows[2] - shows[0]), shows[1] - .25 * (shows[3] - shows[1]), shows[2] + .25 * (shows[2] - shows[0]), shows[3] + .25 * (shows[3] - shows[1])};
+  for (const scene::FormLight& l : f.lights) {
+    if (c.lamp >= 0 ? int32_t(l.which) != c.lamp : !(l.shadowed > 0)) continue;
+    for (const double z : {heights.lo, heights.hi}) {
+      for (int k = 0; k < (each + 1) * (each + 1); ++k) {
+        const double X = box[0] + (box[2] - box[0]) * (k % (each + 1)) / each + .5, Y = box[1] + (box[3] - box[1]) * (k / (each + 1)) / each + .5;
+        const auto at = meets(X, Y, z, l), x = meets(X + 1, Y, z, l), y = meets(X, Y + 1, z, l);
+        if (!at) continue;
+        all = {std::min(all[0], (*at)[0]), std::min(all[1], (*at)[1]), std::max(all[2], (*at)[0]), std::max(all[3], (*at)[1])};
+        if (!x || !y) continue;
+        const double a = (*x)[0] - (*at)[0], b = (*x)[1] - (*at)[1], g = (*y)[0] - (*at)[0], h = (*y)[1] - (*at)[1];
+        std::array<double, 2> one{std::hypot(a, g), std::hypot(b, h)};
+        if (spans) {
+          const auto [most, least] = widths(a, b, g, h);
+          one[0] = one[1] = std::max(least, most / 8);  // as overPixel
+        }
+        const bool in = (*at)[0] >= near[0] && (*at)[1] >= near[1] && (*at)[0] <= near[2] && (*at)[1] <= near[3];
+        for (size_t to = in ? 0 : 1; to < 2; ++to)
+          for (size_t i = 0; i < 2; ++i) pixel[to][i] = std::min(pixel[to][i], one[i]);
+      }
+      if (plane || heights.lo == heights.hi) break;
+    }
+  }
+  const auto& one = pixel[std::isfinite(pixel[0][0]) ? 0 : 1];
+  for (const double v : {one[0], one[1]})
+    if (!(v > 0x1p-40 && v < 0x1p40)) return std::nullopt;
+  if (!std::ranges::all_of(all, [](double v) { return std::isfinite(v); })) return std::nullopt;
+  if (each > 1) all = widened(all, (all[2] - all[0]) / each, (all[3] - all[1]) / each);  // what lies between two that were asked
+  return Seen{all, one};
+}
 
 uint32_t word(double v) { return std::bit_cast<uint32_t>(float(v)); }
 bool fits(uint32_t w) { return std::fabs(std::bit_cast<float>(w)) < 0x1p30f; }
@@ -261,11 +347,17 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   const double unit = widths(t[0], t[1], t[2], t[3])[0], soft = std::max(f.shadow_softness, unit);
   const double softest = net && net->leans ? std::max(soft, std::sqrt(net->covers) * unit) : soft;  // of any pixel, as form_at has it
   real(FORM_CAST_PIXEL, std::sqrt(std::fabs(t[0] * t[3] - t[1] * t[2])) / soft);
+  const auto heights = heights_of(f.form->pieces);
   if (shaded)
     for (const scene::FormCaster& c : f.casters) {
       const auto q = inverse(c.place);
       if (q && c.picture) {
-        auto of = place_coverage(*c.picture, *q, c.inverse, resources, store);
+        std::optional<std::tuple<Affine2d, Box, std::optional<Seen>>> known;  // the same for all its blurs
+        const SeenBy seen = [&](const Affine2d& map, const Box& shows) {
+          if (!known || std::get<0>(*known) != map || std::get<1>(*known) != shows) known = {map, shows, seen_by(f, c, heights, t, widened(*box, far, far), net && net->leans, map, shows)};
+          return std::get<2>(*known);
+        };
+        auto of = place_coverage(*c.picture, *q, c.inverse, resources, store, seen);
         if (!of) continue;
         Flat one{.picture = uint32_t(to.pictures.size() * (PICTURE_WORDS / 4)) | (c.picture->tinted ? 0 : FLAT_COLOUR) | (c.over_all ? FLAT_OVER_ALL : 0), .lamp = c.lamp};
         for (size_t k = 0; k < 6; ++k) one.w[FLAT_TURN + k] = of->to[k];
@@ -292,11 +384,11 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
           };
           add(*c.picture, *of);
           for (const auto& pic : c.softer)
-            if (auto next = place_coverage(*pic, *q, c.inverse, resources, store)) add(*pic, *next);
+            if (auto next = place_coverage(*pic, *q, c.inverse, resources, store, seen)) add(*pic, *next);
           // The author supplies blurs for a light, not for a camera, and a low lamp over relief makes a pixel long. Continue the last
           // until its drawing fits in one cell: even a hard-edged window can be minified.
           for (double factor = 2; last && more; factor *= 2) {
-            auto next = place_coverage(*last, *q, c.inverse, resources, store, factor);
+            auto next = place_coverage(*last, *q, c.inverse, resources, store, seen, factor);
             if (!next) break;
             more = false;
             add(*last, *next);

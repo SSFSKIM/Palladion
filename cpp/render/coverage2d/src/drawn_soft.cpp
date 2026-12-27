@@ -41,8 +41,10 @@ struct DrawnSoft::Wanted {
     auto of = std::dynamic_pointer_cast<const LaterCells>(p);
     if (!of) return out;
     const CellsJob& job = of->job;
-    const auto by_kernel = [](const std::vector<Tap>& taps) { return taps.size() == 2 * ir::kSoftTaps + 1; };
-    if (!job.kept || job.points || (job.mean.colour && job.mean.linear) || !by_kernel(job.along) || !by_kernel(job.across)) return out;
+    const auto by_kernel = [](const std::vector<Tap>& taps, bool down) {  // no further than its taps go; none leave the cells as they are
+      return std::ranges::all_of(taps, [&](const Tap& t) { return (down ? t.x : t.y) == 0 && std::abs(down ? t.y : t.x) <= ir::kSoftTaps; });
+    };
+    if (!job.kept || job.points || (job.mean.colour && job.mean.linear) || !by_kernel(job.along, false) || !by_kernel(job.across, true)) return out;
     // What the frame loop alone draws, in textures of its own: who makes the cells refuses it by name.
     if (std::ranges::any_of(job.content->draws, [](const scene::Draw2& d) { return scene::shader_of(d) || (d.picture && d.picture->view); })) return out;
     try {
