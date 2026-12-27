@@ -208,10 +208,24 @@ Rgba by_rule(const Trapezoid& t, const Rule& q, F&& f) {
   }
   return sum;
 }
+// The least and the most of what was met.
+struct Span {
+  std::array<double, 4> least{INFINITY, INFINITY, INFINITY, INFINITY}, most{-INFINITY, -INFINITY, -INFINITY, -INFINITY};
+  void take(const Rgba& c) {
+    const std::array<double, 4> v{c.r, c.g, c.b, c.a};
+    for (std::size_t q = 0; q < 4; ++q) least[q] = std::min(least[q], v[q]), most[q] = std::max(most[q], v[q]);
+  }
+  double outside(const Rgba& c) const {
+    const std::array<double, 4> v{c.r, c.g, c.b, c.a};
+    double out = 0;
+    for (std::size_t q = 0; q < 4; ++q) out = std::max({out, least[q] - v[q], v[q] - most[q]});
+    return out;
+  }
+};
 // Boole's rule and Simpson's on the same 5 by 5 places, which reach the sides: a jump that runs along beside one, inside or
 // just past it, parts the two, where points inside alone would all lie on one side of it.
 template <class F>
-std::pair<Rgba, Rgba> closed_rules(const Trapezoid& t, F&& f) {
+std::pair<Rgba, Rgba> closed_rules(const Trapezoid& t, F&& f, Span& met) {
   constexpr std::array<double, 5> boole{7 / 90.0, 32 / 90.0, 12 / 90.0, 32 / 90.0, 7 / 90.0}, simpson{1 / 6.0, 0, 4 / 6.0, 0, 1 / 6.0};
   Rgba fine, less;
   const double h = t.y1 - t.y0;
@@ -219,6 +233,7 @@ std::pair<Rgba, Rgba> closed_rules(const Trapezoid& t, F&& f) {
     const double v = double(i) / 4, l = t.l0 + v * (t.l1 - t.l0), w = t.r0 + v * (t.r1 - t.r0) - l;
     for (std::size_t k = 0; k < 5; ++k) {
       const Rgba c = f(l + double(k) / 4 * w, t.y0 + v * h);
+      met.take(c);
       fine = fine + (h * w * boole[i] * boole[k]) * c;
       if (i % 2 == 0 && k % 2 == 0) less = less + (h * w * simpson[i] * simpson[k]) * c;
     }
@@ -241,17 +256,28 @@ Rgba integral(const Trapezoid& whole, int level, F&& f, double periods, int poin
     Rgba value;
     bool operator<(const Part& o) const { return off < o.off; }
   };
+  std::vector<Part> parts;
+  bool cutting = false;
+  std::uint64_t probed = std::uint64_t(level) * 1009;
   // Once the whole has been cut there is a jump or a bend in it, for which few points do as well as many.
   const auto part = [&](const Trapezoid& t, int n) {
     if (closed) {
-      const auto [fine, less] = closed_rules(t, f);
-      return Part{apart(fine, less), t, fine};
+      Span met;
+      const auto [fine, less] = closed_rules(t, f, met);
+      double off = apart(fine, less);
+      // Code may have a stripe that both rules miss: places off their grid (Roberts' sequence) that show what they didn't meet part it again.
+      const int probes = cutting ? 4 : 12;
+      for (int k = 0; k < probes; ++k) {
+        const double at = double(++probed), u = at * 0.7548776662466927 + 0.31, v = at * 0.5698402909980532 + 0.17, fu = u - std::floor(u), fv = v - std::floor(v);
+        const double l = t.l0 + fv * (t.l1 - t.l0), r = t.r0 + fv * (t.r1 - t.r0);
+        off = std::max(off, t.area() * met.outside(f(l + fu * (r - l), t.y0 + fv * (t.y1 - t.y0))));
+      }
+      return Part{off, t, fine};
     }
     const Rgba fine = by_rule(t, rule(n + 1), f);
     return Part{apart(fine, by_rule(t, rule(n), f)), t, fine};
   };
   const double enough = part_of * integral_tolerance(level);
-  std::vector<Part> parts;
   double off = 0;
   // Few points can agree on a stripe that they all miss: parts of a fifth of a period, before anything is compared.
   const auto parts_of = [&](double length) { return std::max(least, int(std::ceil(5 * std::min(periods, kMostPeriods) * std::min(length, 1.0)))); };
@@ -277,6 +303,7 @@ Rgba integral(const Trapezoid& whole, int level, F&& f, double periods, int poin
     if (off <= enough) return parts.front().value;
   }
   const std::size_t most = parts.size() + (more << std::min(level, 5));
+  cutting = true;
   while (off > enough && parts.size() < most) {
     std::pop_heap(parts.begin(), parts.end());
     const Part p = parts.back();

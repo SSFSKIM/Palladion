@@ -119,7 +119,7 @@ std::string said_by(const std::vector<std::string>& words) {
 // A file, as it is asked for its frames.
 struct File {
   std::string path, format;
-  std::vector<double> times;  // of its frames, in seconds, as they are shown
+  std::vector<double> times;  // of its frames, in seconds, as they are decoded
   explicit File(const fs::path& at) : path(at.string()) {
     if (!fs::exists(at)) throw Refused("footage whose file is not in the store: " + path);
     format = said_by({"ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", path});
@@ -127,15 +127,23 @@ struct File {
   }
   std::int64_t frame_near(double seconds) {  // after the first's
     if (times.empty()) {
-      std::istringstream in(said_by({"ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", path}));
-      for (std::string line; std::getline(in, line);)
-        if (!line.empty() && line[0] != 'N') times.push_back(std::stod(line));
-      std::sort(times.begin(), times.end());
+      // Those that the decoder gives, by which ffmpeg counts them too, in the file's own ticks.
+      const std::string tick = said_by({"ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=time_base", "-of", "csv=p=0", path});
+      const std::size_t over = tick.find('/');
+      if (over == std::string::npos) throw Refused("footage whose frames have no times");
+      const double by = std::stod(tick) / std::stod(tick.substr(over + 1));
+      std::istringstream in(said_by({"ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=best_effort_timestamp", "-of", "csv=p=0", path}));
+      for (std::string line; std::getline(in, line);) {
+        if (line.empty()) continue;
+        if (line[0] == 'N') throw Refused("footage with a frame that has no time");
+        times.push_back(double(std::stoll(line)) * by);
+        if (times.size() > 1 && !(times.back() > times[times.size() - 2])) throw Refused("footage whose frames don't follow one another in time");
+      }
       if (times.empty()) throw Refused("footage whose frames have no times");
     }
     std::size_t best = 0;
     for (std::size_t k = 1; k < times.size(); ++k)
-      if (std::fabs(times[k] - times[0] - seconds) < std::fabs(times[best] - times[0] - seconds) - 2e-6) best = k;
+      if (std::fabs(times[k] - times[0] - seconds) < std::fabs(times[best] - times[0] - seconds) - 1e-9) best = k;
     return std::int64_t(best);
   }
   ClipFrame frame(std::int64_t n, int width, int height) const {
@@ -184,6 +192,7 @@ std::vector<double> colours(const ClipFrame& f, const ClipColour& c) {
       for (std::size_t k = 0; k < 3; ++k) to[r][k] = b[r][0] * a[0][k] + b[r][1] * a[1][k] + b[r][2] * a[2][k];
   }
   const int cw = f.half_across ? (f.width + 1) / 2 : f.width, ch = f.half_down ? (f.height + 1) / 2 : f.height;
+  if ((f.half_across || f.half_down) && c.chroma_at > 2) throw Refused("footage whose chroma lies at place " + std::to_string(c.chroma_at) + " of H.273");
   // Where the first sample sits, in pixels of luma from the middle of the first.
   const double across = f.half_across && c.chroma_at == 1 ? 0.5 : 0, down = f.half_down && c.chroma_at != 2 ? 0.5 : 0;
   const auto spread = [&](const std::vector<std::uint16_t>& plane, int x, int y) {

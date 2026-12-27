@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <map>
 #include <mutex>
-#include <optional>
+#include <string>
 
 #include "palladion/reference/scene_picture.h"
 #include "shaders.h"
@@ -30,32 +30,53 @@ struct Asked : PaintCode {
 struct Of {
   Shaders::Kept kept;
   std::map<ir::Hash, std::shared_ptr<const Image>> images;
-  std::int64_t opens = 0;  // the frame that `now` is the opening of,
-  std::optional<eval::EvaluatedScene> now;
-  std::map<std::uint32_t, std::shared_ptr<const Asked>> paints;  // and its paints, by shader
+  std::map<std::string, std::shared_ptr<const Asked>> paints;  // by shader and all that it is given, so instants alike have one
 };
+
+// The nodes whose values shader `node`, and those that make its textures, are given, in the order of NodePaints::shader.
+std::vector<std::uint32_t> given_to(const schema::Composition& comp, std::uint32_t node) {
+  const auto& all = *comp.nodes();
+  std::vector<std::uint32_t> shaders{node}, out;
+  for (std::size_t k = 0; k < shaders.size(); ++k) {
+    for (std::uint32_t i = 0; i < all.size(); ++i)
+      if (all.Get(i)->kind_as_ShaderValue() && all.Get(i)->parent() == std::int64_t(shaders[k])) out.push_back(i);
+    if (const auto* textures = all.Get(shaders[k])->kind_as_Shader()->textures())
+      for (const schema::ShaderTexture* t : *textures) {
+        if (t->node() >= all.size()) continue;
+        if (all.Get(t->node())->kind_as_SampledField()) out.push_back(t->node());
+        if (all.Get(t->node())->kind_as_Shader() && std::find(shaders.begin(), shaders.end(), t->node()) == shaders.end()) shaders.push_back(t->node());
+      }
+  }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
 
 }  // namespace
 
 ShaderPaints::ShaderPaints(int threads) {
   auto mutex = std::make_shared<std::mutex>();
   auto all = std::make_shared<std::map<const ir::Container*, Of>>();
-  code_of_paints([=](const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene, std::uint32_t shader,
+  code_of_paints([=](const ir::Container& package, const eval::SceneEvaluator&, const eval::EvaluatedScene& scene, std::uint32_t shader,
                      std::uint32_t user) -> std::shared_ptr<const PaintCode> {
     std::scoped_lock lock(*mutex);
     Of& of = (*all)[&package];
-    // Its values are those at the frame's opening, whatever the shutter.
-    const std::int64_t opens = evaluator.grid().frame_start(evaluator.grid().frame_at(scene.time));
-    if (!of.now || of.opens != opens) of.now = evaluator.evaluate(opens), of.opens = opens, of.paints.clear();
+    const std::vector<std::uint32_t> from = given_to(*package.package()->composition(), shader);
+    std::string key = std::to_string(shader);
     // One that stands in a time of its own is given what holds then, which is not looked into here.
-    if (const auto& paints = of.now->nodes[user].paints; paints && !of.now->domains.empty())
-      for (const auto& given : paints->shader)
-        if (std::none_of(of.now->nodes.begin(), of.now->nodes.end(), [&](const eval::EvaluatedNode& n) { return n[PropertyId::ShaderElement] == given || n[PropertyId::SampleTime] == given; }))
-          throw Refused("a paint by a shader whose values are those of another time than the scene's");
-    std::shared_ptr<const Asked>& at = of.paints[shader];
+    const auto& paints = scene.nodes[user].paints;
+    bool same = scene.domains.empty() || (paints && from.size() == paints->shader.size());  // it isn't where the shape has another shader beside this one
+    for (std::size_t k = 0; same && k < from.size(); ++k) {
+      const auto& value = scene.nodes[from[k]][package.package()->composition()->nodes()->Get(from[k])->kind_as_ShaderValue() ? PropertyId::ShaderElement : PropertyId::SampleTime];
+      same = scene.domains.empty() || value == paints->shader[k];
+      key.append(reinterpret_cast<const char*>(value.data()), sizeof value);
+    }
+    if (!same) throw Refused("a paint by a shader whose values are, or may be, those of another time than the scene's");
+    if (of.paints.size() > 512) of.paints.clear();
+    std::shared_ptr<const Asked>& at = of.paints[key];
     if (!at) {
       Reading::Shaders told;
-      Shaders shaders{*package.package(), of.now->nodes, package, of.kept, of.images, told, threads};
+      Shaders shaders{*package.package(), scene.nodes, package, of.kept, of.images, told, threads};
       const schema::Shader& s = shaders.shader(shader);
       if (s.point() != schema::ShaderPoint::Paint) throw Refused("a shape painted by a shader of another kind");
       const Code& code = shaders.code(shader);

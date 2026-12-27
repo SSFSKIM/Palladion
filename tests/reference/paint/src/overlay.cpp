@@ -87,10 +87,22 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
     for (std::size_t q = 0; q < 4; ++q)
       if (std::isnan(out.error[p * 4 + q])) out.error[p * 4 + q] = 255;
   }
-  for (const Draw& d : m.picture.draws)  // what may be off in a view is off here at most
-    if (d.paint.seen)
+  // What may be off in a view is off here by as much, or by as many times that as the blends with a slope above 1 make of it.
+  double times = 1;
+  const auto by = [&](Blend b) {
+    if (b == Blend::Overlay || b == Blend::HardLight) times *= 2;
+    if (b == Blend::SoftLight) times *= 4;
+    if (b == Blend::ColorDodge || b == Blend::ColorBurn || b == Blend::Hue || b == Blend::Saturation || b == Blend::Color || b == Blend::Luminosity) times = INFINITY;
+  };
+  for (const Group& g : m.picture.groups) by(g.blend);
+  for (const Draw& d : m.picture.draws)
+    if (d.paint.seen) {
+      out.of_views.resize(pixels, 0);
       for (std::size_t p = 0; p < pixels; ++p)
-        for (std::size_t q = 0; q < 3; ++q) out.error[p * 4 + q] += d.paint.seen->error[p];
+        if (const float e = d.paint.seen->error[p]; e > 0) out.of_views[p] = float(std::min(255.0, double(out.of_views[p]) + times * double(e)));
+    }
+  for (std::size_t p = 0; p < out.of_views.size(); ++p)
+    for (std::size_t q = 0; q < 3; ++q) out.error[p * 4 + q] = std::min(255.0F, out.error[p * 4 + q] + out.of_views[p]);
   return out;
 }
 

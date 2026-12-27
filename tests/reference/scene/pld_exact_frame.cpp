@@ -38,7 +38,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 29.2";
+constexpr const char* kRenderer = "exact-3d 29.4";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -376,6 +376,7 @@ int run(int argc, char** argv) {
     std::vector<std::string> words = as_asked;
     for (const std::string& w : {std::string("--frame"), std::to_string(v.frame), std::string("--size"), std::to_string(width) + "x" + std::to_string(height), std::string("--out"), dir, std::string("--only"), dir + "/only",
                                  std::string("--view"), std::to_string(v.node), std::string("--laid"), laid, std::string("--tolerance"), std::to_string(tolerance), std::string("--threads"), std::to_string(threads)}) words.push_back(w);
+    if (!open.since.empty()) words.push_back("--instants"), words.push_back(std::to_string(open.since.size()));
     std::vector<char*> args;
     for (std::string& w : words) args.push_back(w.data());
     args.push_back(nullptr);
@@ -462,9 +463,7 @@ int run(int argc, char** argv) {
     for (int k = 0; k < many; ++k) times.push_back(opens + length * (2 * k + 1) / (2 * many));
     return times;
   };
-  if (exact)
-    for (const std::int64_t t : times_of(instants)) choices.open.since.push_back(t - opens);
-  else choices.open.shutter = {.steps = std::uint32_t(std::max(steps, 1)), .angle = std::uint32_t(angle)};
+  if (!exact) choices.open.shutter = {.steps = std::uint32_t(std::max(steps, 1)), .angle = std::uint32_t(angle)};
   choices.view_tolerance = 0.4 * ask.tolerance;
   if (steps > 1 || exact) choices.shutter = {opens, opens + (evaluator->grid().frame_start(frame + 1) - opens) * angle / 360};
   // Every instant read and made ready; what of it all is told in `told`.
@@ -474,7 +473,11 @@ int run(int argc, char** argv) {
     std::vector<std::shared_ptr<const scene::Over>> fixed;     // and of what lies over the finish
   };
   scene::Reading told;
-  const auto stages_of = [&](int many, const scene::Choices& with) {
+  const auto stages_of = [&](int many, scene::Choices with) {
+    if (exact) {  // the views that lie on it have its instants
+      with.open.since.clear();
+      for (const std::int64_t t : times_of(many)) with.open.since.push_back(t - opens);
+    }
     scene::Reader reader(package->container(), *evaluator, with);
     told = {};
     std::vector<scene::World> worlds;
