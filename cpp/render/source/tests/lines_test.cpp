@@ -698,7 +698,6 @@ class LinesOnTheGpu : public ::testing::Test {
   void SetUp() override {
     if (!device && std::getenv("PLD_LINES_EXACT")) return;  // the exact pictures ask for none
     if (!device) GTEST_SKIP() << "no device";
-    if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
   /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn.
@@ -977,6 +976,7 @@ TEST_F(LinesOnTheGpu, BehindWhatGoesBy) {
 /// What solid stands before them is a product of its own, whoever reads it: of a tile no more than is so of every place in it all through the shutter, and of
 /// a pixel how near the thing is that stands there then.
 TEST_F(LinesOnTheGpu, WhatSolidStandsAtAPixel) {
+  if (device && device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "a Mac draws a shutter step by step so far, each with its own depth";
   Shot s = passed_by(false, true);
   s.panels[2].v = s.panels[2].v + D3{0, 0, 2};  // one leans
   const auto got = std::make_shared<Solids>();
