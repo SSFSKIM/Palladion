@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -74,13 +74,10 @@ SETS = {
     "night": Set((Far("main", -150, 30, 2.6, (.50, .68, 1.0), .06), Far("lamp", 70, 14, .9, (1.0, .62, .30), .2)),
                  least=(.1, (.50, .65, 1.0))),
 }
-# Where a figure acts, whose face is what one looks at: the main lamp stands before it, to one side and above, so that both eyes
-# are lit and the nose throws its shadow on the further cheek; the edge, from behind on the other side, parts hair and shoulder
-# from the ground.
-FIGURE = Set((Far("main", -46, 34, 4.6, (1.0, .93, .84), .51),
-              Far("edge", 142, 34, 3.2, (.60, .76, 1.0), .44, casts=False),
-              Far("fill", 34, -4, 1.1, (.74, .82, 1.0), .46, casts=False, of_camera=True)),
-             least=(.2, (.92, .95, 1.0)), sent=False)
+# Where a figure is, whose face is what one looks at: the same, with the main lamp nearer to the camera and more from all round, so
+# that both eyes are lit and the nose throws a soft shadow, and an edge that parts dark hair from a dark ground. It is the whole
+# scene's, so that nothing changes as a figure comes or goes.
+FIGURE = replace(SETS["day"], lamps=(replace(SETS["day"].lamps[0], round=-50), replace(SETS["day"].lamps[1], lux=2.2)), least=(.4, (.80, .87, 1.0)))
 # What each looks like, for who asks for another.
 SAID = {"day": "one warm lamp from the side and a cool edge, which a lit scene has without a word",
         "clean": "even and nearly white, as a mathematical surface on a bare page has it",
