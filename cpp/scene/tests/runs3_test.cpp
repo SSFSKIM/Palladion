@@ -173,7 +173,7 @@ TEST(SceneRuns3, ThatPlaceIsAWholeNumberOfCellsAsLargeAsThePictureAllows) {
 
 // The picture is as large in the world as the camera is.
 TEST(SceneRuns3, ACameraThatIsSmallHasSmallCells) {
-  const auto from = [](Mat4 linear) {
+  const auto from = [](eval::Mat4 linear) {
     linear[12] = 1.9, linear[13] = -2.1, linear[14] = 1.0003;
     return eval::counted_from(linear, .1);
   };
@@ -187,7 +187,7 @@ TEST(SceneRuns3, ACameraThatIsSmallHasSmallCells) {
   // Turned, it is as large as unturned, to the last bit: a cell must not change from frame to frame with the rounding.
   for (int k = 0; k < 100; ++k) {
     const double c = std::cos(k * .37), n = std::sin(k * .37), d = std::cos(k * .11), m = std::sin(k * .11);
-    Mat4 turned{c, n * d, n * m, 0, -n, c * d, c * m, 0, 0, -m, d, 0, 1.9, -2.1, 1.0003, 1};
+    const eval::Mat4 turned{c, n * d, n * m, 0, -n, c * d, c * m, 0, 0, -m, d, 0, 1.9, -2.1, 1.0003, 1};
     EXPECT_EQ(eval::counted_from(turned, 1. / 16), (Vec3d{0, -4, 0})) << k;  // 64 of it are 4 exactly
   }
   EXPECT_EQ(from({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}), (Vec3d{1.9, -2.1, 1.0003})) << "of no size";
