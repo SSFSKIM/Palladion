@@ -1045,6 +1045,7 @@ struct Swarm : eval::test::Rows {
   static constexpr U kRows = 12;
   bool copies = true, told = false, moves = false, clear = false;  // clear: each as much as its row says
   bool marks = false;  // painted in brush marks, in the soft shadow of a card that stands still
+  bool flashes = false;  // each card's own colour comes and goes; a common control changes the metal
   bool carved = false;  // out of a Matter, each with a metal, a polish and a light of its own
   bool beside = false;  // the floor goes along, whatever the copies do
   bool halves = false;  // red without the lamp and green with it, under a card that goes past
@@ -1086,7 +1087,12 @@ struct Swarm : eval::test::Rows {
     give("base", 0, 3);
     if (carved) return shader;
     give("rough", 1, 1);
-    shader_value(shader, "metal", {0});
+    const U metal = shader_value(shader, "metal", {0});
+    if (flashes) {
+      const auto zero = b.constant(0.);
+      pkg->composition->nodes[metal]->properties.clear();
+      base(metal, P::ShaderElement, eval::test::expr({(b.time() * 30.).id, zero.id, zero.id, zero.id}));
+    }
     if (!told) return shader;
     give("turn", 2, 2), give("size", 3, 1), give("at", 4, 3);
     shader_value(shader, "eye", {kCamera});
@@ -1142,7 +1148,10 @@ struct Swarm : eval::test::Rows {
       drift(n);
       const U shader = material([&](int column, U width) {
         std::vector<U> out;
-        for (U x = 0; x < width; ++x) out.push_back(b.column(reads(rows, U(column), x)).id);
+        for (U x = 0; x < width; ++x) {
+          const auto v = b.column(reads(rows, U(column), x));
+          out.push_back((flashes && column == 0 ? v * (b.time() * 60.) : v).id);
+        }
         while (out.size() < 4) out.push_back(b.constant(0).id);
         return eval::test::expr(out);
       });
@@ -1173,6 +1182,11 @@ struct Swarm : eval::test::Rows {
         const U shader = material([&](int column, U) {
           auto v = number(column, k);
           v.resize(4, 0);
+          if (flashes && column == 0) {
+            std::vector<U> out;
+            for (double x : v) out.push_back((b.time() * (60. * x)).id);
+            return eval::test::expr(out);
+          }
           return constant(v);
         });
         const U n = card(all);
@@ -1196,6 +1210,20 @@ void expect_near(const Pictures& a, const Pictures& b) {
   for (std::size_t k = 0; k < a.size(); ++k) {
     const auto [most, many] = apart(a[k], b[k]);
     EXPECT_LT(many, a[k].size() / 500) << "frame " << k << ": by up to " << most;
+  }
+}
+
+TEST_F(Materials, ChangingPaintOnCopiesFollowsTheSameClockAsTheIndividualCards) {
+  for (const bool fast : {false, true}) {
+    SCOPED_TRACE(fast);
+    const Ask ask{.steps = 4, .two_views = fast};
+    Pictures copies, nodes;
+    Swarm rows, individual;
+    rows.flashes = individual.flashes = true;
+    individual.copies = false;
+    ASSERT_NO_FATAL_FAILURE(draw(rows.open(1), ask, copies));
+    ASSERT_NO_FATAL_FAILURE(draw(individual.open(1), ask, nodes));
+    expect_near(copies, nodes);
   }
 }
 

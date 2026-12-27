@@ -10,7 +10,8 @@
 //   from chunk Copies::first_chunk on, each an abi::Chunk whose place is one of these; and for every step the place of every copy that is shown,
 //   an abi::Place; and, where copies have colours or a finish of their own, an abi::Look for each place; and where one of them
 //   wears a package's shader, CopyHead::own_stride words for each place: its draw, and then the numbers of the row that the
-//   shader is called with (scene::Copied::params), as the table has them. How many places there are is word kCopiesShown.
+//   shader is called with (scene::Copied::params), as the table has them, one set per distinct
+//   shading step (one if held). How many places there are is word kCopiesShown.
 //
 // A copy is left out where at no step any sample of the picture lies in its box. So the list is a view's own: another
 // camera's picture, a lamp's or a mirror's, asks for a list of its own.
@@ -55,6 +56,7 @@ struct Copies {
     abi::CopyDraw draw;   // without its addresses
     std::uint32_t work;   // whose rows
     std::uint32_t values = UINT32_MAX;  // of which work the parts of its look are that each copy has its own of
+    std::uint32_t numbers = UINT32_MAX;  // likewise what its shader takes at each instant
   };
   std::vector<Draw> draws;  // by kind and then as in the scene
   abi::CopyHead head;

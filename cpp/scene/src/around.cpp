@@ -255,9 +255,9 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
     w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.vertex_colors = false, w.shader = {}, w.cut_color.reset(), w.cut_shader = {}, w.cut_light.reset(), w.in_body.reset(), w.inside_of.reset(), w.skin = {};
     // Of its images those that let light through, as Varies::changes_of takes them for its shape: another colour is no other key view.
     std::erase_if(w.maps, [&](const SurfaceMap& m) { return m.kind != S::SurfaceMapKind::Cut && !(w.translucent && m.alpha && m.kind == S::SurfaceMapKind::Color); });
-    if (w.copied && w.copied->looks) {
+    if (w.copied && (w.copied->looks || w.copied->numbers)) {
       auto alike = std::make_shared<Copied>(*w.copied);
-      alike->looks = nullptr, alike->own.fill(eval::kNone), alike->params.clear();
+      alike->looks = alike->numbers = nullptr, alike->own.fill(eval::kNone), alike->params.clear();
       w.copied = std::move(alike);
     }
     w.entity = 0;

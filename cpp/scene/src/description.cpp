@@ -79,7 +79,10 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.layers |= d.layers != nullptr;
     r.images |= !d.maps.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z));
     r.cut |= !d.cut_by.empty();
-    if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
+    if (d.copied) {
+      r.copied = true;
+      r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps, d.copied->numbers ? d.copied->numbers->steps : 1u});
+    }
     if (d.kind == Draw3::Kind::Shape) {
       r.sampled = true, r.steps = std::max(r.steps, std::uint32_t(d.shape->at.size()));
     } else if (d.kind == Draw3::Kind::Kernel) {
@@ -897,8 +900,13 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         if (x.shape && !std::ranges::all_of(x.shape->bent, [&](const auto& b) { return b && b->size() == x.shape->bent[0]->size(); })) in.fail(at + ".shape", "is bent by nothing, or by other numbers at one step than at another");
         if (x.copied && (!x.copied->places || !x.copied->places->ask->placing || x.copied->below.empty()))
           in.fail(at + ".copied", "copies without places");
-        if (x.copied && !x.copied->params.empty() && (!x.shader || !x.copied->looks || x.copied->params.back().word >= x.shader->values.size()))
-          in.fail(at + ".copied.params", "values of the copies' own for a shader that has no such");
+        if (x.copied)
+          for (const Copied::Param& p : x.copied->params) {
+            const auto& w = p.at == Copied::Param::At::Hit ? x.copied->numbers : x.copied->looks;
+            if (!x.shader || p.word >= x.shader->values.size() || !w || !w->ask || (w->steps != 1 && w->steps != shutter_steps) || p.value >= w->ask->plan.wanted.size() ||
+                p.component >= w->ask->plan.values[w->ask->plan.wanted[p.value]].width)
+              in.fail(at + ".copied.params", "values of the copies' own for a shader that has no such");
+          }
         for (const Pose& p : x.model)
           if (p.turn[12] != 0 || p.turn[13] != 0 || p.turn[14] != 0) in.fail(at + ".model", "a translation beside its place");
         if (x.shader) in.shader(at + ".shader", x.shader.get(), Integrity::For::Surface, shutter_steps);

@@ -9,6 +9,7 @@ struct Place { float turn[9], high[3], low[3]; uint word; };          // copies.
 struct Look { float base[4], emission[4], params[4]; uint meta[4]; };
 struct Wear { uint first, count, words, own; };  // of a draw's look: its Fields; the words of its Params; kOwnLook, kMatter
 static const uint kOwnLook = 1u;  // its copies have looks of their own
+static const uint kChanging = 4u; // the row's values follow the steps
 static const uint kMatter = 2u;   // it is carved out of a Matter, whose metal and roughness are the look's `lamps` (material_points.slang)
 struct Field { uint word, how; float low, high; };  // of a number of the row: which word of the Params, and what the field makes of it
 static const uint kType = 3u, kHeld = 4u, kColour = 8u;  // of `how`: float, int, uint, bool; held to low and high; sRGB-encoded
@@ -26,6 +27,7 @@ struct Push {
     uint values;         // where the places' own Params begin, in words from `worn`
     uint stride;         // of them, words
     uint room;           // places
+    uint step, pad;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
@@ -73,7 +75,8 @@ void csCopiedMaterials(uint3 t : SV_DispatchThreadID) {
         uint* to = words + o.values;
         for (uint k = 0u; k < w.words; ++k) to[k] = from[k];
         Field* fields = (Field*)(g.tables + g.wears + 4u * w.first);
-        for (uint k = 0u; k < w.count; ++k) to[fields[k].word] = bitsOf(fields[k], asfloat(own[1u + k]));
+        const uint start = 1u + ((w.own & kChanging) != 0u ? g.step * w.count : 0u);
+        for (uint k = 0u; k < w.count; ++k) to[fields[k].word] = bitsOf(fields[k], asfloat(own[start + k]));
     }
     g.worn[g.first + place] = o;
 }

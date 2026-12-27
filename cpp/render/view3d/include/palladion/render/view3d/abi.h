@@ -57,7 +57,7 @@ struct Shaded {  // then a Mesh each, and after them a Run each
 static_assert(sizeof(Shaded) == 64);
 // copies.slang.
 struct CopyDraw {
-  std::uint64_t which, matrices, values;
+  std::uint64_t which, matrices, values, numbers;
   std::uint32_t which_stride, matrix_stride;  // words
   std::uint32_t rows, child;
   std::uint32_t first_unit, units, kind;
@@ -65,10 +65,10 @@ struct CopyDraw {
   Chunk chunk;  // with all of its triangles
   std::uint32_t chunks;
   std::uint32_t own[5];  // words in `values` of the first row's colour, metalness, roughness, emission and opacity; UINT32_MAX: `look`'s
-  std::uint32_t params, param_count;  // among the CopyParams after the steps
+  std::uint32_t params, param_count, param_steps, pad;  // among the CopyParams after the steps
   Look look;             // which every copy has but for these
 };
-static_assert(sizeof(CopyDraw) == 184);
+static_assert(sizeof(CopyDraw) == 200);
 struct CopyStep {
   float clip[4][4];  // by columns
   float box[3][4];
@@ -85,9 +85,10 @@ struct CopyHead {
   std::uint32_t chunks_at, places_at, own_at, own_stride, params_at, pad[3];
 };
 static_assert(sizeof(CopyHead) == 112);
-/// The first row's value of a number that a shader is called with, a word in the draw's `values`; and the words to the next row's.
+/// A number a shader is called with: first row's word, words per row, words per instant,
+/// and which source (the draw's numbers for a ShaderElement, values for a held property).
 struct CopyParam {
-  std::uint32_t at, width;
+  std::uint32_t at, width, step, number;
 };
 inline constexpr std::uint32_t kCopiesShown = 16;  // the word of the product that says how many places there are
 // copied.slang: where to read where copies stand at some steps.

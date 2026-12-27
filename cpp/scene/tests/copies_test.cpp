@@ -250,6 +250,54 @@ TEST(SceneCopies, WhatTheirMaterialIsCalledWithByTheRowIsInTheirFrame) {
   EXPECT_NE(all[0], all[1]);
 }
 
+TEST(SceneCopies, PaintChangesInsideTheExposureWithoutMovingTheRows) {
+  Field s;
+  s.of_copies().place = eval::kNone;
+  const auto stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone");
+  const auto v = s.shader_value(stone, "amount", {0});
+  s.pkg->composition->nodes[s.first]->kind.AsSurface()->shader = stone;
+  s.pkg->composition->nodes[v]->properties.clear();
+  const auto zero = s.b.constant(0.);
+  // Neither quarter sees the pulse. A view at the middle does.
+  const auto pulse = max(zero, s.b.constant(.25) - abs(s.b.time() * 60. - .5));
+  const auto control = tracker(s);
+  s.base(control, P::Value, expr({pulse.id, zero.id}));
+  const auto hold = tracker(s);
+  s.pkg->composition->nodes[hold]->at_opening = true;
+  s.base(hold, P::Value, expr({s.b.time().id, zero.id}));
+  const auto red = s.b.column(s.reads(s.rocks, 2, 0));
+  const auto amount = (read(s, control, C::Property, 0, P::Value) + read(s, hold, C::Property, 0, P::Value)) * red;
+  // Opacity remains an ordinary look, even when its own formula uses the clock.
+  s.base(s.first, P::Opacity, expr({(s.b.constant(1.) - red * s.b.time()).id}));
+  s.base(v, P::ShaderElement, expr({amount.id, zero.id, zero.id, zero.id}));
+  Spans{s, {}}.finish(3);
+  const auto built = eval::test::build(s, [](ir::PackageBuild& pb) {
+    eval::test::add_shaders(pb, {{"Stone", {eval::test::shader_field("amount", S::ShaderFieldType::Float)}}});
+  });
+  ASSERT_TRUE(built);
+  const auto o = open(*built);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  const auto first = described(w, 0, 8), next = described(w, 1, 8);
+  ASSERT_TRUE(first && next);
+  EXPECT_NE(first->digest, next->digest);
+  EXPECT_EQ(scene3_steps(*first), 8u);
+  EXPECT_EQ(scene3_steps(*next), 1u);
+  EXPECT_TRUE(w.shading_varies(0, {8}));
+  const auto& paint = first->scene3->draw(0).copied;
+  ASSERT_TRUE(paint && paint->looks && paint->numbers);
+  EXPECT_EQ(paint->numbers->steps, 8u);
+  EXPECT_EQ(paint->looks->steps, 1u);
+  EXPECT_EQ(paint->places->hash, next->scene3->draw(0).copied->places->hash);
+  ir::Diagnostics d;
+  const auto middle = w.describe(0, {2}, d, false, false, {}, Worker::Shade::AtMiddle);
+  const auto quarters = described(w, 0, 2);
+  ASSERT_TRUE(middle && quarters) << messages(d);
+  EXPECT_NE(middle->digest, quarters->digest);
+  EXPECT_EQ(scene3_steps(*quarters), 1u);
+  EXPECT_EQ(paint->looks->hash, middle->scene3->draw(0).copied->looks->hash);
+}
+
 TEST(SceneCopies, WhatWorksARowOutIsFollowedToItsNodes) {
   // A formula of the table reads a tracker that runs for a while: until then and after it the frames are one.
   Field s;

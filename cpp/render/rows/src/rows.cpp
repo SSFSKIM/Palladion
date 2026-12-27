@@ -42,7 +42,7 @@ std::vector<std::shared_ptr<const eval::RowWork>> copies_works_of(const scene::S
   for (const auto& placed : s.runs) {
     if (!placed.run->copied) continue;
     for (const scene::Draw3& d : placed.run->draws)
-      for (const auto& w : {d.copied ? d.copied->places : nullptr, d.copied ? d.copied->looks : nullptr})
+      for (const auto& w : {d.copied ? d.copied->places : nullptr, d.copied ? d.copied->looks : nullptr, d.copied ? d.copied->numbers : nullptr})
         if (w && std::ranges::none_of(out, [&](const auto& x) { return x->hash == w->hash; })) out.push_back(w);
   }
   return out;

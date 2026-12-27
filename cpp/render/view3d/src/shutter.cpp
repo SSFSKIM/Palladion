@@ -1439,7 +1439,8 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
       if (!placed.run->shaded || placed.run->steps == 1) continue;
       U draw = placed.first;
       for (const auto& d : placed.run->draws) {
-        if (differs(d.shader) || differs(d.cut_shader)) {
+        // The actual words by row are known only to the device. An uncollapsed ask may differ.
+        if (differs(d.shader) || differs(d.cut_shader) || (d.copied && d.copied->numbers && d.copied->numbers->steps > 1)) {
           if (d.translucent && (f.source->view->steps.size() > 1 || d.model.size() > 1 || changes(d))) moving_glass.push_back(draw);
           auto& bits = paint[d.translucent];
           if (bits.empty()) bits.resize((f.source->scene3->draw_count + 31) / 32);

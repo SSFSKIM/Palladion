@@ -165,6 +165,7 @@ static_assert(sizeof(FoundPush) <= gpu::kPushBytes);
 struct CopiedPush {
   Bytes copies, places, looks, tables, worn;
   U own_at, own_stride, draws, wears, first, values, stride, room;
+  U step, pad;
 };
 static_assert(sizeof(CopiedPush) == view3d::shaders::push::copied_materials::g::size);
 constexpr U kTables = 8;  // the words of Tables before its codes
@@ -794,7 +795,7 @@ void record(RecordContext& c, const Impl& im) {
       const view3d::Copies& all = view3d::Copies::of_frame(c.frame, d.view());
       const Bytes product = e->address(c.uses[1][0]);
       const CopiedPush push{product, product + all.places_of(node.params[2].u), product + Bytes(all.head.looks_at) * sizeof(U), work + l.tables, work + l.looks,
-                            all.head.own_at, all.head.own_stride, U(kTables + 4 * l.codes.size()), l.wears_at, l.copy_first(), U((l.copy_values - l.looks) / sizeof(U)), l.stride, l.places};
+                            all.head.own_at, all.head.own_stride, U(kTables + 4 * l.codes.size()), l.wears_at, l.copy_first(), U((l.copy_values - l.looks) / sizeof(U)), l.stride, l.places, node.params[2].u, 0};
       constexpr U kAcross = 32768;  // copied_materials.slang's
       const U groups = (l.places + 63) / 64;
       e->dispatch(c.pipelines[CsCopied], &push, sizeof push, std::min(groups, kAcross), (groups + kAcross - 1) / kAcross);
@@ -1013,6 +1014,7 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
     if (!draw.copied) return;
     copied_ = true;
     w.own = U(std::ranges::any_of(draw.copied->own, [](U k) { return k != UINT32_MAX; })) | U(draw.shader->point == S::ShaderPoint::Matter) << 1;
+    if (draw.copied->numbers && draw.copied->numbers->steps > 1) w.own |= 4u;  // copied_materials.slang: kChanging
     const U call = looks_.back().call;
     w.words = (call + 1 < calls_.size() ? calls_[call + 1].values : value_words_) - calls_[call].values;
     w.first = U(fields_.size()), w.count = U(draw.copied->params.size());

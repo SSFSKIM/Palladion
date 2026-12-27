@@ -21,6 +21,7 @@ struct Draw {
     uint* which;      // which child each row shows (rows.h), at the first step
     float* matrices;  // where each stands: three rows of four
     float* values;    // what each row has of its look
+    float* numbers;   // what its shader is told, step after step
     uint whichStride, matrixStride;  // words from a step to the next
     uint rows, child;
     uint firstUnit, units, kind;
@@ -28,7 +29,7 @@ struct Draw {
     Chunk chunk;      // the first one's, with all its triangles
     uint chunks;      // each copy's
     uint own[5];      // of the first row, words in `values`: its colour, metalness, roughness, emission, opacity; kNone: it is the look's
-    uint params, paramCount;  // what its shader is called with by the row, among the Params
+    uint params, paramCount, paramSteps, pad;  // what its shader is called with by the row, among the Params
     Look look;
 };
 struct Step {
@@ -49,7 +50,7 @@ struct Head {
     uint paramsAt;            // words from here
     uint pad[3];
 };
-struct Param { uint at, width; };  // a number of the first row, a word in the draw's `values`; and the words to the next row's
+struct Param { uint at, width, step, number; };  // first word, row and step strides; in numbers (1) or values (0)
 static const uint kShown = 16;     // the word of the product that says how many places there are
 struct Push {
     Draw* draws;
@@ -79,16 +80,20 @@ void rowOf(Draw d, uint step, uint row, out float4 r[3]) {
     r[0] = at[0], r[1] = at[1], r[2] = at[2];
 }
 
-// Whether the row has all of its own look, which is worked out as the shutter opens: one that comes later has none until the
-// next frame, and is not drawn before.
+bool isNumber(float v) { return (asuint(v) & 0x7F800000u) != 0x7F800000u; }
+// Whether the row has all that it is drawn with. Its look is worked out as the shutter opens: one that comes later has none
+// until the next frame, and is not drawn before. Its shader's numbers it needs at the instants at which it is there.
 bool looked(Draw d, uint row) {
     bool all = true;
     for (uint k = 0; k < 5; ++k)
         for (uint j = 0; d.own[k] != kNone && j < (k % 3 == 0 ? 3 : 1); ++j)
-            all = all && (asuint(d.values[d.own[k] + (k % 3 == 0 ? 3 * row + j : row)]) & 0x7F800000u) != 0x7F800000u;
+            all = all && isNumber(d.values[d.own[k] + (k % 3 == 0 ? 3 * row + j : row)]);
     for (uint k = 0; k < d.paramCount; ++k) {
         const Param p = params()[d.params + k];
-        all = all && (asuint(d.values[p.at + p.width * row]) & 0x7F800000u) != 0x7F800000u;
+        if (p.number == 0) { all = all && isNumber(d.values[p.at + p.width * row]); continue; }
+        for (uint s = 0; s < d.paramSteps; ++s)
+            if (d.paramSteps == 1 || d.which[s * d.whichStride + row] == d.child)
+                all = all && isNumber(d.numbers[p.at + p.width * row + s * p.step]);
     }
     return all;
 }
@@ -249,7 +254,9 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         own[0] = d.chunk.draw;
         for (uint k = 0; k < d.paramCount; ++k) {
             const Param p = params()[d.params + k];
-            own[1 + k] = asuint(d.values[p.at + p.width * row]);
+            float* source = p.number != 0 ? d.numbers : d.values;
+            for (uint s = 0; s < d.paramSteps; ++s)
+                own[1 + s * d.paramCount + k] = asuint(source[p.at + p.width * row + s * p.step]);
         }
     }
     Chunk* chunks = (Chunk*)(gPush.out + head.chunksAt);
