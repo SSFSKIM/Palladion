@@ -292,7 +292,6 @@ struct CardShown {
 #endif
     }
 };
-#ifdef LIT_CARDS
 // Of a pixel's cards that stand in the scene's light, where all cards lie over what the views show: the means of S, W and C.
 struct CardsLit {
     float3 s;
@@ -304,6 +303,7 @@ struct CardsLit {
         s = float3(unpackHalf2(p.x), last.x), w = last.y, c = unpackHalf2(p.z).x;
     }
 };
+#ifdef LIT_CARDS
 // The light on a sheet at a pixel and a moment of the shutter: between two moments, each as the pixel asked for itself, or between the
 // corners of its tile. A pixel that shows the sheet between two moments and at neither of them has the corners' too.
 PaperLight sheetLight(Cards* cards, SweptSheet s, uint2 pixel, float t) {

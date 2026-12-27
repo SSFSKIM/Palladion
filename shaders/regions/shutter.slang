@@ -624,18 +624,13 @@ float3 onePicture(Exposure e, float m, out bool near) {
 // of the shutter it would go `whole` of them.
 // `beside`: what else those cards show (CardsOver::beside).
 struct Moment {
-    float share; float through; float uneven; float2 way; float whole;
-#ifdef LIT_CARDS
-    float2 beside;
-#endif
+    float share; float through; float uneven; float2 way; float whole; float2 beside;
 };
 // An instant's light in the picture's form. `parted`: c and d are O with W and S already.
 Parts placeFrom(float4 c, float3 d, Moment m, bool parted) {
     if (!parted) apart(c, d);
     Parts p = behindCards(placeWith(c, d), m.through, m.uneven);
-#ifdef LIT_CARDS
-    p.s.w += besideCards(c.w, d, m.through, m.uneven, m.beside);
-#endif
+    if (m.beside.x > 0.0) p.s.w += besideCards(c.w, d, m.through, m.uneven, m.beside);
     return p;
 }
 // The same behind cards that let `through` so much of it. C is a mean of products, both of which they lessen: by the square of
@@ -643,13 +638,11 @@ Parts placeFrom(float4 c, float3 d, Moment m, bool parted) {
 Parts behindCards(Parts p, float through, float uneven) {
     return { through * p.ow, p.s * float4(through, through, through, through * through + uneven) };
 }
-#ifdef LIT_CARDS
 // What C has besides, the cards' own (CardsLit) apart, where some of those cards stand in the scene's light: of a moment at which both they
 // and what lies behind them show, each one's cover times the other's light. Where they pass by and hide all of it there is none.
 float besideCards(float cover, float3 light, float through, float uneven, float2 beside) {
     return beside.x * max(through - through * through - uneven, 0.0) * (lightLuminance(light) + cover * beside.y);
 }
-#endif
 static const float2 kPlaces[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
 // The place whose sample stands for a point of the pixel: of the sixteen squares of a pixel each place has four, its own and
 // those beside it.
@@ -1098,10 +1091,8 @@ struct StillPlaces : IPlaces {
     uint2 xy;
     float2 through;
     float3 light;  // of those cards
-#ifdef LIT_CARDS
     CardsLit lit;
     float2 beside;
-#endif
     Parts place(uint j) {
         float4 ow;
         float3 s;
@@ -1109,13 +1100,11 @@ struct StillPlaces : IPlaces {
         Parts p = placeWith(ow, s);
         if (through.x != 1.0) p = behindCards(p, through.x, through.y);
         p.ow.xyz += light;
-#ifdef LIT_CARDS
         if (lit.w > 0.0) {
             p.ow.w += lit.w, p.s.xyz += lit.s;
             if (through.y == 0.0) p = placeWith(p.ow, p.s.xyz);  // all of it rests: one instant
             else p.s.w += lit.c + besideCards(ow.w, s, through.x, through.y, beside);
         }
-#endif
         if (lined()) linesOver(p, 1.0, xy, j);
         return p;
     }
@@ -1278,27 +1267,19 @@ Samples samplesAmong(uint2 xy, uint tile) {
 // `from` to `to` of the shutter.
 struct CardsOver {
     uint4 of;
-#ifdef LIT_CARDS
     CardsLit lit;
-#endif
     __init(uint2 pixel) {
         Cards* cards = cardsOf();
         of = cards->light[pixel.y * cards->size.x + pixel.x];
-#ifdef LIT_CARDS
-        lit = CardsLit(cards->light[(pixel.y + cards->size.y) * cards->size.x + pixel.x]);
-#endif
+        lit = CardsLit();
+        if (cards->sheets != 0u) lit = CardsLit(cards->light[(pixel.y + cards->size.y) * cards->size.x + pixel.x]);
     }
     // All that they show, over the whole shutter.
     void show(inout Parts p) {
-        p.ow.xyz += light();
-#ifdef LIT_CARDS
-        p.ow.w += lit.w, p.s += float4(lit.s, lit.c);
-#endif
+        p.ow += float4(light(), lit.w), p.s += float4(lit.s, lit.c);
     }
-#ifdef LIT_CARDS
     // How much of what they hide is hidden by what stands in the scene's light, and how bright that is.
     float2 beside() { return lit.w > 0.0 ? float2(lit.w / max(1.0 - mean(), 1.0 / 255.0), lightLuminance(lit.s) / lit.w) : float2(0.0); }
-#endif
     float3 light() { return float3(unpackHalf2(of.x), unpackHalf2(of.y).x); }
     float mean() { return unpackHalf2(of.y).y; }
     float2 before(float t) {  // the sum up to there, and that of the squares
@@ -1377,10 +1358,7 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
 bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, float2 beside, inout Starts starts, inout bool moved, uint of, inout Exposure sum) {
     const ViewRef r = g.views[k];
     const float interval = lasts / (r.time.z - r.time.y);
-    Moment moment = {share, through.x, through.y, interval * starts.here, length(starts.here) / (r.time.z - r.time.y)};
-#ifdef LIT_CARDS
-    moment.beside = beside;
-#endif
+    Moment moment = {share, through.x, through.y, interval * starts.here, length(starts.here) / (r.time.z - r.time.y), beside};
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - past(r, t) * starts.here;
@@ -1588,10 +1566,7 @@ Exposure exposed<let kind : uint, let again : bool, let places : uint>(uint tile
     const bool all = end - first == kOverlays, one = onlyFirst(tile), over = all && cardsLieOver<kind>(tile);  // under more than one overlay cards are csOverCards'
     CardsOver cards;
     float2 beside = float2(0.0);
-    if (over) cards = CardsOver(xy - g.p->margin);
-#ifdef LIT_CARDS
-    if (over) beside = cards.beside();
-#endif
+    if (over) cards = CardsOver(xy - g.p->margin), beside = cards.beside();
     const bool ofPlace = places == PLACES || (places == BOTH && place != kPixel);
     const float2 at = float2(xy) + (ofPlace ? kPlaces[place & 3u] : float2(0.5));
     static const uint half = kOverlays / 2u;
@@ -1615,13 +1590,11 @@ Exposure exposed<let kind : uint, let again : bool, let places : uint>(uint tile
 // The places of a pixel over which nothing moves.
 StillPlaces stillPlaces(bool glass, uint tile, uint2 xy, bool over) {
     StillPlaces still = {};
-    still.glass = glass, still.xy = xy, still.through = float2(1, 0);
+    still.glass = glass, still.xy = xy, still.through = float2(1, 0), still.lit = CardsLit();
     if (!over) return still;
     const CardsOver cards = CardsOver(xy - g.p->margin);
     still.through = float2(cards.mean(), cards.through(0.0, 1.0).y), still.light = cards.light();
-#ifdef LIT_CARDS
     still.lit = cards.lit, still.beside = cards.beside();
-#endif
     return still;
 }
 // The overlay over all of a pixel's exposure; false where another kernel makes the pixel: one that differs from step to step is csOver's.
