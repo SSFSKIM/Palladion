@@ -56,19 +56,20 @@ def test_any_lamp_stated_is_the_only_light(lamp):
     assert keys(surface(), Group(lamp())) == ["mine"]
 
 
-def test_a_figure_brings_the_usual_light_for_a_face_and_changes_nothing_when_it_comes():
-    def lux(*things):
-        return {n.Key().decode().removeprefix(KEY): held(n, fb.PropertyId.Illuminance) for n in lamps(scene_of(*things))}
+def test_a_scene_with_a_figure_has_the_light_for_a_face_from_its_first_frame():
+    def light_of(*things, light=None):
+        s = scene_of(*things)
+        s.light = light
+        return [(n.Key(), toward(n), held(n, fb.PropertyId.Illuminance)) for n in lamps(s)]
 
     def figure(shown=1.0):
         g = Group(Rig(b"program", {}, [("hand", 3, (0,))]))
         g.visible = shown
         return g
 
-    usual, face = lux(surface()), lux(surface(), figure())
-    assert usual.keys() == face.keys() and usual["main"] == face["main"]
-    assert usual["edge"] < face["edge"] < face["main"] and usual["round"] < face["round"]
-    assert lux(surface(), figure(0.0)) == face
+    face = light_of(surface(), light="portrait")
+    assert light_of(surface(), figure()) == light_of(surface(), figure(0.0)) == face != light_of(surface())
+    assert light_of(surface(), figure(), light="day") == light_of(surface())
 
 
 def test_no_lamp_where_light_falls_on_nothing_or_none_is_wanted():

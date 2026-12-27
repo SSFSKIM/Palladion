@@ -74,9 +74,12 @@ SETS = {
     "night": Set((Far("main", -150, 30, 2.6, (.50, .68, 1.0), .06), Far("lamp", 70, 14, .9, (1.0, .62, .30), .2)),
                  least=(.1, (.50, .65, 1.0))),
 }
-# For a scene with a figure, whose face is what one looks at: the same, with the main lamp nearer to the camera and more from all
-# round, so that both eyes are lit and the nose throws a soft shadow, and an edge that parts dark hair from a dark ground.
-SETS["portrait"] = replace(SETS["day"], lamps=(replace(SETS["day"].lamps[0], round=-50), replace(SETS["day"].lamps[1], lux=2.2)), least=(.4, (.80, .87, 1.0)))
+# For a scene with a figure, whose face is what one looks at: the same windows, with the main one nearer to the camera, so that both
+# eyes are lit and the nose throws a soft shadow; a stronger edge from further behind, which parts dark hair from a dark ground; and a
+# soft light from beside the camera, level with it, so that a cheek turned away keeps its form and the ground gets nothing of it.
+SETS["portrait"] = Set((replace(SETS["day"].lamps[0], round=-46, up=28, lux=4.6),
+                        replace(SETS["day"].lamps[1], round=132, up=26, lux=3.7, wide=(.35, .59)),
+                        Far("fill", 34, -4, 1.2, (.74, .82, 1.0), .46, casts=False, of_camera=True)), least=SETS["day"].least)
 # What each looks like, for who asks for another.
 SAID = {"day": "one warm lamp from the side and a cool edge, which a lit scene has without a word",
         "portrait": "the same for faces, which a scene with a figure in it has without a word",

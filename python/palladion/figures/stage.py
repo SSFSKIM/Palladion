@@ -168,7 +168,8 @@ class Figure(Posable, SpaceHandle):
     of these the blinks, 0 where all of them are to be yours. `eye_light`: how
     bright the spot of light in its eyes is, 1 as the scene's lamps have it, 0 for eyes without, a value too. `girl["head"]`
     goes with a part of it, and so does what is added to that: `girl["right hand"].add(cup)`. `levels`: how often its faces are divided, else as its
-    maker has it. `girl.sheet(path=...)` draws every word it knows, `girl.act(poses).strip(path=...)` an act before it is played."""
+    maker has it. A scene with one in it and no lamp of its own has the light for faces, `P.Scene(light="portrait")`; `girl.lamp` begins one of your
+    own. `girl.sheet(path=...)` draws every word it knows, `girl.act(poses).strip(path=...)` an act before it is played."""
 
     _ACTS = {"overlap": OVERLAP, "push": 0.0, "within": WITHIN, "blinks": ()}
     _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings", "_lines", "_tracks", "_steps")
