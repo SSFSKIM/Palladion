@@ -226,11 +226,18 @@ Block22 flat22(float3 v) {
 float unorm16Value(uint stored) { return float(stored) * (1.0 / 65535.0); }
 float2 unorm16Pair(uint cc) { return float2(unorm16Value(cc & 0xffffu), unorm16Value(cc >> 16)); }
 // Before the group's barrier, and after it, as keep42 and write42.
-ChromaRises keep22(VideoRows m, Block22 b, bool topLeft, uint2 place, RWTexture2D<float> luma, uint2 block) {
-    for (uint k = 0; k < 4; ++k) luma[block * 2u + uint2(k & 1u, k >> 1u)] = unorm16Value(luma10(m, b.v[k]));
+ChromaRises keep22(VideoRows m, Block22 b, bool topLeft, uint2 place, RWTexture2D<float> luma, uint2 block, out uint y) {
+    y = 0;
+    for (uint k = 0; k < 4; ++k) {
+        const uint codeY = luma10(m, b.v[k]);
+        luma[block * 2u + uint2(k & 1u, k >> 1u)] = unorm16Value(codeY);
+        y += codeY >> 6;
+    }
     keepChroma<8>(place, topLeft ? chromaOf(m, b.sum * 0.25).xyxy : columnsOf(m, b.v));
     return risesOf(m, b.v);
 }
-void write22(ChromaRises rises, ChromaPlace place, RWTexture2D<float2> chroma, uint2 block) {
-    chroma[block] = unorm16Pair(chroma10<8>(rises, place));
+uint3 write22(ChromaRises rises, ChromaPlace place, RWTexture2D<float2> chroma, uint2 block, uint y) {
+    const uint cc = chroma10<8>(rises, place);
+    chroma[block] = unorm16Pair(cc);
+    return uint3(y, (cc >> 6) & 1023u, cc >> 22);
 }
