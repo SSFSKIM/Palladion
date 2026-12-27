@@ -2704,11 +2704,12 @@ void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
     auto& modules = member.exec.modules;
     U at = FirstTail;
     for (const auto& other : {tail32_pipeline(sort, shades(cls)), tail128_pipeline(sort, shades(cls))}) {
-      auto& pipeline = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(at++));
-      const auto it = std::ranges::find(modules, pipeline.module);
+      const auto own_module = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(at++)).module;
+      const auto it = std::ranges::find(modules, own_module);
       if (it == modules.end()) throw std::logic_error("missing view3d tail module");
       *it = other.module;
-      pipeline = other;
+      for (auto& p : member.exec.pipelines)  // with_lamps' half has it too
+        if (auto* c = std::get_if<gpu::ComputePipelineDesc>(&p); c && c->module == own_module) *c = other;
     }
     member.exec.pipelines.at(MakeArguments) = arguments_pipeline(sort);
     images_step::with_images(member.exec);
