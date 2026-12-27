@@ -27,6 +27,7 @@
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/shapes/shapes.h"
 #include "palladion/render/view3d/bodies.h"
+#include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -96,15 +97,17 @@ inline void register_overlay(Registry& r, bool tiled) {
 /// The production registry of an engine, with the surface kinds' two planes or their linear one, each written to
 /// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
 /// `shutter`: register_shutter's. `both_sorts`: with the view's member that sorts its lists the other way.
-/// `beside`: only the forms of the outputs beside sRGB, or all but those. `codes`: with shutter_codes, for one plane.
+/// `beside`: only the forms of the outputs beside sRGB, or all but those. `codes`: with shutter_codes, for one plane. `air`: with what lays lines and the air
+/// over a frame from two views.
 inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool raster = true, bool tiled = false,
                                                        const ShutterOptions& shutter = {}, bool both_sorts = false,
-                                                       std::optional<bool> beside = {}, bool codes = false) {
+                                                       std::optional<bool> beside = {}, bool codes = false, bool air = false) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
   shapes::register_kind(r), shapes::register_shapes(r);
+  if (air) register_lines_kind(r), register_lines(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   register_bodies(r);

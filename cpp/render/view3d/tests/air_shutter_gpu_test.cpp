@@ -1,0 +1,275 @@
+// The air of a frame whose shutter is open (air_over.h, shutter_lookup.cpp) on a GPU: two views with the air laid over what they show at each moment, beside a long
+// exposure of 64 sharp frames, each with its own air. What counts is that the same scene without its air is no nearer to its own exposure.
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <string>
+
+#include "palladion/gpu/testkit.h"
+#include "palladion/scene/clouds.h"
+#include "palladion/scene/hashes.h"
+#include "raster_frames.h"
+
+namespace palladion::render::view3d::raster_test {
+namespace {
+namespace tk = gpu::testkit;
+using D3 = std::array<double, 3>;
+using Kind = scene::Density::Kind;
+constexpr auto kShown = schema::RadiometricDomain::DisplayReferred, kScene = schema::RadiometricDomain::SceneReferred;
+constexpr U kWidth = 640, kHeight = 360, kLong = 64;
+constexpr double kEye = 9, kFov = .9;  // a unit at z = 0 is 41 px
+
+using Way = std::function<D3(double)>;  // by the time, of which the shutter has -.5 to .5
+Way still(D3 at) { return [at](double) { return at; }; }
+Way goes(D3 at, D3 by) { return [at, by](double t) { return D3{at[0] + t * by[0], at[1] + t * by[1], at[2] + t * by[2]}; }; }
+struct Box {
+  Way at;
+  D3 half;
+  scene::Vec3 colour;
+  bool sends = true;  // that as light; or it is shown as it is
+  float alpha = 1;
+  double turn = 0, turns = 0;
+};
+struct Mist {
+  scene::Density what;
+  std::function<scene::Pose(double)> pose;
+};
+struct Shot {
+  const char* name;
+  std::vector<Box> boxes;
+  std::vector<Mist> air;
+  double pan = 0;
+  D3 dolly{};
+  bool overlay = false;  // another one in each eighth of the shutter
+};
+
+scene::Pose placed(D3 at, D3 s, double turn = 0) {
+  const float c = float(std::cos(turn)), q = float(std::sin(turn));
+  scene::Pose p;
+  p.turn = {float(s[0]) * c, 0, -float(s[0]) * q, 0, 0, float(s[1]), 0, 0, float(s[2]) * q, 0, float(s[2]) * c, 0, 0, 0, 0, 1};
+  p.at = {at[0], at[1], at[2]};
+  return p;
+}
+// What shines one way, its third axis: from `at` down, `swing` of a quarter turn to the right.
+scene::Pose down(D3 at, D3 s, double swing) {
+  const double c = std::cos(swing), q = std::sin(swing);
+  scene::Pose p;
+  p.turn = {float(s[0] * c), float(s[0] * q), 0, 0, 0, 0, float(s[1]), 0, float(s[2] * q), float(-s[2] * c), 0, 0, 0, 0, 0, 1};
+  p.at = {at[0], at[1], at[2]};
+  return p;
+}
+scene::Density density(Kind kind, bool covers, schema::RadiometricDomain domain, scene::Vec3 colour, float amount, std::array<float, 2> shape = {}) {
+  scene::Density d;
+  d.kind = kind, d.covers = covers, d.domain = domain, d.color = colour, d.amount = amount, d.shape = shape;
+  return d;
+}
+Mist haze(scene::Vec3 colour, float amount) { return {density(Kind::Haze, true, kScene, colour, amount), [](double) { return scene::Pose{}; }}; }
+Mist halo(scene::Vec3 colour, float amount, float core, double size, Way at) { return {density(Kind::Halo, false, kScene, colour, amount, {core, 0}), [=](double t) { return placed(at(t), {size, size, size}); }}; }
+Mist ball(bool covers, schema::RadiometricDomain domain, scene::Vec3 colour, float amount, double size, Way at) { return {density(Kind::Ball, covers, domain, colour, amount), [=](double t) { return placed(at(t), {size, size, size}); }}; }
+Mist cloud(scene::Vec3 colour, float amount, std::vector<scene::Cloud::Ball> balls, Way at) {
+  auto c = std::make_shared<scene::Cloud>();
+  c->balls = std::move(balls), c->floor = -INFINITY, c->hash = scene::cloud_hash(*c);
+  auto d = density(Kind::Cloud, true, kShown, colour, amount, {1, 1});
+  d.cloud = std::move(c);
+  return {d, [=](double t) { return placed(at(t), {1, 1, 1}); }};
+}
+
+// The frame `nth` of the film, whose shutter is open for the half of a frame's time.
+std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, const Shot& s, U steps, double nth, bool air) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.background = {.13f, .27f, .41f};
+  v.frame_size = {8.f * float(kWidth) / float(kHeight), 8.f};
+  v.exposure_ev100 = float(-std::log2(1.2));  // a radiance of one is one
+  std::vector<double> times;
+  for (U k = 0; k < steps; ++k) times.push_back((k + .5) / steps - .5 + 2 * nth);
+  const bool goes = s.pan != 0 || s.dolly != D3{};
+  for (double t : goes ? times : std::vector{times[0]}) {
+    const double c = std::cos(t * s.pan), q = std::sin(t * s.pan);
+    const D3 eye{t * s.dolly[0], t * s.dolly[1], t * s.dolly[2] + kEye};
+    v.steps.push_back({{float(c), 0, float(-q), 0, 0, 1, 0, 0, float(q), 0, float(c), 0, float(-(c * eye[0] + q * eye[2])), float(-eye[1]), float(q * eye[0] - c * eye[2]), 1},
+                       schema::Projection::Perspective, float(kFov), 0, .1f, 100});
+  }
+  b.view(v);
+  for (const Box& c : s.boxes) {
+    scene::Draw3 d;
+    d.mesh = meshes.cube;
+    for (double t : times) {
+      const auto p = placed(c.at(t), c.half, c.turn + t * c.turns);
+      auto m = p.turn;
+      for (std::size_t k = 0; k < 3; ++k) m[12 + k] = float(p.at[k]);
+      d.model.push_back(m);
+    }
+    if (std::ranges::all_of(d.model, [&](const auto& m) { return m == d.model[0]; })) d.model.resize(1);
+    d.domain = c.sends ? kScene : kShown;
+    d.material = c.sends ? scene::Material{{0, 0, 0, c.alpha}, 0, 1, c.colour} : scene::Material{{c.colour[0], c.colour[1], c.colour[2], c.alpha}, 0, 0, {}};
+    d.translucent = c.alpha < 1;
+    b.draw3(d);
+  }
+  if (air)
+    for (const Mist& m : s.air) {
+      auto d = m.what;
+      for (double t : times) d.pose.push_back(m.pose(t));
+      if (std::ranges::all_of(d.pose, [&](const auto& p) { return p.turn == d.pose[0].turn && p.at == d.pose[0].at; })) d.pose.resize(1);
+      b.density(d);
+    }
+  for (U k = 0, n = s.overlay ? std::max(steps, 8u) : 1; k < n; ++k) {
+    scene::Draw2 d;
+    d.opacity = 1 - (s.overlay ? .01f * float(8 * k / n) : 0);
+    b.overlay_step({d});
+  }
+  return b.finish();
+}
+
+struct Drawer {
+  gpu::Device& d;
+  const Meshes& meshes;
+  TestStore store;
+  std::shared_ptr<const RegistrySnapshot> reg = registry(false, true, false, {}, false, {}, false, true);
+  std::shared_ptr<const Pipelines> pl;
+  std::vector<std::pair<std::string, A>> learned;
+  Drawer(gpu::Device& device, const Meshes& m) : d(device), meshes(m), store(device) {
+    std::string why;
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
+    EXPECT_TRUE(pl) << why;
+  }
+  void operator()(const Shot& s, U steps, double nth, bool air, bool two_views, std::vector<std::uint8_t>& out) {
+    Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = two_views, .wide = true, .lit = true};
+    if (std::ranges::any_of(s.boxes, [](const Box& b) { return b.alpha < 1; }))
+      ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
+    const auto desc = describe(meshes, s, steps, nth, air);
+    Frame known;
+    for (U attempts = 1;; ++attempts) {
+      ASSERT_LE(attempts, 4u);
+      Frame f;
+      f.capacities = known.capacities;
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
+      if (two_views) ASSERT_TRUE(f.ran().contains(air ? "shutter.given.rigid.aired" : "shutter.given.rigid"));
+      std::vector<std::pair<std::string, A>> demands;
+      out.clear();
+      ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out, nullptr, &demands));
+      if (demands.empty()) break;
+      known.capacities = f.capacities;
+    }
+    ASSERT_GE(out.size(), std::size_t(kWidth) * kHeight * 4);
+    out.resize(std::size_t(kWidth) * kHeight * 4);
+  }
+};
+
+struct Off {
+  double all = 0, tile = 0;  // rms of 255, over the picture and in the tile of 16 px that is farthest off
+  U x = 0, y = 0;            // that one's
+};
+template <class By>
+Off off(By&& by) {
+  Off o;
+  for (U y = 0; y < kHeight; y += 16)
+    for (U x = 0; x < kWidth; x += 16) {
+      double sum = 0;
+      U n = 0;
+      for (U j = y; j < std::min(y + 16, kHeight); ++j)
+        for (U i = x; i < x + 16; ++i)
+          for (U c = 0; c < 3; ++c, ++n) sum += std::pow(by((std::size_t(j) * kWidth + i) * 4 + c), 2);
+      o.all += sum / (3. * kWidth * kHeight);
+      if (const double its = std::sqrt(sum / n); its > o.tile) o.tile = its, o.x = x, o.y = y;
+    }
+  o.all = std::sqrt(o.all);
+  return o;
+}
+
+const Box kFar{still({0, 0, -8}), {30, 20, .1}, {.45f, .4f, .3f}};
+std::vector<Box> posts(double by, double z = 3, scene::Vec3 colour = {.45f, .4f, .3f}) {  // their edges at all places of a tile
+  std::vector<Box> out;
+  for (int k = 0; k < 6; ++k) out.push_back({goes({-3.1 + 1.173 * k, 0, z}, {by, 0, 0}), {.17, 9, .1}, colour});
+  return out;
+}
+template <class... Of>
+auto all(std::vector<Box> a, const Of&... b) {
+  ((a.insert(a.end(), b.begin(), b.end())), ...);
+  return a;
+}
+const std::vector<Box> kRoom{kFar, {still({-3.2, -.8, -2}), {.9, .9, .9}, {.5f, .1f, .05f}, true, 1, .4}, {still({3, .9, 1}), {.7, .7, .7}, {.05f, .2f, .4f}, true, 1, .9}, {still({.4, -2.6, 0}), {1.4, .6, .8}, {.9f, .85f, .7f}, false, 1, .2},
+                             {still({1.2, 0, 2.5}), {.05, 9, .05}, {.02f, .02f, .02f}}, {still({-1.4, 0, -4}), {.12, 9, .1}, {1.6f, 1.2f, .6f}}};
+const Box kPane{still({0, 0, 4}), {1.6, 1, .05}, {.1f, .2f, .5f}, false, .5f};
+
+std::vector<Shot> shots() {
+  const auto mist = [] { return haze({.35f, .4f, .5f}, .12f); };
+  std::vector<Shot> out;
+  // As bright as what it goes by, and half as far away: all that can be seen of its edge is the air between.
+  for (const auto& [name, px] : {std::pair{"posts go 3 px before a wall like them", 3.}, {"posts go 20 px before a wall like them", 20.}, {"posts go 80 px before a wall like them", 80.}})
+    out.push_back({name, all({kFar}, posts(px / 62)), {mist()}});
+  out.push_back({"a halo of 2 px goes 100 px", kRoom, {halo({2, 1.6f, .8f}, 1, .05f, 1, goes({0, .3, 1}, {2.2, .4, 0}))}});
+  out.push_back({"the same behind glass, under an overlay", all(kRoom, std::vector{kPane}), {halo({2, 1.6f, .8f}, 1, .05f, 1, goes({0, .3, 1}, {2.2, .4, 0}))}, 0, {}, true});
+  out.push_back({"a lamp's cone swings", kRoom, {{density(Kind::Cone, false, kScene, {1, .8f, .5f}, .5f, {.05f, 0}), [](double t) { return down({.3, 4, 1.6}, {1.6, 1.6, 8}, .35 * t); }}}});
+  out.push_back({"the camera turns, in all of it", kRoom,
+                 {mist(), halo({1.5f, .5f, .1f}, 1, .1f, 1.4, still({-2, 1.4, 0})), {density(Kind::Cone, false, kScene, {1, .8f, .5f}, .5f, {.05f, 0}), [](double) { return down({2, 4, -1}, {1.6, 1.6, 8}, -.2); }},
+                  {density(Kind::Shaft, false, kScene, {.7f, .8f, 1}, .3f, {.1f, .1f}), [](double) { return down({-1.4, 3, -3.8}, {1, .8, 7}, .5); }}}, .1});
+  out.push_back({"the camera goes by it, slowly", kRoom, {mist(), halo({1.5f, .5f, .1f}, 1, .1f, 1.4, still({-2, 1.4, 0}))}, 0, {.3, 0, 0}});
+  // It begins at the bars that cut it out, and has its edges where they have theirs.
+  {
+    std::vector<Box> window{kFar};
+    std::vector<Mist> light;
+    for (int k = 0; k < 5; ++k) window.push_back({still({-2.4 + 1.2 * k, 0, 0}), {.14, 3, .05}, {.03f, .03f, .04f}});
+    for (int k = 0; k < 4; ++k) light.push_back({density(Kind::Shaft, false, kScene, {1, .85f, .6f}, .5f, {.04f, .04f}), [k](double) { return down({-1.8 + 1.2 * k, 1.5, .05}, {.46, .5, 5}, .3); }});
+    out.push_back({"light through a window, the camera goes by", window, light, 0, {.6, 0, 0}});
+  }
+  out.push_back({"balls of mist between things", all(kRoom, posts(.5)), {ball(true, kScene, {.5f, .5f, .55f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kScene, {.1f, .5f, .9f}, 1, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}});
+  out.push_back({"shown mist, and light shown as it is", all(kRoom, posts(.5)), {ball(true, kShown, {.8f, .8f, .85f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kShown, {.1f, .5f, .9f}, .6f, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}});
+  out.push_back({"a cloud goes by posts", all(kRoom, posts(.3)), {cloud({.9f, .92f, .95f}, .9f, {{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}}, goes({0, .2, 0}, {1, .2, 0}))}});
+  out.push_back({"posts turn and go in thick air", {kFar, {goes({-1, 0, 1}, {1.6, 0, 0}), {.3, 2.4, .3}, {1.2f, .3f, .1f}, true, 1, 0, 1}, {goes({1.5, 0, 3}, {-1, .5, 0}), {.4, .4, .4}, {.02f, .02f, .02f}, true, 1, .3, .6}}, {haze({.35f, .4f, .5f}, .3f)}});
+  return out;
+}
+
+TEST(AirShutterGpu, ItIsAsNearALongExposureAsWithoutItsAir) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  const char* only = std::getenv("PLD_AIR_SHOT");
+  const char* to = std::getenv("PLD_AIR_OUT");
+  U nth = 0;
+  for (const Shot& s : shots()) {
+    const U number = nth++;
+    if (only && std::to_string(number) != only) continue;
+    SCOPED_TRACE(s.name);
+    const bool bodies = std::ranges::any_of(s.air, [](const Mist& m) { return m.what.kind == Kind::Cloud; });
+    const U moments = bodies ? 8 : 2;
+    std::array<Off, 2> two, eight, change;
+    for (const bool air : {false, true}) {
+      std::vector<std::uint8_t> ours, long_, later, longer, steps;
+      ASSERT_NO_FATAL_FAILURE(draw(s, moments, 0, air, true, ours));
+      ASSERT_NO_FATAL_FAILURE(draw(s, kLong, 0, air, false, long_));
+      ASSERT_NO_FATAL_FAILURE(draw(s, moments, 1, air, true, later));
+      ASSERT_NO_FATAL_FAILURE(draw(s, kLong, 1, air, false, longer));
+      ASSERT_NO_FATAL_FAILURE(draw(s, 8, 0, air, false, steps));
+      two[air] = off([&](std::size_t i) { return double(ours[i]) - long_[i]; });
+      eight[air] = off([&](std::size_t i) { return double(steps[i]) - long_[i]; });
+      change[air] = off([&](std::size_t i) { return (double(later[i]) - longer[i]) - (double(ours[i]) - long_[i]); });
+      if (to)
+        if (std::FILE* f = std::fopen((std::string(to) + "/air-" + std::to_string(number) + (air ? "" : "-bare") + ".ppm").c_str(), "wb")) {  // ours, the long exposure, eight steps; and how far they are off, eight times
+          std::fprintf(f, "P6 %u %u 255\n", 3 * kWidth, 2 * kHeight);
+          const std::array<const std::vector<std::uint8_t>*, 3> three{&ours, &long_, &steps};
+          for (const bool less : {false, true})
+            for (U y = 0; y < kHeight; ++y)
+              for (const auto* of : three)
+                for (U x = 0; x < kWidth; ++x)
+                  for (U c = 0; c < 3; ++c) {
+                    const std::size_t i = (std::size_t(y) * kWidth + x) * 4 + c;
+                    std::fputc(less ? std::clamp(128 + 8 * (int((*of)[i]) - int(long_[i])), 0, 255) : (*of)[i], f);
+                  }
+          std::fclose(f);
+        }
+    }
+    std::printf("[air] %-42s off by %.2f (%.1f at %u,%u); without air %.2f (%.1f); eight steps %.2f (%.1f). To the next frame %.2f (%.1f); without %.2f (%.1f)\n", s.name, two[1].all, two[1].tile, two[1].x, two[1].y, two[0].all, two[0].tile,
+                eight[1].all, eight[1].tile, change[1].all, change[1].tile, change[0].all, change[0].tile);
+    EXPECT_LE(two[1].all, 1.1 * two[0].all + .15);
+    EXPECT_LE(two[1].tile, 1.2 * two[0].tile + 1);
+    EXPECT_LE(change[1].all, 1.2 * change[0].all + .2);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+}  // namespace
+}  // namespace palladion::render::view3d::raster_test
