@@ -53,6 +53,9 @@ ABANDONED = "ABANDONED"  # RESERVED when its process died: no call was made; doe
 IN_FLIGHT = (RESERVED, SUBMITTING, SUBMITTED, FETCHED)
 TERMINAL = (LOCKED, REJECTED, SUPERSEDED, FAILED, LOST, ABANDONED)
 OPEN = (RESERVED, SUBMITTING, SUBMITTED, UNKNOWN, FETCHED, DELIVERED)
+# So many takes of a step that nobody chooses are tried for one thing, all made from the same: where a recipe can use none of them,
+# the fault is likelier in what they were made from, and the cap still has some for what comes in its place.
+REFUSED_PER_INPUT = 4
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS attempts (
@@ -250,6 +253,12 @@ class Refused:
 
 
 @dataclass
+class Unfit:  # of a take in place of refused ones (``Reservation.refused``): there is no other, and no call may be made for one
+    takes: int  # of this submission that were refused
+    cap: int | None  # the attempt cap, where that is what forbids it; else ``REFUSED_PER_INPUT``
+
+
+@dataclass
 class Busy:  # the account's concurrency limit is reached
     in_flight: int
 
@@ -288,6 +297,7 @@ class Reservation:
     max_processing_s: int | None = None
     takes: int = 1  # how many candidates there are to be to choose from
     extra: Mapping[str, Any] | None = None
+    refused: frozenset[str] = frozenset()  # blobs that what is made from them can't use: they answer nothing, and another take is asked for
 
 
 class Ledger:
@@ -606,7 +616,7 @@ class Ledger:
 
     # --- reservation (the linearization point) --------------------------------------
 
-    def reserve(self, r: Reservation, *, dry_run: bool = False) -> New | InFlight | Adopt | Candidate | Refused | Busy | Would:
+    def reserve(self, r: Reservation, *, dry_run: bool = False) -> New | InFlight | Adopt | Candidate | Refused | Unfit | Busy | Would:
         """Apply C6-D9's reservation rules in one transaction; the first that applies decides."""
         ctx = self.read() if dry_run else self.tx()
         with ctx as db:
@@ -628,12 +638,18 @@ class Ledger:
                 return Refused(ATTEMPT_IN_FLIGHT, f"{r.asset} ({r.tier}): attempt {inflight[0].client_request_id} for another submission is in flight")
             if not r.regenerate:  # rule 3
                 for state, outcome in ((LOCKED, Adopt), (DELIVERED, Candidate)):
-                    rows = self.find(
+                    rows = [row for row in self.find(
                         "project=? AND scene=? AND asset=? AND submission_hash=? AND state=?",
                         (*key, r.submission_hash, state),
-                    )
+                    ) if row.blob not in r.refused]
                     if rows and (state == LOCKED or len(rows) >= r.takes):
                         return outcome(rows[-1])
+            spent = 0
+            if r.refused:  # every other take that is paid for was reused above, so the count is of all there are
+                alike = self.find("project=? AND scene=? AND asset=? AND submission_hash=?", (*key, r.submission_hash))
+                spent = sum(row.blob in r.refused for row in alike) or 1  # a clone's ledger may not have the one that its lock names
+                if spent >= REFUSED_PER_INPUT:
+                    return Unfit(spent, None)
             # Rule 4, as a high-water mark shared by every checkout of the ledger: the
             # greatest ordinal any attempt that counts carries (it reached SUBMITTING and
             # did not end FAILED on proof that nothing was created), or this checkout's
@@ -646,7 +662,7 @@ class Ledger:
             ).fetchone()[0]
             count = max(top or 0, r.floor)
             if count >= r.cap:
-                return Refused(ATTEMPT_CAP_EXCEEDED, f"{r.asset} ({r.tier}): {count} attempts made, cap {r.cap}")
+                return Unfit(spent, r.cap) if r.refused else Refused(ATTEMPT_CAP_EXCEEDED, f"{r.asset} ({r.tier}): {count} attempts made, cap {r.cap}")
             go_ahead = None
             if r.needs_go_ahead:  # rule 5
                 g = db.execute(

@@ -71,9 +71,6 @@ UNCAPPED = 1 << 40  # of a recipe that costs nothing: it may be made again as of
 # Proven non-creations do not count against the cap (C6-D9 rule 4); what bounds them is
 # the invocation: after this many for one (asset, tier), it reserves that one no more.
 NOT_CREATED_PER_INVOCATION = 1
-# So many takes of a step that nobody chooses are tried for one thing, all made from the same: where a recipe can use none of them,
-# the fault is likelier in what they were made from, and the cap still has some for what comes in its place.
-REFUSED_PER_INPUT = 4
 SPEECH_APPROVER = "policy:speech-auto"
 _DECIMAL = re.compile(r"^(0|[1-9][0-9]*)(\.[0-9]+)?$")
 
@@ -99,7 +96,7 @@ RETRYABLE = frozenset({"error", "pending-remote"})
 @dataclass
 class Outcome:
     asset: str
-    outcome: str  # locked, adopted, candidate, refused, stale, waiting, unknown, failed, running, pending-remote, lock-pending, skipped, error, rejected, busy
+    outcome: str  # locked, adopted, candidate, refused, stale, waiting, unknown, failed, running, pending-remote, lock-pending, skipped, error, rejected, busy; unfit within ``_fitted`` alone
     code: str | None = None
     message: str = ""
     tier: str | None = None
@@ -899,9 +896,13 @@ class Materializer:
             return replace(st, reason=str(e), inputs_unchecked=True, base=base)
 
     def _prepare(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool, persist: bool, renew: bool = False,
-                 shows: Iterable[tuple[str, str]] = (), bound_before: Mapping[str, str] = {}) -> Outcome | tuple[L.Reservation, Adapter]:
+                 shows: Iterable[tuple[str, str]] = (), bound_before: Mapping[str, str] = {},
+                 refused: frozenset[str] = frozenset()) -> Outcome | tuple[L.Reservation, Adapter]:
         rid, kind = request["id"], request["kind"]
         st = self.status(request, lock, hydrate_missing=persist, remember=persist)
+        anew = regenerate  # nothing that is paid for already answers
+        if refused:  # another take in place of these: only while one of them is what is bound, by the very read that the write will name
+            regenerate = self._replaceable(st) and st.entry["blob"] in refused
         if st.status in S_REJECTED:
             return Outcome(rid, "rejected", st.status, st.reason)
         if st.entry is not None and st.status == S_PLACEHOLDER and not regenerate:  # bound as a step; it is here, and paid for
@@ -971,7 +972,8 @@ class Materializer:
             lock_base=st.base,
             needs_go_ahead=kind not in ("speech", made.KIND) and tier == "final",
             takes=request.get("takes", 1), extra=extra or None,
-            max_in_flight=model.max_in_flight, regenerate=regenerate, max_processing_s=model.max_processing_s,
+            max_in_flight=model.max_in_flight, regenerate=anew, max_processing_s=model.max_processing_s,
+            refused=refused,
         ), adapter
 
     def materialize(
@@ -1193,54 +1195,59 @@ class Materializer:
     def _fitted(self, o: Outcome, request: dict, order: list[dict], lock: LockDirectory, project: str, scene: str, report: Report, *,
                 regenerate: bool, renew: bool, may: Callable[[Mapping[str, Any]], bool]) -> Outcome:
         """What came of a thing whose recipe named an input that it can't use (``Failed.unfit``). Where that is a take of a bought step of its own that
-        nobody chose, another is asked for, under the step's cap, and the recipe runs again: until it can, or ``REFUSED_PER_INPUT`` were refused.
-        The ledger has which were, so a run that was cut short goes on where it was; a take that is paid for already is tried before one is bought."""
+        nobody chose, the step is asked for again as if that take weren't bound, and the recipe runs again: until it can, or the ledger permits no more.
+        Everything that keeps a paid take or a person's word is the ordinary path's (``_prepare``, ``Ledger.reserve``), told which blobs are refused.
+        The ledger has which were, so a run that was cut short goes on where it was; a clone with a ledger of its own counts anew, up to the step's cap."""
+        from .looks import where  # it imports this module
+
         rid, steps, deps = request["id"], {r["id"]: r for r in order}, depends_on({"requests": order})
         while o.outcome == "failed" and (row := self.ledger.find("client_request_id = ?", (o.attempt,))[0]).extra and "unfit" in row.extra:
             why, role = o.message, row.extra["unfit"]
             source = next(i["source"] for i in request["inputs"] if i["role"] == role)
             step = steps.get(source.get("id")) if "scope" not in source else None
-            entry = lock.read_asset(step["id"]) if step is not None else None
-            if (entry is None or step.get("for") != rid or step["kind"] == made.KIND or "seed" in step["spec"]
-                    or step.get("approve") != "on-delivery" or entry["approval"]["by"] != ON_DELIVERY):
-                self.say(f"{rid}: failed, {why}")  # the author's own, or one that somebody chose
+            if (step is None or step.get("for") != rid or step["kind"] == made.KIND or "seed" in step["spec"] or step.get("approve") != "on-delivery"
+                    or (st := self.status(step, lock)).entry is None):
+                self.say(f"{rid}: failed, {why}")  # the author's own
                 return o
             its = step["id"]
-            if not may(step):
+            old = next((r for r in order if r["id"] in {its, *under(its, deps)} and self.status(r, lock).status == S_STALE), None)
+            if old is not None or not self._replaceable(st) or not may(step):
                 self.say(f"{rid}: failed, {why}")
+                if old is not None:  # what is stale waits for the author, and so does whatever would be bought from it
+                    whose = dict.fromkeys((old.get("for", old["id"]), rid))
+                    return replace(o, message=f"{why}. {old['id']} is stale: {self.typed(lock.path)} --renew {' '.join(whose)}")
                 return replace(o, message=f"{why}. Another {its} may do: {self.typed(lock.path)} --regenerate {its} {rid}")
-            take = entry["provenance"]["attempt"]
-            self.say(its + (f", take {take}," if take > 1 else "") + f" can't be used: {why}")
-            refused = {i["blob"] for r in self.ledger.find("project = ? AND scene = ? AND asset = ? AND state = ? AND request_hash = ?",
-                                                           (project, scene, rid, L.FAILED, row.request_hash))
-                       if (r.extra or {}).get("unfit") == role for i in r.call["inputs"] if i["role"] == role}
-            prepared = self._prepare(step, lock, project, scene, regenerate=True, persist=False)
-            capped, got = False, prepared
-            if not isinstance(prepared, Outcome):
-                alike = self.ledger.find("project = ? AND scene = ? AND asset = ? AND submission_hash = ?", (project, scene, its, prepared[0].submission_hash))
-                spent = sum(r.blob in refused for r in alike) or 1  # a clone's ledger may not have the one that its lock names
-                if paid := [r for r in alike if r.state == L.LOCKED and r.blob not in refused]:
-                    got = self._adopt(paid[-1], lock, prepared[0].lock_base)
-                elif spent >= REFUSED_PER_INPUT:
-                    return self._none_fits(o, rid, step, deps, steps, lock, spent, None)
-                else:
-                    got = self._materialize_one(step, lock, project, scene, regenerate=True)
-                    if got.code == ATTEMPT_CAP_EXCEEDED and (project, scene, its, prepared[0].tier) not in self._not_created:
-                        return self._none_fits(o, rid, step, deps, steps, lock, spent, prepared[0].cap)
+            refused = frozenset(i["blob"] for r in self.ledger.find("project = ? AND scene = ? AND asset = ? AND state = ? AND request_hash = ?",
+                                                                    (project, scene, rid, L.FAILED, row.request_hash))
+                                if (r.extra or {}).get("unfit") == role for i in r.call["inputs"] if i["role"] == role)
+            if st.entry["blob"] in refused:  # else another was bound since, and is tried
+                take = st.entry["provenance"]["attempt"]
+                self.say(its + (f", take {take}," if take > 1 else "") + f" can't be used: {why}")
+            got = self._take_one(step, lock, project, scene, regenerate=regenerate, renew=False, shows=(), bound_before={}, refused=refused)
+            if got.outcome == "unfit":
+                return self._none_fits(o, rid, step, deps, steps, lock, got.message)
             report.outcomes[:] = [x for x in report.outcomes if x.asset != its] + [got]
-            if got.outcome not in ("locked", "adopted"):
-                return Outcome(rid, "waiting", message=f"{its} can't be used ({why}), and another take of it isn't there yet", tier=o.tier)
+            # Whatever came of it, the recipe is run on what is bound now, if that is another: somebody may have chosen one meanwhile.
+            if got.outcome not in ("locked", "adopted") and lock.snapshot_asset(its)[1] == st.base:
+                then = (f"another take of it is paid for: palladion-materializer approve {its} {got.blob} {where(lock.path)}" if got.code == LOCK_WRITE_PENDING
+                        else "another take of it isn't there yet")
+                return Outcome(rid, "waiting", message=f"{its} can't be used ({why}), and {then}", tier=o.tier)
             o = self._materialize_one(request, lock, project, scene, regenerate=regenerate, renew=renew)
         return o
 
+    @staticmethod
+    def _replaceable(st: BindingStatus) -> bool:
+        """Whether a bound step may be taken again unasked: it is what a call would be made for now, and no person approved or accepted it."""
+        return (st.status == S_LOCKED and not st.newer and st.entry["approval"]["by"] == ON_DELIVERY and not st.entry.get("accepted"))
+
     def _none_fits(self, o: Outcome, rid: str, step: Mapping[str, Any], deps: Mapping[str, list[str]], steps: Mapping[str, dict],
-                   lock: LockDirectory, spent: int, cap: int | None) -> Outcome:
+                   lock: LockDirectory, spent: str) -> Outcome:
         """The failure of a thing for which no more takes of ``step`` are asked for, with where to look and what to type."""
         its, typed = step["id"], self.typed(lock.path)
         self.say(f"{rid}: failed, as no take of {its} can be used")
         beneath = [i for i in steps if i in under(its, deps) and steps[i].get("for") == rid]
         again = [i for i in beneath if steps[i].get("approve") == "on-delivery"]
-        said = [f"{o.message}. {spent} take{'s' if spent > 1 else ''} of {its} {'were' if spent > 1 else 'was'} refused" + (f", and attempt_cap= allows {cap}: raise it for more" if cap is not None else ""),
+        said = [f"{o.message}. {spent}",
                 "The fault may be in what they are made from" + (f", {' and '.join(beneath)}: look there for what is hidden, missing or grown together" if beneath else ""),
                 f"For another {again[0] if again else its}: {typed} --regenerate {' '.join([*again, its, rid])}"]
         if chosen := [i for i in beneath if steps[i]["kind"] == "image" and i not in again]:
@@ -1248,16 +1255,17 @@ class Materializer:
         return replace(o, message=". ".join(said))
 
     def _take_one(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool, renew: bool,
-                  shows: Iterable[tuple[str, str]], bound_before: Mapping[str, str]) -> Outcome:
+                  shows: Iterable[tuple[str, str]], bound_before: Mapping[str, str], refused: frozenset[str] = frozenset()) -> Outcome:
+        """One request up to its outcome. ``refused``: another take is asked for in place of these blobs, which what is made from them can't use."""
         prepared = self._prepare(request, lock, project, scene, regenerate=regenerate, renew=renew, persist=True, shows=shows,
-                                 bound_before=bound_before)
+                                 bound_before=bound_before, refused=refused)
         if isinstance(prepared, Outcome):
             return prepared
         r, _adapter = prepared
-        refused = self._not_created.get((project, scene, r.asset, r.tier), 0)
-        if refused >= NOT_CREATED_PER_INVOCATION:
+        failed = self._not_created.get((project, scene, r.asset, r.tier), 0)
+        if failed >= NOT_CREATED_PER_INVOCATION:
             return Outcome(r.asset, "refused", ATTEMPT_CAP_EXCEEDED,
-                           f"{r.asset} ({r.tier}): {refused} proven non-creation(s) in this invocation; rerun to try again",
+                           f"{r.asset} ({r.tier}): {failed} proven non-creation(s) in this invocation; rerun to try again",
                            tier=r.tier)
         deadline = time.monotonic() + self.wait_s
         while True:
@@ -1268,6 +1276,9 @@ class Materializer:
             time.sleep(self.poll_interval)
         if isinstance(res, L.Refused):
             return Outcome(r.asset, "refused", res.code, res.message, tier=r.tier)
+        if isinstance(res, L.Unfit):
+            return Outcome(r.asset, "unfit", tier=r.tier, message=f"{res.takes} take{'s' if res.takes > 1 else ''} of {r.asset} {'were' if res.takes > 1 else 'was'} refused"
+                           + (f", and attempt_cap= allows {res.cap}: raise it for more" if res.cap is not None else ""))
         if isinstance(res, L.Busy):
             return Outcome(r.asset, "busy", message=f"{res.in_flight} requests in flight on {r.account}", tier=r.tier)
         if isinstance(res, L.Adopt):

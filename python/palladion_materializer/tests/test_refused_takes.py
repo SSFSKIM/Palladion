@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shlex
 import shutil
 
 import pytest
-from helpers import Env, image, manifest, outcomes
+from helpers import Env, image, manifest, outcomes, tree
 from test_assets_3d import FORM, approve, asset, solid, words
 from test_figures_made import _one_leg, rig
 from test_run_says import film  # noqa: F401  (a fixture)
 
 from palladion_materializer.blobstore.local import BlobStore
+from palladion_materializer.core import Materializer
 from palladion_materializer.formats import dump_bytes, read_lock
 from palladion_materializer.formats.recipes import DEFAULT
 
@@ -104,7 +106,36 @@ def test_what_somebody_chose_or_did_not_name_is_not_bought_again(env):
     assert got["outcome"] == "failed" and got["message"].endswith("--regenerate nurse/skeleton nurse") and bought(env) == 1
     approve(env, lock, "nurse/skeleton", read_lock(lock).assets["nurse/skeleton"]["blob"])
     got = outcomes(env.materialize(m, lock))["nurse"]
-    assert got["outcome"] == "failed" and got["message"] == WHY and bought(env) == 1
+    assert got["outcome"] == "failed" and got["message"].endswith("--regenerate nurse/skeleton nurse") and bought(env) == 1
+    assert WHY in got["message"] and read_lock(lock).assets["nurse/skeleton"]["approval"]["by"] == "owner"
+
+
+def test_what_somebody_accepted_is_kept_and_what_to_type_is_said(env):
+    m, lock = begun(env, "bg")
+    env.materialize(m, lock, "nurse/mesh", "nurse/skeleton")
+    env.materialize(m, lock, "nurse/mesh", extra=("--regenerate",))
+    p = env.cli("accept", "--manifest", m, "--lock-dir", lock, "nurse/skeleton", "--by", "owner")
+    assert outcomes(p)["nurse/skeleton"]["outcome"] == "accepted", p.stdout + p.stderr
+    kept = tree(lock)
+    got = outcomes(env.materialize(m, lock))["nurse"]
+    assert got["outcome"] == "failed" and got["message"].endswith("--regenerate nurse/skeleton nurse")
+    assert bought(env) == 1 and tree(lock) == kept
+
+
+@pytest.mark.parametrize("beneath", ["nurse/mesh", "nurse/picture"])
+def test_nothing_is_bought_for_or_from_what_is_stale(env, beneath):
+    m, lock = begun(env, "bg")
+    env.materialize(m, lock, "nurse/mesh", "nurse/skeleton")
+    env.materialize(m, lock, beneath, extra=("--regenerate",))
+    old = "nurse/skeleton"
+    if beneath == "nurse/picture":  # the mesh is stale then, and the skeleton is still that mesh's
+        approve(env, lock, beneath)
+        old = "nurse/mesh"
+    got = outcomes(env.materialize(m, lock))
+    assert got[old]["code"] == "STALE_CONDITIONING" and f"{old} is stale: " in got["nurse"]["message"]
+    assert got["nurse"]["message"].endswith(" --renew nurse") and bought(env) == 1
+    line = shlex.split(got["nurse"]["message"].partition("is stale: ")[2])
+    assert outcomes(env.cli(*line[1:]))["nurse"]["outcome"] == "candidate" and bought(env) == 2
 
 
 def test_a_take_that_another_checkout_paid_for_is_tried_first(env):
@@ -114,6 +145,71 @@ def test_a_take_that_another_checkout_paid_for_is_tried_first(env):
     shutil.copytree(lock, lock2)
     assert outcomes(env.materialize(m, lock))["nurse"]["outcome"] == "candidate" and bought(env) == 2
     assert outcomes(env.materialize(m2, lock2))["nurse"]["outcome"] == "candidate" and bought(env) == 2
+
+
+@pytest.fixture
+def host(env, monkeypatch):
+    """Runs on the state of ``env`` in this process, so that one can act while another is at work."""
+    for k, v in env.env().items():
+        if k.startswith("PALLADION_"):
+            monkeypatch.setenv(k, v)
+    with contextlib.ExitStack() as several:
+        yield lambda **more: several.enter_context(Materializer(home=env.home, store=BlobStore(env.home / "blobs"), **more))
+
+
+@pytest.mark.parametrize("when, paid", [("can't be used", 1), ("take 2 is asked for", 2)])
+def test_what_somebody_approves_meanwhile_stands(env, host, when, paid):
+    m, lock = begun(env, "bg")
+    env.materialize(m, lock, "nurse/mesh", "nurse/skeleton")
+    blob, by = read_lock(lock).assets["nurse/skeleton"]["blob"], []
+
+    def say(line):
+        if when in line and not by:
+            by.append(host().approve("nurse/skeleton", blob, "owner", lock).outcome)
+
+    got = {o.asset: o for o in host(say=say).materialize(json.loads(m.read_bytes()), lock).outcomes}
+    held = read_lock(lock).assets["nurse/skeleton"]
+    assert by == ["locked"] and (held["blob"], held["approval"]["by"]) == (blob, "owner") and bought(env) == paid
+    assert got["nurse"].outcome == "failed" and got["nurse"].message.endswith("--regenerate nurse/skeleton nurse")
+
+
+def test_a_take_that_another_checkout_finishes_meanwhile_is_not_paid_for_again(env, host):
+    m, lock = begun(env, "bgg")
+    env.materialize(m, lock, "nurse/mesh", "nurse/skeleton")
+    m2, lock2 = env.checkout("b", json.loads(m.read_bytes()))
+    shutil.copytree(lock, lock2)
+    late, first = host(), []
+    reserve = late.ledger.reserve
+
+    def after_another(r, **more):
+        if r.asset == "nurse/skeleton" and not first:
+            first.append(outcomes(env.materialize(m, lock))["nurse"]["outcome"])
+        return reserve(r, **more)
+
+    late.ledger.reserve = after_another
+    got = {o.asset: o.outcome for o in late.materialize(json.loads(m2.read_bytes()), lock2).outcomes}
+    assert first == ["candidate"] == [got["nurse"]] and got["nurse/skeleton"] == "adopted" and bought(env) == 2
+
+
+def test_a_take_whose_checkout_is_gone_is_not_paid_for_again(env):
+    m, lock = begun(env, "bgg")
+    env.materialize(m, lock, "nurse/mesh", "nurse/skeleton")
+    m2, lock2 = env.checkout("b", json.loads(m.read_bytes()))
+    shutil.copytree(lock, lock2)
+    assert env.materialize(m, lock, faults="DELIVERED:after-commit=kill").returncode == -9
+    shutil.rmtree(lock.parent)
+    got = outcomes(env.materialize(m2, lock2))
+    assert got["nurse/skeleton"]["code"] == "LOCK_WRITE_PENDING" and got["nurse"]["outcome"] == "waiting" and bought(env) == 2
+    line = shlex.split(got["nurse"]["message"].partition("is paid for: ")[2])
+    assert outcomes(env.cli(*line[1:]))["nurse/skeleton"]["outcome"] == "locked"
+    assert outcomes(env.materialize(m2, lock2))["nurse"]["outcome"] == "candidate" and bought(env) == 2
+
+
+def test_a_new_take_that_was_asked_for_does_not_fall_back_to_the_old_one(env):
+    m, lock = begun(env, "gbg")
+    assert outcomes(env.materialize(m, lock))["nurse"]["outcome"] == "candidate"
+    got = outcomes(env.materialize(m, lock, "nurse/skeleton", "nurse", extra=("--regenerate",)))
+    assert got["nurse"]["outcome"] == "candidate" and read_lock(lock).assets["nurse/skeleton"]["provenance"]["attempt"] == 3 == bought(env)
 
 
 def test_what_a_run_says_to_type_is_right_for_the_projects_assets(film):  # noqa: F811
