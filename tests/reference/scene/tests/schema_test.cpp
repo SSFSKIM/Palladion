@@ -29,7 +29,8 @@ Names values(const std::string& name) {
 
 TEST(ExactSceneSchema, EveryFieldIsKnown) {
   // Drawn or refused in package.cpp, but for those said to be no picture's.
-  const std::map<const char*, Names> known = {
+  static const char* kSurface = "Surface";
+  std::map<std::string, Names> known = {
       {"Composition", {"nodes", "background", "background_of", "look", "generated", "effects", "finish", "camera",
                        // read by the evaluator, or of 2D, sound and time
                        "expr", "tracks", "timing", "cues", "frame_size", "narrations", "reads", "layout_poses", "view_group", "sounds", "claims",
@@ -39,12 +40,22 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                 "id", "embedding", "domain", "shown_frame", "own_time", "at_opening",  // as evaluated
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world", "cut_by"}},
-      {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
-                   "body", "body_with", "inside", "at_rest",  // of what a Cutter leaves, which is refused
-                   "closed", "closed_box"}},
+      {kSurface, {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
+                   "body", "body_with", "inside", "at_rest",  // of what a Cutter leaves
+                   "closed", "closed_box", "clear"}},
       {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high",
-                   "scale",  // refused
-                   "of"}},   // of a SampledMesh, which is refused
+                   "scale", "of"}},
+      {"ColorScale", {"stops", "interpolation", "spacing"}},
+      {"SampledMesh", {"mesh", "samples", "sample_step", "between", "values",
+                       "uv_area"}},  // for an engine's smaller copies of images
+      {"ShapeSample", {"points", "low", "high", "fastest"}},
+      {"ShapeMesh", {"points", "indices", "vertices", "shares", "uvs", "colors",
+                     "numbers"}},  // of what reads its points, which no picture does
+      {"SkinnedMesh", {"mesh", "skin", "rig", "part", "slot"}},
+      // By eval/rig.h and eval/skin.h.
+      {"Rig", {"program", "inputs", "values", "readings"}},
+      {"SkinData", {"rest", "stages", "boxes", "margin"}},
+      {"SkinStage", {"keys", "joints", "lattice", "smooth", "thickness", "shares", "divide"}},
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
@@ -59,7 +70,10 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                   "maker", "least", "greatest"}},  // refused
       {"SkyCap", {"direction", "half_angle", "level"}},
   };
-  for (const auto& [table, names] : known) EXPECT_EQ(fields(table), names) << table;
+  // A schema that has clear bodies, and one from before them.
+  if (palladion::ir::schema().objects()->LookupByKey("palladion.schema.ClearBody")) known["ClearBody"] = {"ior", "depth", "thin"};
+  else known.at(kSurface).erase("clear");
+  for (const auto& [table, names] : known) EXPECT_EQ(fields(table.c_str()), names) << table;
 }
 
 TEST(ExactSceneSchema, EveryValueIsKnown) {
@@ -69,6 +83,8 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"LineCap", {"Butt", "Round", "Square"}},
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill", "Ball"}},
       {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh", "SkinnedMesh"}},
+      {"ShapeBetween", {"Carried", "Mixed"}},
+      {"ScaleSpacing", {"Even", "Ratio"}},
       {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen", "Inside"}},
       {"SurfaceValue", {"X", "Y", "Z", "Formula", "Vertex"}},
       {"Interpolation", {"Encoded", "Linear", "OkLab"}},
@@ -79,12 +95,13 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"Part", {"Content", "Clip", "Mask", "Source"}},
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
-        "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue", "Inside",
-        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines",
+        "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
+        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "Inside", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
-        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode", "Rig"}},  // refused
+        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode",  // refused
+        "Rig"}},
       {"PropertyId",
-       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "RestSize", "InsideShare", "LightColor", "Strength",
+       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "RestSize", "InsideShare", "LightColor", "Strength",
         "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "LampRadius", "ConeAngle", "ConeSoftness", "HorizonColor",
         "MotionBlur", "LightSpecular", "LightDiffuse", "Specular", "Coat", "CoatRoughness", "Anisotropy", "AnisotropyTurn", "Sheen", "SheenRoughness",
         "GroundColor", "LayerOpacity", "Skew", "FocusDistance", "Aperture", "LensShift",
