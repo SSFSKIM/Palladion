@@ -93,6 +93,8 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
     a layer of the drawing that holds a dot for each, by name, and isn't drawn. `parts`: what goes with a joint or a chain,
     `{"back": ["body", "chest-fur"], "head": "head"}`; without it, the parts that are called as the joints and chains are."""
 
+    _BENDS_FAR = True
+
     def __init__(self, art: Mobject | None = None, *, joints: Mapping[str, Sequence[float]] | Mobject,
                  chains: Mapping[str, str | Sequence[str]] | None = None, sides: Iterable[str] = (), profile: str | None = None,
                  parts: Mapping[str, str | Mobject | Sequence] | None = None, loose: Mapping[str, Spring] | None = None, alive: float = 0.0, gives: float = 1.0,
@@ -129,7 +131,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         self._aims: dict[str, ValueTracker] = {}  # and what each hand's own turn is told against, of those that hold something at some time
         self._on_held: dict[tuple, Pair] = {}  # where a hand is on a thing that some hand holds
         self._kept_as: dict[str, float] = {}  # and of a copy, what the hands are turned against in which the original has something
-        self._copy_of = weakref.ref(self)  # the figure that a copy was made of, until it is one of its own
+        self._copied_from = weakref.ref(self)  # the figure that a copy was made of, until it is one of its own
         self._turns: Mapping = {}  # how far each joint turns what hangs from it, as the expressions are made
         self._sole, self._limbs = sole if sole is None or isinstance(sole, Sole) else Sole(*sole), None
         super().__init__(key=key, **layer)
@@ -151,7 +153,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
 
     # -- what it is made of --------------------------------------------------------------
     _TYPE = "Rig"
-    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath", "_lands", "_aims", "_on_held", "_kept_as", "_copy_of")
+    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath", "_lands", "_aims", "_on_held", "_kept_as", "_copied_from")
 
     def _copied(self) -> None:
         super()._copied()
@@ -443,7 +445,8 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         return f"{joint}, a hand or a mark that is told to `reach(x.live.get_center())`"
 
     def _change(self) -> dict:
-        return {n: long for n, part in self._sets.items() if isinstance(part, Drawings) for long in part._change().values()}
+        them = {n: part._takes_to_change() for n, part in self._sets.items() if isinstance(part, Drawings)}
+        return {n: long for n, long in them.items() if long == 0 or long is not None and self._is_a_figure()}
 
     # The drawings of a part keep their own values.
     def _set_of(self, control) -> tuple:
@@ -632,23 +635,33 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
             limbs = s.limbs()
             for i, n in enumerate(names):
                 if n in self._marks or n in limbs:
-                    moves[i] = tuple(v - by for v, by in zip(moves[i], self._body_goes(self._rest(n))))
+                    moves[i] = tuple(v - by for v, by in zip(moves[i], self._body_goes(rest(n), st)))
         return way, moves, {*s.carriers} if body else set()
 
     def _on_body(self, joints: set[str]) -> bool:
         """Whether what goes with these joints lies on the body that carries the limbs, and on none of them."""
         return self._trunk is not None and bool(joints & {*self.skeleton.carriers}) and not joints & self.skeleton.limbs()
 
-    def _body_values(self) -> tuple:
-        """The values by which its body goes with the limbs it carries."""
+    def _body_values(self, st=None) -> tuple:
+        """The values by which its body goes with the limbs it carries; in the drawings of a stance, on from where they have the limbs already."""
         if not self._goes_by:
             self._goes_by, self._unsettled = tuple(self._own(Pair(0.0, 0.0)) for _ in self._trunk.names), True
-        return self._goes_by
+        if st is None or not np.any(self._body_in(st.name)):
+            return self._goes_by
+        if st.name not in self._goes_on_by:
+            self._goes_on_by[st.name], self._unsettled = tuple(self._own(Pair(0.0, 0.0)) for _ in self._body_in(st.name)), True
+        return self._goes_on_by[st.name]
 
-    def _body_goes(self, at) -> tuple:
-        """How far the drawing of its body goes with the limbs at a place of it, as it was drawn."""
+    def _body_ids(self) -> set[int]:
+        """The ids of those values, which all that is drawn on the body shares."""
+        return {id(v) for of in (self._goes_by, *self._goes_on_by.values()) for v in of}
+
+    def _body_goes(self, at, st=None) -> tuple:
+        """How far the drawing of its body goes with the limbs at a place of it, as it was drawn, in a stance or as the figure was made."""
         x = y = 0.0
-        for w, v in zip(self._trunk.weights([at])[0].tolist(), self._body_values()):
+        if (trunk := self._trunk_in(st)) is None:
+            return x, y
+        for w, v in zip(trunk.weights([at])[0].tolist(), self._body_values(st)):
             if abs(w) > 1e-9:
                 x, y = x + w * v.node.read("value", 0), y + w * v.node.read("value", 1)
         return x, y
@@ -657,12 +670,12 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         """Keeps a way of bending with its values, under a name; `how`: in the place of the one it had. `joints`: what it goes by. A drawing of the
         body goes besides with the limbs that the body carries (`trunk.Trunk`)."""
         if how is not None:
-            falls, body = self._falls.pop(how, None), set(map(id, self._goes_by))
+            falls, body = self._falls.pop(how, None), self._body_ids()
             self._drop([v for v in self._columns[how][1] if id(v) not in body] + ([] if falls is None else [*falls.trackers]))
         how, values = how or (on, sum(h[0] == on for h in self._columns)), [self._own(Pair(x, y)) for x, y in moves]
         trunk = self._trunk_in(st) if self._on_body(joints) else None
         if trunk is not None:
-            way, values = Added(way, trunk), [*values, *self._body_values()[:len(trunk)]]
+            way, values = Added(way, trunk), [*values, *self._body_values(st)[:len(trunk)]]
         self._columns[how], self._fitted[how] = (way, values), _Made(None, trunk.bowed if trunk is not None else None, False)
         return how
 
@@ -671,7 +684,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         had = self._columns[how][1] if how in self._columns else ()
         self._columns[how] = way, values
         if had:
-            used = {id(v) for _, of in self._columns.values() for v in of} | set(map(id, self._goes_by))
+            used = {id(v) for _, of in self._columns.values() for v in of} | self._body_ids()
             self._drop([v for v in had if id(v) not in used])
 
     def _drop(self, values: Sequence[ValueTracker]) -> None:
@@ -819,7 +832,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
                 write(v.node, "value", by)
             if body:
                 trunk = self._trunk_in(st)
-                way, values = Added(way, trunk), [*values, *self._body_values()[:len(trunk)]]
+                way, values = Added(way, trunk), [*values, *self._body_values(st)[:len(trunk)]]
             if made.cloth != had.cloth:
                 if (falls := self._falls.pop(how, None)) is not None:
                     self._drop(falls.trackers)
@@ -862,11 +875,15 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         return Sheet(way, values, _poses(way))
 
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:
-        """Points of a part that bends, at this line of the script."""
+        """Where places of a part that bends are, at this line of the script."""
         self._settle()
         way, values = self._columns[how]
         moves = now([v for t in values for v in t.node.base("value")], f"where {path!r} is").reshape(-1, 2)
         return points + way.weights(points) @ moves
+
+    def _moved(self, path) -> np.ndarray:
+        """By the columns that draw it: a place doesn't say which of several drawings in one it is of (`Mixture`)."""
+        return path._bent.goes(path)
 
     # -- its pose ------------------------------------------------------------------------
     def pose(self, says: Mapping | str | None = None, beside: Mapping | None = None, /, **more) -> Pose:
@@ -952,6 +969,12 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         if self._goes_by:
             for t, (x, y) in zip(self._goes_by, self._trunk.taken(moves, out_by, stands, bow=self._bows(moves, stands))):
                 write(t.node, "value", (x if self._views is None else aside * x, y))
+            for name, values in self._goes_on_by.items():
+                for t, v, (n, _), (x, y) in zip(values, self._goes_by, self._trunk.names, self._body_in(name).tolist()):
+                    a = stands[self._trunk.pairs[n].on].turn
+                    c, k = X.cos(a), X.sin(a)
+                    there = c * x - k * y, k * x + c * y
+                    write(t.node, "value", tuple(v.node.read("value", i) - (there[i] if i or self._views is None else aside * there[i]) for i in (0, 1)))
         for n, m in self._marks.items():
             placed[n] = Placed(*keep("place", n, self._mark_at(n, m, placed, stage, stands, aside)), 0.0)
         self._write_stances()

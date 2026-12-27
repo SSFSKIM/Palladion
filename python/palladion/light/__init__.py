@@ -60,6 +60,9 @@ SHADOW_REACH, SHADOW_SOFT, SHADOW_LIFT, SHADOW_SPREAD = 3.0, .025, 1 / 24, .25
 SHADOW_STANDS, SHADOW_LIES = 1.2, .2
 #: How blurred the rim of a hollow is at its floor, a Gaussian's width as a share of the depth.
 RIM_SOFT = .12
+#: A mouth is no pot: light falls into it from all of its opening, and its walls give some of it on. So its lips take so much of a lamp's light from what lies in
+#: it, and the edge of their shadow is about as wide as it is deep: a Gaussian's width as a share of the depth.
+LIPS_TAKE, LIPS_SOFT = .5, .4
 #: How much of what lights the shade is left where none of the lamps' light reaches: into a hollow it comes from every side.
 HOLLOW = .4
 #: What lies in a layer over another, hair over a brow, throws its outline there: how high over it at this share of how much farther out it is
@@ -234,8 +237,8 @@ class Hollow(Form):
         return _swelled(body.sunk(k, k, self.depth), _paint._inverse(place))
 
 
-from .ground import (CRISP, STILL, Floor, Lights, OnSurface, Shadow, Sheet, Standing, Thing, alike, applied, grown, hang,  # noqa: E402  (a form as those above)
-                     lit_places, maps_of, pictured, shone, things)
+from .ground import (CRISP, STILL, Floor, Lights, OnSurface, Shadow, Sheet, Standing, Thing, alike, applied, begins_at, grown, hang,  # noqa: E402  (a form as those above)
+                     lit_places, maps_of, on_sheet, pictured, sheeted, shone, things)
 
 
 # -- light on an object ----------------------------------------------------------------------------------------------------
@@ -430,7 +433,7 @@ def _as_drawn(shapes: list, objects: dict, whole: bool = False) -> list[Body]:
     lies = [lying(m, number) for m in shapes]
     alone, figures = [], [on for on in lies if on is not None]
     for node in (m.node for m, on in zip(shapes, lies) if on is None):
-        a, b, c, d, e, f = _paint._scene_from_local(node, "light", "light the object before it follows", number=number)
+        a, b, c, d, e, f = begins_at(node, "light", "light the object before it follows", number=number)
         lines = [] if not isinstance(node, Path) or isinstance(node.points, tuple) else F.flattened(node.verbs, node.points)
         placed = [np.stack([a * p[:, 0] + c * p[:, 1] + e, b * p[:, 0] + d * p[:, 1] + f], 1) for p in lines]
         if lines and not _holds(np.vstack(placed)) and _holds(np.vstack(lines)):  # of no size yet, by no value that says when it has one
@@ -769,7 +772,7 @@ def _bodies(figures: list[Lying], number: Callable, objects: dict) -> list[Body]
 
 def _size(by, number: Callable) -> tuple[float, float]:
     """How large a length of a figure is in the scene, and how large the figure is as it was drawn, all of it."""
-    a, b, c, d, _, _ = _paint._scene_from_local(by.node, placed=False)
+    a, b, c, d, _, _ = begins_at(by.node, placed=False)
     ends = [end for m in by.get_family() if m.node is not None and _paint.takes_gradients(m.node) and (on := lying(m, number)) is not None
             and on.by is by and on.points is not None and len(on.points) for end in (on.points.min(0), on.points.max(0))]
     return max(abs(a * d - b * c) ** .5, 1e-9), float(np.ptp(ends, 0).max()) if ends else 0.0
@@ -1057,6 +1060,10 @@ def place(core, compiler) -> None:
             core.root.add(lamp.node)
             compiler.__dict__.setdefault("_for_drawings", set()).add(id(lamp.node))
             lamp._upright = 1  # also in a scene of solids
+            if lamp._kind == "near":  # one that burns where something on a card in the world is, for the drawings there: by its place on that
+                where = lamp.node.base("translation")
+                if any(a is not b for a, b in zip(where, sheeted(where))):
+                    lamp.node.translation = sheeted(where)
         lamp.begins()
         for screen in lamp._screens:
             if screen.node.parent is None:
@@ -1435,14 +1442,14 @@ def _shine(core, lamp, nodes: list, floors: dict, at: dict, number: Callable) ->
         if not floors and by is None:
             continue
         if where is None:
-            m = _paint._scene_from_local(lamp.node, "lamp that shines through something", "put it where it is as the film begins, and have it move from there")
+            m = begins_at(lamp.node, "lamp that shines through something", "put it where it is as the film begins, and have it move from there")
             x, y, z = (number(v) for v in (lamp._lamp.base("translation") if lamp.far else (*middle, lamp.front.value)))  # as the engine has a lamp stand in what holds it
             where = *(applied((*m[:4], 0.0, 0.0), x, y) if lamp.far else applied(m, x, y)), z * _size_of(m)
         rooms: dict = {}  # what one eye sees
         for floor in floors.values():
             rooms.setdefault(tuple(np.round((floor.eye.x, floor.eye.y, floor.eye.k), 6)), []).append(floor)
         rooms = [some for some in rooms.values() if away is None or alike(some[0].space, away.ground.space())] or [[Floor(None, by.ground.space())]]
-        points = np.array([[number(v) for v in p] for p in screen.get_all_points()[:, :2]]).reshape(-1, 2)
+        points = on_sheet(screen.get_all_points(), next((m.node for m in screen.get_family() if m.node is not None), None), number)
         if len(points) > 1 and not np.ptp(points, 0).any():
             raise SceneInvalid(f"what a lamp shines {screen.word} is as small as a point as the film begins, and where it stands goes by how it is drawn then: "
                                "have it grow from a little more than nothing, .01 of its size", lamp.node.site)
@@ -1605,7 +1612,7 @@ def _let_through(core, nodes: list) -> None:
             if up.parent is not None and any(c.group_part == fb.Part.Clip for c in up.children):  # it is seen inside of the opening, which is drawn beside that
                 rim = next((c for c in up.parent.children if "light_opening" in c.__dict__), node)
             if id(rim) not in rims:
-                rims[id(rim)] = *(_rim(rim, deep) or (None, 0.0)), deep
+                rims[id(rim)] = *(_rim(rim, deep, LIPS_SOFT, LIPS_TAKE) or (None, 0.0)), deep
             picture, down, first = rims[id(rim)]
             if picture is not None:
                 casters += [FormCaster(picture.source, picture=picture, height=down * deep / first, lies=True, lamp=lamp._lamp, inverse=True) for lamp in lit.lamps]
@@ -1657,12 +1664,14 @@ def _blurred(outline, sigma: float) -> SoftPicture:
     return picture
 
 
-def _rim(node, depth: float) -> tuple | None:
-    """The opening of a hollow, `depth` deep in the lengths of its node, blurred as light spreads by the time it is down; and how deep that is where it is drawn."""
+def _rim(node, depth: float, soft: float = RIM_SOFT, takes: float = 1.0) -> tuple | None:
+    """The opening of a hollow, `depth` deep in the lengths of its node, blurred as light spreads by the time it is down, `soft` of that; and how deep that is where it is
+    drawn. `takes`: how much of a light its rim takes."""
     if (had := _outlined([node])) is None:
         warnings.warn(f"set_light: {_paint._named(node)} is drawn by a mask or placed by a layout, and its rim throws no shadow into it", stacklevel=2)
         return None
-    return _blurred(had[0], RIM_SOFT * depth * had[1]), depth * had[1]
+    had[0].opacity = takes
+    return _blurred(had[0], soft * depth * had[1]), depth * had[1]
 
 
 class _Thrown(NamedTuple):

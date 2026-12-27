@@ -106,7 +106,7 @@ class DrawnHands(Hands):
     def _owns_none(self) -> None:
         """A copy has nothing in its hands, for what the original holds is one thing, and stands as that does all the same: what the thing told each of the
         hands about how it is there and turned is in numbers from here on."""
-        of, self._copy_of = self._copy_of(), weakref.ref(self)
+        of, self._copied_from = self._copied_from(), weakref.ref(self)
         self._said = {c: v for c, v in self._said.items() if c[0] != "holds"}
         self._on_held, self._aims = {}, {}
         holding._FIGURES.add(self)

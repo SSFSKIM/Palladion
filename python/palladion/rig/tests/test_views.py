@@ -276,6 +276,18 @@ def test_a_script_reads_what_is_drawn(face) -> None:
     assert np.allclose(one, other, atol=2e-3)  # each dot is where the other's like is
 
 
+def test_a_head_is_as_wide_and_stands_where_its_views_do() -> None:
+    """Its mirrored views too, and the line round a skin that open lips cut, which is far out while they are closed."""
+    lined = P.Ellipse(width=2.1, height=2.7, fill_color="#eab38a", fill_opacity=1, stroke_width=4)
+    h = P.Head(view(.6, lined), view(1.57))
+    assert len(h.views) == 4 and sum(p[4] == "along the lips" for v in h.views for p in v._as.pieces["mouth"]) == 2
+    for face in ("calm", "laughing"):
+        h.set(face)
+        assert abs(h.get_center()[0]) < .1 and h.width < 2.6
+        for v in h.views:
+            assert abs(v.get_center()[0]) < .5 and v.width < 2.6
+
+
 def test_a_slow_turn_that_begins_in_a_change_goes_as_one_that_comes_to_it(pld_ir, tmp_path) -> None:  # noqa: F811
     """The view that shows is held until the head is well past the middle, and the first frame is one of the head's frames as the others are."""
     def shown(waits: int) -> list:

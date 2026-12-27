@@ -25,7 +25,7 @@ from palladion.mobject.picture import ImageMobject
 from palladion.mobject.values import fold
 from palladion.mobject.vmobject import VMobject
 
-from .bend import Bendable, cubics, widths_cut
+from .bend import Bendable, as_drawn, cubics, four_of, widths_cut
 from .chain import Chain, outline
 from .net import FULL
 from .reads import NONE3, both, leaves_of, now, otherwise
@@ -99,7 +99,7 @@ class Carried(Owner):
         return ((x if a == 1 else a * x) + b * y if b else x if a == 1 else a * x, c * x + d * y if c else y if d == 1 else d * y)
 
     def _member_groups(self, member, groups: list) -> list:
-        x, y, a = self._joint._stands()
+        x, y, a = self._joint._where_now()
         c, s = math.cos(a), self._turns * math.sin(a)
         M, t = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]]), np.array([*self._at(x, y), 0.0])
         out = []
@@ -165,6 +165,24 @@ class Bent:
             p = by._posed(self.how, out[:, :2] @ self.M.T + self.t, path)
             out[:, :2] = (p - self.t) @ np.linalg.inv(self.M).T
         return out
+
+    def film(self, path: VMobject) -> tuple[np.ndarray, np.ndarray]:
+        """The path's outline as the film draws it, cut to bend: where its points were drawn, and how far each has gone at this line, in the path's own
+        coordinates."""
+        self.by()._settle()
+        (outline, _), *terms = path.node.terms
+        outline = np.asarray(outline, float)
+        return outline, sum((np.asarray(m, float) @ now(values, f"where {path!r} is").reshape(-1, 2) for m, values in terms), np.zeros_like(outline))
+
+    def goes(self, path: VMobject) -> np.ndarray:
+        """How far the points that the path was drawn by have gone, so that its curves are where the film has them."""
+        return as_drawn(path._pts[:, :2], self.shape, *self.film(path))
+
+    def seen(self, path: VMobject) -> np.ndarray:
+        """All curves of `film`, as control points: what a box is read of, for a side that was drawn as one curve bends between its ends too."""
+        outline, goes = self.film(path)
+        out = (outline + goes)[four_of(path.node.verbs)]
+        return np.c_[out, np.zeros(len(out))]
 
 
 def outlines(part: Mobject) -> list[VMobject]:
