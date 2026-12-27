@@ -29,7 +29,7 @@ using namespace shutter_step;
 using enum gpu::Access;
 
 static_assert(sizeof(FinishGivenPush) == shaders::push::view_motion::given::size);
-enum Port : U { Formulas, Motion, Lit, Below, Overlay, Layer, Copies, Slabs, Coarse, Hidden };
+enum Port : U { Formulas, Motion, Lit, Below, Overlay, Layer, Copies, Slabs, Coarse, Hidden, Cards };
 enum Param : U { Background, FrameSize, Look, View, Scene, Steps };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 // In the member for draws that change their shape, last, what draws the motion of those in the layer under the nearest.
@@ -47,8 +47,8 @@ constexpr U kCrowdForms = U(std::size(kCrowdPictures));
 struct CrowdRef {
   Address head = 0;
   U flags = 0, pad = 0;
-  Address low = 0, light = 0, second = 0, under = 0, under_second = 0, then = 0;
-  U pad2[12]{};
+  Address low = 0, light = 0, second = 0, under = 0, under_second = 0, then = 0, cards = 0;
+  U pad2[10]{};
 };
 static_assert(sizeof(CrowdRef) == 112);
 struct CrowdTilesPush {
@@ -69,7 +69,7 @@ std::pair<bool, bool> slab_kinds(const std::string& form) {
       if (form == crowd_form(more, parted)) return {more, parted};
   throw std::logic_error("shutter lookup: no such slabs as " + form);
 }
-inline constexpr U kCrowdLowThere = 1, kCrowdParted = 2;  // CrowdRef's flags
+inline constexpr U kCrowdLowThere = 1, kCrowdParted = 2, kCrowdTouched = 4;  // CrowdRef's flags
 
 struct Member {
   bool shapes = false;  // for the frames with a surface that changes its shape
@@ -81,10 +81,10 @@ struct Member {
   U codes_pipelines() const { return middle ? U(kCrowdEnd) : draws_shapes() ? kPipelines : DrawShape; }
 };
 struct Asked {
-  bool below, glass, shapes, codes, middle, crowd, low, hidden;
+  bool below, glass, shapes, codes, middle, crowd, low, hidden, cards;
   template <class N>
   Asked(const N& n, const Member& m) : below(!n.inputs[Below].empty()), glass(!n.inputs[Layer].empty()), shapes(m.draws_shapes()), codes(m.bits > 0), middle(m.middle),
-                                     crowd(!n.inputs[Copies].empty()), low(!n.inputs[Coarse].empty()), hidden(!n.inputs[Hidden].empty()) {}
+                                     crowd(!n.inputs[Copies].empty()), low(!n.inputs[Coarse].empty()), hidden(!n.inputs[Hidden].empty()), cards(!n.inputs[Cards].empty()) {}
 };
 std::vector<Pass> order(const Asked& a) {
   std::vector<Pass> out;
@@ -154,6 +154,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       if (all || k % (1u + more) == 0) p.uses.push_back({SlotRef::input(Slabs, 0, k), Read, cs});
     if (asked.low) p.uses.push_back({SlotRef::input(Coarse), Read, cs});
     if (all && asked.hidden) p.uses.push_back({SlotRef::input(Hidden, 0, HidesThen), Read, cs});
+    if (all && asked.cards) p.uses.push_back({SlotRef::input(Cards, 0, CardsAbout), Read, cs});
   };
   const auto seen = [&](PassTemplate& p) {
     crowd(p, true);
@@ -275,6 +276,7 @@ std::string mismatch(const SizeContext& c, const Member& member) {
   if (crowd && (!member.middle || !f.producers.crowd || f.producers.crowd->view != view)) return "the shutter lays copies of flat pictures on one view alone, and takes what was prepared for them";
   if (n.inputs[Copies].size() != U(crowd) || n.inputs[Slabs].size() != U(crowd) || n.inputs[Coarse].size() != U(low)) return "the shutter takes a frame's copies of flat pictures, their slabs and their coarse layer where it has any";
   if (n.inputs[Hidden].size() != U(low && f.producers.crowd->head.slices > 1)) return "the shutter takes what hides the coarse layer of its copies where something moves";
+  if (n.inputs[Cards].size() != U(crowd && CrowdPlan::of(*f.description, c.width, c.height).cards)) return "the shutter takes which places the opaque copies of flat pictures stand on where a frame has some";
   return "";
 }
 
@@ -440,13 +442,14 @@ void record(RecordContext& c, const Member& member) {
       const auto slab = [&](U k) { return by.handle(SlotRef::input(Slabs, 0, k)); };
       CrowdRef p;
       p.head = by.address(SlotRef::input(Copies, 0, CrowdListHead));
-      p.flags = (asked.low ? kCrowdLowThere : 0) | (asked.glass ? kCrowdParted : 0);
+      p.flags = (asked.low ? kCrowdLowThere : 0) | (asked.glass ? kCrowdParted : 0) | (asked.cards ? kCrowdTouched : 0);
       p.light = slab(0);
       if (more) p.second = slab(1);
       if (asked.glass) p.under = slab(1 + more);
       if (asked.glass && more) p.under_second = slab(3);
       if (asked.low) p.low = by.handle(SlotRef::input(Coarse));
       if (asked.hidden) p.then = by.handle(SlotRef::input(Hidden, 0, HidesThen));
+      if (asked.cards) p.cards = by.address(SlotRef::input(Cards, 0, CardsAbout));
       put_record(*e, c.pipelines[CsRefs], refs + kOverlaysAt + kRefsEnd, p);
     }
     const OverlayPush between{refs + kOverlaysAt + kOverlays * kOverlayRef, c.device.samplerHandle({})};
@@ -571,12 +574,13 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
   light.name = "light", light.list = true;
   below.name = "under", below.list = true;
   glass.name = "glass", glass.list = true;
-  PortDecl copies, slabs, coarse, hidden;
+  PortDecl copies, slabs, coarse, hidden, cards;
   copies.name = "copies", copies.structure = Structure::Records, copies.list = true;
   slabs.name = "slabs", slabs.list = true;
   coarse.name = "coarse", coarse.list = true;
   hidden.name = "hides", hidden.list = true;
-  k.inputs = {whole->inputs.at(0), moved, light, below, whole->inputs.at(1), glass, copies, slabs, coarse, hidden};
+  cards.name = "cards", cards.list = true;
+  k.inputs = {whole->inputs.at(0), moved, light, below, whole->inputs.at(1), glass, copies, slabs, coarse, hidden, cards};
   require(r.add_kind(std::move(k), &error));
 
   // Members: the first for the frames without a surface that changes its shape, and the same two for one view in the middle.
@@ -592,7 +596,7 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                            {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
     i.forms = {regions::kPackagePicture, "", {surface_forms(), {kShutterForm}, {kStoredView}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}, {kCrowdListForm},
-                {crowd_form(false, false), crowd_form(true, false), crowd_form(false, true), crowd_form(true, true)}, {kCrowdLowForm}, {kCrowdHidesForm}}};
+                {crowd_form(false, false), crowd_form(true, false), crowd_form(false, true), crowd_form(true, true)}, {kCrowdLowForm}, {kCrowdHidesForm}, {cards_form(false, false), cards_form(true, false), cards_form(false, true), cards_form(true, true)}}};
     i.exec = lookup_executable(shapes, middle, with);
     require(r.add_implementation(std::move(i), &error));
   }

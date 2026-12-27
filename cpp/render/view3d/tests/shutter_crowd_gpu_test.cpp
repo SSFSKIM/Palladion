@@ -21,6 +21,7 @@ struct Case {
   bool clear = false;  // it lets them through
   bool sharp = false;  // none goes to the coarse layer
   float largest = 0;   // px: the longest side of an opaque one that is taken from the view; 0: what engine.crowd asks for
+  double over = 1;     // times the eight steps' error that it may have
 };
 void PrintTo(const Case& c, std::ostream* to) { *to << c.name; }
 
@@ -107,6 +108,7 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
         TodayRoots::Crowd to{{Input::of(n.list)}, {Input::of(n.crowd)}, {}, {}};
         if (n.low) to.coarse.push_back(Input::of(*n.low));
         if (n.low && n.hides) to.hides.push_back(Input::of(*n.hides));
+        if (n.cards) to.cards.push_back(Input::of(*n.cards));
         return to;
       };
     };
@@ -141,9 +143,9 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
         }
   }
   struct Off { double mean = 0, worst = 0, share = 0; };
-  /// `only`: of the pixels where two others are within `near` of each other.
+  /// `only`: of the pixels where two others are within `near` of each other, or of the rest.
   template <class P>
-  static Off off(const P& a, const std::vector<float>& b, const std::vector<std::uint8_t>* only = nullptr, const std::vector<float>* its = nullptr, float near = 2) {
+  static Off off(const P& a, const std::vector<float>& b, const std::vector<std::uint8_t>* only = nullptr, const std::vector<float>* its = nullptr, float near = 2, bool rest = false) {
     Off o;
     std::size_t n = 0;
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -151,7 +153,7 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
       if (only) {
         bool apart = false;
         for (std::size_t k = i / 4 * 4; k < i / 4 * 4 + 3; ++k) apart = apart || std::abs(float((*only)[k]) - (*its)[k]) > near;
-        if (apart) continue;
+        if (apart != rest) continue;
       }
       const double d = double(a[i]) - b[i];
       o.mean += d * d, o.worst = std::max(o.worst, std::abs(d)), ++n;
@@ -198,38 +200,37 @@ TEST_P(CopiesOverAShutter, AreThePictureOfManySteps) {
     ASSERT_TRUE(pl_) << why;
   }
   const bool still = !c.shot.moves;
-  std::vector<std::uint8_t> bare, eight, eight_bare, one;
+  std::vector<std::uint8_t> bare, eight, one;
   std::vector<float> exact, exact_bare;
   ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, true, one));
   ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, false, bare));
   ASSERT_NO_FATAL_FAILURE(truth(c, true, exact));
   ASSERT_NO_FATAL_FAILURE(truth(c, false, exact_bare));
   ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, still ? 1 : 8, true, eight));
-  ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, still ? 1 : 8, false, eight_bare));
   const std::string name = c.name;
   keep(name + "-one", c.shot, one), keep(name + "-exact", c.shot, exact), keep(name + "-eight", c.shot, eight), keep(name + "-bare", c.shot, bare), keep(name + "-exact_bare", c.shot, exact_bare);
-  const Off mine = off(one, exact), room = off(bare, exact_bare), today = off(eight, exact), room_today = off(eight_bare, exact_bare), changed = off(exact, exact_bare);
-  // Where the view without copies is what it should be, all of the rest is theirs.
+  const Off mine = off(one, exact), room = off(bare, exact_bare), today = off(eight, exact), changed = off(exact, exact_bare);
+  // Where the view without copies is what it should be, all of the rest is theirs: the limit is the eight steps' own error in the same
+  // case. Where it isn't, its faults have tests of their own (shutter_gpu_test.cpp), and copies add none to them.
   const Off own = off(one, exact, &bare, &exact_bare), its = off(eight, exact, &bare, &exact_bare);
-  // The limit is the eight steps' own error in the same case, over the whole frame, and what the view is off by more than they are without
-  // any copies: its faults have tests of their own (shutter_gpu_test.cpp). Under half a code it is mostly how the picture was rounded: a
-  // right one is .29 off by that, and the eight steps less, for they are rounded as the reference's own steps are.
-  const double view = std::max(room.mean * room.mean - room_today.mean * room_today.mean, 0.), limit = std::sqrt(std::max(today.mean * today.mean, .25) + view);
-  std::printf("%-22s one view %.2f of %.2f allowed, at most %.0f; without copies %.2f, at most %.0f; eight steps %.2f, at most %.0f, without copies %.2f; where the view is right, %.0f%%: %.2f, at most %.0f, and eight steps %.2f, at most %.0f; the copies change %.1f\n",
-              c.name, mine.mean, limit, mine.worst, room.mean, room.worst, today.mean, today.worst, room_today.mean, 100 * own.share, own.mean, own.worst, its.mean, its.worst, changed.mean);
+  const Off faulty = off(one, exact, &bare, &exact_bare, 2, true), fault = off(bare, exact_bare, &bare, &exact_bare, 2, true);
+  std::printf("%-22s one view %.2f, at most %.0f, and eight steps %.2f, at most %.0f; without copies %.2f; where the view is right, %.0f%%: %.2f of %.2f allowed, at most %.0f, and eight steps %.2f, at most %.0f; where it isn't %.2f, and %.2f without copies; the copies change %.1f\n",
+              c.name, mine.mean, mine.worst, today.mean, today.worst, room.mean, 100 * own.share, own.mean, c.over * std::max(its.mean, 1.), own.worst, its.mean, its.worst, faulty.mean, fault.mean, changed.mean);
   EXPECT_GT(changed.mean, 5) << "the copies are hardly seen";
-  EXPECT_LE(mine.mean, limit);
-  EXPECT_LE(own.mean, std::max(its.mean, 1.)) << "where the view is right without copies; a code more or less isn't seen";
+  EXPECT_LE(own.mean, c.over * std::max(its.mean, 1.)) << "where the view is right without copies; a code more or less isn't seen";
+  EXPECT_LE(faulty.mean, 1.1 * fault.mean) << "where it is wrong without them";
 }
 
 Shot still(Shot s = {}) { return s.moves = false, s; }
 Shot lit(Shot s = {}) { return s.shown = false, s.light = true, s; }
 Shot cards(Shot s = {}) { return s.opaque = true, s; }
+// Opaque ones are looked at at 32 moments, a place of a pixel at eight of its own. As the places' moments are apart, a pixel's error is up to a third
+// more than the eight steps' where a thing goes some ten pixels in the shutter, and half of it where it goes thirty.
 INSTANTIATE_TEST_SUITE_P(Cards, CopiesOverAShutter,
-                         ::testing::Values(Case{"few", cards({.rows = 200}), {}}, Case{"dense", cards({.rows = 2000, .large = .25}), {}}, Case{"turning", cards({.rows = 600, .spin = 3, .shown = false, .light = true, .matte = true}), {}}, Case{"tumbling", cards({.rows = 600, .spin = 1, .shown = false, .light = true, .matte = true}), {}},
-                                           Case{"wall", cards({.rows = 2000, .large = .1, .shift = .3, .from = 8, .wall = true}), {.way = 0}}, Case{"wall_slow", cards({.rows = 2000, .large = .1, .shift = .02, .from = 8, .wall = true}), {.way = 0}},
-                                           Case{"small", cards({.rows = 4000, .large = .03}), {}}, Case{"large", cards({.rows = 60, .large = 1}), {}}, Case{"cards_glass", cards({.rows = 400}), {.glass = true}},
-                                           Case{"mixed", {.rows = 200, .light = true, .mixed = true, .matte = true}, {}}, Case{"mixed_glass", {.rows = 200, .light = true, .mixed = true, .matte = true}, {.glass = true}}),
+                         ::testing::Values(Case{.name = "few", .shot = cards({.rows = 200}), .over = 1.2}, Case{.name = "dense", .shot = cards({.rows = 2000, .large = .25}), .over = 1.2}, Case{.name = "turning", .shot = cards({.rows = 600, .spin = 3, .shown = false, .light = true, .matte = true}), .over = 1.2}, Case{.name = "tumbling", .shot = cards({.rows = 600, .spin = 1, .shown = false, .light = true, .matte = true}), .over = 1.2},
+                                           Case{.name = "wall", .shot = cards({.rows = 2000, .large = .1, .shift = .3, .from = 8, .wall = true}), .shutter = {.way = 0}, .over = 1.6}, Case{.name = "wall_slow", .shot = cards({.rows = 2000, .large = .1, .shift = .02, .from = 8, .wall = true}), .shutter = {.way = 0}, .over = 1.2},
+                                           Case{.name = "small", .shot = cards({.rows = 4000, .large = .03}), .over = 1.2}, Case{.name = "large", .shot = cards({.rows = 60, .large = 1}), .over = 1.2}, Case{.name = "cards_glass", .shot = cards({.rows = 400}), .shutter = {.glass = true}, .over = 1.2},
+                                           Case{.name = "mixed", .shot = {.rows = 200, .light = true, .mixed = true, .matte = true}, .over = 1.2}, Case{.name = "mixed_glass", .shot = {.rows = 200, .light = true, .mixed = true, .matte = true}, .shutter = {.glass = true}, .over = 1.2}),
                          [](const auto& p) { return std::string(p.param.name); });
 INSTANTIATE_TEST_SUITE_P(Rooms, CopiesOverAShutter,
                          ::testing::Values(Case{"still", still(), {.way = 0}}, Case{"still_light", still(lit({.opacity = .7})), {.way = 0}}, Case{"still_glass", still(), {.way = 0, .glass = true}},

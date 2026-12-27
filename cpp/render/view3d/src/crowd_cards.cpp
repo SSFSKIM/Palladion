@@ -123,7 +123,7 @@ void register_crowd_cards(Registry& r) {
     i.exec.outputs = [both, parted](const SizeContext& c) {
       std::vector<Bytes> bytes(CardsSlabs + (1 + both) * (1 + parted));
       const auto& h = Crowd::of_frame(c.frame).head;
-      bytes[CardsAbout] = Bytes(8) * (abi::kCrowdPoses - 1) * ((h.size[0] + 7) / 8) * ((h.size[1] + 7) / 8);
+      bytes[CardsAbout] = (Bytes(8) * (abi::kCrowdPoses - 1) + 32) * ((h.size[0] + 7) / 8) * ((h.size[1] + 7) / 8);
       return std::vector<std::vector<Bytes>>{bytes};
     };
     i.exec.record = [both, parted](RecordContext& c) { record(c, both, parted); };

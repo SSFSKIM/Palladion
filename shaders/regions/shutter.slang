@@ -1564,6 +1564,9 @@ Exposure exposed<let kind : uint, let again : bool, let places : uint>(uint tile
     const float2 at = float2(xy) + (ofPlace ? kPlaces[place & 3u] : float2(0.5));
     static const uint half = kOverlays / 2u;
     Exposure sum = unexposed();
+#ifdef CROWD
+    gOff = unexposed();
+#endif
     for (uint j = all ? 0u : first; j < (all ? (one ? 1u : g.p->views) : end); ++j) {
         const uint k = all ? j : one ? 0u : j / half, every = one ? kOverlays : half;
         const float2 part = all ? partOf(k, tile) : float2(float(j), float(j + 1u)) / float(kOverlays);
@@ -1660,7 +1663,11 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         sum.missed = !nearEnough(mean, 1.0);
     }
     bool near;
+#ifdef CROWD
+    const float3 picture = crowdPicture(sum, 1.0, kPixel, near);
+#else
     const float3 picture = onePicture(sum, 1.0, near);
+#endif
     if (near) leave(out, underOverlay(picture, ov));
     else askPlaces(xy, moved);
 }
@@ -1721,7 +1728,11 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
                     if (kind == AMONG_CARDS) for (uint j = first; j < end; ++j) gather(sum.all, each.at[j]);
                     else sum = exposed<kind, again, places>(tile, xy, place, first, end, starts, moved, hidden);
                     bool is;
+#ifdef CROWD
+                    const float3 shown = crowdPicture(sum, m, place, is);
+#else
                     const float3 shown = onePicture(sum, m, is);
+#endif
                     near = near && is;
                     sums += by != 0u ? q[place & 3u] * shown : shown;
                 }

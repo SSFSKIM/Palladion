@@ -383,6 +383,7 @@ std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, co
         }
     }
   });
+  out->cards = plan.cards;
   h.holds = (out->light ? abi::kHoldsLight : 0) | (out->shown ? abi::kHoldsShown : 0) | (plan.more ? abi::kHoldsSecond : 0);
   h.own = count[0] > 0 ? float(own[0] / count[0]) : 0, h.own_shown = count[1] > 0 ? float(own[1] / count[1]) : 0;
   const auto& lit = f.view3d.steps;

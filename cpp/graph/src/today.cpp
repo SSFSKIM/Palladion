@@ -469,7 +469,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     // The first view, which is drawn whole: about a quarter into the shutter, or in its middle where it is the only one.
     seen = {{}, light, layered ? glass[0] : Input::absent(), over(steps == 3 ? ov.size() / 2 : ov.size() / 4), need};
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
-                 {surfaces, std::move(moved), std::move(lights), std::move(below), std::move(overlay_in), std::move(glass), std::move(laid.copies), std::move(laid.slabs), std::move(laid.coarse), std::move(laid.hides)});
+                 {surfaces, std::move(moved), std::move(lights), std::move(below), std::move(overlay_in), std::move(glass), std::move(laid.copies), std::move(laid.slabs), std::move(laid.coarse), std::move(laid.hides), std::move(laid.cards)});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},

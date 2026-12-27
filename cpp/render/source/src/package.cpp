@@ -817,6 +817,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       graph::TodayRoots::Crowd out{{graph::Input::of(n.list)}, {graph::Input::of(n.crowd)}, {}, {}};
       if (n.low) out.coarse.push_back(graph::Input::of(*n.low));
       if (n.low && n.hides) out.hides.push_back(graph::Input::of(*n.hides));
+      if (n.cards) out.cards.push_back(graph::Input::of(*n.cards));
       return out;
     };
   roots.copies = [&](graph::GraphBuilder& b) {

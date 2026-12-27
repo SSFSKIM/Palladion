@@ -86,9 +86,14 @@ struct CrowdFound {                    // after the head
 // wherever it shows.
 static const uint kCrowdLightHead = 4u, kCrowdLightEach = 3u;
 uint* crowdLightAt(uint* light, uint poses, uint copy, uint pose) { return light + kCrowdLightHead + kCrowdLightEach * (poses * copy + pose); }
+// An opaque card has its light at each corner, for it may be large: the first one's in the place above, and the others' after all of those.
+uint* crowdLightAt(CrowdHead* head, uint* light, uint copy, uint pose, uint corner) {
+    if (corner == 0u) return crowdLightAt(light, head->poses, copy, pose);
+    return light + kCrowdLightHead + kCrowdLightEach * (head->poses * head->rows + 3u * (head->poses * copy + pose) + corner - 1u);
+}
 struct CrowdSent { float3 by, beside; };
-CrowdSent crowdSent(uint* light, uint poses, uint copy, uint pose) {
-    uint* at = crowdLightAt(light, poses, copy, pose);
+CrowdSent crowdSent(uint* light, uint poses, uint copy, uint pose) { return crowdSentAt(crowdLightAt(light, poses, copy, pose)); }
+CrowdSent crowdSentAt(uint* at) {
     CrowdSent o;
     const float2 a = unpackHalf2(at[0]), b = unpackHalf2(at[1]), c = unpackHalf2(at[2]);
     o.by = float3(a, b.x), o.beside = float3(b.y, c);
@@ -102,6 +107,10 @@ float distanceOf(uint key) { return asfloat((key & 0x3FFFFFFFu) << 1); }
 // What hides copies, of each 8 x 8 pixels of the frame the least and the most depth, for a slice after another.
 uint2 crowdSquares(CrowdHead* head) { return (head->size + 7u) / 8u; }
 uint crowdSquare(CrowdHead* head, uint2 square, uint slice) { const uint2 n = crowdSquares(head); return (slice * n.y + square.y) * n.x + square.x; }
+// Which of a pixel's places the opaque cards stand on at some moment of the shutter: behind the squares of engine.crowd.cards' `about`, a word
+// for each row of eight pixels, four bits each.
+uint* crowdTouched(CrowdHead* head, float2* about) { const uint2 n = crowdSquares(head); return (uint*)(about + head->slices * n.x * n.y); }
+uint crowdTouchedWord(CrowdHead* head, uint2 px) { return crowdSquare(head, px / 8, 0) * 8 + (px.y & 7u); }
 uint crowdStride(uint poses) { return 9 * poses + kCrowdLook; }
 
 float3 float3At(float* at) { return float3(at[0], at[1], at[2]); }

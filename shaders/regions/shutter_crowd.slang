@@ -12,6 +12,11 @@
 // of light the second slab has it, the light times that opacity, and of shown ones the frame does (CrowdHead::ownShown). Of copies
 // one behind another more is covered than each covers, but by no less than the slab covers altogether: so the opacity counts
 // where it is more. Where nothing moves the slab's cover is the opacity.
+//
+// A slab's cover is a share of the slice and of the pixel's area as one, and the look tells them apart: light goes through it at each
+// place before the pixel is averaged. A bright card at rest over a quarter of a pixel is a quarter of white, and spread over all of
+// it for a quarter of the time it would be more. Of the opaque cards it is known which of the pixel's places they stand on at all
+// (crowdTouched): their light is those places' alone, and the others show what is behind.
 #include "../view3d/crowd_over.slang"
 
 struct CrowdRef {
@@ -19,9 +24,10 @@ struct CrowdRef {
     uint flags, pad;  // kCrowdLow...
     DescriptorHandle<Texture2D<float4>> low, light, second, under, underSecond;
     DescriptorHandle<Texture2D<float2>> then;  // engine.crowd.hides', where something moves and there is a coarse layer
-    uint2 pad2[6];
+    float2* cards;                             // engine.crowd.cards' `about` (crowdTouched), with kCrowdTouched
+    uint2 pad2[5];
 };
-static const uint kCrowdLow = 1u, kCrowdParted = 2u;
+static const uint kCrowdLow = 1u, kCrowdParted = 2u, kCrowdTouched = 4u;
 CrowdRef* crowdRef() { return (CrowdRef*)((uint4*)(g.overlays + kOverlays) + 1); }  // behind the Filter
 
 // What a slab does to whatever is behind it, as the picture asks for it (Parts): each of what comes out goes straight with each
@@ -90,7 +96,8 @@ Film filmOf(Layer l) {
 struct Crowd {
     Film before[4], behind[4];
     Film bare;       // `before` where none of the sharp copies stands
-    float touched;   // of a pixel over which nothing moves, how much some of them stands on
+    float touched;   // how much of the pixel some of them stands on, where that is known: `before` is that part's
+    uint places;     // and which of its places those are, where something moves: all of them, or some
     uint slices;
     bool any;        // some are behind
 };
@@ -132,7 +139,15 @@ void crowdAt<let glass : bool>(uint2 xy) {
     gCrowd.slices = head->slices;
     gCrowd.bare = low;
     gCrowd.touched = 1.0;
+    gCrowd.places = 15u;
     gCrowd.any = false;
+    if ((ref.flags & (kCrowdTouched | kCrowdLow)) == kCrowdTouched) {
+        uint on = crowdTouched(head, ref.cards)[crowdTouchedWord(head, out)] >> 4u * (out.x & 7u) & 15u;
+        // Behind what lets them through they are laid under all of the places alike.
+        [ForceUnroll] for (uint i = 0; i < 4u; ++i)
+            if (parted && on != 0u && ref.under.Load(int3(int2(out + head->size * uint2(i & 1u, i >> 1u)), 0)).a < 1.0) on = 0u;
+        if (on != 0u) gCrowd.places = on, gCrowd.touched = 0.25 * float(countbits(on));
+    }
     [ForceUnroll] for (uint i = 0; i < 4u; ++i) {
         gCrowd.before[i] = gCrowd.behind[i] = kNoFilm;
         if (i >= head->slices) continue;
@@ -148,9 +163,10 @@ void crowdAt<let glass : bool>(uint2 xy) {
         const int3 on = int3(int2(out + head->size * uint2(i % head->beside.x, i / head->beside.x)), 0);
         float4 slab = ref.light.Load(on), second = float4(0);
         if ((holds & kHoldsSecond) != 0u) second = ref.second.Load(on);
-        if (still && holds == (kHoldsLight | kHoldsSecond)) {
-            gCrowd.touched = saturate(1.0 - second.a);
-            if (gCrowd.touched > 0.0) slab = float4(slab.rgb / gCrowd.touched, saturate(1.0 - (1.0 - slab.a) / gCrowd.touched));
+        if (still && holds == (kHoldsLight | kHoldsSecond)) gCrowd.touched = saturate(1.0 - second.a);
+        if (gCrowd.touched < 1.0 && gCrowd.touched > 0.0) {
+            slab = float4(slab.rgb / gCrowd.touched, saturate(1.0 - (1.0 - slab.a) / gCrowd.touched));
+            if (!still) second.rgb /= gCrowd.touched;
         }
         Film f = filmOf(slab, second, holds, still, head);
         if ((ref.flags & kCrowdLow) != 0u) f = lay(f, low);
@@ -185,6 +201,8 @@ Film crowdFrom<let behind : bool>(float from, float to) {
     return sum;
 }
 
+// The exposure of the places that no card stands on, beside that of the others.
+static Exposure gOff;
 // lightAt() with the copies. What is behind the transparent layer is laid where that is read (Source).
 bool crowdLight<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, inout Starts starts, inout bool moved, uint place, inout Exposure sum) {
     if ((places == ONE_READ || (places == BOTH && place == kPixel)) && sum.missed) return true;
@@ -192,13 +210,34 @@ bool crowdLight<let kind : uint, let again : bool, let places : uint>(uint k, ui
     if (kind == GLASS && gCrowd.any) gBehind = crowdFrom<true>(from, to);
     Exposure one = unexposed();
     const bool found = lightAt<kind, again, places>(k, tile, at, t, lasts, 1.0, float2(1, 0), starts, moved, place, one);
-    const Film f = crowdFrom<false>(from, to);
+    Film f = crowdFrom<false>(from, to);
+    if (gCrowd.places != 15u) {
+        if (place == kPixel) {
+            gather(gOff.all, one.all, share);
+            gOff.across += share * one.across, gOff.down += share * one.down, gOff.bare += share * one.bare;
+        } else if ((gCrowd.places >> (place & 3u) & 1u) == 0u) f = kNoFilm;
+    }
     gather(sum.all, lay(f, one.all), share);
     sum.across += share * f.through * one.across, sum.down += share * f.through * one.down;
     sum.way = max(sum.way, one.way);
     if (f.through == 1.0) sum.bare += share * one.bare;
     sum.missed = sum.missed || one.missed, sum.parted = sum.parted || one.parted;
     return found;
+}
+// onePicture() of what exposed() has: the picture of the places that cards stand on and that of the others.
+float3 crowdPicture(Exposure sum, float m, uint place, out bool near) {
+    if (gCrowd.places == 15u || place != kPixel) return onePicture(sum, m, near);
+    gOff.way = sum.way, gOff.missed = sum.missed, gOff.parted = sum.parted;
+    float3 picture = float3(0);
+    near = true;
+    [loop] for (uint i = 0; i < 2u; ++i) {
+        Exposure of = sum;
+        if (i != 0u) of = gOff;
+        bool its;
+        picture += (i == 0u ? gCrowd.touched : 1.0 - gCrowd.touched) * onePicture(of, m, its);
+        near = near && its;
+    }
+    return picture;
 }
 bool crowdBehind() { return gCrowd.any; }
 // What an instant has more of C than its cover `W` times its light: the copies behind the layer stood there for a part of the slice.

@@ -17,7 +17,7 @@ struct Push {
 [[vk::push_constant]] ConstantBuffer<Push> gDraw;
 struct SumPush {
     CrowdHead* head;
-    float2* about;         // of each 8 x 8 pixels the least and the most of what `thenOut` has, by crowdSquare
+    float2* about;         // of each 8 x 8 pixels the least and the most of what `thenOut` has, by crowdSquare; then crowdTouched's
     uint slice, flags;
     DescriptorHandle<Texture2D<float4>> colour;
     DescriptorHandle<Texture2D<float>> depth;
@@ -33,15 +33,15 @@ static const uint kBoth = 4u;      // some of the frame's copies are light and s
 static const uint kParted = 8u;    // something among them lets others through
 static const uint kFlagDisplay = 2u;  // of a look: shown as it is
 
-static const uint kMomentOf[4] = { 0u, 2u, 1u, 3u };  // of a half's four, by the places: each place looks at even distances of time
+static const uint kMomentOf[4] = { 0u, 2u, 3u, 1u };  // of a half's four, by the places: each place looks at even distances of time
 uint2 tileAt(uint sample) { return uint2(sample & 3u, sample >> 2); }
 
 struct Varying {
     float4 at : SV_Position;
     float2 uv : UV;                       // the shares of the copy's two sides
     nointerpolation float3 tint : TINT;
-    nointerpolation float3 by : BY;
-    nointerpolation float3 beside : BESIDE;
+    float3 by : BY;                       // its light goes evenly from corner to corner
+    float3 beside : BESIDE;
     nointerpolation float3 glow : GLOW;
     nointerpolation uint2 what : WHAT;    // its draw, and which sample's picture
 };
@@ -63,7 +63,7 @@ Varying vsCards(uint vertex : SV_VertexID, uint sample : SV_InstanceID) {
     // Its light goes as it does, but where it shows its other side in between: then that of the end which has the side that is seen.
     const float mine = areaOf(now), a = areaOf(from), b = areaOf(to);
     const uint copy = asuint(words[5]);
-    const CrowdSent sent = mixOf(crowdSent(gDraw.light, head->poses, copy, gDraw.slice), crowdSent(gDraw.light, head->poses, copy, gDraw.slice + 1), a * b >= 0.0 ? t : mine * b > 0.0 ? 1.0 : 0.0);
+    const CrowdSent sent = mixOf(crowdSentAt(crowdLightAt(head, gDraw.light, copy, gDraw.slice, e)), crowdSentAt(crowdLightAt(head, gDraw.light, copy, gDraw.slice + 1, e)), a * b >= 0.0 ? t : mine * b > 0.0 ? 1.0 : 0.0);
     o.by = sent.by, o.beside = sent.beside;
     o.what = uint2(asuint(words[4]) & ~kCrowdShown, sample);
     return o;
@@ -85,11 +85,15 @@ float4 fsCards(Varying i) : SV_Target0 {
 }
 
 groupshared float gLeast[64], gMost[64];
+groupshared uint gTouched[8];
 [numthreads(8, 8, 1)]
 void crowdCardsSum(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
     CrowdHead* head = gSum.head;
     const uint2 size = head->size;
     const uint slice = gSum.slice;
+    if (index < 8u) gTouched[index] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    uint places = 0u;
     const bool there = all(id.xy < size), parted = (gSum.flags & kParted) != 0u;
     const int2 px = int2(min(id.xy, size - 1)), slab = px + int2(size * uint2(slice & 1u, slice >> 1));
     float2 solid = 0.0, pane = 0.0;
@@ -108,6 +112,7 @@ void crowdCardsSum(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
             const int2 at = px + int2(size * uint2(s, half));
             const float4 c = gSum.colour.Load(int3(at, 0));
             if (c.a <= 0.0) continue;
+            places |= 1u << s;
             const float d = gSum.depth.Load(int3(at, 0));
             const uint k = parted && d < pane[slice & 1u] ? 1u : 0u;
             if ((gSum.flags & kBoth) != 0u && c.a > 1.5) shown[k] += c.rgb;
@@ -134,7 +139,12 @@ void crowdCardsSum(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
         if (parted && (slice & 1u) == 0u) gSum.thenOut[row3] = pane;
     }
     gLeast[index] = min(solid.x, solid.y), gMost[index] = max(solid.x, solid.y);
+    if (there && places != 0u) InterlockedOr(gTouched[id.y & 7u], places << 4u * (id.x & 7u));
     GroupMemoryBarrierWithGroupSync();
+    if (index < 8u && all(group.xy < crowdSquares(head))) {
+        uint* to = crowdTouched(head, gSum.about) + crowdSquare(head, group.xy, 0) * 8 + index;
+        *to = slice == 0u ? gTouched[index] : *to | gTouched[index];
+    }
     if (index != 0u) return;
     float2 o = float2(2.0, -1.0);
     for (uint k = 0; k < 64u; ++k) o = float2(min(o.x, gLeast[k]), max(o.y, gMost[k]));
