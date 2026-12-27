@@ -3137,6 +3137,7 @@ void Engine::layOut(const Ahead& a) {
 std::optional<graph::Instance> Engine::instanceAhead(const EngineJob& job, const Described& d) const {
   if (!d.refusal.empty() || !d.graph || !d.canonical || !d.plan) return {};
   graph::InstanceContext ctx = contextOf(job, d);
+  ctx.keep_roots_only = ctx.placed_by_lifetime;  // as a frame is made that has no room to keep more
   KeepsAll resolver;
   ViewsChooser chooser(severalSteps(ctx));
   ctx.resolver = &resolver;
