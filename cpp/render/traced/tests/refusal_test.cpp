@@ -88,7 +88,15 @@ TEST(AllLight, SaysOfEveryPartOfAFrame) {
   (void)scene3, (void)world, (void)overlay, (void)maps;
   refused("layers in the world", [](Frame& f) { f.d->world.emplace_back(); });
   drawn("drawings over it", [](Frame&) {});
-  refused("a view that a surface shows", [](Frame& f) { f.d->maps.emplace_back(); });
+  refused("a view that a surface shows", [](Frame& f) { f.draw.maps.emplace_back().view = std::make_shared<scene::ViewUse>(); });
+  refused("a view that a surface shows", [](Frame& f) {  // read by what makes the numbers of its shape
+    auto maker = std::make_shared<scene::ShaderCall>();
+    maker->textures.emplace_back().view = std::make_shared<scene::ViewUse>();
+    auto made = std::make_shared<scene::MadeField>();
+    made->maker = maker;
+    f.draw.kind = scene::Draw3::Kind::Kernel, f.draw.kernel.textures = {{.field = made}}, f.draw.kernel.texture_count = 1;
+  });
+  drawn("a view that a drawing over it shows", [](Frame& f) { f.d->maps.emplace_back(); });
   refused("drawings that move over 3D that moves", [](Frame& f) { f.d->overlay.resize(2), f.draw.model = {at(0), at(1)}; });
 }
 

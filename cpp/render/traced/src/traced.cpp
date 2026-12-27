@@ -326,7 +326,7 @@ std::string refusal(const scene::FrameDescription& d) {
   has(!s.lines.empty(), "lines or points in space");
   has(!d.world.empty(), "layers in the world");
   has(s.picture.has_value(), "a sky that is a picture");
-  has(!d.maps.empty(), "a view that a surface shows");  // its picture is made in the frame, and the sums read the package's alone
+  has(scene::shows_views(s), "a view that a surface shows");  // its picture is made in the frame, and the sums read the package's alone
   has(s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }), "a lamp that stands in a thing beside more than 64 lamps");
   has(some([](const scene::Draw3& w) { return w.shader != nullptr; }), "a surface with a shader of the package");
   has(some([](const scene::Draw3& w) { return w.layers != nullptr; }), "a coat, a sheen or a gloss drawn out one way on a surface");

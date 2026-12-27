@@ -380,6 +380,24 @@ def test_a_view_of_a_stage_brings_the_stage(pld_ir):
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
 
+def test_a_view_may_be_read_by_an_effect_alone(pld_ir, tmp_path):
+    (tmp_path / "look.slang").write_text("""import palladion.shader;
+struct Look : IFrameEffect {
+    struct Params { Tex2D other; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(lerp(c.rgb, p.other.Load(int3(at.pixel, 0)).rgb, .5), c.a); }
+};
+""")
+    s = P.Scene(fps=60)
+    dot = P.Dot()
+    s.add(dot, P.Square())
+    s.camera.add_effects(P.ShaderEffect(tmp_path / "look.slang", "Look", other=P.ViewPaint(only=dot)))
+    s.play(dot.animate.shift(P.UP), run_time=.2)
+    comp = composition(s)
+    (_, view), = views(comp)
+    assert view.Sees().OnlyLength() == 1
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
 def test_what_a_painted_view_is_not():
     with pytest.raises(DiagnosticError, match="nothing else of it yet"):
         P.Sphere(roughness=P.ViewPaint())

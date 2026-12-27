@@ -267,21 +267,30 @@ bool says_numbers(schema::SurfaceMapKind k) {
   using K = schema::SurfaceMapKind;
   return k != K::Color && k != K::Emission && k != K::Sheen;
 }
+static void each_texture(const ShaderCall& c, const std::function<void(const ShaderCall::Texture&)>& take) {
+  for (const ShaderCall::Texture& t : c.textures) {
+    take(t);
+    if (t.maker()) each_texture(*t.maker(), take);
+  }
+}
+static void each_texture(const Scene3& s, const std::function<void(const ShaderCall::Texture&)>& take) {
+  for (const auto& all : {material_calls(s), space_calls(s)})
+    for (const auto& c : all) each_texture(*c, take);
+  for (const FrameTexture& t : surface_fields(s))
+    if (t.maker()) each_texture(*t.maker(), take);
+}
 void each_texture(const FrameDescription& d, const std::function<void(const ShaderCall::Texture&)>& take) {
-  const auto visit = [&](auto&& self, const ShaderCall& c) -> void {
-    for (const ShaderCall::Texture& t : c.textures) {
-      take(t);
-      if (t.maker()) self(self, *t.maker());
-    }
-  };
-  if (d.scene3)
-    for (const auto& all : {material_calls(*d.scene3), space_calls(*d.scene3)})
-      for (const auto& c : all) visit(visit, *c);
-  if (d.scene3)
-    for (const FrameTexture& t : surface_fields(*d.scene3))
-      if (t.maker()) visit(visit, *t.maker());
-  for (const auto& c : paint_calls(d)) visit(visit, *c);
-  for (const auto& c : d.effects) visit(visit, *c);
+  if (d.scene3) each_texture(*d.scene3, take);
+  for (const auto& c : paint_calls(d)) each_texture(*c, take);
+  for (const auto& c : d.effects) each_texture(*c, take);
+}
+bool shows_views(const Scene3& s) {
+  for (const Scene3::Placed& p : s.runs)
+    for (const Draw3& d : p.run->draws)
+      if (std::ranges::any_of(d.maps, [](const SurfaceMap& m) { return m.view != nullptr; })) return true;
+  bool any = false;
+  each_texture(s, [&](const ShaderCall::Texture& t) { any = any || t.view; });
+  return any;
 }
 std::uint32_t map_of(const FrameDescription& d, const SurfaceMap& m) { return map_of(d, m.image, says_numbers(m.kind)); }
 std::uint32_t map_of(const FrameDescription& d, const Hash& image, bool numbers) {

@@ -232,10 +232,14 @@ static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription
     const double x0 = snapped(middle[4]), y0 = snapped(middle[5]);
     double left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;  // of the frame, in the view's pixels
     double least = INFINITY;  // the area of a unit where it is seen smallest
+    bool exact = true;        // at every step a pixel of it is one of the frame's
     for (const auto& [step, m] : s.at) {
       const double det = m[0] * m[3] - m[1] * m[2];
       if (!(std::fabs(det) > 0)) continue;
       least = std::min(least, std::fabs(det));
+      const auto whole = [](double v) { return snapped(v) == std::round(v); };
+      exact = exact && whole(m[4] - middle[4]) && whole(m[5] - middle[5]);
+      for (std::size_t k = 0; k < 4; ++k) exact = exact && std::fabs(m[k] - (k % 3 ? 0 : scale)) * std::max(s.use->size[0], s.use->size[1]) < kNear;
       for (const double px : {0., double(width)})
         for (const double py : {0., double(height)}) {
           const double x = px - m[4], y = py - m[5];
@@ -243,6 +247,8 @@ static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription
           left = std::min(left, u), right = std::max(right, u), top = std::min(top, v), bottom = std::max(bottom, v);
         }
     }
+    // Between its pixels a place is read from two more on every side (coverage2d_view.slang), so what lies there past the frame is drawn too.
+    if (!exact) left -= 2, right += 2, top -= 2, bottom += 2;
     if (s.wide >= 0) {  // the lens spreads it, and between its three places it goes a little past them
       const double per = scale / std::sqrt(least), more = per * (.5 * s.wide + 3);
       const double x = more + .25 * std::max(0., right - left - per * width), y = more + .25 * std::max(0., bottom - top - per * height);

@@ -1252,6 +1252,8 @@ std::uint32_t map_of(const FrameDescription&, const SurfaceMap&);
 std::uint32_t map_of(const FrameDescription&, const Hash& image, bool numbers);
 /// Calls `take` with every texture that a shader of the frame reads, and those that others make for it, some more than once.
 void each_texture(const FrameDescription&, const std::function<void(const ShaderCall::Texture&)>& take);
+/// Whether a surface of it shows a view, as an image or by what its shader or its shape reads.
+bool shows_views(const Scene3&);
 
 enum class SectionKind : std::uint8_t { View, Scene3, CardContent, World, Overlay };
 

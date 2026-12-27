@@ -24,6 +24,7 @@
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/scene/frame_program.h"
 #include "scene_build.h"
+#include "views.h"
 
 namespace palladion::render::source::test {
 namespace {
@@ -122,13 +123,15 @@ Frame described(const Workers& of, std::int64_t frame, const Blur& blur) {
 
 // The frame with its wall painted by a view of `seen`, whose frame lies over the unit square; `tiled`: over its upper left quarter,
 // and goes on past that, again to the right and mirrored downward.
-Frame shows(const Frame& frame, const Frame& seen, bool tiled = false) {
+// `turned`: a quarter round about its middle.
+Frame shows(const Frame& frame, const Frame& seen, bool tiled = false, bool turned = false) {
   auto view = std::make_shared<scene::ViewUse>();
   view->frame = seen, view->size = seen->view->frame_size;
   auto use = std::make_shared<scene::PictureUse>();
   use->image = seen->digest, use->view = view;
   use->place = {2. / view->size[0], 0, 0, -2. / view->size[1], -1, 1};
   if (tiled) use->place[0] /= 2, use->place[3] /= 2, use->wrap_u = schema::Spread::Repeat, use->wrap_v = schema::Spread::Reflect;
+  if (turned) use->place = scene::composed_affine({0, 1, -1, 0, 0, 0}, use->place);
   auto out = std::make_shared<scene::FrameDescription>(*frame);
   for (auto& step : out->overlay) {
     std::vector<const scene::Draw2*> draws;
@@ -241,6 +244,23 @@ std::string apart(const Picture& a, const Picture& b, int within, std::size_t mo
     past += off > within;
   }
   return past <= most_past ? "" : std::to_string(past) + " channels past " + std::to_string(within) + ", the most " + std::to_string(most) + " at pixel " + std::to_string(at % kWide) + ", " + std::to_string(at / kWide);
+}
+
+// Of one that goes past the frame's sides as much is drawn as is read there: two pixels more on each where a place lies between its pixels.
+TEST(ViewsPlaced, WhatTheFilterReadsPastTheFrameIsDrawnToo) {
+  const Workers inner = alone(), outer = with_inset({{0, 0}, 2.3});
+  ASSERT_TRUE(inner && outer);
+  const auto drawn = [&](bool turned) {
+    MeshSpreads meshes;
+    const regions::ResourceFn none = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
+    const PlacedViews all = place_views(shows(described(outer, 0, {}), described(inner, 0, {}), false, turned), kWide, kHigh, {none, meshes, {}});
+    EXPECT_EQ(all.shown.size(), 1u);
+    return std::array{all.shown.at(0).width, all.shown.at(0).height};
+  };
+  EXPECT_EQ(drawn(false), (std::array{kWide, kHigh}));
+  const auto [wide, high] = drawn(true);
+  EXPECT_GE(wide, kWide + 4), EXPECT_LE(wide, kWide + 6);
+  EXPECT_GE(high, kHigh + 4), EXPECT_LE(high, kHigh + 6);
 }
 
 TEST_P(Views, OneThatFillsTheFrameIsItsScenesOwnPicture) {

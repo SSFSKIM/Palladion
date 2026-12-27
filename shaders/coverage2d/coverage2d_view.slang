@@ -1,6 +1,7 @@
 // A view as a draw's paint: a finished picture of the frame's own graph, at its pixels where one is one of its, else by
-// the cubic through the sixteen about the place (Catmull and Rom's), which keeps a thin line of a turned one sharp, held to the
-// range of the nearest four, so that nothing swings past an edge. Its values are display-linear; what is painted is encoded, as
+// the cubic through the sixteen about the place (Catmull and Rom's), which keeps a thin line of a turned one sharp. Along each row,
+// and then down the four, it is held between the two that it lies between, so that nothing swings past an edge and nothing jumps
+// where the place goes on to the next pixel. Its values are display-linear; what is painted is encoded, as
 // every paint is, and mixed so, as drawings and their edges are.
 #pragma once
 
@@ -21,6 +22,7 @@ float4 viewPixel(Texture2D<float4> picture, int2 at, int2 size, uint2 wrap) {
 float4 viewCubic(float f) {
     return float4(((-.5f * f + 1.0f) * f - .5f) * f, (1.5f * f - 2.5f) * f * f + 1.0f, ((-1.5f * f + 2.0f) * f + .5f) * f, (.5f * f - .5f) * f * f);
 }
+float4 viewBetween(float4 v[4], float4 by) { return clamp(by.x * v[0] + by.y * v[1] + by.z * v[2] + by.w * v[3], min(v[1], v[2]), max(v[1], v[2])); }
 
 // `products`: before the first of them, the pictures' handles, the first one last.
 uint4 viewAt(uint* table, uint64_t* products, Row row, float2 pixel) {
@@ -36,15 +38,13 @@ uint4 viewAt(uint* table, uint64_t* products, Row row, float2 pixel) {
     else {
         const float2 whole = floor(at), part = at - whole;
         const float4 across = viewCubic(part.x), down = viewCubic(part.y);
-        float4 least = float4(1.0f), most = float4(0.0f);
-        c = float4(0.0f);
-        [loop] for (int k = 0; k < 16; ++k) {
-            const int2 by = int2(k & 3, k >> 2);
-            const float4 one = viewPixel(picture, int2(whole) + by - 1, size, wrap);
-            c += across[by.x] * down[by.y] * one;
-            if (by.x == 1 || by.x == 2) if (by.y == 1 || by.y == 2) least = min(least, one), most = max(most, one);
+        float4 rows[4];
+        [loop] for (int y = 0; y < 4; ++y) {
+            float4 of[4];
+            [loop] for (int x = 0; x < 4; ++x) of[x] = viewPixel(picture, int2(whole) + int2(x, y) - 1, size, wrap);
+            rows[y] = viewBetween(of, across);
         }
-        c = clamp(c, least, most);
+        c = viewBetween(rows, down);
     }
     return fixed4Of(c * asfloat(row.color));
 }
