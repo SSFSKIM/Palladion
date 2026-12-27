@@ -7,6 +7,7 @@
 #include <functional>
 #include <numbers>
 #include <ranges>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -167,8 +168,9 @@ class Sheets : public ::testing::Test {
   }
   void TearDown() override {
     if (!dev) return;
-    const auto wrong = dev->errors(0).incidents;
-    for (std::size_t k = 0; k < std::min<std::size_t>(wrong.size(), 3); ++k) std::printf("[sheets] %s\n", wrong[k].text.c_str());
+    std::set<std::string> said;
+    for (const auto& wrong : dev->errors(0).incidents)
+      if (said.insert(wrong.text).second) std::printf("[sheets] %s\n", wrong.text.c_str());
     tk::drain(dev);
   }
   std::vector<std::uint8_t> draw(const Shot& s, Room::Sheet sheet, bool pictures, const std::string& name) {
@@ -473,20 +475,21 @@ TEST_F(Sheets, AreLitFromWhereTheLampIsThen) {
   EXPECT_NEAR(a / b, 1, .05);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
-// Of a card that goes by fast the trail's two ends, where it is only before the first moment or after the last, are lit as the rest is.
+// Of a card that goes by fast the trail's two ends, where it is only before the first moment's middle or after the last's, are lit as they
+// are by a lamp that casts no shadows, whose light no place is asked for.
 TEST_F(Sheets, AreLitAtTheEndsOfTheirTrail) {
-  const Shot s{.lamps = {{{.2, .3, 0}, 2, .0093}}, .colour = {.95, .95, .95}, .behind = {0, 0, 0}, .eye = {0, 0, 20}, .at = {-9, 0, 0}, .goes = {18, 0, 0}};
-  const auto got = as_light(draw(s, Room::Card, true, "trail")), want = many(s, 192);
-  ASSERT_EQ(got.size(), want.size());
-  // It goes 293 pixels, 18 of them before the first moment and as many after the last.
-  for (const U from : {28u, 434u}) {
-    double a = 0, b = 0;
-    for (U y = 100; y < 170; ++y)
-      for (U x = from; x < from + 18; ++x) a += got[3 * (y * kWide + x) + 1], b += want[3 * (y * kWide + x) + 1];
-    std::printf("[sheets] at an end of a fast card's trail: %.3f of the light of sharp frames\n", a / b);
-    EXPECT_GT(a / b, .5) << from;
-    EXPECT_LT(a / b, 2) << from;
-  }
+  Shot s{.lamps = {{{.2, .3, 0}, 2, .0093}}, .colour = {.95, .95, .95}, .behind = {0, 0, 0}, .eye = {0, 0, 20}, .at = {-9, 0, 0}, .goes = {18, 0, 0}};
+  const auto got = draw(s, Room::Card, true, "trail");
+  s.lamps[0].casts = false;
+  const auto want = draw(s, Room::Card, true, "trail-clear");
+  ASSERT_FALSE(got.empty() || want.empty());
+  int first = kWide, last = 0;
+  for (int x = 0; x < int(kWide); ++x)
+    if (want[(kHigh / 2 * kWide + x) * 4 + 1] > 2) first = std::min(first, x), last = x;
+  const Apart off = apart(got, want);
+  std::printf("[sheets] a fast card's trail from %d to %d: %d codes from one without shadows at most, %.3f in the mean\n", first, last, off.most, off.mean);
+  EXPECT_GT(last - first, 400);
+  EXPECT_LE(off.most, 2);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 // A net's shadow all over a picture of 3840 x 2160 in which something moves: every pixel would ask at every moment, four times as many
