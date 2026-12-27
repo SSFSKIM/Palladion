@@ -758,7 +758,7 @@ LampLight skyLight(Scattering s, Lobe lobe, float3 overhead, float3 horizon, flo
     float c = clamp(g.z * rsqrt(max(dot(g, g), 1e-30)), -1.0, 1.0);
     // Height above less height below is the height of the mean direction; that sets the scale.
     float up = lobe.mean * sqrt(dot(g, g) / max(dot(axis, axis), 1e-30)) * heightOverHorizon(c);
-    float3 mirrored = lerp(below, horizon, 0.5 + 0.5 * c) + (overhead - horizon) * up;
+    float3 mirrored = max(lerp(below, horizon, 0.5 + 0.5 * c) + (overhead - horizon) * up, 0.0);  // overhead can be below 0 (as_sky)
     LampLight o;
     o.diffuse = lobe.matte * even;
     o.mirrored = lobe.reflected * lobe.bounces * mirrored;

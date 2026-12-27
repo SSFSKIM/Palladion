@@ -572,6 +572,20 @@ TEST(Lights, ASkysPictureLightsAsMuchAsItHolds) {
   for (const auto& c : {overhead, horizon, ground}) EXPECT_NEAR(c[0], .5, .03);
 }
 
+// Light round the horizon alone, as the red of a low sun's sky nearly is, gives an open floor what it does and no more.
+TEST(Lights, AFloorGetsNoMoreThanASkyAtTheHorizonGives) {
+  constexpr std::uint32_t kW = 256, kH = 128, kBand = 8;
+  std::vector<std::uint16_t> v(kW * kH * 3);
+  std::fill(v.begin() + (kH / 2 - kBand) * kW * 3, v.begin() + kH / 2 * kW * 3, std::uint16_t(0x3C00));
+  const auto bytes = half_data(kW, kH, v);
+  const auto [overhead, horizon, ground] = as_sky(sky_parts(*flatbuffers::GetRoot<S::ImageData>(bytes.data()), {}), {1, 0, 0, 0, 1, 0, 0, 0, 1});
+  // The mean of the radiance times the height over the upper half: of the band, and of the line between the two colours.
+  const double top = std::sin(std::numbers::pi * kBand / kH), want = top * top / 2;
+  EXPECT_NEAR(horizon[0] / 6 + overhead[0] / 3, want, .05 * want);
+  EXPECT_NEAR((horizon[0] + overhead[0]) / 2, top, .05 * top);
+  EXPECT_NEAR(ground[0], 0, 1e-9);
+}
+
 // What it lights with is light; its colour stays as it is stated, for the picture that it is multiplied with is so too.
 TEST(Lights, ASkysPictureTimesItsColourIsTurnedWhole) {
   Package s;
