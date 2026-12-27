@@ -91,8 +91,9 @@ std::array<std::array<double, 3>, 3> as_sky(std::span<const NodePrep::SkyImage::
   std::array<std::array<double, 3>, 3> out{};
   out[2] = below;
   for (std::size_t k = 0; k < 3; ++k) {
-    // Neither below 0: then all of the light is at the one, and as much of it as the mean has.
-    const double horizon = std::clamp(4 * mean[k] - 6 * up[k], 0.0, 2 * mean[k]);
+    // Overhead may come out below 0, where the horizon is more than twice as bright as the mean (a low sun's red): held at 0, an
+    // open floor would get up to 39 % more of that colour than it does. What reads the three together holds their sum at 0.
+    const double horizon = 4 * mean[k] - 6 * up[k];
     out[1][k] = horizon, out[0][k] = 2 * mean[k] - horizon;
   }
   return out;

@@ -74,8 +74,8 @@ name = "loop-check"
 hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'python3 cpp/media/tests/loop_check.py --out "$PALLADION_ARTIFACTS"'
-groups = ["premerge"]
-timeout = 60  # an L4 whose driver has none of a landing's shaders: a daemon's set alone up to 16 minutes
+groups = ["premerge", "precheck"]
+timeout = 120  # an L4 whose driver has none of the pipelines yet; 6 when it has them
 
 [[job]]
 # footage-check: footage in finished frames against ffmpeg's own reading of the clip: a generated clip over the whole frame,

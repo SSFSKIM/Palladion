@@ -8,7 +8,7 @@ import pytest
 import palladion as P
 from palladion import rate as R
 from palladion.animation.tests.golden import Evaluated
-from palladion.mobject import using_measure_provider
+from palladion.mobject import at_line, turn_to as turning, using_measure_provider
 from palladion.text.tests.conftest import Letters
 from palladion.turns import turn
 
@@ -133,6 +133,20 @@ def test_four_quarters_in_a_row_bring_it_home(pld_ir, tmp_path) -> None:
         np.testing.assert_allclose(seen(ev, "a", f), corner().rotate(18 * f * D, about_point=(1, .5, 0)).get_vertices(), atol=1e-6)
 
 
+def test_a_part_of_what_holds_it_keeps_its_middle_too(pld_ir, tmp_path) -> None:
+    s = P.Scene(fps=10)
+    a = corner(key="a")
+    s.add(P.Layer(a).rotate(.4).shift(P.UP))
+    home = a.get_vertices()
+    s.play(a.animate.turn_to(.7))
+    s.play(a.animate.turn_to(.4 - 3))
+    s.play(P.Succession(a.animate.turn_to(1), a.animate.turn_to(.4)))
+    np.testing.assert_allclose(a.get_vertices(), home, atol=1e-9)
+    s.wait(.2)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    np.testing.assert_allclose(seen(ev, "a", 40), home, atol=1e-6)
+
+
 def test_of_a_group_and_each_part_of_it_in_turn(pld_ir, tmp_path) -> None:
     def pair():
         return P.VGroup(corner(key="a"), corner(key="b").shift(3 * P.RIGHT)).rotate(1)
@@ -149,6 +163,32 @@ def test_of_a_group_and_each_part_of_it_in_turn(pld_ir, tmp_path) -> None:
     np.testing.assert_allclose(seen(ev, "b", 15), whole[1].get_vertices(), atol=1e-6)  # its own time is yet to come
     np.testing.assert_allclose(seen(ev, "a", 15), whole.turn_to(0)[0].get_vertices(), atol=1e-6)
     np.testing.assert_allclose(seen(ev, "b", 20), whole[1].get_vertices(), atol=1e-6)
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_a_group_turns_about_the_middle_that_it_has_as_the_turn_begins(pld_ir, tmp_path, declared) -> None:
+    s = P.Scene(fps=10)
+    g = P.VGroup(P.Square(.2, key="a").shift(P.LEFT), P.Square(.2, key="b").shift(P.RIGHT))
+    s.add(g)
+    film = P.Sequential(P.FadeIn(g[1]), g[0].animate.shift(2 * P.LEFT), g.animate.turn_to(np.pi))
+    if declared:
+        s.timeline = film
+    else:
+        s.play(film)
+        np.testing.assert_allclose((g[0].get_x(), g[1].get_x()), (1, -3), atol=1e-9)
+        s.wait(.1)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    np.testing.assert_allclose([seen(ev, k, len(ev.frames) - 1).mean(axis=0)[0] for k in "ab"], (1, -3), atol=1e-6)
+
+
+def test_a_group_whose_part_moves_with_its_turn_or_after_it_turns_as_it_stood() -> None:
+    for film in (lambda a, g: (a, g), lambda a, g: (P.Sequential(g, a),)):
+        s = P.Scene(fps=10)
+        g = P.VGroup(P.Dot(P.LEFT), P.Dot(P.RIGHT)).turn_to(.3)
+        s.add(g)
+        s.play(*film(g[0].animate.shift(P.UP), g.animate.turn_to(0)))
+        np.testing.assert_allclose(g[1].get_center(), P.RIGHT, atol=1e-9)
+        s.to_wire()
 
 
 def test_a_solid_and_a_drawing_turn_in_space_and_back() -> None:
@@ -177,8 +217,24 @@ def _a_text_and_one_of_its_letters() -> None:
     s.play(t.animate.turn_to(0))
     np.testing.assert_allclose(t.get_center(), at, atol=1e-9)
     assert t.width == pytest.approx(wide)
+    at = t[1].get_center()
     s.play(t[1].animate.turn_to(1))
+    s.play(t[1].animate.turn_to(0))
+    np.testing.assert_allclose(t[1].get_center(), at, atol=1e-9)
     s.to_wire()
+
+
+def test_a_letter_asked_for_after_a_play_is_turned_as_its_text_is_by_then() -> None:
+    with using_measure_provider(Letters()):
+        s = P.Scene(fps=10)
+        t = P.Text("needle").rotate(1)
+        s.add(t)
+        s.play(t.animate.turn_to(.25))
+        letter = t[1]
+        letter.turn_to(.25)  # as it stands: no play of its own
+        assert len(s._plays) == 1
+        assert turning.now(letter, at_line.script()).angle == pytest.approx(.25)
+        s.to_wire()
 
 
 def test_a_copy_made_after_a_play_is_turned_as_that_left_it() -> None:
@@ -187,6 +243,20 @@ def test_a_copy_made_after_a_play_is_turned_as_that_left_it() -> None:
     s.add(a)
     s.play(a.animate.rotate(1))
     np.testing.assert_allclose(ways(a.copy().turn_to(0)), [(2, 0, 0), (0, 1, 0)], atol=1e-9)
+
+
+def test_a_copy_whose_turn_is_not_known_is_turned_by_an_angle_all_the_same() -> None:
+    s = P.Scene(fps=10)
+    g = P.VGroup(corner(), corner().shift(3 * P.RIGHT))
+    s.add(g)
+    s.play(g[0].animate.rotate(1), g[1].animate.rotate(2))
+    c = g.copy()
+    was = c[0].get_vertices()
+    c.rotate(.3).flip().rotate(.3)
+    assert not np.allclose(c[0].get_vertices(), was)
+    c[0].rotate(.2)
+    with pytest.raises(NotImplementedError, match=r"`rotate\(angle\)`"):
+        c.turn_to(0)
 
 
 # -- always ---------------------------------------------------------------------------------------------
@@ -274,8 +344,14 @@ def _part_beside(s):
     s.to_wire()
 
 
+def _a_part_moved_first(s):
+    g = P.VGroup(P.Dot(P.LEFT), P.Dot(P.RIGHT)).turn_to(.3)
+    s.add(g)
+    s.play(P.Sequential(g[0].animate.shift(P.LEFT), g.animate.turn_to(0)))
+
+
 @pytest.mark.parametrize("script, says", [
-    (_drawn_anew, r"another shape.*`rotate\(angle\)`"), (_filled, r"another shape.*`rotate\(angle\)`"),
+    (_a_part_moved_first, "a part of which .* moves by itself before it.*about_point="), (_drawn_anew, r"another shape.*`rotate\(angle\)`"), (_filled, r"another shape.*`rotate\(angle\)`"),
     (_mirrored, r"mirrored.*`rotate\(angle\)`"),
     (_parts_apart, r"by itself.*`rotate\(angle\)`"), (_follows, r"follows a value.*tracker\.animate"),
     (_by_a_value, r"x\.always\.turn_to\(value\)"), (_turned_before, r"leave the other turn out"),
