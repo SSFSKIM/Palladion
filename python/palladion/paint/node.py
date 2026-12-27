@@ -203,9 +203,12 @@ class InScene:
 
 
 def _seen(node, at) -> tuple:
-    """Where the object `at` now is, seen from `node` as that now lies: x and y in the node's own coordinates."""
-    x, y = (fold(v) for v in tuple(at.live.get_center())[:2])
-    a, b, c, d, u, v = (node.read_world(k) for k in (0, 1, 4, 5, 12, 13))
+    """Where the object `at` now is, seen from `node` as that now lies: x and y in the node's own coordinates, as the package is
+    written. On a card in the world each counts by its place on the card that it lies on, however that stands."""
+    from palladion.mobject.embed import on_its_card
+
+    x, y, a, b, c, d, u, v = X.replace_leaves([*tuple(at.live.get_center())[:2], *(node.read_world(k) for k in (0, 1, 4, 5, 12, 13))], on_its_card)
+    x, y = fold(x), fold(y)
     x, y, area = x - u, y - v, a * d - b * c
     return (d * x - c * y) / area, (a * y - b * x) / area
 

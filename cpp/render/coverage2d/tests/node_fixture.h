@@ -287,7 +287,7 @@ struct NodeFrame {
     if (preset->group(kKind) == kGroup) producers.coverage = data;
     else producers.overlay = overlay2d::FrameData::make(*d);
     context = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), std::move(producers));
-    auto built = graph::build_today(*overlay_only(d), *reg, {{}, false, ids}, read, {}, nullptr, {}, nullptr, {}, soft);
+    auto built = graph::build_today(*overlay_only(d), *reg, {{}, false, ids}, read, {}, {}, {}, nullptr, {}, soft);
     if (!built.graph) {
       error = built.errors.at(0).to_string();
       return;

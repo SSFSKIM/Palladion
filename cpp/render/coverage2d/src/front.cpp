@@ -345,11 +345,6 @@ Sizes layer_sizes(const SizeContext& c) {
   return s;
 }
 
-const DrawnCards& drawn_cards(const void* frame) {
-  const auto& ctx = regions::FrameContext::from(frame);
-  if (!ctx.producers.drawn) throw std::invalid_argument("the frame context holds no drawn cards (coverage2d::DrawnCards)");
-  return *ctx.producers.drawn;
-}
 // What a node that draws several layers' parts draws: the cards that change, or parts that one frame reads.
 struct Several {
   struct One {
@@ -367,9 +362,17 @@ struct Several {
 Several several_of(const void* frame, std::span<const Node* const> nodes) {
   Several out;
   if (nodes.front()->kind->id == kCardsKind) {
-    const DrawnCards& cards = drawn_cards(frame);
-    const DrawnCards::Maker* maker = cards.find(nodes.front()->params[0].hash);
+    const auto& ctx = regions::FrameContext::from(frame).producers;
+    const auto& hash = nodes.front()->params[0].hash;
+    const DrawnCards* of = ctx.drawn.get();
+    for (const auto& step : ctx.drawn_steps)
+      if (step->find(hash)) {
+        of = step.get();
+        break;
+      }
+    const DrawnCards::Maker* maker = of ? of->find(hash) : nullptr;
     if (!maker) throw std::invalid_argument("the frame context holds no such cards (coverage2d::DrawnCards)");
+    const DrawnCards& cards = *of;
     for (const uint32_t i : maker->cards) {
       const DrawnCard& c = cards.cards()[i];
       out.all.push_back({&cards.laid()[i].upload, &c.place, cards.laid()[i].first, cards.laid()[i].words, c.rows.empty() ? nullptr : &c, c.light});
@@ -584,9 +587,7 @@ Sizes soft_sizes(const SizeContext& c) {
     s.slots.assign(all.begin(), all.begin() + layer_slot(HalfBlurred, true) + 1);
     for (uint64_t& n : s.slots) n = std::max<uint64_t>(n, 16);
     for (const auto* p : of.all) {
-      const auto own = counts(p->upload);
-      if (s.counts.empty()) s.counts = own;
-      else for (size_t k = 0; k < own.size(); ++k) s.counts[k].total += own[k].total;
+      join_counts(s.counts, front_counts(p->upload));
     }
     // In powers of two, so that nodes of one frame, and of the frames after it, take the same scratch.
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
