@@ -191,7 +191,7 @@ class SolidControls(Controls):
     the face that this figure alone has. `has`: the face controls that its card gives a meaning, if not all: a pose that says another of them, or
     a shape made of others alone, shows nothing, and a warning says so."""
 
-    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, key_sides=("L", "R"), sees: bool = True, limbs: Mapping[str, bool] | None = None):
+    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, key_sides=("L", "R"), sees: bool = True, limbs: Mapping[str, bool] | None = None, heads=()):
         shapes = shapes or {}
         self.shapes = {"eyes": {**EYES, **shapes.get("eyes", {})}, "brows": {**BROWS, **shapes.get("brows", {})}, "mouth": {**MOUTHS, **shapes.get("mouth", {})}}
         eyes, brows = ({f"{s} {p}": tuple(self.shapes[p + "s"]) for s in SIDES} for p in ("eye", "brow"))
@@ -205,6 +205,7 @@ class SolidControls(Controls):
         if held:
             self.pairs["hands"] = self.hands
         self.sees = sees  # whether it has eyes and a head to look with
+        self.heads = tuple(heads)  # the places that go with its head, which that puts on things
         #: Limbs that are put somewhere.
         self.more = dict(limbs or {})  # those that this figure alone has, and what the end of each does (`limbs.Limb.ends`)
         if both := self.more.keys() & {*self.hands, *self.feet, *BODY, *self.places, *self.drawings, "gaze", "face", "hands"}:
@@ -292,15 +293,29 @@ class SolidControls(Controls):
             raise ValueError(f"{name!r}: a pose says {', '.join(among)} of it, {{{among[0]!r}: ...}}, not {odd[0] if isinstance(v, Mapping) else v!r}")
 
     def _joint(self, name, v, number):
-        self._parts(name, v, ("turn", "nod", "tilt", "shift", *(("at", "by") if name == "hips" else ())))
+        v = {"at": None} if v is None and name in ("hips", "head") else v
+        self._parts(name, v, ("turn", "nod", "tilt", "shift", *(("at", "by") if name == "hips" else ("at", "with", "by") if name == "head" else ())))
         out = {(name, k): number(name, x) for k, x in v.items() if k in ("turn", "nod", "tilt")}
-        if "at" in v and v["at"] is None:  # it stands up (`Figure.on_goals`)
+        if "at" in v and v["at"] is None:  # it stands up, or the head is let go (`Figure.on_goals`)
             out[name, ("off",)] = 1.0
+        elif name == "head" and any(k in v for k in ("at", "with", "by")):
+            out |= self._touches(v, number)
         elif "at" in v:
             if isinstance(v["at"], str):
                 raise ValueError(f"hips: it sits on a thing of the scene or at a point, not at {v['at']!r}")
             out |= self._put(name, v["at"], v.get("by"), number)
         return out | ({(name, k): number(name, x) for k, x in zip("xyz", v["shift"], strict=True)} if "shift" in v else {})
+
+    def _touches(self, v, number) -> dict:
+        """A place of the head on something of the scene."""
+        if "at" not in v:
+            raise ValueError(f"head: `{'with' if 'with' in v else 'by'}` goes with what a place of it is put on, `at`: {{\"head\": {{\"at\": flower, \"with\": \"mouth\"}}}}")
+        part = v.get("with", "mouth" if "mouth" in self.heads or not self.heads else self.heads[0] if len(self.heads) == 1 else None)
+        if part not in self.heads:
+            raise ValueError(f"head: what of it is put there is said `with` one of its places, {', '.join(self.heads) or 'and the card of this figure has none on its head ([places])'}" + (f", not {part!r}" if part else ""))
+        if isinstance(v["at"], str):
+            raise ValueError(f"head: it goes to a thing of the scene or to a point, not to {v['at']!r}, a place of its own; have the hand come to the head: {{\"right hand\": {{\"at\": {part!r}}}}}")
+        return {(n, (*w, part) if w[0] == "on" else w): x for (n, w), x in self._put("head", v["at"], v.get("by"), number).items()}
 
     def _control(self, name, v, number):
         self._parts(name, v, ("shift", "turn", "scale"))
@@ -415,7 +430,7 @@ class SolidControls(Controls):
                 elif what[0] in ("on", "by", "half", "held"):
                     goal = Goal(other(what[1].at) if isinstance(what[1].at, str) else what[1].at)
                     goal.on = what[1].on and other(what[1].on)
-                    what = what[0], goal, *what[2:]
+                    what = what[0], goal, *(other(w) if isinstance(w, str) else w for w in what[2:])
                 back = back or what[0] in ("by", "fingers", "palm", "bends", "aims") and what[-1] == 0
             out[other(name), what] = -v if back else v
         return out

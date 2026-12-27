@@ -413,3 +413,43 @@ def test_the_places_round_a_rim_are_found_whatever_handle_it_has():
         assert len(some) == 8 and np.allclose(some[0], at) and np.allclose(some.mean(0), (0, 0, at[2]), atol=1e-3)
     assert len(skin.rim_round(skin.of(P.Box(.06, .06, .09)), (0, .03, .045))) == 1  # a square one has no other like it
     assert len(skin.rim_round(skin.of(P.Cylinder(radius=.004, height=.2)), (0, .004, .1))) == 1  # and a pen's point is a point
+
+
+def heron():
+    """A bird with a long neck on two legs, whose bill is on its head."""
+    neck = {f"neck {i}": (f"neck {i - 1}" if i else "body", (0, -.12 - .02 * i, .6 + .08 * i)) for i in range(4)}
+    legs = {f"{s} {k}": (up and f"{s} {up}" or "body", (x * .06, y, z)) for s, x in (("L", 1), ("R", -1)) for k, up, y, z in (("leg", None, .02, .5), ("shin", "leg", .05, .27), ("foot", "shin", 0, .03))}
+    return P.Figure.made("heron", {"body": (0, 0, .55), **neck, "head": ("neck 3", (0, -.2, .92)), **legs}, parts={"head": P.Sphere((0, -.2, .94), .04), **{n: P.Sphere(at, .02) for n, (_, at) in legs.items() if "foot" in n}}, eyes={"left": ("head", .03, -.23, .95), "right": ("head", -.03, -.23, .95)},
+                         body={"hips": "body", "neck": [(n, .25) for n in neck], "head": [("head", 1.0)], "leg": "* leg", "shin": "* shin", "foot": "* foot"}, places={"bill": ("head", 0, -.36, .93), "nape": ("neck 1", 0, -.1, .7)}, alive=0)
+
+
+@pytest.mark.parametrize("who, part, by", [("girl", "mouth", (.1, -.35, -.35)), ("heron", "bill", (.1, -.1, -.80)), ("heron", "bill", (-.35, .15, -.25))])
+def test_a_place_of_the_head_goes_to_a_thing_and_the_feet_stay(who, part, by, file, pld_ir, tmp_path):  # noqa: F811
+    s, f = P.Scene(fps=FPS), heron() if who == "heron" else P.Figure(file, alive=0)
+    f.shift((1, 2, 0)).rotate(.5, axis=(0, 0, 1))
+    A, b = f._stands_at()
+    F = f.plain
+    seed = P.Sphere(tuple(A @ (F.own_places[part](F._at_rest)[0] + by) + b), .004, key="seed")
+    s.add(f, seed)
+    s.play(P.Act(f, {1.2: {"gaze": seed, "head": {"at": seed, "with": part}}, 1.4: {"head": {"nod": .1}}}))
+    got = lambda *what: np.array([np.asarray(f[w].get_center()) for w in what])  # noqa: E731
+    assert np.linalg.norm(got(part)[0] - np.asarray(seed.get_center())) < .010  # its near side
+    s.play(P.Act(f, {1.0: {"head": None}}))
+    assert np.linalg.norm(got(part)[0] - np.asarray(seed.get_center())) > .2
+    rows = values(s, tmp_path, pld_ir)
+    at = _frames(rows, f"at {part}")[:, :3, 3]
+    off = np.linalg.norm(at - np.asarray(seed.get_center()), axis=1)
+    assert off[round(1.35 * FPS):round(1.4 * FPS)].max() < .010 and off[-1] > .2 and np.linalg.norm(np.diff(at, axis=0), axis=1).max() * FPS < 3.0  # as the engine has it, and with no jump
+    feet = [_frames(rows, n) for n in rows[0] if "foot" in n]
+    assert len(feet) == 2 * (who == "heron") and all(np.allclose(m, m[0], atol=2e-3) for m in feet)
+
+
+def test_a_head_says_what_of_it_goes_there_and_where(file):
+    girl, bird, seed = P.Figure(file), heron(), P.Sphere((0, -.5, 1), .01)
+    with pytest.raises(ValueError, match="one of its places, bill"):
+        bird.pose({"head": {"at": seed, "with": "nape"}})
+    assert any("bill" in w[1] for w in bird.pose({"head": {"at": seed}}) if isinstance(w[1], tuple))  # the only one it has
+    with pytest.raises(ValueError, match="the hand come to the head"):
+        girl.pose({"head": {"at": "left hand"}})
+    with pytest.raises(ValueError, match="`with` goes with"):
+        girl.pose({"head": {"with": "mouth"}})
