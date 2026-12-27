@@ -10,6 +10,21 @@ struct CloudShade {
     float much;           // how much of the cloud shows
     float pad0, pad1, pad2;
 };
+// So many of them, one after the other, and where the clouds lie that they are of.
+struct CloudShadeGroup {
+    float3 middle;
+    float round;          // a ball around these
+    float3 away;          // the way of the sun's light, and by how much their shade gets wider on it; below 0: they are asked always
+    float wider;
+    // Whether any of them may keep light from a box of places.
+    bool shades(float3 at, float3 half) {
+        if (wider < 0.0) return true;
+        const float3 to = at - middle;
+        const float along = dot(to, away), reach = round + length(half);
+        return along > -reach && length(to - along * away) <= reach + wider * (along + reach);
+    }
+};
+static const uint kShadeGroup = 16u;
 struct CloudShadePictures {
     DescriptorHandle<Texture2D<float4>> all;
     DescriptorHandle<SamplerState> linear;

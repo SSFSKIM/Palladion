@@ -11,6 +11,8 @@
 #include <memory>
 #include <sstream>
 #include <numbers>
+#include <numeric>
+#include <optional>
 #include <set>
 #include <thread>
 
@@ -814,6 +816,7 @@ struct CloudShot {
   std::vector<Sun> more_suns;
   std::uint64_t lamps = ~std::uint64_t{0};
   bool another = false;  // of which half shows, out of sight
+  std::optional<std::uint64_t> its_lamps;  // else the first one's
   std::vector<scene::Cloud::Ball> beside;  // a second cloud's
   std::vector<D3> again;  // the same cloud once more at each of these places
   double size = 1;        // of these
@@ -845,7 +848,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   d.cloud = cloud, d.lit = true, d.lamps = s.lamps;
   if (s.another) {
     auto other = d;
-    other.pose = {placed({200, 0, 0}, {1, 1, 1})}, other.shape[1] = .5f;
+    other.pose = {placed({200, 0, 0}, {1, 1, 1})}, other.shape[1] = .5f, other.lamps = s.its_lamps.value_or(d.lamps);
     b.density(other);
   }
   if (!s.cloud.balls.empty()) b.density(d);
@@ -1023,13 +1026,38 @@ TEST(AirGpu, ACloudIsInTheShadeOfTheOnesInTheSunsWay) {
   const auto sum = [](const auto& v) { return v[0] + v[1]; };
   std::printf("[air] a cloud alone %.4f, without a sun %.4f, behind one %.4f, before one %.4f, half behind one %.4f; that one %.4f\n", sum(alone), sum(sunless), sum(behind), sum(beside), sum(half), sum(front));
   EXPECT_GT(sum(alone), 3.5 * sum(sunless));
-  EXPECT_NEAR(sum(behind), sum(sunless), .06 * sum(alone));
+  EXPECT_NEAR(sum(behind), sum(sunless), .1 * sum(alone));  // some of what is thrown about in the one before it comes round
   EXPECT_NEAR(sum(beside), sum(alone), .002 * sum(alone));
   EXPECT_LT(sum(half), .85 * sum(alone));
   EXPECT_GT(sum(half), .15 * sum(alone));
   int most = 0;
   for (std::size_t i = 0; i < one.size(); ++i) most = std::max(most, std::abs(int(one[i]) - int(same[i])));
   EXPECT_LE(most, 2);
+}
+// What others keep from a cloud is of its own suns' light: a sun that is told to leave both of them out, and lights a third, has no part in it.
+TEST(AirGpu, ASunOfOthersChangesNothingInAShadedCloud) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.cloud.balls = {{{0, 0, .1f}, 1}, {{-1.15f, .1f, -.1f}, .75f}, {{1.1f, -.1f, -.05f}, .8f}, {{.35f, -.3f, .75f}, .7f}};
+  s.cloud.billow = .45f, s.cloud.floor = -.55f, s.amount = 40;
+  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45, s.sun_at = {.8, 0, .6}, s.sun = {1, .9f, .8f}, s.overhead = {.05f, .08f, .15f};
+  const D3 way{.8, 0, .6}, up{-.6, 0, .8};
+  s.again = {9. * way + 1.1 * up};  // it lies half in its shade
+  s.lamps = 1, s.another = true, s.its_lamps = 2;
+  std::vector<std::vector<std::uint8_t>> got;
+  for (const float strength : {0.f, .3f, 1.f, 20.f}) {  // of the other sun, which is the brighter one at last
+    s.more_suns = {{{-.6, 0, .8}, strength}};
+    ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, got.emplace_back()));
+  }
+  const auto mean = [](const std::vector<std::uint8_t>& of) { return std::accumulate(of.begin(), of.end(), 0.) / double(of.size()); };
+  for (std::size_t k = 1; k < got.size(); ++k) {
+    int most = 0;
+    for (std::size_t i = 0; i < got[0].size(); ++i) most = std::max(most, std::abs(int(got[k][i]) - int(got[0][i])));
+    std::printf("[air] a cloud in half a shade, and a sun that is not its own: %d codes apart at most, %.3f and %.3f on the mean\n", most, mean(got[0]), mean(got[k]));
+    EXPECT_LE(most, k == 3 ? 2 : 1);  // its light is told in shares of the brightest's
+  }
 }
 // However many clouds may show in one place, those behind them are there.
 TEST(AirGpu, ManyCloudsBeforeOneTakeNothingAwayFromIt) {

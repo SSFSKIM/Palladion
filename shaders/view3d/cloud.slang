@@ -54,6 +54,8 @@ struct SliceGrid {
 SliceGrid shapeGrid(Cloud c) { return {c.cells, c.perRow, c.at}; }
 SliceGrid lightGrid(Cloud c) { return {c.lit, c.litPerRow, c.litAt}; }
 float litCell(Cloud c) { return float(c.moods >> 16u); }
+// Whether the k-th lamp leaves a cloud out, which is then in nobody's way to it either: its suns' bits, then its panels'.
+bool leavesOut(Cloud c, uint k) { return (c.moods >> (4u + k) & 1u) != 0u; }
 float3 lightPlace(Cloud c, float3 g) { return (g - 0.5 * float3(c.cells)) / litCell(c) + 0.5 * float3(c.lit); }  // both grids have one middle
 float3 shapePlace(Cloud c, float3 l) { return (l - 0.5 * float3(c.lit)) * litCell(c) + 0.5 * float3(c.cells); }
 float3 cloudPlace(Cloud c, float3 world) { const float4 p = float4(world, 1.0); return float3(dot(c.own[0], p), dot(c.own[1], p), dot(c.own[2], p)); }

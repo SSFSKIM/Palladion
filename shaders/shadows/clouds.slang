@@ -12,11 +12,11 @@ import palladion.gpu.push;
 struct Clouded {
     SurfaceCamera camera;
     float2 one;         // 1 / the size of the pictures
-    uint shades, room;  // how many follow, and records of `rest`
+    uint shades, room;  // how many follow, and after them their groups; and records of `rest`
     uint lamps[6];      // which of the scene's a shade's `lamp` is
     uint pad0, pad1;
 };
-static const uint kMostShades = 512u, kLamps = 6u;  // of these a node of engine.lamp_shares has three
+static const uint kMostShades = 4096u, kLamps = 6u;  // of these a node of engine.lamp_shares has three
 struct Push {
     Clouded* frame;     // the shades follow, `lamp` being the lamp's place in the node, or in `lamps`
     uint* head;         // the most of `rest` any pixel names, and how much room there is; of the tables' own records likewise
@@ -35,7 +35,9 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> gClouds;
 
-groupshared uint gsRest, gsAsked[kMostShades / 32u];
+// Which of the shades say anything about a group's surfaces: a bit for each of them, one for each word of those that isn't 0, and one for
+// each group of shades that has such.
+groupshared uint gsRest, gsAsked[kMostShades / 32u], gsSome[kMostShades / 1024u], gsNear[kMostShades / kShadeGroup / 32u];
 groupshared float3 gsLow[64], gsHigh[64];
 
 // The surfaces of a group's pixels, and what the clouds let by to them.
@@ -49,7 +51,9 @@ struct Here {
     // Which of the clouds' pictures say anything about them: for all 64 of the group, `at` this one's number.
     void asks(uint at) {
         if (at == 0u) gsRest = 0u;
-        if (at < kMostShades / 32u) gsAsked[at] = 0u;
+        [ForceUnroll] for (uint n = 0u; n < kMostShades / 32u; n += 64u) gsAsked[at + n] = 0u;
+        if (at < kMostShades / 1024u) gsSome[at] = 0u;
+        if (at < kMostShades / kShadeGroup / 32u) gsNear[at] = 0u;
         float3 low = float3(1e30), high = float3(-1e30);
         for (uint k = 0u; k < count; ++k) {
             const Surface s = surfaceAt(seen, p, k);
@@ -65,21 +69,34 @@ struct Here {
             GroupMemoryBarrierWithGroupSync();
         }
         low = gsLow[0], high = gsHigh[0];
-        if (all(low <= high))
+        const float3 middle = 0.5 * (low + high), half = 0.5 * (high - low);
+        const bool any = all(low <= high);
+        CloudShadeGroup* groups = (CloudShadeGroup*)(shades() + f->shades);
+        if (any)
+            for (uint n = at; n * kShadeGroup < f->shades; n += 64u)
+                if (groups[n].shades(middle, half)) InterlockedOr(gsNear[n >> 5u], 1u << (n & 31u));
+        GroupMemoryBarrierWithGroupSync();
+        if (any)
             for (uint m = at; m < f->shades; m += 64u)
-                if (shadesBox(shades()[m], 0.5 * (low + high), 0.5 * (high - low))) InterlockedOr(gsAsked[m >> 5u], 1u << (m & 31u));
+                if ((gsNear[m / kShadeGroup >> 5u] >> (m / kShadeGroup & 31u) & 1u) != 0u && shadesBox(shades()[m], middle, half)) {
+                    InterlockedOr(gsAsked[m >> 5u], 1u << (m & 31u));
+                    InterlockedOr(gsSome[m >> 10u], 1u << (m >> 5u & 31u));
+                }
         GroupMemoryBarrierWithGroupSync();
     }
     void lets<let N : int>(Surface s, inout float by[N]) {
         const float3 here = surfacePoint((SurfaceCamera*)f, p, s);
         float3 right, down;
         sides(f->camera, sight(f->camera, float2(p) + s.place), s.depth, s.flat, right, down);
-        for (uint w = 0u; w * 32u < f->shades; ++w)
-            for (uint bits = gsAsked[w]; bits != 0u; bits &= bits - 1u) {
-                const CloudShade m = shades()[32u * w + firstbitlow(bits)];
-                const float some = cloudLets(m, pictures, here, right, down);
-                [ForceUnroll] for (uint j = 0u; j < uint(N); ++j)
-                    if (j == m.lamp) by[j] *= some;
+        for (uint v = 0u; v * 1024u < f->shades; ++v)
+            for (uint words = gsSome[v]; words != 0u; words &= words - 1u) {
+                const uint w = 32u * v + firstbitlow(words);
+                for (uint bits = gsAsked[w]; bits != 0u; bits &= bits - 1u) {
+                    const CloudShade m = shades()[32u * w + firstbitlow(bits)];
+                    const float some = cloudLets(m, pictures, here, right, down);
+                    [ForceUnroll] for (uint j = 0u; j < uint(N); ++j)
+                        if (j == m.lamp) by[j] *= some;
+                }
             }
     }
 };

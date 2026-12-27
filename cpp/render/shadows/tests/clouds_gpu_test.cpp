@@ -1,6 +1,7 @@
 // The shadows of clouds (engine.clouds.shade, engine.lamp_shares.clouds, engine.many_lamps.clouds) on a GPU, against lines through the clouds themselves.
 #include <cstdlib>
 #include <fstream>
+#include <random>
 
 #include "../../view3d/src/cloud_record.h"
 #include "palladion/render/view3d/cloud_shade.h"
@@ -254,9 +255,33 @@ TEST(CloudShadowsGpu, AShadowIsWhatTheCloudLetsBy) {
   for (int k = 0; k < 144; ++k) posts.push_back({{float(k % 16) * 1.5f - 11, float(k / 16) * 1.5f - 6, .5f}, {.2f, .2f, .5f}});
   shots["a weak ball"] = {posts, {puff(1, {0, 0, 4})}, {ball({3, 0, 12}, .4f), real({-.3f, .4f, 1})}, 14, {}, true};
   shots["a weak ball"].lamps[0].value.values[0].strength = 12;
+  // One cloud at three places and in three sizes, each as thick for it, has one picture of a sun; and one that is turned has its own.
+  shots["alike"] = {{kLand}, {puff(20, {-50, 10, 40}), puff(20, {40, -20, 60}), puff(20, {10, 30, 90}), puff(20, {-10, -30, 30})}, {real({.3f, .2f, 1})}, 160};
+  for (int k = 1; k < 4; ++k) {
+    const double size[]{1, .6, 1.3, 1};
+    shots["alike"].puffs[k].scale = {size[k], size[k], size[k]}, shots["alike"].puffs[k].amount /= float(size[k]);
+  }
+  shots["alike"].puffs[3].turn = .8;
+  // A sky of them, more than there were pictures for: the ground is told of all.
+  Shot& sky = shots["a sky"] = {{kLand}, {}, {real({.4f, .1f, 1}), real({-.5f, .3f, 1}, .02f)}, 1000};
+  std::mt19937 lot(7);
+  const auto any = [&](double low, double high) { return std::uniform_real_distribution<>(low, high)(lot); };
+  for (int k = 0; k < 700; ++k) {
+    Puff p = puff(20, {any(-900, 900), any(-520, 520), any(60, 160)});
+    const double size = .4 + .8 * std::pow(any(0, 1), 3);
+    p.scale = {size, size, size}, p.amount /= float(size), p.turn = k % 5;
+    sky.puffs.push_back(p);
+  }
   const char* out = std::getenv("PLD_CLOUD_SHADOWS");  // where pictures of them go
   for (const auto& [name, shot] : shots) {
-    ASSERT_NO_FATAL_FAILURE(shaded(w, describe(shot), shot.solids)) << name;
+    const auto d = describe(shot);
+    if (name == "alike" || name == "a sky") {
+      const auto all = view3d::cloud_shades(*d, 0);
+      EXPECT_EQ(all->casts.size(), shot.puffs.size() * shot.lamps.size()) << name;
+      EXPECT_EQ(all->maps.size(), name == "alike" ? 2 : 10) << name;
+    }
+    w.ask->exact = name == "a sky" ? 12 : 48;
+    ASSERT_NO_FATAL_FAILURE(shaded(w, d, shot.solids)) << name;
     ASSERT_EQ(w.seen.size(), std::size_t(w.ask->width) * w.ask->height);
     const std::size_t lamps = shot.lamps.size();
     double mean = 0, worst = 0, in = 0;

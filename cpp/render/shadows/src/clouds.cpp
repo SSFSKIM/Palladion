@@ -57,24 +57,28 @@ const view3d::FrameData& view_of(const void* frame) {
 // tells its by the place in them.
 struct Mine {
   std::vector<view3d::CloudShadeRecord> records;
+  std::vector<view3d::CloudShadeGroup> groups;  // of these, one after the other
   std::vector<U> lamps;
+  std::size_t bytes() const { return sizeof(Clouded) + records.size() * sizeof records[0] + groups.size() * sizeof groups[0]; }
 };
 Mine mine_of(const scene::FrameDescription& d, const view3d::CloudShades& all, U node, U step, bool many) {
-  Mine out{view3d::shade_records(d, all, step), {}};
+  Mine out;
   if (!many) out.lamps = view3d::share_nodes(*d.scene3).at(node);
-  std::erase_if(out.records, [&](view3d::CloudShadeRecord& r) {
-    auto at = std::ranges::find(out.lamps, r.lamp);
+  std::vector<U> of;
+  for (U k = 0; k < all.records.size(); ++k) {
+    view3d::CloudShadeRecord one = all.records[k];
+    auto at = std::ranges::find(out.lamps, one.lamp);
     if (at == out.lamps.end()) {
-      if (!many) return true;
-      at = out.lamps.insert(at, r.lamp);
+      if (!many) continue;
+      at = out.lamps.insert(at, one.lamp);
     }
-    r.lamp = U(at - out.lamps.begin());
-    return false;
-  });
+    one.lamp = U(at - out.lamps.begin());
+    of.push_back(k), out.records.push_back(one);
+  }
+  out.groups = view3d::shade_groups(d, all, of, step);
   if (out.lamps.size() > std::tuple_size_v<decltype(Clouded::lamps)>) throw std::logic_error("clouds' shadows: more lamps than one place has");
   return out;
 }
-view3d::CloudShades shades(const scene::FrameDescription& d, U step) { return view3d::cloud_shades(d, view3d::cloud_atlas(*d.scene3), step); }
 
 constexpr A kMostLooks = 8;  // of a pixel at the clouds' pictures, about
 
@@ -125,9 +129,9 @@ Sizes sizes(const SizeContext& c) {
     s.error = "clouds' shadows: the frame's lamps are not the node's";
     return s;
   }
-  const std::size_t records = mine_of(d, shades(d, n.params[Step].u), n.params[First].u / kNodeLamps, n.params[Step].u, Many).records.size();
-  s.slots = {sizeof(Clouded) + records * sizeof(view3d::CloudShadeRecord), kHeadBytes, kHeadBytes};
-  const A row = 8 * A(c.width) * (1 + std::min<A>(records, kMostLooks)), rows = (c.height + 7) / 8;
+  const Mine mine = mine_of(d, *view3d::cloud_shades(d, n.params[Step].u), n.params[First].u / kNodeLamps, n.params[Step].u, Many);
+  s.slots = {mine.bytes(), kHeadBytes, kHeadBytes};
+  const A row = 8 * A(c.width) * (1 + std::min<A>(mine.records.size(), kMostLooks)), rows = (c.height + 7) / 8;
   s.counts = {{"rows", rows, 1}, {"looks", row * rows, row}};
   return s;
 }
@@ -136,7 +140,8 @@ void cpu(const CpuContext& c) {
   const auto& d = *regions::FrameContext::from(c.frame).description;
   const Node& n = *c.nodes[0];
   const U step = n.params[Step].u;
-  const auto all = shades(d, step);
+  const auto kept = view3d::cloud_shades(d, step);
+  const view3d::CloudShades& all = *kept;
   const Mine mine = mine_of(d, all, n.params[First].u / kNodeLamps, step, Many);
   const auto& view = view_of(c.frame);
   Clouded f{};
@@ -146,6 +151,7 @@ void cpu(const CpuContext& c) {
   std::ranges::copy(mine.lamps, f.lamps.begin());
   std::memcpy(c.stream[0].data(), &f, sizeof f);
   std::memcpy(c.stream[0].data() + sizeof f, mine.records.data(), mine.records.size() * sizeof mine.records[0]);
+  if (!mine.groups.empty()) std::memcpy(c.stream[0].data() + sizeof f + mine.records.size() * sizeof mine.records[0], mine.groups.data(), mine.groups.size() * sizeof mine.groups[0]);
 }
 template <bool Many>
 void record(RecordContext& c) {
@@ -231,9 +237,9 @@ std::vector<NodeRef> add_clouds(GraphBuilder& b, const scene::FrameDescription& 
   if (!shares.empty() && shares.size() != nodes) throw std::invalid_argument("clouds' shadows: shares of other lamps than the frame's");
   const std::optional<NodeRef> shade = view3d::add_cloud_shades(b, d, step);
   if (!shade) return out;
-  const auto all = shades(d, step);
+  const auto all = view3d::cloud_shades(d, step);
   for (U node = 0; node < nodes; ++node) {
-    const auto mine = mine_of(d, all, node, step, many).records;
+    const auto mine = mine_of(d, *all, node, step, many).records;
     if (mine.empty() && !shares.empty()) continue;
     const NodeRef made = b.add(many ? kManyLampsClouds : kLampSharesClouds, {Value::of(hash_of(mine.data(), mine.size() * sizeof mine[0])), Value::u32(node * kNodeLamps), Value::u32(step)},
                                {{Input::of(surfaces)}, shares.empty() ? std::vector<Input>{} : std::vector<Input>{Input::of(shares[node])}, {Input::of(*shade)}});

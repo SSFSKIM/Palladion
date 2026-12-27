@@ -42,6 +42,19 @@ struct Chosen {
   std::vector<const scene::Lamp*> suns, panels;
 };
 Chosen chosen(const scene::Scene3&, U step);
+// Those of them that are told to leave a cloud out: a bit for each sun, and from kSuns on for each panel.
+U not_its_own(const scene::Scene3&, const Chosen&, const Density&);
+// The clouds of a frame that are the same but for their place and for their size, as one: of one form, standing alike toward everything
+// far away, as thick for their size, of one colour, and lit by the same lamps. What suns make of one they make of all of these.
+struct Alike {
+  struct One {
+    U form, density;            // of the first of them: the atlas's grid, and which of the frame's densities
+    std::array<double, 10> how;  // its axes, the longest being 1, and how thick it is for its size
+  };
+  std::vector<One> all;
+  std::vector<U> of;            // by the clouds' order in the frame
+};
+Alike alike(const scene::Scene3&, const CloudAtlas&, U step, bool apart = false);  // `apart`: each for itself
 // `in`: its world to its own space, by rows. `lit`: null of one that no lamp lights.
 CloudRecord record_of(const Density&, const CloudAtlas::Grid&, const std::array<std::array<double, 4>, 3>& in, const CloudLights& all, const CloudLights::Grid* lit);
 

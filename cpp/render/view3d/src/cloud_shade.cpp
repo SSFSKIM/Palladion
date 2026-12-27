@@ -4,7 +4,12 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <numbers>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 
@@ -92,9 +97,31 @@ std::vector<U> shading_lamps(const scene::Scene3& s, U step) {
       if (const U k = U(l - s.lamps.data()); std::ranges::binary_search(casts, k)) out.push_back(k);
   return out;
 }
-// Which of the atlas's grids a frame's density has.
-U grid_of(const scene::Scene3& s, const CloudAtlas& atlas, U density) {
-  return atlas.of[std::size_t(std::count_if(s.densities.begin(), s.densities.begin() + density, [](const Density& x) { return x.kind == Density::Kind::Cloud; }))];
+// A cloud's grid in the frame's world: around its middle, half of each of its axes.
+struct Stands {
+  D3 middle;
+  std::array<D3, 3> half;
+  double round() const { return std::sqrt(dot(half[0], half[0]) + dot(half[1], half[1]) + dot(half[2], half[2])); }
+};
+Stands stands_of(const scene::Scene3& s, const Density& a, const CloudAtlas::Grid& g, U step) {
+  const scene::Pose& p = pose_at(a, step);
+  Stands out;
+  for (std::size_t j = 0; j < 3; ++j) {
+    out.middle[j] = p.at[j] - s.origin[j];
+    for (std::size_t k = 0; k < 3; ++k) {
+      const double half = .5 * g.cells[k] * g.cell;
+      out.half[k][j] = half * p.turn[4 * k + j], out.middle[j] += (g.low[k] + half) * p.turn[4 * k + j];
+    }
+  }
+  return out;
+}
+// Places near each other in the plane have numbers near each other.
+U woven(U x, U y) {
+  const auto apart = [](U v) {
+    v &= 0xffff, v = (v | v << 8) & 0x00ff00ff, v = (v | v << 4) & 0x0f0f0f0f, v = (v | v << 2) & 0x33333333;
+    return (v | v << 1) & 0x55555555;
+  };
+  return apart(x) | apart(y) << 1;
 }
 // A cloud's box as a lamp sees it, in no more than `most` texels a side: false where the lamp stands in it, or too near.
 bool look_from(const scene::Scene3& s, const CloudAtlas::Grid& g, const Own& own, U lamp, U step, U most, CloudShades::Map& m) {
@@ -149,7 +176,7 @@ std::vector<CloudRecord> records_of(const scene::FrameDescription& d, const Clou
   std::vector<CloudRecord> out;
   for (const auto& m : all.maps) {
     const Density& a = d.scene3->densities[m.density];
-    CloudRecord r = record_of(a, atlas.grids[grid_of(*d.scene3, atlas, m.density)], air_inverse(d, a, step), {}, nullptr);
+    CloudRecord r = record_of(a, atlas.grids[m.grid], air_inverse(d, a, step), {}, nullptr);
     for (auto& row : r.own) row[3] = 0;  // no kernel of these asks where it stands
     out.push_back(r);
   }
@@ -194,43 +221,90 @@ ir::Hash hash_of(const scene::FrameDescription& d, const CloudAtlas& atlas, cons
 
 bool clouds_shade(const scene::Scene3& s) { return lights(s) && !casting_lamps(s).empty(); }
 
-CloudShades cloud_shades(const scene::FrameDescription& d, const CloudAtlas& atlas, U step) {
+namespace {
+CloudShades laid_out(const scene::FrameDescription& d, const CloudAtlas& atlas, U step) {
   const scene::Scene3& s = *d.scene3;
   CloudShades out;
   if (!clouds_shade(s)) return out;
   const std::vector<U> lamps = shading_lamps(s, step);
+  const Alike kinds = alike(s, atlas, step);
+  struct One {
+    U density, grid, kind, lamp;  // the last by its place in `lamps`
+    double large;
+    std::array<double, 2> at;
+    U near = 0;
+  };
+  std::vector<One> all;
+  double low[2]{INFINITY, INFINITY}, high[2]{-INFINITY, -INFINITY};
+  std::size_t nth = 0;
+  for (U k = 0; k < s.densities.size(); ++k) {
+    const Density& a = s.densities[k];
+    if (a.kind != Density::Kind::Cloud) continue;
+    const U grid = atlas.of[nth], kind = kinds.of[nth++];
+    if (!a.lit || !(a.amount > 0) || !(a.shape[1] > 0)) continue;
+    const Stands box = stands_of(s, a, atlas.grids[grid], step);
+    if (!std::isfinite(box.middle[0] + box.middle[1] + box.middle[2])) continue;
+    for (std::size_t j = 0; j < 2; ++j) low[j] = std::min(low[j], box.middle[j]), high[j] = std::max(high[j], box.middle[j]);
+    for (U l = 0; l < lamps.size(); ++l)
+      if (a.lamps >> lamps[l] & 1) all.push_back({k, grid, kind, l, box.round(), {box.middle[0], box.middle[1]}});
+  }
+  if (all.size() > kMostCloudShades) {
+    std::ranges::stable_sort(all, std::greater<>(), &One::large);
+    all.resize(kMostCloudShades);
+    std::ranges::sort(all, {}, [](const One& one) { return std::array<U, 2>{one.density, one.lamp}; });
+  }
+  for (One& one : all) {
+    const auto of = [&](std::size_t j) { return high[j] > low[j] ? U(65535 * (one.at[j] - low[j]) / (high[j] - low[j])) : 0; };
+    one.near = woven(of(0), of(1));
+  }
+  // The pictures are laid out by the clouds' order in the frame, which holds when these go about, and what asks them by where they are.
+  std::vector<U> order(all.size());
+  std::iota(order.begin(), order.end(), 0u);
+  std::ranges::sort(order, {}, [&](U n) { return std::array<U, 3>{all[n].lamp, all[n].near, n}; });
+  constexpr U kNew = ~0u, kNever = ~1u;
   for (U most = kFinestSide;; most /= 2) {
     out = {};
     U right = 0, down = 0;  // of the row of pictures that is being filled
-    for (U k = 0; k < s.densities.size(); ++k) {
-      const Density& a = s.densities[k];
-      if (a.kind != Density::Kind::Cloud || !a.lit || !(a.amount > 0) || !(a.shape[1] > 0)) continue;
-      const auto& g = atlas.grids[grid_of(s, atlas, k)];
-      const Own own = own_of(d, a, g, step);
-      for (const U lamp : lamps) {
+    std::vector<U> of(kinds.all.size() * lamps.size(), kNew), maps(all.size());  // what clouds that are alike have of each sun; and what each has
+    for (std::size_t n = 0; n < all.size(); ++n) {
+      const One& one = all[n];
+      const U lamp = lamps[one.lamp];
+      const bool far = s.lamps[lamp].kind == schema::LightKind::Directional;
+      U& map = far ? of[std::size_t(one.kind) * lamps.size() + one.lamp] : maps[n];
+      if (!far || map == kNew) {
+        const auto& g = atlas.grids[one.grid];
         CloudShades::Map m{};
-        m.density = k, m.lamp = lamp;
-        if (!(a.lamps >> lamp & 1) || out.maps.size() == kMostCloudShades || !look_from(s, g, own, lamp, step, most, m)) continue;
+        m.density = far ? kinds.all[one.kind].density : one.density, m.lamp = lamp, m.grid = one.grid;
+        if (!look_from(s, g, own_of(d, s.densities[m.density], g, step), lamp, step, most, m)) {
+          map = maps[n] = kNever;
+          continue;
+        }
         const U wide = m.width + (m.levels > 1 ? m.width / 2 : 0);
         if (right + wide > kWide) out.height += down, right = down = 0;
         m.x = right, m.y = out.height, right += wide, down = std::max(down, m.height);
+        map = U(out.maps.size());
         out.width = std::max(out.width, right), out.maps.push_back(m);
       }
+      maps[n] = map;
     }
+    for (const U n : order)
+      if (maps[n] != kNever) out.casts.push_back({all[n].density, all[n].grid, maps[n]});
     out.height += down;
     if (Bytes(out.width) * out.height <= kMostTexels || most <= 32) return out;
   }
 }
 
-std::vector<CloudShadeRecord> shade_records(const scene::FrameDescription& d, const CloudShades& all, U step) {
+// Of each cast, in their order.
+std::vector<CloudShadeRecord> shade_records(const scene::FrameDescription& d, const CloudAtlas& atlas, const CloudShades& all, U step) {
   const scene::Scene3& s = *d.scene3;
-  const CloudAtlas atlas = cloud_atlas(s);
   std::vector<CloudShadeRecord> out;
-  for (const auto& m : all.maps) {
-    const Density& a = s.densities[m.density];
+  out.reserve(all.casts.size());
+  for (const auto& one : all.casts) {
+    const CloudShades::Map& m = all.maps[one.map];
+    const Density& a = s.densities[one.density];
     const scene::Lamp& l = s.lamps[m.lamp];
     const scene::LampValue& v = l.value.at(step);
-    const Own own = own_of(d, a, atlas.grids[grid_of(s, atlas, m.density)], step);
+    const Own own = own_of(d, a, atlas.grids[one.grid], step);
     D3 from = own.at;
     if (!m.far) for (std::size_t k = 0; k < 3; ++k) from[k] -= m.eye[k];
     // How far a place lies along each of the picture's sides and along the way: those of its cells, by rows of the world.
@@ -259,6 +333,77 @@ std::vector<CloudShadeRecord> shade_records(const scene::FrameDescription& d, co
   }
   return out;
 }
+// Those of the last few frames, the newest first.
+struct Kept {
+  struct One {
+    ir::Hash view, scene;
+    U step;
+    std::shared_ptr<const CloudShades> all;
+  };
+  static constexpr std::size_t kMany = 32;
+  std::mutex mutex;
+  std::deque<One> all;
+};
+}  // namespace
+
+std::shared_ptr<const CloudShades> cloud_shades(const scene::FrameDescription& d, U step) {
+  static Kept kept;
+  const bool named = d.view->hash != ir::Hash{} && d.scene3->hash != ir::Hash{};
+  const auto find = [&] {
+    const auto it = std::ranges::find_if(kept.all, [&](const Kept::One& k) { return k.step == step && k.scene == d.scene3->hash && k.view == d.view->hash; });
+    return it == kept.all.end() ? nullptr : it->all;
+  };
+  if (named) {
+    const std::lock_guard lock(kept.mutex);
+    if (auto had = find()) return had;
+  }
+  const CloudAtlas atlas = cloud_atlas(*d.scene3);
+  auto made = std::make_shared<CloudShades>(laid_out(d, atlas, step));
+  made->records = shade_records(d, atlas, *made, step);
+  if (!named) return made;
+  const std::lock_guard lock(kept.mutex);
+  if (auto had = find()) return had;
+  if (kept.all.size() == Kept::kMany) kept.all.pop_back();
+  kept.all.push_front({d.view->hash, d.scene3->hash, step, made});
+  return made;
+}
+
+std::vector<CloudShadeGroup> shade_groups(const scene::FrameDescription& d, const CloudShades& all, std::span<const U> of, U step) {
+  const scene::Scene3& s = *d.scene3;
+  const CloudAtlas atlas = cloud_atlas(s);
+  std::vector<CloudShadeGroup> out;
+  for (std::size_t from = 0; from < of.size(); from += kShadeGroup) {
+    const auto mine = of.subspan(from, std::min<std::size_t>(kShadeGroup, of.size() - from));
+    const auto map_of = [&](U cast) -> const CloudShades::Map& { return all.maps[all.casts[cast].map]; };
+    CloudShadeGroup g{};
+    const U lamp = map_of(mine.front()).lamp;
+    const scene::Lamp& l = s.lamps[lamp];
+    g.wider = -1;
+    if (l.kind == schema::LightKind::Directional && std::ranges::all_of(mine, [&](U k) { return map_of(k).lamp == lamp; })) {
+      std::vector<Stands> boxes;
+      for (const U k : mine) boxes.push_back(stands_of(s, s.densities[all.casts[k].density], atlas.grids[all.casts[k].grid], step));
+      D3 low{INFINITY, INFINITY, INFINITY}, high{-INFINITY, -INFINITY, -INFINITY}, middle;
+      for (const Stands& b : boxes)
+        for (std::size_t j = 0; j < 3; ++j) low[j] = std::min(low[j], b.middle[j] - b.round()), high[j] = std::max(high[j], b.middle[j] + b.round());
+      for (std::size_t j = 0; j < 3; ++j) middle[j] = .5 * (low[j] + high[j]);
+      double round = 0;
+      for (std::size_t n = 0; n < boxes.size(); ++n) {
+        const Stands& b = boxes[n];
+        const D3 to{b.middle[0] - middle[0], b.middle[1] - middle[1], b.middle[2] - middle[2]};
+        const CloudShades::Map& m = map_of(mine[n]);  // the edge of its picture is soft by two texels more
+        const double grown = 1 + 6. / std::max(m.width, m.height);
+        round = std::max(round, std::sqrt(dot(to, to)) + grown * b.round());
+      }
+      const auto& way = l.value.at(step).direction;
+      const double n = std::sqrt(double(way[0]) * way[0] + double(way[1]) * way[1] + double(way[2]) * way[2]);
+      for (std::size_t j = 0; j < 3; ++j) g.middle[j] = float(middle[j]), g.away[j] = float(-way[j] / n);
+      g.round = float(1.0001 * round), g.wider = float(std::tan(std::min(double(l.angular_size), 3.) / 2));
+      if (!(n > 0)) g.wider = -1;
+    }
+    out.push_back(g);
+  }
+  return out;
+}
 
 namespace {
 const FrameData& data_of(const void* frame) {
@@ -266,16 +411,13 @@ const FrameData& data_of(const void* frame) {
   if (!v) throw std::invalid_argument("clouds' shade: the frame has no 3D view");
   return *v;
 }
-CloudShades shades_of(const void* frame, const Node& n) {
-  const scene::FrameDescription& d = *data_of(frame).source;
-  return cloud_shades(d, cloud_atlas(*d.scene3), n.params[1].u);
-}
 Sizes sizes(const SizeContext& c) {
   Sizes s;
   const scene::FrameDescription& d = *data_of(c.frame).source;
   const Node& n = *c.nodes.front();
   const CloudAtlas atlas = cloud_atlas(*d.scene3);
-  const CloudShades all = cloud_shades(d, atlas, n.params[1].u);
+  const auto kept = cloud_shades(d, n.params[1].u);
+  const CloudShades& all = *kept;
   if (n.params[0].hash != hash_of(d, atlas, all, n.params[1].u)) s.error = "the clouds' shade is not the frame's";
   s.slots = {all.maps.size() * (sizeof(CloudRecord) + sizeof(ShadeRecord))};
   Bytes texels = 0;
@@ -287,7 +429,8 @@ void cpu(const CpuContext& c) {
   const scene::FrameDescription& d = *data_of(c.frame).source;
   const U step = c.nodes.front()->params[1].u;
   const CloudAtlas atlas = cloud_atlas(*d.scene3);
-  const CloudShades all = cloud_shades(d, atlas, step);
+  const auto kept = cloud_shades(d, step);
+  const CloudShades& all = *kept;
   const auto clouds = records_of(d, atlas, all, step);
   const auto lines = lines_of(all);
   std::memcpy(c.stream[0].data(), clouds.data(), clouds.size() * sizeof(CloudRecord));
@@ -296,7 +439,8 @@ void cpu(const CpuContext& c) {
 void record(RecordContext& c) {
   auto* e = c.open();
   if (!e) return;
-  const CloudShades all = shades_of(c.frame, *c.nodes.front());
+  const auto kept = cloud_shades(*data_of(c.frame).source, c.nodes.front()->params[1].u);
+  const CloudShades& all = *kept;
   const CloudAtlas atlas = cloud_atlas(*data_of(c.frame).source->scene3);
   ShadePush p{};
   p.clouds = e->address(c.uses[0][0]), p.shades = p.clouds + all.maps.size() * sizeof(CloudRecord), p.pictures = e->handle(c.uses[1][0]), p.level = c.template_index;
@@ -317,13 +461,14 @@ void record(RecordContext& c) {
 
 std::optional<NodeRef> add_cloud_shades(GraphBuilder& b, const scene::FrameDescription& d, U step) {
   const CloudAtlas atlas = cloud_atlas(*d.scene3);
-  const CloudShades all = cloud_shades(d, atlas, step);
+  const auto kept = cloud_shades(d, step);
+  const CloudShades& all = *kept;
   if (all.maps.empty()) return {};
   const ir::Hash mine = hash_of(d, atlas, all, step);
   const auto [shapes, noise] = add_cloud_shapes(b, *d.scene3, atlas);
   // Steps that see the same share one.
   for (U k = 0; k < step; ++k)
-    if (hash_of(d, atlas, cloud_shades(d, atlas, k), k) == mine) { step = k; break; }
+    if (hash_of(d, atlas, *cloud_shades(d, k), k) == mine) { step = k; break; }
   return b.add(kCloudShade, {Value::of(mine), Value::u32(step), Value::u32(all.width), Value::u32(all.height)}, {{shapes}, {noise}});
 }
 
