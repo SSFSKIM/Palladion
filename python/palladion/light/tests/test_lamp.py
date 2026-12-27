@@ -215,7 +215,7 @@ def test_a_ball_amid_what_is_seen_is_not_measured_at_no_distance(film) -> None:
 
 def test_a_balls_numbers_are_its_own_and_move(film) -> None:
     lamp = P.Lamp((0, 0, 5), radius=.1, angle=1, aim=(0, 0, 0))
-    assert lamp.angle.value == 1 and lamp.soft.value == .2 and lamp.size is None and P.Lamp((0, 0, 5), size=1).radius is None
+    assert lamp.angle.base == 1 and lamp.soft.base == .2 and lamp.size is None and P.Lamp((0, 0, 5), size=1).radius is None
     lamp.radius, lamp.angle = .2, .5
     s = scene_of(P.Box(.1, .1, .1), lamp)
     s.play(lamp.animate(rate_func=linear, run_time=1).set(radius=.4, angle=1.5, soft=.6))
@@ -1049,5 +1049,6 @@ def test_the_guides_scene_is_lit_as_it_says(film) -> None:
     lit = [[lamp for lamp in f.lights(frame) if lamp.on] for frame in (0, len(f.ev.frames) - 1)]
     assert [len(x) for x in lit] == [2, 2] and [lamp.casts for x in lit for lamp in x] == [True, True, True, False]
     close(lit[0][0].lux((0, 0, 1)), ONE, 2e-2)
+    said |= dict(candle=P.Sphere(radius=.05), stage=P.Box(), bulb=P.Sphere(radius=.05))
     for words in re.findall(r"`(P\.Lamp\([^`]*\))`", guide.split("\n###")[0]):
         eval(words, said)

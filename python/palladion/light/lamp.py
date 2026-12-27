@@ -337,7 +337,7 @@ class Lamp(Dot):
             return next((s.away for s in self._screens), None)
         if name == "direction" and not self.far:
             raise AttributeError("a lamp that is at a place has no direction: it shines to all sides, `lamp.animate.shift(...)` moves it"
-                                 if self._kind == "near" else _NOT_OF["panel"]["direction"])
+                                 if self._kind == "near" else _NOT_OF[self._kind]["direction"])
         values = () if name == "aim" and not self.__dict__.get("_aimed") else self._values_of(name)
         if name in ("strength", *_UNITS, *_SHARES, "front", "reach", "soft", "angle"):
             return values[0] if values else None
