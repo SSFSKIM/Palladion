@@ -183,6 +183,7 @@ float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * satur
 // A floor in a green box's shade would be red. So the less of `like` it is, from a half on, the more it has that one's colour.
 static float3 sA, sAlong, sLacks, sWhole, sKeeps, sDiffuse, sFacing;
 static float sOpen, sRampAt;
+static float3 sFrom, sGloss;
 float3 hueHeld(float3 left, float3 like) {
     const float much = dot(left, float3(1)), all = max(dot(like, float3(1)), 1e-12);
     return lerp(like * (much / all), left, saturate(2.0 * much / all));
@@ -237,6 +238,17 @@ void sentBack(AroundLight* c, float3 at, float3 normal, float3 toward, float3 r,
         const float some = dot(min(a + along * lifted, whole * lifted * cap) - lacks * (1.0 - keeps) * three, float3(1)), total = dot(sent, float3(1));
         facing = sent * max(some / max(total, 1e-12), 0.0);
     }
+    if (form == 4.0 || form == 6.0) {  // all by one number for the three: `one`: the least of the mirrored part, `two`: how the cap opens, `three`: where a lobe is a matte's
+        const float3 weigh = float3(.2627, .678, .0593);
+        const float3 sent = max(a + along * lifted, .1 * a * lifted);
+        const float has = dot(sent, weigh), most = dot(whole * lifted, weigh), less = dot(lacks * (1.0 - keeps), weigh);
+        const float3 even = sent * (max(min(has, most) - less, 0.0) / max(has, 1e-12));
+        if (form == 4.0) facing = even;
+        const float3 found = max(float3(dot(red, b), dot(green, b), dot(blue, b)), one * a);
+        const float some = dot(found, weigh), top = (2.0 - width) * dot(whole, weigh) * (1.0 + two * smoothstep(.4, .9, open));
+        from = lerp(found * min(1.0, top / max(some, 1e-12)), facing, smoothstep(three, 1.0, width));
+    }
+    sFrom = from / all;
     facing *= reaches, from *= reaches;
 }
 
@@ -290,6 +302,7 @@ float3 allRound(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lo
     sDiffuse = near.diffuse;
     float3 shines = mirrored * open + near.mirrored * glossy;
     if (asked.w > 0.0) shines = lerp(shines, max(mirrored + near.mirrored * (stated + asked.rgb), 0.0), asked.w);
+    sGloss = shines;
     return lobe.matte * even + near.diffuse * fill + shines;
 }
 #endif
@@ -382,7 +395,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     if (around->middle.w >= 99.0) {
         const int what = int(around->middle.w) - 100;
         const float3 all[9] = { sA, sAlong, -sAlong, sLacks, sWhole, sKeeps, sDiffuse, sFacing, light };
-        const float value = what < 0 ? 0.0 : what >= 30 ? sOpen : what >= 27 ? max(-sLacks[what - 27], 0.0) : all[what / 3][what % 3];
+        const float value = what < 0 ? 0.0 : what > 30 ? (what > 33 ? sGloss : sFrom)[(what - 31) % 3] : what == 30 ? sOpen : what >= 27 ? max(-sLacks[what - 27], 0.0) : all[what / 3][what % 3];
         return exp2(10.0 * (what < 0 ? frac(sRampAt / 480.0) : saturate((log2(max(value, 1e-9)) + 14.0) / 20.0)) - 8.0);
     }
 #endif
