@@ -144,7 +144,7 @@ const Paper kGloss{{0.8, 0.5, 0.2}, 0.0, 0.45}, kMetal{{0.9, 0.6, 0.3}, 1.0, 0.4
 // The page for the 53rd, one place alone, by numbers that C9 worked out by hand.
 TEST(ExactScene, WhatAnEvenSurfaceGetsOfWhatIsSentOn) {
   Fill fill;
-  fill.rule = Fill::Rule::Of53;
+  fill.rule = Fill::Rule::Second;
   const auto gets = [&](double slope, double open) {
     Fill::Sent sent{};
     for (auto& c : sent) c = {0.5, 0, 0, slope, 0.3};
@@ -153,7 +153,7 @@ TEST(ExactScene, WhatAnEvenSurfaceGetsOfWhatIsSentOn) {
   EXPECT_NEAR(gets(0.1, 0.5), 0.48767, 1e-5);
   EXPECT_NEAR(gets(0.1, 0.2), 0.20563, 1e-5);
   EXPECT_EQ(gets(-0.5, 0.5), 0);
-  fill.rule = Fill::Rule::Of52;
+  fill.rule = Fill::Rule::First;
   EXPECT_NEAR(gets(0.1, 0.5), 0.48767, 1e-5);
 }
 
@@ -955,8 +955,11 @@ TEST(ExactScene, ColoursAndOpacitiesOfCorners) {
 }
 
 TEST(ExactScene, WhatSurfacesSendOn) {
-  // The definition's sum, written out: two places reach the point, from 1 and 2 metres off, and one does not.
+  // The definition's sum, written out: two places reach the point, from 1 and 2 metres off, and one does not. By both rules.
+  for (const Fill::Rule rule : {Fill::Rule::First, Fill::Rule::Second}) {
+  const bool first = rule == Fill::Rule::First;
   World w;
+  w.fill.rule = rule;
   w.surfaces = Surfaces::Matte, w.camera = looking(slanted(20), 1e-6);
   const Vec color{0.6, 0.4, 0.8};
   w.bodies = {floor_of({color, 0, 1})};
@@ -971,7 +974,8 @@ TEST(ExactScene, WhatSurfacesSendOn) {
     for (std::size_t c = 0; c < 3; ++c) {
       const double keeps = open / (1 - 0.9 * of[c] * (1 - open));
       const double sum = number(c, 0) + keeps / open * number(c, 3) * up - (1 - keeps) * number(c, 4);
-      out[c] = std::min(open / 0.1, 1.0) * std::max(sum, 0.1 * keeps * number(c, 0));
+      out[c] = first ? std::min(open / 0.1, 1.0) * std::max(sum, 0.1 * keeps * number(c, 0))
+                     : std::min(open / 0.4, 1.0) * std::max(std::min(sum, keeps / open * std::max(number(c, 0) + number(c, 3), 0.0)), 0.0);
     }
     return Vec{out[0], out[1], out[2]};
   };
@@ -997,13 +1001,46 @@ TEST(ExactScene, WhatSurfacesSendOn) {
     expect_everywhere(w, color * (even(open, up) + stated), "with a stated fill", 0.03);
     w.fill.radiance = {};
   }
-  // To a mirror it comes by the way that it sees, under the lid as much less; and never under three tenths of what is even.
+  // To a mirror it comes by the way that it sees, under the lid as much less; and never under three tenths of what is even. Or by the second
+  // rule never over twice what comes along its normal, and less where little even light comes at all.
   w.surfaces = Surfaces::Mirror, w.bodies.resize(1), w.bodies[0].roughness = 0;
   const Vec v = slanted(20), to{-v.x, -v.y, v.z};
-  const auto seen = [&](std::size_t c) { return std::max(number(c, 0) + number(c, 1) * to.x + number(c, 2) * to.y + number(c, 3) * to.z, 0.3 * number(c, 0)); };
+  const auto seen = [&](std::size_t c) {
+    const double comes = number(c, 0) + number(c, 1) * to.x + number(c, 2) * to.y + number(c, 3) * to.z;
+    return first ? std::max(comes, 0.3 * number(c, 0)) : std::min(std::max(comes, 0.0), 2 * std::max(number(c, 0) + number(c, 3), 0.0));
+  };
   expect_code(one_code(w), {seen(0), seen(1), seen(2)}, "in a mirror", 0.05);
   w.bodies.push_back(pane(0.6, {}, 1));
-  expect_code(one_code(w), Vec{seen(0), seen(1), seen(2)} * (0.6 / v.z / 2.4), "under the lid", 0.05);
+  expect_everywhere(w, Vec{seen(0), seen(1), seen(2)} * (0.6 / v.z / 2.4) * (first ? 1 : std::min(kept(0.6).first / 0.4, 1.0)), "under the lid", 0.05);
+  w.bodies.back() = pane(0.05, {}, 1);
+  expect_everywhere(w, Vec{seen(0), seen(1), seen(2)} * (0.05 / v.z / 2.4) * (first ? 1 : std::min(kept(0.05).first / 0.4, 1.0)), "under the near lid", 0.05);
+  }
+  // To a rougher one less than twice, by its width: from below its horizon much comes, and it has (2 - alpha) of what its normal has.
+  Fill::Sent slanting{};
+  for (auto& c : slanting) c = {0.5, 3, 0, -0.4, 0};
+  EXPECT_NEAR(Fill::along(slanting, {0.8, 0, 0.6}, {0, 0, 1}, 0.25).x, 1.75 * 0.1, 1e-12);
+  EXPECT_NEAR(Fill::along(slanting, {-0.8, 0, 0.6}, {0, 0, 1}, 0.25).x, 0, 1e-12);
+  // What comes from all round alike is as a sky of it, to a coat and to a cloth as well.
+  for (const double metal : {0.0, 1.0}) {
+    World w;
+    Body b = floor_of({{0.6, 0.3, 0.2}, metal, 0.5});
+    b.coat = 0.7, b.coat_roughness = 0.3, b.sheen = {0.5, 0.4, 0.3}, b.sheen_roughness = 0.4;
+    w.bodies = {b}, w.camera = looking(slanted(50), 1e-6);
+    const Vec all{0.3, 0.2, 0.4};
+    Fill::Sent sent{};
+    sent[0][0] = all.x, sent[1][0] = all.y, sent[2][0] = all.z;
+    const auto light = [&](const World& w) {
+      const Picture q = draw(Stage(w, kThreads), Look("none", ""), {.width = 12, .height = 12, .tolerance = 0.05, .threads = kThreads});
+      Vec mean;
+      for (std::size_t k = 0; k < 144; ++k) mean += Vec{double(q.radiance[k * 3]), double(q.radiance[k * 3 + 1]), double(q.radiance[k * 3 + 2])} / 144;
+      return mean;
+    };
+    w.sky = {all, all, all};
+    const Vec by_sky = light(w);
+    w.sky = {}, w.fill.places = {{{}, 1, sent}};
+    const Vec by_places = light(w);
+    for (int c = 0; c < 3; ++c) EXPECT_NEAR(by_places[c], by_sky[c], 2e-3 * by_sky[c]) << "metalness " << metal;
+  }
   // Where no place reaches all of them count, by another fall.
   Fill far;
   far.places = {{{100, 0, 0}, 1, near}, {{0, 0, 300}, 2, off}};

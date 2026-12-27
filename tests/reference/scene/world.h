@@ -270,14 +270,19 @@ struct Fill {
     Sent sent{};
   };
   std::vector<Place> places;
-  /// What an even surface gets of it, by the page for the 52nd; or by the one for the 53rd, which gives never more than would arrive with all
-  /// of it open, and may give nothing.
-  enum class Rule : std::uint8_t { Of52, Of53 } rule = Rule::Of52;
+  /// How much of it a surface gets: by the page as it was until 27 December 2026 (`measured-1`), or as it is since (`measured-2`), by which a
+  /// surface never gets more than would arrive with all of it open, and may get nothing.
+  enum class Rule : std::uint8_t { First, Second } rule = Rule::Second;
   bool some() const { return largest(radiance) > 0 || !places.empty(); }
   /// The places' numbers at a point, the nearer ones' most.
   Sent sent(const Vec& at) const;
-  /// What of them comes along the way `to`, to what mirrors.
+  /// What of them comes along the way `to`, to what mirrors: at least 0.3 of what comes from all round alike, as the first rule has it of all
+  /// and the second of threads and mists.
   static Vec along(const Sent& sent, const Vec& to);
+  /// By the second rule, to a lobe of the width `alpha` about the normal `n`.
+  static Vec along(const Sent& sent, const Vec& to, const Vec& n, double alpha);
+  /// And the share of that by how much of even light arrives there at all.
+  static double opened(double open) { return std::clamp(open / 0.4, 0.0, 1.0); }
   /// What an even surface of the colour `color` gets of both, times 1 / its colour: `open` of even light arrives there, and
   /// from about `toward`; `normal` is the surface's.
   Vec even(const Sent* sent, double open, const Vec& toward, const Vec& normal, const Vec& color) const;
@@ -499,7 +504,12 @@ class Stage {
   };
   Around around(const Spot& spot, const Vec& way) const;
   /// What a surface's even part gets of the fill and of what surfaces send on.
-  Vec filled(const Spot& s, std::uint64_t seed) const;
+  struct Filled {
+    Vec even;             // in the place of a radiance from all round
+    Vec stated;           // of that what isn't sent on by surfaces, where a cloth asks
+    Vec opened{1, 1, 1};  // Fill::opened, for what mirrors
+  };
+  Filled filled(const Spot& s, std::uint64_t seed) const;
   bool own_grain(const Spot& spot, const Vec& way, const Meeting& meeting) const;
   /// Calls `met(Meeting, reach)` for all that a ray meets of every body, as Tree::walk does, with the body's place among
   /// the world's bodies; and for the faces of those that are cut.
