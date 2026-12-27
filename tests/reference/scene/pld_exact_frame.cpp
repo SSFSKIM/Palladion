@@ -21,6 +21,7 @@
 #include "palladion/reference/flat_frame.h"
 #include "palladion/reference/image.h"
 #include "palladion/reference/picture.h"
+#include "palladion/reference/scene_picture.h"
 
 using namespace palladion;
 using namespace palladion::reference;
@@ -377,6 +378,7 @@ int run(int argc, char** argv) {
   const eval::SceneEvaluator* evaluator = package->evaluator(said);
   if (!evaluator) refuse_with(said);
   const scene::ShaderPaints paints(ask.threads);
+  const reference::Views views(package);
   if (frame >= evaluator->duration()) throw std::invalid_argument("the scene has " + std::to_string(evaluator->duration()) + " frames");
 
   if (crop[2] && (crop[0] < 0 || crop[1] < 0 || crop[0] + crop[2] > ask.width || crop[1] + crop[3] > ask.height))

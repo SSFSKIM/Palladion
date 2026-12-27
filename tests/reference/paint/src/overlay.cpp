@@ -87,6 +87,10 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
     for (std::size_t q = 0; q < 4; ++q)
       if (std::isnan(out.error[p * 4 + q])) out.error[p * 4 + q] = 255;
   }
+  for (const Draw& d : m.picture.draws)  // what may be off in a view is off here at most
+    if (d.paint.seen)
+      for (std::size_t p = 0; p < pixels; ++p)
+        for (std::size_t q = 0; q < 3; ++q) out.error[p * 4 + q] += d.paint.seen->error[p];
   return out;
 }
 

@@ -14,6 +14,10 @@
 #include <tuple>
 #include <vector>
 
+namespace palladion::eval {
+class OpenedPackage;
+}
+
 namespace palladion::reference {
 
 struct P2 {
@@ -108,8 +112,25 @@ class PaintCode {
   virtual Rgba at(P2 place, P2 right, P2 down, const std::array<double, 4>& box) const = 0;
 };
 
+/// A view: a frame of the scene `scene`, laid down by `laid` from its units, y up from its middle, to this picture's pixels, SVG
+/// order; its frame is `size` units.
+struct View {
+  std::shared_ptr<const eval::OpenedPackage> scene;
+  std::int64_t frame = 0;
+  std::array<double, 6> laid{1, 0, 0, 1, 0, 0};
+  std::array<double, 2> size{};
+  bool operator==(const View&) const = default;
+};
+/// What is seen in a view (flat_frame.h show_views): a colour for each of the picture's pixels that asks for one, encoded, and
+/// how far it may be off, in codes.
+struct Seen {
+  int width = 0, height = 0;
+  std::vector<double> rgb;   // three a pixel
+  std::vector<float> error;  // the largest of a pixel's three; 0 where nothing asks
+};
+
 struct Paint {
-  enum class Kind : std::uint8_t { Solid, Linear, Radial, Soft, Image, Field, Form, Code };
+  enum class Kind : std::uint8_t { Solid, Linear, Radial, Soft, Image, Field, Form, Code, View };
   enum class Spread : std::uint8_t { Pad, Reflect, Repeat };
   enum class Space : std::uint8_t { Encoded, Linear, OkLab };
   struct Stop {
@@ -228,6 +249,9 @@ struct Paint {
   bool pixelated = false, pointwise = false;
   // A Code: `to_gradient` gives the shape's own coordinates, in which its box is.
   std::shared_ptr<const PaintCode> code;
+  // A View, one colour for each of the picture's own pixels: what it shows, and once that has been drawn what is seen.
+  std::shared_ptr<const reference::View> view;
+  std::shared_ptr<const Seen> seen;
   std::array<double, 4> box{};
   std::array<Spread, 2> wrap{};   // past its ends along a row, and along a column
   bool operator==(const Paint& o) const;
@@ -323,7 +347,7 @@ inline bool Paint::operator==(const Paint& o) const {
     return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from_rest, p.to_image, p.from, p.to, p.sigma, p.fade, p.bright, p.grain,
                     p.tinted, p.inverse, p.pixelated, p.pointwise, p.wrap, p.code, p.box);
   };
-  return rest(*this) == rest(o) && alike(source, o.source) && alike(net, o.net) && alike(image, o.image) && alike(field, o.field) && alike(form, o.form) && alike(base, o.base);
+  return rest(*this) == rest(o) && alike(source, o.source) && alike(net, o.net) && alike(image, o.image) && alike(field, o.field) && alike(form, o.form) && alike(base, o.base) && alike(view, o.view);
 }
 
 }  // namespace palladion::reference

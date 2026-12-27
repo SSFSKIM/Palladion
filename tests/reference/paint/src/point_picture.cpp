@@ -1042,6 +1042,11 @@ Straight drawn_by(const Paint& g, P2 p, const std::function<double()>* random, b
   if (g.kind == Paint::Kind::Image) return straight(g, imaged(g, to_own(g, once && !g.pixelated ? centre_of(p) : p), p, random, pixels));
   if (g.kind == Paint::Kind::Field) return fielded(g, p, once);
   if (g.kind == Paint::Kind::Form) return formed(g, p, random, pixels, draws);
+  if (g.kind == Paint::Kind::View) {  // drawn before: what is judged is where it shows and what lies on it
+    if (!g.seen || !pixels) throw Refused("a view in what isn't the frame's own pixels");
+    const std::size_t at = 3 * (std::size_t(p.y) * std::size_t(g.seen->width) + std::size_t(p.x));
+    return {{g.seen->rgb[at], g.seen->rgb[at + 1], g.seen->rgb[at + 2]}, clip(g.fade)};
+  }
   if (g.kind == Paint::Kind::Code) return straight(g, g.code->at(through(g.to_gradient, p), {g.to_gradient[0], g.to_gradient[1]}, {g.to_gradient[2], g.to_gradient[3]}, g.box));
   return colour(g, p);
 }

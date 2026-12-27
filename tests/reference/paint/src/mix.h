@@ -30,7 +30,8 @@ class Shader {
   /// Whether it is seen that it paints nothing in the rectangle from `lo` to `hi`.
   bool nothing(P2 lo, P2 hi) const;
   /// Whether all of a frame's pixel has one colour, that at its centre, but for a soft edge, which `edged` puts to it.
-  bool by_pixel() const { return draw_->paint.kind == Paint::Kind::Image && !draw_->paint.pixelated && !draw_->paint.pointwise; }
+  bool by_pixel() const { return view() || (draw_->paint.kind == Paint::Kind::Image && !draw_->paint.pixelated && !draw_->paint.pointwise); }
+  bool view() const { return draw_->paint.kind == Paint::Kind::View; }
   bool known(P2 centre) const;  // that colour
   Rgba of_pixel(double i, double j, int level) const;
   bool has_edge() const { return edge_ != nullptr; }
