@@ -74,6 +74,14 @@ def so_far(h) -> Way:
     return way
 
 
+def _known(h) -> Way | None:
+    """`so_far(h)`, None where that isn't known: turned by so much more, it stays unknown."""
+    try:
+        return so_far(h)
+    except NotImplementedError:
+        return None
+
+
 def note(h, L) -> None:
     """An edit has mapped `h` and all it holds by `L`. A mirror, as of `flip`, is no turn of a drawing: that is turned the other way
     from then on, and stays mirrored."""
@@ -95,10 +103,10 @@ def note(h, L) -> None:
         if code.co_name == "__init__" and code.co_argcount:
             made.add(id(frame.f_locals.get(code.co_varnames[0])))
         frame = frame.f_back
-    had = [(m, so_far(m)) for i, m in family.items() if i not in made and (
+    had = [(m, _known(m)) for i, m in family.items() if i not in made and (
         "_turn" in m.__dict__ or (o := owner_of(m)) is None or id(o) not in family)]
     for m, way in had:
-        if (now := _after(m, way, L, plane)) is not way:
+        if way is not None and (now := _after(m, way, L, plane)) is not way:
             m._turn = now
 
 

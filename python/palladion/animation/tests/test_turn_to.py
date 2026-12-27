@@ -189,6 +189,20 @@ def test_a_copy_made_after_a_play_is_turned_as_that_left_it() -> None:
     np.testing.assert_allclose(ways(a.copy().turn_to(0)), [(2, 0, 0), (0, 1, 0)], atol=1e-9)
 
 
+def test_a_copy_whose_turn_is_not_known_is_turned_by_an_angle_all_the_same() -> None:
+    s = P.Scene(fps=10)
+    g = P.VGroup(corner(), corner().shift(3 * P.RIGHT))
+    s.add(g)
+    s.play(g[0].animate.rotate(1), g[1].animate.rotate(2))
+    c = g.copy()
+    was = c[0].get_vertices()
+    c.rotate(.3).flip().rotate(.3)
+    assert not np.allclose(c[0].get_vertices(), was)
+    c[0].rotate(.2)
+    with pytest.raises(NotImplementedError, match=r"`rotate\(angle\)`"):
+        c.turn_to(0)
+
+
 # -- always ---------------------------------------------------------------------------------------------
 def test_always_goes_by_a_value_from_the_line_on(pld_ir, tmp_path) -> None:
     s = P.Scene(fps=10)
