@@ -12,17 +12,17 @@ from importlib.metadata import version
 
 import numpy as np
 
-from ... import bodies
+from ... import bodies, standin_figures
 from .. import Job, NotMade, bones, figure, thing, thin
 from ..clean import places
 from ..glb import Glb, Unread
-from . import detect, head, marks, paint, plain, whole, within
-from .surface import OURS, Surface, normals, outside, read
+from . import detect, head, marks, paint, plain, wears, whole, within
+from .surface import OURS, Surface, combed, lab, normals, outside, read
 
 #: How the triangles are shared out, in thousandths; what lies in a face is small, and its edges show.
-SHARES = {"body": 455, "head": 215, "face": 240, "teeth": 60, "tongue": 8}
+SHARES = {"body": 455, "head": 215, "face": 240, "teeth": 60, "tongue": 8, "glasses": 30}
 CLEAR = ("left cornea", "right cornea")
-ROUGH = {"face": .52, "head": .62, "teeth": .28, "tongue": .35, "lashes": .7, "eye": .22, "cornea": .1}
+ROUGH = {"face": .52, "head": .62, "teeth": .28, "tongue": .35, "lashes": .7, "eye": .22, "cornea": .1, "glasses": .35}
 
 
 def make(job: Job) -> dict:
@@ -39,8 +39,9 @@ def make(job: Job) -> dict:
         g = Glb.read(job.input("mesh"))
         if not g.doc.get("skins"):
             raise NotMade("the mesh has no bones: a person comes from a skeleton step")
-        thing.placed(g, job.form, ask)
-        body, tree = _body(g)
+        figure._stood(g, _alone(job.form), ask, "person")
+        origin = np.array(standin_figures.origin(job.form))
+        body, tree = _body(g, origin)
     except Unread as e:
         raise NotMade(f"the mesh {e}") from None
     except bones.NotFound as e:
@@ -62,17 +63,18 @@ def make(job: Job) -> dict:
     go = lambda x: k * x @ r.T + t  # noqa: E731
     close, its = replace(close, points=go(close.points)), its.moved(go, lambda y: (y - t) @ r / k)
 
-    face = plain.Face()
-    h = head.headed(face, close, its, log, None if shown is None else paint.Shown(its, *shown))
-    inside = within.filled_in(face, h, pictures["near_picture"], log)
-    tone, at = head.Skin(close, its), dict(zip(tree.names, tree.places))
-    cut, far, far_body = whole.neck(close, body, its, at.get("neck", at["head"] - (0, 0, .5 * its.wide)), at["head"], tone.of, log)
+    h, inside, frame = faced(close, its, shown, log)
+    tone, at = head.Skin(h.whole, its), dict(zip(tree.names, tree.places))
+    cut, far, far_body = whole.neck(h.whole, body, its, at.get("neck", at["head"] - (0, 0, .5 * its.wide)), at["head"], tone.of, log)
     top = tree.names.index("head")
-    h.face.bones = np.eye(len(tree.names))[np.full(len(h.face.points), top)]
     (skin, rest), body = whole.joined([h.face, h.rest], body, its, cut, far, far_body, top, log)
 
     rest = outside(rest, skin)
-    parts = {"body": outside(body), "head": rest, "face": skin, **inside.meshes}
+    ear = np.min([np.abs(rest.points - its.at[i]).max(1) for i in (234, 454)], 0) < .45 * its.wide
+    rest = combed(rest, its.wide, ~ear | (tone.of(lab(rest.colours)) < .5))
+    parts = {"body": _dull(outside(body), tone), "head": _dull(rest, tone), "face": skin, **inside.meshes}
+    if frame is not None:
+        parts["glasses"] = frame
     for side, ball in zip(plain.SIDES, inside.balls):
         name = f"{side}Eye"
         if name not in tree.names:
@@ -91,13 +93,45 @@ def make(job: Job) -> dict:
                 i = tree.names.index(name)
                 wide[:, top], wide[:, i] = wide[:, top] + wide[:, i], 0
         s.bones = wide
-    g = _file(parts, tree, job.form, log)
+    # Hair that was made twice isn't as high both times; the form is right for the whole.
+    tall = [f(f(s.points[:, 2]) for s in parts.values()) for f in (max, min)]
+    k = float(job.form["extent"][2]) / (tall[0] - tall[1]) if "z" in job.form["exact"] or job.form["exact"] == "room" else 1.0
+    if abs(k - 1) < .08:
+        low = tall[1]
+        by = lambda x: (x - origin - (0, 0, low)) * k + origin  # noqa: E731
+        parts = {n: replace(s, points=by(s.points), shapes={m: d * k for m, d in s.shapes.items()}) for n, s in parts.items()}
+        tree.places, its = by(tree.places), its.moved(by, its.back)
+        inside.balls = [replace(b, middle=by(b.middle), size=b.size * k) for b in inside.balls]
+    g = _file(parts, tree, job.form, origin, log)
     (job.out / "figure.glb").write_bytes(g.bytes())
     card = _card(h, inside, its, body, cut)
     (job.out / "card.toml").write_text(bodies.toml(card, "Measured on this person: a line in metres is where it is at rest, x to its left, y behind it, z up."))
     return {"main": "figure.glb",
             "files": [{"path": "figure.glb", "role": "model", "media_type": "model/gltf-binary"}, {"path": "card.toml", "role": "card", "media_type": "application/toml"}],
             "tools": {**thing.tools(), "ai-edge-litert": version("ai-edge-litert"), "marks": "sha256:" + detect.FILES["face"].sha256, "face": "; ".join(said)}}
+
+
+def faced(close: Surface, its: marks.Marks, shown: tuple | None, log) -> tuple[head.Head, within.Within, Surface | None]:
+    """A generated head with a face that acts, what lies inside that, and its glasses. ``shown``: the picture that it was made from, and the marks there."""
+    face, frame, picture = plain.Face(), None, None if shown is None else shown[0]
+    worn = wears.glasses(close, its, head.Skin(close, its).much, log)
+    shown = None if shown is None else paint.Shown(its, *shown, None if worn is None else worn.which)
+    if worn is not None:
+        frame = worn.frame if shown is None else wears.coloured(worn.frame, paint.worn(worn.as_made, shown, over=True), head.Skin(close, its).tone)
+        close = wears.off(close, worn.which, its)
+    close = close if shown is None else paint.worn(close, shown, log)
+    h = head.headed(face, close, its, log, shown, frame)
+    return h, within.filled_in(face, h, picture, log), frame
+
+
+def _dull(s: Surface, tone: head.Skin) -> Surface:
+    """A generator that knows nothing of how rough things are says the same of all, and cloth shines like leather: then skin is as skin is, and the rest dull."""
+    rough = s.pictures.get("rough")
+    if rough is not None and np.ptp(np.percentile(rough, (3, 97))) > 20:
+        return s
+    im = s.pictures["colour"]
+    skin = np.concatenate([tone.of(lab(rows / 255)) for rows in np.array_split(im, 16)])
+    return replace(s, pictures={**s.pictures, "rough": np.round(255 * (.88 - .34 * skin)).astype("u1")})
 
 
 def _as_figure(job: Job, why: str) -> dict:
@@ -114,11 +148,17 @@ def _picture(job: Job, role: str) -> np.ndarray | None:
         return np.asarray(im.convert("RGB"))
 
 
-def _body(g: Glb) -> tuple[Surface, bones.Named]:
+def _alone(form) -> dict:
+    """The form without its places, standing on the ground, whose middle a person's stand-in has its origin about."""
+    parts = [p for p in form["parts"] if "box" not in p or p["box"][0] != p["box"][1]]
+    return {**form, "parts": parts or [{"name": "body"}], "origin": "ground" if form["origin"].startswith("part:") else form["origin"]}
+
+
+def _body(g: Glb, origin: np.ndarray) -> tuple[Surface, bones.Named]:
     """The body as one skin on bones that have names, its hips over the origin."""
     pieces, tree, called = figure._read(g)
     its = bones.person(tree, called)
-    aside = its.places[its.names.index("hips")] * (1, 1, 0)
+    aside = its.places[its.names.index("hips")] * (1, 1, 0) + origin
     its.places = its.places - aside
     pieces = [p._replace(points=p.points - aside) for p in pieces]
     figure._tidied(its, pieces, "person")
@@ -158,7 +198,7 @@ def _about(body: Surface, tree: bones.Named) -> tuple:
 
 
 # -- the file ---------------------------------------------------------------------------------------------------------------
-def _file(parts: dict[str, Surface], its: bones.Named, form, log) -> Glb:
+def _file(parts: dict[str, Surface], its: bones.Named, form, origin: np.ndarray, log) -> Glb:
     """The parts as one file: each thinned to its share, laid flat anew and painted from itself as it was."""
     most, size = form["limits"]["triangles"], form["limits"]["picture"]
     nodes = [{"name": n, "translation": [round(float(v), 6) + 0.0 for v in OURS.T @ (its.places[i] - (its.places[p] if p >= 0 else 0))]} for i, (n, p) in enumerate(zip(its.names, its.parents))]
@@ -175,7 +215,8 @@ def _file(parts: dict[str, Surface], its: bones.Named, form, log) -> Glb:
     left = max(most - fixed, 0)
     if left < 4000:
         raise NotMade(f"{most} triangles are too few for a person with a face that acts: {fixed + 4000} at least, or ask for limits= of 60000")
-    wants, count = {n: SHARES[n] * left // sum(SHARES.values()) for n in SHARES}, 0
+    shares = {n: v for n, v in SHARES.items() if n in parts}
+    wants, count = {n: v * left // sum(shares.values()) for n, v in shares.items()}, 0
     for n, s in parts.items():
         first = _placed(g, n, s)
         p = next(q for q in thin.pieces(g) if q.drawn.primitive is g.doc["meshes"][-1]["primitives"][0])
@@ -193,7 +234,7 @@ def _file(parts: dict[str, Surface], its: bones.Named, form, log) -> Glb:
     for p in form["parts"]:
         if "box" in p and p["box"][0] == p["box"][1]:  # a place with a name
             roots.append(len(g.doc["nodes"]))
-            g.doc["nodes"].append({"name": p["name"], "translation": [round(float(v), 6) + 0.0 for v in OURS.T @ np.array([float(v) for v in p["box"][0]])]})
+            g.doc["nodes"].append({"name": p["name"], "translation": [round(float(v), 6) + 0.0 for v in OURS.T @ (np.array([float(v) for v in p["box"][0]]) - origin)]})
     g.doc["extensionsUsed"] = [*g.doc.get("extensionsUsed", ()), "VRMC_vrm"]
     g.doc["extensions"] = {**g.doc.get("extensions", {}), "VRMC_vrm": {
         "specVersion": "1.0", "meta": {"name": form["parts"][0]["name"], "version": "1", "authors": ["generated"], "licenseUrl": "https://vrm.dev/licenses/1.0/"},

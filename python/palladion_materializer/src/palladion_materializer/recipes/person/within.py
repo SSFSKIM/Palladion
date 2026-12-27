@@ -15,16 +15,16 @@ from .plain import IRIS, LIDS, SIDES
 from .surface import Near, Surface, lab, normals, rgb, step
 
 WHITE = np.array([.90, .865, .835])
-PUPIL = .36  # of the iris
 
 
 @dataclass
 class Ball:
-    """An eye: where its middle is, its size, how far its iris reaches as an angle from there, the colours of its iris and its white."""
+    """An eye: where its middle is, its size, how far its iris reaches as an angle from there and the pupil in it, the colours of its iris and its white."""
 
     middle: np.ndarray
     size: float
     iris: float
+    pupil: float
     colour: np.ndarray
     white: np.ndarray
 
@@ -47,21 +47,19 @@ def filled_in(face: plain.Face, head: Head, picture: np.ndarray | None, log=lamb
 
 # -- eyes -----------------------------------------------------------------------------------------------------------------
 def balls(face: plain.Face, head: Head, picture: np.ndarray | None, log) -> list[Ball]:
-    room, v = head.room, head.marks.view
+    room, v, looks = head.room, head.marks.view, head.room.looks
     seen = None if picture is None else detect.face(picture)
     if seen is None:
         picture, seen = v.picture(0), np.c_[head.marks.pixels, np.zeros(478)]
     marks, out = seen[:, :2], []
+    y, x = np.mgrid[:picture.shape[0], :picture.shape[1]] + .5
     for k, side in enumerate(SIDES):
-        e, its = face.eyes[k], room.eyes[k]
-        ends, iris = marks[[LIDS[side][0][0], LIDS[side][0][-1]]], marks[list(IRIS[side])]
-        r = float(np.median(np.linalg.norm(iris[1:] - iris[0], axis=1)))
-        mine = its.size * np.hypot(*(room.plain.marks_of([LIDS[side][0][0]]) - room.plain.marks_of([LIDS[side][0][-1]]))[0, [0, 2]])
-        angle = float(np.arcsin(np.clip(r / np.linalg.norm(ends[0] - ends[1]) * mine / (its.size * e.r), .36, .88)))
-        y, x = np.mgrid[:picture.shape[0], :picture.shape[1]] + .5
-        q, low = np.hypot(x - iris[0, 0], y - iris[0, 1]) / r, y - iris[0, 1]
+        its, e = room.eyes[k], face.eyes[k]
+        ends, ring = marks[[LIDS[side][0][0], LIDS[side][0][-1]]], marks[list(IRIS[side])]
+        at, r = (looks[k].at, looks[k].r) if looks else (ring[0], float(np.median(np.linalg.norm(ring[1:] - ring[0], axis=1))))
+        q, low = np.hypot(x - at[0], y - at[1]) / r, y - at[1]
         some = lab(picture[(q > .5) & (q < .85) & (low > -.2 * r)] / 255)
-        c = np.array([30., 5, 8]) if len(some) < 12 else np.median(some[(some[:, 0] <= np.percentile(some[:, 0], 75)) & (some[:, 0] >= np.percentile(some[:, 0], 8))], 0)
+        c = looks[k].colour if looks else np.array([30., 5, 8]) if len(some) < 12 else np.median(some[(some[:, 0] <= np.percentile(some[:, 0], 75)) & (some[:, 0] >= np.percentile(some[:, 0], 8))], 0)
         c = np.array([np.clip(c[0], 17, 62), *(c[1:] * min(1.0, 34 / max(np.hypot(*c[1:]), 1e-6)))])
         beside = np.abs((np.c_[x.ravel(), y.ravel()] - ends[0]) @ (ends[1] - ends[0]) / ((ends[1] - ends[0]) ** 2).sum() - .5).reshape(q.shape)
         bright = lab(picture[(q > 1.12) & (beside < .4) & (np.abs(low) < .45 * r)] / 255)
@@ -70,12 +68,12 @@ def balls(face: plain.Face, head: Head, picture: np.ndarray | None, log) -> list
             bright = np.median(bright[bright[:, 0] >= np.percentile(bright[:, 0], 60)], 0)
             if np.hypot(*bright[1:]) < 16:
                 white = np.array([np.clip(bright[0] + 8, 76, 91), *(.6 * white[1:] + .4 * bright[1:])])
-        out.append(Ball(room.there(its.middle), room.size * its.size * e.r, angle, c, white))
+        out.append(Ball(room.there(its.middle), room.size * its.size * e.r, its.iris, its.pupil, c, white))
     mean = lambda name: np.mean([getattr(b, name) for b in out], axis=0)  # noqa: E731
     if np.linalg.norm(out[0].colour - out[1].colour) < 14:  # else they are of two colours
         out = [replace(b, colour=mean("colour")) for b in out]
-    out = [replace(b, iris=float(mean("iris")), white=mean("white")) for b in out]
-    log(f"its iris is {np.degrees(out[0].iris):.0f} degrees wide each way, of colour {(rgb(out[0].colour) * 255).round().astype(int).tolist()}")
+    out = [replace(b, iris=float(mean("iris")), pupil=float(mean("pupil")), white=mean("white")) for b in out]
+    log(f"its iris is {np.degrees(out[0].iris):.0f} degrees wide each way, of colour {(rgb(out[0].colour) * 255).round().astype(int).tolist()}, the pupil {out[0].pupil:.2f} of it")
     return out
 
 
@@ -118,10 +116,10 @@ def iris_picture(b: Ball, k: int, size: int = 768) -> np.ndarray:
     rng = np.random.default_rng(3)
     ways = sum(w * np.sin(a * n + p + 3 * q * s) for n, w, p, s in zip(rng.integers(20, 130, 14), rng.uniform(.4, 1, 14), rng.uniform(0, 7, 14), rng.uniform(-1, 1, 14))) / 14
     c, white = rgb(b.colour), rgb(b.white)
-    inner = np.clip((q - PUPIL) / (1 - PUPIL), 0, 1)
+    inner = np.clip((q - b.pupil) / (1 - b.pupil), 0, 1)
     iris = c * (.80 + .55 * np.clip(1 - 1.4 * inner, 0, 1) + .42 * ways)[..., None] + np.array([.14, .09, .03]) * np.clip(1 - np.abs(inner - .12) / .16, 0, 1)[..., None] * .5
     iris = iris * (1 - .55 * np.clip((q - .82) / .16, 0, 1) ** 1.5)[..., None]
-    hole = step(q, PUPIL * .94, PUPIL * 1.05)[..., None]
+    hole = step(q, b.pupil * .94, b.pupil * 1.05)[..., None]
     iris = iris * hole + .012 * (1 - hole)
     turn = np.where(q < 1, q * b.iris, b.iris + (q - 1) * (2.0 - b.iris) / .96)  # how far from the middle of the look, up and aside
     high, side = turn * np.sin(a), turn * np.cos(a)
@@ -143,7 +141,7 @@ def lashes(face: plain.Face, head: Head, eyes: list[Ball], log, upper: int = 84,
     along = np.linspace(0, 1, 4)
     for e, its, b in zip(face.eyes, room.eyes, eyes):
         a, u, f = (room.turn @ its.turn @ v for v in (e.a, e.u, e.f))
-        for many, sign, long in ((upper, 1, .46), (lower, -1, .24)):
+        for many, sign, long in ((upper, 1, .40), (lower, -1, .22)):
             t = np.linspace(.03, .92, many) + rng.normal(size=many) * .003  # from the outer corner to the inner one
             two, much = e.lip(face, t, sign > 0)
             at_root = lambda v: (v[two] * much[..., None]).sum(1)  # noqa: B023, E731

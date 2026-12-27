@@ -86,13 +86,14 @@ def neck(head: Surface, body: Surface, marks: Marks, at: np.ndarray, up: np.ndar
     cost = np.where(np.isfinite(off), 14 * np.minimum(off, .3) + np.minimum(np.linalg.norm((ca - cb) * (.6, 1, 1), axis=2), 60) / 40, 8)
     for far, c in out:  # a border of cloth and skin, a fold: beside it, not along it
         cost += np.minimum(np.linalg.norm(np.gradient(c, axis=1), axis=2), 20) / 30 + np.nan_to_num(np.minimum(np.abs(np.gradient(far, axis=1)) / wide * 12, 1.5), nan=1.5)
-    cost += .5 * (1 - np.minimum(skin(ca), skin(cb)))
-    # Under the jaw all round, with some room, and as high as that at the back.
+    cost += 2.2 * (1 - np.minimum(skin(ca), skin(cb)))  # a neck is alike in both, a collar never
+    # Under the jaw, with some room; behind its corners as high as the ears.
     v = (marks.at[JAW] - at) @ axes.T
     jaw_way, jaw = np.arctan2(v[:, 0], v[:, 1]), np.arcsin(v[:, 2] / np.linalg.norm(v, axis=1))
     o = np.argsort(np.abs(np.abs(jaw_way) - np.pi))
     apart = lambda x: np.pi - np.abs(x)  # noqa: E731 - from straight ahead
-    top = np.interp(apart(way), apart(jaw_way)[o], np.minimum.accumulate(jaw[o])) - np.radians(9)
+    ahead, jaw = apart(jaw_way)[o], np.sort(jaw)
+    top = np.interp(apart(way), ahead, jaw) - np.radians(9) + np.radians(34) * step(apart(way) - ahead.max(), 0, np.radians(45))
     cost += 6 * step((h - top[:, None]) / np.radians(6), 0, 1) + 1.2 * step((high[0] + np.radians(12) - h) / np.radians(12), 0, 1)
     line = high[_round(cost)]
     for _ in range(4):
@@ -157,19 +158,24 @@ def joined(parts: list[Surface], body: Surface, marks: Marks, cut: Cut, far: np.
     whole = Near(body.points, body.faces)
     face, *others = parts
     out = []
+    held = lambda s, up: {n: d * step(up / wide, 0, .13)[:, None] for n, d in s.shapes.items()}  # noqa: E731 - nothing moves where the body begins
+    face, up = met(face, far, 0)
+    k = step(up / wide, 0, .13)[:, None]
+    face = replace(face, shapes=held(face, up), bones=whole.at(body.bones, whole(face.points, among=6)) * (1 - k))
+    face.bones[:, head_bone] += k[:, 0]
     beside = Near(face.points, face.faces)
     for s in others:
         # Its bones are the body's there, and beside the face the head's alone.
         some = whole.at(body.bones, whole(s.points, among=6))
         x = np.linalg.norm(beside.at(face.points, beside(s.points)) - s.points, axis=1) / wide
         k = 1 - step(x, .02, .34)
-        k = np.maximum(k, step((s.points[:, 2] - marks.at[152, 2]) / wide, .15, .6))
+        k = np.maximum(k, step((s.points[:, 2] - marks.at[152, 2]) / wide, .15, .6)) * step(cut.over(s.points) / wide, 0, .13)
         s = replace(s, bones=some * (1 - k)[:, None])
         s.bones[:, head_bone] += k
         up = cut.over(s.points)
         s, _ = finer(s, np.abs(up) < .06 * wide, .025 * wide)
         s, up = met(s, far, .003)
-        s = replace(s, shapes={n: d * step(up / wide, .02, .30)[:, None] for n, d in s.shapes.items()})
+        s = replace(s, shapes=held(s, up))
         out.append(s)
     b, _ = finer(body, (np.abs(cut.over(body.points)) < .06 * wide) & (np.linalg.norm(body.points - cut.middle, axis=1) < 2.4 * wide), .025 * wide)
     b, up_b = met(b, far_body, 0)
@@ -177,7 +183,7 @@ def joined(parts: list[Surface], body: Surface, marks: Marks, cut: Cut, far: np.
     ends = Near(b.points, b.faces[(np.abs(up_b) < 2 * band)[b.faces].any(1)])
     rest, starts = out[0], Near(out[0].points, out[0].faces)
     led = lambda up: .5 * (1 - step(np.abs(up) / band))  # noqa: E731
-    out = [led_into(s, led(cut.over(s.points)), ends, replace(b, faces=ends.faces, uv=b.uv[(np.abs(up_b) < 2 * band)[b.faces].any(1)])) for s in out]
+    face, *out = [led_into(s, led(cut.over(s.points)), ends, replace(b, faces=ends.faces, uv=b.uv[(np.abs(up_b) < 2 * band)[b.faces].any(1)])) for s in (face, *out)]
     b = led_into(b, led(up_b) * (np.linalg.norm(b.points - cut.middle, axis=1) < 2.4 * wide), starts, rest)
     kept = []
     for s in out:

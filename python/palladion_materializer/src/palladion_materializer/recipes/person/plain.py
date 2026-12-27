@@ -189,8 +189,8 @@ class Lids:
         """Points kept out of the ball, ``least`` of its size from its middle."""
         v = x - self.c
         d = np.sqrt(dot(v, v))
-        go = (d < least * self.r) & (v @ self.f > -.2 * self.r)
-        return np.where(go[:, None], self.c + v * (least * self.r / np.maximum(d, 1e-9))[:, None], x)
+        least = least * self.r * step((v @ self.f) / self.r, -.9, -.2)  # less and less behind it, or the skin beside an eye folds
+        return self.c + v * np.maximum(least / np.maximum(d, 1e-9), 1)[:, None]
 
 
 class Face:

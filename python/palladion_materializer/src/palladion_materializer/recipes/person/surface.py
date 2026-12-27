@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from ..bake import _nearest_on, opened
-from ..clean import cleaned, places
+from ..clean import cleaned, groups, places
 from ..glb import Glb, textures
 from ..rays import Rays, across, dot, in_parts, unit
 
@@ -288,6 +288,50 @@ def outside(s: Surface, *others: Surface, ways: int = 72) -> Surface:
     for _ in range(3):
         point[s.faces[point[s.faces].any(1)]] = True
     return s.only(point[s.faces].any(1))
+
+
+def tubes(s: Surface, wide: float, may: np.ndarray, thick: float) -> tuple[np.ndarray, np.ndarray]:
+    """The triangles of what is thinner than ``thick`` of a face's width: hairs, the frame of glasses, a brim; and which of these hang together, as a number
+    for each point. ``may``: the points that are asked about."""
+    n, at = unit(across(s.points, s.faces)), s.points[s.faces].mean(1)
+    thin = (Rays(s.points, s.faces).cast(at - n * 1e-4 * wide, -n).far < thick * wide) & may[s.faces].all(1)
+    a, b = np.repeat(np.arange(len(s.faces)), 3), s.faces.ravel()
+    count = np.maximum(np.bincount(b, minlength=len(s.points)), 1)
+    for _ in range(3):  # a hair where it ends, and no single face of what isn't one
+        around = np.bincount(b, thin[a], len(s.points)) / count
+        thin = (around[s.faces].mean(1) > .5) & may[s.faces].all(1)
+    f = s.faces[thin]
+    return thin, groups(len(s.points), f[:, [0, 1]].ravel(), f[:, [1, 2]].ravel())
+
+
+def combed(s: Surface, wide: float, may: np.ndarray, thick: float = .022, small: float = .05) -> Surface:
+    """A head without its single hairs, which are tubes in a mesh and would be flakes in a thinned one. A brim or a collar is thin as well, but larger
+    than ``small`` of the face's square."""
+    thin, of = tubes(s, wide, may, thick)
+    much = np.bincount(of[s.faces[thin, 0]], np.linalg.norm(across(s.points, s.faces[thin]), axis=1) / 2, len(s.points))
+    s = without(s, thin & (much[of[s.faces[:, 0]]] < small * wide ** 2), of, wide)
+    of = groups(len(s.points), s.faces[:, [0, 1]].ravel(), s.faces[:, [1, 2]].ravel())  # and nothing is left in the air
+    many = np.bincount(of, minlength=of.max() + 1)
+    return s.only(many[of[s.faces[:, 0]]] > .01 * len(s.points))
+
+
+def without(s: Surface, gone: np.ndarray, of: np.ndarray, wide: float) -> Surface:
+    """A surface without some triangles that stand out of it, each piece (``of``) drawn back into where it leaves the rest, so that no hole is there."""
+    from scipy.spatial import cKDTree
+
+    stays, out = np.zeros(len(s.points), bool), np.zeros(len(s.points), bool)
+    stays[s.faces[~gone]] = True
+    out[s.faces[gone]] = True
+    root = out & stays
+    ends = np.unique(of[root])
+    points, k = s.points.copy(), np.flatnonzero(out & ~stays & np.isin(of, ends))
+    if len(k):  # what is at one piece's root alone counts for it: 10 is further than any head is wide
+        r = np.flatnonzero(root)
+        far = 10 * wide * np.searchsorted(ends, of)
+        points[k] = s.points[r[cKDTree(np.c_[s.points[r], far[r]]).query(np.c_[s.points[k], far[k]])[1]]]
+    keep = ~gone | np.isin(of[s.faces[:, 0]], ends)
+    keep &= np.linalg.norm(across(points, s.faces), axis=1) > 1e-7 * wide ** 2
+    return replace(s, points=points).only(keep)
 
 
 def finer(s: Surface, where: np.ndarray, long: float, rounds: int = 6) -> tuple[Surface, np.ndarray]:

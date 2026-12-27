@@ -8,7 +8,9 @@ from dataclasses import replace
 import numpy as np
 
 from ..bake import covered
-from .surface import Surface, View, lab, looked_up, rgb, step
+from ..rays import unit
+from . import gaze
+from .surface import Surface, View, lab, looked_up, normals, rgb, step
 
 ON = [i for i in range(468) if i % 3 == 0]
 
@@ -38,6 +40,7 @@ def nearer(v: View, picture: np.ndarray, to: np.ndarray) -> np.ndarray:
     there, size = np.append(middle, 1) @ to, np.sqrt(abs(np.linalg.det(to[:2])))
 
     def laid(x):
+        x = np.asarray(x)
         k = to[:2] * np.exp(x[:2])[None]
         return np.vstack([k, there + x[2:] * 100 * size - middle @ k])
 
@@ -84,33 +87,90 @@ def as_in_picture(s: Surface, v: View, picture: np.ndarray, to: np.ndarray, log=
 
 
 class Shown:
-    """A picture of a face laid over the mesh that was made from it, by the marks that a detector finds on both: it knows the skin, the brows
-    and the lips better than the mesh's own colours do. Told of places, it says what they wear there and how much that holds."""
+    """A picture of a head laid over the mesh that was made from it, by the marks that a detector finds on both: it knows skin, brows, lips and hair
+    better than the mesh's own colours do. Told of places, it says what they wear there and how much that holds. ``frame``: which triangles of the
+    mesh are glasses, for what is seen there is worn by them alone."""
 
-    def __init__(self, marks, picture: np.ndarray, seen: np.ndarray):
+    def __init__(self, marks, picture: np.ndarray, seen: np.ndarray, frame: np.ndarray | None = None, size: int = 1536, wider: float = 1.9):
         from scipy.interpolate import RBFInterpolator
+        from scipy.ndimage import distance_transform_edt, gaussian_filter
 
-        self.marks, self.picture, self.v = marks, picture, marks.view
-        n, size = 129, self.v.size
-        a, first = marks.pixels[:468], between(marks.pixels, seen)
+        near = marks.view
+        self.looks = gaze.both(picture, seen)
+        self.marks, self.picture, self.v = marks, picture, View(near.surfaces, near.middle, wider * near.size / near.k, size, rays=near.rays)
+        n, h, w = 193, *picture.shape[:2]
+        a = (marks.pixels[:468] - near.size / 2) * self.v.k / near.k + size / 2
+        first = between(a, seen)
         off = seen[:468, :2] - np.c_[a, np.ones(468)] @ first
         g = np.linspace(0, size, n)
         grid = np.stack(np.meshgrid(g, g), -1).reshape(-1, 2)
-        far = np.linalg.norm(grid[:, None] - a[None, ::4], axis=2).min(1) / size
+        far = np.linalg.norm(grid[:, None] - a[None, ::4], axis=2).min(1) * wider / size
         bent = RBFInterpolator(a / size, off, kernel="thin_plate_spline", smoothing=1e-4, neighbors=80)(grid / size)
         self.grid = (np.c_[grid, np.ones(len(grid))] @ first + bent * (1 - step(far, .04, .15))[:, None]).reshape(n, n, 2)
+        # What lies behind the head, in the one and in the other, and where the two aren't of one colour at all, holds nowhere.
+        y, x = np.mgrid[:size, :size] + .5
+        at = self._to(np.stack([x, y], -1) / size)
+        there, mine = lab(looked_up(picture, at / (w, h)) / 255), lab(self.v.picture(0).reshape(size, size, 3) / 255)
+        rim = lab(np.concatenate([picture[:8].reshape(-1, 3), picture[:h // 3, :8].reshape(-1, 3), picture[:h // 3, -8:].reshape(-1, 3)]) / 255)
+        on = self.v.face.reshape(size, size) >= 0
+        soft = lambda v: gaussian_filter(np.where(on[..., None], v, 0), (size / 120,) * 2 + (0,)) / np.maximum(gaussian_filter(on * 1.0, size / 120), .05)[..., None]  # noqa: E731
+        alike = 1 - step(np.linalg.norm((soft(there) - soft(mine)) * (.6, 1, 1), axis=2), 16, 32)
+        behind = np.linalg.norm(there - np.median(rim, 0), axis=2) < 4 + 2 * np.linalg.norm(np.std(rim, 0))
+        behind = distance_transform_edt(~(gaussian_filter(behind * 1.0, size / 300) > .8)) / size
+        # Shade that fell on the skin as the picture was taken, under a jaw, is no colour of it: where it is darker there than the mesh has it.
+        i, j = a[[50, 280, 101, 330, 205, 425, 36, 266, 151, 9]].astype(int).T
+        skin = on * (1 - step(np.linalg.norm((mine - np.median(mine[j, i], 0)) / (30, 14, 14), axis=2), .8, 1.4))
+        light = lambda v: gaussian_filter(v[..., 0] * skin, size / 60) / np.maximum(gaussian_filter(skin, size / 60), .05)  # noqa: E731
+        off = light(there) - light(mine)
+        self.lift = gaussian_filter(.8 * np.clip(np.median(off[skin > .5]) - off - 4, 0, 24) * skin, size / 150) if (skin > .5).sum() > 500 else off * 0
+        self.good = alike * step(distance_transform_edt(on) / size, .003, .014) * step(behind, .003, .014)
+        self.clear = self.good
+        if frame is not None:
+            self.clear = self.good * step(distance_transform_edt(~(on & frame[np.maximum(self.v.face, 0)].reshape(size, size))) / size, .003, .008)
 
-    def __call__(self, x: np.ndarray, normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        x = self.marks.back(x)
+    def _to(self, uv: np.ndarray) -> np.ndarray:
+        return looked_up(self.grid, (uv * (self.grid.shape[0] - 1) + .5) / self.grid.shape[0])
+
+    def __call__(self, x: np.ndarray, normal: np.ndarray, over: bool = False) -> tuple[np.ndarray, np.ndarray]:
+        x, ahead = self.marks.back(x), self.marks.back(x + 1e-3 * normal)
         px, size = self.v.pixels(x), self.v.size
-        uv = px[:, :2] / size
-        at = looked_up(self.grid, (uv * (self.grid.shape[0] - 1) + .5) / self.grid.shape[0])
-        h, w = self.picture.shape[:2]
-        colour = looked_up(self.picture, at / (w, h)) / 255
+        uv, (h, w) = px[:, :2] / size, self.picture.shape[:2]
+        colour = looked_up(self.picture, self._to(uv) / (w, h)) / 255
         i, j = (np.clip(px[:, k].astype(int), 0, size - 1) for k in (0, 1))
-        behind = px[:, 2] - self.v.far[j * size + i]
-        holds = step(-(normal @ self.v.axes[1]), .30, .65) * (1 - step(np.nan_to_num(np.abs(behind), posinf=1, nan=1) / (self.v.size / self.v.k), .008, .02))
+        colour = rgb(lab(colour) + self.lift[j, i][:, None] * (1, 0, 0))
+        behind = np.nan_to_num(np.abs(px[:, 2] - self.v.far[j * size + i]), posinf=1, nan=1) * self.v.k / size
+        holds = step(-(unit(ahead - x) @ self.v.axes[1]), .30, .65) * (1 - step(behind, .005, .012)) * (self.good if over else self.clear)[j, i]
         return colour, holds * ((uv > 0) & (uv < 1)).all(1)
+
+
+def worn(s: Surface, shown: Shown, log=lambda *_: None, over: bool = False) -> Surface:
+    """The mesh in what a picture shows on it. Where the picture doesn't reach, what is near and of a like colour there says how the mesh's own differs."""
+    n, own = normals(s.points, s.faces), s.colours
+    there, holds = shown(s.points, n, over)
+    c, some = lab(own), np.flatnonzero(holds > .8)
+    if len(some) < 500:
+        return s
+    wide = shown.marks.wide
+    some = np.random.default_rng(0).permutation(some)[:3000]
+    like = lambda x, c: np.c_[x / (.3 * wide), c * (.6, 1, 1) / 9].astype("f4")  # noqa: E731
+    a, b, off = like(s.points, c), like(s.points[some], c[some]), (lab(there[some]) - c[some]).astype("f4")
+    by = np.zeros_like(a[:, :3])
+    for i in range(0, len(a), 8192):
+        p = a[i:i + 8192]
+        w = np.exp(p @ b.T - .5 * ((p * p).sum(1)[:, None] + (b * b).sum(1)))
+        by[i:i + 8192] = w @ off / (w.sum(1) + .5)[:, None]  # and nothing where nothing is like it
+    im = s.pictures["colour"].copy()
+    h, w_ = im.shape[:2]
+    for part in covered((s.uv * (w_, h)).reshape(-1, 2), np.arange(3 * len(s.faces)).reshape(-1, 3), w_, h):
+        x, y, t, b, c_ = part()
+        ok = (x >= 0) & (x < w_) & (y >= 0) & (y < h)
+        x, y, t, share = x[ok], y[ok], t[ok], np.stack([1 - b[ok] - c_[ok], b[ok], c_[ok]], 1)[..., None]
+        mix = lambda v: (v[s.faces[t]] * share).sum(1)  # noqa: B023, E731
+        colour, much = shown(mix(s.points), unit(mix(n)), over)
+        led = rgb(lab(im[y, x] / 255) + mix(by))
+        im[y, x] = np.clip((led + (colour - led) * much[:, None]) * 255 + .5, 0, 255).astype(np.uint8)
+    log(f"the picture shows {np.mean(holds > .5):.0%} of the head, the rest is led by it")
+    return replace(s, pictures={**s.pictures, "colour": im})
 
 
 def led_into(s: Surface, share: np.ndarray, near, other: Surface) -> Surface:
@@ -131,6 +191,7 @@ def led_into(s: Surface, share: np.ndarray, near, other: Surface) -> Surface:
         p, k = (s.points[s.faces[t]] * corner[..., None]).sum(1), (share[s.faces[t]] * corner).sum(1)[:, None]
         f, its = near(p, among=6)
         theirs = looked_up(other.pictures["colour"], (other.uv[f] * its[..., None]).sum(1))
+        k = k * (1 - step(np.linalg.norm(lab(theirs / 255) - lab(im[y, x] / 255), axis=1), 22, 40))[:, None]  # not skin into cloth
         im[y, x] = np.clip(im[y, x] * (1 - k) + theirs * k + .5, 0, 255).astype(np.uint8)
         done[y, x] = True
     far, (j, i) = distance_transform_edt(~done, return_indices=True)

@@ -33,6 +33,7 @@ class Eye:
     turn: np.ndarray
     middle: np.ndarray
     iris: float  # how wide the iris is, as an angle from the ball's middle
+    pupil: float  # as a share of that
     high: np.ndarray  # the lids' edges as angles, over ``Lids.t``
     low: np.ndarray
 
@@ -40,8 +41,9 @@ class Eye:
 class Room:
     """What takes the places of the plain face's room to those of the other's."""
 
-    def __init__(self, face: plain.Face, marks: Marks, log=lambda *_: None):
-        self.plain, self.marks, self.log = face, marks, log
+    def __init__(self, face: plain.Face, marks: Marks, log=lambda *_: None, looks=None):
+        """``looks``: how its two eyes stand in a picture of it (``gaze.both``)."""
+        self.plain, self.marks, self.log, self.looks = face, marks, log, looks
         here, to = face.marks_of(), marks.at[:468].copy()
         w = marks.sure[:468].copy()
         w[OVAL] *= .3
@@ -72,23 +74,37 @@ class Room:
         roll = (roll + np.pi) % (2 * np.pi) - np.pi
         c, s = np.cos(roll), np.sin(roll)
         r = np.array([[c, 0, -s], [0, 1, 0], [s, 0, c]])
+        # The ball looks straight ahead, and the lids about it stand so much lower that the iris lies between them as it does in the picture.
+        corner, look = float(np.interp(0, e.t, e.low)), self.looks and self.looks[k]
+        big = float(np.hypot(a[0], a[2])) / look.wide / e.r if look else None  # the iris, of the ball
+        at = lambda x: float(np.arcsin(np.clip(x * big / 1.03, -.9, .9)))  # noqa: E731
+        down = float(np.clip(at(-look.corners) - corner, -.35, .15)) if look else -.10
+        c, s = np.cos(down), np.sin(down)
+        r = r @ np.stack([e.a, e.f, e.u], 1) @ np.array([[1, 0, 0], [0, c, -s], [0, s, c]]) @ np.stack([e.a, e.f, e.u])
         middle = (lines[0][0] + lines[0][-1]) / 2 - size * r @ ((mine[0][0] + mine[0][-1]) / 2 - e.c)
         # As deep as the rim lies there.
         middle[1] += np.median((np.concatenate(lines) - (size * (np.concatenate(mine) - e.c) @ r.T + middle))[:, 1])
-        its = Eye(size, r, middle, 0.0, e.high, e.low)
-        soft = np.exp(-(np.maximum(np.abs(e.t - .5) - .5, 0) / .1) ** 2)
+        its = Eye(size, r, middle, 0.0, look.pupil if look else .36, e.high, e.low)
+        soft = step(.5 - np.abs(e.t - .5), -.06, .20)  # both lids end in one corner, and skin that turns by unlike angles beside it folds
+        even = np.exp(-.5 * ((e.t[:, None] - e.t) / .05) ** 2)
         for name, line, was, own in zip(("high", "low"), lines, (e.high, e.low), mine):
             # What the detector says of the plain face's own lids is left out of what it says of these.
             t, h = e.seen((line - middle) @ r / size)
             t0, h0 = e.seen(own - e.c)
             by = np.interp(e.t, t, h) - np.interp(e.t, t0, h0)
-            setattr(its, name, was + by * soft)
+            setattr(its, name, was + (even @ by / even.sum(1)) * soft)
+        if look:
+            for name, to in (("high", at(look.upper) - down), ("low", at(-look.lower) - down)):
+                was = getattr(its, name)
+                so = float(np.interp(.5, e.t, was)) - corner
+                setattr(its, name, corner + (was - corner) * float(np.clip((to - corner) / so if abs(so) > .02 else 1, .5, 2.0)))
         its.high = its.low + np.maximum(its.high - its.low, .0)
         iris = self.back(self.marks.at[list(IRIS[side])])
-        its.iris = float(np.arcsin(np.clip(np.median(np.linalg.norm((iris[1:] - iris[0])[:, [0, 2]], axis=1)) / (size * e.r), .35, .85)))
+        big = big or np.clip(np.median(np.linalg.norm((iris[1:] - iris[0])[:, [0, 2]], axis=1)) / (size * e.r), .35, .75)
+        its.iris = float(np.arcsin(np.clip(big, .3, .87)))
         mid = lambda v: np.degrees(np.interp(.5, e.t, v))  # noqa: E731
         self.log(f"the {side} eye is {size * self.size:.2f} times as large as the plain one, open from {mid(its.low):.0f} to {mid(its.high):.0f} degrees "
-                 f"(the plain one {mid(e.low):.0f} to {mid(e.high):.0f}), its iris {np.degrees(its.iris):.0f} wide")
+                 f"(the plain one {mid(e.low):.0f} to {mid(e.high):.0f}), its iris {np.degrees(its.iris):.0f} wide, {-np.degrees(down):.0f} above its corners' middle")
         return its
 
     def _warp(self, here, to, w) -> None:
