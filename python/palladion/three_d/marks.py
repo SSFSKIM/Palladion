@@ -207,7 +207,7 @@ class Mark(SpaceHandle):
         if rows.lies_on:
             node.on = node.on or tuple(rows.lies_on)
             node.goes_along = node.sticks
-            node.__dict__.pop("laid", None)
+            node.__dict__.pop("laid_as", None)
 
     # -- as an object ----------------------------------------------------------------------------------------------------
     _points = SurfaceHandle._points
@@ -226,17 +226,17 @@ class Mark(SpaceHandle):
         renew(self.node)
 
     def _frame_edit(self, L, about, v) -> None:
-        node, was = self.node, self.node.__dict__.get("laid")
+        node, was = self.node, self.node.__dict__.get("laid_as")
         super()._frame_edit(L, about, v)
         if was is not None:
             self._lay(was.things)
             # Its things may be moved by the same edit.
-            after(lambda carriers: setattr(node, "laid", laid.again(was, node.laid, L, about, v, carriers)))
+            after(lambda carriers: setattr(node, "laid_as", laid.again(was, node.laid_as, L, about, v, carriers)))
 
     def _lay(self, things) -> None:
         """It lies on things as they stand at this line."""
         if self.node.sticks:
-            self.node.laid = laid.laid(self.node, things)
+            self.node.laid_as = laid.laid(self.node, things)
 
     def _reveal(self, start, end) -> list:
         _later(f"Create({self!r}): a mark is not drawn on bit by bit yet.", "FadeIn(mark) brings it on.")
