@@ -88,6 +88,10 @@ def main():
                 eyes(folder)
                 coat(folder, beard=of(n)["coat"] == "whiskers")
             (folder / "calm").touch()
+    if do == "look":  # the eyes' places alone, again
+        from repaint import eyes
+        for n in names:
+            print(n), eyes(HERE / "made" / n)
     if do == "bare":
         from apart import Apart
         from repaint import bare
