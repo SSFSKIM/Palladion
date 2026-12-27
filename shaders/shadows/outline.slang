@@ -199,7 +199,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     Spot middle = {};
     if (some) middle = spotOf(f, uint2(p), unpackSurface(key, g.s.Load(int3(p, 0)), kFirstSurface));
     for (uint j = 0; j < f->lamps; ++j) {
-        const CastLamp l = castLamp(f, 0u, j);
+        const CastLamp l = castLamp(f, kMoments / 2u, j);
         Outline o = {};
         if ((lamps >> j & 1u) == 0u || !some || !(widths[j] > 0.0) || !hasOutline(l) || !everFaces(f, j, middle)) {
             if (at == 0u) *outlineAt(knot, j) = o;
@@ -607,7 +607,7 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             const Seen o = seenFrom(about, j, float2(p) + s.place);
             if (!(o.trust > 0.0) || !everFaces(f, j, spot)) continue;
             if (!gathered) less = gatherLess<true>(p, m, width * along[1] / side.y, false, known), gathered = true;
-            result[j] = lerp(result[j], saturate(partBy(o, castLamp(f, 0u, j), spot) + less[j]), saturate(o.trust));
+            result[j] = lerp(result[j], saturate(partBy(o, castLamp(f, kMoments / 2u, j), spot) + less[j]), saturate(o.trust));
         }
         keepLight(p, s.index, packLight(result, kept >> 30));
     }
