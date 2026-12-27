@@ -735,8 +735,9 @@ TEST(ShadowsGpu, ALampThatTurnsIsAskedWhenItShines) {
   EXPECT_GT(std::ranges::count_if(w.seen, [](const Seen& s) { return s.arrives[0] > .99f; }), 50000);
 }
 
-/// Boxes in a heap, some thin, some of glass, one going fast.
-std::shared_ptr<const scene::FrameDescription> heap(U seed, U steps, U lamps = 3) {
+/// Boxes in a heap, some thin, some of glass, one going fast. `under`: so many more lamps, strong ones, below the floor, and all
+/// of it answers light by colours of its own.
+std::shared_ptr<const scene::FrameDescription> heap(U seed, U steps, U lamps = 3, U under = 0) {
   std::mt19937 random(seed);
   const auto u = [&](float a, float b) { return a + (b - a) * float(random() >> 8) / float(1 << 24); };
   std::vector<scene::Draw3> draws{box(kFloor)};
@@ -748,6 +749,10 @@ std::shared_ptr<const scene::FrameDescription> heap(U seed, U steps, U lamps = 3
     all.push_back(all.size() % 5 == 2 ? ball({u(-1.6f, 1.6f), u(-.9f, .9f), u(1.2f, 2)}, u(.01f, .1f), 1.2f) : ball({u(-1.7f, 1.7f), u(-1, 1), u(.3f, 2)}, u(.005f, .12f)));
     all.back().value.values[0].strength = u(.2f, 12);
   }
+  const auto answers = std::make_shared<scene::ShaderCall>();
+  answers->point = schema::ShaderPoint::PaintedSurface;
+  if (under) std::ranges::for_each(draws, [&](scene::Draw3& d) { d.shader = answers; });
+  for (U k = 0; k < under; ++k) all.push_back(ball({u(-1.7f, 1.7f), u(-1, 1), u(-1.5f, -.3f)}, .05f)), all.back().value.values[0].strength = 40;
   return above(draws, all);
 }
 std::vector<std::array<float, 8>> told(const World& w) {
@@ -900,6 +905,32 @@ TEST(ShadowsGpu, ManyLampsGiveWhatManyRaysFind) {
     EXPECT_LT(std::abs(bias / all), .004);
     EXPECT_LT(far, pixels / 50);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The same where twenty more stand below the floor, and every surface is a painted one that names none of them: they give it
+// nothing, and take no rays of those that do.
+TEST(ShadowsGpu, LampsBehindAPaintedSurfaceTakeNoRaysOfOthers) {
+  if (!view3d::kManyDrawn) GTEST_SKIP() << "a Mac draws eight";
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360, w.ask->exact = 64;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const auto d = heap(11, 1, 30, 20);
+  const std::size_t pixels = std::size_t(w.ask->width) * w.ask->height;
+  std::vector<double> off(pixels), light(pixels);
+  for (U n = 0; n < view3d::share_nodes(*d->scene3).size(); ++n) {
+    w.ask->node = n;
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    ASSERT_EQ(w.seen.size(), pixels);
+    for (std::size_t k = 0; k < pixels; ++k) off[k] += w.seen[k].picture[1] - w.seen[k].exact[1], light[k] += w.seen[k].exact[1];
+  }
+  double mean = 0, all = 0;
+  U far = 0;
+  for (std::size_t k = 0; k < pixels; ++k) mean += std::abs(off[k]), all += light[k], far += std::abs(off[k]) > .1 * light[k] + 1e-6;
+  std::printf("[shadows] twenty lamps below the floor: %.4f off, %u of %zu by a tenth\n", mean / all, far, pixels);
+  EXPECT_LT(mean / all, .02);
+  EXPECT_LT(far, pixels / 40);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
