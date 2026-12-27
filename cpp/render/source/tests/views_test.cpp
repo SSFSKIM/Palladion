@@ -195,7 +195,10 @@ class Views : public ::testing::TestWithParam<const char*> {
     source->frames = frames(source->maker->blur());
     loop::EngineJob job;
     job.registry = registry, job.preset = preset;
-    job.pipelines = begin_pipelines(*registry, *preset, *device);
+    // Only what these frames ask for: the whole registry's take minutes on a new device.
+    std::string why;
+    job.pipelines = graph::Pipelines::begin(*registry, *device, nullptr, &why, 0, &*preset);
+    ASSERT_TRUE(job.pipelines) << why;
     job.renderEpoch = render_epoch({}, *registry, *device);
     job.spec.id = 1;
     job.spec.streams.push_back({U(source->frames.size()), 0});
@@ -204,7 +207,6 @@ class Views : public ::testing::TestWithParam<const char*> {
     raw.format = {size.width, size.height, {30, 1}};
     out.clear();
     raw.deliver = [&](U, std::span<const std::uint8_t> bytes) { return out.emplace_back(bytes.begin(), bytes.end()), true; };
-    std::string why;
     job.sinks.push_back(media::createLoopRawSink(raw, &why));
     ASSERT_TRUE(job.sinks.back()) << why;
     engine.add(std::move(job));

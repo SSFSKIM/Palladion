@@ -13,8 +13,8 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - the same packages with the loop's other 2D function (PALLADION_2D=tier0), from the same daemon: `frame` draws its
   video's frames too, under keys of their own, and neither function takes a chunk of the other's;
 - requests for several packages in turn, twice, from the daemon that drew all the others: a new daemon's bytes;
-- a 4K video is encoded in cells (NVENC): most of its pictures, each close to the lossless one, also after one of
-  its chunks is made again by itself;
+- a 4K video is encoded in whole pictures (NVENC), each close to the lossless one, also after one of its chunks is
+  made again by itself;
 - a job the loop does not have yet, and a renderer or a 2D function nobody knows: refused by name;
 - the next daemon finds the last one's pipelines, of another project too and though that one was killed; one whose file was
   cut short it makes again;
@@ -245,10 +245,10 @@ def main() -> int:
             said.append(f"number {k} in {(by > 0).sum()} pixels, by {by.max()} at {x}, {y}")
         return f": {len(where)} of {len(a)} frames differ: " + "; ".join(said[:3])
 
-    def rows(listing: dict, chunks: list[dict]) -> int:
-        """Rows of frames of one key, a new one at the start of each of `chunks`."""
+    def rows(listing: dict, chunks: list[dict]) -> list[int]:
+        """Where rows of frames of one key begin, a new one at the start of each of `chunks`."""
         starts, keys = {c["first"] for c in chunks}, [f["render_key"] for f in listing["frames"]]
-        return sum(k in starts or keys[k] != keys[k - 1] for k in range(len(keys)))
+        return [k for k in range(len(keys)) if k in starts or keys[k] != keys[k - 1]]
 
     def scene(name: str, text: str, **files: str) -> Path:
         (scratch / name).mkdir()
@@ -278,8 +278,10 @@ def main() -> int:
                  f"{name}: {result['encode']['rendered']} frames drawn for {count} in {len(listing['chunks'])} chunks: "
                  f"the bytes of the loop's own program ({result['encode']['seconds']:.2f} s){wrong}")
             measured[name] = result["encode"]
-            hold(result["encode"]["rendered"] == rows(listing, listing["chunks"]) and
-                 (name != "clock" or [result["encode"]["rendered"], len(listing["chunks"])] == [3, 2]),
+            begun = rows(listing, listing["chunks"])
+            # The clock's one jump is at frame 270; frames share their mirrored rays with those up to three away (kRecordOffsets).
+            hold(result["encode"]["rendered"] == len(begun) and
+                 (name != "clock" or (len(listing["chunks"]) == 2 and 270 in begun and all(k in (0, 180) or 267 <= k <= 273 for k in begun))),
                  f"{name}: one frame drawn for each row of one key in a chunk")
             before = pid(env)
             shutil.rmtree(b.store())
@@ -306,7 +308,7 @@ def main() -> int:
                  "neighbour's")
             measured[f"{name} finished"] = encode = json.loads(p.stdout)["encode"]
             listing = json.loads(Path(f"{finished}.json").read_text())
-            hold(encode["jobs"] == 1 and encode["rendered"] == rows(listing, listing["chunks"]),
+            hold(encode["jobs"] == 1 and encode["rendered"] == len(rows(listing, listing["chunks"])),
                  f"{name}: {encode['rendered']} drawn for the finished video in one job: one for each row of one key in a chunk")
 
             deep = scratch / f"{name}-ten.mp4"
@@ -366,10 +368,10 @@ def main() -> int:
                 near = [float(v) for v in re.findall(r"psnr_y:(\S+)", table.read_text())]
                 shown.append(frame_md5(tight))
                 last = listing["chunks"][-1]
-                hold(len(files) > 1 and len(near) == len(counts) == lengths["shapes"] and sum(n > 2 for n in counts) > len(counts) // 2 and
+                hold(len(files) > 1 and len(near) == len(counts) == lengths["shapes"] and max(counts) <= 2 and
                      min(near) > 40 and result["encode"]["kept"] == (last["first"] if again else 0) and
                      (not again or shown[0][:last["first"]] == shown[1][:last["first"]]),
-                     f"at 4K, {bits} bits, {sum(n > 2 for n in counts)} of {len(counts)} pictures are made of cells, in {len(files)} chunks, "
+                     f"at 4K, {bits} bits, {len(counts)} whole pictures, of up to {max(counts)} slices, in {len(files)} chunks, "
                      f"{result['encode']['kept']} frames of them kept: {min(near):.1f} dB at least")
                 shutil.rmtree(files[-1].parent)
         for its, preset, says in (({**env, "PALLADION_2D": "fast"}, "preview", "PALLADION_2D=fast"),
