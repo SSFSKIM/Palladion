@@ -1301,6 +1301,7 @@ struct Maker {
       case S::NodeKind::EdgePlace:
       case S::NodeKind::Shader:
       case S::NodeKind::ShaderValue:
+      case S::NodeKind::Inside:
       case S::NodeKind::Table:
       case S::NodeKind::SampledField:
       case S::NodeKind::Cutter:

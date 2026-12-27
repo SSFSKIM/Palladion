@@ -1336,7 +1336,15 @@ class _Emitter:
                 raise SceneInvalid(self._absent("the scale that colours a surface", n.color_scale), n.site)
             if n.shader is not None and id(n.shader) not in self.node_index:
                 raise SceneInvalid(self._absent("the material of a surface", n.shader), n.site)
-            maps = None
+            maps, rest = None, self.at_rest(n)[0]
+            inside = None
+            if n.inside is not None and (first is n or first is None and n.says_body()):
+                inside = self.named(n, n.inside, "is made of inside")
+            if rest is not None:
+                fb.SurfaceStartAtRestVector(b, 12)
+                for v in reversed(np.asarray(rest)[:3].T.reshape(-1)):  # columns
+                    b.PrependFloat64(float(v))
+                rest = b.EndVector()
             if n.maps:
                 each = []
                 for m in sorted(n.maps, key=lambda m: N.SURFACE_MAPS[m.kind]):
@@ -1393,6 +1401,10 @@ class _Emitter:
                 fb.SurfaceAddBodyWith(b, self.node_index[id(first)])
             if n.shader is not None:
                 fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
+            if inside is not None:
+                fb.SurfaceAddInside(b, inside)
+            if rest is not None:
+                fb.SurfaceAddAtRest(b, rest)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Cutter):
             fb.CutterStart(b)
@@ -1434,7 +1446,7 @@ class _Emitter:
             if outlines is not None:
                 fb.GlyphAddOutlines(b, outlines)
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
-        if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
+        if isinstance(n, (shaders.Shader, shaders.ShaderValue, shaders.Inside)):
             return shaders.write(self, n)
         if isinstance(n, grids.SampledField):
             return grids.write(self, n)
@@ -1823,6 +1835,8 @@ class _Emitter:
             stated = stated | {N.Light.power.pid: lighting.power_under(n, aimed)}
         elif N.P.CutColor in stated and self.no_face(n):
             stated = {pid: v for pid, v in stated.items() if pid != N.P.CutColor}
+        if isinstance(n, N.Surface) and (sizes := self.at_rest(n)[1]) is not None:
+            stated = stated | {N.P.RestSize: sizes}
         stated = n.written(stated)
         domain = n.domain
         if isinstance(n, N.Density) and n.of_background:
@@ -1903,6 +1917,20 @@ class _Emitter:
         if at not in self._bodies:
             self._bodies[at] = said(n, self.s)
         return self._bodies[at].get(id(n), (None, False))
+
+    def at_rest(self, n: N.Surface) -> tuple:
+        """`bodies.at_rest`, of a surface that is asked for it: one of a body that says what it is made of inside, or is carved out
+        of that."""
+        from .bodies import at_rest
+
+        first = self.body_of(n)[0] if n.skin is not None else None
+        if not any(m.inside is not None or m.shader is not None and m.shader.matter for m in (n, first or n)):
+            return None, None
+        try:
+            return at_rest(n)
+        except ValueError as e:
+            raise SceneInvalid(f"{_named(n)} says what it is made of inside, in metres of the solid as it was made, and has none: {e}. "
+                               "Make it with numbers, and scale it by the value", n.site) from None
 
     def no_face(self, n: N.Node) -> bool:
         """Whether what `n` states of its cut faces goes unsaid: it is no body, as one it bounds a body with goes its own way,
