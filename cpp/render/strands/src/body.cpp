@@ -72,7 +72,7 @@ static_assert(sizeof(LookPush) == pushed::look::g::size && sizeof(CellsPush) == 
 // How many ways of light a level's pictures hold at a time (answers.slang's kBatches): all of them in the coarsest, a third in the next, a sixth in the finest.
 constexpr U kBatches[abi::kLevels] = {8, 16, abi::kWays};
 // How many rounds at each level, the finest first; a byte each of the node's parameter.
-constexpr U kRounds = 6 | 12 << 8 | 32 << 16;
+constexpr U kRounds = 4 | 8 << 8 | 16 << 16;
 constexpr U rounds_of(U all, U level) { return all >> (8 * level) & 255; }
 
 enum Slot : U { AskOf, Parts, Sums, Roots, Marks, Coarse, CountsOf, Bins, Entries, Seats, Order, Report, Aims, Held, kSlots = Held + 2 * abi::kLevels };
