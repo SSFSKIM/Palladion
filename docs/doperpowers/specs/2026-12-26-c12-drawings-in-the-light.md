@@ -116,6 +116,39 @@ The measure for speed, at 1080p on an L4: twelve sheets that rest, each with a h
 - *What is left out.* A lamp's strength and colour are those of the middle of the shutter, as for surfaces in such a frame. A sheet hidden by a nearer thing is asked too. Frames with a light or mist in the air draw lit cards by their paths, sharp and blurred alike; frames with lines read them as pictures.
 - *Tests* (`SheetsThatMove`): a blurred frame against the mean of 48 sharp ones: a column's shadow over a resting sheet, a sheet that goes through it, comes nearer or turns, a camera that moves, a narrow figure, and a see-through sheet. Besides: several cards drawn for the frame, one of ink among them; the same frame again and again; a lamp that swings; the ends of a fast card's trail; the net over a large picture; and a veil.
 
+## Step 4: a drawing is a map, and a card is a sheet that rays meet
+
+*Proposed 27 December, not built.* The order had two readers of kept cells to be written, one for rays (here) and one for meshes (step 6), both over the packed words of `engine.layer2d`. Two things that came in since make one simpler thing of them:
+
+- *`engine.map`* ([views](2026-12-25-views.md), step 4): a picture that the frame's own graph makes, as a texture with its smaller copies, stored by its hash and read by whatever reads an image of a surface.
+- *Holes and thin places in a surface's image* are asked by every ray already (`takenAt` in `shaders/rays/let_by.slang`, words and records of `view3d/takes.h`): at the place that the ray meets, from the copy whose texels are as large as the rays that share an answer lie apart. That is the reader rule 6 asks for.
+
+**The primitive: a drawing is a map** (binding). What the 2D function paints, over nothing, becomes a map with its cover: colour times cover in display-linear light, and the cover. Whatever takes an image takes it. Four steps of this page are then uses of it and no readers of their own:
+
+| | what reads the map |
+|---|---|
+| shadow of a card (4) | the rays' image record, its cover |
+| a drawing on a mesh (6) | the surface's images: colour, emission, cover, or a number at each place |
+| light that a sheet sends (7) | its emission; and the lamp that carries a picture, by its smaller copies |
+| a card in a mirror or in the light that a room throws back | the hit's colour, as any surface's with an image |
+
+Its cells are kept or made per frame by the map's own name (content, size), which changes rule 1's last point: averages are the map's smaller copies and not components of `engine.layer2d`'s product. The words stay the only format that *flat* readers have; a map is made from the picture that the 2D function draws and never by another drawing kernel.
+
+**A card is there for rays as a quad** (binding: that rays meet one kind of thing). A card that casts stands among the scene's draws as two triangles over its drawing's box, with the map on them, marked as *unseen*: no view draws it, since the eye has the exact picture (rule 1). Everything that asks rays knows it then without a word about cards: the lamps' shadows, the sky's and the fill's, many lamps, light that comes back from walls, mirrors. This is the general part: *a thing that rays meet and the camera doesn't see* also serves a figure's plain stand-in for its shadow, or a flag before a lamp that isn't in the picture.
+
+- *Its size.* As a view's on a surface: twice the pixels at which the card is seen, in steps of the square root of two, no more than twice the frame each way; and at the least 512 along its longer side, since a card out of sight, or one that is seen small and stands near a lamp, throws a shadow larger than itself. **Where this caps a film:** the shadow of a small drawing before a near, small lamp is as sharp as those texels; an author's word for finer ones can follow.
+- *Its own plane.* The rays for a sheet's light start on the sheet. They must not meet it, nor another card in the same plane (the cards of one board): a meeting nearer than the bits of the place are worth is none.
+- *When.* A card that moves has its quad at each of the shutter's eight moments, as every caster has. The drawing on it is the one of the shutter's middle: a drawing that changes within the shutter throws the middle's shadow at all eight.
+- *Who casts.* `casts_shadows` on `P.InWorld`, as a surface has it: a card that stands in the scene's light casts unless its author says no, and ink casts only where its author says so. (Rule 6 had it only where the author says so. A thing in the light without a shadow floats at once, and every solid casts by default.) A plane of a layered world has the word too.
+- *How much it takes* is one number for all colours, as with glass today. Light through coloured drawings comes when a ray's answer has three.
+- *Mirrors and light that comes back* meet the quad only once the hit's kernels take an image's cover; until then a card is in no mirror, as today.
+
+*What it costs, expected:* a scene whose only casters are solid asks no hit in a shader. With a card that casts, rays that pass its quad's box do (the kernels `_glass`). Tiles that are wholly drawn or wholly empty could be told to the device beforehand (opacity micromaps); measured first.
+
+*Tests:* a bar drawn on a card and the same bar as a mesh throw the same shadow, on a floor, on a mesh and on another card, sharp and soft, at rest and in motion; a drawing half see-through takes half; a net of lines of half a texel takes its share; a card throws none on itself or on its neighbour in the plane; a card behind the camera still throws one; ink with the word and without.
+
+*In steps:* the map of a drawing with its cover; the unseen quad and the lamps' shadows; the word in the SDK and the schema; the sky and the fill; the hits of mirrors and returned light. `C4`'s flat casters in parallel planes read the same map by a disc.
+
 ## Order
 
 1. *Done, 26 December:* [the trial of rule 3](../ledgers/2026-12-26-c12-sheet-light-on-cells.md), with light known exactly at each place. Left for step 2: grain through the kernel's filter in wide soft edges and under the sky while a lamp moves, real casters, the look `film`, a sheet turned in its plane and seen at a slant.
