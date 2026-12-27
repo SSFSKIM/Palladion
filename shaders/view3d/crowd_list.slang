@@ -39,7 +39,7 @@ uint leapOf(CrowdDraw d, uint row) {
     if (d.fourths == 0) return 0;
     const Stands s = stands(d, row, 1);
     const CrowdPose p = gPush.poses[d.firstPose];
-    const float size = max(max(length(s.x), length(s.y)), length(s.z)) * (length(p.across.xyz) + length(p.up.xyz));
+    const float size = max(max(length(s.x), length(s.y)), length(s.z)) * max(length(p.across.xyz), length(p.up.xyz));
     return leapsAfter(stands(d, row, 0).at, s.at, stands(d, row, 2).at, size);
 }
 // The rows are known at steps that each stand in the middle of their share of the shutter. `leap`: leapOf's.

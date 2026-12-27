@@ -361,8 +361,10 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     scene::seal(*placed);
     two = std::move(placed);
   }
-  if (crowd && !copied) return still ? scene::middle_of_still(*two) : scene::with_middle(*two);
-  if (copied) {
+  // Copies set apart are asked for in the middle too, which tells those that leap to another place from those that go there.
+  const bool apart = crowd && !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.apart() && scene::rows_move(d); }); });
+  if (crowd && !copied && !apart) return still ? scene::middle_of_still(*two) : scene::with_middle(*two);
+  if (copied || apart) {
     const auto three = worker_.describe(frame, {3, blur.shutter.angle, true}, later, false);
     auto out = three && !later.has_errors() ? scene::with_middle(*two, three.get()) : nullptr;
     return out ? out : no("its copies are of other rows at one moment than at another");

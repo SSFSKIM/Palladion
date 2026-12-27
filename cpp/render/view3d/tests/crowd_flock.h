@@ -85,7 +85,9 @@ struct Shot {
   bool opaque = false, mixed = false;            // plain opaque cards; or of the two draws the second one alone
   bool matte = false;                            // what is light sends that of the lamps, by colours of its own
   bool wall = false;                             // they lie edge to edge in one plane, `from` away, and go together
-  double leap = 0;                               // each row is this much higher from a moment of its own in the shutter on; 0: none
+  // Each row is this much higher from 3/8 or 5/8 of the shutter on; 0: none. Of a leap between two of the three steps that it is known at
+  // a frame can only take that it is in the middle between them, where these are.
+  double leap = 0;
   U ticks() const { return leap != 0 ? 200 : 1; }  // steps of the table
   U width = 160, height = 96;
   U moments = 12, places = 3;                    // of the truth, in a slice and a side of a pixel
@@ -137,7 +139,7 @@ struct Flock : table::Rows {
       turn.insert(turn.end(), q, q + 4), turn2.insert(turn2.end(), r2, r2 + 4);
     }
     std::vector<double> leaps;
-    for (U r = 0; s.leap != 0 && r < s.rows; ++r) leaps.push_back(kOpens + kLong * (.5 + .5 * u(rng)));
+    for (U r = 0; s.leap != 0 && r < s.rows; ++r) leaps.push_back(kOpens + kLong * (u(rng) < 0 ? .375 : .625));
     for (U k = 0; k <= s.ticks(); ++k) {
       const double f = double(k) / s.ticks();
       std::vector<double> a = at, q = turn;

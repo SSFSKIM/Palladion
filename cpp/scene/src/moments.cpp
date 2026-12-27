@@ -652,9 +652,9 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
         if (d.model.size() == 2) to.model.insert(to.model.begin() + 1, Between(d.model[0], d.model[1]).pose(8));
         if (const std::size_t at = copied; d.copied) {
           ++copied;
-          if (d.apart()) continue;  // engine.crowd finds the middle by itself
-          if (at >= rows.size() || rows[at]->entity != d.entity || rows[at]->copied->child != d.copied->child) return nullptr;
-          to.copied = rows[at]->copied;
+          const bool there = at < rows.size() && rows[at]->entity == d.entity && rows[at]->copied->child == d.copied->child;
+          if (!there && !d.apart()) return nullptr;
+          if (there) to.copied = rows[at]->copied;  // engine.crowd finds a middle by itself, but not which copies leap to another place
         }
         if (d.shape && d.shape->at.size() == 2) {
           auto shape = std::make_shared<Shape>(*d.shape);
