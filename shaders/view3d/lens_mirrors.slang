@@ -21,7 +21,7 @@ struct MirrorFrame {  // lens_mirrors.cpp's
     float2 depths[3];       // the raster's depth is x + y / distance: in the middle, then, then
     float kr, focus;        // a disc is kr (1 / distance - focus), px
     float radius;           // of the lens, in the world
-    uint things;            // whether what is mirrored of things is looked up too: then the light, where it stands and whose it is are written
+    uint things;            // whether rays have looked for things that are mirrored, which is looked up too: then the light, where it stands and whose it is are written
     uint asked;             // three of the points that lie round the lens's middle, 4 bits each: they are asked first
     uint seen;              // whether the view's light is there to be compared with
     float4 points[4];       // two each: of the lens, right and down of a unit disc, about which every k-th place of lens.slang lies
@@ -41,6 +41,7 @@ struct Mirrors {
     DescriptorHandle<RWTexture2D<float2>> when;   // and from the middle, when the shutter opens and when it closes
     DescriptorHandle<WTexture2D<uint>> whose;    // the draw, one more, 16 bits up, and the normal; 0: nothing is apart
     DescriptorHandle<Texture2D<float4>> seen;    // the view's light; nothing for a layer
+    DescriptorHandle<Texture2D<float>> things;   // how near the things stand that are mirrored: one over how far off, a mean by their light
 };
 [[vk::push_constant]] ConstantBuffer<Mirrors> g;
 
@@ -53,6 +54,7 @@ struct Arrives {
     ArrivesAt at;
     Round round;
     float4 asked;
+    float near;
     uint2 lamps;
     PixelOn pixel;
     float share(uint lamp) { return lamp < 9u ? first[lamp] : at.share(lamp).y; }
@@ -65,6 +67,7 @@ Arrives arrivesAt(Lit* lit, Scattering s, ArrivesAt arriving, uint draw) {
     for (uint k = 0; k < min(lit->lamps, 9u); ++k) o.first[k] = arriving.share(k).y;
     if ((lit->kinds & 1u << kLampSky) != 0u) {
         o.round = arriving.around(lit, s.normal.z), o.asked = arriving.mirrored(lit);
+        if (g.frame->things != 0u) o.near = g.things.Load(int3(arriving.p, 0));
     }
     return o;
 }
@@ -84,7 +87,7 @@ Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arrives arrives, uint2 l
         float3 fill, diffuse;
         o.light = mirroredRound(around, (lit->kinds & kApart) != 0u, (GlintLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes)), s, lobe, arrives.round, arrives.asked, fill, diffuse) * open;
     }
-    float near = 0.0;
+    float near = brightness(o.light) * arrives.near;
     for (uint k = 0; k < lit->lamps; ++k) {
         if (!hasLamp(lamps_ & arrives.lamps, k)) continue;
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], arrives.pixel);

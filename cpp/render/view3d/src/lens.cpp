@@ -26,7 +26,7 @@ using namespace graph;
 using namespace shutter_step;
 using enum gpu::Access;
 
-enum Port : U { Seen, Light, Behind, BehindLight, Glass, Need, Open, Mirrored, PaneMirrored };  // the last two: engine.lens.mirrors' of the view, and of the layer before it, or nothing
+enum Port : U { Seen, Light, Behind, BehindLight, Glass, Need, Open, Mirrored, PaneMirrored, Things };  // engine.lens.mirrors' of the view, and of the layer before it, or nothing; and the first again where it is `.things`
 enum Param : U { Background, View, Scene, Steps };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 
@@ -117,7 +117,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
              texture("pane"), texture("pane.discs"), texture("pane.sets", gpu::Format::RG32Uint), texture("pane.bounds"), {"pane.own"}, {"pane.come"}, {"pane.first"}, texture("pane.focus"),
              texture("apart"), texture("glow"), texture("over")};
   const bool behind = !nodes.front().inputs[Behind].empty(), panes = !nodes.front().inputs[Glass].empty();
-  const bool mirrors = !nodes.front().inputs[Mirrored].empty(), pane_mirrors = !nodes.front().inputs[PaneMirrored].empty(), things = mirrors && lens_things(), pane_things = pane_mirrors && lens_things();
+  const bool mirrors = !nodes.front().inputs[Mirrored].empty(), pane_mirrors = !nodes.front().inputs[PaneMirrored].empty(), things = !nodes.front().inputs[Things].empty(), pane_things = false;
   const auto reads = [](PassTemplate& p, std::initializer_list<SlotRef> slots, U stages = cs) { for (const SlotRef& s : slots) p.uses.push_back({s, Read, stages}); };
   const auto writes = [](PassTemplate& p, std::initializer_list<SlotRef> slots, gpu::Access as = Write) { for (const SlotRef& s : slots) p.uses.push_back({s, as, cs}); };
   for (const Step& step : order(panes)) {
@@ -228,7 +228,7 @@ std::string mismatch(const SizeContext& c) {
   if (n.params[View].hash != f.description->view->hash || n.params[Scene].hash != f.description->scene3->hash || n.params[Steps].u != view->view3d.steps3d)
     return "the lens does not match the prepared description";
   if (n.params[Steps].u != 3) return "the lens takes a frame that is described with the middle of its shutter";
-  if (n.inputs[Mirrored].size() > 1 || n.inputs[PaneMirrored].size() > 1) return "the lens takes what one view mirrors, and what one layer does, or nothing";
+  if (n.inputs[Mirrored].size() > 1 || n.inputs[PaneMirrored].size() > 1 || n.inputs[Things].size() > 1) return "the lens takes what one view mirrors, and what one layer does, or nothing";
   if (n.inputs[Glass].size() > 1) return "the lens takes one layer of what is transparent, or none";
   if (n.inputs[Behind].size() > 1 || n.inputs[Behind].size() != n.inputs[BehindLight].size()) return "the lens takes one layer behind the view's nearest surfaces, with its light, or none";
   if (!discs_of(camera_of(c.frame, 1), c.height)) return "the lens is closed in the middle of the shutter";
@@ -262,9 +262,9 @@ Sizes sizes(const SizeContext& c) {
     s.extents[PaneBounds] = s.extents[Bounds], s.extents[PaneFocus] = {c.width, c.height};
     s.slots[PaneOwn] = s.slots[Own], s.slots[PaneCome] = s.slots[Come], s.slots[PaneFirst] = s.slots[First];
   }
-  const auto& mirrors = c.nodes.front()->inputs;
-  if (mirrors[Mirrored].empty() || !lens_things()) s.absent.push_back(Apart); else s.extents[Apart] = s.extents[Near];
-  if ((mirrors[Mirrored].empty() && mirrors[PaneMirrored].empty()) || !lens_things()) s.absent.push_back(Glow), s.absent.push_back(Over); else s.extents[Glow] = s.extents[Over] = {c.width, c.height};
+  const bool things = !c.nodes.front()->inputs[Things].empty();
+  if (!things) s.absent.push_back(Apart); else s.extents[Apart] = s.extents[Near];
+  if (!things) s.absent.push_back(Glow), s.absent.push_back(Over); else s.extents[Glow] = s.extents[Over] = {c.width, c.height};
   s.counts.push_back({"pixels", Address(c.width) * c.height, std::nullopt});
   if (drawn(c.frame))  // lens.slang's `below`
     for (U k : {Near, Far, Near0, Far0, Near1, Far1, Near2, Far2, Focus, Pane, PaneFocus})
@@ -364,6 +364,7 @@ void upload(const CpuContext& c) {
 void record(RecordContext& c) {
   const bool panes = !c.nodes.front()->inputs[Glass].empty();
   const bool mirrors = !c.nodes.front()->inputs[Mirrored].empty(), pane_mirrors = !c.nodes.front()->inputs[PaneMirrored].empty();
+  const bool things = !c.nodes.front()->inputs[Things].empty(), pane_things = false;
   const auto [pass, which, pane] = order(panes)[c.template_index];
   if (pass == Pass::ClearState) return void(c.list.fill(c.pass, 0, kState, 0));
   if (pass == Pass::ClearQueue) return void(c.list.fill(c.pass, 0, kQueueHead, 0));
@@ -376,7 +377,7 @@ void record(RecordContext& c) {
   const auto out = [](U component) { return SlotRef::output(graph::Port::Main, component); };
   Refs r{address(own(Values)), address(own(Posed_)), address(own(Chunks)), address(in(Seen, SurfacesRest)), address(in(Light, Store)),
                address(own(Own)), address(own(Come)), address(own(First)), address(own(Tiles)), address(own(Queue)), address(own(State)), 0,
-               address(own(PaneOwn)), address(own(PaneCome)), address(own(PaneFirst)), address(in(Open, LensEdges)), (panes ? 1u | (display_glass(c.frame) ? 2u : 0u) : 0u) | (mirrors ? 4u : 0u) | (pane_mirrors ? 8u : 0u) | (mirrors && lens_things() ? 16u : 0u) | (pane_mirrors && lens_things() ? 32u : 0u),
+               address(own(PaneOwn)), address(own(PaneCome)), address(own(PaneFirst)), address(in(Open, LensEdges)), (panes ? 1u | (display_glass(c.frame) ? 2u : 0u) : 0u) | (mirrors ? 4u : 0u) | (pane_mirrors ? 8u : 0u) | (things ? 16u : 0u) | (pane_things ? 32u : 0u),
                address(in(Mirrored, MirrorsTiles)), address(in(PaneMirrored, MirrorsTiles)),
                handle(in(Seen, SurfacesK)), handle(in(Seen, SurfacesS)), handle(in(Seen, SurfacesMore)), handle(in(Light, S)), handle(in(Light, Ow)), handle(in(Light, Edge)),
                handle(in(Behind, SurfacesK)), handle(in(Behind, SurfacesS)), handle(in(BehindLight, S)), handle(in(BehindLight, Ow)),
@@ -416,7 +417,7 @@ void record(RecordContext& c) {
     case Pass::Quarter:
       for (U under = 0; under < (panes ? 2 : 1); ++under) {
         const bool shown = drawn(c.frame);
-        const U kernels = shown ? kDrawnAsks : (lens_things() && (mirrors || pane_mirrors) ? kThingsAsks : 0) + 3 * under;
+        const U kernels = shown ? kDrawnAsks : (things || pane_things ? kThingsAsks : 0) + 3 * under;
         const Push asked{row.address, under, 0};
         e->dispatchIndirect(c.pipelines[kAsks + kernels + U(pass) - U(Pass::Each)], &asked, sizeof asked, by.use(own(Queue)), 16 * (kClasses * under + 1 + U(pass) - U(Pass::Each)));
       }
@@ -428,10 +429,6 @@ void record(RecordContext& c) {
 
 }  // namespace
 
-bool lens_things() {
-  static const bool on = std::getenv("PLD_THINGS") != nullptr;
-  return on;
-}
 std::array<std::array<float, 2>, 8> lens_points() {
   return {{{.0078f, -.0156f}, {-.3798f, -.6659f}, {-.7107f, .2696f}, {.4079f, -.5562f}, {-.0043f, .5868f}, {-.1688f, -.1349f}, {.0607f, .3062f}, {.6519f, .0657f}}};
 }
@@ -469,12 +466,13 @@ void register_lens(Registry& r) {
   k.id = kLens;
   k.stage = view->stage, k.conversion = view->conversion, k.output = view->output;
   k.reuse = Reuse::Frame;
-  PortDecl seen, light, behind, behind_light, glass, need, open, mirrored, pane_mirrored;
+  PortDecl seen, light, behind, behind_light, glass, need, open, mirrored, pane_mirrored, things;
   seen.name = "seen", light.name = "light";
   behind.name = "behind", behind.list = true, behind_light.name = "behind_light", behind_light.list = true;
   glass.name = "glass", glass.list = true, need.name = "need", open.name = "open";
   mirrored.name = "mirrored", mirrored.list = true, pane_mirrored.name = "pane_mirrored", pane_mirrored.list = true;
-  k.inputs = {seen, light, behind, behind_light, glass, need, open, mirrored, pane_mirrored};
+  things.name = "things", things.list = true;
+  k.inputs = {seen, light, behind, behind_light, glass, need, open, mirrored, pane_mirrored, things};
   register_lens_open(r), register_lens_mirrors(r);
   k.params = {composite->params.at(0), view->params.at(0), view->params.at(1), view->params.at(2)};
   k.params[Steps].name = "steps";
@@ -483,7 +481,7 @@ void register_lens(Registry& r) {
   Implementation i;
   i.kind = i.id = i.group = kLens;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kStoredView, "", {{kSurfacesForm, kDrawnForm}, {kStoredView}, {kSurfacesForm}, {kStoredView}, {kGlassForm}, {kShutterForm}, {kLensOpenForm}, {kLensMirrorsForm}, {kLensMirrorsForm}}};
+  i.forms = {kStoredView, "", {{kSurfacesForm, kDrawnForm}, {kStoredView}, {kSurfacesForm}, {kStoredView}, {kGlassForm}, {kShutterForm}, {kLensOpenForm}, {kLensMirrorsForm, kLensMirrorsThingsForm}, {kLensMirrorsForm}, {kLensMirrorsThingsForm}}};
   auto& x = i.exec;
   const auto module = shaders::lens();
   x.modules = {module};
