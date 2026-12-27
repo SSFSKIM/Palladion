@@ -277,6 +277,7 @@ struct FrameContext {
   /// step 0 is asked for; null: the first step's scene serves.
   std::int64_t opens = 0;
   std::function<const Scene*()> opening;
+  std::function<const Scene*()> shading;  // only for a single view between two poses
 };
 
 /// The groups as a step holds them.
@@ -350,7 +351,8 @@ class Writer {
   eval::Mat4 relative(const eval::Mat4& m) const;
   /// What the frame's sections read at the step whose scene `sc` is: each Tier-1 draw's and card's
   /// transform, a kernel's parameters, the camera (run(); tier1() and view() make the sections).
-  void sections_at(const Scene& sc);
+  void sections_at(const Scene& sc, std::size_t moment);
+  void shade_at(const Scene& sc, std::size_t moment);
   /// `apart`: on a node that stands apart (FrameContext::stand), in place of all it holds.
   template <class Emit, class Apart>
   void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit, Apart&& apart) const;
@@ -493,7 +495,8 @@ class Writer {
   /// step is taken.
   void tier1_first();
   std::shared_ptr<const Scene3> tier1();
-  std::optional<Draw3> draw3d(const Scene& sc, std::uint32_t i);
+  std::optional<Draw3> draw3d(const Scene& sc, std::uint32_t i, bool shared = false);
+  std::shared_ptr<const ShaderCall> worn(std::uint32_t user, std::uint32_t shader, const PropertyAt& given, const Stated& stated, bool shared);
   /// Whether frames share part x of the 3D objects: nothing of it changes from this one's opening to its last step (D21).
   bool shares_run3(std::uint32_t x) const;
   /// That part as they share it; null where the frame writes it.
@@ -650,6 +653,7 @@ class Writer {
     std::vector<FrameTexture> textures;
   };
   std::vector<Kernel3> kernels3_;
+  std::vector<Shading> shading3_;
   struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples
     std::uint32_t node = 0, run = 0, draw = 0;
     std::vector<double> along;
@@ -697,8 +701,10 @@ class Writer {
     std::int64_t frame = 0;
     std::shared_ptr<const ViewUse> view;
   };
-  std::vector<Shown> footage_;
+  mutable std::vector<Shown> footage_;  // a view is described as something first shows it
   void describe_view(Shown& s) const;
+  /// What the view of Footage node `node` shows at the opening.
+  std::shared_ptr<const ViewUse> view_of(std::uint32_t node) const;
   /// Has what shows a Footage written again where the picture of this opening is not the last frame's.
   void footage_moved();
   /// The image that `g` paints with: of one that is footage the picture of the frame's opening, whatever the step.

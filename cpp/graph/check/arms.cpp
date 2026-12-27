@@ -484,7 +484,7 @@ void shutter_arm(const Exec& base, std::vector<std::vector<std::uint8_t>>* captu
       SCOPED_TRACE(r.name);
       const Outcome o = go(ex, r);
       ASSERT_TRUE(o.error.empty());
-      EXPECT_EQ(o.own_textures, fused ? 0u : (base.reuse_scratch && mode != "private") ? 1u : steps);
+      EXPECT_EQ(o.own_textures, fused ? 0u : (base.reuse_scratch && !base.placed_by_lifetime && mode != "private") ? 1u : steps);
       EXPECT_EQ(o.count(".resolve"), fused ? 0u : steps);
       if (fused) {
         EXPECT_EQ(o.chains, std::vector<std::string>{steps == 1 ? "g.fuse.shutter" : "g.fold.shutter"});

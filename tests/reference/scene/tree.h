@@ -23,6 +23,7 @@ struct Meeting {
   const Triangle* triangle = nullptr;
   std::uint32_t body = 0;  // of a stage
   double b = 0, c = 0;
+  std::uint8_t none = 0;  // which weights are nothing, where the ray meets an edge: bit 0 for a's, 1 for b's, 2 for c's
   int cutter = -1;  // of a stage, and then no triangle; where in the world the face is met, and its normal towards the cutter
   Vec on, normal;
 };
@@ -96,14 +97,15 @@ void Tree::walk(const Ray& ray, double reach, F&& met) const {
         const Vec a = t.a - o, b = t.b - o, c = t.c - o;
         const double ax = a[kx] - sx * a[kz], ay = a[ky] - sy * a[kz], bx = b[kx] - sx * b[kz], by = b[ky] - sy * b[kz],
                      cx = c[kx] - sx * c[kz], cy = c[ky] - sy * c[kz];
-        // A sign that rounding may have made counts as none: a ray through a corner else may miss all that meet there.
-        const auto edge = [](double p, double q) { return std::fabs(p - q) > 0x1p-50 * std::fabs(p) ? p - q : 0; };
+        // A sign that rounding may have made counts as none: a ray through a corner else may miss all that meet there. The two
+        // triangles of an edge find the same, p and q the other way round.
+        const auto edge = [](double p, double q) { return std::fabs(p - q) > 0x1p-51 * std::fabs(p + q) ? p - q : 0; };
         const double u = edge(cx * by, cy * bx), v = edge(ax * cy, ay * cx), w = edge(bx * ay, by * ax);
         if ((u < 0 || v < 0 || w < 0) && (u > 0 || v > 0 || w > 0)) continue;
         const double det = u + v + w;
         if (det == 0) continue;
         const double at = (u * a[kz] + v * b[kz] + w * c[kz]) * sz / det;
-        if (at > 0 && at < reach) met(Meeting{at, &t, 0, v / det, w / det}, reach);
+        if (at > 0 && at < reach) met(Meeting{at, &t, 0, v / det, w / det, std::uint8_t((u == 0) | (v == 0) << 1 | (w == 0) << 2)}, reach);
       }
     }
     for (int j = 0; j < n; ++j)

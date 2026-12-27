@@ -162,6 +162,7 @@ class SpringTo(HandOver, Animation):
         from palladion.core import Tracker
 
         share = Tracker(key=child_key(self.key, "spring"))  # the spring's progress, 0 to 1: nothing else reads it
+        share.found_at_build = True  # and nothing changes it later: what it has moved follows nothing by it
         compiler.spring(share, "value", target=(1.0, 0.0), during=interval, **spring)
         s = share.read("value", 0)
         d = [t - c for t, c in zip(self.target, made["centre"], strict=True)]

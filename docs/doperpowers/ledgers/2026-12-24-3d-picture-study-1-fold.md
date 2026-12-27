@@ -184,6 +184,6 @@ The tool is `pld-frame-stages` (`perf/workloads/debris/stages.cpp`): `passes PAC
 
 Three things to know before repeating it.
 
-- A 64-step picture must run alone on a card. Beside other programs, two of them hung palladion-l4-spot on 2026-12-24 (10:52 and 10:53Z): the driver couldn't switch away from their long work in time, as far as we can tell.
+- A 64-step picture must run alone on a card. Beside other programs, two of them hung an L4 on 2026-12-24 (10:52 and 10:53Z): the driver couldn't switch away from their long work in time, as far as we can tell.
 - The later hangs of that day on the same card (10:53:17Z, and five between 11:30 and 11:33Z) were not the driver's. A pass of the lean form read a buffer that it hadn't named among its inputs, so the kernel had a null address. The graph doesn't notice that, nor do Vulkan's validation layers; the card hangs until the driver ends the program.
 - Today's chain exists twice, once inside `engine.shutter` and once as nodes for lit frames; the trial replaces only the first.

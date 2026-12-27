@@ -926,7 +926,7 @@ class Moves:
 
         def over(e):
             if id(e.interval) not in held:
-                held[id(e.interval)] = _Held(compiler, e.interval, e.item.site)
+                held[id(e.interval)] = _Held(compiler, e.interval, e.item.site, e.nodes.values())
             return held[id(e.interval)]
 
         def capture(e, x, leaf=None):
@@ -1164,10 +1164,10 @@ def _runs(edits, in_turn) -> list:
 
 class _Held:
     """What moves that start after the first ones, or end before the last, read: taken over their own interval, and
-    held from its end."""
+    held from its end. `moves`: the nodes they move."""
 
-    def __init__(self, compiler, interval, site):
-        self.compiler, self.interval, self.site = compiler, interval, site
+    def __init__(self, compiler, interval, site, moves=()):
+        self.compiler, self.interval, self.site, self.moves = compiler, interval, site, tuple(moves)
         self.reads, self.of = [], {}
 
     def read(self, x):
@@ -1176,6 +1176,7 @@ class _Held:
             if i % 2 == 0:
                 self.tracker = Tracker()
                 self.tracker.site = self.site
+                self.tracker._moves = self.moves  # how they stand is what it holds, and follows nothing (`Lens.check_live`)
             self.reads.append((self.tracker, x))
             self.of[id(x)] = self.tracker.read("value", i % 2)
         return self.of[id(x)]

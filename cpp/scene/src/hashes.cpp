@@ -121,9 +121,10 @@ std::size_t draw3_length(const Draw3& d) {
   if (d.color_by) n += 1 + 8 + 32 + 4 + (names_output(*d.color_by) ? 4 : 0) + (d.color_by->scale ? 2 + 12 + 8 + 4 * d.color_by->scale->edges.size() : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
-  if (!d.cut_by.empty()) n += 8 + 4 * d.cut_by.size() + 1 + 12 + 4 + 8 + sizeof(CutterPlace) * d.exact.size();
+  if (!d.cut_by.empty()) n += 8 + 4 * d.cut_by.size() + 1 + 12 + 4 + 8 + sizeof(CutterPlace) * d.exact.size() + (d.cut_shader ? 32 : 0) + (d.cut_light ? 12 : 0) + (d.in_body ? sizeof d.in_body->place + sizeof d.in_body->size : 0);
   if (d.shader) n += 32;
   if (d.inside_of) n += 4;
+  if (!d.skin.is_zero()) n += 32;
   if (d.material.specular != 1) n += 4;
   if (d.material.throws != 1) n += 4;
   if (d.layers) n += sizeof(SurfaceLayers);
@@ -164,7 +165,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   vec(d.model);
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
-  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u) | (m.specular != 1 ? 16u : 0u) | (m.throws != 1 ? 32u : 0u) | (d.layers ? 64u : 0u));
+  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u) | (m.specular != 1 ? 16u : 0u) | (m.throws != 1 ? 32u : 0u) | (d.layers ? 64u : 0u) | (d.skin.is_zero() ? 0u : 128u));
   byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) |
        (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.copied ? 128u : 0u));
   if (const auto& c = d.color_by) {
@@ -180,9 +181,16 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
     }
   }
   if (const auto& l = d.lines) put(l->u), put(l->v), put(l->color), put(l->width), put(l->part);
-  if (!d.cut_by.empty()) vec(d.cut_by), byte((d.body ? 1u : 0u) | (d.cut_color ? 2u : 0u)), put(d.cut_color.value_or(Vec3{})), put(d.joint), vec(d.exact);
+  if (!d.cut_by.empty()) {
+    vec(d.cut_by), byte((d.body ? 1u : 0u) | (d.cut_color ? 2u : 0u) | (d.cut_shader ? 4u : 0u) | (d.cut_light ? 8u : 0u) | (d.in_body ? 16u : 0u));
+    put(d.cut_color.value_or(Vec3{})), put(d.joint), vec(d.exact);
+    if (d.cut_shader) put(d.cut_shader->hash);
+    if (d.cut_light) put(*d.cut_light);
+    if (d.in_body) put(d.in_body->place), put(d.in_body->size);
+  }
   if (d.shader) put(d.shader->hash);
   if (d.inside_of) put(*d.inside_of);
+  if (!d.skin.is_zero()) put(d.skin);
   if (m.specular != 1) put(m.specular);
   if (m.throws != 1) put(m.throws);
   static_assert(sizeof(SurfaceLayers) == 32);  // no bytes between them
@@ -569,6 +577,11 @@ Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
   if (c.point == schema::ShaderPoint::PaintedSurface) {
     e.count(c.lamps);
     for (const std::uint32_t l : c.lamps) e.u32(l);
+  }
+  if (!c.later.empty()) {
+    e.count(c.later);
+    for (const auto& row : c.later)
+      for (const std::uint32_t v : row) e.u32(v);
   }
   return e.done();
 }

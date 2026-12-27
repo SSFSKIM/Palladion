@@ -1,10 +1,13 @@
 """Transforms of a live place compose in the package, including at the cuts."""
 
+import random
+
 import numpy as np
 import pytest
 
 import palladion as P
-from palladion.animation.tests.golden import Evaluated
+from palladion import expr as X
+from palladion.animation.tests.golden import Evaluated, look
 from palladion.animation.tests.ink import corners, outlines
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
@@ -622,3 +625,130 @@ def test_what_follows_an_object_that_a_play_took_off_another_goes_with_the_first
     # the shift takes `c`, half as far again as `b`, to (2.5, 3.75): the middle of the three is then (1.5, 2.125)
     for key, at in (("a", [-1, -1.625, 0]), ("b", [.5, -.625, 0]), ("c", [.25, .5625, 0])):
         assert center(ev, key, 20) == pytest.approx(at, abs=1e-6), key
+
+
+@pytest.mark.parametrize("held", [None, True], ids=["lasts", "given_back"])
+@pytest.mark.parametrize("of", [lambda v: X.minimum(v, 0.), lambda v: X.where(v < 0, v, 0.), lambda v: 2 * X.floor(v / 2),
+                                lambda v: X.maximum(v, -9.) * X.maximum(-v, 0.) / 4], ids=["held_at_most", "where", "step", "product"])
+def test_what_a_value_comes_to_does_not_say_that_a_move_took_its_place_off_it(pld_ir, of, held):
+    """A shift takes no coordinate off its value, though the value comes to one number over a range of it."""
+    v = P.ValueTracker(-2.)
+    d = P.Dot((of(v.value), 0, 0), key="d")
+    s = P.Scene(fps=10)
+    s.add(d, v)
+    s.play(d.animate.shift(P.UP))
+    read = [d.get_center()]
+    s.play(d.animate(**{} if held is None else {"suspend_mobject_updating": held}).shift(P.UP))
+    read.append(d.get_center())
+    s.play(v.animate.set_value(-4.))
+    read.append(d.get_center())
+    s.wait(.1)
+    x, y = [float(of(k)) for k in (-2., -4.)], 2 if held is None else 1
+    assert np.allclose(read, [(x[0], 1, 0), (x[0], y, 0), (x[1], y, 0)])
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for frame, at in zip((10, 20, 30), read):
+        assert center(ev, "d", frame) == pytest.approx(at, abs=1e-6), frame
+
+
+def _beside(d, hold):
+    first, then = d.animate.move_to(P.RIGHT), d.animate(suspend_mobject_updating=hold).shift(P.UP)
+    return then.at(first.end), first
+
+
+def _remapped(d, hold):  # written after the leaves
+    first = P.Succession(d.animate.move_to(P.RIGHT), P.Wait(.5), rate_func=P.smooth)
+    return P.Sequential(first, d.animate(suspend_mobject_updating=hold).shift(P.UP)),
+
+
+def _with_an_instant(d, hold):
+    return d.animate(suspend_mobject_updating=hold).shift(P.UP), d.animate(run_time=0).move_to(P.RIGHT)
+
+
+@pytest.mark.parametrize("hold", [True, False])
+@pytest.mark.parametrize("plays", [_beside, _remapped, _with_an_instant])
+def test_a_placement_that_the_film_plays_first_is_first_wherever_the_script_writes_it(pld_ir, plays, hold):
+    v = P.ValueTracker(-2.)
+    d = P.Dot((v.value, 0, 0), key="d")
+    s = P.Scene(fps=10)
+    s.add(d, v)
+    s.play(*plays(d, hold))
+    assert np.allclose(d.get_center(), (1, 1, 0))
+    s.play(v.animate.set_value(-4.))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for frame in (len(ev.frames) - 11, len(ev.frames) - 1):
+        assert center(ev, "d", frame) == pytest.approx((1, 1, 0), abs=1e-6), frame
+
+
+def test_an_authors_animation_may_keep_its_own_subjects(pld_ir):
+    from palladion.timeline.animation import Animation
+
+    class Cut(Animation):
+        introducer, remover = False, True
+
+        def __init__(self, *mobjects):
+            super().__init__(P.Group(*mobjects), run_time=0)
+            self.subjects = mobjects
+
+        def introduces(self):
+            return ()
+
+        def removes(self):
+            return self.subjects
+
+    v = P.ValueTracker(-2.)
+    d, other = P.Dot((v.value, 0, 0), key="d"), P.Square()
+    s = P.Scene(fps=10)
+    s.add(d, v, other)
+    s.play(d.animate.move_to(P.RIGHT))
+    s.play(Cut(other), d.animate.shift(P.UP))
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "d", len(ev.frames) - 1) == pytest.approx((1, 1, 0), abs=1e-6)
+
+
+LATER = {
+    "shift": lambda b, whole, now: whole.animate(**now).shift((.5, .25, 0)),
+    "move_to": lambda b, whole, now: whole.animate(**now).move_to((-1, .5, 0)),
+    "set_x": lambda b, whole, now: whole.animate(**now).set_x(1.5),
+    "turn": lambda b, whole, now: whole.animate(**now).rotate(.5, about_point=(0, 0, 0)),
+    "scale": lambda b, whole, now: whole.animate(**now).scale(1.3),
+    "path": lambda b, whole, now: P.MoveAlongPath(b, P.Line((0, 0, 0), (2, 1, 0)), **now),
+    "Rotate": lambda b, whole, now: P.Rotate(whole, 1., about_point=(1, 1, 0), **now),
+    "Transform": lambda b, whole, now: P.Transform(b, P.Triangle().scale(.3).move_to((2, 1, 0)), **now),
+    "Indicate": lambda b, whole, now: P.Indicate(whole, **now),
+    "Wiggle": lambda b, whole, now: P.Wiggle(b, **now),
+    "SpringTo": lambda b, whole, now: P.SpringTo(P.VGroup(b), (.5, -.5, 0), stiffness=90, damping=12),
+    "Homotopy": lambda b, whole, now: P.Homotopy(lambda x, y, z, t: (x + t / 2, y, z), b, **now),
+    "ApplyWave": lambda b, whole, now: P.ApplyWave(b, **now),
+    "Swap": lambda b, whole, now: P.Swap(*whole, **now),
+    "pointwise": lambda b, whole, now: P.ApplyPointwiseFunction(lambda p: p + (.5, 0, 0), b, **now),
+    "matrix": lambda b, whole, now: P.ApplyMatrix([[1, .5], [0, 1]], b, **now),
+    "ScaleInPlace": lambda b, whole, now: P.ScaleInPlace(b, 1.5, **now),
+    "lagged": lambda b, whole, now: P.LaggedStart(b.animate.shift((.5, 0, 0)), b.animate.set_opacity(.5), lag_ratio=.5, **now),
+}
+
+
+@pytest.mark.parametrize("seed", [*range(24), 219, 330])
+def test_what_a_placement_took_off_its_value_plays_as_an_object_of_numbers(pld_ir, seed):
+    """`x.animate.move_to(point)` ends what `x` was made to follow, so no later animation, whatever it says of
+    `suspend_mobject_updating`, has a value to give the place back to."""
+    films = []
+    for live in (True, False):
+        r, t = random.Random(seed), P.ValueTracker(.25)
+        a, b = P.Rectangle(width=.6, height=.3, key="a").shift(P.LEFT), P.Rectangle(width=.4, height=.5, key="b")
+        b.move_to((t.value if live else .25, 0, 0))
+        g, s = P.VGroup(a, b), P.Scene(fps=8)
+        s.add(g, t)
+        s.play(b.animate(run_time=.5).move_to((1, 0, 0)))
+        plays = []
+        for _ in range(r.randrange(1, 4)):
+            name, whole, hold = r.choice(list(LATER)), r.choice([b, b, g]), r.choice([None, None, True, False])
+            now = {"run_time": .5} | ({} if hold is None else {"suspend_mobject_updating": hold})
+            plays.append(f"{name} of {'b' if whole is b else 'both'} {hold}")
+            s.play(LATER[name](b, whole, now), t.animate(run_time=.5).set_value(r.uniform(-1, 2)))
+        s.wait(.25)
+        (folder := pld_ir.tmp / str(live)).mkdir()
+        ev = Evaluated(pld_ir.exe, s, folder)
+        films.append([[np.asarray(x[:4], float) for x, *_ in look(ev, k)] for k in range(len(ev.frames))])
+    for k, (one, other) in enumerate(zip(*films, strict=True)):
+        np.testing.assert_allclose(one, other, atol=1e-5, err_msg=f"frame {k} of {plays}")

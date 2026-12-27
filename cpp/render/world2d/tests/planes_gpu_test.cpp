@@ -1,7 +1,8 @@
-// Layers on planes on a GPU, against the exact renderer (planes_scenes.h).
+// Layers on planes on a GPU, against the exact renderer's pictures (planes_scenes.h), which are kept in planes_exact/. A new
+// scene, or one that has changed, needs its own: PLD_PLANES_DRAW=1 (planes_exact.h).
 #include <gtest/gtest.h>
 
-#include "planes_scenes.h"
+#include "planes_exact.h"
 
 namespace palladion::render::world2d::test {
 namespace {
@@ -14,6 +15,7 @@ const Rgb kStone{.75, .7, .6}, kDark{.25, .22, .3}, kRed{.8, .15, .1}, kGreen{.2
 struct PlanesGpu : ::testing::Test {
   static inline std::unique_ptr<Stage> stage;
   void SetUp() override {
+    if (ExactPictures::drawing()) return;
     if (!stage) {
       try {
         stage = std::make_unique<Stage>(32);
@@ -22,7 +24,6 @@ struct PlanesGpu : ::testing::Test {
         GTEST_SKIP() << e.what();
       }
     }
-    if (stage->device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
     PLD_GPU_COMPARES_KERNEL_BYTES(*stage->device);
     stage->forget();
   }
@@ -34,14 +35,21 @@ struct PlanesGpu : ::testing::Test {
   /// is so steep that the exact one, which divides a pixel until it is right, takes many minutes.
   static void near(const Scenery& s, double mean, double high, bool rays = false) {
     SCOPED_TRACE(s.name);
-    const Filmed film(s);
+    judge(s.name, Filmed(s), mean, high, rays);
+  }
+  static void judge(const std::string& name, const Filmed& film, double mean, double high, bool rays) {
     const Frame d = film.described();
     ASSERT_TRUE(d);
+    std::string why;
+    const std::optional<Picture> exact = exact_picture(name, film, kWide, kHigh, rays, why);
+    ASSERT_TRUE(exact) << why;
+    if (ExactPictures::drawing()) return;
+    const Picture& want = *exact;
     stage->resources = film.resources();
-    const Picture got = stage->draw(d, kWide, kHigh), want = kept(s.name, kWide, kHigh, [&] { return rays ? film.by_rays(kWide, kHigh) : film.exact(kWide, kHigh); });
-    keep(std::string(s.name) + "-gpu", got), keep(std::string(s.name) + "-exact", want);
+    const Picture got = stage->draw(d, kWide, kHigh);
+    keep(name + "-gpu", got), keep(name + "-exact", want);
     const Off o = apart(got, want);
-    std::printf("%-44s mean %6.3f  99.9%% %6.2f  most %6.1f  contrast %.3f\n", s.name, o.mean, o.high, o.most, o.contrast);
+    std::printf("%-60s mean %6.3f  99.9%% %6.2f  most %6.1f  contrast %.3f\n", name.c_str(), o.mean, o.high, o.most, o.contrast);
     EXPECT_LE(o.mean, mean);
     EXPECT_LE(o.high, high);
   }
@@ -193,6 +201,7 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
 /// A sign that begins upright as it was seen on its wall is, at that moment, the picture of the wall; and it stands among the
 /// others as an upright layer does.
 TEST_F(PlanesGpu, WhatIsTakenOffItsWallIsAsItWasSeen) {
+  if (ExactPictures::drawing()) return;  // it has none
   for (const bool soft : {false, true}) {
     const auto shown = [&](bool taken, bool boy) {
       const std::string name = std::string("a sign ") + (taken ? "off" : "on") + " its wall" + (soft ? ", soft" : "") + (boy ? ", and a boy" : "");
@@ -344,15 +353,7 @@ TEST_F(PlanesGpu, WherePlanesMeet) {
                            if (soft) t.s.base(t.camera, P::Aperture, kit::constant({1})), t.s.base(t.camera, P::FocusDistance, kit::constant({30}));
                            if (moves) travels(t, {-4, 0, 20}, {4, 0, 19});
                          }, 10, moves ? 16u : 1u});
-      const Frame d = film.described();
-      ASSERT_TRUE(d);
-      stage->resources = film.resources();
-      const Picture got = stage->draw(d, kWide, kHigh), want = kept(name, kWide, kHigh, [&] { return film.by_rays(kWide, kHigh); });
-      keep(name + "-gpu", got), keep(name + "-exact", want);
-      const Off o = apart(got, want);
-      std::printf("%-60s mean %6.3f  99.9%% %6.2f  most %6.1f\n", name.c_str(), o.mean, o.high, o.most);
-      EXPECT_LE(o.mean, c.mean);
-      EXPECT_LE(o.high, c.high);
+      judge(name, film, c.mean, c.high, true);
     }
 }
 

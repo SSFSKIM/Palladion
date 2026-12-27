@@ -53,7 +53,7 @@ Densities have no outline: they reach nothing smoothly.
 
 ## What it costs
 
-palladion-l4-spot, 2026-12-24, under the lock. All rows of a table are of one boot, unless it says otherwise. The GPU ran at its power limit during the layers' rows (72 W; core 795 to 2025 MHz, memory 6251), so the clock is not held.
+an L4, 2026-12-24, under the lock. All rows of a table are of one boot, unless it says otherwise. The GPU ran at its power limit during the layers' rows (72 W; core 795 to 2025 MHz, memory 6251), so the clock is not held.
 
 **A layer that covers every pixel,** in picoseconds for a layer, pixel and moment, over the same pass without layers. At 1080p, 10 ps are 0.02 ms a picture.
 

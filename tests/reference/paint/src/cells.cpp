@@ -33,13 +33,13 @@ const Cells::Edges& Cells::made(int level) const {
 }
 
 bool Cells::alike(int level, P2 low, P2 high) const {
-  if (!plain || (stack_ && stack_->fades(low, high))) return false;
+  if (!plain || (stack_ && (stack_->by_ray || stack_->fades(low, high)))) return false;
   std::vector<std::vector<Edge>> about(ready->picture.regions.size());
   made(level).between(low.y, high.y, [&](std::uint32_t r, const Edge& e) { about[r].push_back(e); });
   return !crossed(about, low, high);
 }
 
-void Cells::draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int side) const {
+void Cells::draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int side, const std::uint8_t* wanted) const {
   const Edges& source = made(level);
   OverlayOptions options;
   options.threads = 1;
@@ -74,7 +74,7 @@ void Cells::draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int si
   tile.v.resize(std::size_t(side) * std::size_t(side));
   std::vector<std::pair<int, int>> unsure;
   for (int j = 0; j < side; ++j)
-    window.row(work, finer, j, false, nullptr, &tile.v[std::size_t(j) * std::size_t(side)], [&](int i) { unsure.push_back({i, j}); });
+    window.row(work, finer, j, false, wanted == nullptr ? nullptr : wanted + std::size_t(j) * std::size_t(side), &tile.v[std::size_t(j) * std::size_t(side)], [&](int i) { unsure.push_back({i, j}); });
   for (const auto& [i, j] : unsure) {
     double left = 0;  // of it, what is still not sure
     tile.v[std::size_t(j) * std::size_t(side) + std::size_t(i)] = split(window, finer, i, j, 1, left);

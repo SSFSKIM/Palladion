@@ -5,20 +5,24 @@
 // itself: their integral is a cubic by pieces, taken at the quarters' bounds. Where the line ends, or a joint passes the pixel, that cuts the time.
 //
 // Of what stands before it a piece asks only where the tile couldn't tell: the pixel's own distances of eight moments (engine.solids), each against how
-// far away the line is then. VEILS: and what is transparent before it, in the tiles that have some.
+// far away the line is then. VEILS: and what is transparent before it, in the tiles that have some. CARDS: and the cards that are read as pictures
+// (moment_cards.slang), which no view has.
 import palladion.gpu.push;
 #include "lines_piece.slang"
 #include "lines_tiles.h.slang"
 #include "palladion/light_colour.slang"
+#ifdef CARDS
+#include "moment_cards.slang"
+#endif
 struct Push {
     LinesHead* head;
     LineQuick* quick;
-    uint* asked;       // regions/solids.h.slang's, of all who ask
-    LineLists* lists;
-    uint* ends;
-    uint* bases;
+    SolidAsked* asked; // regions/solids.h.slang's, of all who ask
+    LineLists* lists;  // and behind them where each 256 tiles' entries begin, and where each tile's end
+    uint64_t cards;    // Cards; 0: none are read as pictures
     uint* sorted;
-    uint width, height, shown, pad;
+    uint64_t pad;
+    uint width, height, shown, margin;  // of the views
     SolidPixel* solid;
     VeilPixel* veil;
     DescriptorHandle<RWTexture2D<float4>> part0, part1, part2, part3, more;
@@ -90,18 +94,29 @@ float4 quarters(uint flags, Box b, float d0, float v, float bend, float t0, floa
     return parts * 4.0;
 }
 
+// Of each quarter, how much of it and of the pixel a wide line's round end covers, at two times of each: `in0` is how far within its two ends the pixel lies at first, and
+// `go` how that changes; `n` the line's normal.
+float4 roundEnd(float2 n, float d0, float v, float bend, float2 in0, float2 go, float t0, float t1, float r) {
+    float4 parts = float4(0.0);
+    [ForceUnroll] for (uint k = 0; k < 8u; ++k) {
+        const float from = 0.125 * float(k), lasts = min(t1, from + 0.125) - max(t0, from);
+        if (lasts <= 0.0) continue;
+        const float t = clamp(from + 0.0625, t0, t1);
+        const float2 in = in0 + go * t, to = float2(d0 + t * (v + bend * (1.0 - t)), max(-in.x, 0.0) - max(-in.y, 0.0));
+        const float far = length(to);
+        parts[k / 2u] += area1(square((n * to.x + float2(n.y, -n.x) * to.y) / max(far, kTiny)), r - far) * lasts;
+    }
+    return parts * 4.0;
+}
+
 // Of the solid thing at a pixel in the shutter's eighths, at four of them: how near it is where the line is, `aside` of the pixel's middle.
-float4 solidAt(float4 near[2], uint4 lean[2], float4 time, float4x2 aside) {
+float4 solidAt(SolidMoments of, float4 time, float4x2 aside) {
     const uint4 m = uint4(clamp(8.0 * time, 0.0, 7.0));
     float4 to;
     [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
-        const uint k = m[q];
-        float4 of = near[0];
-        uint4 leans = lean[0];
-        if (k >= 4u) of = near[1], leans = lean[1];
-        const float2 two = (k & 2u) != 0u ? of.zw : of.xy;
-        const uint2 ways = (k & 2u) != 0u ? leans.zw : leans.xy;
-        to[q] = ((k & 1u) != 0u ? two.y : two.x) * clamp(1.0 + dot(unpackHalf2((k & 1u) != 0u ? ways.y : ways.x), aside[q]), 0.5, 2.0);
+        const uint k = m[q] / 4u, i = m[q] % 4u;
+        const float4 near = k == 0u ? of.near[0] : of.near[1], right = k == 0u ? of.right[0] : of.right[1], down = k == 0u ? of.down[0] : of.down[1];
+        to[q] = solidBeside(near[i], float2(right[i], down[i]), aside[q]);
     }
     return to;
 }
@@ -112,6 +127,26 @@ float4 awayAt(float first, float last, float2 goes, float4 share, float4 time, b
     return parallel_ ? lerp(first * a, last * b, share) : 1.0 / lerp(first / a, last / b, share);
 }
 
+#ifdef CARDS
+static const float kUnseen = 1.0 / 1024.0;
+// What the cards before something so far away let through of it, at a pixel and a time of the shutter.
+float cardsLeave(Cards* cards, uint2 pixel, float time, float away, bool parallel_) {
+    const uint view = time < 0.5 ? 0u : 1u;  // where each of the shutter's halves has its cards
+    const float2 depth = lineCameras(g.head)[givenAt(g.head, view == 0u ? 0.25 : 0.75)].depth;
+    const float z = depth.x + (parallel_ ? depth.y * away : depth.y / away);
+    const uint until = cardRank(cards, view, z), behind = cardsBehind(cards, view, float2(pixel + g.margin), z);
+    CardBits bits = CardBits(cards, pixel);
+    float left = 1.0;
+    [loop] while (left > kUnseen && bits.more()) {
+        const uint k = bits.next(), leans = cards->of[k].leans;
+        if (leans != 0u ? (behind >> (leans - 1u) & 1u) != 0u : k >= until) continue;
+        CardReader card = CardReader(cards, k);
+        left *= 1.0 - card.time(cards, pixel, time, false).a;
+    }
+    return left;
+}
+#endif
+
 // A group is one of a tile's eight blocks, of whose entries each says whether it touches that.
 [shader("compute")]
 [numthreads(8, 4, 1)]
@@ -120,10 +155,15 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
     if (any(pixel >= size)) return;
     const uint tile = gid.y / 4u * tilesOf(size).x + gid.x / 2u, own = 1u << (ENTRY_BLOCKS + 4u * (gid.x % 2u) + gid.y % 4u);
     const float2 x = float2(pixel) + 0.5;
-    const uint2 list = listOf(g.ends, g.bases, g.lists->entriesRoom, tile);
+    const uint2 list = listOf((uint*)(g.lists + 1) + 256u, (uint*)(g.lists + 1), g.lists->entriesRoom, tile);
     float3 light[4] = { float3(0.0), float3(0.0), float3(0.0), float3(0.0) };
     float4 open = float4(1.0), more = float4(0.0);
-    const uint asked = hasSolids(g.asked[tile]) ? g.asked[tile] : 0u, own_ = asked != 0u ? solidPlace(asked, pixel) : 0u;
+    const SolidAsked standing = g.asked[tile];
+    const uint asked = hasSolids(standing.word) ? standing.word : 0u, own_ = asked != 0u ? solidPlace(asked, pixel) : 0u;
+#ifdef CARDS
+    CardBits some = CardBits((Cards*)g.cards, pixel);
+    const bool carded = some.more();
+#endif
     [loop] for (uint e = list.x; e < list.y; ++e) {
         const uint word = g.sorted[e];
         if ((word & own) == 0u) continue;
@@ -135,7 +175,8 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         const float d0 = dot(opens.xy, x) - opens.z, d1 = dot(shuts.xy, x) - shuts.z, v = d1 - d0;
         if (min(d0, d1) > opens.w || max(d0, d1) < -opens.w) continue;
         const float4 on = loadAligned<16>((float4*)at + 4);
-        const uint flags = asuint(on.w);
+        uint flags = asuint(on.w);
+        if (abs(v) < 4.0) flags &= ~QUICK_FAST;  // beside its ends it may go otherwise than at them
         // When its line is there, and in that when the pixel is this piece's.
         float2 is = float2(0.0, 1.0);
         if ((flags & QUICK_COMES) != 0u) is = at->during;
@@ -149,7 +190,8 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         const float share = saturate(dot(on.xy, x) - on.z), half = shuts.w + its.z * share, r = max(half, 0.5), thin = half / r;
         // slip: how far the line's nearest place lies beside the pixel along itself, past its end; w: its half width, where it ends less; scale: what it covers there counts so much; whole: and of its area; most: how much of the shutter it takes along itself;
         // slides: how fast its end goes along it there
-        float w = r, scale = thin, whole = 1.0, most = 1.0, slides = 0.0, disc = -1.0, wide = 0.0, slip = 0.0;
+        float w = r, scale = thin, whole = 1.0, most = 1.0, slides = 0.0, wide = 0.0, slip = 0.0;
+        float2 inFirst = float2(0.0), goesIn = float2(0.0);
         if ((flags & QUICK_ENDS) != 0u) {
             const float4 ends = loadAligned<16>((float4*)at + 8);
             // How far within its first end and its last one the pixel lies, at the opening and at the close: each goes its own way.
@@ -187,17 +229,11 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
                     whole = lerp(part, 1.0, smoothstep(0.25, 1.0, max(abs(v), along))), slides = along;
                     if (round[end] == 0.0) scale *= part;
                     else {
-                        // Of a thin round end the line is thinner there and the pixel has less along it, both together as much; a wide one that hardly moves is a disc
-                        // past the line's end.
-                        const float past = min(at_[end], 0.0);
-                        if ((flags & QUICK_ROUND) != 0u) wide = smoothstep(0.7, 1.4, r) * (1.0 - smoothstep(0.25, 1.0, max(along, abs(v)) * (p.y - p.x)));
-                        const float third = pow(part, 1.0 / 3.0), full = past == 0.0 ? wide : 0.0;
-                        w *= lerp(third, 1.0, full), scale *= lerp(third * third, 1.0, full);
-                        if (past != 0.0 && wide > 0.0) {
-                            const float2 n = normalize(lerp(opens.xy, shuts.xy, tm)), to = float2(d0 + v * tm, end == 0u ? past : -past);
-                            const float far = length(to);
-                            disc = area1(square((n * to.x + float2(n.y, -n.x) * to.y) / max(far, kTiny)), r - far);
-                        }
+                        // Of a thin round end the line is thinner there and the pixel has less along it, both together as much; of a wide one that goes slowly the
+                        // eye sees that it is round.
+                        if ((flags & QUICK_ROUND) != 0u) wide = smoothstep(0.7, 1.4, r) * (1.0 - smoothstep(5.0, 8.0, max(along, abs(v)))), inFirst = in0, goesIn = go;
+                        const float third = pow(part, 1.0 / 3.0);
+                        w *= third, scale *= third * third;
                     }
                     if ((flags & QUICK_POINT) != 0u) scale *= lerp(thin, 1.0, saturate(at_.x + at_.y));  // it is small both ways
                 }
@@ -219,17 +255,22 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
             if (least > r + 0.75 || far < -r - 0.75) continue;
             dm = 0.5 * (least + far), goes = far - least;
         }
-        float4 parts = quarters(flags, square_, d0, v, bend, t0, t1, w);
+        const bool shared = t0 > is.x || t1 < is.y;
+        float4 parts = quarters(flags, square_, d0, v, bend, t0, t1, w) * scale, all_ = parts;
+        if (shared) all_ = quarters(flags, square_, d0, v, bend, is.x, is.y, w) * scale;
+        if (wide > 0.0) {
+            const float2 n = normalize(opens.xy + shuts.xy);
+            parts = lerp(parts, roundEnd(n, d0, v, bend, inFirst, goesIn, t0, t1, r) * thin, wide);
+            all_ = shared ? lerp(all_, roundEnd(n, d0, v, bend, inFirst, goesIn, is.x, is.y, r) * thin, wide) : parts;
+        }
         // Its line's other pieces pass there before it and after it. Over one another they leave what the line as a whole leaves, of which this piece has its
         // share.
         float line = 0.0;  // how much its line covers there with all of them
-        if (t0 > is.x || t1 < is.y) {
-            const float4 all_ = min(quarters(flags, square_, d0, v, bend, is.x, is.y, w) * scale, 0.98), part = parts * scale;
-            if ((flags & QUICK_HIDES) != 0u) parts = select(all_ > part, (1.0 - pow(1.0 - all_, part / max(all_, 1e-6))) / scale, parts);
+        if (shared) {
+            all_ = min(all_, 0.98);
+            if ((flags & QUICK_HIDES) != 0u) parts = select(all_ > parts, 1.0 - pow(1.0 - all_, parts / max(all_, 1e-6)), parts);
             line = dot(all_, float4(0.25));
         }
-        if (disc >= 0.0) parts = lerp(parts * scale, disc * 4.0 * (clamp(float4(0.25, 0.5, 0.75, 1.0), t0, t1) - clamp(float4(0.0, 0.25, 0.5, 0.75), t0, t1)) * thin, wide);
-        else parts *= scale;
         const float c = dot(parts, float4(0.25));
         if (c <= 0.0) continue;
         // How much of the pixel it touches in the shutter, and how much longer than the mean of the places that it touches those see it that see it longest.
@@ -245,31 +286,34 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         const float2 nearer = parallel_ ? float2(1.0, r * its.y) : float2(1.0 - r * its.y, 0.0);
         const float2 goesAway = unpackHalf2(asuint(its.x));
         float seen = 1.0, behind = 0.0;
+        float4 dims = float4(1.0);  // what comes through what is before it: that takes of its light, and it hides as much of what lies behind it
+        bool asks = (word & ENTRY_HIDDEN) != 0u && (asked & ASKS_SOLID) != 0u;
 #ifdef VEILS
-        if ((asked & ASKS_VEIL) != 0u || (word & ENTRY_HIDDEN) != 0u && (asked & ASKS_SOLID) != 0u) {
-#else
-        if ((word & ENTRY_HIDDEN) != 0u && (asked & ASKS_SOLID) != 0u) {
+        asks = asks || (asked & ASKS_VEIL) != 0u;
 #endif
+#ifdef CARDS
+        asks = asks || carded;
+#endif
+        if (asks) {
             const float inv = 1.0 / (abs(v) > 1e-3 ? v : 1e-3), q0 = (-r - 0.5 - d0) * inv, q1 = (r + 0.5 - d0) * inv;
             const float2 p = clamp(float2(min(q0, q1), max(q0, q1)), t0, t1);
             const float4 from = float4(0.0, 0.25, 0.5, 0.75);
             // Over the shutter's halves of a quarter, as long as it is beside the pixel in each: how far away the line is then.
             const float4 ta4 = clamp(from + 0.0625, p.x, p.y), tb4 = clamp(from + 0.1875, p.x, p.y);
-            const float2 seenFor = unpackHalf2(asuint(its.w));  // and how it goes along itself
-            const float shareAt = dot(on.xy, x) - on.z + seenFor.y * 0.5 * (lasts.x + lasts.y);
-            const float4 fa = awayAt(a.w, b.w, goesAway, saturate(shareAt - seenFor.y * ta4), ta4, parallel_) * nearer.x - nearer.y;
-            const float4 fb_ = awayAt(a.w, b.w, goesAway, saturate(shareAt - seenFor.y * tb4), tb4, parallel_) * nearer.x - nearer.y;
+            const float slide = its.w;  // and how it goes along itself
+            const float shareAt = dot(on.xy, x) - on.z + slide * 0.5 * (lasts.x + lasts.y);
+            const float4 fa = awayAt(a.w, b.w, goesAway, saturate(shareAt - slide * ta4), ta4, parallel_) * nearer.x - nearer.y;
+            const float4 fb_ = awayAt(a.w, b.w, goesAway, saturate(shareAt - slide * tb4), tb4, parallel_) * nearer.x - nearer.y;
             const float4 la = max(min(p.y, from + 0.125) - max(p.x, from), 1e-6), lb = max(min(p.y, from + 0.25) - max(p.x, from + 0.125), 1e-6);
             if ((word & ENTRY_HIDDEN) != 0u && (asked & ASKS_SOLID) != 0u) {
-                float4* of = (float4*)(g.solid + own_);
-                const float4 near[2] = { loadAligned<16>(of), loadAligned<16>(of + 1) };
-                const uint4 lean[2] = { loadAligned<16>((uint4*)of + 2), loadAligned<16>((uint4*)of + 3) };
-                // From the pixel to the line. One that is seen for a part of the shutter alone goes through all of its way in that.
+                const SolidPixel at_ = { loadAligned<16>((uint4*)(g.solid + own_)), loadAligned<16>((uint4*)(g.solid + own_) + 1) };
+                const SolidMoments of = momentsOf(at_, standing);
+                // From the pixel to the line. One whose own way is held short goes that way in the whole shutter, and what stands before it keeps its own.
                 const float2 n = normalize(lerp(opens.xy, shuts.xy, 0.5 * (p.x + p.y))), along_ = float2(n.y, -n.x) * clamp(slip, -r - 0.5, r + 0.5);
                 const float4 da = clamp(d0 + ta4 * (v + bend * (1.0 - ta4)), -r - 0.5, r + 0.5), db = clamp(d0 + tb4 * (v + bend * (1.0 - tb4)), -r - 0.5, r + 0.5);
                 float4x2 aside, asideB;
                 [ForceUnroll] for (uint q = 0; q < 4u; ++q) aside[q] = along_ - n * da[q], asideB[q] = along_ - n * db[q];
-                const float4 za = solidAt(near, lean, (from - 0.4375) * seenFor.x + 0.5, aside), zb = solidAt(near, lean, (from - 0.3125) * seenFor.x + 0.5, asideB);
+                const float4 za = solidAt(of, from + 0.0625, aside), zb = solidAt(of, from + 0.1875, asideB);
                 const float4 sees = (la * select(fa * za <= 1.00001, 1.0, 0.0) + lb * select(fb_ * zb <= 1.00001, 1.0, 0.0)) / (la + lb);
                 seen = max(max(sees.x, sees.y), max(sees.z, sees.w));
                 parts *= sees;
@@ -282,9 +326,20 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
                     const float2 it = unpackHalf2(of[q]);
                     veil[q] = it.x, through[q] = it.y;
                 }
-                const float4 over = select((fa * la + fb_ * lb) / (la + lb) * veil > 1.0, 1.0, 0.0), was = parts;
-                parts *= lerp(1.0, through, over);
-                behind = dot(was, over) / max(dot(was, float4(1.0)), 1e-20);
+                const float4 over = select((fa * la + fb_ * lb) / (la + lb) * veil > 1.0, 1.0, 0.0);
+                dims = lerp(1.0, through, over);
+                behind = dot(parts, over) / max(dot(parts, float4(1.0)), 1e-20);
+            }
+#endif
+#ifdef CARDS
+            if (carded) {
+                const float4 away = (fa * la + fb_ * lb) / (la + lb), when = clamp(from + 0.125, p.x, p.y);
+                [ForceUnroll] for (uint q = 0; q < 4u; ++q)
+                    if (parts[q] > 0.0) {
+                        const float left = cardsLeave((Cards*)g.cards, pixel, when[q], away[q], parallel_);
+                        if (left > kUnseen) dims[q] *= left;
+                        else parts[q] = 0.0;
+                    }
             }
 #endif
             if (all(parts <= 0.0)) continue;
@@ -295,15 +350,16 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
             const uint4 words = loadAligned<16>((uint4*)at + 5);
             color = lerp(float4(unpackHalf2(words.x), unpackHalf2(words.y)), float4(unpackHalf2(words.z), unpackHalf2(words.w)), along);
         }
+        if (color.a <= 0.0) continue;
         parts = min(parts, 1.0);
         const float4 sent = parts * open;
-        [ForceUnroll] for (uint q = 0; q < 4u; ++q) light[q] += color.rgb * sent[q];
+        [ForceUnroll] for (uint q = 0; q < 4u; ++q) light[q] += color.rgb * (sent[q] * dims[q]);
         area *= seen;
         if ((flags & QUICK_HIDES) != 0u) open *= 1.0 - parts * color.a, area *= color.a;
         if (g.shown != 0u) area *= thin;  // what a line is thinner than a pixel, light has less of at each place, and what is shown has fewer places
         const float front = (z * (1.0 + lerp(goesAway.x, goesAway.y, share) * (0.5 * (t0 + t1) - 0.5)) * nearer.x - nearer.y) * 0.999;
         more += float4(high, behind, clamp(front, 0.0, 65024.0), 1.0) * (area * (1.0 - more.w));
-        if (all(open < 1.0 / 512.0)) break;  // nobody sees what lies behind that
+        if (all(open < (g.shown != 0u ? 1.0 / 512.0 : 1e-6))) break;  // nobody sees what lies behind that; of light there may be any much
     }
     g.part0[pixel] = float4(min(light[0], 65024.0), 1.0 - open.x);
     g.part1[pixel] = float4(min(light[1], 65024.0), 1.0 - open.y);

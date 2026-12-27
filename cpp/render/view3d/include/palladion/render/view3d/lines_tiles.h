@@ -38,10 +38,11 @@ inline constexpr std::uint32_t kLineParts = 4, kLinePictures = kLineParts + 1;
 /// light or begins a glow from them has a port with a product for each, in this order.
 inline constexpr std::uint32_t kLinedPictures = 3;
 std::uint32_t lined_of(const scene::FrameDescription&);
+inline constexpr std::uint32_t kLinedParallel = 1, kLinedCards = 2;
 /// lined.slang's LinedRef.
 struct LinedRef {
   std::uint64_t light[kLinedPictures * kLineParts]{}, more[kLinedPictures]{};
-  std::uint32_t pictures = 0, pad = 0;
+  std::uint32_t pictures = 0, flags = 0;  // LINED_PARALLEL, LINED_CARDS
 };
 static_assert(sizeof(LinedRef) == 128);
 /// Of a pass that names all pictures of such a port: `handle` of the port's element and its component.

@@ -32,4 +32,4 @@ Head: `c12/n6-light-at-place` dfd562e588 (2026-12-26), then 66f1d2f7f1, which me
 L4, 1080p, shutter closed, `palladion master` over 168 frames, others on the card: **54 a frame, 14 without the strokes**. A first picture after a change of the shader: 4.4 s. Three of eight starts of the daemon took 109 to 154 s until its pipelines were there, one of them with nothing changed since the start before; why isn't known.
 
 ## How to run it
-`s5eng_data.sh` (meshes, once), `ROWS=1 s5f_build.sh f` (rows and package, on palladion-eng4), `s5f_gpu.sh f film` or `s5f_gpu.sh f still 124` (an L4), `s5f_cpu.sh f 124` (processors, 1 to 3 minutes a picture). `s5f_build.sh g SWING=240` moves the lamp, `BAKED=1` takes the numbers baked before.
+`s5eng_data.sh` (meshes, once), `ROWS=1 s5f_build.sh f` (rows and package, on a build machine), `s5f_gpu.sh f film` or `s5f_gpu.sh f still 124` (an L4), `s5f_cpu.sh f 124` (processors, 1 to 3 minutes a picture). `s5f_build.sh g SWING=240` moves the lamp, `BAKED=1` takes the numbers baked before.

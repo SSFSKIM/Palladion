@@ -11,6 +11,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/card_pictures.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
@@ -47,9 +48,9 @@ struct Params {
   float range[2];
   float depth[4];
   float time[2][4];
-  float apart_on_screen, slow, unused[2];
+  float apart_on_screen, slow, unit, unused;
 };
-inline constexpr U kLayered = 1, kFollows = 2;  // Params' flags
+inline constexpr U kLayered = 1, kFollows = 2, kSwept = 4, kTimedPaint = 8;  // Params' flags
 static_assert(sizeof(Params) == 128);
 struct Push {
   Address tables = 0, params = 0, views = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
@@ -58,7 +59,7 @@ struct Push {
   Address picture = 0, drawn = 0;
 };
 struct OverlayPush { Address to = 0, pixels = 0, tiles = 0; };
-inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64, kLined = 128;  // flags
+inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64;  // flags
 // The pixels that are drawn after the others (shutter.slang's list, askPlaces and fileLate), and where a list's dispatch is.
 inline constexpr Address kPixelHead = 48, kLateTiles = 16, kPlaces = 32;
 constexpr Address pixels_bytes(U width, U height, Address tiles = 0) { return kPixelHead + (Address(width) * height + tiles) * 4; }
@@ -126,7 +127,7 @@ struct Moved {
   Address draws, chunks, rest, own;
   U width, height;
   float scale, tolerance, depth[2];
-  U flags, count;  // 1: in perspective; from bit 1 on how many layers. How many chunks are the set's and the cards'
+  U flags, count;  // 1: in perspective; bits 1–2: how many layers; 8: paint bits follow chunks. How many chunks are the set's and the cards'
   Address tiles, copies;
   Address k, s, more, near, motion, shapes;
 };
@@ -153,9 +154,18 @@ enum class Lights : U { Two, Lit, Shown };
 Lights lights_of(const void* frame);
 inline bool one_light(const void* frame) { return lights_of(frame) == Lights::Lit; }
 // Whether the views have a layer of transparent surfaces and cards.
-inline bool has_layer(const scene::Scene3& s) {
-  return !s.cards.empty() || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
+inline bool has_layer(const void* frame) {
+  const auto& f = regions::FrameContext::from(frame);
+  const auto& s = *f.description->scene3;
+  return cards_in_views(s, f.producers.view->pictures.at(0)) || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
 }
+// The frame's cards that no view has. Null too where none of them shows anything: then no product is an input.
+inline const CardPictures* pictures_of(const void* frame) {
+  const auto& of = regions::FrameContext::from(frame).producers;
+  const CardPictures* all = of.shutter && of.shutter->shared_bits ? of.shutter->shared_bits.get() : of.view->pictures.at(0);
+  return all && all->products() ? all : nullptr;
+}
+inline constexpr Address kCardsRef = (1 + 2 * (kViews + 1)) * kOverlayRef;  // shutter.slang's, after kRefsEnd
 // Whether some transparent surface or card is display-referred.
 bool display_glass(const void* frame);
 // Whether its motion follows from no matrix: a surface given as a formula that has another shape at another step, or copies whose

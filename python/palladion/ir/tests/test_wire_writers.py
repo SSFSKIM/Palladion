@@ -50,7 +50,8 @@ float(x.value + palladion.expr.time())
 palladion.run(s)
 """,
 }
-EXAMPLES = [line.split("#")[0].split()[0] for line in (ROOT / "examples" / "SUPPORTED").read_text().splitlines()
+EXAMPLES = [line.split("#")[0].split()[0] for listing in ("SUPPORTED", "SUPPORTED_VULKAN")
+            for line in (ROOT / "examples" / listing).read_text().splitlines()
             if line.split("#")[0].strip()]
 
 

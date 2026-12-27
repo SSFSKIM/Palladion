@@ -72,3 +72,14 @@ def test_what_cannot_be_is_named() -> None:
         P.VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)]).round_corners(.1)
     with pytest.raises(ValueError, match="joints"):
         P.Outset(P.Square(1), 1, "sharp")
+
+
+@pytest.mark.parametrize("cls", ["Dot", "Dot3D", "Sphere", "Halo"])
+def test_a_number_where_the_middle_of_a_round_thing_belongs_is_its_size(cls) -> None:
+    """`P.Sphere(.16)`: the first is where it stands."""
+    make = getattr(P, cls)
+    with pytest.raises(TypeError, match=rf"P\.{cls}\(0\.16\): the first is where its middle is, a point.*radius=0\.16"):
+        make(.16)
+    with pytest.raises(TypeError, match=r"radius=\.\.\."):
+        make(P.ValueTracker(.16).value)
+    np.testing.assert_allclose(make((1, 2, 0), radius=.16).get_center(), (1, 2, 0), atol=1e-12)

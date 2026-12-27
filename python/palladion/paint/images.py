@@ -78,7 +78,7 @@ def _as_ink(pixels: np.ndarray) -> np.ndarray:
 
 class ImagePaint(Paint):
     """A picture as a colour: `P.Circle(fill_color=P.ImagePaint("face.jpg"), fill_opacity=1)`. A PNG, JPEG or WebP
-    file beside the script and what else ffmpeg reads, or an array of pixels.
+    file beside the script and what else ffmpeg reads, an array of pixels, or what `scene.image(...)` gave.
 
     It covers the shape, in its own proportions, from the middle. `width=3` (or `height=`) makes one picture 3 units wide
     and repeats it: paper, cloth, a wall. Both of them stretch it, and `repeat=4` is a quarter of the size that covers.
@@ -150,6 +150,9 @@ class ImagePaint(Paint):
 
     def _take(self, image) -> None:
         """What it shows: its `pixels`, height by width by 4, and its `name`."""
+        if hasattr(image, "as_picture"):  # what `scene.image` gave
+            self.pixels, self.name = image.as_picture(), image.asset_id
+            return
         named = isinstance(image, (str, bytes, os.PathLike))
         self.pixels, self.name = (_read if named else _array)(image), os.fsdecode(image) if named else "an array"
 

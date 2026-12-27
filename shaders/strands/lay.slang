@@ -12,7 +12,7 @@ struct Push {
     StrandPoint* points;
     StrandPair* pairs;
     uint2* ranges;
-    uint* asked;  // regions/solids.h.slang's, of all who ask
+    SolidAsked* asked;  // regions/solids.h.slang's, of all who ask
     uint width, height;
     SolidPixel* solid;
     VeilPixel* veil;
@@ -41,16 +41,21 @@ groupshared uint gsOpen;
 void csLay(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     const uint2 size = uint2(g.width, g.height), pixel = id.xy;
     const uint2 range = g.ranges[group.y * strandTiles(size).x + group.x];
-    const uint ask = g.asked[pixel.y / kSolidTile * ((g.width + kSolidTile - 1u) / kSolidTile) + pixel.x / kSolidTile];
+    const SolidAsked standing = g.asked[pixel.y / kSolidTile * ((g.width + kSolidTile - 1u) / kSolidTile) + pixel.x / kSolidTile];
+    const uint ask = standing.word;
     const bool inside = all(pixel < size);
     const uint own = hasSolids(ask) ? solidPlace(ask, pixel) : 0u;
     // Of each quarter the two halves: how near the solid thing's plane is in the pixel's middle, and how it leans.
     float4 solidA = 0.0, solidB = 0.0;
     float4x2 leanA = float4x2(0.0), leanB = float4x2(0.0);
     if (inside && hasSolids(ask) && (ask & ASKS_SOLID) != 0u) {
-        const SolidPixel it = g.solid[own];
+        const SolidPixel its = { loadAligned<16>((uint4*)(g.solid + own)), loadAligned<16>((uint4*)(g.solid + own) + 1) };
+        const SolidMoments it = momentsOf(its, standing);
         solidA = float4(it.near[0].xz, it.near[1].xz), solidB = float4(it.near[0].yw, it.near[1].yw);
-        [ForceUnroll] for (uint q = 0; q < 4u; ++q) leanA[q] = unpackHalf2(it.lean[q / 2u][q % 2u * 2u]), leanB[q] = unpackHalf2(it.lean[q / 2u][q % 2u * 2u + 1u]);
+        [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
+            const uint i = q % 2u * 2u;
+            leanA[q] = float2(it.right[q / 2u][i], it.down[q / 2u][i]), leanB[q] = float2(it.right[q / 2u][i + 1u], it.down[q / 2u][i + 1u]);
+        }
     }
     float4 veil = 0.0, lets = 1.0;
     if (inside && hasSolids(ask) && (ask & ASKS_VEIL) != 0u) {
@@ -95,7 +100,7 @@ void csLay(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID, uint lane :
                     // How near it is there: that goes evenly on the picture.
                     const float na = a.near * (1.0 + (s < 0.0 ? ga.x : ga.y) * abs(2.0 * s)), nb = b.near * (1.0 + (s < 0.0 ? gb.x : gb.y) * abs(2.0 * s)), near = lerp(na, nb, f);
                     const float2 aside = n * -clamp(d, -0.5 * wide - 0.5, 0.5 * wide + 0.5);
-                    const float beforeA = solidA[k] * clamp(1.0 + dot(leanA[k], aside), 0.5, 2.0), beforeB = solidB[k] * clamp(1.0 + dot(leanB[k], aside), 0.5, 2.0);
+                    const float beforeA = solidBeside(solidA[k], leanA[k], aside), beforeB = solidBeside(solidB[k], leanB[k], aside);
                     const float hasA = near >= beforeA ? openA[k] * cover : 0.0, hasB = near >= beforeB ? openB[k] * cover : 0.0, has = 0.5 * (hasA + hasB);
                     const bool under = near < veil[k];
                     const float3 its = lerp(float3(unpackHalf2(a.light.x), unpackHalf2(a.light.y).x), float3(unpackHalf2(b.light.x), unpackHalf2(b.light.y).x), f);

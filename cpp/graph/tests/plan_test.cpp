@@ -1058,9 +1058,11 @@ TEST(Fusion, AnUnmarkedModuleIsAdmittedOnlyWhereTheNamedMemberRunsTheSameCode) {
     m->msl += " ";
     return std::shared_ptr<const gpu::ShaderModule>(m);
   };
-  const auto also_runs = [](Executable& x, const std::shared_ptr<const gpu::ShaderModule>& m, const std::string& entry) {
+  const auto also_runs = [](Executable& x, const std::shared_ptr<const gpu::ShaderModule>& m, const std::string& entry, gpu::Constants constants) {
     x.modules.push_back(m);
-    x.pipelines.push_back(gpu::ComputePipelineDesc{m, entry, m->id + "." + entry});
+    gpu::ComputePipelineDesc p{m, entry, m->id + "." + entry};
+    p.constants = std::move(constants);
+    x.pipelines.push_back(std::move(p));
   };
   const auto raster = code("t.raster", 1);
   struct Case {
@@ -1069,12 +1071,14 @@ TEST(Fusion, AnUnmarkedModuleIsAdmittedOnlyWhereTheNamedMemberRunsTheSameCode) {
     std::shared_ptr<const gpu::ShaderModule> module;
     std::string entry;
     bool admitted;
+    gpu::Constants constants = {{"kWide", 1}};
   };
   const Case cases[] = {{"the member's module", "tint.raster", raster, "main", true},
                         {"a copy of its code under another name", "tint.raster", code("t.copy", 1), "main", true},
                         {"other code under its name", "tint.raster", code("t.raster", 2), "main", false},
                         {"other Metal code alone", "tint.raster", other_metal(), "main", false},
                         {"another entry of it", "tint.raster", raster, "second", false},
+                        {"another value of its constant", "tint.raster", raster, "main", false, {{"kWide", 0}}},
                         {"no module of the member's", "tint.raster", module("t.raster", false), "main", false},
                         {"a link that names no member", "", raster, "main", false},
                         {"a link that names another", "t.tint", raster, "main", false}};
@@ -1082,14 +1086,14 @@ TEST(Fusion, AnUnmarkedModuleIsAdmittedOnlyWhereTheNamedMemberRunsTheSameCode) {
     SCOPED_TRACE(c.what);
     World w;
     Implementation member = impl("t.tint", "tint.raster", "own", {"t.rgba16", "", {}}, generic);
-    also_runs(member.exec, raster, "main");
+    also_runs(member.exec, raster, "main", {{"kWide", 1}});
     Implementation plain = impl("t.tint", "tint.plain", "own", {"t.rgba16", "", {}}, generic, false);
     add(w.r, member);
     add(w.r, plain);  // no link stands in for it, so its own module is no matter
     std::string e;
     const std::string group = c.named == "t.tint" ? "t.tint" : "own";
     const bool ok = fused(w.r, "t.fuse.raster", {{"t.tint", group, 0, 0, {}, c.named}, {"t.offset", "t.offset", 0}}, true, &e,
-                          false, false, [&](const std::string&, Executable& x) { also_runs(x, c.module, c.entry); });
+                          false, false, [&](const std::string&, Executable& x) { also_runs(x, c.module, c.entry, c.constants); });
     EXPECT_EQ(ok, c.admitted) << e;
     if (!c.admitted) EXPECT_NE(e.find("noContract"), std::string::npos) << e;
   }
@@ -1595,7 +1599,7 @@ std::vector<FirstSameCase> first_same_cases() {
 /// Re-pinned with the look film as the presets' own view transform: the memo key's preset part moved, nothing else.
 /// Again with the look the frame's own, the presets' empty, and a parameter of engine.composite: the preset and the
 /// registry parts moved.
-/// And with y10.v2, a form more: the registry part alone.
+/// And with y10.v3, a form more: the registry part alone.
 TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   std::vector<std::string> got;
   for (const FirstSameCase& c : first_same_cases()) {
@@ -1615,10 +1619,11 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
   // `abreast_bytes` joined the tuning the same way.
   // `engine.view3d`'s stored view without its depth is another form of the registry (its part moved).
+  // So is the one that begins with the light of its tiles.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view e48cf65a8d51ec18 key e48cf65af5002531a4681a60667cdca9 aa3acfba2bb687c7",
-                     "today 3d at eight steps 3c994142d19a6c2e key 3c994142f5002531a4681a60667cdca9 f826a7d892acf392",
-                     "partial repeat cfa4b30f4604fb78 key cfa4b30ff5002531a4681a60667cdca9 e24d5fe4518d39f8",
+                     "moving overlay, one view e48cf65a8d51ec18 key e48cf65af5002531a4681a60d2db060e aa3acfba2bb687c7",
+                     "today 3d at eight steps 3c994142d19a6c2e key 3c994142f5002531a4681a60d2db060e f826a7d892acf392",
+                     "partial repeat cfa4b30f4604fb78 key cfa4b30ff5002531a4681a60d2db060e e24d5fe4518d39f8",
                      "other frames, still 373907566b37022b key 373907565368d06ea4681a60f848a93c 839c7032862f8dd7",
                  }));
 }

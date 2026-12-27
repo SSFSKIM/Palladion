@@ -7,6 +7,7 @@
 
 #include "around.h"
 #include "corpus.h"
+#include "palladion/ir/self_check.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/cutting.h"
 
@@ -16,11 +17,11 @@ namespace {
 /// A floor, a camera above it that looks down, and a sky.
 struct Room : Package {
   Spans span{*this, {}};
-  std::uint32_t eye, floor, sky;
-  Room() {
+  std::uint32_t eye, floor, sky = 0;
+  explicit Room(bool under_a_sky = true) {
     eye = camera();
     base(eye, P::Translation, constant({0, 0, 10}));
-    base(sky = light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
+    if (under_a_sky) base(sky = light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
     floor = thing(0, 0, 0, 20);
   }
   std::uint32_t thing(double x, double y, double z, double size = 1) {
@@ -82,6 +83,38 @@ TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
   }
 }
 
+// What glows lights the things beside it with no lamp, no sky and no fill in the scene, by what the build measured: light from all
+// round, which things keep off. `late`: from the frame on that it is there.
+TEST(SceneAround, AGlowAloneIsLightFromAllRound) {
+  for (const bool late : {false, true}) {
+    Room r(false);
+    const auto panel = r.thing(0, 0, 3, 4);
+    r.base(panel, P::Emission, constant({10, 5, 1}));
+    if (late) {
+      r.base(panel, P::Visible, constant({0}));
+      r.tween(panel, P::Visible, r.span(5, 0), constant({1}), constant({1}));
+    }
+    const auto o = r.open(10);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    for (const std::int64_t f : {0, 4, 5, 9}) {
+      ir::Diagnostics d;
+      const auto one = w.describe(f, {1}, d);
+      ASSERT_TRUE(one) << f << ": " << messages(d);
+      const bool lit = !late || f >= 5;
+      EXPECT_EQ(one->scene3->sent.places.empty(), !lit) << f;
+      ASSERT_EQ(one->around != nullptr, lit) << f;
+      if (lit) EXPECT_EQ(one->around->still.size(), 2u) << f;
+      const auto whole = w.describe_oracle(f, {1});
+      ASSERT_TRUE(whole) << f;
+      EXPECT_EQ(whole->digest, one->digest) << f;
+    }
+    // And with a shutter that opens before the panel is there.
+    ir::Diagnostics d;
+    EXPECT_TRUE(w.describe(5, {4, 180}, d)) << messages(d);
+  }
+}
+
 // What a light's own factors make of it: of a lamp the two stand beside its light, and its matte part is what an automatic fill
 // sends on; of a sky and a fill the matte part gets its light times the one, what is mirrored times the other, each less what
 // the room sends on of the first.
@@ -131,6 +164,24 @@ TEST(SceneAround, ALightsPartsAreItsLightTimesEach) {
       }
     }
   }
+}
+
+// A surface's gloss is what no snapshot holds: under the self-check such a frame is compared with the description's oracle alone.
+TEST(SceneAround, AFrameWithAGlossOfItsOwnIsDescribedUnderTheSelfCheck) {
+  ASSERT_TRUE(ir::self_check()) << "ctest sets it";
+  for (const P id : {P::Specular, P::Coat, P::Sheen})
+    for (const bool moves : {false, true}) {
+      Room r;
+      const auto as = [&](double v) { return id == P::Sheen ? constant({v, v, v}) : constant({v}); };
+      if (moves) r.tween(r.floor, id, r.span(0, 2), as(1), as(.25));
+      else r.base(r.floor, id, as(.25));
+      const auto o = r.open(3);
+      ASSERT_TRUE(o);
+      for (std::int64_t f = 0; f < 3; ++f) {
+        ir::Diagnostics d;
+        EXPECT_TRUE(Worker(o).describe(f, {}, d)) << messages(d);
+      }
+    }
 }
 
 // Of a scene that rests, one key view, whatever else its frames show.
@@ -193,8 +244,10 @@ TEST(SceneAround, AThingIsStillWhileItRests) {
   EXPECT_NE(d[0]->around->keys[0].seen->digest, d[179]->around->keys[0].seen->digest) << "it stands elsewhere";
 }
 
-/// A floor and a thing with an image on it, all of whose texels say `value`; `wanders`: the image goes over it from frame 60 to 120.
-std::vector<std::shared_ptr<const FrameDescription>> with_image(S::SurfaceMapKind kind, std::uint8_t value, bool wanders) {
+enum class Moves { Nothing, Place, Picture };
+/// A floor and a thing with an image on it, all of whose texels say `value`, which goes over it from frame 60 to 120; or with a video
+/// that plays then (Moves::Picture).
+std::vector<std::shared_ptr<const FrameDescription>> with_image(S::SurfaceMapKind kind, std::uint8_t value, Moves moves) {
   Room s;
   const auto n = s.thing(-3, 0, 1);
   flatbuffers::FlatBufferBuilder fb;
@@ -205,7 +258,9 @@ std::vector<std::shared_ptr<const FrameDescription>> with_image(S::SurfaceMapKin
   m.data = std::make_unique<S::ResourceRef>(s.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
   s.pkg->composition->nodes[n]->kind.AsSurface()->source.Set(std::move(m));
   S::ImagePaintT i;
-  i.data = std::make_unique<S::ResourceRef>(s.ref(image_data(2, 1, std::vector<std::uint8_t>(8, value))));
+  if (moves == Moves::Picture) i.footage = s.footage();
+  else i.data = std::make_unique<S::ResourceRef>(s.ref(image_data(2, 1, std::vector<std::uint8_t>(8, value))));
+  const auto video = i.footage;
   S::NodeKindUnion q;
   q.Set(std::move(i));
   auto map = std::make_unique<S::SurfaceMapT>();
@@ -216,17 +271,27 @@ std::vector<std::shared_ptr<const FrameDescription>> with_image(S::SurfaceMapKin
   auto& to = *s.pkg->composition->nodes[n]->kind.AsSurface();
   to.maps.push_back(std::move(map));
   if (kind == S::SurfaceMapKind::Cut) to.cut = .5;
-  if (wanders) s.slide(image, 60, 60, {0, 0, 0}, {1, 0, 0});
+  if (moves == Moves::Place) s.slide(image, 60, 60, {0, 0, 0}, {1, 0, 0});
+  if (moves == Moves::Picture) s.base(video, P::SampleTime, constant({0})), s.tween(video, P::SampleTime, s.span(60, 60), constant({0}), constant({1}));
   return all(s.open(180));
 }
 
 // A thing is still where what lets light through it is: holes that wander over it move it, another picture does not.
 TEST(SceneAround, HolesThatWanderMoveAThing) {
   for (const auto kind : {S::SurfaceMapKind::Cut, S::SurfaceMapKind::Color}) {
-    const auto d = with_image(kind, 200, true);
+    const auto d = with_image(kind, 200, Moves::Place);
     EXPECT_EQ(d[0]->around->still, (std::vector<std::uint8_t>{1, 1}));
     EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, kind == S::SurfaceMapKind::Color}));
     if (kind == S::SurfaceMapKind::Color) EXPECT_EQ(keys_of(*d[90]->around), keys_of(*d[0]->around)) << "a colour that wanders is another key view";
+  }
+}
+
+// So does a video whose alpha cuts the thing out, while it plays: each of its frames is another shape.
+TEST(SceneAround, AVideoOfHolesMovesAThingWhileItPlays) {
+  for (const auto kind : {S::SurfaceMapKind::Cut, S::SurfaceMapKind::Color}) {
+    const auto d = with_image(kind, 200, Moves::Picture);
+    for (const std::size_t f : {0u, 179u}) EXPECT_EQ(d[f]->around->still, (std::vector<std::uint8_t>{1, 1})) << f;
+    EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, kind == S::SurfaceMapKind::Color}));
   }
 }
 
@@ -314,7 +379,7 @@ TEST(SceneAround, APartThatMovesMovesItsBody) {
 // An edit of a colour lights no key view again; one of a hole does.
 TEST(SceneAround, AnotherColourIsNoOtherKeyView) {
   for (const auto kind : {S::SurfaceMapKind::Cut, S::SurfaceMapKind::Color}) {
-    const auto a = with_image(kind, 200, false), b = with_image(kind, 60, false);
+    const auto a = with_image(kind, 200, Moves::Nothing), b = with_image(kind, 60, Moves::Nothing);
     EXPECT_NE(a[0]->digest, b[0]->digest);
     EXPECT_EQ(keys_of(*a[0]->around) == keys_of(*b[0]->around), kind == S::SurfaceMapKind::Color);
   }

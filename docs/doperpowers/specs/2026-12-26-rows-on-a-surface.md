@@ -63,3 +63,15 @@ A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1)
 - Lines and rims (`on` a curve, an edge of a surface, evenly spaced: the rivets along a sheet), drawings (a filled area: stipple, windows on a drawn town, letters) with 2D copies, and `P.Rows.inside(body, n)`.
 - A rig's skin, once skins are drawn: the same shares over the skinned corners.
 - Samples are copied out for the rows, a place and a turn a row a moment. For millions of rows on a long simulation the GPU should read the shape's own blocks: an operation "the place on that surface at that triangle", behind the same words.
+
+### Many small ones from afar
+
+Asked for by nobody in a script: the renderer thins by how large a copy is in the picture. The form is `Palladion-advisor`'s (study 17, by eye on stills; frame times and motion not measured), after Cook, Halstead, Planck and Ryu, "Stochastic Simplification of Aggregate Detail" (2007). Strands have it already in the fine-things study (`c12/fine-things`); this is for what has a face: leaves, blades, pebbles, feathers.
+
+- The first n rows of `P.Rows.on` are an even choice of all, by the deal above. A table of an author's own is brought into a random order once, in the build.
+- No copy is drawn thinner than about 0.7 pixel over its narrowest width. Where it would be, the first 1/w of the rows are drawn, each w times as wide: together they cover as much, and colour and outline hold.
+- The last tenth of those that are drawn shrink to nothing, so that none pops as the camera moves.
+- *One w for a coat, not for a meadow:* a field that runs from the lens to the horizon needs its w by the row's own distance. The row's number against its own 1/w decides then, which the GPU can ask of each row as it lists them; no cells, no levels.
+- Below that size the thing's own mean colour, painted on its skin, takes over. How that is made (the rows' colours averaged over the surface, with their mean normal's spread as roughness) is open.
+
+To measure first: whether a thinned meadow is as calm in a slow camera move as the full one averaged from 16 times the samples, and what a frame saves.

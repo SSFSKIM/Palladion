@@ -71,6 +71,8 @@ struct CloudLights {
 };
 CloudLights cloud_lights(const scene::Scene3&, const CloudAtlas&, std::uint32_t step);
 
+/// The nodes that make the clouds' shapes and the noise: whoever reads the first reads the second.
+std::array<graph::Input, 2> add_cloud_shapes(graph::GraphBuilder&, const scene::Scene3&, const CloudAtlas&);
 /// Adds what makes the frame's bodies as a step sees them, for the port.
 std::vector<graph::NodeRef> add_bodies(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t step);
 /// Their form, where the registry has it not yet; whoever reads it asks for it first.

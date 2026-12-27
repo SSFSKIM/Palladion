@@ -461,7 +461,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     add("frames", double(n)), add("pool", double(engine.poolThreads())), add("window", double(window));
     add("frame_ms", delivered.steady()), add("first_ms", delivered.at.front()), add("whole_ms", wall / n);
     add("gpu_busy", double(times.busy()) / 1e6 / wall), add("gpu_ms", double(times.busy()) / 1e6 / n);
-    add("loop_describe_ms", double(describing) / 1e6 / n);
+    add("made_again", double(times.again())), add("loop_describe_ms", double(describing) / 1e6 / n);
     add("write_ms", double(now.writeNs - records.writeNs) / 1e6 / n), add("place_ms", double(now.placeNs - records.placeNs) / 1e6 / n);
     add("encode_ms", double(now.encodeNs - records.encodeNs) / 1e6 / n), add("units", double(now.units - records.units) / n);
     return delivered.steady();

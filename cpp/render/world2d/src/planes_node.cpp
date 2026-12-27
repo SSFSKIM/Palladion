@@ -154,7 +154,7 @@ void add_planes(Registry& r) {
 
   Implementation i;
   i.kind = kPlanes2d, i.id = i.group = kGroup;
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {kPlaneForm, "", {{coverage2d::kLayerForm}}};
   const auto module = shaders::planes2d();
   i.exec.modules = {module};
@@ -188,7 +188,8 @@ void add_planes(Registry& r) {
   l.exec.record = lens_record;
   require(r.add_implementation(std::move(i), &error));
   require(r.add_implementation(std::move(l), &error));
-  for (const char* kind : {kPlanes2d, kLens2dPlane}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {kGroup}, &error));
+  for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    for (const char* kind : {kPlanes2d, kLens2dPlane}) require(r.prefer(kind, cls, {kGroup}, &error));
 }
 
 }  // namespace palladion::render::world2d
