@@ -766,11 +766,11 @@ TEST(JobsGpu, AVideoWithAllTheLight) {
   };
   std::set<std::string> keys;
   for (const auto& [pkg, hash, drawn] : {std::tuple{moves, moves_hash, 3u}, std::tuple{rests, rests_hash, 1u}})
-    for (const std::string sink : {"readback", "hardware"}) {
+    for (const auto& [sink, bits] : std::vector<std::pair<std::string, std::uint8_t>>{{"readback", 8}, {"hardware", 8}, {"hardware", 10}}) {
       for (const std::uint32_t samples : {16u, 1024u}) {
-        SCOPED_TRACE(pkg.filename().string() + ", " + sink + ", " + std::to_string(samples));
+        SCOPED_TRACE(pkg.filename().string() + ", " + sink + ", " + std::to_string(bits) + " bits, " + std::to_string(samples));
         flatbuffers::FlatBufferBuilder b;
-        b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), settings(b, samples), sink.c_str()));
+        b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), settings(b, samples), sink.c_str(), "", false, 0, 0, bits));
         const W::ChunkPlanReply* plan = nullptr;
         try {
           plan = daemon.call<W::ChunkPlanReply>("chunk_plan", b);
@@ -787,7 +787,7 @@ TEST(JobsGpu, AVideoWithAllTheLight) {
         fs::create_directories(made);
         flatbuffers::FlatBufferBuilder e;
         const std::vector specs{W::CreateChunkSpecDirect(e, 0, frames, key.c_str())};
-        e.Finish(W::CreateChunkEncodeRequestDirect(e, schema_id(), pkg.c_str(), hash.c_str(), settings(e, samples), sink.c_str(), epoch.c_str(), &specs, made.c_str()));
+        e.Finish(W::CreateChunkEncodeRequestDirect(e, schema_id(), pkg.c_str(), hash.c_str(), settings(e, samples), sink.c_str(), epoch.c_str(), &specs, made.c_str(), "", true, false, "", 0, bits));
         const auto* r = daemon.call<W::ChunkEncodeReply>("chunk_encode", e);
         ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
         EXPECT_EQ(r->frames(), std::uint64_t(frames));
