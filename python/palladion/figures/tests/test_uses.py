@@ -453,3 +453,19 @@ def test_a_head_says_what_of_it_goes_there_and_where(file):
         girl.pose({"head": {"at": "left hand"}})
     with pytest.raises(ValueError, match="`with` goes with"):
         girl.pose({"head": {"with": "mouth"}})
+
+
+def test_a_tool_springs_back_from_what_it_hit_and_a_fist_stays(file):
+    """It is on the nail at the second that is said and above it a moment later; a hand that has nothing in it lies where it hit."""
+    nail, end = (-.2, -.42, 1.02), (-.155, -.4, .99)
+    for tool in (True, False):
+        s, girl = P.Scene(), P.Figure(file, alive=0)
+        bar = P.Cylinder(radius=.01, height=.2, direction=(1, 0, 0)).move_to((-.25, -.4, 1.0))
+        s.add(girl, bar)
+        blow = {1.8: {R: {"at": nail, "hits": 1, **({"with": end, "aims": "down"} if tool else {"fist": 1})}}}
+        s.play(P.Act(girl, {**({.8: {R: {"at": bar, "holds": bar}}} if tool else {}), **blow}))
+        there = np.asarray((bar if tool else girl[R]).get_center())
+        s.play(P.Act(girl, {.5: {"head": {"nod": .1}}}))
+        assert np.allclose((bar if tool else girl[R]).get_center(), there, atol=.01)  # and stays there, as the act before left it
+        rises = there[2] - nail[2]
+        assert (.03 < rises < .30) if tool else rises < .12

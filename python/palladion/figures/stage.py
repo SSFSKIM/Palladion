@@ -623,7 +623,13 @@ class Figure(Hands, Posable, SpaceHandle):
 
     def _ways_from(self, keys, start: Pose, *, blinks=(), begins=None, within=None, overlap=None, push=0.0, when=None, left=frozenset(), **_round) -> dict:
         F, c, seen, self._when = self.plain, self._controls, [], when
-        keys = F._raised_for(keys, start, self._place_here, self._there_here)
+
+        def laden(hand, t):
+            """Whether it has something in it by a second of the act, as the poses say it."""
+            said = [w[1] for u in sorted(keys) if u <= t for h, w in keys[u] if h == hand and isinstance(w, tuple) and w[0] == "holds"]
+            return said[-1] is not None if said else self._in_hands(start, when).get(hand) is not None
+
+        keys = F._raised_for(keys, start, self._place_here, self._there_here, laden)
         plain, takes = self._takes_apart(keys)
         self._holds_out(plain, takes, start, when)
         self._uses(plain, takes)
