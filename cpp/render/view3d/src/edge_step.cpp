@@ -120,13 +120,13 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   all.push_back(compute("edges open", {own(Tiles, Read, cs), own(Open, ReadWrite, cs)}));
   all.push_back(compute("edges name", {own(Open, Read, cs | ind), own(Many, ReadWrite, cs), own(Picked, ReadWrite, cs), own(Triangles, Write, cs), {o.ids, Read, cs}}));
   all.push_back(compute("edges name many", {own(Many, Read, cs | ind), own(Picked, ReadWrite, cs), own(Triangles, ReadWrite, cs), {o.ids, Read, cs}}));
-  for (PassTemplate* p : {&all[Name], &all[NameMany]})
-    for (U e = 0; e < view.inputs.at(0).size(); ++e)  // the surfaces given as a formula, whose triangles it reads too
-      if (view.inputs[0][e].first_same == e) p->uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, cs});
   all.push_back(compute("edges areas", {own(Picked, Read, cs | ind), own(Triangles, Read, cs), own(Parts, ReadWrite, cs), own(Anew, ReadWrite, cs), {o.ids, Read, cs}, {o.depth, Read, cs}}));
   stored(all.back());
   all.push_back(compute("edges shade", {own(Picked, Read, cs), own(Triangles, Read, cs), own(Parts, ReadWrite, cs), own(Anew, Read, cs | ind), {o.ids, Read, cs}}));
   if (o.lit) lit_step::uses(all.back(), view);
+  for (PassTemplate* p : {&all[Name], &all[NameMany], &all[Areas], &all[Shade]})
+    for (U e = 0; e < view.inputs.at(0).size(); ++e)  // the surfaces given as a formula and the copies, whose triangles they read too
+      if (view.inputs[0][e].first_same == e) p->uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, cs});
   all.push_back({"edges store", gpu::PassKind::Compute, 0, Axis::None,
                  {node(o.records, Read), own(Picked, Read, cs | ind), own(Parts, Read, cs), node(o.counters, ReadWrite), out("ow", ReadWrite), out("s", ReadWrite), out("edge", ReadWrite), out("store", ReadWrite)}, {}, {}});
   // Provisional: the L4's times of the spike (docs/doperpowers/ledgers/2026-12-24-3d-picture-study-4-edges.md), rounded up. A
@@ -174,6 +174,9 @@ Bytes rings(const FrameData& f) { return f.set->meshes.size() + f.view3d.list->s
 }  // namespace
 Bytes frame_bytes(const FrameData& f, U look) { return sizeof(abi::EdgeFrame) + rings(f) * sizeof(abi::EdgeRing) + regions::composite_step::look_tables(look).size_bytes(); }
 
+// As FrameMaker asks for engine.lens: of the one view of a frame whose lens is open enough to show.
+bool for_lens(std::string_view kind, const scene::FrameDescription& d, U height) { return lights_wide(kind) && scene::scene3_steps(d) == 3 && lens_shows(*d.view, height); }
+
 void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool shades, std::byte* to) {
   const auto& shown = regions::FrameContext::from(c.frame);
   const U look = shown.view();
@@ -191,8 +194,7 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
     else if (residents.key(p).layout == kRingLayout) sides.emplace(residents.key(p).content, residents.address(p));
   }
   if (!half) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
-  // As FrameMaker asks for engine.lens: of the one view of a frame whose lens is open enough to show.
-  const auto lens = lights_wide(c.nodes.front()->kind->id) && scene::scene3_steps(*f.source) == 3 && lens_shows(*f.source->view, f.height) ? discs_of(eye, f.height) : std::nullopt;
+  const auto lens = for_lens(c.nodes.front()->kind->id, *f.source, f.height) ? discs_of(eye, f.height) : std::nullopt;
   const auto disc = lens ? std::array{float(lens->kr / depth[1]), float(-lens->kr * (depth[0] / depth[1] + lens->focus))} : std::array{0.f, 0.f};
   const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
@@ -255,7 +257,9 @@ void record(RecordContext& c, U pass, const Own& o, Bytes frame, std::span<gpu::
   const Bytes counters = address(SlotRef::own(o.counters)), counts = counters ? counters + o.counts : 0, records = address(SlotRef::own(o.records)) + frame;
   gpu::Pipeline* const pipeline = pipelines[pass - Apart];
   if (pass == Store) {
-    e->bump({U(find(SlotRef::own(o.counters))), o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), 16, 0, gpu::BumpForm::Guarded});
+    const auto& f = regions::FrameContext::from(c.frame);
+    const U most = for_lens(c.nodes.front()->kind->id, *f.description, f.height()) ? kLensRecord : kRecord;
+    e->bump({U(find(SlotRef::own(o.counters))), o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), most, 0, gpu::BumpForm::Guarded});
     const abi::EdgesStore push{records, counts, own(Picked), own(Parts), counters + o.report, address(out("store")), handle(out("ow")), handle(out("s")), handle(out("edge"))};
     e->dispatchIndirect(pipeline, &push, sizeof push, c.uses[find(SlotRef::own(o.first + Picked))][0], 0);
     e->end();

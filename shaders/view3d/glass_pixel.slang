@@ -6,6 +6,7 @@
 #include "draw_code.slang"
 #include "overlay_record.slang"
 #include "glass_samples.slang"
+#include "edge_surfaces.slang"
 static const uint GLASS_DISPLAY = 1u << 16, GLASS_SHARP = 1u << 17, GLASS_ONE = 1u << 18, GLASS_SHOWN = 1u << 19;
 static const float GLASS_NONE = -2.0;  // regions/shutter.slang's kNone
 
@@ -18,7 +19,7 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
 // Over a view that is lit already: beside the layer, the whole pixel, in the stored view's form.
 void storePixel(uint4 words[4], int2 p, uint front) {
     const GlassLayer g = *gRes.layer;
-    const uint edge = g.solidEdge.Load(int3(p, 0));
+    const uint edge = g.solidEdge.Load(int3(p, 0)) & ~kEdgeSurfaces;
     const bool stored = edge - 1u < g.records;
     float4 solidOW = float4(0), solidS = float4(0), light = float4(0), display = float4(0);
     if (!stored) {
