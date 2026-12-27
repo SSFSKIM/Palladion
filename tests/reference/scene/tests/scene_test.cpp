@@ -472,6 +472,9 @@ TEST(ExactScene, TheFillBesideAWall) {
   const auto off = [](const Vec& l) { return l.x > 0 ? 0.5 / l.x : 1e300; };
   const Vec sky = p.under(v, [&](const Vec& l) { return off(l) < 1e299 ? Vec{} : Vec{0.1, 0.2, 0.3}; });
   expect_everywhere(w, sky + of_fill(p, v, w.fill.radiance, [&](const Vec& l) { return off(l) < 1.2 ? off(l) / 2.4 : 1; }), "beside a wall", 0.05);
+  // And without a step at the reach: from .7 of it on evenly up to all, 1.23 of it away.
+  w.fill.rule = Fill::Rule::Third;
+  expect_everywhere(w, sky + of_fill(p, v, w.fill.radiance, [&](const Vec& l) { return std::clamp(0.35 + 0.65 * (off(l) / 1.2 - 0.7) / 0.5307688, std::min(off(l) / 2.4, 0.35), 1.0); }), "beside a wall, evenly", 0.05);
 }
 
 TEST(ExactScene, ALitSphere) {

@@ -1285,7 +1285,7 @@ Stage::Around Stage::around(const Spot& s, const Vec& way, bool lamps, bool matt
   ++rays();
   Eye eye = s.eye;
   eye.matte = matte;
-  const double reach = world_.fill.reach;
+  const double reach = world_.fill.ends();
   double nearest = std::numeric_limits<double>::infinity();
   thread_local std::vector<std::pair<double, double>> thin;  // see-through ones: how far off, how opaque
   thin.clear();
@@ -1311,7 +1311,7 @@ Stage::Around Stage::around(const Spot& s, const Vec& way, bool lamps, bool matt
   std::erase_if(thin, [&](const auto& t) { return !(t.first < nearest); });
   std::sort(thin.begin(), thin.end());
   // What each thing met gives back of the fill by its distance, times what the ones before it let through.
-  const auto gives = [&](double at) { return at < reach ? at / (2 * reach) : 1; };
+  const auto gives = [&](double at) { return world_.fill.gives(at); };
   double fill = 0, through = 1, sky = nearest < 1e299 ? 0 : 1;
   if (clears.all.empty()) {
     for (const auto& [at, opacity] : thin) {
