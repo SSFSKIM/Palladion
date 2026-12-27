@@ -34,8 +34,9 @@ struct TilesPush {
   U width = 0, height = 0, shown = 0, pad = 0;
 };
 struct LayPush {
-  Address head = 0, quick = 0, asked = 0, lists = 0, ends = 0, bases = 0, sorted = 0, solid = 0, veil = 0, pictures[kLinePictures]{};
+  Address head = 0, quick = 0, asked = 0, lists = 0, ends = 0, bases = 0, sorted = 0;
   U width = 0, height = 0, shown = 0, pad = 0;
+  Address solid = 0, veil = 0, pictures[kLinePictures]{};
 };
 static_assert(sizeof(TilesPush) == shaders::push::lines_tiles::g::size && sizeof(LayPush) == shaders::push::lines_lay::g::size && sizeof(LayPush) <= gpu::kPushBytes);
 struct Lists { U entries = 0, times = 0, entries_room = 0, times_room = 0; };  // LineLists
@@ -215,6 +216,13 @@ PortDecl port(const char* name, Structure of) {
   return p;
 }
 }  // namespace
+
+std::uint32_t lined_of(const scene::FrameDescription& d) {
+  U out = 0;
+  if (d.scene3)
+    for (const scene::Lines& l : d.scene3->lines) out |= l.domain == schema::RadiometricDomain::DisplayReferred ? 2 : 1;
+  return out;
+}
 
 void ensure_lines_drawn_form(Registry& r) {
   if (r.form(kLinesDrawnForm)) return;

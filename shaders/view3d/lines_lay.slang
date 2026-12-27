@@ -18,11 +18,10 @@ struct Push {
     uint* ends;
     uint* bases;
     uint* sorted;
+    uint width, height, shown, pad;
     DescriptorHandle<Texture2D<float4>> solid;  // regions/solids.slang's, of two pictures side by side: for half of the shutter each, one over the distance at four moments
     DescriptorHandle<Texture2D<float4>> veil;   // of two pictures side by side: for two quarters each, one over the distance, and what comes through
     DescriptorHandle<RWTexture2D<float4>> part0, part1, part2, part3, more;
-    uint width, height;
-    uint shown;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
@@ -265,6 +264,7 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         if (g.shown != 0u) area *= thin;  // what a line is thinner than a pixel, light has less of at each place, and what is shown has fewer places
         const float front = ((z + its.x * (0.5 * (t0 + t1) - 0.5)) * nearer.x - nearer.y) * 0.999;
         more += float4(high, behind, clamp(front, 0.0, 65024.0), 1.0) * (area * (1.0 - more.w));
+        if (all(open < 1.0 / 512.0)) break;  // nobody sees what lies behind that
     }
     g.part0[pixel] = float4(min(light[0], 65024.0), 1.0 - open.x);
     g.part1[pixel] = float4(min(light[1], 65024.0), 1.0 - open.y);

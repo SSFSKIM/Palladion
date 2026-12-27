@@ -1006,9 +1006,9 @@ Samples samplesOf<let glass : bool>(uint2 xy) {
 // ---- the frame's lines
 // The part of the shutter that the light is of, over which they are laid: all of it, but where the overlay is another one at another step.
 static float2 linesDuring = float2(0.0, 1.0);
-// While the light is summed: of all that the pixel shows (z) how much the lines of either kind hide, each at its moment (x, y). A line before which a bright ball
+// While the light is summed: of all that the pixel shows (w) how much the lines of each picture hide, at their moments. A line before which a bright ball
 // passes takes nothing of the ball, and one behind glass nothing of the glass's own light.
-static float3 linesHide = float3(0.0);
+static float4 linesHide = float4(0.0);
 #ifdef GIVEN
 bool lined() { return (g.flags & LINED) != 0u; }
 float seenOf(Parts p) { return max(lightLuminance(p.ow.xyz) + lightLuminance(p.s.xyz), 0.0); }
@@ -1022,11 +1022,11 @@ float ownAt(ViewRef r, float2 at) {
 }
 // The pixel has got `light` at `t`, which is `share` of the sum, from view `r`, with the layer that lies over its place `at` there.
 void linesPass(uint2 xy, float t, float light, float share, ViewRef r, float2 at, Over over, Layer layer) {
-    linesHide.z += light;
+    linesHide.w += light;
     LinedRef* ref = linedRef();
     const uint q = min(uint(4.0 * t), 3u);
     const int3 on = int3(int2(xy - g.p->margin), 0);
-    [ForceUnroll] for (uint which = 0; which < 2u; ++which) {
+    [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
         if ((ref->pictures >> which & 1u) == 0u) continue;
         const float cover = ref->light[LINE_PARTS * which + q].Load(on).a;
         if (cover <= 0.0) continue;
@@ -1038,23 +1038,26 @@ void linesPass(uint2 xy, float t, float light, float share, ViewRef r, float2 at
         linesHide[which] += cover * (light - its);
     }
 }
-// Over the sums `p` of `m` instants at a pixel, the farther of their two pictures first. Returns how much of what is behind them they leave.
+// Over the sums `p` of `m` instants at a pixel, the farthest of their pictures first. Returns how much of what is behind them they leave.
 float linesOver(inout Parts p, float m, uint2 xy) {
-    LinedRef* ref = linedRef();
-    const int2 on = int2(xy - g.p->margin);
-    LineSpot light, drawn;
-    float2 behind;
-    const bool one = lineSpot(ref, 0u, on, linesDuring, light, behind.x), other = lineSpot(ref, 1u, on, linesDuring, drawn, behind.y);
-    const float3 hide = linesHide;
-    linesHide = float3(0.0);
-    if (!one && !other) return 1.0;
-    float2 much = float2(1.0);
-    if (hide.z > 0.0) much = clamp(hide.xy / max(float2(light.cover, drawn.cover) * hide.z, 1e-20), 0.0, 8.0);
-    else if (any(behind > 0.0) && g.views[0].layered != 0u) much = 1.0 - behind * saturate(m * ownAt(g.views[0], float2(xy) + 0.5) / max(seenOf(p), 1e-20));  // nothing moves
-    light.cover = min(light.cover * much.x, 1.0), drawn.cover = min(drawn.cover * much.y, 1.0);
+    const float4 hide = linesHide;
+    linesHide = float4(0.0);
+    LinedHere here = linedAt(linedRef(), int2(xy - g.p->margin), linesDuring);
+    if (!here.any) return 1.0;
+    float own = -1.0;
+    [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
+        if (here.of[which].area <= 0.0) continue;
+        float much = 1.0;
+        if (hide.w > 0.0) much = clamp(hide[which] / max(here.of[which].cover * hide.w, 1e-20), 0.0, 8.0);
+        else if (here.behind[which] > 0.0 && g.views[0].layered != 0u) {  // nothing moves
+            if (own < 0.0) own = saturate(m * ownAt(g.views[0], float2(xy) + 0.5) / max(seenOf(p), 1e-20));
+            much = 1.0 - here.behind[which] * own;
+        }
+        here.of[which].cover = min(here.of[which].cover * much, 1.0);
+    }
     float3 O = p.ow.xyz / m, S = p.s.xyz / m;
     float W = p.ow.w / m, C = p.s.w / m;
-    const float left = linesLaid(light, drawn, O, W, S, C);
+    const float left = linesLaid(here, O, W, S, C);
     p = { m * float4(O, W), m * float4(S, C) };
     return left;
 }
@@ -1613,7 +1616,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         return;
     }
     if (!moved) {
-        linesHide = float3(0.0);
+        linesHide = float4(0.0);
         const Mean mean = meanOf(stillPlaces(kind != PLAIN && kind != ALONG && kind != GENERAL, tile, xy, cardsLieOver<kind>(tile)), sampleShares(ov), 1.0);
         sum = unexposed();
         sum.all = mean.p;

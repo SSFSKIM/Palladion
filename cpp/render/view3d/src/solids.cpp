@@ -6,6 +6,7 @@
 #include <string>
 
 #include "palladion/graph/graph.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "shutter_step.h"

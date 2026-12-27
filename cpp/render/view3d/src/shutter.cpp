@@ -699,7 +699,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
     }
     throw std::logic_error("shutter: no such pass");
   };
-  for (const auto& [which, v] : order(member, !pictures.empty(), line_product.has_value())) {
+  for (const auto& [which, v] : order(member, !pictures.empty())) {
     auto p = pass(which, v);
     p.name = name_of(which, v);
     f.passes.push_back(std::move(p));

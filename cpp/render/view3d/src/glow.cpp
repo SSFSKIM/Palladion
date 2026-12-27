@@ -42,12 +42,9 @@ struct Params {
   float range = 0;
   U pad = 0;
   std::uint64_t lines_at = 0;
-  struct {  // lined.slang's LinedRef, which that says the address of
-    std::uint64_t light[2 * kLineParts]{}, more[2]{};
-    U pictures = 0, none = 0;
-  } lines;
+  LinedRef lines;  // which that says the address of
 };
-static_assert(sizeof(Params) == 312 && offsetof(Params, lines) == 224);
+static_assert(sizeof(Params) == 352 && offsetof(Params, lines) == 224);
 struct Push {
   std::uint64_t params = 0;
   U row0 = 0, rows = 0;
@@ -188,12 +185,7 @@ Implementation implementation(bool two) {
     }
     if (moves) p.sums = e->address(c.uses[use++][0]);
     if (pass == Light && moves && !n.inputs[Lined].empty()) {
-      p.lines.pictures = U(f.producers.lines->light) | U(f.producers.lines->shown) << 1;
-      for (U which = 0; which < 2; ++which) {
-        if (!(p.lines.pictures >> which & 1)) continue;
-        for (U q = 0; q < kLineParts; ++q) p.lines.light[kLineParts * which + q] = handle();
-        p.lines.more[which] = handle();
-      }
+      p.lines = lined_ref(lined_of(*f.description), [&](U, U) { return handle(); });  // in the order that the pass names them
     }
     if (use < c.uses.size()) p.records = e->address(c.uses[use][0]);
     const std::string_view shown = ir::shown_by(f.settings.view_transform, f.description->view->look);
