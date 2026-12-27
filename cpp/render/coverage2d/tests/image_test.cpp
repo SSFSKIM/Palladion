@@ -185,7 +185,8 @@ TEST(Image, APlanesHatchAveragesLightAndItsGrainAveragesNumbers) {
     PixelPlace p{};
     p.leans = true, p.at = {63.5f, 31.5f, {8, 0, 0, height}};
     EXPECT_NEAR(grain_at(*numbers, p)[0], .5, .003);
-    EXPECT_NEAR(image_at(placed[0], {1, 1, 1, 1}, p)[0] * 0x1p-24 * 255, 187.52, .5) << height;
+    // Between two pixels that are as large as the picture's lies the mean of their codes, as flat; what one pixel sees of many is light.
+    EXPECT_NEAR(image_at(placed[0], {1, 1, 1, 1}, p)[0] * 0x1p-24 * 255, height == 1 ? 127.5 : 187.52, .5) << height;
   }
   // White at a third opacity beside opaque black: a quarter of white's light, at two thirds alpha.
   use.image = images.add(128, 64, [](uint32_t x, uint32_t) { return x & 1 ? Pixel{1, 1, 1, 1. / 3} : Pixel{0, 0, 0, 1}; });

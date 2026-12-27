@@ -1032,6 +1032,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.device = &d;
   ctx.frame = view.context();
   ctx.lifetime_fill = cycle.fill;
+  ctx.count_dispatches = true;
   struct FullLists final : Chooser {
     U choose(std::string_view kind, std::string_view group, std::span<const std::string> members) override {
       if (kind != "engine.view3d") return 0;

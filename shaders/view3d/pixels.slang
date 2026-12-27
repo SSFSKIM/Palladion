@@ -24,16 +24,20 @@ uint4 filmOver(uint4 words, float4 film) {
 // Over a pixel's words the lines, the farther of their two pictures first, and what is flat behind, between and before them. A pixel with
 // a list has them among its layers (lines_over.slang). `left`: of what each sample had, what all that lets through. False where there is
 // none. What is flat has one place here that asks for it: each is a kernel's worth of code, and three of them took a compiler most of an hour.
-bool laidOver(int2 p, bool lines, inout uint4 words[4], out float4 left) {
+// `light`, `drawn`: the pixel's lines, of no area for none; the air before the second is gLineAir.
+#ifdef VIEW_AIR
+bool laidOver(int2 p, LineSpot light, LineSpot drawn, inout uint4 words[4], out float4 left) {
+#else
+bool laidOver(int2 p, inout uint4 words[4], out float4 left) {
+#endif
     left = 1.0;
     bool some = false;
 #ifdef VIEW_AIR
-    LineSpot light = (LineSpot)0, drawn = (LineSpot)0;
-    if (lines) light = lineAt(0u, p), drawn = lineAt(1u, p);
     const uint far = light.area > 0.0 && (drawn.area <= 0.0 || light.z <= drawn.z) ? 0u : 1u;
     [loop] for (uint k = 0; k < 3; ++k) {
         const uint which = (k ^ far) & 1u;
-        const LineSpot l = which == 0u ? light : drawn;
+        LineSpot l = drawn;
+        if (which == 0u) l = light;
         if (k < 2u && l.area <= 0.0) continue;
 #ifdef VIEW_CARDS
         float4 those;
@@ -58,15 +62,15 @@ void resolvePixel(int2 p, bool alone = false) {
     uint front = kNoDraw;
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
-#ifdef VIEW_AIR
-    wordsInAir(p, words);
-#endif
 #if defined(VIEW_AIR) || defined(VIEW_CARDS)
     float4 left;
 #ifdef VIEW_AIR
-    if (alone) laidOver(p, !linesLater(), words, left);
+    LineSpot light = (LineSpot)0, drawn = (LineSpot)0;
+    if (alone && !linesLater()) light = lineAt(0u, p), drawn = lineAt(1u, p);
+    wordsInAir(p, words, drawn.area > 0.0 ? drawn.away : 0.0);
+    if (alone) laidOver(p, light, drawn, words, left);
 #else
-    if (alone) laidOver(p, false, words, left);
+    if (alone) laidOver(p, words, left);
 #endif
 #endif
 #ifndef VIEW_OPAQUE_ONLY
@@ -277,20 +281,26 @@ void csCardsOver(uint3 t : SV_DispatchThreadID) {
     const int2 p = int2(t.xy);
     const uint2 size = gScene.step[0].size.xy;
     if (any(t.xy >= size) || gRes.heads[cellCount(size) + cellOf(t.xy, size.x)] != 0u) return;
-    const bool cards = flatsNear(p);
-    bool lines = false;
 #ifdef VIEW_AIR
     gWalk.count = gWalk.met = 0u;  // endSample's
-    lines = linesLater() && (lineAt(0u, p).area > 0.0 || lineAt(1u, p).area > 0.0);
+    LineSpot light = (LineSpot)0, drawn = (LineSpot)0;
+    if (linesLater()) light = lineAt(0u, p), drawn = lineAt(1u, p);
+    if (!flatsNear(p) && !(light.area > 0.0 || drawn.area > 0.0)) return;
+#else
+    if (!flatsNear(p)) return;
 #endif
-    if (!cards && !lines) return;
     uint4 words[4];
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         Acc acc = emptyAcc();
         words[s] = endSample(acc, p, s);
     }
     float4 left;
-    if (laidOver(p, lines, words, left)) storePixel(words, p, kNoDraw, true, left);
+#ifdef VIEW_AIR
+    if (drawn.area > 0.0 && viewAir()->layers != 0u) gLineAir = airSum(viewAir(), float2(p) + 0.5, drawn.away);
+    if (laidOver(p, light, drawn, words, left)) storePixel(words, p, kNoDraw, true, left);
+#else
+    if (laidOver(p, words, left)) storePixel(words, p, kNoDraw, true, left);
+#endif
 }
 #endif
 #endif

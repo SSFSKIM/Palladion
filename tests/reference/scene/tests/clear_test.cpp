@@ -261,14 +261,14 @@ TEST(ExactClear, WhatIsWrittenKeepsItsLook) {
 }
 
 TEST(ExactClear, AFloorUnderWater) {
-  // Of a layer without end a wide one will do; the floor lies in its lower face, as what stands on another does.
+  // Of a layer without end a wide one will do; the floor lies in it, as what it wets does.
   for (const auto& [index, f_out, f_in, want] : {std::tuple{1.333, .06641, .47459, std::array{.13411, .35779, .68416, .38357}}, {1.5, .09178, .59635, std::array{.12800, .31607, .63283, .35111}}, {2.42, .21254, .86554, std::array{.19931, .27049, .46184, .30504}}})
     for (const int k : {0, 1, 2, 3}) {
       const double d = std::array{0.2, 0.5, 0.8, 0.5}[std::size_t(k)];
       const Vec v = k < 3 ? Vec{0, 0, 1} : Vec{std::sin(kPi / 3), 0, 0.5};
       World w = even(kOne);
       w.all_light = true, w.camera = looking(v, 1);
-      w.bodies = {clear_of(box_of("water", {-5000, -5000, -1}, {5000, 5000, 0}), index), matte(sheet_of("floor", {0, 0, -1}, 5000), kOne * d)};
+      w.bodies = {clear_of(box_of("water", {-5001, -5001, -1.5}, {5001, 5001, 0}), index), matte(sheet_of("floor", {0, 0, -1}, 5000), kOne * d)};
       expect(seen(Stage(w), 1 << 17), kOne * want[std::size_t(k)], "index " + std::to_string(index) + ", case " + std::to_string(k), 5e-4);
       if (k) continue;
       // By the floor's own light alone: the sky that gets down to it, sent up once.
@@ -277,6 +277,34 @@ TEST(ExactClear, AFloorUnderWater) {
       expect(seen(Stage(w), 1 << 17), kOne * (f + (1 - f) * d * (1 - f_in)), "its own light, index " + std::to_string(index), 5e-4);
       (void)f_out;
     }
+}
+
+TEST(ExactClear, WhatItStandsOn) {
+  // A cube on a floor has air under it, whichever of the two rounding puts before the other: from above it is seen as over a gap that is
+  // told, and through its side the floor under it isn't seen at all, where all light turns round.
+  const Vec blue{0.1, 0.2, 0.7};
+  for (const double turn : {35.0, 65.0}) {
+    const Vec v{std::sin(turn * kPi / 180), 0, std::cos(turn * kPi / 180)};
+    std::vector<Mean> found;
+    for (const double gap : {1e-3, 0.0, 1e-9, -1e-9, -0.01}) {
+      World w = even(kOne);
+      w.all_light = true, w.camera = looking(v, 0.02, 5, turn < 50 ? Vec{0, 0, 1} : Vec{0.5, 0, 0.1}), w.camera.pixel = 1.0 / 1080;
+      w.bodies = {clear_of(box_of("cube", {-0.5, -0.5, gap}, {0.5, 0.5, 1}), 1.5), matte(sheet_of("floor", {}, 50), blue)};
+      found.push_back(seen(Stage(w), 1 << 16));
+    }
+    for (std::size_t k : {1u, 2u, 3u})
+      for (int c = 0; c < 3; ++c) EXPECT_NEAR(found[k].radiance[c], found[0].radiance[c], 4 * (found[k].error[c] + found[0].error[c]) + 1e-3) << turn << " degrees, case " << k << ", channel " << c;
+    EXPECT_GT(length(found[4].radiance - found[0].radiance), 0.05) << turn;  // wet
+  }
+  // A film no thicker than what counts as touching stays a film.
+  std::vector<Mean> found;
+  for (const double gap : {1e-3, 0.0}) {
+    World w = even(kOne);
+    w.all_light = true, w.camera = looking(unit({0.5, 0, 1}), 0.02), w.camera.pixel = 1.0 / 1080;
+    w.bodies = {clear_of(box_of("film", {-20, -20, gap}, {20, 20, gap + 2e-5}), 1.5, 0, {0.5, 0.8, 1}, 2e-5), matte(sheet_of("floor", {}, 50), blue)};
+    found.push_back(seen(Stage(w), 1 << 16));
+  }
+  for (int c = 0; c < 3; ++c) EXPECT_NEAR(found[1].radiance[c], found[0].radiance[c], 0.15 * found[0].radiance[c]) << "a film, channel " << c;
 }
 
 TEST(ExactClear, LightThrownThroughIt) {
@@ -288,7 +316,7 @@ TEST(ExactClear, LightThrownThroughIt) {
   w.lamps = {sun}, w.thrown.many = 1 << 21, w.thrown.radius = 0.05;
   const Vec v = unit({0.6, 0, 0.8});
   w.camera = looking(v, 0.8);
-  const Body water = clear_of(box_of("water", {-3, -3, -1}, {3, 3, 0}), index), ground = matte(sheet_of("floor", {0, 0, -1}, 3), kOne * d);
+  const Body water = clear_of(box_of("water", {-3, -3, -1.5}, {3, 3, 0}), index), ground = matte(sheet_of("floor", {0, 0, -1}, 3), kOne * d);
   w.bodies = {water, ground};
   const double out = 1 - fresnel(v.z, index);
   expect(seen(Stage(w, 8), 1 << 14), kOne * ((1 - f) * d / (index * index) * out), "the floor of a pool", 2e-3);

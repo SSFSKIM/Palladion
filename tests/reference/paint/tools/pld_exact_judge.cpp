@@ -165,6 +165,7 @@ int main(int argc, char** argv) {
       return 2;
     }
     const auto scene = evaluator->evaluate(evaluator->grid().frame_start(frame));
+    refuse_effects(opened->container(), scene);
     const auto point = [](const std::string& v) {
       const std::size_t comma = v.find(',');
       return P2{std::stod(v.substr(0, comma)), std::stod(v.substr(comma + 1))};
