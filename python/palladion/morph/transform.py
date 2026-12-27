@@ -35,6 +35,31 @@ def _wears_its_fill(item) -> None:
             say_fill(source, line, filled)  # what it has said, or is made with, may say otherwise
 
 
+def _same(item, one, what: str) -> tuple:
+    """Two places, or two parts, that are the same in both drawings: a pair of them, or the name of a part of both."""
+    ends = item.mobject, item.target_mobject
+    if isinstance(one, str):
+        one = one, one
+    if not isinstance(one, (tuple, list)) or len(one) != 2:
+        raise TypeError(f"{what}: same= is a list of pairs, a place of the first and the same of the second, `((0, 2), (.3, 2.4))`, or of the names of parts, not {one!r}")
+    out = []
+    for x, h in zip(one, ends):
+        if isinstance(x, str):
+            x = h[x]
+        if isinstance(x, Mobject):
+            if not any(m is x for m in h.get_family()):
+                raise ValueError(f"{what}: same= names {x!r}, which is no part of {h!r}")
+        else:
+            try:
+                x = tuple(float(v) for v in x)[:2]
+            except (TypeError, ValueError):
+                x = ()
+            if len(x) != 2:
+                raise TypeError(f"{what}: same= takes a place, (x, y), or a part of {h!r}, or its name, not {one!r}")
+        out.append(x)
+    return tuple(out)
+
+
 def _as_one(item, as_one: bool | None, same) -> None:
     """Whether the two of `item` go as one shape, and what is the same in both."""
     what = type(item).__name__
@@ -42,7 +67,7 @@ def _as_one(item, as_one: bool | None, same) -> None:
         raise TypeError(f"{what}: as_one= is True or False, not {as_one!r}")
     if as_one is False and len(same):
         raise ValueError(f"{what}: same= says what is the same in two drawings that go as one shape: leave out as_one=False")
-    item.as_one, item.same = True if len(same) else as_one, tuple(same)
+    item.as_one, item.same = True if len(same) else as_one, tuple(_same(item, x, what) for x in ([same] if isinstance(same, str) else same))
     if item.as_one and item.lag_ratio:
         raise ValueError(f"{what}: one shape has no parts that go one after the other: leave out lag_ratio=, or as_one=")
 

@@ -16,6 +16,7 @@ change begins; where they stand need not be. What isn't is refused by name (`Can
 from __future__ import annotations
 
 import math
+import weakref
 from dataclasses import dataclass, field
 from functools import reduce
 from types import SimpleNamespace
@@ -38,8 +39,6 @@ from .shapes import PAINT, Pair, Shape, _above, _Drawn, _held_way, _ratio, _said
 #: What of the node that holds the stage works on that by itself.
 _LIVE = {"opacity": (1.0,), "layer_opacity": (1.0,), "brightness": (1.0,), "stroke_scale": (1.0,)}
 _FADE = "Fade from the one to the other, `P.FadeTransform(a, b)`"
-#: How far the two may be from one shape before an author is told where they are.
-FAR_APART = .55
 
 
 @dataclass(eq=False)
@@ -75,6 +74,13 @@ class Turn(Pair):
             again(on, what)
 
 
+class WeakPairWarning(UserWarning):
+    """Two drawings that go over as one shape are weak as a pair, and where."""
+
+
+_SAID: weakref.WeakSet = weakref.WeakSet()  # the animations that have said so
+
+
 def nothing(node) -> float:
     """The `choice` by which a node draws nothing."""
     return -1.0 if isinstance(node, N.Glyph) and N.own_drawing(node) != 1 else 0.0
@@ -103,6 +109,8 @@ class One(Shape):
     seen: list = field(default_factory=list)  # `id(a leaf of either) -> the drawing it shows` as the change begins
     built: bool = False
     stage: object = None  # a leaf of the stage
+    made: object = None  # the stage
+    amid: object = None  # the change before this one, on whose way it begins
 
     # -- what the others ask (`Shape`) ---------------------------------------------------------------
     def at(self, p, index: int = 0):
@@ -164,6 +172,7 @@ class One(Shape):
         mine = 0 if self.drawer == "source" else 1
         for n in {id(n): n for n in (*self.leaves[0], *self.leaves[1])}.values():
             self._refuse_amid(n)
+        self.amid = self._before()
         host = self.tops[mine][0]
         c._enroll(host)
         self.room = Group(type_name="AsOne")
@@ -174,14 +183,27 @@ class One(Shape):
         for n in self.nodes:
             S._movers.setdefault(id(n), []).append(self)
         for n in self.leaves[mine]:
-            if (seen := S.drawing(n, item)) != nothing(n):
-                self._turn(n, nothing(n), nothing(n) if self.lands else S.own(n) if seen is None else seen, own=True)
+            its = S._of.get(id(n), ())
+            new = bool(its) and its[0].turn and not its[0].own  # it came with a change, and is no leaf the object was made with
+            on_way = self.amid is not None and self.drawer == "source"
+            if (seen := S.drawing(n, item)) != nothing(n) or on_way:
+                self._turn(n, nothing(n), nothing(n) if self.lands or on_way else S.own(n) if seen is None else seen, own=not new)
         if self.lands:
             self._land()
         self._by_choice()
         S._at_once(self)
         S._casting(self)
         S.all.append(self)
+
+    def _before(self) -> One | None:
+        """The change that the source is on its way in, or stays in, as this one begins."""
+        S, its = self.shapes, None
+        for s in S.all:
+            if s.one and s.handle is self.by.mobject and S.began(s.item, self.item) and (its is None or S.began(its.item, s.item)):
+                its = s
+        if its is None or S.over(its.item, self.item) and (not its.stays or its.last(0) in (0.0, 1.0) and its.amid is None or its.lands):
+            return None
+        return its
 
     def _refuse_amid(self, leaf) -> None:
         """What is on its way part by part has no outline before the build."""
@@ -271,7 +293,10 @@ class One(Shape):
         if node.clips(prop):
             return None
         base = node.base(prop)
+        return self._values(base if isinstance(base, tuple) else (base,))
 
+    def _values(self, exprs) -> tuple | None:
+        """Numbers for what is computed from properties whose numbers are known."""
         def leaf(e):
             r = e.owner
             if e.op != X.Op.Read or r.channel != "property" or r.captured:
@@ -280,7 +305,7 @@ class One(Shape):
             return its[r.component] if its else None
 
         try:
-            values = X.replace_leaves(tuple(map(X.lift, base if isinstance(base, tuple) else (base,))), leaf)
+            values = X.replace_leaves(tuple(map(X.lift, exprs)), leaf)
             return tuple(float(X._evaluate(X.lift(v))) for v in values)
         except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError):
             return None
@@ -315,7 +340,7 @@ class One(Shape):
 
     def _line(self, node):
         """What outline a leaf draws as the change begins; None: none."""
-        from palladion.morph.as_one.drawn import CantLay, line_of
+        from palladion.morph.as_one.drawn import CantLay, Line, line_of, points_of
 
         S = self.shapes
         seen, own = S.drawing(node, self.item), S.own(node)
@@ -330,6 +355,8 @@ class One(Shape):
             use = getattr(node, f"{part}_paint", None)
             if use is not None and not isinstance(use.node, N._Gradient) and not (isinstance(use.node, N.ImagePaint) and use.node.pixels is not None):
                 raise CantLay(f"its {node.type_name} is painted by a film or a shader", _FADE)
+        if self.amid is not None and any(n is self.amid.made for n in _above(node)):
+            return Line(node.verbs, points_of(node.terms, self._values), node.widths)
         line = line_of(node)
         if hasattr(type(node), "trim_start") and (self.number(node, "trim_start")[0], self.number(node, "trim_end")[0]) != (0.0, 1.0):
             raise CantLay(f"its {node.type_name} is drawn in part only", "Start the change when it is drawn whole")
@@ -346,10 +373,31 @@ class One(Shape):
 
     def _live(self, node, prop: str) -> tuple | None:
         node = self.copies.get(id(node), node)
+        if self.amid is not None and any(n is self.amid.made for n in _above(node)):
+            return self._amid_live(node, prop)
         if not self._later(node, prop):
             return None
         self.reads.append(node)
         return tuple(node.read(prop, k) for k in range(getattr(type(node), prop).components))
+
+    def _amid_live(self, node, prop: str) -> tuple | None:
+        """What of the stage of the change before goes on: what reads its progress stands where that was."""
+        its, begins = node.base(prop), self.amid.progress
+        its = its if isinstance(its, tuple) else (its,)
+        if not any(isinstance(x, Expr) for x in its):
+            return None
+
+        def leaf(e):
+            r = e.owner
+            if e.op != X.Op.Read or r.channel != "property" or r.captured:
+                return None
+            if r.node is begins or not self._later(r.node, name := r.node.property_names()[r.property]):
+                return self.number(r.node, r.node.property_names()[r.property])[r.component]
+            self.reads.append(r.node)
+            return None if name else None
+
+        out = tuple(X.replace_leaves(tuple(map(X.lift, its)), leaf))
+        return out if any(isinstance(x, Expr) and x.has_time for x in out) else None
 
     # -- where the two stand --------------------------------------------------------------------------------
     def _around(self, node) -> tuple:
@@ -388,6 +436,9 @@ class One(Shape):
         from palladion.morph.as_one.drawn import CantLay, Drawn
 
         tops, holds = self.tops[k], k == (0 if self.drawer == "source" else 1)
+        amid = self.amid if k == 0 else None
+        if amid is not None:
+            tops = (amid.made,)
         self._refuse_casts(k)
         host = self.tops[0 if self.drawer == "source" else 1][0]
         arounds, rel = [self._around(t) for t in tops], [(0.0, 0.0)]
@@ -405,7 +456,7 @@ class One(Shape):
 
         def number(node, prop: str) -> tuple:
             if id(node) in shown:
-                if prop == "translation":
+                if prop == "translation" and amid is None:
                     return 0.0, 0.0, 0.0
                 if holds and prop in _LIVE:
                     return _LIVE[prop]
@@ -415,7 +466,7 @@ class One(Shape):
 
         strokes = [self._strokes(t) * (float(self.number(t, "stroke_scale")[0]) if holds else 1.0) for t in tops]
         its = [(t, (*m[:4], *at), w) for t, m, at, w in zip(tops, arounds, rel, strokes, strict=True)]
-        drawn = Drawn(its, number, self._line, self._live)
+        drawn = Drawn(its, number, self._line, self._live, self._values)
         drawn.after = self._painted(drawn, lambda to: Drawn(its, lambda node, prop: to.get((id(node), prop)) or number(node, prop), self._line))
         return SimpleNamespace(drawn=drawn, arounds=arounds, rel=rel, shown=shown, strokes=strokes)
 
@@ -460,7 +511,6 @@ class One(Shape):
     def write(self) -> None:
         S, c = self.shapes, self.shapes.compiler
         self._refuse_parts()
-        c.tween(self.progress, "value", start=(0.0, 0.0), to=(1.0, 0.0), during=self.clock)
         moved = len(S._moved)
         self.build()
         c.current = self.item
@@ -504,7 +554,14 @@ class One(Shape):
         if self.built:
             return
         self.built, self._numbers = True, {}
-        k = 0
+        c, k = self.shapes.compiler, 0
+        if self.amid is not None:
+            self.amid.build()
+        c.current = self.item
+        c.tween(self.progress, "value", start=(0.0, 0.0), to=(1.0, 0.0), during=self.clock)
+        if self.amid is not None and self.drawer == "source":
+            for n in _draws([self.amid.made]):
+                self._turn(n, nothing(n), nothing(n))
         try:
             first = self._side(0)
             k = 1
@@ -519,17 +576,19 @@ class One(Shape):
 
         S = self.shapes
         curve = Curve(first.drawn, second.drawn, self._marks(first, second))
-        mine, holds = (first, 0) if self.drawer == "source" else (second, 1)
+        if curve.weak is not None:
+            self._warn(*curve.weak)
+        holds = 0 if self.drawer == "source" else 1
         self.middles = curve.middles
         host = self.tops[holds][0]
-        self._straight(host, mine)
+        self._straight(host)
         if not S._brief(self):
             made = stage(first.drawn, second.drawn, curve, self.at(self.moving), at=curve.middles[holds])
             self.into.add(made)
-            r = self.last(0)
+            self.made, r = made, self.last(0)
             for n in _draws([made]):
                 n.site = self.item.site
-                self._turn(n, 1.0, 0.0 if r == 1.0 or r == 0.0 or not self.stays else 1.0)
+                self._turn(n, 1.0, 0.0 if r == 1.0 or r == 0.0 and self.amid is None or not self.stays else 1.0)
                 self.stage = n
         if self.lands:
             self._settle(second)
@@ -540,13 +599,13 @@ class One(Shape):
         for n in _subtree(self.room):
             n._by_choice = True
 
-    def _straight(self, host, side) -> None:
+    def _straight(self, host) -> None:
         """Gives the room for the stage the scene's own directions and sizes, whatever holds it."""
         from palladion.morph.as_one.drawn import placed
 
-        here = gradients._through(side.arounds[0], placed(host, lambda n, prop: (0.0, 0.0, 0.0) if prop == "translation" else self.number(n, prop)))
+        here = gradients._through(self._around(host), placed(host, lambda n, prop: (0.0, 0.0, 0.0) if prop == "translation" else self.number(n, prop)))
         self.into = self.room
-        if (w := side.strokes[0]) != 1.0:
+        if (w := self._strokes(host) * float(self.number(host, "stroke_scale")[0])) != 1.0:
             self.room.stroke_scale = 1.0 / w
         if inner := _lay_out(self.room, np.linalg.inv(np.reshape(here[:4], (2, 2)))):
             kids, self.room.children = list(self.room.children), []
@@ -591,7 +650,43 @@ class One(Shape):
 
     # -- what an author knows of the two ----------------------------------------------------------------------
     def _marks(self, first, second) -> list:
-        return []
+        """What `same=` says, places of the two drawings."""
+        from palladion.morph.as_one.drawn import CantLay
+
+        out = []
+        for one in self.by.same:
+            pair = []
+            for k, (what, side) in enumerate(zip(one, (first, second), strict=True)):
+                if isinstance(what, tuple):
+                    at = self._origin(self.tops[k][0])
+                    if any(isinstance(x, Expr) for x in at):
+                        raise CantLay(f"where it stands as the change begins is known only when the film is built, and same= gives the place {what}",
+                                      "Name parts there, `same=[(a[\"hand\"], b[\"hand\"])]`, or start the change when nothing moves it")
+                    pair.append(np.array(what) - at)
+                    continue
+                its = {id(n) for m in what._carriers() for n in _subtree(m.node)}
+                its = [p.points for p in side.drawn.leaves if id(p.node) in its and len(p.points)]
+                if not its:
+                    raise CantLay(f"it does not draw {what!r}, which same= names, as the change begins", "Name a part that is seen then, or give its place, (x, y)")
+                its = np.concatenate(its)
+                pair.append((its.min(0) + its.max(0)) / 2)
+            out.append(tuple(pair))
+        return out
+
+    def _warn(self, why: str, at) -> None:
+        """Says where the two are weak as a pair, once a line."""
+        import warnings
+
+        if self.by in _SAID:
+            return
+        _SAID.add(self.by)
+        what = f"{_said(self.item)}: {self.by.mobject!r} and {self.by.target_mobject!r}"
+        at = "" if at is None else f" (about ({at[0]:.1f}, {at[1]:.1f}) from their middles, halfway)"
+        warnings.warn_explicit(f"{what} look like one thing drawn twice, but lie too far from each other to be followed{at}, so the one melts into the other. Say what is the "
+                      "same in both, a head, a hand, a foot: `same=[((x, y), (x, y)), ...]`, places of the one and of the other, or the names of parts; or play it over a drawing between the two"
+                      if why == "far" else
+                      f"{what} are drawn differently inside their outlines{at}: what goes across there fades from its one place to the other. Play it over a drawing "
+                      "between the two, or, where both have the same parts, leave out as_one=", WeakPairWarning, *self.item.site[:2])
 
 
 def _lay_out(outer, m: np.ndarray, inner=None):
@@ -612,4 +707,4 @@ def _lay_out(outer, m: np.ndarray, inner=None):
     return inner
 
 
-__all__ = ["One", "Turn"]
+__all__ = ["One", "Turn", "WeakPairWarning"]

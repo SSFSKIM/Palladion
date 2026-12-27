@@ -27,6 +27,14 @@ class Inside:
         self.rings, self.ends, self.back = rings, ends, []
         self.seen = [self._seen(*x) for x in zip(sides, ends, there)]
         self.off = self._laid()
+        from scipy import ndimage
+
+        a, b = self.met()
+        differs = np.abs(a - b).max(2) * self.much
+        #: How much of the shape is painted otherwise in the two after that, and the place where most of it is.
+        self.left = float(differs.sum() / self.much.sum())
+        y, x = np.unravel_index(ndimage.gaussian_filter(differs, 4).argmax(), differs.shape)
+        self.worst = self.low + np.array([x + .5, y + .5]) * self.cell
 
     def _seen(self, side, ends, there) -> np.ndarray:
         """What a drawing looks like when all of it has gone halfway; outside of the shape as at its edge."""

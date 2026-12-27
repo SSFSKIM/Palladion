@@ -45,6 +45,9 @@ WIDE = 3.0
 #: Two drawings are of one thing where they are less apart than this, and it is so sure on the mean that what is painted in the one is what is painted in the other. Then the paint goes
 #: over at once, from here to there, and the lines are told at these shares of the way.
 LITTLE, SURE, AT_ONCE, AT = .25, .75, (.32, .68), (0.0, .25, .5, .75, 1.0)
+#: Painted this much alike they are two drawings of one thing also where they lie further apart, if marks say what is where. And when so much of what is painted inside is still not on
+#: one place halfway, an author is told.
+ALIKE, LEFT = .82, .005
 
 
 def eased(r, a: float, b: float, m=X):
@@ -75,13 +78,18 @@ class Curve:
         its = [(d, m, s) for d, m, s in zip((first, second), self.middles, (1.0, 1 / self.grows))]
         self.laid = L.lay(*(_Seen(*x) for x in its))
         #: Whether the two are drawings of one thing: then what is painted in the one goes with what is painted in the other.
-        self.one = self.laid.apart[0] < LITTLE and self._sure() > SURE
+        alike = self._sure()
+        self.one = alike > SURE and (self.laid.apart[0] < LITTLE or len(marks) > 0 and alike > ALIKE)
+        #: Where the two are weak as a pair, told about the middles of both, and why: "far", or "inside".
+        self.weak = ("far", self.laid.apart[1]) if alike > ALIKE and not self.one else None
         self.sides = tuple(Silhouette(*x, slits=not self.one) for x in its)
         self.lines = pair(*self.sides, marks, AT if self.one else None)
         #: The rings of all lines, a row a place: x and y of each part.
         self.rings = [r for line in self.lines for r in np.split(line.parts.reshape(len(line.parts), -1), np.cumsum(line.counts)[:-1])]
         #: The two as the lines alone take them halfway, laid on each other again.
         self.met = self._met() if self.one else None
+        if self.one and self.met.left > LEFT:
+            self.weak = "inside", self.met.worst
         #: What each goes with, found once however often a stage is made.
         self.bent = [_Bent(d, self, of) for of, d in enumerate((first, second))]
 
@@ -243,6 +251,8 @@ class _Bent:
             return np.moveaxis(w, 0, 1).reshape(places.shape[1], -1)
 
         self.gaps = [([told(np.broadcast_to(p, (len(TOLD), *p.shape))) for p in g.whole], told(g.closing), [told(np.broadcast_to(p, (len(TOLD), *p.shape))) for p in g.within]) for g in side.gaps]
+        #: The nets that its paints lie on already, bent on.
+        self.nets = {key: (n.rest, way.weights(n.at)) for key, n in drawing.nets.items()}
         #: In how many things that stand in gaps each gap lies.
         self.deep = [sum(bool(_within(p, g.whole[0][:1])[0]) for h in side.gaps if h is not g for p in h.within) for g in side.gaps]
         its = [((id(p), part), got) for p in drawing.leaves if len(p.points) for part, got in flat(p, cell)]
@@ -263,7 +273,7 @@ class _Side:
         self.rest = N.RestMesh(n.places, n.triangles, moving(n.weights.astype(np.float32), xy(self.parts)))
         self.paints = [[N.ImagePaint(x) if x is not None else None for x in shades[:3]] for shades in self.bent.shades]
         out.add(self.rest, *(x for its in self.paints for x in its if x is not None))
-        self.place, self.out = self.bent.shades[0][3], out
+        self.place, self.out, self.nets = self.bent.shades[0][3], out, {}
         #: How far its gaps have closed; and how much each place at which that is told counts, with each of the four that counts then.
         self.closed = t = eased(r, *CLOSES) if of == 0 else 1.0 - eased(r, 1 - CLOSES[1], 1 - CLOSES[0])
         last = len(TOLD) - 1
@@ -312,9 +322,18 @@ class _Side:
         if self.gaps:  # what has closed is as the paint beside it
             self.clipped(core).add(*self.far([w for whole, _, _ in self.gaps for w in whole], self.closing, "Closed", eased(self.closed, 0.0, .01), 2, fb.BlendMode.Normal))
         for t in self.drawing.tops:
-            if (made := copied(t, self._line, self.rest, self.grows)) is not None:
+            if (made := copied(t, self._line, self._net, self.grows)) is not None:
                 core.add(made)
         out.add(core)
+
+    def _net(self, node) -> N.RestMesh:
+        if node is None:
+            return self.rest
+        if (key := id(node.rest)) not in self.nets:
+            rest, weights = self.bent.nets[key]
+            self.nets[key] = N.RestMesh(rest.places, rest.triangles, moving(weights.astype(np.float32), xy(self.parts)))
+            self.out.add(self.nets[key])
+        return self.nets[key]
 
     def _line(self, p: Piece, clips: bool) -> dict:
         return {part: N.LinearPath(verbs, moving(weights.astype(np.float32), xy(self.parts)), widths=widths, type_name=p.node.type_name)

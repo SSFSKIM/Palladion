@@ -65,7 +65,7 @@ class Silhouette:
         big = np.pad(a, 40)
         near = ndimage.distance_transform_edt(big < .5) <= k
         shut = np.maximum(np.clip(ndimage.distance_transform_edt(near) - k + .5, 0, 1), big)[40:-40, 40:-40] if slits else a
-        full = ndimage.binary_fill_holes(shut > .5)
+        full = _filled(shut > .5)
         gaps, count = ndimage.label(full & (a <= .5))
         out = ~full
         keep = []
@@ -86,7 +86,7 @@ class Silhouette:
         for box, g, _ in keep:
             kept[box] |= ndimage.binary_dilation(g, iterations=2)
         field = np.where(kept, np.maximum(shut, full * 1.0), a)
-        field = np.where(ndimage.binary_erosion(ndimage.binary_fill_holes(field > .5), iterations=2), 1.0, field)
+        field = np.where(ndimage.binary_erosion(_filled(field > .5), iterations=2), 1.0, field)
         found = [p for p in lines(field) if area(p) > 0]
         whole = sum(map(area, found))
         #: The closed lines round its pieces, the largest first.
@@ -171,7 +171,7 @@ class Silhouette:
         rim = lambda x: [p[_needed(p, .2, 5)] for p in lines(x) if len(p) > 6]  # noqa: E731
         gap = np.where(room | stand, np.where(stand, 1.0, 1 - a), 0)
         edge = max(rim(gap), key=lambda p: abs(area(p)))
-        filled = ndimage.binary_fill_holes(stand & (a > .5))
+        filled = _filled(stand & (a > .5))
         isles = [p for p in rim(np.where(ndimage.binary_erosion(filled, iterations=2), 1.0, np.where(stand, a, 0))) if area(p) > 0]
         if not isles:
             return []
@@ -304,6 +304,14 @@ class Silhouette:
             hole = max(lines(np.where(ndimage.binary_dilation(g, iterations=2), 1 - a, 0)), key=lambda p: abs(area(p)))
             hole = self._out(hole + at)
         return [Gap(whole, self._out(told + at), hole)]
+
+
+def _filled(on: np.ndarray) -> np.ndarray:
+    """It with its holes."""
+    from scipy import ndimage
+
+    off, _ = ndimage.label(~np.pad(on, 1))
+    return (off != off[0, 0])[1:-1, 1:-1]
 
 
 def _needed(p: np.ndarray, slack: float, longest: float) -> np.ndarray:

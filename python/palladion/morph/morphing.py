@@ -222,7 +222,7 @@ class Morphing(ManimAnimation):
 
                     raise NoOutline(
                         NO_GEOMETRY, f"{type(item).__name__}: {end.handle!r} draws its members' geometry through its own "
-                        "node, which holds no control points to move: fade it into the target (FadeTransform), or make "
+                        "node, which holds no control points to move: take the two over as one shape (as_one=True), fade it into the target (FadeTransform), or make "
                         "its members a VGroup, which goes member by member", *item.site[:2])
                 if (top := _top(node)) is not root and _is_root(top):
                     self._refuse_elsewhere(item, role, end)

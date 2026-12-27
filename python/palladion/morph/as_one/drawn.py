@@ -48,6 +48,7 @@ class Piece:
     `wide`: its stroke's width there; `value(prop)`: a property as the change finds it, and `paint(prop)` as it goes on while that runs (`Drawn.live`)."""
 
     live: Callable | None = None
+    nets: Callable | None = None  # `(a net its paints lie on, the map to the drawing) -> Net`
 
     def __init__(self, node, map_, thick: float, number: Callable, line_of: Callable):
         self.node, self.map, self.thick = node, map_, thick
@@ -99,7 +100,8 @@ class Piece:
             self._ink(out, low, cell)
         for k in self.kids:
             top = k.look(low, cell, size)
-            out *= 1 - top[..., 3:]
+            if k.node.blend != fb.BlendMode.PlusLighter:
+                out *= 1 - top[..., 3:]
             out += top
         out *= float(self.value("opacity")[0]) * float(self.value("layer_opacity")[0])
         out[..., :3] *= float(self.value("brightness")[0])
@@ -138,11 +140,13 @@ class Piece:
             w, h = high - low
             w, h = w or h, h or w
             six = gradients._through((w, 0.0, 0.0, h, *low), six)
-        return gradients._through(self.map, six)
+        return six if use.unit == "rest" else gradients._through(self.map, six)
 
     def _paint(self, use, points: np.ndarray, cell: float, part: str) -> np.ndarray:
         """Colours of a paint at places of the drawing, multiplied by how much is there."""
         paint, m = use.node, self.place(use)
+        if use.unit == "rest":
+            points = self.nets(self.node.rest, self.map).back(points)
         q = (points - m[4:]) @ np.linalg.inv(np.reshape(m[:4], (2, 2)))
         if isinstance(paint, N.ImagePaint) and paint.pixels is not None:
             from palladion.morph.laid import Picture
@@ -227,23 +231,53 @@ def stroked(line: Line, points: np.ndarray, wide: float, low, cell: float, size)
     return out
 
 
+class Net:
+    """A net that paints lie on, whose corners are at `at` in the drawing now."""
+
+    def __init__(self, rest: N.RestMesh, at: np.ndarray):
+        self.rest, self.at, self._back = rest, at, None
+
+    def back(self, points: np.ndarray) -> np.ndarray:
+        """Where places of the drawing lie at rest."""
+        if self._back is None:
+            from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
+
+            self._back = LinearNDInterpolator(self.at, self.rest.places), NearestNDInterpolator(self.at, self.rest.places)
+        got = self._back[0](points)
+        gone = np.isnan(got[:, 0])
+        got[gone] = self._back[1](points[gone]) if gone.any() else 0
+        return got
+
+
+def points_of(terms, values: Callable) -> np.ndarray:
+    """The places that a sum gives (`LinearPath.terms`), `values(expressions)` their numbers."""
+    return sum(np.asarray(m, float) @ np.reshape(values(its), (-1, 2)) for m, its in terms)
+
+
 class Drawn:
     """What several nodes draw together, `tops` pairs of a node and the map from its parent's coordinates to the drawing's. `live(node, prop)`: what goes on changing meanwhile, or None. `after`: the same drawing as something paints it
     meanwhile, and how far that has come."""
 
     after: tuple | None = None
 
-    def __init__(self, tops: Sequence[tuple], number: Callable, line_of: Callable, live: Callable | None = None):
+    def __init__(self, tops: Sequence[tuple], number: Callable, line_of: Callable, live: Callable | None = None, values: Callable | None = None):
         self.tops = [Piece(n, gradients._through(m, placed(n, number)), thick * float(number(n, "stroke_scale")[0]), number, line_of) for n, m, thick in tops]
         self.leaves = [p for t in self.tops for p in t.leaves()]
+        self.nets: dict[int, Net] = {}
         for p in self.leaves:
-            p.live = live
+            p.live, p.nets = live, self._net
+        self._values = values
         inked = [p for p in self.leaves if len(p.points)]
         if not inked:
             raise CantLay("it draws nothing")
         low = np.min([p.points.min(0) - p.wide / 2 for p in inked], 0)
         high = np.max([p.points.max(0) + p.wide / 2 for p in inked], 0)
         self.box = (*low, *high)
+
+    def _net(self, rest: N.RestMesh, map_) -> Net:
+        if id(rest) not in self.nets:
+            self.nets[id(rest)] = Net(rest, through(map_, points_of(rest.terms, self._values)))
+        return self.nets[id(rest)]
 
     def __call__(self, low, cell: float, size) -> np.ndarray:
         out = np.zeros((size[1], size[0], 4), np.float32)
@@ -253,9 +287,9 @@ class Drawn:
         return out
 
 
-def copied(p: Piece, line: Callable, rest: N.RestMesh | None, grows, clips: bool = False) -> N.Node | None:
+def copied(p: Piece, line: Callable, rest: Callable, grows, clips: bool = False) -> N.Node | None:
     """What a piece draws, bent: `line(piece, whether it is a clip or in one)` what has become of its parts, "fill" its outline, "stroke" that of a wide stroke, and none where it draws
-    nothing; `rest` the net its paints lie on, in the drawing's coordinates, and `grows` how much larger all of it is."""
+    nothing; `rest(a node, or None)` the net that its paints lie on, or all others do, and `grows` how much larger all of it is."""
     kids = [k for x in p.kids if (k := copied(x, line, rest, grows, clips)) is not None]
     its = {} if p.line is None or not len(p.points) else line(p, clips)
     if not its and not kids:
@@ -273,7 +307,7 @@ def copied(p: Piece, line: Callable, rest: N.RestMesh | None, grows, clips: bool
                         v = (None if p.live is None else p.live(a, prop)) or p.number(a, prop)
                         setattr(b, prop, v if len(v) > 1 else v[0])
             g.add(paint)
-            g.rest = rest
+            g.rest = rest(node if use.unit == "rest" else None)
             setattr(g, f"{part}_paint", N.PaintUse(paint, p.place(use), "rest"))
 
     if "fill" in its:
@@ -317,13 +351,13 @@ def base(node, prop: str) -> tuple:
 
 def line_of(node) -> Line:
     if type(node) is N.Glyph or isinstance(node, N.Glyph):
-        raise CantLay("it holds letters, whose outlines only the build has", "Leave out as_one= and it goes letter by letter, or fade from one to the other, `P.FadeTransform(a, b)`")
+        raise CantLay("it holds letters, whose outlines only the build has", "Fade from the one to the other, `P.FadeTransform(a, b)`; into another text or a shape it goes letter by letter without as_one=")
     if type(node) not in (N.Path, N.ExprPath, N.LinearPath):
         raise CantLay(f"it holds a {node.type_name}, whose outline is computed as the film runs", "Give it a drawing that stands, or fade from one to the other, `P.FadeTransform(a, b)`")
     return Line(np.asarray(node.verbs), np.array(outline(node), float).reshape(-1, 2), getattr(node, "widths", None))
 
 
-def outline(node) -> list:
+def outline(node) -> list | np.ndarray:
     """The points of an outline that follows nothing."""
     from palladion.expr import reads_in
     from palladion.rig.reads import as_it_begins
@@ -333,12 +367,5 @@ def outline(node) -> list:
         return values
     if any(reads_in([v for v in values if isinstance(v, Expr)])):
         raise CantLay(f"the outline of its {node.type_name} follows a value", "Give a copy that stands, or fade from one to the other, `P.FadeTransform(a, b)`")
-    values = [as_it_begins(v) if isinstance(v, Expr) else float(v) for v in values]
-    if isinstance(node, N.ExprPath):
-        return values
-    at, out = 0, 0
-    for m, its in node.terms:
-        n = len(its)
-        out = out + np.asarray(m, float) @ np.reshape(values[at:at + n], (-1, 2))
-        at += n
-    return out
+    numbers = lambda its: [as_it_begins(v) if isinstance(v, Expr) else float(v) for v in its]  # noqa: E731
+    return numbers(values) if isinstance(node, N.ExprPath) else points_of(node.terms, numbers)
