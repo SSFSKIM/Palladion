@@ -32,6 +32,16 @@ CODE = "PLAY_READ_UNKNOWN"
 _TOL = 1e-12
 
 
+@contextlib.contextmanager
+def settling_reads():
+    """While it is open, what is read is what the shadows hold, and an edit is none of the author's."""
+    from palladion.mobject.handle import settling
+    from palladion.mobject.plain_reads import Off
+
+    with settling(), Off():
+        yield
+
+
 def current():
     """The script state that answers reads now, or None (`plain_reads.HOOK`)."""
     from palladion.mobject import plain_reads
