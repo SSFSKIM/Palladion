@@ -2917,6 +2917,11 @@ table SentLight {
   /// Of each stretch in which nothing that they follow moves its first and its last frame, ascending and apart. There the
   /// numbers keep still until the last one ends, and the way from a moment to the next is even in the time that is left.
   rests:[long] (id: 6);
+  /// What a surface that mirrors reads: a ColumnData of singles, by moment, then light, then place, then way (cpp/ir light.h
+  /// kSentWay), then colour, the radiance that comes from about there, 0 or more; it takes the place of a + b . the way it sees. Of a
+  /// lobe that looks along d and is as sharp as s, each way counts by max(exp(s' (d . way - 1)) - .02, 0) over the sum of those,
+  /// 1 / s' = 1 / s + 2 / as many as there are ways.
+  ways:ResourceRef (id: 7);
 }
 
 /// What a field of a shader's Params holds.

@@ -485,7 +485,7 @@ int light(const char* path, unsigned threads) {
   std::string error;
   const auto held = ev::held_sent_light(*package, error);
   const bool same = held && held->places == sent->places && held->reaches == sent->reaches && held->near == sent->near && held->lights == sent->lights && held->frames == sent->frames &&
-                    held->numbers == sent->numbers && held->rests == sent->rests;
+                    held->numbers == sent->numbers && held->from == sent->from && held->rests == sent->rests;
   std::printf(" its numbers' hash %s; the package holds %s\n", ir::blake3(numbers).hex().substr(0, 16).c_str(), !held ? "none" : same ? "the same" : "another");
   std::printf(" near %.3g of %.3g:", sent->near, t.middle);
   for (const double l : t.nears) std::printf(" %.1f", l);

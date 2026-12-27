@@ -237,6 +237,22 @@ std::array<double, 3> sent_at(const S::SentAround& sent, const std::array<double
   for (double& c : sum) c = std::max(c / all, 0.);
   return sum;
 }
+/// What comes there along `d`, as one who mirrors reads it.
+std::array<double, 3> from_at(const S::SentAround& sent, const std::array<double, 3>& x, const std::array<float, 3>& d) {
+  std::array<float, ir::kSentWays> share;
+  ir::sent_shares(d, ir::kSentSharp, share);
+  double all = 0;
+  std::array<double, 3> sum{};
+  for (std::uint32_t k = 0; k < sent.places()->size(); ++k) {
+    const S::Vec3f& p = *sent.places()->Get(k);
+    const double dx = p.x() - x[0], dy = p.y() - x[1], dz = p.z() - x[2], far = double(ir::kSentFar) * sent.reaches()->Get(k), v = std::pow(std::max(1 - (dx * dx + dy * dy + dz * dz) / (far * far), 0.), 3) / (far * far);
+    all += v;
+    for (std::uint32_t w = 0; w < ir::kSentWays; ++w)
+      for (std::uint32_t c = 0; c < 3; ++c) sum[c] += v * share[w] * sent.from()->Get((k * std::uint32_t(ir::kSentWays) + w) * 3 + c);
+  }
+  for (double& c : sum) c /= all;
+  return sum;
+}
 S::LightT& automatic(Package& s) {
   S::LightT& l = light_of(s, s.light(0, K::Fill));
   l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0, 0, 0), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1;
@@ -331,6 +347,44 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
   }
 }
 
+// A mirror is told by which way what it sees comes: a floor in the open beside a wall that glows sees it on that side, and what
+// comes from all sides together is what the matte floor gets.
+TEST(Lights, WhatComesToAPlaceIsToldApartByItsWay) {
+  Package s;
+  s.camera();
+  s.base(1, P::Translation, constant({0, 0, 5}));
+  const auto quad = [&](const std::vector<double>& at) {
+    const auto n = s.mesh(0);
+    s.pkg->composition->nodes[n]->kind.AsSurface()->source.AsMeshResource()->data = std::make_unique<S::ResourceRef>(s.ref(mesh_data(at, {0, 1, 2, 0, 2, 3})));
+    return n;
+  };
+  quad({-2, -2, 0, 2, -2, 0, 2, 2, 0, -2, 2, 0});
+  const auto wall = quad({4, -20, -20, 4, 20, -20, 4, 20, 20, 4, -20, 20});  // out of the picture, and wide
+  s.base(wall, P::Emission, constant({1, .5, 0}));
+  s.t().root = s.frames(1);
+  automatic(s);
+  const auto b = build(s);
+  ASSERT_TRUE(b) << (b ? "" : refusal(s));
+  const auto bytes = frame(*b);
+  const S::SentAround* sent = root(bytes).tier1()->sent();
+  ASSERT_TRUE(sent);
+  ASSERT_EQ(sent->from()->size(), 3 * ir::kSentWays * sent->places()->size());
+  const std::array<double, 3> here{0, 0, -5}, glow = ir::to_light(std::array{1., .5, 0.});
+  const auto there = from_at(*sent, here, {.8F, 0, .6F}), away = from_at(*sent, here, {-.8F, 0, .6F}), floor = sent_at(*sent, here, {0, 0, 1});
+  std::array<double, 3> all{};
+  constexpr int kEach = 4096;
+  for (int k = 0; k < kEach; ++k) {  // evenly by the cosine
+    const double u = (k + .5) / kEach, turn = 2.399963229728653 * k, z = std::sqrt(1 - u), r = std::sqrt(u);
+    const auto one = from_at(*sent, here, {float(r * std::cos(turn)), float(r * std::sin(turn)), float(z)});
+    for (std::size_t c = 0; c < 3; ++c) all[c] += one[c] / kEach;
+  }
+  for (std::size_t c = 0; c < 3; ++c) {
+    EXPECT_NEAR(there[c], glow[c], .1 * glow[0]) << c;
+    EXPECT_NEAR(away[c], 0, .05 * glow[0]) << c;
+    EXPECT_NEAR(all[c], floor[c], .05 * glow[0]) << c;
+  }
+}
+
 // What was measured is kept by what the measuring read: the same numbers to the bit, whoever builds, for no ray; and another scene's
 // are never taken for it. `moves`: a thing goes over the floor, so the moments are chosen as it is measured.
 TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
@@ -362,7 +416,7 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
     return ir::parse_container(file, ir::Verify::Full, d);
   };
   const auto same = [](const SentLight& a, const SentLight& b) {
-    return a.places == b.places && a.reaches == b.reaches && a.near == b.near && a.frames == b.frames && a.numbers == b.numbers && a.rests == b.rests && a.lights.size() == b.lights.size();
+    return a.places == b.places && a.reaches == b.reaches && a.near == b.near && a.frames == b.frames && a.numbers == b.numbers && a.from == b.from && a.rests == b.rests && a.lights.size() == b.lights.size();
   };
   for (const bool moves : {false, true}) {
     KeptSentLight kept;

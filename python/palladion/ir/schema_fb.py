@@ -16296,8 +16296,22 @@ class SentLight(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         return o == 0
 
+    # What a surface that mirrors reads: a ColumnData of singles, by moment, then light, then place, then way (cpp/ir light.h
+    # kSentWay), then colour, the radiance that comes from about there, 0 or more; it takes the place of a + b . the way it sees. Of a
+    # lobe that looks along d and is as sharp as s, each way counts by max(exp(s' (d . way - 1)) - .02, 0) over the sum of those,
+    # 1 / s' = 1 / s + 2 / as many as there are ways.
+    # SentLight
+    def Ways(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def SentLightStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def SentLightAddPlaces(builder, places):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(places), 0)
@@ -16334,6 +16348,9 @@ def SentLightAddRests(builder, rests):
 
 def SentLightStartRestsVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def SentLightAddWays(builder, ways):
+    builder.PrependStructSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(ways), 0)
 
 def SentLightEnd(builder):
     return builder.EndObject()
@@ -22213,8 +22230,36 @@ class SentAround(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 1.2
 
+    # For each distinct value, by place, then way, then colour: what comes from about there (package.fbs SentLight.ways). Empty: not measured.
+    # SentAround
+    def From(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # SentAround
+    def FromAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # SentAround
+    def FromLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SentAround
+    def FromIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
 def SentAroundStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def SentAroundAddPlaces(builder, places):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(places), 0)
@@ -22242,6 +22287,12 @@ def SentAroundStartStepsVector(builder, numElems):
 
 def SentAroundAddNear(builder, near):
     builder.PrependFloat32Slot(4, near, 1.2)
+
+def SentAroundAddFrom(builder, from_):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(from_), 0)
+
+def SentAroundStartFromVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def SentAroundEnd(builder):
     return builder.EndObject()

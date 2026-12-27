@@ -30,6 +30,19 @@ using std::uint32_t;
 
 std::vector<uint32_t> listed(std::span<const uint32_t> draws) { return {draws.begin(), draws.end()}; }
 
+// As a card reads them (R9G9B9E5): mantissas of nine bits over one exponent of five, whose bias is fifteen.
+TEST(View3dPrepare, ThreeColoursShareAnExponent) {
+  const auto read = [](uint32_t v, int c) { return std::ldexp(float(v >> 9 * c & 511), int(v >> 27) - 24); };
+  for (const float most : {0.F, 1e-9F, 3e-5F, .01F, .999F, 1.F, 1.9999F, 37.F, 65407.F, 1e9F}) {
+    const std::array<float, 3> color{most * .3F, most, 0};
+    const uint32_t v = nines_of(color);
+    const float held = std::min(most, 65408.F), step = std::max(held / 256, 0x1p-24F);
+    EXPECT_NEAR(read(v, 1), held, .51F * step) << most;
+    EXPECT_NEAR(read(v, 0), std::min(most * .3F, 65408.F), .51F * step) << most;
+    EXPECT_EQ(read(v, 2), 0);
+  }
+}
+
 TEST(View3dPrepare, W3dKeepsBothCoplanarDrawsAndReusesTheLabelOutlines) {
   const perf::w3d::Workload w;
   const auto preset = w.preset(1280, 720);

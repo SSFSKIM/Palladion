@@ -171,6 +171,7 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
     s.tier1->sent = std::make_unique<S::SentAroundT>();
     s.tier1->sent->places = {S::Vec3f(0.25f, -0.125f, 0.5f), S::Vec3f(0.5f, 1.0f, 0.75f)}, s.tier1->sent->reaches = {0.5f, 1.5f};
     for (int k = 0; k < 60; ++k) s.tier1->sent->values.push_back(0.0625f * float(k % 7) + 0.5f);
+    for (std::size_t k = 0; k < 4 * 3 * ir::kSentWays; ++k) s.tier1->sent->from.push_back(0.03125f * float(k % 11) + 0.25f);
     s.tier1->sent->steps = {0, 1}, s.tier1->sent->near = 0.75f;
   }
 

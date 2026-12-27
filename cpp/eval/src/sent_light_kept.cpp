@@ -16,7 +16,7 @@ std::optional<KeptSentLight::Next> KeptSentLight::find(const ir::Hash& state) {
 
 void KeptSentLight::keep(const ir::Hash& state, Next next) {
   Entry e{std::move(next), sizeof(Entry) + sizeof(ir::Hash), 0};
-  if (const SentLight* r = e.next.result.get()) e.bytes += r->numbers.size() * sizeof(SentLight::Place) + r->places.size() * sizeof(r->places[0]) + r->reaches.size() * sizeof(r->reaches[0]) + r->frames.size() * sizeof(r->frames[0]);
+  if (const SentLight* r = e.next.result.get()) e.bytes += r->numbers.size() * sizeof(SentLight::Place) + r->from.size() * sizeof(SentLight::From) + r->places.size() * sizeof(r->places[0]) + r->reaches.size() * sizeof(r->reaches[0]) + r->frames.size() * sizeof(r->frames[0]);
   const std::lock_guard lock(mutex_);
   e.used = ++clock_;
   Entry& to = entries_[state];

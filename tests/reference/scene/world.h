@@ -178,14 +178,21 @@ struct Fill {
     Vec at;
     double reach = 1;
     std::array<std::array<double, 5>, 3> light{};
+    /// What comes from about each of `ways`; empty where that was not measured.
+    std::vector<Vec> from;
   };
   std::vector<Place> places;
+  std::vector<Vec> ways;  // unit
   /// By colour, all of it at a point.
   std::array<std::array<double, 5>, 3> at(const Vec& at) const;
   /// On a surface of a matte `color`, `open` to even light, which comes to it from `toward` (package.fbs SentLight).
   Vec matte(const Vec& at, const Vec& toward, double open, const Vec& color) const;
-  /// What a mirror sees there along `way`, where nothing near is in it.
-  Vec mirrored(const Vec& at, const Vec& way) const;
+  /// What a mirror sees there, where nothing near is in it: a lobe of GGX's `alpha` on a surface of normal `n`, from `v`.
+  Vec mirrored(const Vec& at, const Vec& n, const Vec& v, double alpha) const;
+
+ private:
+  /// How much each place counts at a point; together 1.
+  std::vector<double> counts(const Vec& at) const;
 };
 
 struct Camera {

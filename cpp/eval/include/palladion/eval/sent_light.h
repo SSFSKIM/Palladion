@@ -19,6 +19,7 @@
 #include "palladion/ir/blobs.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
+#include "palladion/ir/light.h"
 #include "palladion/ir/schema.h"
 #include "palladion/eval/time.h"
 
@@ -47,6 +48,9 @@ struct SentLight {
   std::vector<Light> lights;
   std::vector<std::int64_t> frames;  // the moments, ascending
   std::vector<Place> numbers;        // by moment, then light, then place
+  /// Of each of those, by way (ir::kSentWay), then colour: what comes from about there, for who mirrors it. Empty: it is not known.
+  using From = std::array<std::array<float, 3>, ir::kSentWays>;
+  std::vector<From> from;
   /// Stretches in which nothing that the numbers follow moves, the first and the last frame of each, ascending: there they keep
   /// still, so that frames which are alike are alike in this light, too.
   std::vector<std::array<std::int64_t, 2>> rests;
@@ -58,6 +62,7 @@ struct SentLight {
   };
   Between between(const FrameGrid& grid, std::int64_t time) const;
 
+  const From& from_ways(std::size_t moment, std::size_t light, std::size_t place) const { return from[(moment * lights.size() + light) * places.size() + place]; }
   const Place& at(std::size_t moment, std::size_t light, std::size_t place) const { return numbers[(moment * lights.size() + light) * places.size() + place]; }
 };
 

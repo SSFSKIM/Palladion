@@ -84,11 +84,44 @@ inline constexpr std::uint32_t kMostSentPlaces = 64;
 inline constexpr float kSentFar = 4.5F;            // how many times its reach a place counts at most
 inline constexpr float kSentDeep = 0.1F;           // less open than this, a surface gets of all that they say the less, and shut in nothing
 inline constexpr std::uint32_t kSentSlabs = 64;    // across each axis, by which a point finds its places
+/// The ways by which what comes to a place is told apart, for who mirrors it (package.fbs SentLight.ways): sixteen points of the
+/// sphere that push each other apart; or the six axes, at three eighths of the memory.
+inline constexpr std::size_t kSentWays = 16;
+template <std::size_t N>
+struct SentWays;
+template <>
+struct SentWays<6> {
+  static constexpr std::array<std::array<float, 3>, 6> at{{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
+};
+template <>
+struct SentWays<16> {
+  static constexpr std::array<std::array<float, 3>, 16> at{{
+      {0.358396F, -0.000909F, 0.933569F}, {-0.413065F, 0.399558F, 0.818370F}, {0.008378F, -0.755188F, 0.655455F}, {0.340684F, 0.798887F, 0.495695F},
+      {-0.763084F, -0.354721F, 0.540256F}, {0.811953F, -0.492381F, 0.313518F}, {-0.282522F, 0.957632F, -0.055882F}, {-0.442115F, -0.888023F, -0.126295F},
+      {0.937476F, 0.324329F, 0.126295F}, {-0.913384F, 0.403245F, 0.055882F}, {0.383953F, -0.868497F, -0.313518F}, {0.449844F, 0.711171F, -0.540256F},
+      {-0.836045F, -0.235194F, -0.495695F}, {0.747849F, -0.105358F, -0.655455F}, {-0.343162F, 0.460988F, -0.818370F}, {-0.045157F, -0.355541F, -0.933569F}}};
+};
+inline constexpr const auto& kSentWay = SentWays<kSentWays>::at;
+/// From a way d each of them counts by max(exp(s (d . way - 1)) - least, 0), all of them together 1: a few that lie about d, and
+/// none that lies far from it. `s` is this for one ray, and less for a wide lobe (sharp_of).
+inline constexpr float kSentSharp = kSentWays / 2.F, kSentLeast = 0.02F;
+inline void sent_shares(const std::array<float, 3>& d, float sharp, std::span<float, kSentWays> out) {
+  float all = 0;
+  for (std::size_t i = 0; i < kSentWays; ++i) {
+    const auto& w = kSentWay[i];
+    all += out[i] = std::max(std::exp(sharp * (w[0] * d[0] + w[1] * d[1] + w[2] * d[2] - 1)) - kSentLeast, 0.F);
+  }
+  for (float& x : out) x /= all;
+}
+
 /// What they send on at one step, scene-linear radiance (package.fbs SentLight): by place, then colour, what a surface gets that
-/// faces nowhere, by the parts of its normal the slopes along x, y and z, and what a hollow lacks. Zero past the places that there are.
+/// faces nowhere, by the parts of its normal the slopes along x, y and z, and what a hollow lacks. And by place, then way, then
+/// colour, what comes from about there, where `sides` is 1; else that was not measured. Zero past the places that there are.
 struct SentValue {
   static constexpr std::size_t kNumbers = 5;
   std::array<std::array<std::array<float, kNumbers>, 3>, kMostSentPlaces> at{};
+  std::array<std::array<std::array<float, 3>, kSentWays>, kMostSentPlaces> from{};
+  float sides = 0;
 };
 
 /// What all the light from all round is at a surface where nothing stands in its way, for the renderers that darken nothing:

@@ -14,19 +14,22 @@ namespace {
 Vec held(const Vec& c) { return {std::clamp(c.x, 0.0, 1.0), std::clamp(c.y, 0.0, 1.0), std::clamp(c.z, 0.0, 1.0)}; }
 }  // namespace
 
-std::array<std::array<double, 5>, 3> Fill::at(const Vec& at) const {
+std::vector<double> Fill::counts(const Vec& at) const {
+  std::vector<double> out;
   double all = 0;
-  std::array<std::array<double, 5>, 3> sum{};
   const auto far = [&](const Place& p) { return dot(at - p.at, at - p.at) / (20.25 * p.reach * p.reach); };
   const bool reached = std::any_of(places.begin(), places.end(), [&](const Place& p) { return far(p) < 1; });
-  for (const Place& p : places) {
-    const double w = (reached ? std::pow(std::max(1 - far(p), 0.0), 3) : std::pow(1 + far(p), -4)) / (p.reach * p.reach);
-    all += w;
+  for (const Place& p : places) all += out.emplace_back((reached ? std::pow(std::max(1 - far(p), 0.0), 3) : std::pow(1 + far(p), -4)) / (p.reach * p.reach));
+  for (double& w : out) w /= all;
+  return out;
+}
+
+std::array<std::array<double, 5>, 3> Fill::at(const Vec& at) const {
+  std::array<std::array<double, 5>, 3> sum{};
+  const auto w = counts(at);
+  for (std::size_t k = 0; k < places.size(); ++k)
     for (std::size_t c = 0; c < 3; ++c)
-      for (std::size_t x = 0; x < 5; ++x) sum[c][x] += w * p.light[c][x];
-  }
-  for (auto& c : sum)
-    for (double& x : c) x /= all;
+      for (std::size_t x = 0; x < 5; ++x) sum[c][x] += w[k] * places[k].light[c][x];
   return sum;
 }
 
@@ -41,7 +44,21 @@ Vec Fill::matte(const Vec& at, const Vec& toward, double open, const Vec& color)
   return {out[0], out[1], out[2]};
 }
 
-Vec Fill::mirrored(const Vec& at, const Vec& way) const {
+Vec Fill::mirrored(const Vec& at, const Vec& n, const Vec& v, double alpha) const {
+  const double nv = dot(n, v), s = 1 - alpha;
+  const Vec way = unit(n + (n * (2 * nv) - v - n) * (s * (std::sqrt(s) + alpha)));  // where most of it comes from (Lagarde 2014)
+  if (!ways.empty()) {
+    const double lobe = 0.5 / (std::max(alpha * alpha, 1e-6) * std::max(nv, 0.25)), sharp = 1 / (1 / lobe + 2.0 / double(ways.size()));
+    const auto w = counts(at);
+    Vec out;
+    double all = 0;
+    for (std::size_t i = 0; i < ways.size(); ++i) {
+      const double much = std::max(std::exp(sharp * (dot(ways[i], way) - 1)) - 0.02, 0.0);
+      all += much;
+      for (std::size_t k = 0; much > 0 && k < places.size(); ++k) out += places[k].from[i] * (much * w[k]);
+    }
+    return out * (1 / all);
+  }
   const auto f = this->at(at);
   const auto one = [&](std::size_t c) { return std::max(f[c][0] + f[c][1] * way.x + f[c][2] * way.y + f[c][3] * way.z, 0.3 * f[c][0]); };
   return {one(0), one(1), one(2)};
@@ -873,7 +890,7 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
   const Vec fill = world_.fill.radiance;
   Vec there;  // what surfaces send on, to a mirror here
   if (!all && !world_.fill.places.empty()) {
-    there = world_.fill.mirrored(s.at, s.frame.out({-s.v.x, -s.v.y, s.v.z}));
+    there = world_.fill.mirrored(s.at, s.frame.z, s.frame.out(s.v), s.lobe().alpha());
     // To the matte part by how open the place is and which way, which bend the light: so of a few ways of its own together.
     constexpr std::uint32_t kAsked = 16;
     const std::uint32_t pair = k++;

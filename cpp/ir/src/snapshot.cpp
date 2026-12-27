@@ -499,6 +499,13 @@ struct Checker {
         Within<SentValue> w;
         w.values.assign(all / each, {});
         for (std::size_t i = 0; i < all; ++i) w.values[i / each].at[i % each / (3 * SentValue::kNumbers)][i / SentValue::kNumbers % 3][i % SentValue::kNumbers] = s->values()->Get(flatbuffers::uoffset_t(i));
+        const std::size_t sides = s->from() ? s->from()->size() : 0, one = 3 * kSentWays * places;
+        if (sides && sides != one * w.values.size()) return fail(sent(".from"), "not a colour for each way of each place of a value");
+        for (std::size_t i = 0; i < sides; ++i) {
+          const float x = s->from()->Get(flatbuffers::uoffset_t(i));
+          if (!(x >= 0)) return fail(sent(".from"), "one that is below 0");
+          w.values[i / one].from[i % one / (3 * kSentWays)][i / 3 % kSentWays][i % 3] = x, w.values[i / one].sides = 1;
+        }
         within(sent, w, s->steps());
       }
     }
@@ -673,6 +680,9 @@ std::unique_ptr<S::SentAroundT> sent_table(const SentAround& s) {
   for (const SentValue& v : s.light.values)
     for (std::size_t k = 0; k < s.places.size(); ++k)
       for (const auto& four : v.at[k]) out->values.insert(out->values.end(), four.begin(), four.end());
+  for (const SentValue& v : s.light.values)
+    for (std::size_t k = 0; v.sides != 0 && k < s.places.size(); ++k)
+      for (const auto& way : v.from[k]) out->from.insert(out->from.end(), way.begin(), way.end());
   return out;
 }
 
