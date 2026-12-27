@@ -5,7 +5,6 @@
 
 #include "films.h"
 #include "palladion/gpu/testkit.h"
-#include "palladion/render/view3d/layers.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
@@ -31,13 +30,13 @@ Is at(const Bytes& p, U x, U y) {
 }
 
 /// The most that two pictures of the square are apart within its edge, where a mark as large as it is ends too and a view that has
-/// moved by a hundredth of a pixel sees as much less of that; `but`: the columns not to count.
-int within(const Bytes& p, const Bytes& q, std::array<U, 2> but = {1, 0}) {
+/// moved by a hundredth of a pixel sees as much less of that; `but`: the pixels not to count.
+int within(const Bytes& p, const Bytes& q, bool (*but)(U, U) = nullptr) {
   int worst = 0;
   U wx = 0, wy = 0;
   for (U y = 9; y < 55; ++y)
     for (U x = 25; x < 71; ++x) {
-      if (x >= but[0] && x <= but[1]) continue;
+      if (but && but(x, y)) continue;
       const Is a = at(p, x, y), b = at(q, x, y);
       const int off = std::max({std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)});
       if (off > worst) worst = off, wx = x, wy = y;
@@ -227,8 +226,13 @@ TEST(MarksGpu, ItRunsOnOverASeam) {
       halves.push_back(d);
     }
     const Bytes a = films.picture(s, halves, path.how), b = films.picture(s, {whole}, path.how);
-    // Where the two meet a pixel sees both.
-    EXPECT_LE(within(a, b, {47, 48}), path.lists ? 2 : 1);
+    // Where the two meet a pixel sees both. And where a square's two triangles do, each is asked at the place in it that is nearest to
+    // the pixel's middle, half a pixel aside at the most, and the halves' lie elsewhere than the whole's.
+    const auto met = [](U x, U y) {
+      const double u = x + .5, v = y + .5;
+      return x == 47 || x == 48 || std::abs(80 - u - v) < 1.5 || std::abs(104 - 2 * u - v) < 2.5 || std::abs(152 - 2 * u - v) < 2.5;
+    };
+    EXPECT_LE(within(a, b, met), path.lists ? 2 : 1);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -260,29 +264,6 @@ TEST(MarksGpu, OnGlassItHidesWhatIsBehind) {
   fading.glass = false, half.translucent = true;
   fading.material.base_color[3] = half.material.base_color[3] = .5f;
   EXPECT_LE(most(films.picture(s, {behind, fading}, {}), films.picture(s, {behind, half}, {})), 2);
-  EXPECT_TRUE(tk::noErrors(*dev));
-}
-
-// Varnish: a coat that lies there alone.
-TEST(MarksGpu, ACoatLiesWhereItIsPainted) {
-  PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
-  Films films(*dev, light_layers);
-  Colours s;
-  for (const Path& path : paths(*dev)) {
-    SCOPED_TRACE(path.name);
-    scene::Draw3 bare = painted(s, true, path.lists);
-    bare.material = {{.5f, .2f, .1f, 1}, 0, .9f, {}};
-    scene::Draw3 coated = bare, varnished = bare;
-    coated.layers = std::make_shared<const scene::SurfaceLayers>(scene::SurfaceLayers{.coat = 1, .coat_roughness = .3f});
-    varnished.layers = std::make_shared<const scene::SurfaceLayers>();
-    auto m = over();
-    m.sheer = true, m.colors = m.metals = m.roughens = m.glows = false, m.coat = 1, m.coat_roughness = .3f;
-    varnished.marks = {laid(m)};
-    const Bytes want = films.picture(s, {coated}, path.how);
-    EXPECT_LE(most(films.picture(s, {varnished}, path.how), want), 1);
-    EXPECT_GT(most(want, films.picture(s, {bare}, path.how)), 3) << "it does not show";
-  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

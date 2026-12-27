@@ -566,6 +566,45 @@ TEST(LitGpu, LayersOfNothingChangeNothing) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Varnish: a coat that is painted on (SurfaceMark) is the one that a surface has by itself, and lies where it is painted alone.
+TEST(LitGpu, ACoatLiesWhereItIsPainted) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev, true);
+  scene::Mark m;
+  m.sheer = true, m.colors = m.metals = m.roughens = m.glows = false, m.coats = m.coat_roughens = true, m.coat = 1, m.coat_roughness = .1f;
+  m.sides = schema::MarkSides::Both, m.near = -INFINITY, m.far = INFINITY, m.full = -1, m.none = -1.1f;  // from whichever side
+  for (const auto& [name, scene, ask] : kCases) {
+    if (scene.steps > 1) continue;
+    SCOPED_TRACE(name);
+    const auto with = [&](float coat, std::optional<float> size) {
+      return dressed(meshes, scene, ask, [=](scene::Draw3& d) {
+        d.layers = std::make_shared<const scene::SurfaceLayers>(scene::SurfaceLayers{.coat = coat, .coat_roughness = coat ? .1f : 0, .sheen_roughness = .3f});
+        if (!size) return;
+        auto on = m;
+        on.size = {*size, *size};
+        d.marks = {{std::make_shared<const scene::Mark>(on), {{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}}, false}};
+      });
+    };
+    std::vector<Pixel> without, coated, painted, aside;
+    ASSERT_NO_FATAL_FAILURE(read(with(0, {}), meshes, ask, without));
+    ASSERT_NO_FATAL_FAILURE(read(with(1, {}), meshes, ask, coated));
+    ASSERT_NO_FATAL_FAILURE(read(with(0, 0.f), meshes, ask, painted));
+    ASSERT_NO_FATAL_FAILURE(read(with(0, 1e-6f), meshes, ask, aside));
+    U shows = 0, differ = 0;
+    farthest(without, coated, &shows);
+    const double most = farthest(coated, painted, &differ);
+    std::printf("[lit] %s: a coat changes %u parts by over a hundredth, painted on %u of them otherwise, at most %.5f\n", name, shows, differ, most);
+    EXPECT_GT(shows, 300u);
+    EXPECT_LE(differ, shows / 200);
+    differ = 0;
+    farthest(without, aside, &differ);
+    EXPECT_LE(differ, 40u) << "where none is painted";
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(LitGpu, AnImageOfALayerIsItsNumbers) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
