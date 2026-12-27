@@ -479,6 +479,17 @@ struct Asked {
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
 CastLamp lampAt(ShadowFrame* f, uint lamp, CastPoint a) { return castLamp(f, momentOf(a), lamp); }
+// Of a copy that is a thin sheet: its row in a structure, that of what is opaque (`which` 0) or that of what is not, as standsAt has
+// it. Kept for the rays of one place, since most ask from where it stands still.
+static uint2 sRows = 0u;
+static uint sRowsFound = 0u;
+static float3 sRowsAt = 0.0;
+uint rowOf(CastScene cast, uint which, Spot s, uint mask) {
+    if (s.own != kOfCopies) return 0u;
+    if (any(sRowsAt != s.at)) sRowsAt = s.at, sRowsFound = 0u;
+    if ((sRowsFound >> which & 1u) == 0u) sRows[which] = standsAt(cast, s.at, s.flat, s.past, s.off, mask), sRowsFound |= 1u << which;
+    return sRows[which];
+}
 // Which of the two scenes a ray asks. `near`: its width counts, and not only the light.
 enum Asks { Both, Opaque, Glass };
 // `open`: false where what is opaque is known to end the way.
@@ -511,10 +522,10 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
     const float3 dir = above(way, s.flat * side);
     float begins = 0.0;
     if (side < 0.0 && s.own != 0u) {
-        const float upTo = min(ownNear(s.own, at - s.at, s.off), far);
-        if (what != Asks::Glass && solid) begins = pastOwn(scene, s.own, from, dir, upTo, mask);
+        const float upTo = min(ownNear(at - s.at, s.off), far);
+        if (what != Asks::Glass && solid) begins = pastOwn(scene, s.own, rowOf(scene, 0u, s, mask), from, dir, upTo, mask);
 #ifdef GLASS
-        if (what != Asks::Opaque && sheer) begins = max(begins, pastOwn(glass, s.own, from, dir, upTo, mask));
+        if (what != Asks::Opaque && sheer) begins = max(begins, pastOwn(glass, s.own, rowOf(glass, 1u, s, mask), from, dir, upTo, mask));
 #endif
     }
     float hit = 0.0, v = 1.0;

@@ -116,8 +116,8 @@
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
 # 86: a surface whose points go on from where its source puts them: Surface.bend.
-#     Light through a thin sheet: Translucency and TranslucentColor with their images, and Surface.own_through.
+# 86: light through a thin sheet: Translucency and TranslucentColor with their images, and Surface.own_through.
 # 86: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
 #     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
 version = 86
-fingerprint = "ed0fae348f4a9e9e1301e767c6479eb1e7455559206675026faded6b22136f0a"
+fingerprint = "e044aad7cada3c68946fcd93d2af2104a564a76f77ae4561f5ea8c07ec7c2ae4"

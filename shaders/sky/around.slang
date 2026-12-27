@@ -398,8 +398,10 @@ bool ofItsOwn(uint draw) { return draw >> 31 != 0u || (g.frame->flags & kFront) 
 
 typedef Start Spot;
 static uint sOwn;    // of the surface that asks, where behind(): 1 + its draw, or kOfCopies;
+static uint3 sRows;  // of a copy its rows in the three scenes, as standsAt has them,
+static uint sRow;    // and in the one that is asked;
 static float sPast;  // and how far off, in a way, its own triangles are gone past
-bool ownBefore(uint draw, float t) { return behind() && t < sPast && (sOwn == kOfCopies || draw + 1u == sOwn); }
+bool ownBefore(uint draw, uint row, float t) { return behind() && t < sPast && (sOwn == kOfCopies ? row + 1u == sRow : draw + 1u == sOwn); }
 // Where a ray from a place in the pixel begins: at a sheet's other side, whose surface is turned over, past its own.
 float3 beginsAt(Spot s, float2 pixel) {
     if (!behind()) return s.start(pixel);
@@ -1000,7 +1002,7 @@ Layers layersTo(CastScene scene, float3 from, float3 way, float end, float reach
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end) {
             const float t = q.CandidateTriangleRayT();
-            if (ownBefore(q.CandidateInstanceID() + q.CandidateGeometryIndex(), t)) continue;
+            if (ownBefore(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidateInstanceIndex(), t)) continue;
             const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
             if (take != 0u) add(l, t, take, reach);
         }
@@ -1047,7 +1049,7 @@ Met meetAtOnce(CastScene scene, float3 from, float3 way) {
         while (q.Proceed())
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
                 const float t = q.CandidateTriangleRayT();
-                if (ownBefore(q.CandidateInstanceID() + q.CandidateGeometryIndex(), t)) continue;
+                if (ownBefore(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidateInstanceIndex(), t)) continue;
                 const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
                 if (take == 0u) continue;
                 if (take >= kTakesAll) {  // it blocks, as a wall does
@@ -1065,7 +1067,7 @@ Met meetAtOnce(CastScene scene, float3 from, float3 way) {
         o.blocked = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
         if (!o.blocked) break;
         const float met = q.CommittedRayT();
-        if (!ownBefore(q.CommittedInstanceID() + q.CommittedGeometryIndex(), met)) {
+        if (!ownBefore(q.CommittedInstanceID() + q.CommittedGeometryIndex(), q.CommittedInstanceIndex(), met)) {
             o.far = met, o.near = min(o.near, met);
             break;
         }
@@ -1084,7 +1086,7 @@ Met meetAtOnce(CastScene scene, float3 from, float3 way) {
 // one by one, where the way comes by any. An RTX card takes 3 to 11 % longer over a sky by this than by one traversal.
 Met meetInTwo(CastScene scene, float3 from, float3 way) {
     RayDesc r = rayOf(from, way, farthest());
-    if (behind()) r.TMin = pastOwn(scene, sOwn, from, way, min(sPast, r.TMax), g.frame->mask);
+    if (behind()) r.TMin = pastOwn(scene, sOwn, sRow, from, way, min(sPast, r.TMax), g.frame->mask);
     Met o;
     o.through = 1.0, o.far = 1e9, o.near = 1e9;
     const float reach = g.frame->reach;
@@ -1100,7 +1102,7 @@ Met meetInTwo(CastScene scene, float3 from, float3 way) {
         while (q.Proceed()) {
             if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
             const float t = q.CandidateTriangleRayT();
-            if (ownBefore(q.CandidateInstanceID() + q.CandidateGeometryIndex(), t)) continue;
+            if (ownBefore(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidateInstanceIndex(), t)) continue;
             const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
             if (take == 0u) continue;
             if (take >= kTakesAll) {  // it blocks, as a wall does
@@ -1166,11 +1168,12 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         return;
     }
     const float3 from = beginsAt(s, float2(a.x, a.y));
-    if (behind()) sPast = ownNear(sOwn, from - s.at, s.off);
+    if (behind()) sPast = ownNear(from - s.at, s.off);
     const float3 band = bands(way.z);
     const float reach = g.frame->reach;
     o.sum.asked += band, o.sum.whole += 1.0;
     if (whose == Ask::Moved && !moving) {
+        sRow = sRows.y;
         const Met m = meet(g.moving, from, way);
         if (!m.blocked && m.through >= 1.0) return;
         Met still;
@@ -1178,7 +1181,9 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
 #ifdef GLASS
         still.layers = noLayers();
 #endif
+        sRow = sRows.z;
         if ((g.frame->flags & kOpen) == 0u) still = meet(g.still, from, way);
+        sRow = sRows.x;
 #ifdef GLASS
         const Met both = joined(g.scene, still, m, from, way);
 #else
@@ -1190,6 +1195,7 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         o.wide += float2(noSky() ? 0.0 : nearness(m.near), nearness(min(m.near, reach))), o.met += float2(noSky() ? 0.0 : 1.0, 1.0);
         return;
     }
+    sRow = sRows.x;
     const Met m = meet(g.scene, from, way);
     o.sum.out += band * skyPast(m), o.sum.free += m.fill, o.sum.opens = plus(o.sum.opens, says, a.weight * (noSky() ? m.fill : skyPast(m)));
     if (m.near < 1e9) {
@@ -1200,6 +1206,12 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
 Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count, float2 turn = float2(1, 0)) {
     const float3x3 axes = openFrame(s.normal);
     Rays o = {};
+    if (behind() && sOwn == kOfCopies) {
+        const bool apart = whose == Ask::Moved && !moving;
+        sRows.x = standsAt(g.scene, s.at, s.flat, s.past, s.off, g.frame->mask);
+        sRows.y = apart ? standsAt(g.moving, s.at, s.flat, s.past, s.off, g.frame->mask) : 0u;
+        sRows.z = apart && (g.frame->flags & kOpen) == 0u ? standsAt(g.still, s.at, s.flat, s.past, s.off, g.frame->mask) : 0u;
+    }
     for (uint q = 0; q < count; ++q) ask(whose, moving, s, axes, turn, g.frame->point[(first + q) % kPoints], o);
     const float each = whose == Ask::Moved && !moving ? felt(s) : 1.0, asked = o.sum.asked.x + o.sum.asked.y + o.sum.asked.z;
     // Those under the plane are as open as the others are.

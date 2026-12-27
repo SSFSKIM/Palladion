@@ -178,10 +178,10 @@ float rayBegins(SurfaceCamera c, float3 at, float depth, float3 across, float3 d
 // light may be past a second sheet that passes through this one, and draw a bright seam there. So these begin where the sheet is, as
 // near as floats have it, and go on past what of its own stands there: this triangle and those beside it, `ownNear` (rays/nearest.slang,
 // pastOwn).
-// `aside`: how far from the surface's own place a ray begins; `off`: rayBegins', a tenth of a pixel or more. `whose`: 1 + a draw; or kOfCopies, whose draw nobody
-// knows here: what stands there is any's, which is gone past no further than a ray begins elsewhere.
+// `aside`: how far from the surface's own place a ray begins; `off`: rayBegins', a tenth of a pixel or more. Its own is told from
+// what else stands there by its draw; and a copy, whose draw is kOfCopies, by its row in the structure (standsAt).
 static const uint kOfCopies = ~0u;
-float ownNear(uint whose, float3 aside, float off) { return whose == kOfCopies ? off + .2 * length(aside) : 2.0 * length(aside) + 10.0 * off; }
+float ownNear(float3 aside, float off) { return 2.0 * length(aside) + 10.0 * off; }
 struct Start {
     float3 at, flat, normal;  // the surface's point; its triangle's side and the smooth one, both to where the eye is
     float3 across, down;      // the pixel's two sides on its plane,
