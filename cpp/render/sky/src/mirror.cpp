@@ -75,7 +75,7 @@ struct MirrorTable {
   A rows;
 };
 static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 112);
-constexpr A kRay = 16, kKept = 20, kSide = 20, kTold = 32;  // bytes of Ray, Kept, Side, Told there
+constexpr A kRay = 16, kKept = 20, kSide = 20, kTold = 48;  // bytes of Ray, Kept, Side, Told there
 struct Push {
   A frame, shaded, own, rays, more, table, kept, sides, tiles;
   A pass;
@@ -90,7 +90,9 @@ constexpr float kWide = .3f, kWidePlain = .25f;
 bool makes_record(const Node& n) { return n.kind->id != kSkyMirror; }
 // One place in so many pixels along and down has rays (mirror.slang's places): of a picture up to 810 high each pixel, else about as many as
 // one of 540 has.
-U grid_of(U width, U height) { return std::clamp((std::min(width, height) + 270) / 540, 1u, 4u); }
+U grid_of(U width, U height) {
+  if (const char* n = std::getenv("PLD_GRID")) return U(std::atoi(n));  // STUDY
+  return std::clamp((std::min(width, height) + 270) / 540, 1u, 4u); }
 struct Grid {
   U width, height;
   A count() const { return A(width) * height; }

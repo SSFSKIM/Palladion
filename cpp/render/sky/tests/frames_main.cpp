@@ -63,6 +63,7 @@ int main(int argc, char** argv) try {
   bool written = true;
   sky::test::FramesAsk ask{width, height, steps, group, argc > 8 ? U(std::stoul(argv[8])) : 0, argc > 9 ? U(std::stoul(argv[9])) : 0, steps > 1, {}};
   ask.beside = !std::getenv("BESIDE") || std::string_view(std::getenv("BESIDE")) != "0";
+  if (const char* mirror = std::getenv("MIRROR")) ask.mirror = mirror;
   if (argc > 10) ask.edges = std::stof(argv[10]);
   ask.deliver = [&](U, std::span<const std::uint8_t> b) { written = written && (!out || std::fwrite(b.data(), 1, b.size(), out) == b.size()); };
   const auto made = sky::test::make_frames(*device, workers, asked, ask);

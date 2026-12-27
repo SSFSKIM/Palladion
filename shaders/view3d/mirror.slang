@@ -824,6 +824,154 @@ Side sideOf(Surface f, Asking v) {
     return s;
 }
 
+// STUDY (PLD_NEAR's mode 20): all the light but the lamps' that comes to places, by a few rays each that those about it use too, in
+// arrived.slang's form.
+bool gathers() { return (g.frame->none[0] >> 16 & 255u) == 20u; }
+struct Placed3 {
+    Scattering s;
+    Lobe lobe;
+    Mirrors m;
+    float3 at, lift, across, down, flat;
+    float3x3 axes;
+    bool glossy;
+};
+Placed3 placedAt(uint2 p, Surface f) {
+    Placed3 o;
+    Look d;
+    bool leans, whole;
+    float open;
+    o.s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open, whole);
+    o.s.normal = f.normal, o.s.nv = viewCosine(o.s.normal, o.s.toEye), o.flat = f.flat;
+    o.lobe = lobeOf(o.s);
+    shapeLobe(o.lobe, o.s, lobes());
+    o.m = mirrorsOf(o.s, f.flat);
+    const SurfaceCamera v = *camera();
+    const float3 to = sight(v, float2(p) + f.place);
+    o.at = surfacePoint(camera(), int2(p), f);
+    sides(v, to, f.depth, f.flat, o.across, o.down);
+    o.lift = lifted(to, f.flat, rayBegins(v, o.at, f.depth, o.across, o.down, f.lift, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + drawOf(SHADED, f.triangle)])));
+    o.axes = openFrame(o.s.normal), o.glossy = any(o.s.f0 > 0.0);
+    return o;
+}
+float cosineBy(float3 n, float3 way) { return max(dot(n, way), .05) / 3.14159265; }
+Ray gatherRay(Placed3 v, uint2 p, uint i, uint count) {
+    const uint turn = spreadBits(p.x & 255u) | spreadBits(p.y & 255u) << 1;
+    Numbers u = { turn * count + i + g.frame->set * 0x1f35a7u, 0u };
+    const float2 a = u.next(), place = u.next() - .5;
+    const uint moment = momentOf(u.i * 5u);
+    const float3 from = v.at + v.across * place.x + v.down * place.y + v.lift;
+    float3 way, share;
+    float density;
+    Ray o = (Ray)0;
+    const bool lobed = v.glossy && frac(float(u.i) * .618034) < .5;
+    if (lobed) {
+        if (!wayOf(v.m, v.s, a, way, share, density)) return o;
+    } else {
+        const float r = sqrt(a.x), angle = 6.28318531 * a.y;
+        way = above(normalize(mul(float3(r * cos(angle), r * sin(angle), sqrt(max(1.0 - a.x, 1e-6))), v.axes)), v.flat);
+        share = shareOf(v.m, v.s, way, density);
+    }
+    o.density = v.glossy ? .5 * (density + cosineBy(v.s.normal, way)) : cosineBy(v.s.normal, way);
+    const float wide = lobed ? v.s.width : .5;
+    const Hit h = hitOf(from, way, moment, wide);
+    const float3 light = skyAlong(*(GlintLight*)sky(), way) * h.through + comesAlong(h, v.at, from, way, wide, 1.0, asfloat(g.frame->none[1]), moment, u);
+    o.way = octahedral(way, 16), o.far = packHalf2(min(h.far, 6e4), 1.0), o.sent = sharedExponent(light);
+    return o;
+}
+static const float kStandsOff = .4;
+Arrived gathered(uint2 p, Surface f, Placed3 v) {
+    const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
+    const uint count = g.frame->first;
+    float close = 0.0, some = 0.0;
+    for (uint i = 0u; i < count; ++i) {
+        const Ray r = g.rays[rayAt(p) + i];
+        if (r.density > 0.0) close += 1.0 / max(unpackHalf2(r.far).x, 1e-4), some += 1.0;
+    }
+    close /= max(some, 1.0);
+    float3 matte = 0.0, gloss = 0.0, way[kArrivedWays];
+    float ways = 0.0, mirrors = 0.0, seen[kArrivedWays];
+    for (uint c = 0u; c < kArrivedWays; ++c) way[c] = 0.0, seen[c] = 0.0;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+            const int2 q = int2(p) + int2(x, y);
+            if (any(q < 0) || any(q >= int2(places()))) continue;
+            const uint from = rayAt(uint2(q));
+            if (g.rays[from].density < 0.0) continue;
+            float3 at = v.at;
+            float beside = 1.0;
+            if (x != 0 || y != 0) {
+                const Surface other = surfaceAt(surfaces, pixelOf(q), 0u);
+                at = surfacePoint(camera(), pixelOf(q), other);
+                beside = saturate(1.0 - (length(at - v.at) * close + sqrt(max(1.0 - dot(other.normal, v.s.normal), 0.0))) / kStandsOff);
+                if (beside <= 0.0) continue;
+            }
+            for (uint i = 0u; i < count; ++i) {
+                const Ray r = g.rays[from + i];
+                if (r.density <= 0.0) continue;
+                float3 to = fromOctahedral(r.way, 16);
+                const float far = unpackHalf2(r.far).x;
+                if (far < 5.9e4) to = normalize(at + to * far - v.at);
+                if (dot(to, v.flat) <= 0.0) continue;
+                const float3 light = fromSharedExponent(r.sent);
+                float density;
+                const float3 share = v.glossy ? shareOf(v.m, v.s, to, density) : 0.0;
+                const float by = beside / r.density, w = by * max(dot(to, v.s.normal), 0.0) / 3.14159265;
+                matte += light * w, ways += w;
+                if (v.glossy && density > 0.0) {
+                    const float m = dot(share, float3(1.0 / 3.0)) * density * by;
+                    gloss += light * m, mirrors += m;
+                }
+                const uint c = arrivedCell(mul(v.axes, to));
+                way[c] += light * by, seen[c] += by;
+            }
+        }
+    Arrived o;
+    const Along lobe = alongLobe(float3(0, 0, 1), mul(v.axes, v.s.toEye), v.s.width);
+    o.matte = matte / max(ways, 1e-9), o.close = close;
+    o.gloss = mirrors > 0.0 ? gloss / mirrors : o.matte, o.lobe = mirrors > 0.0 ? float4(lobe.way, lobe.sharp) : float4(0, 0, 1, -1);
+    for (uint c = 0u; c < kArrivedWays; ++c) o.way[c] = seen[c] > 0.0 ? way[c] / seen[c] : o.matte;
+    return o;
+}
+uint* arrivedIn(Record* r) { return (uint*)(&r->camera + 1); }
+// What a pixel shows of it, but the sky's on its matte part, which the view adds (as nearLight's).
+float3 fromPlaces(uint2 p, Surface f) {
+    Look d;
+    bool leans, whole;
+    float open;
+    const Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open, whole);
+    Lobe lobe = lobeOf(s);
+    shapeLobe(lobe, s, lobes());
+    const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
+    const Along to = alongLobe(s.normal, s.toEye, s.width);
+    const float2 middle = float2(int2(p) - int(g.frame->grid / 2u)) / float(g.frame->grid);
+    const int2 low = int2(floor(middle));
+    const float3 at = surfacePoint(camera(), int2(p), f);
+    float3 matte = 0.0, gloss = 0.0;
+    float all = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        const int2 q = low + int2(k & 1, k >> 1);
+        if (any(q < 0) || any(q >= int2(places()))) continue;
+        const int2 pixel = pixelOf(q);
+        if (any(pixel >= int2(size())) || surfaceCount(surfaces, pixel) == 0u) continue;
+        const Surface other = surfaceAt(surfaces, pixel, 0u);
+        if (!other.lit) continue;
+        uint w[kArrivedWords];
+        uint* from = arrivedIn(table()->of[0]) + kArrivedWords * (uint(q.y) * places().x + uint(q.x));
+        for (uint n = 0u; n < kArrivedWords; ++n) w[n] = from[n];
+        const Arrived a = unpackArrived(w);
+        const float2 part = 1.0 - abs(middle - float2(q));
+        const float by = max(part.x * part.y, 1e-3) * standsFor(a, surfacePoint(camera(), pixel, other) - at, other.normal, f.normal, kStandsOff);
+        if (by <= 0.0) continue;
+        matte += by * matteAt(a, other.normal, s.normal), gloss += by * glossAt(a, other.normal, float4(to.way, to.sharp)), all += by;
+    }
+    if (all <= 1e-4) return nearLight(p, f, 8u, asfloat(g.frame->none[1]));
+    const LampLight as = evenLight(s, lobe, 1.0);
+    const LitRound around = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, table()->roundSize, table()->knots };
+    const Round round = roundIn(around, int2(p), f, false, 0.0);
+    const GlintLight c = *(GlintLight*)sky();
+    return (as.diffuse * matte + as.mirrored * gloss) / all - lobe.matte * (c.overhead.rgb * round.part.x + c.horizon.rgb * round.part.y + c.ground.rgb * round.part.z);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
@@ -835,10 +983,17 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
         const int2 pixel = pixelOf(int2(p));
         const uint here = p.y * places().x + p.x, to = rayAt(p);
         const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
-        g.rays[to].density = -1.0, g.sides[here].draw = 0u, toldBy(table()->record)[here].width = 0.0;
+        g.rays[to].density = -1.0, g.sides[here].draw = 0u;
+        if (!gathers()) toldBy(table()->record)[here].width = 0.0;
         if (all(pixel < int2(size())) && surfaceCount(surfaces, pixel) != 0u) {
             const Surface f = surfaceAt(surfaces, pixel, 0u);
-            const Asking v = askingOf(uint2(pixel), f);
+            if (gathers() && f.lit) {
+                InterlockedAdd(groupAsked, 1u);
+                const Placed3 v = placedAt(uint2(pixel), f);
+                for (uint i = 0; i < g.frame->first; ++i) g.rays[to + i] = gatherRay(v, p, i, g.frame->first);
+            }
+            Asking v = (Asking)0;
+            if (!gathers()) v = askingOf(uint2(pixel), f);
             if (v.weight > 0.0 && !alone(v.s.width)) {
                 InterlockedAdd(groupAsked, 1u);
                 g.sides[here] = sideOf(f, v);
@@ -909,6 +1064,13 @@ void csShare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     if (any(p >= places()) || g.rays[rayAt(p)].density < 0.0) return;
     const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
     const Surface f = surfaceAt(surfaces, pixelOf(int2(p)), 0u);
+    if (gathers()) {
+        uint w[kArrivedWords];
+        packArrived(gathered(p, f, placedAt(uint2(pixelOf(int2(p))), f)), 1u, w);
+        uint* to = arrivedIn(table()->record) + kArrivedWords * (p.y * places().x + p.x);
+        for (uint n = 0u; n < kArrivedWords; ++n) to[n] = w[n];
+        return;
+    }
     const Asking v = askingOf(uint2(pixelOf(int2(p))), f);
     // The even set is surer than as many rays thrown would be.
     g.kept[p.y * places().x + p.x] = keptOf(gather(p, f, v, mirrorsOf(v.s, v.flat)), 4.0);
@@ -1094,7 +1256,7 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
 [numthreads(8, 8, 1)]
 void csTell(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint2 p = tileAt(group, thread);
-    if (any(p >= places())) return;
+    if (any(p >= places()) || gathers()) return;
     const uint here = p.y * places().x + p.x;
     const Side side = g.sides[here];
     if (side.draw == 0u) return;
@@ -1210,7 +1372,7 @@ void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
     if (at == 0u) groupAsked = 0u;
     GroupMemoryBarrierWithGroupSync();
     begin(id.xy);
-    if (all(id.xy < places())) {
+    if (all(id.xy < places()) && !gathers()) {
         const int2 pixel = pixelOf(int2(id.xy));
         const uint here = id.y * places().x + id.x;
         const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
@@ -1484,7 +1646,7 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             if (k != 0u) InterlockedMax(groupRest, f.index + 1u);
             if (k != 0u && f.index >= g.frame->room) break;
             if (g.frame->none[0] != 0u) {
-                keep(p, f.index, f.lit ? float4(nearLight(p, f, g.frame->none[0] & 0xffffu, asfloat(g.frame->none[1])), 2.0) : 0.0);
+                keep(p, f.index, f.lit ? float4(gathers() && k == 0u ? fromPlaces(p, f) : nearLight(p, f, gathers() ? 4u : g.frame->none[0] & 0xffffu, asfloat(g.frame->none[1])), 2.0) : 0.0);
                 if (k == 0u) table()->near.Store(int2(p), 0.0);
                 continue;
             }
