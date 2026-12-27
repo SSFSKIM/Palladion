@@ -1171,7 +1171,9 @@ class Pipelines {
   /// asks was tried on 2026-12-23 and made the first picture 0.15 to 0.5 s later: the compiles that it did not need held up
   /// those that it did.) What `base` has begun is
   /// shared as what it has made is, and so is what any set has that was begun from `base`, or that `base` was begun from:
-  /// whichever of them makes a pipeline, it is made once. One that the device refuses, or whose creation throws, is told
+  /// whichever of them makes a pipeline, it is made once. That goes by the registered item, and where that is another, as of a
+  /// package that is opened again, by the pipeline's description: the same code, entry, constants, state and label. Only what a set
+  /// still has is found, so who opens packages again and again keeps their last sets. One that the device refuses, or whose creation throws, is told
   /// to who asks for it (first), and stops no other; a further set tries it again. Null only as `warm` is for a wrong
   /// base or preset. The last set of those that share a base waits, as it goes, for the creations under way and drops the
   /// rest.
@@ -1212,6 +1214,8 @@ class Pipelines {
   static bool stands_in(const gpu::Pipeline* p);
   /// Puts what is made by now in place of its stand-ins, and says whether none is left.
   static bool fill(std::span<gpu::Pipeline*> pipelines);
+  /// Whether it holds each pipeline that `other` does, made or not: who keeps this one needs that one no more.
+  bool covers(const Pipelines& other) const;
   std::size_t size() const { return held_; }        // pipelines its items declare
   std::size_t created() const { return created_; }  // different ones among them that this set made, or makes: not its base's
   const gpu::Device* device() const { return device_; }

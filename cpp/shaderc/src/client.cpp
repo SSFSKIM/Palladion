@@ -16,9 +16,15 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
+#include <span>
 #include <stdexcept>
+#include <system_error>
+#include <vector>
 
+#include "cache_file.h"
 #include "modules.h"
 
 extern char** environ;
@@ -45,6 +51,23 @@ std::string found() {
   if (const std::string p = beside_this(); !p.empty() && std::filesystem::exists(p, none)) return p;
   return PLD_SHADERC;
 }
+
+/// Which file lies there: a build puts another in its place, of another time.
+std::string which(const std::string& path) {
+  std::error_code no;
+  const auto when = std::filesystem::last_write_time(path, no);
+  if (no) return {};
+  const auto bytes = std::filesystem::file_size(path, no);
+  return no ? std::string() : std::to_string(when.time_since_epoch().count()) + " " + std::to_string(bytes);
+}
+
+std::unique_ptr<wire::ReplyT> read_reply(const char* bytes, std::size_t n) {
+  flatbuffers::Verifier v(reinterpret_cast<const std::uint8_t*>(bytes), n);
+  if (!v.VerifyBuffer<wire::Reply>(nullptr)) return nullptr;
+  return std::unique_ptr<wire::ReplyT>(flatbuffers::GetRoot<wire::Reply>(bytes)->UnPack());
+}
+
+constexpr std::string_view kAsksVersion = "version";  // no request's bytes: a flatbuffer is longer
 
 }  // namespace
 
@@ -178,14 +201,49 @@ std::shared_ptr<Client::Link> Client::link() {
     throw std::runtime_error("the shader compiler " + program_ + " is of another build than this daemon: build both (cmake --build)");
   }
   version_ = l->ready.substr(kGenerator.size());
+  if (const std::string path = kept(kAsksVersion); !path.empty()) gpu::detail::writeCacheFile(path, {version_.begin(), version_.end()});
   link_ = l;
   return l;
+}
+
+void Client::keep_in(std::string folder) {
+  std::ifstream f(program_, std::ios::binary);
+  const std::vector<char> bytes{std::istreambuf_iterator<char>(f), {}};
+  program_was_ = which(program_);
+  if (bytes.empty() || program_was_.empty()) return;  // whoever asks hears of it
+  program_is_ = gpu::detail::digestOf(bytes);
+  folder_ = std::move(folder);
+}
+
+std::string Client::kept(std::string_view request) const {
+  if (folder_.empty() || which(program_) != program_was_) return {};
+  const std::span code(reinterpret_cast<const std::uint8_t*>(request.data()), request.size());
+  return folder_ + "/" + gpu::detail::cacheNameOf(code, std::string(program_is_.begin(), program_is_.end())) + ".answer";
 }
 
 std::unique_ptr<wire::ReplyT> Client::ask(const wire::RequestT& request) {
   flatbuffers::FlatBufferBuilder b;
   b.Finish(wire::Request::Pack(b, &request));
   const std::string_view body(reinterpret_cast<const char*>(b.GetBufferPointer()), b.GetSize());
+  const std::string path = kept(body);
+  if (path.empty()) return asked(body);
+  if (const std::vector<char> had = gpu::detail::readCacheFile(path); !had.empty())
+    if (auto r = read_reply(had.data(), had.size())) {
+      std::error_code no;  // so that what is used stays longest
+      std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now(), no);
+      return r;
+    }
+  auto r = asked(body);
+  if (r->ended == wire::Ended::Well && kept(body) == path) {
+    flatbuffers::FlatBufferBuilder out;
+    out.Finish(wire::Reply::Pack(out, r.get()));
+    const char* const at = reinterpret_cast<const char*>(out.GetBufferPointer());
+    gpu::detail::writeCacheFile(path, std::vector<char>(at, at + out.GetSize()));
+  }
+  return r;
+}
+
+std::unique_ptr<wire::ReplyT> Client::asked(std::string_view body) {
   // Twice: the first may have met a compiler that was just ending for want of work.
   for (int tries = 0; tries < 2; ++tries) {
     const auto l = link();
@@ -202,9 +260,9 @@ std::unique_ptr<wire::ReplyT> Client::ask(const wire::RequestT& request) {
     const std::optional<std::string> reply = std::move(l->replies[id]);
     l->replies.erase(id);
     if (!reply) continue;
-    flatbuffers::Verifier v(reinterpret_cast<const std::uint8_t*>(reply->data()), reply->size());
-    if (!v.VerifyBuffer<wire::Reply>(nullptr)) throw std::runtime_error("the shader compiler's answer is no Reply");
-    return std::unique_ptr<wire::ReplyT>(flatbuffers::GetRoot<wire::Reply>(reply->data())->UnPack());
+    auto r = read_reply(reply->data(), reply->size());
+    if (!r) throw std::runtime_error("the shader compiler's answer is no Reply");
+    return r;
   }
   throw std::runtime_error("the shader compiler " + program_ + " ended twice before it answered; its reason is in the daemon's log");
 }
@@ -214,6 +272,11 @@ std::string Client::version() {
     const std::lock_guard lock(m_);
     if (!version_.empty()) return version_;
   }
+  if (const std::string path = kept(kAsksVersion); !path.empty())
+    if (const std::vector<char> had = gpu::detail::readCacheFile(path); !had.empty()) {
+      const std::lock_guard lock(m_);
+      return version_ = std::string(had.begin(), had.end());
+    }
   link();
   const std::lock_guard lock(m_);
   return version_;
