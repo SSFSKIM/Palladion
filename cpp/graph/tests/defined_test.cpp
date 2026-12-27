@@ -559,20 +559,25 @@ TEST(DefinedBy, AWriteOrAnotherPassNamesNothing) {
   }
 }
 
-// A copy, which names two slots and no third, hands the pixels on as they are, defined or not.
-TEST(DefinedBy, ACopyNamesNothing) {
-  Options o;
-  o.plan = [] {
-    Fragment f;
-    f.slots = {bytes("pixels")};
-    f.passes = {pass("copy", gpu::PassKind::Copy, {use(ink_ref(0), R, gpu::kStageCopy), use(SlotRef::own(0), W, gpu::kStageCopy)}),
-                pass("main", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(ink_ref(1), R, kC), use(SlotRef::output(), W, kC)})};
-    return f;
-  };
-  World w;
-  register_ink(w.r, o);
-  const Planned p = plan_of(sum_of(*w.snapshot(), {1}), w.preset(), w.r);
-  EXPECT_TRUE(p.plan) << p.error;
+// A copy, which names two slots and no third, hands the pixels on as they are, defined or not. Who reads what it filled names
+// what says where they are defined.
+TEST(DefinedBy, ACopyNamesNothingAndWhoReadsItDoes) {
+  for (const bool named : {true, false}) {
+    Options o;
+    o.plan = [named] {
+      Fragment f;
+      f.slots = {bytes("pixels")};
+      f.passes = {pass("copy", gpu::PassKind::Copy, {use(ink_ref(0), R, gpu::kStageCopy), use(SlotRef::own(0), W, gpu::kStageCopy)}),
+                  pass("main", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      if (named) f.passes[1].uses.push_back(use(ink_ref(1), R, kC));
+      return f;
+    };
+    World w;
+    register_ink(w.r, o);
+    const Planned p = plan_of(sum_of(*w.snapshot(), {1}), w.preset(), w.r);
+    EXPECT_EQ(p.plan != nullptr, named) << p.error;
+    if (!named) EXPECT_NE(p.error.find("which says where it is defined"), std::string::npos) << p.error;
+  }
 }
 
 // A fused form's inputs from outside its chain are held to no list of forms, so the lowering is what keeps a form written
