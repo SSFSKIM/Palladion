@@ -14,6 +14,8 @@ import types
 import weakref
 from dataclasses import replace
 
+from palladion.core.nodes import outline_exprs
+from palladion.core.properties import PLACING
 from palladion.expr.containers import mapped
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -157,8 +159,7 @@ def _follow_anew(state, group) -> None:
                 continue
             seen.add(id(n))
             by = state.memo.get(id(n), n)
-            shape = [x for name in ("points", "components") if isinstance(v := getattr(by, name, None), tuple) for x in v]
-            for prop, exprs in (*by.authored_exprs(), (None, [x for x in shape if isinstance(x, X.Expr)])):
+            for prop, exprs in (*by.authored_exprs(), (None, list(outline_exprs(by)))):
                 try:
                     new = X.replace_leaves(exprs, anew)
                 except LookupError:
@@ -177,7 +178,8 @@ def _follow_anew(state, group) -> None:
                 if prop in ("visible", "z_index"):
                     says.append((prop, h, value[0] > .5 if prop == "visible" else value[0]))
                 else:
-                    sets.append((h, n, prop, value, had))
+                    held = {p: v if isinstance(v := by.base(p), tuple) else (v,) for p in PLACING}
+                    sets.append((h, n, prop, value, held))
         if sets:
             now = state.copy_for(h, "add", placing=True)
             for real, copy in zip(_subtree(h.node), _subtree(now.node)):

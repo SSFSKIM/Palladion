@@ -497,7 +497,7 @@ class Field(AlongSamples):
 
     **It is read by x, y, z** whatever the array's order: at numbers; at arrays of them, `relief(*np.meshgrid(lon, lat))`; and at
     values that change, `relief(walk.value, 45)`, wherever a formula stands: a counter, a plot of a cut
-    `axes.plot(lambda lon: relief(lon, 45))`, a contour line `axes.plot_implicit_curve(lambda x, y: relief(x, y) - 500)`. A shader
+    `axes.plot(lambda lon: relief(lon, 45))`, a contour line `axes.plot_implicit_curve(lambda x, y: relief(x, y) - 500)`. In colours it is `P.FieldPaint(relief)`, on any shape, on axes and on a map. A shader
     reads it as `Field2<float>` or the like in its `Params`: `P.ShaderEffect("map.slang", "Relief", land=relief)`, there
     `p.land.at(place)`. A field draws nothing by itself and says nothing of where it lies: the shader or the formula that reads
     it works out the place it asks for.
@@ -508,8 +508,9 @@ class Field(AlongSamples):
     **Where the numbers are from** says `source="ETOPO 2022, NOAA"`, or a `P.Source`, and `unit="m"` what they are counted in, of
     several columns `unit=dict(heat="K")`: the storyboard lists them, and nothing drawn depends on them.
 
-    **As land in 3D** its heights go into a mesh, since the formula of a surface can't yet read a field from point to point, nor
-    can the rows that place copies:
+    **As land in 3D** the formula of a surface reads it at each of its points, `P.ParametricSurface(lambda u, v: (u, v,
+    .01 * relief(u, v)), u_range=(-180, 180), v_range=(-90, 90))`. Where its colours go by the numbers, or things are to stand
+    on it, its heights go into a mesh; the rows that place copies can't read a field yet:
 
         x, y = np.meshgrid(np.linspace(-180, 180, 361), np.linspace(-90, 90, 181))
         at = np.arange(x.size).reshape(x.shape)
@@ -520,7 +521,7 @@ class Field(AlongSamples):
     What changes with time is `P.Field.from_samples`."""
 
     _CODE = "FIELD_INVALID"
-    _draws_nothing = ("a field draws nothing by itself: give it to a shader, `P.ShaderEffect(\"map.slang\", \"Relief\", land=field)`, "
+    _draws_nothing = ("a field draws nothing by itself: show it in colours, `P.Rectangle(fill_color=P.FieldPaint(field), fill_opacity=1)`, give it to a shader, "
                       "or read it, `field(x, y)`")
 
     def __init__(self, values, *, wrap=None, smooth=True, source=None, unit=None, key: str | None = None, **axes):

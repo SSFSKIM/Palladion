@@ -1,0 +1,180 @@
+# Scenes of the trial "the light of a flat sheet on cells". Metres, right-handed, Z up; one sheet that is lit on the viewer's
+# side; paper: matte, base colour .9, no gloss. Nothing but the casters is in light's way. Lamps' strengths: `level` is what the
+# white sheet shows of that lamp alone at its middle when nothing is in the way, as radiance after the exposure (white is 1);
+# the program prints the Power or Illuminance that gives it at an exposure of 1.
+#   camera  eye, at, vertical angle of view in degrees, roll in degrees
+#   sheet   middle, direction of u, direction of v, width, height, cover (full | figures | strokes)
+#   rect    middle, direction and length of its two sides, level, colour       (shines to its x cross y)
+#   ball    middle, radius, level, colour
+#   sun     direction towards it, angle across in degrees, level, colour
+#   sky     overhead, horizon, ground as shares of `level`, level, colour      (definition: half of its mean goes to the fill)
+#   fill    level, colour                                                     (reach 1.2 m)
+#   capsule p, q, radius  | box  low corner, high corner | sphere middle, radius
+#   plate   middle, direction of a, direction of b, width, height, pattern a b c   (a flat thing that has places or holes)
+#             net: threads c-angled in degrees, a pitch, b thickness | slats: a pitch, b width | holes: a pitch, b radius
+#             star: a spikes, b inner radius, c outer radius
+#   hand    middle, scale                                                     (a palm and five fingers of capsules, in the xz plane)
+#   move    camera | lamp N | casters   dx dy dz a frame, of 24
+# In every scene but those that lean the sheet stands in the xz plane at y = 0 and is seen from -y, one millimetre a pixel.
+
+scene column_large_lamp            # a round column 1 m before the sheet, a softbox of 1 m at 4 m: the shadow's edge is 330 mm
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+rect -1.2 -4 1.6  .958 -.287 0  0 0 1  .6 1 .95 .85
+fill .1 .8 .9 1
+capsule .1 -1 -1  .1 -1 3 .12
+move camera .004 .012 .001
+move lamp 0 .02 0 0
+
+scene column_small_lamp            # the same before a small far lamp: 1.7 mm
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+ball -3.6 -12 3.6 .01 .6 1 .95 .85
+fill .1 .8 .9 1
+capsule .1 -1 -1  .1 -1 3 .12
+move camera .004 .012 .001
+move lamp 0 .02 0 0
+
+scene near_lamp                    # a ball of 3 cm radius 12 cm before the sheet, and a pencil between
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+ball .02 -.12 .62 .03 1.6 1 .8 .55
+fill .1 .8 .9 1
+capsule -.3 -.045 .4  .25 -.03 .7 .004
+move camera .004 .012 .001
+move lamp 0 .003 0 0
+
+scene glancing_75                  # the small lamp and the column on a sheet seen at 75 degrees from its normal
+camera -2.32 -.62 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+ball -3.6 -12 3.6 .01 .6 1 .95 .85
+fill .1 .8 .9 1
+capsule .3 -1 -1  .3 -1 3 .12
+move camera .012 .003 0
+move lamp 0 .02 0 0
+
+scene glancing_85
+camera -2.39 -.21 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+ball -3.6 -12 3.6 .01 .6 1 .95 .85
+fill .1 .8 .9 1
+capsule .3 -1 -1  .3 -1 3 .12
+move camera .012 .001 0
+move lamp 0 .02 0 0
+
+scene glancing_80_turned           # and turned in its plane by 45 degrees, so that neither side of a cell is foreshortened alone
+camera -2.364 -.417 .55  0 0 .55  25.4 0
+sheet 0 0 .55  .70711 0 .70711  -.70711 0 .70711  2.4 1.5 figures
+ball -3.6 -12 3.6 .01 .6 1 .95 .85
+fill .1 .8 .9 1
+capsule .3 -1 -1  .3 -1 3 .12
+move camera .012 .002 0
+move lamp 0 .02 0 0
+
+scene hand_large_lamp              # a hand 2 cm before the sheet, a softbox of 1 m at 3 m: 7 mm of edge
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+rect -.9 -2.85 1.5  .954 -.301 0  0 0 1  .6 1 .95 .85
+fill .1 .8 .9 1
+hand 0 -.028 .55 1
+move camera .004 .012 .001
+move lamp 0 .02 0 0
+
+scene hand_sun                     # under the sun: .2 mm
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+sun -.5 -1 .7 .53 .6 1 .95 .85
+fill .1 .8 .9 1
+hand 0 -.028 .55 1
+move camera .004 .012 .001
+move lamp 0 .02 0 0
+
+scene sky_wall                     # the sky alone, a wall that the sheet touches at its right side, a floor it stands on
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.1 full
+sky 1.4 1 .3 .7 .85 .93 1
+fill .1 .8 .9 1
+box .6 -2 -.2  .8 1 3
+box -4 -3 -.2  4 3 0
+sphere -.35 -.16 .15 .15
+move camera .004 .012 .001
+move casters -.004 0 0
+
+scene feet_on_floor                # figures whose feet touch the floor, a low lamp, a post that stands on the floor against them
+camera 0 -2.4 .45  0 0 .45  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.1 figures
+sun -1 -1 .35 .53 .6 1 .95 .85
+sky 1.4 1 .3 .2 .85 .93 1
+fill .06 .8 .9 1
+box -4 -3 -.2  4 3 0
+capsule .1 -.02 0  .1 -.02 .6 .02
+move camera .004 .012 .001
+move lamp 0 .02 0 0
+
+scene net_4mm                      # a net 2 cm before the sheet under the sun, its pitch that of a cell (3.9 mm), thread 1 mm
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+sun -.5 -1 .7 .53 .6 1 .95 .85
+fill .1 .8 .9 1
+plate .05 -.02 .55  1 0 0  0 0 1  .9 .6  net .00390625 .001 0
+move camera .004 .012 .001
+move lamp 0 .02 0 0
+
+scene net_turned                   # pitch 9 mm, thread .8 mm, turned by 27 degrees
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+sun -.5 -1 .7 .53 .6 1 .95 .85
+fill .1 .8 .9 1
+plate .05 -.02 .55  1 0 0  0 0 1  .9 .6  net .009 .0008 27
+move camera .004 .012 .001
+move lamp 0 .02 0 0
+
+scene threads                      # single threads of 2, 1 and .5 mm, 5 cm before the sheet, under a small lamp
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+ball -3.6 -12 3.6 .01 .6 1 .95 .85
+fill .1 .8 .9 1
+capsule -1 -.05 .2   1 -.05 .5 .001
+capsule -1 -.05 .35  1 -.05 .65 .0005
+capsule -1 -.05 .5   1 -.05 .8 .00025
+capsule -.4 -.05 0   -.25 -.05 1.2 .0005
+capsule .4 -.05 0    .4 -.05 1.2 .0005
+move camera .004 .012 .001
+move lamp 0 .02 0 0
+
+scene pinholes                     # a board with holes of 3 mm across, far apart, 5 cm before the sheet, under a small lamp
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+ball -3.6 -12 3.6 .01 .6 1 .95 .85
+fill .1 .8 .9 1
+plate .05 -.05 .6  1 0 0  0 0 1  1.2 .8  holes .033 .0015 0
+move camera .004 .012 .001
+move lamp 0 .02 0 0
+
+scene star                         # a star's spikes: corners of a shadow that end inside cells
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+ball -3.6 -12 3.6 .01 .6 1 .95 .85
+fill .1 .8 .9 1
+plate 0 -.3 .6  1 0 0  0 0 1  1.2 1.2  star 23 .12 .5
+move camera .004 .012 .001
+move lamp 0 .02 0 0
+
+scene leaves_large_lamp            # many small things (a net of 40 mm pitch) between, in an edge of 33 mm: a texture of light
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 figures
+rect -.9 -2.85 1.5  .286 -.09 0  0 0 .3  .6 1 .95 .85
+ball 2.5 -3 2 .05 .2 .7 .8 1
+fill .1 .8 .9 1
+plate .05 -.3 .55  1 0 0  0 0 1  1.5 1.2  net .04 .016 20
+move camera .004 .012 .001
+move lamp 0 .02 0 0
+
+scene strokes                      # a drawing of thin lines alone: few pixels, many cells
+camera 0 -2.4 .55  0 0 .55  25.4 0
+sheet 0 0 .55  1 0 0  0 0 1  2.4 1.5 strokes
+ball -3.6 -12 3.6 .01 .6 1 .95 .85
+fill .1 .8 .9 1
+hand 0 -.028 .55 1
+move camera .004 .012 .001
+move lamp 0 .02 0 0

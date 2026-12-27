@@ -208,7 +208,7 @@ void cs(uint3 t : SV_DispatchThreadID) { const float x = g.a[1], w = 1.0f - x; g
     text = dis(out / "mod.spv")
     made = re.findall(arithmetic, text)
     assert len(made) == 3 and set(made) == set(re.findall(r"OpDecorate %(\w+) NoContraction", text))
-    assert "m->noContract = true;" in cpp and "#pragma METAL fp contract(off)" in cpp
+    assert "m->noContract = true;" in cpp and "#pragma METAL fp contract(off)" in (out / "mod.metal").read_text()
 
 
 def test_no_contract_covers_remainder_and_modulo(tmp_path):
@@ -562,6 +562,21 @@ void csBack(uint i : SV_GroupIndex) { uint* p = g.p; %s = g.n; }
         gpu_compile(tmp_path, kernel % target)
 
 
+@pytest.mark.parametrize("target", ["*(p + int64_t(int(g.n)))", "p[16 * int64_t(int(g.n))]", "*(p + (4 + int64_t(int(g.n)) * 64))",
+                                    "*(p + (int64_t(int(g.n)) << 6))"])
+def test_a_step_by_a_signed_64_bit_value_is_refused(tmp_path, target):
+    # Whoever widens a signed number to step by it means it to go both ways.
+    kernel = """
+struct Push { uint* p; uint n; };
+[[vk::push_constant]] ConstantBuffer<Push> g;
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csEither() { uint* p = g.p; %s = g.n; }
+"""
+    with pytest.raises(shaderc.ShaderError, match=r"mod: csEither steps a pointer by a signed value.*uint64_t\(p\)"):
+        gpu_compile(tmp_path, kernel % target)
+
+
 def test_steps_forward_and_by_a_64_bit_address_are_kept(tmp_path):
     gpu_compile(tmp_path, """
 struct Push { uint* p; uint n; };
@@ -574,6 +589,9 @@ void csFine() {
     p[g.n] = g.n;
     p[g.n - 2u * (g.n - p[1])] = g.n;
     *(uint*)(uint64_t(p) - 16ull) = g.n;
+    *(uint*)(uint64_t(p) + uint64_t(int64_t(int(g.n)) * 256)) = g.n;
+    p[int(g.n)] = g.n;
+    p[uint64_t(g.n)] = g.n;
 }
 """)
 
@@ -622,7 +640,7 @@ def test_an_entry_records_the_pointers_its_code_reads_and_that_may_not_be_null(t
     src = tmp_path / "mod.slang"
     src.write_text(POINTERS)
     out = tmp_path / "out"
-    shaderc.compile_gpu_module(src, out, "ns", [str(GPU_MODULES)], SLANGC, SPIRV_VAL, None, False)
+    shaderc.compile_gpu_module(src, out, "ns", [str(GPU_MODULES)], SLANGC, SPIRV_VAL, None, False, "cat")
     assert pointers_of((out / "mod.gen.cpp").read_text()) == {
         "csOne": {"out": 0, "ref.own": 8},
         "csOver": {"out": 0, "ref.own": 8},
@@ -710,4 +728,4 @@ def test_a_pointer_that_the_code_reads_where_the_reflection_has_none_is_refused(
     held = shaderc.gpu_block_pointers
     monkeypatch.setattr(shaderc, "gpu_block_pointers", lambda *a: [p for p in held(*a) if p["name"] != "far"])
     with pytest.raises(shaderc.ShaderError, match=r"csFar reads pointers at bytes \[80\]"):
-        shaderc.compile_gpu_module(src, tmp_path / "out", "ns", [str(GPU_MODULES)], SLANGC, SPIRV_VAL, None, False)
+        shaderc.compile_gpu_module(src, tmp_path / "out", "ns", [str(GPU_MODULES)], SLANGC, SPIRV_VAL, None, False, "cat")

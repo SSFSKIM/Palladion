@@ -42,7 +42,7 @@ counts them all, and keeps a point in its owner's style.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.tex.matching import _distribute
@@ -54,27 +54,28 @@ class End:
     a point, the handle whose centre and style it takes, None for a group an animation
     makes); `faded`: a faded copy, at opacity 0 (Manim's repeated member); `point`:
     Manim's `get_point_mobject` of it. `when`: the share of the play its pair moves in, from
-    and to, None for the whole of it."""
+    and to, None for the whole of it. `shows`: whose outline the handle wears since a `Transform`
+    of it, None for its own."""
 
     handle: object
     faded: bool = False
     point: bool = False
     when: tuple[float, float] | None = None
+    shows: object = None
 
 
 @dataclass
 class _Mob:
     """A mobject of a family as `align_data` sees it: whose own points it draws, whether
-    it has any, its members, and whether it is a faded copy or a point. `by_role`: its members were
-    paired by what they are, so each keeps its place in the family whatever became of the others."""
+    it has any, its members, and whether it is a faded copy or a point; `when`, `shows`: as its `End` has them."""
 
     handle: object
     points: bool
     kids: list = field(default_factory=list)
     faded: bool = False
     point: bool = False
-    by_role: bool = False
     when: tuple[float, float] | None = None
+    shows: object = None
 
 
 class DuplicateMember(DiagnosticError, ValueError):
@@ -82,33 +83,45 @@ class DuplicateMember(DiagnosticError, ValueError):
     animation's line; a ValueError too, as Manim's zip of the families raises one."""
 
 
-def tree(handle, what: str | None = None, site=None) -> _Mob:
-    """The family of `handle` as Manim holds it: each member's own points and members.
+def duplicate(handle, h, first: str, again: str, what: str | None, site=None) -> DuplicateMember:
+    """The refusal of `h`, in the family of `handle` as its member `first` and as `again`: Manim's family counts it
+    once, so its aligned families do not zip (the pinned release raises `ValueError: zip() argument ... is longer`),
+    and expanded twice it would be drawn twice. A group given one member twice holds it once, as Manim's `add` does."""
+    from palladion.expr import call_site
 
-    A drawable reached twice (`VGroup(x, VGroup(x, c))`) is refused, naming `what`: Manim's
-    family counts it once, so its aligned families do not zip (the pinned release raises
-    `ValueError: zip() argument ... is longer`), and expanded twice here it would morph
-    twice, drawn by two pairs. A group given one member twice holds it once, as Manim's
-    `add` does, so it never reaches this."""
+    file, line = site[:2] if site is not None and site[1] > 0 else call_site()
+    return DuplicateMember(
+        "MORPH_DUPLICATE_MEMBER",
+        f"{what or 'a morph'}: {h!r} is in the family of {handle!r} twice (as its member {first} "
+        f"and as {again}), which Manim's family counts once, so the aligned families do not pair (Manim's "
+        "zip of them raises): put a copy of it in the second place (`.copy()`), building the group with "
+        f"`x.copy()` where it holds x as {again} (x being {h!r}), or hold it once", file, line)
+
+
+def tree(handle, what: str | None = None, site=None) -> _Mob:
+    """The family of `handle` as Manim holds it: each member's own points and members (one reached twice is refused)."""
     seen: dict[int, object] = {}
 
     def walk(h, path: str) -> _Mob:
         points = bool(h._has_own_points())
         if points:
             if id(h) in seen:
-                from palladion.expr import call_site
-
-                file, line = site if site is not None and site[1] > 0 else call_site()
-                raise DuplicateMember(
-                    "MORPH_DUPLICATE_MEMBER",
-                    f"{what or 'a morph'}: {h!r} is in the family of {handle!r} twice (as its member {seen[id(h)]} "
-                    f"and as {path}), which Manim's family counts once, so the aligned families do not pair (Manim's "
-                    "zip of them raises): put a copy of it in the second place (`.copy()`), building the group with "
-                    f"`x.copy()` where it holds x as {path} (x being {h!r}), or hold it once", file, line)
+                raise duplicate(handle, h, seen[id(h)], path, what, site)
             seen[id(h)] = path
         return _Mob(h, points, [walk(k, f"{path}[{i}]") for i, k in enumerate(h.submobjects)])
 
     return walk(handle, "")
+
+
+def style_of(handle) -> dict:
+    """The paint of a point of a collection that draws nothing (Manim's `match_style` of a group: its own style; of one an
+    animation makes, `VGroup()`'s)."""
+    from palladion.mobject import VGroup, VMobject
+
+    scratch = VMobject()
+    scratch.match_style(VGroup() if handle is None else handle)
+    return {prop: scratch.node.base(prop) for prop in ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity",
+                                                       "stroke_width")}
 
 
 def group(*kids: _Mob) -> _Mob:
@@ -118,13 +131,13 @@ def group(*kids: _Mob) -> _Mob:
 
 def _faded(m: _Mob) -> _Mob:
     """`m.copy().fade(1)`: the whole family at opacity 0."""
-    return _Mob(m.handle, m.points, [_faded(k) for k in m.kids], True, m.point)
+    return replace(m, kids=[_faded(k) for k in m.kids], faded=True)
 
 
 def _push(m: _Mob) -> None:
     """`push_self_into_submobjects`: a copy of its own points, with no members, is added
     last; it keeps no points."""
-    m.kids.append(_Mob(m.handle, True, [], m.faded, m.point))
+    m.kids.append(replace(m, kids=[]))
     m.points = False
 
 
@@ -209,7 +222,7 @@ def _align(m1: _Mob, m2: _Mob, what: str) -> None:
 def _with_points(m: _Mob, out: list) -> list:
     """`family_members_with_points`, in Manim's order (pre-order)."""
     if m.points:
-        out.append(End(m.handle, m.faded, m.point, m.when))
+        out.append(End(m.handle, m.faded, m.point, m.when, m.shows))
     for k in m.kids:
         _with_points(k, out)
     return out
@@ -227,4 +240,4 @@ def align(mobject: _Mob, target: _Mob, what: str) -> list[tuple[End, End]]:
     return list(zip(a, b, strict=True))
 
 
-__all__ = ["DuplicateMember", "End", "align", "group", "tree"]
+__all__ = ["DuplicateMember", "End", "align", "duplicate", "group", "style_of", "tree"]

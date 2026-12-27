@@ -418,7 +418,8 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
     case ExprOp::Eq:
     case ExprOp::Not:
     case ExprOp::And:
-    case ExprOp::Or:  // constant over the box, or not known
+    case ExprOp::Or:
+    case ExprOp::Random:  // constant over the box, or not known
       for (std::size_t i = 0; i < n; ++i) {
         rough[i] = lo[0][i] != hi[0][i] || marked(i) ? -1 : 0;
         for (int c = 2; c <= 4; ++c) set(c, i, kZero);

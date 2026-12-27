@@ -18,6 +18,7 @@ import functools
 import numpy as np
 
 from palladion.mobject import Group, Mobject, VGroup
+from palladion.mobject.membership import looking
 from palladion.mobject.style import STROKE_FORMS, STYLE_KEYWORDS
 from palladion.mobject.values import point
 from palladion.theme.colors import BLACK, PURE_YELLOW, RED
@@ -58,7 +59,8 @@ class SurroundingRectangle(RoundedRectangle):
             width, height, center = high[0] - low[0], high[1] - low[1], (low + high) / 2
         else:
             group = Group(*mobjects)
-            width, height, center = group.width, group.height, group
+            with looking():
+                width, height, center = group.width, group.height, group
         super().__init__(color=color, width=width + 2 * buff_x, height=height + 2 * buff_y,
                          corner_radius=corner_radius, **kwargs)
         self.buff = buff

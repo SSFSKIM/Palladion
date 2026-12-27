@@ -80,12 +80,12 @@ def camera_node(camera) -> Camera:
 def _eye(node, how: str) -> list:
     if how != "numbers":
         return [node.read_world(k, captured=how == "captured") for k in (12, 13, 14)]
+    handle = node.__dict__.get("_palladion_camera")
     try:
         at = _numbers("the camera", node)[:3, 3]
-    except DiagnosticError:
-        raise _unknown("where the camera is once a play has moved it, only the film knows.") from None
-    handle = node.__dict__.get("_palladion_camera")
-    return [float(v) for v in (at if handle is None else handle._before(at))]
+        return [float(v) for v in (at if handle is None else handle._before(at))]
+    except (DiagnosticError, lighting._Unknown):  # a play has moved it, or it goes by a moment of the script
+        raise _unknown("where the camera is at this line, only the film knows.") from None
 
 
 def _stood(thing):

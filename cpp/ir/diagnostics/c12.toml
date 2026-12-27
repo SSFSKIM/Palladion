@@ -3,7 +3,7 @@
 [SHADER_INVALID]
 severity = "error"
 summary = "A shader the scene brings with it is stated in a way that cannot be drawn: it names no type or source, a texture size out of range, an effect that is no effect, or a texture made from itself."
-fix = "State what the message names. An effect of the scene is a FrameEffect or a FrameFilter, and what a surface wears a ShaderMaterial; a texture that a shader reads comes from an image or from a DataTexel."
+fix = "State what the message names. An effect of the scene is a FrameEffect or a FrameFilter, what a surface wears a ShaderMaterial, and what a flat shape is painted with a ShaderPaint; a texture that a shader reads comes from an image or from a DataTexel."
 
 [SHADER_SOURCE]
 severity = "error"

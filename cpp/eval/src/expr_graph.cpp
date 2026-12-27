@@ -2,6 +2,7 @@
 
 #include "palladion/eval/fields.h"
 #include "palladion/eval/resources.h"
+#include "palladion/eval/scales.h"
 #include "node_marks.h"
 
 #include <algorithm>
@@ -92,7 +93,8 @@ Graph package_graph(const schema::ScenePackage& package, const PackageResources&
 }
 
 void bind_tables(Graph& g, const schema::ScenePackage& package, const PackageResources& resources) {
-  std::map<std::uint32_t, std::shared_ptr<const GridField>> grids;  // by node
+  std::map<std::uint32_t, std::shared_ptr<const GridField>> grids;     // by node
+  std::map<std::uint32_t, std::shared_ptr<const ColourScale>> colours;  // likewise
   const auto* comp = package.composition();
   const auto* reads = comp ? comp->column_reads() : nullptr;
   for (const ExprNode& n : g.nodes) {
@@ -103,6 +105,14 @@ void bind_tables(Graph& g, const schema::ScenePackage& package, const PackageRes
     auto [at, first] = grids.try_emplace(r.table());
     if (first) at->second = grid_field(*f, resources);
     if (at->second) g.fields.emplace(n.index, std::make_shared<const FieldReading>(FieldReading{at->second, r.column(), r.component()}));
+  }
+  for (const ExprNode& n : g.nodes) {
+    if (n.op != ExprOp::ScaleColor || !reads || n.index >= reads->size() || g.scales.count(n.index)) continue;
+    const schema::ColumnRead& r = *reads->Get(n.index);
+    if (!comp->nodes() || r.table() >= comp->nodes()->size() || r.component() > 3) continue;
+    auto [at, first] = colours.try_emplace(r.table());
+    if (first) at->second = ColourScale::of(*comp, r.table());
+    if (at->second) g.scales.emplace(n.index, std::make_shared<const ScaleReading>(ScaleReading{at->second, r.component()}));
   }
   for (const ExprNode& n : g.nodes) {
     if (n.op != ExprOp::Sampled || n.resource >= resources.count || g.tables.count(n.resource)) continue;
@@ -235,6 +245,8 @@ std::string component_error(const Graph& graph, std::uint32_t i) {
   if (n.op == ExprOp::Field) {
     const auto f = graph.fields.find(n.index);
     if (f == graph.fields.end() || n.args.size() == f->second->operands()) return {};
+    if (n.args.size() == f->second->operands() + 1)
+      return f->second->field->made(f->second->column) ? "" : at(i, n) + ": is the mean of a field whose numbers are given; only a column that a shader makes has its means";
     return at(i, n) + ": has " + std::to_string(n.args.size()) + " operands, and its grid takes " + std::to_string(f->second->operands());
   }
   if (n.op != ExprOp::Sampled) return {};
@@ -252,13 +264,23 @@ std::string sampled_error(const Graph& graph) {
   return {};
 }
 
+void find_made(const Graph& graph, std::span<NodeFacts> facts) {
+  if (std::ranges::none_of(graph.fields, [](const auto& f) { return f.second->field->made(f.second->column); })) return;
+  for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+    const ExprNode& n = graph.nodes[i];
+    if (n.op == ExprOp::Field)
+      if (const auto f = graph.fields.find(n.index); f != graph.fields.end()) facts[i].made = f->second->field->made(f->second->column);
+    for (const std::uint32_t o : n.operands()) facts[i].made |= facts[o].made;
+  }
+}
+
 std::string shape_error(const ExprNode& n, std::uint32_t i) {
   const OpRow* row = find_op(static_cast<std::uint32_t>(n.op));
   if (row == nullptr) return "expression node " + std::to_string(i) + ": unknown op " + std::to_string(int(n.op));
   auto fail = [&](const std::string& what) { return at(i, n) + ": " + what; };
   if (row->flags & kOfGrid) {
     if (n.a != kNone || n.b != kNone || n.c != kNone) return fail("a field lists its operands in args");
-    if (n.args.size() < 2 || n.args.size() > kMostOperands) return fail("a field takes one to three places and a moment");
+    if (n.args.size() < 2 || n.args.size() > kMostOperands) return fail("a field takes one to three places, a moment and, of at most two places, the width of a mean");
   } else if (row->flags & kVariadic) {
     if (n.a != kNone || n.b != kNone || n.c != kNone) return fail("a loop lists its operands in args");
     if (n.args.empty() || n.args.size() % 2 != 0) return fail("a loop has m initial values and m updates, m >= 1");
@@ -266,7 +288,7 @@ std::string shape_error(const ExprNode& n, std::uint32_t i) {
     if (!n.args.empty()) return fail("only a loop and a field have args");
     const std::uint32_t slots[3] = {n.a, n.b, n.c};
     for (std::uint32_t k = row->flags & kOfRow ? 1 : 0; k < 3; ++k)
-      if ((k < row->arity) != (slots[k] != kNone))
+      if (row->flags & kOptional && k >= row->arity ? slots[k] != kNone && slots[k - 1] == kNone : (k < row->arity) != (slots[k] != kNone))
         return fail("takes " + std::to_string(row->arity) + " operand(s) in a, b, c");
   }
   for (std::uint32_t o : n.operands())
@@ -310,7 +332,7 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
       }
     } else {
       if ((row->flags & kOfRow) && n.a != kNone && !operand_fits(Operand::F64, nodes[n.a])) return fail(i, "operand 0 has the wrong type");
-      for (std::uint32_t k = 0; (row->flags & kOfGrid) && k < ops.size(); ++k)
+      for (std::uint32_t k = row->arity; (row->flags & (kOfGrid | kOptional)) && k < ops.size(); ++k)
         if (!operand_fits(Operand::F64, nodes[ops[k]])) return fail(i, "operand " + std::to_string(k) + " has the wrong type");
       for (std::uint32_t k = 0; k < row->arity; ++k)
         if (!operand_fits(row->operands[k], nodes[ops[k]])) return fail(i, "operand " + std::to_string(k) + " has the wrong type");
@@ -345,7 +367,7 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
     // Facts.
     f.has_time = n.op == ExprOp::Time;
     f.has_read = n.op == ExprOp::Read || n.op == ExprOp::Column;
-    f.sampled = n.op == ExprOp::Sampled || n.op == ExprOp::Field;
+    f.sampled = n.op == ExprOp::Sampled || n.op == ExprOp::Field || n.op == ExprOp::ScaleColor;
     f.params = n.op == ExprOp::Param ? n.index + 1 : 0;
     for (std::uint32_t o : ops) {
       f.has_time |= facts[o].has_time;
@@ -400,6 +422,12 @@ Builder::E Builder::add(ExprNode n) {
   return {this, id};
 }
 
+Builder::E Builder::append(ExprNode n) {
+  graph.nodes.push_back(std::move(n));
+  return {this, std::uint32_t(graph.nodes.size() - 1)};
+}
+Builder::E Builder::texel(std::uint32_t index, E x, E y) { return add({.op = kFetch, .a = x.id, .b = y.id, .index = index}); }
+
 Builder::E Builder::constant(double v) { return add({.op = ExprOp::Const, .value = v}); }
 Builder::E Builder::boolean(bool v) {
   return add({.op = ExprOp::Const, .type = ExprType::Bool, .value = v ? 1.0 : 0.0});
@@ -420,6 +448,15 @@ Builder::E Builder::sampled(std::shared_ptr<const SampledTable> table, std::uint
   // program refuses.
   if (table) graph.tables.try_emplace(resource, std::move(table));
   return add({.op = ExprOp::Sampled, .a = x.id, .index = component, .resource = resource});
+}
+
+Builder::E Builder::scale_color(std::shared_ptr<const ScaleReading> reading, std::uint32_t index, E value, E low, E high) {
+  if (reading) graph.scales.try_emplace(index, std::move(reading));
+  return add({.op = ExprOp::ScaleColor, .a = value.id, .b = low.id, .c = high.id, .index = index});
+}
+Builder::E Builder::random(std::uint32_t seed, std::span<const E> numbers) {
+  const auto at = [&](std::size_t k) { return k < numbers.size() ? numbers[k].id : kNone; };
+  return add({.op = ExprOp::Random, .a = at(0), .b = at(1), .c = at(2), .index = seed});
 }
 
 Builder::E Builder::op(ExprOp op, E a) {

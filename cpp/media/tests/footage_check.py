@@ -7,6 +7,8 @@ reader, ffmpeg's command, finds in the clip.
 - on a solid in the light, blurred as it turns, a video is what a still picture of each of its frames is there;
 - a shader that reads one reads the frame of its moment;
 - frames asked for alone, and in two workers' halves, are the whole video's;
+- an author's own file, turned by a tag and with frames missing as a phone's has them, plays upright, each moment showing the frame
+  nearest to it, stops and goes on; its sound with it, silent while it stands and falling as it fades;
 - another take under the clip's name changes the frames that show it, and no other's key.
 
     python3 cpp/media/tests/footage_check.py --out DIR
@@ -46,6 +48,25 @@ s.play(clip, P.Succession(P.Wait(1), P.FadeIn(over, run_time=1/60)), s.camera.fr
 s.remove(over)
 s.wait(.5)
 s.play(s.video("gen/unmade", "nobody has bought this", duration_s=2))
+if __name__ == "__main__":
+    P.run(s)
+'''
+
+# Two seconds of a file, with a stop of half a second in the middle and a fade at the end.
+OWN = '''
+import palladion as P
+
+s = P.Scene(fps=60)
+film = P.VideoMobject("phone.mov", width=128/9)
+s.wait(.5)
+s.add(film)
+s.wait(1)
+s.play(film.animate(run_time=0).set(speed=0))
+s.wait(.5)
+s.play(film.animate(run_time=0).set(speed=1))
+s.wait(.5)
+s.play(P.FadeOut(film), rate_func=P.linear, run_time=.5)
+s.wait(.5)
 if __name__ == "__main__":
     P.run(s)
 '''
@@ -247,6 +268,34 @@ def main() -> int:
         picture("board", boards["1"][0][0], boards["8"][0][15])
         hold(np.abs(boards["1"][0][2:].astype(int) - boards["1"][0][:-2]).mean((1, 2, 3)).min() > 1 and
              np.abs(boards["1"][0].astype(int) - boards["8"][0]).max() > 20, "and it plays there, and blurs as it turns")
+
+        # An author's own file.
+        d = scratch / "own"
+        d.mkdir()
+        (d / "scene.py").write_text(OWN)
+        (d / "palladion.json").write_text('{"format": "palladion.project/1", "project": "footage-check"}\n')
+        out_of([tool("ffmpeg"), "-v", "error", *source, "-f", "lavfi", "-i", "sine=d=2:r=48000", "-map", "0:v", "-map", "1:a", "-vf",
+                "transpose=cclock,select='not(eq(mod(n,7),3))',scale=out_color_matrix=bt709:out_range=tv,setparams=colorspace=bt709:"
+                "color_primaries=bt709:color_trc=bt709:range=tv", "-fps_mode", "passthrough", "-c:v", "prores_ks", "-c:a", "pcm_s16le", d / "flat.mov"])
+        out_of([tool("ffmpeg"), "-v", "error", "-display_rotation", "-90", "-i", d / "flat.mov", "-c", "copy", d / "phone.mov"])
+        own = np.frombuffer(out_of([tool("ffmpeg"), "-v", "error", "-i", d / "phone.mov", "-map", "0:v:0", "-fps_mode", "passthrough", "-vf",
+                                    "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=bilinear+accurate_rnd+full_chroma_int", "-f",
+                                    "rawvideo", "-pix_fmt", "rgb24", "-"]).stdout, np.uint8).reshape(-1, H, W, 3)
+        number = {k: i for i, k in enumerate(k for k in range(SHOWN) if k % 7 != 3)}
+        hold(len(own) == len(number), f"the phone's file: {len(own)} frames, upright")
+        seen = lossless(bench.build(d), "own")
+        moments = [*range(30), *[30] * 15, *range(30, 45)]
+        alike(seen[30:150:2], own[[number[k - (k % 7 == 3)] for k in moments]], "an author's own file is upright, at its own times", 1, 10)
+        hold((seen[31:150:2] == seen[30:150:2]).all() and not np.ptp(seen[:30], (1, 2)).any() and not np.ptp(seen[182:], (1, 2)).any(), "and is there only while it is on screen")
+        tone = np.frombuffer(out_of([tool("ffmpeg"), "-v", "error", "-i", scratch / "own.mkv", "-map", "0:a", "-f", "f32le", "-ac", "1", "-ar", "48000",
+                                     "-"]).stdout, np.float32)
+        loud = [float(np.sqrt(np.mean(tone[int(48000 * t):int(48000 * (t + .1))] ** 2))) for t in np.arange(0, 3.4, .1)]
+        full = loud[10]
+        level = [v / full for v in loud]
+        measured["own sound"] = [round(v, 3) for v in level]
+        hold(full > .01 and max(level[:5] + level[15:20] + level[30:]) < 1e-3 and all(abs(v - 1) < .02 for v in level[6:15] + level[21:25]) and
+             all(abs(v - w) < .03 for v, w in zip(level[25:30], (.9, .7, .5, .3, .1), strict=True)),
+             "its sound is heard while it plays, and falls as it fades")
 
         # Another take.
         keys = [f["render_key"] for f in json.loads((scratch / "full.mkv.json").read_text())["frames"]]

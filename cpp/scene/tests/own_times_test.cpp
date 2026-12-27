@@ -17,6 +17,7 @@
 #include "program.h"
 #include "still.h"
 #include "table_build.h"
+#include "world_scene.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -477,6 +478,82 @@ TEST(SceneOwnTimes, CopiesInALayerHaveTheirRowsAtItsTime) {
   }
 }
 
+TEST(SceneOwnTimes, LinesInALayerHaveTheirRowsAtItsTime) {
+  // Their places are samples that go on with the time, their widths follow a tracker outside and their colours the time itself.
+  std::vector<std::vector<Lines>> seen;
+  for (const double late : {0.0, 0.25}) {
+    eval::test::Rows s;
+    s.camera();
+    const auto out = tracker(s);
+    Spans span{s, {}};
+    s.tween(out, P::Value, span(5, 9), constant({1, 0}), constant({2, 0}));
+    const auto path = s.table(3);
+    s.column(path, "at", eval::test::Kind::Place, 3, S::ColumnSource::Sampled);
+    for (int k = 0; k < 12; ++k) s.samples(path, {{0, 0, 0, 1, double(k), 0, 2, 0, 0}});
+    s.formula(path, "wide", {read(s, out, C::Property, 0, P::Value) * s.b.constant(0.5)});
+    s.formula(path, "tint", {s.b.time() * s.b.param(0), s.b.constant(0), s.b.constant(1)}, eval::test::Kind::Color);
+    const auto layer = s.group();
+    if (late != 0) own_time(s, layer, s.b.time() - late);
+    const auto line = s.lines(path, 0, layer);
+    s.of_lines(line).width = 1, s.of_lines(line).color = 2;
+    s.base(line, P::Emission, constant({1, 1, 1}));
+    s.base(line, P::StrokeWidth, constant({.02}));
+    const auto o = opened(s, span, 40);
+    ASSERT_TRUE(o.scene);
+    expect_same("lines in a layer", *o.built);
+    Worker w(o.scene);
+    auto& frames = seen.emplace_back();
+    for (std::int64_t f = 0; f < 40; ++f) {
+      ir::Diagnostics d;
+      const auto at = w.describe(f, {4}, d);
+      ASSERT_TRUE(at) << messages(d);
+      ASSERT_EQ(at->scene3->lines.size(), 1u) << f;
+      frames.push_back(at->scene3->lines[0]);
+      ASSERT_TRUE(frames.back().looks);
+    }
+  }
+  const auto rows = [](const Lines& l) { return std::array{l.places->hash, l.looks->hash}; };
+  for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(rows(seen[1][f]), rows(seen[0][f - 15])) << f;
+  EXPECT_NE(rows(seen[0][3]), rows(seen[0][9]));
+}
+
+TEST(SceneOwnTimes, LinesInALayerFollowWhereTheirTableStands) {
+  // The same threads in a layer that is late by fifteen frames, and in none, of a table that a clip takes along its samples.
+  const auto frames_of = [&](double late) {
+    std::vector<ir::Hash> frames;
+    eval::test::Rows s;
+    s.camera();
+    const auto layer = s.group();
+    if (late != 0) own_time(s, layer, s.b.time() - late);
+    const auto table = s.table(3);
+    s.column(table, "at", eval::test::Kind::Place, 3, S::ColumnSource::Sampled);
+    for (int k = 0; k < 12; ++k) s.samples(table, {{0, 0, 0, 1, double(k), 0, 2, 0, 0}});
+    s.along(table, s.b.constant(0));
+    Spans span{s, {}};
+    s.tween(table, P::SampleTime, span(3, 14), constant({0}), constant({9.3 / 24}));
+    const auto line = s.lines(table, 0, layer);
+    s.base(line, P::Emission, constant({4, 2, 1}));
+    s.base(line, P::StrokeWidth, constant({.02}));
+    const auto o = opened(s, span, 40);
+    EXPECT_TRUE(o.scene);
+    if (!o.scene) return frames;
+    expect_same("lines in a layer", *o.built);
+    Worker w(o.scene);
+    for (std::int64_t f = 0; f < 40; ++f) {
+      ir::Diagnostics d;
+      const auto at = w.describe(f, {4}, d);
+      EXPECT_TRUE(at && at->scene3->lines.size() == 1) << messages(d);
+      if (!at || at->scene3->lines.size() != 1) return frames;
+      frames.push_back(at->scene3->lines[0].places->hash);
+    }
+    return frames;
+  };
+  const auto at_once = frames_of(0), late = frames_of(0.25);
+  ASSERT_EQ(at_once.size() + late.size(), 80u);
+  for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(late[f], at_once[f - 15]) << f;
+  EXPECT_NE(at_once[4], at_once[9]);
+}
+
 TEST(SceneOwnTimes, AGlowInALayerIsAsAtTheLayersTime) {
   // It grows by the time, and its strength follows a tracker outside.
   std::vector<std::vector<Density>> seen;
@@ -681,6 +758,46 @@ TEST(SceneOwnTimes, AHeldThingUnderAMovingLampIsOnePictureForItsFrames) {
     }
     for (std::size_t f = 1; f < shown.size(); ++f) EXPECT_EQ(shown[f] == shown[f - 1], f % 3 != 0) << f;
     expect_same("held in a moving light", *o.built);
+  }
+}
+
+TEST(SceneOwnTimes, AFormInALayerOfTheWorldIsLitByALampInAnotherAtItsTime) {
+  // Three layers before a camera that moves, two of them with lamps that move by clips and by the time and with forms lit by
+  // both, by the sun of one and by a lamp that is flat: with times of their own as layers, by what holds them or inside.
+  for (int way = 0; way < 6; ++way) {
+    World w;
+    Package& s = w.s;
+    const E t = s.b.time(), zero = s.b.constant(0), one = s.b.constant(1);
+    s.tween(w.camera, P::Translation, w.span(0, 16), constant({0, 0, 20}), constant({3, 1, 17}));
+    s.tween(w.camera, P::Angle, w.span(5, 8), constant({0}), constant({0.2}));
+    s.tween(w.view, P::Translation, w.span(2, 9), constant({0, 0, 0}), constant({1, -1, 0}));
+    const auto stops = s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}});
+    std::vector<std::uint32_t> inside, lamps{s.form_lamp({2, 1, 3}, w.view)};
+    for (int k = 0; k < 3; ++k) {
+      const auto around = s.group(w.view), layer = w.layer(8 + 6 * k, around), in = inside.emplace_back(s.group(layer));
+      const std::uint32_t keeps = std::array{layer, around, in}[std::size_t((way + k) % 3)];
+      if (k != way % 3) own_time(s, keeps, k == 1 ? t * 0.5 + 0.1 : t - 0.25);
+      if (k == 0 || way > 2) hold(s, keeps, k + 2);
+      s.tween(layer, P::Distance, w.span(3 + k, 9), constant({8.0 + 6 * k}), constant({14.0 - 2 * k}));
+      if (k == 1) {  // flat for a while
+        w.choose(layer, 7, 0), w.choose(layer, 12, 1);
+      }
+      s.base(in, P::Translation, expr({(t * (k - 1.0)).id, zero.id, zero.id}));
+      if (k == 2) continue;
+      lamps.push_back(s.form_lamp({1, 0.5, 2}, in)), lamps.push_back(s.form_lamp({3, 0, 4}, in, S::FormLampKind::Far));
+      s.base(lamps[lamps.size() - 2], P::LampReach, constant({2}));
+      s.tween(lamps[lamps.size() - 2], P::Translation, w.span(4, 6), constant({1, 0.5, 2}), constant({-2, 0, 1}));
+    }
+    for (const auto in : inside) {
+      const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+      for (const auto lamp : lamps) s.form_light(paint, lamp, stops);
+      s.paint_with(w.square(in), true, paint);
+    }
+    w.span.finish(20);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    expect_same("lamps in layers of the world, way " + std::to_string(way), *b, true);
+    if (HasFailure()) return;
   }
 }
 

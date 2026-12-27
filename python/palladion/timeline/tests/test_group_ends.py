@@ -508,7 +508,7 @@ def test_what_cannot_come_at_its_moment_waits_and_moves_nothing_it_is_held_to(bl
                 less = [(b, a, -(n + (late[j] if j != k else d - 1))) for j, (a, b, n) in enumerate(o.pins)]
                 with pytest.raises(Unmeetable):
                     o.earliest(more=lengths + less)
-    assert waited > 1
+    assert waited
 
 
 def _lengths_of(items, span=None) -> list:

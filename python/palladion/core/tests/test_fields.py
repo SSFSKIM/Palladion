@@ -91,3 +91,33 @@ def test_a_formula_reads_a_column_at_a_place_and_a_moment():
     g = X.Graph()
     g.index(e), g.index(column.at(1, moment=2))
     assert len(g.columns) == 1 and len(g.reads) == 1
+
+
+def waves(size=(8, 4)) -> tuple[SampledField, Shader]:
+    f = SampledField(Axis(8, 0, .5, "repeat"), Axis(4, 0, .5, "repeat"))
+    maker = Shader((("w.slang", "x"),), "Waves", size=size)
+    f.made("height", maker, (-1, -2), (1, 2))
+    return f, maker
+
+
+def test_a_column_that_a_shader_makes_names_it_and_what_it_lies_between(tmp_path) -> None:
+    s = Scene(fps=10)
+    s.beat(1)
+    f, maker = waves()
+    s.add(maker, f)
+    all_nodes = nodes_of(s)
+    got = kind_of(next(n for n in all_nodes if n.KindType() == fb.NodeKind.SampledField), fb.SampledField).Columns(0)
+    assert all_nodes[got.Maker()].KindType() == fb.NodeKind.Shader
+    assert (got.Source(), got.Width(), list(got.LeastAsNumpy()), list(got.GreatestAsNumpy())) == (fb.ColumnSource.Made, 2, [-1, -2], [1, 2])
+    assert f.makers() == [maker]
+
+
+def test_what_a_shader_makes_no_script_reads_and_a_wrong_size_or_bound_is_refused() -> None:
+    f, maker = waves()
+    with pytest.raises(ValueError, match="'height' is made by a shader in each frame, so no script"):
+        f.values(0, [0.], [0.])
+    with pytest.raises(ValueError, match="of its texture's size"):
+        waves((4, 8))
+    for least, greatest in (((1, 0), (0, 1)), (0, (1, 2)), (0, float("inf"))):
+        with pytest.raises(ValueError, match="its least and greatest are finite numbers"):
+            f.made("b", maker, least, greatest)

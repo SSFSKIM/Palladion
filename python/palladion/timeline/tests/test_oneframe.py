@@ -196,7 +196,9 @@ def _plot_that_values_move(s, lead=.5):
                                   _morph_into_what_a_spring_moves, _reads_a_moment_ago, _coloured_by_height,
                                   _plot_that_values_move, _under_lamps])
 def test_one_frame_alone_is_the_whole_scenes(tmp_path, make) -> None:
-    s = P.Scene(fps=10)
+    # What things send on of the light is measured at some moments of all that is built, so a frame alone has it from its own
+    # (cpp/eval/src/sent_light.cpp), and it is drawn again when the whole is there.
+    s = P.Scene(fps=10, fill_light=0 if make is _under_lamps else None)
     builder = Builder(tmp_path.resolve())
     with using_measure_provider(DaemonMeasure(builder.runner.connect)):
         make(s)

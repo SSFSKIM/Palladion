@@ -16,7 +16,7 @@ target_include_directories(pld_coverage2d_world_reference_test PRIVATE "${CMAKE_
 pld_test(pld_coverage2d_package_test SOURCES tests/package_groups_test.cpp DEPS pld_coverage2d_cpu pld_scene pld_ir_build)
 target_include_directories(pld_coverage2d_package_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/src")
 # The node: engine.overlay2d's group coverage2d.
-pld_library(pld_coverage2d_node SOURCES src/node.cpp src/front.cpp src/stack.cpp src/layer.cpp src/drawn_cards.cpp src/frame_parts.cpp src/node_cost.cpp DEPS pld_coverage2d_shaders pld_coverage2d_bin_shaders
+pld_library(pld_coverage2d_node SOURCES src/node.cpp src/front.cpp src/front_cost.cpp src/stack.cpp src/layer.cpp src/drawn_cards.cpp src/frame_parts.cpp src/node_cost.cpp DEPS pld_coverage2d_shaders pld_coverage2d_bin_shaders
   PUBLIC_DEPS pld_coverage2d_frame pld_graph pld_gpu pld_motion_composite)
 set(PLD_OVERLAY2D_PRODUCTION ${PLD_OVERLAY2D_PRODUCTION} pld_coverage2d_node CACHE INTERNAL "")
 pld_test(pld_coverage2d_node_test SOURCES tests/node_test.cpp
@@ -75,6 +75,10 @@ set_target_properties(pld-n5-svg PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BI
 add_executable(pld-n5-package tests/svg/package.cpp)
 target_link_libraries(pld-n5-package PRIVATE pld_coverage2d_cpu pld_scene pld_ir_build)
 set_target_properties(pld-n5-package PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# What the CPU executor takes for a frame of a package, by its phases.
+add_executable(pld-n5-cpu-times tests/cpu_times.cpp)
+target_link_libraries(pld-n5-cpu-times PRIVATE pld_coverage2d_cpu pld_scene pld_ir_build)
+set_target_properties(pld-n5-cpu-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # Light between a lamp's places against palladion.rig.light's own sum: tests/field_film.py.
 add_executable(pld-n5-field-film tests/field_film.cpp)
 target_link_libraries(pld-n5-field-film PRIVATE pld_coverage2d_cpu)

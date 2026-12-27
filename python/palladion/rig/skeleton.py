@@ -3,7 +3,8 @@
 **A joint turns all that hangs from it.** What a pose holds of a joint is four things: `turn`, what hangs from the joint
 against how it hung at rest; `swing`, the bone that leads to the joint, by itself, so that a back can lean and leave the legs
 that hang from the same hips; `stretch`, how long that bone is against its rest; and `shift`, how far the joint has moved out
-of its place on what carries it, a shoulder that shrugs or a pupil that looks. A number is the same gesture on both sides: a left
+of its place on what carries it, a shoulder that shrugs or a pupil that looks. The body itself turns about its back besides,
+`twist`, said of the joint that carries the shoulders or the hips: its left one comes forward by a positive number. A number is the same gesture on both sides: a left
 arm raised by 90 degrees and a right one raised by 90 degrees mirror each other, and a shift to positive x is outwards on both.
 
 **A reach** puts the end of two bones on a point: a hand on a handle, a foot on the ground. It is blended with what the
@@ -23,6 +24,10 @@ import numpy as np
 from palladion import expr as X
 
 SIDES = ("left", "right")
+#: How far from the back's line a shoulder and a hip lie before and behind the picture, for a figure seen from the side; in legs.
+SHOULDERS, HIPS = .19, .16
+#: What a quarter turn takes of the square of how far apart two shoulders are that are seen from the front.
+NEARER = .6
 
 
 class Placed(NamedTuple):
@@ -31,6 +36,15 @@ class Placed(NamedTuple):
     x: object
     y: object
     turn: object
+
+
+class Carries(NamedTuple):
+    """The two limbs of a kind that hang from one joint of the body by first joints of their own, a shoulder or a hip each."""
+
+    on: str  #: that joint
+    tops: tuple[str, str]  #: their first joints, left and right
+    wide: float  #: how far each is from the back's line
+    side: int  #: of a figure that faces us, the sign of x where the left one is; it is below 0 for one seen from behind
 
 
 @dataclass(frozen=True)
@@ -81,11 +95,12 @@ class Moves:
     shift: Mapping[str, tuple] = field(default_factory=dict)
     reaches: tuple[Reach, ...] = ()
     at: tuple = (0.0, 0.0)
+    twist: Mapping[str, object] = field(default_factory=dict)
 
     @staticmethod
     def said(controls: Mapping[tuple, object]) -> "Moves":
-        """The joints' part of what a pose says, `{(joint, "turn" | "swing" | "stretch" | "x" | "y"): value}`."""
-        out = {"turn": {}, "swing": {}, "stretch": {}}
+        """The joints' part of what a pose says, `{(joint, "turn" | "swing" | "stretch" | "twist" | "x" | "y"): value}`."""
+        out = {"turn": {}, "swing": {}, "stretch": {}, "twist": {}}
         shift: dict = {}
         for (joint, what), v in controls.items():
             if what in out:
@@ -101,7 +116,7 @@ class Moves:
         plus = lambda a, b: a + b  # noqa: E731
         return Moves(both(self.turn, other.turn, plus), both(self.swing, other.swing, plus), both(self.stretch, other.stretch, lambda a, b: a * b),
                      both(self.shift, other.shift, lambda a, b: (a[0] + b[0], a[1] + b[1])), self.reaches + other.reaches,
-                     (self.at[0] + other.at[0], self.at[1] + other.at[1]))
+                     (self.at[0] + other.at[0], self.at[1] + other.at[1]), both(self.twist, other.twist, plus))
 
 
 class Skeleton:
@@ -173,6 +188,41 @@ class Skeleton:
             stretch = any(_within(js, other) and (len(js) < len(other) or n < k) for n, other in enumerate(self.chains.values()) if n != k)
             self.own[c] = () if stretch else tuple(j for i, j in enumerate(js) if j not in taken and (i or self.parent[j] is None))
             taken |= set(self.own[c])
+        #: The pairs of limbs that the body carries by shoulders or hips of their own, each under its left first joint; and the joints they hang from.
+        self.carries: dict[str, Carries] = self._carrying()
+        self.carriers = tuple(j for j in self.order if any(c.on == j for c in self.carries.values()))
+
+    def _carrying(self) -> dict[str, Carries]:
+        pairs = []
+        for c in self.chains:
+            name, other = c.removeprefix("left "), "right " + c.removeprefix("left ")
+            if c == name or other not in self.chains:
+                continue
+            try:
+                two = self.limb(c), self.limb(other)
+            except ValueError:  # an ear, or an arm that is cut off at the elbow
+                continue
+            long = min(sum(math.hypot(*self.bone(j)) for j in limb[1:]) for limb in two)
+            pairs.append((c, tuple(limb[0] for limb in two), long, self.rest[two[0][2]][1], two[0][1].split()[-1] == "knee"))
+        if not pairs:
+            return {}
+        legs, _, leg, *_ = min(pairs, key=lambda p: p[3])  # what stands lowest, with hips of its own or not
+        out = {}
+        for c, (top, across), _, _, knee in pairs:
+            on = self.parent[top]
+            if top not in self.own[c] or on is None or on != self.parent[across] or top == across:
+                continue
+            wide, off = (HIPS if c == legs and (len(pairs) > 1 or knee) else SHOULDERS) * leg, self.rest[top][0] - self.rest[on][0]
+            if self.profile:
+                out[top] = Carries(on, (top, across), wide, 1)
+            elif abs(off) > .35 * wide:  # drawn from the front; with both in one place, it is seen from the side and nobody has said so
+                out[top] = Carries(on, (top, across), abs(off), 1 if off > 0 else -1)
+        return out
+
+    def limbs(self) -> set[str]:
+        """The joints of all that there is one of on each side, from its own first one on."""
+        firsts = [next((j for j in self.own[c] if self.parent[j] is not None), None) for c in self.chains if c.startswith(SIDES)]
+        return {j for top in firsts if top is not None for j in self._down(top)}
 
     @staticmethod
     def _parents(rest, chains) -> tuple[dict[str, str | None], str]:
@@ -255,8 +305,8 @@ class Skeleton:
               keep: Callable[[str, str, tuple], tuple] = lambda kind, joint, v: v,
               loose: Mapping[str, Callable] | None = None) -> dict[str, Placed]:
         """Where every joint is. The angles are the figure's (a right arm's mirrored), `at` how far the root stands from its
-        rest. Later reaches may stand on earlier ones' limbs. `keep(kind, joint, values)` is handed each "turn" and "place"
-        once it is made and gives back what to go on with: a tracker's reads, so that nothing is worked out twice. `loose`: for a
+        rest. Later reaches may stand on earlier ones' limbs. `keep(kind, joint, values)` is handed each "turn" and "place", and how
+        far a joint is "moved" out of its place, once it is made and gives back what to go on with: a tracker's reads, so that nothing is worked out twice. `loose`: for a
         joint whose bone hangs loose, its turn from where the bone is held, what carries it, and how the pose has it lie on that."""
         turn, swing, stretch, shift = turn or {}, swing or {}, stretch or {}, shift or {}
         for given in (turn, swing, stretch, shift):
@@ -303,7 +353,8 @@ class Skeleton:
                 if j in shift:
                     (dx, dy), c, s = shift[j], _cos(up.turn, m), _sin(up.turn, m)
                     dx = dx if self.side[j] > 0 else -dx
-                    place = place[0] + c * dx - s * dy, place[1] + s * dx + c * dy
+                    off = keep("moved", j, (c * dx - s * dy, s * dx + c * dy))
+                    place = place[0] + off[0], place[1] + off[1]
             place = keep("place", j, place)
             total = base + angle(j, turn)
             if (aim := turned.get(j)) is not None:
@@ -326,7 +377,32 @@ class Skeleton:
 
     def placed(self, moves: Moves, m=X, **keep) -> dict[str, Placed]:
         """Where every joint is, all that makes the pose in one value."""
-        return self.solve(moves.turn, swing=moves.swing, stretch=moves.stretch, shift=moves.shift, reaches=moves.reaches, at=moves.at, m=m, **keep)
+        return self.solve(moves.turn, swing=moves.swing, stretch=moves.stretch, shift=self.shifts(moves, m), reaches=moves.reaches, at=moves.at, m=m, **keep)
+
+    def twisted(self, moves: Moves, pair: str):
+        """How far the body is turned about its back where it carries a pair of limbs, the left one forward: what is said of the joint they hang
+        from holds for all that hang there, and a walk says it of the shoulders and of the hips."""
+        said = [v for j in (self.carries[pair].on, pair) if (v := moves.twist.get(j)) is not None]
+        return sum(said[1:], said[0]) if said else 0.0
+
+    def shifts(self, moves: Moves, m=X) -> dict[str, tuple]:
+        """How far each joint is out of its place on what carries it, with what the body's turns about its back do: from the side one shoulder
+        goes forward and the other back, and from the front both come nearer to the middle."""
+        out = dict(moves.shift)
+        for j in moves.twist:
+            if j not in self.carriers and j not in self.carries:
+                self.find(j)
+                raise ValueError(f"{j!r} carries no two limbs, so it has nothing to turn about the back" + (f"; {_list(self.carriers)} do" if self.carriers else ""))
+        for pair, c in self.carries.items():
+            twist = self.twisted(moves, pair)
+            if _plain(twist) and twist == 0:
+                continue
+            sine = _sin(twist, m)
+            far = self.profile * c.wide * sine if self.profile else c.side * c.wide * ((math.sqrt if _plain(twist) else m.sqrt)(1 - NEARER * sine * sine) - 1)
+            for top, by in zip(c.tops, (far, -far if self.profile else far)):
+                x, y = out.get(top, (0.0, 0.0))
+                out[top] = x + by, y
+        return out
 
     def _two(self, r: Reach, at, base, stretch, m) -> tuple[tuple, tuple]:
         """The two bones that lead from `at` to the point: for each, how far it is turned from its rest and how long it is

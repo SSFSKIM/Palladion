@@ -44,7 +44,7 @@ GroupTable group_table(std::span<const Group> groups, uint32_t draws, bool above
     need(it.first >= at && it.first <= it.last && it.last <= draws, "coverage2d: groups out of order");
     need(!it.clipped || it.first < it.last, "coverage2d: a clipped group without its clip");
     need(it.opacity >= 0 && it.opacity <= 1, "coverage2d: a group's opacity outside [0, 1]");
-    need(it.blend <= BLEND_ATOP, "coverage2d: unknown blend mode");
+    need(it.blend < BLEND_MODES, "coverage2d: unknown blend mode");
     if (it.mask == MaskKind::None) it.mask_first = it.last;
     need(it.mask_first >= it.content_first() && it.mask_first <= it.last, "coverage2d: a mask outside its group");
     close(it.first);
@@ -97,7 +97,7 @@ void add_paints(const GroupTable& t, std::vector<Paint>& paints) {
     takes(t, d, t.of_draw[d], [&](float opacity, uint32_t blend) {
       Paint p = paints[d];
       for (float& c : p.color) c *= opacity;  // a gradient has its opacity there and nothing else
-      p.what = (p.what & ~(15u << 4 | PAINT_OPAQUE)) | blend << 4;
+      p.what = (p.what & ~(PAINT_BLEND_BITS | PAINT_OPAQUE)) | PAINT_BLENDS(blend);
       paints.push_back(p);
     });
   }

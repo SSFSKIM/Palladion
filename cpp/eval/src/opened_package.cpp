@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "palladion/eval/view_scene.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -15,6 +16,43 @@ std::shared_ptr<const OpenedPackage> OpenedPackage::open(std::vector<std::uint8_
   if (!container) return nullptr;
   out->container_ = std::move(*container);
   if (known == Bytes::Known && out->container_.built()) out->container_.verified = ir::Verify::Full;
+  if (const schema::Composition* comp = out->container_.package()->composition()) out->views_ = views_shown(*comp, std::nullopt);
+  return out;
+}
+
+std::shared_ptr<const OpenedPackage> OpenedPackage::view(const std::shared_ptr<const OpenedPackage>& package, std::uint32_t node,
+                                                         ir::Diagnostics& diagnostics) {
+  std::shared_ptr<OpenedPackage> out(new OpenedPackage());
+  std::shared_ptr<const OpenedPackage> own = package->of_ ? package->of_ : package;
+  if (const schema::View& v = *view_of(*own->container_.package()->composition(), node); v.given() && v.given()->size()) own = given(own, node);
+  const schema::ScenePackage& whole = *own->container_.package();
+  if (const schema::View& v = *view_of(*whole.composition(), node); v.shot()) {
+    auto shot = shot_of(own->container_, v, diagnostics);
+    if (!shot) return nullptr;
+    out->around_ = own, out->container_ = std::move(*shot);
+    out->views_ = views_shown(*out->container_.package()->composition(), std::nullopt);
+    return out;
+  }
+  out->of_ = own;
+  auto made = view_scene(whole, node, diagnostics);
+  if (!made) return nullptr;
+  out->bytes_ = std::move(*made);
+  out->container_ = out->of_->container_;
+  out->container_.ir = out->bytes_;
+  const std::string name = "palladion.view.v0 " + out->container_.package_hash.hex() + " " + std::to_string(node);
+  out->container_.package_hash = ir::blake3({reinterpret_cast<const std::uint8_t*>(name.data()), name.size()});
+  out->views_ = views_shown(*whole.composition(), node);
+  return out;
+}
+
+std::shared_ptr<const OpenedPackage> OpenedPackage::given(const std::shared_ptr<const OpenedPackage>& package, std::uint32_t node) {
+  std::shared_ptr<OpenedPackage> out(new OpenedPackage());
+  out->around_ = package;
+  out->bytes_ = given_scene(*package->container_.package(), node);
+  out->container_ = package->container_;
+  out->container_.ir = out->bytes_;
+  const std::string name = "palladion.given.v0 " + package->container_.package_hash.hex() + " " + std::to_string(node);
+  out->container_.package_hash = ir::blake3({reinterpret_cast<const std::uint8_t*>(name.data()), name.size()});
   return out;
 }
 

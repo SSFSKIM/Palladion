@@ -472,7 +472,9 @@ def test_a_mobject_moving_between_an_owner_and_an_equation_in_it_stays_where_it_
     assert np.allclose(marker.points, drawn)
 
 
-def test_an_attachment_that_fails_leaves_the_tree_as_it_was(fake) -> None:
+def test_an_attachment_that_fails_leaves_the_tree_as_it_was(fake, monkeypatch) -> None:
+    from palladion.glyphs import typeset
+
     outer = MathTex("a+b").stretch(2, 0)
     inner = MathTex("c")
     inner.add(VMobject().set_points_as_corners([(0, 3, 0), (1, 3, 0)]))  # converting it re-enters inner's sync

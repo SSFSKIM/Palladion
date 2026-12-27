@@ -63,3 +63,4 @@ def test_the_s14_camera_draws_as_manim_on_the_cpu(pld_ir, tmp_path):
     assert p.returncode == 0, p.stdout[-4000:] + p.stderr[-4000:]
     result = json.loads((tmp_path / "s14.json").read_text())
     assert result["agree"] and {k: v["agree"] for k, v in result["criteria"].items()} == {"corner dot": 94, "three dots": 63}
+    assert {v["absolute"] for v in result["own_camera"]} == {909, 910, 958, 987, 988, 1030}  # `frame.animate.scale(0.28).move_to(...)`

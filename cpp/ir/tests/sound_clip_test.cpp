@@ -59,6 +59,10 @@ TEST(SoundClip, ASoundIsInThePackageAndItsHash) {
   EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.delay += 1; })));
   EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.gain_db = -5; })));
   EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.at_end = true; })));
+  EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.from = 1; })));
+  EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.duration = 1; })));
+  EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.levels = {S::SoundLevel(0, 0.5)}; })));
+  EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.with_picture = true; })));
   EXPECT_EQ(is, hash(scene([](S::SoundClipT& s) { s.name = "renamed.wav"; })));
 }
 
@@ -68,6 +72,9 @@ TEST(SoundClip, RefusalsNameTheSound) {
            all.find(why) != std::string::npos;
   };
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.blob = 1; }), "blob table"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.from = -1; }), "negative"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.levels = {S::SoundLevel(5, 1), S::SoundLevel(5, 0)}; }), "ascending"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.levels = {S::SoundLevel(0, 1.5)}; }), "from 0 to 1"));
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.interval = 99; }), "under the timing's root"));
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.interval = 3; }), "under the timing's root"));
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.offset = std::numeric_limits<std::int64_t>::min(); }), "offset"));

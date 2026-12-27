@@ -5,8 +5,12 @@ its moment (`timeline.mapped.Bindings`), worked out on a copy of the object as i
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 
-from palladion.expr import lift
+import numpy as np
+
+from palladion.core.properties import LINEAR, PLACING
+from palladion.mobject.frame import add, affine_vector, carried, inverse, linear_of, matmul3
 from palladion.timeline.animation import Change
 
 from ._base import ManimAnimation
@@ -23,51 +27,100 @@ _PAINT = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_opacit
 
 
 class Follows(ManimAnimation):
-    """`mobject`'s properties go by `sets`, `(object, its node, property, components, those it had)` each, from
-    the moment it is played; `now` is the copy that was edited, `pairs` each object of the family with its own."""
+    """`mobject`'s properties go by `sets`, `(object, its node, property, components, had)` each, from
+    the moment it is played; `now` is the copy that was edited, `pairs` each object of the family with its own.
+    `had`: the place, turn and size that copy had."""
 
     def __init__(self, mobject, sets, now, pairs, method: str):
         super().__init__(mobject, run_time=0.0, suspend_mobject_updating=False)
         self._sets, self.target_mobject, self._comes_out_as, self._method = sets, now, pairs, method
 
-    _unknown = ()  # the axes on which the script does not know where it stands
-    _unplaced = ()  # those of them on which it goes by that
+    _unplaced = ()  # the axes on which it goes by where it stands, which the script does not know
 
     def _plan(self, compiler):
-        """Whom the sets fall to: what draws the object now, which after a morph is not its own node."""
-        from palladion.morph.transform import FollowsRefused
-
-        def draws(h) -> list:
-            return [m.node for m in compiler.lens.at(self, h).members if m.node is not None]
-
-        self._drawn = said = []
+        self._sets_of = []
+        redrawn = {}
         for h, node, prop, value, had in self._sets:
-            parts = {id(n) for m in h.get_family()[1:] for n in draws(m)}
-            drawn = [n for n in draws(h) if id(n) not in parts]
-            if any(n is h.node for n in drawn):
-                letters = [g.node for g in vars(h).get("_glyphs") or ()] if node is h.node and prop in _PAINT else ()
-                said += [(n, prop, _from(value), [v.by if isinstance(v, From) else v for v in value]) for n in letters or (node,)]
-            elif node is h.node and prop == "translation" and not self._unknown:
-                by = tuple(v.by if isinstance(v, From) else lift(v) - w for v, w in zip(value, had))
-                said += [(n, prop, lambda p, cur, by=by: tuple(c + d for c, d in zip(cur, by)), by) for n in drawn]
-            elif node is h.node and prop == "translation":
-                raise FollowsRefused(
-                    "MANIM_FORM_UNSUPPORTED",
-                    f"{self._method}(...) has {h!r}, which a morph drew, follow something from this line on, and the "
-                    "script does not know where it stands here, after a turn or a size in a group with what follows "
-                    "something. Write this before that one", *self.site[:2])
-            else:
-                raise FollowsRefused(
-                    "MANIM_FORM_UNSUPPORTED",
-                    f"{self._method}(...) gives {h!r}'s {prop} a value to go by from this line on, and what draws it now "
-                    "is a shape that a morph, or an edit after a play, drew anew: only its place follows. Give that "
-                    f"shape and the {prop} to an object y of its own, and put y in this one's place: scene.replace(x, y) "
-                    "here, or ReplacementTransform(x, y) for that morph", *self.site[:2])
-        for node, prop, _, value in said:
-            compiler.bindings.say(self, node, prop, value)
+            if prop in PLACING and compiler.shapes.changed(node, self):
+                redrawn.setdefault(id(node), (node, dict(had), had))[1][prop] = value
+                continue
+            letters = [g.node for g in vars(h).get("_glyphs") or ()] if node is h.node and prop in _PAINT else ()
+            for n in letters or (node,):
+                self._sets_of.append((n, prop, _from(value)))
+                compiler.bindings.say(self, n, prop, [v.by if isinstance(v, From) else v for v in value])
+        for node, value, had in redrawn.values():
+            goes = self._carried(compiler, node, value, had)
+            whole = [v for p in LINEAR for v in value[p]]
+            for prop, fn in goes.items():
+                self._sets_of.append((node, prop, fn))
+                by = whole if len(goes) == len(PLACING) and prop in LINEAR else value[prop]  # each part reads the whole map
+                compiler.bindings.say(self, node, prop, [v.by if isinstance(v, From) else v for v in by])
+
+    def _carried(self, compiler, node, value: dict, had: dict) -> dict:
+        """What `node`, which draws another shape than it was made with, goes by where the copy that was edited, made of
+        that shape, goes by `value` instead of `had`: each moved by the same map of the scene. (What followed something
+        before goes on with it in both, `cur` and `had`, so it is gone from what they are apart.)"""
+        from palladion.expr import cos, sin
+
+        k = tuple(v / w for v, w in zip(value["scale"], had["scale"]))
+        out, turned, sized = {}, not _one(value["angle"], had["angle"]), not _one(k, (1.0, 1.0, 1.0))
+        a = value["angle"][0] - had["angle"][0] if turned else 0.0
+        if not all(_one(value[p], had[p]) for p in ("rotation", "skew")) or sized and not _one(k[:1], k[1:2]):
+            A = self._map(compiler, node, value, had)
+            out = {p: self._under(node, p, A, a) for p in LINEAR}
+        else:
+            c, s = (cos(a), sin(a)) if turned else (1.0, 0.0)
+            A = ((k[0] * c, -k[1] * s, 0.0), (k[0] * s, k[1] * c, 0.0), (0.0, 0.0, k[2]))
+            if turned:
+                out["angle"] = lambda p, cur: (cur[0] + a,)
+            if sized:
+                out["scale"] = lambda p, cur: tuple(c * x for c, x in zip(cur, k))
+
+        def place(p, cur):
+            if any(isinstance(v, From) for v in value["translation"]):
+                return tuple(c + v.by if isinstance(v, From) else v + c - w
+                             for v, c, w in zip(value["translation"], cur, had["translation"]))
+            return tuple(add(x, y) for x, y in zip(affine_vector(
+                np.array(A, dtype=object), [c - w for c, w in zip(cur, had["translation"])], (0.0, 0.0, 0.0)),
+                value["translation"], strict=True))
+
+        out["translation"] = place
+        return out
+
+    def _map(self, compiler, node, value: dict, had: dict) -> np.ndarray:
+        """The map of the scene that takes an object with `had`'s turn, lean and size to `value`'s."""
+        from palladion.timeline.compile import resumes_binding
+
+        if any(resumes_binding(node, p) for p in LINEAR):
+            raise NotImplementedError(
+                f"{self._method}(...) stretches {self.mobject!r} or turns it out of its plane by a value from this line on, "
+                "and it has taken another shape in a play before and turns or sizes by another value: have it follow this "
+                "one before the change of shape too, or write ReplacementTransform(x, y) for the change, and give y both")
+        now, was = (linear_of(SimpleNamespace(current=lambda name, v=v: v[name] if name != "angle" else v[name][0]))
+                    for v in (value, had))
+        return matmul3(now, inverse(was))
+
+    @staticmethod
+    def _under(node, prop: str, A, turn):
+        """What `node`'s `prop` becomes under the map `A`, from how it stands at that moment."""
+        def fn(p, cur):
+            held = {name: tuple(node.read(name, i, captured=True) for i in range(getattr(type(node), name).components))
+                    if name != prop else tuple(cur) for name in LINEAR}
+            parts = dict(zip(LINEAR, carried(held["rotation"], held["angle"][0], held["skew"], held["scale"], A, turn=turn),
+                             strict=True))
+            return (parts["angle"],) if prop == "angle" else tuple(parts[prop])
+
+        return fn
 
     def changes(self) -> list:
-        return [Change(node, prop, fn) for node, prop, fn, _ in self._drawn]
+        return [Change(node, prop, fn) for node, prop, fn in self._sets_of]
+
+
+def _one(a, b) -> bool:
+    """Whether two values are one, whatever the film gives what they read."""
+    from palladion.timeline.mapped import _apart, _numbers, _Some
+
+    return not any(_apart(_numbers(a, some.leaf), _numbers(b, some.leaf)).any() for some in (_Some(1), _Some(2)))
 
 
 def _from(value):

@@ -15,7 +15,15 @@ void register_kind(Registry& r) {
   ParamDecl surfaces;
   surfaces.name = "surfaces";
   surfaces.type = ParamType::Hash;
-  k.params = {surfaces};
+  ParamDecl textured;
+  textured.name = "textured";
+  textured.type = ParamType::Bool;
+  textured.shape = true;
+  k.params = {surfaces, textured};
+  PortDecl fields;
+  fields.name = "fields";
+  fields.list = true;
+  k.inputs = {fields};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
   k.ids = false;
   k.reuse = Reuse::Shared;

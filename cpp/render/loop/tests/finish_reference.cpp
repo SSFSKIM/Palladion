@@ -51,21 +51,28 @@ int over(int n, int by) { return (n + by - 1) / by; }
 
 constexpr double kTint[3] = {1.0, 0.22, 0.04};
 
+// What is left of light that is `over` above white, where a screen has `room` there.
+double bent(double over, double room) { return over / std::pow(1 + std::pow(over / room, 4), 0.25); }
 // Light above white on a screen whose brightest is `peak` times white.
 Rgb3 shown(Rgb3 light, double peak) {
   const double most = std::max({light[0], light[1], light[2]}), over = most - 1, room = peak - 1;
   if (over <= 0) return light;
-  const double top = room > 0 ? 1 + room * (1 - 1 / (1 + over / room)) : 1, share = 0.5 * std::exp(-over / 3);
+  const double top = room > 0 ? 1 + bent(over, room) : 1, share = 0.5 * std::exp(-over / 3);
   for (double& x : light) {
     const double r = std::max(x, 0.0) / most;
     double each = std::max(x, 0.0) + 0.035 * over * std::exp(-over / 40);
-    if (each > 1) each = room > 0 ? 1 + room * (1 - 1 / (1 + (each - 1) / room)) : 1;
+    if (each > 1) each = room > 0 ? 1 + bent(each - 1, room) : 1;
     const double held = top * (1 - (1 - r) * std::exp(-0.35 * (most / top - 1)));  // its colour, paler the brighter it is
     x = (1 - share) * each + share * held;
   }
   return light;
 }
 
+// How much of `far` a narrower width's mean bears out (finish_spread.slang).
+double found(double near, double far) {
+  const double t = far != 0 ? std::clamp(near / far, 0., 1.) : 0;
+  return t * (2 - t);
+}
 double inside(double x, double extent, double width) { return 0.5 * (std::erf(x / width / std::sqrt(2.0)) + std::erf((extent - x) / width / std::sqrt(2.0))); }
 
 }  // namespace
@@ -97,16 +104,16 @@ void round_to_halves(Light& l) {
     for (double& c : p) c = half(c);
 }
 
-Glowing glowing(const Rgb3& l, double level) {
-  const double m = std::max({l[0], l[1], l[2]});
+Glowing glowing(const Rgb3& l, double level, bool lit) {
+  const double m = std::max({l[0], l[1], l[2]}), over = m - level;
   if (!(m > level)) return {};
-  const double k = (m - level) / m;
+  const double k = (lit ? over * over / (over + 4) : over) / m;
   return {l[0] * k, l[1] * k, l[2] * k, std::max(m - std::max(level, 1.0), 0.0)};
 }
-std::vector<Glowing> glowing(const Light& l, double level) {
+std::vector<Glowing> glowing(const Light& l, double level, bool lit) {
   std::vector<Glowing> out;
   out.reserve(l.px.size());
-  for (const Rgb3& p : l.px) out.push_back(glowing(p, level));
+  for (const Rgb3& p : l.px) out.push_back(glowing(p, level, lit));
   return out;
 }
 
@@ -169,13 +176,50 @@ Light glow_defined(U width, U height, const Field& px, double bloom, double hala
       std::array<double, 5> in;
       for (std::size_t i = 0; i < 5; ++i) in[i] = std::max(inside(x + 0.5, width, sigma[i]) * inside(y + 0.5, height, sigma[i]), 1e-3);
       const auto at = [&](std::size_t i, std::size_t c) { return of[i].at(int(x), int(y))[c]; };
-      const double hot = share[3] * (at(3, 3) + (1 - in[3]) * at(4, 3) / in[4]) + share[4] * (at(4, 3) + (1 - in[4]) * at(4, 3) / in[4]);
+      const double far = at(4, 3) / in[4], near = far * found(at(3, 3) / in[3], far);
+      const double hot = share[3] * (at(3, 3) + (1 - in[3]) * near) + share[4] * (at(4, 3) + (1 - in[4]) * near);
       for (std::size_t c = 0; c < 3; ++c) {
+        const double wide = at(2, c) / in[2], past = wide * found(at(0, c) / in[0], wide) * found(at(1, c) / in[1], wide);
         double v = 0;
-        for (std::size_t i = 0; i < 3; ++i) v += share[i] * (at(i, c) + (1 - in[i]) * at(2, c) / in[2]);
+        for (std::size_t i = 0; i < 3; ++i) v += share[i] * (at(i, c) + (1 - in[i]) * past);
         out.at(x, y)[c] = bloom * v + halation * hot * kTint[c];
       }
     }
+  return out;
+}
+
+Light veil_defined(const Light& l, double glare, double half_height, U every) {
+  struct One {
+    std::array<double, 3> to;
+    Rgb3 light;
+  };
+  const double per = 2 * half_height / l.height;
+  const auto direction = [&](U x, U y) {
+    const std::array<double, 3> v{(x + 0.5 - l.width / 2.0) * per, (y + 0.5 - l.height / 2.0) * per, 1};
+    const double n = std::sqrt(v[0] * v[0] + v[1] * v[1] + 1);
+    return std::array{v[0] / n, v[1] / n, 1 / n};
+  };
+  std::vector<One> lights;
+  for (U y = 0; y < l.height; ++y)
+    for (U x = 0; x < l.width; ++x) {
+      Rgb3 v = l.at(x, y);
+      const double m = std::max({v[0], v[1], v[2]});
+      if (m <= 1) continue;
+      const auto to = direction(x, y);
+      for (double& c : v) c *= (m - 1) / m * per * per * std::pow(to[2], 3);
+      lights.push_back({to, v});
+    }
+  Light out(l.width, l.height);
+  rows(int(l.height), [&](int y) {
+    if (U(y) % every) return;
+    for (U x = 0; x < l.width; x += every) {
+      const auto at = direction(x, U(y));
+      for (const One& o : lights) {
+        const double chord = std::hypot(at[0] - o.to[0], at[1] - o.to[1], at[2] - o.to[2]), a = 2 * std::asin(chord / 2) * 57.29577951308232;
+        for (std::size_t c = 0; c < 3; ++c) out.at(x, U(y))[c] += glare * 10 * o.light[c] / (a * a + 0.0625);
+      }
+    }
+  });
   return out;
 }
 
@@ -306,16 +350,16 @@ Light glow_gridded(U width, U height, const std::vector<U>& records, double bloo
     for (int gx = 0; gx < glow.width; ++gx) {
       const double x = gx - kPad + 0.5, y = gy - kPad + 0.5;
       std::array<double, 5> in;
-      const double sigma[5] = {kBloomWidths[0].width, kBloomWidths[1].width, kBloomWidths[2].width, kHalationWidths[0].width, kHalationWidths[1].width};
       for (std::size_t i = 0; i < 5; ++i) {
-        const double s = std::sqrt(std::max(sigma[i] * sigma[i] * tall * tall / (cell * cell) - 5.0 / 12, 0.05));
+        const double s = 1 / (design.across[i][0] * std::sqrt(2.0));
         in[i] = std::max(inside(x, extent[0], s) * inside(y, extent[1], s), 1e-3);
       }
       const Glowing a = n.read(gx, gy), b = up(m, x / 4, y / 4), c = up(w, x / 16, y / 16);
-      const double hot = kHalationWidths[0].share * (a[3] + (1 - in[3]) * b[3] / in[4]) + kHalationWidths[1].share * (b[3] + (1 - in[4]) * b[3] / in[4]);
+      const double far = b[3] / in[4], near = far * found(a[3] / in[3], far);
+      const double hot = kHalationWidths[0].share * (a[3] + (1 - in[3]) * near) + kHalationWidths[1].share * (b[3] + (1 - in[4]) * near);
       Glowing& to = glow.at(gx, gy);
       for (std::size_t k = 0; k < 3; ++k) {
-        const double past = c[k] / in[2];
+        const double wide = c[k] / in[2], past = wide * found(a[k] / in[0], wide) * found(b[k] / in[1], wide);
         const double v = kBloomWidths[0].share * (a[k] + (1 - in[0]) * past) + kBloomWidths[1].share * (b[k] + (1 - in[1]) * past) + kBloomWidths[2].share * (c[k] + (1 - in[2]) * past);
         to[k] = half(bloom * v + halation * hot * kTint[k]);
       }
@@ -410,7 +454,20 @@ Light finished(const Light& light, const Light& glow, const std::vector<U>& fixe
         const Glowing own = glowing(v, f.bloom_from);
         for (std::size_t c = 0; c < 3; ++c) v[c] += glow.at(x, y)[c] - double(f.bloom) * own[c];
       }
-      if (f.contrast != 1) {
+      if (f.vignette > 0) {
+        const double across = 2 * (x + .5) / light.width - 1, down = 2 * (y + .5) / light.height - 1;
+        const double t = std::clamp((across * across + down * down - .35) / 1.55, 0., 1.);
+        for (double& c : v) c *= std::max(1 - double(f.vignette) * t * t * (3 - 2 * t), 0.);
+      }
+      if (f.contrast > 1) {
+        // The odds of its code, t to 1 - t, to the power, with the pivot's kept.
+        const double top = encode(peak), q = std::clamp(encode(double(f.pivot)) / top, 1e-4, .999);
+        for (double& c : v)
+          if (const double t = encode(c) / top; t > 0 && t < 1) {
+            const double odds = q / (1 - q) * std::pow(t / (1 - t) / (q / (1 - q)), double(f.contrast));
+            c = decode(top * odds / (1 + odds));
+          }
+      } else if (f.contrast < 1) {
         const double by = std::pow(std::max(luma(v), 1e-6) / double(f.pivot), double(f.contrast) - 1);
         for (double& c : v) c *= by;
       }

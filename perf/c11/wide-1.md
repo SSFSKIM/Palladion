@@ -1,9 +1,41 @@
 # The wide set, first round: twelve films on the fiftieth
 
-**Both judges would rather have made ours in ten of the twelve pairs. That doesn't say that we make films as good as the ones people watch:** ours was each author's best eight seconds, the real film's three pictures are whatever stood a quarter, half and three quarters through it, and where that was fully animated work, ours lost.
+**Beside eight seconds of free films at their best, three judges would rather have made ours in seven of twelve fields. The five it loses show an astronaut, a rabbit, a bear, a statue and fruit.** The judges are fresh agents of three families of models, and agree on ten of the twelve.
+It beats good television and institute work, and none of the three films at the level of a feature.
 [The rules](wide.md) are older than the round.
 
 ![Ours, half-way through each: food, history, mathematics in space; earth and weather, buildings, letters; music, medicine, astronomy; life, animals, drawn and strange](wide/1/moments.jpg)
+
+## Beside the best free films
+
+| Field | The free film | How strong it is | Rather ours, of 3 | Ours moves better, of 3 |
+|---|---|---:|---:|---:|
+| astronomy | Cassini's Grand Finale | 5 | **0** | 0 |
+| drawn and strange | Spiritfarer (animated trailer) | 5 | **0** | 3 |
+| animals and people | Spring | 5 | **1** | 0 |
+| food | Coffee Run | 4 | **0** | 0 |
+| buildings and cities | A day in the life of the ELT | 4 | **1** | 2 |
+| history | Karthago, Phönizische Großstadt | 4 | **3** | 2 |
+| mathematics in space | To be inside (or outside) | 4 | **3** | 3 |
+| earth and weather | DYAMOND Global Carbon Dioxide (globe zoom) | 3 | **3** | 3 |
+| life and the body | Angriff von Retroviren | 3 | **3** | 3 |
+| medicine | Überschießende Immunreaktion | 3 | **3** | 3 |
+| music | Moonlight (Clair de Lune) | 3 | **3** | 3 |
+| language and letters | Curiosity: Kinetic Typography | 2 | **3** | 3 |
+
+Eight seconds of each, picked by an agent from the whole film before the judges were asked, against each author's best eight; three pictures of both and two strips of how they move, sides by lot. *How strong* is that agent's rating, from 1 to 5, given before any judge spoke. Each judge has [its words for every pair](wide/1/best.json).
+
+- **What loses is the shape and the surface of living things.** The astronaut is "a shop dummy", the bear "a stuffed toy", the statue's face "lumpy putty", the strawberry "pitted white wax" without seeds, and the rabbit's face "assembled, not alive". Two of the judges send all five back for that first; the third, Astra, asks for another
+  camera or clearer staging in four. Three of the five also met the strongest opponents, so one round can't part the two causes.
+- **What wins is what a program can describe:** strings and hammers, molecules, an engraved night, black holes, folded paper, letters cut in stone. There the judges praise the idea and its timing as much as the picture.
+- **Ours moves better in nine of twelve,** the rabbit's sneeze among them. Free films at 24 pictures a second are at a disadvantage in strips of neighbours; the bear, the astronaut and the fruit lose there all the same.
+- *How strict they are:* on two pairs of free films alone all three agree.
+
+So the largest gap between ours and the best is **people, animals and natural things, with their skin, fur and flesh.** Of what authors wanted, further below, bodies that bend and light that goes into a material belong to it.
+
+## Beside the films they are drawn from
+
+**Two judges would rather have made ours in ten of the twelve pairs, which says less than it seems:** the real film's three pictures are whatever stood a quarter, half and three quarters through it.
 
 | The film that it is drawn from | Rather ours? | The other is behind | **First video, s** | Pictures a second |
 |---|---|---|---:|---:|
@@ -23,7 +55,7 @@
 *Rather ours* and how far the other film is behind are what two fresh agents said, who knew neither the project nor which side was ours ([all their words](wide/1/judges.json)). Two pairs of real films told how strict they are: they agreed on both. *First video* is seconds for eight seconds of film at 1080p, 60 pictures a second,
 with motion blur, by a running daemon on an NVIDIA L4: 3.6 to 86 s, half of them under 12 s.
 
-## How much the ten are worth
+### How much the ten are worth
 
 - **Lost: `Big Buck Bunny`, clearly, and Kurzgesagt's virus, by little.** They are the two whose real pictures come from studios that draw every frame.
 - **Two of the ten don't count:** NASA's films on gravitational waves and on the Moon show a scientist in a chair at all three moments.
@@ -31,7 +63,7 @@ with motion blur, by a running daemon on an NVIDIA L4: 3.6 to 86 s, half of them
 - **Six stand:** history, medicine, the statue, the history of writing, the dragon curve, the piano. There a judge who makes films preferred pictures that an author made in a working day, from the guide and the library's own source.
 - The judges are of the same family of models as the authors, and may like what those like.
 
-For the second round the real side gets harder, or a yes says nothing: at least half of the films from studios whose films are free to copy whole (Blender's), and of every real film its best moments, chosen by an agent that sees all of it.
+That's why the free films were brought in, and they are the measure from now on.
 
 ## What gives ours away
 

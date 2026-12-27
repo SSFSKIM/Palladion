@@ -21,9 +21,8 @@ std::vector<std::int64_t> places_to_look(std::int64_t count, std::int64_t closes
   return out;
 }
 
-PipelinesAhead::PipelinesAhead(const Engine& engine, EngineJob like, std::uint32_t positions, std::uint32_t threads,
-                               std::function<void()> all)
-    : engine_(engine), job_(std::move(like)), positions_(positions), all_(std::move(all)) {
+PipelinesAhead::PipelinesAhead(const Engine& engine, EngineJob like, std::uint32_t positions, std::uint32_t threads)
+    : engine_(engine), job_(std::move(like)), positions_(positions) {
   if (!job_.source || !job_.pipelines || job_.pipelines->complete()) return;
   try {
     while (threads_.size() < std::min(threads, positions)) threads_.emplace_back([this] { look(); });
@@ -41,7 +40,6 @@ void PipelinesAhead::look() {
     const std::uint32_t pos = next_++;
     if (pos >= positions_) return;
     job_.pipelines->later(engine_.unmade(job_, pos));
-    if (++looked_ == positions_ && all_) all_();
   }
 }
 

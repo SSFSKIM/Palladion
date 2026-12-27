@@ -17,7 +17,7 @@ from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.narration.narration import Narration, NarrationCue
 
-from .animation import Animation, Item, Parallel, Sequential, TimePoint, played
+from .animation import Animation, Item, Parallel, Sequential, TimePoint, held, played
 from .composition import AnimationGroup, Succession
 
 
@@ -111,11 +111,11 @@ class Order:
         self._least(start, end, 0)
         for point, mine, edge in ((item._at, start, "at"), (item._until, end, "until")):
             if point is not None:
-                anchor, flicks = self._anchor(point)
+                anchor, flicks, most = self._anchor(point)
                 late = 0 if self.proved else T.to_flicks(item._waits.get(edge, (0,))[0])
                 self.waits = self.waits or late > 0
                 self._least(anchor, mine, flicks)
-                self._least(mine, anchor, -flicks - late)
+                self._least(mine, anchor, -most - late)
         if isinstance(item, Narration):
             if item.entry is not None:
                 f = self.core.frame
@@ -136,8 +136,8 @@ class Order:
             # overrun is no longer after it: that contradiction would prove both orders.
             overrun = False
             if self.proved and member._at is not None:
-                anchor, offset = self._anchor(member._at)
-                overrun = self.proved._least_after(anchor, last, offset + 1)
+                anchor, _, most = self._anchor(member._at)
+                overrun = self.proved._least_after(anchor, last, most + 1)
             if not overrun:
                 (self._same if joined and member._at is None else self._least)(last, a, 0)
             self._least(b, end, 0)
@@ -162,15 +162,16 @@ class Order:
         if hi is not None and _one_interval(item):  # a group's members are each put on whole frames
             self._least(end, start, -(hi + parts * self.core.frame))
 
-    def _anchor(self, point) -> tuple[tuple, int]:
+    def _anchor(self, point) -> tuple[tuple, int, int]:
+        """What `point` is held to, and how much later it is at the least and at the most."""
         if isinstance(point, TimePoint):
-            return (id(point.item), point.which), int(self.core.frame_offset(T.to_flicks(point.later)))
+            return (id(point.item), point.which), *(int(self.core.frame_offset(n)) for n in point._reach(self.core.frame))
         if isinstance(point, NarrationCue):
             at = T.to_flicks(point.later)
             if point.offset is None:  # not bound: only the same word is at the same time
-                return ("cue", id(point.narration), point.phrase, point.occurrence, at), 0
-            return (id(point.narration), "start"), int(self.core.frame_offset(point.offset + at))
-        return ("time",), int(self.core.frame_offset(T.to_flicks(point)))
+                return ("cue", id(point.narration), point.phrase, point.occurrence, at), 0, 0
+            return (id(point.narration), "start"), *(int(self.core.frame_offset(point.offset + n)) for n in point._reach(self.core.frame))
+        return ("time",), *(int(self.core.frame_offset(T.to_flicks(point))),) * 2
 
     # -- the question ----------------------------------------------------------------------
     def before(self, a, b) -> bool:
@@ -227,6 +228,12 @@ class Order:
                 return False
             group = self.places.get(id(group), (None,))[0]
         return flicks >= 2 * frame
+
+    def since(self, item, edge: str = "start") -> int:
+        """How many flicks after the play `item` begins, or ends, at the least."""
+        a, b = (id(self.play), "start"), (id(item), edge)
+        self._least_after(a, b, T.INT64_MAX)
+        return max(self._reach[a][0].get(b, 0), 0)
 
     def no_sooner(self, a, b) -> bool:
         """Whether `b` starts with `a` or after it does."""
@@ -306,4 +313,32 @@ class Order:
             yield True
 
 
-__all__ = ["Order", "compiled", "length", "take_up"]
+def may_overlap(moves, timeline) -> bool:
+    """Whether two of `moves`, animations of `timeline`, may go on at once: they are in one play, and not in turn."""
+    among = set(map(id, moves))
+
+    def holds(it) -> bool:
+        return id(it) in among or any(map(holds, held(it)))
+
+    def at_once(it) -> bool:
+        inner = held(it)
+        return not isinstance(it, Sequential) and sum(map(holds, inner)) > 1 or any(map(at_once, inner))
+
+    return len(moves) > 1 and timeline is not None and at_once(timeline)
+
+
+def as_they_start(moves, timeline, core) -> tuple[list, Order | None]:
+    """`moves` as they start, those that start together as they are written; and the order of the timeline, None where each
+    is over before the next."""
+    if not may_overlap(moves, timeline):
+        return moves, None
+    order, out = Order(timeline, core), []
+    for m in moves:
+        at = len(out)
+        while at and order.apart(m, out[at - 1]):
+            at -= 1
+        out.insert(at, m)
+    return out, order
+
+
+__all__ = ["Order", "as_they_start", "compiled", "length", "may_overlap", "take_up"]

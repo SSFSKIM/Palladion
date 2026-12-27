@@ -35,9 +35,15 @@ class Turn(NamedTuple):
 
 
 def rotation(yaw, pitch, m=np) -> list[list]:
-    """The two rows of the matrix that takes a point of the head (x, y, and z towards the viewer) to where it is seen."""
+    """The two rows of the matrix that takes a point of the head (x, y, and z towards the viewer) to where it is seen. A head nods about its
+    own ears, whichever way it is turned: seen from the side it rolls back as it looks up."""
     cy, sy, cp, sp = m.cos(yaw), m.sin(yaw), m.cos(pitch), m.sin(pitch)
-    return [[cy, 0.0, sy], [-sp * sy, cp, sp * cy]]
+    return [[cy, -sy * sp, sy * cp], [0.0, cp, sp]]
+
+
+def leaning(yaw, pitch, roll, m=X):
+    """How far a head's upright line is tilted in the picture, counterclockwise: by its tilt, and by its nod as far as it is seen from the side."""
+    return roll if _none(pitch) else roll + m.sin(yaw) * pitch
 
 
 class Form:
@@ -65,10 +71,11 @@ class Form:
     def __len__(self) -> int:
         return 4
 
-    def larger(self, by: float) -> "Form":
-        """The form of what lies over it, hair or a hat. What stands out past its rim, as hair does, bends on without a kink."""
+    def larger(self, by: float, far: float = 1.0) -> "Form":
+        """The form of what lies over it, hair or a hat. What stands out past its rim, as hair does, bends on without a kink. `far`: how deep it is
+        beside that, below 0 on the far side of the head, which goes the other way."""
         out = object.__new__(Form)
-        out.__dict__.update(self.__dict__, radii=self.radii * by, raised=(), soft=True)
+        out.__dict__.update(self.__dict__, radii=self.radii * by, raised=(), soft=True, far=far)
         return out
 
     def frame(self, turn: Sequence = Turn(), m=np) -> tuple[list, list]:
@@ -84,15 +91,17 @@ class Form:
         """How far towards the viewer the form is at places counted from its centre, and how that changes along x and y. It is
         an ellipsoid's front, but for its rim, where an ellipsoid falls away without end and this meets 0 at a slope."""
         (a, b, c), k = self.radii, self.upright
-        s = (p[:, 0] / a) ** 2 + np.abs(p[:, 1] / b) ** k
+        x, y = p[:, 0] / a, np.abs(p[:, 1] / b)
+        up = y ** (k - 1)
+        s = x * x + up * y
         if self.soft:
-            z = c * np.exp(-.5 * s - .9 * s * s)
+            z = self.far * c * np.exp(-.5 * s - .9 * s * s)
             d = z * (-.5 - 1.8 * s)
         else:
-            inside = s < 1
-            z = np.where(inside, c * (1 - .5 * s - .125 * s ** 2 - .375 * s ** 4), 0.0)
-            d = np.where(inside, c * (-.5 - .25 * s - 1.5 * s ** 3), 0.0)
-        d = d[:, None] * np.stack([2 * p[:, 0] / a ** 2, k * np.abs(p[:, 1] / b) ** (k - 1) * np.sign(p[:, 1]) / b], 1)
+            inside, two = s < 1, s * s
+            z = np.where(inside, c * (1 - .5 * s - .125 * two - .375 * two * two), 0.0)
+            d = np.where(inside, c * (-.5 - .25 * s - 1.5 * two * s), 0.0)
+        d = d[:, None] * np.stack([2 * x / a, k * up * np.sign(p[:, 1]) / b], 1)
         for at, high, wide in raised:
             g = high * np.exp(-((p - at) ** 2).sum(1) / (2 * wide * wide))
             z, d = z + g, d - g[:, None] * (p - at) / (wide * wide)
@@ -102,7 +111,9 @@ class Form:
     def weights(self, points) -> np.ndarray:
         """The points in the head's own space: x, y and z, for a head that looks straight at us; and 1, for where it is."""
         p = np.asarray(points, float).reshape(-1, 2) - self.centre
-        return np.c_[np.c_[p, self._depth(p, self.raised)[0]] @ self._back.T, np.ones(len(p))]
+        out = np.ones((len(p), 4))
+        out[:, :3] = np.column_stack([p, self._depth(p, self.raised)[0]]) @ self._back.T
+        return out
 
     def slopes(self, points) -> np.ndarray:
         p = np.asarray(points, float).reshape(-1, 2) - self.centre
@@ -193,7 +204,7 @@ class Alike:
         for n, p in zip(self.names, points):
             if p.shape != points[0].shape:
                 raise ValueError(f"the way {n!r} has {len(p)} points and {self.names[0]!r} has {len(points[0])}: drawings that are alike have the same curves")
-        whole = [p if form is None else form.lifted(p) for p in points]
+        whole = points if form is None else np.split(form.lifted(np.concatenate(points)), len(points))
         #: One matrix a way, the points at rest and how far each other way is from them.
         self.columns = [whole[0], *(w - whole[0] for w in whole[1:])]
 

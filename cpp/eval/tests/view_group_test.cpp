@@ -60,12 +60,12 @@ constexpr float kIdentity2[6] = {1, 0, 0, 1, 0, 0};
 
 /// A package with a view group (a Group under the root) holding view_content, its camera set by `camera`.
 std::unique_ptr<Built> camera_scene(const Camera& camera, ViewContent* content = nullptr,
-                                    std::uint32_t* mark_out = nullptr, bool morph = true) {
+                                    std::uint32_t* mark_out = nullptr, bool mixture = true) {
   Package s;
   const std::uint32_t mark = s.group();
   s.pkg->composition->nodes[mark]->key = "view";
   s.pkg->composition->view_group = mark;
-  ViewContent c = view_content(s, mark, mark, morph);
+  ViewContent c = view_content(s, mark, mark, mixture);
   // Two dots under the group placed by World reads of the moving path, one framed at the group and
   // one below it (at the path's own group): framed reads that cross into the group's content.
   for (const std::uint32_t frame : {mark, c.holder}) {
@@ -867,31 +867,16 @@ TEST(ViewGroup, AReadOfTheGroupsContentIsFramedAtTheGroupOrBelow) {
   }
 }
 
-// ------------------------------------------------------------------ morphs and the group
+// ------------------------------------------------------------------ captured outlines and the group
 
-/// A morph under `parent` from `source` to `target` over `interval`.
-std::uint32_t morph(Package& s, std::uint32_t parent, std::uint32_t source, std::uint32_t target,
-                    std::uint32_t interval) {
-  S::MorphT m;
-  m.source = source;
-  m.target = target;
-  m.interval = interval;
-  S::Path2DT p;
-  p.source.Set(std::move(m));
-  S::NodeKindUnion k;
-  k.Set(std::move(p));
-  return s.add(std::move(k), parent, "Morph");
-}
-
-// A Morph, its source and its target are all under the view group or none of them is (main's
-// ruling, closed by default): an endpoint reaches the morph's parent space through the transforms
-// between them, which hold the camera when the two are on either side of it. Each morph is checked
-// against its own endpoints, so a chain is checked link by link. MORPH_ENDPOINT, naming the morph,
-// the endpoints on the wrong side and the group, with the remedy.
-TEST(ViewGroup, AMorphAndItsEndpointsAreOnOneSideOfTheGroup) {
+// A node that draws a captured outline and the outline's two ends are all under the view group or none of them is
+// (main's ruling, closed by default): an end reaches that node through the transforms between them, which hold the
+// camera when the two are on either side of it. Each outline is checked against its own ends, so a chain is checked
+// link by link. MORPH_ENDPOINT, naming the node, the end on the wrong side and the group, with the remedy.
+TEST(ViewGroup, AnOutlineAndItsEndsAreOnOneSideOfTheGroup) {
   struct Case {
     const char* name;
-    /// Adds the morph and its endpoints under the root (0) and the view group (`mark`, node 1).
+    /// Adds the outline and its ends under the root (0) and the view group (`mark`, node 1).
     std::function<void(Package&, std::uint32_t mark, std::uint32_t first, std::uint32_t second)> make;
     const char* message;  // a part of the refusal; empty: accepted
   };
@@ -901,60 +886,60 @@ TEST(ViewGroup, AMorphAndItsEndpointsAreOnOneSideOfTheGroup) {
        [&](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t second) {
          const std::uint32_t source = sq(s, mark);
          const std::uint32_t target = sq(s, s.group(mark));
-         morph(s, mark, source, target, second);
+         s.mixture(mark, source, target, second);
        },
        ""},
       {"none of them under the group",
        [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t second) {
          const std::uint32_t source = sq(s, 0);
          const std::uint32_t target = sq(s, 0);
-         morph(s, 0, source, target, second);
+         s.mixture(0, source, target, second);
        },
        ""},
-      {"the endpoints on opposite sides",
+      {"the ends on opposite sides",
        [&](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t second) {
          const std::uint32_t source = sq(s, mark);  // 2
          const std::uint32_t target = sq(s, 0);     // 3
-         morph(s, 0, source, target, second);       // 4
+         s.mixture(0, source, target, second);       // 4
        },
-       "Morph (node 4) lies outside the view group Group (node 1), its source Path (node 2) lies under it, and its target "
-       "Path (node 3) lies outside it"},
-      {"a morph under the group, an endpoint outside it",
+       "Mixture (node 4) lies outside the view group Group (node 1), and its captured outline 1's source Path (node 2) "
+       "lies under it: the outline reaches"},
+      {"a node under the group, an end outside it",
        [&](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t second) {
          const std::uint32_t source = sq(s, mark);
          const std::uint32_t target = sq(s, 0);
-         morph(s, mark, source, target, second);
+         s.mixture(mark, source, target, second);
        },
-       "Morph (node 4) lies under the view group Group (node 1), its source Path (node 2) lies under it, and its target "
-       "Path (node 3) lies outside it: a morph reaches its endpoints through the transforms between them, which would "
-       "hold the camera on one side and not the other."},
-      {"a morph outside the group, both endpoints under it",
+       "Mixture (node 4) lies under the view group Group (node 1), and its captured outline 1's target Path (node 3) "
+       "lies outside it: the outline reaches its ends through the transforms between them, which would hold the camera on "
+       "one side and not the other."},
+      {"a node outside the group, both ends under it",
        [&](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t second) {
          const std::uint32_t source = sq(s, mark);
          const std::uint32_t target = sq(s, mark);
-         morph(s, 0, source, target, second);
+         s.mixture(0, source, target, second);
        },
-       "Morph (node 4) lies outside the view group Group (node 1), its source Path (node 2) lies under it, and its target "
-       "Path (node 3) lies under it"},
-      {"a path that holds the group as an endpoint",
+       "Mixture (node 4) lies outside the view group Group (node 1), and its captured outline 1's target Path (node 3) "
+       "lies under it"},
+      {"a path that holds the group as an end",
        [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t second) {
          const std::uint32_t holder = sq(s, 0);                         // 2
          s.pkg->composition->view_group = s.group(holder);              // 3
          const std::uint32_t target = sq(s, 0);                         // 4
-         morph(s, 0, holder, target, second);                           // 5
+         s.mixture(0, holder, target, second);                           // 5
        },
-       "Morph (node 5) lies outside the view group Group (node 3), its source Path (node 2) holds it, and its target "
-       "Path (node 4) lies outside it: a morph's endpoint does not hold the view group."},
-      {"a chain whose held morph is on the other side",
+       "Mixture (node 5) lies outside the view group Group (node 3), and its captured outline 1's source Path (node 2) "
+       "holds it: what an outline goes from or to does not hold the view group."},
+      {"a chain whose earlier outline is on the other side",
        [&](Package& s, std::uint32_t mark, std::uint32_t first, std::uint32_t second) {
          const std::uint32_t source = sq(s, 0);                         // 2
          const std::uint32_t target = sq(s, 0);                         // 3
-         const std::uint32_t held = morph(s, 0, source, target, first);  // 4, all outside: accepted
+         const std::uint32_t held = s.mixture(0, source, target, first);  // 4, all outside: accepted
          const std::uint32_t next = sq(s, mark);                        // 5
-         morph(s, mark, held, next, second);                            // 6
+         s.mixture(mark, held, next, second);                            // 6
        },
-       "Morph (node 6) lies under the view group Group (node 1), its source Morph (node 4) lies outside it, and its "
-       "target Path (node 5) lies under it"},
+       "Mixture (node 6) lies under the view group Group (node 1), and its captured outline 1's source Mixture (node 4) "
+       "lies outside it"},
   };
   for (const bool marked : {true, false})
     for (const Case& c : cases) {
@@ -976,31 +961,31 @@ TEST(ViewGroup, AMorphAndItsEndpointsAreOnOneSideOfTheGroup) {
       EXPECT_FALSE(ok);
       EXPECT_NE(all.find(std::string("MORPH_ENDPOINT: Composition.view_group: ") + c.message), std::string::npos)
           << all;
-      EXPECT_NE(all.find("Put the morph and both endpoints on one side of the view group: all three under it, or none "
-                         "of them under it and neither endpoint holding it"),
+      EXPECT_NE(all.find("Put the node and both ends on one side of the view group: all under it, or none of them under it "
+                         "and neither end holding it"),
                 std::string::npos)
           << all;
     }
 }
 
-// A Morph node may hold the group: with both endpoints outside it, it is on their side (none of the
-// three under the group, neither endpoint holding it) and validates; with an endpoint under the
-// group it is refused, its own place stated as holding the group.
-TEST(ViewGroup, AMorphThatHoldsTheGroupIsOnTheOutside) {
+// The node that draws the outline may hold the group: with both ends outside it, it is on their side (none of the three
+// under the group, neither end holding it) and validates; with an end under the group it is refused, its own place
+// stated as holding the group.
+TEST(ViewGroup, ANodeThatChangesItsShapeAndHoldsTheGroupIsOnTheOutside) {
   for (const bool under : {false, true}) {
-    SCOPED_TRACE(under ? "an endpoint under the group" : "both endpoints outside");
+    SCOPED_TRACE(under ? "an end under the group" : "both ends outside");
     Package s;
     const std::uint32_t span = s.frames(5);
     s.t().root = span;
     const std::uint32_t source = s.path(0, unit_square());  // 1
     const std::uint32_t target = s.path(0, unit_square());  // 2
-    const std::uint32_t m = morph(s, 0, source, target, span);  // 3
+    const std::uint32_t m = s.mixture(0, source, target, span);  // 3
     const std::uint32_t mark = s.group(m);                      // 4
     s.pkg->composition->view_group = mark;
     s.path(mark, unit_square());  // 5
     if (under) {
       const std::uint32_t inside = s.path(mark, unit_square());  // 6
-      s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsMorph()->target = inside;
+      s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsPathSwitch()->alternates[0]->source.AsLinearPath()->captured->target->node = inside;
     }
     ir::Diagnostics d;
     const bool ok = validate_expressions(s.pack(), d);
@@ -1010,18 +995,17 @@ TEST(ViewGroup, AMorphThatHoldsTheGroupIsOnTheOutside) {
       continue;
     }
     EXPECT_FALSE(ok);
-    EXPECT_NE(all.find("MORPH_ENDPOINT: Composition.view_group: Morph (node 3) holds the view group Group (node 4), its "
-                       "source Path (node 1) lies outside it, and its target Path (node 6) lies under it: a morph "
-                       "reaches its endpoints through the transforms between them"),
+    EXPECT_NE(all.find("MORPH_ENDPOINT: Composition.view_group: Mixture (node 3) holds the view group Group (node 4), and its "
+                       "captured outline 1's target Path (node 6) lies under it: the outline reaches its ends through "
+                       "the transforms between them"),
               std::string::npos)
         << all;
   }
 }
 
-// The remedy as the refusal and MORPH_ENDPOINT's fix word it, applied to a morph under the group
-// whose target is outside it: the morph and both endpoints all under the view group, or all
-// outside it, and the package validates.
-TEST(ViewGroup, AMorphPutOnOneSideOfTheGroupValidates) {
+// The remedy as the refusal and MORPH_ENDPOINT's fix word it, applied to an outline under the group whose target is
+// outside it: the node and both ends all under the view group, or all outside it, and the package validates.
+TEST(ViewGroup, AnOutlinePutOnOneSideOfTheGroupValidates) {
   enum class Side { AsRefused, AllUnder, AllOutside };
   for (const Side side : {Side::AsRefused, Side::AllUnder, Side::AllOutside}) {
     SCOPED_TRACE(side == Side::AsRefused ? "as refused" : side == Side::AllUnder ? "all under" : "all outside");
@@ -1033,7 +1017,7 @@ TEST(ViewGroup, AMorphPutOnOneSideOfTheGroupValidates) {
     const std::uint32_t own = side == Side::AllOutside ? 0 : mark;
     const std::uint32_t source = s.path(own, unit_square());
     const std::uint32_t target = s.path(side == Side::AllUnder ? mark : 0, unit_square());
-    morph(s, own, source, target, span);
+    s.mixture(own, source, target, span);
     ir::Diagnostics d;
     EXPECT_EQ(validate_expressions(s.pack(), d), side != Side::AsRefused) << messages(d);
     EXPECT_EQ(d.contains("MORPH_ENDPOINT"), side == Side::AsRefused) << messages(d);
@@ -1473,10 +1457,9 @@ void expect_invariant(const Variant& v, const std::function<std::vector<std::uin
   EXPECT_GT(moved_draws, compared / 2);  // the camera did move them on the frame
 }
 
-// Paths, a trimmed and dashed path, glyphs with a trim, a warp, a morph and a read of a box under
-// the group: the same bytes but for the transform. The curve is a named exception (its cut and its
-// sampling by octave). The morph's bake maps its endpoints below the group (morph_bake.cpp
-// drawn_affine), so the camera never enters it.
+// Paths, a trimmed and dashed path, glyphs with a trim, a warp, a change of shape and a read of a box
+// under the group: the same bytes but for the transform. The curve is a named exception (its cut and its sampling by
+// octave). A captured outline's ends are taken below the group (reads.h embedding_of), so the camera never enters it.
 TEST(ViewGroup, NoDrawUnderTheGroupDependsOnTheCamera) {
   for (const Variant& v : variants()) {
     expect_invariant(v, [](const ViewContent& c) { return std::vector<std::uint32_t>{c.curve}; }, v.deep);
@@ -1645,7 +1628,7 @@ TEST(ViewGroup, AStaticCurveThroughAZoomOf256IsSampledAtMostNineTimes) {
 
 // Under a moving camera, a shutter step reruns the transforms below the group and a curve's
 // geometry (its octave may change), but no plain path's geometry, glyph's, trimmed path's or held
-// morph's: their points hold while they move. The snapshot compares the two paths under the
+// outline's: their points hold while they move. The snapshot compares the two paths under the
 // self-check.
 TEST(ViewGroup, AMovingCameraRerunsNoPlainPathsGeometry) {
   ViewContent c;
@@ -1673,7 +1656,7 @@ TEST(ViewGroup, AMovingCameraRerunsNoPlainPathsGeometry) {
     EXPECT_TRUE(k) << node;
     return k && std::count(rerun.begin(), rerun.end(), *k) != 0;
   };
-  for (std::uint32_t n : {c.path, c.dashed, c.follower, c.morph, c.glyphs.node, c.glyphs.glyphs[0]}) {
+  for (std::uint32_t n : {c.path, c.dashed, c.follower, c.mixture, c.glyphs.node, c.glyphs.glyphs[0]}) {
     EXPECT_TRUE(reruns(n, EvalStep::Kind::Transform)) << n;
     EXPECT_FALSE(reruns(n, EvalStep::Kind::Geometry)) << n;
   }
@@ -1799,14 +1782,13 @@ TEST(ViewGroup, AWarpsCaptureDoesNotWaitForTheCamera) {
 
 // ------------------------------------------------------------------ other owners' sites: expected failures
 
-// The morph's bake under a camera that follows time: its endpoints are mapped below the
-// view group (morph_bake.cpp drawn_affine), so the camera's transform is not baked. It
-// builds, its bake is the same bytes whatever the camera's expression, and what it draws in the
-// morph's own coordinates does not change with the camera.
-TEST(ViewGroup, AMorphUnderACameraThatFollowsTimeIsBakedBelowTheGroup) {
+// An outline captured under a camera that follows time: its ends are taken below the view group (reads.h
+// embedding_of), so the camera's transform is not baked. It builds, its bake is the same bytes whatever the camera's
+// expression, and what the node draws in its own coordinates does not change with the camera.
+TEST(ViewGroup, AnOutlineUnderACameraThatFollowsTimeIsBakedBelowTheGroup) {
   // The camera's translation: none, the time, or the time moved and scaled far off.
   enum class Camera { None, Timed, Far };
-  auto build_one = [](Camera camera, std::uint32_t* morph_out) {
+  auto build_one = [](Camera camera, std::uint32_t* out) {
     Package s;
     const std::uint32_t span = s.frames(10);
     s.t().root = span;
@@ -1826,43 +1808,36 @@ TEST(ViewGroup, AMorphUnderACameraThatFollowsTimeIsBakedBelowTheGroup) {
     const std::uint32_t z = s.path(mark, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 1, 0, 0, 1}));
     s.base(a, P::Visible, constant({0}));
     s.base(z, P::Visible, constant({0}));
-    S::MorphT m;
-    m.source = a;
-    m.target = z;
-    m.interval = span;
-    S::Path2DT p;
-    p.source.Set(std::move(m));
-    S::NodeKindUnion k;
-    k.Set(std::move(p));
-    const std::uint32_t morph = s.add(std::move(k), holder, "Morph");
-    s.base(morph, P::Translation, constant({-0.2, 0.4, 0}));
-    if (morph_out) *morph_out = morph;
+    const std::uint32_t node = s.mixture(holder, a, z, span);
+    s.base(node, P::Translation, constant({-0.2, 0.4, 0}));
+    if (out) *out = node;
     return build(s);
   };
   auto bake = [](const Built& b, std::uint32_t node) {
     std::vector<std::uint8_t> out;
-    for (const S::MorphBake* m : *b.container->package()->baked()->morphs())
-      if (m->node() == node) {
-        const auto bytes = b.container->resource(m->data()->index());
-        out.assign(bytes.begin(), bytes.end());
-      }
+    for (const S::OutlineBake* o : *b.container->package()->baked()->outlines())
+      if (o->node() == node)
+        for (const auto* r : {o->verbs(), o->data()}) {
+          const auto bytes = b.container->resource(r->index());
+          out.insert(out.end(), bytes.begin(), bytes.end());
+        }
     return out;
   };
-  std::uint32_t morph = 0;
-  const auto none = build_one(Camera::None, &morph);
+  std::uint32_t node = 0;
+  const auto none = build_one(Camera::None, &node);
   const auto timed = build_one(Camera::Timed, nullptr);
   const auto far = build_one(Camera::Far, nullptr);
   ASSERT_TRUE(none && timed && far);
-  const auto baked = bake(*none, morph);
+  const auto baked = bake(*none, node);
   ASSERT_FALSE(baked.empty());
-  EXPECT_EQ(bake(*timed, morph), baked);
-  EXPECT_EQ(bake(*far, morph), baked);
-  // Wherever the camera has gone, the morph draws the same points in its own coordinates.
+  EXPECT_EQ(bake(*timed, node), baked);
+  EXPECT_EQ(bake(*far, node), baked);
+  // Wherever the camera has gone, it draws the same points in the node's own coordinates.
   auto e = evaluator(*far), e0 = evaluator(*none);
   ASSERT_TRUE(e && e0);
   for (const std::int64_t f : {0, 4, 10}) {
-    const auto pa = e->evaluate(e->grid().frame_start(f)).nodes[morph].geometry.path;
-    const auto pb = e0->evaluate(e0->grid().frame_start(f)).nodes[morph].geometry.path;
+    const auto pa = e->evaluate(e->grid().frame_start(f)).nodes[node].geometry.path;
+    const auto pb = e0->evaluate(e0->grid().frame_start(f)).nodes[node].geometry.path;
     ASSERT_TRUE(pa && pb);
     EXPECT_EQ(pa->points, pb->points) << "frame " << f;
   }
@@ -1910,8 +1885,6 @@ struct Ranged {
 };
 std::unique_ptr<Ranged> ranged(const Camera& camera) {
   auto out = std::make_unique<Ranged>();
-  // The whole content, the morph with it: the range evaluator refuses a morph's points (the morph
-  // stage's output, made after layout), and the answers compared here are of other nodes.
   out->b = camera_scene(camera, &out->c, nullptr);
   if (!out->b) return nullptr;
   ir::Diagnostics d;

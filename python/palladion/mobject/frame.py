@@ -24,11 +24,16 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion import expr as X
+from palladion.core.nodes import CutterPlace, Node
 from palladion.core.properties import LINEAR, UNSET, unit_quaternion
 from palladion.ir import schema_fb as fb
 from palladion.ir.schema_fb import ExprOp
 
-from .values import Lin, fold, is_expr, lin_reduce, objects, split_constant
+from . import stepping as _stepping
+from .values import _NUMBERS, Lin, fold, is_expr, lin_reduce, objects, split_constant
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
 
 _TOL = 1e-12
 _EYE = np.eye(3)
@@ -70,6 +75,8 @@ def matrix_quaternion(R: np.ndarray) -> tuple[float, float, float, float]:
 
 def add(a, b):
     """`a + b` for numbers and expressions, adding no node for a zero."""
+    if type(a) is float and type(b) is float:
+        return b if a == 0 else a if b == 0 else a + b
     a, b = fold(a), fold(b)
     if not is_expr(a) and a == 0:
         return b
@@ -80,6 +87,8 @@ def add(a, b):
 
 def mul(a, b):
     """`a * b` for numbers and expressions, adding no node for a factor 0 or 1."""
+    if type(a) is float and type(b) is float:
+        return 0.0 if a == 0 or a != 1 and b == 0 else a * b
     a, b = fold(a), fold(b)
     for x, y in ((a, b), (b, a)):
         if not is_expr(x):
@@ -205,12 +214,12 @@ def authored(node, name: str):
     """The value property `name` of `node` was last given (the evaluator's default if
     never), beneath any clips: the object the node stores, which every write replaces,
     so a later write of equal numbers is told apart by identity."""
-    prop = getattr(type(node), name)
-    return node._props.get(prop.pid, UNSET[prop.pid])
+    v = node.stored(name)
+    return UNSET[getattr(type(node), name).pid] if v is None else v
 
 
 def is_live(*values) -> bool:
-    return any(is_expr(fold(v)) for v in values)
+    return not _NUMBERS.issuperset(map(type, values)) and any([is_expr(fold(v)) for v in values])
 
 
 def numbers(node) -> bool:
@@ -307,8 +316,10 @@ def linear_of(node) -> np.ndarray:
     (whatever clips the compile has written on them: those are the engine's); in a baked
     call, from the frame's (`Node.current`). Numbers, or an object matrix where its turn or
     its size follows a value."""
-    q, a, skew, size = (node.current(name) for name in LINEAR)
-    if not numbers(node):
+    if not _IN_CALL and isinstance(node, Node) and node.is_unturned():  # some ask with a stand-in that has values alone
+        return _EYE.copy()
+    q, a, skew, size = [node.current(name) for name in LINEAR]
+    if is_live(*q, a, *skew, *size):
         turn = _EYE if not is_live(*q) and not any(q[:3]) else matrix(q) if is_live(*q) else quaternion_matrix(q)
         a = fold(a)
         if is_expr(a) or a != 0:
@@ -558,7 +569,7 @@ def standing(M) -> tuple:
 # -- an edit of a turn and a size that follow values -------------------------------------------
 def solid(node) -> bool:
     """Whether what `node` draws is 3D, itself or in part: then a turn of it is a turn in space, about OUT too."""
-    return node.KIND == fb.NodeKind.Surface or node.in_space or any(solid(c) for c in node.children)
+    return node.KIND in (fb.NodeKind.Surface, fb.NodeKind.Lines) or node.in_space or isinstance(node, CutterPlace) or any(solid(c) for c in node.children)
 
 
 def stand_plain(node) -> None:
@@ -958,11 +969,12 @@ def map_live(node, points: np.ndarray) -> list:
 
 class Hull(NamedTuple):
     """What a solid's outline is made of, exactly: discs across its axis, `(z, radius, ball)` each, thickened by a ball;
-    or a box of these half sides, thickened by a ball."""
+    or a box of these half sides, thickened by a ball; or what lies between these points."""
 
     discs: tuple = ()
     half: tuple | None = None
     ball: float = 0.0
+    corners: tuple = ()
 
 
 def live_box(node, points: np.ndarray, hull: Hull | None = None) -> tuple[list, list]:
@@ -980,7 +992,7 @@ def box_under(M, place, hull: Hull, points=None) -> tuple[list, list]:
     """The box of what `hull` says (or, where it says nothing, of `points`, under a map that turns nothing) under
     `x -> M x + place`."""
     low, high = [], []
-    lo, hi = (points.min(0), points.max(0)) if not hull.discs and hull.half is None else (None, None)
+    lo, hi = (points.min(0), points.max(0)) if not hull.discs and hull.half is None and not hull.corners else (None, None)
     half = hull.half if lo is None else tuple(float(c) for c in (hi - lo) / 2)
     for i in range(3):
         row = M[i]
@@ -996,6 +1008,11 @@ def box_under(M, place, hull: Hull, points=None) -> tuple[list, list]:
             low.append(add(middle, mul(-1.0, reach)))
             high.append(add(middle, reach))
             continue
+        if hull.corners:
+            at = [add(add(add(place[i], mul(row[0], p[0])), mul(row[1], p[1])), mul(row[2], p[2])) for p in hull.corners]
+            low.append(_least(at, X.minimum))
+            high.append(_least(at, X.maximum))
+            continue
         across = add(mul(row[0], row[0]), mul(row[1], row[1]))
         disc, ball = _root(across), _root(add(across, mul(row[2], row[2])))
         ends = [(add(place[i], mul(row[2], z)), add(mul(d, disc), mul(b, ball))) for z, d, b in hull.discs]
@@ -1007,7 +1024,7 @@ def box_under(M, place, hull: Hull, points=None) -> tuple[list, list]:
 def turned_box(handle, ops, captured: bool):
     """The box of a solid, or of an object made of solids alone, as an `.animate` chain that turns has it so far (`ops`),
     from where it stands when the animation starts; None for anything else."""
-    parts = [m for m in handle.get_family() if m.node is not None and not m.node.children]
+    parts = [m for m in handle.get_family() if m.node is not None and not m._owns_members()]
     if not parts or any(getattr(m, "_HULL", None) is None for m in parts):
         return None
     low = high = None

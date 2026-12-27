@@ -44,7 +44,7 @@ namespace testkit = palladion::gpu::testkit;
 ::testing::AssertionResult validated(const gpu::Device& d) {
   if (!graphCheckOptions().validation)
     return ::testing::AssertionFailure() << "graph-check's cases run under validation, and this process asks for none "
-                                            "(PALLADION_GPU_NO_VALIDATION or PALLADION_GPU_API_VALIDATION_ONLY is set)";
+                                            "(PALLADION_GPU_NO_VALIDATION is set, or on Metal PALLADION_GPU_API_VALIDATION_ONLY)";
   const gpu::ValidationState v = d.validationState();
   if (!v.api) return ::testing::AssertionFailure() << "the " << testkit::executor() << " device reports no API validation ("
                                                    << v.detail << ")";
@@ -219,13 +219,15 @@ TEST(GraphCheck, Unorm8EncodeEqualsTheModel) {
 
 // The acceptance runs' captures and part 2's, then the 8-bit encode's words (Unorm8EncodeEqualsTheModel's inputs and
 // helper): the oracle and poison passes cross-check every required case.
-testkit::Case whole_job(bool reuse_scratch = true, std::uint32_t lifetime_fill = 0) {
-  return [reuse_scratch, lifetime_fill](gpu::Device& d) {
+testkit::Case whole_job(bool reuse_scratch = true, std::uint32_t lifetime_fill = 0, bool placed = false) {
+  return [reuse_scratch, lifetime_fill, placed](gpu::Device& d) {
     EXPECT_TRUE(validated(d));
     Exec ex = exec(d);
     if (!ex.device) return testkit::Captures{};
     ex.reuse_scratch = reuse_scratch;
     ex.lifetime_fill = lifetime_fill;
+    ex.placed_by_lifetime = placed;
+    const std::uint64_t shared = slotsThatShared();
     testkit::Captures out = job_captures(ex);
     // The oracle's submit waits for its own delivery, so nothing is in flight there (reuse.h, Bench::submit_waits).
     const bool submit_waits = testkit::fullBarriers(d) != 0;
@@ -239,6 +241,12 @@ testkit::Case whole_job(bool reuse_scratch = true, std::uint32_t lifetime_fill =
     std::vector<std::uint8_t> bytes(w.size() * 4);
     if (!w.empty()) std::memcpy(bytes.data(), w.data(), bytes.size());
     out.push_back(std::move(bytes));
+    // Where the device's slots may share memory, a job in which none does shows nothing of it. In the queue's memory none does.
+    const bool may = d.options().shareMemory && !d.options().queueMemory.value_or(false);
+    if (may) EXPECT_GT(slotsThatShared(), shared) << "no slot of the job shared memory";
+    std::printf("graph-check whole job, reuse %s: %llu slots shared memory (the device's slots %s)\n",
+                placed ? "of recycled groups alone" : reuse_scratch ? "on" : "off",
+                (unsigned long long)(slotsThatShared() - shared), may ? "may" : "lie apart");
     return out;
   };
 }
@@ -470,6 +478,23 @@ TEST(GraphCheck, MemoryArmsWriteTheSameBytes) {
 TEST(GraphCheck, TheWholeJobUnderTheOracle) {
   { PLD_GRAPH_OPEN(probe, graphCheckOptions()); }  // a device opens, or the case skips (fails where one is required)
   EXPECT_TRUE(pinnedDerivedEqualsOracle(whole_job()));
+}
+
+// The whole job as the frame loop's instances are made where the device's slots share memory
+// (InstanceContext::placed_by_lifetime): each temporary keeps a slot of its own, and the device places them. Equal bytes
+// to the job whose slots the graph itself reuses, under both per-lifetime fills, and to the job's under the layer's
+// oracle mode.
+TEST(GraphCheck, TheWholeJobPlacedByLifetime) {
+  {
+    PLD_GRAPH_OPEN(d, graphCheckOptions());
+    if (!d->options().shareMemory) GTEST_SKIP() << "the device's slots lie apart";
+    const auto reused = whole_job()(*d);
+    ASSERT_FALSE(reused.empty());
+    for (const std::uint32_t fill : {0u, 1u, 2u})
+      EXPECT_EQ(testkit::difference(reused, whole_job(true, fill, true)(*d)), "") << "placed by lifetime, fill " << fill;
+    EXPECT_TRUE(testkit::noErrors(*d));
+  }
+  EXPECT_TRUE(pinnedDerivedEqualsOracle(whole_job(true, 0, true)));
 }
 
 // Poison at bind reaches only a byte slot's first lifetime, and no texture. Compare separate slots across both patterns,

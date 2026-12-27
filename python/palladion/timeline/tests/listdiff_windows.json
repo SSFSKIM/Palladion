@@ -1,11 +1,23 @@
 {
- "gen0040": {
-  "refused": "NotImplementedError"
+ "gen0064": {
+  "rejected": true
  },
  "gen0072": {
   "refused": "NotImplementedError"
  },
+ "gen0084": {
+  "refused": "ShapeOrder"
+ },
+ "gen0175": {
+  "rejected": true
+ },
+ "gen0200": {
+  "rejected": true
+ },
  "gen0204": {
+  "rejected": true
+ },
+ "gen0209": {
   "rejected": true
  },
  "gen0215": {
@@ -17,19 +29,33 @@
  "gen0309": {
   "rejected": true
  },
+ "gen0317": {
+  "rejected": true
+ },
+ "gen0358": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
  "gen0362": {
   "rejected": true
  },
- "gen0403": {
-  "refused": "NotImplementedError"
- },
  "gen0410": {
   "refused": "OrderRefused"
+ },
+ "gen0429": {
+  "refused": "ShapeOrder"
  },
  "gen0450": {
   "rejected": true
  },
  "gen0468": {
+  "rejected": true
+ },
+ "gen0475": {
   "rejected": true
  },
  "gen0478": {
@@ -41,11 +67,17 @@
  "gen0489": {
   "rejected": true
  },
+ "gen0491": {
+  "rejected": true
+ },
  "gen0529": {
   "rejected": true
  },
  "own0007": {
   "rejected": true
+ },
+ "own0008": {
+  "refused": "ShapeOrder"
  },
  "own0027": {
   "rejected": true
@@ -63,30 +95,60 @@
   "rejected": true
  },
  "own0081": {
-  "refused": "NotImplementedError"
+  "rejected": true
  },
  "own0152": {
+  "rejected": true
+ },
+ "own0159": {
   "rejected": true
  },
  "own0164": {
   "refused": "ModelStopped"
  },
+ "own0169": {
+  "rejected": true
+ },
  "own0183": {
   "rejected": true
  },
+ "own0195": {
+  "rejected": true
+ },
+ "own0198": {
+  "refused": "ShapeOrder"
+ },
  "own0199": {
+  "rejected": true
+ },
+ "own0219": {
+  "refused": "ShapeOrder"
+ },
+ "own0249": {
   "rejected": true
  },
  "own0257": {
   "refused": "ModelStopped"
  },
+ "own0277": {
+  "rejected": true
+ },
  "own0311": {
+  "rejected": true
+ },
+ "own0317": {
+  "rejected": true
+ },
+ "own0344": {
   "rejected": true
  },
  "own0348": {
   "refused": "OrderRefused"
  },
  "own0352": {
+  "rejected": true
+ },
+ "own0354": {
   "rejected": true
  },
  "own0423": {
@@ -98,17 +160,32 @@
  "own0432": {
   "rejected": true
  },
- "own0455": {
+ "own0445": {
   "rejected": true
  },
+ "own0448": {
+  "rejected": true
+ },
+ "own0453": {
+  "rejected": true
+ },
+ "own0455": {
+  "refused": "ShapeOrder"
+ },
+ "own0463": {
+  "refused": "ShapeOrder"
+ },
  "own0473": {
-  "refused": "NotImplementedError"
+  "rejected": true
+ },
+ "own0490": {
+  "rejected": true
  },
  "own0503": {
   "refused": "ModelStopped"
  },
- "own0506": {
-  "refused": "NotImplementedError"
+ "own0515": {
+  "refused": "ShapeOrder"
  },
  "own0520": {
   "refused": "OrderRefused"
@@ -116,8 +193,14 @@
  "own0528": {
   "rejected": true
  },
+ "own0541": {
+  "rejected": true
+ },
  "own0544": {
   "refused": "OrderRefused"
+ },
+ "own0555": {
+  "rejected": true
  },
  "own0581": {
   "refused": "ModelStopped"
@@ -125,17 +208,38 @@
  "own0602": {
   "refused": "OrderRefused"
  },
+ "own0617": {
+  "rejected": true
+ },
  "own0619": {
-  "refused": "NotImplementedError"
+  "refused": "ShapeOrder"
+ },
+ "own0640": {
+  "rejected": true
+ },
+ "own0643": {
+  "rejected": true
  },
  "own0657": {
+  "rejected": true
+ },
+ "own0662": {
   "rejected": true
  },
  "own0683": {
   "rejected": true
  },
+ "own0700": {
+  "refused": "ShapeOrder"
+ },
  "own0705": {
   "refused": "ModelStopped"
+ },
+ "own0717": {
+  "rejected": true
+ },
+ "own0743": {
+  "rejected": true
  },
  "own0750": {
   "rejected": true
@@ -146,8 +250,14 @@
  "own0784": {
   "rejected": true
  },
+ "own0798": {
+  "rejected": true
+ },
  "own0812": {
   "refused": "OrderRefused"
+ },
+ "own0822": {
+  "rejected": true
  },
  "own0833": {
   "refused": "OrderRefused"
@@ -155,11 +265,11 @@
  "own0834": {
   "rejected": true
  },
+ "own0842": {
+  "refused": "ModelStopped"
+ },
  "own0843": {
   "refused": "OrderRefused"
- },
- "own0855": {
-  "rejected": true
  },
  "own0857": {
   "refused": "OrderRefused"
@@ -167,7 +277,7 @@
  "own0863": {
   "rejected": true
  },
- "own0886": {
-  "refused": "NotImplementedError"
+ "own0890": {
+  "rejected": true
  }
 }

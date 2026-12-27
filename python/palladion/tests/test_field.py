@@ -206,7 +206,7 @@ def test_a_read_is_the_engines_on_grids_of_every_kind(seed, pld_ir, tmp_path):  
         np.testing.assert_array_equal(got, want, err_msg=f"{name} at {t}")
 
 
-@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize("seed", [*range(6), 12])
 def test_what_a_script_reads_is_what_the_film_has_there(seed, pld_ir, tmp_path):  # noqa: F811
     r, rng = random.Random(seed), np.random.default_rng(seed)
     names = r.choice(["x", "yx", "xy", "zyx", "xyz", "zx"])
@@ -217,8 +217,10 @@ def test_what_a_script_reads_is_what_the_film_has_there(seed, pld_ir, tmp_path):
     data = dict(heat=rng.normal(size=(5, *shape)), kind=rng.integers(0, 9, (5, *shape)))
     if r.random() < .6:
         data["velocity"] = rng.normal(size=(5, *shape, len(names)))
-    gas = P.Field.from_samples(12, data, time=r.choice([None, clock.value, X.time() * .5, .1]), wrap=wrap or None,
-                               smooth={"kind": False}, **axes)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", F.FieldWarning)  # that 12 moments a second are few for such a velocity
+        gas = P.Field.from_samples(12, data, time=r.choice([None, clock.value, X.time() * .5, .1]), wrap=wrap or None,
+                                   smooth={"kind": False}, **axes)
     s = P.Scene(fps=8)
     s.add(P.Dot([gas.time, 0, 0]))
     places = rng.uniform(-12, 12, (6, len(names)))
@@ -642,8 +644,8 @@ def test_a_field_stands_wherever_a_formula_does(pld_ir, tmp_path):  # noqa: F811
 
 
 def test_its_heights_make_a_mesh_as_its_words_say(pld_ir, tmp_path):  # noqa: F811
-    """The docstring's own lines, over a hill: every face looks up, and the scene builds. A surface's formula that reads the
-    field from point to point is refused by the build, which names the mesh."""
+    """The docstring's own lines, over a hill: every face looks up, and the scene builds. A surface's formula reads the
+    field from point to point, too."""
     relief = P.Field(np.fromfunction(lambda i, j: 900 - (i - 9) ** 2 - (j - 18) ** 2, (19, 37)), y=(-90, 90), x=(-180, 180))
     words = P.Field.__doc__
     lines = words[words.index("        x, y = np.meshgrid"):words.index("    What changes with time")]
@@ -662,9 +664,8 @@ def test_its_heights_make_a_mesh_as_its_words_say(pld_ir, tmp_path):  # noqa: F8
     s.add(P.ParametricSurface(lambda u, v: (u, v, relief(u, v)), u_range=(-1, 1), v_range=(-1, 1)))
     s.wait(.5)
     wire.write_bytes(s.to_wire())
-    built = subprocess.run([pld_ir, "build", wire, "-o", tmp_path / "land.pldn"], capture_output=True, text=True)
-    opened = subprocess.run([pld_ir, "evaluate", tmp_path / "land.pldn"], capture_output=True, text=True)
-    assert "give the heights as a mesh" in built.stdout + built.stderr + opened.stdout + opened.stderr
+    subprocess.run([pld_ir, "build", wire, "-o", tmp_path / "land.pldn"], check=True, capture_output=True)
+    subprocess.run([pld_ir, "evaluate", tmp_path / "land.pldn"], check=True, capture_output=True)
 
 
 def test_too_few_moments_for_the_velocity_are_said_once():

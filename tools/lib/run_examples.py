@@ -1,4 +1,4 @@
-"""The `examples` gate job: run every scene listed in examples/SUPPORTED (C1 FD2).
+"""The `examples` gate job: run every scene listed in examples/SUPPORTED, and on Linux those of SUPPORTED_VULKAN (C1 FD2).
 
 Each non-comment line names a directory under examples/, optionally followed by flags for its
 script; the script runs as
@@ -35,7 +35,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ARTIFACT_CAP = 64 * 2**20  # bytes --out may hold when the job ends
+ARTIFACT_CAP = 128 * 2**20  # bytes --out may hold when the job ends
 KEPT = ("report.json", "requests.json", "frames.json", "picks.json", "*.pldn", "*.lint.json", "*.layout.json", "*.sheet.png",
         "*.sheet.png.json")  # of a run's output directory; never a raw frame
 
@@ -129,6 +129,8 @@ def main() -> int:
               "name a directory outside it", flush=True)
         return 2
     listed = scenes(ROOT / "examples/SUPPORTED")
+    if sys.platform == "linux" and (alone := ROOT / "examples/SUPPORTED_VULKAN").is_file():
+        listed += scenes(alone)
     names = [name for name, _ in listed]
     bad = [n for n in names if bad_name(n)]
     if bad:

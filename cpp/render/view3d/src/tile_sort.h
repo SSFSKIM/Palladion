@@ -19,9 +19,10 @@ using Address = std::uint64_t;
 
 /// tile_class.slang's kinds; listOf's lists, twice as many: again for the tiles that no overlay has anything in.
 inline constexpr U kStill = 0, kAlong = 1, kAlongGlass = 2, kGeneral = 3, kGlass = 4, kPlain = 5, kCovered = 6, kAmongCards = 7, kAmongStill = 8, kKinds = 9, kTileLists = 2 * kKinds;
-/// The picture's kernel of each kind. The first kBoth have one more for bare tiles, and where all of them are by the lights.
+/// The picture's kernel of each kind. The first kBoth have one more for bare tiles, and where all of them are by the lights,
+/// of which a node has `forms`: over given views, which are lit, there is none for what is shown alone.
 inline constexpr U kBoth = kCovered;
-constexpr U picture(U kind, bool one_light, bool bare) { return kind + kBoth * (U(one_light) + 2 * U(bare)); }
+constexpr U picture(U kind, U lights, bool bare, U forms) { return kind + kBoth * (lights + forms * U(bare)); }
 inline constexpr const char* kPictures[] = {"csStill", "csAlong", "csAlongGlass", "csGeneral", "csGlass", "csPlain", "csCovered", "csAmong", "csAmongStill"};
 static_assert(std::size(kPictures) == kKinds);
 /// What a frame has beyond solid things. Which lists can have a tile then, and how many those are.
@@ -57,7 +58,8 @@ struct Where {
   std::optional<graph::SlotRef> second;    // Need's list of the second view's tiles
   std::optional<graph::SlotRef> finished;  // and of the first one's whose finished picture some tile reads: a tile_list of one class
   std::optional<graph::SlotRef> overlays;  // Kinds' and File's OverlayRefs, one a moment, with their tiles' records among the uses
-  std::optional<graph::SlotRef> cards;     // Kinds' words of the cards that are read as pictures (moment_step.h's Tiles)
+  std::optional<graph::SlotRef> cards;     // Kinds' and File's words of the cards that are read as pictures (moment_step.h's Tiles)
+  std::optional<graph::SlotRef> kept;      // where File leaves the kinds with those, `kinds` being another node's
 };
 struct Run {
   U tiles = 0, layers = 1, view = 0, moments = 0;

@@ -20,8 +20,10 @@ std::vector<Seen> seen_of(const PictureContent& c) {
     if (g.clipped && seen[g.first] == Seen::Shown) seen[g.first] = Seen::Alpha;
     if (g.mask == MaskKind::None) continue;
     // Whatever a mask by alpha holds only its alpha counts there; inside one by luminance, all of it does.
-    for (std::size_t i = g.mask_first; i < g.last; ++i)
-      if (seen[i] == Seen::Shown) seen[i] = g.mask == MaskKind::Luminance ? Seen::Colour : Seen::Alpha;
+    for (std::size_t i = g.mask_first; i < g.last; ++i) {
+      if (g.mask == MaskKind::Luminance) seen[i] = Seen::Colour;  // also in a mask by alpha, whose alpha it then makes
+      else if (seen[i] == Seen::Shown) seen[i] = Seen::Alpha;
+    }
   }
   return seen;
 }
@@ -148,13 +150,13 @@ std::shared_ptr<const PictureContent> silhouette(const std::shared_ptr<const Pic
     if (seen[i] != Seen::Shown || d.color[3] == 0) continue;
     if (d.form && d.form->surface) {  // light leaves the alpha of what it lies on
       const std::shared_ptr<const FormSurface> under = d.form->surface;
-      d.paint = under->paint, d.color = under->color, d.gradient = under->gradient, d.picture = under->picture, d.field = under->field, d.form = nullptr;
+      d.paint = under->paint, d.color = under->color, d.gradient = under->gradient, d.picture = under->picture, d.field = under->field, d.shader = under->shader, d.form = nullptr;
       if (!under->at_rest) d.rest = nullptr;
       same = false;
       if (d.color[3] == 0) continue;
     }
     if (d.form && d.form->base[3] == 0) continue;
-    if (d.field || (d.picture && d.picture->soft)) continue;
+    if (d.field || d.shader || (d.picture && d.picture->soft)) continue;
     float least = 1, most = 1;
     if (d.gradient) {
       const auto alpha = [](const GradientStop& s) { return s.color[3]; };
@@ -229,7 +231,7 @@ void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const s
     const Vec3 c = paint.colour.value_or(Vec3{});
     d.color = {c[0], c[1], c[2], alpha};
   }
-  d.gradient = nullptr, d.field = nullptr, d.form = nullptr, d.rest = nullptr;
+  d.gradient = nullptr, d.field = nullptr, d.form = nullptr, d.shader = nullptr, d.rest = nullptr;
   d.picture = std::move(u);
 }
 

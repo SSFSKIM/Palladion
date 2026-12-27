@@ -80,13 +80,23 @@ class Neighbours : public ::testing::Test {
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
     if (!device) GTEST_SKIP() << "no device";
-    registry = add_shares(*make_registry(device->deviceClass()));
+    draw_by({});
+  }
+  void draw_by(const Parts& parts) {
+    registry = add_shares(*make_registry(device->deviceClass(), parts));
     preset = make_preset("preview", *registry, *device, [](schema::PresetT& p) {
       p.settings->output_width = kWide, p.settings->output_height = kHigh, p.settings->shutter_steps = 1;
       shares(p);
     });
-    pipelines = begin_pipelines(*registry, *preset, *device);
+    begin();
     roots.over = shared;
+  }
+
+  // Only what the frames ask for: the whole registry's take minutes on a new device.
+  void begin() {
+    std::string why;
+    pipelines = graph::Pipelines::begin(*registry, *device, nullptr, &why, 0, &*preset);
+    ASSERT_TRUE(pipelines) << why;
   }
 
   /// The pictures of a source's positions in their order. With `works`, every product is stored, and that says how many were drawn.
@@ -135,7 +145,7 @@ class Neighbours : public ::testing::Test {
   static inline gpu::Device* device = nullptr;
   std::shared_ptr<const graph::RegistrySnapshot> registry;
   std::shared_ptr<const graph::ResolvedPreset> preset;
-  decltype(begin_pipelines(*registry, *preset, *device)) pipelines;
+  std::shared_ptr<const graph::Pipelines> pipelines;
   graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false};
   bool ahead = true;  // loop::EngineOptions::makeAhead
 };
@@ -148,15 +158,12 @@ TEST_F(Neighbours, AFramesBytesAreTheSameHoweverItIsAskedFor) {
   std::map<std::string, U> works;
   const std::vector<Bytes> all = drawn(scene, frames(0, n), Positions::Frames, &works);
   ASSERT_EQ(all.size(), x.size());
-  // Every frame of its own content has one record, under set 0; an equal one is under a further set, once for all who read it.
-  std::set<std::pair<double, int>> records;
+  // A record by what a frame shows and the set of its place, once for all who read it.
+  std::set<std::pair<double, std::int64_t>> records;
   for (std::int64_t f = 0; f < n; ++f) {
-    std::map<double, int> had{{x[std::size_t(f)], 1}};
-    records.insert({x[std::size_t(f)], 0});
-    for (const std::int32_t o : graph::kRecordOffsets) {
-      const double at = x[std::size_t(f + o >= 0 && f + o < n ? f + o : f)];
-      records.insert({at, had[at]++});
-    }
+    records.insert({x[std::size_t(f)], f % graph::kRecordSets});
+    for (const std::int32_t o : graph::kRecordOffsets)
+      records.insert({x[std::size_t(f + o >= 0 && f + o < n ? f + o : f)], (f + o + graph::kRecordSets) % graph::kRecordSets});
   }
   EXPECT_EQ(works[graph::kRecord], records.size()) << "each record is drawn once for all the frames that read it";
   EXPECT_EQ(works[kReader], U(n));
@@ -204,6 +211,112 @@ TEST_F(Neighbours, AStillViewUnderAMovingLabelHasItsRecordsOnce) {
   EXPECT_EQ(works[graph::kRecord], 5u);
   EXPECT_EQ(works[kReader], 9u);
   EXPECT_NE(all.front(), all.back()) << "the label moves";
+}
+
+// A view is drawn from its own rays alone, in a frame that shares its light and in one that has none to share.
+TEST_F(Neighbours, AViewInAFrameIsDrawnByItself) {
+  eval::test::Package p;
+  p.t().root = p.frames(9);
+  const auto first = U(p.pkg->composition->nodes.size());
+  under_a_lamp(p);
+  p.pkg->composition->camera = first;
+  p.tween(p.mesh(0), P::Translation, p.t().root, constant({-1, 0, 0}), constant({1, 0, 0}));
+  schema::ViewT v;
+  v.camera = p.camera();
+  p.base(v.camera, P::Translation, constant({1, 0, 6}));
+  const U inset = p.path(0, eval::test::unit_square());
+  p.base(inset, P::Translation, constant({2, 1, 0}));
+  p.base(inset, P::FillOpacity, constant({1}));
+  p.paint_with(inset, true, p.video_paint(p.view(std::move(v))), schema::PaintUnit::Box);
+  const Scene shown = opened(p);
+  ASSERT_TRUE(shown);
+  Parts parts;
+  parts.overlay = "coverage2d.front", parts.layers = true;  // which shows pictures
+  draw_by(parts);
+  std::map<std::string, U> works;
+  const auto all = drawn(shown, frames(0, 9), Positions::Frames, &works);
+  ASSERT_EQ(all.size(), 9u);
+  EXPECT_EQ(works[kReader], 18u) << "the frame's and the view's";
+  for (const std::int64_t f : {0, 4, 8}) EXPECT_EQ(drawn(shown, {f}).at(0), all[std::size_t(f)]) << f;
+}
+
+/// A wall in 3D that shows another scene in motion as its colour, from frame `from` to `to` of 9: what a frame's record sees is made
+/// from a picture of that frame's own. It turns, or a frame that doesn't show it would be the one before.
+Scene with_wall(int from, int to) {
+  eval::test::Package seen;
+  seen.t().root = seen.frames(9);
+  under_a_lamp(seen);
+  seen.tween(seen.mesh(0), P::Translation, seen.t().root, constant({-1, 0, 0}), constant({1, 0, 0}));
+  const Scene other = opened(seen);
+  if (!other) return nullptr;
+  eval::test::Package p;
+  std::vector<U> each;
+  for (int f = 0; f < 9; ++f) each.push_back(p.frames(1));
+  p.t().root = p.seq(each);
+  under_a_lamp(p);
+  p.tween(p.mesh(0), P::Translation, p.t().root, constant({-1.5, 0, 0}), constant({-.5, 0, 0}));
+  const auto& bytes = other->container().file;
+  schema::ViewT v;
+  v.shot = std::make_unique<schema::ResourceRef>(p.ref({bytes.begin(), bytes.end()}));
+  v.size = std::make_unique<schema::Vec2>(8. * 16 / 9, 8);
+  flatbuffers::FlatBufferBuilder fb;
+  const std::vector<double> places{0, -.6, 0, 2, -.6, 0, 2, .6, 0, 0, .6, 0}, normals{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, uvs{0, 0, 1, 0, 1, 1, 0, 1};
+  const std::vector<U> at{0, 1, 2, 0, 2, 3};
+  fb.Finish(schema::CreateMeshDataDirect(fb, &places, &normals, &uvs, &at));
+  schema::MeshResourceT m;
+  m.data = std::make_unique<schema::ResourceRef>(p.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
+  const U wall = p.mesh(0);
+  schema::SurfaceT& surface = *p.pkg->composition->nodes[wall]->kind.AsSurface();
+  surface.source.Set(std::move(m));
+  p.base(wall, P::BaseColor, constant({1, 1, 1}));
+  for (int f = 0; f < 9; ++f) {
+    const auto shown = constant({f >= from && f < to ? 1. : 0.});
+    p.tween(wall, P::Visible, each[std::size_t(f)], shown, shown);
+  }
+  auto map = std::make_unique<schema::SurfaceMapT>();
+  map->kind = schema::SurfaceMapKind::Color;
+  map->paint = std::make_unique<schema::PaintUseT>();
+  const U view = p.view(std::move(v));
+  p.base(view, P::SampleTime, constant({0}));
+  p.tween(view, P::SampleTime, p.t().root, constant({0}), constant({.15}));
+  map->paint->node = p.video_paint(view);
+  surface.maps.push_back(std::move(map));
+  return opened(p);
+}
+
+TEST_F(Neighbours, AViewOnASurfaceIsSeenInTheFramesBesideItToo) {
+  for (const auto& [from, to] : {std::pair{0, 9}, {3, 5}}) {
+    SCOPED_TRACE(from);
+    const Scene scene = with_wall(from, to);
+    ASSERT_TRUE(scene);
+    std::map<std::string, U> works;
+    const auto all = drawn(scene, frames(0, 9), Positions::Frames, &works);
+    ASSERT_EQ(all.size(), 9u);
+    EXPECT_EQ(works["pictures.map"], U(to - from)) << "one of each frame's, for all that read it";
+    // Frames 2 and 5 show no wall and are told what their neighbours see of it.
+    for (const std::int64_t f : {0, 2, 3, 5, 8}) EXPECT_EQ(drawn(scene, {f}).at(0), all[std::size_t(f)]) << f;
+  }
+  // Such a frame under the one of another shot, whose own pictures come after those beside it.
+  const Scene one = with_wall(3, 5), two = with_wall(0, 9);
+  ASSERT_TRUE(one && two);
+  const auto shot = [&](const char* name, const Scene& scene) {
+    return Shot{.name = name, .duration = 9, .frames = {}, .keys = {}, .open = [scene] { return std::make_shared<SceneWorkers>(scene); }, .scene = {}};
+  };
+  {
+    graph::Registry r(*registry);
+    if (!registry->kind(loop::kMix)) loop::register_mix(r);
+    registry = r.freeze();
+    begin();
+  }
+  const auto a = drawn(one, {2}), b = drawn(two, {4});
+  const auto mixed = drawn([&](const auto& store) {
+    return std::make_shared<FilmSource>(std::vector{shot("one", one), shot("two", two)}, FilmSource::With{.registry = registry, .preset = preset, .store = store, .roots = roots},
+                                        std::vector{Passage{0, {{Mix::Frame{0, 2}, Mix::Frame{1, 4}, {}, 1, 2}}}});
+  });
+  ASSERT_EQ(mixed.size(), 1u);
+  int most = 0;  // the mean of both, as they are encoded
+  for (std::size_t k = 0; k < mixed[0].size(); ++k) most = std::max(most, std::abs(2 * int(mixed[0][k]) - int(a.at(0)[k]) - int(b.at(0)[k])));
+  EXPECT_LE(most, 2);
 }
 
 // Its cache name would say nothing of the frames beside it.
@@ -268,7 +381,7 @@ TEST_F(Neighbours, APassageShowsEachShotsFramesAsTheyAre) {
     graph::Registry r(*registry);
     if (!registry->kind(loop::kMix)) loop::register_mix(r);
     registry = r.freeze();
-    pipelines = begin_pipelines(*registry, *preset, *device);
+    begin();
   }
   const auto all = film(shots, {both});
   ASSERT_EQ(all.size(), 17u);

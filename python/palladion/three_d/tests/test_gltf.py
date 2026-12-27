@@ -150,7 +150,7 @@ def test_materials():
 
 def test_what_is_not_drawn_yet_is_said_by_name_and_left_out_when_asked():
     m = Maker()
-    shiny = m.add("materials", name="lacquer", extensions={"KHR_materials_clearcoat": {"clearcoatFactor": 1}})
+    shiny = m.add("materials", name="lacquer", extensions={"KHR_materials_transmission": {"transmissionFactor": 1}})
     wood = m.add("materials", name="wood", pbrMetallicRoughness={"baseColorTexture": {"index": 0}})
     m.add("textures", extensions={"KHR_texture_basisu": {"source": 0}})
     m.add("nodes", name="lid", mesh=m.triangle(material=shiny))
@@ -161,9 +161,9 @@ def test_what_is_not_drawn_yet_is_said_by_name_and_left_out_when_asked():
     m.add("nodes", name="wire", mesh=m.triangle(mode=1), extensions={"KHR_lights_punctual": {"light": 0}})
     m.add("animations", name="open", channels=[], samplers=[])
     found = read(m)
-    assert found.lacks == {"clearcoat": ["lacquer"], "KTX2 textures": ["wood"], "vertex colors": ["flag"], "lines": ["wire"]}
+    assert found.lacks == {"transmission": ["lacquer"], "KTX2 textures": ["wood"], "vertex colors": ["flag"], "lines": ["wire"]}
     assert found.left == {"cameras": ["base"], "lights": ["wire"]} and found.motions == ("open",)
-    assert not read(m, without=("clearcoat", "KTX2 textures", "vertex colors", "lines")).lacks
+    assert not read(m, without=("transmission", "KTX2 textures", "vertex colors", "lines")).lacks
 
 
 def test_a_materials_images_come_with_their_places_and_the_meshs_coordinates():
@@ -210,6 +210,22 @@ def test_a_materials_images_come_with_their_places_and_the_meshs_coordinates():
     m.doc["materials"][0]["alphaCutoff"] = .9  # over all that the image can have: nothing of it is left
     material = read(m).parts[0].pieces[0].material
     assert material.cut == 0 and material.opacity == 0
+
+
+def test_a_white_gloss_is_read_and_one_of_a_colour_is_said():
+    m = Maker()
+    m.add("images", bufferView=m.view(png(np.full((2, 2, 4), 99, np.uint8))), mimeType="image/png")
+    m.add("textures", source=0)
+    dull = m.add("materials", name="earth", extensions={"KHR_materials_specular": {"specularFactor": .25, "specularTexture": {"index": 0}}})
+    gold = m.add("materials", name="shell", extensions={"KHR_materials_specular": {"specularColorFactor": [1, .5, 0]}})
+    for material in (dull, gold):
+        mesh = m.triangle(normals=[(0, 0, 1)] * 3, material=material)
+        m.doc["meshes"][mesh]["primitives"][0]["attributes"]["TEXCOORD_0"] = m.rows([(0, 0), (1, 0), (0, 1)])
+        m.add("nodes", mesh=mesh)
+    found = read(m)
+    a, b = (p.pieces[0].material for p in found.parts)
+    assert a.specular == .25 and [i.kind for i in a.images] == ["specular"] and b.specular == 1 and not b.images
+    assert found.lacks == {"specular": ["shell"]}
 
 
 def test_without_its_images_a_material_has_no_metal_and_no_light_they_would_say_how_much():
@@ -401,3 +417,33 @@ def test_a_mutated_file_is_read_or_refused_in_words():
         except gltf.GltfError:
             pass
     assert 100 < good < 2900 and time.perf_counter() - start < 60
+
+
+def test_a_coat_a_sheen_and_a_gloss_drawn_out_come_with_a_material():
+    m = Maker()
+    grey, colour = np.zeros((2, 2, 4), np.uint8) + np.uint8([90, 60, 30, 40]), np.zeros((2, 2, 4), np.uint8) + np.uint8([200, 100, 50, 128])
+    for p in (grey, colour):
+        m.add("textures", source=m.add("images", bufferView=m.view(png(p)), mimeType="image/png"))
+    looks = [{"KHR_materials_clearcoat": {"clearcoatFactor": .5, "clearcoatRoughnessFactor": .2, "clearcoatTexture": {"index": 0},
+                                          "clearcoatNormalTexture": {"index": 1, "scale": .5}}},
+             {"KHR_materials_sheen": {"sheenColorFactor": [.1, .2, .3], "sheenRoughnessFactor": .4, "sheenColorTexture": {"index": 1},
+                                      "sheenRoughnessTexture": {"index": 1}}},
+             {"KHR_materials_anisotropy": {"anisotropyStrength": .6, "anisotropyRotation": 1, "anisotropyTexture": {"index": 0}}},
+             {"KHR_materials_anisotropy": {"anisotropyStrength": .6}}]
+    for look in looks:
+        mesh = m.triangle(material=m.add("materials", extensions=look))
+        m.doc["meshes"][mesh]["primitives"][0]["attributes"]["TEXCOORD_0"] = m.rows([(0, 0), (1, 0), (0, 1)])
+        m.add("nodes", mesh=mesh)
+    bare = m.triangle(material=m.add("materials", extensions=looks[3]))
+    m.add("nodes", mesh=bare)
+    found = read(m)
+    coat, cloth, metal, plain, lone = (p.pieces[0] for p in found.parts)
+    assert not found.lacks
+    assert dict(coat.material.over) == {"coat": .5, "coat_roughness": .2}
+    assert [(i.kind, i.strength) for i in coat.material.images] == [("coat", 1.0), ("coat_normal", .5)]
+    assert (coat.material.images[0].pixels == [90, 255, 255, 255]).all()  # its roughness has no image
+    assert dict(cloth.material.over) == {"sheen": (.1, .2, .3), "sheen_roughness": .4}
+    assert [i.kind for i in cloth.material.images] == ["sheen"] and (cloth.material.images[0].pixels == colour).all()
+    assert dict(metal.material.over) == {"anisotropy": .6, "anisotropy_turn": 1} and [i.kind for i in metal.material.images] == ["anisotropy"]
+    assert plain.material.uv_sets == (0,) and plain.skin[0] is not None and dict(plain.material.over)["anisotropy"] == .6
+    assert not lone.material.over  # nothing says which way

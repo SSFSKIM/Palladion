@@ -208,15 +208,15 @@ A move above many draws would rewrite every record under it (155 ms a step for a
 | E2 | a paint step: its parent's `visible`, `opacity`, `stroke_scale` | The first two stay exact everywhere. A stale stroke scale has E1's closure. |
 | E3 | a parametric curve's sampling tolerance, and the geometry memo's key for it | Static: every parametric curve is a read node. |
 | E4 | the world bounds a geometry step, or a memo's hit, writes | Written. Only E5 reads them, and E5 does not exist under `G`. |
-| E5 | a declared `World`, `AnchorBox` or `PointsBox` read in the world's frame | None of `G` or a node under it: validation refuses one that is not framed at `G` or below, and `carry.cpp` checks it again at open, with box reads of `G`'s ancestors. |
+| E5 | a declared `World`, `AnchorBox` or `PointsBox` read in the world's frame | None of `G` or a node under it: validation refuses one that is not framed at `G` or below, and `carry.cpp` checks it again at open, with box reads of `G`'s ancestors. What a Copies of 2D nodes draws counts in such a box, each copy from the Copies' own world (`read_box`). |
 | E6 | a warp's capture | Reads locals under `G`, no world. |
 | W1 | `K5.d`'s cheap test (`keeps_plain`) | The switch's bound (below); the exact world only where the bound does not decide. |
 | W2 | a draw past the switch (`decide_rebase`, `rebased_affine`, `stroke_reach`) | On demand. |
-| W3 | a draw in view written own (out of range, or a weld placed apart) | On demand. |
+| W3 | a draw in view written own (out of range, or a weld placed apart), and a Copies of 2D nodes whose map is out of range (`Writer::shape`) | On demand. |
 | W4 | a clipped curve's cut, its memos' keys, the weld's test | Static: every clipped curve is a read node. |
 | W5 | a lattice: its anchor, its lines, its memo's key | Static: every lattice is a read node. |
 | W6 | the unresolved gate: the stroke width of a path that is not complete | On demand, at each step such a node would be drawn, whether or not it has a record. |
-| W7 | the width of a direct or own stroke | On W2's and W3's paths only. |
+| W7 | the width of a direct or own stroke, a copied node's among them | On W2's and W3's paths only. |
 | W8 | the header | `G` and the nodes above it are evaluated and owned whenever they vary. |
 | W9 | the camera, a Tier 1 surface, a card's root, a light | Never under `G`. |
 | W10 | the self-check's comparisons with the full evaluation | Exempt: exactly the three fields of a node that is no read node. |
@@ -262,6 +262,7 @@ A `Draw3` held its matrix relative to the camera's place, so a moving camera cha
   - Where the changes are too many to follow, or presence is off, the frame writes the part itself. That costs time and changes nothing else.
 - **Who holds a run.** The generation keeps each part's last stretch (`Shared3`): the first worker that needs it makes it and the others wait. A worker keeps the last it had of each part behind a count of its own, so a frame that has the same stretch as the worker's last one writes no line another worker writes (`D7`). A frame's own run is in its block.
   - A worker that jumps between two stretches of a part makes the run again each time, at the price of a frame's own; one stretch a part is what is kept.
+- **What the moving camera decides stays out of a shared run.** A thing that shuts a space in (`Surface.closed`) is drawn from both sides while the camera is in it. A frame asks that of the shared run's closed draws once its steps are taken, by the boxes round them, and only where one holds the camera shows a copy of the run with those draws changed (`Writer::seen_run3`). The generation and each worker keep the last copy, so a film inside a ball round everything makes one.
 - **`Run3` says what a reader would otherwise walk the draws for** (its counts, meshes, whether one casts, is lit, is display-referred, is a formula, is coloured by value, its steps, its reach). `reach` lets the frame's check for finite matrices pass a whole run by one comparison.
 - **A frame's own draws are hashed side by side** (`path_hasher.h`), as its paths are: a draw's preimage is whole 64-byte blocks, so the many-input routine takes all of it.
 - **Refused:** a moving object as a run of its own (16,000 runs of one draw where still and moving ones alternate, each with a hash, an owner and a place in the reader's loop); the runs' hashes in the frame's hash, though simpler (an edit that moves a border would re-key every frame that shows its objects); `L2` over the draws, whose groups are by position (all 16,000 hashes read in every frame, or kept from the frame before).

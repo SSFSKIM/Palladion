@@ -16,6 +16,10 @@ from urllib.parse import unquote
 
 import numpy as np
 
+from palladion.core.bodies import Skin
+from palladion.core.meshes import BoundsBody
+from palladion.core.nodes import LEANING
+
 MOST = 1 << 27  # numbers in one table that the file does not hold itself (an accessor of zeros, copies of a part)
 DEEP = 200  # parts within parts
 _TYPES = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
@@ -23,6 +27,8 @@ _WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 _POINTS, _LINES, _LOOP, _STRIP, _TRIANGLES, _TRIANGLE_STRIP, _FAN = range(7)
 
 # Of a material's extensions: the number (or colour) that says how much of it there is, and the value at which there is none.
+# Those of _DRAWN are.
+_DRAWN = ("clearcoat", "sheen", "anisotropy")
 _LAYERS = {"clearcoat": ("clearcoatFactor", 0.0, 0.0), "transmission": ("transmissionFactor", 0.0, 0.0),
            "volume": ("thicknessFactor", 0.0, 0.0), "sheen": ("sheenColorFactor", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
            "iridescence": ("iridescenceFactor", 0.0, 0.0), "anisotropy": ("anisotropyStrength", 0.0, 0.0),
@@ -64,15 +70,20 @@ class Material(NamedTuple):
     cut: float = 0.0  # the alpha of the colour's image under which it has holes
     strength: float = 1.0  # of `emission`
     unlit: bool = False  # its colour as it is, whatever light there is, and no light of its own
+    specular: float = 1.0
+    over: tuple = ()  # what lies over it: a surface's words (images.OVER) and their numbers
 
 
 class Piece(NamedTuple):
     """A mesh of one material: positions, three corners a triangle, a normal a position or none, each flat; and what its
-    images lie by, `(uvs, uvs2, tangents)`, each flat or None."""
+    images lie by, `(uvs, uvs2, tangents)`, each flat or None. `body` is asked where something cuts it open: whether it bounds
+    a body; `together`, what it and the others of its mesh bound together."""
 
     mesh: tuple
     material: Material
+    body: BoundsBody
     skin: tuple = (None, None, None)
+    together: Skin | None = None
 
 
 class Part(NamedTuple):
@@ -130,6 +141,7 @@ class _File:
         self._buffers: dict = {}
         self._images: dict = {}
         self._meshes: dict = {}
+        self._together: dict = {}  # of the meshes that one of the file's is drawn by: what they bound together
         self._materials: dict = {}
         self.skinned: list = []  # (a node with a mesh on a skeleton, its joints)
         asset = self._at(self.doc, "asset", dict, "asset")
@@ -539,12 +551,24 @@ class _File:
             if any(k.startswith("COLOR_") for k in given):
                 self._lacks("vertex colors", called)
             material = self._material(p.get("material"), at)
-            leans = any(image.kind == "normal" for image in material.images)
+            leans = any(image.kind in LEANING for image in material.images)
+            if "anisotropy" in dict(material.over) and not leans:  # by its tangents, or by those of its first u and v
+                leans = True
+                if not material.uv_sets and "TANGENT" not in given:
+                    if "TEXCOORD_0" in given:
+                        material = material._replace(uv_sets=(0,))
+                    else:  # there is no way in which it could be drawn out
+                        material, leans = material._replace(over=tuple(o for o in material.over if not o[0].startswith("anisotropy"))), False
             key = (m, k, i if skin is not None else None, json.dumps(weights), material.uv_sets, leans)
             if key not in self._meshes:
                 self._meshes[key] = self._mesh(p, given, mode, at, weights, skin, i, called, material.uv_sets, leans)
+                if self._meshes[key] is not None:
+                    self._meshes[key] = *self._meshes[key], BoundsBody(self._meshes[key][0])
             if (found := self._meshes[key]) is not None:
-                out.append(Piece(found[0], material, found[1]))
+                out.append(Piece(found[0], material, found[2], found[1]))
+        if len(out) > 1:
+            together = self._together.setdefault(tuple(id(p.mesh) for p in out), Skin())
+            out = [p._replace(together=together) for p in out]
         return tuple(out)
 
     def _lacks(self, what: str, where: str) -> None:
@@ -691,7 +715,7 @@ class _File:
         mode = m.get("alphaMode", "OPAQUE")
         if mode not in ("OPAQUE", "MASK", "BLEND"):
             raise GltfError(f"{at}.alphaMode is {str(mode)[:20]!r}")
-        images, uv_sets = [], []
+        images, uv_sets, gloss, over = [], [], 1.0, {}
         bare = "textures" in self.without
         for holder, slot, kind in ((pbr, "baseColorTexture", "color"), (pbr, "metallicRoughnessTexture", "metal_rough"),
                                    (m, "normalTexture", "normal"), (m, "occlusionTexture", "occlusion"),
@@ -709,12 +733,18 @@ class _File:
                 amount, given, none = _LAYERS[kind]
                 found = (self._numbers(ext[x], amount, 3, given, at) if isinstance(given, tuple)
                          else self._number(ext[x], amount, given, at))
-                if found != none:
+                if found != none and kind in _DRAWN and kind not in self.without:
+                    getattr(self, f"_{kind}")(ext[x], found, over, images, None if bare else uv_sets, f"{at}.extensions.{x}", called)
+                elif found != none:
                     self._lacks(kind.replace("_", " "), called)
-            elif kind == "specular":
-                if (self._number(ext[x], "specularFactor", 1.0, at), self._numbers(ext[x], "specularColorFactor", 3, (1, 1, 1), at)
-                        ) != (1.0, (1.0, 1.0, 1.0)) or any(k.endswith("Texture") for k in ext[x]):
+            elif kind == "specular":  # a white gloss; one of a colour isn't drawn yet
+                if self._numbers(ext[x], "specularColorFactor", 3, (1, 1, 1), at) != (1.0, 1.0, 1.0) or "specularColorTexture" in ext[x]:
                     self._lacks("specular", called)
+                gloss = max(self._number(ext[x], "specularFactor", 1.0, at), 0.0)
+                if not bare and "specularTexture" in ext[x]:
+                    image = self._image(self._dict(ext[x], "specularTexture", at), "specular", f"{at}.specularTexture", uv_sets, called)
+                    if image is not None:
+                        images.append(image)
             elif kind == "unlit":
                 unlit = "unlit materials" not in self.without
             elif kind == "pbrSpecularGlossiness":
@@ -740,9 +770,43 @@ class _File:
                        held(self._number(pbr, "roughnessFactor", 1.0, at)),
                        (0.0, 0.0, 0.0) if unlit else tuple(max(0.0, c) for c in light),
                        m.get("doubleSided") is True, tuple(i for i in images if not (unlit and i.kind == "emission")), tuple(uv_sets), cut,
-                       max(0.0, strength), unlit)
+                       max(0.0, strength), unlit, gloss, tuple(over.items()))
         self._materials[key] = out
         return out
+
+    def _said(self, x: dict, slots, kind: str, uv_sets, at: str, called: str) -> list:
+        """The image that says `kind`, by the textures of the extension `x`: `slots` names each and which of its channels it is
+        read for, and what no texture says stays at 1. None where the file has none or it can't be brought."""
+        found = [] if uv_sets is None else [
+            (image, part) for slot, part in slots
+            if slot in x and (image := self._image(self._dict(x, slot, at), kind, f"{at}.{slot}", uv_sets, called)) is not None]
+        if not found:
+            return []
+        first = found[0][0]
+        if any(i.pixels.shape != first.pixels.shape or i[2:] != first[2:] for i, _ in found):
+            self._lacks({"coat": "clearcoat"}.get(kind, kind), called)  # two that lie apart
+            return []
+        if len(found) == len(slots) and all(i.pixels is first.pixels for i, _ in found) and sum(len(p) for _, p in slots) == 4:
+            return [first]
+        pixels = np.full_like(first.pixels, 255)
+        for i, part in found:
+            pixels[..., part] = i.pixels[..., part]
+        return [first._replace(pixels=pixels)]
+
+    def _clearcoat(self, x: dict, amount: float, over: dict, images: list, uv_sets, at: str, called: str) -> None:
+        over |= {"coat": amount, "coat_roughness": self._number(x, "clearcoatRoughnessFactor", 0.0, at)}
+        images += self._said(x, (("clearcoatTexture", [0]), ("clearcoatRoughnessTexture", [1])), "coat", uv_sets, at, called)
+        if uv_sets is not None and "clearcoatNormalTexture" in x:
+            image = self._image(self._dict(x, "clearcoatNormalTexture", at), "coat_normal", f"{at}.clearcoatNormalTexture", uv_sets, called)
+            images += [] if image is None else [image]
+
+    def _sheen(self, x: dict, color: tuple, over: dict, images: list, uv_sets, at: str, called: str) -> None:
+        over |= {"sheen": color, "sheen_roughness": self._number(x, "sheenRoughnessFactor", 0.0, at)}
+        images += self._said(x, (("sheenColorTexture", [0, 1, 2]), ("sheenRoughnessTexture", [3])), "sheen", uv_sets, at, called)
+
+    def _anisotropy(self, x: dict, amount: float, over: dict, images: list, uv_sets, at: str, called: str) -> None:
+        over |= {"anisotropy": amount, "anisotropy_turn": self._number(x, "anisotropyRotation", 0.0, at)}
+        images += self._said(x, (("anisotropyTexture", [0, 1, 2]),), "anisotropy", uv_sets, at, called)
 
     def _image(self, use: dict, kind: str, at: str, uv_sets: list, called: str) -> Image | None:
         """What a material's texture puts on it; None for one that is not read, which `lacks` then names."""
@@ -774,12 +838,12 @@ class _File:
         wrap = tuple(wraps.get(k.get(name, 10497)) for name in ("wrapS", "wrapT"))
         if None in wrap:
             raise GltfError(f"{at}: its sampler repeats in a way glTF does not have")
-        strength = self._number(use, {"normal": "scale", "occlusion": "strength"}.get(kind, "none"), 1.0, at)
-        if kind == "normal" and strength < 0 or kind == "occlusion" and not 0 <= strength <= 1:
+        strength = self._number(use, {"normal": "scale", "coat_normal": "scale", "occlusion": "strength"}.get(kind, "none"), 1.0, at)
+        if kind in ("normal", "coat_normal") and strength < 0 or kind == "occlusion" and not 0 <= strength <= 1:
             raise GltfError(f"{at} has a strength of {strength:g}")
         return Image(kind, self._pixels(source, at), uv_sets.index(number),
                      tuple(float(v) for v in (back[0, 0], back[1, 0], back[0, 1], back[1, 1], back[0, 2], back[1, 2])),
-                     wrap, k.get("magFilter") == 9728, strength if kind in ("normal", "occlusion") else 1.0)
+                     wrap, k.get("magFilter") == 9728, strength if kind in ("normal", "coat_normal", "occlusion") else 1.0)
 
     def _pixels(self, i, where: str) -> np.ndarray:
         from palladion.shader.source import decoded

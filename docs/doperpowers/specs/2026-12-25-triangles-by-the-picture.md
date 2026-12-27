@@ -1,6 +1,6 @@
 # Triangles by the picture
 
-Step 7a.3 of the [3D picture's design](2026-12-24-c12-3d-picture-design.md); row 5 of [dense shapes](../ledgers/2026-12-25-dense-shapes.md). By `gpu-driven-rendering`, 2026-12-25. Status: **tried outside the engine and changed by it ([the trial](../ledgers/2026-12-25-triangles-by-the-picture-trial.md), where the figures are); nothing built.** First user: `C5-water`'s open sea.
+Step 7a.3 of the [3D picture's design](2026-12-24-c12-3d-picture-design.md); row 5 of [dense shapes](../ledgers/2026-12-25-dense-shapes.md). By `gpu-driven-rendering`, 2026-12-25. Status: **tried outside the engine and changed by it ([the trial](../ledgers/2026-12-25-triangles-by-the-picture-trial.md), where the figures are). Step 1, the moved hit, is built and stays; the rest is not.** First user: `C5-water`'s open sea.
 
 ## What it is for
 
@@ -34,6 +34,14 @@ A pixel's triangle says roughly where on the surface it looks. From there **the 
 **What it asks of whoever answers for a place:** the place and both slopes at any (u, v), and that the slopes are those of the shape that is meant. A formula that reads samples with straight lines between them is flat between two samples, and its slope would show every facet. Such a surface keeps its corner normals until its samples are read by a smooth rule.
 
 **It stays in the engine if** its time on the storm's stand-in is under what fewer triangles save (*estimates:* 4 to 6 ms at 1080p for two steps; some 10 ms saved at today's two moments, but only 5 or 6 at one); if no picture gets worse beside the present one, at crests, seams, poles and where bodies touch; and if pixels without such a surface pay nothing.
+
+**As built** (2026-12-26; figures in [the trial's ledger](../ledgers/2026-12-25-triangles-by-the-picture-trial.md#in-the-engine)). It stays: the storm on half its rows and columns costs 10.2 ms at 1080p where the full grid cost 13.8 without it, with less error and no more flicker; at 2160p that takes a quarter of the grid (23.6 for 25.7). Two passes in `engine.surfaces` (`cpp/render/view3d/src/formula_hits.h`, `shaders/view3d/surface_place.slang`), of nodes with formulas alone. Where it differs from the page above:
+- *A step is taken only where the last answer misses by over a sixteenth of a pixel,* so fine grids mostly ask once.
+- *The hit may move by its triangle's longest edge* where that is over a hundredth of the distance, or very coarse shapes keep dark ellipses.
+- *Where the surface turns by over two degrees inside a pixel,* the normal is the mean of three: one normal flickers more than today's mean of the samples there.
+- *Rays start at the drawn point,* lifted by an eighth of what the triangle's normals say it is bent, of a tenth of a pixel to one: starting at the outer of the two points bettered no picture, and costs a stored depth.
+- *Whoever answers for a place* fills `ISurfacePlace` (place and both slopes at (u, v), at a moment); `samePointAt` is the same point at another moment.
+- *Not moved:* transparent surfaces, views that the raster shades itself, and formulas past a stated work, of which the interpreter's is low (the storm's 24 waves would take a preview 40 ms). A master compiles a kernel for each formula.
 
 ## Part two: triangles by the picture
 
@@ -106,7 +114,7 @@ Points with place and normal, and indices, as today ([posed points](2026-12-25-s
 
 | | What | What it must show |
 |---|---|---|
-| 1 | **The moved hit,** for formula surfaces with the grids they have, in the one view | the conditions at the end of part one; the storm's formula with half its rows and columns no worse than today's in full |
+| 1 *(built, but in the views as they are)* | **The moved hit,** for formula surfaces with the grids they have, in the one view | the conditions at the end of part one; the storm's formula with half its rows and columns no worse than today's in full |
 | 2 | **The bound,** in the evaluator beside its ranges, for every operation, and through a chain. Of use at once: the build says where a stated grid is too coarse for its camera, and by how much | no error above it on the trial's surfaces but for the stretch of a slid triangle (1.4 times at worst); its time for 4,225 tiles (compiled, 1 to 2 ms of one core; above half a millisecond a frame it takes only the widths it needs, more workers, or the card) |
 | 3 | **Table, patches, slide,** bounded and closed ranges: `resolution="auto"` in the core. `C5-water`'s sheet and three films' surfaces as scenes | the trial's errors and counts; no crack to the bit; a flight, a zoom and a morph beside the exact surface |
 | 4 | **Large ranges:** whole numbers for u and v, what lies outside the picture, speeds, stretches of a shot, the choice of an even grid | the sea to the horizon; a stretch's change that nobody sees |

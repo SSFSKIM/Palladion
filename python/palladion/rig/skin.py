@@ -70,6 +70,10 @@ class Between:
         u = np.clip((np.asarray(points, dtype=float).reshape(-1, 2) - self.a) @ self.way, 0, 1)
         return u * u * (3 - 2 * u), (6 * u * (1 - u))[:, None] * self.way
 
+    def over(self, points) -> np.ndarray:
+        """How far up places lie where the two come to lie over one another: what goes by the first over the second, a head over its neck."""
+        return 1 - self._share(points)[0]
+
     def weights(self, points) -> np.ndarray:
         w, _ = self._share(points)
         return np.c_[(1 - w)[:, None] * self.first.weights(points), w[:, None] * self.second.weights(points)]
@@ -123,6 +127,11 @@ class Added:
     def moved(self, first, second) -> np.ndarray:
         return np.concatenate([_moved(self.first, first), _moved(self.second, second)])
 
+    @property
+    def crossing(self):
+        """As a chain has it (`chain.Chain.crossing`), None where the first of them has none."""
+        return getattr(self.first, "crossing", None)
+
     def weights(self, points) -> np.ndarray:
         return np.c_[self.first.weights(points), self.second.weights(points)]
 
@@ -160,6 +169,22 @@ class Later:
     def slopes(self, points) -> np.ndarray:
         (s, d), w, k = self._shares(points), self.way.weights(points), self.way.slopes(points)
         return np.concatenate([k, k * s[:, None, None] + d[:, :, None] * w[:, None]], axis=2)
+
+
+class Together:
+    """Several ways of bending at once as one, by all of their values."""
+
+    def __init__(self, ways: Sequence):
+        self.ways = tuple(ways)
+
+    def __len__(self) -> int:
+        return sum(map(len, self.ways))
+
+    def weights(self, points) -> np.ndarray:
+        return np.concatenate([w.weights(points) for w in self.ways], axis=1)
+
+    def slopes(self, points) -> np.ndarray:
+        return np.concatenate([w.slopes(points) for w in self.ways], axis=2)
 
 
 def _moves(way, pose, m):

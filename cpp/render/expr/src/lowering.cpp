@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "palladion/eval/expr_ops.h"
+#include "palladion/render/expr/tape.h"
 
 namespace palladion::render::expr {
 
@@ -40,15 +41,15 @@ constexpr LowerRow kRows[] = {
     {ExprOp::Pow, "Pow", op_tape(ExprOp::Pow), F::Composite, GlslPow, "fast::pow",
      "pow(|a|, b) with C's cases: b = 0 or a = 1 gives 1, a = 0 by the sign of b, a < 0 needs an integer b "
      "(sign by its parity) and is NaN otherwise"},
-    {ExprOp::Sin, "Sin", op_tape(ExprOp::Sin), F::Glsl, GlslSin, "fast::sin", ""},
+    {ExprOp::Sin, "Sin", op_tape(ExprOp::Sin), F::Glsl, GlslSin, "fast::sin", "a - a^3 / 6 where |a| < 2^-5 and Lowered::divided"},
     {ExprOp::Cos, "Cos", op_tape(ExprOp::Cos), F::Glsl, GlslCos, "fast::cos", ""},
-    {ExprOp::Tan, "Tan", op_tape(ExprOp::Tan), F::Glsl, GlslTan, "fast::tan", ""},
+    {ExprOp::Tan, "Tan", op_tape(ExprOp::Tan), F::Glsl, GlslTan, "fast::tan", "a + a^3 / 3 where |a| < 2^-5 and Lowered::divided"},
     {ExprOp::Asin, "Asin", op_tape(ExprOp::Asin), F::Glsl, GlslAsin, "fast::asin", ""},
     {ExprOp::Acos, "Acos", op_tape(ExprOp::Acos), F::Glsl, GlslAcos, "fast::acos", ""},
     {ExprOp::Atan, "Atan", op_tape(ExprOp::Atan), F::Glsl, GlslAtan, "fast::atan", ""},
     {ExprOp::Atan2, "Atan2", op_tape(ExprOp::Atan2), F::Composite, GlslAtan2, "fast::atan2",
      "atan2(a, b), with the origin, where GLSL leaves it undefined, as C's +-0 or +-pi by the signs"},
-    {ExprOp::Sinh, "Sinh", op_tape(ExprOp::Sinh), F::Glsl, GlslSinh, "fast::sinh", ""},
+    {ExprOp::Sinh, "Sinh", op_tape(ExprOp::Sinh), F::Glsl, GlslSinh, "fast::sinh", "a + a^3 / 6 where |a| < 2^-5 and Lowered::divided"},
     {ExprOp::Cosh, "Cosh", op_tape(ExprOp::Cosh), F::Glsl, GlslCosh, "fast::cosh", ""},
     {ExprOp::Tanh, "Tanh", op_tape(ExprOp::Tanh), F::Glsl, GlslTanh, "fast::tanh", ""},
     {ExprOp::Exp, "Exp", op_tape(ExprOp::Exp), F::Glsl, GlslExp, "fast::exp", ""},
@@ -94,7 +95,17 @@ constexpr LowerRow kRows[] = {
      "a value of a table of rows: a load where a column is worked out for every row (lower_rows, rows.h); validation refuses "
      "it in a parametric surface, and lower() in any graph it is given"},
     {ExprOp::Field, "Field", T::None, F::CpuOnly, 0, "none",
-     "a field at a place: a kernel gets it as a leaf where the place is one for the whole surface, and any other is refused"},
+     "a field at a place: a kernel gets it as a leaf where the place is one for the whole surface, and any other as Fetch and Held"},
+    {ExprOp::ScaleColor, "ScaleColor", T::None, F::CpuOnly, 0, "none",
+     "the colour of a value on a scale: written out in other operations before a row's kernel is lowered (eval/scales.h "
+     "without_scales); a surface gets it as a leaf where the value is one for all of it, and any other is refused"},
+    {ExprOp::Random, "Random", op_tape(ExprOp::Random), F::Composite, 0, "floor, ^, *, +, >>, float",
+     "the bits of the shader module's random(index, 0, int3(a, b, c)), each operand n = floor(x + 0.5) taken modulo 2^32 (|n| less "
+     "its whole part of 2^32, negated as a uint below 0), 0 for one that is absent; NaN where one is not finite. No tangent. The "
+     "tape has the seed's halves above the registers of a and b"},
+    {eval::kFetch, "Fetch", T::None, F::Composite, 0, "read",
+     "a component of a texel of one of the surface's textures; by the emitted kernels of the frame's graph alone"},
+    {eval::kHeld, "Held", T::None, F::Composite, 0, "x", "the number itself, without its tangent"},
 };
 
 }  // namespace
@@ -113,6 +124,7 @@ namespace {
 /// Which tangents an op's result may carry, given its operands' (`t` of an operand).
 template <class F>
 std::uint8_t node_tangents(const eval::ExprNode& n, F t) {
+  if (n.op == eval::kFetch || n.op == eval::kHeld) return 0;
   switch (n.op) {
     case ExprOp::Const:
     case ExprOp::Time:
@@ -126,6 +138,7 @@ std::uint8_t node_tangents(const eval::ExprNode& n, F t) {
     case ExprOp::Not:
     case ExprOp::And:
     case ExprOp::Or:
+    case ExprOp::Random:
       return 0;
     case ExprOp::Param:
       return static_cast<std::uint8_t>(1u << n.index);
@@ -266,11 +279,13 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
     for (std::uint32_t o : nodes[x].operands()) stack.push_back(o);
   }
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (a.live[i] && (nodes[i].op == (rows ? ExprOp::Sampled : ExprOp::Column) || nodes[i].op == ExprOp::Field)) {
+    if (a.live[i] && (nodes[i].op == (rows ? ExprOp::Sampled : ExprOp::Column) || nodes[i].op == ExprOp::Field || nodes[i].op == ExprOp::ScaleColor)) {
       error = "expression node " + std::to_string(i) + " is a " + std::string(eval::op_row(nodes[i].op).name) +
               " node, which only the CPU evaluates" + (rows ? " for the rows of a table" : "");
       return std::nullopt;
     }
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (a.live[i] && nodes[i].op == eval::kFetch) out.textures = std::max(out.textures, nodes[i].index / 4 + 1);
   out.column_of.assign(nodes.size(), kNone);
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     if (!a.live[i] || nodes[i].op != ExprOp::Sampled) continue;
@@ -379,6 +394,18 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
   }
   for (std::uint32_t k = 0; k < outputs.size(); ++k) operand(kNone, k, outputs[k]);
   out.structure = ir::blake3(b);
+  out.divided = divided_again(out);
+  // Of the graph's order and the lightest, the one whose tape needs fewer registers: `held` counts a formula's numbers, and not
+  // where they lie, so a formula that the interpreter can draw in one of the two is drawn.
+  const auto put = [&](std::vector<std::vector<std::uint32_t>>& order) {
+    for (std::uint32_t s = 0; s < out.scopes.size(); ++s) out.scopes[s].nodes.swap(order[s]);
+  };
+  std::vector<std::vector<std::uint32_t>> order;
+  for (std::uint32_t s = 0; s < out.scopes.size(); ++s) order.push_back(lightest_order(out, s));
+  const bool taped = !rows && !out.textures;
+  const std::uint32_t own = taped ? tape_registers(out) : 0;
+  put(order);
+  if (taped && tape_registers(out) > own) put(order);
   return out;
 }
 
@@ -389,6 +416,14 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
 
 std::optional<Lowered> lower_rows(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::string& error) {
   return lowered(graph, outputs, 0, true, error);
+}
+
+bool slopes_are_meant(const Lowered& l) {
+  if (l.textures) return false;
+  for (std::uint32_t s = 0; s < l.scopes.size(); ++s)
+    for (const std::uint32_t x : l.scopes[s].nodes)
+      if (l.graph.nodes[x].op == ExprOp::Sampled && l.tangents_of(s, l.graph.nodes[x].a)) return false;
+  return true;
 }
 
 }  // namespace palladion::render::expr

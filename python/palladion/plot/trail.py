@@ -100,7 +100,7 @@ class TracedPath(VMobject):
     about its own centre counts a line that dissolves as its point alone.
 
     The line has no points in Python. Read its box with `.live`; fade it, restyle it, move
-    it. `Uncreate`, a morph (`Transform`) and a warp of it are refused, naming what to write."""
+    it. `Uncreate`, a change of its shape (`Transform`) and a warp of it are refused, naming what to write."""
 
     def __init__(self, traced_point_func, stroke_width=2, stroke_color=None, dissipating_time: float | None = None,
                  *, stroke_opacity=None, color=None, cap_style=None, joint_type=None, z_index=0, key: str | None = None):

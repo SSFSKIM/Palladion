@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <deque>
+#include <numbers>
 #include <random>
 #include <set>
 #include <string>
@@ -47,10 +48,33 @@ inline Wide judge_blend(uint32_t mode, const Wide& d, const Wide& s) {
     r[3] = d[3];
     return r;
   }
+  if (mode == BLEND_PLUS_LIGHTER) {
+    for (size_t k = 0; k < 4; ++k) r[k] = std::min(1., d[k] + s[k]);
+    return r;
+  }
   if (mode == BLEND_ATOP) {
     for (size_t k = 0; k < 3; ++k) r[k] = s[k] * d[3] + d[k] * (1 - s[3]);
     r[3] = d[3];
     return r;
+  }
+  // The three channels together, white being as ab.
+  std::array<double, 3> all{};
+  if (mode >= BLEND_HUE && s[3] > 0 && d[3] > 0) {
+    const auto lum = [](const auto& c) { return .3 * c[0] + .59 * c[1] + .11 * c[2]; };
+    const auto range = [](const auto& c) { return std::pair(std::min({c[0], c[1], c[2]}), std::max({c[0], c[1], c[2]})); };
+    std::array<double, 3> above, below;
+    for (size_t k = 0; k < 3; ++k) above[k] = std::min(s[k], s[3]) * d[3], below[k] = std::min(d[k], d[3]) * s[3];
+    const bool of_below = mode == BLEND_SATURATION || mode == BLEND_LUMINOSITY;
+    all = of_below ? below : above;
+    if (mode == BLEND_HUE || mode == BLEND_SATURATION) {
+      const auto [n, x] = range(all);
+      const auto [on, ox] = range(of_below ? above : below);
+      for (double& v : all) v = x > n ? (v - n) * (ox - on) / (x - n) : 0;
+    }
+    const double l = lum(mode == BLEND_LUMINOSITY ? above : below), by = l - lum(all), white = s[3] * d[3];
+    for (double& v : all) v += by;
+    const auto [n, x] = range(all);
+    for (double& v : all) v = n < 0 ? l + (v - l) * l / (l - n) : x > white ? l + (v - l) * (white - l) / (x - l) : v;
   }
   // t is as ab B(cb, cs), of premultiplied colours s and d. Added light has more
   // colour than alpha: paint.h says what the modes make of it.
@@ -68,6 +92,12 @@ inline Wide judge_blend(uint32_t mode, const Wide& d, const Wide& s) {
       const double up = x <= .25 ? ((16 * x - 12) * x + 4) * x : std::sqrt(x);
       t = ab * (as * x + (2 * own - as) * (2 * own <= as ? x * (1 - x) : up - x));
     }
+    if (mode == BLEND_HARD_LIGHT) t = 2 * own <= as ? 2 * own * in : as * ab - 2 * (ab - in) * (as - own);
+    if (mode == BLEND_COLOR_DODGE) t = in == 0 ? 0 : in * as >= ab * (as - own) ? as * ab : as * as * in / (as - own);
+    if (mode == BLEND_COLOR_BURN) t = in == ab ? as * ab : (ab - in) * as >= ab * own ? 0 : as * ab - as * as * (ab - in) / own;
+    if (mode == BLEND_DIFFERENCE) t = std::abs(s[k] * ab - d[k] * as);
+    if (mode == BLEND_EXCLUSION) t = s[k] * ab + d[k] * as - 2 * s[k] * d[k];
+    if (mode >= BLEND_HUE) t = all[k];
     r[k] = std::min(1., t + s[k] * (1 - ab) + d[k] * (1 - as));
   }
   r[3] = as + ab * (1 - as);
@@ -91,7 +121,7 @@ struct Scene {
   void draw(curve::Path path, Colour c, uint32_t blend = BLEND_NORMAL) {
     const auto& p = paths.emplace_back(std::move(path));
     const float a = c[3];
-    Paint paint{{c[0] * a, c[1] * a, c[2] * a, a}, uint32_t(paints.size()) + 1, blend << 4, 0};
+    Paint paint{{c[0] * a, c[1] * a, c[2] * a, a}, uint32_t(paints.size()) + 1, PAINT_BLENDS(blend), 0};
     list.draws.push_back({&p, {}, paint.color, t0::FillRule::NonZero, paint.entity});
     paints.push_back(paint), colours.push_back(c);
   }
@@ -309,7 +339,7 @@ inline Scene random_scene(uint32_t seed) {
   const bool any = n(2);
   const auto mode = [&]() -> uint32_t {
     if (n(3)) return BLEND_NORMAL;
-    return any ? uint32_t(n(9)) : std::array{BLEND_SCREEN, BLEND_MULTIPLY, BLEND_ATOP}[size_t(n(3))];
+    return any ? uint32_t(n(BLEND_MODES)) : std::array{BLEND_SCREEN, BLEND_MULTIPLY, BLEND_ATOP, BLEND_EXCLUSION}[size_t(n(4))];
   };
   int left = 3 + n(9);
   const auto fill = [&](auto&& self, int depth) -> void {
@@ -329,6 +359,46 @@ inline Scene random_scene(uint32_t seed) {
     }
   };
   while (left > 0) fill(fill, 0);
+  return s;
+}
+
+// More draws in a tile than the folds with room of their own take: blends as Illustrator writes them, each shape a
+// little smaller and on top of the last, under clips, in groups that stay and in ones that vanish, and with a mask.
+inline Scene stacked(int kind) {
+  Scene s(90, 70);
+  s.draw(box(-9, -9, 99, 80), {.2f, .4f, .9f, kind == 1 ? .5f : 1.f});
+  for (int g = 0; g < 3; ++g) {
+    if (kind) s.open({.mask = kind == 3 ? MaskKind::Luminance : MaskKind::None, .clipped = g != 1, .isolate = g == 1, .opacity = kind == 2 ? .8f : 1.f},
+                     g != 1 ? poly({{3.f + g, 2.3f}, {88, 9.f + g}, {41.f - g, 68}}) : curve::Path{});
+    for (int k = 0; k < 420; ++k) {
+      const float in = .06f * float(k), x = 20.f * float(g);
+      s.draw(poly({{1 + x + in, 4 + .7f * in}, {70 + .2f * x - in, 11 + in}, {38 + x, 66 - .8f * in}}),
+             {.002f * float(k), .3f + .2f * float(g), .9f - .002f * float(k), kind == 1 && k % 3 ? .04f : 1.f}, k % 97 == 96 && kind == 2 ? BLEND_MULTIPLY : BLEND_NORMAL);
+    }
+    if (kind == 3) {
+      s.masks();
+      for (int k = 0; k < 40; ++k) s.draw(box(5 + .5f * k, 3 + .4f * k, 80 - .3f * k, 66 - .5f * k), {.025f * k, .025f * k, .025f * k, 1});
+    }
+    if (kind) s.close();
+  }
+  return s;
+}
+
+// Loops and arches of one curve, which end at the x or the y that they begin at.
+inline Scene loops() {
+  Scene s(48, 40);
+  s.open({.opacity = .7f});
+  for (int k = 0; k < 720; ++k) {
+    const float x = 18.3f + .009f * k, y = 14.f - .004f * k, turn = float(k % 4) * .5f * float(std::numbers::pi);
+    const auto at = [&](float u, float v) { return curve::Point{x + u * std::cos(turn) - v * std::sin(turn), y + u * std::sin(turn) + v * std::cos(turn)}; };
+    curve::Path p;
+    p.move_to(at(0, 0));
+    if (k % 3) p.cubic_to(at(8, -12), at(-8, -12), at(0, 0));
+    else p.cubic_to(at(.2f, -13), at(.3f, -13), at(0, 0));
+    p.close();
+    s.draw(std::move(p), {.0013f * k, .7f, .9f - .001f * k, .05f});
+  }
+  s.close();
   return s;
 }
 

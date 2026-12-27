@@ -7,6 +7,7 @@ import dataclasses
 import glob
 import os
 import re
+import sys
 from pathlib import Path
 
 
@@ -100,20 +101,37 @@ _SEEN: dict[tuple, Path] = {}  # by the file as it is on the disk, so that namin
 _DIGEST = re.compile(rb"sha256:([0-9a-f]{64})")
 
 
+def known(digest: str, blob: Path) -> None:
+    """Another process of this run put it in a store: this one hands it on as its own (`hand`)."""
+    _KEPT.setdefault(digest, blob)
+
+
 def size(digest: str) -> int:
     """How large a file this process has kept is; 0 for another."""
     return _KEPT[digest].stat().st_size if digest in _KEPT else 0
 
 
 def named_in(data: bytes) -> list[str]:
-    """The digests of the files that a request or a package names in a string, `sha256:<64 hex digits>`."""
-    return list(dict.fromkeys(d.decode() for d in _DIGEST.findall(data) if d.decode() in _KEPT))
+    """The digests of the files that a request or a package names: in a string, `sha256:<64 hex digits>`, or by its 32 bytes as
+    the blob table does."""
+    said = dict.fromkeys(d.decode() for d in _DIGEST.findall(data) if d.decode() in _KEPT)
+    return list(said | dict.fromkeys(d for d in _KEPT if bytes.fromhex(d) in data))
 
 
-def hand(client, data: bytes) -> None:
-    """Sees to it that the daemon finds the files which `data`, about to be sent through `client`, names: in the store
-    the client's jobs name, or the default one where they name none yet."""
-    if not (digests := named_in(data)):
+def hand(client, data: bytes, *, package: bool = False) -> None:
+    """Sees to it that the daemon finds the files which `data`, about to be sent through `client`, names, in the store the
+    client's jobs name, or the default one where they name none yet. Of a `package` also the samples of its shapes."""
+    from_ = {d: _KEPT[d] for d in named_in(data)}
+    shapes = sys.modules.get("palladion.core.shapes")
+    if package and shapes is not None and shapes.kept:
+        from palladion.ir import schema_fb as fb
+        from palladion.ir.container import ir_span
+
+        held = fb.ScenePackage.GetRootAs(data, ir_span(data)[0])
+        for i in range(held.BlobsLength()):
+            if (d := bytes(held.Blobs(i).Digest().BytesAsNumpy()).hex()) in shapes.kept:
+                from_[d] = shapes.kept[d]
+    if not from_:
         return
     from palladion_materializer.blobstore import BlobStore
 
@@ -122,6 +140,6 @@ def hand(client, data: bytes) -> None:
         root = BlobStore.default().root.resolve()
         client.roots = dataclasses.replace(client.roots, blobs=root)
     store = BlobStore(root)
-    for d in digests:
-        if not store.has("sha256:" + d):
-            store.put_file(_KEPT[d], expect="sha256:" + d)
+    for d, path in from_.items():
+        if not store.has("sha256:" + d) and path.is_file():
+            store.put_file(path, expect="sha256:" + d)

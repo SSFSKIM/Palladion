@@ -100,6 +100,7 @@ void FormulaProgram::Writer::node(const Program& p, std::uint32_t i, const Frame
     case ExprOp::LoopIndex: out = constant(f.k); break;
     case ExprOp::Time: out = of(leaves.time()); break;
     case ExprOp::Read: out = of(leaves.read(n.index)); break;
+    case ExprOp::Param: out = of(leaves.param(n.index)); break;
     default: {
       Name x[kMostOperands];
       for (std::uint32_t k = 0; k < n.count; ++k) x[k] = slot(p, p.operands_[n.first + k], f);
@@ -156,7 +157,9 @@ Kernel kernel_of(ExprOp op, bool first_constant, bool second_constant) {
     case ExprOp::Or: return Kernel::Or;
     case ExprOp::Select: return Kernel::Select;
     case ExprOp::Sampled: return Kernel::General;
-    case ExprOp::Field: return Kernel::Several;
+    case ExprOp::Field:
+    case ExprOp::ScaleColor:
+    case ExprOp::Random: return Kernel::Several;
     default: return op_row(op).arity == 1 ? Kernel::Call1 : Kernel::General;
   }
 }
@@ -259,7 +262,7 @@ FormulaProgram FormulaProgram::Writer::make(std::size_t input_count) {
     // The order within the chunk: always the kernel with the most operations whose operands are ready,
     // all of them and those they make ready, so that a switch between kernels is rare.
     readers.assign(end - begin, {});
-    std::array<std::vector<std::uint32_t>, std::size_t(ExprOp::Field) * 4 + 4> ready;
+    std::array<std::vector<std::uint32_t>, (std::size_t(ExprOp::MAX) + 1) * 4> ready;
     const auto queue_of = [&](std::uint32_t i) {
       const Written& w = ops_[i];
       const bool a = w.count > 0 && w.in[0].at == Name::At::Constant, b = w.count > 1 && w.in[1].at == Name::At::Constant;

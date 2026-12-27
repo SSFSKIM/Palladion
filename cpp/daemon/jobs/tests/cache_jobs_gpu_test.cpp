@@ -1,8 +1,8 @@
-// The daemon's frame cache, encode and frame jobs in process, on this host's device (K9.c): what
+// The daemon's frame cache, chunk and frame jobs in process, on this host's device (K9.c): what
 // a render-side job serves from <cache root>/frames/ and what it reports for it, the readback
 // stream against the raw frames bit for bit, the hardware stream on the zero-copy path, and the
-// frame job's render key on a hit and a miss; and through the encode job's test seam
-// (encode_seam.h), a sink that fails mid-stream or cannot be made.
+// frame job's render key on a hit and a miss; and through the test seam of the present renderer's
+// chunks (encode_seam.h), a sink that fails mid-stream or cannot be made.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -47,6 +47,7 @@ struct Scene {
   Daemon daemon;
   fs::path pkg;
   std::string hash;
+  std::uint32_t w = kW, h = kH;  // of what the methods below ask for
   explicit Scene(std::int64_t frames = 8) : Scene(sliding_square(frames)) {}
   explicit Scene(const std::vector<std::uint8_t>& package) {
     daemon.roots.cache = daemon.dir / "cache";
@@ -56,45 +57,39 @@ struct Scene {
   const W::RenderReply* render(const fs::path& out, bool cache = true, bool reuse = true,
                                const std::vector<std::int64_t>* frames = nullptr, bool entity = false) {
     flatbuffers::FlatBufferBuilder b;
-    b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
+    b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", w, h),
                                           out.c_str(), frames, reuse, entity, hash.c_str(), cache));
     return daemon.call<W::RenderReply>("render", b);
-  }
-  const W::EncodeReply* encode(const fs::path& out, const char* sink, bool cache, bool cache_write = false) {
-    flatbuffers::FlatBufferBuilder b;
-    b.Finish(W::CreateEncodeRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
-                                          W::CreateRenderSettingsDirect(b, "preview", kW, kH), out.c_str(), sink,
-                                          nullptr, cache, cache_write));
-    return daemon.call<W::EncodeReply>("encode", b);
   }
   const W::FrameReply* frame(std::int64_t f, const fs::path& out, bool cache = true, const char* renderer = "present",
                              const char* preset = "preview", const char* overlay = nullptr) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateFrameRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
-                                         W::CreateRenderSettingsDirect(b, preset, kW, kH, overlay), f, out.c_str(), cache, renderer));
+                                         W::CreateRenderSettingsDirect(b, preset, w, h, overlay), f, out.c_str(), cache, renderer));
     return daemon.call<W::FrameReply>("frame", b);
   }
   const W::SheetReply* sheet(const fs::path& out, const char* renderer) {
     flatbuffers::FlatBufferBuilder b;
-    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", w, h),
                                          out.c_str(), 4, 2, 32, hash.c_str(), true, nullptr, false, 1, 0, -1, nullptr, renderer));
     return daemon.call<W::SheetReply>("sheet", b);
   }
-  const W::ChunkPlanReply* chunk_plan(const char* renderer, const char* preset = "preview") {
+  const W::ChunkPlanReply* chunk_plan(const char* renderer, const char* preset = "preview", const char* sink = "readback") {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
-                                             W::CreateRenderSettingsDirect(b, preset, kW, kH), "readback", renderer));
+                                             W::CreateRenderSettingsDirect(b, preset, w, h), sink, renderer));
     return daemon.call<W::ChunkPlanReply>("chunk_plan", b);
   }
   // All of a plan's chunks, under `out`.
-  const W::ChunkEncodeReply* chunk_encode(const W::ChunkPlanReply& plan, const fs::path& out, const char* renderer) {
+  const W::ChunkEncodeReply* chunk_encode(const W::ChunkPlanReply& plan, const fs::path& out, const char* renderer,
+                                          const char* sink = "readback", bool cache = false, bool cache_write = false) {
     fs::create_directories(out);
     flatbuffers::FlatBufferBuilder b;
     std::vector<flatbuffers::Offset<W::ChunkSpec>> v;
     for (const auto* c : *plan.chunks()) v.push_back(W::CreateChunkSpecDirect(b, c->first(), c->count(), c->key()->c_str()));
     b.Finish(W::CreateChunkEncodeRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
-                                               W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback",
-                                               plan.render_epoch()->c_str(), &v, out.c_str(), nullptr, false, false, renderer));
+                                               W::CreateRenderSettingsDirect(b, "preview", w, h), sink,
+                                               plan.render_epoch()->c_str(), &v, out.c_str(), nullptr, cache, cache_write, renderer));
     return daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
   }
   const W::KeysReply* keys(std::vector<std::int64_t> frames, const char* renderer = nullptr) {
@@ -109,7 +104,7 @@ struct Scene {
   const W::KeysReply* keys_of(F make, const char* renderer = nullptr) {
     flatbuffers::FlatBufferBuilder b;
     const std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames = make(b);
-    b.Finish(W::CreateKeysRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
+    b.Finish(W::CreateKeysRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", w, h),
                                         &frames, hash.c_str(), renderer));
     return daemon.call<W::KeysReply>("keys", b);
   }
@@ -285,7 +280,7 @@ TEST(CacheJobsGpu, KeysRowsCarryTheIndexAndTheClipsTheFrameIsWithin) {
   EXPECT_EQ(f->render_key()->str(), at10);
 }
 
-// The readback stream decodes to the raw frames bit for bit, from rendered and cached frames alike.
+// The present renderer's readback stream decodes to the raw frames bit for bit, from rendered and cached frames alike.
 TEST(CacheJobsGpu, TheReadbackStreamIsTheRawFramesBitForBit) {
   if (!have_device()) GTEST_SKIP();
   Scene s;
@@ -298,20 +293,23 @@ TEST(CacheJobsGpu, TheReadbackStreamIsTheRawFramesBitForBit) {
     const auto b = bytes_of(s.daemon.dir / "raw" / "frames" / name);
     want.insert(want.end(), b.begin(), b.end());
   }
+  const auto* plan = s.chunk_plan("present");
+  ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+  ASSERT_EQ(plan->chunks()->size(), 1u);
   int pass = 0;
-  // No cache; the cache read but not written (an encode's default: nothing stored); cold,
+  // No cache; the cache read but not written (a video's default: nothing stored); cold,
   // writing on request; warm, every frame uploaded.
   const std::pair<bool, bool> passes[] = {{false, false}, {true, false}, {true, true}, {true, false}};
   for (const auto& [cache, write] : passes) {
     SCOPED_TRACE("pass " + std::to_string(pass + 1));
     ++pass;
     const std::size_t before = s.entries();
-    const fs::path out = s.daemon.dir / "scene.mkv";
-    const auto* e = s.encode(out, "readback", cache, write);
+    const fs::path dir = s.daemon.dir / ("video" + std::to_string(pass));  // a chunk that is there is not made again
+    const auto* e = s.chunk_encode(*plan, dir, "present", "readback", cache, write);
     ASSERT_TRUE(e->outcome()->ok()) << diagnostics(e->outcome());
     EXPECT_EQ(e->frames(), 8u);
     EXPECT_EQ(e->backend_errors(), 0u);
-    if (pass <= 2) EXPECT_EQ(s.entries(), before) << "an encode without --cache-write wrote the cache";
+    if (pass <= 2) EXPECT_EQ(s.entries(), before) << "a video without --cache-write wrote the cache";
     if (pass == 3) {
       EXPECT_EQ(s.entries(), before + 8);
     }
@@ -319,15 +317,15 @@ TEST(CacheJobsGpu, TheReadbackStreamIsTheRawFramesBitForBit) {
     // Only the cold, writing pass reads frames back for entries; the readback sink's own copy is
     // not counted here.
     if (pass == 3) {
-      EXPECT_EQ(e->cache_readback_bytes(), std::uint64_t(e->rendered()) * e->width() * e->height() * 4);
+      EXPECT_EQ(e->cache_readback_bytes(), std::uint64_t(e->rendered()) * kW * kH * 4);
       EXPECT_GT(e->cache_readback_bytes(), 0u);
       EXPECT_EQ(e->readbacks(), e->rendered());
     } else {
       EXPECT_EQ(e->cache_readback_bytes(), 0u);
       EXPECT_EQ(e->readbacks(), 0u);
     }
+    const fs::path out = dir / plan->chunks()->Get(0)->key()->str() / "stream.mkv";
     ASSERT_TRUE(fs::exists(out));
-    ASSERT_TRUE(fs::exists(out.string() + ".json"));
     const fs::path dec = s.daemon.dir / "decoded.rgba";
     const media::RunResult r = media::run(media::pinnedTool("ffmpeg"), {"-v", "error", "-y", "-i", out.string(),
                                                                          "-fps_mode", "passthrough", "-f", "rawvideo",
@@ -337,15 +335,19 @@ TEST(CacheJobsGpu, TheReadbackStreamIsTheRawFramesBitForBit) {
   }
 }
 
-// The hardware stream: on the zero-copy path (no cache) no frame byte is read on the CPU; with a
+// The present renderer's hardware stream: on the zero-copy path (no cache) no frame byte is read on the CPU; with a
 // warm cache every frame reaches the encoder through an upload. Both have every frame.
 TEST(CacheJobsGpu, TheHardwareStreamOnTheZeroCopyPathAndFromTheCache) {
   if (!have_device()) GTEST_SKIP();
   Scene s(24);
-  const fs::path out = s.daemon.dir / "scene.mp4";
-  const W::EncodeReply* e = nullptr;
+  s.w = 320, s.h = 180;  // NVENC takes no 64x36
+  const auto* plan = s.chunk_plan("present", "preview", "hardware");
+  ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+  ASSERT_EQ(plan->chunks()->size(), 1u);
+  const auto stream = [&](const char* dir) { return s.daemon.dir / dir / plan->chunks()->Get(0)->key()->str() / "stream.hevc"; };
+  const W::ChunkEncodeReply* e = nullptr;
   try {
-    e = s.encode(out, "hardware", false);
+    e = s.chunk_encode(*plan, s.daemon.dir / "cold", "present", "hardware");
   } catch (const JobError& x) {
     if (std::string(x.what()).find("no hardware sink") != std::string::npos && !std::getenv("PALLADION_REQUIRE_HARDWARE_ENCODER"))
       GTEST_SKIP() << x.what();
@@ -368,13 +370,13 @@ TEST(CacheJobsGpu, TheHardwareStreamOnTheZeroCopyPathAndFromTheCache) {
     EXPECT_EQ(r.status, 0) << r.err;
     return std::atoi(r.out.c_str());
   };
-  EXPECT_EQ(count(out), 24);
+  EXPECT_EQ(count(stream("cold")), 24);
   ASSERT_TRUE(s.render(s.daemon.dir / "r")->outcome()->ok());  // warms the cache
-  const auto* w = s.encode(out, "hardware", true);
+  const auto* w = s.chunk_encode(*plan, s.daemon.dir / "warm", "present", "hardware", true);
   ASSERT_TRUE(w->outcome()->ok()) << diagnostics(w->outcome());
   EXPECT_EQ(w->rendered(), 0u);
   EXPECT_EQ(w->cached(), 24u);
-  EXPECT_EQ(count(out), 24);
+  EXPECT_EQ(count(stream("warm")), 24);
   EXPECT_EQ(w->backend_errors(), 0u);
 }
 
@@ -398,45 +400,13 @@ class RecordThrows final : public media::FrameSink {
   int pass_;
 };
 
-// Sets the encode job's seam for one scope, cleared however the scope ends.
+// Sets the seam of the present renderer's chunks for one scope, cleared however the scope ends.
 struct SinkSeam {
   explicit SinkSeam(palladion::daemon::jobs::detail::EncodeSinkWrapper w) {
     palladion::daemon::jobs::detail::encode_sink_wrapper() = std::move(w);
   }
   ~SinkSeam() { palladion::daemon::jobs::detail::encode_sink_wrapper() = nullptr; }
 };
-
-// Files in `dir` (not below it) whose name marks a stream's temporary.
-std::size_t temporaries(const fs::path& dir) {
-  std::size_t n = 0;
-  for (const auto& f : fs::directory_iterator(dir))
-    if (f.path().filename().string().find(".tmp") != std::string::npos) ++n;
-  return n;
-}
-
-// A record() that throws leaves the device's encoder open unless the job submits it; both
-// backends refuse the next beginCommands while one is open, so the next job on the device fails.
-TEST(CacheJobsGpu, ASinkWhoseRecordThrowsLeavesTheDeviceToTheNextJob) {
-  if (!have_device()) GTEST_SKIP();
-  Scene s;
-  const fs::path out = s.daemon.dir / "scene.mkv";
-  {
-    SinkSeam seam([](std::unique_ptr<media::FrameSink> inner) -> std::unique_ptr<media::FrameSink> {
-      return std::make_unique<RecordThrows>(std::move(inner), 2);
-    });
-    expect_refused([&] { s.encode(out, "readback", false); }, "test: record threw");
-  }
-  EXPECT_FALSE(fs::exists(out));
-  EXPECT_EQ(temporaries(s.daemon.dir), 0u);
-  // The same device serves the next jobs: an encode, then a render.
-  const auto* e = s.encode(out, "readback", false);
-  ASSERT_TRUE(e->outcome()->ok()) << diagnostics(e->outcome());
-  EXPECT_EQ(e->frames(), 8u);
-  EXPECT_EQ(e->backend_errors(), 0u);
-  const auto* r = s.render(s.daemon.dir / "after", false);
-  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
-  EXPECT_EQ(r->backend_errors(), 0u);
-}
 
 // Two squares after one another, 50 and 60 frames at 24 fps: beats further apart than the window (48), so two chunks.
 std::vector<std::uint8_t> two_beats() {
@@ -510,7 +480,8 @@ TEST(CacheJobsGpu, APlanMadeBeforeOpensNoPackage) {
 
 // The chunk jobs (C7): a chunk made before the sink failed is kept, here and in the store, and the next request makes
 // only the rest; a request that is not of this daemon's plan is refused and publishes nothing. By the present renderer,
-// whose sink the seam wraps.
+// whose sink the seam wraps. A record() that throws leaves the device's encoder open unless the job submits it, and both
+// backends refuse the next beginCommands while one is open, so that next request is also what shows that it did.
 TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
   if (!have_device()) GTEST_SKIP();
   Scene s(two_beats());
@@ -579,6 +550,7 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
   EXPECT_FALSE(r->done()->Get(1)->found());
   EXPECT_EQ(r->done()->Get(1)->sources()->size(), 60u);
   EXPECT_EQ(r->frames(), 60u);
+  EXPECT_EQ(r->backend_errors(), 0u);
   EXPECT_EQ(count(out), 2u);
   EXPECT_EQ(count(store / epoch.substr(0, 16)), 2u);
 }
@@ -837,6 +809,7 @@ TEST(CacheJobsGpu, AFilmLeftForAnotherJobIsFinishedByTheRequestsAfterIt) {
   ASSERT_TRUE(whole->outcome()->ok()) << diagnostics(whole->outcome());
   if (whole->by_plans() && !std::getenv("PALLADION_REQUIRE_HARDWARE_ENCODER")) GTEST_SKIP() << "no hardware sink";
   ASSERT_FALSE(whole->unfinished());
+  EXPECT_EQ(whole->frame_bytes_read_on_cpu(), 0u);
   film.daemon.waiting = [] { return palladion::daemon::Waiting::Edit; };
   std::set<std::string> made;
   const W::ChunkEncodeReply* last = nullptr;
@@ -865,19 +838,18 @@ TEST(CacheJobsGpu, AFilmLeftForAnotherJobIsFinishedByTheRequestsAfterIt) {
   EXPECT_TRUE(alone == files(film.daemon.dir / "left")) << "a chunk has other bytes";
 }
 
-// A sink that cannot be made leaves no temporary behind (the NV12 file is created before it).
-TEST(CacheJobsGpu, NoSinkLeavesNoTemporary) {
+// A sink that cannot be made fails the job, by either kind's name, and leaves nothing of a chunk behind.
+TEST(CacheJobsGpu, ASinkThatCannotBeMadeLeavesNothing) {
   if (!have_device()) GTEST_SKIP();
   Scene s;
-  for (const char* sink : {"nv12", "readback"}) {
+  for (const char* sink : {"hardware", "readback"}) {
     SCOPED_TRACE(sink);
-    const fs::path out = s.daemon.dir / (std::string("scene.") + (sink == std::string("nv12") ? "nv12" : "mkv"));
-    {
-      SinkSeam seam([](std::unique_ptr<media::FrameSink>) { return std::unique_ptr<media::FrameSink>(); });
-      expect_refused([&] { s.encode(out, sink, false); }, std::string("no ") + sink + " sink");
-    }
-    EXPECT_FALSE(fs::exists(out));
-    EXPECT_EQ(temporaries(s.daemon.dir), 0u);
+    const auto* plan = s.chunk_plan("present", "preview", sink);
+    ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+    const fs::path out = s.daemon.dir / sink;
+    SinkSeam seam([](std::unique_ptr<media::FrameSink>) { return std::unique_ptr<media::FrameSink>(); });
+    expect_refused([&] { s.chunk_encode(*plan, out, "present", sink); }, std::string("no ") + sink + " sink");
+    EXPECT_TRUE(fs::is_empty(out));
   }
 }
 

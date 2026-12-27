@@ -14,6 +14,7 @@ import numpy as np
 
 from palladion import claims
 from palladion import expr as X
+from palladion.core import ImagePaint as Node
 from palladion.expr import Expr, call_site
 from palladion.theme.colors import color as _color
 
@@ -77,7 +78,7 @@ def _as_ink(pixels: np.ndarray) -> np.ndarray:
 
 class ImagePaint(Paint):
     """A picture as a colour: `P.Circle(fill_color=P.ImagePaint("face.jpg"), fill_opacity=1)`. A PNG, JPEG or WebP
-    file beside the script and what else ffmpeg reads, or an array of pixels.
+    file beside the script and what else ffmpeg reads, an array of pixels, or what `scene.image(...)` gave.
 
     It covers the shape, in its own proportions, from the middle. `width=3` (or `height=`) makes one picture 3 units wide
     and repeats it: paper, cloth, a wall. Both of them stretch it, and `repeat=4` is a quarter of the size that covers.
@@ -106,8 +107,7 @@ class ImagePaint(Paint):
     def __init__(self, image, *, width=None, height=None, repeat=None, offset=(0, 0), angle=0, at=None, across=None,
                  spread=None, color=None, pixelated: bool = False, strength: float = 1.0,
                  alpha_cutoff: float | None = None, crop=None, source=None, unit=None):
-        named = isinstance(image, (str, bytes, os.PathLike))
-        self.pixels, self.name = (_read if named else _array)(image), os.fsdecode(image) if named else "an array"
+        self._take(image)
         self.claims = claims.whole(repr(self), source, unit)
         if crop is not None:
             x, y, w, h = crop_of(crop)
@@ -148,6 +148,18 @@ class ImagePaint(Paint):
         if self.alpha_cutoff is not None and not 0 < self.alpha_cutoff <= 1:
             raise ValueError(f"alpha_cutoff is the opacity under which there is a hole, over 0 and at most 1, not {alpha_cutoff!r}")
 
+    def _take(self, image) -> None:
+        """What it shows: its `pixels`, height by width by 4, and its `name`."""
+        if hasattr(image, "as_picture"):  # what `scene.image` gave
+            self.pixels, self.name = image.as_picture(), image.asset_id
+            return
+        named = isinstance(image, (str, bytes, os.PathLike))
+        self.pixels, self.name = (_read if named else _array)(image), os.fsdecode(image) if named else "an array"
+
+    def node(self, pixels=None, **how):
+        """A paint of the package that shows it, or `pixels` made of it."""
+        return Node(self.pixels if pixels is None else pixels, **how)
+
     def on_a_shape(self) -> None:
         """Refuses what only a surface can do with it."""
         if self.sized == "box" and (isinstance(self.angle, Expr) or self.angle):
@@ -161,7 +173,7 @@ class ImagePaint(Paint):
                              "says how much of it is seen")
 
     def __repr__(self) -> str:
-        return f"ImagePaint({self.name!r})"
+        return f"{type(self).__name__}({self.name!r})"
 
     def _numbers(self) -> list:
         return [*self.scale, *self.offset, self.angle, *(self.color or ())]
@@ -195,7 +207,7 @@ class ImagePaint(Paint):
 
     def moved(self, translation, angle, scale, color) -> ImagePaint:
         """The same picture, where a node with these numbers has it."""
-        out = object.__new__(ImagePaint)
+        out = object.__new__(type(self))
         out.__dict__.update(self.__dict__)
         out.offset = slid(translation, angle, scale)
         out.angle, out.scale = angle, tuple(scale[:2])

@@ -253,10 +253,8 @@ def _check_warps(anim, compiler) -> None:
     `ApplyMatrix`) is not refused; one whose trim is not known at compile builds, and the engine
     refuses what it draws.
 
-    The writers of a node's geometry are its warps and nothing else (`compiler.warp` is the one
-    place that records one), as the engine's geometry track holds only warp clips; a morph is a
-    node of its own that reads the plot and writes nothing of it, so a morph before, beside or
-    after a reveal is not refused, here or by the engine."""
+    The writers of a node's geometry are its warps (`compiler.warp` is the one
+    place that records one) and its changes of shape, whose outlines the engine reveals as any path's."""
     from palladion.core import ParametricCurve as TracedCurve
     from palladion.ir import schema_fb as fb
 
@@ -270,7 +268,7 @@ def _check_warps(anim, compiler) -> None:
                 continue
             seen.add(id(node))
             for w in compiler.writers(node, "geometry"):
-                if w is anim:
+                if w is anim or w in compiler.shapes.changing(node):
                     continue
                 if compiler.before(anim, w):
                     held = [compiler.held(node, prop, at=w) for prop in ("trim_start", "trim_end")]
@@ -411,6 +409,9 @@ class DrawBorderThenFill(_Prepared):
         what = type(self).__name__
         out = []
         for i, m in enumerate(members):
+            if m._material():
+                raise NotImplementedError(f"{what} of {m!r}, a solid, which has no outline to draw and no inside to fill: FadeIn(it) or "
+                                          "GrowFromCenter(it) brings it in, and Create(it) draws on a curve or a formula's surface")
             made = list(_revealed(m, None, _border_end, what, self.site))
             source = holder.get(id(m), m)
             for node in m._paint_nodes():
@@ -439,8 +440,9 @@ class DrawBorderThenFill(_Prepared):
                 return tuple(_where(second, _lerp(o, c, t), o) for o, c in zip(outline(cur), cur, strict=True))
             return value
 
-        out = [Change(node, "fill_opacity", styled(lambda cur: (0.0,))),
-               Change(node, "stroke_width", styled(lambda cur: (width,)))]
+        out = [Change(node, "stroke_width", styled(lambda cur: (width,)))]
+        if hasattr(type(node), "fill_opacity"):  # a line in space has no inside
+            out.insert(0, Change(node, "fill_opacity", styled(lambda cur: (0.0,))))
         if self.stroke_color is not None:
             color = tuple(float(c) for c in _paint_color(self.stroke_color))
             out.append(Change(node, "stroke_color", styled(lambda cur: color)))

@@ -33,17 +33,3 @@ void csTiles(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const bool ours = group.y >= (gRes.width & 0xffffu) && group.y < gRes.width >> 16;
     resolveGroup(group, lane, ours ? width : 0);
 }
-
-// Same chunk and cost, one dispatch. Only small group limits need
-// another iteration; keep the group-word reuse barrier off the hot path.
-[shader("compute")]
-[numthreads(32, 1, 1)]
-void csLimited(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
-    uint width = gScene.step[0].size.x;
-    uint stride = gScene.step[0].size.z;
-    for (uint y = gid.y + gRes.firstRow; y < gRes.width; y += stride)
-        for (uint x = gid.x; x < (width + 7) / 8; x += stride) {
-            resolveGroup(uint2(x, y), lane, width);
-            GroupMemoryBarrierWithGroupSync();
-        }
-}

@@ -1,6 +1,8 @@
 """C7's `film-check`: `palladion master` of a film, a list of packages (docs/doperpowers/specs/2026-12-22-film-of-shots-design.md).
 
 - the lossless film's frames are those of its shots' own videos, cut where the film cuts them, byte for byte;
+- so are those of two 3D scenes that share nothing of what a film joins of its shots (formulas' and rows' kernels, shaders of
+  their authors' own: apart/scenes.py), in either order: a shot that found another's by its own number would draw it, or worse;
 - a line runs on under the next shot, one starts under the shot before its picture, and music plays from inside its file:
   each on its sample; the captions say every word once, at its time in the film; the whole film is at one loudness;
 - all its shots are one job of the frame loop: neither it nor its encoder stops at a cut;
@@ -202,6 +204,26 @@ def main() -> int:
         hold([w for *_, lines in cues for w in lines.split()] == [w for _, w in words] and worst <= 0.00051,
              f"{len(cues)} captions say the {len(words)} words in order, each at its time in the film")
 
+        # Lists that a film joins of what its shots bring, where the shots have nothing in common. By a master's preset: a
+        # preview's formulas have no kernels of their own.
+        apart, theirs, bench = {}, {}, Bench(scratch, env, "master-1080p", a.size)
+        for name in ("one", "other"):
+            to = scratch / "apart" / name
+            out_of([sys.executable, ROOT / "cpp/media/tests/apart/scenes.py", name, "--build", "--out", to],
+                   env={**env, "PYTHONPATH": str(ROOT / "python")})
+            apart[name] = to / "scenes.pldn"
+            bench.master(apart[name], scratch / f"{name}.mkv", "--sink", "readback")
+            theirs[name] = frame_md5(scratch / f"{name}.mkv")
+        length = len(theirs["one"])
+        for name, parts in {"apart": [("one", 0, length), ("other", 0, length), ("one", 3, 9), ("other", 6, length)],
+                            "turned": [("other", 0, length), ("one", 0, length)]}.items():
+            path = film(name, [shot(f"{n}-{i}", apart[n], x, y) for i, (n, x, y) in enumerate(parts)])
+            told, _, _ = bench.master(path, scratch / f"{name}.mkv", "--sink", "readback", "--no-cache")  # drawn, not the parts it has
+            got, want = frame_md5(scratch / f"{name}.mkv"), [h for n, x, y in parts for h in theirs[n][x:y]]
+            hold(got == want and len(set(want)) > length and told["encode"]["rendered"] == len(want),
+                 f"shots of nothing in common, {[n for n, *_ in parts]}: each draws its own ({told['encode']['renderer']}, {told['encode']['rendered']} drawn; "
+                 f"{sum(g != w for g, w in zip(got, want, strict=False))} of {len(want)} frames differ)")
+
         # The finished video, and what later films of the same shots cost.
         first, before, _ = b.master(whole, scratch / "whole.mp4")
         moved, after, _ = b.master(film("moved", [dense, seams, quiet, area]), scratch / "moved.mp4")
@@ -264,11 +286,16 @@ def main() -> int:
         # present renderer, and its chunks join with the loop's, in the 10 bits of a finished video too. On a Mac, where that
         # renderer's streams have 8, the whole film is made again with 8.
         if whole_by == "loop" and "PALLADION_FRAME_PATH" not in os.environ:
-            # Lit by a lamp that casts nothing: what has shadows is the loop's alone where the device traces rays.
+            # Lit by a lamp that casts nothing, and without what the scene would add of itself, the light from all round and a
+            # film's finish: shadows are the loop's alone where the device traces rays, and a finish is everywhere.
             (scratch / "curved").mkdir()
             script = (ROOT / "examples/expr_surface/scene.py").read_text()
-            alone = script.replace(", Mobject(sky))", ")")
-            hold(alone != script and "casts_shadows=False" in alone, "the lit shot has no light that casts")
+            alone = script
+            for said, instead in ((", Mobject(sky))", ")"), ("Scene(fps=60)", "Scene(fps=60, fill_light=0)"),
+                                  ("\nscene.timeline = ", "\nscene.camera.set(finish=None)\nscene.timeline = ")):
+                hold(alone.count(said) == 1, f"the lit shot says {said.strip()!r} once")
+                alone = alone.replace(said, instead)
+            hold("casts_shadows=False" in alone, "the lit shot has no light that casts")
             (scratch / "curved/scene.py").write_text(alone)
             out_of([sys.executable, scratch / "curved/scene.py", "--build", "--out", scratch / "curved"], env={**env, "PYTHONPATH": str(ROOT / "python")})
             curved = shot("curved", scratch / "curved/scene.pldn", 0, 60)

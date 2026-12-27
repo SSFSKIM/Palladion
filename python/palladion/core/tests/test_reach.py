@@ -101,8 +101,8 @@ def test_a_spring_that_starts_later_is_kept_for_a_read_of_later_still() -> None:
     s, (first, second) = _scene(2, dot)
     spring = dot.spring("translation", target=(1., 0., 0.), during=second, stiffness=40., damping=6.)
     b.translation = tuple(dot.read("translation", i) for i in range(3))
-    b.visible = False
-    s.add(a, b, N.Morph(a, b, during=s.timeline))
+    s.add(a, b)
+    N.draw(b, N.Captured(N.OutlineEnd(a), N.OutlineEnd(b, 1, at_end=True), s.timeline, (1., 0., 0., 0.)))
     assert _kept(_reached(s, 5), spring) == [True]
 
 

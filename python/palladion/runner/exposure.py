@@ -138,9 +138,8 @@ def _why(none: int, what: str, when: str) -> str:
             no.Drawn: f"nothing is lit at {when}: what is drawn flat has the colours it was given, and its exposure is 0"}[none]
 
 
-def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str, nodes: list[int]) -> bool:
-    """Measures the frame at `at` seconds, on `nodes`, which `thing` names, or, with none, on what the frame is about; and
-    prints the line to paste."""
+def _asked(runner, package, preset: str, size: tuple[int, int], at, thing: str | None, nodes: list[int]):
+    """The daemon's answer for the frame at `at` seconds, a `J.MeterReply`; None where it has none."""
     from palladion.runner import Fraction, _frame_at, _schema_id
 
     built = next(j for j in reversed(runner.report["jobs"]) if j["job"] == "build")
@@ -164,12 +163,19 @@ def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str,
     r = J.MeterReply.GetRootAs(payload, 0)
     oc = r.Outcome()
     ok, no = bool(oc and oc.Ok()) and r.BackendErrors() == 0, r.None_()
-    runner._record("meter", dt, oc, {"frame": index, "thing": thing or None, "none": no, "of": r.Of(), "exposure": r.Exposure(),
+    runner._record("meter", dt, oc, {"frame": index, "thing": thing or None, "asked": thing is not None, "none": no, "of": r.Of(), "exposure": r.Exposure(),
                                      "stated": r.Stated(), "light": r.Light(), "share": r.Share(), "nearest": r.Nearest(),
                                      "farthest": r.Farthest(), "above_white": r.AboveWhite(), "below_black": r.BelowBlack(),
                                      "job_seconds": round(r.JobSeconds(), 6)})
-    if not ok:
+    return r if ok else None
+
+
+def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str, nodes: list[int], air: bool = False) -> bool:
+    """Measures the frame at `at` seconds, on `nodes`, which `thing` names, or, with none, on what the frame is about; and
+    prints the line to paste. `air`: the scene has mist or light in the air (`in_the_air`)."""
+    if (r := _asked(runner, package, preset, size, at, thing, nodes)) is None:
         return False
+    no = r.None_()
     what = thing or ("what is in focus" if r.Of() == J.Metered.Focus else "the middle of the frame")
     if no != J.Unmetered.No:
         print(f"palladion: --measure-exposure: {_why(no, what if thing else 'the frame', f'{float(at):g} s')}", file=sys.stderr)
@@ -181,8 +187,66 @@ def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str,
           f"    measured on {what} at {float(at):g} s ({_share(r.Share())} of the frame{away}); the scene has {r.Stated():.1f} there, "
           f"and it stands {_stands(r.Stated() - r.Exposure())} as it is. {alone}"
           f"Under {r.Exposure():.1f}, {_share(r.AboveWhite())} of the frame is above white (light over {r.White():g}) and "
-          f"{_share(r.BelowBlack())} below black (under {r.Black():g})", file=sys.stderr, flush=True)
+          f"{_share(r.BelowBlack())} below black (under {r.Black():g})"
+          + ("\n    the mist and the light in the air aren't counted: where they lie before it, judge by the picture" if air else ""),
+          file=sys.stderr, flush=True)
     return True
 
 
-__all__ = ["Things", "measure"]
+_FAR = 2.0  # stops: beyond, it is said without being asked for. Nearer, a scene is mostly meant so: a white room, an evening
+_LINES = 360  # a picture so high is measured then: within a tenth of a stop of the whole one, at a small part of its price
+
+
+def _nodes(scene):
+    stack = [getattr(scene, "core", scene).root]
+    while stack:
+        n = stack.pop()
+        yield n
+        stack.extend(n.children)
+
+
+def in_the_air(scene) -> bool:
+    """Whether the scene has mist or light in its air at some time, which the measure leaves out: it takes the light that comes
+    from things. A point of light covers none of them."""
+    from palladion.core import Density
+    from palladion.ir.schema_fb import DensityKind
+
+    return any(isinstance(n, Density) and n.density_kind != DensityKind.Point for n in _nodes(scene))
+
+
+def unstated(scene) -> bool:
+    """Whether the 3D scene is lit, and nothing in the script says with what exposure it is shown. Not where there is mist or
+    light in its air: the picture there isn't as bright or as dark as what is measured."""
+    from palladion.core import Camera, Surface
+
+    core = getattr(scene, "core", scene)
+    if "exposure" in core.own_finish or "exposure" in core.film_finish:
+        return False
+    camera = scene.__dict__.get("_camera_handle")
+    if camera is not None and "exposure" in camera._finish._said:
+        return False
+    solid = False
+    for n in _nodes(scene):
+        if isinstance(n, Camera) and "exposure" in n.stated_properties():
+            return False
+        solid = solid or isinstance(n, Surface)
+    return solid and not in_the_air(scene)
+
+
+def suggest(runner, package, preset: str, at) -> None:
+    """Says by how much the frame at `at` seconds, which was drawn just now, is lighter or darker than a middle grey, where that
+    is much and no exposure is stated. It states the measure and judges nothing: most such scenes are meant so."""
+    drawn = next(j for j in reversed(runner.report["jobs"]) if j["job"] == "frame")
+    if drawn["source"] == "cached":  # it was said when it was drawn
+        return
+    size = drawn["size"]
+    high = min(_LINES, size[1])
+    r = _asked(runner, package, preset, (max(1, round(size[0] * high / size[1])), high), at, None, [])
+    if r is None or r.None_() != J.Unmetered.No or r.BackendErrors() or abs(r.Exposure()) <= _FAR:
+        return
+    print(f"palladion: what is lit in this frame measures {abs(r.Exposure()):.1f} stops {'darker' if r.Exposure() > 0 else 'lighter'} than a "
+          f"middle grey; scene.camera.exposure changes it ({r.Exposure():.1f} is a middle grey, 0 is as it is now), and a script that "
+          "states it isn't told", file=sys.stderr, flush=True)
+
+
+__all__ = ["Things", "in_the_air", "measure", "suggest", "unstated"]

@@ -30,7 +30,7 @@ std::string kept_pipelines() {
 #endif
 }
 
-void let_go_of_old(const fs::path& folder, std::uintmax_t most) {
+std::size_t let_go_of_old(const fs::path& folder, std::uintmax_t most) {
   struct File {
     fs::path path;
     std::uintmax_t bytes;
@@ -46,14 +46,16 @@ void let_go_of_old(const fs::path& folder, std::uintmax_t most) {
     if (!gone) f.used = it->last_write_time(gone);
     if (!gone) bytes += f.bytes, files.push_back(std::move(f));
   }
-  if (bytes <= most) return;
+  if (bytes <= most) return 0;
   std::ranges::sort(files, {}, &File::used);
+  std::size_t went = 0;
   for (const File& f : files) {
-    if (bytes <= most / 4 * 3) return;
+    if (bytes <= most / 4 * 3) break;
     std::error_code gone;
-    fs::remove(f.path, gone);
+    went += fs::remove(f.path, gone);
     bytes -= f.bytes;
   }
+  return went;
 }
 
 }  // namespace palladion::daemon::jobs::detail

@@ -254,7 +254,7 @@ def test_the_plot_and_its_labels_move_as_one(tmp_path, pld_ir):  # noqa: F811
     (lambda ax, c, n: [ax.animate.shift(P.UP)], "moves the Axes"),
     (lambda ax, c, n: [P.VGroup(ax, c).animate.scale(.5)], "moves the"),
     (lambda ax, c, n: [n.animate.shift(P.UP)], "moves the label 'k=1' away from the curve 'c'"),
-    (lambda ax, c, n: [P.Transform(c, ax.plot(lambda x: 4 - .2 * x))], "changes the shape of the curve 'c'"),
+    (lambda ax, c, n: [P.Transform(c, ax.plot(lambda x: 4 - .2 * x))], "(moves|changes the shape of) the curve 'c'"),
 ])
 def test_a_curve_that_leaves_its_label_is_refused_by_the_animation(play, message):
     ax, c, names = one()

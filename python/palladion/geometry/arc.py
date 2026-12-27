@@ -47,7 +47,7 @@ from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject import VGroup, VMobject
 from palladion.mobject.manim_math import onto_ends, put_on_ends, rotation_matrix
-from palladion.mobject.values import Vector, as_point, in_plane
+from palladion.mobject.values import Vector, as_middle, as_point, in_plane
 from palladion.mobject.vmobject import _interleave, straight
 from palladion.paint.node import making
 from palladion.theme.colors import BLACK, BLUE, RED, WHITE
@@ -294,10 +294,16 @@ class TipableVMobject(VMobject):
 
     # -- checking for, removing and reading tips ---------------------------------------
     def has_tip(self) -> bool:
-        return hasattr(self, "tip") and self.tip in self
+        return self._may_have("tip") and hasattr(self, "tip") and self.tip in self
 
     def has_start_tip(self) -> bool:
-        return hasattr(self, "start_tip") and self.start_tip in self
+        return self._may_have("start_tip") and hasattr(self, "start_tip") and self.start_tip in self
+
+    def _may_have(self, name: str) -> bool:
+        """False only where `hasattr` would be, which costs more: a name missed is looked for among Manim's idioms."""
+        cls = type(self)
+        return (name in self.__dict__ or "_real" in self.__dict__ or hasattr(cls, name)
+                or getattr(cls, "__getattr__", None) is not getattr(TipableVMobject, "__getattr__", None))
 
     def pop_tips(self) -> VGroup:
         start, end = self.get_start_and_end()
@@ -630,6 +636,8 @@ class Dot(Circle):
     @classified(expression=("point", "radius"), inert=("stroke_width", "fill_opacity", "color"))
     def __init__(self, point=ORIGIN, radius: float = DEFAULT_DOT_RADIUS, stroke_width: float = 0,
                  fill_opacity: float = 1.0, color=None, **kwargs) -> None:
+        if isinstance(point, (int, float, Expr)):
+            as_middle(point, type(self).__name__)
         super().__init__(arc_center=point, radius=radius, stroke_width=stroke_width, fill_opacity=fill_opacity,
                          color=color, **kwargs)
         self._at_plot_point(point)
@@ -670,8 +678,9 @@ class Ellipse(Circle):
     @classified(expression=("width", "height"))
     def __init__(self, width: float = 2, height: float = 1, **kwargs) -> None:
         super().__init__(**kwargs)
-        self.stretch_to_fit_width(width)
-        self.stretch_to_fit_height(height)
+        if not self._size_at_once(width, height):
+            self.stretch_to_fit_width(width)
+            self.stretch_to_fit_height(height)
 
 
 class AnnularSector(Arc):

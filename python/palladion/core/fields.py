@@ -50,6 +50,17 @@ class FieldColumn:
         """A component of the column at a place, a number or an expression for each axis in its units, for a formula: mixed
         between the grid's places and between its samples. `moment`: seconds along the samples; left out, the field's own
         `value`, so that it slows down or stands still where that does."""
+        return self._leaf(place, component, moment)
+
+    def mean(self, *place, width, component: int = 0, moment=None) -> X.Expr:
+        """The mean over `width` about a place, in the axes' units, a number or an expression: what a surface's point far away
+        should have of a field that is finer than the surface is there. Of a column that a shader makes (`SampledField.made`),
+        on one or two axes. Its slope is the plain one of what it mixes."""
+        if self.field.columns[self.index].maker is None:
+            raise ValueError(f"the column {self.name!r} holds numbers that were given; only one that a shader makes has its means so far")
+        return self._leaf(place, component, moment, width)
+
+    def _leaf(self, place, component, moment, width=None) -> X.Expr:
         field, axes = self.field, len(self.field.axes)
         if len(place) != axes:
             raise ValueError(f"a place in {field.type_name} is {axes} number{'s' * (axes > 1)}, one for each axis, not {len(place)}")
@@ -58,7 +69,7 @@ class FieldColumn:
         if moment is None:
             moment = field.read("value") if field.step else 0.0
         target = tables.ColumnTarget(field, self.index, int(component))
-        return X.Expr(X.Op.Field, X.Type.F64, (*map(X.lift, place), X.lift(moment)), 0.0, 0, target)
+        return X.Expr(X.Op.Field, X.Type.F64, (*map(X.lift, place), X.lift(moment), *(() if width is None else (X.lift(width),))), 0.0, 0, target)
 
 
 class SampledField(tables.Table):
@@ -87,8 +98,8 @@ class SampledField(tables.Table):
         return self.type_name
 
     def makers(self) -> list:
-        """The shaders it reads: none (`Shader.makers`)."""
-        return []
+        """The shaders that make columns of it (`Shader.makers`)."""
+        return [c.maker for c in self.columns if c.maker is not None]
 
     def _flat(self, values, width: int | None, count: int, what: str) -> np.ndarray:
         a, own = np.asarray(values), self.shape
@@ -104,6 +115,17 @@ class SampledField(tables.Table):
     def constant(self, name: str, values, kind: str = "number") -> tables.Column:
         """A column that never changes: an array with a number or a vector for each place."""
         return super().constant(name, self._flat(values, None, 0, f"column {name!r}"), kind)
+
+    def made(self, name: str, maker, least, greatest, kind: str = "number") -> tables.Column:
+        """A column that a Shader makes for each frame that needs it: `maker` makes a texture whose size is the grid's, texel
+        (i, j) the place (i, j). `least` and `greatest`: what its numbers lie between, a number or one a component; they are
+        held to it."""
+        if len(self.axes) > 2 or maker.size != (self.axes[0].count, self.axes[1].count if len(self.axes) > 1 else 1):
+            raise ValueError(f"column {name!r}: a shader makes a grid of one or two axes, of its texture's size {maker.size}, not {self.shape}")
+        low, high = (tuple(float(x) for x in np.atleast_1d(np.asarray(v, float))) for v in (least, greatest))
+        if len(low) != len(high) or not 1 <= len(low) <= 4 or not all(math.isfinite(a) and math.isfinite(b) and a <= b for a, b in zip(low, high, strict=True)):
+            raise ValueError(f"column {name!r}: its least and greatest are finite numbers, as many of each as a place has, and the least comes first; not {least!r} and {greatest!r}")
+        return self._with(tables.Column(name, kind, len(low), maker=maker, least=low, greatest=high))
 
     def formula(self, name, value, kind="number"):
         raise TypeError("a grid's columns are arrays; a formula reads the field, and is not in it")
@@ -142,10 +164,17 @@ class SampledField(tables.Table):
         """What `FieldColumn.at` gives at numbers, the seconds last (cpp/eval/include/palladion/eval/fields.h GridField)."""
         return float(self.values(target.column, place[:-1], place[-1])[target.component])
 
+    def supposed(self, target: tables.ColumnTarget) -> float | None:
+        """Of a made column the middle of what it may be, for a script that asks how large a thing is about; None of any other."""
+        c = self.columns[target.column]
+        return None if c.maker is None else (c.least[target.component] + c.greatest[target.component]) / 2
+
     def values(self, column: int, place, seconds=0.0) -> np.ndarray:
         """A column at places in the axes' units, x first, `seconds` along the samples, all of them numbers or arrays that go
         together: an array of their shape by the column's width, step by step as cpp/eval/src/fields.cpp GridField has it. A
         place or a moment that is not a number gives none."""
+        if self.columns[column].maker is not None:
+            raise ValueError(f"column {self.columns[column].name!r} is made by a shader in each frame, so no script and no label can read a number of it: work it out in Python too, or show it by a surface or a shader")
         c, columns = self.columns[column], {x.name: x for x in self.columns}
         *q, seconds = np.broadcast_arrays(*(np.asarray(p, float) for p in place), np.asarray(seconds, float))
         q = [(p - a.first) / a.step for p, a in zip(q, self.axes, strict=True)]

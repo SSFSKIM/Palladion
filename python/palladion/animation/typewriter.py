@@ -41,9 +41,6 @@ def _typed(subject, what: str) -> list[list[TypesetGlyph]]:
     declared(subject)
     drawn = drawn_members(subject)
     for m in drawn:
-        if hasattr(m, "transform"):  # what a morph left there (`morph.results`)
-            raise NotImplementedError(f"{what} of a text after a Transform of it, which wears the letters of the one it became: name "
-                                      "that one, `scene.play(P.ReplacementTransform(text, b))`, and type `b`")
         if not isinstance(m, TypesetGlyph):
             raise NotImplementedError(
                 f"{what} types the letters of a text, and {subject!r} draws {m!r} as well: give it the text itself (of a "
@@ -93,6 +90,13 @@ class AddTextLetterByLetter(ShowIncreasingSubsets):
 
     def _members_needed(self) -> list:
         return [self.mobjects[0]]
+
+    def _plan(self, compiler) -> None:
+        for m in self.mobjects[0].get_family() if "shapes" in vars(compiler) else ():
+            if compiler.shapes.last_of(m, self) is not None:
+                raise NotImplementedError(
+                    f"{type(self).__name__} of a text after a Transform of it, which wears the letters of the one it became: name "
+                    "that one, `scene.play(P.ReplacementTransform(text, b))`, and type `b`")
 
     def _set_up(self) -> list:
         return _typed(self.mobjects[0], type(self).__name__)
@@ -223,6 +227,7 @@ class TypeWithCursor(AddTextLetterByLetter):
 
     def _plan(self, compiler) -> None:
         """Whether the text moves under the cursor while it is typed. What moves both moves the cursor itself."""
+        super()._plan(compiler)
         self._follows = compiler.may_change_during(self._way.text.node, self) \
             and not any(compiler.may_change_during(n, self) for n, _ in self._carried)
 

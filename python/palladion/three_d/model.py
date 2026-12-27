@@ -10,14 +10,18 @@ import numpy as np
 
 from palladion import files
 from palladion.core import Group, ImagePaint, PaintUse, Surface
+from palladion.core.bodies import all_bound
 from palladion.core.nodes import SurfaceMap
 from palladion.expr import call_site
 from palladion.mobject.owner import Owner
 from palladion.theme import constants as C
 
 from . import gltf
+from .coloring import say_all_closed
+from .depth import Deep
 from .emission import put
 from .motion import ModelMotion
+from .coloring import SpaceHandle
 from .solids import _Closed
 
 # What `without=` may name: what a file can have and is not drawn yet.
@@ -123,7 +127,7 @@ class _Named:
         def about(m) -> str:
             if not isinstance(m, ModelSurface):
                 return ""
-            said = [w for w in (m.material if m.material != m._name else None, "hidden" if m._hidden else None) if w]
+            said = [w for w in (m.material_name if m.material_name != m._name else None, "hidden" if m._hidden else None) if w]
             return f" ({', '.join(said)})" if said else ""
 
         return "\n".join("  " * (len(p) - 1) + p[-1] + about(m) for p, m in self._below())
@@ -131,26 +135,51 @@ class _Named:
     def made_of(self, material: str) -> Group:
         """Every part that wears the file's material of that name, as a group: `car.made_of("paint").set_color(P.RED)`."""
         worn = [m for m in self.get_family() if isinstance(m, ModelSurface)]
-        if found := [m for m in worn if m.material == material]:
+        if found := [m for m in worn if m.material_name == material]:
             return self.get_group_class()(*found)
-        names = sorted({m.material for m in worn if m.material is not None})
+        names = sorted({m.material_name for m in worn if m.material_name is not None})
         _refuse("MODEL_PART_UNKNOWN", f"no part is made of {material!r}: "
                 + (f"there is {_some(names, _near(material, names))}" if names else "the file names no materials"),
                 "Take a name that `print(model.parts())` shows in brackets, or a part by its own name.")
 
 
 class ModelSurface(_Named, _Closed):
-    """What a model draws in one material, whose name in the file is `material`."""
+    """What a model draws in one material, whose name in the file is `material_name`. `material` is the `ShaderMaterial` it is
+    given in its place, as on any surface."""
 
-    material: str | None = None
+    material_name: str | None = None
     _hidden = False  # in the file, by itself or by what it hangs from
 
 
-class ModelPart(_Named, Owner):
+class ModelPart(Deep, _Named, Owner):
     """Several parts and surfaces of a model that move as one."""
+
+    _made_at, point_at = SpaceHandle._made_at, SpaceHandle.point_at
 
     def _has_own_points(self) -> bool:
         return False
+
+    @property
+    def closed(self) -> bool:
+        """Whether all that is drawn of it bounds bodies (`SurfaceHandle.closed`). Set, it says so of each mesh, one in several
+        materials as a whole: `model.closed = True` fills one that has a hole, which else is cut as a sheet."""
+        return all_bound([m.node for m in self.get_family() if isinstance(m, ModelSurface)])
+
+    @closed.setter
+    def closed(self, value) -> None:
+        say_all_closed([m for m in self.get_family() if isinstance(m, ModelSurface)], value)
+
+    @property
+    def material(self):
+        """The `ShaderMaterial` that all of it is made of, or None. Setting one makes every surface in it of that."""
+        worn = [m.material for m in self.get_family() if isinstance(m, ModelSurface)]
+        return worn[0] if worn and all(m is worn[0] for m in worn) else None
+
+    @material.setter
+    def material(self, value) -> None:
+        for m in self.get_family():
+            if isinstance(m, ModelSurface):
+                m.material = value
 
 
 def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurface:
@@ -159,6 +188,11 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
     node = Surface(mesh=piece.mesh, uvs=uvs, uvs2=uvs2, tangents=tangents, double_sided=m.double_sided, key=key, type_name="ModelSurface")
     node.base_color, node.opacity, node.metalness, node.roughness = (
         m.color, 0.0 if hidden else m.opacity, m.metalness, m.roughness)
+    if m.specular != 1:
+        node.specular = m.specular
+    for word, value in m.over:
+        setattr(node, word, value)
+    node.closed, node.skin = piece.body, piece.together
     if any(m.emission):
         put(node, m.emission, m.strength)
     if m.unlit:
@@ -174,7 +208,7 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
             node.maps += (SurfaceMap("cut", PaintUse(laid[same], image.place), image.uv_set),)
             node.cut = m.cut
     made = ModelSurface(node)
-    made._name, made.material, made._hidden = name, m.name or None, hidden
+    made._name, made.material_name, made._hidden = name, m.name or None, hidden
     return made
 
 
@@ -260,6 +294,7 @@ class Model(ModelPart):
             light["emission"] = emission
         if light:
             self._shines(**light)
+        self._at_rest()
         if found.left:
             from palladion.ir.diagnostics import warn_at
 
@@ -314,6 +349,21 @@ class Model(ModelPart):
             return self._motions.read(i, without)
         except gltf.GltfError as e:
             _refuse("MODEL_INVALID", f"{self._name!r}, animation {name!r}: {e}.")
+
+    def _at_rest(self) -> None:
+        """Tells each surface where it stands in the model as it was brought in."""
+        from palladion.mobject.frame import linear_of
+
+        def below(m, to: np.ndarray) -> None:
+            own = np.eye(4)
+            own[:3, :3], own[:3, 3] = linear_of(m.node).astype(float), [float(c) for c in m.node.base("translation")]
+            to = to @ own
+            if isinstance(m, ModelSurface):
+                m.node.rest = to
+            for part in m._submobjects:
+                below(part, to)
+
+        below(self, np.eye(4))
 
     def _sized(self, name: str, **sizes) -> None:
         given = {k: v for k, v in sizes.items() if v is not None}

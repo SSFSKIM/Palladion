@@ -119,7 +119,7 @@ std::shared_ptr<const eval::Graph> graph_of(Entry& e, const ir::Hash& h) {
   const auto bytes = e.fn(h);
   std::shared_ptr<const eval::Graph> g;
   eval::TablesByContent tables;
-  if (auto read = eval::kernel_graph(bytes, e.fn, tables)) g = std::make_shared<const eval::Graph>(std::move(*read));
+  if (auto read = eval::kernel_graph(bytes, e.fn.bytes(), tables)) g = std::make_shared<const eval::Graph>(std::move(*read));
   return e.graphs[h] = g;
 }
 

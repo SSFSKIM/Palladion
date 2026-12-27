@@ -18,7 +18,7 @@ struct Shot {
   Package s;
   std::uint32_t plate, square, title;
 };
-Shot shot(bool finish = true, bool grain = true, bool camera = true) {
+Shot shot(bool finish = true, bool grain = true, bool camera = true, double title = 0) {  // `title`: its opacity as the shot opens
   Shot x;
   Package& s = x.s;
   Spans span{s, {}};
@@ -30,8 +30,8 @@ Shot shot(bool finish = true, bool grain = true, bool camera = true) {
   styled(s, x.square);
   s.tween(x.square, P::Translation, span(0, 4), constant({0, 0, 0}), constant({1, 0, 0}));
   const auto titles = s.group();  // fades as one
-  s.base(titles, P::LayerOpacity, constant({0}));
-  s.tween(titles, P::LayerOpacity, span(8, 4), constant({0}), constant({1}));
+  s.base(titles, P::LayerOpacity, constant({title}));
+  s.tween(titles, P::LayerOpacity, span(8, 4), constant({title}), constant({1}));
   x.title = s.path(titles, unit_square());
   styled(s, x.title);
   s.tween(x.title, P::Translation, span(20, 4), constant({0, 0, 0}), constant({0, 1, 0}));
@@ -100,7 +100,7 @@ TEST(SceneFinish, WhatIsFixedToTheFrameLiesOverItAndTheRestUnderIt) {
 // drawings have no such light.
 TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
   for (const bool shines : {true, false}) {
-    Shot x = shot();
+    Shot x = shot(true, true, true, shines ? 0.5 : 0);
     Spans span{x.s, {x.s.t().root}};
     if (shines) x.s.tween(x.square, P::Brightness, span(12, 4), constant({1}), constant({9})), x.s.base(x.title, P::Brightness, constant({3}));
     else x.s.base(x.square, P::Brightness, constant({0.5}));
@@ -108,6 +108,7 @@ TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
     const auto b = build(x.s);
     ASSERT_TRUE(b);
     expect_same(shines ? "a lamp" : "no lamp", *b);
+    ir::Hash rests{};
     const auto o = open(*b);
     ASSERT_TRUE(o);
     Worker w(o);
@@ -118,12 +119,49 @@ TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
         EXPECT_EQ(d->above_white, shines) << f;
         EXPECT_EQ(d->overlay_above, shines) << f;
         for (const auto& step : d->overlay) EXPECT_EQ(step->above, shines) << f;
+        // Over light above white a caption mixes otherwise over the bend than under it, so it is over it before the finish comes in.
+        if (f <= 6) {
+          EXPECT_EQ(bool(d->finish), shines) << f;
+          if (shines && f == 0 && d->finish) rests = d->finish->hash;
+          if (shines && d->finish) EXPECT_EQ(d->finish->hash, rests) << f << ": it rests, whatever the time";
+        }
+        if (shines && f < 8) ASSERT_TRUE(d->finish && d->finish->fixed) << f;
         if (!shines || f < 17) continue;
         EXPECT_EQ(d->overlay[0]->draws[2]->brightness, 9.0f) << f;  // after the plate, which other drawings lie over
         ASSERT_TRUE(d->finish && d->finish->fixed) << f;
         EXPECT_FALSE(d->finish->fixed->above) << f;
         for (const Draw2* draw : d->finish->fixed->draws) EXPECT_EQ(draw->brightness, 1.0f) << f;
       }
+  }
+}
+
+// Beside 3D a drawing glows from white on, whatever level lit things glow from. A scene's flat frames say so for theirs, or the
+// haze of a white page over its black words would go as the first solid comes in.
+TEST(SceneFinish, AFlatFrameOfASceneWith3DGlowsFromWhiteOn) {
+  for (const bool solid : {true, false}) {
+    Package s;
+    Spans span{s, {}};
+    styled(s, s.path(0, unit_square()));
+    if (solid) {
+      s.camera(0);
+      const auto late = s.mesh(0);
+      s.base(late, P::Visible, constant({0}));
+      s.tween(late, P::Visible, span(8, 0), constant({0}), constant({1}));
+    }
+    const auto f = s.picture_finish({});
+    s.base(f, P::Bloom, constant({0.5})), s.base(f, P::BloomFrom, constant({0.5}));
+    span.finish(16);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    expect_same(solid ? "a solid that comes in" : "drawings", *b);
+    const auto o = open(*b);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    for (const std::int64_t f : {0, 12}) {
+      const auto d = described(w, f, {});
+      ASSERT_TRUE(d && d->finish);
+      EXPECT_EQ(d->finish->bloom_from, solid && f == 0 ? 1.0f : 0.5f) << f;
+    }
   }
 }
 

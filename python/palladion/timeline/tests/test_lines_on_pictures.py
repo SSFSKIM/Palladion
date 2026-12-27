@@ -35,8 +35,6 @@ def seen(ev, frame) -> list:
                 points = ev.points_of(e) if e.get("geometry", {}).get("kind") in ("Path", "PathResource") else np.zeros((0, 3))
                 box = (*points[:, :2].min(0), *points[:, :2].max(0)) if len(points) else _hex(e["world"])[[0, 1, 4, 5]]
                 if fill > 1e-9 or stroke > 1e-9:
-                    if n["type_name"] == "Morph":  # a shape drawn anew, whose paint is its ends'
-                        fill, stroke, p["fill_color"] = 0, 0, np.zeros(3)
                     out.append((n["type_name"] == "Cast", *box, fill, stroke, *(p["fill_color"] * (fill > 1e-9)), *blur, n["blend"]))
                 continue
             walk(k, own)

@@ -75,6 +75,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "palladion/scene/description.h"
 
@@ -161,6 +162,10 @@ struct Comparison {
 /// `view_depth` by entity, n above (Impl::view_depth).
 Comparison compare_with_production(const FrameDescription& got, std::span<const std::uint8_t> want,
                                    std::uint32_t steps, std::span<const std::uint32_t> view_depth);
+
+/// Production's snapshot as a worker with WorkerOptions::all_light describes the frame: without a fill and without what
+/// surfaces send on. A snapshot always has them; nothing else of it differs.
+std::vector<std::uint8_t> with_all_light(std::span<const std::uint8_t> snapshot);
 
 /// `got` against the description's oracle: equal digests and equal entities, record for record
 /// (entities are in no hash). Empty when they agree.

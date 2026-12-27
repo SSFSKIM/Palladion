@@ -124,6 +124,11 @@ class TypesetGlyph(VectorFamily, Mobject):
     def _em(self) -> float:
         return self._equation.node.style.font_size
 
+    def _set_at(self) -> tuple:
+        """Where its typeset sets it, in that one's coordinates: its node is moved, turned and sized from there."""
+        em, (x, y) = self._em(), self.item.origin
+        return x * em, y * em, 0.0
+
     def _local_groups(self, frame=None) -> list:
         """Its ink box's corners in the equation's coordinates, its own transform (`frame`,
         where the caller has read it) applied."""
@@ -175,7 +180,7 @@ class TypesetGlyph(VectorFamily, Mobject):
         return [Change(self.node, prop, lambda p, cur, f=f: (f(p),)) for prop, f in ends if f is not None]
 
     def _shift_own(self, v) -> None:
-        frame_of(self).edit(np.identity(3), None, v)
+        frame_of(self).edit(None, None, v)
 
     def _affine_own(self, func, L, about) -> None:
         if L is None:

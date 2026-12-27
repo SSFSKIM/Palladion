@@ -19,7 +19,7 @@ things, both about handles and nodes, never about time:
 - *presence* (AD5): `introduces()` (on screen from its start), `introduces_at_end()`
   (on screen from its end, each with the handle whose paint rank it takes, or None),
   `removes()` (off screen from its end), `replaces()` (at its start, one handle off
-  screen and another on in its paint slot: a morph node in its source's) and
+  screen and another on in its paint slot: a replacement in its source's) and
   `places()` (to the front or back of the paint order at its start);
 - *change*: `changes()`, a list of `Change`: per node and property, the value as a
   function of the animation's linear progress `p` (an expression in [0, 1]) and of the
@@ -109,10 +109,32 @@ class _ScoreList(list):
 
 class _Anchor:
     """A point of the timeline: `cue + .5` and `fade.end - .4` are the points that many
-    seconds after and before it. Reading a new anchor is harmless; editing one retained by
+    seconds after and before it, and `walk.start + .3*(walk.end - walk.start)` is where three tenths of
+    `walk` are over (`_Span`). Reading a new anchor is harmless; editing one retained by
     .at/.until is not."""
 
-    later = 0  # seconds after the word or the edge it names
+    _later = 0  # seconds after the word or the edge it names
+    _shares = ()  # `(item, share)`: and that share of how long the item lasts
+
+    @property
+    def later(self):
+        """How many seconds after the word or the edge it names it is."""
+        return self._later + sum(share * _lasts(item)[0] for item, share in self._shares)
+
+    def _reach(self, frame: int, took=None) -> tuple:
+        """`later` in Flicks, the least and the most, as what it has a share of lasts whole frames of `frame` Flicks: any
+        that its length may be put on, or as many seconds as `took` says."""
+        from palladion.core import timing as T
+
+        def whole(s) -> tuple:
+            iv = T.make_interval(abs(s), frame=frame)
+            ends = Fraction(iv.min, T.FLICKS_PER_SECOND), Fraction(iv.max, T.FLICKS_PER_SECOND)
+            return ends if s >= 0 else (-ends[1], -ends[0])
+
+        ends = [(Fraction(self.later if not self._shares else self._later),) * 2]
+        for item, share in self._shares:
+            ends.append(sorted(share * n for n in ((took(item),) * 2 if took is not None else _lasts(item, whole))))
+        return tuple(T.to_flicks(sum(x)) for x in zip(*ends))
 
     def __add__(self, seconds):
         return self._moved(seconds, 1)
@@ -123,6 +145,12 @@ class _Anchor:
         return self._moved(seconds, -1)
 
     def _moved(self, seconds, sign: int):
+        if isinstance(seconds, _Span):
+            return self._made(self._later + sign * seconds.later, (*self._shares, *((x, sign * k) for x, k in seconds.shares)))
+        if sign < 0 and isinstance(self, TimePoint) and isinstance(seconds, TimePoint) and self.item is seconds.item is not None:
+            whole = (self.which == "end") - (seconds.which == "end")
+            return _Span((*(((self.item, Fraction(whole)),) if whole else ()), *self._shares, *((x, -k) for x, k in seconds._shares)),
+                         self._later - seconds._later)
         if isinstance(seconds, _Anchor):
             raise TypeError(f"{self!r} {'+' if sign > 0 else '-'} {seconds!r}: only seconds are added to or taken from "
                             "a point of the timeline. The time between two points is not known until the scene is "
@@ -131,12 +159,24 @@ class _Anchor:
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float, Fraction)) or not math.isfinite(seconds):
             raise TypeError(f"{self!r} {'+' if sign > 0 else '-'} {seconds!r}: only a number of seconds is added to or "
                             "taken from a point of the timeline")
-        made = _copy.copy(self)
-        made.__dict__["later"] = self.later + sign * Fraction(seconds)
+        return self._made(self._later + sign * Fraction(seconds), self._shares)
+
+    def _made(self, later, shares):
+        """This point `later` so much, and by `shares`: none or all of the time from a start is that start or that end itself."""
+        made, each = _copy.copy(self), {}
+        for item, share in shares:
+            each[id(item)] = item, each.get(id(item), (item, 0))[1] + share
+        if isinstance(self, TimePoint) and id(self.item) in each and (over := (self.which == "end") + each[id(self.item)][1]) in (0, 1):
+            made.__dict__["which"] = "end" if over else "start"
+            del each[id(self.item)]
+        made.__dict__.update(_later=later, _shares=tuple(x for x in each.values() if x[1]))
         return made
 
     def _said(self, name: str) -> str:
-        return name if not self.later else f"{name} {'+' if self.later > 0 else '-'} {abs(float(self.later)):g}"
+        for item, share in self._shares:
+            of = type(item).__name__
+            name += f" {'+' if share > 0 else '-'} {abs(float(share)):g}*({of}.end - {of}.start)"
+        return name if not self._later else f"{name} {'+' if self._later > 0 else '-'} {abs(float(self._later)):g}"
 
     def __setattr__(self, name, value):
         if name in self.__dict__:
@@ -146,6 +186,62 @@ class _Anchor:
     def __delattr__(self, name):
         _guard_score(f"{type(self).__name__}.{name}")
         super().__delattr__(name)
+
+
+class _Span:
+    """`walk.end - walk.start`, how long `walk` lasts, and a share of it: `.3*(walk.end - walk.start)`, which a point of the
+    timeline is moved by."""
+
+    def __init__(self, shares: tuple, later):
+        self.shares, self.later = shares, later
+
+    def __mul__(self, by):
+        if isinstance(by, bool) or not isinstance(by, (int, float, Fraction)) or not math.isfinite(by):
+            raise TypeError(f"{by!r} of the time between two points: a share of it is a number, `.3*(walk.end - walk.start)`")
+        by = Fraction(by)
+        return _Span(tuple((x, by * k) for x, k in self.shares), by * self.later)
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, by):
+        return self * (1 / Fraction(by)) if isinstance(by, (int, float, Fraction)) and by else NotImplemented
+
+    def __repr__(self) -> str:
+        return " + ".join([f"{float(k):g} of how long {type(x).__name__} lasts" for x, k in self.shares] + [f"{float(self.later):g} s"] * bool(self.later))
+
+
+def _given(seconds) -> tuple:
+    return Fraction(seconds), Fraction(seconds)
+
+
+def _lasts(item, whole=_given) -> tuple:
+    """How many seconds `item` lasts, the least and the most, where its lengths are numbers: `whole` says it of each."""
+    from palladion.core.timing import FLICKS_PER_SECOND
+
+    if isinstance(item, _Group):
+        at = last = (Fraction(0),) * 2
+        for x in vars(item).get("_as_written", (item.items,))[0]:  # with its delays as words, not as waits (`delays.settle`)
+            if x._delay is None and x._at is not None or x._until is not None:
+                raise _unknown(item, f"holds a {type(x).__name__} that waits for a moment of the timeline")
+            if isinstance(x._delay, tuple):
+                raise _unknown(item, f"holds a {type(x).__name__} whose delay stretches")
+            last = tuple(max(n, sum(x)) for n, *x in zip(last, at, whole(x._delay or 0), _lasts(x, whole)))
+            at = last if isinstance(item, Sequential) else at
+        return last
+    if getattr(item, "entry", None) is not None:
+        return whole(Fraction(item.entry["media"]["duration_flicks"], FLICKS_PER_SECOND))
+    if not hasattr(item, "length"):
+        raise _unknown(item, "lasts as long as its words do, which have not been spoken yet")
+    kind, seconds, *_ = item.length
+    if kind != "fixed":
+        raise _unknown(item, "stretches")
+    return whole(seconds)
+
+
+def _unknown(item, why: str) -> Exception:
+    return ValueError(f"a share of the time from the start of a {type(item).__name__} to its end: it {why}, and how long it lasts is found "
+                      "with the whole timeline. Give a number of seconds in place of the share, or give it a run_time= that is a "
+                      "number")
 
 
 class TimePoint(_Anchor):
@@ -199,6 +295,11 @@ def _pin(item, name: str, point, late):
     point = _point(point, item, what)
     if late is not None:
         _seconds(late, f"{what}(late=...)")
+    for x, _ in getattr(point, "_shares", ()):
+        if x is item:
+            raise ValueError(f"{what}: an item cannot be anchored to itself")
+        if "length" in vars(x):  # (one that is counted when it is first read is not read here)
+            _lasts(x)
     setattr(item, f"_{name}", point)
     vars(item)["_waits"] = {**item._waits, name: (.5 if late is None else late, call_site())}
     return item
@@ -253,9 +354,9 @@ class Item:
 
     # What few items have, asked of every one: answered here, not by an exception (`Mobject._equation`).
     _native_beat = False
+    _reshapes = None  # the object whose family it leaves drawn otherwise (a `Transform`'s source)
     _delay = None
     _waits: dict = {}  # "at", "until" -> by how many seconds it may come after that moment, and the line that says so
-    _result_source = None
     _layout_calls = None
     _called_off = False  # whether something later has all that it was to take off (a compile's: `takeover.Returns`)
 
@@ -388,12 +489,15 @@ class Item:
         for it in made.values():
             for name in ("_at", "_until"):
                 point = getattr(it, name)
+                shares = tuple((made.get(id(x), x), k) for x, k in getattr(point, "_shares", ()))
                 if isinstance(point, TimePoint) and id(point.item) in made:
-                    setattr(it, name, TimePoint(made[id(point.item)], point.which) + point.later)
+                    setattr(it, name, TimePoint(made[id(point.item)], point.which)._made(point._later, shares))
                 elif isinstance(point, NarrationCue) and id(point.narration) in made:
-                    pin = _copy.copy(point)
+                    pin = point._made(point._later, shares)
                     pin.narration = made[id(point.narration)]
                     setattr(it, name, pin)
+                elif shares:
+                    setattr(it, name, point._made(point._later, shares))
         return new
 
     def _copy_tree(self, made: dict):
@@ -403,7 +507,7 @@ class Item:
         new.__dict__.pop("_play_site", None)  # the copy has not played
         if self._delay is not None:
             new.__dict__["_at"] = None  # where a delay had put this one (`delays`)
-        new._copy_of = self  # its provenance: an owner's copy writes what the owner may (`read_only`)
+        new._copy_of = self  # its provenance
         made[id(self)] = new
         held = self._stands_for()
         if held is not None:  # what a wrapper plays is copied with it, kept where it says (`_hold`)
@@ -514,7 +618,7 @@ class Change:
     # The writer (an animation) whose moves of this node stand still from this change's start, as far as they have come.
     stops: object = None
     # A turn written on `rotation` that is about OUT, of a node that lies untilted in untilted owners: it leaves the node
-    # untilted, so what a tilt would refuse may come after it.
+    # untilted, so what a tilt would refuse may come after it. And a lean that ends in the picture's plane.
     level: bool = False
     # What it is one property of (`mobject.form.Form`), where it is written at length if its node, or what that is drawn
     # inside, may be turned, stretched or leaned as the animation starts.
@@ -635,7 +739,7 @@ class Animation(Item):
 
     def introduces_at_end(self):
         """`(handle, source)` pairs this animation puts on screen at its end, each taking
-        `source`'s paint rank (a morph's target), or the top when `source` is None."""
+        `source`'s paint rank, or the top when `source` is None."""
         return ()
 
     def removes(self):
@@ -644,8 +748,8 @@ class Animation(Item):
 
     def replaces(self):
         """`(handle, source)` pairs: at this animation's start `source` goes off screen and
-        `handle` comes on in its paint slot (a morph node, which draws its source from then
-        on: Manim's `Transform` animates the source in place). A source drawn inside an
+        `handle` comes on in its paint slot (`ReplacementTransform`'s target, which looks as
+        its source does then). A source drawn inside an
         owner (a part of an equation) leaves alone and the handle takes the outermost
         owner's slot, directly above it. Named difference: Manim's clean-up `scene.add`
         draws the target again on top of everything, while here a target drawn inside an
@@ -847,7 +951,7 @@ def _stand_in(item, held):
     function it gives (`Item._stand_in_rate`)."""
     stand = _copy.copy(held)
     stand.__dict__.pop("_play_site", None)  # a compile-local copy receives the wrapper's timing
-    stand._copy_of = held  # its provenance (`Compiler._owned_by`)
+    stand._copy_of = held
     if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
         stand.length = item.length
         stand.rate_func = item._stand_in_rate(item.rate_func)
