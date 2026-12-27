@@ -1314,7 +1314,7 @@ void csSee(uint3 id : SV_DispatchThreadID) {
     aparts()[id.x] = a;
     for (uint k = 0u; k < count; ++k) {
         Piece s;
-        s.of = id.x, s.what = what[k], s.normal = octahedral(normal[k], 16), s.ray = ray[k] | f32tof16(share[k] / sent) << 16, s.tint = 0u;
+        s.of = id.x, s.what = what[k], s.normal = octahedral(normal[k], 16), s.ray = ray[k] | packHalf2(share[k] / sent, 0.0) << 16, s.tint = 0u;
         pieces()[first + k] = s;
     }
 }
@@ -1360,7 +1360,7 @@ void csLight(uint3 id : SV_DispatchThreadID) {
     const Asking v = askingOf(p, f);
     const Mirrors m = mirrorsOf(v.s, v.flat);
     const Apart own = aparts()[s.of];
-    const float share = f16tof32(s.ray >> 16);
+    const float share = unpackHalf2(s.ray >> 16).x;
     const float3 side = fromOctahedral(s.normal, 16);
     // Once, where those about it will say the rest; else by several of the rays that met it.
     const uint often = clamp(uint(ceil(float(g.frame->often) / (1.0 + likeIt(p, own, s)))), 1u, g.frame->often);
@@ -1494,7 +1494,7 @@ void csBlend(uint3 id : SV_DispatchThreadID) {
     float3 light = -(1.0 - open) * glints()->fill.rgb;
     for (uint k = firstOf(own), end = k + piecesOf(own); k < end; ++k) {
         const Piece s = pieces()[k];
-        light += f16tof32(s.ray >> 16) * fromSharedExponent(s.tint) * fromSharedExponent(says(g.frame->evens)[k].light);
+        light += unpackHalf2(s.ray >> 16).x * fromSharedExponent(s.tint) * fromSharedExponent(says(g.frame->evens)[k].light);
     }
     shows(0u)[id.x] = halves(float4(light, open));
 }
