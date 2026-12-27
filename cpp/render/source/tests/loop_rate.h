@@ -128,10 +128,14 @@ class GpuTimes {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       const auto [serial, pos] = waiting_.front();
       const auto c = ended(serial);
-      // Work that did not fit in the room it was given: the engine makes the frame again with more. Its time was spent.
-      if (c.outcome == gpu::Outcome::Failed && c.incidents.empty()) ++again_;
+      // Work that did not fit in the room it was given: the engine makes the frame again with more. The device tells no time
+      // of it, so it is counted, and in none of the figures.
+      if (c.outcome == gpu::Outcome::Failed && c.incidents.empty()) {
+        ++again_;
+        continue;
+      }
       // Missing (including expired) brackets invalidate a profile rather than counting as zero.
-      else if (c.outcome != gpu::Outcome::Completed) throw std::runtime_error("a submission failed: " + c.what);
+      if (c.outcome != gpu::Outcome::Completed) throw std::runtime_error("a submission failed: " + c.what);
       if (!c.gpuStartNs || c.gpuEndNs <= c.gpuStartNs) throw std::runtime_error("missing submission GPU interval");
       spans_.emplace_back(c.gpuStartNs, c.gpuEndNs);
       if (pos == UINT32_MAX) continue;  // uploads alone

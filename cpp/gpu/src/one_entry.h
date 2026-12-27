@@ -10,7 +10,7 @@
 namespace palladion::gpu {
 
 /// The module with these entry points alone, as good a module as it was. Nothing: it can't be cut (it isn't SPIR-V, it has no
-/// such entry, or it decorates by groups), and the whole is to be taken. What it keeps for a word that only looks like the
+/// such entry, it decorates by groups, or a constant states a kernel's size), and the whole is to be taken. What it keeps for a word that only looks like the
 /// name of something does no harm.
 std::vector<uint8_t> withEntries(std::span<const uint8_t> spirv, std::span<const std::string_view> entries);
 
