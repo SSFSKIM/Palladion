@@ -5323,7 +5323,8 @@ def ShaderSamplerEnd(builder):
 # Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
 # nothing should be, since every frame that holds it has a key of its own.
 #
-# Its values are those at the frame's own instant, whatever the shutter.
+# The numeric inputs of a SurfaceMaterial, PaintedSurface, Matter or AlongRay are those of the instant at which it is
+# shaded, in the time of the thing that wears it. A texture, a field and an effect on the frame keep the frame's instant.
 class Shader(object):
     __slots__ = ['_tab']
 

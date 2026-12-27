@@ -3,6 +3,7 @@
 import gc
 import weakref
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,10 +13,11 @@ from palladion.core.invocation import building
 from palladion.ir import container, schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout import Flex
-from palladion.mobject import inset, stage
+from palladion.mobject import cuts, inset, stage, world
 from palladion.runner.tests import test_speech as speech
 from palladion.tex import tex_lock
 from palladion.tex.tests.test_external import equation, lock_sample, project  # noqa: F401
+from palladion.water import sea
 from palladion_materializer.blobstore import BlobStore
 from palladion_materializer.formats import write_tex
 
@@ -100,11 +102,12 @@ def recorded_tex(monkeypatch):
 
 
 @pytest.mark.parametrize("part", [lambda eq: eq, lambda eq: eq[1]], ids=["equation", "part"])
-@pytest.mark.parametrize("beside", ["nothing", "views elsewhere", "a view", "a view of it", "a stage"])
+@pytest.mark.parametrize("beside", ["nothing", "things elsewhere", "a view", "a view of it", "a stage"])
 def test_write_wire_publishes_cold_ink_but_inspection_does_not(project, recorded_tex, monkeypatch, part, beside):
-    # whether a process has made views and stages is its own to know, so that no other test decides here
-    monkeypatch.setattr(inset, "_ANY", [beside != "nothing"])
-    monkeypatch.setattr(stage, "_ANY", [beside != "nothing"])
+    # whether a process has made views, stages, layers in the world, cuts and seas is its own to know, so that no other test decides here
+    for of, name in ((inset, "_ANY"), (stage, "_ANY"), (world, "_ANY"), (cuts, "ANY")):
+        monkeypatch.setattr(of, name, [beside != "nothing"])
+    monkeypatch.setattr(sea, "_ALL", [SimpleNamespace(_place=lambda *a, **k: None, _taken_away=lambda: None)] if beside != "nothing" else [])
     script, _ = project
     scene = scene_for((script.with_name("selected.py"), BlobStore(script.parent / "selected-blobs")))
     ink = part(equation())

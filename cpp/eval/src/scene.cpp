@@ -1177,6 +1177,9 @@ bool Preparer::node(std::uint32_t i) {
   p.kind = n.kind_type();
   if (p.parent >= 0) {
     const NodePrep& up = e_.nodes[std::size_t(p.parent)];
+    if (p.kind == S::NodeKind::ShaderValue)
+      if (const auto* shader = comp_->nodes()->Get(std::uint32_t(p.parent))->kind_as_Shader())
+        p.at_hit = on_surface(shader->point()) || shader->point() == S::ShaderPoint::AlongRay;
     p.copied = up.copies ? p.parent : up.copied;
     p.child = !up.copies ? up.child : is_definition(p.kind) || p.kind == S::NodeKind::Tracker || n.part() != S::Part::Content ? kNone : copied_children_[std::uint32_t(p.parent)]++;
   }

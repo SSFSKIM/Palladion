@@ -860,6 +860,7 @@ struct NodePrep : SourcePrep {
   /// given: the ShaderValue nodes of them and of those whose textures they read, and the SampledField nodes they read, ascending.
   /// And of a surface coloured by a scale the ColorScale.
   std::int32_t shader = -1;
+  bool at_hit = false;  // ShaderValue of a surface or volume: asked at the instant it shades, not the opening
   std::vector<std::uint32_t> shader_values;
   std::size_t value_at(std::uint32_t node) const { return std::size_t(std::lower_bound(shader_values.begin(), shader_values.end(), node) - shader_values.begin()); }
   std::size_t scale_value = 0;  // where among them its ColorScale is, if it has one
@@ -1057,10 +1058,11 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
     }
     for (const PaintPrep::CasterPrep& c : use.casters) {
       constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
-      constexpr S::PropertyId choice[] = {S::PropertyId::Choice};
+      constexpr S::PropertyId choice[] = {S::PropertyId::Choice}, fill[] = {S::PropertyId::FillOpacity};
       lies(c.node, c);
       for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
       values(c.node, Ids(choice));
+      if (c.filled) values(c.node, Ids(fill));
       if (c.lies) points(use.ground->form);
       if (c.pieces) points(c.form);
       else nodes[c.node].any_source([&](const SourcePrep& s) {
