@@ -10,7 +10,7 @@
 //       BESIDE=0: what is mirrored is not shared with the frames beside each. PLD_NOT_AHEAD=1: no record is made ahead of the frames.
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
 //       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit, and
-//       the time of a frame in the middle half of them.
+//       the time of a frame in the middle half of them. PLD_BUSY=1: and how much of the middle half of the time the GPU was busy.
 //       $PALLADION_GPU_ADAPTER names the device, else the default one; $PLD_VALIDATION asks for the driver's checks.
 #include <cstdio>
 #include <cstdlib>
@@ -39,6 +39,27 @@ std::vector<std::int64_t> frames_of(const std::string& text) {
   }
   return out;
 }
+// Of the time between a quarter and three quarters of all that these ran in, the share in which any ran.
+double busy(gpu::Device& device, const std::vector<gpu::Serial>& serials) {
+  std::vector<std::pair<std::uint64_t, std::uint64_t>> spans;
+  for (const gpu::Serial s : serials) {
+    gpu::Completion c;
+    try {
+      c = device.wait(s);
+    } catch (const gpu::SubmissionFailed&) {  // drawn again
+    }
+    if (c.gpuEndNs > c.gpuStartNs) spans.emplace_back(c.gpuStartNs, c.gpuEndNs);
+  }
+  if (spans.empty()) return 0;
+  std::ranges::sort(spans);
+  std::uint64_t end = 0, all = 0;
+  for (const auto& [a, b] : spans) end = std::max(end, b);
+  const std::uint64_t first = spans.front().first, from = first + (end - first) / 4, to = first + (end - first) / 4 * 3;
+  end = from;
+  for (const auto& [a, b] : spans)
+    if (const std::uint64_t x = std::max(a, end), y = std::min(b, to); y > x) all += y - x, end = y;
+  return double(all) / double(to - from);
+}
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -56,6 +77,7 @@ int main(int argc, char** argv) try {
   const std::string mode = argc > 12 ? argv[12] : "";
   require(mode.empty() || mode == "poison" || mode == "guard", "poison or guard, not " + mode);
   options.guard = mode == "guard", options.validation = options.guard || std::getenv("PLD_VALIDATION"), options.poison = mode == "poison", options.rays = true;
+  options.submissionTiming = std::getenv("PLD_BUSY");
   if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = asked;
   if (const char* name = std::getenv("ADAPTER")) options.adapter = name;  // llvmpipe: a processor's, for a picture where no GPU is free
   auto device = gpu::Device::create(options, &why);
@@ -70,7 +92,16 @@ int main(int argc, char** argv) try {
   ask.beside = !std::getenv("BESIDE") || std::string_view(std::getenv("BESIDE")) != "0";
   if (argc > 10 && std::string(argv[10]) != "-") ask.edges = std::stof(argv[10]);
   if (argc > 11 && std::string(argv[11]) != "-") ask.overflow = U(std::stoul(argv[11]));
-  if (std::getenv("PLD_NOT_AHEAD")) ask.engine = [](loop::EngineOptions& o) { o.makeAhead = false; };
+  std::mutex m;
+  std::vector<gpu::Serial> serials;
+  ask.engine = [&](loop::EngineOptions& o) {
+    o.makeAhead = !std::getenv("PLD_NOT_AHEAD");
+    if (options.submissionTiming)
+      o.onSubmitted = [&](gpu::Serial s, const auto&) {
+        const std::lock_guard lock(m);
+        serials.push_back(s);
+      };
+  };
   std::vector<std::chrono::steady_clock::time_point> came;
   ask.deliver = [&](U, std::span<const std::uint8_t> b) { came.push_back(std::chrono::steady_clock::now()), written = written && (!out || std::fwrite(b.data(), 1, b.size(), out) == b.size()); };
   const auto made = sky::test::make_frames(*device, workers, asked, ask);
@@ -90,9 +121,10 @@ int main(int argc, char** argv) try {
   }
   double steady = 0;
   if (const std::size_t n = came.size(), k = n / 4; k) steady = std::chrono::duration<double, std::milli>(came[n - 1 - k] - came[k]).count() / double(n - 1 - 2 * k);
+  const double share = busy(*device, serials);
   std::string again;
   for (const U at : made.again_at) again += (again.empty() ? "" : ",") + std::to_string(asked[at]);
-  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"steady_ms\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f,\"shared_mb\":%.0f,\"least_mb\":%.0f,\"taken_mb\":%.0f,\"again\":%u,\"again_at\":[%s]}\n", asked.size(), made.seconds, steady,
+  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"steady_ms\":%.3f,\"busy\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f,\"shared_mb\":%.0f,\"least_mb\":%.0f,\"taken_mb\":%.0f,\"again\":%u,\"again_at\":[%s]}\n", asked.size(), made.seconds, steady, share,
               keys.size(), made.key_lights, double(made.room) / (1 << 20), double(made.shared) / (1 << 20), double(made.least) / (1 << 20),
               double(made.taken) / (1 << 20), made.again, again.c_str());
   device->wait(device->mark());
