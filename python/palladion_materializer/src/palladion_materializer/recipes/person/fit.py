@@ -14,6 +14,11 @@ from .plain import IRIS, LIDS, MEET, OVAL, SIDES
 from .surface import step
 
 
+#: Marks of the skin under the lower lip, and those of the line of the lips over each.
+UNDER = {43: [78, 61, 62, 76, 77], 146: [95, 191], 91: [88, 80], 181: [178, 81], 84: [87, 82], 17: [14, 13], 314: [317, 312], 405: [402, 311], 321: [318, 310], 375: [324, 415],
+         273: [308, 291, 292, 306, 307]}
+
+
 def similar(a: np.ndarray, b: np.ndarray, w: np.ndarray):
     """The size, turn and shift that take points nearest to others."""
     w = w / w.sum()
@@ -37,6 +42,11 @@ class Eye:
     high: np.ndarray  # the lids' edges as angles, over ``Lids.t``
     low: np.ndarray
 
+    @property
+    def near(self) -> float:
+        """How far what lies about the ball goes whole with it, 1 for a real person's eye: about one much larger there is no more skin than about that."""
+        return 1 / max(self.size, 1.0) ** 2
+
 
 class Room:
     """What takes the places of the plain face's room to those of the other's."""
@@ -49,10 +59,14 @@ class Room:
         w[OVAL] *= .3
         self.size, self.turn, self.shift = similar(here, to, w)
         self.eyes = [self._eye(k) for k in (0, 1)]
-        for a, b in MEET:  # a mouth that is shut there is shut here: both lips to one line
+        for a, b in MEET:  # a mouth that is shut there: both lips about one line, as far apart as the plain ones, or what lies between them folds
             if marks.shut or marks.shut is None and np.linalg.norm(to[a] - to[b]) < .04 * marks.wide:
-                to[[a, b]] = (to[a] + to[b]) / 2
+                by = self.size * self.turn @ (here[a] - here[b]) / 2
+                to[a], to[b] = (to[a] + to[b]) / 2 + by, (to[a] + to[b]) / 2 - by
         to = self.back(to)
+        for under, line in UNDER.items():  # a moustache hangs before a mouth: the lip lies where the skin under it says
+            by = to[under, 1] - (here[under, 1] - np.mean(here[line, 1])) - .0025 - np.mean(to[line, 1])
+            to[line, 1] += max(by, 0)
         corners = [78, 308]
         line = [13, 14, *corners]
         self.mouth_size = float(np.clip(np.linalg.norm(np.subtract(*to[corners])) / np.linalg.norm(np.subtract(*here[corners])), .7, 1.5))
@@ -99,7 +113,7 @@ class Room:
             for name, to in (("high", at(look.upper) + level - down), ("low", at(-look.lower) + level - down)):
                 was = getattr(its, name)
                 so = float(np.interp(.5, e.t, was)) - corner
-                setattr(its, name, corner + (was - corner) * float(np.clip((to - corner) / so if abs(so) > .02 else 1, .5, 2.0)))
+                setattr(its, name, corner + (was - corner) * float(np.clip((to - corner) / so if abs(so) > .02 else 1, .5, 4.0)))
         its.high = its.low + np.maximum(its.high - its.low, .0)
         iris = self.back(self.marks.at[list(IRIS[side])])
         big = big or np.clip(np.median(np.linalg.norm((iris[1:] - iris[0])[:, [0, 2]], axis=1)) / (size * e.r), .35, .75)
@@ -112,12 +126,12 @@ class Room:
     def _warp(self, here, to, w) -> None:
         """How far the room goes at each place: what bends least between the marks, which it follows as far as they are sure."""
         keep = np.ones(len(here), bool)
-        for e in self.plain.eyes:  # the lids go with their eye, whole
-            keep &= np.linalg.norm(here - e.c, axis=1) > 1.5 * e.r
+        for e, its in zip(self.plain.eyes, self.eyes):  # the lids go with their eye, whole
+            keep &= np.linalg.norm(here - e.c, axis=1) > (1 + .5 * its.near) * e.r
         a, by, soft = [here[keep]], [(to - here)[keep]], [.002 / np.maximum(w[keep], .03)]
         ways = unit(np.random.default_rng(0).normal(size=(60, 3)))
         for e, its in zip(self.plain.eyes, self.eyes):
-            q = np.concatenate([e.c + e.r * ways, e.c + 1.35 * e.r * ways[(ways @ e.f) > .2]])
+            q = np.concatenate([e.c + e.r * ways, e.c + (1 + .35 * its.near) * e.r * ways[(ways @ e.f) > .2]])
             a.append(q), by.append(its.size * (q - e.c) @ its.turn.T + its.middle - q), soft.append(np.full(len(q), .002))
         far = np.array([(0, .06, .73), (0, .05, .82), (.075, 0, .74), (-.075, 0, .74), (0, -.03, .60), (.05, -.02, .60), (-.05, -.02, .60)])
         a.append(far), by.append(far * 0), soft.append(np.full(len(far), .05))  # far from the face the room stays as it is
@@ -139,7 +153,7 @@ class Room:
 
     def eyed(self, x: np.ndarray) -> list[np.ndarray]:
         """How much each place goes with either eye."""
-        return [1 - step(np.linalg.norm(x - e.c, axis=1) / e.r, 1.3, 2.8) for e in self.plain.eyes]
+        return [1 - step(np.linalg.norm(x - e.c, axis=1) / e.r, 1 + .3 * its.near, 1 + 1.8 * its.near) for e, its in zip(self.plain.eyes, self.eyes)]
 
     def __call__(self, x: np.ndarray, rest: np.ndarray | None = None, deep: np.ndarray | float = 0.0) -> np.ndarray:
         """Places of the plain face's room, here. ``rest``: where what moved was at rest, which says what it goes with; ``deep``: how much of the

@@ -16,7 +16,7 @@ from ... import bodies, standin_figures
 from .. import Job, NotMade, bones, figure, thing, thin
 from ..clean import places
 from ..glb import Glb, Unread
-from . import detect, gaze, head, marks, paint, plain, wears, whole, within
+from . import detect, head, marks, paint, plain, wears, whole, within
 from .surface import OURS, Surface, calmed, combed, lab, normals, outside, read
 
 #: How the triangles are shared out, in thousandths; what lies in a face is small, and its edges show.
@@ -52,6 +52,7 @@ def make(job: Job) -> dict:
     pictures = {r: _picture(job, r) for r in ("near_picture", "picture")}
     shown = None
     if (p := pictures["near_picture"]) is not None and (seen := detect.face(p)) is not None:
+        its, seen = paint.together(its, p, seen)
         shown = p, seen
         close = paint.as_in_picture(close, its.view, p, paint.between(its.pixels, seen), lambda t: log(f"of the head, {t}"))
     if (p := pictures["picture"]) is not None and (seen := detect.face(p)) is not None:
@@ -69,7 +70,9 @@ def make(job: Job) -> dict:
     top = tree.names.index("head")
     (skin, rest), body = whole.joined([h.face, h.rest], body, its, cut, far, far_body, top, log)
 
-    rest = combed(outside(rest, skin), its.wide)
+    rest = outside(rest, skin)
+    ear = np.min([np.abs(rest.points - its.at[i]).max(1) for i in (234, 454)], 0) < .45 * its.wide
+    rest = combed(rest, its.wide, ~ear | (tone.of(lab(rest.colours)) < .5))
     rest = calmed(rest, 1 - tone.of(lab(rest.colours)))
     parts = {"body": _dull(outside(body), tone), "head": _dull(rest, tone), "face": skin, **inside.meshes}
     if frame is not None:
@@ -115,8 +118,7 @@ def faced(close: Surface, its: marks.Marks, shown: tuple | None, log) -> tuple[h
     face, frame, picture = plain.Face(), None, None if shown is None else shown[0]
     worn = wears.glasses(close, its, head.Skin(close, its).much, log)
     if shown is not None:
-        its = its.lipped(marks.apart(shown[1][:, :2]) < (.02 if its.lips < .03 else .01))
-        shown = paint.Shown(its, picture, gaze.lipped(*shown) if its.shut else shown[1], None if worn is None else worn.which)
+        shown = paint.Shown(its, *shown, None if worn is None else worn.which)
     if worn is not None:
         frame = worn.frame if shown is None else wears.coloured(worn.frame, paint.worn(worn.as_made, shown, over=True), head.Skin(close, its).tone)
         close = wears.off(close, worn.which, its)

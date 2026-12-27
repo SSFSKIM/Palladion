@@ -9,10 +9,10 @@ import numpy as np
 
 from ..bake import covered
 from ..clean import groups
-from ..rays import across, dot, unit
+from ..rays import Rays, across, dot, unit
 from . import plain, wears
 from .fit import Room
-from .marks import Marks
+from .marks import Marks, apart
 from .plain import BROWS, LIPS_IN, SIDES
 from .surface import Near, Surface, filled, finer, lab, laid, looked_up, mean_of, normals, rgb, seen, sliced, smoothed, step
 
@@ -98,7 +98,8 @@ def _lined(f, room, skin: Surface) -> Surface:
 
 
 def _open(f: plain.Face, room: Room, x: np.ndarray) -> np.ndarray:
-    """How far places are from the middle of either eye, 1 on the rim of its lids, as one sees it from in front."""
+    """How far places are from the middle of either eye, 1 on the rim of its lids, as one sees it from in front. What lies about an eye that is much
+    larger than a real one, as it is drawn, is no larger: beyond the rim it is told in a real one's measure."""
     out = np.full(len(x), np.inf)
     y = room.back(x)
     for e, its in zip(f.eyes, room.eyes):
@@ -107,6 +108,7 @@ def _open(f: plain.Face, room: Room, x: np.ndarray) -> np.ndarray:
         t = (a - e.ends[0]) / e.ends[1]
         top, bottom = (1.03 * e.r * np.sin(np.interp(.5, e.t, w)) for w in (its.high, its.low))
         k = np.hypot((t - .5) / .5, (u - (top + bottom) / 2) / ((top - bottom) / 2))
+        k = np.where(k > 1, 1 + (k - 1) * max(1.0, its.size * (top - bottom) / (.75 * e.r)), k)
         out = np.minimum(out, np.where(ahead > -.6 * e.r, k, np.inf))
     return out
 
@@ -121,7 +123,7 @@ def _onto(f, room, q, h, tone, marks, log) -> np.ndarray:
     for e in f.eyes:  # the hollow that an eye ends in beside the nose
         t, high, rho = e.polar(f.points)
         still |= (t > .9) & (t < 1.3) & (np.abs(high - np.interp(1, e.t, e.low)) < .3) & (rho < 1.25 * e.r)
-    free = (eyes < 1.5) | f.inner  # hangs between that and what is laid on
+    free = (eyes < 1.5) | f.inner | f.behind  # hangs between that and what is laid on
     top = max(marks.at[list(BROWS[s][0]), 2].max() for s in SIDES) + .02 * wide
     q = _unfolded(f, room, q, still | (eyes < 2))
     first = q
@@ -138,7 +140,7 @@ def _onto(f, room, q, h, tone, marks, log) -> np.ndarray:
         sure = np.where(ok, step(lips, .002, .02) * np.clip((f.mean @ ok.astype(float) - .4) / .4, 0, 1), 0)
         q = q + n * laid(off, sure, still, f.mean, stiff, .01 * wide)[:, None]
     may = sure
-    q = _shut(f, q, marks)
+    q = _tucked(f, _shut(f, q, marks), marks)
     from scipy.spatial import cKDTree
 
     for e, its in zip(f.eyes, room.eyes):  # deep in its socket or not: skin stays before the ball, and what is behind a lid behind it
@@ -159,6 +161,17 @@ def _onto(f, room, q, h, tone, marks, log) -> np.ndarray:
 def _unfolded(f, room, q, still) -> np.ndarray:
     """What the warp would lay over itself, about eyes much larger than the plain ones, drawn flat between what is around it."""
     before = unit(across(f.points, f.three)) @ room.turn.T
+    # About a mouth, which may hang far before the skin under it, below a moustache, what folds is moved as what is around it, further and further out.
+    about, plain_ = (from_line(f.points, f.marks_of(LIPS_IN + LIPS_IN[:1])) < .2 * .14) & ~f.inner & ~f.behind, room.there(f.points)
+    for rings in (4, 7, 11, 16):
+        over = (dot(before, unit(across(q, f.three))) < .1) & about[f.three].all(1)
+        if not over.any():
+            break
+        bad = np.zeros(len(q), bool)
+        bad[f.three[over]] = True
+        for _ in range(rings):
+            bad = f.mean @ bad.astype(float) > 0
+        q = plain_ + filled(q - plain_, bad, f.mean)
     for _ in range(3):
         over = (dot(before, unit(across(q, f.three))) < .1) & ~(still | f.inner)[f.three].any(1)
         bad = np.zeros(len(q), bool)
@@ -171,7 +184,7 @@ def _unfolded(f, room, q, still) -> np.ndarray:
 
 def _shut(f, q, marks) -> np.ndarray:
     """Lips that touch as one sees them from in front touch all the way in."""
-    if not (marks.lips < .03 if marks.shut is None else marks.shut):
+    if not (apart(marks.at) < .03 if marks.shut is None else marks.shut):
         return q
     by, known = np.zeros_like(q), np.zeros(len(q), bool)
     x, *ends = _rims(f, q)
@@ -182,6 +195,19 @@ def _shut(f, q, marks) -> np.ndarray:
         by[lip, 2] = np.interp(q[lip, 0], x, (other - end) / 2 + (-deep if end is ends[0] else deep))
         known[lip] = True
     return q + filled(by, ~known & (from_line(q, marks.at[LIPS_IN + LIPS_IN[:1]]) < .05 * marks.wide), f.mean)
+
+
+def _tucked(f, q, marks) -> np.ndarray:
+    """What lies behind lips and cheeks, no less far back than that asks here: these may be thinner or lie further in than the plain ones."""
+    faces = f.three[~(f.behind | f.inner)[f.three].any(1) & (np.linalg.norm(q[f.three].mean(1) - marks.at[13], axis=1) < .5 * marks.wide)]
+    faces = faces[across(q, faces)[:, 1] < 0]
+    x, most = q[f.behind], np.zeros(len(q))
+    hit = Rays(q, faces).cast(x - (0, .01 * marks.wide, 0), np.broadcast_to((0.0, 1.0, 0.0), x.shape))
+    most[f.behind] = np.where((hit.face >= 0) & (hit.far < .12 * marks.wide), hit.far, 0)
+    by = most
+    for _ in range(25):  # what hangs together goes together
+        by = np.where(f.behind | f.inner, np.maximum(most, .3 * by + .7 * (f.mean @ by)), 0)
+    return q + np.outer(by, (0, 1, 0))
 
 
 def _rims(f, q) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -299,6 +325,9 @@ def _painted(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, shown
         top = room.size * its.size * 1.03 * e.r * np.sin(np.interp((t / (room.size * its.size) - e.ends[0]) / e.ends[1], e.t, its.high))
         up = (high - top) / np.maximum(np.interp(q[:, 0], brow[o, 0], brow[o, 2]) - room.there(its.middle)[2] - top, .02 * wide)
         lid = np.where((q[:, 0] > marks.at[168, 0]) == (side == "left"), lid * (1 - step(up, .50, .75)), lid)
+    for its, name in zip(room.eyes, ("eyeBlinkLeft", "eyeBlinkRight")):  # what is drawn over a drawn eye would come down with its lid
+        goes = np.linalg.norm(skin.shapes[name], axis=1)
+        lid = np.maximum(lid, (its.size > 1.3) * step(goes / np.percentile(goes[goes > 0], 99), .1, .3))
     lining, c = step(f.lining, .05, .4), lab(own)
     about = (eyes > 1.8) & (eyes < 3.4) & (lid > .1) & (tone.of(c) > .5)
     skin_there = np.median(c[about], 0) if about.sum() > 40 else tone.tone

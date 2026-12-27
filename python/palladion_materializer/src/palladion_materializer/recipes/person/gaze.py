@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .plain import IRIS, LIDS, LIPS_IN, MEET, OVAL, SIDES
+from .plain import BROWS, IRIS, LIDS, LIPS_IN, LIPS_OUT, MEET, OVAL, SIDES
 from .surface import lab
 
 
@@ -64,7 +64,7 @@ def looks(picture: np.ndarray, seen: np.ndarray, side: str) -> Look | None:
         for way, out in ((-1, ups), (1, lows)):
             line = np.stack([at(colour[..., i], np.full(len(far), cx + a * r), cy + way * far * r) for i in range(3)], -1)
             rises = np.interp(far + .10, far, line[:, 0]) - np.interp(far - .06, far, line[:, 0])  # out of the iris into a lid
-            is_white = (np.linalg.norm((line - white) * (.4, 1.6, 1.6), axis=1) < 9) & (line[:, 0] > white[0] - 12)
+            is_white = (np.linalg.norm((line - white) * (.4, 1.6, 1.6), axis=1) < 9) & (line[:, 0] > white[0] - 20)
             rim, i = np.sqrt(1 - a * a), int(np.searchsorted(far, np.sqrt(1 - a * a) + .12))
             if is_white[i:i + 6].all():  # it goes on over the iris, as in a drawn eye
                 while i < len(far) and is_white[i:i + 3].any():
@@ -102,6 +102,53 @@ def both(picture: np.ndarray, seen: np.ndarray) -> list[Look] | None:
         if abs(getattr(a, k) - getattr(b, k)) > .45:
             mean[k] = min((abs(getattr(x, k) - x.told[i]), getattr(x, k)) for x in (a, b))[1]
     return [x._replace(**mean) for x in (a, b)]
+
+
+def opened(picture: np.ndarray, seen: np.ndarray) -> np.ndarray:
+    """The marks of a face, those of the lids on the edge of what is white and iris there, where that is much wider than a real person's eye: the detector
+    knows no drawn eyes."""
+    from scipy.ndimage import binary_opening, gaussian_filter, label, map_coordinates
+
+    out, skin = seen.copy(), lab(np.median([picture[int(y), int(x)] for x, y in seen[[50, 280, 101, 330, 205, 425], :2]], 0) / 255)
+    n = 320
+    y, x = np.mgrid[:n, :n] - n / 2
+    kept = sorted({*OVAL, *LIPS_IN, *LIPS_OUT, 1, 2, 4, 5, 6, 168, *(i for s in SIDES for line in (*LIDS[s], *BROWS[s]) for i in line)})  # these are seen well
+    for side in SIDES:
+        look, ends = looks(picture, seen, side), seen[[LIDS[side][0][0], LIDS[side][0][-1]], 0]
+        if look is None:
+            return seen
+        k = look.r / 36
+        c = lab(np.stack([map_coordinates(gaussian_filter(picture[..., i].astype(float), max(.4 * k, .3)), [look.at[1] + y * k - .5, look.at[0] + x * k - .5], order=1, mode="nearest") for i in range(3)], -1) / 255)
+        iris = np.hypot(x, y) < 1.06 * 36
+        beside = c[(np.abs(y) < 14) & (np.abs(np.abs(x) - 1.25 * 36) < 4)]
+        white = np.median(beside[beside[:, 0] >= np.median(beside[:, 0])], 0)
+        far = [np.linalg.norm((c - v) * (.5, 1.5, 1.5), axis=2) for v in (white, skin, np.array([8.0, 2, 2]))]
+        of, _ = label(binary_opening(iris | (far[0] < far[1]) & (far[0] < far[2]), iterations=2))
+        its = of == of[n // 2, n // 2]
+        high = its.sum(0)
+        columns = np.flatnonzero(high >= 4)
+        a, b = columns[0], columns[-1]
+        if a < 2 or b > n - 3 or (b - a) * k < 1.2 * np.ptp(ends) or its.sum() < .6 * (b - a) * high.max():
+            return seen
+        rows = np.arange(n)[:, None]
+        top, low = np.where(its, rows, n).min(0), np.where(its, rows, -1).max(0) + 1
+        back = lambda v, m: (np.asarray(v, float) - n / 2) * k + look.at[m]  # noqa: B023, E731
+        first, last = (b, a) if ends[0] > ends[1] else (a, b)
+        for line, edge in zip(LIDS[side], (top, low)):
+            t = (seen[line, 0] - ends[0]) / (ends[1] - ends[0])
+            at = first + (last - first) * t
+            out[line, 0], out[line, 1] = back(at + .5, 0), back(np.interp(at, columns, gaussian_filter(edge[columns].astype(float), 1.5)), 1)
+        for i in (0, -1):
+            out[LIDS[side][0][i], 1] = out[[LIDS[side][0][i], LIDS[side][1][i]], 1].mean()
+        # What the detector has around the lids goes aside for them, less and less.
+        ring = [*LIDS[side][0], *LIDS[side][1][-2:0:-1]]
+        middle = seen[ring, :2].mean(0)
+        far, way = (lambda v: (np.linalg.norm(v, axis=1), np.arctan2(v[:, 1], v[:, 0])))(np.delete(seen[:468, :2], kept, 0) - middle)
+        was, now = (np.interp(way, *(lambda a, r: (a[o := np.argsort(a)], r[o]))(np.arctan2(*(m[ring, :2] - middle).T[::-1]), np.linalg.norm(m[ring, :2] - middle, axis=1)), period=2 * np.pi) for m in (seen, out))
+        more = np.maximum(now - was, 0)
+        by = more * np.clip(1 - (far - was) / (2.2 * more.max()), 0, 1) * (far > was)
+        out[np.delete(np.arange(468), kept), :2] += (by / np.maximum(far, 1e-9))[:, None] * (np.delete(seen[:468, :2], kept, 0) - middle)
+    return out
 
 
 def lipped(picture: np.ndarray, seen: np.ndarray) -> np.ndarray:

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..rays import dot, unit
+from ..rays import Rays, dot, unit
 from .surface import Near, edges, mean_of, normals, step
 
 LIDS = {"left": ([263, 466, 388, 387, 386, 385, 384, 398, 362], [263, 249, 390, 373, 374, 380, 381, 382, 362]),
@@ -175,8 +175,10 @@ class Lids:
         at = lambda v: np.interp(self.t0, self.t, v)  # noqa: E731
         closes = np.clip((self.high - high) / np.maximum(self.high - self.meets, .05), 0, .8)
         a = at(closes + shut * (1 - closes))
-        up = at(np.maximum(high - self.high, 0)) * (1 - shut) * (1 - step((self.h0 - at(self.high)) / np.maximum(at(self.brow - self.high), .1), .0, 1.0) * (1 - self.goes))
-        down = at(low - self.low) * (1 - shut) * (1 - step((at(self.low) - self.h0) / .8) * (1 - self.goes))
+        wider, lower = np.maximum(high - self.high, 0), low - self.low  # an eye as wide as a drawn one moves more of the skin about it, or that would fold
+        most = 1.7 * np.maximum(wider, np.abs(lower))
+        up = at(wider * (1 - shut) + lower * shut) * (1 - step((self.h0 - at(self.high)) / at(np.maximum(np.maximum(self.brow - self.high, most), .1)), .0, 1.0) * (1 - self.goes))
+        down = at(lower) * (1 - step((at(self.low) - self.h0) / at(np.maximum(.8, most))) * (1 - self.goes))  # the lower lid stays, and the upper one comes down to it
         t1, h1, rho1 = self.polar1
         t, h, rho = (p + a * (q - p) for p, q in zip((self.t0, self.h0, self.rho0), (t1, h1, rho1)))
         h = h + np.where(self.under, down, up) * self.soft
@@ -217,6 +219,9 @@ class Face:
         self.deep = step(self._behind(self.inner & lips), .008, .028)
         self.marks = d["marks"], d["marks_share"].astype(float)
         self.lips = self._lips()
+        # What of the mouth lies behind its lips and cheeks, seen from in front.
+        about = np.linalg.norm(self.points - self.marks_of([13, 14]).mean(0), axis=1) < .045
+        self.behind = about & (Rays(self.points, self.three).cast(self.points - (0, 2e-4, 0), np.broadcast_to((0.0, -1.0, 0.0), self.points.shape)).face >= 0)
         self.eyes = [Lids(self, k) for k in (0, 1)]
         for e, name in zip(self.eyes, ("Left", "Right")):
             e.made(self, name)
@@ -236,7 +241,7 @@ class Face:
         from scipy.spatial import cKDTree
 
         x, n, line = self.points, normals(self.points, self.three)[:, 2], self.marks_of(LIPS_IN)
-        near = (cKDTree(line).query(x)[0] < .010) & (np.abs(x[:, 0]) < np.abs(line[:, 0]).max())
+        near = (cKDTree(line).query(x)[0] < .007) & (np.abs(x[:, 0]) < np.abs(line[:, 0]).max())
         o = np.argsort(line[:, 0])
         over = x[:, 2] - np.interp(x[:, 0], line[o, 0], line[o, 2])
         return [np.flatnonzero(near & (n * way > .25) & (over * way < .002)) for way in (-1, 1)]

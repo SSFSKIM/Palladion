@@ -32,17 +32,13 @@ class Marks:
                 v[[a, b]] = (v[a] + v[b]) / 2
         return replace(self, at=at, pixels=pixels, shut=shut)
 
-    @property
-    def lips(self) -> float:
-        """How far they are apart, of the face's width."""
-        return apart(self.at)
-
     def moved(self, go, back) -> "Marks":
         at = go(self.at)
         return replace(self, at=at, wide=float(np.ptp(at[OVAL, 0])), back=back)
 
 
 def apart(at: np.ndarray) -> float:
+    """How far the lips are from one another, of the face's width."""
     return float(np.median([np.linalg.norm(at[a] - at[b]) for a, b in MEET]) / np.ptp(at[OVAL, 0]))
 
 

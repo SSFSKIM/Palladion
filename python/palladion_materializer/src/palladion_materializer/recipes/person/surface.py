@@ -312,9 +312,10 @@ def tubes(s: Surface, wide: float, may: np.ndarray, thick: float, round_: bool =
     return thin, groups(len(s.points), f[:, [0, 1]].ravel(), f[:, [1, 2]].ravel())
 
 
-def combed(s: Surface, wide: float, thick: float = .022) -> Surface:
-    """A head without its single hairs, which are tubes in a mesh and would be flakes in a thinned one."""
-    s = without(s, *tubes(s, wide, np.ones(len(s.points), bool), thick), wide)
+def combed(s: Surface, wide: float, may: np.ndarray | None = None, thick: float = .022) -> Surface:
+    """A head without its single hairs, which are tubes in a mesh and would be flakes in a thinned one. ``may``: the points that may be hair; an ear has
+    ridges as thin."""
+    s = without(s, *tubes(s, wide, np.ones(len(s.points), bool) if may is None else may, thick), wide)
     of = groups(len(s.points), s.faces[:, [0, 1]].ravel(), s.faces[:, [1, 2]].ravel())  # and nothing is left in the air
     many = np.bincount(of, minlength=of.max() + 1)
     return s.only(many[of[s.faces[:, 0]]] > .01 * len(s.points))
