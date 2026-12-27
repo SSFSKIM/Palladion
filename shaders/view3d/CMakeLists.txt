@@ -101,7 +101,7 @@ pld_gpu_shader_library(pld_view3d_fused_shaders NAMESPACE palladion::render::vie
   SOURCES shaded_bytes.slang shaded_planes.slang shaded_bytes_images.slang shaded_planes_images.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${_gen}")
 add_dependencies(pld_view3d_fused_shaders pld_motion_shaders pld_view3d_shaders)
 pld_gpu_shader_library(pld_view3d_edge_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
-  SOURCES ${_edges} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/regions" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}")
+  SOURCES ${_edges} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/regions" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_view3d_edge_shaders pld_motion_shaders)
 
 pld_gpu_shader_library(pld_view3d_place_check_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT SOURCES ${_place_check}
