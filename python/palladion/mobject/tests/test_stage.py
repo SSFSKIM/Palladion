@@ -302,3 +302,19 @@ def test_what_surfaces_send_on_is_measured_for_each_room_and_camera(pld_ir):
     whole, without = sent(False), sent(True)
     assert len(whole) == len(without) == 2 and all(g["places"] and g["lights"] for g in whole)
     assert [g["places"] for g in whole] == [g["places"] for g in without]
+
+
+@pytest.mark.parametrize("play", [lambda c: c.animate.shift(P.UP), lambda c: c.animate.set_opacity(.5)], ids=["shift", "opacity"])
+def test_a_stage_that_was_played_is_seen_by_a_camera_that_nobody_asked_for(pld_ir, play):
+    s, cell = P.Scene(fps=60), P.Stage(P.Box(1, 1, 1))
+    s.add(P.View(cell, width=4))
+    s.play(play(cell), run_time=.2)
+    s.wait(.1)
+    s.write_wire(pld_ir.tmp / "wire")
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+@pytest.mark.parametrize("thing", [P.Circle, lambda: P.Box(1, 1, 1)], ids=["flat", "solid"])
+def test_a_stage_has_no_order_among_what_is_drawn(thing):
+    with pytest.raises(ValueError, match="say it of the view that shows it"):
+        P.Stage(thing()).set_z_index(3)

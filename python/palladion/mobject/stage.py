@@ -10,7 +10,7 @@ from palladion.core import Node
 from palladion.core.nodes import Space
 
 from . import at_line
-from .handle import Mobject
+from .handle import Mobject, settling
 from .membership import _OWNER, everything
 from .owner import Owner
 
@@ -108,7 +108,12 @@ class Stage(Owner):
         """`camera` stands on it, so that the scene knows it for one of this stage's."""
         if not any(m is camera for m in self._submobjects):
             camera.frame = _NoFrame()
-            Owner.add(self, camera)
+            with settling():  # nothing that is seen changes, so a play before this holds nothing against it
+                Owner.add(self, camera)
+
+    def set_z_index(self, z_index_value, family: bool = True):
+        raise ValueError(f"set_z_index: {self!r} is a stage, which no picture has among its things: say it of the view that shows it, "
+                         "or of what stands on it")
 
     def _cameras(self) -> list:
         from palladion.three_d.camera import Camera
