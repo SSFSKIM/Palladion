@@ -951,6 +951,9 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     if (!pictures.back().kept && !pictures.back().narrow) return pictures.pop_back(), everywhere();
   } else {
     if (!place_grown(of, pictures, reach)) return pictures.resize(first), everywhere();
+    // A step wider than the blur reaches further than it does, with less than a code there: no tile is told of it (picture_box).
+    const Box all = widened(mapped(m, ir::soft_box(*box, soft.sigma, soft.growth)), 4, 4);
+    for (size_t k = 0; k < 2; ++k) reach[k] = std::max(reach[k], all[k]), reach[k + 2] = std::min(reach[k + 2], all[k + 2]);
     p.what |= PICTURE_GROWN | PAINT_RARE;
   }
   PlacedPicture& at = pictures[first];
