@@ -593,6 +593,88 @@ struct Glass : IPaintedSurface {
   }
 }
 
+TEST_F(Materials, ChangingPaintSharesItsTimeWithWhatItCoversAndWhatCoversIt) {
+  enum Case { Overlay, Enters, Between };
+  for (const Case which : {Overlay, Enters, Between}) {
+    SCOPED_TRACE(int(which));
+    const auto scene = built({.more = [=](eval::test::Package& s, U, U) {
+      const auto plate = [&](double z, double half) {
+        const U n = s.mesh(0);
+        s.resources.back() = eval::test::mesh_data({-half, -5, z, half, -5, z, half, 5, z, -half, 5, z}, {0, 1, 2, 0, 2, 3});
+        return n;
+      };
+      const auto zero = s.b.constant(0.), one = s.b.constant(1.);
+      const auto first = select(lt(s.b.time() * 60., s.b.constant(.5)), one, zero);
+      const auto drive = [&](U v, eval::E x, eval::E y) {
+        s.pkg->composition->nodes[v]->properties.clear();
+        s.base(v, P::ShaderElement, eval::test::expr({x.id, y.id, zero.id, zero.id}));
+      };
+      const U front = plate(3, which == Enters ? 1.2 : 8);
+      if (which == Overlay) {
+        // Exactly the red half is behind an opaque black overlay.
+        const U shader = s.shader(At::PaintedSurface, "Face", R"(import palladion.shader;
+struct Face : IPaintedSurface {
+    struct Params { float3 ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.ink); }
+};)");
+        s.pkg->composition->nodes[front]->kind.AsSurface()->shader = shader;
+        drive(s.shader_value(shader, "ink", {0, 0, 0}), first, one - first);
+        const U cover = s.path(0, eval::test::unit_square());
+        s.base(cover, P::StrokeOpacity, constant({0}));
+        s.base(cover, P::FillColor, constant({0, 0, 0}));
+        s.base(cover, P::FillOpacity, eval::test::expr({first.id}));
+        return;
+      }
+      const U back = plate(1, 8);
+      s.pkg->composition->nodes[back]->domain = schema::RadiometricDomain::DisplayReferred;
+      s.base(back, P::BaseColor, constant({0, 0, 0}));
+      const U glass = s.shader(At::PaintedSurface, "Flat", kLook);
+      s.pkg->composition->nodes[front]->kind.AsSurface()->shader = glass;
+      s.shader_value(glass, "ink", {0, double(which == Enters), 0});
+      const U share = s.shader_value(glass, "share", {0});
+      if (which == Enters) {
+        // The glass is clear and off screen in the first view, green at centre in the second.
+        drive(share, one - first, zero);
+        s.tween(front, P::Translation, s.t().root, constant({-9, 0, 0}), constant({15, 0, 0}));
+        return;
+      }
+      // A green card and blue line are behind the black glass, which lets 3/4 then 1/4 through.
+      drive(share, .75 - .5 * first, zero);
+      const U on = s.group(0, schema::Embedding::PlanarInWorld), card = s.path(on, eval::test::unit_square());
+      s.base(on, P::Translation, constant({-1.5, 0, 2}));
+      s.base(card, P::FillColor, constant({0, 1, 0}));
+      s.base(card, P::FillOpacity, constant({1}));
+      s.base(card, P::StrokeOpacity, constant({0}));
+      auto& rows = static_cast<eval::test::Rows&>(s);
+      const U t = rows.table(2);
+      rows.constants(t, "at", Kind::Place, 3, {.4f, 0, 2, 2.7f, 0, 2});
+      const U line = rows.lines(t, 0);
+      rows.of_lines(line).width_in = schema::LineWidth::Space;
+      s.base(line, P::StrokeWidth, constant({0.45}));
+      s.base(line, P::StrokeColor, constant({0, 0, 1}));
+      s.pkg->composition->nodes[line]->domain = schema::RadiometricDomain::DisplayReferred;
+    }});
+    ASSERT_TRUE(scene);
+    Pictures out;
+    ASSERT_NO_FATAL_FAILURE(draw_frames(*device, scene, {.width = kWide, .height = kHigh, .steps = 8, .overlay = "coverage2d", .two_views = true}, out));
+    ASSERT_EQ(out.size(), 1u);
+    const auto each = out[0].size() / (kWide * kHigh);
+    ASSERT_GE(each, 3u);
+    const auto* row = out[0].data() + kHigh / 2 * kWide * each;
+    if (which == Overlay) {
+      EXPECT_NEAR(row[80 * each], 0, 2);
+      EXPECT_NEAR(row[80 * each + 1], 188, 2);
+    } else if (which == Enters) {
+      EXPECT_GT(row[80 * each + 1], 70);
+    } else {
+      EXPECT_NEAR(row[48 * each + 1], 188, 3) << "card";
+      EXPECT_NEAR(row[112 * each + 2], 188, 3) << "line";
+    }
+  }
+}
+
 TEST_F(Materials, APictureIsTheSameDrawnInParts) {
   Pictures whole, parts;
   ASSERT_NO_FATAL_FAILURE(draw({.by = By::Same}, whole));

@@ -188,7 +188,7 @@ Sizes sizes(const SizeContext& c, bool shapes) {
   s.extents.assign(s.slots.size(), {0, 0});
   s.slots[Motions] = motion_bytes(data, a.later);
   s.slots[Chunks] = (2 + Address(data.view->triangle_ids().chunks) + (a.later ? 0 : data.paint[0].size())) * 4;
-  s.slots[Values] = sizeof(Params);
+  s.slots[Values] = sizeof(Params) + (a.later ? 0 : data.swept.size() * sizeof(U));
   s.slots[Refs] = kViews * kGivenRef;
   s.slots[Counts] = lists * 4;
   s.slots[Over] = 16;
@@ -223,6 +223,12 @@ void upload(const CpuContext& c, const ShutterOptions& with, bool shapes) {
   Params p = params_of(c.frame, c.width, c.height, steps, with);
   p.far = 0;  // the nearness kept is one over the distance
   if (has_layer(c.frame)) p.flags |= kLayered;
+  if (!later && !data.swept.empty()) {
+    p.flags |= kSwept;
+    std::memcpy(c.stream[Values].data() + sizeof p, data.swept.data(), data.swept.size() * sizeof(U));
+  }
+  const auto& scene = *data.view->source->scene3;
+  if ((!scene.lines.empty() || !scene.cards.empty()) && (!data.paint[0].empty() || !data.paint[1].empty())) p.flags |= kTimedPaint;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
 }
 
