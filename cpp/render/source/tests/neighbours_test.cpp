@@ -270,6 +270,7 @@ Scene with_wall(int from, int to) {
   map->kind = schema::SurfaceMapKind::Color;
   map->paint = std::make_unique<schema::PaintUseT>();
   const U view = p.view(std::move(v));
+  p.base(view, P::SampleTime, constant({0}));
   p.tween(view, P::SampleTime, p.t().root, constant({0}), constant({.15}));
   map->paint->node = p.video_paint(view);
   surface.maps.push_back(std::move(map));
