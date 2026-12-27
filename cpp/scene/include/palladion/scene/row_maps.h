@@ -20,7 +20,7 @@ struct RowEye {
   bool operator==(const RowEye&) const = default;
 };
 
-/// World transforms are absolute; only the final (possibly cropped) camera counts from the scene's origin.
+/// World transforms are absolute; only the camera counts from the scene's origin.
 /// Both functions throw std::invalid_argument for unusable transforms or projection.
 RowMap row_map(const std::array<double, 16>& frame, const std::array<double, 16>& surface);
 RowEye row_eye(const std::array<double, 16>& frame, const Vec3d& origin, const CameraStep& camera);

@@ -938,6 +938,19 @@ TEST(SceneHashes, ALookIsInTheFramesDigestAlone) {
   EXPECT_EQ(view_hash(v), w.v.hash);
 }
 
+/// A shader may ask where something is seen in the whole picture, so parts of two pictures differ that look the same way.
+TEST(SceneHashes, APartOfAPictureNamesTheWholeOne) {
+  World w;
+  View part = w.v;
+  part.whole = std::make_shared<View>(w.v);
+  const Hash of_one = view_hash(part);
+  EXPECT_NE(of_one, w.v.hash);
+  auto other = std::make_shared<View>(w.v);
+  other->frame_size[0] *= 2, other->hash = view_hash(*other);
+  part.whole = other;
+  EXPECT_NE(view_hash(part), of_one);
+}
+
 /// A gloss of its own is in a draw's hash, and at 1 the draw has the bytes from before there was one.
 TEST(SceneHashes, ASurfacesGlossIsInItsHash) {
   World w;

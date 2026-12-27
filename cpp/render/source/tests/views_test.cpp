@@ -24,6 +24,7 @@
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/frame_program.h"
+#include "../src/views.h"
 #include "scene_build.h"
 #include "views.h"
 
@@ -695,6 +696,27 @@ TEST_P(Views, APackagesInsetShowsItsSolidsThroughAnotherCamera) {
     EXPECT_LE(most(own[0]), all_round ? 5 : 1) << all_round;
     EXPECT_GT(*std::ranges::max_element(own[0]) - int(own[0][0]), 60);
   }
+}
+
+// How much of a view is drawn follows from where it stands on the screen; what its camera sees where does not, and a maker of
+// rows that asks is told by the whole one's (rows::drawing_of).
+TEST(PlacedViews, EveryPartOfAViewKeepsTheWholeOne) {
+  const Workers inner = alone();
+  const Frame seen = described(inner, 0, {});
+  std::size_t parts = 0;
+  for (const double x : {0., 1.013, 6., 9.}) {  // on whole pixels, between them, half off the screen, nearly gone
+    const Frame frame = shows(described(with_inset({{x, x / 3}, .5}), 0, {}), seen);
+    const PlacedViews placed = place_views(frame, 640, 360);
+    ASSERT_EQ(placed.shown.size(), 1u) << x;
+    const auto& drawn = placed.shown[0].seen->view;
+    if (drawn->hash == seen->view->hash) continue;
+    ++parts;
+    ASSERT_TRUE(drawn->whole) << x;
+    EXPECT_EQ(drawn->whole->hash, seen->view->hash) << x;
+    const auto again = part_of(*placed.shown[0].seen, {drawn->middle[0], drawn->middle[1]}, {drawn->frame_size[0] / 2, drawn->frame_size[1] / 2});
+    EXPECT_EQ(again->view->whole->hash, seen->view->hash) << "a part of a part";
+  }
+  EXPECT_GE(parts, 3u);
 }
 
 INSTANTIATE_TEST_SUITE_P(Overlay, Views, ::testing::Values("coverage2d.front", "coverage2d.records"),

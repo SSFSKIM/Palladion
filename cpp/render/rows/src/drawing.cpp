@@ -51,17 +51,19 @@ Drawing drawing_of(const scene::FrameDescription& frame, const scene::Lines& lin
     }
   }
   if (m.eye) {
-    steps(frame.view->steps.size());
+    // Of a view of which a part is drawn, the whole one: what is made doesn't change as an inset slides off the screen.
+    const scene::View& view = frame.view->whole ? *frame.view->whole : *frame.view;
+    steps(view.steps.size());
     for (U k = 0; k < layout.steps; ++k) {
       const auto& step = m.steps[m.steps.size() == 1 ? 0 : k];
-      const auto& camera = frame.view->steps[frame.view->steps.size() == 1 ? 0 : k];
+      const auto& camera = view.steps[view.steps.size() == 1 ? 0 : k];
       out.eyes.push_back(scene::row_eye(step.frame, world.origin, camera));
     }
     if (std::ranges::all_of(out.eyes, [&](const auto& eye) { return eye == out.eyes.front(); })) out.eyes.resize(1);
   }
 
-  // Use the actual projection, not a view id, output size or colour. A crop changes this
-  // projection; a resize at the same aspect ratio does not. No coordinates here are in pixels.
+  // Use the actual projection, not a view id, output size or colour. Neither a crop nor a resize
+  // at the same aspect ratio changes it. No coordinates here are in pixels.
   scene::Encoder key("palladion.drawing.v1");
   key.u32(layout.rows).u32(layout.steps).u32(out.place).count(m.columns);
   for (U i = 0; i < m.columns.size(); ++i) {
