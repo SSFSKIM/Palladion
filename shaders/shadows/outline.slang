@@ -17,7 +17,8 @@ struct Outline {
     float w[kTerms];  // of x / 1 pixel, y, L.x, L.y, 1, q.x q.x, q.x q.y, q.y q.y; lit where the sum is more than 0
     float4 m;         // q = L + x m.xy + y m.zw
     float trust;      // 0 to 1
-    float pad0, pad1, pad2;
+    float counts;     // beside others: little where all its rays found one thing, for then it has no outline to go on
+    float pad1, pad2;
 };
 Outline* outlineAt(uint2 knot, uint lamp) { return (Outline*)g.own + (kNodeLamps * (knot.y * tilesOf().x + knot.x) + lamp); }
 
@@ -210,7 +211,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
         o.m = float4(mx, my);
         if (all < 64u || shone == 0u || shone == all) {
             if (at == 0u) {
-                o.w[4] = shone == 0u ? -1000.0 : 1000.0, o.trust = all < 64u ? 0.0 : 1.0;
+                o.w[4] = shone == 0u ? -1000.0 : 1000.0, o.trust = all < 64u ? 0.0 : 1.0, o.counts = .05;
                 *outlineAt(knot, j) = o;
             }
             continue;
@@ -298,6 +299,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             [ForceUnroll] for (uint c = 0; c < kTerms; ++c) o.w[c] = w[c];
             o.w[0] /= reach.x, o.w[1] /= reach.y;
             const float less = max(float(min(shone, all - shone)) / float(all), .02);
+            o.counts = 1.0;
             o.trust = saturate(2.0 - 8.0 * float(groupWrong) / float(all) / less);
             *outlineAt(knot, j) = o;
         }
@@ -311,6 +313,10 @@ struct About {
     uint2 knot[4];
     float2 from[4];
     float near[4];
+    float part(uint k, uint lamp) {
+        Outline* o = outlineAt(knot[k], lamp);
+        return near[k] * o->trust * o->counts;
+    }
 };
 About aboutPixel(int2 p, uint2 key) {
     About o;
@@ -371,8 +377,8 @@ void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
                 float all = 0.0;
-                [ForceUnroll] for (uint k = 0; k < 4; ++k) all += about.near[k] * outlineAt(about.knot[k], j)->trust;
-                if (all < .02) continue;
+                [ForceUnroll] for (uint k = 0; k < 4; ++k) all += about.part(k, j);
+                if (all < 1e-3) continue;
                 float sent = 0.0, off = 0.0;
                 for (uint t = 0; t < f->rays; ++t) {
                     Told told;
@@ -380,7 +386,7 @@ void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                     float says = 0.0;
                     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
                         Outline* o = outlineAt(about.knot[k], j);
-                        if (sumOf(o, told.at - about.from[k], told.on) > 0.0) says += about.near[k] * o->trust;
+                        if (sumOf(o, told.at - about.from[k], told.on) > 0.0) says += about.part(k, j);
                     }
                     off += told.weight * ((told.lit ? 1.0 : 0.0) - says / all), sent += told.weight;
                 }
@@ -481,9 +487,9 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         float3 result = lightOf(kept), less = 0.0, known = 0.0;
         bool gathered = false;
         for (uint j = 0; j < f->lamps; ++j) {
-            float all = 0.0;
-            [ForceUnroll] for (uint k = 0; k < 4; ++k) all += about.near[k] * outlineAt(about.knot[k], j)->trust;
-            if (all < .02 || !everFaces(f, j, spot)) continue;
+            float all = 0.0, trust = 0.0;
+            [ForceUnroll] for (uint k = 0; k < 4; ++k) all += about.part(k, j), trust += about.near[k] * outlineAt(about.knot[k], j)->trust;
+            if (all < 1e-3 || !everFaces(f, j, spot)) continue;
             if (!gathered) {
                 float2 side;
                 float3 along[2];
@@ -520,7 +526,7 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                     to /= max(length(to), 1.0);
                 }
                 const float t = clamp(edge[k].z / max(length(edge[k].xy), 1e-9), -1.0, 1.0);
-                straight += about.near[k] * o->trust * (.5 + (t * sqrt(1.0 - t * t) + asin(t)) * .318309886);
+                straight += about.part(k, j) * (.5 + (t * sqrt(1.0 - t * t) + asin(t)) * .318309886);
             }
             float sent = 0.0, lit = 0.0;
             for (uint c = 0; c < kCells * kCells; ++c) {
@@ -534,18 +540,18 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                 whole = whole && length(to - on) < .05;  // the horizon cuts none of it
                 float part = 0.0;
                 [ForceUnroll] for (uint k = 0; k < 4; ++k) {
-                    const float near = about.near[k];
+                    const float near = about.part(k, j);
                     if (near <= 0.0) continue;
                     Outline* o = outlineAt(about.knot[k], j);
                     const float3 bent = float3(o->w[5], o->w[6], o->w[7]);
                     const float v = base[k] + dot(slope[k], to) + bent.x * to.x * to.x + bent.y * to.x * to.y + bent.z * to.y * to.y;
                     const float2 s2 = slope[k] + float2(2.0 * bent.x * to.x + bent.y * to.y, bent.y * to.x + 2.0 * bent.z * to.y);
-                    part += near * o->trust * litPart(v, float2(dot(s2, by[0]), dot(s2, by[1])), 1.0 / float(kCells));
-                    if (round) straight -= near * o->trust * litPart(edge[k].z + dot(edge[k].xy, on), float2(dot(edge[k].xy, by[0]), dot(edge[k].xy, by[1])), 1.0 / float(kCells)) / float(kCells * kCells);
+                    part += near * litPart(v, float2(dot(s2, by[0]), dot(s2, by[1])), 1.0 / float(kCells));
+                    if (round) straight -= near * litPart(edge[k].z + dot(edge[k].xy, on), float2(dot(edge[k].xy, by[0]), dot(edge[k].xy, by[1])), 1.0 / float(kCells)) / float(kCells * kCells);
                 }
                 lit += weight * part / all, sent += weight;
             }
-            if (sent > 0.0) result[j] = lerp(result[j], saturate(lit / sent + (whole ? straight / all : 0.0) + less[j]), saturate(all));
+            if (sent > 0.0) result[j] = lerp(result[j], saturate(lit / sent + (whole ? straight / all : 0.0) + less[j]), saturate(trust));
         }
         keepLight(p, s.index, packLight(result, kept >> 30));
     }
