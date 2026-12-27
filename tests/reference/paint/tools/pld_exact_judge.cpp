@@ -208,6 +208,7 @@ int main(int argc, char** argv) {
                   pixels, b.world.layers.size(), t.spread, t.n, t.worst, t.failed);
       return t.failed > 0 ? 1 : 0;
     }
+    refuse_finish(opened->container(), scene);
     const Picture f = picture_of(opened->container(), *evaluator, scene, width, height);
     if (!tell.empty()) {
       const std::size_t comma = tell.find(',');

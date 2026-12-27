@@ -482,7 +482,11 @@ int light(const char* path, unsigned threads) {
   std::printf("%.0f ms: gathered %.0f, traced %.0f, fitted %.0f; %u triangles, %u points, %zu places, %zu moments of %zu lights\n", all,
               t.gathered * 1e3, t.traced * 1e3, t.fitted * 1e3, t.triangles, t.points, sent->places.size(), sent->frames.size(), sent->lights.size());
   const std::span numbers(reinterpret_cast<const std::uint8_t*>(sent->numbers.data()), sent->numbers.size() * sizeof(sent->numbers[0]));
-  std::printf(" its numbers' hash %s\n", ir::blake3(numbers).hex().substr(0, 16).c_str());
+  std::string error;
+  const auto held = ev::held_sent_light(*package, error);
+  const bool same = held && held->places == sent->places && held->reaches == sent->reaches && held->near == sent->near && held->lights == sent->lights && held->frames == sent->frames &&
+                    held->numbers == sent->numbers && held->rests == sent->rests;
+  std::printf(" its numbers' hash %s; the package holds %s\n", ir::blake3(numbers).hex().substr(0, 16).c_str(), !held ? "none" : same ? "the same" : "another");
   std::printf(" near %.3g of %.3g:", sent->near, t.middle);
   for (const double l : t.nears) std::printf(" %.1f", l);
   std::printf("; places");

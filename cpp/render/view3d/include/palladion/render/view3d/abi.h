@@ -204,7 +204,7 @@ inline constexpr std::uint32_t kNear = 4;  // fragments.slang's
 inline constexpr std::uint32_t kPixelsSide = 8;
 // first_row: csResolve's first row, with its first group of eight columns in the high half;
 // csPixels' the same (and its end in width, columns and then rows);
-// csLimited's and csPixelsLimited's first row (and its end in width); a page's ticket capacity, of a tail or of lists.
+// a page's ticket capacity, of a tail or of lists.
 struct Resolve {
   std::uint64_t step, draws, heads, nodes, entities, report, store;
   std::uint32_t first_row, width;
