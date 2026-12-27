@@ -165,7 +165,7 @@ struct Got {
   U still = 0, moving = 0, refused = 0;
 };
 
-constexpr U kRoom = 32768, kSegs = 1u << 21;
+constexpr U kRoom = 65536, kSegs = 1u << 22;
 struct Runner {
   gpu::Device& device;
   std::map<std::string, std::shared_ptr<gpu::Pipeline>> made;
@@ -368,7 +368,7 @@ int main(int argc, char** argv) try {
   scene.finish(points, 8, kRoom, true);
   Frame four = points;
   four.head[6] = 4;
-  // More moments by tile: as many as leave no border more than a pixel apart, 64 at most.
+  // More moments by tile: as many as leave no border more than so far apart, and a most.
   std::vector<float> far(scene.tx() * scene.ty());
   for (const auto& step : steps)
     for (const auto& d : step)
@@ -386,21 +386,33 @@ int main(int argc, char** argv) try {
             to = std::max(to, most);
           }
       }
-  Frame more = scene.start();
-  U top = 0;
-  for (size_t i = 0; i < far.size(); ++i) {
-    U l = 0;
-    while (l < 3 && far[i] > float(1u << l)) ++l;
-    more.level[i] = l, top = std::max(top, l);
-  }
-  for (U l = 0; l <= top; ++l)
-    for (int k = 0; k < kSteps << l; ++k)
-      scene.step(more, l, [&](U at) { if (std::ranges::find(more.level, l) != more.level.end()) for (size_t f = 0; f < n; ++f) scene.add(more, scene.still(f, (k + .5) / (kSteps << l)), at, false); });
-  scene.finish(more, 8, kRoom, false);
+  // Between two borders of a step a drawing goes straight, so the host evaluates the borders alone.
+  const auto between = [&](const MovingDraw& d, double t) {
+    MovingDraw out = d;
+    for (auto& p : out.pieces)
+      for (size_t i = 0; i < 4; ++i) p.mid[i] += int32_t(std::lround((t - .5) * p.way[i])), p.way[i] = 0;
+    return out;
+  };
+  const auto more_moments = [&](float px, U most) {
+    Frame more = scene.start();
+    U top = 0;
+    for (size_t i = 0; i < far.size(); ++i) {
+      U l = 0;
+      while (l < most && far[i] > px * float(1u << l)) ++l;
+      more.level[i] = l, top = std::max(top, l);
+    }
+    for (U l = 0; l <= top; ++l)
+      for (int k = 0; k < kSteps << l; ++k)
+        scene.step(more, l, [&](U at) { if (std::ranges::find(more.level, l) != more.level.end()) for (size_t f = 0; f < n; ++f) scene.add(more, between(steps[size_t(k) >> l][f], ((k & ((1 << l) - 1)) + .5) / (1 << l)), at, false); });
+    scene.finish(more, 8, kRoom, false);
+    return more;
+  };
   all.push_back({"8 moments", std::move(today), false});
   all.push_back({"points, 8", std::move(points), true});
   all.push_back({"points, 4", std::move(four), true});
-  all.push_back({"more moments", std::move(more), false});
+  all.push_back({"to 128", more_moments(.5f, 4), false});
+  all.push_back({"to 64", more_moments(.5f, 3), false});
+  all.push_back({"to 128, 1 px", more_moments(1, 4), false});
 
   // What the scalar definition draws of the same steps.
   std::vector<std::vector<float>> scalar;
@@ -445,7 +457,7 @@ int main(int argc, char** argv) try {
       std::printf("   %6.3f %6.1f %6.2f", d.rms, d.most, d.over);
     }
     std::printf(last[i].refused ? "   REFUSED %u\n" : "\n", last[i].refused);
-    write(out + "-" + std::string(1, "abcd"[i]) + ".f32", last[i].picture);
+    write(out + "-" + std::string(1, char('a' + i)) + ".f32", last[i].picture);
   }
   return 0;
 } catch (const std::exception& e) {
