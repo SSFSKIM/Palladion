@@ -204,11 +204,11 @@ NodeRef Keyed::light(GraphBuilder& b, std::size_t key) {
   return out;
 }
 
-NodeRef Keyed::kept(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::uint32_t step, std::optional<NodeRef> copies) {
+NodeRef Keyed::kept(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::uint32_t step, std::optional<NodeRef> copies, bool with_lamps) {
   if (const auto it = views_.find(surfaces.index); it != views_.end()) return it->second;
   const Reading from = read(b, of_);
   kept::ReadRules rules;
-  rules.lamps = lamps, rules.round = round;
+  rules.lamps = lamps && with_lamps, rules.round = round;
   const NodeRef out = kept::add_kept(b, d, surfaces, step, *of_.data, from.lights, from.spans, copies, rules);
   views_.emplace(surfaces.index, out);
   return out;

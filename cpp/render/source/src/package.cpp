@@ -775,7 +775,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     }
     roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
                        const graph::TodayRoots::FirstView* first) {
-      if (keyed && keyed->round && !nearest) return lit->add(b, surfaces, step, whole, opacity, false, nullptr, copied, sky::Lit::Goes{keyed->kept(b, *description, surfaces, step, copied), keyed->lamps ? std::uint32_t(kept::nodes_of(*description->scene3).size()) : 0});
+      if (keyed && keyed->round && !nearest)
+        return lit->add(b, surfaces, step, whole, opacity, false, nullptr, copied,
+                        sky::Lit::Goes{keyed->kept(b, *description, surfaces, step, copied, !first), keyed->lamps && !first ? std::uint32_t(kept::nodes_of(*description->scene3).size()) : 0});
       return lit->add(b, surfaces, step, whole, opacity, nearest, first, copied);
     };
     if (registry_->kind(sky::kSkyMirror))
@@ -801,7 +803,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
                           const graph::TodayRoots::FirstView* first) {
         const auto& in_way = add_casters(b);
-        if (keyed && keyed->lamps && !nearest) return shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity, keyed->kept(b, *description, surfaces, step, copied));
+        // The second of two views takes the lamps from the first, whose light is whole by then, and asks where that didn't show it.
+        if (keyed && keyed->lamps && !nearest && !first) return shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity, keyed->kept(b, *description, surfaces, step, copied, true));
         if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, in_way, opacity);
         return shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
       };

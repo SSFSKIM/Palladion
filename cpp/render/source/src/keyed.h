@@ -34,9 +34,9 @@ class Keyed final {
 
   bool lamps = false, round = false;  // which of the light all of its keys tell; a caller that asks for less says so before kept()
   /// The kept light of a view of `d`, whose opaque surfaces are `surfaces`, for the nodes that find the light over the same ones;
-  /// made once for a view.
+  /// made once for a view. `with_lamps`: whether they ask it for the lamps, the same for all of a view's.
   graph::NodeRef kept(graph::GraphBuilder&, const scene::FrameDescription& d, graph::NodeRef surfaces, std::uint32_t step,
-                      std::optional<graph::NodeRef> copies);
+                      std::optional<graph::NodeRef> copies, bool with_lamps);
 
   /// For Producers::kept of the frame's own context, whose nodes read the keys.
   const std::shared_ptr<const kept::FrameData>& data() const { return of_.data; }
