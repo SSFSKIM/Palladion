@@ -677,11 +677,11 @@ class LiquidSolver final : public Solver, public LiquidState {
     run(k_.all, {.a = what, .b = f, .c = 0, .d = room_.flows}, blocks);
     run(k_.all, {.a = what, .b = blocks, .c = room_.flows, .d = kNone}, 1);
   }
-  void solve() {
+  void solve(bool goes_on = false) {
     const std::uint32_t f = lay_.flows, L = lay_.levels;
     for (const std::uint32_t a : {D, A0, A1, A2}) card_->fill(at_[a] + std::uint64_t(f) * 256, std::uint64_t(lay_.start[L] - f) * 256, 0);
     for (std::uint32_t l = 0; l + 1 < L; ++l) run(k_.coarse, {.a = l}, bricks_on(l));
-    run(k_.vectors, {.a = 0}, f), all(0);
+    run(k_.vectors, {.a = 0}, f), all(goes_on ? 5 : 0);
     std::uint32_t rounds = 0, now = likely_;
     for (;;) {
       for (std::uint32_t i = 0; i < now; ++i) {
@@ -707,9 +707,9 @@ class LiquidSolver final : public Solver, public LiquidState {
     }
   }
 
-  void drag() {
+  void drag(bool goes_on) {
     const std::uint32_t f = lay_.flows;
-    run(k_.drag, {.a = 0}, f), all(0);
+    run(k_.drag, {.a = 0}, f), all(goes_on ? 6 : 4);
     for (std::uint32_t rounds = 0, now = dragged_;; now = std::min(8u, kMostRounds - rounds)) {
       for (std::uint32_t i = 0; i < now; ++i) {
         run(k_.drag, {.a = 1}, f), all(1);
@@ -747,9 +747,9 @@ class LiquidSolver final : public Solver, public LiquidState {
     const std::uint32_t turns = thick > kThick ? kTurns : 1;
     if (thick > kLeast) run(k_.full, {}, f), run(k_.ask, {.a = 0}, f);
     for (std::uint32_t i = 0; i < turns; ++i) {
-      if (thick > kLeast) run(k_.ask, {.a = 1, .b = i}, f), drag();
+      if (thick > kLeast) run(k_.ask, {.a = 1, .b = i}, f), drag(i > 0);
       run(k_.rows, {.a = 0, .b = i}, f);
-      solve();
+      solve(i > 0);
       run(k_.project, {.a = 0, .b = i}, std::uint64_t(f) * 3);
       if (i + 1 < turns) run(k_.ask, {.a = 2}, f);
     }

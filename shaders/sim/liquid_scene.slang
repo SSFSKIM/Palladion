@@ -47,7 +47,7 @@ struct Scene {
     uint* sums;                      // of the running sum of the table's marks, or the bricks' particles
     uint* tops;                      // and of its blocks
     float* dots;                     // a brick's part of a sum over all
-    float* num;                      // the solve's numbers: 0 z.r, 1 the last, 2 step, 3 share of the last way, 4 the most that is left, 5 where that is little enough, 6 done, 7 rounds
+    float* num;                      // the solve's numbers: 0 z.r, 1 the last, 2 step, 3 share of the last way, 4 the most that is left, 5 where that is little enough, 6 done, 7 rounds, 8 and 9 what was little enough for the pressure and for the drag
     uint* count;
     Said* said;
     float* give;                     // of each brick how far its surface is to go outwards
@@ -258,7 +258,28 @@ float mixed(Eight e, uint g, out float3 slope, float none) {
     return m + by * part;
 }
 float at(uint o, uint g, float3 x, uint mask, uint when, float none) { float3 s; return mixed(about(o, g, x, mask, when), g, s, none); }
-float3 speedAt(uint o, float3 x, uint mask) { return float3(at(o, 0, x, mask, 0, 0), at(o, 1, x, mask, 0, 0), at(o, 2, x, mask, 0, 0)); }
+/// The same of a grid's faces where no wall is near and all eight are there, in half the reads.
+bool openAt(uint o, uint g, float3 x, out float v) {
+    const float3 q = x / G.h - shiftOf(g), f = q - floor(q);
+    const int3 n0 = int3(floor(q));
+    uint last = NONE;
+    int3 lastAt = int3(0x7fffffff);
+    v = 0;
+    for (int i = 0; i < 8; i++) {
+        const int3 n = n0 + corner(i), b = n >> 2;
+        if (any(b != lastAt)) last = slotAt(o, 0, b), lastAt = b;
+        if (last >= slots(o)) return false;
+        v += share(corner(i), f) * G.u0[last * 192 + 64 * g + in4(n)];
+    }
+    return true;
+}
+float3 speedAt(uint o, float3 x, uint mask) {
+    if (mask == 0) {
+        float3 v;
+        if (openAt(o, 0, x, v.x) && openAt(o, 1, x, v.y) && openAt(o, 2, x, v.z)) return v;
+    }
+    return float3(at(o, 0, x, mask, 0, 0), at(o, 1, x, mask, 0, 0), at(o, 2, x, mask, 0, 0));
+}
 /// The shapes that come near a place: those of its brick, or where there is none of all.
 uint nearOf(uint o, float3 x) {
     const uint s = slotAt(o, 0, int3(floor(x / (4 * G.h))));
@@ -311,6 +332,25 @@ float3 stepped(uint o, float3 x, uint k, int n, uint mask, bool flies, float3 ow
     }
     for (int i = 0; i < 2; i++) y = outside(mask, into, y);
     return y;
+}
+
+/// All parts of a step, forth (n = 1) or back; in one where no wall is near.
+float3 gone(uint o, float3 x, int n, uint mask, bool flies, float3 own, inout bool met) {
+    if (mask != 0) {  // is one so near that it matters?
+        uint k;
+        const uint when = n > 0 ? 0 : G.steps;
+        const float d = wallFar(mask, when, x, k);
+        if (d > (G.toSpeed + length(speedOf(k, when, x))) * G.dt + 2 * G.h) mask = 0;
+    }
+    if (mask == 0) {
+        const float s = n * G.dt;
+        if (flies) return x + own * s;
+        const float3 a = speedAt(o, x, 0), b = speedAt(o, x + a * (s * .5), 0), c = speedAt(o, x + b * (s * .75), 0);
+        return x + (a * (2. / 9) + b * (3. / 9) + c * (4. / 9)) * s;
+    }
+    const uint parts = clamp(G.steps, 1, 32);
+    for (uint k = 0; k < parts; k++) x = stepped(o, x, n > 0 ? k : parts - k, n, mask, flies, own, met);
+    return x;
 }
 
 // ---- Of thick liquids (liquid_drag.slang) ----------------------------------------------------------------------------------

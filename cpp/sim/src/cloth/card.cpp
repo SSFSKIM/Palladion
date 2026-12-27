@@ -45,7 +45,7 @@ void Card::wait_all() {
 }
 
 Card::~Card() {
-  for (const auto& [kernel, ms] : longest_) std::fprintf(stderr, "%s: %.1f ms at most\n", kernel.c_str(), ms);
+  for (const auto& [kernel, t] : took_) std::fprintf(stderr, "%s: %.2f ms at most, %.2f at least, %.0f in all %u\n", kernel.c_str(), t.most, t.least, t.all, t.n);
   std::unique_lock lock(done_->m);
   done_->cv.wait(lock, [&] { return done_->under_way == 0; });
   lock.unlock();
@@ -82,8 +82,9 @@ void Card::run(const std::shared_ptr<gpu::Pipeline>& kernel, std::span<const std
   if (!each_ || back) return;
   const auto from = std::chrono::steady_clock::now();
   wait_all();
-  double& most = longest_[kernel->label()];
-  most = std::max(most, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+  Took& t = took_[kernel->label()];
+  t.most = std::max(t.most, ms), t.least = std::min(t.least, ms), t.all += ms, ++t.n;
 }
 void Card::fill(std::uint64_t at, std::uint64_t bytes, std::uint32_t value) {
   Pass p;

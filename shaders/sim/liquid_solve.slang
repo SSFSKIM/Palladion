@@ -142,22 +142,27 @@ void lqVectors(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     }
     if (P.a != 4) told(min(slot, G.flows - 1), li, v, P.a == 0 || P.a == 3);
 }
-/// All bricks' parts together. P.a: as above; P.b: how many there are, P.c: from where on; P.d: where a block's own goes, or none: then it is the last.
+/// All bricks' parts together. P.a: as above, and to begin with: 4, as 0 for a thick liquid's drag; 5 and 6, as 0 and 4 where it goes on from the turn
+/// before, whose "little enough" is still good; P.b: how many there are, P.c: from where on; P.d: where a block's own goes, or none: then it is the last.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqAll(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
-    const bool most = P.a == 0 || P.a == 3;
+    const bool first = P.a == 0 || P.a >= 4, most = first || P.a == 3;
     const uint base = gid.x * 1024 + li * 16;
     float s = 0;
     for (uint i = base; i < min(base + 16, P.b); i++) { const float v = G.dots[P.c + i]; s = most ? max(s, v) : s + v; }
     gS[li] = s;
     GroupMemoryBarrierWithGroupSync();
-    if (li != 0 || (done() && P.a != 0)) return;
+    if (li != 0 || (done() && !first)) return;
     s = 0;
     for (uint i = 0; i < 64; i++) s = most ? max(s, gS[i]) : s + gS[i];
     if (P.d != NONE) { G.dots[P.d + gid.x] = s; return; }
     float* n = G.num;
-    if (P.a == 0) n[4] = s, n[5] = max(s * 1e-5, 1e-9), n[6] = s <= 1e-9 ? 1 : 0, n[7] = 0, n[1] = 0;
+    if (first) {
+        const uint keeps = P.a == 0 || P.a == 5 ? 8 : 9;
+        if (P.a == 0 || P.a == 4) n[keeps] = max(s * (P.a == 0 ? 1e-5 : 1e-4), 1e-9);
+        n[4] = s, n[5] = n[keeps], n[6] = s <= n[5] ? 1 : 0, n[7] = 0, n[1] = 0;
+    }
     else if (P.a == 1) n[3] = n[1] != 0 ? s / n[1] : 0, n[0] = s, n[6] = s > 0 ? 0 : 1;
     else if (P.a == 2) n[2] = s > 0 ? n[0] / s : 0, n[1] = n[0], n[6] = s > 0 ? 0 : 1;
     else n[4] = s, n[7] += 1, n[6] = s <= n[5] || n[7] >= 200 ? 1 : 0;

@@ -104,7 +104,11 @@ class Card {
   std::vector<Pass> passes_;
   std::uint64_t written_ = 0, asked_ = 0;  // bytes of what this submission writes from here, and brings back
   const bool each_ = std::getenv("PLD_SIM_EACH") != nullptr;  // for a kernel's first runs on a card: every dispatch by itself, and at the end how long each took
-  std::map<std::string, double> longest_;
+  struct Took {
+    double most = 0, all = 0, least = 1e9;
+    std::uint32_t n = 0;
+  };
+  std::map<std::string, Took> took_;
   bool begun_ = false;    // the state's slot has been written
   std::shared_ptr<Done> done_ = std::make_shared<Done>();
 };

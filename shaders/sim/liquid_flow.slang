@@ -365,7 +365,7 @@ void lqMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     else for (uint k = 0; k < 9; k++) p.c[k] = 0;
     float3 x = x0;
     bool met = false;
-    for (uint k = 0; k < min(G.steps, 32); k++) x = stepped(0, x, k, 1, mask, fr >= .5, v, met);
+    x = gone(0, x, 1, mask, fr >= .5, v, met);
     if (fr >= .5 && met) v = (x - x0) / G.dt;
     if (fr >= .5 && met && G.sigma > 0) {  // a drop on a wall: its rim holds on by as much as the liquid doesn't wet it, against all of its weight
         uint k;
@@ -375,11 +375,11 @@ void lqMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         v = w + by * max(0, 1 - G.dt * G.sigma * max(1 - G.wets, .1) / (d * d) / max(length(by), 1e-9));
     }
     if (!(dot(v, v) < 1e8) || !(dot(x, x) < 1e10)) { InterlockedAdd(G.count[WRONG], 1); v = 0, x = x0; }
-    const bool gone = any(x < of(G.low)) || any(x > of(G.high));
+    const bool lost = any(x < of(G.low)) || any(x > of(G.high));
     p.x = to(x), p.v = to(v);
-    if (gone) p.free = 2, InterlockedAdd(G.count[GONE], 1);
+    if (lost) p.free = 2, InterlockedAdd(G.count[GONE], 1);
     parts(0)[i] = p;
-    if (gone) return;
+    if (lost) return;
     InterlockedMax(G.count[FAST], asuint(length(v)));
     const int3 c = int3(floor(x / G.h)) + (1 << 30);
     for (uint k = 0; k < 3; k++) InterlockedMin(G.count[LOW + k], uint(c[k])), InterlockedMax(G.count[LOW + 3 + k], uint(c[k]));

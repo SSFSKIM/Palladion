@@ -32,8 +32,14 @@ void lqCarry(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
     float3 x = placeP(b, int3(l));
     const uint k = slot * 512 + in8(int3(l));
     if (b.near != 0 && wallFar(b.near, G.steps, x) < 0) { phi(0)[k] = none; return; }
+    {  // so far from any surface that none comes here in a step
+        const int3 n = place(b) * 8 + int3(l);
+        const uint s = slotAt(1, 0, n >> 3);
+        const float v = s < slots(1) ? phi(1)[s * 512 + in8(n)] : 0;
+        if (abs(v) > (G.cfl + 2) * G.h) { phi(0)[k] = v; return; }
+    }
     bool met = false;
-    for (uint n = min(G.steps, 32); n > 0; n--) x = stepped(1, x, n, -1, b.near, false, 0, met);
+    x = gone(1, x, -1, b.near, false, 0, met);
     const float d = at(1, 3, x, b.near, 0, none);
     const bool rough = abs(d) > 2 * G.h || (b.near != 0 && wallFar(b.near, 0, x) < 1.8 * G.h);
     phi(0)[k] = rough ? d : smoothAt(1, x, none);
