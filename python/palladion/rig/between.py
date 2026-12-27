@@ -50,7 +50,7 @@ def place(of: holding.Held, node, core) -> None:
         close = _close(h, middle, of.size)
         mine = _reaches_for(h, of) & close | _round(h, of.thing())
         if h.n is not None:
-            mine = mine | X.eq(has, float(h.n)) | (X.eq(has, 0.0) & X.eq(had, float(h.n)) & close)
+            mine = mine | X.eq(has, float(h.n)) | (of.free(has) & X.eq(had, float(h.n)) & close)
         near[h] = mine
     _paint([node], hands, near, core)
 

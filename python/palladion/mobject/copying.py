@@ -368,7 +368,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     state (points, or its node's transform); a copied owner keeps its members, which it
     still maps. `memo` is `copy.deepcopy`'s, shared across one deep copy."""
     from palladion.mobject.frame import affine_vector
-    from palladion.mobject.membership import held, in_hand, owner_of, scene_affine, scene_edits, undone
+    from palladion.mobject.membership import HELD, held, in_hand, owner_of, scene_affine, scene_edits, undone
     from palladion.mobject.owner import LayoutOwner
     from palladion.mobject.layer import line_scale, widen
     from palladion.mobject.slots import copy_slot, shifted
@@ -419,6 +419,12 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
             copy_slot(new_item, None, affine_vector(scene_affine(orig)[0], shifted(orig), np.zeros(3)))
         memo[("placed", id(orig))] = edits
     _name(memo)
+    if HELD[0] and not SHADOW[0]:
+        from palladion.rig.attached import copied
+
+        for orig in family:
+            if id(orig) in memo and id(orig) not in before:
+                copied(orig, memo)
     return new
 
 

@@ -331,7 +331,7 @@ class Figure(Hands, Posable, SpaceHandle):
             out.append((np.asarray(goal_now(Goal(thing)), float), np.eye(3), np.asarray(half)))
         told = {id(m) for thing in self._itself._off for m in thing.get_family()}
         for thing in takes:
-            if (its := holding.held(thing)) is not None and its.hands and its.who_now() or (half := Goal(thing).across()) is None or not any(half):
+            if (its := holding.held(thing)) is not None and its.in_hand_now() or (half := Goal(thing).across()) is None or not any(half):
                 continue
             at, half = np.asarray(goal_now(Goal(thing)), float), np.asarray(half, float)
             A, b = self._stands_at()
@@ -968,7 +968,7 @@ class Figure(Hands, Posable, SpaceHandle):
         there = own(self._goal_now(goal or Goal(thing), by_then) if goal is not None or there is None else holding.moved(there, whole.middle()))
         chain, was, ahead = F.chains.get(hand), None, self._foresees(plain, start, through)
         clings = takes is None and "hold" in told and on is not None and isinstance(on.at, Follows)  # it has hold of what it doesn't carry
-        stays = clings and (hand, t) not in self._shared and not (thing in self._shared.values() or (its := holding.held(thing) if hasattr(thing, "get_center") else None) is not None and its.hands and its.who_now())
+        stays = clings and (hand, t) not in self._shared and not (thing in self._shared.values() or (its := holding.held(thing) if hasattr(thing, "get_center") else None) is not None and its.in_hand_now())
         ways = ("pinch",) if pinches else ("palm",) if told or says.get((hand, ("with", "palm")), 0.0) > .5 else grasp.WAYS
         free = 0.0 if lies or chain is not None and hand not in F.wrists or on is None else grasp.HELD_SO if any((hand, (w, 0)) in says for w in ("fingers", "palm")) else 1.0
         leans = {(hand, ("leans", i)): 0.0 for i in range(3)} if hand in c.hands else {}
@@ -1090,7 +1090,7 @@ class Figure(Hands, Posable, SpaceHandle):
 
     def _beside(self, thing, own, there, reach: float, has: bool = False, mine: str = ""):
         """The skin of what stands near a thing that nobody has in a hand, in the figure's own space: the table that it is on, a wall behind it. None of that, None. By a thing that somebody has, that one's hand, unless this one `has` it or it is `mine`."""
-        if not has and (its := holding.held(thing)) is not None and its.hands and (who := its.who_now()):
+        if not has and (its := holding.held(thing)) is not None and (who := its.in_hand_now()):
             f, hand = its.hands[who - 1][0](), its.hands[who - 1][1]
             if not isinstance(f, Figure) or f is self._itself and hand == mine:
                 return None
@@ -1112,7 +1112,7 @@ class Figure(Hands, Posable, SpaceHandle):
         family = {id(m) for h in (thing, thing if state is None else state.state(thing)) for m in h.get_family()}
         for h in on_stage(self._itself.node):
             for m in () if isinstance(h, Figure) else h.get_family():
-                if id(m) in family or isinstance(m, Figure) or m.node is None or (of := holding.held(m)) is not None and of.hands and of.who_now():
+                if id(m) in family or isinstance(m, Figure) or m.node is None or (of := holding.held(m)) is not None and of.in_hand_now():
                     continue
                 if (tris := once((id(m), "skin"), lambda m=m: skin.of_one(m))) is not None:
                     yield m, tris
@@ -1446,7 +1446,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 if not isinstance(of, Follows):
                     continue
                 by = holding.held(of.of) if held and hasattr(of.of, "get_center") and not isinstance(of.of, Part) else None
-                for f in [of.of.figure] if isinstance(of.of, Part) else [f for ref, _ in by.hands if (f := ref()) is not None] if by is not None else ():
+                for f in [of.of.figure] if isinstance(of.of, Part) else holding.figures_by(by) if by is not None else ():
                     if id(f._me) not in seen:
                         seen.add(id(f._me))
                         stack += [g.at for g in _goals(f._said)]
@@ -1683,14 +1683,21 @@ def _looks_ahead(told: dict) -> bool:
     return any_
 
 
-def _lies_so(it) -> tuple:
-    """The turn and size, and the place, of something of the scene at this line of the script."""
+def _own_so(it) -> tuple:
+    """The same but for what it is in."""
     from palladion.mobject.frame import Frame
-    from palladion.mobject.membership import _PROBE, _affine, scene_affine
+    from palladion.mobject.membership import _PROBE, _affine
 
     state = _script()
     (a, off), = Frame((it if state is None else state.state(it)).node).map_groups([(_PROBE.copy(), NONE3)])
-    A, b = (np.asarray(v, float) for v in _affine(a, off))
+    return tuple(np.asarray(v, float) for v in _affine(a, off))
+
+
+def _lies_so(it) -> tuple:
+    """The turn and size, and the place, of something of the scene at this line of the script."""
+    from palladion.mobject.membership import scene_affine
+
+    A, b = _own_so(it)
     if (above := scene_affine(it)) is not None:
         M, t = (np.asarray(v, float) for v in above)
         A, b = M @ A, M @ b + t

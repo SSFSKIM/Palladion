@@ -292,7 +292,7 @@ class DrawnHands(Hands):
             got = it._on_held[name, on] = it._own(Pair())
         how = of.aside(it, name)
         p = [a + b for a, b in zip(of.seen(how, on.point), turned(how[1], (*by, 0.0)))]
-        if any(f() is it for o in holding.rides_on(of) for f, _ in o.hands):
+        if any(it in holding.figures_by(o) for o in holding.rides_on(of)) or any(c.part() is not None and c.part()[0] is it for c in of.carriers):
             # It lies on what this figure has, and would lead the hand by the hand itself: that is where it was in the frame before (`Held._kept`).
             if _script() is None:  # as the film begins
                 got.node.value = it._beside_now(of, name, on, of.aside_now(it, name), {})

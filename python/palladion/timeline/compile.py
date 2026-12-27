@@ -787,9 +787,7 @@ class Compiler(PresenceMixin):
         self.presence()
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self._flows()  # after presence, which says when one is there, and before a trail, which may be of one of them
-        if (holding := sys.modules.get("palladion.rig.holding")) is not None:
-            holding.lines(self)
-        stepped.emit(self)
+        stepped.emit(self, sys.modules["palladion.rig.holding"].lines(self) if "palladion.rig.holding" in sys.modules else ())
         if self.traces():
             trails.emit(self)  # after presence, which says when a trail starts, and every clip its point reads
         footage.emit(self)  # after presence too, with which a video begins

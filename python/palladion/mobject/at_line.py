@@ -40,7 +40,8 @@ _MEMBER_ITEMS = {"__setitem__", "__delitem__"}
 _SIZES = {"width", "height", "depth", "set_width", "set_height", "set_depth", "rescale_to_fit", "scale_to_fit_width",
           "scale_to_fit_height", "scale_to_fit_depth", "match_dim_size", "match_width", "match_height", "match_depth",
           "replace", "surround", "set"}
-_NO_EDITS = {"copy", "split", "length_over_dim", "point_from_proportion", "proportion_from_point"}  # which change nothing
+_NO_EDITS = {"copy", "split", "length_over_dim", "point_from_proportion", "proportion_from_point",  # which change nothing,
+             "attach_to", "detach"}  # or something else, by a line of their own (`rig.attached`)
 _READS = ("_", "get_", "has_", "is_", "throw_")
 IN_PLACE = {"__iadd__", "__isub__", "__imul__", "__itruediv__", "__ifloordiv__", "__imod__", "__ipow__"}
 _INSTALLED: weakref.WeakSet = weakref.WeakSet()  # the classes `install` has been through
@@ -226,6 +227,9 @@ def item_of(fn, args, kwargs):
             made = h._list_item(name, args)
         elif isinstance(h, CameraFrame) and callable(getattr(type(cut := h.animate(run_time=0)), name, None)):
             made = getattr(cut, name)(*args, **kwargs)
+        elif isinstance(h, Mobject) and name in ("attach_to", "detach"):
+            raise NotImplementedError(f"Do({name}) would have {h!r} go along with something, or not, inside a play, which begins only between plays: write "
+                                      f"`x.{name}(...)` on a line of its own, and what is to go on after it in the next play")
         elif isinstance(h, Mobject) and name == "cut_by":
             from .cuts import line
 

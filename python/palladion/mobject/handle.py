@@ -398,6 +398,23 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         self._member_op(("remove", tuple(mobjects)), _without(self._submobjects, mobjects))
         return self
 
+    def attach_to(self, other, *, upright: bool = False) -> Mobject:
+        """Goes along with another thing from this line on, and turns as that turns, lying to it as it does now: `cup.attach_to(tray)`,
+        `hat.attach_to(girl["head"])`. It is no member of it: it keeps its size, its colour and its place in the painting order, the
+        script moves it like any other, a figure's hand may take it from there, and put back it goes along again.
+
+        `upright=True`: it doesn't turn. What of it touches the other stays at its place there, a bird's feet on a branch, a lamp's
+        hook on a ship's ceiling. The place alone, and nothing of a turn, follows `tray.live.get_center()`."""
+        from palladion.rig.attached import attach
+
+        return attach(self, other, upright)
+
+    def detach(self) -> Mobject:
+        """The undoing of `attach_to()`: from this line on it stays where it is."""
+        from palladion.rig.attached import detach
+
+        return detach(self)
+
     def fix_in_frame(self) -> Mobject:
         """Holds the object where it stands on screen while the camera moves and zooms (a title, a counter in a
         corner), over the picture: `title.to_corner(UL).fix_in_frame()`. After a play it is held from that line on, where

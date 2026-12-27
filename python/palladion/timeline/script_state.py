@@ -2650,6 +2650,7 @@ class ScriptState:
         """`new` is `h`'s shadow from here on, in its groups too, and in the slot it has in a layout. What it was given
         that is no part of how it looks stays its own. Returns why its place is not known here, if it is not."""
         from palladion.layout.containers import redraw
+        from palladion.mobject import membership
         from palladion.mobject.membership import placed_by_layout
 
         from .regroup import above
@@ -2665,6 +2666,8 @@ class ScriptState:
                 self._into_its_layer(h, new)
             except (TypeError, ValueError, NotImplementedError) as e:
                 lost = _Unknown(item, f"draws it anew in a layer, where this line cannot tell its place ({e})")
+        if membership.HELD[0] and (of := vars(h).get("_lent")) is not None and of.hands:
+            of.wears(h, new, vars(item).get("_held_at", {}).get(id(of.node)))
         was, views = self.state(h), () if self._occupants is None else self._occupants.views.values()
         for shadow in (self.memo.get(id(g)) for g in (*above(h)[1:], *(v.view for v in views))):
             if shadow is not None:
