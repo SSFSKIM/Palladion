@@ -102,10 +102,10 @@ TEST(AllLight, SaysOfEveryPartOfAFrame) {
 
 TEST(AllLight, SaysOfEveryPartOfTheScene) {
   Scene3 none;
-  auto& [lamps, sky, fill, sent, picture, origin, runs, draw_count, cards, cutters, draw_lamps, lamps_of, densities, lines, air_look, middle, hash] = none;
+  auto& [lamps, sky, fill, sent, sends, picture, origin, runs, draw_count, cards, cutters, draw_lamps, lamps_of, densities, lines, air_look, middle, hash] = none;
   (void)lamps, (void)sky, (void)fill, (void)picture, (void)runs, (void)cards, (void)cutters, (void)densities, (void)lines;
   // Which lamps are whose goes to the shader; what surfaces send on it finds itself; the air's look and the middle are of what is refused.
-  (void)sent, (void)origin, (void)draw_count, (void)draw_lamps, (void)lamps_of, (void)air_look, (void)middle, (void)hash;
+  (void)sent, (void)sends, (void)origin, (void)draw_count, (void)draw_lamps, (void)lamps_of, (void)air_look, (void)middle, (void)hash;
   drawn("a thing", [](Frame&) {});
   drawn("lamps", [](Frame& f) { with_lamps(f, 3); });
   refused("a lamp that stands in a thing beside more than 64 lamps", [](Frame& f) { with_lamps(f, 65), f.scene.lamps[0].stands_in = {0}; });
@@ -140,7 +140,7 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
   refused("a see-through surface with a colour at each corner", [](Frame& f) { f.draw.vertex_colors = f.draw.translucent = true; });
   drawn("a colour by its number", [](Frame& f) { f.draw.color_by.emplace().stops = scene::make_stop_list({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}, schema::Interpolation::Encoded, false); });
   drawn("a glow", [](Frame& f) { f.draw.material.emission = {1, 1, 1}; });
-  refused("a glow that lights other things more or less than it shines", [](Frame& f) { f.draw.material.emission = {1, 1, 1}, f.draw.material.throws = 0; });
+  drawn("a glow that lights other things more or less than it shines", [](Frame& f) { f.draw.material.emission = {1, 1, 1}, f.draw.material.throws = 0; });
   for (int k = 0; k <= int(schema::SurfaceMapKind::Specular); ++k)
     drawn("an image", [&](Frame& f) { f.draw.maps.emplace_back().kind = schema::SurfaceMapKind(k); });
   refused("a coat, a sheen or a gloss", [](Frame& f) { f.draw.layers = std::make_shared<const scene::SurfaceLayers>(); });  // of which the later images are

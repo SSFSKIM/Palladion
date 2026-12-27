@@ -164,6 +164,51 @@ struct Film : eval::test::Rows {
     t().root = par({frames(2)});
     return done();
   }
+  /// A lamp to the left of a wall that a higher one faces: the floor between them has light from that one alone. `sends`: what a scene says of
+  /// how much surfaces send on (Scene.fill_light), below 0 nothing.
+  std::shared_ptr<const scene::OpenedScene> between(double sends, double power) {
+    eye_above();
+    const auto lamp = light(0, S::LightKind::Ball);
+    base(lamp, P::Translation, constant({-3, 0, 2.5})), base(lamp, P::LampRadius, constant({.05})), base(lamp, P::Power, constant({power}));
+    if (sends >= 0) {
+      const auto fill = light(0, S::LightKind::Fill);
+      auto& of = *pkg->composition->nodes[fill]->kind.AsLight();
+      of.automatic = true, of.mean_color = std::make_unique<S::Vec3>(.5, .5, .5), of.area = 200, of.middle = std::make_unique<S::Vec3>(0, 0, 0), of.reach = 15;
+      base(fill, P::Illuminance, constant({sends}));
+    }
+    // Without gloss: what is mirrored counts as it is.
+    for (const U n : {block({0, 0, -.5}, {12, 9, .5}, {.8, .8, .8}), block({0, 0, .6}, {.1, 4, .6}, {.8, .8, .8}), block({4, 0, 1.5}, {.1, 4, 1.5}, {.8, .8, .8})}) base(n, P::Specular, constant({0}));
+    t().root = par({frames(2)});
+    return done();
+  }
+  /// A plate that glows over a floor in the dark, and lights that by so many times what is seen of it.
+  std::shared_ptr<const scene::OpenedScene> glowing(double light, double others) {
+    eye_above();
+    base(block({0, 0, -.5}, {12, 9, .5}, {.8, .8, .8}), P::Specular, constant({0}));
+    const U plate = block({0, 0, 1}, {1, 1, .1}, {0, 0, 0});
+    base(plate, P::Emission, constant({light, light, light}));
+    pkg->composition->nodes[plate]->kind.AsSurface()->lights_others = others;
+    t().root = par({frames(2)});
+    return done();
+  }
+  /// A floor under a sky, and between them a black plate that keeps light out, one that doesn't, a white one that keeps its own colour, or none.
+  enum class Plate { None, Casts, Doesnt, Shown };
+  std::shared_ptr<const scene::OpenedScene> under(Plate what) {
+    eye_above();
+    const auto sky = light(0, S::LightKind::Sky);
+    for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, p, constant({.3, .3, .3}));
+    base(sky, P::Illuminance, constant({1}));
+    base(block({0, 0, -.5}, {12, 9, .5}, {.8, .8, .8}), P::Specular, constant({0}));
+    if (what != Plate::None) {
+      const double paint = what == Plate::Shown ? .9 : 0;
+      const U plate = block({0, 0, 1}, {2, 2, .05}, {paint, paint, paint});
+      base(plate, P::Specular, constant({0})), base(plate, P::Roughness, constant({1}));
+      pkg->composition->nodes[plate]->kind.AsSurface()->casts_shadows = what == Plate::Casts;
+      if (what == Plate::Shown) pkg->composition->nodes[plate]->domain = S::RadiometricDomain::DisplayReferred;
+    }
+    t().root = par({frames(2)});
+    return done();
+  }
   /// On the left a thing that only mirrors, on the right one that only scatters, under a ball or a sky that gives each part its own share.
   std::shared_ptr<const scene::OpenedScene> parted(bool sky, double matte, double mirrored) {
     eye_above();
@@ -474,6 +519,67 @@ TEST(TracedFrames, ALampIsForSomeThingsAlone) {
   EXPECT_GT(at(1, 0), 30) << "a lamp's own bulb is in its way";
   ASSERT_NO_FATAL_FAILURE(draw(Film().boxed(false)));
   EXPECT_LT(at(1, 0), 3) << "light goes through a closed box";
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What a scene's author takes out of the light, or adds to it, all the light has too: how much of what surfaces send on counts, how much of
+// a glow lights others, and that a thing without a shadow keeps no light out, the sky's either.
+TEST(TracedFrames, AnAuthorsWordsHoldInAllTheLight) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 2048};
+  Pixels seen;
+  seen.keep(ask);
+  // The mean green about two places of planes at heights of their own.
+  using Spot = std::array<double, 3>;
+  const auto draw = [&](const std::shared_ptr<const scene::OpenedScene>& scene, const char* what, Spot a, Spot b) {
+    std::array<double, 2> out{};
+    EXPECT_TRUE(scene);
+    if (!scene) return out;
+    EXPECT_EQ(make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask).failure, "");
+    for (int k = 0; k < 2; ++k) {
+      const auto [x, y, z] = k ? b : a;
+      const double metre = 90. / (9 - z);
+      for (int j = -2; j <= 2; ++j)
+        for (int i = -2; i <= 2; ++i) out[std::size_t(k)] += seen.bytes.at(std::size_t((int(45 - y * metre) + j) * 160 + int(80 + x * metre) + i) * 4 + 1) / 25.;
+    }
+    std::printf("[traced] %s: %.2f, %.2f\n", what, out[0], out[1]);
+    return out;
+  };
+  const Spot shade{1.4, 0, 0}, lit{-1.5, 0, 0};
+  const auto all = draw(Film().between(-1, 800), "between two walls and before them", shade, lit), one = draw(Film().between(1, 800), "said as it is", shade, lit);
+  const auto half = draw(Film().between(.5, 800), "half of what is sent on", shade, lit), weak = draw(Film().between(1, 400), "half the lamp", shade, lit);
+  const auto none = draw(Film().between(0, 800), "nothing sent on", shade, lit);
+  EXPECT_GT(all[0], 40);
+  EXPECT_NEAR(one[0], all[0], 1.5);
+  EXPECT_NEAR(half[0], weak[0], 1.5);
+  EXPECT_LT(half[0], all[0] - 10);
+  EXPECT_LT(none[0], 1);
+  EXPECT_GT(none[1], 40);
+  EXPECT_LT(none[1], all[1]);
+
+  const Spot floor{1.6, 0, 0}, plate{0, 0, 1.1};
+  const auto seen_alone = draw(Film().glowing(1, 0), "a glow that lights nothing", floor, plate), twice = draw(Film().glowing(1, 2), "one that lights twice as much", floor, plate);
+  const auto strong = draw(Film().glowing(2, 1), "twice the glow", floor, plate);
+  EXPECT_LT(seen_alone[0], 1);
+  EXPECT_GT(twice[0], 30);
+  EXPECT_NEAR(twice[0], strong[0], 1.5);
+  EXPECT_NEAR(twice[1], seen_alone[1], .5);
+  EXPECT_GT(strong[1], twice[1] + 5);
+
+  using Plate = Film::Plate;
+  const Spot beside{2.6, 0, 0}, far{6, 0, 0};
+  const auto open = draw(Film().under(Plate::None), "under a sky", beside, far), shut = draw(Film().under(Plate::Casts), "beside a plate", beside, far);
+  const auto past = draw(Film().under(Plate::Doesnt), "beside one without a shadow", beside, far);
+  const auto shown = draw(Film().under(Plate::Shown), "beside one that keeps its own colour", beside, far);
+  EXPECT_LT(shut[0], open[0] - 5);
+  EXPECT_NEAR(shown[0], open[0], 1.5);
+  EXPECT_NEAR(past[0], open[0], 1.5);
+  EXPECT_NEAR(past[1], open[1], 1.5);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

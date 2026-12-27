@@ -4239,7 +4239,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     }
     t.sky = std::move(light.sky);
     t.fill = std::move(light.fill);
-    t.sent = std::move(light.sent);
+    t.sent = std::move(light.sent), t.sends = light.sends;
     if (e_.sky_picture >= 0 && !light.picture.dark()) {
       const eval::NodePrep::SkyImage& of = *prep(std::uint32_t(e_.sky_picture)).sky_image;
       SkyPicture& sky = t.picture.emplace(SkyPicture{of.image, of.seen, {}, std::move(light.picture)});
@@ -4295,7 +4295,8 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
   d.material.roughness = f32(n[P::Roughness][0]);
   d.material.specular = f32(std::max(n[P::Specular][0], 0.0));
   if (!e_.colourless || !no_colour(emission)) d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
-  if (d.material.emission != Vec3{} && p.shader < 0) d.material.throws = p.lights_others;
+  // What a shader gives lights others by what the build has measured of it, but for all the light, which finds it in the frame.
+  if (p.shader < 0 ? d.material.emission != Vec3{} : ctx_.all_light) d.material.throws = p.lights_others;
   if (const float share = p.color_by ? f32(clamp01(n[P::ColorByShare][0])) : 0; share > 0) {
     const eval::NodePrep::ColorByPrep& by = *p.color_by;
     if (share == 1) d.material.base_color = {0, 0, 0, alpha};

@@ -1027,6 +1027,7 @@ struct Scene3 {
   Within<SkyValue> sky;  // dark where there is none, as the fill
   Within<FillValue> fill;
   ir::SentAround sent;  // what the scene's surfaces send on
+  float sends = 1;      // with all the light, where that is found in the frame: how much of it counts, as the scene says (Scene.fill_light)
   std::optional<SkyPicture> picture;  // where one is there at a step
   /// The view-relative world's origin in the world: next to the camera's place at the first shutter step, and the same from
   /// frame to frame while the camera is near it (eval/src/lens.h counted_from). The view, the

@@ -60,13 +60,14 @@ struct Moment {
   float near, far;
   U lamps, bit;  // the shutter's moment that a structure knows it by
   U later;       // from the number of a mesh that is made for the frame to that of the same at this moment (id_step::Later)
-  U none[3];
+  float sends;
+  U none[2];
 };
 static_assert(sizeof(Moment) == 192);
 struct Frame {
   U seed, lamps, lobes, takes, things, has, reach, casting, steps;
   float cell;
-  U still, none;
+  U still, says;
   float background[4];
   Moment moment[rays::kMoments];
 };
@@ -181,8 +182,21 @@ std::vector<U> casting_of(const rays::Casters& c, U draws) {
 
 // Where what follows a Frame begins, in bytes.
 struct Places {
-  std::size_t lamps = 0, lobes = 0, takes = 0, reach = 0, casting = 0, things = 0, bytes = 0;  // `takes`, `reach`, `casting`: 0 for none
+  std::size_t lamps = 0, lobes = 0, takes = 0, reach = 0, casting = 0, says = 0, things = 0, bytes = 0;  // `takes`, `reach`, `casting`, `says`: 0 for none
 };
+// Whether a thing keeps light out, a lamp's and the sky's (rays::Casters).
+bool keeps_out(const scene::Draw3& d) { return d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows; }
+// Whether light comes from behind such a one.
+bool past_things(const scene::Scene3& s) {
+  bool some = false;
+  if (!s.sky.dark()) s.each_draw([&](U, const scene::Draw3& d) { some = some || !keeps_out(d); });
+  return some;
+}
+bool says_some(const scene::Scene3& s) {
+  bool some = past_things(s);
+  s.each_draw([&](U, const scene::Draw3& d) { some = some || d.material.throws != 1; });
+  return some;
+}
 Places places(const Node& n, const view3d::FrameData& view) {
   const auto even = [](std::size_t b) { return (b + 15) & ~std::size_t(15); };
   const auto& s = *view.source->scene3;
@@ -191,6 +205,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   p.bytes = even(p.lobes + light::lobe_table().size_bytes());
   if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
   if (const std::size_t words = reach_of(s).size()) p.reach = p.bytes, p.bytes = even(p.bytes + words * sizeof(U)), p.casting = p.bytes, p.bytes = even(p.bytes + 2 * sizeof(U) * s.draw_count);
+  if (says_some(s)) p.says = p.bytes, p.bytes = even(p.bytes + sizeof(float) * s.draw_count);
   p.things = p.bytes, p.bytes += rays::met::bytes(view);
   return p;
 }
@@ -329,6 +344,7 @@ void put(const CpuContext& c, const materials::Asked* asked) {
     while (rays::moment_step(m, all) != step) ++m;
     moment.camera = cameras[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4), moment.bit = 1u << m;
     moment.later = later.first + k * later.each - later.still;
+    moment.sends = s.sends;
     const auto& sky = s.sky.at(step);
     const std::array<std::array<float, 3>, 3> matte{sky.overhead, sky.horizon, sky.ground};
     for (std::size_t i = 0; i < 3; ++i)
@@ -349,6 +365,13 @@ void put(const CpuContext& c, const materials::Asked* asked) {
   if (const auto& opaque = regions::FrameContext::from(c.frame).producers.rays->scenes; at.casting && !n.inputs[Casters].empty()) {
     const std::vector<U> casting = casting_of(*opaque.at(1), s.draw_count);
     std::memcpy(to + at.casting, casting.data(), casting.size() * sizeof(U)), f.casting = U(at.casting / 4);
+  }
+  if (at.says) {
+    f.says = U(at.says / 4);
+    s.each_draw([&](U i, const scene::Draw3& d) {
+      const float says = std::copysign(d.material.throws, keeps_out(d) ? 1.f : -1.f);
+      std::memcpy(to + at.says + sizeof says * std::size_t(i), &says, sizeof says);
+    });
   }
   f.things = U(at.things / 4);
   const std::vector<U> things = rays::met::things(c.frame, view, *regions::FrameContext::from(c.frame).producers.rays->scenes.at(0));
@@ -503,7 +526,6 @@ std::string refusal(const scene::FrameDescription& d) {
   has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
   has(some([](const scene::Draw3& w) { return w.copied && w.copied->own[4] != eval::kNone; }), "copies that have an opacity of their own");
   has(some([](const scene::Draw3& w) { return w.vertex_colors && w.translucent; }), "a see-through surface with a colour at each corner");  // whose opacity no ray asks
-  has(some([](const scene::Draw3& w) { return w.material.throws != 1; }), "a glow that lights other things more or less than it shines");
   has(scene::cutters_slide(d), "a cut that moves through a thing while the shutter is open");  // rays know of one place of it
   has(d.overlay.size() > 1 && steps_of(d).size() > 1, "drawings that move over 3D that moves, while the shutter is open");  // one view stands under all of the overlay's steps
   if (what.empty()) return "";
@@ -517,7 +539,7 @@ Things Things::of(const std::shared_ptr<const scene::FrameDescription>& d, std::
   const U steps = U(scene::scene3_steps(*d));
   rays::Casters::Choice choice;
   choice.bytes = std::move(mesh_bytes);
-  if (shadows::casts(*d)) out.casters = rays::Scenes::of(d, steps, choice);
+  if (shadows::casts(*d) || past_things(*d->scene3)) out.casters = rays::Scenes::of(d, steps, choice);
   choice.seen = true;
   out.seen = rays::Casters::of(d, steps, rays::kMoments, choice);
   return out;
