@@ -394,7 +394,12 @@ std::vector<Pair> sample_places(int n) {
 
 namespace {
 /// `moments`: each place is seen at one moment alone, which a finish asks for.
-Picture draw_all(std::span<const Stage* const> instants, const Look& first_look, const Ask& ask, bool moments = false) {
+Picture draw_all(std::span<const Stage* const> instants, const Look& first_look, const Ask& asked, bool moments = false) {
+  Ask ask = asked;
+  if (sparing) {
+    const std::uint32_t few = std::max(sparing, std::uint32_t(ask.places.size()));
+    ask.least = std::min(ask.least, few), ask.least_open = std::min(ask.least_open, few), ask.most = std::min(ask.most, few), ask.times = 1;
+  }
   std::vector<const Look*> looks{&first_look};
   looks.insert(looks.end(), ask.also.begin(), ask.also.end());
   if (!ask.places.empty() && (ask.least % ask.places.size() || ask.most % ask.places.size())) throw std::invalid_argument("a batch holds each of a pixel's places as often");

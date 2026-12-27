@@ -261,7 +261,7 @@ def lie(compiler) -> None:
             marks.append(n)
     moves = _Moves(compiler)
     for n in marks:
-        lay: Laid | None = n.__dict__.get("laid")
+        lay: Laid | None = n.__dict__.get("laid_as")
         if lay is not None and lay.line is not None:
             n.laid_at = compiler.point(lay.line, n.site)[0]
         receivers = list({id(s): s for top in (n.on or (compiler.core.root,)) for s in _under(top)}.values())

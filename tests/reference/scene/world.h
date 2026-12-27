@@ -417,6 +417,10 @@ class Trees {
   std::map<const Shape*, std::shared_ptr<const Tree>> moving_;
 };
 
+/// For a run that looks for faults and at no figures (tests/sparing_main.cpp): not 0, no batch of a pixel has more points than so many, a power
+/// of two, whatever is asked, and lamps throw 256 ways for each of them through clear things.
+inline std::uint32_t sparing = 0;
+
 /// A world made ready for rays.
 class Stage {
  public:
