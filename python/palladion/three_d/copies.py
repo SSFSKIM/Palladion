@@ -49,13 +49,17 @@ class Copy:
     def _place(self, bent: bool = True) -> np.ndarray:
         """`bent`: also where a line that is yet to come will have it bent."""
         copies = self._copies if is_view(self._copies) else self._copies.live
-        row, node = copies.rows[self._number], copies._real.node
-        at = list(row.place) if "place" in copies.rows.columns() else [0.0] * 3
+        node = copies._real.node
+        name = node.by["place"]  # as they are drawn by it, in a table that a copy of them may have to itself
+        row = copies.rows.of(node.table)[self._number]
+        at = [0.0] * 3 if name is None else [row._read(name, k) for k in range(row._rows._column(name)[1])]
         if bent:
             one = bending.OfCopy(node, [*at, 0.0][:3])
             at = [one.read("translation", k) for k in range(3)]
         else:
             node.__dict__.setdefault("read_before_bent", call_site())
+        if node.lies_on:  # its rows say where in the scene
+            return point(at)
         world = [[node.read_world(4 * k + j, captured=copies._vs.captured) for k in range(4)] for j in range(3)]
         return point(mapped(world, [*at, 0.0][:3]))
 
@@ -131,11 +135,8 @@ class Copies(Owner):
             refuse_copied(m)
         self.rows = rows
         node = CopiesNode(rows.table, key=key, type_name="Copies", **{name: name for name in _WORDS if name in names})
-        if rows.lies_on:  # they go by the thing, whatever is done to them
-            from .strewn import in_the_copies
-
-            node.by = {**dict.fromkeys(node.by), **in_the_copies(rows, node, {w: rows._by_name(w) for w in ("place", "turn", "size")}),
-                       **{w: w for w in ("shown", "which") if w in names}}
+        if rows.lies_on:  # they go by the thing, whatever is done to them (`strewn.stand`)
+            node.by |= {w: rows._by_name(w) for w in ("place", "turn", "size")}
             node.lies_on = rows.lies_on
         super().__init__(node, *(m if m.node is not None and not isinstance(m, Collection) else _One(Group(type_name="Thing"), m) for m in things))
 

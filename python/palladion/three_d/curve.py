@@ -118,16 +118,22 @@ def _trace(fn, t_range, what: str) -> _Traced:
     return _Traced(traced, lambda s: add(low, mul(s, add(high, mul(-1.0, low)))), ends, live, found, (low, high))
 
 
-def _line_between(points, closed: bool, smooth: bool, what: str, finer: float = 1.0) -> tuple[np.ndarray, np.ndarray, int]:
-    """The straight pieces of the curve through points, and the share of it that each of their ends stands at: as many points
-    as were given, evenly; and how many those are. A closed one's first point is not said again, and its shares have one more,
-    the last."""
+def _given(points, what: str) -> np.ndarray:
+    """The points of a curve as numbers, a copy of our own."""
     try:
         p = np.array([[float(c) for c in as_point(q, "a point of the curve")] for q in points])
     except TypeError:
         _refuse(f"{what}(...): a function of one number that gives a point, or a list of points, numbers all")
     if not np.isfinite(p).all():
         _refuse(f"{what}(...): point {int(np.nonzero(~np.isfinite(p).all(1))[0][0])} is not finite")
+    return p
+
+
+def _line_between(points, closed: bool, smooth: bool, what: str, finer: float = 1.0) -> tuple[np.ndarray, np.ndarray, int]:
+    """The straight pieces of the curve through points, and the share of it that each of their ends stands at: as many points
+    as were given, evenly; and how many those are. A closed one's first point is not said again, and its shares have one more,
+    the last."""
+    p = _given(points, what)
     if closed and len(p) > 1 and np.linalg.norm(p[0] - p[-1]) <= 1e-9 * np.ptp(p, 0).max():
         p = p[:-1]
     apart = tubes.distinct(p) if len(p) else np.zeros(0, int)
@@ -255,6 +261,7 @@ class Curve3D(LineHandle):
     def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):
         r = _number(r, what, "thickness", "the curve is a fixed shape; animate its colour or opacity, or give the curve as "
                     "a function")
+        points = _given(points, what)  # which are asked again as the scene is compiled
         finer = (lambda k: _line_between(points, closed, True, what, shapes.PIXELS_PER_UNIT / k)[0]) if smooth else None
         return self._tube_of(*_line_between(points, closed, smooth, what)[:2], r, closed, look, finer)
 
