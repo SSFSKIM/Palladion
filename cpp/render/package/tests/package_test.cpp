@@ -869,6 +869,14 @@ struct Level4 : IFrameEffect {
         return p.f.mean(p.f.first + p.f.step * ((float2(at.pixel) + 0.5) * size - 0.5), abs(p.f.step.x) * size);
     }
 };
+struct ByCard : IFrameEffect {  // how far the card's mixing is from the other, over cells of many shapes and across the seam
+    struct Params { Field2<float2> f; Sampler s; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float2 place = p.f.first + p.f.step * (float2(at.pixel) * float2(1.37, 0.83) - 9.0);
+        const float2 right = p.f.step * float2(0.3 + 0.21 * float(at.pixel.x), 0.4), down = p.f.step * float2(-0.6, 0.2 + 0.35 * float(at.pixel.y));
+        return float4((p.f.mean(p.f.cell(place, right, down), p.s) - p.f.mean(place, right, down)) / 16.0 + 0.5, 0.5, 0.5);
+    }
+};
 struct Along : IFrameEffect {
     struct Params { Field1<float2> f; float width; };
     static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(p.f.mean(float(at.pixel.x), p.width), p.f.sample(at.pixel.x) * float2(1.0, 0.25)); }
@@ -916,15 +924,25 @@ TEST(PackageGpu, AMadeFieldIsHeldToWhatItStatesAndHasItsMeansBeside) {
     s.shader_grid(line, "f", grid(64, 0), 0);
     s.shader_value(line, "width", {4});
     effects.push_back(line);
+    for (const std::array<U, 2> g : {std::array<U, 2>{37, 21}, {512, 128}, {60, 300}}) {
+      const U e = s.shader(At::FrameEffect, "ByCard", kMakers);
+      s.shader_grid(e, "f", grids.at(g), 0);
+      effects.push_back(e);
+    }
     s.pkg->composition->effects = effects;
   });
   ASSERT_TRUE(f.package) << f.error;
   PLD_GPU_OPEN(device, tk::options());
   Drawer drawer(*device, f.package);
   const double step = kFrameHeight / kHigh;
-  for (std::size_t k = 0; k <= all.size(); ++k) {
+  for (std::size_t k = 0; k <= all.size() + 3; ++k) {
     Drawer::Drawn now;
     ASSERT_NO_FATAL_FAILURE(drawer.draw(k + 1, now, 0, f));
+    if (k > all.size()) {
+      const Off o = off(now.picture, Picture(kWide * kHigh, Pixel{.5f, .5f, .5f, .5f}), 1.0 / 256);
+      EXPECT_LE(o.by, 1.5) << "effect " << k << " at " << o.at;
+      continue;
+    }
     Picture want(kWide * kHigh, Pixel{0, 0, 0, 0});
     const auto mean = [](const auto& of, U x0, U x1, U y0, U y1, bool light) {
       Four sum{};

@@ -242,17 +242,107 @@ struct Sheet {
     }
 };
 
+// ---- Where foam lies -------------------------------------------------------------------------------------------------
+
+// How much foam covers a place of the sheet, and how young it is. It is smooth beside a pixel, the threads that it is drawn as
+// are not: so it is worked out once for some pixels, over the sheet, whose rows and columns are even in the picture.
+struct Cover : IDataTexel {
+    struct Params {
+        Tex2D past;             // BeforeCopies
+        Sampler even;
+        float2 turns[4];        // of the four tiles that fold
+        float4 lengths;
+        float4 squeeze_lost[8]; // what copies halved 0 to 7 times have lost of the squeeze's variance
+        float4 foam;            // where it begins, how soft, how long it stays (s), the size of its cells (m)
+        float2 clock;           // seconds since the newest moment, seconds between two
+        float2 adrift;
+        float2 foot, ahead;
+        float4 looks, rows, within;
+        float2 within_turn;
+    };
+    typealias Texel = float2;
+
+    // The squeeze a number of moments ago, over a place `width` wide; -1: in the fourth number no more than what it was at the
+    // narrowest at any of them.
+    static float4 squeezed(Params p, float2 x, int ago, float width) {
+        float4 q = 0.0;
+        for (int i = 0; i < kFolding; ++i) {
+            const float L = p.lengths[i];
+            if (L <= 0.0 || width > L * 0.25) continue;
+            const float2 turn = p.turns[i];
+            const int level = clamp(int(log2(max(width * float(kBox) / L, 1.0)) + 0.5), 0, 6), size = kBox >> level;
+            const float2 g = frac(into(x, turn) / L) * float(size) - 0.5 + 0.5 / float(1 << level), w = frac(g);
+            const int2 b = int2(floor(g)), corner = int2(max(ago, 0) * size, BeforeCopies.top(level, kFolding * kBox) + i * size);
+            const int m = size - 1;
+            if (ago < 0) {
+                q.w += p.past.Load(int3(corner + (b & m), 0)).w;
+                continue;
+            }
+            float4 s;
+            if (all(b >= 0) && all(b < m)) s = p.past.SampleLevel(p.even, (float2(corner) + g + 0.5) / float2(kBox * int2(kMoments, 2 * kFolding)), 0.0);
+            else s = lerp(lerp(p.past.Load(int3(corner + (b & m), 0)), p.past.Load(int3(corner + ((b + int2(1, 0)) & m), 0)), w.x),  // across a box's edge
+                          lerp(p.past.Load(int3(corner + ((b + int2(0, 1)) & m), 0)), p.past.Load(int3(corner + ((b + 1) & m), 0)), w.x), w.y);
+            const float c = turn.x, z = turn.y;
+            q.xyz += float3(c * c * s.x + z * z * s.y - 2.0 * c * z * s.z, z * z * s.x + c * c * s.y + 2.0 * c * z * s.z, c * z * (s.x - s.y) + (c * c - z * z) * s.z);
+        }
+        return q;
+    }
+
+    // How much foam lies on a place `width` wide, and how young it is: what folded at a moment before, thinner with its age. Of
+    // folds narrower than the place the variance alone is known, and so the share of it that lies below the fold.
+    static float2 foamed(Params p, float2 x, float width) {
+        float lost = 0.0;
+        for (int i = 0; i < kFolding; ++i) {
+            const float L = p.lengths[i];
+            if (L <= 0.0) continue;
+            const float level = clamp(log2(max(width * float(kBox) / L, 1.0)), 0.0, 7.0);
+            const int a = min(int(level), 6);
+            lost += lerp(p.squeeze_lost[a][i], p.squeeze_lost[a + 1][i], level - float(a));
+        }
+        const float soft = sqrt(p.foam.y * p.foam.y + lost) * 1.6;
+        // It has not folded at all: between two moments the curve below goes under both by up to a ninth of what the four about
+        // them differ by, for which there is room up to a stretch of twice the narrowest squeeze.
+        if (1.0 + 1.35 * squeezed(p, x, -1, width).w >= p.foam.x + soft) return 0.0;
+        float prev = 0.0, a = 0.0, b = 0.0;
+        float2 all = 0.0;
+        for (int m = -2; m < kMoments - 2; ++m) {
+            const float c = 1.0 + narrowest(squeezed(p, x, m + 2, width).xyz);
+            for (int k = 0; k < 3 && m >= 0; ++k) {
+                const float w = float(k) / 3.0;
+                const float v = a + w * (0.5 * (b - prev) + w * (prev - 2.5 * a + 2.0 * b - 0.5 * c + w * (1.5 * (a - b) + 0.5 * (c - prev))));
+                const float age = p.clock.x + (float(m) - 1.0 + w) * p.clock.y;
+                const float left = saturate(1.0 - age / (float(kMoments - 3) * p.clock.y)) * saturate(1.0 + age / (0.4 * p.clock.y));
+                // A strong fold throws up much foam, which stays long; a slight one a little, gone at once.
+                const float born = smoothstep(p.foam.x + soft, p.foam.x - 2.0 * soft, v);
+                const float now = born * exp(-max(age, 0.0) / (p.foam.z * (0.15 + 0.85 * born))) * left;
+                if (now > all.x) all = float2(now, exp(-max(age, 0.0) / (0.25 * p.foam.z)));
+            }
+            prev = m == -2 ? c : a; a = m == -2 ? c : b; b = c;
+        }
+        return saturate(all);
+    }
+
+    static float2 eval(Params p, uint2 xy, uint2 extent, uint seed) {
+        if (p.foam.w <= 0.0) return 0.0;
+        Sheet sheet;
+        sheet.foot = p.foot; sheet.ahead = p.ahead; sheet.looks = p.looks; sheet.rows = p.rows; sheet.within = p.within; sheet.turn = p.within_turn;
+        const float2 one = 1.0 / float2(extent), uv = (float2(xy) + 0.5) * one, x = sheet.place(uv);
+        const float right = length(sheet.place(uv + float2(one.x, 0.0)) - x), below = length(sheet.place(uv + float2(0.0, one.y)) - x);
+        return foamed(p, x - p.adrift, kOfTexel * max(min(right, below), 0.35 * max(right, below)));
+    }
+    static const float kOfTexel = 0.7;  // the least that leaves no holes between two texels
+};
+
 // ---- What it looks like ----------------------------------------------------------------------------------------------
 
 struct Water : ISurfaceMaterial {
     struct Params {
         Field2<float4> moved0, slopes0, moved1, slopes1, moved2, slopes2, moved3, slopes3, moved4, slopes4;
-        Tex2D past, lace;
+        Tex2D cover, lace;
         Sampler smooth;
         float2 turns[5];    // cosine and sine
         float lengths[5];   // 0: no such tile
         float4 slope_lost[15];  // of each tile: what copies halved 0 to 9 times have lost of its mean square slope
-        float4 squeeze_lost[8]; // of the four that fold: what copies halved 0 to 7 times have lost of the squeeze's variance
         float2 adrift;      // how far a current has carried the waves
         float under;        // mean square slope of the waves that no tile holds
         // The sheet
@@ -266,7 +356,6 @@ struct Water : ISurfaceMaterial {
         float top;          // about how high the highest crests are
         // Foam
         float4 foam;        // where it begins, how soft, how long it stays (s), the size of its cells (m)
-        float2 clock;       // seconds since the newest moment, seconds between two
         float2 wind;        // which way it blows
         float streaks;      // how far it draws old foam out
         int shaped;         // 1: the sheet has a form of the author's own under the waves
@@ -303,72 +392,15 @@ struct Water : ISurfaceMaterial {
     static void add(Params p, int i, float2 x, float2 right, float2 below, inout Seen o) {
         const float L = p.lengths[i];
         const float2 turn = p.turns[i], at = into(x, turn), r = into(right, turn), d = into(below, turn);
-        const float4 s = slopesOf(p, i).mean(at, r, d), m = movedOf(p, i).mean(at, r, d);
         o.fine += lostOf(p, i, log2(max(sqrt(length(r) * length(d)) * 512.0 / L, 1.0)));
+        if (min(length(r), length(d)) > 0.4 * L) return;  // nothing is left of its waves
+        const FieldCell cell = slopesOf(p, i).cell(at, r, d);
+        const float4 s = slopesOf(p, i).mean(cell, p.smooth), m = movedOf(p, i).mean(cell, p.smooth);
         o.up += back(s.xy, turn);
         o.lift += float3(back(m.xy, turn), m.z);
         const float c = turn.x, z = turn.y;
         o.squeeze += float3(c * c * s.z + z * z * s.w - 2.0 * c * z * m.w, z * z * s.z + c * c * s.w + 2.0 * c * z * m.w,
                             c * z * (s.z - s.w) + (c * c - z * z) * m.w);
-    }
-
-    // The squeeze a number of moments ago, over a place `width` wide; -1: in the fourth number no more than what it was at the
-    // narrowest at any of them.
-    static float4 squeezed(Params p, float2 x, int ago, float width) {
-        float4 q = 0.0;
-        for (int i = 0; i < kFolding; ++i) {
-            const int of = i == 3 ? 4 : i;
-            const float L = p.lengths[of];
-            if (L <= 0.0 || width > L * 0.25) continue;
-            const float2 turn = p.turns[of];
-            const int level = clamp(int(log2(max(width * float(kBox) / L, 1.0)) + 0.5), 0, 6), size = kBox >> level;
-            const float2 g = frac(into(x, turn) / L) * float(size) - 0.5 + 0.5 / float(1 << level), w = frac(g);
-            const int2 b = int2(floor(g)), corner = int2(max(ago, 0) * size, BeforeCopies.top(level, kFolding * kBox) + i * size);
-            const int m = size - 1;
-            if (ago < 0) {
-                q.w += p.past.Load(int3(corner + (b & m), 0)).w;
-                continue;
-            }
-            const float4 s = lerp(lerp(p.past.Load(int3(corner + (b & m), 0)), p.past.Load(int3(corner + ((b + int2(1, 0)) & m), 0)), w.x),
-                                  lerp(p.past.Load(int3(corner + ((b + int2(0, 1)) & m), 0)), p.past.Load(int3(corner + ((b + 1) & m), 0)), w.x), w.y);
-            const float c = turn.x, z = turn.y;
-            q.xyz += float3(c * c * s.x + z * z * s.y - 2.0 * c * z * s.z, z * z * s.x + c * c * s.y + 2.0 * c * z * s.z, c * z * (s.x - s.y) + (c * c - z * z) * s.z);
-        }
-        return q;
-    }
-
-    // How much foam lies on a place `width` wide, and how young it is: what folded at a moment before, thinner with its age. Of
-    // folds narrower than the place the variance alone is known, and so the share of it that lies below the fold.
-    static float2 foamed(Params p, float2 x, float width) {
-        float lost = 0.0;
-        for (int i = 0; i < kFolding; ++i) {
-            const float L = p.lengths[i == 3 ? 4 : i];
-            if (L <= 0.0) continue;
-            const float level = clamp(log2(max(width * float(kBox) / L, 1.0)), 0.0, 7.0);
-            const int a = min(int(level), 6);
-            lost += lerp(p.squeeze_lost[a][i], p.squeeze_lost[a + 1][i], level - float(a));
-        }
-        const float soft = sqrt(p.foam.y * p.foam.y + lost) * 1.6;
-        // It has not folded at all: between two moments the curve below goes under both by up to a ninth of what the four about
-        // them differ by, for which there is room up to a stretch of twice the narrowest squeeze.
-        if (1.0 + 1.35 * squeezed(p, x, -1, width).w >= p.foam.x + soft) return 0.0;
-        float prev = 0.0, a = 0.0, b = 0.0;
-        float2 all = 0.0;
-        for (int m = -2; m < kMoments - 2; ++m) {
-            const float c = 1.0 + narrowest(squeezed(p, x, m + 2, width).xyz);
-            for (int k = 0; k < 3 && m >= 0; ++k) {
-                const float w = float(k) / 3.0;
-                const float v = a + w * (0.5 * (b - prev) + w * (prev - 2.5 * a + 2.0 * b - 0.5 * c + w * (1.5 * (a - b) + 0.5 * (c - prev))));
-                const float age = p.clock.x + (float(m) - 1.0 + w) * p.clock.y;
-                const float left = saturate(1.0 - age / (float(kMoments - 3) * p.clock.y)) * saturate(1.0 + age / (0.4 * p.clock.y));
-                // A strong fold throws up much foam, which stays long; a slight one a little, gone at once.
-                const float born = smoothstep(p.foam.x + soft, p.foam.x - 2.0 * soft, v);
-                const float now = born * exp(-max(age, 0.0) / (p.foam.z * (0.15 + 0.85 * born))) * left;
-                if (now > all.x) all = float2(now, exp(-max(age, 0.0) / (0.25 * p.foam.z)));
-            }
-            prev = m == -2 ? c : a; a = m == -2 ? c : b; b = c;
-        }
-        return saturate(all);
     }
 
     // How far into the foam a place lies, 0 at its edge: threads round cells of three sizes, which are the thinner the less there
@@ -481,7 +513,7 @@ struct Water : ISurfaceMaterial {
 
         // Foam.
         o.foam = 0.0;
-        o.covered = p.foam.w > 0.0 ? foamed(p, x, max(narrow, 0.35 * wide)) : float2(0.0);
+        o.covered = p.foam.w > 0.0 ? p.cover.SampleLevel(p.even, at.uv, 0.0).xy : float2(0.0);
         const float2 q = float2(dot(x, p.wind), dot(x, float2(-p.wind.y, p.wind.x)));
         const float texel = p.foam.w * 8.0 / 2048.0;
         if (p.foam.w > 0.0) {  // what a storm has drawn out along itself, and no foam is the same all over
@@ -503,8 +535,9 @@ struct Water : ISurfaceMaterial {
         const int parts = 1 + 2 * int(clamp(ceil(0.5 * (wide / max(narrow, 2.0 * texel) - 1.0)), 0.0, 3.0));
         const float part = max(narrow, wide / float(parts)), level = log2(max(part / texel, 1.0));
         const float e = max(1.5 * part, 0.03 * p.foam.w);
-        float t[9];
-        for (int i = 0; i < parts + 2; ++i)
+        const float detail = saturate(1.0 - log2(max(part / p.foam.w * 8.0, 1.0)) / 4.0);  // from far away its mean
+        float t[9] = {};
+        for (int i = 0; i < parts + 2 && detail > 0.0; ++i)
             t[i] = thick(p, q + (i < 2 ? float2(i == 0 ? e : 0.0, i == 1 ? e : 0.0) : along * ((float(i) - 1.5) / float(parts) - 0.5)), o.covered.x, level);
         const float2 rise = float2(t[0], t[1]) - t[2 + parts / 2];
         const float soft = 0.5 * length(rise) * part / e;
@@ -513,7 +546,6 @@ struct Water : ISurfaceMaterial {
             threads += smoothstep(-0.01 - soft, 0.13 + soft, t[i]) / float(parts);
             thickness += smoothstep(0.0, 0.5, t[i]) / float(parts);
         }
-        const float detail = saturate(1.0 - log2(max(part / p.foam.w * 8.0, 1.0)) / 4.0);  // from far away its mean
         const float share = lerp(o.covered.x * sqrt(o.covered.x), threads, detail);
         const float2 lean = (rise.x * p.wind + rise.y * float2(-p.wind.y, p.wind.x)) * (detail * 0.16 * p.foam.w * min(0.3 + p.foam.w, 1.0) / e);
         o.n = normalize(n + float3(-lean, 0.0) * share);
