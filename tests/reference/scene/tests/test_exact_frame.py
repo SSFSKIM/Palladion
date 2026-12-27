@@ -315,10 +315,12 @@ def test_a_set_beside_the_scene(tmp_path):
     assert np.allclose(picture, encoded(.5 * (1 / np.pi + far)), atol=6e-3)
 
 
-def test_footage_on_a_surface(tmp_path):
-    """A file of one colour a frame, worn by a floor that shows it as it is."""
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="a video is read by ffmpeg")
+def test_footage_on_a_surface(tmp_path, monkeypatch):
+    """A file of one colour, worn by a floor that shows it as it is."""
     from palladion import Box, VideoPaint
 
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
     made = tmp_path / "home" / "two.mp4"
     made.parent.mkdir()
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x4080c0:s=64x64:r=2:d=1", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-qp", "0",
