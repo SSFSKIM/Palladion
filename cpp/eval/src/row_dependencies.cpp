@@ -67,21 +67,18 @@ bool reads_own_table(const S::ScenePackage& pkg, const Graph& graph, const Value
       if (const auto* skin = nodes.Get(i)->kind_as_Surface()->source_as_SkinnedMesh()) times(skin->rig());
     }
   // The camera is an input only when the compiled type declares Eye.
-  if (const auto row = baked_shader(pkg, maker); row >= 0) {
-    const auto* fields = pkg.baked()->shaders()->Get(U(row))->fields();
-    if (fields && std::any_of(fields->begin(), fields->end(), [](const auto* f) { return f->type() == S::ShaderFieldType::Eye; })) {
-      const auto eye = [&](Viewer view) {
-        if (view.camera < nodes.size()) {
-          read({view.camera, S::ReadChannel::World});
-          property(view.camera, P::VerticalFov);
-          property(view.camera, P::LensShift);
-        }
-        if (view.group < nodes.size()) read({view.group, S::ReadChannel::World});
-      };
-      eye(eye_of(comp));
-      for (U i = 0; i < nodes.size(); ++i)
-        if (const auto* f = nodes.Get(i)->kind_as_Footage(); f && f->view()) eye(asked_of(comp, i));
-    }
+  if (const auto row = baked_shader(pkg, maker); row >= 0 && row_reads_eye(*pkg.baked()->shaders()->Get(U(row)))) {
+    const auto eye = [&](Viewer view) {
+      if (view.camera < nodes.size()) {
+        read({view.camera, S::ReadChannel::World});
+        property(view.camera, P::VerticalFov);
+        property(view.camera, P::LensShift);
+      }
+      if (view.group < nodes.size()) read({view.group, S::ReadChannel::World});
+    };
+    eye(eye_of(comp));
+    for (U i = 0; i < nodes.size(); ++i)
+      if (const auto* f = nodes.Get(i)->kind_as_Footage(); f && f->view()) eye(asked_of(comp, i));
   }
   while (!stack.empty()) {
     const U x = stack.back();

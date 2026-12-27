@@ -57,6 +57,19 @@ namespace S = palladion::schema;
 
 using Vec4 = std::array<double, 4>;
 
+/// Shaders whose inputs this node takes at its own instant. A Lines takes a maker's inputs like a material's,
+/// but the maker supplies geometry, not a look (shaders_worn).
+inline std::vector<std::uint32_t> shaders_given(const S::Composition& comp, std::uint32_t i) {
+  const auto* lines = comp.nodes()->Get(i)->kind_as_Lines();
+  if (!lines) return shaders_worn(comp, i);
+  const auto* table = lines->table() < comp.nodes()->size() ? comp.nodes()->Get(lines->table())->kind_as_Table() : nullptr;
+  if (table && table->columns() && lines->place() < table->columns()->size()) {
+    const auto* place = table->columns()->Get(lines->place());
+    if (place->source() == S::ColumnSource::Made) return {place->maker()};
+  }
+  return {};
+}
+
 /// What each step of a node takes of the node's own properties (scene.cpp run_step): its transform's (with its
 /// parent's world, and a Glyph's Choice, whose item's placement is in it), the linear part's among them, and its
 /// paint's (with its parent's, and those of the nodes it may be ordered by: Ordered).
@@ -633,14 +646,15 @@ struct NodePrep : SourcePrep {
   };
   std::shared_ptr<const CopiesPrep> copies;
   /// Of a Lines: what a row says (lines.h LineValue), by its place among the values of `places` or `looks`, kNone for
-  /// nothing; and what the node says itself.
+  /// nothing. With a maker, Place (and Shown if made_shown) is an output of that shader instead, not in either ask.
   struct SpaceLinesPrep : RowsPrep {
     const S::Lines* lines = nullptr;
+    std::uint32_t maker = kNone;
     std::array<std::uint32_t, kLineValues> values = [] { std::array<std::uint32_t, kLineValues> v; v.fill(kNone); return v; }();
     std::array<double, 3> origin{};  // what its places are counted from in 32 bits
     std::uint32_t rows = 0;
     std::uint8_t color_width = 0;
-    bool color_encoded = false;
+    bool made_shown = false, color_encoded = false;
     bool dots = false, closed = false, covers = true, in_space = false;
     S::LineCap cap = S::LineCap::Round;
     float most_smear = 0;
@@ -848,8 +862,8 @@ struct NodePrep : SourcePrep {
   std::shared_ptr<const EdgePrep> edge;  // a path's
   float cut = 0;
   /// The Shader node of a Surface's material (package.fbs Surface.shader), and what this one or those a path paints with are
-  /// given: the ShaderValue nodes of them and of those whose textures they read, and the SampledField nodes they read, ascending.
-  /// Of a surface coloured by a scale the ColorScale alone.
+  /// given: the ShaderValue nodes of them and of those whose textures they read, and the SampledField and Footage nodes
+  /// they read, ascending. Likewise for a Lines' maker. Of a surface coloured by a scale the ColorScale alone.
   std::int32_t shader = -1;
   std::vector<std::uint32_t> shader_values;
   std::uint32_t shader_from = kHere;  // as PaintPrep::seen_from, of those values

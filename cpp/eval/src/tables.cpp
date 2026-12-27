@@ -7,6 +7,7 @@
 #include <functional>
 #include <limits>
 #include <set>
+#include <stdexcept>
 #include <string_view>
 #include <type_traits>
 
@@ -199,8 +200,7 @@ MadeTable check_outputs(const S::ScenePackage& pkg, const S::Table& t, const std
         row = pkg.baked()->shaders()->Get(std::uint32_t(index));
         if (!row->run() || t.rows() % row->run())
           wrong("has " + std::to_string(t.rows()) + " rows, not a whole number of runs of " + std::to_string(row->run()) + " by " + named(comp, out.maker));
-        if (row->fields())
-          for (const auto* f : *row->fields()) out.eye |= f->type() == Type::Eye;
+        out.eye = row_reads_eye(*row);
       }
     }
     if (out.maker != x.maker()) bad("whose maker is not the table's one maker " + named(comp, out.maker));
@@ -239,9 +239,24 @@ MadeTable check_outputs(const S::ScenePackage& pkg, const S::Table& t, const std
   return out;
 }
 
-void check_points(const S::Composition& comp, const S::Shader& shader, const std::function<void(const std::string&)>& wrong) {
-  if (!shader.points()) return;
+void check_row_spaces(const S::Composition& comp, const S::Shader& shader, const std::function<void(const std::string&)>& wrong) {
   const auto& nodes = *comp.nodes();
+  const auto single = [&](std::uint32_t i, const std::string& what) {
+    while (i > 0) {
+      const auto parent = nodes.Get(i)->parent();
+      if (parent < 0 || std::uint32_t(parent) >= i) break;
+      i = std::uint32_t(parent);
+      if (nodes.Get(i)->kind_as_Copies()) {
+        wrong(what + ", which has no single pose below " + named(comp, i));
+        break;
+      }
+    }
+  };
+  if (const auto frame = shader.frame(); frame != kNone) {
+    if (frame >= nodes.size()) wrong("names frame " + std::to_string(frame) + ", which the composition does not have");
+    else single(frame, "uses the frame of " + named(comp, frame));
+  }
+  if (!shader.points()) return;
   for (const auto* p : *shader.points()) {
     const auto id = p->surface();
     const std::string what = "takes Points \"" + field_name(p->field()) + "\" from " + named(comp, id);
@@ -252,15 +267,7 @@ void check_points(const S::Composition& comp, const S::Shader& shader, const std
       wrong(what + ", which has no single sampled or skinned mesh with its own points");
       continue;
     }
-    for (auto i = id; i > 0;) {
-      const auto parent = nodes.Get(i)->parent();
-      if (parent < 0 || std::uint32_t(parent) >= i) break;
-      i = std::uint32_t(parent);
-      if (nodes.Get(i)->kind_as_Copies()) {
-        wrong(what + ", which has no single pose below " + named(comp, i));
-        break;
-      }
-    }
+    single(id, what);
   }
 }
 
@@ -362,6 +369,11 @@ bool check_made_readers(const S::Composition& comp, const std::map<std::uint32_t
 
 // ------------------------------------------------------------------ what a package may state
 
+bool row_reads_eye(const S::BakedShader& row) {
+  const auto* fields = row.fields();
+  return fields && std::any_of(fields->begin(), fields->end(), [](const auto* f) { return f->type() == S::ShaderFieldType::Eye; });
+}
+
 bool check_tables(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   const S::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
@@ -376,7 +388,7 @@ bool check_tables(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     };
     if (n.parent() >= 0 && n.parent() < std::int32_t(i) && nodes->Get(std::uint32_t(n.parent()))->kind_as_Table())
       wrong("lies under a Table, which holds nothing");
-    if (const auto* s = n.kind_as_Shader(); s && s->point() == S::ShaderPoint::DataRow) check_points(*comp, *s, wrong);
+    if (const auto* s = n.kind_as_Shader(); s && s->point() == S::ShaderPoint::DataRow) check_row_spaces(*comp, *s, wrong);
     const S::Table* t = n.kind_as_Table();
     if (!t) continue;
     if (t->rows() == 0 || t->rows() > kMostRows)
@@ -801,7 +813,7 @@ RowTable::RowTable(const RowSource& t, const PackageResources& resources) : rows
   std::uint32_t sampled = 0;
   for (std::uint32_t c = 0; c < size_of(t.columns); ++c) {
     const S::Column& x = *t.columns->Get(c);
-    Column out{x.kind(), x.width(), x.rate(), kNone, {}, {}, {}};
+    Column out{x.kind(), x.source(), x.width(), x.rate(), kNone, {}, {}, {}};
     if (x.source() == S::ColumnSource::Sampled) out.sampled = sampled++;
     if (x.source() == S::ColumnSource::Constant) {
       out.constant = numbers(x.data());
@@ -1268,6 +1280,12 @@ RowTable::Moment RowTables::moment(std::uint32_t node, const Instant& at) const 
   return at.along.empty() ? t.rows->at(at.flicks) : t.rows->after(at.along[t.nth]);
 }
 
+RowPlan::Value::Of RowTables::Held::of(std::uint32_t column) const {
+  if (formulas[column]) return RowPlan::Value::Of::Formula;
+  if (rows->stored(column)) return RowPlan::Value::Of::Stored;
+  throw std::invalid_argument("column " + std::to_string(column) + " is made by a shader, not available to an ordinary row reader");
+}
+
 bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const {
   Working w{at, {}, {}, {}};
   return value(node, column, row, w, out);
@@ -1277,7 +1295,7 @@ bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t ro
   const Held& t = tables_.at(node);
   const RowTable::Moment m = w.moment(*this, node);
   if (row >= t.rows->rows() || !t.rows->there(row, m)) return false;
-  if (!t.formulas[column]) {
+  if (t.of(column) == RowPlan::Value::Of::Stored) {
     t.rows->value(column, row, m, out);
     return true;
   }
@@ -1323,7 +1341,7 @@ ir::Hash RowTables::key(std::uint32_t node, std::uint32_t column, const Instant&
 ir::Hash RowTables::key(std::uint32_t node, std::uint32_t column, Working& w) const {
   if (const auto known = w.keys.find({node, column}); known != w.keys.end()) return known->second;
   const Held& t = tables_.at(node);
-  if (!t.formulas[column]) return w.keys[{node, column}] = t.rows->key(column, w.moment(*this, node));
+  if (t.of(column) == RowPlan::Value::Of::Stored) return w.keys[{node, column}] = t.rows->key(column, w.moment(*this, node));
   const Formula& f = *t.formulas[column];
   Preimage p("palladion.table.worked_out");
   p.u32(t.rows->rows()).u32(std::uint32_t(t.kinds[column])).u32(t.widths[column]).hash(f.graph);
@@ -1393,7 +1411,7 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
         } else if (n.op == ExprOp::Column) {
           const S::ColumnReadT& r = reads_[f.leaves[n.index].index];
           const bool itself = r.component == kRowItself, number = r.component == kRowNumber;
-          const Of kind = itself ? Of::Row : number ? Of::Number : tables_.at(r.table).formulas[r.column] ? Of::Formula : Of::Stored;
+          const Of kind = itself ? Of::Row : number ? Of::Number : tables_.at(r.table).of(r.column);
           n.index = use(value(kind, r.table, r.column), itself || number ? 0 : r.component);
         }
       }
@@ -1403,8 +1421,7 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
     out.values.push_back(std::move(v));
     return made[key] = std::uint32_t(out.values.size() - 1);
   };
-  for (const auto& [table, column] : wanted)
-    out.wanted.push_back(value(tables_.at(table).formulas[column] ? Of::Formula : Of::Stored, table, column));
+  for (const auto& [table, column] : wanted) out.wanted.push_back(value(tables_.at(table).of(column), table, column));
   if (itself != kNone) out.wanted.push_back(value(Of::Row, itself, 0));
   return out;
 }
