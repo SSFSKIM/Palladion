@@ -139,6 +139,10 @@ def test_what_a_lamp_is_follows_from_its_words(film) -> None:
     (dict(at=(0, 0, 3), size=(2, 1), illuminance=1, power=100), "one of"),
     (dict(at=(0, 0, 3), size=(2, 1), strength=-1), "from 0"),
     (dict(direction=(1, 0, 0), angular_size=30), "radians"),
+    (dict(at=(0, 0, 3), size=(2, 1), through=P.Square(fill_opacity=1)), "through=.*without a size="),
+    (dict(at=(0, 0, 3), size=(2, 1), behind=P.Square(fill_opacity=1)), "behind=.*without a size="),
+    (dict(at=(0, 0, 3), size=(2, 1), away=1), "away="),
+    (dict(at=(0, 0, 3), size=(2, 1), soft=.1), "size= says"),
 ])
 def test_words_that_contradict_each_other_are_refused_at_the_line(words, match) -> None:
     with pytest.raises(ValueError, match=match):
@@ -149,7 +153,7 @@ def test_the_words_of_later_lamps_are_refused_by_name() -> None:
     for word in ("radius", "angle"):
         with pytest.raises(NotImplementedError, match=f"{word}=.*local lamps"):
             P.Lamp((0, 0, 3), **{word: .1})
-    for word in ("soft", "picture", "spread"):
+    for word in ("picture", "spread"):
         with pytest.raises(TypeError, match=f"unexpected keyword argument '{word}'"):
             P.Lamp((0, 0, 3), size=(2, 1), **{word: .1})
 
@@ -462,6 +466,71 @@ def test_a_parent_that_moves_and_turns_takes_it_along(film) -> None:
         close(panel.at, at), close(panel.way, -np.array(at) / np.linalg.norm(at)), close(panel.across[2], 0)
         close(far.way, np.array(way) / np.linalg.norm(way))
     close(panel.size, (4, 2))
+
+
+def round_the(up: int, turn: float, high: float) -> np.ndarray:
+    """A direction by how far round an axis it is turned and how high it is, in degrees."""
+    a, b = math.radians(turn), math.radians(high)
+    out = np.zeros(3)
+    out[up], out[(up + 1) % 3], out[(up + 2) % 3] = math.sin(b), math.cos(b) * math.cos(a), math.cos(b) * math.sin(a)
+    return out
+
+
+def test_a_sun_goes_round_and_never_through_the_middle(film) -> None:
+    """The world is up where z is; and it goes on from wherever it is."""
+    sun = P.Lamp(direction=round_the(2, 170, 20)).rotate(.4, axis=P.RIGHT)
+    sun.direction = 2 * round_the(2, 170, 20)
+    s = scene_of(P.Box(), sun)
+    s.play(sun.direction.animate(rate_func=linear).set_value(round_the(2, -150, 60)))  # 40 degrees on, past half way round
+    s.play(sun.animate(rate_func=linear).set(direction=(1, 0, 0)))  # straight
+    s.play(sun.animate(run_time=.25).set(direction=(0, 0, 3)))
+    s.play(sun.direction.animate(rate_func=linear).set_value(round_the(2, 30, 0)))  # straight above it is turned as where it goes
+    twin = sun.copy()
+    s.play(P.FadeIn(twin, run_time=.25))
+    s.play(twin.direction.animate(rate_func=linear).set_value(round_the(2, 50, 0)))
+    f = film(s)
+    way = lambda frame: -f.lights(frame)[0].way  # noqa: E731
+    for frame, turn, high in ((0, 170, 20), (1, 180, 30), (2, 190, 40), (3, 200, 50), (11, 30, 45), (13, 30, 0)):
+        close(way(frame), round_the(2, turn, high), 1e-5)
+    a, b = round_the(2, -150, 60), np.array((1, 0, 0))
+    close(way(4), a, 1e-5), close(way(6), (a + b) / np.linalg.norm(a + b), 1e-5), close(way(8), b, 1e-5), close(way(9), (0, 0, 1), 1e-5)
+    close(way(16), round_the(2, 30, 0), 1e-5), close(-f.lights(16)[1].way, round_the(2, 40, 0), 1e-5)
+
+
+def test_a_sun_over_a_picture_goes_round_what_is_up_there(film) -> None:
+    follows = P.ValueTracker(.5)
+    fox, sun = P.Circle(1, color=P.RED, fill_opacity=1), P.Lamp(direction=(follows.value, .5, -1))
+    s = scene_of(fox.set_light(sun))
+    s.play(sun.direction.animate(rate_func=linear).set_value((-.5, .5, -1)))  # past behind us
+    s.wait(.25)
+    f = film(s)
+    form, = (str(n["id"]) for n in f.ev.nodes if n["kind"]["type"] == "FormLamp")
+    for frame, way in ((0, (.5, .5, -1)), (2, (0, .5, -math.sqrt(1.25))), (4, (-.5, .5, -1))):
+        close([float.fromhex(v) for v in f.ev.frames[frame][form]["properties"]["translation"]], np.array(way) / math.sqrt(1.5))
+
+
+def test_what_shapes_light_on_drawings_is_refused_on_solids() -> None:
+    pane = lambda: P.Square(fill_opacity=1)  # noqa: E731
+    for lamp, match in ((P.Lamp(direction=(0, 0, 1), through=pane()), "through= .*needn't be added"), (P.Lamp(direction=(0, 0, 1), soft=.1), "angular_size=")):
+        with pytest.raises(SceneInvalid, match=match):
+            scene_of(P.Box(), lamp).to_wire()
+    fox = P.Circle(1, color=P.RED, fill_opacity=1)
+    assert scene_of(P.Box(), fox.set_light(P.Lamp(direction=(0, 0, 1), through=pane()))).to_wire()  # it lights the drawing alone
+    panel, sun = P.Lamp((0, 0, 3), size=1), P.Lamp(direction=(0, 0, 1))
+    for word in ("through", "behind", "away", "soft"):
+        with pytest.raises(ValueError, match="size=|shape"):
+            panel.set(**{word: .1})
+        assert getattr(panel, word) is None and getattr(sun, word) is None
+    with pytest.raises(NotImplementedError, match="where it is made"):
+        sun.through = pane()
+    window = P.Lamp(direction=(0, 0, 1), through=pane(), away=2)
+    with pytest.raises(NotImplementedError, match="where it is made"):
+        window.set(away=1)
+    assert window.away == 2
+    sun.soft = .1
+    s = scene_of(P.Circle(1, color=P.RED, fill_opacity=1).set_light(sun))
+    s.play(sun.animate.set(soft=.2))
+    assert sun.soft is not None
 
 
 def test_numbers_turn_a_sun(film) -> None:

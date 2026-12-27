@@ -574,6 +574,55 @@ fn what_only_looks_like_a_simple_layer_is_told_apart() {
     let colored = format!(r#"{minus}<feColorMatrix values="0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"/>"#);
     assert!(whats(&filtered(&colored, red).1)[0].is_empty());
 
+    // A sum adds alphas too, as its own blend mode does, and what counts for more than one is there again.
+    let glow = |operator: &str| format!(r#"<feGaussianBlur stdDeviation="2" result="b"/><feComposite in="SourceGraphic" in2="b" {operator}/>"#);
+    fn deepest(items: &[Item]) -> usize {
+        items.iter().map(|i| if let Item::Group(g) = i { 1 + deepest(&g.items) } else { 1 }).max().unwrap_or(0)
+    }
+    // How strong each layer of the sum is, and how many groups lie in one another.
+    let sums = |operator: &str| {
+        let (doc, l) = filtered(&glow(operator), red);
+        assert!(whats(&l)[0].is_empty(), "{operator}: {:?}", l.refused);
+        let of = |i: &Item| match i {
+            Item::Draw(d) if d.blend.to_string() == "plus-lighter" => d.opacity,
+            Item::Group(g) if g.blend.to_string() == "plus-lighter" => g.opacity,
+            i => panic!("{operator}: {i:?}"),
+        };
+        let mut items = &group(&doc, &l, "g").items[..];
+        while let [Item::Group(g)] = items {
+            items = &g.items;
+        }
+        (items.iter().map(of).collect::<Vec<_>>(), deepest(&l.items))
+    };
+    for same in [r#"operator="lighter""#, r#"operator="arithmetic" k2="1" k3="1""#] {
+        assert_eq!(sums(same).0, [1.0, 1.0], "{same}");
+    }
+    assert_eq!(sums(r#"operator="arithmetic" k2="0.5" k3="1""#).0, [1.0, 0.5]);
+    assert_eq!(sums(r#"operator="arithmetic" k2="2.5" k3="1""#), (vec![1.0, 1.0, 1.0, 0.5], sums(r#"operator="lighter""#).1));
+    assert_eq!((sums(r#"operator="atop""#).0.len(), sums(r#"operator="xor""#).0.len()), (2, 2));
+    // One sum after another is one sum.
+    let more = r#"<feComposite in2="b" operator="arithmetic" k2="1" k3="3"/>"#.repeat(9);
+    let (_, l) = filtered(&format!("{}{more}", glow(r#"operator="lighter""#)), red);
+    assert!(whats(&l)[0].is_empty() && deepest(&l.items) < 8, "{}", deepest(&l.items));
+    // Coloured, it keeps the alpha that it has: a picture of the sum, not layers that cover one another.
+    let (_, l) = filtered(&format!(r#"{}<feColorMatrix values="0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"/>"#, glow(r#"operator="lighter""#)), red);
+    assert_eq!(draws(&soft(draws(&l.items)[0]).content).len(), 2);
+    for other in [r#"k1="1""#, r#"k2="1" k3="1" k4="0.1""#] {
+        assert_eq!(whats(&filtered(&glow(&format!(r#"operator="arithmetic" {other}"#)), red).1)[0], ["feComposite arithmetic"]);
+    }
+
+    // What is faint takes as much away as it shows, though a picture's inverse counts a paint as opaque.
+    let faint = |opacity: &str| {
+        let flood = format!(r#"<feFlood flood-opacity="{opacity}" x="10" y="10" width="20" height="40" result="b"/>"#);
+        let (_, l) = filtered(&format!(r#"{flood}<feComposite in="b" in2="SourceGraphic" operator="out"/>"#), &format!(r#"<circle cx="30" cy="30" r="20" opacity="{opacity}"/>"#));
+        fn inner(items: &[Item]) -> usize {
+            let of = |d: &Draw| if let Ground::Soft(s) = &d.paint { 1 + inner(&s.content) } else { 0 };
+            draws(items).into_iter().map(of).max().unwrap_or(0)
+        }
+        inner(&l.items)
+    };
+    assert_eq!((faint("1"), faint("0.5")), (0, 2));
+
     // Each line doubles what the one before made.
     let double = r#"<feMerge result="a"><feMergeNode in="a"/><feMergeNode in="a"/></feMerge>"#.repeat(60);
     let start = r#"<feOffset dx="1" result="a"/>"#;
