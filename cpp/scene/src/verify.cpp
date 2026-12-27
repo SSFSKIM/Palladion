@@ -160,7 +160,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       previous_frame = f;
       const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.shutter.steps) + " steps";
       ++r.oracle_frames;
-      if (!opened->impl().has_snapshots()) {  // no snapshot holds them: the same writer over full evaluations, nothing kept
+      if (!opened->impl().e->has_snapshots()) {  // no snapshot holds them: the same writer over full evaluations, nothing kept
         const auto whole = got ? worker.describe_oracle(f, mode.shutter) : nullptr;
         const std::string d = !got ? "refused\n" + messages(got_d) : !whole ? "refused by the oracle only" : detail::compare_with_oracle(*got, *whole);
         if (!d.empty()) ++r.differing, example(at + ": " + d);
