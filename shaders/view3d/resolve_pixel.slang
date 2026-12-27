@@ -146,6 +146,7 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
         for (int i = int(gWalk.count) - 1; i >= 0; --i) {
             lineOn(gWalk.which[i], gWalk.line[i], p, w);
             Acc over = gWalk.over[i];
+            acc.T *= over.T * (1.0 - gWalk.line[i].cover);  // of what the sample had, all that lies over it
             if (over.T == 1.0 && all(over.O == 0.0) && all(over.S == 0.0)) continue;
             const float2 last = unpackHalf2(w.w);
             w = stackOver(over, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), last.x), last.y);

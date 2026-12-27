@@ -33,8 +33,7 @@ void csShow(uint3 id : SV_DispatchThreadID) {
         const float3 beside = uint64_t(g.shown) != 0u ? g.shown[here].of[q].rgb * by : g.background.rgb * (1.0 - light.a);
         const float4 o = roundHalf4(float4(beside, light.a));
         const float3 l = roundHalf3(light.rgb);
-        uint* to = g.store + 16u * record + 4u * q;
-        to[0] = packHalf2(o.r, o.g), to[1] = packHalf2(o.b, o.a), to[2] = packHalf2(l.r, l.g), to[3] = packHalf2(l.b, 0.0);
+        ((uint4*)g.store)[4u * record + q] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
         if (q == 0u) first = o, firstS = l;
         differ = differ || any(o != first) || any(l != firstS);
         ow += o, s += l;

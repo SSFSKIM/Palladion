@@ -70,6 +70,7 @@ struct Random {
 struct Picture {
   std::uint32_t width = 1, height = 1;
   std::vector<std::array<float, 4>> texels{{1, 1, 1, 1}};
+  V3 mean{1, 1, 1};  // of its colours, by its alpha
 };
 struct Pressed {  // on a surface
   std::shared_ptr<const Picture> picture;
@@ -414,6 +415,10 @@ class Gatherer {
           out->texels[j * out->width + i] = sum;
         }
       });
+      V3 sum;
+      float all = 0;
+      for (const auto& t : out->texels) sum = sum + V3{t[0], t[1], t[2]} * t[3], all += t[3];
+      if (all > 0) out->mean = sum * (1 / all);
       held = std::move(out);
     }
     return std::make_shared<const Pressed>(Pressed{held, paint.place, paint.wrap_u, paint.wrap_v, map.uv_set});
@@ -422,7 +427,7 @@ class Gatherer {
   /// What a ColorScale's colours on a surface follow at the moment: its range, and what is there where it has none.
   static std::vector<double> scale_now(const NodePrep& p, const EvaluatedNode& n) {
     if (!p.color_by || !p.color_by->scale || !n.paints || n.paints->shader.empty()) return {};
-    const auto& range = n.paints->shader[0];
+    const auto& range = n.paints->shader[p.scale_value];
     return {range[0], range[1], n[P::BaseColor][0], n[P::BaseColor][1], n[P::BaseColor][2]};
   }
 
@@ -557,19 +562,21 @@ class Gatherer {
 
   /// The colour of a body's cut faces, and in `look` the light that they send: as render/cuts has them (Faced).
   V3 inner(const NodePrep& p, const EvaluatedNode& n, const Shape& shape, Look& look) const {
-    const auto mean = [](const std::shared_ptr<const Pressed>& p) {
-      V3 sum;
-      if (!p) return V3{1, 1, 1};
-      for (const auto& t : p->picture->texels) sum = sum + V3{t[0], t[1], t[2]};
-      return sum * (1 / float(p->picture->texels.size()));
+    const auto mean = [](const std::shared_ptr<const Pressed>& p) { return p ? p->picture->mean : V3{1, 1, 1}; };
+    const auto stated = [&](std::size_t k) -> std::optional<V3> {  // by its Inside
+      if (p.inside_values[k] == kNone) return std::nullopt;
+      return v3(n.paints->shader[p.value_at(p.inside_values[k])]);
     };
+    const auto color_in = stated(0), light_in = stated(2);
     V3 color = look.color;
     look.inner_glow = look.glow * mean(look.glows);
-    if (p.base.states(std::size_t(P::CutColor)) || p.track[std::size_t(P::CutColor)] >= 0) {
-      color = v3(n[P::CutColor]);
+    const bool said = color_in || p.base.states(std::size_t(P::CutColor)) || p.track[std::size_t(P::CutColor)] >= 0;
+    if (said) {
+      color = color_in ? *color_in : v3(n[P::CutColor]);
       look.inner_glow = color * std::max({look.inner_glow.x, look.inner_glow.y, look.inner_glow.z});
-      return color;
     }
+    if (light_in) look.inner_glow = look.shine < 0 && !look.unlit ? *light_in : V3{};
+    if (said) return color;
     if (!shape.colors.empty()) {
       V3 sum;
       for (const V3& c : shape.colors) sum = sum + c;
@@ -1522,18 +1529,38 @@ bool cut_between(const Instant& a, const Instant& b) {
 
 }  // namespace
 
-bool wants_sent_light(const S::ScenePackage& package) {
-  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
-  bool camera = false, asked = false;
-  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
-    const S::Node& n = *nodes->Get(i);
-    camera = camera || n.kind_type() == S::NodeKind::Camera;
-    if (const S::Surface* f = n.kind_as_Surface(); f && f->lights_others() > 0 && n.domain() != S::RadiometricDomain::DisplayReferred && n.properties())
-      asked = asked || std::ranges::any_of(*n.properties(), [](const S::Property* p) { return p->id() == P::Emission; });
-    if (const S::Light* l = n.kind_as_Light())
-      asked = asked || (l->kind() == S::LightKind::Fill ? l->automatic() : (l->kind() == S::LightKind::Sky || l->kind() == S::LightKind::Environment) && l->casts_shadows());
+namespace {
+/// What of a package has to do with whether it is measured.
+struct Asks {
+  bool camera = false, around = false;  // a camera; an automatic fill, or a sky or an environment that casts shadows
+  bool lit = false, casts = false;      // any light is stated; one that casts shadows
+  std::optional<std::uint32_t> glows;   // the first surface that shines and lights others
+  bool glow_counts() const { return casts || !lit; }
+  explicit Asks(const S::ScenePackage& package) {
+    const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+    for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+      const S::Node& n = *nodes->Get(i);
+      camera = camera || n.kind_type() == S::NodeKind::Camera;
+      if (const S::Surface* f = n.kind_as_Surface(); !glows && f && f->lights_others() > 0 && n.domain() != S::RadiometricDomain::DisplayReferred && n.properties())
+        if (std::ranges::any_of(*n.properties(), [](const S::Property* p) { return p->id() == P::Emission; })) glows = i;
+      if (const S::Light* l = n.kind_as_Light()) {
+        const bool all_round = l->kind() == S::LightKind::Sky || l->kind() == S::LightKind::Environment, fill = l->kind() == S::LightKind::Fill;
+        lit = true, casts = casts || (!fill && l->casts_shadows());
+        around = around || (fill ? l->automatic() : all_round && l->casts_shadows());
+      }
+    }
   }
-  return camera && asked;
+};
+}  // namespace
+
+bool wants_sent_light(const S::ScenePackage& package) {
+  const Asks asks(package);
+  return asks.camera && (asks.around || (asks.glows && asks.glow_counts()));
+}
+
+std::optional<std::uint32_t> glow_that_lights_nothing(const S::ScenePackage& package) {
+  const Asks asks(package);
+  return asks.camera && !asks.around && !asks.glow_counts() ? asks.glows : std::nullopt;
 }
 
 std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagnostics& diagnostics, const SentLightOptions& options) {

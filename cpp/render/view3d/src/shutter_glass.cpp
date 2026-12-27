@@ -128,7 +128,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
 const FrameData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
 Address edge_records(const SizeContext& c) {
   const Address pixels = Address(c.width) * c.height, tiles = light_records(c.width, c.height);
-  return std::min(tiles + pixels, c.learned[1].value_or(tiles + first_edges(pixels)));
+  return std::clamp(c.learned[1].value_or(tiles + first_edges(pixels)), tiles + 1, tiles + pixels);
 }
 
 Sizes sizes(const SizeContext& c) {
@@ -235,7 +235,7 @@ void register_shutter_glass(Registry& r) {
   NodeKind k = *wide;
   k.id = kShutterGlass;
   const auto& lit = r.kind(kLit)->inputs;
-  k.inputs.insert(k.inputs.end(), lit.begin() + lit_step::Front, lit.begin() + lit_step::Materials);  // no bodies
+  k.inputs.insert(k.inputs.end(), lit.begin() + lit_step::Front, lit.begin() + lit_step::Materials);  // neither cards nor bodies
   PortDecl light;
   light.name = "light";
   k.inputs.push_back(light);
