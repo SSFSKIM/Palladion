@@ -31,3 +31,16 @@ Last direct frame beside the first on the net, over black. Mean absolute differe
 | small type | .0092 / 26 / 31 | .0040 / 18 / 37 |
 
 The type's equivalent edge width, six times the sum of a(1−a) over the sum of absolute horizontal and vertical differences (a is white on black), went from .924 to 1.079 pixels at 1080p, .893 to 1.028 at 4K.
+
+### Time on the card
+
+The same lit bowl (seven shapes), median of 21 laps on an L4 alone, Vulkan, validation off. Milliseconds for the whole 2D node with the pictures resident: this measures **reading** the picture on a net, not making or replacing it as a lamp moves. Direct is frame 3; frame 4 the same drawing just put on the net; frame 8 one fifth of the way into its turn.
+
+| | Direct | Rest | Bending |
+|---|---:|---:|---:|
+| 1080p, records | .300 | .229 | .239 |
+| 1080p, GPU front | .428 | .368 | .383 |
+| 4K, records | .882 | .848 | .913 |
+| 4K, GPU front | 1.141 | 1.125 | 1.170 |
+
+On the same card with validation, the coloured and tinted sheets cross scales under an uneven stretch. Both front passes and records matched the CPU on every colour, coverage, record and picking word.
