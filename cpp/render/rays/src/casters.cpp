@@ -203,8 +203,8 @@ scene::Pose Places::at(std::uint32_t moment) const {
   return way_ ? way_->pose((2 * n + 1) * 8 / moments_) : draw_.model.at(n);
 }
 
-bool Casters::blocks(const scene::Draw3& d) {
-  if (d.translucent && d.material.base_color[3] < kFaint) return false;
+bool Casters::blocks(const scene::Draw3& d, bool veils) {
+  if (d.translucent && (veils && d.clear ? scene::clear_takes(d) : d.material.base_color[3]) < kFaint) return false;
   return d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows;
 }
 
@@ -223,7 +223,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
   const Solid solid{choice.veils, choice.seen};
-  const auto asked = [&](const scene::Draw3& w) { return choice.seen || blocks(w); };
+  const auto asked = [&](const scene::Draw3& w) { return choice.seen || blocks(w, choice.veils); };
   const auto takes = [&](std::uint32_t i) {
     return asked(*draws[i]) && (choice.only.empty() || choice.only[i]) &&
            (choice.kind == Kind::Both || solid(*draws[i]) == (choice.kind == Kind::Opaque));

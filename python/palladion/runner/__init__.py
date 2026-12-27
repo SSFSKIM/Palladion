@@ -28,7 +28,8 @@ camera's shutter, 180 degrees, where the frame loop draws them: on Linux so far.
 sharp, and so is every other picture. `--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to
 360 degrees: 360 is the whole frame. `--shutter-steps`, 1 to 8, asks for plain steps instead, for whoever
 wants a certain number of them: over the angle, or over 180 degrees with none given. `--shutter-steps 1` is
-no blur anywhere.
+no blur anywhere. A scene in which something is smeared by itself (`girl.set_motion_blur()`) opens the shutter for that without a flag; a `P.Film`
+of such scenes, and `palladion render` of the package, open it by the flag.
 
 What a run leaves in `--out` (default `<script stem>.out/` beside the script):
 
@@ -621,9 +622,11 @@ class Runner:
     project: Path
     blob_root: Path | None = None
     needs_blobs: bool = False  # the scene names a blob: the build checks it in C6's store
+    exposures_moved: bool = False  # what the script asks to be measured is another than it was (`exposure.hold`)
     package_hash: str = ""  # the build's: every later request names the package by it (Y8)
     shutter: tuple[int, int] = (0, 0)  # --shutter-angle and --shutter-steps, 0 where not given: of every picture
     look: str = ""  # --look, of every picture too; the scene's own when empty
+    core: object = None  # the scene that is run, for what it says of the shutter once its wire is written
     moving_places: str = ""  # --moving-places, the preset's when empty
     edges: str = ""  # --edges, by samples when empty
     light: str = ""  # --light, full when empty
@@ -644,6 +647,10 @@ class Runner:
     # Held while a line is recorded and while a run attaches or detaches: a line from another
     # thread's measurement lands in exactly one run's report.
     _lines: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    def opened(self) -> tuple[int, int]:
+        """The shutter's angle and steps: as the flags say, else as something in the scene is smeared by it (`set_motion_blur`)."""
+        return self.shutter if any(self.shutter) else (round(getattr(self.core, "shutter_angle", 0)), 0)
 
     def connect(self) -> Client:
         if self.client is None:
@@ -780,8 +787,8 @@ class Runner:
         J.RenderSettingsAddWidth(b, size[0])
         J.RenderSettingsAddHeight(b, size[1])
         J.RenderSettingsAddOverlay(b, overlay)  # as frame_path.h's overlay_from_env
-        J.RenderSettingsAddShutterAngle(b, self.shutter[0] if blurred else 0)
-        J.RenderSettingsAddShutterSteps(b, self.shutter[1] if blurred else 0)
+        J.RenderSettingsAddShutterAngle(b, self.opened()[0] if blurred else 0)
+        J.RenderSettingsAddShutterSteps(b, self.opened()[1] if blurred else 0)
         J.RenderSettingsAddLook(b, look)
         J.RenderSettingsAddMovingPlaces(b, places)
         J.RenderSettingsAddEdges(b, edges)
@@ -1134,10 +1141,11 @@ class Runner:
                 jobs.append(drawn)
                 first["jobs"].remove(drawn)
                 return True
-            print("palladion: what comes later changes this frame; drawing it again" if later else
+            print("palladion: the exposure is measured, and is another than before; drawing the frame again" if self.exposures_moved else
+                  "palladion: what comes later changes this frame; drawing it again" if later else
                   "palladion: the first picture was not this frame's; drawing it again (please report the scene)",
                   file=sys.stderr)
-            wrong = later
+            wrong = later and not self.exposures_moved
         if wrong:
             kept, name = self._later
             kept.put(name, WHOLE_RUNS)
@@ -1207,7 +1215,7 @@ class Runner:
         cmd += ["--bits", str(bits)] if bits else []
         cmd += ["--output-transform", output_transform] if output_transform else []
         cmd += ["--package-hash", self.package_hash] if self.package_hash else []
-        for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.shutter):
+        for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.opened()):
             cmd += [flag, str(value)] if value else []
         cmd += ["--look", self.look] if self.look else []
         cmd += ["--moving-places", self.moving_places] if self.moving_places else []
@@ -1793,6 +1801,24 @@ def _constructed(runner: Runner, scene, script: Path, out: Path, flags: argparse
         raise
 
 
+def _exposures_held(runner: Runner, scene, script: Path, package: Path, places: dict, to_wire, flags: argparse.Namespace) -> bool:
+    """Measures the exposures that the scene asks to be measured (`P.measured_exposure`), and builds it with them."""
+    from palladion.three_d.metered import wanted
+
+    if not wanted(places):
+        return True
+    from palladion.core.invocation import building
+
+    from .exposure import hold, kept
+
+    def again() -> bool:
+        with building(scene, script, flags.blob_root), _builder_diagnostics(runner):
+            wire = to_wire()
+        return runner.build(wire, package)
+
+    return hold(runner, scene, kept(script, flags), package, places, again)
+
+
 _run: tuple | None = None  # what is run, or will be: the scene, its flags, script and output, and its runner
 
 
@@ -1823,11 +1849,11 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
         if runner.client is not None and (runner.blob_root, runner.needs_blobs) != (blob_root, _reads_blobs(core)):
             runner.client.close()  # the script named its store since
             runner.client = None
-        runner.blob_root, runner.needs_blobs = blob_root, _reads_blobs(core)
+        runner.blob_root, runner.needs_blobs, runner.core = blob_root, _reads_blobs(core), core
         return runner
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=_reads_blobs(core), shutter=(flags.shutter_angle, flags.shutter_steps),
-                    look=flags.look or "", moving_places=flags.moving_places or "", edges=flags.edges or "", light=flags.light or "")
+                    look=flags.look or "", moving_places=flags.moving_places or "", edges=flags.edges or "", light=flags.light or "", core=core)
     if _run is not None and _run[4].first is not None:  # begun by the plays of a scene that is not the one run
         _run[4].first.stop()
         _run[4].first = None
@@ -1931,7 +1957,9 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if flags.measure_exposure is not None:
             from .exposure import Things
             things = Things(scene)
-        with things.watching() if things else contextlib.nullcontext(), building(scene, script_path, flags.blob_root), _builder_diagnostics(runner):
+        from palladion.three_d.metered import placing
+        with things.watching() if things else contextlib.nullcontext(), placing(scene) as places, building(scene, script_path, flags.blob_root), \
+                _builder_diagnostics(runner):
             # what Manim's body declares is what the requests and the store read
             if _constructed(runner, scene, script_path, out, flags):
                 runner_of(scene, flags, script_path, out)
@@ -1955,12 +1983,13 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             wire = to_wire()
         _tell_the_time(runner.report)
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
+        runner.report["shutter_angle"] = runner.opened()[0]
         if _measured is not None:
             _measured.save()
         runner.report["expression_nodes"] = expression_nodes()
         runner.report["wire_writer"] = wire_writer()  # which one wrote it, and why when not the compiled one
         package = out / f"{stem}.pldn"
-        if not runner.build(wire, package):
+        if not runner.build(wire, package) or not _exposures_held(runner, scene, script_path, package, places, to_wire, flags):
             status = EXIT_ERROR
         else:
             if flags.at is not None:
@@ -1982,8 +2011,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 except LookupError as e:
                     print(f"palladion: --measure-exposure={flags.measure_exposure}: {e}", file=sys.stderr)
                     raise _Stop(EXIT_USAGE) from None
-                from .exposure import in_the_air, measure
-                if not measure(runner, package, flags.preset, size, flags.at, flags.measure_exposure, named, in_the_air(scene)):
+                from .exposure import measure
+                if not measure(runner, package, flags.preset, size, flags.at, flags.measure_exposure, named):
                     status = EXIT_ERROR
             if runner.still and want_encode:
                 print(f"palladion: {runner._lasts_nothing()} and there is no video to make: end it with `scene.wait(1)`, or ask for "

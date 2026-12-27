@@ -4,6 +4,9 @@
 # neither takes no number (the schema owner rules). Set `fingerprint` to what the
 # failing test `SchemaVersion.Fingerprint` prints: the BLAKE3-256 of the binary
 # schema flatc builds from the schema files.
+# A landing takes one number, the next after main's. Its heads share it: each adds its lines under it, takes ids that no
+# other head has (a table's follow one another without a gap, or flatc refuses it), and the fingerprint is made again at
+# every join.
 # 36: ExprOp.RuntimeInput, RuntimeInputSlot and ScenePackage.runtime_inputs are gone
 #     (the ids after each close up); StepClip.step is no baked_sink.
 # 37: NarrationClip holds the spoken text, its words with their times, and whether those
@@ -112,9 +115,14 @@
 # 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
-# 86: a surface whose points go on from where its source puts them: Surface.bend.
+# 86: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
+#     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
+#     And light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
+#     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
+#     softer and shadow.
+#     Clear solids: Surface.clear (ClearBody).
+#     A surface whose points go on from where its source puts them: Surface.bend.
 #     Light through a thin sheet: Translucency and TranslucentColor with their images, Surface.own_through, and how much of it goes
 #     straight on: TranslucentStraight and TranslucentRoughness.
-#     Clear solids: Surface.clear (ClearBody).
 version = 86
-fingerprint = "21622852ea2e3c2d73b220366bb9999d61d65d6a093c48a0f45bfb167c752fb4"
+fingerprint = "ea77bc7d5eb7e24404d1c42a9b2571689f7e6d61d52c6132dcbf216f5c06db53"

@@ -235,6 +235,7 @@ struct RowPlan {
     // Column leaves name one of `uses`, a component of an earlier value.
     std::shared_ptr<const Graph> graph;
     std::vector<std::uint32_t> outputs;
+    ir::Hash name;                      // of the graph and the outputs, by which its kernel is found
     std::vector<std::uint32_t> leaves;  // a read of the composition, kNone for time, or kAhead and which output of `ahead`
     static constexpr std::uint32_t kAhead = 1u << 31;
     std::shared_ptr<const Program> ahead;  // what one number says for every row, worked out on the CPU in 64 bits
