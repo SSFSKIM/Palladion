@@ -3,7 +3,7 @@
 // __GL_SHADER_DISK_CACHE_PATH says, Apple's for this program is the folder org.palladion.source-warm in
 // `getconf DARWIN_USER_CACHE_DIR`.
 //   pld-source-warm each | THREADS
-// each: one after another, the time of each, the slowest first. THREADS: all of them as the daemon makes them, on that
+// each: one after another, the time of each, the slowest first; those of a second or more on stderr too, as they are made. THREADS: all of them as the daemon makes them, on that
 // many. On the device that $PALLADION_GPU_ADAPTER names, or the default one. $PLD_PIPELINE_CACHE: the directory of the
 // GPU layer's own cache, where each is kept as it is made; without it that cache is off. $PLD_OVERLAY: the
 // 2D function by name (Parts::overlay), where it is not the usual one.
@@ -50,6 +50,7 @@ int main(int argc, char** argv) try {
         const std::string label = std::visit([](const auto& x) { return x.label; }, d);
         if (!made) throw std::runtime_error(label + " was refused");
         each.emplace_back(ms(from), label);
+        if (each.back().first >= 1000) std::fprintf(stderr, "%8.1f  %s\n", each.back().first, label.c_str());
       }
     };
     for (const auto& i : registry->implementations())
