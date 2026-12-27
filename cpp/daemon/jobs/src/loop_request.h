@@ -111,6 +111,7 @@ struct LoopGpu {
   std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h), under the one above
   std::unique_ptr<render::loop::Engine> engine;
   render::source::OverlayStores overlay = render::source::OverlayStores::make();
+  std::vector<ir::Hash> tried;  // packages whose blur had room at their heaviest frames, each under a drawing's name (chunks_loop.cpp, try_blur)
   render::loop::JobId last_job = 0;
   std::uint64_t positions = 0;  // of all the engine's jobs so far
   std::chrono::steady_clock::time_point last_request = {};  // that may have left memory; 0: none since it was let go of

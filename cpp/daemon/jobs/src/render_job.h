@@ -67,6 +67,7 @@ struct LoopRefusal : JobError {
   bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
   bool of_blur = false;   // the video is blurred though nobody asked for it, and may well be drawn sharp: it is asked for again so
   std::uint64_t needs = 0;  // the bytes of a frame that is larger than all that frames may hold, where that is why
+  std::string where;        // the frame it is about, where that is known: "frame 12 of scene.pldn"
   bool of_mixed = false;  // it is about a picture made of two, which nobody else draws
   const ChunkFile* file = nullptr;  // of a chunk job's files, the one with the frame it is about; none where it is about none
   std::uint64_t processor_frames = 0;  // of what was drawn before it, as ChunkCounts has them

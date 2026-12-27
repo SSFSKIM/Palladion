@@ -1,5 +1,6 @@
 // Chunks drawn by the frame loop (chunk_path.h, loop_request.h): jobs in the daemon's engine, and the loop's sinks.
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -115,6 +116,20 @@ class Listed final : public ChunkSupply {
   std::size_t given_ = 0;
 };
 
+// Takes frames that are drawn for nobody.
+class Nowhere final : public loop::Sink {
+ public:
+  std::uint32_t ring() const override { return 0; }
+  std::shared_ptr<gpu::Surface> surface(std::uint32_t) override { return nullptr; }
+  void onRelease(std::function<void(std::uint32_t)>) override {}
+  void commit(const loop::Output& o) override { done_ += o.count; }
+  bool drain() override { return false; }
+  std::uint32_t finish() override { return done_; }
+
+ private:
+  std::uint32_t done_ = 0;
+};
+
 // The scene opened last, for the sources that want one package beside each other or in turn: two encoders' jobs, and the
 // lossless chunks' one after another. A film's other shots are held by the source that draws them.
 class LastScene {
@@ -217,7 +232,7 @@ class LoopChunks final : public ChunkPath {
         bool freed = false;
         if (!again) freed = drop_present_renderers(), freed |= by_.let_go();
         if (!freed) {
-          if (m_.unasked && !e.of_bits) sharp_instead(e, e.needs);
+          if (m_.unasked && !e.of_bits) sharp_instead(e, e.needs, e.where);
           std::string why = by_.in_job(e);
           if (e.needs && by_.steps() > 1) why += "; " + (by_.less(e.needs).empty() ? "" : by_.less(e.needs) + ", ") + "--shutter-steps 1 draws it sharp";
           LoopRefusal said(why, e.package, e.of_bits);
@@ -242,12 +257,12 @@ class LoopChunks final : public ChunkPath {
     try {
       by_.refuse(e);
     } catch (const JobError& said) {
-      if (m_.unasked) sharp_instead(said, 0);
+      if (m_.unasked) sharp_instead(said, 0, {});
       throw;
     }
   }
   // A blur that nobody asked for fails no video: whatever ended it, it is asked for again without, whole. `needs`: as LoopRefusal has it.
-  [[noreturn]] void sharp_instead(const std::runtime_error& e, std::uint64_t needs) const {
+  [[noreturn]] void sharp_instead(const std::runtime_error& e, std::uint64_t needs, const std::string& where) const {
     std::string why = by_.in_job(e);
     if (needs) {
       const auto room = [](std::uint64_t bytes) {
@@ -257,7 +272,9 @@ class LoopChunks final : public ChunkPath {
         return std::string(said);
       };
       const std::string less = by_.less(needs);
-      why = "a blurred frame needs " + room(needs) + ", and frames have " + room(g_.device->frameBudget().limit()) + " here" + (less.empty() ? "" : "; " + less);
+      why = "a blurred frame needs " + room(needs) + ", and frames have " + room(g_.device->frameBudget().limit()) + " here" + (where.empty() ? "" : " (" + where + ")") + (less.empty() ? "" : "; " + less);
+    } else if (!where.empty()) {
+      why += " (" + where + ")";
     }
     LoopRefusal said(why);
     said.of_blur = true;
@@ -368,6 +385,13 @@ class LoopChunks final : public ChunkPath {
     std::shared_ptr<source::FilmSource> source;
     std::vector<std::uint32_t> packages;  // of each of its shots
     std::vector<const ChunkFile*> files;  // by position, the one that its first frame is in
+    std::function<std::string(std::uint32_t package)> called;
+    std::string place(std::uint32_t at) const {
+      const ChunkFile& f = *files.at(at);
+      std::int64_t frame = f.first;
+      for (std::uint32_t p = at; p > 0 && files[p - 1] == &f;) frame += source->frames(0, --p);
+      return f.mixed.empty() ? "frame " + std::to_string(frame) + " of " + called(f.package) : "a frame of two pictures";
+    }
     // As Running's; a refusal is about the package of the position that met it.
     void refuse_failure(const Running& run, loop::JobId id) const {
       try {
@@ -377,7 +401,7 @@ class LoopChunks final : public ChunkPath {
         const std::size_t shot = at ? source->shot_at(*at) : 0;
         LoopRefusal said(e.what(), shot < packages.size() ? packages[shot] : 0, e.of_bits);  // a colour alone is of none
         said.needs = e.needs;
-        if (at) said.file = files.at(*at);
+        if (at) said.file = files.at(*at), said.where = place(*at);
         throw said;
       }
     }
@@ -388,7 +412,73 @@ class LoopChunks final : public ChunkPath {
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
     with.kept = g_.overlay, with.kept.refused = refused_, with.whose = by.kept, with.in_steps = std::move(in_steps);
-    return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};
+    return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}, [this](std::uint32_t package) { return called(package); }};
+  }
+  std::string called(std::uint32_t package) const { return a_.packages[package].file.path.filename().string(); }
+
+  // Where nobody asked for the blur, before the first frame of a film: a few frames, each the heaviest seen of its kind of work, drawn for
+  // nobody. How much one needs is only known when it is drawn, and a film that is refused in its middle has drawn all before in vain. Of
+  // packages that had room before nothing is tried again.
+  void try_blur(const LoopRequest::Making& by, const ChunkSupply& from, const Bring& brought) {
+    constexpr std::size_t kMost = 12;
+    constexpr std::int64_t kFor = 50, kLooks = 120;  // one for so many of the film's frames; and about how many are weighed
+    if (!m_.unasked) return;
+    std::vector<ir::Hash> names;
+    for (const ChunkPackage& p : a_.packages) {
+      std::vector<std::uint8_t> all(m_.preset_key.bytes.begin(), m_.preset_key.bytes.end());
+      for (const ir::Hash& h : {m_.render_epoch, p.file.hash}) all.insert(all.end(), h.bytes.begin(), h.bytes.end());
+      names.push_back(ir::blake3(all));
+    }
+    const auto fresh = [&](std::uint32_t package) {
+      const std::lock_guard l(g_.m);
+      return (a_.packages[package].facts.draws_3d || a_.packages[package].facts.in_world) && std::ranges::find(g_.tried, names[package]) == g_.tried.end();
+    };
+    std::vector<ChunkSupply::Stretch> film_of = from.film();
+    std::erase_if(film_of, [&](const ChunkSupply::Stretch& s) {
+      return s.mixed.empty() ? !fresh(s.package) : std::ranges::none_of(s.mixed, [&](const W::MixedFrame& m) {
+        return fresh(m.package()) || (m.over() == W::Over::Picture && fresh(m.over_package()));
+      });
+    });
+    std::int64_t frames = 0;
+    for (const ChunkSupply::Stretch& s : film_of) frames += s.count;
+    const std::size_t most = std::min<std::size_t>(kMost, std::size_t(frames / kFor));
+    if (!most) return;
+    const std::int64_t second = m_.format.rate.num / std::int64_t(m_.format.rate.den);
+    const auto scenes = std::make_shared<LastScene>(a_.q.roots.blobs);
+    const FilmLooks looks = film_looks(film_of, std::max(second, frames / kLooks), [&](std::uint32_t package) { return shot_of(package, brought, scenes, {}); });
+    const auto nowhere = std::make_shared<Nowhere>();
+    Running run(by_);
+    std::vector<std::optional<loop::Engine::Weight>> weights;
+    {
+      const Film looked = film(by, run.engine, graph::OutputKind::Rgba8, nullptr);
+      looked.source->append(looks.shots, looks.passages);
+      weights.resize(looked.source->positions());
+      const loop::EngineJob like = job_of(by, looked, looked.source->positions(), nowhere);
+      std::atomic<std::uint32_t> next{0};
+      std::vector<std::future<void>> threads;
+      for (std::uint32_t t = std::max(std::thread::hardware_concurrency() / 2, 1u); t-- > 0;)
+        threads.push_back(std::async(std::launch::async, [&] {
+          for (std::uint32_t pos; (pos = next++) < weights.size();) weights[pos] = run.engine.weigh(like, pos);
+        }));
+      for (auto& t : threads) t.get();
+    }
+    const Chosen chosen = only(looks, heaviest(weights, most), [&](std::uint32_t package) { return called(package); });
+    if (chosen.places.empty()) return;
+    by_.note("tries the blur at " + std::to_string(chosen.places.size()) + " of the film's heaviest frames before it begins");
+    const Film few = film(by, run.engine, graph::OutputKind::Rgba8, nullptr);
+    few.source->append(chosen.looks.shots, chosen.looks.passages);
+    const loop::JobId id = run.add(job_of(by, few, few.source->positions(), nowhere));
+    run.wait();
+    try {
+      run.refuse_failure(id);
+    } catch (LoopRefusal& e) {
+      if (const std::optional<std::uint32_t> at = run.engine.failedAt(id); at && *at < chosen.places.size()) e.where = chosen.places[*at] + ", tried before the first";
+      throw;
+    }
+    by_.refuse_on_errors();
+    const std::lock_guard l(g_.m);
+    if (g_.tried.size() > 4096) g_.tried.clear();
+    g_.tried.insert(g_.tried.end(), names.begin(), names.end());
   }
   // A frame's description by who has it, or null.
   using Described = std::function<std::shared_ptr<const scene::FrameDescription>(std::uint32_t package, std::int64_t frame)>;
@@ -483,6 +573,7 @@ class LoopChunks final : public ChunkPath {
   void readback(const ChunkOrder& order, Listed& files, ChunkCounts& out) {
     const Bring brought = files.brought();
     const LoopRequest::Making by = made_with(brought);
+    try_blur(by, files, brought);
     Running run(by_);
     for (std::size_t i = 0; i < order.files.size() && (i == 0 || !order.make_room()); ++i) {
       media::LoopReadbackSinkOptions o;
@@ -542,6 +633,7 @@ class LoopChunks final : public ChunkPath {
       files = from.take(50ms);
     }
     const LoopRequest::Making by = making.valid() ? making.get() : make();
+    try_blur(by, from, brought);
 
     std::string why;
     by_.engine();

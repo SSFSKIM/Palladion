@@ -521,7 +521,7 @@ def main() -> int:
             between = sum(each) // 2
             p, out = with_room(between)
             hold(p.returncode == 0 and (e := json.loads(p.stdout)["encode"])["blur_steps"] == 0 and "a blurred frame needs" in e["blur_refused"]
-                 and "DRAWN_SHARP" in p.stderr and np.array_equal(pixels(out, *small_at), still),
+                 and "DRAWN_SHARP" in p.stderr and "tried before the first" in e["blur_refused"] and np.array_equal(pixels(out, *small_at), still),
                  f"a frame of it needs {each[1]} MB, a sharp one {each[0]}, and there are {between}: the sharp video, and why: {p.stderr.strip()[-400:]}")
             p, out = with_room(between, "--shutter-angle", "180")
             hold(p.returncode == 1 and "could ever hold" in p.stderr and "--shutter-steps 1 draws it sharp" in p.stderr and not out.exists(),

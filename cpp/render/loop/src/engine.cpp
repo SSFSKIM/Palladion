@@ -3029,10 +3029,7 @@ void Engine::layOut(const Ahead& a) {
   if (options_.onLayout) options_.onLayout(a.job, a.pos, false);
 }
 
-std::vector<gpu::Pipeline*> Engine::unmade(const EngineJob& job, std::uint32_t pos) const {
-  if (!job.pipelines || job.pipelines->complete()) return {};
-  const std::shared_ptr<const Described> desc = describe(*job.source, 0, pos);
-  const Described& d = *desc;
+std::optional<graph::Instance> Engine::instanceAhead(const EngineJob& job, const Described& d) const {
   if (!d.refusal.empty() || !d.graph || !d.canonical || !d.plan) return {};
   graph::InstanceContext ctx = contextOf(job, d);
   KeepsAll resolver;
@@ -3045,11 +3042,31 @@ std::vector<gpu::Pipeline*> Engine::unmade(const EngineJob& job, std::uint32_t p
   Builders& own = builders();
   const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);
   try {
-    const graph::Instantiated made = graph::instantiate(ctx);
-    return made.instance ? graph::unmade(*made.instance, dev_) : std::vector<gpu::Pipeline*>{};
+    graph::Instantiated made = graph::instantiate(ctx);
+    return std::move(made.instance);
   } catch (...) {  // the frame's own walk throws it too, and answers for it
     return {};
   }
+}
+
+std::vector<gpu::Pipeline*> Engine::unmade(const EngineJob& job, std::uint32_t pos) const {
+  if (!job.pipelines || job.pipelines->complete()) return {};
+  const std::optional<graph::Instance> made = instanceAhead(job, *describe(*job.source, 0, pos));
+  return made ? graph::unmade(*made, dev_) : std::vector<gpu::Pipeline*>{};
+}
+
+std::optional<Engine::Weight> Engine::weigh(const EngineJob& job, std::uint32_t pos) const {
+  const std::shared_ptr<const Described> desc = describe(*job.source, 0, pos);
+  const std::optional<graph::Instance> made = instanceAhead(job, *desc);
+  if (!made) return std::nullopt;
+  Weight out;
+  for (const graph::Unit& u : made->units) out.bytes += dev_.frameCharge(u.reservation);
+  std::set<std::string> kinds;
+  for (const graph::PlanNode& n : desc->plan->nodes) kinds.insert(n.shape.kind + "=" + n.group);
+  std::string all;
+  for (const std::string& k : kinds) all += k + ";";
+  out.kinds = ir::blake3({reinterpret_cast<const std::uint8_t*>(all.data()), all.size()});
+  return out;
 }
 
 gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unmade& unmade) {
