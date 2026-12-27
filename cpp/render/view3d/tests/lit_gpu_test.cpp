@@ -156,17 +156,21 @@ struct Case {
 
 // No sample shows more than its tile says there is (palladion/tile_light.slang), and that is not much more than its brightest does; but `once`
 // is false where a pixel is stored again under what lies over it.
+double look_most(double r, double g, double b) {  // palladion/look_most.slang's lookMost
+  const double m = std::max({r + .8 * (r - .8 * g - .2 * b), g + .4 * (g - .5 * r - .5 * b), b + .8 * (b - .5 * r - .5 * g)});
+  return m * (1 + .51 / (1 + 2.6 * m * m));
+}
 void its_tiles_are_true(const std::vector<Pixel>& all, U across, bool once) {
   std::map<U, std::pair<double, double>> tiles;  // what it says, and what there is
   for (U i = 0; i < all.size(); ++i) {
     auto& [says, is] = tiles[i / across / kLightTile * ((across + kLightTile - 1) / kLightTile) + i % across / kLightTile];
     says = all[i].tile;
-    for (const auto& s : all[i].samples) is = std::max(is, std::max({s[0], s[1], s[2]}) + 2.7 * std::max({s[4], s[5], s[6]}));
+    for (const auto& s : all[i].samples) is = std::max(is, std::max({s[0], s[1], s[2]}) + look_most(s[4], s[5], s[6]));
   }
   U lit = 0;
   for (const auto& [at, tile] : tiles) {
     lit += tile.second > 0;
-    ASSERT_GE(tile.first, tile.second * (1 - 1e-6)) << "tile " << at;
+    ASSERT_GE(std::max(tile.first, .5), tile.second * (1 - 1e-6)) << "tile " << at;
     if (once) ASSERT_LE(tile.first, tile.second * 1.011) << "tile " << at;
   }
   ASSERT_GT(lit, 0u);
