@@ -170,7 +170,7 @@ PassTemplate compute(std::string name, std::vector<UseTemplate> uses, U dispatch
 }
 // How many threads a dispatch takes, so that none takes long. Of light a cell and a way of it is a thread.
 constexpr U kPieces = 1 << 20, kGrounds = 1 << 19, kNears = 3 << 14, kLit = 1 << 19;
-constexpr U kMostPoints = 1 << 24;
+constexpr U kMostPoints = 1 << 22;  // near.slang's Filed has 22 bits for a row
 constexpr U lit_at_once(U level) { return kLit / kBatches[level] / 64 * 64; }
 
 Fragment plan(const NodeShape& node) {
@@ -277,7 +277,7 @@ Sizes sizes(const SizeContext& c) {
     return s;
   }
   if (l->strand < 2 || l->rows > kMostPoints) {
-    s.error = "engine.strands.body: strands of 2 points or more, and 2^24 points at most";
+    s.error = "engine.strands.body: strands of 2 points or more, and 2^22 points at most";
     return s;
   }
   const Size n(*l);

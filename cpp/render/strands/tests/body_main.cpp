@@ -1,6 +1,7 @@
 // pld-strands-body: a body of a file's strands made once, what each pass takes, and how far its light is from that after other numbers of rounds.
 //   pld-strands-body FILE [FINEST,NEXT,COARSEST]...
 //   pld-strands-body FILE to OUT  the answers of 4096 of its cells, for the exact ones (spikes/fine-things/go_answers_exact.py)
+//   pld-strands-body FILE near OUT  its cell's side, then PointNear of each point (go_near_exact.py)
 //   pld-strands-body pipelines    how long the driver takes for each pipeline (with an empty cache of its own: __GL_SHADER_DISK_CACHE_PATH a new directory)
 // FILE: 32-bit words: strands, points of each, whether it has ground; roughness, specular, tilt; then of every point its place (3), its full width, its linear
 // colour (3), and with ground the way out of it (3, read at a strand's first). The first rounds are what the others are held against.
@@ -75,6 +76,13 @@ int main(int argc, char** argv) {
     Body b;
     w.make(s, b);
     return ::testing::Test::HasFailure() ? 1 : answers_to(argv[3], b);
+  }
+  if (argc == 4 && argv[2] == std::string("near")) {
+    Body b;
+    w.make(s, b);
+    std::ofstream f(argv[3], std::ios::binary);
+    f.write(reinterpret_cast<const char*>(&b.head.cell), 4), f.write(reinterpret_cast<const char*>(b.near.data()), std::streamsize(b.near.size() * sizeof b.near[0]));
+    return ::testing::Test::HasFailure() || !f ? 1 : 0;
   }
   std::vector<std::array<double, 3>> was;
   for (int k = 2; k <= std::max(argc - 1, 2); ++k) {
