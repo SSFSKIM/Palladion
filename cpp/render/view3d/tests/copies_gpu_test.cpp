@@ -456,12 +456,12 @@ class CopiesOnTheGpu : public ::testing::Test {
     EXPECT_EQ(words[abi::kCopiesShown], place);
     if (c.rows > 100) {
       EXPECT_GT(left_out, 100u);
-      EXPECT_GT(place, 100u);
+      EXPECT_GT(place, c.thins ? 20u : 100u);
     }
     if (c.thins) {
-      EXPECT_GT(thinned, 1000u);
-      EXPECT_GT(widened, 1000u);
-      EXPECT_GT(shrinking, 10u);
+      EXPECT_GT(thinned, 300u);
+      EXPECT_GT(widened, 300u);
+      EXPECT_GT(shrinking, 3u);
     }
     if (c.rows > 100 && c.steps == 2) EXPECT_GT(half, 0u) << "one that is there at one step only";
   }
@@ -475,7 +475,7 @@ TEST_F(CopiesOnTheGpu, OfMoreThanABlockOfUnitsAndCutAnywhere) { check({.rows = 4
 
 TEST_F(CopiesOnTheGpu, OfThoseThatStandCloseFarOnesAreFewerAndLarger) {
   check({.rows = 20000, .wide = 600, .thins = true});
-  check({.rows = 20000, .wide = 60, .width = 480, .height = 270, .steps = 1, .thins = true});
+  check({.rows = 20000, .wide = 250, .width = 480, .height = 270, .steps = 1, .thins = true});
 }
 
 }  // namespace

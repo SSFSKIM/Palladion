@@ -153,8 +153,9 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
 
 TEST(AllLight, SaysOfEveryPartOfACopy) {
   scene::Copied none;
-  auto& [places, child, below, looks, own, params] = none;
+  auto& [places, child, below, looks, own, params, thins] = none;
   (void)places, (void)child, (void)below, (void)looks, (void)params;  // the last with a shader alone
+  (void)thins;  // all are drawn here: fewer and larger ones stand for them where a picture is made fast
   static_assert(std::tuple_size_v<std::remove_reference_t<decltype(own)>> == 5, "a copy has more of its own than its colour, metalness, roughness, glow and opacity: met.slang's OwnLook, or refusal()");
   for (U k = 0; k < 4; ++k) {
     const auto d = made([&](Frame& f) { const auto c = copied(); c->own[k] = 0, f.draw.copied = c; });
