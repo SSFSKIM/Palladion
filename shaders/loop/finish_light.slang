@@ -376,6 +376,9 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         const int2 xy = corner + int2(at), on = xy + int(gLight.margin);
         if (any(on < 0) || any(on >= view)) continue;
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), leastOf<VEIL>());
+        LinedHere lines;
+        lines.any = false;
+        if (gLight.lines != nullptr && all(xy >= 0) && all(xy < extent)) lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
         // Over 200 is brighter than any look is.
         if (cards && all(xy >= 0) && all(xy < extent)) {  // what glows of the cards themselves, under the overlay; the moments' turn goes round the cell
             // They are shown without a look, as paper is, but for those that stand in the scene's light, which glow as other lit things do. A
@@ -400,6 +403,13 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
                 const float open = max(through(int3(on, 0)), 0.0);
                 own = before + open * max(own - before, float3(0.0)), bare = bareBefore + open * max(bare - bareBefore, float3(0.0));
             }
+            if (lines.any && most(own) > level) {  // and the lines what lies behind them
+                float3 bareBefore;
+                const float3 before = min(cardsBefore(gLight.cards, uint2(xy), t, float2(xy), 1.0 / awayOf(lines), lit, bareBefore).xyz, own);
+                float open = 1.0;
+                [ForceUnroll] for (uint which = 0; which < kLined; ++which) if (lines.of[which].area > 0.0) open *= 1.0 - lines.of[which].cover;
+                bareBefore = min(bareBefore, bare), own = before + open * (own - before), bare = bareBefore + open * (bare - bareBefore);
+            }
             if (most(own) > level) {
                 float left = gLight.exposure;
                 if ((gLight.flags & HAS_OVERLAY) != 0u) left *= 1.0 - unpackOverlay(overlayRecord(gLight.overlay, gLight.overlayTiles, uint2(xy), uint(extent.x))).a;
@@ -411,30 +421,27 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
         // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
         // goes on without it.
-        if (gLight.lines != nullptr && all(xy >= 0) && all(xy < extent)) {
-            LinedHere lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
-            if (lines.any) {
-                if (layered) {  // what lies behind the transparent layer hides nothing of its light
-                    const float behind = behindOf(lines);
-                    const float4 lit = gLight.glassLight.Load(int3(on, 0));
-                    float3 shown = float3(0.0);
-                    if ((gLight.flags & GLASS_DISPLAY) != 0u) shown = gLight.glassDisplay.Load(int3(on, 0)).xyz;
-                    lines.front = { behind * float4(shown, lit.w), behind * lit.xyz };
-                }
-                if (cards) {
-                    float3 ofLight, ofAll;
-                    const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, float2(xy), 1.0 / awayOf(lines), ofLight, ofAll).w;
-                    [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].sent = sent;
-                }
-                const Light lined = lightAt(uint2(on), uint2(xy), true, leastOf<VEIL>(), lines);
-                const float4 whole = min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
-                still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0), float3(0.0));
-                glow = min(glow, whole);
-                if (VEIL) {
-                    const float4 wholeVeil = glareOf(lined.all, lined.allBare);
-                    stillVeil.add(at, max(wholeVeil - veil, 0.0), float2(0.0), float2(0.0), float3(0.0));
-                    veil = min(veil, wholeVeil);
-                }
+        if (lines.any) {
+            if (layered) {  // what lies behind the transparent layer hides nothing of its light
+                const float behind = behindOf(lines);
+                const float4 lit = gLight.glassLight.Load(int3(on, 0));
+                float3 shown = float3(0.0);
+                if ((gLight.flags & GLASS_DISPLAY) != 0u) shown = gLight.glassDisplay.Load(int3(on, 0)).xyz;
+                lines.front = { behind * float4(shown, lit.w), behind * lit.xyz };
+            }
+            if (cards) {
+                float3 ofLight, ofAll;
+                const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, float2(xy), 1.0 / awayOf(lines), ofLight, ofAll).w;
+                [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].sent = sent;
+            }
+            const Light lined = lightAt(uint2(on), uint2(xy), true, leastOf<VEIL>(), lines);
+            const float4 whole = min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
+            still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0), float3(0.0));
+            glow = min(glow, whole);
+            if (VEIL) {
+                const float4 wholeVeil = glareOf(lined.all, lined.allBare);
+                stillVeil.add(at, max(wholeVeil - veil, 0.0), float2(0.0), float2(0.0), float3(0.0));
+                veil = min(veil, wholeVeil);
             }
         }
         if (all(glow == 0.0) && (!VEIL || all(veil == 0.0))) continue;

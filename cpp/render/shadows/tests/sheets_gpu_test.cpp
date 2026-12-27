@@ -49,6 +49,7 @@ struct Shot {
   D3 at{}, goes{}, eye_goes{};   // the card's place; and how far it and the camera go within the frame
   double turns = 0;              // and by how much the card, about y
   bool notes = false;            // before its right side, turned as it is, a smaller card in the same light and one of ink
+  bool ink = false;  // the one of them alone that is ink
   double glare = 0;              // of the finish
   bool moves() const {
     return goes != D3{} || eye_goes != D3{} || turns != 0 || std::ranges::any_of(bars, [](const Bar& b) { return b.goes != D3{}; }) || std::ranges::any_of(lamps, [](const Lamp& l) { return l.turns != D3{}; });
@@ -111,7 +112,7 @@ struct Room : eval::test::Package {
       stand(n), base(n, P::Scale, constant({4, 2.5, 1}));
     }
     for (const bool ink : {false, true}) {
-      if (!s.notes) break;
+      if (!s.notes && !(s.ink && ink)) continue;
       const U n = path(0, eval::test::unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
       pkg->composition->nodes[n]->domain = ink ? S::RadiometricDomain::DisplayReferred : S::RadiometricDomain::SceneReferred;
       base(n, P::FillColor, constant({.3, .6, .5})), base(n, P::FillOpacity, constant({1})), base(n, P::StrokeOpacity, constant({0}));
@@ -447,6 +448,16 @@ TEST_F(Sheets, MayBeSeveralThatAreDrawnForTheFrame) {
   const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 9, .25}}};
   like_a_mesh({.bars = column, .turn = .9, .notes = true}, "notes", 1, .006);
   as_many({.bars = column, .turn = .5, .turns = .3, .notes = true}, "notes-turn", 1, .009);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// One that has gone out of the picture leaves the others as they are.
+TEST_F(Sheets, MayAllBeOutOfThePicture) {
+  for (const D3 goes : {D3{}, D3{0, .2, 0}}) {
+    const Shot s{.at = {60, 0, 0}, .goes = goes, .ink = true};
+    const auto with = draw(s, Room::Card, true, "gone"), without = draw(s, Room::None, true, "none");
+    ASSERT_FALSE(with.empty() || without.empty());
+    EXPECT_LE(apart(with, without).most, 1);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 // Which pixels ask for themselves is found by many threads at once, and their order is no part of the picture.

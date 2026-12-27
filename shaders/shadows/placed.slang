@@ -179,7 +179,9 @@ void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     for (uint t = 0; t < 64u; ++t) all += groupPart[t], narrow = min(narrow, groupNarrow[t]);
     InterlockedAdd(gPlaced.shares[2u * i + (j >> 1)], shareOf(all) << (16u * (j & 1u)));
     if (side > 0.0 && narrow < 1e30) {
-        const uint shift = 16u + 5u * j, met = edgeOfPlace(gPlaced.shares[2u * i + 1u], j), code = edgeCode(narrow, side);
+        uint had;  // others of its lamps may be adding theirs
+        InterlockedAdd(gPlaced.shares[2u * i + 1u], 0u, had);
+        const uint shift = 16u + 5u * j, met = edgeOfPlace(had, j), code = edgeCode(narrow, side);
         if (met == 0u || code < met) InterlockedAdd(gPlaced.shares[2u * i + 1u], (code - met) << shift);  // the other lamps' bits stay
     }
 }

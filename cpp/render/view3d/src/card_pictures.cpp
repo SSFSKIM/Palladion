@@ -425,6 +425,7 @@ void put_sheets(CardPictures& p, const scene::FrameDescription& d, U width, U he
     to.places = p.sheet_places, to.tiles = p.sheet_tiles, to.corner = from[0] | from[1] << 16, to.size = across | down << 16;
     p.sheet_places += (across + 1) * (down + 1), p.sheet_tiles += across * down;
   }
+  if (!p.sheet_places) p.sheets.clear();  // none of them shows
 }
 
 // The same over a shutter: at each moment where the frame's pixels lie on each card's plane.
@@ -539,6 +540,7 @@ void put_swept(CardPictures& p, const scene::FrameDescription& d, U width, U hei
     p.thens.insert(p.thens.end(), thens.begin(), thens.end());
     known[c.card] = to;
   }
+  if (p.thens.empty()) p.swept.clear();  // none of them shows
 }
 
 using Barred = std::vector<bool>;  // those drawn from their paths whatever they are

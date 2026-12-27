@@ -267,6 +267,7 @@ uint4 ranksAbout(Cards* cards, uint tile, bool see) {
     }
     return all_;
 }
+static const uint LIT_OVER_LINES = 1u;  // csCards' only flag
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csCards(uint3 id : SV_DispatchThreadID) {
@@ -350,7 +351,8 @@ void csCards(uint3 id : SV_DispatchThreadID) {
     // by a pixel is not as sharp as one at rest. What goes faster is a wider smear, which hides wider steps.
     const uint least = uint(clamp(ceil(min(2.0 * farthest / g.p->close, max(float(kMoments), farthest / g.p->apart))), 1.0, 64.0));
     const uint n = max(least == 1u ? 1u : 2u << firstbithigh(least - 1u), cut || turns ? kMoments : 1u);
-    const CardTile kind = among ? CardTile::AMONG : hides ? CardTile::COVER : CardTile::OVER;
+    // The kernels of what cards lie over read none that is lit; lines there have to know what lies before them.
+    const CardTile kind = among || (!hides && (g.flags & LIT_OVER_LINES) != 0u) ? CardTile::AMONG : hides ? CardTile::COVER : CardTile::OVER;
     cards->tiles[tile] = CardWord(kind, n, farthest < kStill, last + 1u, cut, turns).word;
     if (kind == CardTile::AMONG) return;
     uint place;

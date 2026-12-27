@@ -437,6 +437,7 @@ void record(RecordContext& c, const Member& member) {
   }
   if (pass == CardTiles) {
     Push p;
+    p.flags = asked.lines && !node.inputs[SheetLight].empty();  // LIT_OVER_LINES
     p.params = by.address(SlotRef::own(Values)), p.views = by.address(SlotRef::own(Refs)), p.lists = by.address(motion(ViewLists)), p.kinds = by.address(motion(ViewKinds));
     e->dispatch(card_step(CsCards), &p, sizeof p, (tiles(width) * tiles(height) + 63) / 64);
     e->end();
