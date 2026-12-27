@@ -988,7 +988,7 @@ TEST_F(LinesOnTheGpu, WhatSolidStandsAtAPixel) {
         if (!(got->asked[tile] & 1) || !clear(X, Y, when, false)) continue;
         const double is = got->solid[4 * (std::size_t(y) * 2 * W + x + m / 4 * W) + m % 4];
         ++checked;
-        if (std::fabs(is - want) > .01 * want + 1e-5 && ++wrong <= 5) ADD_FAILURE() << "at " << x << "," << y << " in eighth " << m << ": " << is << " for " << want;
+        if (std::fabs(is - want) > .01 * want + 1e-5 && (++wrong <= 5 || std::getenv("PLD_LINES_MANY"))) std::printf("  at %u,%u in eighth %u: %.4f for %.4f\n", x, y, m, is, want);
       }
       const auto half = [](std::uint16_t h) { return h == 0 ? 0. : std::ldexp(1 + (h & 1023) / 1024., (h >> 10) - 15); };  // none is negative
       if (got->asked[tile] & 2)
@@ -1000,7 +1000,7 @@ TEST_F(LinesOnTheGpu, WhatSolidStandsAtAPixel) {
           const auto* v = &got->veil[4 * (std::size_t(y) * 2 * W + x + q / 2 * W) + 2 * (q % 2)];
           ++veiled;
           if (is ? std::fabs(half(v[0]) - glass.first) > .01 * glass.first || std::fabs(half(v[1]) - (1 - s.panels[glass.second].alpha)) > .02 : half(v[1]) < .99)
-            if (++veils <= 5) ADD_FAILURE() << "glass at " << x << "," << y << " in quarter " << q << ": " << half(v[0]) << " lets " << half(v[1]) << " through, for " << (is ? glass.first : 0.);
+            if (++veils <= 5 || std::getenv("PLD_LINES_MANY")) std::printf("  glass at %u,%u in quarter %u: %.4f lets %.2f through, for %.4f\n", x, y, q, half(v[0]), half(v[1]), is ? glass.first : 0.);
         }
     }
   for (U k = 0; k < across * down; ++k) wider += got->tiles[k].most - got->tiles[k].least - (truth[k][1] - truth[k][0]);

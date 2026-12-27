@@ -264,11 +264,14 @@ void csSet(uint3 id : SV_DispatchThreadID) {
         put(k, k, i, s, e, poseAt(s.sB0, s.sC0, s.u0, e.arc0, e.len0, e), poseAt(s.sB1, s.sC1, s.u1, e.arc1, e.len1, e), 0.0, 1.0, bends, 0u, 1u);
         return;
     }
+    const float longest = max(e.len0, e.len1);
     Pose1 last = poseAt(s.sB0, s.sC0, s.u0, e.arc0, e.len0, e);
     for (uint j = 1u; j <= times; ++j) {
         const float t = float(j) / float(times);
         const float2 b = bent(s.sB0, s.Bm, s.sB1, t), c = bent(s.sC0, s.Cm, s.sC1, t);
-        const Pose1 now = poseAt(b, c, j == times ? s.u1 : way(b, c, s.um), bent(e.arc0, e.arcm, e.arc1, t), max(bent(e.len0, e.lenm, e.len1, t), 0.0), e);
+        // Of its line as much lies before it and after it as this piece of it is long then, against what it is half-way between.
+        const float as_ = longest >= kEndless ? 1.0 : clamp(length(c - b) / max(lerp(i.jb.w, i.more.x, t), 1e-3), 0.0, 4.0);
+        const Pose1 now = poseAt(b, c, j == times ? s.u1 : way(b, c, s.um), lerp(e.arc0, e.arc1, t) * as_, lerp(e.len0, e.len1, t) * as_, e);
         put(j == 1u ? k : first + j - 2u, k, i, s, e, last, now, float(j - 1u) / float(times), t, times == 4u ? float2(0.0) : bends, first, times);
         last = now;
     }
