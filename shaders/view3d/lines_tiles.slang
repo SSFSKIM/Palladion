@@ -208,7 +208,8 @@ void laid(uint k, uint time, LineRoom r, bool fill) {
             const float4 d = dot(n, p) + n.y * ys, s = dot(r.u, p) + r.u.y * ys;
             const float4 d2 = d + 8.0 * n.x, s2 = s + 8.0 * r.u.x;
             const bool4 on = abs(d) <= en.x && s >= r.x0 - en.y && s <= r.x1 + en.y, on2 = abs(d2) <= en.x && s2 >= r.x0 - en.y && s2 <= r.x1 + en.y;
-            const uint those = dot(select(on, uint4(1, 2, 4, 8), uint4(0)) + select(on2, uint4(16, 32, 64, 128), uint4(0)), uint4(1));
+            const uint4 of = select(on, uint4(1, 2, 4, 8), uint4(0)) + select(on2, uint4(16, 32, 64, 128), uint4(0));
+            const uint those = of.x + of.y + of.z + of.w;
             if (those == 0u) continue;
             const uint tile = uint(y * all.x + x);
             // How near it is there, at the least and at the most, against what is solid there.
