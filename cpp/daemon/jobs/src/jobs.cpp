@@ -415,7 +415,6 @@ void tell_simpler(const PackageFacts& f, const W::RenderSettings* s, bool by_the
   const auto say = [&](const std::string& what) { d.add(ir::code("DRAWN_SIMPLER_ON_A_MAC"), what); };
   if (const std::string edges = s && s->edges() ? s->edges()->str() : ""; !edges.empty() && edges != "samples")
     say("--edges " + edges.substr(0, 40) + ": a Mac has the edges of solids by the four samples of a pixel alone, as without it");
-  if (!f.formula.empty()) say(f.formula + ", and a Mac draws its triangles: a render host has the light on it by the formula itself, pixel by pixel");
 }
 
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).

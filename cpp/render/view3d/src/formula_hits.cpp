@@ -62,10 +62,10 @@ bool follows(const scene::Draw3& d) { return d.lines || d.color_by || !d.maps.em
 U tiles_of(U width, U height) { return (width + 7) / 8 * ((height + 7) / 8); }
 }  // namespace
 
-FormulaHits FormulaHits::tape() {
+FormulaHits FormulaHits::tape(bool whole) {
   FormulaHits h;
   h.tape_ = true;
-  h.modules_ = {shaders::formula_tiles(), shaders::formula_hits_tape()};
+  h.modules_ = {shaders::formula_tiles(), whole ? shaders::formula_hits_whole() : shaders::formula_hits_tape()};
   return h;
 }
 FormulaHits FormulaHits::kernels(const exprnodes::Package& package) {
@@ -133,7 +133,7 @@ FormulaHits::Work FormulaHits::work(const void* frame, U step) const {
   return w;
 }
 
-void FormulaHits::plan(Fragment& f, const NodeShape& n, U slot) const {
+void FormulaHits::plan(Fragment& f, const NodeShape& n, U slot, bool apple) const {
   constexpr U cs = gpu::kStageCompute;
   f.slots.push_back({"formulas", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   f.slots.push_back({"formula tiles"});
@@ -148,8 +148,10 @@ void FormulaHits::plan(Fragment& f, const NodeShape& n, U slot) const {
   for (const U k : {2u, 3u, 5u}) move.uses[k].access = ReadWrite;
   for (const auto& use : id_step::uses(n)) tiles.uses.push_back(use), move.uses.push_back(use);
   // Provisional: the tiles as engine.surfaces' own finding; the hits by what a formula of 300 operations took an L4 for each.
-  tiles.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(200'000)}}};
-  move.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"formula operations", Cost::Fs::fs(10'000)}}, std::max<U>(1, U(kernel_of_.size()))};
+  // A Mac's are guesses by how much slower it finds surfaces.
+  const std::uint64_t slower = apple ? 6 : 1;
+  tiles.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(200'000 * slower)}}};
+  move.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"formula operations", Cost::Fs::fs(10'000 * slower)}}, std::max<U>(1, U(kernel_of_.size()))};
   f.passes.push_back({"clear formula tiles", gpu::PassKind::Fill, 0, Axis::None, {{own(Lists), Write, gpu::kStageCopy}}, {}, {}});
   f.passes.push_back(std::move(tiles)), f.passes.push_back(std::move(move));
 }
