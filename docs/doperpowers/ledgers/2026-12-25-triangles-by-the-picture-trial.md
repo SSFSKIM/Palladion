@@ -282,7 +282,7 @@ At 720p the storm's stated grid is finer than so small a picture needs. At 2160p
 
 **Same bytes:** eleven scenes with stated grids, five of them by the interpreter too and two blurred, are the bytes of the base; and frames of four scenes with patches are the same in another order and from another process.
 
-NOTKNOWN
+**Blur at 2160p** (2026-12-28, L4, eight shutter steps, eight frames each of the storm both ways, the wind sea and the bodies): drawn, by eye without a fault that the stated grid lacks, in up to 5.5 GB of the card for a frame's own. **Not known:** the time and the picture on a Mac (it was run on Vulkan alone); how a formula with a `floor` in it looks when the camera comes near (its wall is one cell wide, as on a grid).
 
 **Bends** (`c5/bends`, merged): a formula surface and its bends are one kernel of (u, v), so the bound and the moved hit go by the bent formula without a word more. What had to be added: a material may read the place at rest from a triangle's corners, and a bend may lay flat what is rough there; so the bound takes the larger of what an edge misses of either place. Where a bend closes a range, the two ends keep their own places at rest.
 
