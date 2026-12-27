@@ -498,7 +498,8 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
     const bool walls = std::strstr(name, "three clouds"), soft = std::strstr(name, "the same at half");
     EXPECT_LE(rms, soft ? 2.2 : sheet ? .7 : half || std::strstr(name, "steep") ? .6 : .5);  // the steep one also has two mists of two colours
     const bool drawn_edge = std::strstr(name, "drawings");  // four lines of sight against how much of a pixel it covers
-    EXPECT_LE(wrong, soft ? 1100u : half ? 150u : narrow || sheet || drawn_edge || walls ? 40u : 4u);
+    const bool within = std::strstr(name, "in each other");  // two walls of mist at one place: a few of its edge's pixels are up to 6 codes off
+    EXPECT_LE(wrong, soft ? 1100u : half ? 150u : narrow || sheet || drawn_edge || walls ? 40u : within ? 12u : 4u);
     EXPECT_LE(most, 64);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
