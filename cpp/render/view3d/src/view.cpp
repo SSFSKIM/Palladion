@@ -1021,6 +1021,24 @@ Bytes copied_triangles(const FrameData& f, Copied which) {
     if (drawn(which, c.kind)) all += Bytes(c.rows) * (f.index_count(c.draw) / 3);
   return std::min(all, Bytes(f.width) * f.height);
 }
+// Whether these chunks are of more draws than one.
+bool several(const FrameData& f, std::span<const ChunkRange> ranges) {
+  std::optional<U> draw;
+  for (const ChunkRange& r : ranges)
+    if (r.count) {
+      const U first = f.set->chunks[r.first].draw;
+      if (draw.value_or(first) != first || f.set->chunks[r.first + r.count - 1].draw != first) return true;
+      draw = first;
+    }
+  return false;
+}
+// What of solids a view draws: once more to see which of those that touch is in front, where there is more than one
+// (draw_chunks).
+Bytes solid_triangles(const FrameData& f) {
+  const ChunkRange all[] = {f.opaque()};
+  const bool twice = draws_copies(f, Copied::Solid) || several(f, all);
+  return (triangles(f, f.opaque()) + copied_triangles(f, Copied::Solid)) * (twice ? 2 : 1);
+}
 
 // The tiles that a granted view resolves, ascending; none where it resolves the box. From the frame alone, so that the
 // slot's size, its bytes and the dispatch agree.
@@ -1309,7 +1327,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool shaded, bool lit,
       if (!s.error.empty()) return;
     }
     s.counts.insert(s.counts.end(), {{"rows", c.height, 1}, {"pixels", pixels, c.width},
-        {"opaque", triangles(f, f.opaque()) + copied_triangles(f, Copied::Solid), std::nullopt}, {"group limit", limit, std::nullopt}});
+        {"opaque", solid_triangles(f), std::nullopt}, {"group limit", limit, std::nullopt}});
     if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edges * 64) > c.slot_bytes_limit)
       s.error = "view requires banding: a slot exceeds the contiguous byte limit";
   };
@@ -1575,17 +1593,6 @@ void draw_copies(const RecordContext& c, gpu::PassEncoder& e, const raster_step:
     e.drawIndirect(kind == Kind::Holes ? pipelines.cut : images ? pipelines.images : pipelines.whole, &push, sizeof push, product, U(kind) * 16);
     if (auto* counts = regions::CounterScope::current()) ++counts->view_draws;
   }
-}
-// Whether these chunks are of more draws than one.
-bool several(const FrameData& f, std::span<const ChunkRange> ranges) {
-  std::optional<U> draw;
-  for (const ChunkRange& r : ranges)
-    if (r.count) {
-      const U first = f.set->chunks[r.first].draw;
-      if (draw.value_or(first) != first || f.set->chunks[r.first + r.count - 1].draw != first) return true;
-      draw = first;
-    }
-  return false;
 }
 // The triangles of these chunks at a step, and of these copies. False as push_table says.
 bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, abi::Raster push, const FrameData& f,
@@ -2031,7 +2038,7 @@ bool fits(const FitContext& c) {
 
 std::vector<Count> counts(const void* context, U width, U height) {
   const auto& f = frame(context);
-  return {{"pixels", Bytes(width) * height, width}, {"opaque", triangles(f, f.opaque()) + copied_triangles(f, Copied::Solid), std::nullopt}};
+  return {{"pixels", Bytes(width) * height, width}, {"opaque", solid_triangles(f), std::nullopt}};
 }
 
 Sizes sizes(const SizeContext& c, bool shades) {
