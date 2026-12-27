@@ -885,11 +885,14 @@ Ray rayFor<let kReads : bool>(Asking v, Mirrors m, uint2 p, uint i, uint ticket,
         return o;
     }
     const float3 aside = v.across * place.x + v.down * place.y;
-    float3 from = v.at + aside;
-    Hit hit = hitOf(from, way, moment, v.s.width);
+    float3 from;
+    Hit hit;
     // On a side seen flatly a pixel reaches far, and past the edge of a thin one that place lies in what stands beside it: what is
-    // met as near as that is asked for from the pixel's own place.
-    if (hit.far * hit.far < dot(aside, aside)) from = v.at, hit = hitOf(from, way, moment, v.s.width);
+    // met as near as that is asked for from the pixel's own place. (One call in a loop: each more is seconds of a pipeline's making.)
+    for (uint n = 0u; n < 2u; ++n) {
+        from = n == 0u ? v.at + aside : v.at, hit = hitOf(from, way, moment, v.s.width);
+        if (hit.far * hit.far >= dot(aside, aside)) break;
+    }
 #ifdef GLASS
     if (hit.before < 1.0) {  // a see-through thing on the way sends light of its own: one of them all is lit, by how much of it is seen
         Crossed all[kCrossed];
@@ -1239,9 +1242,10 @@ bool sendOwn(Asking v, Mirrors m, uint2 p, uint k, uint which, out Sent o, out C
     if (!wayOf(m, v.s, u.next(), o.way, o.share, density)) return false;
     const float2 place = float2(kPlaces[k & 7u]) / 16.0;
     const float3 aside = v.across * place.x + v.down * place.y;
-    o.from = v.at + aside;
-    o.hit = hitOf(o.from, o.way, o.moment, v.s.width);
-    if (o.hit.far * o.hit.far < dot(aside, aside)) o.from = v.at, o.hit = hitOf(o.from, o.way, o.moment, v.s.width);
+    for (uint n = 0u; n < 2u; ++n) {
+        o.from = n == 0u ? v.at + aside : v.at, o.hit = hitOf(o.from, o.way, o.moment, v.s.width);
+        if (o.hit.far * o.hit.far >= dot(aside, aside)) break;
+    }
     count = crossedOn(table()->scene, g.frame->reach, o.from, o.way, o.moment, v.s.width, which, o.hit, all);
     return true;
 }
