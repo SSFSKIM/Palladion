@@ -116,7 +116,8 @@ struct MirrorFrame {
     float asks;        // csFirst takes the light of table()->of[0], another view's record of this moment's frame, where what that mirrors turns by no
                        // more than so many times the lobe from one of its places to the next; 0: there is none
     float cellLeast;   // and no smaller than so many times what places lie apart where they are seen
-    uint pad3, pad0, pad1, pad2;
+    float quiet;       // csEven leaves alone what is off by less than so much of itself
+    uint pad0, pad1, pad2;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -1371,9 +1372,13 @@ void csEven(uint3 id : SV_DispatchThreadID) {
     const uint count = piecesOf(own), first = firstOf(own);
     if (count == 0u) return;
     Says* from = says(g.pass);
-    bool sure = true;
-    for (uint c = 0u; c < count; ++c) sure = sure && from[first + c].off == kSure;
-    if (sure) {
+    // What is off by less than is seen needs no neighbours.
+    bool still = true;
+    for (uint c = 0u; c < count; ++c) {
+        const Says o = from[first + c];
+        still = still && (o.off == kSure || g.pass != 0u && unpackHalf2(o.off).x <= g.frame->quiet * greyOf(fromSharedExponent(o.light)));
+    }
+    if (still) {
         for (uint c = 0u; c < count; ++c) says(g.pass + 1u)[first + c] = from[first + c];
         return;
     }
@@ -1412,6 +1417,16 @@ void csEven(uint3 id : SV_DispatchThreadID) {
         off[c] = those[c] > 0.0 ? errors[c] / those[c] : max(squares[c] - mean * sum[c], 0.0) / max(some[c] - 1.0, 1.0);
         grey[c] = g.pass == 0u ? mean : greyOf(fromSharedExponent(from[first + c].light));
         sum[c] = squares[c] = 0.0;
+    }
+    still = true;
+    for (uint c = 0u; c < count; ++c) still = still && some[c] > 2.0 && off[c] <= g.frame->quiet * grey[c] * g.frame->quiet * grey[c];
+    if (still) {
+        for (uint c = 0u; c < count; ++c) {
+            Says o = from[first + c];
+            if (o.off != kSure) o.off = packHalf2(sqrt(off[c]), unpackHalf2(o.off).y);
+            says(g.pass + 1u)[first + c] = o;
+        }
+        return;
     }
     const float lobe = g.frame->turns * own.width, wide = v.perspective != 0.0 ? v.pixel * own.depth : v.pixel, chance = g.frame->chance * g.frame->chance;
     for (int i = 0; i < 25; ++i) {
