@@ -1922,6 +1922,7 @@ void VkBackend::writeSlot(uint32_t slot, VkDescriptorType type, VkImageView view
 // Without `m`: the driver's calls; tableM for the table, `m` for the image's first-use list.
 bool VkBackend::takeShare(const VkMemoryRequirements& req, uint32_t type, VkTex& t) {
     if (type == ~0u || req.size > TexBlock::kLargest) return false;
+    HeldMessages held(*this);  // raised after blocksM is let go
     std::lock_guard<std::mutex> l(blocksM);
     const auto from = [&](TexBlock& b) {
         for (auto it = b.gaps.begin(); b.type == type && it != b.gaps.end(); ++it) {
@@ -1944,8 +1945,8 @@ bool VkBackend::takeShare(const VkMemoryRequirements& req, uint32_t type, VkTex&
     mai.memoryTypeIndex = type;
     TexBlock made;
     made.type = type;
-    if (vkAllocateMemory(dev, &mai, nullptr, &made.memory) != VK_SUCCESS) return false;  // one of its own may still fit
     countDriver(DriverOp::Made, DriverClass::Memory);
+    if (vkAllocateMemory(dev, &mai, nullptr, &made.memory) != VK_SUCCESS) return false;  // one of its own may still fit
     return from(blocks.emplace_back(std::move(made)));
 }
 
@@ -1973,7 +1974,6 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
     countDriver(DriverOp::Made, DriverClass::Texture);
     if (ci.format == VK_FORMAT_UNDEFINED || vkCreateImage(dev, &ci, nullptr, &t.image) != VK_SUCCESS) return false;
     if (mem) {
-        vkBindImageMemory(dev, t.image, mem, offset);
         t.bound = mem;
     } else {
         VkMemoryRequirements req;
@@ -1990,7 +1990,12 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
             }
         }
         t.bound = t.block ? t.block->memory : t.own;
-        vkBindImageMemory(dev, t.image, t.bound, t.at);
+    }
+    if (const VkResult br = vkBindImageMemory(dev, t.image, t.bound, mem ? offset : t.at); br != VK_SUCCESS) {
+        if (br == VK_ERROR_DEVICE_LOST) lostOnError(br, 0, "binding a texture's memory failed");
+        noteRefusal(std::string("its memory (vkBindImageMemory returned ") + vkResultName(br) + ")", outOfMemory(br));
+        undoMade(t);
+        return false;
     }
     // The whole-image view the descriptors name, made only for a usage that has one: a view of an image whose usage
     // allows none (a copy-only texture) is invalid (VUID-VkImageViewCreateInfo-image-04441). Attachments have their
