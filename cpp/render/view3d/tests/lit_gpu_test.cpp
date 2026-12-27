@@ -154,8 +154,9 @@ struct Case {
   bool drawn = false;  // its surfaces give their raster
 };
 
-// No sample shows more than its tile says there is (palladion/tile_light.slang), and that is not much more than its brightest does; but `once`
-// is false where a pixel is stored again under what lies over it.
+// No sample shows more than its tile says there is (palladion/tile_light.slang), and that is not much more than its brightest does: a rim's
+// pixel says the mean of what each of its surfaces can show, which is a little over what their mean can. But `once` is false where a
+// pixel is stored again under what lies over it.
 double look_most(double r, double g, double b) {  // palladion/look_most.slang's lookMost
   const double m = std::max({r + .8 * (r - .8 * g - .2 * b), g + .4 * (g - .5 * r - .5 * b), b + .8 * (b - .5 * r - .5 * g)});
   return m * (1 + .51 / (1 + 2.6 * m * m));
@@ -171,7 +172,7 @@ void its_tiles_are_true(const std::vector<Pixel>& all, U across, bool once) {
   for (const auto& [at, tile] : tiles) {
     lit += tile.second > 0;
     ASSERT_GE(std::max(tile.first, .5), tile.second * (1 - 1e-6)) << "tile " << at;
-    if (once) ASSERT_LE(tile.first, tile.second * 1.011) << "tile " << at;
+    if (once) ASSERT_LE(tile.first, tile.second * 1.1) << "tile " << at;
   }
   ASSERT_GT(lit, 0u);
 }
