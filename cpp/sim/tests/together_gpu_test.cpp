@@ -332,6 +332,25 @@ TEST(Together, WhatNamesNoBodyIsRefused) {
   EXPECT_NO_THROW(plan(t)->given(1)) << "a story of one moment has no step to be asked about";
 }
 
+// A block stands on a table and on the edge of a cloth that is tied to its foot.
+TEST(Together, WhatIsTiedBetweenTwoThingsIsNotCrushed) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Together t;
+  t.cloth.mesh = testing::sheet(1, 1, .02), t.cloth.step = 1. / 60;
+  for (V& p : t.cloth.mesh.start) p = {p[0] + .04f, p[2] - .07f, p[0] > 1e-6f ? .004f : 0};
+  t.stiff.shapes = {box(.5f, .5f, .05f), box(.04f, .09f, .04f)};
+  t.stiff.bodies = {{0, 0, .5f, .2f, 0, {{0, 0, -.05f}}, {}}, {1, .5, .5f, .2f, 0, {{0, 0, .04f}}, {}}};
+  ClothPin foot;
+  foot.stiff = 1;
+  for (std::uint32_t v = 0; v < t.cloth.mesh.points; ++v)
+    if (const V& p = t.cloth.mesh.start[v]; p[2] == 0) foot.points.push_back(v), foot.at.push_back({p[0], p[1], -.04f});
+  ASSERT_EQ(foot.points.size(), 8u);
+  t.cloth.pins = {foot}, t.cloth.steps = t.stiff.steps = 20;
+  const auto at = all_of(*together_plan(t, [](std::uint32_t) { return calm(1); }, [](std::uint32_t) { return StiffGiven{}; }), *d);
+  for (int k = 0; k < 3; ++k) EXPECT_NEAR(at.back().bodies[1].at[k], (V{0, 0, .04f})[k], 5e-4) << "it stands";
+  for (const V& p : at.back().cloth) EXPECT_NEAR(p[2], .009, .011);
+}
+
 Together of_all_kinds() {
   Together t;
   t.cloth = lying(3, .02, .2f);
@@ -341,9 +360,10 @@ Together of_all_kinds() {
   for (int k = 0; k < 4; ++k) t.stiff.bodies.push_back({1, .3, .5f, .2f, 0, {{.02f, -.01f, .04f + .08f * float(k)}}, {}});
   t.stiff.bodies.resize(3);
   t.stiff.bodies.push_back({2, .1, .5f, .4f, 0, {{-.4f, .02f, .12f}}, {{3, 0, 1}, {}}});
-  ClothPin tie{{0, 1}, {}};
-  tie.stiff = 1, tie.at = {{-.04f, -.04f, .04f}, {-.02f, -.04f, .04f}}, tie.far = {.3f, 0};  // one on a rope and one held
-  t.cloth.pins = {tie};  // right between the two blocks
+  ClothPin tie{{300, 324}, {}};  // of its middle, a hand above the upper block: one on a rope and one held
+  tie.stiff = 2;
+  for (const std::uint32_t v : tie.points) tie.at.push_back({t.cloth.mesh.start[v][0] - .02f, t.cloth.mesh.start[v][1] + .01f, .08f});
+  tie.far = {.05f, 0}, t.cloth.pins = {tie};
   t.stiff.tries = 4;
   t.cloth.steps = t.stiff.steps = 20;
   return t;
@@ -356,6 +376,7 @@ TEST(Together, NoKernelReachesPastWhatItWasGiven) {
   Together t = of_all_kinds();
   t.cloth.steps = t.stiff.steps = 3, t.stiff.tries = 2, t.cloth.settle = 1;
   for (V& p : t.cloth.mesh.start) p[2] = .165f;
+  for (V& p : t.cloth.pins[0].at) p[2] = .045f;
   t.stiff.shapes[2].kind = StiffShape::Kind::Can, t.stiff.shapes[2].size = {.03f, .02f, 0};
   t.stiff.bodies[3].start.place[0] = -.12f;
   const auto plan = together_plan(t, [](std::uint32_t) { return calm(1); }, [](std::uint32_t) { return StiffGiven{}; });
@@ -363,21 +384,30 @@ TEST(Together, NoKernelReachesPastWhatItWasGiven) {
 }
 TEST(Together, ItDoesNotShowWhenItsListsGotMoreRoom) {
   PLD_GPU_OPEN(d, gpu::testkit::options());
-  std::vector<Bytes> plenty;
-  for (const std::uint32_t room : {0u, 1u}) {
-    Together t = of_all_kinds();
-    t.stiff.room = room, t.cloth.steps = t.stiff.steps = 4;
-    const auto plan = together_plan(t, [](std::uint32_t) { return calm(1); }, [](std::uint32_t) { return StiffGiven{}; });
-    const auto solver = plan->solver(d.get());
-    solver->begin();
-    std::uint32_t again = 0;
-    for (std::uint32_t n = 1; n <= plan->moments(); ++n) {
-      ASSERT_TRUE(solver->step(plan->given(n), {}));
-      again += solver->measures().again;
-      if (room) EXPECT_TRUE(solver->keep() == plenty[n - 1]) << "step " << n;
-      else plenty.push_back(solver->keep());
+  for (const std::uint32_t tries : {4u, 0u}) {  // the bodies ask for it while they are tried by themselves, or in the story
+    std::vector<Bytes> plenty;
+    std::uint32_t had = 0;
+    for (const std::uint32_t room : {0u, 1u}) {
+      Together t = of_all_kinds();
+      t.stiff.room = room, t.stiff.tries = tries, t.cloth.steps = t.stiff.steps = 4;
+      const auto plan = together_plan(t, [](std::uint32_t) { return calm(1); }, [](std::uint32_t) { return StiffGiven{}; });
+      const auto solver = plan->solver(d.get());
+      solver->begin();
+      std::uint32_t again = 0;
+      for (std::uint32_t n = 1; n <= plan->moments(); ++n) {
+        ASSERT_TRUE(solver->step(plan->given(n), {}));
+        again += solver->measures().again;
+        if (room) EXPECT_TRUE(solver->keep() == plenty[n - 1]) << "step " << n;
+        else plenty.push_back(solver->keep());
+      }
+      if (room && !tries) EXPECT_GT(again, had) << "its lists ran over";
+      had = again;
+      if (room) {
+        const auto small = plan->solver(d.get());
+        small->restore(plenty.back());
+        EXPECT_TRUE(small->keep() == plenty.back()) << "a state for which it has no room yet";
+      }
     }
-    std::printf("room for %u: %u times again\n", room, again);
   }
   EXPECT_EQ(d->errorCount(), 0u);
 }

@@ -39,7 +39,10 @@ class Partner : public Solver {
     bool again = false;    // more is to be looked for, and it knows for what
     bool good() const { return !longer && !shorter && !finer && !again; }
   };
-  virtual Verdict told() = 0;   // of the step that was gone. Throws where there is no state any more
+  /// Of the step that was gone. Throws where there is no state any more; but not if the step is to be begun anew in any case (`anew`).
+  virtual Verdict told(bool anew) = 0;
+  /// Whether its lists have to be longer before such a state is brought in; from then on they are.
+  virtual bool longer_for(std::span<const std::uint8_t> kept) = 0;
   virtual void lengthen() = 0;  // the lists that ran over
   virtual std::uint32_t small() const = 0;  // small steps in the step that comes, at least
   virtual void went() = 0;      // the step is done

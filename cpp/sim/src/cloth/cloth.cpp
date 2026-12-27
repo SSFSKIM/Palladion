@@ -402,7 +402,7 @@ class ClothSolver final : public ClothPartner {
     bend();
     card_->fill(o_.count + 4, 12, 0), card_->fill(o_.count + 44, 16, 0);
   }
-  Verdict told() override {
+  Verdict told(bool anew) override {
     push(k_.far, {}, {points_ / 64});
     const std::array<std::uint32_t, 16> count = counts();
     over_pairs_ = count[1] > most_pairs_ ? count[1] : 0, over_hits_ = count[2] > most_hits_ ? count[2] : 0;
@@ -410,7 +410,7 @@ class ClothSolver final : public ClothPartner {
     measures_.fastest = std::sqrt(std::bit_cast<float>(count[12])), measures_.touching = count[7];
     Verdict v;
     v.longer = over_pairs_ || over_hits_, v.shorter = count[3] != 0 && subs_ > 1;
-    if (v.good() && (count[14] || !(measures_.fastest < kFastest)))
+    if (v.good() && !anew && (count[14] || !(measures_.fastest < kFastest)))
       throw std::runtime_error("the cloth blew up: " + (count[14] ? std::to_string(count[14]) + " of its points are no numbers" : "a point goes " + std::to_string(int(measures_.fastest)) + " m/s"));
     if (!v.good()) ++measures_.again;
     return v;
@@ -488,7 +488,7 @@ class ClothSolver final : public ClothPartner {
         card_->finish();
         return false;
       }
-      const Verdict v = told();
+      const Verdict v = told(false);
       if (v.good()) break;
       card_->load(), undo(false);
       if (v.shorter && !v.longer) halved();
@@ -555,6 +555,14 @@ class ClothSolver final : public ClothPartner {
     return out;
   }
 
+  bool longer_for(std::span<const std::uint8_t> kept) override {
+    Kept head{};
+    if (kept.size() < sizeof head) return false;
+    std::memcpy(&head, kept.data(), sizeof head);
+    if (head.touching <= most_hits_ || head.touching > kAnyHits) return false;  // what isn't its state is refused by restore
+    most_hits_ = most_of(head.touching + head.touching / 2ull, kAnyHits);
+    return true;
+  }
   void restore(std::span<const std::uint8_t> kept) override {
     Kept head{};
     std::uint64_t whole = 24ull * points_;
@@ -563,7 +571,7 @@ class ClothSolver final : public ClothPartner {
     std::memcpy(&head, kept.data(), sizeof head);
     if (std::memcmp(head.magic, kMagic, sizeof kMagic) != 0 || head.points != n_ || kept.size() != sizeof head + whole + 28ull * head.touching) throw std::runtime_error("no state of this cloth");
     if (head.touching > kAnyHits) throw std::runtime_error("no state of this cloth");
-    if (head.touching > most_hits_) most_hits_ = most_of(head.touching + head.touching / 2ull, kAnyHits), make_room();
+    if (longer_for(kept)) make_room();
     course_ = head.course, at_ = head.at;
     pace(course_.periods);
     clear();

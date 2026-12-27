@@ -148,8 +148,11 @@ class TogetherSolver final : public Solver {
     std::memcpy(&head, kept.data(), sizeof head);
     if (std::memcmp(head.magic, kMagic, sizeof kMagic) != 0 || kept.size() - sizeof head != head.cloth + head.stiff || head.cloth > kept.size()) throw std::runtime_error("no state of this cloth and these bodies");
     at_ = head.at;
-    on_stiff().restore(kept.subspan(sizeof head + head.cloth));
-    on_cloth().restore(kept.subspan(sizeof head, head.cloth));
+    const auto cloth = kept.subspan(sizeof head, head.cloth), stiff = kept.subspan(sizeof head + head.cloth);
+    const bool a = cloth_->longer_for(cloth), b = stiff_->longer_for(stiff);
+    if (a || b) make_card();  // at once for both: what lies on the card now is no state of either
+    on_stiff().restore(stiff);
+    on_cloth().restore(cloth);
   }
   Measures measures() const override { return measuring_ ? measuring_->measures() : measures_; }
 
@@ -226,7 +229,8 @@ class TogetherSolver final : public Solver {
         card_->finish();
         return false;
       }
-      const Partner::Verdict b = on_stiff().told(), a = b.good() ? on_cloth().told() : Partner::Verdict{};
+      // Both are asked: where a list ran over, nothing else that came of the step counts.
+      const Partner::Verdict b = on_stiff().told(false), a = on_cloth().told(!b.good());
       if (a.good() && b.good()) break;
       const bool longer = a.longer || b.longer;
       undo(longer);

@@ -23,7 +23,7 @@ void pulls(uint o, float3 arm, float3 f, float swing) {
     if (G.waits != 0 || !freeOf(G.stiff, o)) return;
     const Body b = G.stiff.body[o];
     const float3 l = twistOf(o, arm, f);
-    swings(o, arm, normalize(f + 1e-30), swing);
+    swings(o, arm, f / max(length(f), 1e-20), swing);
     giveBody(o, f * b.im, l * of(b.ii) * (G.stiff.shapes[b.shape].reach * b.size));
 }
 void moved<let Both : bool>(uint3 gid, uint l) {

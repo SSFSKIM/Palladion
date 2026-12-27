@@ -272,7 +272,7 @@ class StiffSolver final : public StiffPartner {
   StiffSolver(const Fixed& f, gpu::Device& d, double straight = 0, std::function<void()> grow = {}) : straight_(straight), grow_(std::move(grow)), f_(f), d_(d), k_(kernels_on(d)), n_(std::uint32_t(f.start.size())), groups_((n_ + 63) / 64), h_(f.stiff.step) {
     if (!grow_) constant_ = resident(d, f.constant, "the bodies' shapes");
     periods_ = f.periods, subs_ = kSmall;
-    most_pairs_ = std::max(1024u, 16 * n_), most_hits_ = f.stiff.room ? std::clamp(f.stiff.room, 64u, kAnyHits) : std::max(16384u, 192 * n_);
+    most_pairs_ = std::max(1024u, 16 * n_), most_hits_ = f.stiff.room ? std::clamp(f.stiff.room, 8u, kAnyHits) : std::max(16384u, 192 * n_);
     if (!grow_) make_room();
   }
   ~StiffSolver() override {
@@ -326,11 +326,11 @@ class StiffSolver final : public StiffPartner {
     card_->flush();  // the record that is written with what follows has this step's numbers
     card_->fill(o_.count + 4 * kHard, 12, ~0u), card_->fill(o_.count + 4 * kDone, 4, 0), card_->fill(o_.count + 4 * kSwing, 12, 0), card_->fill(o_.count + 4 * kWrong, 12, 0), card_->fill(o_.count + 4 * kBent, 4, 0);
   }
-  Verdict told() override {
+  Verdict told(bool anew) override {
     const std::array<std::uint32_t, kCounts> count = counts();
     if (count[kTable]) throw std::runtime_error("the table of the bodies' touches was too small");
     // A step that was too long is taken back, whatever came of it.
-    if (count[kWrong] && (count[kHard] == ~0u || course_.level >= kFinest)) throw std::runtime_error("the bodies blew up: " + std::to_string(count[kWrong]) + " of them are no numbers");
+    if (count[kWrong] && !anew && (count[kHard] == ~0u || course_.level >= kFinest)) throw std::runtime_error("the bodies blew up: " + std::to_string(count[kWrong]) + " of them are no numbers");
     done_ = count[kDone];
     measures_.touching = count[kNear], measures_.fastest = std::bit_cast<float>(count[kFast]), course_.awake = count[kAwake];
     measures_.shortest = h_ / periods_ / subs_;
@@ -411,7 +411,7 @@ class StiffSolver final : public StiffPartner {
           card_->finish();
           return false;
         }
-        const Verdict v = told();
+        const Verdict v = told(false);
         done += done_, turn_ = from ^ (done_ & 1);
         if (v.longer) {  // a list that ran over is made longer, and the step begun again
           undone(), course_ = before_;
@@ -486,6 +486,14 @@ class StiffSolver final : public StiffPartner {
     return out;
   }
 
+  bool longer_for(std::span<const std::uint8_t> kept) override {
+    Kept head{};
+    if (kept.size() < sizeof head) return false;
+    std::memcpy(&head, kept.data(), sizeof head);
+    if (head.touches <= most_hits_ || head.touches > kAnyHits) return false;
+    most_hits_ = std::min(head.touches + head.touches / 2, kAnyHits);
+    return true;
+  }
   void restore(std::span<const std::uint8_t> kept) override {
     Kept head{};
     if (kept.size() < sizeof head) throw std::runtime_error("no state of these bodies");
@@ -497,7 +505,7 @@ class StiffSolver final : public StiffPartner {
     std::memcpy(now.data(), kept.data() + sizeof head, sizeof(Motion) * n_);
     stood_.resize(n_), std::memcpy(stood_.data(), kept.data() + sizeof head + sizeof(Motion) * n_, sizeof(Stood) * n_);
     if (head.touches) std::memcpy(touches.data(), kept.data() + sizeof head + (sizeof(Motion) + sizeof(Stood)) * n_, sizeof(Touch) * touches.size());
-    if (head.touches > most_hits_) most_hits_ = std::min(head.touches + head.touches / 2, kAnyHits), make_room();
+    if (longer_for(kept)) make_room();
     course_ = head.course, at_ = head.at, told_.resize(std::size_t(kNumbers) * n_ * head.told);
     if (head.told) std::memcpy(told_.data(), kept.data() + kept.size() - 4 * told_.size(), 4 * told_.size());
     bring(now, touches);

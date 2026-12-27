@@ -276,15 +276,11 @@ float3 skin(uint v) {  // which way it faces at a point, of a body
 /// so the push hangs on nothing but how near the two are and how fast they part, never on how many push or how long a step is: whatever a body is given
 /// by that comes out of nothing. It grows without end as they come together, and carries any load. And the points of the cloth give way to it as far
 /// as they would by the step's end (`eases`), not as they do at its beginning: one that is held between a cup and a table swings a hundred times in a step.
-void between(uint4 id, float4 c, float3 n, float dist, float3 v[4], float4 w, inout float3 rub, uint o, float3 q) {
+void between(uint4 id, float4 c, float3 n, float dist, float3 v[4], float4 w, inout float3 rub, uint o, float3 q, float bare) {
     const bool body = o != ~0u, free = body && G.waits == 0 && freeOf(G.stiff, o);
-    float iw = 0, yields = 0, mu = G.mu, own = 0, tied = 0;
-    for (int j = 0; j < 4; j++) {
-        if (id[j] >= G.cloth) continue;
-        iw += c[j] * c[j] * (w[j] > 0 ? w[j] : 1 / G.mass);  // one that is held bears as the others do
-        own += abs(c[j]);
-        if (w[j] <= 0 && G.tied[id[j]] != 0) tied += abs(c[j]);
-    }
+    float iw = 0, yields = 0, mu = G.mu;
+    for (int j = 0; j < 4; j++)
+        if (id[j] < G.cloth) iw += c[j] * c[j] * (w[j] > 0 ? w[j] : 1 / G.mass);  // one that is held bears as the others do
     float3 arm = 0;
     Body b;
     if (body) {
@@ -297,14 +293,7 @@ void between(uint4 id, float4 c, float3 n, float dist, float3 v[4], float4 w, in
         }
     }
     const bool fixed = body || id.x >= G.cloth || id.w >= G.cloth;
-    // Where it is tied to a body it lies on that one's skin, or right between that and the next, which touch each other by themselves: there it is no more
-    // than a mark on the body, and is pushed the less the nearer it is to that.
-    const float share = fixed ? 1 - tied / max(own, 1e-9) : 1;
-    if (share <= 0) {
-        rub = 0;
-        return;
-    }
-    const float h = G.dt, gap = G.gap, A = share * G.hard / (G.beat * G.beat) / (iw + yields);
+    const float h = G.dt, gap = G.gap, A = bare * G.hard / (G.beat * G.beat) / (iw + yields);
     const float3 rv = v[0] * c.x + v[1] * c.y + v[2] * c.z + v[3] * c.w;
     const float vn = dot(rv, n), near = clamp(.25 * gap / max(dist, 1e-5 * gap), 1, dist > 0 ? 1e4 : 6);
     const float3 vt = rv - vn * n;
@@ -412,7 +401,23 @@ void touched<let Both : bool>(uint2 id2) {
         n = d / dist;
     }
     const bool body = id.x >= G.cloth || id.w >= G.cloth, across = within && !aligned && nn > 1e-24, lost = body && across && dist < 0;
-    const float room = lost ? .1 * G.gap : across ? min(abs(dist), length(d)) : length(d);
+    // Where a cloth is tied to a body it lies on that one's skin, or right between that and the next, which touch each other by themselves: there it is no
+    // more than a mark on the body. The nearer a place is to that the less it is pushed, and the less its other points move it as they go.
+    float bare = 1;  // the part of it that is tied to none
+    if (Both && body) {
+        float own = 0, tied = 0;
+        for (int j = 0; j < 4; j++) {
+            if (id[j] >= G.cloth) continue;
+            own += abs(c[j]);
+            if (w[j] <= 0 && G.tied[id[j]] != 0) tied += abs(c[j]);
+        }
+        bare = 1 - tied / max(own, 1e-9);
+        if (bare <= 1e-3) {
+            if (any(of(k.rub) != 0)) L[i].rub = to(0);
+            return;
+        }
+    }
+    const float room = (lost ? .1 * G.gap : across ? min(abs(dist), length(d)) : length(d)) / bare;
     if (room < 2 * G.gap) {
         const bool a = id.x >= G.cloth, b = id.w >= G.cloth;
         const uint r = uint(room / (G.gap * 1e-6)) + 8, kind = a || b ? 0 : 1;  // nothing is ever held for good
@@ -455,7 +460,7 @@ void touched<let Both : bool>(uint2 id2) {
         if (stiff != ~0u)
             for (int j = 0; j < 4; j++)
                 if (id[j] >= G.cloth) at += abs(c[j]) * arms[j];
-        between(id, c, n, dist, v, w, rub, stiff, at);
+        between(id, c, n, dist, v, w, rub, stiff, at, bare);
         L[i].rub = to(rub);
         return;
     }
