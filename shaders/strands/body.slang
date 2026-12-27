@@ -174,6 +174,21 @@ StrandSeen seenAs(Strand s, float sine, float tips, float4 more) {
     return o;
 }
 
+// The lobe along a strand, its middle's sine and its variance (strandAlong's), that light has whose sines to the strand have this mean and mean square: of a lobe of the
+// variance v they are A m and a + m m (1 - 3 a), with a = v A, A = coth(1 / v) - v, and A A within .004 of (1 - 3 a) (1 + a + 3 a a).
+struct Lobe { float middle, wide; };
+Lobe lobeOf(float mean, float square) {
+    const float m2 = min(mean * mean, 1.0);
+    float a = clamp(square - m2, 0.0, 0.3333);
+    [ForceUnroll] for (uint k = 0; k < 4u; ++k) {
+        const float f = 1.0 + a + 3.0 * a * a;
+        a = clamp(a - (a + m2 / f - square) / max(1.0 - m2 * (1.0 + 6.0 * a) / (f * f), 0.15), 0.0, 0.3333);
+    }
+    const float r = rsqrt(max((1.0 - 3.0 * a) * (1.0 + a + 3.0 * a * a), 1e-4));
+    const Lobe o = { clamp(mean * r, -1.0, 1.0), a * r };
+    return o;
+}
+
 float3x3 axesOf(float3 n) {  // the third of them n
     const float s = n.z >= 0.0 ? 1.0 : -1.0, a = -1.0 / (s + n.z), b = n.x * n.y * a;
     return float3x3(float3(1.0 + s * n.x * n.x * a, s * b, -s * n.x), float3(b, s + n.y * n.y * a, -n.y), n);

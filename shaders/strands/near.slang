@@ -10,9 +10,10 @@ struct Push {
     Rows rows;
     BodyHead* head;
     uint* bins;                   // [bin] how many; then where they begin; once filed, where they end
-    [MayBeNull] uint* entries;    // pieces, bin after bin
+    [MayBeNull] Filed* entries;   // pieces, bin after bin
     [MayBeNull] PointNear* near;
     [MayBeNull] uint* counts;     // Counts
+    [MayBeNull] uint* order;      // the points, cell after cell; `bins` are the cells then
     uint first, pad;
     DescriptorHandle<Texture2D<float4>> cells;
     DescriptorHandle<SamplerState> smooth;
@@ -35,13 +36,23 @@ Piece pieceOf(BodyHead h, uint a) {
 interface IBin { [mutating] void take(uint bin); };
 struct Counting : IBin { [mutating] void take(uint bin) { InterlockedAdd(g.bins[bin], 1u); } };
 struct Filing : IBin {
-    uint piece;
+    Filed piece;
     [mutating] void take(uint bin) {
         uint at;
         InterlockedAdd(g.bins[bin], 1u, at);
         if (at < g.ask->entries) g.entries[at] = piece;
     }
 };
+static const float kPlaces = 2097151.0 / float(kBins);  // of one of a piece's ends to a bin
+Filed filed(Piece p, uint row) {
+    const uint3 a = uint3(round(clamp(p.a.xyz, 0.0, float(kBins)) * kPlaces)), b = uint3(round(clamp(p.b.xyz, 0.0, float(kBins)) * kPlaces));
+    // As thick as rounding its ends may take it away, too.
+    const uint thick = uint(clamp(ceil((log2(max(p.a.w, p.b.w) + 2.0 / kPlaces) + 12.0) * 64.0), 0.0, 1023.0));
+    const Filed o = { a.x | a.y << 21, a.y >> 11 | a.z << 10 | b.x << 31, b.x >> 1 | b.y << 20, b.y >> 12 | b.z << 9, row | thick << 22 };
+    return o;
+}
+float3 firstEnd(Filed f) { return float3(uint3(f.a & 0x1fffffu, f.a >> 21 | (f.b & 0x3ffu) << 11, f.b >> 10 & 0x1fffffu)) * (1.0 / kPlaces); }
+float3 lastEnd(Filed f) { return float3(uint3(f.b >> 31 | (f.c & 0xfffffu) << 1, f.c >> 20 | (f.d & 0x1ffu) << 12, f.d >> 9 & 0x1fffffu)) * (1.0 / kPlaces); }
 void across<T : IBin>(Piece p, inout T to) {
     const float3 u = p.b.xyz - p.a.xyz, size = abs(u);
     const uint k = size.x >= size.y && size.x >= size.z ? 0u : size.y >= size.z ? 1u : 2u, m = (k + 1u) % 3u, n = (k + 2u) % 3u;
@@ -79,10 +90,22 @@ void csFile(uint3 t : SV_DispatchThreadID) {
     if (i >= g.ask->strands * (g.ask->each - 1u) || ((Counts*)g.counts)->entries > g.ask->entries) return;
     const uint row = pieceAt(i);
     const Piece p = pieceOf(*g.head, row);
-    Filing to = { row };
+    Filing to = { filed(p, row) };
     if (p.there) across(p, to);
 }
 
+// The same by the piece as the rows have it.
+bool met(BodyHead h, uint row, float3 o, float3 d, float most) {
+    const float by = 2.0 / h.cell;
+    const float3 a = (threeOf(g.rows.places, row) - h.from) * by - o, u = (threeOf(g.rows.places, row + 1u) - h.from) * by - o - a;
+    const float uu = dot(u, u), ud = dot(u, d), au = dot(a, u), ad = dot(a, d), det = uu - ud * ud;
+    if (det <= 1e-7 * uu) return false;
+    const float share = (ud * ad - au) / det, s = share * ud + ad;
+    if (share < 0.0 || share >= 1.0 || s <= 0.0 || s >= most) return false;
+    const float3 off = a + u * share - d * s;
+    const float r = 0.5 * by * lerp(widthOf(g.rows, g.ask, row), widthOf(g.rows, g.ask, row + 1u), share);
+    return dot(off, off) < r * r;
+}
 // Whether a ray of `most` bins meets a piece that is none of its own strand's about it.
 bool meets(BodyHead h, uint own, float3 o, float3 d, float most) {
     int3 bin = clamp(int3(floor(o)), 0, int(kBins) - 1);
@@ -93,17 +116,17 @@ bool meets(BodyHead h, uint own, float3 o, float3 d, float most) {
         const uint b = binOf(uint3(bin)), end = min(g.bins[b], g.ask->entries);
         uint i = b != 0u ? g.bins[b - 1u] : 0u;
         [loop] for (uint n = 0; n < 4096u && i < end; ++n, ++i) {
-            const uint row = g.entries[i];
+            const Filed f = g.entries[i];
+            const uint row = f.e & 0x3fffffu;
             if (row + 1u >= own && row <= own + 1u) continue;
-            const float by = 2.0 / h.cell;
-            const float3 a = (threeOf(g.rows.places, row) - h.from) * by - o, u = (threeOf(g.rows.places, row + 1u) - h.from) * by - o - a;
+            const float3 a = firstEnd(f) - o, u = lastEnd(f) - o - a;
             const float uu = dot(u, u), ud = dot(u, d), au = dot(a, u), ad = dot(a, d), det = uu - ud * ud;
             if (det <= 1e-7 * uu) continue;
             const float share = (ud * ad - au) / det, s = share * ud + ad;
-            if (share < 0.0 || share >= 1.0 || s <= 0.0 || s >= most) continue;
+            if (share < -0.001 || share > 1.001 || s <= -0.01 || s >= most + 0.01) continue;
             const float3 off = a + u * share - d * s;
-            const float r = 0.5 * by * lerp(widthOf(g.rows, g.ask, row), widthOf(g.rows, g.ask, row + 1u), share);
-            if (dot(off, off) < r * r) return true;
+            const float r = exp2(float(f.e >> 22) * (1.0 / 64.0) - 12.0);
+            if (dot(off, off) < r * r && met(h, row, o, d, most)) return true;
         }
         const float far = min(next.x, min(next.y, next.z));
         if (far >= most) return false;
@@ -113,6 +136,29 @@ bool meets(BodyHead h, uint own, float3 o, float3 d, float most) {
         if (any(bin < 0) || any(bin >= int(kBins))) return false;
     }
     return false;
+}
+
+// The points by the cell that they lie in, so that what threads side by side read lies side by side.
+uint cellOfPoint(uint row) {
+    float3 p;
+    if (!placed(g.rows, row, p)) return 0u;
+    const uint3 c = uint3(clamp((p - g.head->from) / g.head->cell, 0.0, float(kGrid) - 0.5));
+    return c.x + kGrid * (c.y + kGrid * c.z);
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csSeats(uint3 t : SV_DispatchThreadID) {
+    const uint i = t.x + g.first;
+    if (i < g.ask->strands * g.ask->each) InterlockedAdd(g.bins[cellOfPoint(i)], 1u);
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csSeat(uint3 t : SV_DispatchThreadID) {
+    const uint i = t.x + g.first;
+    if (i >= g.ask->strands * g.ask->each) return;
+    uint at;
+    InterlockedAdd(g.bins[cellOfPoint(i)], 1u, at);
+    g.order[at] = i;
 }
 
 static const uint kRays = 64u;
@@ -150,8 +196,9 @@ float4 fitted(float3 ways[kRays], float lets[kRays]) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csNear(uint3 t : SV_DispatchThreadID) {
-    const uint i = t.x + g.first, each = g.ask->each;
-    if (i >= g.ask->strands * each || ((Counts*)g.counts)->entries > g.ask->entries) return;
+    const uint n = t.x + g.first, each = g.ask->each;
+    if (n >= g.ask->strands * each || ((Counts*)g.counts)->entries > g.ask->entries) return;
+    const uint i = g.order[n];
     const uint k = i % each, root = i - k, own = root + min(k, each - 2u);
     float3 here, beside;
     PointNear o = { packNear(float4(0, 0, 0, -8)), packNear(float4(0, 0, 0, -8)), 0xffffffffu };

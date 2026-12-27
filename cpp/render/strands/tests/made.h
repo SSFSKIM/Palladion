@@ -47,7 +47,7 @@ struct Body {
   std::vector<std::byte> look;
   std::uint64_t room_entries = 0;
 };
-struct Time { std::string name; double ms; };
+struct Time { std::string name; double ms; };  // under 0: not known
 
 inline float half(std::uint16_t h) {
   const int e = h >> 10 & 31, m = h & 1023;
@@ -120,6 +120,7 @@ struct World {
   std::shared_ptr<const rows::Package> package;
   std::vector<Time> times;  // of the last try, by pass, where `timed`
   bool timed = false;
+  double whole = 0;  // ms, all of it on the card, where `timed`
   U tries = 0;
 
   /// What the device counted as errors.
@@ -129,7 +130,10 @@ struct World {
     return all;
   }
   bool open(std::string* why) {
-    dev = tk::open(tk::options(), why);
+    gpu::DeviceOptions o = tk::options();
+    o.submissionTiming = timed;
+    if (timed) o.validation = false;
+    dev = tk::open(o, why);
     return bool(dev);
   }
 
@@ -245,18 +249,25 @@ struct World {
       take(BodyList, out.list), take(BodyNear, out.near), take(BodyAnswers, out.answers), take(BodyLook, out.look), take(BodyCells, out.cells);
     });
     gpu::Serial last = 0;
+    std::vector<gpu::Serial> serials;
     for (U s = 0; s < u.graph.segments.size(); ++s) {
       const gpu::SegmentRef seg{rec, s};
       last = dev->submit({&seg, 1});
+      serials.push_back(last);
       ASSERT_NE(last, 0u) << rec->refusal() << said();
     }
     const gpu::Completion done = dev->wait(last);
     ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what << said();
+    whole = 0;
+    if (timed)
+      for (const gpu::Serial n : serials)
+        if (const gpu::Completion one = dev->wait(n); one.gpuEndNs > one.gpuStartNs) whole += double(one.gpuEndNs - one.gpuStartNs) * 1e-6;
     dev->wait(dev->mark());
     if (timed && !more) read_times(u, *rec);
     a.frame->release();
     dev->reclaim();
   }
+  /// A list of commands has only so many timestamps, so of the passes that come again and again some have none.
   void read_times(const graph::Unit& unit, gpu::Recording& rec) {
     std::optional<U> open;
     std::string name;
@@ -267,8 +278,8 @@ struct World {
         open = p;
       } else {
         const auto from = rec.timestamp(*open), to = rec.timestamp(p);
-        ASSERT_TRUE(from && to && *from != gpu::kTimestampNotYet && *to != gpu::kTimestampNotYet && *from <= *to);
-        times.push_back({name, double(*to - *from) * 1e-6});
+        const bool read = from && to && *from != gpu::kTimestampNotYet && *to != gpu::kTimestampNotYet;
+        times.push_back({name, read ? double(*to - *from) * 1e-6 : -1});
         open.reset();
       }
     }

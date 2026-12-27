@@ -25,8 +25,8 @@ int main(int argc, char** argv) {
   if (!in) return std::fprintf(stderr, "%s has less than it says\n", argv[1]), 2;
   World w;
   std::string why;
-  if (!w.open(&why)) return std::fprintf(stderr, "no device: %s\n", why.c_str()), 1;
   w.timed = true;
+  if (!w.open(&why)) return std::fprintf(stderr, "no device: %s\n", why.c_str()), 1;
   std::vector<std::array<double, 3>> was;
   for (int k = 2; k <= std::max(argc - 1, 2); ++k) {
     U r[3]{};
@@ -34,13 +34,17 @@ int main(int argc, char** argv) {
     Body b;
     w.make(s, b, r[0] | r[1] << 8 | r[2] << 16);
     if (::testing::Test::HasFailure()) return 1;
-    std::map<std::string, std::pair<double, int>> by;
-    double all = 0;
-    for (const Time& t : w.times) by[t.name].first += t.ms, ++by[t.name].second, all += t.ms;
-    std::printf("%s: rounds %u,%u,%u: %.1f ms, %u active cells, a cell %.5f, tries %u; answers %.1f MB, near %.1f MB\n", argv[1], r[0], r[1], r[2], all, b.head.active, double(b.head.cell), w.tries, double(b.answers.size() * 12) / 1e6,
-                double(b.near.size() * 16) / 1e6);
+    struct By { double ms = 0; int read = 0, all = 0; };
+    std::map<std::string, By> by;
+    for (const Time& t : w.times) {
+      By& x = by[t.name];
+      ++x.all;
+      if (t.ms >= 0) x.ms += t.ms, ++x.read;
+    }
+    std::printf("%s: rounds %u,%u,%u: %.1f ms on the card, %u active cells, a cell %.5f, tries %u; answers %.1f MB, near %.1f MB\n", argv[1], r[0], r[1], r[2], w.whole, b.head.active, double(b.head.cell), w.tries,
+                double(b.answers.size() * 12) / 1e6, double(b.near.size() * 16) / 1e6);
     for (const auto& [name, t] : by)
-      if (t.first > .002 * all) std::printf("  %-44s %8.2f ms, %3d times\n", name.c_str(), t.first, t.second);
+      if (const double all = t.read ? t.ms / t.read * t.all : 0; all > .002 * w.whole) std::printf("  %-50s %8.2f ms, %3d times %.3f\n", name.c_str(), all, t.all, all / t.all);
     // The light at each cell: of an even light, and of each way alone.
     std::vector<std::array<double, 3>> now;
     constexpr U kWays = palladion::render::strands::abi::kWays;

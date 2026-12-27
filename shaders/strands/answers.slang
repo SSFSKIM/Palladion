@@ -85,9 +85,10 @@ float3 sentBack(BodyOf b, Strand look, Cell y, float3 colour, float3 tips, float
     const Parts4 own = partsOf(row, loss, dot(side, to - ty * sl) * rsqrt(max(1.0 - sl * sl, 1e-3)), 1.0);
     const float4 m = strandAlong(seenAs(look, sv, leans, stray * dot(off, off) / max(cv * cv, 0.05)), sl);
     float3 sends = (own.of[0] * m[0] + own.of[1] * m[1] + own.of[2] * m[2] + own.of[3] * m[3]) * h.light.w;
-    const float mean = clamp(dot(h.ways.xyz, ty), -0.98, 0.98), spread = clamp(h.ways.w - mean * mean, 0.0, 0.3333);
+    const float mean = dot(h.ways.xyz, ty);
+    const Lobe lobe = lobeOf(mean, h.ways.w);
     const Parts4 held = partsOf(row, loss, side, (h.ways.xyz - ty * mean) * rsqrt(max(1.0 - h.ways.w, 0.05)));
-    const float4 n = strandAlong(seenAs(look, sv, leans, uncut(spread) + stray), mean);
+    const float4 n = strandAlong(seenAs(look, sv, leans, lobe.wide + stray), lobe.middle);
     sends += (held.of[0] * n[0] + held.of[1] * n[1] + held.of[2] * n[2] + held.of[3] * n[3]) * h.light.rgb;
     return sends / (2.0 * kStrandPi);
 }
