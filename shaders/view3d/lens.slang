@@ -19,6 +19,9 @@
 //   csFocus           what is in focus or nearly so
 //   csTogether        all of them in one, as a stored view
 //
+// Where the frame has something in its air (lens_air.slang, which has the entries that ask it) the view shows its things as they are, and the air is laid
+// before each of them here: by each place for what it meets, along its own line and at its own moment, and by csAirOf for what is in focus.
+//
 // A pixel asks few places, and those of 4 x 4 pixels together are an even set (Lens's `where`): what is soft is the mean of the
 // pixels about, which has all of them. That mean makes a disc wider, so the places are spread over one that is smaller by as much (lensOf).
 // What is in focus has discs of a few pixels at most, too small for such a mean, and a pixel's own places are too few for a thin
@@ -33,6 +36,12 @@
 #include "surfaces.slang"
 #include "edge_surfaces.slang"
 #include "../regions/gap_words.slang"
+
+#ifdef LENS_AIR  // of the kernels only those that ask the air
+#define KERNEL
+#else
+#define KERNEL [shader("compute")]
+#endif
 
 static const uint kTile = 16u, kLevels = 7u;
 static const uint kOwn = 8u, kFew = 24u;       // poses: of a tile's own, and of those that come to it,
@@ -116,7 +125,8 @@ struct State { uint reach, open, pad[2]; uint groups[3], left; };  // and after 
     DescriptorHandle<FLOAT4> mirrored; DescriptorHandle<UINT4> place; DescriptorHandle<UINT> whose; DescriptorHandle<UINT4> panePlace; DescriptorHandle<UINT> paneWhose; \
     DescriptorHandle<FLOAT4> apart, glow, over; \
     DescriptorHandle<FLOAT4> tint, turn0, turn1, paneTint, paneTurn0, paneTurn1; DescriptorHandle<FLOAT2> when, paneWhen, motion; \
-    DescriptorHandle<SamplerState> between; }
+    DescriptorHandle<SamplerState> between; \
+    uint64_t air, bodies; DescriptorHandle<FLOAT4> airOne0, airOne1, air0, air1; }
 // `rest`: engine.surfaces' records of the view; `store`: of its light, four samples each; k2 to light2: of what lies behind its nearest
 // surfaces, where that is there; `first`: the picture's tiles before their neighbours were asked, and `tiles` then; `queue`:
 // tile_list.slang's; `ways`: of what bends, a pixel of the view each, then the same of what is transparent; near to bounds: the view as csTake and csLess leave it, every level in one texture (levelAt); near0 to none0:
@@ -124,7 +134,8 @@ struct State { uint reach, open, pad[2]; uint groups[3], left; };  // and after 
 // before the view, a layer of its own (engine.shutter.glass); glass to wholeS are what that node has made, and pane to paneBounds and paneOwn to
 // paneFirst the same of it as near, discs, sets, bounds, own, come and first of what is solid. mirrored to whose: engine.lens.mirrors' of the
 // view, and of the layer; `apart`: what the near parts mirror, every level; `glow`: of the pixels, what is mirrored softly in what is sharp, and
-// `over` what is mirrored sharply in what is soft and near.
+// `over` what is mirrored sharply in what is soft and near. `air`, `bodies`: air.slang's of the shutter and what has been walked through in it; airOne0 to
+// air1: what the air makes of the view's near parts in focus and of the far ones, of a pixel's own places and then of those about it (AirLaid).
 REFS(Refs, Texture2D<float4>, Texture2D<uint4>, Texture2D<uint2>, Texture2D<uint>, Texture2D<float2>);
 REFS(Written, WTexture2D<float4>, WTexture2D<uint4>, WTexture2D<uint2>, WTexture2D<uint>, WTexture2D<float2>);
 REFS(Kept, RWTexture2D<float4>, RWTexture2D<uint4>, RWTexture2D<uint2>, RWTexture2D<uint>, RWTexture2D<float2>);
@@ -201,6 +212,13 @@ float2 putRight<let step : uint>(float2 at, float2 o, float c, float mid) { retu
 static const float kNone = 0.004;  // of a pixel: as good as none of it
 static const uint kMirrors = 4u, kPaneMirrors = 8u;  // of `panes`: whether something polished is there, that lamps and skies shine in,
 static const uint kThings = 16u, kPaneThings = 32u;  // and in which things are seen
+static const uint kAired = 64u, kAirShows = 128u;  // whether something is in the air, and something of it is shown as it is, not as light
+#ifdef LENS_AIR
+static const bool kAir = true;
+#else
+static const bool kAir = false;
+#endif
+bool draws<let shown : bool>() { return shown && lens()->drawn != 0u; }
 static const float kApart = 0.05;  // px that what is mirrored goes from its surface: less is none
 // `mirrored`: of the near part, and how far it goes.
 void put(int2 at, float4 near, float4 far, float2 discs, uint2 sets, float4 mirrored, float4 nearDrawn = float4(0), float4 farDrawn = float4(0)) {
@@ -216,7 +234,7 @@ void put(int2 at, float4 near, float4 far, float2 discs, uint2 sets, float4 mirr
 uint setOf(uint triangle) { return setsOf(refs()->posed)[drawIn(refs()->chunks, triangle)]; }
 // Whether some pixel shows nothing: then what lies behind the last surface of a pixel is the empty background. Where none does, a
 // scene that is closed all round, nothing is known to lie there, and a line that finds nothing is no answer.
-[shader("compute")]
+KERNEL
 [numthreads(8, 8, 1)]
 void csOpen(uint3 i : SV_DispatchThreadID) {
     if (all(i.xy < lens()->size) && refs()->k.Load(int3(i.xy, 0)).y >> 28u == 0u) InterlockedOr(refs()->state->open, 1u);
@@ -245,7 +263,8 @@ Part behindIt<let shown : bool>(int3 at, Part near, float nothing, bool open) {
     if (g.which != 0u) {
         const uint2 k = r->k2.Load(at);
         if (k.y >> 28u != 0u) {
-            const float4 light = r->light2.Load(at);
+            float4 light = r->light2.Load(at);
+            if ((r->panes & kAired) != 0u) light.a = r->light2Ow.Load(at).a;  // it says how near it is there
             if (light.a > 0.2) return { float4(light.rgb / light.a, 1.0), float4(0), discAt(asfloat(k.x)), setOf(r->s2.Load(at).y) };
             if (shown && k.y >> 28u == 1u) return { float4(light.rgb, 1.0), drawnOf(r->light2Ow.Load(at)), discAt(asfloat(k.x)), setOf(r->s2.Load(at).y) };
         }
@@ -276,14 +295,17 @@ bool take<let shown : bool, let rest : bool>(uint3 i) {
     }
     float4 mirrored = (r->panes & kThings) != 0u ? r->mirrored.Load(at) : float4(0);  // of the first surface
     const uint2 s = r->s.Load(at);
-    const float4 light = r->light.Load(at), ow = shown ? r->lightOw.Load(at) : float4(0, 0, 0, 1);
+    const bool aired = (r->panes & kAired) != 0u;
+    float4 light = r->light.Load(at);
+    const float4 ow = shown || aired ? r->lightOw.Load(at) : float4(0, 0, 0, 1);
+    if (aired) light.a = ow.a;
     const float3 more_ = (r->panes & kMirrors) != 0u ? turnedMean<false>(at) : float3(0);
     const uint edge = r->edge.Load(at);
     const bool cleaned = (edge & kEdgeSurfaces) != 0u;
     // Something transparent that shows beside a nearer solid isn't in the layer before the view, but in the picture of both alone: what the view hasn't
     // of that goes to the part behind.
     const float2 glass = (r->panes & 1u) != 0u ? r->glassNear.Load(at) : float2(0);
-    const bool mixed = glass.x < 0.0 && glass.y != 0.0;
+    const bool mixed = glass.x < 0.0 && glass.y != 0.0 && !aired;  // that picture has the air before it
     if (!cleaned && !mixed && count == 1u && ((s.x >> 22u & 15u) == 15u || !open)) {
         const bool own = !shown || ow.a > 1e-3;
         const Part near = { float4(own ? max(light.rgb / max(light.a, 1e-3) + more_, 0.0) : light.rgb, 1.0), shown ? drawnOf(ow) : float4(0), discAt(asfloat(k.x)), setOf(s.y) };
@@ -407,10 +429,10 @@ void takeOrList(uint3 i, uint lane, bool taken) {
     GroupMemoryBarrierWithGroupSync();
     if (!taken) ((uint*)(to + 1))[groupFirst + (lane < 32u ? countbits(left.x & ((1u << lane) - 1u)) : countbits(left.x) + countbits(left.y & ((1u << (lane - 32u)) - 1u)))] = i.x | i.y << 16u;
 }
-[shader("compute")]
+KERNEL
 [numthreads(8, 8, 1)]
 void csTake(uint3 i : SV_DispatchThreadID, uint lane : SV_GroupIndex) { takeOrList(i, lane, take<false, false>(i)); }
-[shader("compute")]
+KERNEL
 [numthreads(8, 8, 1)]
 void csTakeDrawn(uint3 i : SV_DispatchThreadID, uint lane : SV_GroupIndex) { takeOrList(i, lane, take<true, false>(i)); }
 bool listedPixel(uint3 group, uint lane, out uint3 i) {
@@ -422,17 +444,17 @@ bool listedPixel(uint3 group, uint lane, out uint3 i) {
     i = uint3(at & 0xffffu, at >> 16u, 0u);
     return true;
 }
-[shader("compute")]
+KERNEL
 [numthreads(64, 1, 1)]
 void csTakeRest(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { uint3 i; if (listedPixel(group, lane, i)) take<false, true>(i); }
-[shader("compute")]
+KERNEL
 [numthreads(64, 1, 1)]
 void csTakeRestDrawn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { uint3 i; if (listedPixel(group, lane, i)) take<true, true>(i); }
 
 static const float kHidden = 1e-4;  // what is hidden counts for so little beside what shows
 // A level, 1 to kLevels - 1: each 2 x 2 cells of the one before told apart again into what is near and what is far; and the bounds, the
 // nearest and the farthest disc of the near parts and of the far ones.
-[shader("compute")]
+KERNEL
 [numthreads(8, 8, 1)]
 void csLess(uint3 i : SV_DispatchThreadID) {
     const uint l = g.which;
@@ -513,7 +535,7 @@ void csLess(uint3 i : SV_DispatchThreadID) {
 }
 
 // ---- what is transparent before it ----
-[shader("compute")]
+KERNEL
 [numthreads(8, 8, 1)]
 void csTakePane(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= whole())) return;
@@ -541,7 +563,7 @@ void csTakePane(uint3 i : SV_DispatchThreadID) {
     written()->paneDiscs.Store(i.xy, float4(disc, -1e5, there, mirrors));
     written()->paneSets.Store(i.xy, uint2(set));
 }
-[shader("compute")]
+KERNEL
 [numthreads(8, 8, 1)]
 void csLessPane(uint3 i : SV_DispatchThreadID) {
     const uint l = g.which;
@@ -577,7 +599,7 @@ float ofKey(uint k) { return asfloat((k >> 31u) != 0u ? k & 0x7fffffffu : ~k); }
 static const float kSharp = 1.5, kSoft = 2.4;  // px of disc: up to where a thing is in focus, from where on it is soft; between the two it is some of both
 static const float kSlow = 3.0;  // px: a longer way of what is in focus is followed (csAlong)
 groupshared uint sharedLeast, sharedMost, sharedHidden, sharedShows, sharedFocus, sharedSets;
-[shader("compute")]
+KERNEL
 [numthreads(16, 16, 1)]
 void csOwn(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint k : SV_GroupIndex) {
     Refs* r = refs();
@@ -625,7 +647,7 @@ void csOwn(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint k : SV_
 static const float kAlike = 1.0;  // px: ways of what bends that are one group
 static const float kOneWay = 0.25;  // px: ways of poses that one walk will do for, and a little more where all is soft
 // Its poses: those of what shows and of what is hidden, which another point of the lens sees.
-[shader("compute")]
+KERNEL
 [numthreads(8, 8, 1)]
 void csGoes(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= tilesOfView())) return;
@@ -718,7 +740,7 @@ void csGoes(uint3 i : SV_DispatchThreadID) {
 }
 uint2 blocksOfView() { return (tilesOfView() + kBlock4 - 1u) / kBlock4; }
 Block* blockAt(uint2 block) { const uint2 all = tilesOfView(); return (Block*)(refs()->own + all.x * all.y) + (block.y * blocksOfView().x + block.x); }
-[shader("compute")]
+KERNEL
 [numthreads(8, 8, 1)]
 void csBlocks(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= blocksOfView())) return;
@@ -857,6 +879,10 @@ void csReach(uint3 i : SV_DispatchThreadID) {
     }
     // Where what is near ends within its disc, some of the lens sees past it what it hides here.
     if (g.pane == 0u && nearest > 2.0 && open < shows - 1.0) least = min(least, mine->hidden);
+    bool inAir = false;
+#ifdef LENS_AIR
+    if (g.pane == 0u) { const AirTile its = airTileOf(i.xy); inAir = its.there; least = min(least, its.fine); }
+#endif
     Tile t = {};
     t.first = first; t.last = last; t.least = least;
     t.plain = !edges && n == 1u && !bends(set[0]) ? 1u : 0u;
@@ -864,7 +890,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
     t.kind = !soft ? kNone_ : least < kHalves ? kEach : least < kQuarters ? kHalf : kQuarter;
     t.moves = far ? 2u : goes > 0.05 ? 1u : 0u;
     t.plain |= levelOf(max(unrest, unrestOf(much, light, square))) << 8u;
-    if (focus >= 0.0) t.focus = !soft && !far && focus < 0.5 && goes < 0.2 ? kAsItIs : 1u + uint(clamp(int(ceil(smallOf(focus).x + 0.5 + (t.moves != 0u ? 0.5 * wayOver(goes) : 0.0))) - 1, 0, 3));
+    if (focus >= 0.0) t.focus = !soft && !far && focus < 0.5 && goes < 0.2 && !inAir ? kAsItIs : 1u + uint(clamp(int(ceil(smallOf(focus).x + 0.5 + (t.moves != 0u ? 0.5 * wayOver(goes) : 0.0))) - 1, 0, 3));
     const uint index = tileIndex(i.xy);
     r->first[index] = t;
     Come* come = r->come + index;
@@ -910,7 +936,7 @@ uint classOf(int2 tile) {
     const uint b = refs()->paneFirst[k].kind;
     return min(a, b) == kNone_ ? max(a, b) : min(a, b);
 }
-[shader("compute")]
+KERNEL
 [numthreads(8, 8, 1)]
 void csClass(uint3 i : SV_DispatchThreadID) {
     Refs* r = refs();
@@ -1022,7 +1048,7 @@ uint startOf(float way) { return way < 1.0 ? 0u : way < 2.5 ? 1u : way < 6.0 ? 2
 // `apart`: what it mirrors, and how far that goes from it.
 float4 lightOf<let step : uint, let things : bool, let shown : bool>(bool near, float c, float2 at, int2 cell, uint its, float spread, float moves, out float4 apart, out float4 drawn) {
     Refs* r = refs();
-    const bool mirrors = things && (r->panes & kThings) != 0u;
+    const bool mirrors = things && (r->panes & kThings) != 0u, draws_ = draws<shown>();
     apart = 0.0; drawn = 0.0;
     const uint l = uint(clamp(int(0.5 + log2(max(widthOf(spread, sweepsOf(spread, moves), lensOf<step>(c)), 1.0))), 0, int(kLevels) - 2));
     const float size = float(1u << l), slack = kSlack * size + 0.3;
@@ -1034,7 +1060,7 @@ float4 lightOf<let step : uint, let things : bool, let shown : bool>(bool near, 
         if (abs(v.x - c) < slack) {
             const float by = 1.0 / max(v.z, 1e-3);
             if (mirrors && v.w > kApart) apart = float4(r->apart.SampleLevel(between, uv, 0.0).rgb * by, v.w);
-            if (shown) drawn = r->near.SampleLevel(between, (on + float2(below().xy)) / sheet(), 0.0) * by;
+            if (draws_) drawn = r->near.SampleLevel(between, (on + float2(below().xy)) / sheet(), 0.0) * by;
             return float4(r->near.SampleLevel(between, on / sheet(), 0.0).rgb * by, 1.0);
         }
     }
@@ -1055,27 +1081,27 @@ float4 lightOf<let step : uint, let things : bool, let shown : bool>(bool near, 
             const float w = (e.x == 0u ? 1.0 - f.x : f.x) * (e.y == 0u ? 1.0 - f.y : f.y);
             if (near) {
                 sum += r->near.Load(q) * w; has += d.z * w;
-                if (shown) sumDrawn += r->near.Load(q + below()) * w;
+                if (draws_) sumDrawn += r->near.Load(q + below()) * w;
                 if (mirrors) { sumApart += r->apart.Load(q).rgb * w; goes = max(goes, d.w); }
             } else {
                 sum += r->far.Load(q) * w; has += w;
-                if (shown) sumDrawn += r->far.Load(q + below()) * w;
+                if (draws_) sumDrawn += r->far.Load(q + below()) * w;
             }
             all += w;
         }
         if (all > 0.1 && has > 1e-3) {
-            if (shown) drawn = sumDrawn / has;
+            if (draws_) drawn = sumDrawn / has;
             if (mirrors) apart = float4(sumApart / has, goes);
             return near ? float4(sum.rgb / has, 1.0) : sum / has;
         }
     }
     const int3 q = int3(levelAt(its) + cell, 0);
     if (!near) {
-        if (shown) drawn = r->far.Load(q + below());
+        if (draws_) drawn = r->far.Load(q + below());
         return r->far.Load(q);
     }
     const float4 n = r->near.Load(q);
-    if (shown) drawn = r->near.Load(q + below()) / max(n.a, 1e-3);
+    if (draws_) drawn = r->near.Load(q + below()) / max(n.a, 1e-3);
     if (mirrors) apart = float4(r->apart.Load(q).rgb / max(n.a, 1e-3), r->discs.Load(q).w);
     return float4(n.rgb / max(n.a, 1e-3), 1.0);
 }
@@ -1176,6 +1202,9 @@ float3 turned<let pane : bool>(float2 at, uint k, float moment) {
     const float4 all = allOf(turn, other, when, tint);
     return all.rgb * (turn[k & 3u] + by.x - all.a);
 }
+#ifdef LENS_AIR
+#include "lens_air_at.slang"
+#endif
 // The first of what is transparent that a place sees before `shut`: its light and what it takes; and its disc.
 float4 paneOf<let step : uint, let things : bool, let shows : bool>(uint tile, float4 place, float2 px, float spread, float shut, out float disc, out float moves, out bool mirrors, out Mirrored shown, out float4 drawn) {
     Refs* r = refs();
@@ -1212,7 +1241,7 @@ float4 paneOf<let step : uint, let things : bool, let shows : bool>(uint tile, f
             const float2 on = float2(levelAt(level)) + clamp(at / float(1u << level), float2(0.5), float2(all >> level) - 0.5);
             const SamplerState between = r->between;
             seen = r->pane.SampleLevel(between, on / sheet(), 0.0);
-            if (shows) drawn = r->pane.SampleLevel(between, (on + float2(below().xy)) / sheet(), 0.0);
+            if (draws<shows>()) drawn = r->pane.SampleLevel(between, (on + float2(below().xy)) / sheet(), 0.0);
             if ((r->panes & kPaneMirrors) != 0u) seen.rgb = max(seen.rgb + turned<true>(at, uint(place.w), place.z), 0.0);
             mirrors = things && (r->panes & kPaneThings) != 0u && mirroredAt<step, true>(at, px, o, place.z, spread, float(1u << level), shown, lost);
             if (lost) { mirrors = true; shown.light = seen.rgb; }
@@ -1340,6 +1369,7 @@ void strip<let step : uint, let shown : bool>(inout Seen x, float4 place, float2
     const uint n = clamp(uint(ceil((end - begin) / cells)), 1u, 8u);
     const DescriptorHandle<Texture2D<uint2>> sets = r->sets;
     const In4 discs = r->discs, nears = r->near, fars = r->far;
+    const bool draws_ = draws<shown>();
     float3 sum = 0.0;
     float4 sumDrawn = 0.0;
     float has = 0.0;
@@ -1348,14 +1378,14 @@ void strip<let step : uint, let shown : bool>(inout Seen x, float4 place, float2
         const int3 q = int3(levelAt(fine) + (int2(at) >> fine), 0);
         const float4 d = discs.Load(q);
         const uint2 of = sets.Load(q);
-        if (d.z > kNone && of.x == x.set && abs(d.x - x.c) < slack) { has += d.z; sum += nears.Load(q).rgb; if (shown) sumDrawn += nears.Load(q + below()); }
-        if (d.z < 0.996 && of.y == x.set && abs(d.y - x.c) < slack) { const float w = 1.0 - d.z; has += w; sum += fars.Load(q).rgb * w; if (shown) sumDrawn += fars.Load(q + below()) * w; }
+        if (d.z > kNone && of.x == x.set && abs(d.x - x.c) < slack) { has += d.z; sum += nears.Load(q).rgb; if (draws_) sumDrawn += nears.Load(q + below()); }
+        if (d.z < 0.996 && of.y == x.set && abs(d.y - x.c) < slack) { const float w = 1.0 - d.z; has += w; sum += fars.Load(q).rgb * w; if (draws_) sumDrawn += fars.Load(q + below()) * w; }
     }
     x.a = has / float(n);
     if (x.a > 0.98) x.a = 1.0;
     if (has <= 1e-3) { x.a = 0.0; return; }
     light = float4(sum / has, 1.0);
-    if (shown) drawn = sumDrawn / has;
+    if (draws_) drawn = sumDrawn / has;
 }
 void asks<let step : uint, let under : bool, let things : bool, let shown : bool>(uint kind, uint group, uint thread) {
     Refs* r = refs();
@@ -1454,8 +1484,15 @@ void asks<let step : uint, let under : bool, let things : bool, let shown : bool
             uint whom = 0u;
             float covers_ = 0.0;            // how much of the place some light is sent from
             const float3 had = sum.near.rgb + sum.far.rgb;
-            for (uint turns = 0; turns < 4u && left > kNone; ++turns) {
-                Seen x = first<step>(come, groups, poses > 1u, place, px, spread, last, gone, whom);
+            // In the air what shows beside a thing in the same cell has a turn of its own, so that the air is asked for at one place here: it is long.
+            bool beside = false;
+            float besideAt = 0.0;
+            float4 besideLight = 0.0, besideDrawn = 0.0;
+            for (uint turns = 0; turns < (kAir ? 5u : 4u) && left > kNone; ++turns) {
+                const bool other_ = kAir && beside;
+                Seen x = {};
+                if (!other_) x = first<step>(come, groups, poses > 1u, place, px, spread, last, gone, whom);
+                else { x.c = besideAt; x.a = 1.0; x.some = true; }
                 if (panes && turns == 0u) {
                     pane = paneOf<step, things, shown>(index, place, px, spread, x.some && x.a == 1.0 ? x.c : -1e8, before, goes, shows, inPane, paneDrawn);
                     if (shows) pane.rgb = 0.0;
@@ -1469,21 +1506,31 @@ void asks<let step : uint, let under : bool, let things : bool, let shown : bool
                     if (things && shows) sum.mirror<step>(before, goes, inPane, left);
                     left *= 1.0 - pane.a; before = -1e9;
                 }
-                float4 apart, drawn;
-                float4 light = lightOf<step, things, shown>(x.near, x.c, x.at, x.cell, x.l, spread, x.moves, apart, drawn);
+                float4 apart = 0.0, drawn = besideDrawn, light = besideLight;
+                if (!other_) light = lightOf<step, things, shown>(x.near, x.c, x.at, x.cell, x.l, spread, x.moves, apart, drawn);
                 if (x.moves > kFar) strip<step, shown>(x, place, px, spread, light, drawn);
                 const float by = left * x.a;
                 left -= by;
+#ifdef LENS_AIR
+                const AirLaid air = airLaid(px, place, nearOf(x.c));
+#endif
                 if (mirrors && x.near) light.rgb = max(light.rgb + turned<false>(x.at, uint(place.w), place.z), 0.0);
                 if (things && apart.w > kApart) {
                     Mirrored m = {};
                     bool lost = false, there = false;
                     if (apart.w > 0.2) there = mirroredAt<step, false>(x.at, px, place.xy, place.z, spread, max(spread * abs(x.c), 1.0), m, lost);
                     if (lost) m.light = apart.rgb;  // what the view doesn't show, as what the surface shows here; as soft as it would be, and so a mean with the pixels about
+#ifdef LENS_AIR
+                    if (there || lost) m.light *= air.left * air.hides;
+#endif
                     if (there || lost) sum.mirror<step>(x.c, x.moves, m, by); else light.rgb += apart.rgb;
                 }
+#ifdef LENS_AIR
+                sum.none.y += air.lay(light, drawn) * by;
+#endif
                 sum.add<step>(x.c, float4(light.rgb, 1.0) * by, (1.0 - light.a) * by, drawn * by);
                 covers_ += (light.a - drawn.a) * by;
+                if (other_) break;
                 gone = x.c; whom = x.set;
                 // What shows beside it in the same cell, if it's so little behind that the line is still there: the walk, which takes what lies as near as
                 // that for the same thing, would go through it.
@@ -1493,7 +1540,8 @@ void asks<let step : uint, let under : bool, let things : bool, let shown : bool
                     if (d.z < 0.996 && (x.c - d.y) * x.steep < 1.5 * float(1u << x.l) && r->sets.Load(q).y == x.set && !(panes && before > d.y)) {
                         const float4 other = r->far.Load(q);
                         float4 its = 0.0;
-                        if (shown) its = r->far.Load(q + below());
+                        if (draws<shown>()) its = r->far.Load(q + below());
+                        if (kAir) { beside = true; besideAt = d.y; besideLight = other; besideDrawn = its; continue; }
                         sum.add<step>(d.y, float4(other.rgb, 1.0) * left, (1.0 - other.a) * left, its * left);
                         covers_ += (other.a - its.a) * left;
                         left = 0.0;
@@ -1509,7 +1557,7 @@ void asks<let step : uint, let under : bool, let things : bool, let shown : bool
     if (step == 0u) { written()->near0.Store(at, sum.near * by); written()->far0.Store(at, sum.far * by); written()->none0.Store(at, none); }
     if (step == 1u) { written()->near1.Store(at, sum.near * by); written()->far1.Store(at, sum.far * by); written()->none1.Store(at, none); }
     if (step == 2u) { written()->near2.Store(at, sum.near * by); written()->far2.Store(at, sum.far * by); written()->none2.Store(at, none); }
-    if (shown) {
+    if (draws<shown>()) {
         const uint2 low = at + uint2(0u, (p->picture.y + (1u << step) - 1u) >> step);
         if (step == 0u) { written()->near0.Store(low, sum.nearDrawn * by); written()->far0.Store(low, sum.farDrawn * by); }
         if (step == 1u) { written()->near1.Store(low, sum.nearDrawn * by); written()->far1.Store(low, sum.farDrawn * by); }
@@ -1519,6 +1567,11 @@ void asks<let step : uint, let under : bool, let things : bool, let shown : bool
 }
 #define ASKS(NAME, STEP, KIND, THREADS, PANES, THINGS, DRAWN) [shader("compute")] [numthreads(THREADS, 1, 1)] \
     void NAME(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) { asks<STEP, PANES, THINGS, DRAWN>(KIND, group.x, thread); }
+#ifdef LENS_AIR
+ASKS(csAsk0Air, 0u, kEach, 256, true, true, true)
+ASKS(csAsk1Air, 1u, kHalf, 64, true, true, true)
+ASKS(csAsk2Air, 2u, kQuarter, 16, true, true, true)
+#else
 ASKS(csAsk0, 0u, kEach, 256, false, false, false)
 ASKS(csAsk1, 1u, kHalf, 64, false, false, false)
 ASKS(csAsk2, 2u, kQuarter, 16, false, false, false)
@@ -1534,6 +1587,7 @@ ASKS(csAsk2PaneThings, 2u, kQuarter, 16, true, true, false)
 ASKS(csAsk0Drawn, 0u, kEach, 256, true, true, true)
 ASKS(csAsk1Drawn, 1u, kHalf, 64, true, true, true)
 ASKS(csAsk2Drawn, 2u, kQuarter, 16, true, true, true)
+#endif
 
 // The view's own pixel, with what is transparent before it.
 void copied(uint2 at, out float4 ow, out float4 light) {
@@ -1545,6 +1599,25 @@ void copied(uint2 at, out float4 ow, out float4 light) {
 }
 
 // ---- in focus ----
+// The air before a pixel's part (e: 0 near, 1 far), as csAirOf leaves it: `its`, the part's light and how much of the pixel it has, or of the far one
+// how much of it isn't empty; and `drawn`, its colour that no light makes.
+void airBefore(uint e, int3 q, inout float4 its, inout float4 drawn) {
+    Refs* r = refs();
+    if ((r->panes & kAired) == 0u) return;
+    const DescriptorHandle<Texture2D<float4>> from = e == 0u ? r->air0 : r->air1;
+    const float4 a = from.Load(q);
+    const float all = e == 0u ? its.a : 1.0, empty = e == 0u ? 0.0 : 1.0 - its.a;
+    if ((r->panes & kAirShows) == 0u) {
+        its = float4(a.w * its.rgb + a.rgb * all, e == 0u ? its.a : 1.0 - a.w * empty);
+        drawn *= a.w;
+        return;
+    }
+    const int3 down = int3(0, lens()->size.y, 0);
+    const float4 b = from.Load(q + down), c = from.Load(q + 2 * down);
+    const float rest = dot(c.rgb, float3(0.2126, 0.7152, 0.0722)), left = rest * a.w * empty, lit = rest * (a.w * (all - empty - drawn.a) + b.w * all);
+    its = float4(c.rgb * (a.w * its.rgb + a.rgb * all), e == 0u ? its.a : 1.0 - left);
+    drawn = float4(all - c.rgb * (all - a.w * drawn.rgb - b.rgb * all), all - lit - left);
+}
 // The tile's pixels of the view and three more round it, each with its parts that are in focus: what is near and what lies behind it, whether that
 // shows or not; and what is transparent there. Halves, two a word.
 static const uint kRound = 3u, kBlock = kTile + 2u * kRound;
@@ -1714,7 +1787,9 @@ void along<let shown : bool>(inout Layer layers[2u * kDeep], uint2 at, Come* com
                     if (w <= 0.0) continue;
                     float4 drawn = 0.0;
                     if (shown) drawn = e == 0u ? r->near.Load(q + below()) : r->far.Load(q + below());
-                    its[layerOf(disc, e)].add(disc, e == 0u ? r->near.Load(q) : r->far.Load(q), e, w, drawn);
+                    float4 light = e == 0u ? r->near.Load(q) : r->far.Load(q);
+                    airBefore(e, q, light, drawn);
+                    its[layerOf(disc, e)].add(disc, light, e, w, drawn);
                 }
             }
         }
@@ -1749,7 +1824,9 @@ void focus<let ways : bool, let shown : bool>(uint2 tile, uint thread, uint2 i) 
         }
         if (near && abs(c.x) < kSoft) weight.x = weightOf(abs(c.x), moves ? keepsOf(r->come + index, sets.x) : 1.0, round, way);
         if (far && abs(c.y) < kSoft) weight.y = weightOf(abs(c.y), moves ? keepsOf(r->come + index, sets.y) : 1.0, round, farWay);
-        float4 light = weight.x > 0.0 ? r->near.Load(q) : float4(0), behind = weight.y > 0.0 ? r->far.Load(q) : float4(0);
+        float4 light = weight.x > 0.0 ? r->near.Load(q) : float4(0), behind = weight.y > 0.0 ? r->far.Load(q) : float4(0), none = 0.0;
+        if (weight.x > 0.0) airBefore(0u, q, light, none);
+        if (weight.y > 0.0) airBefore(1u, q, behind, none);
         if (shown) blockLets[k] = 1.0;
         if (panes) {
             const float4 e = r->paneDiscs.Load(q);
@@ -1799,7 +1876,9 @@ void focus<let ways : bool, let shown : bool>(uint2 tile, uint thread, uint2 i) 
             float4 drawn = 0.0;
             if (shown) {
                 const int3 q = int3(clamp(int2(at + p->margin) + int2(x, y), int2(0), int2(p->size) - 1), 0) + below();
-                drawn = e == 0u ? r->near.Load(q) * blockLets[k] : r->far.Load(q);
+                drawn = e == 0u ? r->near.Load(q) : r->far.Load(q);
+                if ((r->panes & kAired) != 0u) { float4 its = e == 0u ? r->near.Load(q - below()) : r->far.Load(q - below()); airBefore(e, q - below(), its, drawn); }
+                if (e == 0u) drawn *= blockLets[k];
                 if (e == 1u && blockLets[k] < 1.0 && r->discs.Load(q - below()).z < 0.996) drawn *= blockLets[k];
             }
             layers[layerOf(discs[e], e)].add(discs[e], float4(unpackHalf2(words.x), unpackHalf2(words.y)), e, w, drawn);
@@ -1860,16 +1939,16 @@ void focus<let ways : bool, let shown : bool>(uint2 tile, uint thread, uint2 i) 
         if (panes) written()->focusPane.Store(low, paneDrawn);
     }
 }
-[shader("compute")]
+KERNEL
 [numthreads(16, 16, 1)]
 void csFocus(uint3 group : SV_GroupID, uint thread : SV_GroupIndex, uint3 i : SV_GroupThreadID) { focus<false, false>(tileOf(refs()->queue, kFocus, group.x), thread, i.xy); }
-[shader("compute")]
+KERNEL
 [numthreads(16, 16, 1)]
 void csAlong(uint3 group : SV_GroupID, uint thread : SV_GroupIndex, uint3 i : SV_GroupThreadID) { focus<true, false>(tileOf(refs()->queue, kAlong, group.x), thread, i.xy); }
-[shader("compute")]
+KERNEL
 [numthreads(16, 16, 1)]
 void csFocusDrawn(uint3 group : SV_GroupID, uint thread : SV_GroupIndex, uint3 i : SV_GroupThreadID) { focus<false, true>(tileOf(refs()->queue, kFocus, group.x), thread, i.xy); }
-[shader("compute")]
+KERNEL
 [numthreads(16, 16, 1)]
 void csAlongDrawn(uint3 group : SV_GroupID, uint thread : SV_GroupIndex, uint3 i : SV_GroupThreadID) { focus<true, true>(tileOf(refs()->queue, kAlong, group.x), thread, i.xy); }
 
@@ -1888,7 +1967,7 @@ Soft softOf(float2 at, In4 nears, In4 fars, In4 nones, bool open) {
         const float2 on = clamp(float2(where[x].x, where[y].y), 0.5, float2(size) - 0.5);
         const float w = much[x].x * much[y].y;
         o.near += nears.SampleLevel(between, on / all, 0.0) * w; o.far += fars.SampleLevel(between, on / all, 0.0) * w;
-        if (open || drawn) o.none += nones.SampleLevel(between, on / float2(size), 0.0).xy * w;
+        if (open || drawn || (refs()->panes & kAired) != 0u) o.none += nones.SampleLevel(between, on / float2(size), 0.0).xy * w;
         if (drawn) {
             const float2 low = (on + float2(0.0, size.y)) / all;
             o.nearDrawn += nears.SampleLevel(between, low, 0.0) * w; o.farDrawn += fars.SampleLevel(between, low, 0.0) * w;
@@ -1907,7 +1986,7 @@ float3 gapAt(uint2 at, bool moves) {
     const float spread = max(abs(r->discs.Load(q).x), moves ? length(r->motion.Load(q)) : 0.0);
     return gap * saturate((1.0 - spread) / 0.7);
 }
-[shader("compute")]
+KERNEL
 [numthreads(8, 8, 1)]
 void csTogether(uint3 i : SV_DispatchThreadID) {
     Refs* r = refs();
@@ -1919,7 +1998,7 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
     const float2 at = float2(i.xy) + 0.5;
     const bool open = r->state->open != 0u, things = (r->panes & (kThings | kPaneThings)) != 0u;
     const bool drawn = p->drawn != 0u;
-    const float3 gap = focus != 0u ? gapAt(i.xy, r->tiles[index].moves != 0u) : float3(0.0);
+    const float3 gap = focus != 0u && (r->panes & kAired) == 0u ? gapAt(i.xy, r->tiles[index].moves != 0u) : float3(0.0);
     float gaps = 1.0;  // how much of it is seen
     float4 o = 0.0, shown = 0.0;  // light, and how much of the pixel is empty; and colour that no light makes, and how much of the pixel is that
     float thin = 0.0;  // of the light's luminance, what is sent by places that something covers in part: by as much as they aren't covered
