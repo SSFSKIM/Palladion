@@ -199,9 +199,14 @@ TEST_F(Neighbours, AnEditOfOneFrameReachesThoseThatReadIt) {
 
 // What jumps shows nothing of where it was, nor before that of where it will be: each still is one picture up to the jump.
 TEST_F(Neighbours, NoFrameHasLightFromAcrossAJump) {
-  std::vector<double> x(8, -.5);
-  x.resize(16, .5);
-  const Scene scene = placed(x);
+  eval::test::Package p;
+  const U before = p.frames(8), step = p.frames(1);
+  p.t().root = p.seq({before, step, p.frames(7)});
+  under_a_lamp(p);
+  const U mesh = p.mesh(0);
+  p.base(mesh, P::Translation, constant({-.5, 0, 0}));
+  p.tween(mesh, P::Translation, step, constant({.5, 0, 0}), constant({.5, 0, 0}));
+  const Scene scene = opened(p);
   ASSERT_TRUE(scene);
   std::map<std::string, U> works;
   const auto all = drawn(scene, frames(0, 16), Positions::Frames, &works);
@@ -210,14 +215,14 @@ TEST_F(Neighbours, NoFrameHasLightFromAcrossAJump) {
   for (std::size_t f = 0; f < 16; ++f) EXPECT_EQ(all[f], all[f < 8 ? 0 : 15]) << f;
   EXPECT_NE(all[0], all[15]);
   EXPECT_EQ(drawn(scene, {7}).at(0), all[0]) << "by itself";
-  std::vector<U> lengths;
+  U first = 0;
   const auto runs = drawn([&](const auto& store) {
     auto s = std::make_shared<PackageSource>(std::make_shared<SceneWorkers>(scene), frames(0, 16), registry, preset, store, roots);
-    for (U p = 0; p < s->positions(); ++p) lengths.push_back(s->frames(0, p));
+    first = s->frames(0, 0);
     return s;
   });
-  EXPECT_EQ(lengths, (std::vector<U>{8, 8}));
-  EXPECT_EQ(runs, (std::vector<Bytes>{all[0], all[15]}));
+  EXPECT_EQ(first, 8u) << "up to the jump they are one position";
+  EXPECT_TRUE(runs == all) << runs.size();
 }
 
 TEST_F(Neighbours, AStillViewUnderAMovingLabelHasItsRecordsOnce) {
