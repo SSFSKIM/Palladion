@@ -455,12 +455,12 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
     const A pixels = A(ask.width + 256) * (ask.height + 256);
     capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, pixels);
     for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
-    capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, pixels);
+    for (const char* member : {"shutter.glass", "shutter.glass.air"}) capacities.learn({kShutterGlass, member, "edges", preset.key}, pixels);
   }
   for (const auto& [name, records] : ask.pools) {
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);
     capacities.learn({kShutter, ask.shutter, name, preset.key}, records);
-    capacities.learn({kShutterGlass, "shutter.glass", name, preset.key}, records);
+    for (const char* member : {"shutter.glass", "shutter.glass.air"}) capacities.learn({kShutterGlass, member, name, preset.key}, records);
     capacities.learn({kLit, lit_implementation(d.deviceClass()), name, preset.key}, records);
   }
 }

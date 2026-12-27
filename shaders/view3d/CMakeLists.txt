@@ -10,6 +10,7 @@ foreach(name opaque build_metal card_build_metal resolve
              tail_32 tail_128 tail_512 tail_4096 tail_parallel32 tail_parallel128 coded motion moved under open shape shape_copies
              glass_see glass_cards glass_lists glass_tail_32 glass_tail_128 glass_tail_512 glass_tail_4096
              given_lists given_tail_32 given_tail_128 given_tail_512 given_tail_4096
+             given_lists_air given_tail_32_air given_tail_128_air given_tail_512_air given_tail_4096_air
              see cards ids ids_under ids_over shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
              lit lit_suns lit_around lit_around_suns opaque_lit opaque_lit_suns opaque_lit_around opaque_lit_around_suns
              lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see lit_materials_see lit_cards shade_cards card_ids tile_draw tile_fold lit_see_metal lit_cards_metal see_metal cards_metal shade_cards_metal

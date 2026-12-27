@@ -391,6 +391,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shade_cards_metal", ids + whole + "#define VIEW_CARDS\n#define VIEW_CARD_ROWS\n#define VIEW_RESOLVE\n" + shallow)
     # The same of frames whose air holds light or mist (air.slang).
     emit("air", (here / "air.slang").read_text())
+    emit("air_knots", replace((here / "air_knots.slang").read_text(), '#include "../tier1/half16.slang"\n#include "../common/', '#include "half16.slang"\n#include "'))
     emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
     emit("developed", (here / "developed.slang").read_text())
     for name in ("its_own", "lines_laid", "lines_over"):
@@ -464,6 +465,8 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         emit(f"view_{name}_tail_32", glass + fours)
         emit(f"view_{name}_tail_128", glass + middle)
         emit(f"view_{name}_lists", glass + "#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+    for name in ("lists", "tail_32", "tail_128", "tail_512", "tail_4096"):  # and that lays the air over the view's solid things (glass_pixel.slang)
+        emit(f"view_given_{name}_air", "#define GLASS_AIR\n" + (out / f"view_given_{name}.slang").read_text())
     # The rays along what surfaces mirror (mirror.slang): where some wear a package's shader, with glass in the way, and with
     # images on what mirrors.
     for materials in ("", "_materials"):

@@ -445,6 +445,8 @@ float airHides(BodySeen seen, AirFront front, AirShare of) {
 }
 
 uint airWords(AirHead* air) { return (air->layers + 31u) / 32u; }
+// Behind all that the processor writes for a view (air.cpp, air_bytes).
+uint* airEnd(AirHead* air) { return (uint*)air + ((air->table + airWords(air) * air->across * air->down + 3u) & ~3u); }
 uint airTile(AirHead* air, float2 place) {
     const uint2 at = min(uint2(max(place, 0.0)) / AIR_TILE, uint2(air->across, air->down) - 1u);
     return at.y * air->across + at.x;

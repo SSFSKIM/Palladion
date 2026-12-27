@@ -9,6 +9,8 @@
 #include "glass_step.h"
 #include "id_step.h"
 #include "images_step.h"
+#include "palladion/render/view3d/air.h"
+#include "palladion/render/view3d/bodies.h"
 #include "lit_step.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
@@ -19,6 +21,7 @@
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "shutter_step.h"
+#include "tile_step.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -41,14 +44,22 @@ struct GlassLayer {
   U records = 0, pad = 0;
   Address samples = 0, store = 0;
   Address depth = 0, solid_ow = 0, solid_s = 0, solid_edge = 0, light = 0, display = 0, near = 0, ow = 0, s = 0, edge = 0;
+  Address bodies = 0, pad1 = 0;
 };
-static_assert(sizeof(GlassLayer) == 112);
+static_assert(sizeof(GlassLayer) == 128);
 
 SlotRef out(U component) { return SlotRef::output(graph::Port::Main, component); }
 SlotRef drawn(U component) { return SlotRef::input(lit_step::Seen, 0, component); }
 SlotRef solid(U component) { return SlotRef::input(kSolid, 0, component); }
 
-Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
+// The walks through the bodies in the frame's air at the view's step.
+void use_bodies(PassTemplate& p, const NodeShape& n, U stage) {
+  const U port = U(n.inputs.size()) - 1;
+  for (U k = 0; k < n.inputs[port].size(); ++k)
+    for (const U part : {BodiesWhole, BodiesPlaces}) p.uses.push_back({SlotRef::input(port, std::int32_t(k), part), Read, stage});
+}
+
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool airy) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
   Fragment f;
   f.cpu = true;
@@ -70,6 +81,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       case Addresses: {
         auto p = id_step::addresses_pass(nodes.front());
         lit_step::front_uses(p, nodes.front(), cs);
+        if (airy) use_bodies(p, nodes.front(), cs);
         return p;
       }
       case ClearHeads: return glass_step::clear(kOwn);
@@ -84,6 +96,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       case Build: {
         auto p = glass_step::build(pc.device_class, nodes.front(), kOwn);
         lit_step::front_uses(p, nodes.front(), gpu::kStageFragment);
+        if (airy) use_bodies(p, nodes.front(), gpu::kStageFragment);
         return p;
       }
       case Route: {
@@ -97,6 +110,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
         PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None, {own(kLayer, Write, cs)}, {}, {}};
         p.cost = Cost{fixed, {}, {}};
         kept(p, Write);
+        if (airy) p.uses.push_back(own(id_step::kAddresses, Read, cs));
         return p;
       }
       case Resolve: {
@@ -104,6 +118,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
         p.uses.push_back(own(kLayer, Read, cs));
         kept(p, ReadWrite);
         std::erase_if(p.uses, [first = true](const UseTemplate& u) mutable { return u.slot == SlotRef::own(raster_step::kDepth) && !std::exchange(first, false); });
+        if (airy) p.uses.push_back(own(id_step::kAddresses, Read, cs)), use_bodies(p, nodes.front(), cs);
         return p;
       }
       case Report: return glass_step::report(kOwn);
@@ -134,6 +149,9 @@ std::span<const U> paint_of(const void* frame, U step) {
   if (!shutter || step != graph::view_step(0, shutter->view->view3d.steps3d)) return {};
   return shutter->paint[1];
 }
+// The frame's air as this view sees it, and how many bytes that has behind the step's uniforms.
+AirPicture air_picture(const void* frame, U width, U height) { return {width, height, raster_step::target_of(data_of(frame), width, height).margin, false}; }
+Address air_of(const void* frame, U width, U height) { return air_bytes(*data_of(frame).source, air_picture(frame, width, height)); }
 U paint_tiles(const Sizes& sizes, U width, U height) {
   return U(sizes.slots[kOwn(glass_step::Heads)] / sizeof(U)) - tiles(width) * tiles(height);
 }
@@ -149,6 +167,7 @@ Sizes sizes(const SizeContext& c) {
   s.extents.assign(kSlots, {0, 0});
   s.absent = {id_step::kIds, raster_step::kDepth};
   s.slots[kLayer] = sizeof(GlassLayer);
+  s.slots[0] += air_of(c.frame, c.width, c.height);
   if (!glass_step::sizes(c, c.width, c.height, 1, kOwn, s)) return s;
   if (const auto paint = paint_of(c.frame, c.nodes.front()->params[2].u); !paint.empty()) {
     s.slots[0] += paint.size_bytes();
@@ -168,18 +187,24 @@ void upload(const CpuContext& c) {
   const auto& f = data_of(c.frame);
   const auto& p = c.nodes.front()->params;
   raster_step::light_at(c.frame, p[3].u, c.stream[0]);
+  const Address air = air_of(c.frame, c.width, c.height);
+  if (air) put_air(*f.source, air_picture(c.frame, c.width, c.height), p[2].u, f.view3d.air_draw, f.view3d.air_look, id_step::bodies_word(f), c.stream[0].subspan(sizeof(StepUniforms), air));
   if (const auto paint = paint_of(c.frame, p[2].u); !paint.empty()) {
-    // see_through.slang: the draw bits after the step, size.z the first tile word in the cleared heads.
+    // see_through.slang: the draw bits after the step and its air, size.z the first tile word in the cleared heads.
     const U first = paint_tiles(c.sizes, c.width, c.height);
     std::memcpy(c.stream[0].data() + offsetof(StepUniforms, size) + 2 * sizeof(U), &first, sizeof first);
-    std::memcpy(c.stream[0].data() + sizeof(StepUniforms), paint.data(), paint.size_bytes());
+    std::memcpy(c.stream[0].data() + sizeof(StepUniforms) + air, paint.data(), paint.size_bytes());
   }
   lit_step::put(f, p[2].u, p[3].u, c.width, c.stream[1].data() + (c.stream[1].size() - lit_step::bytes(f)));
   glass_step::upload(c, 1, kOwn, sample_words(c.sizes));
 }
 
 void record(RecordContext& c) {
-  const auto glass = [&] { return c.pipelines.subspan(GlassStep); };
+  const auto& frame = data_of(c.frame);
+  // Of a frame with something in its air, the pipelines that ask it, without bodies or with (images_step::with_air).
+  const bool airy = asks_air(*frame.source), bodies = airy && body_count(*frame.source->scene3);
+  const U first = GlassStep + (airy ? U(c.pipelines.size() / 6) * (bodies ? 2 : 1) : 0);
+  const auto glass = [&] { return c.pipelines.subspan(first); };
   const U step = c.nodes.front()->params[2].u;
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[CsAddresses], true);
@@ -192,7 +217,7 @@ void record(RecordContext& c) {
       if (auto* e = c.list.render(c.pass, targets, {})) e->end();
       return;
     }
-    case Build: return glass_step::record_build(c, images_step::of_draws(c.pipelines, GlassStep), c.pipelines[GlassStep + 1], 0, step, {c.width, c.height, 0}, false, true);
+    case Build: return glass_step::record_build(c, images_step::of_draws(c.pipelines, first), c.pipelines[first + 1], 0, step, {c.width, c.height, 0}, false, true);
     case Arguments: return glass_step::record_arguments(c, glass(), 0);
     default: break;
   }
@@ -219,6 +244,7 @@ void record(RecordContext& c) {
     layer.solid_ow = by.handle(solid(Ow)), layer.solid_s = by.handle(solid(S)), layer.solid_edge = by.handle(solid(Edge));
     layer.light = by.handle(out(GlassLight)), layer.display = by.handle(out(GlassDisplay)), layer.near = by.handle(out(GlassNear));
     layer.ow = by.handle(out(GlassOw)), layer.s = by.handle(out(GlassS)), layer.edge = by.handle(out(GlassEdge));
+    if (bodies) layer.bodies = by.address(SlotRef::own(id_step::kAddresses)) + lit_step::head_words(*c.nodes.front()) * sizeof(Address) + id_step::bodies_at(frame);
     put_record(*e, c.pipelines[CsRefs], by.address(SlotRef::own(kLayer)), layer);
   } else {
     glass_step::record_resolve(c, *e, glass(), 0, c.width, c.height, by.address(SlotRef::own(kLayer)), sample_words(c.sizes));
@@ -259,21 +285,24 @@ void register_shutter_glass(Registry& r) {
   k.inputs.push_back(light);
   k.output = as_port(kSolid);
   NodeKind worn = k;
+  PortDecl bodies;  // the last of both
+  bodies.name = kBodiesPort, bodies.list = true;
+  k.inputs.push_back(bodies);
   require(r.add_kind(std::move(k), &error));
   PortDecl through;
   through.name = "through", through.list = true;
-  worn.id = kShutterMaterialGlass, worn.inputs.push_back(through);
+  worn.id = kShutterMaterialGlass, worn.inputs.push_back(through), worn.inputs.push_back(bodies);
   require(r.add_kind(std::move(worn), &error));
   register_glass(r, false);
 }
 void register_shutter_material_glass(Registry& r) { register_glass(r, true); }
 
-static void register_glass(Registry& r, bool materials) {
+static void register_member(Registry& r, bool materials, bool airy) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_glass: " + error); };
   ensure_surface_forms(r);
   Implementation i;
-  i.kind = materials ? kShutterMaterialGlass : kShutterGlass, i.id = "shutter.glass";
+  i.kind = materials ? kShutterMaterialGlass : kShutterGlass, i.id = airy ? "shutter.glass.air" : "shutter.glass", i.group = "shutter.glass";
   i.classes = {gpu::DeviceClass::VulkanCore};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }},
@@ -282,6 +311,7 @@ static void register_glass(Registry& r, bool materials) {
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
   i.forms = {kGlassForm, "", {surface_forms(), {kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kStoredView}}};
   if (materials) i.forms.inputs.push_back({kThroughForm});
+  i.forms.inputs.push_back({kBodiesForm});
   auto& x = i.exec;
   const auto motion = shaders::view_motion(), refs = regions::shaders::shutter_given();
   x.modules = {shaders::addresses(), motion, refs};
@@ -289,14 +319,21 @@ static void register_glass(Registry& r, bool materials) {
                  gpu::ComputePipelineDesc{refs, "csRefs", "shutter.given.glass.csRefs"}};
   std::ranges::copy(glass_step::pipelines(true, materials), std::back_inserter(x.pipelines));
   std::ranges::copy(glass_step::modules(true, materials), std::back_inserter(x.modules));
+  if (airy) images_step::with_air(x);
   images_step::with_images(x);
-  x.plan = plan;
+  x.fits = [airy](const FitContext& c) { return c.within(airy ? "a frame with nothing in its air" : "light or mist in the air", parts::has_air(c) != airy, 0); };
+  x.plan = [airy](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, airy); };
   x.outputs = [](const SizeContext& c) {
     return std::vector<std::vector<Address>>{{0, 0, 0, 16 + Address(tiles(c.width)) * tiles(c.height) * 4, 0, 0, 0, edge_records(c) * 64}};
   };
   x.sizes = sizes, x.cpu = upload, x.record = record;
   x.judge = [](U, std::span<const std::span<const std::byte>> words) { return glass_step::judge(1, words.empty() ? std::span<const std::byte>{} : words[0], true); };
   require(r.add_implementation(std::move(i), &error));
+}
+static void register_glass(Registry& r, bool materials) {
+  register_member(r, materials, false), register_member(r, materials, true);
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_glass: " + error); };
   require(r.prefer(materials ? kShutterMaterialGlass : kShutterGlass, gpu::DeviceClass::VulkanCore, {"shutter.glass"}, &error));
 }
 

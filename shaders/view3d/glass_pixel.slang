@@ -15,30 +15,64 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
 }
 
 #ifdef VIEW_GIVEN
+#ifdef GLASS_AIR
+#include "air.slang"
+#include "air_knots.slang"
+AirHead* viewAir() { return (AirHead*)(gRes.step + 1); }
+BodyAt* viewBodies() { return gRes.layer->bodies; }
+// The view has its solid things' light as it leaves them, and how near they are (AirHead::bare): here is the air before them at the view's instant, for which what is
+// see-through is drawn as well.
+struct SolidInAir : AirSamples {
+    float4 ow[4], s[4];
+    [mutating] void seen(uint those, AirSum a) {
+        AirKnot k = AirKnot();
+        k.sent = a.light + a.adds, k.left = a.left, k.weight = a.weight, k.open = a.open * lightLuminance(k.sent), k.plain = a.plain, k.hides = a.hides;
+        [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+            if ((those >> i & 1u) == 0u) continue;
+            s[i].w = ow[i].w * lightLuminance(s[i].xyz);
+            airOverSum(k, any(a.hides != 1.0), 1.0, ow[i], s[i]);
+        }
+    }
+};
+#endif
 // Over a view that is lit already: beside the layer, the whole pixel, in the stored view's form.
 void storePixel(uint4 words[4], int2 p, uint front) {
     const GlassLayer g = *gRes.layer;
     const uint edge = g.solidEdge.Load(int3(p, 0));
     const bool stored = edge - 1u < g.records;
-    float4 solidOW = float4(0), solidS = float4(0), light = float4(0), display = float4(0);
-    if (!stored) {
-        solidOW = g.solidOW.Load(int3(p, 0));
-        solidS = g.solidS.Load(int3(p, 0));
-    }
-    float depth = 0.0;
-    uint4 whole[4];
+    float4 light = float4(0), display = float4(0), solidOW[4], solidS[4];
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         if (stored) {
             const uint4 v = g.samples[(edge - 1u) * 4u + s];
-            solidOW = float4(unpackHalf2(v.x), unpackHalf2(v.y));
-            solidS = float4(unpackHalf2(v.z), unpackHalf2(v.w));
+            solidOW[s] = float4(unpackHalf2(v.x), unpackHalf2(v.y));
+            solidS[s] = float4(unpackHalf2(v.z), unpackHalf2(v.w));
+        } else if (s == 0u) {
+            solidOW[0] = g.solidOW.Load(int3(p, 0));
+            solidS[0] = g.solidS.Load(int3(p, 0));
+        } else {
+            solidOW[s] = solidOW[0];
+            solidS[s] = solidS[0];
         }
+    }
+#ifdef GLASS_AIR
+    AirHead* air = viewAir();
+    if (air->layers != 0u) {
+        SolidInAir those = {solidOW, solidS};
+        float4 away;
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) away[s] = solidS[s].w > 0.0 ? 1.0 / solidS[s].w : airDistance(air, 0.0);
+        samplesInAir(air, float2(p) + 0.5, away, those);
+        solidOW = those.ow, solidS = those.s;
+    }
+#endif
+    float depth = 0.0;
+    uint4 whole[4];
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         depth = max(depth, loadMS(g.depth, p, int(s)));
         const float4 o = float4(unpackHalf2(words[s].x), unpackHalf2(words[s].y)), l = float4(unpackHalf2(words[s].z), unpackHalf2(words[s].w));
         display += 0.25 * o;
         light += 0.25 * l;
-        const float4 a = float4(o.xyz, l.w) + (1.0 - o.w) * solidOW;
-        const float3 b = l.xyz + (1.0 - o.w) * solidS.xyz;
+        const float4 a = float4(o.xyz, l.w) + (1.0 - o.w) * solidOW[s];
+        const float3 b = l.xyz + (1.0 - o.w) * solidS[s].xyz;
         whole[s] = uint4(packHalf2(a.x, a.y), packHalf2(a.z, a.w), packHalf2(b.x, b.y), packHalf2(b.z, 0.0));
     }
     float4 ow;

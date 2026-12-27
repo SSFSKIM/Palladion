@@ -16,6 +16,7 @@ struct ResolveReport {
 #endif
 #ifdef VIEW_GLASS
 #ifdef VIEW_GIVEN
+#include "body.slang"
 // Of engine.shutter.glass (view3d/shutter.h): over a view that another node has lit, in the stored view's form.
 struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
     uint flags;           // GLASS_*
@@ -34,6 +35,8 @@ struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
     DescriptorHandle<WTexture2D<float4>> outOW;   // the whole pixel, as a stored view has it
     DescriptorHandle<WTexture2D<float4>> outS;
     DescriptorHandle<WTexture2D<uint>> outEdge;
+    BodyAt* bodies;       // where the view's table has its bodies' products, in a frame with some in its air
+    uint2 pad1;
 };
 #else
 // Of a view of engine.shutter: its transparent layer by itself (glass_pixel.slang), over the samples of its raster.
