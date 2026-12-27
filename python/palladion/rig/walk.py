@@ -417,7 +417,7 @@ class Limbs:
         self.arms = named("arms", arms, rest) if arms else ()
         self.arm_chains = tuple(f"{side} {arms}" for side in SIDES) if arms else ()
         if back is None:
-            back = next((c for c, js in s.chains.items() if js[0] == s.root and s.own[c] and not c.startswith(SIDES)), None)
+            back = s.back
         elif back not in s.chains:
             raise ValueError(f"back: there is no chain {back!r}; there are {_list(s.chains)}")
         self.back = back

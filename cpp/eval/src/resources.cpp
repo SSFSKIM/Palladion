@@ -15,6 +15,7 @@
 #include "palladion/eval/reads.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
+#include "palladion/ir/named.h"
 
 namespace palladion::eval {
 
@@ -255,8 +256,7 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       std::string p = ref == nullptr || ref->index() >= count ? std::string("is missing or out of range")
                                                               : problem(resource(ref->index()));
       if (!p.empty())
-        refuse((n.type_name() ? n.type_name()->str() : "node") + " (node " + std::to_string(i) + "): its " + what +
-               " resource " + p);
+        refuse(ir::named(n, i) + ": its " + what + " resource " + p);
     };
     // A source of the node's own, or one of its alternates: as evaluation words it, the key in the name.
     const auto source = [&](const auto& p, const std::string& kind, const std::string& which, const S::OutlineBake* bake) {
@@ -265,8 +265,7 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       if (const auto* l = p.source_as_LinearPath()) why = linear_path_refusal(*l, bake, count, resource);
       if (const auto* m = p.source_as_MappedPath()) why = mapped_path_refusal(*m, count, resource);
       if (!why.empty())
-        refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
-               " (node " + std::to_string(i) + ")" + which + ": " + why);
+        refuse(ir::named(n, i) + which + ": " + why);
       if (const auto* r = p.source_as_PathResource()) check(r->data(), (kind + "path").c_str(), path_data_problem);
       if (const auto* c = p.source_as_SampledCurve())
         check(c->data(), (kind + "sampled function").c_str(), sampled_function_problem);

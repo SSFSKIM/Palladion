@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <map>
 #include <random>
 
 namespace palladion::gpu {
@@ -346,6 +347,35 @@ TEST(Derive, EncoderBoundariesAreThePublicQuerysPassByPass) {
         const std::vector<bool> q = beginsByTheQuery(gg.graph);
         for (uint32_t p = 0; p < gg.graph.passes.size(); ++p)
             ASSERT_EQ(d->passes[p].beginsEncoder, q[p]) << "seed " << seed << ", pass " << p;
+    }
+}
+
+// What submit asks of a slot (SlotFacts::stages, writes) is what a walk over every use says.
+TEST(Derive, ASlotsStagesAndWritesAreThoseOfItsUses) {
+    for (uint32_t seed = 1; seed <= 200; ++seed) {
+        std::mt19937 rng(seed);
+        const GenGraph gg = randomGraph(rng, sweepOptions(rng, false));
+        const PassGraph& g = gg.graph;
+        const auto of = detail::derive(g, Api::Vulkan);
+        const auto& d = *of;
+        ASSERT_EQ(d.invalid, "");
+        for (uint32_t s = 0; s < g.slots.size(); ++s) {
+            std::map<uint32_t, detail::SlotFacts::Stages> stages;
+            std::vector<uint32_t> writes;
+            for (uint32_t p = 0; p < g.passes.size(); ++p)
+                for (uint32_t u = g.passes[p].firstUse; u < g.passes[p].firstUse + g.passes[p].useCount; ++u) {
+                    if (g.uses[u].slot != s) continue;
+                    detail::SlotFacts::Stages& at = stages[d.segmentOfList[d.listOfPass[p]]];
+                    at.all |= g.uses[u].stages;
+                    if (g.uses[u].access != Access::Write) at.reads |= g.uses[u].stages;
+                    if (g.uses[u].access != Access::Read && (writes.empty() || writes.back() != p)) writes.push_back(p);
+                }
+            const detail::SlotFacts& f = d.slots[s];
+            ASSERT_EQ(f.stages.size(), f.segments.size());
+            ASSERT_EQ(f.segments.size(), stages.size());
+            for (size_t i = 0; i < f.segments.size(); ++i) EXPECT_EQ(f.stages[i], stages.at(f.segments[i]));
+            EXPECT_EQ(f.writes, writes);
+        }
     }
 }
 
