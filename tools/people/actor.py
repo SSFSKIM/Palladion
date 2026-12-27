@@ -946,6 +946,7 @@ def main():
             pickle.dump((p.under, p.parts, meshes, names, p.state, p.parts_near), f)
     was = {k: (of, meshes[k].P, S.triangles(meshes[k])[0]) for k, of in (("figure", p.parts), ("head", p.parts_near))}
     meshes = one.one(meshes, p.state, sliced, pieces, log=say)
+    p.lit = [k for k in p.lit if k in meshes]
     if hasattr(meshes["face"], "parts"):
         was["face"] = meshes["face"].parts, meshes["face"].P, S.triangles(meshes["face"])[0]
     if a.much:

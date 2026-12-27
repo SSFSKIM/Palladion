@@ -56,6 +56,15 @@ def encoded(c):
     return 255 * np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055)
 
 
+def faced(folder, m):
+    """The points of the face alone, and which triangles of its mesh are of the body, where both are one skin."""
+    f = Path(folder)
+    z = np.load(f / f"{f.name}.skin.npz")
+    T = S.triangles(m)[0]
+    part = z["face/part"] if "face/part" in z.files else np.zeros(len(T), int)
+    return m.P[np.unique(T[part == 0])], part == 1
+
+
 def about(X, v, wide, much=None):
     """The mean of numbers `v` of places `X` over what lies about each, some `wide` across; each counts as `much`."""
     much = np.ones(len(X)) if much is None else much + 1e-6
@@ -87,10 +96,11 @@ def main():
     old, anew, new = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
     meshes, L = read(old)
     F, shown_ = meshes["face"], [m for k, m in meshes.items() if not k.startswith("cornea")]
-    lo, hi = F.P.min(0), F.P.max(0)
+    front, body = faced(old, F)
+    lo, hi = front.min(0), front.max(0)
     low, high = min(m.P[:, 2].min() for m in shown_), max(m.P[:, 2].max() for m in shown_)
-    tall, wide_, size, mid = high - low, np.ptp(F.P[:, 0]), 1400, (lo + hi) / 2
-    v = S.View(shown_, mid, 1.25 * max(np.ptp(F.P[:, 0]), np.ptp(F.P[:, 2])), size=size)
+    tall, wide_, size, mid = high - low, hi[0] - lo[0], 1400, (lo + hi) / 2
+    v = S.View(shown_, mid, 1.25 * max(hi[0] - lo[0], hi[2] - lo[2]), size=size)
     pic = {k: np.asarray(Image.open(f"{anew}{k}.png").convert("RGB")).astype(np.float32) for k in ("", "-albedo", "-normal")}
     a, b = S.found(v.picture, "face"), S.found(pic[""].astype(np.uint8), "face")
     to, off = bent(a, b, size)
@@ -187,7 +197,7 @@ def main():
         im[at], on[at] = np.clip(c + .5, 0, 255).astype(np.uint8), True
         L[name] = relief.filled(im.reshape(s, z, 3), on.reshape(s, z))
 
-    if len(L.get("face/normal", ())) != len(L["face/color"]):
+    if np.shape(L.get("face/normal", ()))[:2] != L["face/color"].shape[:2]:
         L["face/normal"] = np.tile(np.array([128, 128, 255], np.uint8), (*L["face/color"].shape[:2], 1))
     T, uv, t, at, sh, X, n = texels(F, *L["face/color"].shape[:2])
     q, seen = seen_of(X, n)
@@ -237,13 +247,22 @@ def main():
     is_, lab_ = of_all(X, n), W._lab(mine / 255)
     skin = ease((is_[:, 2] - .5) / .3) * ease((lab_[:, 0] / flesh[0] - .6) / .2) * (lab_[:, 1] > .3 * flesh[1]) * no_hair(lab_)  # in a blue shadow too, but no brow, no beard
     c = toned(mine, X, np.maximum(np.maximum(1 - ease((like(lab_) - .7) / .5), skin), lower), .75)
-    write("face/color", at, c * (1 - seen[:, None]) + theirs * seen[:, None])
-    c = linear(S.looked_up(L["face/color"][..., :3], uv.reshape(-1, 2)))[np.unique(T, return_index=True)[1]]
-    x = F.P[np.unique(T)]
+    c = c * (1 - seen[:, None]) + theirs * seen[:, None]
+    rest = body[t]
+    write("face/color", at, c)
+    of, first = np.unique(T[~body], return_index=True)
+    c0, x = c, F.P[of]
+    c = linear(S.looked_up(L["face/color"][..., :3], uv[~body].reshape(-1, 2)))[first]
     ok = np.linalg.norm((W._lab(encoded(c) / 255) - np.median(W._lab(theirs[plain] / 255), 0)) / (24, 9, 12), axis=1) < 1
     d, i = cKDTree(x[ok]).query(x[ok], 60)
     g = np.exp(-(d / (.05 * wide_)) ** 2)[..., None]
     beside = cKDTree(x[ok]), (c[ok][i] * g).sum(1) / g.sum(1)
+    if rest.any():  # all of this is skin, but for the scalp, which is dark under dark hair
+        lab_, scalp = W._lab(mine[rest] / 255), (X[rest, 2] > lo[2]) & (is_[rest, 1] > .3)
+        c0[rest] = toned(mine[rest], X[rest], np.where(scalp, (lab_[:, 0] > .75 * flesh[0]) * no_hair(lab_), 1.0), .7)
+        by = (k * rest)[:, None]
+        c0 = np.where(rest[:, None], c0 * (1 - by) + theirs * by, c0)
+        write("face/color", at, c0)
 
     for name in SKIN[1:]:
         if (was := L.get(f"{name}/color")) is None:

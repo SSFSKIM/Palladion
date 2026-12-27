@@ -148,10 +148,12 @@ class Arm:
     """An arm that hangs on the flank as one piece with it, as generators melt a thick sleeve and a coat together. `on`: its points; `seam`: the faces
     below the armpit that lie half on it, or None where it hangs free."""
 
-    FREE = .38  # of the upper arm's length: what lies nearer to the shoulder is the armpit, and stays
 
     def __init__(self, m, near, parts, joints, side):
         self.a, self.b = joints[f"upperarm01.{side}"], joints[f"lowerarm01.{side}"]
+        v = self.b - self.a
+        # Of the upper arm's length: what lies nearer to the shoulder is the armpit, and stays; more of it where the arm stands well away from the flank.
+        self.FREE = .38 if np.degrees(np.arccos(-v[2] / np.linalg.norm(v))) < 30 else .75
         arm = [i for i, q in enumerate(parts) if q.endswith(side) and q.startswith(("arm", "finger"))]
         rest = [i for i in range(len(parts)) if i not in arm]
         _, mean = _joined(m)

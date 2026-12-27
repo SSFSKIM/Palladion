@@ -1,5 +1,6 @@
 """`one.py` alone on what `actor.py --keep` left: try_one.py <keep.pkl> <out folder of the figure made from it>: rewrites its meshes there."""
 import pickle
+import re
 import sys
 import time
 from pathlib import Path
@@ -24,4 +25,6 @@ for k, (of, *old) in was.items():
     meshes[k].parts = of[0], cloth.told_again(old, of[1], meshes[k])
 j = np.load(out / "joints.npz", allow_pickle=True)
 write_figure(out, meshes, [str(n) for n in j["names"]], [None if u < 0 else int(u) for u in j["up"]], j["at"])
+card = out / f"{out.name}.card.toml"
+card.write_text(re.sub(r'(size = [^\n]*\n)meshes = [^\n]*', r'\1meshes = ["face", "head", "figure"]', card.read_text()))
 say("written", out)
