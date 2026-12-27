@@ -112,5 +112,8 @@
 #     BakeWind, BakePin, BakeBody), Wind and Pin with Velocity, Gusts and Slack, and a Pin's Strength.
 # 83 (likewise): smoke: DensityKind.Gas with its GasOf (GasMoment), and what works it out: GasSolver (GasSource) in BakeSolver,
 #     Vent with Heat and Outward, and BakeVent.
-version = 83
+# 84 (likewise): stiff things: StiffSolver in BakeSolver with its StiffThing and StiffJoint, a BakeBody's friction and bounce, runs that go
+#     together (Bake.with), a figure's garment as cloth (Rig.rest); and rows of a table that a rig, or what leads one node, goes by
+#     (no new fields).
+version = 84
 fingerprint = "a636972a588efa19ccc4518537d1f3c98af48ef79d695263a0cff4c3e5d5a166"

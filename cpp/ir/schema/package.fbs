@@ -179,11 +179,11 @@ enum PropertyId : ushort {
   Age = 93,           // 1: of a Density that is a Cloud, how far its life has come: 0, and below, nothing of it yet, 1 full grown, as
                       // CloudOf says it, 2, and above, gone. Base 1
   // Of what acts on a simulation (Bake).
-  Velocity = 88,      // 3: of a Wind, metres a second in the space it lies in; of a Vent, along its own axes. Base 0
-  Gusts = 89,         // 1: of a Wind, how much of its speed comes and goes in lumps that the air carries along. Below 0 counts as 0. Base 0
-  Slack = 90,         // 1: of a Pin, metres that a point may be from its place before the pin pulls. Below 0 counts as 0. Base 0
-  Heat = 91,          // 1: of a Vent, how much hotter than the air what comes out of it is, kelvin. Base 0
-  Outward = 92,       // 1: of a Vent, metres a second at which it comes out on all sides, away from the skin. Base 0
+  Velocity = 94,      // 3: of a Wind, metres a second in the space it lies in; of a Vent, along its own axes. Base 0
+  Gusts = 95,         // 1: of a Wind, how much of its speed comes and goes in lumps that the air carries along. Below 0 counts as 0. Base 0
+  Slack = 96,         // 1: of a Pin, metres that a point may be from its place before the pin pulls. Below 0 counts as 0. Base 0
+  Heat = 97,          // 1: of a Vent, how much hotter than the air what comes out of it is, kelvin. Base 0
+  Outward = 98,       // 1: of a Vent, metres a second at which it comes out on all sides, away from the skin. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1393,6 +1393,10 @@ table Rig {
   inputs:[uint] (id: 1);        // which of the program's inputs are told, ascending; every other is at rest
   values:ExprRef (id: 2);       // an output for each of them; absent where none is told
   readings:[RigReading] (id: 3);  // what may be read of it (ReadChannel.RigNumber); in turn they are all of the program's outputs
+  /// Which of `inputs` (its number among the program's) says how far the figure is from its rest, where its bones lie as its meshes were made: 0 there,
+  /// and 1 as all the others say. A bake that brings figures from their rest (Bake.from_rest) takes it from 0 on to what it is told;
+  /// a figure without one stands in its first pose from the start, for no other input says where its rest is.
+  rest:uint = 4294967295 (id: 4);
 }
 /// Some of a rig's numbers that are read together: of a bone its place (3), its turn (a quaternion, w first) and its size (3).
 table RigReading {
@@ -1954,7 +1958,7 @@ table Vent {
   unrest:double = 0.25 (id: 2);   // how much of its speed comes and goes
 }
 
-union BakeSolver { ClothSolver, GasSolver }
+union BakeSolver { ClothSolver, GasSolver, StiffSolver }
 
 /// A simulation: something each of whose moments follows from the one before, worked out once and kept
 /// (docs/doperpowers/specs/2026-12-25-bakes.md). It draws nothing. What is drawn are the nodes that it gives, whose samples are as
@@ -1973,8 +1977,10 @@ table Bake {
   steps:uint (id: 8);             // after sample 0. The build writes it: as many as the scene is long; the script may say 0
   settle:uint (id: 9);            // before it
   moments:ubyte = 1 (id: 10);     // into how many equal parts a step is cut, at whose ends the scene is read
-  gives:[uint] (id: 11);          // the nodes that it makes the samples of, as many as its solver has parts
+  gives:[uint] (id: 11);          // the nodes that it makes the samples of, as many as its solver has parts, or tables
   metres:double = 1 (id: 15);     // in one of the scene's units: what a solver works with is metres
+  from_rest:bool (id: 16);        // in `settle` the figures that it touches or hangs from go from their rest, as their rigs have it, to their first pose
+  with:uint = 4294967295 (id: 17);  // of a cloth: the Bake of the stiff bodies in whose run it is worked out, as they push each other, step by step alike; 0xFFFFFFFF: by itself
   draft:bool (id: 14);            // its points lie further apart than what it is made of asks: a look at its large shapes, of which no finished video is made
   // Written by the build.
   run:Hash256 (id: 12);           // the name of the start, by which the store lists what was worked out
@@ -1991,16 +1997,27 @@ table BakeRead {
 
 table BakeWind { node:uint (id: 0); }  // a Wind
 
-/// Points that are held, each to the place that it has at the first moment, which goes along with a node.
+/// Points that are held, each to the place that it has at the first moment, which goes along with a node. Of stiff bodies: rows of a
+/// table that it gives, each of which goes with its `lead` for as long as the Pin's Strength is over 0.
 table BakePin {
   node:uint (id: 0);              // a Pin
   points:ResourceRef (id: 1);     // a RowList of points as the mesh counts them, none twice. A point in two pins is the first one's
-  with:uint = 4294967295 (id: 2);  // the node that the places go along with; 0xFFFFFFFF: the run's own space
+  with:uint = 4294967295 (id: 2);  // the node that the places go along with; 0xFFFFFFFF: the run's own space. One that goes with a thing of the run that it is worked
+                                  // out `with`: what pulls at the places pulls that thing
+  /// Or the places lie on `with`, a Surface that may bend, and go as it does there: each is that share (`shares`, three a point) of
+  /// three of its points (`among`, three a point, as its mesh counts them).
+  among:ResourceRef (id: 3);      // a RowList
+  shares:ResourceRef (id: 4);     // ColumnData, singles
+  far:ResourceRef (id: 5);        // ColumnData, singles: of each point, how many metres it may be from its place before it is held; absent: 0
 }
 
 /// What it can't go through and doesn't move: a Surface, as the scene moves it, whether or not it is seen. Of a mesh that is closed it stays
-/// outside; of an open one on the side on which it is.
-table BakeBody { node:uint (id: 0); }
+/// outside; of an open one on the side on which it is. Or a Surface of one of the things of the run that it is worked out `with`: then each moves the other.
+table BakeBody {
+  node:uint (id: 0);
+  friction:double = 0.5 (id: 1);  // to stiff bodies: as theirs
+  bounce:double = 0.2 (id: 2);
+}
 
 /// Where something comes out: of the Vent's own form, or out of the skins of Surfaces, as the scene moves them, seen or not.
 table BakeVent {
@@ -2038,6 +2055,13 @@ table ClothPart {
   fabric:Fabric (id: 2);
   layers:ResourceRef (id: 3);     // ColumnData, singles: two for each triangle: how many layers lie there, and how many times as stiff they
                                   // bend, as a hem's or a cuff's; absent: 1 and 1
+  of_corners:bool (id: 4);        // `pattern` has two for each corner of each triangle: a shape that no flat piece makes, its triangles laid flat one by one
+  // Where the cloth that is worked out is another mesh than the one that is drawn, which may be finer, have a thickness and seams in its pictures:
+  faces:ResourceRef (id: 5);      // RowList: three points for each triangle of the cloth, as `start` counts them, each 64 of which lie together;
+                                  // `pattern` is then of corners, and `layers` and the pins' points are of these too
+  among:ResourceRef (id: 6);      // RowList: for each point of the node's mesh three of the cloth's
+  shares:ResourceRef (id: 7);     // ColumnData, singles: three for each: how much of the second and of the third of these it is, and how high it
+                                  // stands over them, in the node's units, along the ways that the cloth faces there
 }
 
 /// What a fabric is by measure: along the warp and along the weft.
@@ -2050,6 +2074,53 @@ table Fabric {
   bend_weft:double (id: 5);
   friction:double (id: 6);        // on itself and on others
   loss:double (id: 7);            // seconds: how much of a bend's speed is rubbed away
+}
+
+/// Things that move as wholes and push each other: solids and meshes that fall, slide, stack and roll. What it gives are Tables, whose
+/// Sampled columns are these four in their order: "place" (a Place 3 wide), "turn" (a Turn), "speed" and "spin" (Numbers 3 wide, the
+/// rates of the two), in the run's space.
+table StiffSolver {
+  things:[StiffThing] (id: 0);    // each row of its tables is one of them
+  joints:[StiffJoint] (id: 1);
+}
+
+/// Two that hold together at some places: at one they turn against each other any way, by two they are a hinge, by several, spread over a break,
+/// they are glued. What breaks it breaks all of it, once and for all.
+table StiffJoint {
+  a:uint (id: 0);                 // StiffThing.within of one of its things; of copies `a_row` says which
+  b:uint = 4294967295 (id: 1);    // another's, or a node that a BakeBody names or that holds one; 0xFFFFFFFF: the run's own space
+  places:ResourceRef (id: 2);     // ColumnData, singles: six for each place, where it is in a's own space and in b's, when the run begins
+  slack:double (id: 3);           // metres by which the places may part before they are held: a rope's length
+  bears:double (id: 4);           // newtons that break it; 0: nothing does, or what `knock` says
+  knock:double (id: 5);           // glue: metres a second at which all that it holds together begins to break where it hits something hard,
+  area:double (id: 6);            // and how large this break is beside the others, in any unit
+  way:Vec3 (id: 7);               // in a's own space, from b to a: pressed together it bears more than pulled apart; absent: no matter which way
+  slows:double (id: 8);           // how much of the spin that they have against each other is lost, a second
+  meets:bool (id: 9);             // whether the two touch each other all the same
+  a_row:uint = 4294967295 (id: 10);  // of copies, the row of the one that it holds; 0xFFFFFFFF where a thing has its row to itself
+  b_row:uint = 4294967295 (id: 11);
+  eases:double (id: 12);          // 0 to below 1: how much further it gives way as a pull lasts, so that what bounces on it comes to rest: a rope's
+}
+
+/// One thing, or many that look alike. It weighs `mass`, or as much as what it is made of.
+table StiffThing {
+  of:[uint] (id: 0);              // the Surfaces that it is, together: pieces that may reach into each other, as they are at the run's first moment
+  within:uint (id: 1);            // the node whose Translation and Rotation are the row's place and turn, or the Copies whose copies these are;
+                                  // its Skew and Scale are part of what the thing looks like
+  to:uint (id: 2);                // which of Bake.gives has its rows,
+  rows:[uint] (id: 3);            // and which these are
+  lead:uint = 4294967295 (id: 4); // of one row: the node that is where the thing is when the run begins, and for as long as a Pin holds it
+  starts:ResourceRef (id: 5);     // without a lead ColumnData, singles: seven for each row, its place and its turn when the run begins
+  goes:ResourceRef (id: 6);       // ColumnData, singles: six for each row, its speed and its spin as it is first let go; absent: as fast as it was led
+  masses:ResourceRef (id: 7);     // ColumnData, singles: kilograms, of each row; absent: what its density makes
+  density:double = 1000 (id: 8);  // kg a cubic metre
+  friction:double = 0.5 (id: 9);  // of two that touch, the root of both's product holds
+  bounce:double = 0.2 (id: 10);   // how much of its speed a knock gives back, 0 to 1; of two that touch the larger counts
+  roll:double (id: 11);           // metres: how far beside its middle a push has to be before it rolls, or turns on the spot
+  size:Vec3 (id: 12);             // of copies: how large these are; absent: 1
+  middle:Vec3 (id: 13);           // the place of it whose place the row's is, from its own origin, as it is sized and skewed; absent: that origin.
+                                  // Between two samples a place goes on a curve that is truest near a thing's middle
+  sizes:ResourceRef (id: 14);     // of copies: ColumnData, singles: how many times as large as `size` each row is; absent: 1. `middle` is none then
 }
 
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.

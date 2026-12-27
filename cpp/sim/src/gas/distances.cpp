@@ -138,14 +138,15 @@ void all_of(std::size_t n, const std::function<void(std::size_t)>& f) {
 
 }  // namespace
 
-Distances distances_of(std::span<const std::array<float, 3>> points, std::span<const std::array<std::uint32_t, 3>> faces, bool open, float cell) {
-  if (points.empty() || faces.empty()) throw std::runtime_error("what the smoke comes out of or goes round has no faces");
-  for (const auto& f : faces)
-    for (const std::uint32_t v : f)
-      if (v >= points.size()) throw std::runtime_error("a face of what the smoke comes out of or goes round names a point that there is not");
-  const Skin skin(points, faces, open);
-  const auto& box = skin.nodes[0];
-  const double longest = std::max({box.high[0] - box.low[0], box.high[1] - box.low[1], box.high[2] - box.low[2]});
+struct SkinFar::Skin_ : Skin {
+  using Skin::Skin;
+};
+SkinFar::SkinFar(std::span<const std::array<float, 3>> points, std::span<const std::array<std::uint32_t, 3>> faces, bool open) : skin_(std::make_unique<Skin_>(points, faces, open)) {}
+SkinFar::~SkinFar() = default;
+double SkinFar::operator()(const std::array<double, 3>& place) const { return skin_->far(place); }
+
+Distances distances_of(const std::function<double(const V&)>& far, const V& low, const V& high, float cell) {
+  const double longest = std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]});
   if (!(longest > 0) || !std::isfinite(longest)) throw std::runtime_error("what the smoke comes out of or goes round has no extent");
   if (!(cell > 0)) cell = float(longest / 64);
   cell = std::max(cell, float(longest / 512));
@@ -153,9 +154,9 @@ Distances distances_of(std::span<const std::array<float, 3>> points, std::span<c
     Distances out;
     out.cell = cell;
     for (std::size_t a = 0; a < 3; ++a) {
-      const double wide = box.high[a] - box.low[a] + 4 * cell;
+      const double wide = high[a] - low[a] + 4 * cell;
       out.across[a] = std::uint32_t(std::ceil(wide / (8 * cell)));
-      out.low[a] = float((box.low[a] + box.high[a]) / 2 - 4 * cell * out.across[a]);
+      out.low[a] = float((low[a] + high[a]) / 2 - 4 * cell * out.across[a]);
     }
     const auto &n = out.across;
     const auto place = [&](double x, double y, double z) { return V{out.low[0] + x * cell, out.low[1] + y * cell, out.low[2] + z * cell}; };
@@ -163,7 +164,7 @@ Distances distances_of(std::span<const std::array<float, 3>> points, std::span<c
     std::vector<char> near(out.table.size());
     all_of(out.table.size(), [&](std::size_t i) {
       const std::size_t x = i % n[0], y = i / n[0] % n[1], z = i / n[0] / n[1];
-      near[i] = std::abs(skin.far(place(8. * double(x) + 4, 8. * double(y) + 4, 8. * double(z) + 4))) < (4 * 1.7321 + 2) * cell;
+      near[i] = std::abs(far(place(8. * double(x) + 4, 8. * double(y) + 4, 8. * double(z) + 4))) < (4 * 1.7321 + 2) * cell;
     });
     std::vector<std::size_t> which;
     for (std::size_t i = 0; i < near.size(); ++i) {
@@ -173,13 +174,22 @@ Distances distances_of(std::span<const std::array<float, 3>> points, std::span<c
     if (which.size() > kMostFine) continue;
     const std::array<std::size_t, 3> c{n[0] + 1u, n[1] + 1u, n[2] + 1u};
     out.coarse.resize(c[0] * c[1] * c[2]), out.fine.resize(729 * which.size());
-    all_of(out.coarse.size(), [&](std::size_t i) { out.coarse[i] = float(skin.far(place(8. * double(i % c[0]), 8. * double(i / c[0] % c[1]), 8. * double(i / c[0] / c[1])))); });
+    all_of(out.coarse.size(), [&](std::size_t i) { out.coarse[i] = float(far(place(8. * double(i % c[0]), 8. * double(i / c[0] % c[1]), 8. * double(i / c[0] / c[1])))); });
     all_of(which.size(), [&](std::size_t k) {
       const std::size_t i = which[k], x = 8 * (i % n[0]), y = 8 * (i / n[0] % n[1]), z = 8 * (i / n[0] / n[1]);
-      for (std::size_t j = 0; j < 729; ++j) out.fine[729 * k + j] = float(skin.far(place(double(x + j % 9), double(y + j / 9 % 9), double(z + j / 81))));
+      for (std::size_t j = 0; j < 729; ++j) out.fine[729 * k + j] = float(far(place(double(x + j % 9), double(y + j / 9 % 9), double(z + j / 81))));
     });
     return out;
   }
+}
+
+Distances distances_of(std::span<const std::array<float, 3>> points, std::span<const std::array<std::uint32_t, 3>> faces, bool open, float cell) {
+  if (points.empty() || faces.empty()) throw std::runtime_error("what the smoke comes out of or goes round has no faces");
+  for (const auto& f : faces)
+    for (const std::uint32_t v : f)
+      if (v >= points.size()) throw std::runtime_error("a face of what the smoke comes out of or goes round names a point that there is not");
+  const Skin skin(points, faces, open);
+  return distances_of([&](const V& p) { return skin.far(p); }, skin.nodes[0].low, skin.nodes[0].high, cell);
 }
 
 }  // namespace palladion::sim::gas

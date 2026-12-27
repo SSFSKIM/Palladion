@@ -342,6 +342,46 @@ TEST(Cloth, WhatIsSewnOfSeveralLayersHangsStill) {
   EXPECT_LT(fast, 4);
 }
 
+// A mesh that nobody cut for cloth has needles among its triangles. One of them doesn't make the whole cloth's steps short.
+TEST(Cloth, ANeedleOfATriangleDoesntSetThePace) {
+  Cloth c = flag(2, 2, .02, 1);
+  const double even = cloth_small_step(*cloth_plan(c, {}));
+  const std::array<std::uint32_t, 3> f = c.mesh.faces[60];
+  const auto at = [&](std::size_t k) { return c.mesh.pattern[180 + k]; };
+  const std::array<double, 2> a = at(0), b = at(1), d = at(2), p = {(a[0] + b[0]) / 2 + .002 * (d[0] - a[0]), (a[1] + b[1]) / 2 + .002 * (d[1] - a[1])};
+  const std::uint32_t v = std::uint32_t(c.mesh.points++);
+  c.mesh.start.push_back({float(p[0]), 0, float(p[1])});
+  c.mesh.faces[60] = {f[0], f[1], v}, c.mesh.pattern[182] = p;
+  for (const int k : {1, 2}) {
+    c.mesh.faces.push_back({f[std::size_t(k)], f[std::size_t((k + 1) % 3)], v});
+    for (const auto& q : {k == 1 ? b : d, k == 1 ? d : a, p}) c.mesh.pattern.push_back(q);
+  }
+  const double needle = cloth_small_step(*cloth_plan(c, {}));
+  std::printf("small steps of %.1f us, and of %.1f us with a needle in it\n", 1e6 * even, 1e6 * needle);
+  EXPECT_GT(needle, .3 * even);
+}
+
+// A form that no flat piece makes has each of its triangles laid flat by itself, anywhere in the plane.
+TEST(Cloth, ItsTrianglesMayBeLaidFlatOneByOne) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Cloth c = flag(2, 2, .02, 30);
+  const auto last = [&](const Cloth& cut) {
+    const auto plan = cloth_plan(cut, [](std::uint32_t n) { return windy(n); });
+    const Folder f;
+    EXPECT_TRUE(go(f.at, *plan, *d).whole);
+    return points(f.at, drawn(f.at, *plan).back());
+  };
+  const auto whole = last(c);
+  for (std::size_t f = 0; f < c.mesh.faces.size(); ++f)
+    for (std::size_t k = 0; k < 3; ++k) c.mesh.pattern[3 * f + k][0] += double(f % 7) / 8, c.mesh.pattern[3 * f + k][1] -= double(f % 5) / 4;
+  const auto apart = last(c);
+  double off = 0;
+  for (std::size_t v = 0; v < whole.size(); ++v)
+    for (int k = 0; k < 3; ++k) off = std::max(off, std::abs(double(whole[v].place[k]) - apart[v].place[k]));
+  std::printf("in half a second of wind %.4f mm from where it is in one piece\n", 1000 * off);
+  EXPECT_LT(off, 1e-3);
+}
+
 // As a flag of nylon does: in a wind that one hardly feels it hangs from its pole, its folds one behind the other, and in a fresh
 // one it stands out. Were each fold to meet the whole wind, it would fly in both.
 TEST(Cloth, AFlagHangsInALightWindAndFliesInAFreshOne) {
@@ -505,6 +545,44 @@ ClothGiven skirt_given(std::uint32_t n) {
   return g;
 }
 
+// The skirt sewn along its hole to something that bends, a waist that rises, sways and widens, and round it held near to where
+// that would have it.
+struct Led {
+  Cloth cloth;
+  static float when(std::uint32_t n) { return float(n) / 60; }
+  static std::array<float, 3> at(const std::array<float, 3>& p, float t) {
+    const float a = .8f * std::sin(6 * t), wide = 1 + .3f * t;
+    return {wide * (p[0] * std::cos(a) - p[1] * std::sin(a)), wide * (p[0] * std::sin(a) + p[1] * std::cos(a)), p[2] + .4f * t + .5f * t * p[0]};
+  }
+  static ir::Hash name(std::uint32_t n) { return ir::blake3(std::array<std::uint8_t, 1>{std::uint8_t(n)}); }
+  explicit Led(std::uint32_t steps) : cloth(skirt(steps)) {
+    ClothPin waist;
+    waist.led = true;
+    for (std::uint32_t v = 0; v < cloth.mesh.points; ++v)
+      if (const float r = std::hypot(cloth.mesh.start[v][0], cloth.mesh.start[v][1]); r < .2f)
+        waist.points.push_back(v), waist.at.push_back(cloth.mesh.start[v]), waist.far.push_back(r < .085f ? 0 : .15f * (r - .085f));
+    cloth.pins = {waist};
+  }
+  std::unique_ptr<Plan> plan() const {
+    return cloth_plan(cloth, [](std::uint32_t n) {
+      ClothGiven g = skirt_given(n);
+      g.holds.erase(g.holds.begin());
+      g.bends = {{name(n - 1), name(n)}};
+      return g;
+    }, [places = cloth.pins[0].at, bodies = cloth.bodies.size()](std::uint32_t which, const ir::Hash& asked) {
+      EXPECT_EQ(which, bodies);
+      std::uint32_t n = 0;
+      while (name(n) != asked) ++n;
+      ClothPoints q;
+      for (const auto& p : places) {
+        const auto x = at(p, when(n)), y = at(p, when(n) + 1e-3f), z = at(p, when(n) - 1e-3f);
+        q.at.push_back(x), q.speed.push_back({(y[0] - z[0]) * 500, (y[1] - z[1]) * 500, (y[2] - z[2]) * 500});
+      }
+      return q;
+    });
+  }
+};
+
 // The same step by step on one solver, and on a new one for each step that goes on from the last one's state.
 std::vector<Bytes> states(const Plan& plan, gpu::Device& d, bool anew, std::vector<Measures>* measured = nullptr) {
   std::vector<Bytes> out;
@@ -587,6 +665,31 @@ TEST(Cloth, ItLiesOnAFloorOfBlades) {
   std::printf("its points lie %.2f to %.2f mm over the blades\n", 1000 * low, 1000 * high);
   EXPECT_GT(low, .001);
   EXPECT_LT(high, .008);
+}
+
+// All of it is held but one point, and a blade stands under one of that point's edges, close to the other end: the only thing that gives
+// there is far from the place, and no push at the place may throw it.
+TEST(Cloth, WhatIsTouchedBesideAHoldIsNotThrown) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Cloth c = flag(1, 1, .02, 6);
+  c.pins = {{}};
+  for (std::uint32_t v = 0; v < c.mesh.points; ++v) {
+    auto& p = c.mesh.start[v];
+    p = {p[0], p[2], 0};
+    if (v != 27) c.pins[0].points.push_back(v), c.pins[0].at.push_back(p);
+  }
+  ClothBody blade;
+  blade.points = {{.0796f, .055f, -.001f}, {.0796f, .065f, -.001f}, {.0796f, .06f, -.02f}}, blade.faces = {{0, 1, 2}}, blade.open = true;
+  c.bodies = {blade};
+  const auto plan = cloth_plan(c, [](std::uint32_t) { ClothGiven g; g.holds = {{still(), {}, still(), {}, 1}, {still(), {}, still(), {}, 1}}; return g; });
+  std::vector<Measures> all;
+  states(*plan, *d, false, &all);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
+  double fastest = 0;
+  for (const Measures& m : all) fastest = std::max(fastest, m.fastest);
+  std::printf("the point goes %.3f m/s at most, %u places touch\n", fastest, all.back().touching);
+  EXPECT_GT(all.back().touching, 0u);
+  EXPECT_LT(fastest, .3);
 }
 
 // Stiff sheet metal, thin and light, with its points close together: what its bend asks for is a step far shorter than its stretch does.
@@ -702,6 +805,36 @@ struct Crook {
     });
   }
 };
+TEST(Cloth, ItIsSewnToWhatBendsAndStaysNearIt) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const Led led(30);
+  const auto plan = led.plan();
+  const Folder one, two;
+  EXPECT_TRUE(go(one.at, *plan, *d).whole);
+  int steps = 0;
+  EXPECT_FALSE(go(two.at, *plan, *d, [&] { return ++steps > 300; }).whole);
+  EXPECT_TRUE(go(two.at, *plan, *d).whole);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
+  const auto all = drawn(one.at, *plan);
+  EXPECT_EQ(all, drawn(two.at, *plan));
+  const ClothPin& waist = led.cloth.pins[0];
+  double sewn = 0, past = 0, off = 0;
+  for (std::uint32_t n = 0; n < all.size(); ++n) {
+    const auto now = points(one.at, all[n]);
+    for (std::size_t i = 0; i < waist.points.size(); ++i) {
+      const auto& p = now[waist.points[i]].place;
+      const auto q = Led::at(waist.at[i], Led::when(n));
+      const double from = std::hypot(double(p[0]) - q[0], double(p[1]) - q[1], double(p[2]) - q[2]);
+      if (waist.far[i] == 0) sewn = std::max(sewn, from);
+      else past = std::max(past, from - waist.far[i]), off = std::max(off, from);
+    }
+  }
+  std::printf("sewn points %.3f mm from where they are led, the others %.2f mm past their ropes and %.1f mm off at most\n", 1000 * sewn, 1000 * past, 1000 * off);
+  EXPECT_LT(sewn, 2e-4);
+  EXPECT_LT(past, 5e-4);
+  EXPECT_GT(off, .002);
+}
+
 // The halves of the tube run through each other and squeeze the cloth into where both are. Were the skin that lies inside an
 // obstacle there, each would push the cloth to the other side of the other, and the cloth's threads come out three times as long.
 TEST(Cloth, WhereABodyHasFoldedIntoItselfItIsNoObstacle) {
@@ -745,6 +878,7 @@ TEST(Cloth, NoKernelReachesPastWhatItWasGiven) {
   EXPECT_TRUE(go(f.at, *plan, *d).whole);
   const auto touching = cloth_plan(skirt(4), skirt_given);
   EXPECT_TRUE(go(f.at, *touching, *d).whole);
+  EXPECT_TRUE(go(f.at, *Led(3).plan(), *d).whole);
   const Crook folded(2, [](double) { return 1.5; });
   EXPECT_TRUE(go(f.at, *folded.plan, *d).whole);
   EXPECT_EQ(d->errorCount(), 0u) << told(*d);

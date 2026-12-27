@@ -75,6 +75,7 @@ inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::Prope
 struct ValueSource {
   Vec4 values{};
   std::shared_ptr<const Program> program;  // set when the value varies with time or reads
+  std::shared_ptr<const RowTables> rows;   // where it reads rows of tables
   bool reads = false;                      // it reads another node (C3 AD6)
   bool time = false;  // it reads time, itself or through a read (facts_through_reads): it varies (K1.e)
 };
@@ -1749,7 +1750,7 @@ struct SceneEvaluator::Impl {
   std::size_t runs_kept() const { return 8 + walkers.load(std::memory_order_relaxed); }
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
   /// `domain`: the one as whose nodes see it, at its own time `t`.
-  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}, std::uint32_t domain = 0) const;
+  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}, std::uint32_t domain = 0, double told = 1) const;
   /// The same into `scene`, whose storage it reuses (whatever it held is overwritten).
   void evaluate_into(std::int64_t t, EvaluatedScene& scene) const;
 

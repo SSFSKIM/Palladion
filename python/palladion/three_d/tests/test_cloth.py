@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.core import bakes
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -267,6 +268,7 @@ def test_what_holds_it_is_an_edge_a_corner_or_a_place():
     (lambda: P.Cloth(width=10, height=10, spacing=.001), "two million points"),
     (lambda: P.Cloth([(0, 0, 0), (1, 0, 0), (0, 1, 1)]), "one of the scene's planes"),
     (lambda: P.Cloth([(0, 0), (1, 0), (0, 1)], width=2), "a cut has its own size"),
+    (lambda: P.Cloth(P.Sphere(), width=2), "a mesh has its own size"),
     (lambda: P.Cloth([(0, 0), (1, 0)]), "three at least"),
     (lambda: P.Cloth(width=1, height=1, hem=-1), "metres, a number not below 0"),
     (lambda: P.Cloth(width=1, height=1, inertia=2), "from 0 to 1"),
@@ -281,10 +283,46 @@ def test_what_cannot_be_is_refused_by_name(make, says):
         make()
 
 
-def test_what_no_solver_does_yet_says_so():
-    ball = P.Sphere()
-    with pytest.raises(NotImplementedError, match="yet"):
-        P.Cloth(ball)
+def test_a_mesh_as_the_cut_is_drawn_as_it_is_over_an_even_one():
+    ball = P.Sphere(radius=.5).shift(2 * P.OUT)
+    sack = P.Cloth(ball, spacing=.05)
+    said = sack.node.cloth
+    assert said.apart and said.pattern.shape == (len(said.faces), 3, 2) and said.layers is None
+    off = np.linalg.norm(said.start - (0, 0, 2), axis=1)
+    assert .47 < off.min() and off.max() < .505
+    edge = np.linalg.norm(said.start[said.faces] - said.start[np.roll(said.faces, 1, 1)], axis=2)
+    low, high = np.quantile(edge, (.01, .99))
+    assert .03 < low and high < .07 and edge.max() < .075  # whatever the ball's own at its poles are
+    assert np.bincount(np.unique(np.sort(np.concatenate([said.faces[:, k] for k in ((0, 1), (1, 2), (2, 0))]), 1), axis=0, return_inverse=True)[1].reshape(-1)).tolist() == [2] * (3 * len(said.faces) // 2)
+    drawn = sack.node.mesh[0].reshape(-1, 3)
+    assert np.abs(np.linalg.norm(drawn - (0, 0, 2), axis=1) - .5).max() < .01
+    assert P.Cloth(P.Torus(), spacing=.2).node.uvs is not None
+
+
+def test_a_formulas_surface_is_a_tube_that_may_be_held_by_its_rim():
+    tube = P.ParametricSurface(lambda u, v: (.3 * X.cos(u), .3 * X.sin(u), v), u_range=(0, 2 * np.pi), v_range=(0, 1))
+    sleeve = P.Cloth(tube, spacing=.04, fabric="silk", pinned=P.OUT)
+    said = sleeve.node.cloth
+    held = said.start[said.pins[0].points]
+    assert len(held) > 30 and (held[:, 2] > .98).all()
+    assert abs(said.area - .6 * np.pi) < .02
+    assert said.layers is not None  # its lower rim is hemmed
+
+
+def test_a_cut_has_its_edges_halved_until_they_are_short():
+    from palladion.three_d.even import finer
+
+    P0, F = np.array([(0., 0, 0), (1, 0, 0), (0, .1, 0), (1, .1, 0)]), np.array([(0, 1, 2), (1, 3, 2)])
+    at, faces, own = finer(P0, F, P0[F], .06)
+    assert np.allclose(at[faces], own)
+    q = at[faces]
+    assert np.linalg.norm(q - np.roll(q, 1, 1), axis=2).max() <= .06
+    assert np.isclose(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])[:, 2].sum() / 2, .1)
+    # Beside what stays as it is, however long that is.
+    at, faces, _ = finer(np.append(P0, [(0, -1, 0)], 0), np.append(F, [(1, 0, 4)], 0), np.zeros((3, 3, 1)), .06, np.array([1, 1, 0, 0, 1], bool))
+    q = at[faces]
+    long = np.linalg.norm(q - np.roll(q, 1, 1), axis=2).max(1)
+    assert np.isclose(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])[:, 2].sum() / 2, .6) and long[q[..., 1].max(1) > 1e-9].max() <= .06 < long.max()
 
 
 def test_what_it_touches_is_every_surface_of_what_is_named():
@@ -373,3 +411,90 @@ def test_a_scene_without_cloth_has_nothing_of_it(monkeypatch):
     draped.wait(1)
     with pytest.raises(NotImplementedError, match="written whole"):
         draped.to_wire(at=0)
+
+
+def test_a_mesh_gives_its_picture_to_the_cloth_that_is_made_of_it():
+    v, f = np.array([(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1)], float), np.array([(0, 1, 2), (0, 2, 3)])
+    pixels = np.full((8, 8, 4), 200, np.uint8)
+    pixels[..., 3] = 255
+    mesh = P.Mesh(v, f, uvs=v[:, [0, 2]], color=P.ImagePaint(pixels))
+    flag = P.Cloth(mesh, spacing=.1)
+    (m,), = [flag.node.maps]
+    assert m.kind == "color" and m.paint.node.parent is flag.node and m.paint.node is not mesh.node.maps[0].paint.node
+    assert not P.Cloth(mesh, spacing=.1, color="#ff0000").node.maps
+    s = P.Scene()
+    s.add(flag)
+    s.wait(.5)
+    assert Package(s).count("Bake") == 1
+
+
+def test_two_rims_that_lie_on_each_other_are_one_and_what_only_touches_is_two():
+    from palladion.three_d.even import edges_of, sewn_up
+
+    v = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (1, 0, 0), (2, 0, 0), (2, 1, 0), (1, 1, 0), (2, 1, 0), (3, 1, 0), (3, 2, 0)], float)
+    f = np.array([(0, 1, 2), (0, 2, 3), (4, 5, 6), (4, 6, 7), (8, 9, 10)])
+    got = sewn_up(v, f)
+    assert (edges_of(got, len(v))[2] == 2).sum() == 3 and len(np.unique(got)) == 9
+
+def test_walls_that_meet_in_one_edge_are_parted():
+    from palladion.three_d.even import edges_of, even
+
+    # Two halves of a sheet with a fin on the line between them.
+    points = np.array([(0, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (-1, 0, .1), (-1, 1, .1), (0, 0, 1), (0, 1, 1)], float)
+    faces = np.array([(0, 2, 3), (0, 3, 1), (4, 0, 1), (4, 1, 5), (0, 1, 7), (0, 7, 6)])
+    e = even(points, faces, .1)
+    _, _, count = edges_of(e.faces, len(e.points))
+    assert count.max() == 2
+    sheet = np.abs(e.points[e.faces][:, :, 2]).max(1) < .11  # and the sheet is still one: no rim along the line
+    E, _, count = edges_of(e.faces[sheet & (np.ptp(e.points[e.faces][:, :, 0], axis=1) > 1e-6)], len(e.points))
+    rim = e.points[E[count == 1]].mean(1)
+    assert not (np.abs(rim[:, 0]) < .02)[(rim[:, 1] > .05) & (rim[:, 1] < .95)].any()
+
+
+def test_walls_round_both_ends_of_the_edge_they_meet_in_are_parted_too():
+    from palladion.three_d.even import edges_of, parted
+
+    # Three leaves of a book, bound together at the back by a triangle at each end of it.
+    points = np.array([(0, 0, 0), (0, 0, 1), (1, 0, .5), (1, 1, .5), (1, -1, .5)], float)
+    faces = np.array([(0, 1, 2), (1, 0, 3), (1, 0, 4), (0, 2, 3), (0, 2, 4), (1, 3, 2), (1, 4, 2)])
+    at, f = parted(points, faces)
+    assert edges_of(f, len(at))[2].max() == 2 and np.array_equal(at[f], faces)
+
+
+def test_an_even_mesh_faces_one_way_all_over():
+    """Of a mesh with a patch that faces the other way, and of a band that has but one side: the solver takes a cloth's edges to be passed once each way."""
+    from palladion.three_d.even import even, parted
+
+    def passed(F, n):
+        way = F * n + np.roll(F, -1, 1)
+        return np.unique(way, return_counts=True)[1].max()
+
+    i, j = (k.ravel() for k in np.meshgrid(np.arange(6), np.arange(6), indexing="ij"))
+    points = np.array([(x / 6, y / 6, 0) for x in range(7) for y in range(7)])
+    F = np.concatenate([np.stack([7 * i + j, 7 * i + 7 + j, 7 * i + 8 + j], 1), np.stack([7 * i + j, 7 * i + 8 + j, 7 * i + 1 + j], 1)])
+    patch = points[F].mean(1)[:, 0] < .4
+    F[patch] = F[patch][:, ::-1]
+    e = even(points, F, .1)
+    assert passed(e.faces, len(e.points)) == 1 and len(e.points) == len(even(points, F[:, ::-1], .1).points)
+    at = (e.share[..., None] * points[F[e.on]]).sum(1)  # by the corners as they were given
+    assert np.abs(at - e.points).max() < 1e-9 and np.linalg.norm(np.ptp(e.points, axis=0)) == pytest.approx(2**.5)
+    rim = np.unique(np.sort(np.concatenate([e.faces[:, [0, 1]], e.faces[:, [1, 2]], e.faces[:, [2, 0]]]), 1), axis=0, return_counts=True)[1]
+    assert (rim == 1).sum() < 60  # and no border at the patch
+    n = 24
+    a = np.arange(n) * 2 * np.pi / n
+    band = np.concatenate([np.stack([(1 + w * np.cos(a / 2)) * np.cos(a), (1 + w * np.cos(a / 2)) * np.sin(a), w * np.sin(a / 2)], 1) for w in (-.2, .2)])
+    k = np.arange(n - 1)
+    F = np.concatenate([np.stack([k, k + 1, k + 1 + n], 1), np.stack([k, k + 1 + n, k + n], 1), [(n - 1, n, 0), (n - 1, 0, 2 * n - 1)]])
+    where, F = parted(band, F)
+    assert passed(F, len(where)) == 1 and len(where) in (2 * n + 1, 2 * n + 2)
+
+
+@pytest.mark.parametrize("sliver", [(4, 1, 5), (6, 7, 8)])  # at the sheet's side, and by itself
+def test_an_even_mesh_has_no_triangle_without_an_area(sliver):
+    from palladion.three_d.even import edges_of, even
+
+    points = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (1, 0, 0), (.6, 0, 0), (1.455, .774, 0), (1.143, .668, 0), (1.385044, .750386, 3.9e-5)], float)
+    e = even(points, np.array([(0, 1, 2), (0, 2, 3), sliver]), .1)
+    E, _, _ = edges_of(e.faces, len(e.points))
+    assert np.linalg.norm(e.points[E[:, 0]] - e.points[E[:, 1]], axis=1).min() > .01
+    assert len(np.unique(e.faces)) == len(e.points)

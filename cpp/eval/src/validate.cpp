@@ -91,7 +91,7 @@ struct Context {
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
   std::uint32_t components = 0;  // inside a Track: its property's component count
   bool of_row = false;    // a Column's formula: a Column leaf may stand here
-  bool of_property = false;  // the value a node states of a property
+  bool of_property = false;  // the value a node states of a property, or what a rig is told
   bool captures = false;  // a ProgressClip's value, a WarpClip's map or a StepClip's step: a captured read may stand here
 
   /// "field.field[item].field<Member>"
@@ -237,7 +237,7 @@ class WalkPlan {
         out.params = 1u << 16;  // the columns of its data, which counts them
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
       if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
-      if (t.name == "Property" && field == "value") out.of_property = true;
+      if ((t.name == "Property" && field == "value") || (t.name == "Rig" && field == "values")) out.of_property = true;
       // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
       if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
       t.fields.push_back(std::move(out));
@@ -3377,6 +3377,19 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
 }
 
 namespace {
+/// A value of a named row changes by itself as the time goes, where its table has samples: no Read tells of it.
+void rows_that_move(const schema::Composition& comp, const Graph& graph, std::vector<NodeFacts>& facts) {
+  if (!comp.column_reads() || !comp.column_reads()->size()) return;
+  for (std::size_t i = 0; i < graph.nodes.size(); ++i) {
+    const ExprNode& n = graph.nodes[i];
+    if (n.op == ExprOp::Column && n.a != kNone) {
+      const schema::Table* t = comp.nodes()->Get(comp.column_reads()->Get(n.index)->table())->kind_as_Table();
+      facts[i].has_time = facts[i].has_time || (t->samples() && t->samples()->size());
+    }
+    for (const std::uint32_t o : n.operands()) facts[i].has_time = facts[i].has_time || facts[o].has_time;
+  }
+}
+
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const WalkPlan& plan,
                           CheckedExpressions* made, const PackageResources* resources,
                           std::vector<std::uint32_t>* deferred) {
@@ -3434,6 +3447,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     return false;
   }
   if (!check_column_reads(pkg, graph, diagnostics)) return false;
+  rows_that_move(*comp, graph, to.facts);
   std::vector<std::int32_t> copied;  // by node: the Copies above it
   if (!check_copies(pkg, graph, diagnostics, copied) || !check_lines(pkg, graph, diagnostics)) return false;
   // Binding times through reads (reads.h), and the order they need: a cycle of
@@ -3498,9 +3512,17 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
       for (std::uint32_t o : outputs) {
         if (!holds_column[o]) continue;
         const bool none = holds_column[o] & 2;
+        // What a node states of a property may be a row's of a table that holds it itself, along the scene's time.
+        const std::uint32_t root[1] = {o};
+        if (!none && ctx.of_property && ctx.node >= 0 && std::ranges::all_of(column_reads_of(graph, root), [&](std::uint32_t r) {
+              const schema::ColumnRead& x = *comp->column_reads()->Get(r);
+              const schema::Table& t = *comp->nodes()->Get(x.table())->kind_as_Table();
+              return !t.sample_time() && (x.component() == kRowItself || x.component() == kRowNumber || t.columns()->Get(x.column())->source() != schema::ColumnSource::Formula);
+            }))
+          continue;
         ir::Diagnostic& d = diagnostics.add(none ? ir::code("TABLE_INVALID") : ir::code("NOT_DRAWN_YET"),
                                             ctx.path() + (none ? " reads a table's column of the row that is worked out, and none is here: name the row"
-                                                               : " reads a row of a table, which only a formula of a table's column does yet"));
+                                                               : " reads a row of a table that a formula makes or that has a time of its own, or is itself no property's value: that is not drawn yet"));
         locate(d, pkg, ctx);
         ok = false;
         return;

@@ -35,6 +35,12 @@ void clothStore(uint v : SV_DispatchThreadID) {
     if (v < G.cloth && asfloat(G.count[13]) > P.b.x) G.stored[v] = to(whole(v));
 }
 
+// A place, or a way, in the space that samples lie in.
+float3 home(float3 x, float one) {
+    float3 a;
+    for (uint k = 0; k < 3; k++) a[k] = G.home[4 * k] * x.x + G.home[4 * k + 1] * x.y + G.home[4 * k + 2] * x.z + G.home[4 * k + 3] * one;
+    return a;
+}
 float above(float x) { return x < 1e-37 ? 0 : asfloat(asuint(x) + 1); }
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -42,7 +48,7 @@ void clothPack(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     const uint first = 64 * gid.x;
     if (first >= G.cloth) return;
     const uint n = min(G.cloth - first, 64), v = first + min(l, n - 1);
-    gx[l] = whole(v), gv[l] = of(G.way[v]);
+    gx[l] = home(whole(v), 1), gv[l] = home(of(G.way[v]), 0);
     GroupMemoryBarrierWithGroupSync();
     float3 low = gx[0], high = gx[0], slow = gv[0], quick = gv[0];
     for (uint i = 1; i < 64; i++) low = min(low, gx[i]), high = max(high, gx[i]), slow = min(slow, gv[i]), quick = max(quick, gv[i]);

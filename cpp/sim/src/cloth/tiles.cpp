@@ -220,6 +220,7 @@ std::vector<std::array<double, 4>> folds_of(const ClothMesh& m, const Edges& edg
   std::vector<std::array<double, 4>> c(count);
   std::vector<double> area(count);
   std::vector<V2> way(count);  // of the edge, in one of its faces
+  std::vector<std::array<V2, 4>> laid(count);  // its points there, the other face laid beside that one, for the two may lie apart in the pattern
   for (std::size_t h = 0; h < count; ++h) {
     const Hinge& q = edges.hinges[h];
     for (int side = 0; side < 2; ++side) {
@@ -229,39 +230,41 @@ std::vector<std::array<double, 4>> folds_of(const ClothMesh& m, const Edges& edg
       const double ca = cot(a, b, o), cb = cot(b, a, o), k0 = side == 0 ? ca : cb, k1 = side == 0 ? cb : ca;  // at the hinge's first point and at its second
       area[h] += std::abs(cross2(b - a, o - a)) / 2;
       c[h][0] += k1, c[h][1] += k0, c[h][m.faces[f][(k + 2) % 3] == q[2] ? 2 : 3] -= k0 + k1;
+      const int top = m.faces[f][(k + 2) % 3] == q[2] ? 2 : 3;
       if (side == 0) {
+        laid[h][0] = a, laid[h][1] = b, laid[h][std::size_t(top)] = o;
         way[h] = b - a;
         const double l = std::hypot(way[h][0], way[h][1]);
         way[h] = {way[h][0] / l, way[h][1] / l};
+      } else {  // here the edge goes from b to a
+        const V2 e = a - b, r = o - b, to = laid[h][1] - laid[h][0];
+        const double cosine = dot(e, to), sine = cross2(e, to), l = std::hypot(cosine, sine);
+        laid[h][std::size_t(top)] = {laid[h][0][0] + (cosine * r[0] - sine * r[1]) / l, laid[h][0][1] + (sine * r[0] + cosine * r[1]) / l};
       }
     }
   }
   // How much a hinge shows of a bend hangs on the mesh, so it is asked: a sheet bent evenly along the warp, then along the weft.
-  std::vector<V2> at(m.points);
-  for (std::size_t f = 0; f < m.faces.size(); ++f)
-    for (std::size_t k = 0; k < 3; ++k) at[m.faces[f][k]] = m.pattern[3 * f + k];
   double k[2][2] = {{0, 0}, {0, 0}}, whole = 0;
-  std::size_t flat = 0;
   for (std::size_t h = 0; h < count; ++h) {
-    const Hinge& q = edges.hinges[h];
-    double wide = 0;
-    for (const std::uint32_t i : q)
-      for (const std::uint32_t j : q) wide = std::max({wide, std::abs(at[i][0] - at[j][0]), std::abs(at[i][1] - at[j][1])});
-    if (!(wide < 6 * std::sqrt(area[h]))) continue;  // across a seam
-    ++flat;
-    V2 e = at[q[1]] - at[q[0]];
+    const auto& at = laid[h];
+    V2 e = at[1] - at[0];
     const double l = std::hypot(e[0], e[1]);
     const double share[2] = {e[1] / l * (e[1] / l), e[0] / l * (e[0] / l)};
     for (int axis = 0; axis < 2; ++axis) {
       double bend = 0;
-      for (int i = 0; i < 4; ++i) bend += c[h][i] * at[q[i]][axis] * at[q[i]][axis] / 2;
+      for (int i = 0; i < 4; ++i) bend += c[h][i] * at[std::size_t(i)][std::size_t(axis)] * at[std::size_t(i)][std::size_t(axis)] / 2;
       for (int i = 0; i < 2; ++i) k[axis][i] += bend * bend / area[h] * share[i];
     }
   }
   for (std::size_t f = 0; f < m.faces.size(); ++f) whole += area_of(m, f);
-  whole *= double(flat) / double(std::max<std::size_t>(count, 1));
   const double det = k[0][0] * k[1][1] - k[0][1] * k[1][0], least = .15 * std::min(warp, weft);
-  const double d0 = std::max((warp * whole * k[1][1] - weft * whole * k[0][1]) / det, least), d1 = std::max((weft * whole * k[0][0] - warp * whole * k[1][0]) / det, least);
+  double d0 = (warp * whole * k[1][1] - weft * whole * k[0][1]) / det, d1 = (weft * whole * k[0][0] - warp * whole * k[1][0]) / det;
+  if (!(std::abs(det) > 1e-9 * (k[0][0] + k[0][1]) * (k[1][0] + k[1][1]))) {
+    // Hinges of one direction alone, as two triangles have, don't tell the two apart: they stay to each other as the fabric's do.
+    const double a = k[0][0] * warp + k[0][1] * weft, c = k[1][0] * warp + k[1][1] * weft, s = a * a + c * c > 0 ? whole * (warp * a + weft * c) / (a * a + c * c) : 0;
+    d0 = s * warp, d1 = s * weft;
+  }
+  d0 = std::max(d0, least), d1 = std::max(d1, least);
   for (std::size_t h = 0; h < count; ++h) {
     double r = std::sqrt((d0 * way[h][1] * way[h][1] + d1 * way[h][0] * way[h][0]) / area[h]);
     if (!m.layers.empty()) {

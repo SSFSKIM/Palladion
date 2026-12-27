@@ -2,6 +2,7 @@
 // Python runner does it. What the solver itself gives is cpp/sim's to test.
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -9,6 +10,7 @@
 
 #include "bake_build.h"
 #include "jobs_fixture.h"
+#include "palladion/ir/shape_block.h"
 #include "palladion/sim/run.h"
 
 namespace {
@@ -208,6 +210,130 @@ TEST(BakeJob, TwoThatAreAlikeAreWorkedOutOnce) {
   EXPECT_TRUE(r.whole()) << diagnostics(r.outcome()); EXPECT_EQ(r.worked_out(), 7u); EXPECT_EQ(r.differed(), 0u);
   s.build(flag);
   EXPECT_EQ(s.drawn(flag.cloth), s.drawn(second));
+}
+
+TEST(BakeJob, WhatIsLetGoFallsOnWhatStandsAndLiesThere) {
+  Studio s;
+  palladion::eval::test::Blocks blocks(2, 40, 6);
+  EXPECT_EQ(s.build(blocks).bakes()->Get(0)->called()->str(), "Loose");
+  const auto& r = s.bake();
+  ASSERT_TRUE(r.whole()) << diagnostics(r.outcome());
+  EXPECT_EQ(s.build(blocks).bakes()->Get(0)->done(), 41u);
+  std::ifstream in(s.pkg, std::ios::binary);
+  const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+  ir::Diagnostics d;
+  const auto c = ir::parse_container(bytes, ir::Verify::Full, d);
+  const auto e = palladion::eval::SceneEvaluator::create(*c, d);
+  ASSERT_TRUE(e);
+  const auto high = [&](std::size_t block, double frame) { return e->evaluate(std::int64_t(frame * double(blocks.frame))).nodes[blocks.blocks[block]].world[14]; };
+  EXPECT_NEAR(high(1, 5), .4, 1e-6);
+  const double t = 3 / 30.;
+  EXPECT_NEAR(high(1, 9), .4 - 9.81 * t * t / 2, 2e-3);
+  EXPECT_NEAR(high(1, 9.5), .4 - 9.81 * (3.5 / 30) * (3.5 / 30) / 2, 2e-3) << "between two samples too";
+  EXPECT_NEAR(high(0, 40), .1, 3e-4);
+  EXPECT_NEAR(high(1, 40), .3, 3e-4);
+  EXPECT_EQ(high(1, 38), high(1, 40)) << "and rests";
+}
+
+// The ground heaves up under them and bends as it does.
+TEST(BakeJob, WhatBendsCarriesWhatLiesOnIt) {
+  Studio s;
+  palladion::eval::test::Blocks blocks(2, 40);
+  const auto u = blocks.b.param(0), v = blocks.b.param(1), x = blocks.b.constant(2) * u - blocks.b.constant(1);
+  blocks.on().node = blocks.surface(0, x, v - blocks.b.constant(1), blocks.b.time() * (blocks.b.constant(.2) + blocks.b.constant(.3) * x * x), 32);
+  blocks.base(blocks.on().node, P::Translation, palladion::eval::test::constant({0, 0, 0}));
+  s.build(blocks);
+  const auto& r = s.bake();
+  ASSERT_TRUE(r.whole()) << diagnostics(r.outcome());
+  s.build(blocks);
+  std::ifstream in(s.pkg, std::ios::binary);
+  const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+  ir::Diagnostics d;
+  const auto c = ir::parse_container(bytes, ir::Verify::Full, d);
+  const auto e = palladion::eval::SceneEvaluator::create(*c, d);
+  ASSERT_TRUE(e);
+  const auto high = [&](std::size_t block, int frame) { return e->evaluate(frame * blocks.frame).nodes[blocks.blocks[block]].world[14]; };
+  for (const int frame : {25, 39}) {
+    EXPECT_NEAR(high(0, frame), .1 + .2 * frame / 30., 1e-2) << frame;
+    EXPECT_NEAR(high(1, frame), .3 + .2 * frame / 30., 1e-2) << frame;
+  }
+}
+
+// Copies are held where they begin, let go together, each as large as its row says.
+TEST(BakeJob, CopiesFallAsLargeAsEachIs) {
+  Studio s;
+  palladion::eval::test::Blocks blocks(1, 45, 6);
+  blocks.more({1, 2, .5f}, .5f);
+  blocks.hold(1, {0, 1, 2});
+  s.build(blocks);
+  const auto& r = s.bake();
+  ASSERT_TRUE(r.whole()) << diagnostics(r.outcome());
+  s.build(blocks);
+  std::ifstream in(s.pkg, std::ios::binary);
+  const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+  ir::Diagnostics d;
+  const auto c = ir::parse_container(bytes, ir::Verify::Full, d);
+  const auto& bake = *c->package()->composition()->nodes()->Get(blocks.bake)->kind_as_Bake();
+  ASSERT_EQ(bake.gives()->size(), 2u);
+  const auto& piece = *c->package()->composition()->nodes()->Get(bake.gives()->Get(1))->kind_as_Table()->samples()->Get(0);
+  const auto high = [&](std::uint32_t row, std::uint32_t frame) { return flatbuffers::GetRoot<S::ColumnData>(c->resource(piece.values()->Get(0)->index()).data())->singles()->Get(3 * (3 * frame + row) + 2); };
+  const float sizes[3]{1, 2, .5f};
+  for (std::uint32_t row = 0; row < 3; ++row) {
+    EXPECT_EQ(high(row, 5), .5f);
+    EXPECT_NEAR(high(row, 9), .5 - 9.81 * .01 / 2, 2e-3);
+    EXPECT_NEAR(high(row, 45), .05f * sizes[row], 4e-4f) << row;
+  }
+}
+
+// A cloth that lies askew in its own space over two blocks: it falls on the upper, which stands, and is drawn where it is.
+/// What a drawn sample of a cloth says of its points.
+template <class File>
+std::vector<ir::ShapePoint> points(Studio& s, const File& file) {
+  palladion::sim::Digest id;
+  std::ranges::copy(file, reinterpret_cast<char*>(id.data()));
+  const palladion::sim::Store store{s.daemon.roots.blobs};
+  const auto bytes = store.get(id, fs::file_size(store.path(id))).value();
+  ir::ShapeHead h;
+  std::memcpy(&h, bytes.data(), sizeof h);
+  std::vector<ir::ShapePoint> out;
+  for (std::uint32_t v = 0; v < h.points; ++v) out.push_back(ir::shape_point(h, bytes.data(), v));
+  return out;
+}
+
+TEST(BakeJob, AClothAndWhatItFallsOnAreOneRun) {
+  Studio s;
+  palladion::eval::test::Blocks blocks(2, 30);
+  blocks.set(blocks.leads[1], P::Translation, {0, 0, .3});
+  blocks.covered(blocks.blocks, .5, s.start(), 64, 17);
+  s.build(blocks);
+  const auto& r = s.bake();
+  ASSERT_TRUE(r.whole()) << diagnostics(r.outcome());
+  EXPECT_EQ(s.build(blocks).bakes()->Get(0)->done(), 31u);
+  const auto files = s.drawn(blocks.cloth);
+  ASSERT_EQ(files.size(), 31u);
+  const auto first = points(s, files[0]), soon = points(s, files[3]), last = points(s, files[30]);
+  EXPECT_NEAR(first[0].place[2], 0, 1e-4); EXPECT_NEAR(first[16].place[0], 1, 1e-4) << "in its own space";
+  // It lies turned over: down is its y. The air holds a sheet that falls flat: half the density of air, 1.6 times its area.
+  const double most = std::sqrt(.12 * 9.81 / (.5 * 1.2 * 1.6)), so = 9.81 * .1 / most;
+  EXPECT_NEAR(soon[0].place[1], most * most / 9.81 * std::log(std::cosh(so)), 4e-3); EXPECT_NEAR(soon[0].speed[1], most * std::tanh(so), .04);
+  EXPECT_NEAR(last[8 * 17 + 8].place[1], .5 - .41, .012) << "its middle lies on the upper block"; EXPECT_GT(last[0].place[1], .3) << "and its corners hang";
+}
+
+TEST(BakeJob, WhatIsTiedToALooseThingFallsWithIt) {
+  Studio s;
+  palladion::eval::test::Blocks blocks(2, 30);
+  const std::uint32_t middle = 8 * 17 + 8, its = blocks.covered({blocks.blocks[1]}, .7, s.start(), 64, 17);
+  blocks.tied(its, {middle}, blocks.blocks[1]);
+  s.build(blocks);
+  const auto& r = s.bake();
+  ASSERT_TRUE(r.whole()) << diagnostics(r.outcome());
+  s.build(blocks);
+  const auto files = s.drawn(blocks.cloth);
+  ASSERT_EQ(files.size(), 31u);
+  EXPECT_NEAR(points(s, files[0])[middle].place[1], 0, 1e-4);
+  const auto last = points(s, files[30]);
+  EXPECT_NEAR(last[middle].place[1], .1, 5e-3) << "the block falls a tenth of a metre and its place over it goes along";
+  EXPECT_GT(last[0].place[1], .3) << "and the rest hangs from there";
 }
 
 TEST(BakeJob, AClothTornApartSaysWhenAndKeepsWhatWasSound) {

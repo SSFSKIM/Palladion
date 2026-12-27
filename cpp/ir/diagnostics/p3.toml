@@ -24,3 +24,8 @@ fix = "Run the script without --draft, which works the simulation out as it will
 severity = "error"
 summary = "A simulation could not be worked out: what it moves was torn away at a speed that nothing has, again and again, or there was no room to keep it. The text names the step."
 fix = "Look at the last moments that there are (they are in the preview): most often two pins pull one cloth apart, or what holds it jumps from one frame to the next. Where the cloth is balled up, it is mostly wrung by what turns it, or gathered into less room than it needs. If the card has no room, say a larger spacing= for the cloth."
+
+[BAKE_OVERLAP]
+severity = "warning"
+summary = "Things that are loose begin where they reach into each other. They are pushed apart slowly, which is seen as a stir at the start, and two that reach far into each other may stay so."
+fix = "Leave them room: put each beside or on the next with P.next_to or by its size, a tenth of a millimetre apart if they should touch."

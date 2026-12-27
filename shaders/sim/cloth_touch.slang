@@ -247,6 +247,9 @@ void clothFind(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
 
 // ---- What a pair does in a small step --------------------------------------------------------------------------------
 
+static const float kParts = .02;   // metres a second: cloth doesn't bounce, and a pair that parts so fast is pushed no more
+static const float kSlows = .005;  // seconds: how much of a rub's speed is lost beside stiff bodies
+
 // As much as goes into 32 bits when all the pairs that a point is in push it one way: a sum that ran over would push it the other way.
 float mostOf(uint v) { return 2.1e9 / max(G.among[v], 1); }
 // A push that is more is put down in two parts, what it has of whole 65536ths and the rest, and so no sum is another for it.
@@ -269,9 +272,69 @@ float3 skin(uint v) {  // which way it faces at a point, of a body
     }
     return normalize(n + 1e-30);
 }
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void clothTouch(uint2 id2 : SV_DispatchThreadID) {
+/// What a pair does that a stiff body may lean on, or that lies between two. Such a body weighs ten thousand times what a point of cloth does, and
+/// so the push hangs on nothing but how near the two are and how fast they part, never on how many push or how long a step is: whatever a body is given
+/// by that comes out of nothing. It grows without end as they come together, and carries any load. And the points of the cloth give way to it as far
+/// as they would by the step's end (`eases`), not as they do at its beginning: one that is held between a cup and a table swings a hundred times in a step.
+void between(uint4 id, float4 c, float3 n, float dist, float3 v[4], float4 w, inout float3 rub, uint o, float3 q, float bare) {
+    const bool body = o != ~0u, free = body && G.waits == 0 && freeOf(G.stiff, o);
+    float iw = 0, yields = 0, mu = G.mu;
+    for (int j = 0; j < 4; j++)
+        if (id[j] < G.cloth) iw += c[j] * c[j] * (w[j] > 0 ? w[j] : 1 / G.mass);  // one that is held bears as the others do
+    float3 arm = 0;
+    Body b;
+    if (body) {
+        b = G.stiff.body[o];
+        mu = sqrt(mu * b.mu);
+        arm = q;
+        if (free) {
+            const float3 l = twistOf(o, arm, n);
+            yields = b.im + dot(l * l, of(b.ii));
+        }
+    }
+    const bool fixed = body || id.x >= G.cloth || id.w >= G.cloth;
+    const float h = G.dt, gap = G.gap, A = bare * G.hard / (G.beat * G.beat) / (iw + yields);
+    const float3 rv = v[0] * c.x + v[1] * c.y + v[2] * c.z + v[3] * c.w;
+    const float vn = dot(rv, n), near = clamp(.25 * gap / max(dist, 1e-5 * gap), 1, dist > 0 ? 1e4 : 6);
+    const float3 vt = rv - vn * n;
+    // What slides past an edge comes and goes across it as fast as it slides. What it was pushed back by as it came it has to get as it goes, or every
+    // row of a cloth that is pulled from under a cup would drag the cup along.
+    const float parts = kParts + length(vt);
+    const float f0 = A * near * min(gap - dist, 3 * gap), f = f0 * (1 - saturate(vn / parts)), K = near > 1 && dist > 0 ? A * near * gap / dist : A;
+    rub = rub - n * dot(rub, n) + h * vt;
+    // A spring that has gone a quarter of the gap when it slides, whatever the load; what it loses lets a body come to rest on it.
+    const float limit = mu * f, hold = max(.125 * A, 4 * limit / gap), slow = hold * kSlows;
+    float3 drag = hold * rub + slow * vt;
+    const float s = length(drag), slips = s > limit ? limit / s : 1;
+    drag *= slips;
+    if (slips < 1) rub = drag / hold;
+    const float3 push = n * f - drag;
+    const float across = vn < parts ? h * h * K + h * f0 / max(parts, parts - vn) : 0, along = h * (h * hold + slow) * slips;
+    const float unit = 1 / (G.mass * kEase);
+    for (int j = 0; j < 4; j++) {
+        if (w[j] <= 0) {
+            if (id[j] < G.cloth && G.tied[id[j]] != 0) {  // it hands that on to the body that it is tied to, and with that how fast it makes it swing
+                give(id[j], push * c[j]);
+                const Pin p = G.pins[min(G.tied[id[j]], G.pinN) - 1];
+                swings(p.led & 0x7FFFFFFF, armTo(of(p.at), p.led & 0x7FFFFFFF), n, (K + hold) * c[j] * c[j]);
+            }
+            continue;
+        }
+        give(id[j], push * c[j]);
+        const float much = abs(c[j]) * (fixed ? 1 : 2) * unit, more = min(mostOf(id[j]), 1e9), a = much * along, d = much * (across - along);
+        const float e[6] = { a + d * n.x * n.x, a + d * n.y * n.y, a + d * n.z * n.z, d * n.x * n.y, d * n.x * n.z, d * n.y * n.z };
+        const float most = max(e[0], max(e[1], e[2])), by = most > more ? more / most : 1;
+        for (uint k = 0; k < 6; k++) InterlockedAdd(G.eases[6 * id[j] + k], int(round(e[k] * by)));
+    }
+    if (!body) return;
+    InterlockedMax(G.stiff.stirred[o], 1u);
+    if (!free) return;
+    const float reach = G.stiff.shapes[b.shape].reach * b.size;
+    swings(o, arm, n, K + hold);
+    const float3 back3 = id.x >= G.cloth ? push : -push;
+    giveBody(o, back3 * b.im, twistOf(o, arm, back3) * of(b.ii) * reach);
+}
+void touched<let Both : bool>(uint2 id2) {
     const uint i = inRows(id2);
     if (i >= min(G.count[7], G.maxHits)) return;
     Contact* L = list();
@@ -282,8 +345,15 @@ void clothTouch(uint2 id2 : SV_DispatchThreadID) {
     const float3 o = placeOf(id.x);
     float3 x[4], v[4];
     float4 w;
-    uint most = 1;
+    uint most = 1, stiff = ~0u;
+    float3 arms[4];
     for (int j = 0; j < 4; j++) {
+        if (Both && id[j] >= G.cloth && stiffAt(id[j])) {
+            stiff = holdOf(id[j] - G.base), arms[j] = armOf(id[j], stiff);
+            v[j] = speedOf(stiff) + cross(spinOf(stiff), arms[j]);
+            x[j] = (of(G.stiff.bodies[stiff].X) - o) + of(G.stiff.bodies[stiff].u) + arms[j], w[j] = 0;
+            continue;
+        }
         const State s = S[id[j]];
         const bool body = id[j] >= G.cloth;
         v[j] = of(s.v), x[j] = (placeOf(id[j]) - o) + of(s.u) + (body ? v[j] * (G.dt * P.sub) : float3(0));
@@ -331,7 +401,23 @@ void clothTouch(uint2 id2 : SV_DispatchThreadID) {
         n = d / dist;
     }
     const bool body = id.x >= G.cloth || id.w >= G.cloth, across = within && !aligned && nn > 1e-24, lost = body && across && dist < 0;
-    const float room = lost ? .1 * G.gap : across ? min(abs(dist), length(d)) : length(d);
+    // Where a cloth is tied to a body it lies on that one's skin, or right between that and the next, which touch each other by themselves: there it is no
+    // more than a mark on the body. The nearer a place is to that the less it is pushed, and the less its other points move it as they go.
+    float bare = 1;  // the part of it that is tied to none
+    if (Both && body) {
+        float own = 0, tied = 0;
+        for (int j = 0; j < 4; j++) {
+            if (id[j] >= G.cloth) continue;
+            own += abs(c[j]);
+            if (w[j] <= 0 && G.tied[id[j]] != 0) tied += abs(c[j]);
+        }
+        bare = 1 - tied / max(own, 1e-9);
+        if (bare <= 1e-3) {
+            if (any(of(k.rub) != 0)) L[i].rub = to(0);
+            return;
+        }
+    }
+    const float room = (lost ? .1 * G.gap : across ? min(abs(dist), length(d)) : length(d)) / bare;
     if (room < 2 * G.gap) {
         const bool a = id.x >= G.cloth, b = id.w >= G.cloth;
         const uint r = uint(room / (G.gap * 1e-6)) + 8, kind = a || b ? 0 : 1;  // nothing is ever held for good
@@ -345,14 +431,16 @@ void clothTouch(uint2 id2 : SV_DispatchThreadID) {
             if (lost) goes += n * ((a ? -.045 : .045) * G.gap / G.dt);  // what did get into a body comes out, and goes no further in
             much = clamp(G.gap * G.gap / max(room * room, 1e-20), 1, 100);
         }
-        float* W = a || b ? G.swing + 9 * holdOf(id[a ? 0 : 3] - G.base) : G.swing;
+        const float3 spin = Both && stiff != ~0u ? spinOf(stiff) : float3(0);
+        float* W = (a || b) && !(Both && stiff != ~0u) ? G.swing + 9 * holdOf(id[a ? 0 : 3] - G.base) : G.swing;
         const float3 q = a ? x[0] * c.x + (edges ? x[1] * c.y : 0) : -(x[3] * c.w + x[2] * c.z + (edges ? 0 : x[1] * c.y));  // where the body is touched
         for (int j = 0; j < 4; j++)
             if (id[j] < G.cloth) {
                 InterlockedMin(G.room[2 * id[j] + kind], r);
                 if (much == 0) continue;
                 float3 there = goes;
-                if (a || b) there += float3(dot(float3(W[0], W[1], W[2]), x[j] - q), dot(float3(W[3], W[4], W[5]), x[j] - q), dot(float3(W[6], W[7], W[8]), x[j] - q));
+                if (Both && stiff != ~0u) there += cross(spin, x[j] - q);
+                else if (a || b) there += float3(dot(float3(W[0], W[1], W[2]), x[j] - q), dot(float3(W[3], W[4], W[5]), x[j] - q), dot(float3(W[6], W[7], W[8]), x[j] - q));
                 const float quick = min(100, mostOf(id[j]) * kRide / 100);
                 const int4 ride = int4(int3(round(clamp(there, -quick, quick) / kRide * much)), int(much * 100));
                 for (int e = 0; e < 4; e++) InterlockedAdd(G.ride[8 * id[j] + 4 * kind + e], ride[e]);
@@ -367,7 +455,19 @@ void clothTouch(uint2 id2 : SV_DispatchThreadID) {
         if (any(rub != 0)) L[i].rub = to(0);
         return;
     }
-    const float iw = dot(c * c, w);
+    if (Both) {
+        float3 at = 0;  // where the body is touched, from its middle
+        if (stiff != ~0u)
+            for (int j = 0; j < 4; j++)
+                if (id[j] >= G.cloth) at += abs(c[j]) * arms[j];
+        between(id, c, n, dist, v, w, rub, stiff, at, bare);
+        L[i].rub = to(rub);
+        return;
+    }
+    // The pair is as heavy as what it takes to part it. But no point of it is ever to go faster than the pair is to part: where all its
+    // others are held and the place lies close by one of them, it would be thrown as many times as far as its share is small.
+    const float4 part = abs(c) * w;
+    const float iw = max(dot(c * c, w), max(max(part.x, part.y), max(part.z, part.w)));
     if (iw <= 0) return;
     const float me = 1 / iw, share = min(1, 4. / most);
     const float3 rv = v[0] * c.x + v[1] * c.y + v[2] * c.z + v[3] * c.w;
@@ -388,6 +488,12 @@ void clothTouch(uint2 id2 : SV_DispatchThreadID) {
     for (int j = 0; j < 4; j++)
         if (w[j] > 0) give(id[j], push * c[j]);
 }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothTouch(uint2 id2 : SV_DispatchThreadID) { touched<false>(id2); }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothTouchBoth(uint2 id2 : SV_DispatchThreadID) { touched<true>(id2); }
 
 // ---- What a pair remembers -------------------------------------------------------------------------------------------
 // It goes from period to period by its four points. Which slot it takes hangs on the order, what is found there doesn't.
@@ -421,8 +527,12 @@ void clothRecall(uint2 id2 : SV_DispatchThreadID) {
     const uint4 k = name(list()[i]);
     for (int j = 0; j < 4; j++) {
         const uint v = k[j] & 0x7FFFFFFFu;
-        if (v < G.cloth) InterlockedAdd(G.among[v], 1);
+        if (v >= G.cloth) continue;
+        InterlockedAdd(G.among[v], 1);
+        if (G.stiff != nullptr && G.tied[v] != 0) InterlockedAdd(G.stiff.among[G.pins[min(G.tied[v], G.pinN) - 1].led & 0x7FFFFFFF], 1);  // which is told how it swings
     }
+    const uint o = (k.x & 0x7FFFFFFFu) >= G.cloth ? k.x & 0x7FFFFFFFu : k.w;
+    if (o >= G.cloth && stiffAt(o)) InterlockedAdd(G.stiff.among[holdOf(o - G.base)], 1);
     uint h = slot(k);
     for (int n = 0; n < 128; n++) {
         const uint j = G.table[h];

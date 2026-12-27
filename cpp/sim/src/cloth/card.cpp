@@ -27,6 +27,16 @@ gpu::SlotDecl slot(gpu::Memory memory, std::uint32_t key, std::uint64_t bytes) {
 
 }  // namespace
 
+std::shared_ptr<gpu::ResidentRange> resident(gpu::Device& device, const std::vector<std::uint8_t>& bytes, const std::string& what) {
+  auto range = device.allocate(device.residentBudget(), bytes.size(), what.c_str(), {});
+  if (!range || range->state() == gpu::RangeState::Refused) throw std::runtime_error("the card has no room for " + what + ": " + (range ? range->refusal() : std::string()));
+  const auto staged = device.stage(range);
+  if (!staged || staged->bytes().size() < bytes.size()) throw std::runtime_error("the card has no room for " + what + ": " + (staged ? staged->refusal() : std::string()));
+  std::memcpy(staged->bytes().data(), bytes.data(), bytes.size());
+  if (!staged->commit()) throw std::runtime_error(what + " could not be brought to the card: " + staged->refusal());
+  return range;
+}
+
 Card::Card(gpu::Device& device, Sizes sizes, std::shared_ptr<gpu::ResidentRange> constant) : device_(device), sizes_(sizes), constant_(std::move(constant)) { admit(); }
 
 void Card::wait_all() {
@@ -65,7 +75,8 @@ void Card::admit() {
 
 void Card::run(const std::shared_ptr<gpu::Pipeline>& kernel, std::span<const std::uint8_t> push, Groups groups, bool turns, bool back) {
   Pass p;
-  p.kernel = kernel, p.bytes.assign(push.begin(), push.end()), p.groups = groups, p.turns = turns, p.back = back;
+  p.kernel = kernel, p.bytes.assign(push.begin(), push.end()), p.groups = groups, p.turns = turns, p.back = back, p.at = side_.record;
+  if (p.groups.turns >= 0) p.groups.turns += std::int32_t(side_.turns);
   if (each_) wait_all();
   passes_.push_back(std::move(p));
   if (!each_ || back) return;
@@ -199,8 +210,8 @@ void Card::flush() {
         places.state = e->address(0);
         if (p.turns) places.turns = e->address(2);
         if (p.back) places.back = e->address(2);
-        const std::uint64_t scene = e->address(1);
-        places.record = scene;
+        places.record = e->address(1);
+        const std::uint64_t scene = places.record + p.at;
         std::memcpy(p.bytes.data(), &scene, sizeof scene);
         if (p.groups.turns >= 0) e->dispatchIndirect(p.kernel.get(), p.bytes.data(), std::uint32_t(p.bytes.size()), 2, 16u * std::uint32_t(p.groups.turns));
         else e->dispatch(p.kernel.get(), p.bytes.data(), std::uint32_t(p.bytes.size()), p.groups.x);

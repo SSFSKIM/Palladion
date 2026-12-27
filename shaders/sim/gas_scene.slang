@@ -42,6 +42,7 @@ struct Scene {
     uint shapeN, sourceN, solids, steps;  // solids: a bit for each shape that it goes round
     float cell, lift, weight;   // metres, of level 0; a step's lift for a kelvin and weight for a unit, cells a step on level `first`
     float les, nu, rate, toCells, soft;  // how the speeds of before are scaled when the step changes; from metres a second; what a kelvin takes off the lift of others
+    float up[4];                // three: against what pulls, of length 1
 };
 struct Push {
     Scene* scene;

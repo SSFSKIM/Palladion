@@ -13,11 +13,23 @@
 
 namespace palladion::daemon::jobs::detail {
 
+/// Of a run of stiff bodies, whose samples are thirteen numbers a body: place, turn (x y z w), speed and spin. Which body is each row of each of the
+/// tables that it gives, how they stand before anything is worked out, and how many metres one of the tables' units is.
+struct BakeRows {
+  std::vector<std::uint32_t> tables;  // the nodes
+  std::size_t sample = 0;             // which of a moment's samples they are
+  std::vector<std::vector<std::uint32_t>> body;
+  std::vector<float> start;
+  double unit = 1;
+};
 struct BakeRun {
   BakeState state;  // but for what is done
-  std::vector<std::uint32_t> gives;
+  std::vector<std::uint32_t> bakes;   // whose run it is: one, or stiff bodies' and that of the cloth that they meet
+  std::uint32_t as_of = 0;            // the node in whose time it goes
+  std::vector<std::uint32_t> shapes;  // the cloth or the smoke that it gives, whose samples come first
   std::unique_ptr<sim::Plan> plan;
   std::unique_ptr<const sim::Names> names;  // of it
+  BakeRows rows;                            // of stiff bodies
 };
 
 /// Every run of the package, each with what every step of it is given. BAKE_INVALID or BAKE_NOT_DONE_YET at the node whose run

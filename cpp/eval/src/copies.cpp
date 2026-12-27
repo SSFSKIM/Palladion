@@ -1,6 +1,9 @@
+#include "node_marks.h"
 #include "palladion/eval/copies.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <map>
 #include <set>
 #include <string>
@@ -10,6 +13,8 @@
 #include "palladion/eval/reads.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
+#include "palladion/ir/hash.h"
+#include "scene_impl.h"
 #include "row_checks.h"
 
 namespace palladion::eval {
@@ -343,6 +348,68 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
                                                     "animation of it; put the change into the column, which can be a formula of time and trackers");
   }
   return check.ok();
+}
+
+// ---- Where copies are, for who works out what they do ---------------------------------------------------------------------
+
+namespace {
+/// What leads from a copied node's own space to that of the Copies.
+Mat4 below(const auto& nodes, std::uint32_t node, const EvaluatedScene& scene) {
+  Mat4 m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  for (std::int32_t a = std::int32_t(node); a != nodes[node].copied; a = nodes[std::size_t(a)].parent) m = multiply(scene.nodes[std::size_t(a)].local, m);
+  return m;
+}
+}  // namespace
+
+std::optional<std::uint32_t> SceneEvaluator::copied_by(std::uint32_t node) const {
+  const std::int32_t over = impl_->nodes[node].copied;
+  return over < 0 ? std::nullopt : std::optional(std::uint32_t(over));
+}
+
+std::vector<SceneEvaluator::Copy> SceneEvaluator::copies_of(std::uint32_t node, const EvaluatedScene& scene) const {
+  std::vector<Copy> out;
+  const std::int32_t over = impl_->nodes[node].copied;
+  if (over < 0) return out;
+  const S::Copies& c = *impl_->container->package()->composition()->nodes()->Get(std::uint32_t(over))->kind_as_Copies();
+  const Mat4 from = below(impl_->nodes, node, scene);
+  std::vector<std::uint32_t> columns;
+  std::array<std::size_t, 5> first{};
+  std::size_t wide = 0;
+  const std::array<std::uint32_t, 5> of{c.place(), c.turn(), c.size(), c.shown(), c.which()};
+  for (std::size_t k = 0; k < 5; ++k)
+    if (of[k] != kNone) first[k] = wide, wide += impl_->rows->width(c.table(), of[k]), columns.push_back(of[k]);
+  const auto [time, reads] = impl_->taken_by(std::uint32_t(over), scene);
+  impl_->rows->each(c.table(), columns, {time, reads}, [&](std::uint32_t row, std::span<const double> v) {  // rows.slang's rowsPlace
+    const auto has = [&](std::size_t k) { return of[k] != kNone; };
+    const std::array<double, 3> place = has(0) ? std::array{v[first[0]], v[first[0] + 1], v[first[0] + 2]} : std::array{0., 0., 0.};
+    const std::array<double, 4> q = has(1) ? std::array{v[first[1]], v[first[1] + 1], v[first[1] + 2], v[first[1] + 3]} : std::array{0., 0., 0., 1.};
+    std::array<double, 3> size{1, 1, 1};
+    if (has(2)) for (std::size_t k = 0; k < 3; ++k) size[k] = v[first[2] + (impl_->rows->width(c.table(), of[2]) == 1 ? 0 : k)];
+    if (has(3) && !(std::isfinite(v[first[3]]) && v[first[3]] != 0)) return;
+    if (const double which = has(4) ? std::floor(v[first[4]] + .5) : 0; !(which == double(impl_->nodes[node].child))) return;
+    const auto [x, y, z, w] = q;
+    const Mat4 m{(1 - 2 * (y * y + z * z)) * size[0], 2 * (x * y + z * w) * size[0], 2 * (x * z - y * w) * size[0], 0,
+                 2 * (x * y - z * w) * size[1], (1 - 2 * (x * x + z * z)) * size[1], 2 * (y * z + x * w) * size[1], 0,
+                 2 * (x * z + y * w) * size[2], 2 * (y * z - x * w) * size[2], (1 - 2 * (x * x + y * y)) * size[2], 0,
+                 place[0], place[1], place[2], 1};
+    if (std::ranges::all_of(m, [](double k) { return std::isfinite(k); })) out.push_back({row, multiply(m, from)});
+  });
+  return out;
+}
+
+ir::Hash SceneEvaluator::copies_key(std::uint32_t node, const EvaluatedScene& scene) const {
+  const std::int32_t over = impl_->nodes[node].copied;
+  if (over < 0) return {};
+  const S::Copies& c = *impl_->container->package()->composition()->nodes()->Get(std::uint32_t(over))->kind_as_Copies();
+  const auto [time, reads] = impl_->taken_by(std::uint32_t(over), scene);
+  std::vector<std::uint8_t> all;
+  const auto put = [&](const void* p, std::size_t n) { all.insert(all.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };
+  const Mat4 from = below(impl_->nodes, node, scene);
+  put(from.data(), sizeof from);
+  put(impl_->rows->rows_key(c.table(), {time, reads}).bytes.data(), 32);
+  for (const std::uint32_t k : {c.place(), c.turn(), c.size(), c.shown(), c.which()})
+    if (k != kNone) put(impl_->rows->key(c.table(), k, {time, reads}).bytes.data(), 32);
+  return ir::blake3(all);
 }
 
 }  // namespace palladion::eval

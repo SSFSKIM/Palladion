@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Group, Tracker, rigs
+from palladion.core import Group, Surface, Tracker, rigs
 from palladion.core.nodes import P, ReadTarget
 from palladion.expr import read
 from palladion.mobject.copying import SHADOW
@@ -34,7 +34,7 @@ from palladion.three_d.coloring import SpaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
 from palladion.timeline.stepped import Stepped
 
-from . import arms, grasp, lamps, made, record, skin, usual
+from . import arms, garments, grasp, lamps, made, record, skin, usual
 from . import turns as T
 from .figure import OVERLAP, STAYS_IN, WITHIN, Gazes, _rolled, breathes, calmed, darting, darts, not_wide, shifts, speaks, spoken, startled, sways, turned, went
 from .figure import Figure as Plain
@@ -80,13 +80,13 @@ def _text(names: tuple = ()) -> str:
 def _skins(file, name, levels):
     """A mesh's skin and its faces, as bytes that every figure of this file shares."""
     def make():
-        look = file.looks.get(name, {})
+        look = file.looks.get(file.skins.mesh(name).of, {})
         k = record.skin(file.skins, name, levels, look.get("low", (0, 0)), look.get("tiles", (1, 1)))
         sizes, corners, _ = file.skins.cage(name)
         start = np.cumsum(sizes) - sizes
         fan = np.concatenate([np.stack([start[sizes > i + 1], start[sizes > i + 1] + i, start[sizes > i + 1] + i + 1], 1) for i in range(1, int(sizes.max()) - 1)])
         rest = file.skins.points(name, file.rig({}, 1), "cage")[0]
-        m = file.skins.meshes[name]
+        m = file.skins.mesh(name)
         if m.own:
             rest = record._moved(m.own[0], rest)
         slots = [int(s) for s in np.unique(m.slot)]
@@ -95,9 +95,39 @@ def _skins(file, name, levels):
     return _kept("skin", (file.key, name, levels), make)
 
 
+_NONE = np.zeros(9), np.arange(3, dtype=np.uint32), np.zeros(0)
+
+
+def _dressed(plain, name, says, meshes, all_=()):
+    """A garment of a figure, kept between runs. `all_`: what is said of all that are worked out."""
+    from palladion.three_d import cloth
+
+    of = says.get("of", "cotton")
+    fabric, spacing, what = of if isinstance(of, cloth.Fabric) else cloth.Fabric(of), says.get("spacing"), f"Figure's {name!r}"
+    cloth.numbers_said(what, **{k: says[k] for k in ("inertia", "hem", "spacing") if k in says})
+    where = {k: says[k] for k in ("mesh", "part") if k in says}
+    beside = tuple(sorted(o["part"] for o in all_ if o is not says and "part" in o and "part" in says and o.get("mesh") == says.get("mesh")))
+    by = (plain.file.key, name, where, beside, meshes, repr(fabric), spacing, cloth.spaced_for(1e6, fabric, spacing), Path(cloth.__file__).with_name("even.py").read_bytes())
+    got = _kept("garment", by, lambda: garments.dressed(plain, name, where, lambda area: cloth.spacing_for(what, area, fabric, spacing), meshes, beside))
+    for n, (A, meta) in got.unseen.items():
+        if n not in plain.file.skins.unseen:
+            plain.file.skins.hide(n, A, meta)
+    return got
+
+
+def _cut_out(file, mesh, keep):
+    """The bytes of a mesh without what is cloth of it, by all of its garments."""
+    return _kept("cut", (file.key, mesh, hashlib.sha256(np.packbits(keep).tobytes()).hexdigest()), lambda: garments.cut_out(garments.skin_of(file, mesh), keep))
+
+
 def _bends(node, by, rest):
     """A solid's own node, so that its handle goes on being that, as a surface that a rig bends."""
     node.__class__, node.bent, node.mesh, node.uvs = rigs.BentSurface, by, rest, np.zeros(2 * len(rest[0]) // 3)
+    return _freed(node)
+
+
+def _freed(node):
+    """Out of what it was in, and where that had it."""
     node.uvs2 = node.tangents = None
     node.translation, node.rotation, node.angle, node.scale, node.skew = (0, 0, 0), (0, 0, 0, 1), 0, (1, 1, 1), (0, 0, 0)
     if node.parent is not None:
@@ -146,6 +176,8 @@ class _Looking:
 
 
 _LIDS = ("gaze", "down")
+#: The input by which a figure in clothes comes from its rest (`Plain.on_the_way`).
+_REST = "from its rest"
 #: How long two hands both hold a thing that goes from one to the other, in seconds from when the second is there.
 BOTH_HOLD = .16
 #: How far round a tool is drawn back before it hits something, in radians.
@@ -202,7 +234,7 @@ class Figure(Hands, Posable, SpaceHandle):
     _ACTS = {"overlap": OVERLAP, "push": 0.0, "within": WITHIN, "blinks": ()}
     _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings", "_lines", "_tracks", "_steps", "_looking")
 
-    def __init__(self, name: str, *, alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, levels: int | None = None, loose=None, key: str | None = None):
+    def __init__(self, name: str, *, alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, levels: int | None = None, loose=None, cloth=None, key: str | None = None):
         F = self.plain = name if isinstance(name, Plain) else Plain(name)
         self._speaks(F._controls)
         self._parts: dict[str, Part] = {}
@@ -215,8 +247,37 @@ class Figure(Hands, Posable, SpaceHandle):
         node = Group(self.rig, key=key, type_name="Figure")
         self.meshes = [n for n in F.file.skins.meshes if n not in F.card.hidden and n not in F.file.apart]
         self._drawn, worn = [], getattr(F.file, "worn", {})
-        for part, mesh in enumerate(self.meshes):
+        says = garments.said_of(cloth, F.card, self.meshes, F.name)
+        self._clothes = {n: _dressed(F, n, of, self.meshes, says.values()) for n, of in says.items()}
+        unseen, self.meshes = len(self.meshes), [*self.meshes, *dict.fromkeys(n for w in self._clothes.values() for n in (w.guide[0], *(m for m, *_ in w.meets)) if n not in self.meshes)]
+
+        def bent(name, triangles, levels):
+            """A surface of its own that is not seen."""
+            skin, own, rest, _ = _skins(F.file, name, levels)
+            s = rigs.BentSurface(rigs.Bent(self.rig, self.meshes.index(name), skin, triangles or (own[0] if own else None), 0), mesh=rest, uvs=np.zeros(2 * len(rest[0]) // 3), type_name="Mesh")
+            s.visible = False
+            node.add(s)
+            return s
+
+        cut = {}
+        for w in self._clothes.values():
+            if w.mesh in worn:
+                s = _freed(worn[w.mesh])
+            else:
+                s = Surface(mesh=_NONE, uvs=np.zeros(6), key=w.mesh if w.keep is None else w.name, type_name="Mesh")
+            garments.put_on(s, w, bent, says[w.name], [t.node for of in getattr(F.file, "parts", {}).values() for t in of if _has_skin(t.node)])
+            if w.mesh not in worn:
+                _look(F.file, s, w.mesh, int(F.file.skins.meshes[w.mesh].slot.max(initial=0)), w.mesh in F.card.clear, F.card.inside)
+            s.double_sided = True
+            cut[w.mesh] = w.keep if cut.get(w.mesh) is None else cut[w.mesh] & w.keep
+            self._drawn.append(s)
+            node.add(s)
+        for part, mesh in enumerate(self.meshes[:unseen]):
+            if mesh in cut and cut[mesh] is None:
+                continue
             skin, own, rest, slots = _skins(F.file, mesh, levels)
+            if mesh in cut:
+                own = [_cut_out(F.file, mesh, cut[mesh])]
             if mesh in worn:  # a solid of the script's, which is bent from now on
                 node.add(_bends(worn[mesh], rigs.Bent(self.rig, part, skin, own[0], 0), rest))
                 self._drawn.append(worn[mesh])
@@ -246,7 +307,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 self._part(part)
 
     @classmethod
-    def made(cls, name: str, bones: dict, *, parts: dict | None = None, skins=(), alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, loose=None, key: str | None = None, **card) -> Figure:
+    def made(cls, name: str, bones: dict, *, parts: dict | None = None, skins=(), alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, loose=None, cloth=None, key: str | None = None, **card) -> Figure:
         """A figure that the script builds, a machine, a creature, a puppet:
 
             crane = P.Figure.made("crane",
@@ -258,7 +319,7 @@ class Figure(Hands, Posable, SpaceHandle):
         entry gives it axes of its own, three columns, for a hinge that lies aslant. `parts`: what goes with each bone, any solid, light, words or group, or a
         list of them. They stay yours: a part has its material, glows, is animated, as anything of the scene. `skins`: what bends, each a `P.Skin`. The rest are the tables of a
         card by their names, `body`, `eyes`, `limbs`, `places`, `own`, `hangs`, `breath`, `stands`, `face`, `shapes`, `expressions`, and none of them is needed."""
-        return cls(Plain(made.Made(name, bones, parts, skins, **card)), alive=alive, blinking=blinking, eye_light=eye_light, loose=loose, key=key)
+        return cls(Plain(made.Made(name, bones, parts, skins, **card)), alive=alive, blinking=blinking, eye_light=eye_light, loose=loose, cloth=cloth, key=key)
 
     def _springs(self, loose) -> dict:
         """What a script says of what hangs from it."""
@@ -1863,6 +1924,11 @@ class Figure(Hands, Posable, SpaceHandle):
             told.setdefault(_LIDS, 0.0)
         goes_along = {w[1] for _, w in told if isinstance(w, tuple) and w[0] == "along"}
         goals = {g: self._place(g, t, g in goes_along) for g in dict.fromkeys(_goals(told)) if not isinstance(g.at, str)}
+        on = [w[1].at.of for part, w in told if part == "hips" and isinstance(w, tuple) and w[0] == "on" and isinstance(w[1].at, Follows)]
+        seats = tuple(dict.fromkeys(n for of in on if (n := getattr(of, "node", None)) is not None and _has_skin(n)))
+        for n in self._itself.node.children:
+            if n.__dict__.get("cloth") is not None:
+                n.cloth.met = seats
         alive = self.alive.node.read("value", 0)
         lines = [{n: v.node.read("value", 0) for (h, k, n), v in self._lines.items() if (h, k) == track} for track in dict.fromkeys((h, k) for h, k, _ in self._lines)]
         if _moves(self.alive) or fold(self.alive.node.base("value")[0]) != 0:
@@ -1894,30 +1960,37 @@ class Figure(Hands, Posable, SpaceHandle):
             inputs |= {(n, (*w, i)): X.lift(x) for i, x in enumerate(_along(R, told_))}
         called = {c: _called(c, names) for c in inputs}
         order = sorted(inputs, key=called.get)
+        stands = {_with(c, over) for c in F.stands}
         parts = {n: (*self._frame(p.name, p.still), p.still != "built" and p.still) for n, p in self._parts.items()}
 
+        rests = bool(self._clothes)  # they are worked out from its rest on
+
         def make():
-            at_rest = {c: self._at_rest(c) if c[0] not in ("place", "hangs", "walk") else 0.0 for c in order}
+            # At rest it is as its file has it, which is what its clothes were made on: how it stands is told.
+            at_rest = {c: self._at_rest(c) if c[0] not in ("place", "hangs", "walk") and c not in stands else 0.0 for c in order}
             lies, body = {}, [c for c in order if c[0] != "hangs" or c[1][0] in F.card.hangs]
 
+            on_the_way = (lambda out, k: F.on_the_way(out, k[_REST])) if rests else lambda out, k: out
+
             def state(k):
-                S = F.rig(F.said({c: k[called[c]] for c in order}, 1, settled=lies), 1)
+                S = F.rig(on_the_way(F.said({c: k[called[c]] for c in order}, 1, settled=lies), k), 1)
                 if len(body) < len(order):  # what an arm comes after is the body before that goes for any hand: the thing that it is for may be in the other one
                     F.said({c: k[called[c]] for c in body}, 1, goes=False, hung=lies)
                 return S
 
-            R = record.Recording(F, {called[c]: at_rest[c] for c in order}, state, self.meshes, parts, more=lies, still={w: lambda k, goes=w is not True: F.rig(F.said({c: k[called[c]] for c in body}, 1, looks=False, goes=goes), 1) for w in ("looks", True)})
+            R = record.Recording(F, {called[c]: at_rest[c] for c in order} | ({_REST: 1.0} if rests else {}), state, self.meshes, parts, more=lies, still={w: lambda k, goes=w is not True: F.rig(on_the_way(F.said({c: k[called[c]] for c in body}, 1, looks=False, goes=goes), k), 1) for w in ("looks", True)})
             fields, readings = R.fields()
             return record.program_bytes(fields), fields["inputs"], readings, R.leans, R.grows
 
-        program, asks, readings, leans, grows = _kept("program", (F.file.key, [called[c] for c in order], self.meshes, [(n, b, M.tolist(), still) for n, (b, M, still) in parts.items()]), make)
+        program, asks, readings, leans, grows = _kept("program", (F.file.key, [called[c] for c in order], self.meshes, [(n, b, M.tolist(), still) for n, (b, M, still) in parts.items()], rests), make)
         for i, (n, part) in enumerate(self._parts.items()):
             if n in leans:
                 part.node.skew = tuple(self._reads(i)[10:])
             part.node.scale = tuple(self._reads(i)[7:10]) if n in grows else (1.0, 1.0, 1.0)  # so that a lamp on it can say how much light it gives
-        by = {repr(called[c]): v for c, v in inputs.items()}
+        by = {repr(called[c]): v for c, v in inputs.items()} | {repr(_REST): X.lift(1.0)}
         self.rig.program = program
         self.rig.values = {i: by[n] for i, n in enumerate(asks)}
+        self.rig.rest = asks.index(repr(_REST)) if rests else None
         self.rig.readings = tuple((n, count, tuple(sorted(waits))) for n, count, waits in readings)
 
 
@@ -2129,6 +2202,10 @@ def _length(v):
 
 def _moves(value: ValueTracker) -> bool:
     return "_moves" in value.__dict__ or isinstance(fold(value.node.base("value")[0]), X.Expr)
+
+
+def _has_skin(node) -> bool:
+    return isinstance(node, Surface) or any(map(_has_skin, node.children))
 
 
 def _goals(controls) -> list:
