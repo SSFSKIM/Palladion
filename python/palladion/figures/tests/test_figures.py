@@ -682,6 +682,16 @@ def test_feet_go_with_hips_that_turn(figure):
     assert abs(_yaw(figure, sits, figure.card.body["hips"])[0]) < .02 < .3 < _yaw(figure, sits, figure.card.body["chest"])[0]
 
 
+def test_no_foot_goes_round_into_what_is_at_its_heels(figure):
+    """Before a seat it looks back at that over its shoulder; for the same way round to what is further off it steps."""
+    feet = [figure.card.side(figure.card.body["foot"], leg.name.split(" ")[0]) for leg in figure.legs]
+    looks_ = lambda far: figure.act({0: {"gaze": {"at": (.15 * far, .36 * far, .3), "head": 1}}}, alive=0).state([2.0])  # noqa: E731
+    still, near, off = figure.act({0: {}}, alive=0).state([2.0]), looks_(1), looks_(4)
+    goes = [max(np.linalg.norm(S.matrix(f)[0, :2, 3] - still.matrix(f)[0, :2, 3]) for f in feet) for S in (near, off)]
+    assert goes[0] < .02 < .08 < goes[1], goes
+    assert _yaw(figure, near, figure.card.body["head"][-1][0])[0] > .6 and _yaw(figure, near, figure.card.body["hips"])[0] < .25
+
+
 def test_who_waits_stands_on_one_leg_and_changes_by_steps(figure):
     """Through a whole round and into the next: the hips are over one foot or the other and seldom between, a foot that is on the ground stays there, and nothing jumps."""
     t = np.arange(0, 70, 1 / 30)

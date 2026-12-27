@@ -52,6 +52,8 @@ NODS_TO, BEHIND, BEHIND_IT = (.85, .8), (1.40, 2.90), (2.95, 3.14)
 #: A look that begins from this far aside on has a side: it goes round that way, on past its back until there, and back the other way until there. One without gives up
 #: what comes by its back between these, since the other way round is as near there.
 HAS_A_SIDE, ON_ROUND, BACK_ROUND, EITHER_WAY = 2.4, (3.5, .38), (1.8, .4), (2.45, .6)
+#: So near its own feet, in legs, a thing is for which it stays as it stands, since a step round would go into that, and from where on none is; and how far its hips then turn at most.
+AT_ITS_HEELS, STAYS_PUT = (.45, .85), .2
 #: How the chest comes along with any look aside: `a x x / (x + b)`, next to nothing of a glance, a third of the way of a look at somebody beside one.
 ALONG = .55, .45
 #: How far a head is turned on its shoulders before the chest gives way to it, whatever that is doing, and how much of what is more than that it takes.
@@ -448,12 +450,13 @@ class Figure:
             ways = [v / long for v, long in zip(spans, longs)]
             C = S.matrix(above) @ B[above]["back"]
             R, first = C[:, :3, :3], C[:, :3, :3] @ starts[0] + C[:, :3, 3]
-            keeps = [(self._goes(S, bone, np.array(at, float)), r) for bone, *at, r in of.get("before", ())]
+            tips = [*starts[1:], starts[-1] + spans[-1]]
+            keeps = [(self._goes(S, bone, np.array(at, float)), [min(r, float(np.linalg.norm(p - at)) - .01) for p in tips]) for bone, *at, r in of.get("before", ())]  # and no further out than it was made
             used = 1 - of.get("falls", 1.0)
             rests = []  # what it lies on, as it does at rest: where each bone ends there, and which way is out of the body
             if "on" in of:
                 M, mid = S.matrix(of["on"]) @ B[of["on"]]["back"], B[of["on"]]["rest"][:3, 3]
-                ends = np.array([*starts[1:], starts[-1] + spans[-1]], float)
+                ends = np.array(tips, float)
                 rests = [(np.einsum("nij,j->ni", M[:, :3, :3], e) + M[:, :3, 3], np.einsum("nij,j->ni", M[:, :3, :3], v / np.linalg.norm(v))) for e in ends for v in [(e - mid) * (1, 1, 0)]]
 
             def lies(thrown):
@@ -474,7 +477,7 @@ class Figure:
                     for c, r in keeps if i else ():
                         off = at + longs[i] * now - c
                         far = np.sqrt((off * off).sum(-1) + 1e-9)
-                        deep = r - far
+                        deep = r[i] - far
                         deep = .5 * (deep + np.sqrt(deep * deep + 1e-4))
                         now = T.unit(longs[i] * now + (deep / far)[:, None] * off)
                     if rests:
@@ -1650,6 +1653,8 @@ class Figure:
             wish = head[:, 0] if g is None else self._turns_there(0.0, self._stays_on(values, g, share, "stayed"), seen[g][0], seen[g][2], self.reach[0])
             far, way = np.abs(wish), wish / np.sqrt(wish * wish + .01)
             near, hips = np.minimum(far, TURNS), COMES[1][1] * _past(far, COMES[1][0])
+            if g is not None and turns_:
+                hips = hips + self._at_its_heels(g, S, values) * (_up_to(hips, STAYS_PUT) - hips)
             chest = way * (ALONG[0] * near * near / (near + ALONG[1]) + (1 - .2 * held) * COMES[0][1] * _past(far, COMES[0][0]) + .3 * (1 - stands) * hips)
             rows.append((w, chest, way * hips * (stands * (1 - .4 * held) if turns_ else 0.0), way * hips * (1 - .4 * held)))
         if not goes or "chest" not in self.card.body:
@@ -1660,6 +1665,11 @@ class Figure:
         if turns_:
             self._turn(out, self.card.body["hips"], T.about(2, hips))
         return seen, chest + hips, [(w, h, all_) for w, _, h, all_ in rows] if turns_ else None
+
+    def _at_its_heels(self, goal, S, values):
+        """How much a thing is right by its feet, as the seat is before which somebody stands: 1 of what is there, 0 of what is a step away."""
+        x = np.clip((np.linalg.norm(self.where(goal, S, values)[:, :2], axis=1) / self._leg - AT_ITS_HEELS[0]) / (AT_ITS_HEELS[1] - AT_ITS_HEELS[0]), 0.0, 1.0)
+        return 1.0 - x * x * (3.0 - 2.0 * x)
 
     def _stands_on(self, goal) -> bool:
         """Whether a place is one of its own that stays where it is, as a card has its footholds."""
