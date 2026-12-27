@@ -64,7 +64,7 @@ class Shards(Group):
         rng = np.random.default_rng((int(seed), 5))
         size = np.ptp(what.points, 0).max()
         seeds, piece = _seeds(what, int(count), _places(at, what), rng)
-        cut = shatter(what.points, what.faces, what.corners, seeds, rough * .5 * piece, max(piece / 5, size / 160), int(seed))
+        cut = shatter(what.points, what.faces, what.corners, seeds, rough * .5 * piece, max(piece / 4, size / 160), int(seed))
         if not cut:
             _refuse(f"P.Shards({thing!r}): there is nothing in it")
         shards = [what.shard(s, inside) for s in cut]

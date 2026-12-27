@@ -28,15 +28,20 @@ def shatter(points: np.ndarray, faces: np.ndarray, corners: np.ndarray, seeds: n
     tris, corners = _finer(np.asarray(points, float)[faces], np.asarray(corners, float), fine)
     bend = _Bend(points, seeds, rough, draw)
     all_ = np.concatenate([bend(tris.reshape(-1, 3)).reshape(-1, 3, 3), tris, corners], 2)  # bent, as it was, what goes with it
+    from scipy.spatial import cKDTree
+
     seeds = bend(np.asarray(seeds, float))
+    bend.nearest = cKDTree(seeds)
     out: list[Shard] = []
+    bent = all_[..., :3].copy()
     for i, beyond in enumerate(_neighbours(seeds)):
-        T, of = all_, np.full(len(all_), _SKIN)
+        T, of = _Some(all_, bent, np.arange(len(all_)), all_[:0]), np.full(len(all_), _SKIN)
         beyond = sorted(beyond, key=lambda j: (float(((seeds[j] - seeds[i]) ** 2).sum()), j))
         for j in beyond:
             T, of = _cut(T, of, seeds[i], seeds[j], i, j, fine, bend)
             if not len(T):
                 break
+        T = T.whole()
         for some in _apart(T) if len(T) else ():
             t = T[some]
             if _volume(t[:, :, 3:6]) > 1e-9 * np.ptp(points, 0).max() ** 3:
@@ -101,6 +106,42 @@ def _finer(tris: np.ndarray, corners: np.ndarray, longest: float) -> tuple[np.nd
     return all_[..., :3], all_[..., 3:]
 
 
+class _Some:
+    """Some of the triangles that all pieces begin with, by their numbers, and others that are this piece's own, which count on from there."""
+
+    def __init__(self, all_, bent, ix, own):
+        self.all, self.bent, self.ix, self.own = all_, bent, ix, own
+
+    def __len__(self):
+        return len(self.ix)
+
+    def places(self):
+        n, old = len(self.all), self.ix < len(self.all)
+        if old.all():
+            return self.bent[self.ix]
+        out = np.empty((len(self.ix), 3, 3))
+        out[old], out[~old] = self.bent[self.ix[old]], self.own[self.ix[~old] - n, :, :3]
+        return out
+
+    def __getitem__(self, some):
+        ix, n = self.ix[some], len(self.all)
+        old = ix < n
+        out = np.empty((len(ix), *self.all.shape[1:]))
+        out[old], out[~old] = self.all[ix[old]], self.own[ix[~old] - n]
+        return out
+
+    def whole(self):
+        return self[slice(None)]
+
+    def but(self, keep, more):
+        """Those, and these more."""
+        ix, n = self.ix[keep], len(self.all)
+        mine = ix >= n
+        ix[mine] = n + np.arange(int(mine.sum()))
+        own = np.concatenate([self.own[self.ix[keep][mine] - n], *more])
+        return _Some(self.all, self.bent, np.concatenate([ix, n + np.arange(int(mine.sum()), len(own))]), own)
+
+
 def _neighbours(seeds: np.ndarray) -> list[list[int]]:
     n = len(seeds)
     if n >= 6:
@@ -119,23 +160,25 @@ def _cut(T, of, here, there, i, j, fine, bend):
     """What of it is nearer to `here` than to `there`, and closed again."""
     way = there - here
     way /= np.linalg.norm(way)
-    size = max(1e-300, float(np.abs(T[..., :3] - here).max()))
-    d = T[..., :3] - (here + there) / 2
+    at = T.places()
+    size = max(1e-300, float(np.abs(at - here).max()))
+    d = at - (here + there) / 2
     s = d[..., 0] * way[0] + d[..., 1] * way[1] + d[..., 2] * way[2]  # not by @, whose last bits hang on where in the list a place is
     s[np.abs(s) < 1e-11 * size] = 0
     flat = (s == 0).all(1)
     keep = (s <= 0).all(1)
     if flat.any():  # it lies in the plane: its own skin if it looks out of the piece
-        n = np.cross(T[flat, 1, :3] - T[flat, 0, :3], T[flat, 2, :3] - T[flat, 0, :3])
+        n = np.cross(at[flat, 1] - at[flat, 0], at[flat, 2] - at[flat, 0])
         keep[flat] = n @ way > 0
     if keep.all():
         return T, of
     mixed = (s > 0).any(1) & (s < 0).any(1)
-    parts, whose, a, b = [T[keep]], [of[keep]], [], []
+    parts, whose, a, b = [], [of[keep]], [], []
     touching = keep & ~flat  # with a side in the plane
     for k in range(3):
-        side = touching & (s[:, k] == 0) & (s[:, (k + 1) % 3] == 0)
-        a.append(T[side, k]), b.append(T[side, (k + 1) % 3])
+        side = T[touching & (s[:, k] == 0) & (s[:, (k + 1) % 3] == 0)]
+        a.append(side[:, k]), b.append(side[:, (k + 1) % 3])
+    cut, s, whose_cut = T[mixed], s[mixed], of[mixed]
 
     def between(p, q, sp, sq):  # the same from both triangles of the side: from the one that comes first in space
         turn = np.zeros(len(p), bool)
@@ -149,30 +192,30 @@ def _cut(T, of, here, there, i, j, fine, bend):
 
     for k in range(3):  # turned so that its first corner is the one that is alone on its side
         r = lambda x: np.roll(x, -k, 1)  # noqa: E731, B023
-        t, v = r(T), r(s)
+        t, v = r(cut), r(s)
         # one inside, two not; and one inside, one in the plane, one outside
-        one = mixed & (v[:, 0] < 0) & (v[:, 1] >= 0) & (v[:, 2] >= 0)
+        one = (v[:, 0] < 0) & (v[:, 1] >= 0) & (v[:, 2] >= 0)
         if one.any():
             q, w = t[one], v[one]
             m1 = np.where((w[:, 1] == 0)[:, None], q[:, 1], between(q[:, 0], q[:, 1], w[:, 0], np.where(w[:, 1] == 0, 1., w[:, 1])))
             m2 = np.where((w[:, 2] == 0)[:, None], q[:, 2], between(q[:, 0], q[:, 2], w[:, 0], np.where(w[:, 2] == 0, 1., w[:, 2])))
-            parts.append(np.stack([q[:, 0], m1, m2], 1)), whose.append(of[one]), a.append(m1), b.append(m2)
+            parts.append(np.stack([q[:, 0], m1, m2], 1)), whose.append(whose_cut[one]), a.append(m1), b.append(m2)
         # one outside, two not both in the plane
-        two = mixed & (v[:, 0] > 0) & (v[:, 1] < 0) & (v[:, 2] < 0)
+        two = (v[:, 0] > 0) & (v[:, 1] < 0) & (v[:, 2] < 0)
         if two.any():
             q, w = t[two], v[two]
             m1, m2 = between(q[:, 0], q[:, 1], w[:, 0], w[:, 1]), between(q[:, 0], q[:, 2], w[:, 0], w[:, 2])
             parts += [np.stack([m1, q[:, 1], q[:, 2]], 1), np.stack([m1, q[:, 2], m2], 1)]
-            whose += [of[two], of[two]]
+            whose += [whose_cut[two], whose_cut[two]]
             a.append(m2), b.append(m1)
     a, b = np.concatenate(a), np.concatenate(b)
     if len(a):
-        lid = _lid(a, b, way, (here + there) / 2, i < j, fine, bend, T.shape[2])
+        lid = _lid(a, b, way, here, (here + there) / 2, i < j, fine, bend, T.all.shape[2])
         parts.append(lid), whose.append(np.full(len(lid), j))
-    return np.concatenate(parts), np.concatenate(whose)
+    return T.but(keep, parts), np.concatenate(whose)
 
 
-def _lid(a, b, way, middle, first, fine, bend, wide):
+def _lid(a, b, way, here, middle, first, fine, bend, wide):
     """The break that closes the piece again: the sides a to b go round it as the skin has them, and the lid's own go the other way."""
     x = np.cross(way, np.eye(3)[np.abs(way).argmin()]) * (1 if first else -1)  # the same two axes, up to a turn of the second, from both sides
     x /= np.linalg.norm(x)
@@ -202,6 +245,9 @@ def _lid(a, b, way, middle, first, fine, bend, wide):
     flat = np.stack([(at[:, :3] - middle) @ x, (at[:, :3] - middle) @ y], 1)
     loops = _loops(edges, flat)
     inner = _within(loops, flat, fine)
+    if len(inner):  # where another seed is nearer the lid is cut away again
+        there = middle + inner @ np.stack([x, y])
+        inner = inner[np.sqrt(((there - here) ** 2).sum(1)) < bend.nearest.query(there)[0] + 2.5 * fine]
     F = _filled(flat, inner, edges)
     if F is None:
         inner, F = np.zeros((0, 2)), np.concatenate([np.array(f, int).reshape(-1, 3) for f in _eared(loops, flat)] or [np.zeros((0, 3), int)])
@@ -240,16 +286,21 @@ def _loops(edges, flat):
 def _inside(p, loops, flat):
     """Of places, how often the loops go round each, by where a line to the right meets them."""
     n = np.zeros(len(p), int)
-    for loop in loops:
-        a = flat[loop]
-        b = np.roll(a, -1, 0)
-        for u, v in zip(a, b, strict=True):
-            if u[1] == v[1]:
-                continue
-            up = (u[1] <= p[:, 1]) & (v[1] > p[:, 1])
-            down = (v[1] <= p[:, 1]) & (u[1] > p[:, 1])
-            x = u[0] + (p[:, 1] - u[1]) * (v[0] - u[0]) / (v[1] - u[1])
-            n += (up & (x > p[:, 0])).astype(int) - (down & (x > p[:, 0])).astype(int)
+    if not loops or not len(p):
+        return n
+    a, b = (np.concatenate([np.roll(flat[loop], -k, 0) for loop in loops]) for k in (0, 1))
+    slant = a[:, 1] != b[:, 1]
+    a, b = a[slant], b[slant]
+    order = np.argsort(p[:, 1], kind="stable")
+    y = p[order, 1]
+    low, high = np.minimum(a[:, 1], b[:, 1]), np.maximum(a[:, 1], b[:, 1])
+    first, last = np.searchsorted(y, low), np.searchsorted(y, high)  # low <= y < high
+    many = last - first
+    side = np.repeat(np.arange(len(a)), many)
+    at = order[np.arange(len(side)) - np.repeat(np.cumsum(many) - many, many) + np.repeat(first, many)]
+    u, v = a[side], b[side]
+    right = u[:, 0] + (p[at, 1] - u[:, 1]) * (v[:, 0] - u[:, 0]) / (v[:, 1] - u[:, 1]) > p[at, 0]
+    np.add.at(n, at[right], np.where(v[right, 1] > u[right, 1], 1, -1))
     return n
 
 
@@ -272,9 +323,12 @@ def _within(loops, flat, fine):
 
 def _filled(flat, inner, edges):
     """Triangles over both, if every side of the rim is one of theirs."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
     from scipy.spatial import Delaunay, QhullError
 
-    used = np.unique(np.array(edges))
+    edges = np.array(edges)
+    used = np.unique(edges)
     p = np.concatenate([flat[used], inner])
     if len(p) < 3:
         return None
@@ -282,39 +336,64 @@ def _filled(flat, inner, edges):
         net = Delaunay(p)
     except QhullError:
         return None
+    n = len(flat) + len(inner)
     G = np.concatenate([used, len(flat) + np.arange(len(inner))])[net.simplices]
-    rim = {(u, v) for u, v in edges}
-    if any((v, u) in rim for u, v in rim):
+    rim = np.unique(edges[:, 0] * n + edges[:, 1])
+    if np.isin(edges[:, 1] * n + edges[:, 0], rim).any():
         return None
     # What is in is told from outside inward by the sides of the rim that are passed on the way, and which way a triangle turns by theirs: never
-    # by its own numbers, as many are so thin that these say nothing.
-    beyond, seen = net.neighbors, {}
-    side = [[((int(f[(k + 1) % 3]), int(f[(k + 2) % 3]))) for k in range(3)] for f in G]
-    wall = lambda t, k: side[t][k] in rim or side[t][k][::-1] in rim  # noqa: E731
-    stack = [(int(t), wall(t, k)) for t, k in zip(*np.nonzero(beyond < 0), strict=True)]
-    while stack:
-        t, is_in = stack.pop()
-        if t in seen:
-            if seen[t] != is_in:
-                return None  # a side of the rim is none of theirs
-            continue
-        seen[t] = is_in
-        stack += [(int(beyond[t, k]), is_in != wall(t, k)) for k in range(3) if beyond[t, k] >= 0]
-    if sum(wall(t, k) for t, is_in in seen.items() if is_in for k in range(3)) != len(rim):
+    # by its own numbers alone, as many are so thin that these say nothing.
+    u, v, beyond = G[:, [1, 2, 0]], G[:, [2, 0, 1]], net.neighbors
+    wall = np.isin(u * n + v, rim) | np.isin(v * n + u, rim)
+    t, k = np.nonzero((beyond >= 0) & ~wall)
+    many, of = connected_components(coo_matrix((np.ones(len(t)), (t, beyond[t, k])), (len(G), len(G))), directed=False)
+    t, k = np.nonzero(beyond < 0)
+    is_in = np.full(many, -1)
+    is_in[of[t]] = wall[t, k]
+    if (is_in[of[t]] != wall[t, k]).any():
+        return None  # a side of the rim is none of theirs
+    t, k = np.nonzero((beyond >= 0) & wall)
+    a, b = of[t], of[beyond[t, k]]
+    while (is_in < 0).any():
+        next_ = (is_in[a] >= 0) & (is_in[b] < 0)
+        if not next_.any():
+            return None
+        is_in[b[next_]] = 1 - is_in[a[next_]]
+    if (is_in[a] == is_in[b]).any() or wall[is_in[of] == 1].sum() != len(rim):
         return None
-    turned = {}
-    stack = [(t, side[t][k] not in rim) for t, is_in in seen.items() if is_in for k in range(3) if wall(t, k)]
+    inside = is_in[of] == 1
+    F, u, v = G[inside], u[inside], v[inside]
+    q = np.concatenate([flat, inner])[F]
+    back = (q[:, 1, 0] - q[:, 0, 0]) * (q[:, 2, 1] - q[:, 0, 1]) - (q[:, 1, 1] - q[:, 0, 1]) * (q[:, 2, 0] - q[:, 0, 0]) < 0
+    F[back] = F[back][:, [0, 2, 1]]
+    if _agree(F, rim, n):
+        return F
+    # Turned by each other, from the rim on.
+    F, beyond = G[inside], np.where(beyond >= 0, np.cumsum(inside)[beyond] - 1, -1)[inside]
+    side = [[(int(f[(k + 1) % 3]), int(f[(k + 2) % 3])) for k in range(3)] for f in F]
+    wall, sides, turned = wall[inside], set(rim.tolist()), {}
+    stack = [(int(t), side[t][k][0] * n + side[t][k][1] not in sides) for t, k in zip(*np.nonzero(wall), strict=True)]
     while stack:
-        t, back = stack.pop()
+        t, other = stack.pop()
         if t in turned:
-            if turned[t] != back:
+            if turned[t] != other:
                 return None
             continue
-        turned[t] = back
-        for k in range(3):
-            if (o := int(beyond[t, k])) >= 0 and not wall(t, k):
-                stack.append((o, back if side[t][k][::-1] in side[o] else not back))
-    return np.array([G[t][[0, 2, 1]] if back else G[t] for t, back in sorted(turned.items())])
+        turned[t] = other
+        stack += [(int(beyond[t, k]), other if side[t][k][::-1] in side[beyond[t, k]] else not other) for k in range(3) if not wall[t, k]]
+    if len(turned) != len(F):
+        return None
+    return np.array([F[t][[0, 2, 1]] if other else F[t] for t, other in sorted(turned.items())])
+
+
+def _agree(F, rim, n):
+    """Whether triangles pass each side between them once each way, and those of the rim as it goes."""
+    there = np.sort(np.concatenate([F[:, k] * n + F[:, (k + 1) % 3] for k in range(3)]))
+    if (there[1:] == there[:-1]).any():
+        return False
+    back = np.concatenate([F[:, (k + 1) % 3] * n + F[:, k] for k in range(3)])
+    alone = np.sort((back % n * n + back // n)[~np.isin(back, there)])  # passed one way alone
+    return len(alone) == len(rim) and (alone == rim).all()
 
 
 def _eared(loops, flat):
