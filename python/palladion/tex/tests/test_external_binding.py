@@ -12,9 +12,11 @@ from palladion.core.invocation import building
 from palladion.ir import container, schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout import Flex
+from palladion.mobject import cuts, inset, world
 from palladion.runner.tests import test_speech as speech
 from palladion.tex import tex_lock
 from palladion.tex.tests.test_external import equation, lock_sample, project  # noqa: F401
+from palladion.water import sea
 from palladion_materializer.blobstore import BlobStore
 from palladion_materializer.formats import write_tex
 
@@ -98,7 +100,12 @@ def recorded_tex(monkeypatch):
     monkeypatch.setattr(tex_lock, "_compile_one", lambda *a: data)
 
 
-def test_write_wire_publishes_cold_ink_but_inspection_does_not(project, recorded_tex):
+def test_write_wire_publishes_cold_ink_but_inspection_does_not(project, recorded_tex, monkeypatch):
+    # Each says whether this process has made such a thing, and the look for one opens the equation too early: a known fault
+    # (589de3987b mends it), which must not depend here on what other tests have made.
+    for of, name in ((inset, "_ANY"), (world, "_ANY"), (cuts, "ANY")):
+        monkeypatch.setattr(of, name, [False])
+    monkeypatch.setattr(sea, "_ALL", weakref.WeakSet())
     script, _ = project
     scene = scene_for((script.with_name("selected.py"), BlobStore(script.parent / "selected-blobs")))
     scene.timeline = P.Write(equation()[1])
