@@ -118,6 +118,18 @@ def test_a_line_that_is_drawn_is_named_at_its_middle_wherever_it_goes() -> None:
         P.Line3D((0, 0, 0), (0, k.value, 0), stroke_width=3).point_at((0, 0, 0))
 
 
+def test_lines_of_rows_are_named_in_the_middle_of_one_that_shows_and_samples_by_a_row() -> None:
+    x = np.array([0, 50, 1, 2, 3, 4, 90.])
+    several = P.Lines(P.Rows(place=np.stack([x, x, x], 1), line=[0, 0, 1, 1, 1, 1, 1], shown=[1, 1, 1, 1, 1, 0, 1]))
+    assert several._middle() == (2, 2, 2)
+    birds = P.Rows.from_samples(10, {"place": np.stack([np.eye(3), np.eye(3) + 1])})
+    s = P.Scene()
+    s.add(moving := P.Lines(birds))
+    with pytest.raises(TypeError, match=r"Lines.*samples.*rows\[1\]\.place"):
+        s.camera.labels({moving: "Flock"})
+    s.camera.labels({birds[1].place: "Flock"})
+
+
 def test_only_what_shows_is_asked_for_and_in_the_order_it_was_made() -> None:
     s = P.Scene()
     a, b, c = (P.Sphere(radius=.3).shift(x * P.RIGHT) for x in (-2, 0, 2))

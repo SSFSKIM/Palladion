@@ -20,7 +20,6 @@ from palladion.core import Lines as LinesNode
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping
-from palladion.mobject.along import ANY as GOES_ALONG
 from palladion.mobject.frame import add, is_live, mul
 from palladion.mobject.handle import Mobject
 from palladion.mobject.style import STROKE_WIDTH_UNIT
@@ -39,6 +38,7 @@ stepping.register(globals())
 # `stroke_width=` or `thickness=`, and the tests of both forms run with it either way.
 DRAWN = False
 STROKE_WIDTH = 4  # Manim's, and every stroke's here
+_SHAPE = ("place", "line", "shown", "start", "end", "along")  # the columns that say where its points are, and not how it looks
 PIECES = 32  # the fewest that a line is made of: where two lines cross, the piece whose middle is nearer lies over the other
 
 
@@ -214,15 +214,58 @@ class LineHandle(SurfaceHandle):
         if not self._is_line():
             return super()._points() if held is None else grid_points(self.node, X.trace(self.node.tube(first, last), 2))
         points = self._place_column().values
-        along = next((c.values for c in self.node.table.columns if c.name == self.node.by["along"]), None)
         if points is None:
             raise TypeError(f"{self!r} changes shape as the scene plays, so it has no one place or size: read it at each "
                             "moment, `curve.live.get_center()`, or place things by numbers")
-        if (first, last) == (0.0, 1.0):
-            return points
-        at = np.linspace(0, 1, len(points)) if along is None else along[:, 0]
-        ends = np.stack([np.interp((first, max(first, last)), at, points[:, k]) for k in range(3)], 1)
-        return np.vstack([ends[:1], points[(at > first) & (at < last)], ends[1:]])
+        rows, begin, count = self._strips()
+        if not len(rows):
+            raise TypeError(f"{self!r}: none of its points is shown, so it has no place or size")
+        points = points[rows]
+        return points if (first, last) == (0.0, 1.0) else self._part_of(points, rows, begin, count, first, max(first, last))
+
+    def _still(self, use: str, what: str):
+        """The numbers of the column that the node reads as `use`, or None where no column says it."""
+        c = next((c for c in self.node.table.columns if c.name == self.node.by[use]), None)
+        if c is not None and c.values is None:
+            raise TypeError(f"{self!r}: {what} ({c.name!r}) changes as the scene plays, so it has no one place or size: read it at "
+                            "each moment, `lines.live.get_center()`, or place things by numbers")
+        return None if c is None else c.values[:, 0]
+
+    def _strips(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The rows that show, and of each line without a gap where among those it begins and how many it has."""
+        table = self.node.table
+        if any(s.rows is not None for s in table.samples):
+            raise TypeError(f"{self!r}: which of its points are there changes from sample to sample, so it has no one place or size: "
+                            "read it at each moment, `lines.live.get_center()`, or place things by numbers")
+        shown, line = self._still("shown", "which of its points show"), self._still("line", "which line a point is of")
+        rows = np.arange(table.rows) if shown is None else np.flatnonzero(shown)
+        parted = np.diff(rows) > 1
+        if line is not None:
+            parted |= np.diff(line[rows]) != 0
+        begin = np.concatenate([[0], np.flatnonzero(parted) + 1]) if len(rows) else np.zeros(0, int)
+        return rows, begin, np.diff(begin, append=len(rows))
+
+    def _part_of(self, points, rows, begin, count, first: float, last: float) -> np.ndarray:
+        """Of each line that shows, its two ends and the points between, where all are there between two shares (as the engine has it,
+        `eval::line_points`). One of a single point is there whole."""
+        along, closed = self._still("along", "how far along a point is"), self.node.closed
+        strip = np.repeat(np.arange(len(begin)), count)
+        k, pieces = np.arange(len(points)) - begin[strip], np.maximum(count if closed else count - 1, 1)
+        at = k / pieces[strip] if along is None else along[rows].astype(float)
+        piece = (k > 0) & (k < (count if closed and along is None else count - 1)[strip])  # where one begins, past the first
+        long = np.flatnonzero(count > 1)
+
+        def end(s: float) -> np.ndarray:
+            i = np.add.reduceat(piece & (at <= s), begin, dtype=int)[long]
+            a, b = begin[long] + i, begin[long] + (i + 1) % count[long]
+            to = np.where(i + 1 < count[long], at[b], 1.0)
+            size = to - at[a]
+            f = np.clip(np.divide(s - at[a], size, out=np.zeros(len(a)), where=size > 0), 0, 1)
+            return points[a] + (points[b] - points[a]) * f[:, None]
+
+        inside = (at > first) & (at < last) | (count == 1)[strip]
+        order = np.concatenate([3 * long, 3 * strip[inside] + 1, 3 * long + 2])  # each line's start, what is between, its end
+        return np.concatenate([end(first), points[inside], end(last)])[np.argsort(order, kind="stable")]
 
     def _at_share(self, share: int) -> np.ndarray:
         """The point where the part that is there starts (`share` 0) or ends (1), in its own coordinates."""
@@ -239,12 +282,18 @@ class LineHandle(SurfaceHandle):
                         "value yet. Say the place by the curve's own function, at the number that the share is of, `f(6 * share.value)`")
 
     def _middle(self) -> tuple:
-        """The point half way along the whole of a line, in its own coordinates."""
-        table = self.node.table
-        place, at = self._place_column(), (table.rows - 1) / 2
+        """The point half way along the whole of a line, in its own coordinates; of several, of the one that has most points."""
+        place = self._place_column()
+        if place.formula is not None:
+            return tuple(fold(v) for v in X.substitute(tuple(map(X.lift, place.formula)), {0: X.const((self.node.table.rows - 1) / 2)}))
         if place.values is None:
-            return tuple(fold(v) for v in X.substitute(tuple(map(X.lift, place.formula)), {0: X.const(at)}))
-        return tuple(float(v) for v in (place.values[math.floor(at)] + place.values[math.ceil(at)]) / 2)
+            raise TypeError(f"{self!r}: its points are samples along time, so it has no one middle. Name the place by one of its rows, "
+                            f"`rows[{self.node.table.rows // 2}].{place.name}`")
+        rows, begin, count = self._strips()
+        if not len(rows):
+            raise TypeError(f"{self!r}: none of its points is shown, so it has no middle")
+        points, at = place.values[rows], begin[np.argmax(count)] + (count.max() - 1) / 2
+        return tuple(float(v) for v in (points[math.floor(at)] + points[math.ceil(at)]) / 2)
 
     def _copied(self) -> None:
         super()._copied()
@@ -317,8 +366,10 @@ def part_said(h, other, a, b) -> tuple:
         if not x._is_line() and x.node.maps:
             _refuse(f"{what} of {x!r}, which wears an image", "Give the tube one colour, or draw it as a line, stroke_width=.")
     ours, theirs = real.node, of.node
-    same = ours.table is theirs.table and ours.closed == theirs.closed if real._is_line() and of._is_line() else \
-        vars(ours).get("tube") is vars(theirs).get("tube")
+    if real._is_line() and of._is_line():
+        same = ours.table is theirs.table and ours.closed == theirs.closed and all(ours.by[n] == theirs.by[n] for n in _SHAPE)
+    else:
+        same = vars(ours).get("tube") is vars(theirs).get("tube")
     return of, same, (_share(a, "a"), _share(b, "b"))
 
 
@@ -365,6 +416,9 @@ class Lines(LineHandle):
     It has to be in the scene. Give nothing its place a second time: `P.Group(actor, ink).shift(P.UP)` moves both once. The lines'
     own place, turn and size are inside of the thing's: `ink.shift(P.UP)` moves them along its up.
 
+    That the thing needn't be seen is so of `frame=` alone. A mesh whose points the shader reads, `skin=actor.mesh("face")`, has to be
+    drawn for as long as the lines are: hidden or at opacity 0 it is refused, also where it is a part of the frame.
+
     `ink.copy()` goes along with the same thing by the same values. `P.Group(actor, ink).copy()` holds a copy of each, the lines
     made from the copy of the actor by values of their own, `lines.rows.animate.set(smile=1)`; `lines.rows` is what they are of.
     """
@@ -380,8 +434,10 @@ class Lines(LineHandle):
 
         self.__dict__["rows"] = rows
         if isinstance(rows, ShaderRows):
-            GOES_ALONG[0] = True
             rows = rows.rows
+        elif isinstance(rows, Rows) and rows.table.makers():
+            raise TypeError("Lines: this is the table inside of a P.ShaderRows. Give that itself, P.Lines(ink) and not "
+                            "P.Lines(ink.rows): it has the shader's values, which the lines are drawn and copied with")
         if not isinstance(rows, Rows):
             raise TypeError(f"Lines: give P.Rows or P.ShaderRows, not {type(rows).__name__}")
         columns = {c.name: c for c in rows.table.columns}

@@ -415,6 +415,56 @@ def test_a_part_of_another_curve():
         pipe.pointwise_become_partial(pipe, 0, .5)
 
 
+def of_rows(x, **columns):
+    closed = columns.pop("closed", False)
+    x = np.asarray(x, float)
+    return P.Lines(P.Rows(place=np.stack([x, x * x / 7, -x], 1), **columns), closed=closed)
+
+
+def test_where_lines_are_is_where_those_of_their_points_are_that_show():
+    assert of_rows([0, 1, 1000], shown=[1, 1, 0]).get_center()[0] == .5
+    two = of_rows([0, 1, 10, 11], line=[4, 4, 9, 9])
+    assert two.width == 11
+    two.pointwise_become_partial(two, 0, .5)
+    assert two.get_center()[0] == 5.25 and two.width == 10.5, "half of each line, as it is drawn"
+
+
+SEVERAL = {
+    "one": {}, "shown": dict(shown=[1, 1, 0, 1, 1, 1, 0, 1, 1]), "lines": dict(line=[5, 5, 5, 2, 2, 5, 5, 5, 5]),
+    "both": dict(line=[5, 5, 5, 2, 2, 5, 5, 5, 5], shown=[1, 1, 1, 1, 0, 1, 0, 1, 1]), "closed": dict(line=[0] * 4 + [1] * 5, closed=True),
+    "along": dict(line=[0] * 4 + [1] * 5, along=[0, .1, .1, 1, 0, .6, .7, .7, 1]),
+    "closed along": dict(line=[0] * 4 + [1] * 5, along=[0, .1, .1, .9, 0, .6, .7, .7, .95], closed=True),
+}
+
+
+@pytest.mark.parametrize("name", SEVERAL)
+def test_where_a_part_of_several_lines_is_agrees_with_the_engine(film, name):
+    parts, said = [(0, 1), (0, .5), (.1, .15), (.3, .85), (.97, 1)], []
+    for i, part in enumerate(parts):
+        line = of_rows([0, 1, 3, 20, 7, 9, -30, 11, 12], **dict(SEVERAL[name]))
+        line.pointwise_become_partial(line, *part)
+        said.append(line.get_center())
+        film.scene.add(line, P.Dot3D(key=f"at{i}").move_to(line.live.get_center()))
+    film.scene.wait(.1)
+    for i, at in enumerate(said):
+        assert film.look(f"at{i}", "translation")[0] == pytest.approx(at, abs=1e-5), parts[i]
+
+
+def test_where_lines_are_is_no_number_where_that_changes_or_nothing_shows():
+    x, k = [0, 1, 2], P.ValueTracker(1)
+    for line in (of_rows(x, shown=lambda r: X.where(r.number < k.value, 1, 0)), P.Lines(P.Rows.from_samples(
+            10, {"weight": np.ones((2, 3))}, there=[[1, 1, 0], [1, 1, 1]], place=np.eye(3)))):
+        with refused(r"which of its points.*live\.get_center", TypeError):
+            line.get_center()
+    part = of_rows(x, along=lambda r: r.number * k.value / 2)
+    assert part.get_center()[0] == 1, "the whole of it is there whatever its shares are"
+    part.pointwise_become_partial(part, 0, .5)
+    with refused(r"'along'.*live\.get_center", TypeError):
+        part.get_center()
+    with refused("none of its points", TypeError):
+        of_rows(x, shown=[0, 0, 0]).get_center()
+
+
 def ends_of(line) -> list:
     """Where its two ends are said to be, as the scene starts."""
     def leaf(e):
