@@ -30,7 +30,7 @@ add_test(NAME pld_reference_scene_schema COMMAND pld_reference_scene_test --gtes
 set_tests_properties(pld_reference_scene_schema PROPERTIES LABELS "reference;exact-reads")
 add_test(NAME pld_exact_frame_python
   COMMAND "${PALLADION_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-set_tests_properties(pld_exact_frame_python PROPERTIES LABELS "reference;exact-reads"
+set_tests_properties(pld_exact_frame_python PROPERTIES LABELS "reference;exact-reads" TIMEOUT 2400  # 840 s on a loaded machine, the solids cut open and the air 320 of them
   ENVIRONMENT "PLD_IR=$<TARGET_FILE:pld-ir>;PLD_EXACT_FRAME=$<TARGET_FILE:pld-exact-frame>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python:${CMAKE_SOURCE_DIR}/python/palladion_materializer/src")
 # It takes nothing of the engine's renderer: neither a header nor a library.
 add_test(NAME pld_exact_frame_apart

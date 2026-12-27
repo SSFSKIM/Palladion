@@ -323,14 +323,14 @@ class Compiler(PresenceMixin):
         """Step 3 of the compile: the solve of the timing table. What is held to a share of how long something lasts goes, once
         that is solved, by the frames it takes then, till a solve leaves those as they were."""
         shared = [p for p in self.pinned if getattr(p.point, "_shares", ())]
-        written = len(self.core._constraints)
+        written = len(self.core.constraints())
         waits = self._solve_table(bool(shared))
         for _ in range(8 if shared else 0):  # two are enough, but where what lasts so long is itself held to the share
             self.__dict__["_shared"] = self.model_frames() or {}
             at = {id(p): int(self.point(p.point)[1]) for p in shared}
             if all(p.offset == at[id(p)] and p.constraint.lo == p.constraint.hi for p in shared):
                 break
-            del self.core._constraints[written:]  # what the solve that was had added
+            self.core.release(written)  # what the solve that was had added
             self.slips.clear()
             for p in self.pinned:
                 p.offset = at.get(id(p), p.offset)
@@ -3095,7 +3095,7 @@ class Compiler(PresenceMixin):
         """`steps`, `(items, what writes them)`, as listed, but for a move of what follows a value: that is written before
         any of the same object that the film plays after it, which is written by what the move left (`Maps.took_off`)."""
         def subjects(items) -> dict:
-            return {id(n): n for a in items for n in a.subjects()}
+            return {id(n): n for a in items for n in type(a).subjects(a)}  # an author's own may keep something else by that name
 
         def moves(items) -> set:
             todo, props = list(items), set()
