@@ -171,7 +171,11 @@ TEST(SkyPicture, AnEvenSkyIsEvenInEverySize) {
   const Sky s = mirrored(64, [](const Light&) { return Light{1, 2, .5}; });
   ASSERT_EQ(s.levels.size(), 7u);
   for (const auto& level : s.levels)
-    for (const Light& c : level) EXPECT_NEAR(c[0], 1, 2e-3), EXPECT_NEAR(c[1], 2, 4e-3), EXPECT_NEAR(c[2], .5, 1e-3);
+    for (const Light& c : level) {
+      EXPECT_NEAR(c[0], 1, 2e-3);
+      EXPECT_NEAR(c[1], 2, 4e-3);
+      EXPECT_NEAR(c[2], .5, 1e-3);
+    }
 }
 
 TEST(SkyPicture, ASpotIsAsWideAndAsBrightWhereverItStands) {
@@ -200,12 +204,16 @@ TEST(SkyPicture, WhatALampStandsForIsScaledDownToItsLevel) {
   const auto sun = [](const Light& d) { return d[2] > std::cos(.1) ? Light{50, 50, 25} : Light{1, 1, 1}; };
   const Sky s = mirrored(256, sun, {{{0, 0, 1}, .2f, 2}});
   const Light c = s.levels[0][3];
-  EXPECT_NEAR(c[0], c[1], 1e-6), EXPECT_NEAR(c[2] / c[0], .5, 1e-3), EXPECT_GT(c[0], 1.9), EXPECT_LT(c[0], 2.2);
+  EXPECT_NEAR(c[0], c[1], 1e-6);
+  EXPECT_NEAR(c[2] / c[0], .5, 1e-3);
+  EXPECT_GT(c[0], 1.9);
+  EXPECT_LT(c[0], 2.2);
   EXPECT_NEAR(s.levels[0][64 * 256][0], 1, 1e-6);  // and what is no brighter stays
 }
 
 TEST(SkyPicture, OneOfAnySizeIsReadBySizesOfPowersOfTwo) {
-  EXPECT_EQ(render::pictures::sky_texture(6000).width, 4096u), EXPECT_EQ(render::pictures::sky_texture(8192).height, 2048u);
+  EXPECT_EQ(render::pictures::sky_texture(6000).width, 4096u);
+  EXPECT_EQ(render::pictures::sky_texture(8192).height, 2048u);
   const Sky s = mirrored(100, [](const Light& d) { return Light{1 + d[2], 1, 1}; });
   ASSERT_EQ(s.width, 64u);
   for (std::uint32_t y = 0; y < 32; ++y) EXPECT_NEAR(s.levels[0][y * 64 + 5][0], 1 + std::cos(M_PI * (y + .5) / 32), .02);
