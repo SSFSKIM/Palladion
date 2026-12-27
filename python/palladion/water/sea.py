@@ -24,7 +24,7 @@ from palladion.core import lighting
 from palladion.core import nodes as N
 from palladion.core.fields import Axis, SampledField
 from palladion.expr import trace
-from palladion.mobject.tracker import ValueTracker
+from palladion.mobject.tracker import ValueTracker, at_opening
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import fold, is_expr, point
 from palladion.shader import PaintedMaterial, ShaderField, ShaderMaterial, ShaderSampler, ShaderTexture
@@ -306,7 +306,10 @@ class Sea(SurfaceHandle):
             sun, given = self._sun(scene), worn_material(self.node)
             drawn = story.once(("drawn", len(states), len(story.asked), sun, id(given)), lambda: self._drawn(scene, tiles, seas, asked, depth, now, sun, given))
             self.__dict__["_as_said"] = self.node.components, self.node.shader
-            self.node.components, self.node.shader = drawn
+            components, shader, moment = drawn
+            self.node.components, self.node.shader = components, shader
+            self.node.add(moment)  # under the water, so that the moment is counted in its time
+            self.__dict__["_as_held"] = moment
             eye = scene.camera.node
             if not isinstance(eye.far, (int, float)) or eye.far < 2e5:  # it sees the horizon
                 self.__dict__["_as_far"] = eye, eye.far
@@ -316,6 +319,9 @@ class Sea(SurfaceHandle):
         """What was made of it for a film goes again, and what a script has said of it stands."""
         if (said := self.__dict__.pop("_as_said", None)) is not None:
             self.node.components, self.node.shader = said
+        if (held := self.__dict__.pop("_as_held", None)) is not None:
+            held.parent.children.remove(held)
+            held.parent = None
         for node, value in self.__dict__.pop("_as_asked", ()):
             node.value = value
         if (far := self.__dict__.pop("_as_far", None)) is not None:
@@ -348,7 +354,7 @@ class Sea(SurfaceHandle):
         t = X.time() + START
         peaks = [story.once(("waves of", s), s.waves).peak for s in states]
         every = max(.18, .03 * math.sqrt(max(peaks)))
-        moment = X.floor(t / every)
+        moment = at_opening(X.floor(t / every))  # one choice in a frame; the time since it goes on
         folds = story.once(("folds", len(states)), lambda: [[W.longer(c, l, peak / 28) for c, l in zip(sea[:3], tiles.lengths)] for sea, peak in zip(seas, peaks)])
         begins = story.once(("begins", len(states)), lambda: [_fold(s, cs, tiles, chop) for s, cs in zip(states, folds)])
         ago = (moment + 1.0) * every - t
@@ -400,7 +406,7 @@ class Sea(SurfaceHandle):
                 cells=(1.0 / nu, 1.0 / nv), **_inks(given), **lay))
         self.__dict__["report"] = (f"peak {np.round(peaks, 1)} m, tiles {np.round([k[0] for k in kinds], 2)}, top {top:.2f} m, every {every:.2f} s, "
                                    f"fold {np.round(begins, 3).tolist()}")
-        return trace(surface, 2), (self.node.shader if given is not None and not isinstance(given, PaintedMaterial) else look.node)
+        return trace(surface, 2), (self.node.shader if given is not None and not isinstance(given, PaintedMaterial) else look.node), moment.owner.node
 
     def _bed(self) -> dict:
         """What the water's shader is told of the ground."""

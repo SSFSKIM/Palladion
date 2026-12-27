@@ -18,7 +18,10 @@ from __future__ import annotations
 import operator
 import sys
 
-from palladion.core import Tracker
+import numpy as np
+
+from palladion import expr as X
+from palladion.core import Node, Tracker
 
 from .handle import Mobject, is_view
 from . import stepping as _stepping
@@ -196,4 +199,51 @@ class ComplexValue:
         return f"ComplexValue({self.real!r}, {self.imag!r})"
 
 
-__all__ = ["ValueTracker", "ComplexValueTracker", "ComplexValue"]
+def at_opening(value, *, of=None):
+    """`value` as it is when the frame's shutter opens: one number in a frame, whatever the shutter.
+
+    A shader's numbers follow each instant at which it is shaded, so what has to be one choice
+    through a frame is said here, and what goes on from it stays live:
+
+        moment = P.at_opening(X.floor(X.time() / every))
+        P.ShaderMaterial(..., since=X.time() - moment * every)
+
+    `value` is a number, an expression, or a point or tuple of such. It is taken in the scene's
+    time; `of=` an object (the one that wears the shader) takes it in that object's time, which
+    matters where that has `own_time` or `shown_frame`. A value of a formula's parameter (`u`,
+    `v`) is many numbers and is refused: hold the part that goes by the time."""
+    if of is not None and not isinstance(of, (Mobject, Node)):
+        raise TypeError(f"at_opening: of= takes an object of the scene, not {type(of).__name__}")
+    if isinstance(value, np.ndarray):
+        out = np.empty(value.shape, dtype=object)
+        for i, v in np.ndenumerate(value):
+            out[i] = at_opening(v, of=of)
+        return out.view(type(value)) if value.ndim else out.item()
+    if isinstance(value, (tuple, list)):
+        return type(value)(at_opening(v, of=of) for v in value)
+    if isinstance(value, (int, float, np.number, np.bool_)):
+        return value
+    if not isinstance(value, X.Expr):  # a tracker or a colour handed back as it is would go on changing
+        raise TypeError(f"at_opening: a number, an expression, or a point or tuple of them, not {type(value).__name__}"
+                        + (": write `at_opening(x.value)`" if isinstance(value, ValueTracker) else ""))
+    if not value.has_time:
+        return value
+    if value.has_param:
+        raise ValueError("at_opening: a value of a formula's parameter is not one number in a frame; hold the part "
+                         "that goes by the time, as in `u * P.at_opening(t)`")
+    under = of.node if isinstance(of, Mobject) else of
+    if of is not None and under is None:
+        raise ValueError(f"at_opening: of= takes a thing with a node of its own, and this {type(of).__name__} has none: "
+                         "name a shape or a solid in it")
+    truth = value.type == X.Type.Bool
+    held = Tracker(label="at_opening")
+    held.at_opening = True
+    held.value = (X.where(value, 1.0, 0.0) if truth else value, 0.0)
+    if of is not None:
+        held._of_a_play = True  # no member of the object's: what settles its members leaves it (`membership.py`)
+        under.add(held)
+    out = held.read("value", 0)
+    return out > 0.5 if truth else out
+
+
+__all__ = ["ValueTracker", "ComplexValueTracker", "ComplexValue", "at_opening"]
