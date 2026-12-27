@@ -97,7 +97,9 @@ TEST(MarkTree, NamesWhateverCoversAPlaceAndFewOthers) {
         }
       }
       std::printf("[marks] of %u, %s: %.1f there, %.1f named, %.1f nodes read, %zu bytes\n", count, all_alike ? "alike" : "of all sorts", double(there) / kAsked, double(named) / kAsked, double(nodes) / kAsked, bytes);
-      if (all_alike) EXPECT_LT(double(nodes) / kAsked, 16), EXPECT_LT(double(named) / kAsked, 6);
+      if (!all_alike) continue;
+      EXPECT_LT(double(nodes) / kAsked, 16);
+      EXPECT_LT(double(named) / kAsked, 6);
     }
 }
 }  // namespace
