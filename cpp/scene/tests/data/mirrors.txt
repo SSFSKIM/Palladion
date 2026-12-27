@@ -146,7 +146,8 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # C2 read (ground): a sheet's marks and placement and the further blurs of its picture are waits of the Gradient
 # step. PictureWaits carries them to varies.cpp as it does a caster's form, placement and first picture.
 # C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
-read_graph	5d4285367e7dd9f7e1eb66e1ebbe023f
+# C2 read (schema 82): a blur's growth and horizon are read where its width is, and vary with it (reads.cpp, varies.cpp).
+read_graph	675cfab52fdddd3379aa08ba1219e2da
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
