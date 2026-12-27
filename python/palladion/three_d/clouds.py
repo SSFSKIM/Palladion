@@ -183,6 +183,19 @@ def cumulus(c: Puffs) -> None:
     c.shreds(16, 1, high, .012, .05)
 
 
+def bank(c: Puffs) -> None:
+    """Heaps in a loose row, as one sees them beyond the nearer ones: a unit long on the height 0, and a tenth of that high."""
+    lot, many = c.lot, 11
+    c.heads, c.edge, c.thick, c.base = .02, .06, 2000, True
+    for k in range(many):
+        wide, old = lot(.05, .13), lot(0, .8)
+        x, y = (k + lot(.1, .9)) / many - .5, lot(-.11, .11)
+        for j in range(5):
+            angle, far = 2 * math.pi * (j + lot(0, .9)) / 5, (0 if j == 0 else wide * lot(.25, .5))
+            radius, top = wide * (.2 if j == 0 else lot(.13, .2)), wide * (lot(.35, .6) if j == 0 else lot(.12, .35))
+            c.turret((x + 1.5 * far * math.cos(angle), y + far * math.sin(angle), 0), min(radius, .8 * top), top, bulges=5, least=.25, old=.7 * old)
+
+
 def _tower(c: Puffs, high: float, lean, slim: float) -> tuple:
     """A mountain of turrets; the life of its tallest."""
     lot = c.lot

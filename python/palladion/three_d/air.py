@@ -24,7 +24,7 @@ from palladion.theme.colors import WHITE
 from palladion.theme.colors import color as _color
 
 from . import shapes
-from .clouds import KINDS, Puffs, _Lot, named
+from .clouds import KINDS, Puffs, _Lot, bank, named
 from .coloring import SpaceHandle
 from .solids import _between, _refuse, _size
 
@@ -385,7 +385,7 @@ class Clouds(Group):
     """A sky of fair-weather clouds: few large ones and many small, in loose rows along the wind with blue between them, all with their base
     at one height. They hide `cover` of the sky for one who looks straight up. `at` is the middle of them, 1,000 metres above the ground
     unless it is stated; `width` how wide the largest is, and all else goes by that; and `reach` how far they stand from the middle,
-    seven times as far unless stated. Another `seed` is another sky.
+    seven times as far unless stated; beyond it whole rows of them go on to the horizon. Another `seed` is another sky.
 
         s = P.Scene(sky="clear")
         s.add(P.Clouds())
@@ -410,6 +410,11 @@ class Clouds(Group):
             along, across = x * math.cos(blows) - y * math.sin(blows), x * math.sin(blows) + y * math.cos(blows)
             one = Cloud("cumulus", at=middle + np.array([along * wide, across * wide, 0]), width=w * wide, height=high * w * wide, color=color,
                         seed=seed * 101 + shape, wind=way, density=thin, detail=detail, opacity=opacity, unlit=unlit)
+            one.rotate(turn, about_point=one.node.translation)
+            made.append(one)
+        # And beyond them, where one sees rows of clouds and no single one, whole rows: so the sky has clouds down to its rim.
+        for x, y, long, shape, turn in _rim_of(float(cover), far / wide, int(seed)):
+            one = Cloud(bank, at=middle + np.array([x * wide, y * wide, 0]), width=long * wide, color=color, seed=seed * 101 + 50 + shape, detail=detail, opacity=opacity, unlit=unlit)
             one.rotate(turn, about_point=one.node.translation)
             made.append(one)
         super().__init__(*made)
@@ -459,6 +464,16 @@ def _sky_of(cover: float, reach: float, seed: int) -> list[tuple]:
             nth = used[sort] % len(shapes[sort])
             used[sort] += 1
             out.append((best[1], best[2], w, 10 * sort + nth, shapes[sort][nth]))
+    return out
+
+
+def _rim_of(cover: float, reach: float, seed: int) -> list[tuple]:
+    """Rows of clouds round such a sky, out to four times as far: where, how long, which shape and how turned."""
+    lot, out = _Lot(seed * 16 + 11), []
+    many, turns = min(int(150 * cover) + 6, 48), [lot(0, math.pi) for _ in range(6)]
+    for k in range(many):
+        angle, far = 2.39996 * k + lot(-.4, .4), reach * (1.12 + 2.9 * ((k + lot(0, 1)) / many) ** 1.3)
+        out.append((math.cos(angle) * far, math.sin(angle) * far, lot(5, 8), k % 6, turns[k % 6]))
     return out
 
 
