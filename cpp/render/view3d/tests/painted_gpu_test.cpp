@@ -381,9 +381,9 @@ TEST(PaintedGpu, OnALeaningCardTheLightOfWhatIsSeen) {
       // What a paint is off by here is how a pixel of it differs from sixteen of a quarter's size: that of the flat drawing, too,
       // which plane_draw_test.cpp holds the two to, and which some blends make more of, for a paint is averaged before it is blended:
       // `level`, in the same places and as narrow. An image that is seen small has its edge from its coarser copies, and a form's lines
-      // thinner than a pixel are there or not. The bent ones have both.
+      // thinner than a pixel are there or not. The bent ones have both. A fifth more than `level`, as strokes on a leaning card have.
       static const std::map<std::string, double> kMost{{"groups", .8}, {"gradients", 2}, {"blurs", 2.5}, {"images", 30}, {"fields", 5.5}, {"forms", 4}, {"edges", 1.2}, {"bent", 10}};
-      EXPECT_LT(o.rms, std::max(kMost.at(d.name.substr(0, d.name.find(' '))), level));
+      EXPECT_LT(o.rms, std::max(kMost.at(d.name.substr(0, d.name.find(' '))), 1.2 * level));
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -462,7 +462,7 @@ TEST(PaintedGpu, WhereverACardIsAndWithAShutterTheMeanOfItsMoments) {
       {"upright exchange", {[&](double) { return turned(0, {-20, 0, 0}, .6); }, [&](double t) { return turned(0, {20, 0, 40 * t - 20}, .6); }}, 1.3, true},
       {"upright exchange twice", {[&](double) { return turned(0, {-20, 0, 0}, .6); }, [&](double t) { return turned(0, {20, 0, std::abs(t - .5) < .125 ? 20. : -20.}, .6); }}, 1, true},
       {"only in the middle", {[&](double t) { return turned(0, {0, 0, e - (std::abs(t - .5) < .125 ? 2. : .5)}, .5); }}, 1, true},
-      {"through near", {[&](double t) { return turned(0, {0, 0, e - 2 + 2 * t}, .5); }}, 1, true},
+      {"through near", {[&](double t) { return turned(0, {0, 0, e - 2 + 2 * t}, .5); }}, 3.5, true},  // half the shutter, of which the sharp frames miss the last three before the plane
       {"through far", {[&](double t) { return turned(0, {0, 0, e - 100010 + 20 * t}, .5); }}, 1, true},
       {"sloping through near", {[&](double t) { return turned(.1, {0, 0, e - 5 + 8 * t}, .5); }}, 6, true},
       {"standing", {floor, [&](double t) { return turned(.5, {-30 + 6 * t, 0, -20}, .25); }, [&](double t) { return turned(0, {30, 0 + 4 * t, -30}, .25); }}, 2},
