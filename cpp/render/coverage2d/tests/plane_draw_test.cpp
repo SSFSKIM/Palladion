@@ -403,8 +403,8 @@ TEST(PlaneDraw, APaintIsThatOfThePlaceThatIsSeen) {
   }
 }
 
-// A drawing painted as a picture and bent on a net that lies on a leaning plane goes through both maps: it is where a picture of
-// the drawing whose corners were moved by hand is, and as sharp.
+// A drawing painted as a picture and bent on a net that lies on a leaning plane goes through both maps: it is where the drawing
+// is whose corners were moved by hand, and its edges are as even.
 TEST(PlaneDraw, APictureBentOnALeaningPlaneIsTheDrawingBentByHand) {
   const auto to = [](const testing::Point& p) { return p[0] < 0 ? testing::Point{p[0], p[1]} : testing::Point{1.6 * p[0], p[1] + .4 * p[0]}; };
   std::vector<scene::Draw2> source, moved;
@@ -419,21 +419,15 @@ TEST(PlaneDraw, APictureBentOnALeaningPlaneIsTheDrawingBentByHand) {
     source.push_back(bar), moved.push_back(by_hand);
   }
   for (const double sigma : {0., .001}) {
-    const auto painted = [&](const std::vector<scene::Draw2>& of) {
-      auto d = fill({0, 1, 1, 1, 4}, {{-60, -60}, {90, -60}, {90, 90}, {-60, 90}});
-      scene::paint_with(d, scene::make_soft_picture(scene::make_picture_content(of), {sigma, sigma}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {}, 1, false);
-      return d;
-    };
-    auto bent = painted(source);
+    auto bent = fill({0, 1, 1, 1, 4}, {{-60, -60}, {90, -60}, {90, 90}, {-60, 90}});
+    scene::paint_with(bent, scene::make_soft_picture(scene::make_picture_content(source), {sigma, sigma}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {}, 1, false);
     bent.rest = testing::grid(4, 60, to);
-    const auto as_it_is = painted(moved);
-    Leaning on_net(std::array{bent}, moved), without(std::array{as_it_is}, moved);
+    Leaning is(std::array{bent}, moved);
     for (const double pitch : {0., .8, 1.15}) {
-      double far = 0, far_without = 0;
-      const std::string name = "bent-" + std::to_string(sigma);
-      const double rms = on_net.off(pitch, name, far), of_picture = without.off(pitch, name + "-by-hand", far_without);
-      std::printf("[bent] %.3f at %.2f: %.3f of 255 rms on a net, %.3f by hand; %.1f %% off by more than 6, %.1f %%\n", sigma, pitch, rms, of_picture, 100 * far, 100 * far_without);
-      EXPECT_LT(rms, 1.3 * of_picture + .7) << sigma << " at " << pitch;
+      double far = 0;
+      const double rms = is.off(pitch, "bent-" + std::to_string(sigma), far);
+      std::printf("[bent] %.3f at %.2f: %.3f of 255 rms, %.1f %% off by more than 6\n", sigma, pitch, rms, 100 * far);
+      EXPECT_LT(rms, 2.2) << sigma << " at " << pitch;  // with a read for every four cells it is 4.3 at .8, its edges ragged
     }
   }
 }

@@ -222,6 +222,8 @@
 
 // A sharp picture on a net: one place per density in increasing order, with the usual first address, FROM (to cell
 // corners, no offset), TURN and SIZE. At the first place the number of levels. Select and filter by the triangle.
+// On a net that lies on a plane that leans it is a single picture instead, a blurred one's place, with a read for every two
+// cells that a pixel spans and not for every four, by which a sharp edge is ragged.
 #define PICTURE_SHEET 0x1000u
 #define SHEET_LEVELS 8
 #define SHEET_RATIO 8.0f

@@ -441,7 +441,8 @@ uint4 pictureLean(uint4* places, Row row, RestPlace p) {
         const uint size = place[PICTURE_SIZE / 4][PICTURE_SIZE % 4];
         const float4 turn = asfloat(place[PICTURE_TURN / 4]);
         const Ellipse e = ellipseOf(through(p.turn, turn));
-        const float n = clamp(ceil(e.most * 0.25f), 1.0f, PICTURE_ALONG), m = clamp(ceil(e.least * 0.25f), 1.0f, PICTURE_ACROSS);
+        const float reads = (what & PICTURE_SHEET) != 0u ? 0.5f : 0.25f;
+        const float n = clamp(ceil(e.most * reads), 1.0f, PICTURE_ALONG), m = clamp(ceil(e.least * reads), 1.0f, PICTURE_ACROSS);
         const float l = e.most * inverse(n), s = e.least * inverse(m);
         const float a = (l * l) * 0.0416666679f, b = (s * s) * 0.0416666679f, xx = e.way.x * e.way.x, yy = e.way.y * e.way.y;
         const float3 spread = clamp(float3(a * xx + b * yy, a * yy + b * xx, (2.0f * (a - b)) * (e.way.x * e.way.y)), float3(-0.7f), float3(0.7f));

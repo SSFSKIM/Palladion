@@ -754,7 +754,8 @@ std::array<float, 4> read_lean(const PlacedPicture& p, uint32_t what, const Rest
   const Cells& cells = **p.kept;
   const std::array t{real(PICTURE_TURN), real(PICTURE_TURN + 1), real(PICTURE_TURN + 2), real(PICTURE_TURN + 3)};
   const Ellipse e = ellipse_of(through(at.turn, t));
-  const float n = std::clamp(std::ceil(e.most * .25f), 1.f, PICTURE_ALONG), m = std::clamp(std::ceil(e.least * .25f), 1.f, PICTURE_ACROSS);
+  const float reads = what & PICTURE_SHEET ? .5f : .25f;
+  const float n = std::clamp(std::ceil(e.most * reads), 1.f, PICTURE_ALONG), m = std::clamp(std::ceil(e.least * reads), 1.f, PICTURE_ACROSS);
   const float l = e.most * inverse(n), s = e.least * inverse(m);
   const float a = (l * l) * (1.f / 24), b = (s * s) * (1.f / 24), xx = e.x * e.x, yy = e.y * e.y;
   const auto held = [](float v) { return std::clamp(v, -.7f, .7f); };
