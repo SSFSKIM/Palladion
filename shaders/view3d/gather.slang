@@ -14,7 +14,7 @@
 #define SENDS_ONLY
 #include "mirror.slang"
 #include "arrived.slang"
-#include "../kept/asked_arrived.slang"
+#include "kept/asked_arrived.slang"
 
 struct Asker {
     Scattering s;
