@@ -307,6 +307,33 @@ TEST(SceneLightScene, ItTellsWhatStraysBetweenTwoKeys) {
   EXPECT_EQ(scenes.between(120, 136)->most(), 0);
 }
 
+// A frame's picture is made from its key instants too, so they are in its name: by what they show, for an edit to leave all others.
+TEST(SceneLightScene, AFrameIsNamedByWhatItReadsOfOthers) {
+  const double turn = 2 * std::numbers::pi;
+  const auto film = [&](double turned, double last) {
+    Room s;
+    const auto slides = s.thing(-3, 0, 1), turns = s.thing(4, 0, 1), later = s.thing(0, 4, 1);
+    s.light();
+    s.slide(slides, 0, 64, {-3, 0, 1}, {3, 0, 1});
+    s.tween(turns, P::Angle, s.span(32, 16), constant({0}), constant({turned}));
+    s.slide(later, 128, 32, {0, 4, 1}, {0, last, 1});
+    return s.open(240);
+  };
+  const auto o = film(0, 5), other_end = film(0, 7), round = film(turn, 5);
+  ASSERT_TRUE(o && other_end && round);
+  const auto a = LightScenes::of(o, {1}), b = LightScenes::of(other_end, {1}), c = LightScenes::of(round, {1});
+  EXPECT_EQ(a, LightScenes::of(o, {1})) << "one for all who hold it";
+  EXPECT_NE(a, LightScenes::of(o, {8, 180}));
+  for (const std::int64_t f : {0, 5, 40, 63, 100}) EXPECT_EQ(a->name(f), b->name(f)) << f << ": what is edited is seconds away";
+  for (const std::int64_t f : {130, 150, 200}) EXPECT_NE(a->name(f), b->name(f)) << f;
+  EXPECT_EQ(a->name(5), c->name(5));
+  EXPECT_EQ(a->at(32)->seen->digest, c->at(32)->seen->digest);
+  EXPECT_NE(a->name(33), c->name(33)) << "both of its keys may show the same: something went by between them";
+  EXPECT_NE(a->name(5), a->name(6)) << "the same two keys, not as far between them";
+  EXPECT_EQ(a->name(180), a->name(230)) << "a rest";
+  EXPECT_NE(a->name(100), a->name(230));
+}
+
 // What moves for a while is still before and after: the key views of the rests hold it, those of its move do not, and a
 // frame of the move says where it is.
 TEST(SceneAround, AThingIsStillWhileItRests) {

@@ -7,11 +7,13 @@
 #include <functional>
 #include <future>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <utility>
 
 #include "palladion/eval/over.h"
+#include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
 #include "program.h"
 
@@ -69,7 +71,7 @@ struct LightScenes::Impl {
     std::vector<std::pair<std::int64_t, std::int64_t>> changes;  // frames, both of them
   };
   std::shared_ptr<const OpenedScene> scene;
-  eval::Shutter shutter;
+  eval::Shutter whole, shutter;  // the job's, and its middle
   LightKeys keys;
   std::vector<Lamp> lamps;
   /// A surface or a lamp of which anything ever changes that light's arrival goes by.
@@ -86,9 +88,12 @@ struct LightScenes::Impl {
   std::mutex mutex;
   std::vector<Worker> idle;
   std::uint64_t made = 0;
+  std::mutex names_mutex;
+  std::map<std::int64_t, ir::Hash> key_names;
+  std::map<std::pair<std::int64_t, std::int64_t>, ir::Hash> pair_names;
 
   Impl(std::shared_ptr<const OpenedScene> s, const eval::Shutter& of, const LightKeyRules& rules)
-      : scene(std::move(s)), shutter(of.at_middle()), keys(LightKeys::of_scene(*scene, rules)), over(std::shared_ptr<const ir::Container>(scene, &scene->container())) {
+      : scene(std::move(s)), whole(of), shutter(of.at_middle()), keys(LightKeys::of_scene(*scene, rules)), over(std::shared_ptr<const ir::Container>(scene, &scene->container())) {
     const OpenedScene::Impl& o = scene->impl();
     const eval::FrameGrid& grid = o.evaluator->grid();
     const std::int64_t last = std::max<std::int64_t>(scene->duration(), 1) - 1;
@@ -185,6 +190,58 @@ struct LightScenes::Impl {
     return out;
   }
 
+  std::shared_ptr<const LightScene> at(std::int64_t frame) {
+    return scenes.get(frame, [&] { return describe(frame); });
+  }
+  std::shared_ptr<const Strays> between(std::int64_t from, std::int64_t to) {
+    return strays.get({from, to}, [&] { return stray(from, to); });
+  }
+
+  // Two threads that want a name at once both make it: what it is made of is made once.
+  template <class Names, class Make>
+  ir::Hash named(Names& names, const typename Names::key_type& of, Make&& make) {
+    {
+      const std::lock_guard lock(names_mutex);
+      if (const auto it = names.find(of); it != names.end()) return it->second;
+    }
+    const ir::Hash out = make();
+    const std::lock_guard lock(names_mutex);
+    names.emplace(of, out);
+    return out;
+  }
+  static void put(Encoder& to, const LightScene* s) {
+    to.present(s != nullptr);
+    if (s) to.hash(sections_digest(*s->seen)).raw(s->origin.data(), sizeof s->origin);
+  }
+  ir::Hash name(const LightKeysOf& of) {
+    Encoder to("palladion.scene.light-keys.v1");
+    to.u32(of.levels);
+    for (std::uint32_t l = 0; l < of.levels; ++l) to.hash(name(of.at[l])).f32(of.at[l].weight);
+    return to.done();
+  }
+  ir::Hash key_name(std::int64_t frame) {
+    return named(key_names, frame, [&] {
+      Encoder to("palladion.scene.light-key.v1");
+      put(to, at(frame).get());
+      return to.hash(name(keys.coarser(frame))).done();
+    });
+  }
+  ir::Hash name(const LightKeysOf::Pair& pair) {
+    if (pair.before == pair.after) return key_name(pair.before);
+    return named(pair_names, std::pair{pair.before, pair.after}, [&] {
+      Encoder to("palladion.scene.light-span.v1");
+      to.hash(key_name(pair.before)).hash(key_name(pair.after)).u64(std::uint64_t(pair.after - keys.begins(pair.before, pair.after)));
+      // Whoever draws looks at the instants between where something goes far enough: by how far each goes, and where.
+      const auto goes = between(pair.before, pair.after);
+      to.count(goes->all);
+      for (const Strays::One& one : goes->all)
+        to.u32(one.entity).u8(one.lamp).raw(&one.astray, sizeof one.astray).raw(one.box.min.data(), sizeof one.box.min).raw(one.box.max.data(), sizeof one.box.max);
+      if (!goes->all.empty())
+        for (const std::int64_t f : keys.within(pair.before, pair.after)) put(to, at(f).get());
+      return to.done();
+    });
+  }
+
   std::vector<std::uint32_t> dark(std::int64_t frame) const {
     std::int64_t first = frame, last = frame;
     for (const LightKeys::Span& s : keys.spans())
@@ -223,11 +280,35 @@ std::uint64_t LightScenes::made() const {
 }
 
 std::shared_ptr<const LightScene> LightScenes::at(std::int64_t frame) const {
-  return i_->scenes.get(frame, [&] { return i_->describe(frame); });
+  return i_->at(frame);
+}
+std::int64_t LightScenes::asked(std::int64_t frame) const {
+  // A long rest has one key, which any of its frames finds: a shorter one is looked back over.
+  const auto alike = i_->scene->runs(std::max<std::int64_t>(0, frame - 16), frame + 1, i_->whole);
+  return alike.empty() ? frame : alike.back().first;
+}
+ir::Hash LightScenes::name(std::int64_t frame) const { return i_->name(i_->keys.of(asked(frame))); }
+
+std::shared_ptr<const LightScenes> LightScenes::of(const std::shared_ptr<const OpenedScene>& scene, const eval::Shutter& shutter) {
+  struct Held {
+    std::weak_ptr<const OpenedScene> scene;
+    eval::Shutter shutter;
+    std::weak_ptr<const LightScenes> lights;
+  };
+  static std::mutex mutex;
+  static std::vector<Held> all;
+  const std::lock_guard lock(mutex);
+  std::erase_if(all, [](const Held& h) { return h.lights.expired(); });
+  for (const Held& h : all)
+    if (h.shutter == shutter && !h.scene.owner_before(scene) && !scene.owner_before(h.scene))
+      if (auto out = h.lights.lock()) return out;
+  auto out = std::make_shared<const LightScenes>(scene, shutter);
+  all.push_back({scene, shutter, out});
+  return out;
 }
 std::shared_ptr<const Strays> LightScenes::between(std::int64_t from, std::int64_t to) const {
   if (to < from) std::swap(from, to);
-  return i_->strays.get({from, to}, [&] { return i_->stray(from, to); });
+  return i_->between(from, to);
 }
 
 }  // namespace palladion::scene

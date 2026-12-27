@@ -200,6 +200,9 @@ struct Describer::Views {
 };
 
 bool reads_beside(const scene::FrameDescription& d, const Blur& blur) { return blur.beside && has_3d(d); }
+bool reads_keys(const scene::FrameDescription& d, const Blur& blur) {
+  return blur.light_keys && !blur.all_light && has_3d(d) && (d.around || shadows::casts(d));
+}
 
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options), all_light_(options.all_light) {
@@ -227,6 +230,7 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
   Blur out{eval::Shutter::of(settings), only_3d, kept};
   out.beside = !preset.group(graph::kRecord).empty();
   out.cards = !preset.group(coverage2d::kCardsKind).empty();
+  out.light_keys = registry.kind(kept::kLightKept) != nullptr;
   if (!two_views || preset.group(view3d::kShutter).empty()) return out;
   out.size = {settings.output_width, settings.output_height};
   out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
@@ -362,10 +366,9 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
 }
 
 std::shared_ptr<const scene::LightScenes> SceneWorkers::lights(const eval::Shutter& shutter) {
-  const eval::Shutter at = shutter.at_middle();
   const std::lock_guard lock(mutex_);
-  if (const auto it = std::ranges::find(lights_, at, [](const auto& l) { return l.first; }); it != lights_.end()) return it->second;
-  return lights_.emplace_back(at, std::make_shared<const scene::LightScenes>(scene, shutter)).second;
+  if (const auto it = std::ranges::find(lights_, shutter, [](const auto& l) { return l.first; }); it != lights_.end()) return it->second;
+  return lights_.emplace_back(shutter, scene::LightScenes::of(scene, shutter)).second;
 }
 
 OverlayStores OverlayStores::make() {
@@ -524,10 +527,9 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
   }
   std::optional<KeySource> keys;
   if (maker_.light_from_keys()) {
-    // Of frames that are one picture the first in the scene is asked for, whatever this job begins with. A long rest has one key, which any of them finds.
-    const auto shutter = eval::Shutter::of(maker_.settings());
-    const auto alike = workers_->scene->runs(std::max<std::int64_t>(0, frame - 16), frame + 1, shutter);
-    keys = {workers_->lights(shutter), alike.empty() ? frame : alike.back().first};
+    auto lights = workers_->lights(eval::Shutter::of(maker_.settings()));
+    const std::int64_t asked = lights->asked(frame);
+    keys = {std::move(lights), asked};
   }
   auto result = maker_.make(
       name,

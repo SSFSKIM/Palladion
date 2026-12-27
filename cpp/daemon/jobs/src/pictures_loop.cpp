@@ -169,7 +169,8 @@ class LoopPictures final : public PicturePath {
       return std::nullopt;
     }
     if (loose) add_loose(*description, frame, (*loose)[package]);
-    return shown_by(*scene(package)->scene, *description, by_.blur);
+    const auto lights = by_.blur.light_keys ? scene(package)->lights(by_.blur.shutter) : nullptr;
+    return shown_by(*scene(package)->scene, *description, by_.blur, frame, lights.get());
   }
 
   std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d, Loose& loose) {

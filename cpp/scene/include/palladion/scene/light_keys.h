@@ -66,7 +66,7 @@ class LightKeys {
   LightKeys(std::int64_t frames, double frames_a_second, std::vector<Cut> cuts, std::span<const Rest> rests, const LightKeyRules& = {});
   static LightKeys of_scene(const OpenedScene&, const LightKeyRules& = {});
 
-  /// For a frame of the scene; of frames known to be one picture (OpenedScene::runs) the first is to be asked, for all.
+  /// For a frame of the scene; of frames known to be one picture the first is to be asked, for all (LightScenes::asked).
   LightKeysOf of(std::int64_t frame) const;
   /// And for a key frame: the pairs coarser than the level at which it is the first time one, from which its own light is found as a
   /// frame's is. None for a key of the coarsest level, which asks for all. Of two key frames that make a pair, the one that has
@@ -81,6 +81,11 @@ class LightKeys {
     bool rests = false, asks = false;  // `asks`: too short for keys
   };
   const std::vector<Span>& spans() const { return spans_; }
+  /// Where what lies between two key frames begins: a rest is named by its first frame, and what goes on after it begins at its last.
+  std::int64_t begins(std::int64_t before, std::int64_t after) const;
+  /// The frames between two of them where a span may ask what goes by meanwhile, ascending: five and eleven sixteenths of the way between
+  /// two of the coarsest, so that a pair half as far apart has one of them in it.
+  std::vector<std::int64_t> within(std::int64_t before, std::int64_t after) const;
   std::int64_t apart() const { return apart_; }
   double sixtieths() const { return sixtieths_; }  // of a second, that a frame lasts
 

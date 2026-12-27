@@ -24,12 +24,6 @@ std::uint32_t trial_places() {
   static const std::uint32_t places = std::getenv("PLD_BETWEEN") ? std::uint32_t(std::atoi(std::getenv("PLD_BETWEEN"))) : 1;
   return places;
 }
-/// Where what lies between two keys begins: a rest is named by its first frame, and what goes on after it begins at its last.
-std::int64_t begins(const scene::LightKeys& keys, std::int64_t before, std::int64_t after) {
-  for (const auto& s : keys.spans())
-    if (s.rests && s.first == before && s.last < after) return s.last;
-  return before;
-}
 }  // namespace
 
 std::size_t Keyed::add(std::int64_t frame, const LitScenes& lit, std::uint32_t margin, const regions::ResourceFn& resources, const Brought& brought) {
@@ -76,8 +70,7 @@ const std::vector<std::shared_ptr<const LitAt>>& Keyed::between(std::int64_t bef
   auto& out = it->second;
   if (!first) return out;
   const scene::LightKeys& keys = scenes_->keys();
-  const std::int64_t from = begins(keys, before, after);
-  const double sixtieths = double(after - from) * keys.sixtieths();
+  const double sixtieths = double(after - keys.begins(before, after)) * keys.sixtieths();
   if (sixtieths <= 6) return out;
   const LitAt& at = *keys_[add(before, lit, margin, resources, brought)].at;
   if (at.casters.empty() || kept::nodes_of(*at.description->scene3).empty()) return out;
@@ -95,13 +88,9 @@ const std::vector<std::shared_ptr<const LitAt>>& Keyed::between(std::int64_t bef
     return one.box.empty() || !(one.astray < reach * (camera.perspective != 0 ? std::sqrt(square) : 1));
   });
   if (!far || trial_places() == 0) return out;
-  // Five and eleven sixteenths of the way between two of the coarsest: a pair half as far apart has one of them in it.
-  for (const auto& s : keys.spans()) {
-    if (s.rests || after <= s.first || from >= s.last) continue;
-    for (std::int64_t f = std::max(from + 1, s.first); f < std::min(after, s.last) && out.size() < kept::kMostBetween; ++f)
-      if (const std::int64_t part = (f - s.first) % keys.apart() * 16 / keys.apart(); (f - s.first) % keys.apart() * 16 % keys.apart() == 0 && (part == 5 || part == 11))
-        if (auto then = lit.of(scenes_->at(f), margin, resources, brought)) out.push_back(std::move(then));
-  }
+  for (const std::int64_t f : keys.within(before, after))
+    if (out.size() < kept::kMostBetween)
+      if (auto then = lit.of(scenes_->at(f), margin, resources, brought)) out.push_back(std::move(then));
   return out;
 }
 
@@ -141,7 +130,7 @@ NodeRef Keyed::span(GraphBuilder& b, std::size_t before, std::size_t after) {
   const auto& at = keys_[own].at;
   kept::SpanRules rules;
   rules.places = trial_places();
-  rules.reach = kept::reach_of(double(keys_[after].frame - begins(scenes_->keys(), keys_[before].frame, keys_[after].frame)) * scenes_->keys().sixtieths());
+  rules.reach = kept::reach_of(double(keys_[after].frame - scenes_->keys().begins(keys_[before].frame, keys_[after].frame)) * scenes_->keys().sixtieths());
   Instants& in = instants(b);
   const NodeRef surfaces = in.surfaces(at);
   const auto copies = in.copies(at);

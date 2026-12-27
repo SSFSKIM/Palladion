@@ -90,6 +90,23 @@ LightKeysOf LightKeys::coarser(std::int64_t key) const {
   return out;
 }
 
+std::int64_t LightKeys::begins(std::int64_t before, std::int64_t after) const {
+  for (const Span& s : spans_)
+    if (s.rests && s.first == before && s.last < after) return s.last;
+  return before;
+}
+
+std::vector<std::int64_t> LightKeys::within(std::int64_t before, std::int64_t after) const {
+  std::vector<std::int64_t> out;
+  const std::int64_t from = begins(before, after);
+  for (const Span& s : spans_) {
+    if (s.rests || after <= s.first || from >= s.last) continue;
+    for (std::int64_t f = std::max(from + 1, s.first); f < std::min(after, s.last); ++f)
+      if (const std::int64_t part = (f - s.first) % apart_ * 16; part == 5 * apart_ || part == 11 * apart_) out.push_back(f);
+  }
+  return out;
+}
+
 std::vector<std::int64_t> LightKeys::coarsest() const {
   std::vector<std::int64_t> out;
   for (const Span& s : spans_) {
