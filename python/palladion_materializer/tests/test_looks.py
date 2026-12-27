@@ -76,3 +76,17 @@ def test_without_an_engine_the_candidate_stays_and_the_reason_is_said(env, tmp_p
     assert "no engine here" in said["why"] and said["page"] is None and said["blobs"] == candidates(env, "people/nurse")
     approve(env, lock, "people/nurse")
     assert read_lock(lock).assets["people/nurse"]["sheet"] is None
+
+
+def test_many_pictures_lie_in_rows_that_a_page_has_room_for(tmp_path):
+    from PIL import Image
+
+    from palladion_materializer.looks import ROW, WIDEST, _side_by_side
+
+    for i in range(9):
+        Image.new("RGB", (1120, 896), (0, 28 * i, 255)).save(tmp_path / f"{i}.png")
+    _side_by_side([tmp_path / f"{i}.png" for i in range(9)], tmp_path / "page.png")
+    with Image.open(tmp_path / "page.png") as page:
+        high = page.height // 3
+        assert ROW == 4 and WIDEST - 8 <= page.width <= WIDEST == 3200 and page.height % 3 == 0
+        assert [page.getpixel((page.width * (k % 4) // 4 + 300, high * (k // 4) + high // 2))[1] for k in range(9)] == [28 * k for k in range(9)]

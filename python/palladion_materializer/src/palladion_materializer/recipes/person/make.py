@@ -45,7 +45,7 @@ def make(job: Job) -> dict:
     except Unread as e:
         raise NotMade(f"the mesh {e}") from None
     except bones.NotFound as e:
-        raise NotMade(f"its bones can't be told apart: {e}. Another seed of the skeleton may do") from None
+        raise NotMade(f"its bones can't be told apart: {e}", unfit="mesh") from None
     there = marks.found(body, _about(body, tree))
     if there is None:
         return _as_figure(job, "no face was found on the body")

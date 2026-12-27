@@ -24,6 +24,7 @@ from .formats.project import project_of_directory
 
 SOLID = ("mesh", "skeleton", "made")
 LONGEST_S = 900
+ROW, WIDEST, GAP = 4, 3200, 12  # pictures in a row of a page, and its pixels across
 
 
 @dataclass(frozen=True)
@@ -44,9 +45,7 @@ class Look:
 
     def to_choose(self, command: str) -> list[str]:
         """What is typed to choose it, whole, a line for each that lies on the page."""
-        script = self.lock_dir.with_suffix(".py")
-        where = f"--scene {shown(script)}" if script.is_file() else f"--lock-dir {shown(self.lock_dir)}"
-        lines = [f"{command} approve {shlex.quote(self.asset)} {b} {where}" for b in self.blobs]
+        lines = [f"{command} approve {shlex.quote(self.asset)} {b} {where(self.lock_dir)}" for b in self.blobs]
         page = f" ({shown(self.page)})" if self.page is not None else ""
         if len(lines) == 1:
             return [f"to take {self.asset} as it is{page}:", f"  {lines[0]}"]
@@ -57,6 +56,12 @@ def shown(path: Path) -> str:
     """A path as it is typed from here."""
     here = Path.cwd()
     return shlex.quote(str(path.relative_to(here) if path.is_relative_to(here) else path))
+
+
+def where(lock_dir: Path) -> str:
+    """The option that names a lock directory: by its script, where there is one."""
+    script = lock_dir.with_suffix(".py")
+    return f"--scene {shown(script)}" if script.is_file() else f"--lock-dir {shown(lock_dir)}"
 
 
 def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: Mapping[str, str] | None = None, near: Path | None = None) -> list[Look]:
@@ -141,17 +146,23 @@ def _kept(m: Materializer, row: L.Row, page: Path) -> str:
 
 
 def _side_by_side(paths: list[Path], to: Path, high: int = 900) -> None:
+    """Rows of at most ``ROW``, all as high as lets the widest keep within ``WIDEST``: whoever looks sees a wider page made small."""
     from PIL import Image, ImageDraw, ImageFont
 
-    shown = []
+    pictures = []
     for p in paths:
         with Image.open(p) as im:
-            shown.append(im.convert("RGB").resize((max(1, round(im.width * high / im.height)), high), Image.Resampling.LANCZOS))
-    page = Image.new("RGB", (sum(i.width for i in shown) + 12 * (len(shown) - 1), high + 48), (38, 40, 44))
-    pen, x = ImageDraw.Draw(page), 0
-    for k, im in enumerate(shown, 1):
-        page.paste(im, (x, 48))
-        pen.text((x + 8, 6), str(k), fill=(235, 236, 238), font=ImageFont.load_default(32))
-        x += im.width + 12
+            pictures.append(im.convert("RGB"))
+    rows = [pictures[i:i + ROW] for i in range(0, len(pictures), ROW)]
+    high = min([high, *(int((WIDEST - GAP * (len(r) - 1)) / sum(i.width / i.height for i in r)) for r in rows)])
+    rows = [[i.resize((max(1, int(i.width * high / i.height)), high), Image.Resampling.LANCZOS) for i in r] for r in rows]
+    page = Image.new("RGB", (max(sum(i.width for i in r) + GAP * (len(r) - 1) for r in rows), (high + 48) * len(rows)), (38, 40, 44))
+    pen, k = ImageDraw.Draw(page), 0
+    for n, row in enumerate(rows):
+        x, y = 0, n * (high + 48)
+        for im in row:
+            page.paste(im, (x, y + 48))
+            pen.text((x + 8, y + 6), str(k := k + 1), fill=(235, 236, 238), font=ImageFont.load_default(32))
+            x += im.width + GAP
     to.parent.mkdir(parents=True, exist_ok=True)
     page.save(to)

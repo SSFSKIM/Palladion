@@ -452,7 +452,7 @@ def _on_legs(tree: Tree, body: str) -> tuple[Tree, dict[int, str]]:
         else:
             feet.append([e])
     if len(feet) < 2 * pairs:
-        raise NotFound(f"it has {len(feet)} feet, and stands on {2 * pairs}")
+        raise NotFound(f"it has {len(feet)} {'foot' if len(feet) == 1 else 'feet'}, and stands on {2 * pairs}")
     two = _two_and_two(P, feet, pairs, tree)
     others = [e for e in tree.ends() if not any(e in f for pair in two for f in pair)]
     nose = _foremost(tree, others) if others else -1

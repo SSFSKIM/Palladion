@@ -264,8 +264,10 @@ class Figure(Hands, Posable, SpaceHandle):
         if not isinstance(loose, dict):
             raise TypeError(f"loose: a P.Spring for each of what hangs, {{'ponytail': P.Spring(1.2, .2)}}, one P.Spring for all, or False to hold it still, not {loose!r}")
         for n, how in loose.items():
-            if n not in hangs and n not in self.plain.card.lacks:
-                raise KeyError(f"loose: {n!r} is nothing that hangs from {self.plain.name!r}: {', '.join(hangs) or 'nothing does'}")
+            if n not in hangs:
+                if n not in self.plain.card.lacks:
+                    raise KeyError(f"loose: {n!r} is nothing that hangs from {self.plain.name!r}: {', '.join(hangs) or 'nothing does'}")
+                self.plain._controls._nothing(f"loose={{{n!r}: ...}}")
             if not isinstance(how, Spring | None):
                 raise TypeError(f"loose: {n!r} hangs on a P.Spring(frequency, damping_ratio), or on None to go with what it is on, not {how!r}")
             if how is not None and how != Spring(**{k: getattr(how, k) for k in ("frequency", "damping_ratio", "limit", "slower", "inertia")}):
