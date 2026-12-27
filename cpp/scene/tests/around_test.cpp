@@ -329,18 +329,19 @@ TEST(SceneLightScene, ItTellsWhatStraysBetweenTwoKeys) {
 // A frame's picture is made from its key instants too, so they are in its name: by what they show, for an edit to leave all others.
 TEST(SceneLightScene, AFrameIsNamedByWhatItReadsOfOthers) {
   const double turn = 2 * std::numbers::pi;
-  const auto film = [&](double turned, double last) {
+  const auto film = [&](double turned, double swung) {
     Room s;
-    const auto slides = s.thing(-3, 0, 1), turns = s.thing(4, 0, 1), later = s.thing(0, 4, 1);
-    s.light();
+    const auto slides = s.thing(-3, 0, 1), turns = s.thing(4, 0, 1), later = s.thing(0, 4, 1), sun = s.light();
     s.slide(slides, 0, 64, {-3, 0, 1}, {3, 0, 1});
     s.tween(turns, P::Angle, s.span(32, 16), constant({0}), constant({turned}));
-    s.slide(later, 128, 32, {0, 4, 1}, {0, last, 1});
+    s.slide(later, 128, 32, {0, 4, 1}, {0, 5, 1});
+    // A lamp and no thing: how far a surface asks round itself goes by where things are in the whole film.
+    s.tween(sun, P::Rotation, s.span(128, 32), constant({0, 0, 0, 1}), constant({std::sin(swung / 2), 0, 0, std::cos(swung / 2)}));
     return s.open(240);
   };
-  const auto o = film(0, 5), other_end = film(0, 7), round = film(turn, 5);
-  ASSERT_TRUE(o && other_end && round);
-  const auto a = LightScenes::of(o, {1}), b = LightScenes::of(other_end, {1}), c = LightScenes::of(round, {1});
+  const auto o = film(0, .5), farther = film(0, .8), round = film(turn, .5);
+  ASSERT_TRUE(o && farther && round);
+  const auto a = LightScenes::of(o, {1}), b = LightScenes::of(farther, {1}), c = LightScenes::of(round, {1});
   EXPECT_EQ(a, LightScenes::of(o, {1})) << "one for all who hold it";
   EXPECT_NE(a, LightScenes::of(o, {8, 180}));
   for (const std::int64_t f : {0, 5, 40, 63, 100}) EXPECT_EQ(a->name(f), b->name(f)) << f << ": what is edited is seconds away";
