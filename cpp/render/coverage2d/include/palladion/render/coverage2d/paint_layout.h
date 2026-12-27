@@ -363,6 +363,8 @@
 #define IMAGE_REFLECT 1u
 #define IMAGE_BITS(flags) (((flags) >> 8) & 63u)  // below a pixel of the finer copy in its coordinates, 16 to 30
 #define IMAGE_LIGHT 16384u // on a plane: two words a pixel, premultiplied linear light, sixteen bits a channel from red up
+#define IMAGE_CODES 32768u // with it: but the finer copy is the image itself, in codes. What lies between its pixels is mixed in them,
+                           // as flat, and only what a pixel sees of it in light
 #define IMAGE_TURN 4       // int: what u, then v, gain by a pixel along x, then along y
 #define IMAGE_FROM 8       // int64: u and v at pixel 0's first read
 #define IMAGE_READS 15     // along the pixel's longer side, an odd number
