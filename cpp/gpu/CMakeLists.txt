@@ -15,7 +15,7 @@ if(APPLE)
   list(APPEND _pld_gpu_sources metal/device_mtl.mm)
 endif()
 # What cpp/rhi has of this directory while it is still here: how a Vulkan pipeline is kept from one process to the next.
-pld_library(pld_kept_pipeline SOURCES src/kept_pipeline.cpp src/cache_file.cpp DEPS BLAKE3::blake3 PUBLIC_DEPS Vulkan::Vulkan)
+pld_library(pld_kept_pipeline SOURCES src/kept_pipeline.cpp src/cache_file.cpp DEPS BLAKE3::blake3 zstd::libzstd_static PUBLIC_DEPS Vulkan::Vulkan)
 target_compile_options(pld_kept_pipeline PRIVATE ${_pld_gpu_prefix_map})
 pld_library(pld_gpu
   SOURCES ${_pld_gpu_sources}
