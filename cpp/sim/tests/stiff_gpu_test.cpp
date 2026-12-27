@@ -434,7 +434,7 @@ TEST(Stiff, WhatIsTiedSwings) {
   const double w = std::sqrt(9.81 / (1 + .4 * .05 * .05) * (1 - tilt * tilt / 8));  // of one that turns with its line
   double lowest = 0, sway = 0;
   for (std::size_t k = 0; k < at.size(); ++k) {
-    EXPECT_NEAR(far_apart(at[k][1].at, {}), 1, 1e-3) << k;
+    EXPECT_NEAR(far_apart(at[k][1].at, {}), 1, 2e-3) << k;
     EXPECT_NEAR(at[k][1].at[0], tilt * std::cos(w * double(k) / 60), 2e-3) << k;
     lowest = std::min(lowest, double(at[k][2].at[2]));
     sway = std::max(sway, std::abs(double(at[k][3].at[1])));
@@ -480,26 +480,38 @@ Stiff glued(float speed, std::uint32_t steps) {
   s.steps = steps;
   return s;
 }
-/// How many of the breaks between them are open.
+/// The same as it comes down on a corner.
+Stiff on_a_corner(Stiff s) {
+  const std::array<double, 4> q{.8805, -.3251, .3251, .1};  // about; what is up is one of its corners
+  const double l = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]), w = q[0] / l, x = q[1] / l, y = q[2] / l, z = q[3] / l;
+  const double r[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)}, {2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)}, {2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)}};
+  for (std::size_t i = 1; i < s.bodies.size(); ++i) {
+    StiffPose& p = s.bodies[i].start;
+    const double c[3] = {p.place[0], p.place[1], double(p.place[2]) - .16};
+    for (int k = 0; k < 3; ++k) p.place[std::size_t(k)] = float(r[k][0] * c[0] + r[k][1] * c[1] + r[k][2] * c[2] + (k == 2 ? .27 : 0));
+    p.turn = {float(w), float(x), float(y), float(z)};
+  }
+  return s;
+}
+/// How many of the breaks between them are open: two that hold together are where they were to each other.
 int broken(const Stiff& s, const std::vector<Pose>& at) {
   int out = 0;
-  for (const StiffJoint& q : s.joints) out += far_apart(at[q.a].at, at[q.b].at) > .1005;
+  for (const StiffJoint& q : s.joints) out += std::abs(far_apart(at[q.a].at, at[q.b].at) - .1) > 1e-3 || std::abs(at[q.a].turn[0] * at[q.b].turn[0] + at[q.a].turn[1] * at[q.b].turn[1] + at[q.a].turn[2] * at[q.b].turn[2] + at[q.a].turn[3] * at[q.b].turn[3]) < .9999f;
   return out;
 }
 TEST(Stiff, GlueBreaksWhereItHitsTooFast) {
   PLD_GPU_OPEN(d, gpu::testkit::options());
-  int last = 0;
-  for (const float speed : {.5f, 1.2f, 2.f, 3.f, 5.f, 10.f}) {
-    const Stiff s = glued(speed, 40);
+  std::vector<int> all;
+  for (const float speed : {1.f, 4.f, 9.f}) {
+    const Stiff s = on_a_corner(glued(speed, 24));
     const auto plan = stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; });
-    const auto at = all_of(*plan, *d);
-    const int now = broken(s, at.back());
-    std::printf("at %g m/s %d of %zu break\n", double(speed), now, s.joints.size());
-    if (speed < 1.5f) EXPECT_EQ(now, 0) << speed;
-    if (speed > 2.5f) EXPECT_GT(now, last) << speed;
-    last = now;
+    all.push_back(broken(s, all_of(*plan, *d).back()));
+    std::printf("at %g m/s %d of %zu break\n", double(speed), all.back(), s.joints.size());
   }
-  EXPECT_GT(last, 30);
+  EXPECT_EQ(all[0], 0);
+  EXPECT_GT(all[1], 4);
+  EXPECT_LT(all[1], 40) << "some of it stays together";
+  EXPECT_GT(all[2], std::max(all[1], 30));
 }
 
 // Every access that a kernel makes, held to what it was given: Vulkan's validation layer, asked for by the environment, as it

@@ -964,7 +964,7 @@ void stiff_glue(Stiff& s, const std::vector<StiffGlue>& glue) {
   for (std::uint32_t i = 0; i < of.size(); ++i) mass[whole(i)] += s.bodies[i].mass, many[whole(i)] += 1;
   for (const StiffGlue& g : glue) area[whole(s.joints[g.joint].a)] += g.area;
   // A piece that hits something hard is stopped in the time of a touch's swing, and with it the rest of the whole, through the breaks round it.
-  constexpr double kHit = .5;
+  constexpr double kHit = .16;  // by trying: twenty-seven blocks in a cube that comes down on a corner
   for (const StiffGlue& g : glue) {
     StiffJoint& q = s.joints[g.joint];
     const std::uint32_t i = whole(q.a);

@@ -20,6 +20,7 @@ from palladion.mobject.values import is_expr
 
 from .cloth import Cloth, _nodes
 from .copies import Copies, _One
+from .joints import Hinge, Tether
 from .shards import Shard, Shards
 from .solids import _refuse
 
@@ -79,6 +80,8 @@ class Loose(Group):
     kind. `velocity=(3, 0, 1)`, metres a second, and `spin=(0, 0, 6)`, radians a second about that direction, are how it goes as it is let go. Each of these
     may be a dict by thing.
 
+    `joints` hold some of them to each other, to what they touch or to a place: `joints=[P.Hinge(door, frame, at=..., axis=P.UP), P.Tether(lamp, to=(0, 0, 3))]`.
+
     `P.Shards` hold together until something hits them too hard, and then break: `P.Loose(P.Shards(vase, 60), touches=floor, kind="porcelain")`.
 
     `P.Copies` are loose one by one: a heap of thousands is `P.Loose(P.Copies(P.Sphere(radius=.01), P.Rows(place=places)), touches=bowl)`. Columns of
@@ -86,7 +89,7 @@ class Loose(Group):
 
     While a thing is loose nothing else moves it, but it is coloured, lit and faded as before, and what follows it follows: `scene.camera.look_at=ball`."""
 
-    def __init__(self, *things, touches=None, held=None, together=None, kind="wood", mass=None, bounce=None, friction=None, velocity=None, spin=None):
+    def __init__(self, *things, touches=None, held=None, together=None, kind="wood", mass=None, bounce=None, friction=None, velocity=None, spin=None, joints=None):
         bakes.made = True
         whole = _groups(together)
         members = _members(things, whole)
@@ -152,6 +155,19 @@ class Loose(Group):
                 continue
             m.node.loose = bakes.Thing(self._run, density, grips if said is None else said, springs if back is None else back, rolls, of("mass", m, _weight), goes, _middle(m))
         self._run.joints += _glued(things, members, {id(m): HOLDS[by_kind.get(id(m), kind)] for m in members if isinstance(m, Shard)})
+        for q in joints if isinstance(joints, (list, tuple)) else () if joints is None else (joints,):
+            if not isinstance(q, (Hinge, Tether)):
+                _refuse(f"P.Loose(joints={q!r}): a P.Hinge or a P.Tether, or a list of these")
+            a, b = (None if m is None else named.get(id(m), made.get(id(m), m)) for m in q.things)
+            if not any(a is m for m in members):
+                if b is None or not any(b is m for m in members):
+                    _refuse(f"P.Loose(joints=...): neither {a!r} nor {b!r} is one of its things")
+                raise NotImplementedError(f"P.{type(q).__name__}({a!r}, {b!r}): name the loose one first")
+            if any(isinstance(m, Copies) for m in (a, b)):
+                raise NotImplementedError(f"P.{type(q).__name__}({a!r}, {b!r}): of copies none is held by itself yet; make those that are things of their own")
+            if b is not None and (b.node is None or not (any(b is m for m in members) or any(b.node is n or _under(b.node, n) or _under(n, b.node) for n in around))):
+                _refuse(f"P.Loose(joints=...): {b!r} is none of its things and none of what they touch. Name it in touches=, or hold {a!r} to a place alone")
+            self._run.joints.append(q._joint(a, b))
         state = at_line.script()
         later = state is not None and any(state.holds(m) is not None for m in members)
         for m in members:
@@ -199,6 +215,12 @@ def _members(things, whole: list) -> list:
         else:
             _refuse(f"P.Loose({t!r}): solids, meshes and models of the scene")
     return list({id(m): m for m in out}.values())
+
+
+def _under(n: Node | None, top: Node) -> bool:
+    while n is not None and n is not top:
+        n = n.parent
+    return n is top
 
 
 def _glued(things, members: list, by_kind: dict) -> list:

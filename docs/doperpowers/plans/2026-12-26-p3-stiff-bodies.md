@@ -131,4 +131,29 @@ Speed on an L4 beside other jobs: twenty blocks and a ball, 4 s of film in 2.5 s
 
 *Known, and to be gained later:* what hangs from a cloth bobs on without losing height, since nothing in the cloth loses what a load puts into it (with `kSoft`, one piece of work).
 
-**What comes next:** several cloths in a run; figures that push things; `.hold()`; `P.Push`.
+## What bends, copies, joints and what breaks (2026-12-27, on `p3/together`)
+
+**What bends pushes loose things** as stiff pieces (`cpp/daemon/jobs/src/pieces.h`): a figure, a formula's surface and a mesh of samples are cut into regions whose
+points go about as one, each a body that the run leads by the rigid motion that fits its points best. The job knows no bones, only where the points are. How far
+points may lie beside their piece goes by how small the smallest loose thing is. A cloth of the same run meets the surface itself, not the pieces.
+**Copies in the way** (`touches=pegs`) are a body each, where their rows say.
+
+**One primitive holds bodies together: a joint of ties.** A tie leads a place of one body to a place of another as a stiff spring. One tie is a shoulder, two a hinge,
+several spread over a break are glue, one that is slack a rope. A joint breaks as a whole, once and for all, where what its ties take passes what it bears; pressing counts
+.15 of pulling. While it holds, its two don't touch (unless it says so). A body's ties together never swing it faster than √1.5 of a touch, so the small steps are never
+shorter for them; the price is that something heavy hung by something very light sags, by g over that swing squared. The state that a run goes on from has which joints broke.
+
+**Glue is told as the speed of a knock** (`StiffJoint.knock`): the force follows from the whole's mass, how many pieces it is and each break's area, and a factor found by trying
+(twenty-seven blocks in a cube, on a corner: at `knock` 2 nothing breaks at 1 m/s, a fifth at 4, most at 9).
+
+**`P.Shards`** (`python/palladion/three_d/shards.py`, `shatter.py`) cuts a closed skin by the nearest of some seeds, in a space that is bent a little. The skin keeps its points to the bit, so that no
+crack shows before it breaks. `P.Loose` takes the breaks as glue.
+
+**Known limits.** What is see-through shows its breaks before it breaks: a thing would have to be drawn whole until then, which a run knows only once it is worked out. Glued things give back more
+of a knock than their kind says, for the glue is a spring. Five balls that touch as a cradle's do pass a knock on spread over all; a gap of half a millimetre makes it the real thing. Cutting 160 crooked
+pieces takes Python some 5 s at every build.
+
+**`.hold()` after a release is put off.** Where a thing is as it is taken hold of comes out of the run, so a hand's way that begins there hangs on results before there are any, and a run's names are known before
+it. Ways relative to where it was taken could be done, and are of little use.
+
+**What comes next:** a rope that is seen and lies over things; wind on loose things and `P.Push`; several cloths in a run; limits and motors of hinges.

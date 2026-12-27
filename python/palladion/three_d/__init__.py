@@ -8,6 +8,7 @@ from .camera import Camera
 from .cloth import Cloth, Fabric, Wind
 from .copies import Copies
 from .curve import Curve3D
+from .joints import Hinge, Tether
 from .loose import Loose
 from .mesh import Mesh
 from .model import Model
@@ -21,4 +22,4 @@ from .surface import ParametricSurface, SurfaceLines
 __all__ = ["Camera", "Mesh", "Model", "ParametricSurface", "SurfaceLines", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
            "SolidOfRevolution", "Arrow3D", "Curve3D", "ThreeDAxes", "Polyhedron", "Tetrahedron", "Octahedron", "Dodecahedron",
            "Icosahedron", "ConvexHull3D", "Copies", "Cloud", "Puffs", "SkyPicture", "Halo", "Haze", "LightCone", "LightShaft",
-           "ShaderVolume", "Cloth", "Fabric", "Wind", "Smoke", "Loose", "Shards"]
+           "ShaderVolume", "Cloth", "Fabric", "Wind", "Smoke", "Loose", "Shards", "Hinge", "Tether"]

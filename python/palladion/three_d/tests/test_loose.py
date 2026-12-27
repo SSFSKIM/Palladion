@@ -325,3 +325,26 @@ def test_one_run_has_one_cloth_yet():
     scene.play(P.Wait(1))
     with pytest.raises(NotImplementedError, match="name them all in one P.Loose"):
         Package(scene)
+
+
+def test_a_hinge_and_a_tether_say_where_each_holds():
+    door, frame = P.Box(.8, .04, 2).rotate(.3, axis=P.OUT).shift((1, 2, 1)), P.Box(.1, .1, 2.1).shift((.5, 2, 1))
+    lamp = P.Sphere(radius=.1).shift((0, 0, 2))
+    loose = P.Loose(door, lamp, touches=frame, joints=[P.Hinge(door, frame, at=(.6, 2, 1), axis=P.OUT, bears=50), P.Tether(lamp, to=(0, 0, 3))])
+    hinge, tether = loose._run.joints
+    assert hinge.places.shape == (2, 6) and hinge.bears == pytest.approx(490.5) and not hinge.meets
+    from palladion.mobject.frame import linear_of
+    for k, m in ((0, door), (3, frame)):
+        there = hinge.places[:, k:k + 3] @ linear_of(m.node).T + np.array(m.node.base("translation"), float)
+        assert np.allclose(there.mean(0), (.6, 2, 1)) and np.allclose(there[0, :2], there[1, :2])
+    assert tether.slack == pytest.approx(1) and tether.b is None and np.allclose(tether.places[0, 3:], (0, 0, 3))
+
+
+def test_a_joint_between_what_is_not_loose_is_refused():
+    a, b, c = (P.Cube(.1).shift((k, 0, 0)) for k in range(3))
+    for q, says in ((P.Hinge(b, c, at=(0, 0, 0)), "neither"), (P.Hinge(a, c, at=(0, 0, 0)), "touches="), (3, "a P.Hinge")):
+        with pytest.raises(DiagnosticError, match=says):
+            P.Loose(a, touches=b, joints=q)
+        a.node.loose = None
+    with pytest.raises(DiagnosticError, match="to what"):
+        P.Tether(a)

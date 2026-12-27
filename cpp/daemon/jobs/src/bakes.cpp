@@ -393,12 +393,11 @@ sim::ClothBody body_of(const std::string& called, const Skin& s, const std::arra
       size = size || length(n) > near * near;
       volume[m] += n[0] * q[0] + n[1] * q[1] + n[2] * q[2];
     }
-    if (!size) continue;
-    for (std::size_t j = 0; j < 3; ++j) {
+    for (std::size_t j = 0; j < 3; ++j) {  // of one as thin as nothing too, or what it closes would have a rim there
       const std::uint32_t p = f[j], q = f[(j + 1) % 3];
       sides[{std::min(p, q), std::max(p, q)}] += p < q ? 1 : -1;
     }
-    out.faces.push_back(f);
+    if (size) out.faces.push_back(f);
   }
   if (out.faces.empty()) refuse("touches " + called + ", which has no size when it begins");
   out.open = std::ranges::any_of(sides, [](const auto& side) { return side.second != 0; });

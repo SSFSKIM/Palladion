@@ -923,6 +923,38 @@ TEST(Loose, WhatTheyTouchMayBeCopies) {
   EXPECT_NE(messages(d).find("reach into each other: Box at line"), std::string::npos) << "where a copy is, a block is: " << messages(d);
 }
 
+// Who holds together is part of what a run is; and a place is one of a thing's own space, as large as it is.
+TEST(Loose, WhatHoldsTogetherIsPartOfTheRun) {
+  constexpr std::uint32_t kSpace = 0xFFFFFFFF;
+  const auto joint = [](std::function<std::array<std::uint32_t, 2>(Blocks&)> who, std::vector<float> at, float slack = 0, float knock = 0) {
+    return [=](Blocks& f) {
+      auto q = std::make_unique<S::StiffJointT>();
+      const auto [a, b] = who(f);
+      q->a = a, q->b = b, q->slack = slack, q->knock = knock, q->area = 1;
+      q->places = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(at)));
+      f.run().solver.AsStiffSolver()->joints.push_back(std::move(q));
+    };
+  };
+  const auto two = [](Blocks& f) { return std::array{f.blocks[0], f.blocks[1]}; };
+  const auto space = [](Blocks& f) { return std::array{f.blocks[1], kSpace}; };
+  const auto plain = stiff_names();
+  const auto held = stiff_names(joint(two, {0, 0, .75f, 0, 0, -.75f}));
+  EXPECT_EQ(held, stiff_names(joint(two, {0, 0, .75f, 0, 0, -.75f})));
+  EXPECT_EQ(shared(plain, held), 0u);
+  EXPECT_EQ(shared(held, stiff_names(joint(two, {0, 0, .75f, 0, 0, -.75f}, .1f))), 0u);
+  EXPECT_EQ(shared(held, stiff_names(joint(two, {0, 0, .75f, 0, 0, -.75f}, 0, 2))), 0u);
+  EXPECT_EQ(shared(held, stiff_names(joint(space, {0, 0, 0, 0, 0, 1}, .6f))), 0u);
+  EXPECT_EQ(shared(held, stiff_names(joint([](Blocks& f) { return std::array{f.blocks[0], f.floor}; }, {0, 0, -.5f, 0, 0, .5f}))), 0u);
+  const auto says = [](const std::function<void(Blocks&)>& change) {
+    Blocks f;
+    change(f);
+    return refused(f);
+  };
+  EXPECT_NE(says(joint([](Blocks& f) { return std::array{f.floor, f.blocks[0]}; }, {0, 0, 0, 0, 0, 0})).find("none of its things that have a row of their own"), std::string::npos);
+  EXPECT_NE(says(joint([](Blocks& f) { return std::array{f.blocks[0], f.pin}; }, {0, 0, 0, 0, 0, 0})).find("nothing that they touch"), std::string::npos);
+  EXPECT_NE(says(joint(space, {0, 0, 0, 0, 0, 0}, -1)).find("less than nothing"), std::string::npos);
+}
+
 TEST(Loose, ItGoesInTheTimeOfTheLayerThatItLiesIn) {
   Blocks f(2, 30);
   f.run().gives.clear(), f.run().solver.AsStiffSolver()->things.clear(), f.run().reads.pop_back();
