@@ -337,6 +337,26 @@ TEST(SceneLayers, WhatMultipliesOrScreensIsALayerThatDoes) {
   EXPECT_EQ(modes, (std::vector{Normal, Multiply, Screen, Multiply, Multiply, Darken}));
 }
 
+// A cloud with a soft edge that drifts by itself is a layer in its own space for as long as it only moves; a plain shape that
+// does is drawn, and so is one whose edge changes.
+TEST(SceneLayers, ASoftShapeThatMovesByItselfIsOne) {
+  Package s;
+  Spans span{s, {}};
+  std::vector<std::uint32_t> made;
+  for (int k = 0; k < 4; ++k) {
+    made.push_back(sheet(s, 0, k == 3 ? .05 : 0, .6));
+    s.tween(made.back(), P::Translation, span(0, 60), constant({0, 0, 0}), constant({1. + k, 1, 0}));
+    s.tween(made.back(), P::Angle, span(0, 60), constant({0}), constant({.5}));
+  }
+  for (const int k : {0, 2, 3}) s.edge_with(made[std::size_t(k)], s.edge(.5));
+  s.pkg->composition->nodes[made[0]]->blend = S::BlendMode::Multiply;
+  s.tween(made[2], P::FillOpacity, span(30, 30), constant({1}), constant({.5}));
+  const auto got = frames_of(told(s, span, 60), "clouds");
+  ASSERT_EQ(got.size(), 60u);
+  EXPECT_EQ(got[5], (Sizes{1, 1, 2}));
+  EXPECT_EQ(got[45], (Sizes{1, 2}));
+}
+
 // A picture that is cut, faded or masked as one and moves as one, as an imported drawing's page does, with what is blurred
 // in it.
 TEST(SceneLayers, AGroupThatMovesItselfIsOneWithItsEffects) {

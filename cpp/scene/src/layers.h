@@ -3,7 +3,8 @@
 // every frame of the move (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
 //
 // A layer is a run of neighbouring draws, in paint order, of nodes that hold still for more than kReach frames about this
-// one in the space of the same moving node, which is worth more to read than to draw again. The choice follows from the
+// one in the space of the same moving node, which is worth more to read than to draw again. A node that moves by itself is
+// one where it has a soft edge, a blurred picture or a form under lights. The choice follows from the
 // frame, and from what the package holds within kReach frames of it: whoever draws the frame, alone or in a video, makes the
 // same one, and a change of the scene farther off changes no frame.
 //
@@ -46,6 +47,9 @@ namespace palladion::scene::detail {
 struct LayerTimes {
   explicit LayerTimes(const OpenedScene::Impl& o);
   std::vector<StillTimes> links, sizes;
+  // Of a node that moves by itself, and whose paint may take long to draw, when what it draws changes in its own space.
+  std::vector<std::int32_t> own_of;  // by node, in `own`; -1: none
+  std::vector<StillTimes> own;
   std::vector<StillTimes> masks;  // by Impl::grouped, when it changes whether its mask is shown
   /// Of a layer in the world, by Impl::layers: what it shows in its own space, and the size of that space (StillFinder).
   struct World {
@@ -275,7 +279,7 @@ class LayerRule {
   double least_;
   eval::Shutter shutter_;
   std::span<const Hash> drawn_;
-  std::vector<Held> links_, sizes_, masks_;
+  std::vector<Held> links_, sizes_, masks_, owns_;
   std::uint64_t instant_ = 0;
   std::vector<Above> above_;
   std::vector<Widens> widens_;

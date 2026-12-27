@@ -105,6 +105,10 @@ LayerTimes::LayerTimes(const OpenedScene::Impl& o) {
   StillFinder finder(e, *o.varies);
   links.reserve(e.nodes.size()), sizes.reserve(e.nodes.size());
   for (std::uint32_t n = 0; n < e.nodes.size(); ++n) links.push_back(finder.find_link(n, e.view_group)), sizes.push_back(finder.size(n));
+  const auto costly = [](const eval::NodePrep& p) { return p.edge || p.any_paint([](const eval::PaintPrep& use) { return use.soft || use.form != eval::kNone; }); };
+  own_of.assign(e.nodes.size(), -1);
+  for (std::uint32_t n = 0; n < e.nodes.size(); ++n)
+    if (const eval::NodePrep& p = e.nodes[n]; p.draws_2d() && costly(p) && !links[n].never_changes()) own_of[n] = std::int32_t(own.size()), own.push_back(finder.find_own(n, e.view_group));
   for (const std::uint32_t n : e.grouped) masks.push_back(finder.find_mask(n));
   for (const eval::LayerPrep& l : e.layers) {
     std::vector<std::uint32_t> drawn;
@@ -239,13 +243,13 @@ void LayerRule::under(const eval::Shutter& shutter) {
   if (!links_.empty() && shutter == shutter_) return;
   shutter_ = shutter;
   links_.assign(e_.nodes.size(), {}), sizes_.assign(e_.nodes.size(), {});
-  masks_.assign(e_.grouped.size(), {});
+  masks_.assign(e_.grouped.size(), {}), owns_.clear();
   above_.assign(e_.nodes.size(), {}), widens_.assign(e_.nodes.size(), {}), memo_ = {};
   world_.assign(e_.layers.size(), {});
 }
 
 std::size_t LayerRule::bytes() const {
-  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + masks_.capacity() + 2 * world_.capacity()) * sizeof(Held) +
+  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + masks_.capacity() + owns_.capacity() + 2 * world_.capacity()) * sizeof(Held) +
                     above_.capacity() * sizeof(Above) + widens_.capacity() * sizeof(Widens) +
                     memo_.listed.capacity() * sizeof(Listed) + resident_kinds_.capacity() * sizeof(resident_kinds_[0]) + memo_.runs.capacity() * sizeof(Found) + memo_.steps.capacity() * sizeof(Step) + keep_.capacity() + stands_.capacity() * sizeof(Standing) +
                     memo_.moving.capacity() * sizeof(memo_.moving[0]) + memo_.widened.capacity() * sizeof(Memo::Widened);
@@ -318,9 +322,15 @@ LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step
     strokes = strokes || d->stroke;
   }
   Standing out{-1, noted(times().links[l.node], links_[l.node], frame)};
-  if (out.frames.length() <= kReach) return {};
   std::int32_t m = p.parent;
-  if (const Above& up = above(m, frame); up.whole && both(out.frames, up.at.frames).length() > kReach) {
+  if (out.frames.length() <= kReach) {
+    const std::int32_t own = times().own_of[l.node];
+    if (own < 0) return {};
+    if (owns_.empty()) owns_.resize(times().own.size());
+    out.frames = noted(times().own[std::size_t(own)], owns_[std::size_t(own)], frame);
+    if (out.frames.length() <= kReach) return {};
+    m = std::int32_t(l.node);
+  } else if (const Above& up = above(m, frame); up.whole && both(out.frames, up.at.frames).length() > kReach) {
     out.frames = both(out.frames, up.at.frames), m = up.at.space;
   } else {
     for (; m >= 0; m = e_.nodes[std::size_t(m)].parent) {
