@@ -12,8 +12,11 @@ in frame units over the scene and display-referred, which is the core's default.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
+from palladion import expr as X
 from palladion.core import Group, Node
 from palladion.core.nodes import FromCurrent
 from palladion.ir import schema_fb as fb
@@ -54,6 +57,16 @@ def _card_above(node):
             return n if n.embedding == _PLANAR_IN_WORLD else None
         n = n.parent
     return None
+
+
+def on_its_card(e):
+    """A read of where a node lies in the scene, as one of where it lies on its card in the world, as the engine places what is
+    on two sheets for one another (package.fbs SoftPicture); None for any other expression. For what lies there as the package is
+    written: before that a thing may still come onto a card."""
+    if e.op != fb.ExprOp.Read or e.owner.channel not in ("world", "anchor_box", "points_box") or e.owner.frame is not None:
+        return None
+    card = _card_above(e.owner.node)
+    return None if card is None else X.read(replace(e.owner, frame=card))
 
 
 def _draws_flat(node) -> bool:
