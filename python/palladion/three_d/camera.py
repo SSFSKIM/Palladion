@@ -212,6 +212,7 @@ class Camera(FrameCamera, Mobject):
         self._lens = {}  # what is said of the lens: its trackers, by name
         self._finish = finish.Said()
         self._came = None  # how far it has come at each moment, for a focus given as a distance (`_coming`)
+        self._nears = None  # how much nearer its scene's frame takes the eye, for a focus that is said before it has a scene (`_before_eye`)
         self._given = {"azimuth": azimuth != self._LEVEL["azimuth"][0], "elevation": elevation != self._LEVEL["elevation"][0]}
         self._to_go = None  # how far it travels before the first frame, and the line that says so
         self._joined = {}  # per tracker whose moves are made one: what the author stated, and what stands for it
@@ -254,6 +255,8 @@ class Camera(FrameCamera, Mobject):
         if self._scene is not None and self._scene is not scene:
             raise ValueError("this Camera is another scene's: a scene has a camera of its own")
         self._scene, self.frame = scene, CameraFrame(scene)
+        if self._nears is not None:
+            self._nears.set_value(self._frame_nears())
         return self
 
     __repr__ = Mobject.__repr__
@@ -577,15 +580,14 @@ class Camera(FrameCamera, Mobject):
             return X.maximum(v - self._coming(), self.node.near)
         from palladion.mobject.style import is_solid
 
-        ahead = self._across(_seen_point(of))[2]
+        ahead = self._before_eye(_seen_point(of))
         return X.maximum(ahead - self._near_side(of), self.node.near) if isinstance(of, Mobject) and is_solid(of) else ahead
 
     def _near_side(self, solid):
         """How much nearer than its middle the side of a solid is that the camera sees, which is what is to be sharp: as of a ball that
         fills the box around it."""
-        aside, live = self._aside(), solid if is_view(solid) else solid.live
-        back = (self._axes() if aside is None else L.turned_aside(self._axes(), aside))[0]
-        return X.sqrt(sum((mul(b, 0.5 * live.length_over_dim(k)) ** 2 for k, b in enumerate(back)), 0.0))
+        live = solid if is_view(solid) else solid.live
+        return X.sqrt(sum((mul(b, 0.5 * live.length_over_dim(k)) ** 2 for k, b in enumerate(self._axes()[0])), 0.0))
 
     def _between_ends(self, near, far) -> list[tuple[ValueTracker, object]]:
         """What `sharp_between` gives the lens. By 1 / distance the focus is midway between the ends, and the blur of a point
@@ -1211,8 +1213,21 @@ class Camera(FrameCamera, Mobject):
         """How far across, up and ahead of the eye `p` is, the eye being where `camera.frame` moves it."""
         glass, (right, up, ahead) = self._glass(), self._from_eye(p)
         zoom = glass.read("scale", 0)
-        nearer = glass.read("distance") * (1.0 - 1.0 / zoom)
-        return add(right, glass.read("translation", 0) / zoom), add(up, glass.read("translation", 1) / zoom), ahead - nearer
+        return add(right, glass.read("translation", 0) / zoom), add(up, glass.read("translation", 1) / zoom), ahead - self._frame_nears()
+
+    def _frame_nears(self):
+        """How much nearer `camera.frame` takes the eye."""
+        glass = self._glass()
+        return glass.read("distance") * (1.0 - 1.0 / glass.read("scale", 0))
+
+    def _before_eye(self, p):
+        """How far ahead of the eye `p` is, of a camera that is no scene's yet too: what the frame does comes with the scene (`_give`), and
+        a view's own camera (`P.View`) has no frame that moves."""
+        if self._scene is not None:
+            return self._across(p)[2]
+        if self._nears is None:
+            self._nears = ValueTracker(0.0)
+        return self._from_eye(p)[2] - self._nears.value
 
     def _seen_at(self, p) -> tuple:
         """`_in_frame` of a scene whose frame moves, whose lens is shifted, or of which some stands in the world."""
