@@ -167,7 +167,7 @@ def alpha_stream(data: bytes | mmap.mmap) -> bytes | None:
             if what == "track":
                 tracks.append({})
             elif what == "group":
-                found.append({"id": 1})
+                found.append({"more": []})
             elif what == "time" and inside in ("cluster", "segment"):
                 time = whole(at, stop)
             elif what == "scale" and inside == "info":
@@ -175,11 +175,10 @@ def alpha_stream(data: bytes | mmap.mmap) -> bytes | None:
             elif what == "block" and inside == "group":
                 track, k, _ = number(at, stop)
                 found[-1] |= {"track": track, "time": time + whole(k, k + 2, signed=True)}
-            elif what == "id" and inside == "more" and found:
-                found[-1]["id"] = whole(at, stop)
-            elif what == "alpha" and inside == "more" and found:
-                found[-1].setdefault("held", {})[found[-1]["id"]] = (at, stop)
-                found[-1]["id"] = 1
+            elif what == "more" and found:
+                found[-1]["more"].append({"id": 1})
+            elif what in ("id", "alpha") and inside == "more" and found and found[-1]["more"]:
+                found[-1]["more"][-1][what] = whole(at, stop) if what == "id" else (at, stop)
             elif what in ("number", "width", "height") and tracks:
                 tracks[-1][what] = whole(at, stop)
             elif what == "codec" and tracks:
@@ -189,7 +188,7 @@ def alpha_stream(data: bytes | mmap.mmap) -> bytes | None:
     of = next((t for t in tracks if t.get("codec") in (b"V_VP8", b"V_VP9") and t.keys() >= {"number", "width", "height"}), None)
     if of is None:
         return None
-    frames = [(f["time"], *f["held"][1]) for f in found if f.get("track") == of["number"] and 1 in f.get("held", {})]
+    frames = [(f["time"], *more["alpha"]) for f in found if f.get("track") == of["number"] for more in f["more"] if more["id"] == 1 and "alpha" in more]
     if not frames:
         return None
     ticks = Fraction(1_000_000_000, scale or 1_000_000)  # a second

@@ -541,7 +541,11 @@ class GeneratedVideo(_Generated, Animation):
         return pixels(Path(self.scene._lock_sources()[1].get(self.plate.blob)), repr(self))
 
     def _file_media(self) -> ClipMedia:
+        from palladion_materializer.ingest import has_alpha
+
         try:
+            if has_alpha(self.entry["media"].get("pix_fmt") or ""):
+                raise ValueError("the file has an alpha, which a generated clip is drawn without; the file itself, as a P.VideoMobject, has it")
             return clip_media(self.entry["media"])
         except ValueError as why:
             raise DiagnosticError("CLIP_NOT_READABLE", f"video {self.asset_id!r} ({self.entry['blob']}): {why}", *self.declared_at) from None

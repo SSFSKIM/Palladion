@@ -464,6 +464,12 @@ def test_a_webms_alpha_is_taken_out_at_its_own_times():
     milliseconds = bytes.fromhex("2ad7b1830f4240")
     assert webm.count(milliseconds) == 1
     assert clock(alpha_stream(webm.replace(milliseconds, bytes.fromhex("2ad7b1832dc6c0")))) == (1000, 3)  # ticks of 3 ms
+    named_last, at = bytearray(webm), 0  # an addition's number may follow what it is
+    while (at := named_last.find(b"\xee\x81\x01\xa5", at)) >= 0:
+        size, first = (named_last[at + 4] & 0x7F, at + 5) if named_last[at + 4] & 0x80 else (int.from_bytes(named_last[at + 4:at + 6], "big") & 0x3FFF, at + 6)
+        named_last[at:first + size] = named_last[at + 3:first + size] + named_last[at:at + 3]
+        at = first + size
+    assert named_last != webm and alpha_stream(bytes(named_last)) == whole
     cut_short = [alpha_stream(webm[:n]) for n in range(len(webm))]  # what came before the cut is read, and nothing fails
     assert [pictures(c) for c in cut_short if c] == sorted(pictures(c) for c in cut_short if c) and 0 < pictures(cut_short[-200]) < 30
 
