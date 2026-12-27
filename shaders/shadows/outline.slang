@@ -19,7 +19,7 @@ static const uint kTerms = 8u;
 struct Outline {
     float w[9];       // of x / 1 pixel, y, L.x, L.y, 1, q.x q.x, q.x q.y, q.y q.y; lit where the sum is more than 0. And, where
                       // things move, of the ray's moment from the shutter's middle, a whole shutter long
-    float4 m;         // q = L + x m.xy + y m.zw
+    float m[4];       // q = L + x (m[0], m[1]) + y (m[2], m[3])
     float trust;      // 0 to 1
     float counts;     // beside others: little where all its rays found one thing, for then it has no outline to go on
     uint claimed;     // claims() of shared_rays.slang
@@ -234,7 +234,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
         InterlockedAdd(groupCount, count), InterlockedAdd(groupLit, lit);
         GroupMemoryBarrierWithGroupSync();
         const uint all = groupCount, shone = groupLit;
-        o.m = float4(mx, my);
+        o.m[0] = mx.x, o.m[1] = mx.y, o.m[2] = my.x, o.m[3] = my.y;
         if (all < 64u || shone == 0u || shone == all) {
             if (at == 0u) {
                 o.w[4] = shone == 0u ? -kLast : kLast, o.trust = all < 64u ? 0.0 : 1.0, o.counts = .005;
@@ -379,15 +379,16 @@ Seen seenFrom(About about, uint lamp, float2 at) {
     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
         if (about.near[k] <= 0.0) continue;
         const Outline v = *outlineAt(about.knot[k], lamp);
+        const float4 m = float4(v.m[0], v.m[1], v.m[2], v.m[3]);
         const float trust = about.near[k] * v.trust, part = trust * v.counts;
-        const float2 d = at - about.from[k], q = d.x * v.m.xy + d.y * v.m.zw;
+        const float2 d = at - about.from[k], q = d.x * m.xy + d.y * m.zw;
         const float2 bends = float2(2.0 * v.w[5] * q.x + v.w[6] * q.y, v.w[6] * q.x + 2.0 * v.w[7] * q.y);
         o.trust += trust, all += part;
         o.is += part * (v.w[0] * d.x + v.w[1] * d.y + v.w[4] + .5 * dot(bends, q));
-        o.by += part * (float2(v.w[0], v.w[1]) + float2(dot(bends, v.m.xy), dot(bends, v.m.zw)));
+        o.by += part * (float2(v.w[0], v.w[1]) + float2(dot(bends, m.xy), dot(bends, m.zw)));
         o.on += part * (float2(v.w[2], v.w[3]) + bends);
         o.passes += part * v.w[8];
-        o.bent += part * float3(v.w[5], v.w[6], v.w[7]), o.m += part * v.m;
+        o.bent += part * float3(v.w[5], v.w[6], v.w[7]), o.m += part * m;
     }
     if (all < 1e-4) return {};
     const float each = 1.0 / all;

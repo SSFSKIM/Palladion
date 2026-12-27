@@ -371,7 +371,7 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
 
 // The outlines' knots (outline.slang): the lamps that some tile wants one's outline of, a bit each, in a word of its record.
 static const uint kKnots = 5u, kOutlineWords = 16u;  // of the lists; of a record
-uint claimAt(uint2 knot) { return kOutlineWords * kNodeLamps * (knot.y * tilesOf().x + knot.x) + 14u; }
+uint claimAt(uint2 knot) { return kOutlineWords * kNodeLamps * (knot.y * tilesOf().x + knot.x) + 15u; }
 // The four about a tile near an edge, and whether they are every other one: where all edges are wide their outlines change little.
 static const float kWideEdge = 36.0;  // pixels
 uint2 knotOf(uint2 tile, bool wide, uint k) {
