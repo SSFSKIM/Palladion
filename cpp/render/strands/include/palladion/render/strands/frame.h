@@ -47,7 +47,7 @@ struct StrandsBody {
   float horizon[3], tilt;
   float ground[3], specular;
   float sent[3], opacity;
-  float sent_along[3][3], pad0[3];
+  float sent_along[3][4];
   float color[3], width;
   std::uint64_t head, list, near, answers, look, places, looks;
   std::uint32_t place_at, width_at, color_at, encoded;

@@ -30,7 +30,7 @@ struct StrandsBody {
     float3 horizon; float tilt;  // the sky's
     float3 ground; float specular;
     float3 sent; float opacity;  // what comes from all sides whatever stands there: a fill and what surfaces send on
-    float3 sentAlong[3]; float pad0[3];  // and how much more of it from x, y and z
+    float4 sentAlong[3];         // and how much more of it from x, y and z
     float3 color; float width;   // the rows' numbers are times these
     BodyHead* head;
     uint* list;

@@ -83,7 +83,7 @@ void csSky(uint3 t3 : SV_DispatchThreadID) {
     [loop] for (uint k = 0; k < kWays; ++k) {
         const float3 d = g.head->ways[k].xyz, up = normalize(turned3(b->scene, d));
         const float3 sky = (up.z < 0.0 ? b->ground : lerp(b->horizon, b->overhead, up.z)) * openAt(w, in, k);
-        const float3 light = max(sky + b->sent + 1.5 * (b->sentAlong[0] * up.x + b->sentAlong[1] * up.y + b->sentAlong[2] * up.z), 0.0) * (4.0 * kStrandPi / float(kWays));
+        const float3 light = max(sky + b->sent + 1.5 * (b->sentAlong[0].rgb * up.x + b->sentAlong[1].rgb * up.y + b->sentAlong[2].rgb * up.z), 0.0) * (4.0 * kStrandPi / float(kWays));
         const Told a = toldOf(answers[k]);
         const float3 x = a.much * light, y = light * a.own.y;
         much += x, beyond += y;
