@@ -393,7 +393,8 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("air", (here / "air.slang").read_text())
     emit("air_knots", replace((here / "air_knots.slang").read_text(), '#include "../tier1/half16.slang"\n#include "../common/', '#include "half16.slang"\n#include "'))
     emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
-    emit("developed", (here / "developed.slang").read_text())
+    for name in ("developed", "air_meets"):
+        emit(name, replace((here / f"{name}.slang").read_text(), '#include "../common/', '#include "'))
     for name in ("its_own", "lines_laid", "lines_over"):
         emit(name, (here / f"{name}.slang").read_text())
     airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
