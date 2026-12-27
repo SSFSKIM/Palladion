@@ -9,7 +9,7 @@ pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_
 pld_test(pld_view3d_plane_place_test SOURCES tests/plane_place_test.cpp DEPS pld_view3d_prepare)
 
 pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/edge_step.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/lines_step.cpp src/surfaces.cpp src/formula_hits.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/lines.cpp src/bodies.cpp src/cloud_shade.cpp src/card_pictures.cpp src/card_order.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node pld_exprnodes
-  DEPS pld_view3d_shaders pld_view3d_formula_shaders pld_view3d_exact_shaders pld_view3d_edge_shaders pld_shutter_shaders pld_light pld_render_pictures pld_loop_outputs pld_rows pld_shapes)
+  DEPS pld_view3d_shaders pld_view3d_formula_shaders pld_view3d_exact_shaders pld_view3d_edge_shaders pld_shutter_shaders pld_light pld_render_pictures pld_render_map pld_loop_outputs pld_rows pld_shapes)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
 # A coat, a sheen and a gloss drawn out over lit surfaces (layers.h).
@@ -101,6 +101,7 @@ target_link_libraries(pld-view3d-foldgroup PRIVATE pld_view3d pld_view3d_control
 set_target_properties(pld-view3d-foldgroup PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME pld_view3d_foldgroup_trace_test COMMAND pld-view3d-foldgroup
   "--gtest_filter=FoldGroupTrace.*" --gtest_fail_if_no_test_selected)
+pld_test_memory(pld_view3d_foldgroup_trace_test 11)
 add_test(NAME pld_view3d_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test.sh")
 add_test(NAME pld_view3d_trace_test COMMAND pld-view3d-pixels
   "--gtest_filter=ViewControlTrace.*" --gtest_fail_if_no_test_selected)

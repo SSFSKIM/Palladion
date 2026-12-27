@@ -6,6 +6,7 @@
                  [--lane L [--shard K/N]]
   tools/gate hold <host> [--timed] [--timeout MIN] [--landing] -- <command>
   tools/gate queue <host>
+  tools/gate mend [PATH...]
   tools/gate blobs run <manifest> '<command>' | add <manifest> <name> <file>
   tools/gate ci-workflow [--check]
   tools/gate ci-verify --host <host> <lanes dir>
@@ -59,8 +60,9 @@ suites it `shares` (take_shares).
 
 `--resume` runs what has not passed in `--run-dir`. At a commit that contains the one that run
 tested, a job's pass is taken over where the job reads nothing of what differs (ci/areas.toml
-[reads]; `takes_over`), and said to be: in summary.json with the commit and the run it is from,
-and in the posted status.
+[reads]; `stands`), and said to be: in summary.json with the commit and the run it is from,
+and in the posted status. `tools/gate mend` says what each kind of change costs such a run, in
+jobs and in the minutes that they took in the newest runs.
 
 `--post` (with `premerge`) needs a clean, pushed HEAD, syncs every machine to
 that exact commit, and sets a commit status on GitHub per host `status` context
@@ -2660,7 +2662,7 @@ class Machine:
             if ssh_lost(r) and (said := refusal(r.stderr)):  # retrying cannot change it
                 return "refused", f"{self.name} refused the connection: {said}"
             if r.returncode == 124:  # whatever it printed first, its report never finished
-                return "lost", f"{self.name} did not answer within {wake:g} s"
+                return "lost", f"{self.name} did not answer within {time.monotonic() - t0:.0f} s"
             if ssh_lost(r):
                 return "lost", f"{self.name} did not answer (ssh exit 255: {last_line(r.stderr, 'no reason given')})"
             if self.epoch > 1 and not {"gate-reap-done", "retire-none"} & set(lines):
@@ -3620,9 +3622,39 @@ def role_timeouts(cfg: Config, host: str) -> None:
             e.timeout = float(minutes)
 
 
+MEMORY_EVERY_S = 15
+
+
+def memory_says(proc: Path = Path("/proc")) -> str:
+    """The memory in use on this machine, and the programs that hold the most of their own (Linux)."""
+    said = {k: int(v.split()[0]) for k, _, v in (x.partition(":") for x in (proc / "meminfo").read_text().splitlines())}
+    gb = lambda kb: f"{kb / 2 ** 20:.1f}"  # noqa: E731
+    held: dict[str, int] = {}
+    for d in proc.iterdir():
+        if d.name.isdigit():
+            with contextlib.suppress(OSError, ValueError, IndexError):  # gone meanwhile
+                of = dict(x.split(":", 1) for x in (d / "status").read_text().splitlines())
+                held[of["Name"].strip()] = held.get(of["Name"].strip(), 0) + sum(
+                    int(of[k].split()[0]) for k in ("RssAnon", "RssShmem") if k in of)
+    most = ", ".join(f"{name} {gb(kb)}" for name, kb in sorted(held.items(), key=lambda x: -x[1])[:5] if kb > 2 ** 17)
+    return (f"{gb(said['MemTotal'] - said['MemAvailable'])} of {gb(said['MemTotal'])} GB in use, "
+            f"{gb(said.get('SwapTotal', 0) - said.get('SwapFree', 0))} GB swapped; {most}")
+
+
+def say_memory() -> None:
+    """On a hosted runner, until the run ends: GitHub ends a runner that is out of memory with "received a shutdown
+    signal" and nothing else, no record of the run left, so its log is all that can say what filled it."""
+    while True:
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            print(f"gate: memory: {memory_says()}", flush=True)
+        time.sleep(MEMORY_EVERY_S)
+
+
 def cmd_run(a) -> int:
     cfg = load_config(ROOT)
     hosted = os.environ.get("GITHUB_ACTIONS") == "true"
+    if hosted and Path("/proc/meminfo").is_file():
+        threading.Thread(target=say_memory, daemon=True).start()
     # a role that is only an advisory hosted check runs where it is named, never in an unfiltered run
     hosts = a.host.split(",") if a.host else [h for h, s in cfg.hosts.items() if not s.get("ci_advisory")]
     for h in hosts:
@@ -3762,6 +3794,9 @@ def cmd_run(a) -> int:
             differs[was[0]] = areas.between(ROOT, was[0], head)
             write_whole(tested, f"{head} clean\n")  # each pass says itself which commit it is of
             say_difference(reads, was[0], head, differs[was[0]])
+            if differs[was[0]] is not None:
+                again = runs_again(cfg, nodes, reads, differs[was[0]])
+                print(f"gate:   of what passed, {len(again)} of {len(nodes)} jobs run again: {cost_says(again, took(again))}", flush=True)
     elif a.resume and ((run_dir / "run-id").is_file() or tested.is_file()):  # none recorded, or an empty record
         raise GateError("--resume: this run directory does not record what its run tested (a gate from before "
                         "runs recorded it, or a record cut short), so its passes cannot be reused; start a new run "
@@ -3796,8 +3831,6 @@ def cmd_run(a) -> int:
         with contextlib.suppress(OSError, ValueError):
             prior_lost = json.loads((run_dir / "summary.json").read_text()).get("lost", {})
 
-    tree_of = {x for es in cfg.jobs.values() for e in es for x in e.needs}  # the jobs in whose trees others run
-
     def stands(n: Node, rec: dict) -> dict | None:
         """A pass of another commit, as what is taken over here, or None where the node runs again: where a path that
         differs from that commit is read, or may be, by its job (ci/areas.toml [reads]). A pass keeps the commit it ran
@@ -3805,13 +3838,11 @@ def cmd_run(a) -> int:
         others run always runs, so that the tree is this commit's; so does a timed one, whose figure is of its own
         commit, one outside premerge, whose record may be too, and one that ran in a worktree, which may have moved."""
         was = rec.get("commit")
-        if (not was or dirty or n.machine == "local" or n.job in tree_of
-                or any(e.timed or "premerge" not in e.groups for e in n.entries)):
+        if not was or dirty or n.machine == "local" or at_every_head(cfg, n):
             return None
         if was not in differs:
             differs[was] = areas.between(ROOT, was, head)
-        mine = {n.job, f"{n.job}@{n.host}", f"{n.job}@{n.of or n.host}"}
-        if differs[was] is None or any((by := areas.readers(reads, p)) is None or by & mine for p in differs[was]):
+        if differs[was] is None or reads_one(reads, n, differs[was]):
             return None
         return {"commit": was, "run_id": rec.get("run_id", run_id), "attempt": rec.get("attempt")}
 
@@ -4433,6 +4464,105 @@ def say_difference(reads: dict, was: str, head: str, paths: list[str] | None) ->
         of = [p for p, r in by.items() if tuple(sorted(r)) == jobs]
         print(f"gate:   {', '.join(jobs)} run{'s' if len(jobs) == 1 else ''} again for {', '.join(of[:5])}"
               f"{f' and {len(of) - 5} more' if len(of) > 5 else ''}", flush=True)
+
+
+def at_every_head(cfg: Config, n: Node) -> bool:
+    """A job whose pass is of its own commit alone: one in whose tree others run, a timed one, one outside premerge."""
+    return (any(n.job in e.needs for es in cfg.jobs.values() for e in es)
+            or any(e.timed or "premerge" not in e.groups for e in n.entries))
+
+
+def reads_one(reads: dict, n: Node, paths: list[str]) -> bool:
+    """Whether the node's job reads one of the paths, or may (ci/areas.toml [reads])."""
+    mine = {n.job, f"{n.job}@{n.host}", f"{n.job}@{n.of or n.host}"}
+    return any((by := areas.readers(reads, p)) is None or by & mine for p in paths)
+
+
+def runs_again(cfg: Config, nodes: dict, reads: dict, paths: list[str]) -> list[Node]:
+    """The nodes that run at a head that differs by `paths` from the one at which all of them passed."""
+    again = {k for k, n in nodes.items() if at_every_head(cfg, n) or reads_one(reads, n, paths)}
+    while more := {k for k, n in nodes.items() if k not in again and any(d in again for d in n.inputs)}:
+        again |= more
+    return [n for k, n in nodes.items() if k in again]
+
+
+TOOK_RUNS = 3  # a job's newest passes, whose median is said
+
+
+def took(nodes: list[Node]) -> dict[tuple[str, str], tuple[float, str]]:
+    """For each node, the minutes that it ran and the machine, by its newest passes in this machine's runs."""
+    want = {n.key: [] for n in nodes}
+    for d in sorted(RUNS_ROOT.iterdir(), reverse=True) if RUNS_ROOT.is_dir() else ():  # named for their time
+        todo = [k for k, got in want.items() if len(got) < TOOK_RUNS]
+        if not todo:
+            break
+        for job, host in todo:
+            with contextlib.suppress(OSError, ValueError):
+                rec = json.loads((node_dir(d, host, job) / "status.json").read_text())
+                if rec.get("status") == "pass" and rec.get("run_s") is not None and rec.get("machine") != "local" and not rec.get("shard"):
+                    want[(job, host)].append((rec["run_s"] / 60, rec["machine"]))
+    return {k: (sorted(m for m, _ in got)[len(got) // 2], got[0][1]) for k, got in want.items() if got}
+
+
+def cost_says(again: list[Node], minutes: dict) -> str:
+    """The minutes that these nodes ran, by machine, the longest first: its roles, and what they come to."""
+    at: dict[str, tuple[set[str], list[float]]] = {}
+    for n in again:
+        if n.key in minutes:
+            roles, all_ = at.setdefault(minutes[n.key][1], (set(), []))
+            roles.add(n.host)
+            all_.append(minutes[n.key][0])
+    said = [f"{'+'.join(sorted(roles))} {sum(all_):.0f} min" for roles, all_ in sorted(at.values(), key=lambda x: -sum(x[1]))]
+    never = sorted({n.job for n in again if n.key not in minutes})
+    return ", ".join(said + ([f"and {', '.join(never[:3])}{' and others' if len(never) > 3 else ''}, which never passed in a run here"]
+                             if never else [])) or "no job"
+
+
+def cmd_mend(a) -> int:
+    """What a landing's mend costs."""
+    cfg, reads = load_config(ROOT), areas.load(ROOT)
+    nodes = plan(cfg, ["premerge"], [h for h, s in cfg.hosts.items() if not s.get("ci_advisory")])
+    always = {n.key for n in runs_again(cfg, nodes, reads, [])}
+    minutes = took(list(nodes.values()))
+
+    def say(what: str, paths: list[str]) -> None:
+        mine = [n for n in runs_again(cfg, nodes, reads, paths) if n.key not in always]
+        if len(mine) == len(nodes) - len(always):
+            print(f"{what}\n    every job: {cost_says(list(nodes.values()), minutes)}")
+            return
+        jobs: dict[str, list[str]] = {}
+        for n in mine:
+            jobs.setdefault(n.job, []).append(n.host)
+        print(f"{what}\n    {', '.join(f'{j} ({chr(44).join(on_)})' for j, on_ in jobs.items()) or 'none'}"
+              + (f": {cost_says(mine, minutes)}" if mine else ""))
+
+    print("A gate that goes on at a new head (tools/gate run premerge --post --resume --run-dir <the run>) runs again the jobs\n"
+          "that read what the mend changed (ci/areas.toml [reads]), and those that had not passed. Their minutes are the median of\n"
+          f"each job's newest {TOOK_RUNS} passes in the runs kept on this machine, by the machine they ran on. The machines work side by side,\n"
+          "so the longest one counts; waiting in its line comes on top. Every such run has the builds too: seconds, where nothing changed\n"
+          "that they read.\n")
+    if a.paths:
+        say(", ".join(a.paths), a.paths)
+        return 0
+    same: dict[tuple, list[str]] = {}
+    for pattern, by in reads.get("reads", {}).items():
+        same.setdefault(tuple(sorted(by)), []).append(pattern)
+    files = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True).stdout.split("\0")
+    for patterns in same.values():  # a file of each line says what any of it costs
+        say("\n".join(patterns), [p for x in patterns if (p := next((f for f in files if areas.matches(x, f)), None))])
+    say("any other document", ["docs/other.md"])
+    say("anything else: the SDK itself, a C++ source or test, a shader, the schema, the build, tools, ci", ["other"])
+    whole = []
+    for d in sorted(RUNS_ROOT.iterdir(), reverse=True) if RUNS_ROOT.is_dir() else ():
+        with contextlib.suppress(OSError, ValueError):
+            s = json.loads((d / "summary.json").read_text())
+            if s.get("requested") == ["premerge"] and (d / "posted").is_file() and (d / "attempt").read_text().strip() == "1":
+                whole.append((d / "summary.json").stat().st_mtime - (d / "tested").stat().st_mtime)
+        if len(whole) == TOOK_RUNS:
+            break
+    if whole:
+        print(f"    the newest whole gates took {', '.join(f'{x / 60:.0f}' for x in whole)} min from start to end, their waiting with it")
+    return 0
 
 
 def taken_says(nodes: list[Node]) -> str:
@@ -5248,6 +5378,10 @@ def main(argv=None) -> int:
     p = sub.add_parser("queue", help="what runs on a host's machine, what waits, and how long each could still wait")
     p.add_argument("host")
     p.set_defaults(fn=cmd_queue)
+    p = sub.add_parser("mend", help="what a landing's mend costs: which jobs run again for a change to these paths, or for each "
+                                    "usual kind, with the minutes they took in the newest runs")
+    p.add_argument("paths", nargs="*", help="the paths that the mend changes (the default: every kind that ci/areas.toml [reads] names)")
+    p.set_defaults(fn=cmd_mend)
     p = sub.add_parser("sweep", help="list, per machine, the synced checkouts (~/c1/<name>) whose worktree is gone, "
                                      "and with --remove delete them (tools/lib/gate_sweep.py)")
     p.add_argument("targets", nargs="+", help="machines or hosts (ci/hosts.toml), or `all`; a sweep wakes them")
