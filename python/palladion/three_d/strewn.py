@@ -1454,11 +1454,11 @@ def stand(compiler) -> None:
             continue
         seen.add(id(n))
         stack.extend((*n.children, *n.named()))
-        if isinstance(n, Copies) and n.lies_on:
+        if getattr(n, "lies_on", None):
             _undo(n)
 
 
-def _undo(node: Copies) -> None:
+def _undo(node) -> None:
     """Has `node` undo what holds it."""
     for c in node.clips():
         if c.prop.name in PLACING:

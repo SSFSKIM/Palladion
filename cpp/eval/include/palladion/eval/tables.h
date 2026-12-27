@@ -211,7 +211,8 @@ class RowTable {
 };
 
 /// What decides the rows that a Copies, a Lines or a Cloud draws, beside the tables' own numbers: the expressions of every column that
-/// it needs, of what a Copies' surfaces have by the row and of its tables' times, and those tables.
+/// it needs, of what a Copies' surfaces have by the row and of its tables' times, and those tables. Not `worn`: only where a Copies'
+/// copies are, and which there are.
 struct RowSources {
   std::vector<std::uint32_t> outputs;
   std::vector<std::uint32_t> tables;
@@ -312,6 +313,8 @@ class RowTables {
   void values(std::uint32_t node, std::uint32_t column, const Instant& at, std::span<double> out) const;
   /// take(row, values) of every row that is there: of these columns, one after another.
   void each(std::uint32_t node, std::span<const std::uint32_t> columns, const Instant& at, const std::function<void(std::uint32_t, std::span<const double>)>& take) const;
+  /// The values of a program that reads rows it names, whoever's it is.
+  void evaluate(const Program& program, const Instant& at, std::span<double> out) const;
   /// What decides the values of a column at every row, a formula's by its graph, its time where it has it, and what it reads.
   ir::Hash key(std::uint32_t node, std::uint32_t column, const Instant& at) const;
   /// What decides which rows are there.

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.core import Copies as CopiesNode
 from palladion.core import Group, Lines, Surface
+from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import call_site
 from palladion.mobject import bending
 from palladion.mobject.collection import Group as Collection
 from palladion.mobject.constant_points import mapped
 from palladion.mobject.cuts import refuse_copied
+from palladion.mobject.frame import is_live
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import point
@@ -51,16 +54,21 @@ class Copy:
         """`bent`: also where a line that is yet to come will have it bent."""
         copies = self._copies if is_view(self._copies) else self._copies.live
         node = copies._real.node
-        name = node.by["place"]  # as they are drawn by it, in a table that a copy of them may have to itself
-        row = copies.rows.of(node.table)[self._number]
-        at = [0.0] * 3 if name is None else [row._read(name, k) for k in range(row._rows._column(name)[1])]
-        if bent:
-            one = bending.OfCopy(node, [*at, 0.0][:3])
-            at = [one.read("translation", k) for k in range(3)]
+        if (loose := copies.node.__dict__.get("loose")) is not None:  # it is where the engine finds that it went
+            place, at = loose.copied.columns[0], copies.rows._row(self._number)
+            at = [copies.rows.table.cell(place, k, row=at) for k in range(3)]
         else:
-            node.__dict__.setdefault("read_before_bent", call_site())
-        if node.lies_on:  # its rows say where in the scene
-            return point(at)
+            # As they are drawn by it, in a table that a copy of them may have to itself; points of light are drawn by the rows.
+            name = ("place" if "place" in copies.rows.columns() else None) if copies._of_points else node.by["place"]
+            row = (copies.rows if copies._of_points else copies.rows.of(node.table))[self._number]
+            at = [0.0] * 3 if name is None else [row._read(name, k) for k in range(row._rows._column(name)[1])]
+            if bent:
+                one = bending.OfCopy(node, [*at, 0.0][:3])
+                at = [one.read("translation", k) for k in range(3)]
+            else:
+                node.__dict__.setdefault("read_before_bent", call_site())
+            if copies.rows.lies_on:  # its rows say where in the scene
+                return point(at)
         world = [[node.read_world(4 * k + j, captured=copies._vs.captured) for k in range(4)] for j in range(3)]
         return point(mapped(world, [*at, 0.0][:3]))
 
@@ -92,6 +100,28 @@ class Copy:
                 f"{self._number}, P.RED, P.BLUE), and by the thing that is copied, lambda r: P.Sphere(color=r.tint).")
 
 
+def _is(value, number: int, same: bool = True):
+    """Whether a row's number is `number` to the nearest, or isn't exactly: a bool, or 1 or 0 at each moment where it goes with time."""
+    if is_live(value):
+        return X.where(X.eq(X.floor(value + .5), float(number)), 1., 0.) if same else X.where(X.eq(value, float(number)), 0., 1.)
+    return int(np.floor(float(value) + .5)) == number if same else float(value) != number
+
+
+def _both(a, b):
+    return b if a is True else a if b is True else False if a is False or b is False else a * b
+
+
+def _there(table, k: int):
+    """Whether row `k` is there: always, at times, by the last sample before each moment (package.fbs, TableSamples), or, None, never."""
+    seen = [there for s in table.samples for there in [s.rows is None or bool(np.isin(k, s.rows))] * s.count] or [True]
+    if all(seen):
+        return True
+    if not any(seen):
+        return None
+    at = X.floor(table.read("value") * (FLICKS_PER_SECOND / table.step) + 1e-6)
+    return X.sampled(X.SampledTable(0, len(seen) - 1, np.array(seen, float)), at)
+
+
 class Copies(Owner):
     """`Copies(P.Model("rock.glb"), rocks)`: a thing of the 3D scene, or a drawing, once for each row of `rows`. Tens of thousands
     cost a script hardly more than one, and of solids a frame too.
@@ -99,6 +129,8 @@ class Copies(Owner):
     Columns of these names say where each copy stands: `place`, `turn` (about the thing's own origin), `size`, `shown`, and,
     where a list of things is copied, `which` of them a row is, from 0. A function that makes the thing gives each copy a
     colour, a roughness, a metalness or a light of its own: `Copies(lambda r: P.Sphere(radius=.1, color=r.tint), rows)`.
+    A point of light can be copied by hundreds, a sky of stars, sparks, on a drawing too:
+    `Copies(lambda r: P.PointSource(strength=r.light, color=r.tint), stars)`.
 
     A drawing is made the same way, `Copies(lambda r: P.Dot(color=r.tint, fill_opacity=r.dim), rows)`: any shape, text or group of
     them, on the plane. Later rows lie over earlier ones, all of them where the whole does among the other objects.
@@ -140,11 +172,54 @@ class Copies(Owner):
                 if isinstance(h, Mark):
                     h._by_rows(rows)
         self.rows = rows
+        from .air import PointSource
+
+        if all(isinstance(m, PointSource) for m in things):
+            self._of_points = True
+            node = Group(key=key, type_name="Copies")
+            node.lies_on = rows.lies_on
+            node.__dict__["_of_copies"] = True  # read as where they all are (timeline/script_state.py)
+            super().__init__(node, *self._each(thing, made, things))
+            return
         node = CopiesNode(rows.table, key=key, type_name="Copies", **{name: name for name in _WORDS if name in names})
         if rows.lies_on:  # they go by the thing, whatever is done to them (`strewn.stand`)
             node.by |= {w: rows._by_name(w) for w in ("place", "turn", "size")}
             node.lies_on = rows.lies_on
         super().__init__(node, *(m if m.node is not None and not isinstance(m, Collection) else _One(Group(type_name="Thing"), m) for m in things))
+
+    def _each(self, thing, made, things: list) -> list:
+        """A point of light for each row, in a group that stands as the row says: the engine draws one at a time and not by a
+        table, and has a list of them in no time."""
+        out, names = [], self.rows.columns()
+        for k in range(len(self.rows)):
+            row, there = Row(self.rows, k), _there(self.rows.table, k)
+            if there is None:
+                continue
+            ms = things
+            if made is not thing:
+                with_row = thing(row)
+                ms = list(with_row) if isinstance(with_row, (list, tuple)) else [with_row]
+            for n, m in enumerate(ms):
+                seen = there
+                if "which" in names:
+                    seen = _both(seen, _is(row.which, n))
+                elif n:
+                    break
+                if "shown" in names:
+                    seen = _both(seen, _is(row.shown, 0, False))
+                if seen is False:
+                    continue
+                node = Group(type_name="Copy")
+                if "place" in names:
+                    node.translation = tuple(row.place)
+                if "turn" in names:
+                    node.rotation = tuple(row.turn)
+                if "size" in names:
+                    node.scale = tuple(row.size) if isinstance(row.size, (tuple, np.ndarray)) else (row.size,) * 3
+                if seen is not True:
+                    node.visible = seen
+                out.append(_One(node, m if made is not thing else m.copy()))
+        return out
 
     def __getitem__(self, number) -> Copy:
         self.rows._row(number)
@@ -157,10 +232,12 @@ class Copies(Owner):
         return len(self.rows)
 
     _FOLLOWS = ("rows",)
-    _spread = False
+    _spread = _of_points = False
 
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
         """What all copies reach: each thing's box, once for every row that has it."""
+        if self._of_points:
+            return super()._drawn_groups(anchors, placed)
         self._spread = True
         try:
             return super()._drawn_groups(anchors, placed)

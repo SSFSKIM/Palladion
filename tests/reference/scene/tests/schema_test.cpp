@@ -55,7 +55,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                      "numbers"}},  // of what reads its points, which no picture does
       {"SkinnedMesh", {"mesh", "skin", "rig", "part", "slot"}},
       // By eval/rig.h and eval/skin.h.
-      {"Rig", {"program", "inputs", "values", "readings"}},
+      {"Rig", {"program", "inputs", "values", "readings",
+               "rest"}},  // of a bake that brings a figure from its rest alone; in a picture that input is as `values` says
       {"SkinData", {"rest", "stages", "boxes", "margin"}},
       {"SkinStage", {"keys", "joints", "lattice", "smooth", "thickness", "shares", "divide"}},
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
@@ -98,7 +99,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
-        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "Inside", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines",
+        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "Inside", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines", "Wind", "Pin", "Bake", "Vent",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
         "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode", "SurfaceMark",  // refused
         "Rig"}},
@@ -115,7 +116,8 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "Age",  // of a Density that is a Cloud, which is refused
         "Bloom", "BloomFrom", "Halation", "Contrast", "ContrastAround", "Saturation", "TintDarks", "TintLights", "FilmGrain", "Exposure",
         "CutColor", "LightShadowed", "PlaneTurn", "Glare", "Vignette", "ScaleRange",
-        "MotionBlur"}},  // of a Lines
+        "MotionBlur",  // of a Lines
+        "Velocity", "Gusts", "Slack", "Heat", "Outward"}},
   };
   for (const auto& [name, names] : known) EXPECT_EQ(values(name), names) << name;
 }

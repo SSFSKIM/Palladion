@@ -126,7 +126,8 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     Look d;
     bool leans, alone;
     float open;
-    const Scattering s = scatteringOf(lit->camera, lit, f, p, d, leans, open, alone);
+    Scattering s = scatteringOf(lit->camera, lit, f, p, d, leans, open, alone);
+    s.emitted *= 1.0 - asfloat(d.meta.z);  // the rest comes from the air before it (scene/description.h, Material::in_air)
 #ifdef VIEW_MATERIALS
 #ifdef VIEW_IMAGES
     if (alone && sPainted == 0.0)

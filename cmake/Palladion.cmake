@@ -264,14 +264,18 @@ function(pld_test name)
   set_tests_properties(${name} PROPERTIES LABELS "${A_LABELS}")
 endfunction()
 
-# The most memory of its own that a test holds, in GB, where that is 2 or more: pld_test_memory(name GB). GitHub's runners have
-# 16 GB, and one that runs out is ended with "received a shutdown signal": no test fails, and no log is left. So of the tests
-# named here one runs at a time, and one of 8 GB or more beside nothing at all. The gate prints what fills a hosted runner
-# every 15 s (`gate: memory:`), which names the next one.
-function(pld_test_memory name gb)
+# The most memory of its own that a test holds, in GB, in the release build and in the sanitizer's:
+# pld_test_memory(name GB SANITIZED_GB), for one that holds 2 or more in either. GitHub's runners have 16 GB, and one that runs
+# out is ended with "received a shutdown signal": no test fails, and no log is left. So of the tests that hold 2 one runs at a
+# time, and one of 8 or more beside nothing at all. The gate prints what fills a hosted runner every 15 s (`gate: memory:`),
+# which names the next one.
+function(pld_test_memory name gb sanitized)
+  if(PALLADION_SANITIZE)
+    set(gb ${sanitized})
+  endif()
   if(gb GREATER_EQUAL 8)
     set_tests_properties(${name} PROPERTIES RUN_SERIAL TRUE)
-  else()
+  elseif(gb GREATER_EQUAL 2)
     set_tests_properties(${name} PROPERTIES RESOURCE_LOCK memory)
   endif()
 endfunction()

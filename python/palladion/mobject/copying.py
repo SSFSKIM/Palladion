@@ -21,7 +21,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from palladion.core import Node, PaintUse
+from palladion.core import Node, PaintUse, bakes
 from palladion.expr import Expr
 
 from . import cuts
@@ -245,6 +245,9 @@ def _name(memo: dict) -> None:
                 n._palladion_lamps = tuple((a, memo.get(id(b), b)) for a, b in now)
             if (laid := n.__dict__.get("laid")) is not None:
                 n.laid = laid.under(memo, n, SHADOW[0] > 0)
+            for simulated in ("cloth", "smoke", "piece"):
+                if (about := n.__dict__.get(simulated)) is not None:
+                    setattr(n, simulated, bakes.among(about, memo))
             for name in n.NAMES:
                 use = getattr(n, name)
                 if isinstance(use, tuple):
