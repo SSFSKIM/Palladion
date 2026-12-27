@@ -13,6 +13,7 @@
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/rays/parts.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/sky/gather.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"

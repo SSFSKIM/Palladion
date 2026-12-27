@@ -7,7 +7,7 @@
 #include <span>
 #include <vector>
 
-#include "palladion/graph/builder.h"
+#include "palladion/graph/graph.h"
 #include "palladion/graph/exec.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/view3d/lit.h"
