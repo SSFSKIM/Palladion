@@ -49,7 +49,6 @@ static const uint kAlikes = 8u;                // which a place looks for togeth
 static const uint kPlaces = 8u;
 static const float kFar = 16.0;  // px: what goes farther while the shutter is open is asked for at moments that divide its way (evenly), by all of them
 static const uint kFast = 4u;     // of a tile's `plain`: something soft does
-static const uint kEdged = 16u;   // and: something lies before something else about there
 static const uint kNone_ = 0u, kEach = 1u, kHalf = 2u, kQuarter = 3u, kClasses = 4u;  // how often a tile's soft things are asked for
 static const uint kFocus = 0u, kAlong = 4u, kUnderPanes = 4u, kLists = 8u;  // the lists of the tiles: with something in focus in the place of the first class; then those where something in
 // focus goes far; and the classes once more, of those where something is transparent
@@ -866,7 +865,6 @@ void csReach(uint3 i : SV_DispatchThreadID) {
     t.first = first; t.last = last; t.least = least;
     t.plain = !edges && n == 1u && !bends(set[0]) ? 1u : 0u;
     for (uint j = 0; j < n; ++j) if (by_[j] > kFar) t.plain |= kFast;
-    if (edges) t.plain |= kEdged;
     t.kind = !soft ? kNone_ : least < kHalves ? kEach : least < kQuarters ? kHalf : kQuarter;
     t.moves = far ? 2u : goes > 0.05 ? 1u : 0u;
     t.plain |= levelOf(max(unrest, unrestOf(much, light, square))) << 8u;
@@ -1481,23 +1479,22 @@ void copied(uint2 at, out float4 ow, out float4 light) {
 // ---- in focus ----
 // The air before a pixel's part (e: 0 near, 1 far), as csAirOf leaves it: `its`, the part's light and how much of the pixel it has, or of the far one
 // how much of it isn't empty; and `drawn`, its colour that no light makes.
-void airOver(uint e, inout float4 its, inout float4 drawn, float4 a) {
-    const float all = e == 0u ? its.a : 1.0, empty = e == 0u ? 0.0 : 1.0 - its.a;
-    its = float4(a.w * its.rgb + a.rgb * all, e == 0u ? its.a : 1.0 - a.w * empty);
-    drawn *= a.w;
-}
-void airOver(uint e, inout float4 its, inout float4 drawn, float4 a, float4 b, float4 c) {
-    const float all = e == 0u ? its.a : 1.0, empty = e == 0u ? 0.0 : 1.0 - its.a;
-    const float rest = dot(c.rgb, float3(0.2126, 0.7152, 0.0722)), left = rest * a.w * empty, lit = rest * (a.w * (all - empty - drawn.a) + b.w * all);
-    its = float4(c.rgb * (a.w * its.rgb + a.rgb * all), e == 0u ? its.a : 1.0 - left);
-    drawn = float4(all - c.rgb * (all - a.w * drawn.rgb - b.rgb * all), all - lit - left);
-}
 void airBefore(uint e, int3 q, inout float4 its, inout float4 drawn) {
     Refs* r = refs();
     if ((r->panes & kAired) == 0u) return;
     const DescriptorHandle<Texture2D<float4>> from = e == 0u ? r->air0 : r->air1;
+    const float4 a = from.Load(q);
+    const float all = e == 0u ? its.a : 1.0, empty = e == 0u ? 0.0 : 1.0 - its.a;
+    if ((r->panes & kAirShows) == 0u) {
+        its = float4(a.w * its.rgb + a.rgb * all, e == 0u ? its.a : 1.0 - a.w * empty);
+        drawn *= a.w;
+        return;
+    }
     const int3 down = int3(0, lens()->size.y, 0);
-    if ((r->panes & kAirShows) == 0u) airOver(e, its, drawn, from.Load(q)); else airOver(e, its, drawn, from.Load(q), from.Load(q + down), from.Load(q + 2 * down));
+    const float4 b = from.Load(q + down), c = from.Load(q + 2 * down);
+    const float rest = dot(c.rgb, float3(0.2126, 0.7152, 0.0722)), left = rest * a.w * empty, lit = rest * (a.w * (all - empty - drawn.a) + b.w * all);
+    its = float4(c.rgb * (a.w * its.rgb + a.rgb * all), e == 0u ? its.a : 1.0 - left);
+    drawn = float4(all - c.rgb * (all - a.w * drawn.rgb - b.rgb * all), all - lit - left);
 }
 // The tile's pixels of the view and three more round it, each with its parts that are in focus: what is near and what lies behind it, whether that
 // shows or not; and what is transparent there. Halves, two a word.
@@ -1566,115 +1563,66 @@ float2 cameFrom(uint set, float4 way, float t, float2 px, float c) {
 }
 static const uint kParts = 16u, kSteps = 256u;  // a way that turns is followed in so many straight parts at most, and all of it in so many steps
 static const float kTube = 3.0;  // px beside the way that are looked at too, where things of other discs go other ways
-// What a place in focus goes by: the disc of what was met last, and its way where it bends.
-struct Track { float c; float4 way; };
-// Of a pixel's part between pixels, as airBefore does of one at a pixel.
-void airBetween(uint e, float2 on, inout float4 its, inout float4 drawn) {
+// What goes far and all of it alike: its picture, slid along one way that is straight in parts. In the direction in which a part goes farther each of the
+// view's columns (or rows) is read once, two of them by one read between them, and between the rows by how near each lies; and a disc of more than a pixel
+// by up to four such lines side by side. `known`: the disc that is told last. All of it adds up to one.
+static const uint kPairs = 64u;
+void alike<let shown : bool>(inout Layer its[2u * kDeep], uint set, float2 px, float2 a, float2 b, float part, inout float known) {
     Refs* r = refs();
-    if ((r->panes & kAired) == 0u) return;
-    const DescriptorHandle<Texture2D<float4>> from = e == 0u ? r->air0 : r->air1;
+    const float2 way = b - a, size = float2(lens()->size), sheet_ = float2(float(whole().x + whole().x / 2u), float(whole().y));
+    const uint x = abs(way.x) >= abs(way.y) ? 0u : 1u, y = 1u - x;
+    const float low = min(a[x], b[x]), high = max(a[x], b[x]), slope = abs(way[x]) > 1e-3 ? way[y] / way[x] : 0.0, tag = tagOf(set), aside = sqrt(1.0 + slope * slope);
+    const int from = int(floor(low + 0.5)), pairs = (int(floor(high + 0.5)) - from + 2) / 2, step = max((pairs + int(kPairs) - 1) / int(kPairs), 1);
+    const bool still = high - low < 1.0;
     const SamplerState between = r->between;
-    const bool shows = (r->panes & kAirShows) != 0u;
-    const float2 size = float2(lens()->size) * float2(1.0, shows ? 3.0 : 1.0), down = float2(0.0, lens()->size.y);
-    const float4 a = from.SampleLevel(between, on / size, 0.0);
-    if (!shows) { airOver(e, its, drawn, a); return; }
-    airOver(e, its, drawn, a, from.SampleLevel(between, (on + down) / size, 0.0), from.SampleLevel(between, (on + 2.0 * down) / size, 0.0));
-}
-// What of the view's thing `set` lies at `on`, for `w` of the time: between the four pixels there where all are of it, else of those that are. Where each
-// place has a way of its own (`each`; `slide`: px a px of disc, at that moment `t`), what is met says by its own where it is to be read, and that is
-// tried until what is read says so itself; `known` begins with what was met last. `beside`: how far off the pixel's way this is read, for a disc has a
-// width. Nothing of a thing that `but` has already, by so much of a disc (above 0). What stays unknown is counted: it is hidden from the view.
-static const float kNear = 0.1, kAway = 0.5;  // px squared
-void reads<let shown : bool>(inout Layer its[2u * kDeep], uint set, float tag, bool each, float2 px, float2 on, float2 beside, float w, float2 slide, float t, inout Track known, inout float unknown,
-                             float but = 0.0, bool other = false) {
-    Refs* r = refs();
-    const float2 size = float2(lens()->size), sheet_ = float2(float(whole().x + whole().x / 2u), float(whole().y));
-    const int2 most = int2(lens()->size) - 1;
-    const SamplerState between = r->between;
-    const bool bend = bends(set);
-    const float2 begins = clamp(on, 0.5, size - 0.5);
-    const Track before = known;
-    on = begins;
-    float4 d = r->discs.SampleLevel(between, on / sheet_, 0.0);
-    bool even = abs(d.w - tag) < 3e-4, lost = false;
-    if (each) [loop] for (uint turn = 0; turn < 3u; ++turn) {
-        Track its_ = known;
-        bool some = even && abs(d.x) < kSoft;
-        int2 texel = int2(on);
-        if (some) its_.c = d.x;
-        else if (!even) {  // of the four the one of it that lies nearest
+    float total = still ? 1.0 : high - low;
+    if (!still && step > 1) {
+        total = 0.0;
+        for (int n = 0; n < pairs; n += step) { const float u = float(from + 2 * n); total += max(min(u + 1.5, high) - max(u - 0.5, low), 0.0); }
+    }
+    [loop] for (int n = 0; n < (still ? 1 : pairs); n += step) {
+        const float u = float(from + 2 * n), one = max(min(u + 0.5, high) - max(u - 0.5, low), 0.0), other = max(min(u + 1.5, high) - max(u + 0.5, low), 0.0);
+        const float w = still ? 1.0 : one + other, there = still ? 0.5 * (low + high) : u + other / max(w, 1e-6);
+        if (w <= 0.0) continue;
+        const float middle = a[y] + (clamp(there, low, high) - a[x]) * slope;
+        // A read between rows is as wide as a disc of .8 px by itself; what is wider than that is the lines' part.
+        const float wide = sqrt(max(0.25 * known * known - 1.0 / 6.0, 0.0));
+        const uint lines = wide < 0.1 ? 1u : clamp(uint(ceil(3.4641 * wide)), 2u, 4u);
+        const float apart = lines > 1u ? wide * sqrt(12.0 / float(lines * lines - 1u)) * aside : 0.0, by = w / (total * float(lines)) * part;
+        [loop] for (uint line = 0; line < lines; ++line) {
+            const float over = middle + (float(line) - 0.5 * float(lines - 1u)) * apart;
+            const float2 on = clamp(px + (x == 0u ? float2(there, over) : float2(over, there)), 0.5, size - 0.5);
+            const float4 d = r->discs.SampleLevel(between, on / sheet_, 0.0);
+            if (abs(d.w - tag) < 3e-4) {  // all four are of it alone
+                if (abs(d.x) >= kSoft) continue;
+                known = d.x;
+                float4 drawn = 0.0;
+                if (shown) drawn = r->near.SampleLevel(between, (on + float2(below().xy)) / sheet(), 0.0);
+                its[layerOf(d.x, 0u)].add(d.x, r->near.SampleLevel(between, on / sheet(), 0.0), 0u, by, drawn);
+                continue;
+            }
+            const float4 tags = r->discs.GatherAlpha(between, on / sheet_);
+            if (!any(abs(abs(tags) - tag) < 3e-4) && all(tags > 0.0)) continue;
             const float2 base = floor(on - 0.5), f = on - 0.5 - base;
-            float best = 0.01;
             for (uint k = 0; k < 4u; ++k) {
                 const uint2 e = uint2(k & 1u, k >> 1u);
-                const float share = (e.x == 0u ? 1.0 - f.x : f.x) * (e.y == 0u ? 1.0 - f.y : f.y);
-                if (share <= best) continue;
-                const int2 q = min(int2(base) + int2(e), most);
-                if (r->sets.Load(int3(q, 0)).x != set) continue;
-                const float2 discs = r->discs.Load(int3(q, 0)).xz;
-                if (discs.y <= kNone || abs(discs.x) >= kSoft) continue;
-                best = share; some = true; texel = q; its_.c = discs.x;
+                const float share = (e.x == 0u ? 1.0 - f.x : f.x) * (e.y == 0u ? 1.0 - f.y : f.y) * by;
+                if (share <= 0.0) continue;
+                const int3 q = int3(min(int2(base) + int2(e), int2(lens()->size) - 1), 0);
+                const uint2 sets = r->sets.Load(q);
+                if (sets.x != set && sets.y != set) continue;
+                const float4 discs = r->discs.Load(q);
+                if (sets.x == set && discs.z > kNone && abs(discs.x) < kSoft) {
+                    known = discs.x;
+                    its[layerOf(discs.x, 0u)].add(discs.x, r->near.Load(q), 0u, share, shown ? r->near.Load(q + below()) : float4(0));
+                }
+                if (sets.y == set && discs.w < 0.0 && abs(discs.y) < kSoft) its[layerOf(discs.y, 1u)].add(discs.y, r->far.Load(q), 1u, share, shown ? r->far.Load(q + below()) : float4(0));
             }
         }
-        if (!some) break;
-        float2 off;
-        if (bend) { its_.way = wayAt(uint2(texel), 0u); off = px + beside - onWay(its_.way.xy, its_.way.zw, 2.0 * t - 1.0) - on; }
-        else off = slide * (its_.c - known.c);
-        if (turn > 0u && dot(off, off) > kAway && turn == 2u) { lost = true; break; }
-        known = its_;
-        if (dot(off, off) < kNear || turn == 2u) break;
-        on = clamp(on + off, 0.5, size - 0.5);
-        d = r->discs.SampleLevel(between, on / sheet_, 0.0);
-        even = abs(d.w - tag) < 3e-4;
     }
-    if (lost) { known = before; on = begins; even = false; }  // nothing that shows in the view shows here then: what it hides may
-    if (other && dot(slide, slide) * (known.c - but) * (known.c - but) < kAway) return;
-    if (even) {
-        if (abs(d.x) >= kSoft) return;
-        known.c = d.x;
-        float4 drawn = 0.0, light = r->near.SampleLevel(between, on / sheet(), 0.0);
-        if (shown) drawn = r->near.SampleLevel(between, (on + float2(below().xy)) / sheet(), 0.0);
-        airBetween(0u, on, light, drawn);
-        its[layerOf(d.x, 0u)].add(d.x, light, 0u, w, drawn);
-        return;
-    }
-    const float4 tags = r->discs.GatherAlpha(between, on / sheet_);
-    if (!any(abs(abs(tags) - tag) < 3e-4) && all(tags > 0.0)) return;
-    const float2 base = floor(on - 0.5), f = on - 0.5 - base;
-    float met = 0.0, much = 0.0;
-    const float c = known.c, wide = dot(slide, slide);
-    for (uint k = 0; k < 4u; ++k) {
-        const uint2 e = uint2(k & 1u, k >> 1u);
-        const float share = (e.x == 0u ? 1.0 - f.x : f.x) * (e.y == 0u ? 1.0 - f.y : f.y) * w;
-        if (share <= 0.0) continue;
-        const int3 q = int3(min(int2(base) + int2(e), most), 0);
-        const uint2 sets = r->sets.Load(q);
-        if (sets.x != set && sets.y != set) continue;
-        much += share;
-        const float4 discs = r->discs.Load(q);
-        if (sets.x == set && discs.z > kNone && abs(discs.x) < kSoft && (!each || bend || wide * (discs.x - c) * (discs.x - c) < kAway)) {
-            float4 light = r->near.Load(q), drawn = shown ? r->near.Load(q + below()) : float4(0);
-            airBefore(0u, q, light, drawn);
-            if (!each) known.c = discs.x;
-            its[layerOf(discs.x, 0u)].add(discs.x, light, 0u, share, drawn);
-            met += share * discs.z;
-        }
-        if (sets.y == set && discs.w < 0.0 && abs(discs.y) < kSoft && (!each || bend || wide * (discs.y - c) * (discs.y - c) < kAway)) {
-            float4 light = r->far.Load(q), drawn = shown ? r->far.Load(q + below()) : float4(0);
-            airBefore(1u, q, light, drawn);
-            its[layerOf(discs.y, 1u)].add(discs.y, light, 1u, share, drawn);
-            met += share;
-        }
-    }
-    if (lost) unknown += max(much - met, 0.0);
 }
-// What is in focus and goes farther than the pixels round here: with pose j of the tile, whose things come here from places that lie along a line of the
-// view. In the direction in which it goes farther each of the view's columns (or rows) there is read once, two of them by one read between them, for as
-// long as the way is over them, and between the rows by how near each lies; and a disc of more than a pixel by up to four such lines side by side.
-// All of it adds up to one. `lets`: what something transparent in focus lets through of it here; `edges`: something lies before something else about here,
-// and may come before it though both go by one pose.
-static const uint kPairs = 64u;
-void along<let shown : bool>(inout Layer layers[2u * kDeep], uint2 at, Come* come, uint j, float nearest, float farthest, float lets, bool edges) {
+// `lets`: what something transparent in focus lets through of it here.
+void along<let shown : bool>(inout Layer layers[2u * kDeep], uint2 at, Come* come, uint j, float nearest, float farthest, float lets) {
     Refs* r = refs();
     Lens* p = lens();
     const uint set = come->its[j].set;
@@ -1682,80 +1630,118 @@ void along<let shown : bool>(inout Layer layers[2u * kDeep], uint2 at, Come* com
     const float first = min(nearest, kSoft), last = max(farthest, -kSoft);
     if (first < last) return;
     const bool bend = bends(set);
-    // Where the ways of its nearest and its farthest place end apart each place has its own way, and so it is with what bends: it is followed from the
-    // middle of the shutter, where all begin at the pixel itself.
-    float slides = 0.0;
-    if (!bend) slides = max(length(lineOf(set, 0.0, px, 0.0).b), length(lineOf(set, 1.0, px, 0.0).b));
-    const bool each = bend || 0.5 * (first - last) * slides > 0.35;
-    Track begins = { 0.5 * (first + last), float4(0) };
-    if (bend) begins.way = r->own[come->its[j].whose >> 3u].go[come->its[j].whose & 7u].way;
-    if (each) {
-        const int3 q = int3(int2(px), 0);
-        const uint2 sets = r->sets.Load(q);
-        const float2 discs = r->discs.Load(q).xy;
-        if (sets.x == set && abs(discs.x) < kSoft) { begins.c = discs.x; if (bend) begins.way = wayAt(uint2(q.xy), 0u); }
-        else if (sets.y == set && abs(discs.y) < kSoft) begins.c = discs.y;
+    float c = 0.5 * (first + last);
+    // How far apart the ways of its nearest and its farthest place end. Where that's a pixel or more each place has its own way, and so it is with what
+    // bends; the way is followed from the middle of the shutter, where all begin at the pixel itself, by the disc that was last met on it, at first by
+    // that of the thing's nearest place.
+    float beside = 0.0;
+    if (!bend) beside = 0.5 * (first - last) * max(length(lineOf(set, 0.0, px, 0.0).b), length(lineOf(set, 1.0, px, 0.0).b));
+    const bool each = bend || beside > 0.5;
+    if (each && !bend) {
+        float nearby = 1e9;
+        [loop] for (uint l = 0u; l < 6u && nearby > 1e8; l += 2u) for (int y = -1; y < 2; ++y) for (int x = -1; x < 2; ++x) {
+            const int2 cell = (int2(px) >> l) + int2(x, y);
+            if (any(cell < 0) || any(cell >= int2(whole() >> l))) continue;
+            const int3 q = int3(levelAt(l) + cell, 0);
+            const uint2 sets = r->sets.Load(q);
+            if (sets.x != set && sets.y != set) continue;
+            const float2 discs = r->discs.Load(q).xy, off = (float2(cell) + 0.5) * float(1u << l) - px;
+            const float disc = sets.x == set && abs(discs.x) < kSoft ? discs.x : discs.y, far = dot(off, off);
+            if (far < nearby && abs(disc) < kSoft && (sets.x == set || sets.y == set)) { nearby = far; c = disc; }
+        }
     }
-    const float2 opens = cameFrom(set, begins.way, 0.0, px, begins.c), closes = cameFrom(set, begins.way, 1.0, px, begins.c);
+    float4 way_ = 0.0;
+    if (bend) way_ = r->own[come->its[j].whose >> 3u].go[come->its[j].whose & 7u].way;
+    const float2 opens = cameFrom(set, way_, 0.0, px, c), closes = cameFrom(set, way_, 1.0, px, c);
     if (any(abs(opens) > 2.0 * kReach) || any(abs(closes) > 2.0 * kReach)) return;
     uint parts = 1u;
-    if (bend || !goesStraight(set)) parts = clamp(uint(ceil(sqrt(length(cameFrom(set, begins.way, 0.5, px, begins.c) - 0.5 * (opens + closes)) / 0.2))), 1u, kParts);
+    if (bend || !goesStraight(set)) parts = clamp(uint(ceil(sqrt(length(cameFrom(set, way_, 0.5, px, c) - 0.5 * (opens + closes)) / 0.2))), 1u, kParts);
     if (each) parts = (parts + 1u) & ~1u;
-    const float tag = tagOf(set), stride = max(ceil(max(length(opens), length(closes)) / float(kPairs)), 1.0);
-    const bool others = edges && !bend && (first - last) * slides > 0.7;
     Layer its[2u * kDeep];
     for (uint k = 0; k < 2u * kDeep; ++k) its[k] = {};
-    float unknown = 0.0;
-    Track known = begins;
+    if (!each && (r->panes & kAired) == 0u) {
+        float known = c;
+        float2 a = opens;
+        for (uint part = 0; part < parts; ++part) {
+            const float2 b = parts > 1u ? cameFrom(set, way_, float(part + 1u) / float(parts), px, c) : closes;
+            alike<shown>(its, set, px, a, b, 1.0 / float(parts), known);
+            a = b;
+        }
+        for (uint k = 0; k < 2u * kDeep; ++k) { layers[k].light += its[k].light * float4(float3(lets), 1.0); if (shown) layers[k].drawn += its[k].drawn * lets; layers[k].more += its[k].more; layers[k].all += its[k].all; layers[k].empty += its[k].empty; }
+        return;
+    }
+    beside = min(beside, kTube);
+    const float most = smallOf(max(abs(first), abs(last))).x, least = smallOf(first > 0.0 && last < 0.0 ? 0.0 : min(abs(first), abs(last))).x, wide = most + 0.5;
+    // A way of its own may draw a thing out or press it together, and so its pixels lie closer here or farther apart than they do in the view: `lies`, of
+    // one that goes on all about, has its ways from the nearest that is known.
+    float lies = 0.0, known = c;
+    float4 own = way_;
+    float2 around = smallOf(max(first > 0.0 && last < 0.0 ? 0.0 : min(abs(first), abs(last)), 0.0));
+    float2 a = opens, b = opens;
     [loop] for (uint part = 0; part < parts; ++part) {
-        float2 when = float2(part, part + 1u) / float(parts);
+        float2 when;
         if (each) {  // out from the middle to the close, and then to the opening
             const uint half_ = max(parts / 2u, 1u), on = part % half_;
-            when = 0.5 + (part < half_ ? 0.5 : -0.5) * float2(on, on + 1u) / float(half_);
-            if (on == 0u) known = begins;
+            const float side = part < half_ ? 0.5 : -0.5;
+            when = 0.5 + side * float2(on, on + 1u) / float(half_);
+            if (on == 0u) { known = c; own = way_; }
+            a = cameFrom(set, own, when.x, px, known); b = cameFrom(set, own, when.y, px, known);
+        } else {
+            when = float2(part, part + 1u) / float(parts);
+            a = b;
+            b = parts > 1u ? cameFrom(set, way_, when.y, px, c) : closes;
         }
-        Line from = {}, to = {};
-        if (!bend) { from = lineOf(set, when.x, px, 0.0); to = lineOf(set, when.y, px, 0.0); }
-        float gone = 0.0;  // of the part
-        [loop] for (uint n = 0; n < 2u * kPairs && gone < 1.0; ++n) {
-            float2 a, b;
-            if (bend) { a = -onWay(known.way.xy, known.way.zw, 2.0 * when.x - 1.0); b = -onWay(known.way.xy, known.way.zw, 2.0 * when.y - 1.0); }
-            else { a = from.a + from.b * known.c - px; b = to.a + to.b * known.c - px; }
-            const float2 way = b - a;
-            const uint x = abs(way.x) >= abs(way.y) ? 0u : 1u, y = 1u - x;
-            const float far = abs(way[x]), here = a[x] + way[x] * gone;
-            float then = 1.0, along = 0.5 * (gone + 1.0), on = 0.0;
-            if (far < 1.0) on = a[x] + way[x] * along;
-            else {
-                const float goes = way[x] < 0.0 ? -1.0 : 1.0, border = goes > 0.0 ? floor(here + 0.501) + 0.5 : ceil(here - 0.501) - 0.5;  // to the next column
-                then = min(gone + (abs(border - here) + 2.0 * stride - 1.0) / far, 1.0);
-                const float length_ = (then - gone) * far, one = min(abs(border - here), length_), other = min(length_ - one, 1.0);
-                on = border + goes * (other / max(one + other, 1e-6) - 0.5);
-                if (stride > 1.0) on = border + goes * (stride - 1.0);
-                along = clamp((on - a[x]) / way[x], 0.0, 1.0);
+        Line from__ = {}, to__ = {};
+        if (each && !bend) { from__ = lineOf(set, when.x, px, 0.0); to__ = lineOf(set, when.y, px, 0.0); }
+        const uint x = abs(b.x - a.x) >= abs(b.y - a.y) ? 0u : 1u, y = 1u - x;
+        const float2 way = b - a;
+        const float slope = abs(way[x]) > 1e-3 ? way[y] / way[x] : 0.0, aside = wide * sqrt(1.0 + slope * slope) + beside;
+        const int from = int(ceil(min(a[x], b[x]) - wide)), to = int(floor(max(a[x], b[x]) + wide)), step = max((to - from) / int(kSteps / parts), 1);
+        float2 all = 0.0;  // of the least and the widest disc: what a surface that goes on all about has
+        for (int u = from; u <= to && !each; u += step) {
+            const float middle = a[y] + (clamp(float(u), min(a[x], b[x]), max(a[x], b[x])) - a[x]) * slope;
+            for (int v = int(ceil(middle - aside)); v <= int(floor(middle + aside)); ++v) {
+                const float2 d = x == 0u ? float2(u, v) : float2(v, u);
+                all += float2(covers(d, least, a, b), covers(d, most, a, b));
             }
-            const float slope = far > 1e-3 ? way[y] / way[x] : 0.0, w = (then - gone) / float(parts), t = lerp(when.x, when.y, along);
-            const float2 slide = lerp(from.b, to.b, along);
-            // A read between rows is as wide as a disc of .8 px by itself; what is wider than that is the lines' part.
-            const float wide = sqrt(max(0.25 * known.c * known.c - 1.0 / 6.0, 0.0));
-            const uint lines = wide < 0.1 ? 1u : clamp(uint(ceil(3.4641 * wide)), 2u, 4u);
-            const float apart = lines > 1u ? wide * sqrt(12.0 / float(lines * lines - 1u) * (1.0 + slope * slope)) : 0.0;
-            float2 middle;
-            middle[x] = on; middle[y] = a[y] + way[y] * along;
-            [loop] for (uint line = 0; line < lines; ++line) {
-                float2 beside = 0.0;
-                beside[y] = (float(line) - 0.5 * float(lines - 1u)) * apart;
-                reads<shown>(its, set, tag, each, px, px + middle + beside, beside, w / float(lines), slide, t, known, unknown);
+        }
+        [loop] for (int n = 0; n <= to - from; n += step) {
+            const int u = b[x] >= a[x] ? from + n : to - n;
+            const float middle = a[y] + (clamp(float(u), min(a[x], b[x]), max(a[x], b[x])) - a[x]) * slope;
+            [loop] for (int v = int(ceil(middle - aside)); v <= int(floor(middle + aside)); ++v) {
+                const int2 d = x == 0u ? int2(u, v) : int2(v, u);
+                const int3 q = int3(clamp(int2(at + p->margin) + d, int2(0), int2(p->size) - 1), 0);
+                const uint2 sets = r->sets.Load(q);
+                const bool some = sets.x == set || sets.y == set;
+                if (!some && !each) continue;
+                const float4 discs = some ? r->discs.Load(q) : float4(0);
+                const bool near = sets.x == set && discs.z > kNone, far = sets.y == set && (discs.z < 0.996 || discs.x != discs.y || sets.x != sets.y);
+                float2 from_ = a, to_ = b;
+                if (each) {
+                    if (near && abs(discs.x) < kSoft) { around = smallOf(abs(discs.x)); known = discs.x; } else if (far && abs(discs.y) < kSoft) known = discs.y;
+                    if (bend) {
+                        if (sets.x == set) own = wayAt(uint2(q.xy), 0u);
+                        from_ = -onWay(own.xy, own.zw, 2.0 * when.x - 1.0); to_ = -onWay(own.xy, own.zw, 2.0 * when.y - 1.0);
+                    } else { from_ = from__.a + from__.b * known - px; to_ = to__.a + to__.b * known - px; }
+                    lies += covers(float2(d), around.x, from_, to_) / swept(length(to_ - from_), around);
+                }
+                for (uint e = 0; e < 2u; ++e) if (e == 0u ? near : far) {
+                    const float disc = e == 0u ? discs.x : discs.y;
+                    if (abs(disc) >= kSoft) continue;
+                    if (each && !bend && disc != known) { from_ = from__.a + from__.b * disc - px; to_ = to__.a + to__.b * disc - px; }
+                    const float2 small = smallOf(abs(disc));
+                    const float w = covers(float2(d), small.x, from_, to_) / (each ? swept(length(to_ - from_), small) : max(lerp(all.x, all.y, saturate((small.x - least) / max(most - least, 1e-3))), 1e-3));
+                    if (w <= 0.0) continue;
+                    float4 drawn = 0.0;
+                    if (shown) drawn = e == 0u ? r->near.Load(q + below()) : r->far.Load(q + below());
+                    float4 light = e == 0u ? r->near.Load(q) : r->far.Load(q);
+                    airBefore(e, q, light, drawn);
+                    its[layerOf(disc, e)].add(disc, light, e, w, drawn);
+                }
             }
-            if (others) {  // the nearest of it, where that is another thing
-                Track nearer = { first, float4(0) };
-                float none = 0.0;
-                reads<shown>(its, set, tag, true, px, px + middle + slide * (first - known.c), 0.0, w, slide, t, nearer, none, known.c, true);
-            }
-            gone = then;
         }
     }
-    const float by = 1.0 / max(1.0 - unknown, 0.25);
+    const float by = 1.0 / (each ? max(lies, 0.25 * float(parts)) : float(parts));
     for (uint k = 0; k < 2u * kDeep; ++k) { layers[k].light += its[k].light * float4(float3(lets), 1.0) * by; if (shown) layers[k].drawn += its[k].drawn * (lets * by); layers[k].more += its[k].more * by; layers[k].all += its[k].all * by; layers[k].empty += its[k].empty * by; }
 }
 void focus<let ways : bool, let shown : bool>(uint2 tile, uint thread, uint2 i) {
@@ -1876,7 +1862,7 @@ void focus<let ways : bool, let shown : bool>(uint2 tile, uint thread, uint2 i) 
                 }
                 if (before) continue;
             }
-            along<shown>(layers, at, come, its, nearest, farthest, 1.0 - min(pane.a, 1.0), (t.plain & kEdged) != 0u);
+            along<shown>(layers, at, come, its, nearest, farthest, 1.0 - min(pane.a, 1.0));
         }
     }
     // One surface may lie in two layers, and gives each what it has of the pixel: so they fill it side by side, the nearest first.

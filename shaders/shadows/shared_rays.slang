@@ -363,20 +363,6 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
 }
 #endif
 
-// Whether all that a tile shows is spread over discs as wide as this by the lens that the view is seen through. Each disc's mean then has a hundred
-// first rays and more, of all points of the lamp, and what one of them is off by isn't seen: a wide edge of a shadow is as even as with more of them.
-static const float kSoftEnough = 6.0;
-bool softHere(uint2 tile) {
-    const float2 lens = g.frame->lens;
-    if (lens.x <= 0.0) return false;
-    for (uint k = 0; k < 16u; ++k) {
-        const uint2 on = tile * 8u + 2u * uint2(k & 3u, k >> 2) + (k >> 2 & 1u);
-        if (any(on >= size())) continue;
-        const uint2 first = g.k.Load(int3(on, 0));
-        if (first.y >> 28 != 0u && abs(lens.x * (1.0 / asfloat(first.x) - lens.y)) < kSoftEnough) return false;
-    }
-    return true;
-}
 // 256 first rays about a tile say which lamps it needs more of.
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -397,7 +383,7 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         }
     // Two shares a thousandth apart are one that was rounded two ways.
     const bool3 needs = low != kNone && (high == kDiffer || high > low + 2u);
-    if (any(needs) && !softHere(id.xy)) list((marks & kSeenThrough) != 0u ? kNeedThrough : kNeed, id.xy, (needs.x ? 1u : 0u) | (needs.y ? 2u : 0u) | (needs.z ? 4u : 0u) | ((here & kSeenThrough) != 0u ? 8u : 0u));
+    if (any(needs)) list((marks & kSeenThrough) != 0u ? kNeedThrough : kNeed, id.xy, (needs.x ? 1u : 0u) | (needs.y ? 2u : 0u) | (needs.z ? 4u : 0u) | ((here & kSeenThrough) != 0u ? 8u : 0u));
 }
 
 #ifdef GLASS

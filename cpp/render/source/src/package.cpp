@@ -930,17 +930,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (std::ranges::none_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; })) casters.clear();
     }
     const bool clouds = registry_->kind(shadows::kLampSharesClouds) && shadows::clouds_cast(*description) && !preset.group(view3d::many_lamps(*description->scene3) ? shadows::kManyLampsClouds : shadows::kLampSharesClouds).empty();
-    std::array<float, 2> soft{};  // through the lens
-    if (roots.lens && !std::getenv("PLD_HARD"))  // trial
-      if (const auto discs = view3d::discs_of(description->view->steps[description->view->steps.size() / 2], settings.output_height)) soft = {float(discs->kr), float(discs->focus)};
     if (!casters.empty() || clouds)
-      roots.shares = [&, clouds, soft](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
+      roots.shares = [&, clouds](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
                                  const graph::TodayRoots::FirstView* first) {
         std::vector<graph::NodeRef> out;
         if (!casters.empty()) {
           const auto& in_way = add_casters(b);
           out = first ? shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, unclouded(first->shares), first->step, in_way, opacity)
-                      : shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity, soft);
+                      : shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
         }
         if (!clouds) return out;
         std::vector<graph::NodeRef> taken = shadows::add_clouds(b, *description, surfaces, out, step);
