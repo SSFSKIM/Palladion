@@ -79,68 +79,75 @@ struct Arrives : IArriving {
     ArrivesAt at;
     float2 beside[8];
     uint lacks;  // the lamps that `beside` is for
+    bool several;  // whether these two are the mean of what arrives along the surface
+    Round round;
+    float4 mirror;
     uint2 lamps() { return at.lamps(); }
     float2 share(uint lamp) { return lamp < 8u && (lacks >> lamp & 1u) != 0u ? beside[lamp] : at.share(lamp); }
-    Round around(Lit* lit, float up) { return at.around(lit, up); }
-    float4 mirrored(Lit* lit) { return at.mirrored(lit); }
+    Round around(Lit* lit, float up) {
+        if (!several) return at.around(lit, up);
+        Round o = round;
+        o.part = leantSky(o.part, o.about.z, up);
+        return o;
+    }
+    float4 mirrored(Lit* lit) { return several ? mirror : at.mirrored(lit); }
 };
 static const float kAlike = 0.97;  // a cosine
-Arrives arrivesAt(Known k, uint draw, float3 normal) {
+static const int kAlong = 8;       // px
+// `k`: the sample that edges_areas.slang has named. A pixel asks a lamp by a few rays, so what one sample tells of a shadow is a coarse number: over a wide
+// surface that is evened out, but one that is narrower than a pixel has few samples, and each would show along it as a dot or a step. It has the mean of
+// all those that lie along it, across or down the picture, the more the nearer they are and the more they lie as it does.
+Arrives arrivesAt(Known k, uint draw, float3 normal, bool narrow) {
     Lit* lit = litOf(SHADED);
     Lamp* lamps = (Lamp*)(lit->camera + 1);
-    Arrives o;
-    o.at.lit = lit, o.at.at = k.at, o.at.p = k.q, o.at.leans = true;  // of the light from all round as much as one that faces this way would have
-    if ((lit->kinds & kManyLit) != 0u) o.at.known = manyAt(lit->many, *lit->camera, k.q, k.at, surfacePoint(lit->camera, k.q, k.at));
-    o.lacks = 0u;
+    const uint many = min(lit->lamps, 8u);
     const float3 at = surfacePoint(lit->camera, k.q, k.at);
+    bool alone = !narrow && dot(k.at.normal, normal) > kAlike;
+    uint casts = 0u;
     float3 sum[8];
-    const float facing = dot(k.at.normal, normal), own = alike(facing);
+    Arrives o;
     for (uint j = 0; j < 8; ++j) {
         o.beside[j] = 1.0, sum[j] = 0.0;
-        if (j >= lit->lamps || !castsShares(lit, j)) continue;
-        const bool faces = facesLamp(lamps[j], at, k.at.normal);
-        if (faces && facing > kAlike) continue;
-        o.lacks |= 1u << j;
-        if (faces) sum[j] = float3(shareAt(lit, j, k.q, k.at), 1.0) * own;
+        if (j >= many || !castsShares(lit, j)) continue;
+        casts |= 1u << j;
+        alone = alone && facesLamp(lamps[j], at, k.at.normal);
     }
-    if (o.lacks == 0u) return o;
-    static const int2 kWays[8] = { int2(2, 0), int2(-2, 0), int2(0, 2), int2(0, -2), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
-    static const int kFar[4] = { 1, 2, 4, 8 };
-    for (uint i = 0; i < 32; ++i) {
-        const int2 q = k.q + kWays[i & 7u] * kFar[i >> 3u];
+    o.at.at = k.at, o.at.p = k.q, o.several = false, o.round = (Round)0, o.mirror = 0.0;
+    float all = 0.0, most = 0.0;
+    if (!alone) for (int i = -1; i < 12 * kAlong; ++i) {
+        const int far = i < 0 ? 0 : i / 12 + 1, way = i % 12, aside = way % 3 - 1, on = way % 6 < 3 ? far : -far;
+        const int2 q = i < 0 ? k.q : k.q + (way < 6 ? int2(on, aside) : int2(aside, on));
         if (any(q < 0) || any(q >= int2(pictureSize()))) continue;
-        const uint count = surfaceCount(lit->surfaces, q);
+        const float near = 1.0 - float(far * far) / float((kAlong + 1) * (kAlong + 1));
+        const uint count = i < 0 ? 1u : surfaceCount(lit->surfaces, q);
         for (uint n = 0; n < count; ++n) {
-            const Surface s = surfaceAt(lit->surfaces, q, n);
-            if (!s.lit || drawOf(SHADED, s.triangle) != draw) continue;
+            Surface s = k.at;
+            if (i >= 0) s = surfaceAt(lit->surfaces, q, n);
+            const float weight = near * alike(dot(s.normal, normal));
+            if (weight < 0.01 || !s.lit || drawOf(SHADED, s.triangle) != draw || abs(s.depth - k.at.depth) > 0.05 * k.at.depth) continue;
+            if (weight > most) most = weight, o.at.at = s, o.at.p = q;
+            const Round its = roundIn(lit->around, q, s, false, 0.0);
+            all += weight;
+            o.round.part += its.part * weight, o.round.opens.a += its.opens.a * weight, o.round.opens.b += its.opens.b * weight, o.round.about += its.about * weight;
+            o.mirror += mirrorIn(lit->mirror, q, s) * weight;
             const float3 there = surfacePoint(lit->camera, q, s);
-            const float weight = alike(dot(s.normal, normal)) / float(kFar[i >> 3u]);
-            for (uint j = 0; j < 8; ++j) {
-                if ((o.lacks >> j & 1u) == 0u || !facesLamp(lamps[j], there, s.normal)) continue;
-                sum[j] += float3(shareAt(lit, j, q, s), 1.0) * weight;
-            }
+            for (uint j = 0; j < many; ++j) if ((casts >> j & 1u) != 0u && facesLamp(lamps[j], there, s.normal)) sum[j] += float3(shareAt(lit, j, q, s), 1.0) * weight;
         }
     }
-    for (uint j = 0; j < 8; ++j) if (sum[j].z > 0.0) o.beside[j] = sum[j].xy / sum[j].z;
+    if (all > 0.0) {
+        o.several = true;
+        const float each = 1.0 / all;
+        o.round.part *= each, o.round.opens.a *= each, o.round.opens.b *= each, o.round.about = normalize(o.round.about), o.mirror *= each;
+        for (uint j = 0; j < many; ++j) if (sum[j].z > 0.0) o.beside[j] = sum[j].xy / sum[j].z;
+    }
+    o.lacks = alone ? 0u : casts;
+    o.at.lit = lit, o.at.leans = true;  // of the light from all round as much as one that faces this way would have
+    if ((lit->kinds & kManyLit) != 0u) o.at.known = manyAt(lit->many, *lit->camera, o.at.p, o.at.at, surfacePoint(lit->camera, o.at.p, o.at.at));
     return o;
 }
-// Where a surface is so narrow that none of the pixel's samples has it, the nearest one that does, of those a few pixels on along it, tells what arrives
-// there: each pixel would else take it of other neighbours, and a bevel be a row of dots.
-Known besideOf(Known k, uint draw, float3 normal) {
-    if (dot(k.at.normal, normal) > kAlike) return k;
-    Lit* lit = litOf(SHADED);
-    for (int far = 1; far <= 8; ++far) for (uint i = 0; i < 12; ++i) {
-        const int aside = int(i % 3u) - 1, on = i % 6u < 3u ? far : -far;
-        const int2 q = k.q + (i < 6u ? int2(on, aside) : int2(aside, on));
-        if (any(q < 0) || any(q >= int2(pictureSize()))) continue;
-        const uint count = surfaceCount(lit->surfaces, q);
-        for (uint n = 0; n < count; ++n) {
-            const Surface s = surfaceAt(lit->surfaces, q, n);
-            if (!s.lit || dot(s.normal, normal) <= kAlike || drawOf(SHADED, s.triangle) != draw || abs(s.depth - k.at.depth) > 0.05 * k.at.depth) continue;
-            k.q = q, k.at = s;
-            return k;
-        }
-    }
+// The nearest sample that lies as the surface does.
+Known nearestOf(Arrives a, Known k) {
+    k.q = a.at.p, k.at = a.at.at;
     return k;
 }
 float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
@@ -161,8 +168,8 @@ float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
 #else
 bool knownOf(inout Known k) { return true; }
 struct Arrives {};
-Known besideOf(Known k, uint draw, float3 normal) { return k; }
-Arrives arrivesAt(Known k, uint draw, float3 normal) { return {}; }
+Arrives arrivesAt(Known k, uint draw, float3 normal, bool narrow) { return {}; }
+Known nearestOf(Arrives a, Known k) { return k; }
 float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
     Look d = lookOf(t.chunk);
     d.meta.y = t.place.mirrored ? 1u : 0u;
@@ -218,8 +225,8 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const Piece named = pieceOf(it.id);
     float3 normal = named.normalAt(float2(p) + middleOf(places));
     if (named.t.front == named.place.mirrored) normal = -normal;
-    const Known from = besideOf(known, draw, normal);
-    const Arrives arriving = arrivesAt(from, draw, normal);
+    const Arrives arriving = arrivesAt(known, draw, normal, count2(places) < 40u);
+    const Known from = nearestOf(arriving, known);
     float3 sum = 0.0;
     float weighs = 0.0;
     uint nth = 0u;
