@@ -415,20 +415,19 @@ class Sea(SurfaceHandle):
                                 np.max([f["small_lost"][0] for f in told_asked], axis=0) if asked else np.zeros(8)]) * chop**2 / 2
             foam = (mixed([b[0] for b in begins]), mixed([b[1] for b in begins]), 5.0, mixed([float(np.clip(.1 * math.sqrt(p), .12, 1.6)) for p in peaks]))
             adrift, fold = tuple(v * X.time() for v in self._current), [*spare[:3], spare[4]]
+            folded = dict(squeeze_lost=[tuple(map(float, r)) for r in squeeze.T], foam=foam, clock=(t - moment * every, every), adrift=adrift, **lay)
             cover = ShaderTexture(SHADERS, "Cover", size=COVER, past=past, even=ShaderSampler(), values=dict(
-                turns=[(math.cos(k[1]), math.sin(k[1])) for k in fold], lengths=tuple(k[0] for k in fold), squeeze_lost=[tuple(map(float, r)) for r in squeeze.T],
-                foam=foam, clock=(t - moment * every, every), adrift=adrift, **lay))
-            self._look = look = ShaderMaterial(SHADERS, "Water" if given is None else "PaintedWater", smooth=ShaderSampler(wrap="repeat"), cover=cover, lace=story.once("lace", lambda: ShaderTexture(
+                turns=[(math.cos(k[1]), math.sin(k[1])) for k in fold], lengths=tuple(k[0] for k in fold), **folded))
+            self._look = look = ShaderMaterial(SHADERS, "Water" if given is None else "PaintedWater", smooth=ShaderSampler(wrap="repeat"), cover=cover, past=past, lace=story.once("lace", lambda: ShaderTexture(
                 SHADERS, "Lace", size=(2048, 2048), cells=8)), values=dict(
                 **{f"{name}{i}": fields[i if i < len(fields) else 0][j] for i in range(5) for j, name in enumerate(("moved", "slopes"))},
                 turns=[(math.cos(k[1]), math.sin(k[1])) for k in spare], lengths=[k[0] for k in spare],
                 slope_lost=[tuple(map(float, r)) for r in lost.reshape(-1, 4)],
-                adrift=adrift,
                 rain=(self._rain, X.time()), **self._bed(),
                 under=mixed(slopes), body=tuple(self.node.read("base_color", k) for k in range(3)), through="#2f8f86", sun=sun[0], sun_light=sun[1], top=top,
-                foam=foam, wind=(mixed([math.cos(a) for a in ways]), mixed([math.sin(a) for a in ways])),
+                wind=(mixed([math.cos(a) for a in ways]), mixed([math.sin(a) for a in ways])),
                 streaks=mixed([float(np.clip((s.speed - 9) / 11, 0, 1)) * min(s.foam, 1.0) for s in states]), shaped=self._shape_by is not None,
-                cells=(1.0 / nu, 1.0 / nv), **_inks(given), **lay))
+                cells=(1.0 / nu, 1.0 / nv), **_inks(given), **folded))
         self.__dict__["report"] = (f"peak {np.round(peaks, 1)} m, tiles {np.round([k[0] for k in kinds], 2)}, top {top:.2f} m, every {every:.2f} s, "
                                    f"fold {np.round(begins, 3).tolist()}")
         return trace(surface, 2), (self.node.shader if given is not None and not isinstance(given, PaintedMaterial) else look.node)
