@@ -196,8 +196,8 @@ float3 layersLight<let KINDS : uint>(Over o, Scattering s, Lamp lamp, PixelOn pi
         } else if (isLamp<KINDS>(lamp, kLampSphere)) {
             BallSeen ball;
             float3 w;
-            float held;
-            if (seesBall(s, lamp, pixel, ball)) one.mirrored = o.fibres.reflected * lobeOverBall(o.fibres, ball, 1.0, w, held), one.light = ball.light, one.cosine = 1.0;
+            float fills;
+            if (seesBall(s, lamp, pixel, ball)) one.mirrored = o.fibres.reflected * lobeOverBall(o.fibres, ball, 1.0, w, fills), one.light = ball.light, one.cosine = 1.0;
         }
         light += one.mirroredPart() * ((lamp.flags & kLampLessMirrored) != 0u ? lamp.less : 1.0);
     }

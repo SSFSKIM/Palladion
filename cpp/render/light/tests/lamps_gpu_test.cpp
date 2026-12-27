@@ -755,8 +755,8 @@ TEST_F(LampsGpu, ABallIsTheSumOverWhatIsSeenOfIt) {
   std::printf("[lamps] %zu balls of any size: matte rms %.5f, most %.5f; mirrored rms %.4f, most %.4f of what the lobe mirrors of light from all sides\n", cases.size(), matte.rms(), matte.most, mirrored.rms(), mirrored.most);
   EXPECT_LT(matte.most, 6e-4);
   // At nv = .2 under a rough surface the fitted lobe is off by as much, of a rectangle too.
-  EXPECT_LT(mirrored.rms(), .022);
-  EXPECT_LT(mirrored.most, .09);
+  EXPECT_LT(mirrored.rms(), .014);
+  EXPECT_LT(mirrored.most, .06);
 }
 
 // Its cone: whole inside, nothing past the rim, half way there by the cosine; every way without one, straight behind it too.

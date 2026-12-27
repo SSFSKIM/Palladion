@@ -709,9 +709,11 @@ bool seesBall(Scattering s, Lamp lamp, PixelOn pixel, out BallSeen b) {
     b.light = lamp.light * (one2 * lets);
     return true;
 }
-// How much of a ball's light a lobe that is a cosine's, moved by a matrix, holds, times `part`: exact for the lobe.
+// How much of a ball's light a lobe that is a cosine's, moved by a matrix, holds, times `part`: exact for the lobe. `fills`: the share
+// of the lobe that the whole ball would fill, were there no horizon: one that the horizon cuts is still seen under many ways, whose
+// Fresnel shares are far apart (lobeFresnel).
 [ForceInline]
-float lobeOverBall(Lobe lobe, BallSeen ball, float part, out float3 w, out float held) {
+float lobeOverBall(Lobe lobe, BallSeen ball, float part, out float3 w, out float fills) {
     const float3 l = ball.way;
     const float3 a = normalize(abs(l.x) < 0.7 ? float3(0.0, l.z, -l.y) : float3(-l.z, 0.0, l.x)), b = cross(l, a);
     const float3 p = float3(dot(lobe.row0, l), dot(lobe.row1, l), dot(lobe.row2, l)) * ball.cosine;
@@ -721,8 +723,8 @@ float lobeOverBall(Lobe lobe, BallSeen ball, float part, out float3 w, out float
     const float length1 = rsqrt(max(dot(e.w, e.w), 1e-30));
     // As a vector it is that of a ball so large and so high over the lobe's floor, which cuts it alike.
     const float flux = clamp(e.size * abs(e.away) * sqrt(e.scale) * length1 / e.mu, 1e-8, 0.9999);
-    w = e.w, held = flux * ballCosine(e.w.z * length1, flux);
-    return held * part / (kLampPi * ball.s2);
+    w = e.w, fills = flux;
+    return flux * ballCosine(e.w.z * length1, flux) * part / (kLampPi * ball.s2);
 }
 
 // An evenly bright ball. `intensity`: what a surface at one metre that faces it gets.
@@ -752,9 +754,9 @@ LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
     }
     if (wide > 0.0) {
         float3 w;
-        float held;
-        const float over = lobeOverBall(lobe, ball, wide, w, held);
-        o.mirrored += lobeFresnel(s, lobe, w, held) * lobe.bounces * over;
+        float fills;
+        const float over = lobeOverBall(lobe, ball, wide, w, fills);
+        o.mirrored += lobeFresnel(s, lobe, w, fills) * lobe.bounces * over;
     }
     return o;
 }
