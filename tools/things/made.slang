@@ -112,7 +112,7 @@ struct Ground : IPaintedSurface {
         MaterialPoint r = at;
         r.uv = float2(0.5 + q.x / p.wide, 0.02 + max(p.wall - q.y, 0.0) / (p.wide * 0.5625));
         r.uvX = qx / p.wide; r.uvY = qy / p.wide;
-        const float3 beyond = p.plain.x > 0.0 ? p.plain * 0.25 : 0.8 * r.sample(p.room, p.s).xyz;
+        const float3 beyond = p.plain.x > 0.0 ? p.plain * 0.06 : 0.8 * r.sample(p.room, p.s).xyz;
         const float t = smoothstep(p.ends, p.wall * 0.92, q.y);
         float3 sum = c * (light.around + light.rest);
         [ForceUnroll] for (int k = 0; k < 3; ++k) {
@@ -122,6 +122,6 @@ struct Ground : IPaintedSurface {
             const float g = 1.0 - saturate(dot(h, at.toEye)), g2 = g * g, f = 0.04 + 0.96 * g2 * g2 * g;
             sum += l.light * l.arrives.value * face * (c + a * a / (d * d) * f * 0.25 / max(face * 0.5 + 0.5 * saturate(dot(at.normal, at.toEye)), 0.05));
         }
-        return asLight(lerp(sum, beyond, t));
+        return asLight(lerp(sum, 3.14159 * beyond, t));  // what glows by itself is told as a white surface's light is
     }
 };

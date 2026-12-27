@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "gen-things")]
 import onto  # noqa: E402
 from comfy import ROOT, Comfy, Graph  # noqa: E402
-from glbs import normals_of, read, smoothed  # noqa: E402
+from glbs import normals_of, one_piece, read, round_eyes, smoothed  # noqa: E402
 
 EVEN = "Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."
 HOLD = "exactly the same position, outline, pose, size and framing: nothing moves, nothing is added"
@@ -102,7 +102,9 @@ class Thing:
         v = g["bufferViews"][a["bufferView"]]
         uv = np.frombuffer(body, np.float32, a["count"] * 2, v.get("byteOffset", 0) + a.get("byteOffset", 0)).reshape(-1, 2).astype(float)
         P = np.stack([P[:, 0], -P[:, 2], P[:, 1]], 1)
-        P = (P - [(P[:, 0].max() + P[:, 0].min()) / 2, (P[:, 1].max() + P[:, 1].min()) / 2, P[:, 2].min()]) / np.ptp(P[:, 2])
+        F = one_piece(P, F)
+        Q = P[np.unique(F)]
+        P = (P - [(Q[:, 0].max() + Q[:, 0].min()) / 2, (Q[:, 1].max() + Q[:, 1].min()) / 2, Q[:, 2].min()]) / np.ptp(Q[:, 2])
         _, first, back = np.unique(np.round(P * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
         back = back.reshape(-1)
         whole = back[F]
@@ -441,7 +443,7 @@ def unslipped(all_, step=12, some=4000, most=16):
     return out
 
 
-def relief(texture, points, faces, uv, deep=.0022, broad=.006):
+def relief(texture, points, faces, uv, deep=.0045, broad=.006):
     """The fine relief that the paint tells of, as a normal map: what is darker than round about lies deeper, a pit, the gap between two barbs. Lengths are shares of the height."""
     from scipy.ndimage import binary_erosion
     from scipy.ndimage import gaussian_filter as g
@@ -457,6 +459,17 @@ def relief(texture, points, faces, uv, deep=.0022, broad=.006):
     x, y = (np.where(inner & np.roll(on, 1, k) & np.roll(on, -1, k), (np.roll(fine, -1, k) - np.roll(fine, 1, k)) / 2, 0) for k in (1, 0))
     n = np.stack([-x, y, np.ones_like(x)], -1)  # y upwards in the picture
     return picture((n / np.linalg.norm(n, axis=-1, keepdims=True) * .5 + .5) * 255 + .5)
+
+
+def balls(folder):
+    """The eyes as balls, where the words of a part say "eye"."""
+    words = json.loads((folder / "parts.json").read_text())
+    for k, w in enumerate(words):
+        if "eye" in w and (folder / f"part-{k}.png").exists():
+            d = dict(np.load(folder / "thing.npz"))
+            much = onto.sampled(np.asarray(Image.open(folder / f"part-{k}.png").convert("L"), np.float32) / 255, *d["uv"].T)[:, 0]
+            d["points"], d["normals"] = round_eyes(d["points"], d["faces"], much)
+            np.savez(folder / "thing.npz", **d)
 
 
 def bare(folder, apart, size=4096):
@@ -480,6 +493,7 @@ def bare(folder, apart, size=4096):
         layers.add(camera, colours.clip(0, 255), there, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there), over=p["over"])
     texture, sure = layers.texture(np.asarray(Image.open(folder / "first.png")).astype(np.float32))
     picture(texture).save(folder / "texture.png"), picture(sure * 255).save(folder / "sure.png"), relief(texture, points, faces, uv).save(folder / "relief.png")
+    balls(folder)
     print(f"{folder.name} {time.time() - t0:4.0f} s  the light taken out", flush=True)
 
 

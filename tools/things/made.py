@@ -9,6 +9,7 @@ import numpy as np
 import palladion as P
 
 
+GLOSS = {"polished": .09, "wet": .2, "satin": .3, "waxy": .36, "dull": .62}  # an author's word, a roughness
 SHINES = {"eyes": .06, "nose": .35, "claws": .35}
 
 
@@ -47,8 +48,10 @@ def steeper(n, much):
     return n / np.linalg.norm(n, axis=-1, keepdims=True) * .5 + .5
 
 
-def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=.62, shine=None, relief=1.0, inside=None, lamps=(), gloss=1.0, colour="texture.png", high=1080, **surface):
+def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=None, shine=None, relief=1.0, inside=None, lamps=(), gloss=1.0, colour="texture.png", high=1080, **surface):
     name, folder = folder, Path(__file__).parent / folder
+    words = json.loads((folder / "words.json").read_text()) if (folder / "words.json").exists() else {}
+    rough = GLOSS[words.get("gloss", "dull")] if rough is None else rough
     d = np.load(folder / "thing.npz")
     uv = np.stack([d["uv"][:, 0], 1 - d["uv"][:, 1]], 1)
     look, parts = dict(roughness=rough), list(json.loads((folder / "parts.json").read_text())) if (folder / "parts.json").exists() else []
@@ -67,8 +70,9 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
         look["normal"] = P.ImagePaint(pixels(f"{name}/relief.png") if relief == 1 else (255 * steeper(pixels(f"{name}/relief.png") / 127.5 - 1, relief) + .5).astype(np.uint8))
     form = d if c is None else c  # the form under a coat is calmer
     skin = P.Mesh(form["points"] * height, d["faces"], normals=form["normals"], uvs=uv, **look | surface)
+    down = height * float(form["points"][np.unique(d["faces"])][:, 2].min())  # it stands on its lowest point
     if c is None:
-        return P.Group(skin)
+        return P.Group(skin).shift((0, 0, -down))
     if "along" in c.files:
         many = min(len(c["size"]), int(len(c["size"]) * min(1.0, float(np.median(c["size"])) * seen * high / 6)))  # one of six pixels at least
         points, faces = leaf()
@@ -78,7 +82,7 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
         rows = P.Rows(place=c["place"][:many] * height, turn=c["turn"][:many], size=c["size"][:many] * height,
                       **{f"{n}{i}": up(c[v][:many, i], v, i) for n, v, w in (("u", "uv", 2), ("v", "along", 2), ("w", "across", 2), ("n", "skin", 3)) for i in range(w)})
         print(f"{folder.name}: {many} leaves")
-        return P.Group(skin, P.Copies(wear, rows))
+        return P.Group(skin, P.Copies(wear, rows)).shift((0, 0, -down))
     own = 2 * thick * seen * high  # pixels
     wider = max(1.0, .7 / own)
     many = int(len(c["size"]) / wider)
@@ -94,4 +98,4 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
         rows = P.Rows(place=c["place"][one] * height, turn=c["turn"][one], size=c["size"][one] * height,
                       **{f"{n}{i}": c[v][one, i] if n == "n" else c[v][one, i] ** deep for n, v in (("a", "root"), ("b", "tip"), ("n", "skin")) for i in range(3)})
         coats.append(P.Copies(hair, rows))
-    return P.Group(skin, *coats)
+    return P.Group(skin, *coats).shift((0, 0, -down))

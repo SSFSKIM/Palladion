@@ -7,6 +7,8 @@ coat = "whiskered fur"
 
 [artichoke]
 is = "a whole boiled artichoke standing upright on its base, its overlapping bracts olive-green fading to bronze at the tips, their waxy surface glossy and faintly speckled, the stem cut flat"
+gloss = "waxy"
 
 [agate]
 is = "a polished agate egg lying on its flat side, its concentric bands of cream, rust and smoky grey curving through a glassy, lightly translucent surface that catches a soft highlight"
+gloss = "polished"

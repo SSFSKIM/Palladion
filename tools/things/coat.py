@@ -157,7 +157,7 @@ def coat(folder, many=300000, long=LONG, short=SHORT, seed=1, tuft=.2, calm=.045
         kept = np.clip(1.5 - 3 * onto.sampled(bare, *uv[first].T)[:, 0], 0, 1)
         for p in parts.values():
             if p:  # the parts named are few, and small: the eyes, the nose
-                kept *= np.clip(np.linalg.norm(one - p, axis=1) / (.12 * scale) - .35, 0, 1)
+                kept *= np.clip(np.linalg.norm(one - p, axis=1) / (.2 * scale) - .35, 0, 1)
         eyes = onto.sampled(pic("part-0.png", "L"), *uv[first].T)[:, 0] > .5 if (folder / "part-0.png").exists() else np.zeros(len(one), bool)
         if eyes.any():
             kept *= np.clip(cKDTree(one[eyes]).query(one, workers=4)[0] / (.05 * scale) - .3, 0, 1)

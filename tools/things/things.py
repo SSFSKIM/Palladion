@@ -7,6 +7,7 @@
     looks = "with long black-tipped ears"           more of what is to be seen, if you like
     coat = "fur"                                    or "whiskered fur", "scales"; without it the skin is bare
     kind = "animal"                                 or "thing"
+    gloss = "waxy"                                  or "polished", "wet", "satin"; without it dull
     parts = ["the red fruit", "the green leaves"]   what of it shines or lets light through in its own way, two at most
     seed = 1                                        another one of the same words
 
@@ -89,7 +90,8 @@ def main():
                 p.nose(SHEET_OF)
             p.done()
     for n in names:
-        folder, w = HERE / "made" / n, who[n]
+        folder, w = made(n), who[n]
+        (folder / "words.json").write_text(json.dumps(w))
         if n in todo or not (folder / "texture.png").exists() or not list(folder.glob("*-skin.png")):
             from apart import Apart
             bare(folder, Apart)

@@ -21,26 +21,27 @@ lie = float(E("DEEP", ".02"))  # it presses into the table by this much of its h
 s = max(wide, 1.2)
 
 
-def lamp(where, size, colour, lux, shadows=True):  # a P.Lamp, once the engine at hand has it
+def lamp(where, size, colour, lux, shadows=True):  # a P.Lamp, once the engine at hand has it; the one without shadows is what the room throws back, and no eye mirrors it
     one = Light(kind="rectangle", size=size, casts_shadows=shadows)
+    one.specular = float(shadows)
     one.translation, one.color = tuple(look[k] + s * where[k] for k in range(3)), colour
     return P.Mobject(one.aim(look, illuminance=lux))
 
 
 window = lamp((-1.9, -.9, 1.3), (float(E("WINDOW", "1")) * s, 1.3 * s * float(E("WINDOW", "1"))), "#e9f0ff", float(E("KEY", "7")))
 edge = lamp((1.5, 1.9, 1.0), (.5 * s, .9 * s), "#ffd9ad", float(E("EDGE", "5")))
-room = lamp((1.6, -2.4, .7), (3 * s, 2 * s), "#ffe9d2", float(E("ROOMLIGHT", "1.3")), False)
+room = lamp((1.6, -2.4, .7), (3 * s, 2 * s), "#ffe9d2", float(E("ROOMLIGHT", ".8")), False)
 LAMPS = [window, edge, room]
 # There is no lens for solids yet: the ground goes out of focus by its own shader, and the room behind is a soft photograph, as wide as the film sees and half as much again.
 behind, plain = 4.0, tuple(float(v) for v in E("PLAIN", "0,0,0").split(","))
 sees, back = (far + behind) * np.tan(fov / 2) * 16 / 9 * 2 * 1.5, (float(E("SIDE", "20")) + float(E("ORBIT", "14")) / 2 * bool(E("SECONDS"))) * D
-ground = P.ShaderMaterial("made.slang", "Ground", wood="made/wood.png", room="made/room.png", size=float(E("BOARD", "2.2")), gain=float(E("GAIN", "1.7")), dye=float(E("DYE", ".45")), way=(np.cos(back), np.sin(back)), focus=far, soft=float(E("SOFT", ".12")),
+ground = P.ShaderMaterial("made.slang", "Ground", wood="made/wood.png", room="made/room.png", size=float(E("BOARD", "2.2")), gain=float(E("GAIN", "1.3")), dye=float(E("DYE", ".3")), way=(np.cos(back), np.sin(back)), focus=far, soft=float(E("SOFT", ".12")),
                           ends=.7, wall=behind, wide=sees, rough=.42, plain=plain, lamps=LAMPS)
 table = P.Box(3 * sees, 2 * behind, .1, material=ground).move_to((0, 0, -.05 + lie * H)).rotate(back, axis=P.OUT, about_point=P.ORIGIN)
-wall = P.Box(sees, .05, sees * 9 / 16, color=P.BLACK, roughness=1, emission=tuple(.25 * v for v in plain) if plain[0] else P.ImagePaint("made/room.png", strength=float(E("ROOM", ".8"))))
+wall = P.Box(sees, .05, sees * 9 / 16, color=P.BLACK, roughness=1, emission=tuple(1.055 * (.06 * v) ** (1 / 2.4) - .055 for v in plain) if plain[0] else P.ImagePaint("made/room.png", strength=float(E("ROOM", ".8"))))
 wall.move_to((0, behind, sees * 9 / 32 * .96)).rotate(back, axis=P.OUT, about_point=P.ORIGIN)
-it = thing(f"made/{N}", height=H, seen=16 / 9 / wide, coat=E("COAT", "1") == "1", thick=float(E("THICK", ".0004")), rough=float(E("ROUGH", ".62")), relief=float(E("RELIEF", "1")), deep=float(E("DEEPER", "1.25")), lamps=LAMPS if E("INSIDE") or E("GLOSS") else (), gloss=float(E("GLOSS", "1")), inside=[float(v) for v in E("INSIDE").split(",")] if E("INSIDE") else None, shine=json.loads(E("SHINE", "{}"))).rotate(float(E("TURN", "0")) * D, axis=P.OUT, about_point=P.ORIGIN)
-scene.add(table, wall, *([] if E("EMPTY") else [it]), window, edge, room, P.Mobject(Light(kind="fill", color=E("FILL", "#20242c"))))
+it = thing(f"made/{N}", height=H, seen=16 / 9 / wide, coat=E("COAT", "1") == "1", thick=float(E("THICK", ".0004")), rough=float(E("ROUGH")) if E("ROUGH") else None, relief=float(E("RELIEF", "1")), deep=float(E("DEEPER", "1.12")), lamps=LAMPS if E("INSIDE") or E("GLOSS") else (), gloss=float(E("GLOSS", "1")), inside=[float(v) for v in E("INSIDE").split(",")] if E("INSIDE") else None, shine=json.loads(E("SHINE", "{}"))).rotate(float(E("TURN", "0")) * D, axis=P.OUT, about_point=P.ORIGIN)
+scene.add(table, wall, *([] if E("EMPTY") else [it]), window, edge, room, P.Mobject(Light(kind="fill", color=E("FILL", "#14161b"))))
 scene.camera.set(bloom=.6, grain=.6)
 if E("SHOTS"):  # where the film looks from, in the thing's own space: for the second painting (`repaint.py --shots`)
     out, a, orbit = [], -float(E("TURN", "0")) * D, float(E("ORBIT", "14")) if E("SECONDS") else 0
