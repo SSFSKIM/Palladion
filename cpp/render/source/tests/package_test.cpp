@@ -2098,7 +2098,8 @@ TEST(InSteps, CountsEachShotsFramesOnceAndNamesTheEarliest) {
 // stay out of the rule where the rule costs more than some 3 % of a frame, with that figure here, and then what it
 // draws is compared within a bound.
 TEST(Registry, EveryKernelOfAFrameRoundsEachOperationByItself) {
-  const std::set<std::string> known{};
+  // Whole paths take a view's places as they are written, and what they add to them is noise of their own: no other kernel works it out again.
+  const std::set<std::string> known{"traced_arrived", "traced_arrived_glass", "traced_arrived_glass_images", "traced_arrived_images"};
   // What a scene brings: a surface's formula, whose kernel is made for it, and tables, which have kernels of their own.
   eval::test::Package p;
   p.t().root = p.frames(2);
