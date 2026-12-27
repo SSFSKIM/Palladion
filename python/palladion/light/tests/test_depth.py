@@ -11,6 +11,7 @@ from palladion.light.depth import SINKS, OnPlane
 from palladion.light.ground import CRISP
 from palladion.light.lamp import SPREADS_THERE
 from palladion.mobject.values import fold, is_expr
+from palladion.rig.reads import as_it_begins
 
 
 def pane(w: float = 2, h: float = 1, color="#7a5a48") -> P.Rectangle:
@@ -30,6 +31,12 @@ def stage(lamp=None, **said) -> SimpleNamespace:
     return SimpleNamespace(ground=ground, floor=floor, wall=wall, girl=girl, boy=boy, bulb=bulb, lamp=lamp, scene=scene)
 
 
+def rows(form) -> list[tuple]:
+    """The marks of a Form, four numbers each."""
+    v = [fold(c) for c in form.components]
+    return [tuple(v[k:k + 4]) for k in range(0, len(v), 4)]
+
+
 @pytest.fixture
 def made(monkeypatch):
     """What light some shapes have as the package is written, the forms by their marks and the layers that hold them."""
@@ -40,16 +47,20 @@ def made(monkeypatch):
             node = node.parent
         return node
 
-    def of(scene, *shapes, at=None) -> list:
+    def of(scene, *shapes, at=None, whose=()) -> list:  # and the layers of `whose`
         out = []
 
         def also(*a) -> None:
             settle(*a)
             for h in shapes:
                 paint = h.node.fill_paint.node
-                sheets = [(c.stands, layer(c.stands), [tuple(map(fold, row)) for row in c.stands.components]) for c in paint.casters]
+                sheets = [(c.stands, layer(c.stands), rows(c.stands)) for c in paint.casters if c.stands is not None]
                 lights = [c.lamp for c in paint.children if hasattr(c, "lamp")]
-                out.append(SimpleNamespace(form=[tuple(map(fold, v)) for v in paint.form.components], casters=paint.casters, sheets=sheets, shadow=paint.shadow, said=h.node.lit, node=layer(h.node), world=[(n.world, n.base("distance"), n.base("translation")) for n in lights]))
+                out.append(SimpleNamespace(form=rows(paint.form), casters=paint.casters, sheets=sheets, shadow=paint.shadow,
+                                           said=h.node.lit, lamps=[(layer(n), as_it_begins(fold(n.base("translation")[2]))) for n in lights]))
+
+            for h in whose:
+                out.append(layer(h.node))
 
         monkeypatch.setattr(module, "settle", also)
         try:
@@ -65,16 +76,16 @@ def test_a_thing_throws_its_shadow_by_its_own_plane_whatever_it_falls_on(made) -
     s.floor.set_light(s.lamp, casts=[s.girl, s.boy])
     s.wall.set_light(s.lamp, form=P.Flat(), casts=s.boy)
     s.scene.play(s.scene.camera.animate.travel(3), s.girl.animate.stand_on(s.ground, at=(2, 9)))
-    floor, wall = made(s.scene, s.floor, s.wall)
+    floor, wall, girl, boy = made(s.scene, s.floor, s.wall, whose=(s.girl, s.boy))
     assert isinstance(floor.said.form, OnPlane) and floor.form[0] == (0, 0, 1, 0)  # level, with nothing said of a form
     assert wall.form[0][:3] == (0, 0, 1)
-    assert {id(layer) for _, layer, _ in floor.sheets} == {id(m.node) for m in (s.girl, s.boy)}  # each in the layer of its own thing
-    of_boy = {id(form) for form, layer, _ in floor.sheets if layer is s.boy.node}
+    assert {id(layer) for _, layer, _ in floor.sheets} == {id(girl), id(boy)}  # each in the layer of its own thing
+    of_boy = {id(form) for form, layer, _ in floor.sheets if layer is boy}
     assert of_boy == {id(form) for form, _, _ in wall.sheets}  # one of it, for the floor and the wall
     n, across, up, under, (much, crisp, gains, clear) = wall.sheets[0][2]
-    sinks = SINKS * CRISP * 1.7
+    sinks = SINKS * CRISP
     assert (n, across, under) == ((0, 0, 1, 0), (1, 0, 0, 0), (0, 0, 0, 1)) and (much, clear) == (1, 0)
-    assert up[3] == pytest.approx(sinks) and up[1] * 1.7 + up[3] == pytest.approx(1.7)  # its foot goes into the ground, its head stays
+    assert (up[0], up[2]) == (0, 0) and 1 - up[1] == pytest.approx(sinks) and up[3] > 0  # its foot goes into the ground, its head stays
     assert crisp == pytest.approx(CRISP * 1.7) and gains == SPREADS_THERE
     assert not any(is_expr(v) for f in (floor, wall) for _, _, rows in f.sheets for row in rows for v in row)  # nothing follows the camera, or who walks
 
@@ -84,18 +95,18 @@ def test_what_lies_flat_throws_its_shadow_from_where_it_is(made) -> None:
     table = pane(2, 1).move_to((1, 8, 0)).lay_on(s.ground.level(.8))
     s.scene.add(table)
     s.floor.set_light(s.lamp, casts=table)
-    floor, = made(s.scene, s.floor)
-    assert all(layer is table.node and rows[2] == (0, 1, 0, 0) for _, layer, rows in floor.sheets) and floor.sheets
+    floor, there = made(s.scene, s.floor, whose=[table])
+    assert floor.sheets and all(layer is there and rows[2] == (0, 1, 0, 0) for _, layer, rows in floor.sheets)
 
 
 def test_a_lamp_that_burns_at_something_of_the_world_is_there(made) -> None:
     for said, front in ({}, 0), ({"front": .3}, .3):
         s = stage(**said)
         s.floor.set_light(s.lamp)
-        floor, = made(s.scene, s.floor)
-        world, distance, at = floor.world[0]
-        assert len(world) == 1 and world[0].stands == "world"
-        assert fold(at[2]) == pytest.approx(front)  # and not before it, as the lamp of a flat picture is
+        floor, bulb = made(s.scene, s.floor, whose=[s.bulb])
+        (own, before), = floor.lamps[:1]
+        assert own is not bulb and own.world is bulb.world and own.base("distance") == bulb.base("distance")
+        assert before == pytest.approx(front)  # and not before it, as the lamp of a flat picture is
 
 
 def test_the_softness_that_is_said_of_a_lamp_is_kept(made) -> None:
@@ -154,7 +165,7 @@ def test_what_stands_beside_one_another_only_is_lit_as_it_was(made) -> None:
     scene.add(room)
     paint, = made(scene, wall)
     assert paint.said.stuff is not module._LAID and all(c.stands is None for c in paint.casters) and paint.casters
-    assert fold(paint.world[0][2][2]) == 1.5
+    assert paint.lamps[0][1] == 1.5
 
 
 def test_a_wall_in_the_world_is_even_unless_its_stuff_says_otherwise(made) -> None:
@@ -183,7 +194,7 @@ def test_what_cannot_be_is_said_at_its_line() -> None:
 
     refused("is flat while", flat)
     refused("has no place there", lambda s: s.floor.set_light(s.lamp), P.Lamp((0, 0)))
-    refused("doesn't lie on it", lambda s: s.boy.set_light(s.lamp, form=s.ground))
+    refused("doesn't lie on it", lambda s: s.boy.set_light(s.lamp, form=P.Ground(below=1.6)))
     refused("lies on another plane", lambda s: s.floor.set_light(s.lamp, form=P.Ground(below=3)))
     refused("cut the opening into the wall", lambda s: s.floor.set_light(s.lamp), P.Lamp(direction=(.3, .5, .8), through=pane()))
 

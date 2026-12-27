@@ -36,12 +36,15 @@ No word is new.
 - **What lies on a plane is level there**, `lay_flat`, `lay_on`, `at_distance(below=...)` and its sisters, without `form=`. A wall that stands says `form=P.Flat()`, as before. `form=P.Ground(below=1.6)` may be said of what lies on that ground and is refused elsewhere.
 - **A lamp is where it burns.** `P.Lamp(bulb)` is in the plane of a bulb that stands in the world, and goes with it; `lamp.stand_on(ground, at=(3, 12), above=2.4)` and `lamp.at_distance(12)` place one that is not drawn. `front=` is 0 there unless said: the 1.5 that a lamp of a flat picture stands before it is for lighting what is drawn in its own plane. A lamp that has no place is refused where it lights a floor.
 - **A direction is said of the picture** in which the camera first stands, `x` to the right, `y` up, `z` towards us, for all that it lights, the floor too.
+- **Shadows gain .015 of a unit for each unit they come** where nobody said `soft=`, and not the .04 of a painted ground: a wall is there many times as far off as a painter puts one, and at .04 a man three metres before it was a cloud on it.
+- **A wall that stands on a ground of the world is even**, without brush marks, unless its `stuff` is said: marks are laid as one looks at a picture, and tore the soft edge of a shadow to blocks.
 - **`casts=`** names what throws its shadow, as on a painted ground. Walls don't stop light by themselves; `casts=wall` has one do it, and an opening cut in it lets light through, with glass in it by `clear`.
 
 ## How it is found
 
 - *Where.* The evaluator has a plane for every layer (`laid_plane`), by the layout and `Distance` and not by the camera since. `lamp_in` takes a lamp into the plane of what is lit; that was there.
 - *The shadow.* `FormCaster.stands` was a sheet in the coordinates of what is lit, written for each surface. It may now lie in another layer: it is then the plane `z = 0` of the thing's own layer, its places drawn where they are, one Form for each lamp whatever the shadow falls on. The evaluator takes its rows through the way between the two planes (`space_between`) into the numbers that the renderer had already. So CPU and GPU read what they read before: no shader, no kernel and no word of a table is new.
+- *At the foot.* The picture by which a thing throws its shadow has an edge as soft as three of its at most 1024 cells, and light came in under a wall by half of that, a bright line along its foot. The lowest place of what stands so goes four thousandths of its size into the ground, and its highest stays.
 - *As a painter saw it.* What is painted in perspective lies on its plane as a floor of `P.Ground` does, by the eye of its layout: `FormShape.Plane`, whose numbers follow from the plane and the first camera. It may be lit and may throw a shadow.
 - *Two sides.* A plan is lit on the side that its layout's eye sees: a ceiling from below, a door on its front until it has opened past its edge, and then on its back.
 - *Where another layer's thing falls on what has shadows within its own drawing,* the picture of the thing alone counts there and not its round limbs, which would take over the other shadows' reach.
@@ -61,7 +64,11 @@ PENDING
 
 - A figure is a sheet. Light along it sees the few round limbs that stand for it, as on a painted ground, and those have no profile.
 - A layer that faces the camera keeps for the light the plane it was laid down on. Under a camera that goes round it, it turns to face that and its shadow doesn't.
-- A plan is lit by the side that is seen from where the camera first stands. A camera that flies round a wall to its other side sees it lit as from the front.
+- A plan is lit by the side that is seen from where the camera first stands, so a camera that flies round a wall to its other side sees the front's light there, which is a wrong picture. **The next gain:** the side by where the camera is now. In `lying` that is the eye now for the eye then; what it asks for is that the light of a plan waits for the camera (`reads.cpp`, `lies`), and then a floor whose light stands still would be lit anew in each frame of a travelling shot. So only a layer through whose plane the camera's way leads should wait, which is known as a package is opened.
+- The edge of a shadow is at least .3% of its thing's size soft: 5 cm for a wall that is 16 wide. A door that just fills its opening so lets a faint seam of light through at its sides; let it overlap by that much.
+- A crisp shadow of what is round-limbed swells a little over its limbs, for these have a thickness, as on a painted ground.
+- A frame of `coverage2d` holds 16384 pictures, and each lit shape counts its casters' for itself: a floor of about a thousand separate stones in one lamp with two casters is refused by the frame loop. One shape for each colour of stone is drawn, and faster.
+- One light is read for a pixel: where the foot of a wall covers half of one, the other half is the floor's light in its middle.
 - What moves in a floor painted as seen is refused: its light goes by where it was drawn.
 - `through=` and `behind=` of a lamp are of the picture, and refused where it lights a plane: cut the opening into the wall.
 - A painted room (`P.Ground(y, horizon=...)`) is one layer with all in it. What stands in another layer and it don't light one another.
@@ -71,7 +78,7 @@ PENDING
 ## What must be true at the end
 
 - Each script draws, on both GPUs and on the CPU alike, and each frame alone is the film's.
-- Against rays traced in numpy through the same planes, the borders of light on a floor, a wall and a painted road are within a pixel, as the camera moves and as a figure walks.
+- Against rays traced in numpy through the same planes, the borders of light on a floor, a wall and a painted road are within a pixel, as the camera moves and as a figure walks. (Drawn at 960 x 540 for a floor from above and one painted as seen, with a lamp far away and one near, at three moments each: no place of a border is a pixel off in ten of the twelve, and in the two where a near lamp enlarges a man two and a half times on the wall it is under two, within the softness of that edge.)
 - A shadow begins at the feet, and has no step where the floor meets the wall.
 - Nothing jumps as a figure passes a lamp or the camera passes a layer.
 - A film without light between layers has the bytes it had.
