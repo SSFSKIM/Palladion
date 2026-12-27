@@ -175,15 +175,15 @@ void lqApply(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     for (uint k = 0; k < 3; k++) G.dots[3 * slot + k] = s[k];
 }
 /// All bricks' parts together, and what they say of the next round. P.a 0: of the first, for the pressure; 4: for a thick liquid's drag; 5 and 6, as those where it
-/// goes on from the turn before, whose "little enough" is still good; 1: of a later one. P.b: how many there are, P.c: from where on; P.d: where a block's own goes, or none: then it is the last.
+/// goes on from the turn before, whose "little enough" is still good; 1: of a later one; and 8: roughly, as another turn follows. P.b: how many there are, P.c: from where on; P.d: where a block's own goes, or none: then it is the last.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqAll(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const bool first = P.a != 1;
     if (done()) return;
-    const uint base = gid.x * 1024 + li * 16;
+    const uint base = gid.x * 8192 + li * 128;
     float3 s = 0;
-    for (uint i = base; i < min(base + 16, P.b); i++) {
+    for (uint i = base; i < min(base + 128, P.b); i++) {
         const uint k = 3 * (P.c + i);
         s = float3(s.x + G.dots[k], s.y + G.dots[k + 1], max(s.z, G.dots[k + 2]));
     }
@@ -195,9 +195,9 @@ void lqAll(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     if (P.d != NONE) { for (uint k = 0; k < 3; k++) G.dots[3 * (P.d + gid.x) + k] = s[k]; return; }
     float* n = G.num;
     if (first) {
-        const uint keeps = P.a == 0 || P.a == 5 ? 8 : 9;
-        if (P.a == 0 || P.a == 4) n[keeps] = max(s.z * (P.a == 0 ? 1e-5 : 1e-3), 1e-9);
-        n[5] = n[keeps], n[7] = 0;
+        const uint what = P.a & 7, keeps = what == 0 || what == 5 ? 8 : 9;
+        if (what == 0 || what == 4) n[keeps] = max(s.z * (what == 0 ? 1e-5 : 1e-3), 1e-9);
+        n[5] = n[keeps] * (P.a < 8 ? 1 : keeps == 8 ? 100 : 10), n[7] = 0;
     } else n[7] += 1;
     const float share = first ? 0 : s.x / n[0], along_ = s.y - (first ? 0 : share * s.x / n[2]);
     n[0] = s.x, n[3] = share, n[2] = along_ > 0 ? s.x / along_ : 0, n[4] = s.z;

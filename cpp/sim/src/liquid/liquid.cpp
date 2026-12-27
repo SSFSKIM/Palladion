@@ -176,7 +176,7 @@ using Pipe = std::shared_ptr<gpu::Pipeline>;
 struct Kernels {
   Pipe mark, mark_up, sum_blocks, sum_tops, slots, beside, tally, cells, place, solid, links, open;  // bricks
   Pipe to_faces, faces, own, film, full, ask, rows, project, spread, along, move, apart;                   // flow
-  Pipe coarse, relax, down, bottom, apply, all, drag;                                         // solve
+  Pipe coarse, relax, down, bottom, apply, all, drag, alone;                                         // solve
   Pipe carry, free, mend, take, said, give, into, distance;                                          // skin
   Pipe lone, shape, count, points, sides, drops;                                                     // mesh
 };
@@ -193,7 +193,7 @@ Kernels kernels_on(gpu::Device& d) {
   make(k.spread, liquid_flow(), "lqSpread"), make(k.along, liquid_flow(), "lqAlong"), make(k.move, liquid_flow(), "lqMove"), make(k.apart, liquid_flow(), "lqApart");
   make(k.coarse, liquid_solve(), "lqCoarse"), make(k.relax, liquid_solve(), "lqRelax"), make(k.down, liquid_solve(), "lqDown");
   make(k.bottom, liquid_solve(), "lqBottom"), make(k.apply, liquid_solve(), "lqApply"), make(k.all, liquid_solve(), "lqAll");
-  make(k.drag, liquid_drag(), "lqDrag");
+  make(k.drag, liquid_drag(), "lqDrag"), make(k.alone, liquid_drag(), "lqAlone");
   make(k.carry, liquid_skin(), "lqCarry"), make(k.free, liquid_skin(), "lqFree"), make(k.mend, liquid_skin(), "lqMend"), make(k.take, liquid_skin(), "lqTake");
   make(k.said, liquid_skin(), "lqSaid"), make(k.give, liquid_skin(), "lqGive"), make(k.into, liquid_skin(), "lqInto"), make(k.distance, liquid_skin(), "lqDistance");
   make(k.lone, liquid_mesh(), "lqLone"), make(k.shape, liquid_mesh(), "lqShape"), make(k.count, liquid_mesh(), "lqCount"), make(k.points, liquid_mesh(), "lqPoints");
@@ -683,8 +683,8 @@ class LiquidSolver final : public Solver, public LiquidState {
   // ---- The solve -----------------------------------------------------------------------------------------------------
   std::uint32_t bricks_on(std::uint32_t l) const { return lay_.start[l + 1] - lay_.start[l]; }
   void all(std::uint32_t what) {
-    const std::uint32_t f = lay_.flows, blocks = (f + 1023) / 1024;
-    if (f <= 1024) return run(k_.all, {.a = what, .b = f, .c = 0, .d = kNone}, 1);
+    const std::uint32_t f = lay_.flows, blocks = (f + 8191) / 8192;
+    if (blocks <= 1) return run(k_.all, {.a = what, .b = f, .c = 0, .d = kNone}, 1);
     run(k_.all, {.a = what, .b = f, .c = 0, .d = room_.flows}, blocks);
     run(k_.all, {.a = what, .b = blocks, .c = room_.flows, .d = kNone}, 1);
   }
@@ -704,30 +704,33 @@ class LiquidSolver final : public Solver, public LiquidState {
       return std::uint32_t(num[7]);
     }
   }
-  void solve(bool goes_on = false) {
+  // Which of a step's solves this is, 0 to kTurns - 1 or behind them the one of those that crowd; `last`: no other turn follows, that puts right what this one leaves.
+  void solve(std::uint32_t turn, bool last) {
+    const bool goes_on = turn > 0 && turn < kTurns;
     const std::uint32_t f = lay_.flows;
     std::uint32_t top = 0;  // the first level that one group does all of
     while (bricks_on(top) > 8) ++top;
-    if (top > 0)
-      for (const std::uint32_t a : {D, A0, A1, A2}) card_->fill(at_[a] + std::uint64_t(f) * 256, std::uint64_t(lay_.start[top + 1] - f) * 256, 0);
-    for (std::uint32_t l = 0; l < top; ++l) run(k_.coarse, {.a = l}, bricks_on(l));
-    rounds_ = rounds(likely_, 3, [&](std::uint32_t i) {
+    if (!goes_on) {  // the equations are the same in every turn
+      if (top > 0)
+        for (const std::uint32_t a : {D, A0, A1, A2}) card_->fill(at_[a] + std::uint64_t(f) * 256, std::uint64_t(lay_.start[top + 1] - f) * 256, 0);
+      for (std::uint32_t l = 0; l < top; ++l) run(k_.coarse, {.a = l}, bricks_on(l));
+    }
+    rounds_ = rounds(likely_[turn], 3, [&](std::uint32_t i) {
       for (std::uint32_t l = 0; l < top; ++l) run(k_.relax, {.a = l, .b = 0, .c = l == 0 && i > 0}, bricks_on(l)), run(k_.down, {.a = l}, bricks_on(l));
       run(k_.bottom, {.a = top, .c = top == 0 && i > 0}, 1);
       for (std::uint32_t l = top; l-- > 0;) run(k_.relax, {.a = l, .b = 1}, bricks_on(l));
-      run(k_.apply, {}, f), all(i > 0 ? 1 : goes_on ? 5 : 0);
+      run(k_.apply, {}, f), all(i > 0 ? 1 : (goes_on ? 5 : 0) + (last ? 0 : 8));
     });
-    likely_ = std::clamp(rounds_ + 1, 4u, 30u);
+    likely_[turn] = std::clamp(rounds_ + 1, 3u, 30u);
     measures_.touching = std::max(measures_.touching, rounds_);
   }
-  void drag(bool goes_on) {
+  void drag(std::uint32_t turn, bool last) {
     const std::uint32_t f = lay_.flows;
     run(k_.drag, {.a = 0}, f);
-    const std::uint32_t n = rounds(dragged_, 8, [&](std::uint32_t i) {
-      if (i > 0) run(k_.drag, {.a = 1}, f);
-      run(k_.drag, {.a = 2}, f), all(i > 0 ? 1 : goes_on ? 6 : 4);
+    const std::uint32_t n = rounds(dragged_[turn], 4, [&](std::uint32_t i) {
+      run(k_.alone, {.b = std::uint32_t(i > 0)}, f), run(k_.drag, {.a = 1}, f), all(i > 0 ? 1 : (turn > 0 ? 6 : 4) + (last ? 0 : 8));
     });
-    dragged_ = std::clamp(n + 1, 4u, 60u);
+    dragged_[turn] = std::clamp(n + 1, 3u, 60u);
   }
 
   // ---- A step --------------------------------------------------------------------------------------------------------
@@ -749,9 +752,9 @@ class LiquidSolver final : public Solver, public LiquidState {
     const std::uint32_t turns = thick > kThick ? kTurns : 1;
     if (thick > kLeast) run(k_.full, {}, f), run(k_.ask, {.a = 0}, f);
     for (std::uint32_t i = 0; i < turns; ++i) {
-      if (thick > kLeast) run(k_.ask, {.a = 1, .b = i}, f), drag(i > 0);
+      if (thick > kLeast) run(k_.ask, {.a = 1, .b = i}, f), drag(i, i + 1 == turns);
       run(k_.rows, {.a = 0, .b = i}, f);
-      solve(i > 0);
+      solve(i, i + 1 == turns);
       run(k_.project, {.a = 0, .b = i}, std::uint64_t(f) * 3);
       if (i + 1 < turns) run(k_.ask, {.a = 2}, f);
     }
@@ -781,7 +784,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     clear(Mass, std::uint64_t(f) * 192);
     run(k_.to_faces, {.a = 1}, f);
     run(k_.rows, {.a = 1}, f);
-    solve();
+    solve(kTurns, false);
     run(k_.project, {.a = 1}, std::uint64_t(f) * 3);
     run(k_.apart, {}, by64(n_));
     order();
@@ -904,7 +907,9 @@ class LiquidSolver final : public Solver, public LiquidState {
   // Of the step under way.
   LiquidGiven given_;
   double dt_ = 0;
-  std::uint32_t parts_ = 1, likely_ = 10, dragged_ = 12, rounds_ = 0;
+  std::uint32_t parts_ = 1, rounds_ = 0;
+  std::array<std::uint32_t, kTurns + 1> likely_{10, 6, 6, 6};
+  std::array<std::uint32_t, kTurns> dragged_{6, 6, 6};
   double left_ = 0;
   Measures measures_;
   V3 least_{}, most_{};  // beyond which it is let go
