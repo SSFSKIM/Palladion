@@ -95,6 +95,12 @@ uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, 
     return taken(share);
 }
 
+// Whether the draw's shader says what it takes (view3d/takes.h, kTold). Who looks for what a way meets ends there, as at a wall; who
+// asks how much light comes along it, and can't ask the shader (rays/asks.slang), leaves it out.
+bool isTold(uint64_t base, uint word) {
+    if ((word >> 30) == 3u) word = ((RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu)))->next;
+    return word == (kTakesAll | 1u);
+}
 // What a hit that is offered lets by: the one place that says it, for lamps, the sky, what surfaces send on and mirrors alike.
 // `word`: its draw's; `base` and `wide`: takenAt's.
 extension<let F : RAY_FLAG> RayQuery<F> {

@@ -694,6 +694,8 @@ struct Draw3 {
 /// no lamp shines on it and no ray meets it, and still radiance, as the look and the lens take it.
 const Hash& sky_box();
 inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
+/// Whether its shader says how much of it is there (ShaderCall::lets_through): who follows rays has to ask that (render/opacity).
+inline bool shader_fades(const Draw3& d) { return d.translucent && d.shader && d.shader->lets_through; }
 /// Whether an image or a cutter cuts holes into it: whether a ray passes is then asked where it meets the surface.
 inline bool has_holes(const Draw3& d) {
   return !d.cut_by.empty() || std::any_of(d.maps.begin(), d.maps.end(), [](const SurfaceMap& m) { return m.kind == schema::SurfaceMapKind::Cut; });

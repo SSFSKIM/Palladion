@@ -496,7 +496,7 @@ float lampOpen(Lamp l, uint lamp, uint part, Met m, Scattering s, float matte, i
         RayQuery<RAY_FLAG_NONE> q;
         q.TraceRayInline(nonuniform(table()->veils[part]), RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
         while (q.Proceed())
-            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !standsIn(lamp, q.candidateIndex() + q.CandidateGeometryIndex()))
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !standsIn(lamp, q.candidateIndex() + q.CandidateGeometryIndex()) && !isTold(uint64_t(MET_WORDS), wordOf(q.candidateDraw())))
                 took = min(took + q.candidateTakes(uint64_t(MET_WORDS), wordOf(q.candidateDraw()), .01), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }

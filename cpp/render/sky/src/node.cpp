@@ -295,10 +295,15 @@ bool carries(const Node& n, const scene::Scene3& s) {
 
 }  // namespace
 
+// What a shader fades is in no light's way here yet: these rays can't ask it (rays/asks.slang).
+static view3d::Takes taken_here(const scene::Scene3& s) {
+  return view3d::takes_of(s, [](const scene::Draw3& d) { return rays::Casters::blocks(d) && !scene::shader_fades(d); });
+}
+
 std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
   const auto& s = *view.source->scene3;
   const std::size_t chunks = form_of(n) == Form::Key ? 0 : even(view3d::chunk_draws(view).size());
-  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
+  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_here(s).bytes() : 0);
 }
 
 namespace {
@@ -545,7 +550,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   if (n.params[kThrough].hash != ir::Hash{}) {
     f.through = U(even(after.size()));
     after.resize(f.through);
-    taken_by(*d.scene3).put(&view, step, to, sizeof f + after.size() * 4);
+    taken_here(*d.scene3).put(&view, step, to, sizeof f + after.size() * 4);
   }
   std::memcpy(to, &f, sizeof f);
   std::memcpy(to + sizeof f, after.data(), after.size() * 4);
@@ -554,7 +559,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
 namespace {
 
 ir::Hash through_hash(const scene::Scene3& s) {
-  return taken_by(s).hash;
+  return taken_here(s).hash;
 }
 
 }  // namespace
@@ -575,18 +580,30 @@ U divide_of(const ResolvedPreset& p, const char* kind) {
 Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   const scene::Around& a = *d->around;
   const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.only = only, .bytes = bytes}); };
+  // As taken_here has it.
+  const auto asked = [](const scene::Scene3& s) {
+    std::vector<std::uint8_t> out(s.draw_count, 1);
+    s.each_draw([&](U i, const scene::Draw3& w) { out[i] = !scene::shader_fades(w); });
+    if (std::ranges::find(out, 0) == out.end()) out.clear();
+    return out;
+  };
   Casting out;
-  out.all = of({});
+  const std::vector<std::uint8_t> can = asked(*d->scene3);
+  out.all = of(can);
   if (!out.all) return out;
-  std::vector<std::uint8_t> moving(a.still.size());
+  std::vector<std::uint8_t> moving(a.still.size()), still = a.still;
   for (std::size_t i = 0; i < moving.size(); ++i) {
     moving[i] = !a.still[i];
     out.moves = out.moves || (moving[i] && d->scene3->draw(i).domain == schema::RadiometricDomain::SceneReferred);
   }
-  out.still = out.moves ? of(a.still) : out.all;
+  for (std::size_t i = 0; i < can.size(); ++i) moving[i] = moving[i] && can[i], still[i] = still[i] && can[i];
+  out.still = out.moves ? of(still) : out.all;
   if (out.moves) out.moving = of(moving);
   if (out.still)
-    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.bytes = bytes}));
+    for (const scene::KeyView& k : a.keys) {
+      const std::vector<std::uint8_t> there = asked(*k.seen->scene3);
+      out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.only = there, .bytes = bytes}));
+    }
   return out;
 }
 

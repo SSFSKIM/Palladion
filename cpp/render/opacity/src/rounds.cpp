@@ -230,10 +230,7 @@ std::vector<Value> params_of(const scene::FrameDescription& d, const rays::Caste
 
 bool asked(const rays::Casters& c) {
   const scene::Scene3& s = *c.description->scene3;
-  const auto says = [&](U draw) {
-    const scene::Draw3& d = s.draw(draw);
-    return d.translucent && d.shader && d.shader->lets_through;
-  };
+  const auto says = [&](U draw) { return scene::shader_fades(s.draw(draw)); };
   return std::ranges::any_of(c.parts, [&](const rays::Casters::Part& p) { return says(p.draw) || std::ranges::any_of(p.more, says); }) ||
          std::ranges::any_of(c.copies, [&](const rays::CopiesOf& of) { return says(of.index & 0xffffffu); });
 }

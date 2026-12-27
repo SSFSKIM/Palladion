@@ -148,7 +148,7 @@ float open(float3 from, float3 way, float end, Path path, uint lamp) {
         RayQuery<RAY_FLAG_NONE> q;
         q.TraceRayInline(g.veils, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         while (q.Proceed())
-            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(q.candidateDraw(), lamp))
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(q.candidateDraw(), lamp) && !isTold(uint64_t(MET_WORDS), wordOf(q.candidateDraw())))
                 took = min(took + q.candidateTakes(uint64_t(MET_WORDS), wordOf(q.candidateDraw()), 0.0), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }

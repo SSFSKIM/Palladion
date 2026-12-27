@@ -23,8 +23,7 @@ struct Takes {
     std::uint32_t draw, next;  // `next`: the draw's word without its cutters
   };
   std::vector<Cut> cuts;  // the draws that cutters take part of away, ascending
-  /// The draws whose shader says it, ascending: a kernel that can't ask it takes nothing there, and one that can asks them
-  /// beside this (rays/asks.slang; scene::ShaderCall::lets_through).
+  /// The draws whose shader says it (scene::shader_fades), ascending: `told` of takes_of in the words.
   std::vector<std::uint32_t> told;
   ir::Hash hash{};           // of it all, wherever the device has the images; zero where `words` is empty
 
@@ -37,8 +36,12 @@ struct Takes {
   /// Null serves where there is no record.
   void put(const FrameData*, std::uint32_t step, std::byte* base, std::size_t at) const;
 };
-/// `asks`: whether rays may meet the draw. Only what is translucent or has holes takes less than all.
-Takes takes_of(const scene::Scene3&, const std::function<bool(const scene::Draw3&)>& asks);
+/// The word of a draw whose shader says it: all, so that a ray that looks for what it meets ends there, and one that looks how much
+/// light comes leaves the draw out where it can't ask the shader (rays/let_by.slang, isTold).
+inline constexpr std::uint32_t kTold = (1u << 30) | 1u;
+/// `asks`: whether rays may meet the draw. Only what is translucent or has holes takes less than all. `told`: kTold; 0 for who asks
+/// the shaders beside this (rays/asks.slang), or can't and has these take nothing.
+Takes takes_of(const scene::Scene3&, const std::function<bool(const scene::Draw3&)>& asks, std::uint32_t told = kTold);
 std::uint32_t takes(float opacity);
 
 }  // namespace palladion::render::view3d

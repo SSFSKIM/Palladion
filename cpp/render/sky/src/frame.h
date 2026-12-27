@@ -62,7 +62,7 @@ std::size_t frame_bytes(const graph::Node&, const view3d::FrameData&);
 /// All that a node's kernels read in its first slot, from its context; its third is the list of surfaces that ask alone.
 void put_frame(const graph::CpuContext&, const Quality&);
 /// By draw, what a translucent caster takes of the light that crosses a side of it: 1 << 20 for each half, 1 << 30 for all.
-/// Empty where none is.
+/// Empty where none is. For what mirrors: the sky's own rays leave some out.
 view3d::Takes taken_by(const scene::Scene3&);
 
 }  // namespace palladion::render::sky
