@@ -28,6 +28,8 @@ scene.play(P.Transform(fox, owl, same=[((-.4, 1.1), (-.3, 1.4)), "tail"])) # pla
 5. **A gap closes, and nothing is seen through it that isn't there.** A hole or a slit closes on its own place, in the paint beside it, onto what stands in it; the other drawing's opens in the same way. A limb that both have turns and keeps its length.
 6. **Inside the object.** It moves, turns, grows, fades and is tinted meanwhile, stands in its place in the order, and a second change may begin before the first is over. A frame computed alone is the film's.
 
+**Exception for writing and other thin islands.** Without explicit matches they travel as [whole blocks](2026-12-27-c2-bent-pictures.md), not by one curve. Keeping strokes legible takes priority over matching their outlines: they cross over briefly.
+
 ## The one curve
 
 The first plan bent both drawings along `lay`'s flow and hid behind the common outline what only one shows. On two things that have little in common that gave rags: an outline drawn in as a flag, a hole that ran out to the edge, islands. An in-between artist does something else: he keeps the silhouette simple while a thing is on its way. So the outline is built and not found (`morph/as_one/contour.py`):
@@ -70,13 +72,13 @@ The first plan bent both drawings along `lay`'s flow and hid behind the common o
 
 ## Refused by name
 
-Each with the form that does it: light on a drawing (its form would have to change too); a text or formula, or a curve that is still computed, whose outlines only the build has; a drawing whose points or places inside it go by a value or a play where the change begins; one drawn in part only; a video or a shader as paint; an end of which nothing is seen; an object out of the plane; a part's own shadow; a change that begins inside, or goes on from, a `Transform` part by part; `lag_ratio`; `same=` with a name that one of the two hasn't, or that is no part; an act on one part of an object while it is one shape, and after a `Transform(..., as_one=True)` from then on (`ReplacementTransform` leaves an object with parts).
+Each with the form that does it: a curve that is still computed; a drawing whose points or places inside it go by a value or a play where the change begins; one drawn in part only; a shader as paint; an end of which nothing is seen; an object out of the plane; casting on another drawing by `casts=`; a change that begins inside, or goes on from, a `Transform` part by part; `lag_ratio`; `same=` with a name that one of the two hasn't, or that is no part; an act on one part of an object while it is one shape, and after a `Transform(..., as_one=True)` from then on (`ReplacementTransform` leaves an object with parts).
 
 ## The general primitive, and where it caps reach
 
 **A drawing, whatever it is made of, bent along a map whose way is told in time** (`drawn.Drawn`, `stage.Way`, `stage._Bent`). It opens: any warp of a whole artwork by a map that Python can sample, a drawing that breathes or ripples, a page that curls flat, in-betweens for any two poses. And **one closed curve between any two outlines** (`contour.pair`), for whatever needs a silhouette under way.
 
-- It bends what has an outline. A leaf with a light, a text by its own node or a video each need their own answer here. The means that would take all of them at once is a **picture of any node, laid at rest on a net**: `SoftPicture` with the unit `Rest`, which the package refuses today. It would also make a drawing of a thousand shapes cost one picture while it changes. It costs sharpness (a picture is resampled) and a pass; so it belongs beside this and not in its place. Not built.
+- Where bending just the paths won't carry the paint, that end goes as [a picture of the drawing laid at rest on a net](2026-12-27-c2-bent-pictures.md).
 - It is a map of the plane. Two poses in which a limb passes before the body are no such map; `same=` says that the hand is the hand, but an arm in front of a chest needs a layer of its own. A figure is for that.
 - Pieces that `same=` sends across each other pass through one another, with the paint of the one over the other up to a straight edge while they overlap.
 - A curve may in principle touch itself for a moment on its way. Nothing in the samples does, a letter R into a g included.

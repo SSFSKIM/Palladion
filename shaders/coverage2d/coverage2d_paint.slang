@@ -500,6 +500,7 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
 
 #include "coverage2d_image.slang"
 #include "coverage2d_rest.slang"
+#include "coverage2d_sheet.slang"
 #include "coverage2d_edge.slang"
 #include "coverage2d_field.slang"
 #include "coverage2d_form.slang"
@@ -675,7 +676,8 @@ Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uin
     if (DRAWN && read == PAINT_PICTURE && q.leans) r.color = pictureLean(places, of, q.at);
     else
 #endif
-    if (read == PAINT_PICTURE) r.color = pictureAt<RARE>(places, of, pixel, q.at.at);
+    if (DRAWN && read == PAINT_PICTURE && (of.what() & PICTURE_SHEET) != 0u) r.color = sheetAt(places, of, q.at);
+    else if (read == PAINT_PICTURE) r.color = pictureAt<RARE>(places, of, pixel, q.at.at);
     else if (DRAWN && read == PAINT_FIELD) r.color = fieldAt(table, places, of, q);
     else if (RARE && read == PAINT_IMAGE) r.color = imageOn(places + of.at(), asfloat(of.color), q);
     else if (RARE && read == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, of, pixel));

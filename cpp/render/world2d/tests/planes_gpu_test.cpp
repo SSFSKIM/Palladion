@@ -232,6 +232,60 @@ TEST_F(PlanesGpu, WhatIsTakenOffItsWallIsAsItWasSeen) {
   }
 }
 
+/// A drawing painted as a picture and bent on a net, on a wall that is turned, is the drawing whose corners were moved by hand.
+TEST_F(PlanesGpu, APictureBentOnAWallIsTheDrawingBentByHand) {
+  if (ExactPictures::drawing()) return;  // it has none
+  const auto to = [](double x, double y) { return x < 0 ? Point{x, y} : Point{1.5 * x, y + .3 * x}; };
+  for (const double angle : {.6, 1.2}) {
+    const auto shown = [&](bool net) {
+      const std::string name = std::string("bars bent ") + (net ? "on a net" : "by hand") + ", turned by " + std::to_string(angle);
+      const Filmed film({name.c_str(), [&](Town& t) {
+                           using V = S::PathVerb;
+                           const std::vector<V> four{V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close};
+                           const auto filled = [&](std::uint32_t n, Rgb c) {
+                             t.s.base(n, P::FillColor, kit::constant({c[0], c[1], c[2]})), t.s.base(n, P::FillOpacity, kit::constant({1})), t.s.base(n, P::StrokeOpacity, kit::constant({0}));
+                           };
+                           t.box(t.layer(30), 0, 0, 30, 14, kStone);
+                           const auto wall = t.plane(12, {0, 0}, turned(1, angle));
+                           std::uint32_t in = wall;
+                           if (net) in = t.s.group(), t.s.base(in, P::Translation, kit::constant({900, 0, 0}));  // the drawing itself is out of sight
+                           for (int k = -6; k < 6; ++k) {
+                             const double x = .5 * k + .1, wide = .3;
+                             std::vector<double> corners;
+                             for (const auto& [u, v] : {std::pair{x, -1.8}, {x + wide, -1.8}, {x + wide, 1.8}, {x, 1.8}}) {
+                               const Point p = net ? Point{u, v} : to(u, v);
+                               corners.insert(corners.end(), p.begin(), p.end());
+                             }
+                             filled(t.s.path(in, kit::path_data(four, corners)), k % 3 ? kRed : kGreen);
+                           }
+                           if (!net) return;
+                           const auto carrier = t.s.path(wall, kit::path_data(four, {-4, -3, 6, -3, 6, 4, -4, 4}));
+                           filled(carrier, {1, 1, 1});
+                           std::vector<float> rest;
+                           std::vector<double> now(12);
+                           for (std::size_t k = 0; k < 6; ++k) {
+                             const double u = 4. * (double(k % 3) - 1), v = k < 3 ? -2.5 : 2.5;
+                             const Point p = to(u, v);
+                             rest.push_back(float(u)), rest.push_back(float(v)), now[k] = p[0], now[6 + k] = p[1];
+                           }
+                           const auto zero = t.s.b.constant(0), one = t.s.b.constant(1);
+                           t.s.lies_on(carrier, t.s.rest_mesh(rest, {0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4}, {{kit::linear_data(6, now), {one, zero, zero, one}}}));
+                           t.s.paint_with(carrier, true, t.s.soft_picture(in, {0, 0}), S::PaintUnit::Rest);
+                         }});
+      const Frame d = film.described();
+      if (!d) throw std::runtime_error("nothing described");
+      stage->resources = film.resources();
+      const Picture got = stage->draw(d, kWide, kHigh);
+      keep(name, got);
+      return got;
+    };
+    const Off o = apart(shown(true), shown(false));
+    std::printf("bent on a wall turned by %.1f: mean %.3f  99.9%% %.2f  most %.1f  contrast %.3f\n", angle, o.mean, o.high, o.most, o.contrast);
+    EXPECT_LE(o.mean, .8);
+    EXPECT_GT(o.contrast, .85);
+  }
+}
+
 /// What a plane covers says neither how much light it has nor what still passes it: many over one another, light where nothing
 /// covers, and a lamp's own light through the ground that it stands on.
 TEST_F(PlanesGpu, NoLightOfAPlaneIsLost) {

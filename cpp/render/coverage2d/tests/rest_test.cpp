@@ -119,6 +119,55 @@ TEST(Rest, AnUnbentNetShowsWhatThePaintShowsWithoutOne) {
     }
 }
 
+TEST(Rest, ASharpDrawingOnANetKeepsItsCellsWhileTheNetMoves) {
+  auto source = bare(), carrier = bare();
+  source.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-20, -10}, {20, -10}, {20, 10}, {-20, 10}}));
+  source.color = {.8f, .4f, .1f, 1};
+  scene::paint_with(carrier, scene::make_soft_picture(scene::make_picture_content({source}), {}, schema::Interpolation::Encoded, false),
+                    {1, 0, 0, 1, 0, 0}, {}, 1, false);
+  SoftStore store;
+  const auto sample = [&](int dx, double zoom, int x) {
+    carrier.rest = grid(4, 80, [&](const Point& p) { return Point{80 + dx + zoom * p[0], 60 + p[1]}; });
+    Placed placed;
+    const Paint p = paint_draw(carrier, {1, 0, 0, 1, 0, 0}, W, H, {}, store, placed);
+    const Paints paints({}, placed.gradients, {}, nullptr, placed.pictures, placed.nets.placed, placed.forms, placed.edges);
+    return colour_at(p, paints, x, 60)[3] * 0x1p-24;
+  };
+  EXPECT_GT(sample(0, 1, 99), .95);
+  EXPECT_LT(sample(0, 1, 100), .05);
+  const auto made = store.made();
+  EXPECT_GT(made, 0u);
+  EXPECT_GT(sample(7, 1, 100), .99);
+  EXPECT_EQ(store.made(), made);
+  EXPECT_NEAR(sample(0, .9999, 99), sample(0, 1.0001, 99), .01);
+  EXPECT_NEAR(sample(0, 1.025, 100), .5, .06);
+}
+
+TEST(Rest, ASharpOrNearlySharpDrawingGoesOnPastTheNet) {
+  auto source = bare();
+  source.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-540, -10}, {-500, -10}, {-500, 10}, {-540, 10}}));
+  source.color = {.8f, .4f, .1f, 1};
+  for (const double sigma : {0., .0001}) {
+    auto carrier = bare();
+    scene::paint_with(carrier, scene::make_soft_picture(scene::make_picture_content({source}), {sigma, sigma}, schema::Interpolation::Encoded, false),
+                      {1, 0, 0, 1, 0, 0}, {}, 1, false);
+    carrier.rest = grid(4, 80, [](const Point& p) { return Point{600 + p[0], 60 + p[1]}; });
+    // The same source seen with the net in frame would require trillions of cells on a grid tied to sigma.
+    if (sigma > 0) {
+      carrier.rest = grid(4, 80, [](const Point& p) { return Point{80 + p[0], 60 + p[1]}; });
+      scene::PictureUse use = *carrier.picture;
+      use.place[4] = 520;
+      carrier.picture = std::make_shared<scene::PictureUse>(use);
+    }
+    SoftStore store;
+    Placed placed;
+    const Paint p = paint_draw(carrier, {1, 0, 0, 1, 0, 0}, W, H, {}, store, placed);
+    const Paints paints({}, placed.gradients, {}, nullptr, placed.pictures, placed.nets.placed, placed.forms, placed.edges);
+    EXPECT_GT(colour_at(p, paints, 80, 60)[3] * 0x1p-24, .95);
+    EXPECT_LT(colour_at(p, paints, 101, 60)[3] * 0x1p-24, .05);
+  }
+}
+
 TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
   // Bent round, and over itself.
   const auto to = [](const Point& p) {
