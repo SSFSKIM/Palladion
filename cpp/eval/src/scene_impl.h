@@ -301,6 +301,7 @@ struct KernelInfo {
   /// Whether a shader makes part of what it reads: no processor knows where its points are, only what holds them.
   bool made() const;
   std::uint32_t u_samples = 0, v_samples = 0;
+  std::uint32_t folds = 0;         // fold_axes
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;

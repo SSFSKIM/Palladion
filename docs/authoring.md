@@ -1436,10 +1436,46 @@ scene.play(look.animate.set(amount=.8))
 - **A table** of up to 1024 rows is an array in `Params`, `float4 rows[240]`, given as an array of as many rows; a pixel pays for the rows it reads, not for the table. A longer one is a `Tex2D` given an array of floats, height by width by 1, 2 or 4 (`np.stack([times, heights], -1).reshape(50, 100, 2)`): each number arrives as it is, read by `p.table.Load(int3(column, row, 0)).xy`. float16 stays so, any other number has 32 bits.
 - **Measure in the frame's units, not in pixels**: `at.position` runs from the middle, y up, and `at.step` is a pixel's side. Then a preview and a 4K master look alike. A pattern finer than a pixel fades to its mean with `lerp(mean, pattern, resolved(period, at.step))`.
 - **Colours are linear light.** What should look like ink or paint multiplies the encoded colour: `linear(encoded(colour.rgb) * paper)`.
-- **There is no time.** What moves is a value the scene moves, so a frame that shows the same is drawn once. `random(seed, ...)` holds still from frame to frame; give it a value that moves to make it flicker.
+- **There is no time.** What moves is a value the scene moves, so a frame that shows the same is drawn once. `random(seed, ...)` holds still from frame to frame; give it a value that moves to make it flicker. Editing a shader keeps its pattern; renaming its struct gives another, and so does a number of your own, `random(seed ^ p.pick, ...)`.
 - **Every loop counts to a limit** with a greatest value: `for (int i = 0; i < 64 && more; ++i)`, or `clamp(p.count, 0, 64)`.
 - **A shader may run many times over**, each pass reading all of what the pass before wrote: a wide glow, a flood of distances, a pattern that grows. Write `IFramePasses` for the frame or `IDataPasses` for a texture, and say how often: `static int passes(Params p, int2 extent, float step) { return ...; }`. The count may follow a value the scene moves. With `IPassSize` a pass has a size of its own, so a wide blur can go down to a small picture and up again. Nothing changes in Python, and there is no `reach=`. [`examples/growth`](../examples/growth/scene.py) has one of each.
+- **A rule that the script has already** needn't be written again in Slang: [give the shader the function](#one-rule-for-the-script-and-the-shader).
 - A mistake is told with the file and line, in the Slang or in the script. Each shader is tried on some pixels with what the scene gives it, at the ends of every animation of its values and between them, so a number that is none is found there, before a blur spreads it.
+
+### One rule for the script and the shader
+
+A flow moves the dots, and the shader paints the same flow behind them. The rule stands in the script once, and a field of `Params` is that function:
+
+```slang
+struct Streaks : IFrameEffect {
+    struct Params { Formula2<float2> way; [Color] float3 ink; };
+    static float4 eval(Params p, FramePoint at, float4 colour, uint seed) {
+        float sum = 0.0;
+        float2 x = at.position;
+        for (int k = 0; k < 24; ++k) {                                 // along the flow, a little at a time
+            const float2 v = p.way.at(x);
+            x += 0.03 * v / max(length(v), 0.001);
+            sum += noise(seed, float3(12.0 * x, 0.0), 0.0, 1) / 24.0;
+        }
+        return float4(lerp(colour.rgb, p.ink, smoothstep(0.45, 0.6, sum)), colour.a);
+    }
+};
+```
+
+```python
+def way(x, y):
+    return -y + push.get_value() * x, x + np.sin(P.time())
+
+field = P.VectorField(lambda p: way(p[0], p[1]))
+scene.camera.add_effects(P.ShaderEffect("look.slang", "Streaks", way=way, ink="#64c1db"))
+scene.play(push.animate.set_value(.4))
+```
+
+- **`Formula1` to `Formula4`** say how many numbers the function takes, `<float>` to `<float4>` how many it gives. A function that gives one number gives it to all of them. With `[Color]` in front of a `float3` or `float4` it gives a colour, as `P.interpolate_color(a, b, v)` or `"#64c1db"`.
+- **The function may go by all that moves**: `P.time()`, a tracker's value, where another thing is. The shader's picture then moves with it, and nothing is compiled again as you change what moves.
+- Write it as for a `VectorField` or a `ParametricSurface`: arithmetic, `np.sin` and the like, `P.expr.where(x > 0, a, b)` in the place of `if`. It holds for the whole film; to change the rule let it go by a tracker.
+- A table or a solved field looked up at the shader's own place isn't a formula: give the shader the numbers (`Tex2D`, `Field2`).
+- With `way=None` there is none, and `p.way.given` is false in the shader, which must have asked.
 
 ### A paint of your own
 
@@ -1473,6 +1509,7 @@ scene.play(hatch.animate.set(gap=.5))
 - **`at.position` is in the shape's own units, y up, and `at.box` runs from (0, 0) to (1, 1) over its box**, so the paint moves, turns and grows with the shape. `at.sample(p.photo, p.smooth)` lays a picture upright over the box. For a pattern that stays where the scene is, paint a shape as large as the frame and cut it with `P.Layer(sheet, mask=shape)`.
 - **The answer is encoded and premultiplied**, as a design tool has it: `float4(c.rgb * c.a, c.a)`. So a `[Color]` field arrives sRGB-encoded in a paint, where every other shader gets linear light: a function that you share between the two needs `linear()` at the edge.
 - It paints the pixels a little outside the shape too, so let it answer there.
+- **A hard edge is smooth without your doing.** Write `x < edge ? a : b` or `step()`: a pixel is asked at four of its places, and at sixteen where an edge goes by, and shows their mean. So `at.step` is the side of the part of a pixel that one answer is for, which is what `resolved(period, at.step)` wants; a line two pixels wide is `2.0 * at.pixel`. For a paint that softens its edges itself, by `past`, `striped` or `at.pixel`, write `static const uint reads = kAskedOnce;`: it is asked once a pixel, at a quarter of the price.
 - Not yet: a shadow, a glow or a blur of a shape so painted (put them on a plain shape of the same outline, below it), on a card in a 3D scene, on letters (`P.Layer(sheet, mask=words)` shows it through them), and along a stroke (`kReadsStroke`). A shape turns from no colour into such a paint while the scene plays; fade in a copy over it.
 
 ### A surface of your own
@@ -1508,12 +1545,17 @@ scene.play(marble.animate.set(grain=.3))
 - **Return `metalRough(colour, metal, roughness)`**, and where you like `.emitting(light)`, `.withNormal(direction)` and `.occluded(share)`.
 - **`at.own` is the place on the thing itself**, so a pattern moves and turns with it. A solid is made in one size and stretched: `own` runs over a ball from -1 to 1 whatever its radius. `at.position` is in the scene, `at.normal` faces the viewer already, so never turn it round (`if (dot(n, e) < 0) n = -n` draws a dark line along outlines, where a round thing's normal leans a little past the viewer), and `...X` and `...Y` are the change to the next pixel.
 - **It goes on inside a solid that is cut open** ([`cut_by`](#a-scene-in-3d)): `at.own` is the place there, so marble keeps its veins, and a colour by `at.own.z` is rock in layers. `at.cut` is true on the cut face, `if (at.cut) return metalRough(p.flesh, 0.0, 0.4);`, and `at.uv` is 0 there. With `inside=` the face has that colour: a material that reads `at.base` finds it there, in place of any other the face is plain.
-- **`reads = kReadsUv`** gives `at.uv`, and `at.sample(p.picture, p.smooth)` a picture by it; `at.tangentNormal(texel * 2 - 1)` turns a normal map's texel for `withNormal`.
+- **`at.noise(often, octaves)`** is an uneven stain, dirt, clouds or marble on the thing itself, 0 to 1: `often` times a unit, five octaves unless you say otherwise. `at.noise(float3(1, 30, 30))` is grain that runs along x, and a last `number` or a place `moved` gives another one: `at.noise(3.0, 5, float3(0), 7)`. What is finer than a pixel fades and isn't worked out, so it neither shimmers in motion nor costs time from afar, which a noise written by hand does.
+- **`.withNormal(at.uneven(often, high, octaves))`** makes such a noise the relief: plaster, hammered metal, bark, skin, `high` metres from its lowest to its highest. What is too fine to be seen makes the surface rougher there, as it does in life. For a relief of your own, `at.raised(Amount(height, slope))` takes the height in metres and its change to the next pixel right and below, `float2(dot(d, at.ownX), dot(d, at.ownY))` with `d` its change in `at.own`.
+- **`reads = kReadsUv`** gives `at.uv`, and `at.sample(p.picture, p.smooth)` a picture by it. Beyond 0 and 1 a picture goes on in the colour of its edge; for one that repeats, tiles or cloth, give the `Sampler` field `smooth=P.ShaderSampler(wrap="repeat")`, or `"mirror"`. `at.tangentNormal(texel * 2 - 1)` turns a normal map's texel for `withNormal`.
+- **Hard edges and fine patterns come out smooth.** Where your material changes within a pixel, `eval` is asked at up to 16 places of that pixel, and the surface is lit as their mean: `frac(at.uv.x * 8.0) < 0.5 ? gold : paint` has clean edges at any distance, in colour, metal, light and normal alike, and grooves finer than a pixel make it rougher instead of sparkling. This costs time only along the edges. A type that softens all its edges itself may say so, `reads = kReadsUv | kAskedOnce`, and is drawn faster. What lets light through (`.withOpacity`) is asked once so far.
 - **Soft edges, veils, brush strokes:** `.withOpacity(share)` says how much of what is behind a place covers, from 0 to 1, for an `ISurfaceMaterial` and an `IPaintedSurface` (`shown(colour).withOpacity(share)`) alike. Laid over one another in any order, near before far, they are mixed right, and a stroke's picture, its colour from the row and its dry end are one material on `P.Copies`. A surface whose material can do so throws no shadow; what faded in with `FadeIn` or an `opacity=` throws a fainter one.
-- **A drawn edge has to be a pixel wide.** Your code is asked once a pixel, so where one colour stops at another by `step` or `if`, the edge is a staircase that crawls as the camera moves. With `d` the distance to the edge in a unit of your own and `w` how much `d` changes to the next pixel (`length(float2(dot(slope, at.ownX), dot(slope, at.ownY)))` with `slope` its change in `at.own`, 1 long for a distance), write `saturate(0.5 + d / w)`; and let a line thinner than a pixel fade by `resolved`, as the marble does.
-- **Numbers of your own on a mesh:** `reads = kReadsColor` gives `at.color`, the mesh's `vertex_colors=`, and `kReadsValue` gives `at.value`, a number for each vertex from `P.Mesh(vertices, faces, values=numbers, material=...)`; both are mixed between the vertices. On a mesh whose points are given over time (`P.Mesh.from_samples`) `at.value` is the first of the numbers that each moment names, as it is at that moment.
+- **An edge that you soften yourself** (under `kAskedOnce`, or of a `.withOpacity`) is a pixel wide: with `d` the distance to it in a unit of your own and `w` how much `d` changes to the next pixel (`length(float2(dot(slope, at.ownX), dot(slope, at.ownY)))` with `slope` its change in `at.own`, 1 long for a distance), write `saturate(0.5 + d / w)`; and let a line thinner than a pixel fade by `resolved`, as the marble does.
+- **Numbers of your own on a mesh:** `reads = kReadsColor` gives `at.color`, the mesh's `vertex_colors=`, and `kReadsValue` gives `at.value`, a number for each vertex from `P.Mesh(vertices, faces, values=numbers, material=...)`; both are mixed between the vertices. On a mesh whose points are given over time (`P.Mesh.from_samples`) `at.value` is the first of the numbers that each moment names, as it is at that moment. `at.valueX` and `at.valueY`, `at.colorX` and `at.colorY` are their change to the next pixel, by which a line where the value is a round number stays as wide at any distance.
 - **`at.base` is the surface's own `color=`**, so one material goes on many things, each in its colour: `P.Sphere(color=P.RED, material=clay)`, and `ball.animate.set_color(...)` moves it.
-- It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. Where it does not read `at.base`, a `color=` beside it is the one colour of the light it throws on its neighbours. It cannot move the surface. It is drawn on Linux so far.
+- It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. It cannot move the surface.
+- **What it throws on its neighbours is its own**: in a scene whose light is measured (a sky with shadows, the fill that a scene with a lamp gets), the shader is asked over its surface as the package is built, so a red wall drawn by one reddens the floor beside it, a pattern does so where it is, and `.emitting(light)` lights what stands near. Only where it has no answer, as over a clip's pictures, a `color=` beside it counts, or the mean of its colours.
+- It is drawn on Linux so far.
 
 ### What a thing is made of inside
 
@@ -1524,7 +1566,7 @@ struct Rings : IMatter {
     struct Params { [Color] float3 early, late; [Range(0.001, 1)] float year; };
     static Matter at(Params p, InsidePoint at, uint seed) {
         const float far = length(at.place.xy) / p.year + noise(seed, 3.0 * at.place, 3.0 * at.width, 3);
-        return Matter(lerp(p.early, p.late, smoothstep(0.55, 0.95, frac(far))));
+        return Matter(lerp(p.early, p.late, smoothstep(0.3, 1.0, rising(far, at.width / p.year))));
     }
 };
 ```
@@ -1537,7 +1579,9 @@ beam = P.Box(4, .4, .3, material=wood, roughness=.6)                     # carve
 scene.play(wood.animate.set(year=.1))
 ```
 
-- **`at.place`** is the place in the body at rest, in metres from its middle and along its own axes, as it was made: what it is made of goes along as the body moves and turns, and is stretched as you scale it. A size that follows a value is what it is made of: a candle of `height=level.value` that burns down loses its layers and squeezes none (count them from its foot, `at.place.z + 0.5 * p.level`). `at.width` is how wide what is asked for is there: a pattern finer than that should fade, as `noise(seed, k * at.place, k * at.width, 5)` does by itself. `at.depth` is how deep it lies below the skin, for rust from the rim inwards: worked out only for a type that reads it, and 0 on the skin itself. `at.seconds` is the time, for what runs through a body.
+- **`at.place`** is the place in the body at rest, in metres from its middle and along its own axes, as it was made: what it is made of goes along as the body moves and turns, and is stretched as you scale it. A size that follows a value is what it is made of: a candle of `height=level.value` that burns down loses its layers and squeezes none (count them from its foot, `at.place.z + 0.5 * p.level`). `at.width` is how wide what is asked for is there: a pattern finer than that should fade, as `noise(seed, k * at.place, k * at.width, 5)` does by itself.
+- **Rings, layers, tiles, stripes and lines** are drawn by three words that know how wide a pixel is there, `width` in the units of `x`: `rising(x, width)` is `frac(x)`, `striped(x, share, width)` is `frac(x) < share`, and `past(edge, x, width)` is `x > edge`, each as its exact mean over the pixel. In an effect and in a shader in space a bare `frac`, `step` or `if` leaves a staircase at every edge, and shimmers from afar. Here, in a surface's material and in a paint the engine asks the pixels of an edge again, so a bare one is smooth too, and these words spare it that.
+- **`at.depth`** is how deep it lies below the skin, for rust from the rim inwards: worked out only for a type that reads it, and 0 on the skin itself. `at.seconds` is the time, for what runs through a body.
 - **Return `Matter(colour)`** for what is opaque. `Matter m; m.color = ...; m.light = ...;` says light of its own too, 0 or more. What a type leaves unsaid is as the body states it.
 - **`inside=`** shows where [`cut_by`](#a-scene-in-3d) opens a closed solid or a model, as smooth as its skin (`roughness=`), and is one for as many as you like. **`material=`** is a thing carved out of it: `roughness=` and `metalness=` go beside it.
 - `m.way`, how far light goes in it, is for what is seen into, and is refused by name (`NOT_DRAWN_YET`) until that is drawn.
@@ -1582,6 +1626,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 
 - `light.lamps[k]` is the lamp that `lamps=[...]` names in that place: `arrives` (the shadow alone), `facing` (the angle alone), `lit` (both), `light` and `toLamp`. `light.together` is all lamps, `light.open` how much of what is all round a place sees, `light.around`, `light.rest`, `light.unshaded` and `light.highlight` light in cd/m2. `light.shine` is how bright the highlight is, 1 being as bright as white paper square to the strongest lamp: `step(light.shine, 1, .3)` is where metal or water flashes, with a clean edge.
 - **An `Amount` knows how fast it changes from pixel to pixel**, and `step(amount, edge, width)` draws an edge that is smooth at any size and in motion. Keep sums and products in `Amount`s until then, and give a pattern of your own its change, as `from` above.
+- **A hard edge comes out smooth.** Where your answer changes within a pixel, your code is asked at up to 16 places of that pixel and the picture shows their mean: `frac(at.own.x * 8.0) < 0.5 ? ink : paper` has clean edges at any distance, and a line thinner than a pixel stays whole as the camera moves. This costs time only along the edges. A type that softens all its edges itself, as `Hatched` does, may say so, `reads = kAskedOnce`, and is drawn faster. What lets something through (`.withOpacity`) is asked once so far: soften its edges yourself.
 - `asLight(amount)` in place of `shown(colour)` hands back light of the scene, which exposure and look then make a colour of, as of all light.
 
 ### A field that a shader works out
@@ -1743,6 +1788,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | show one of several drawings, each for so many frames | `mouth = P.Drawings({"shut": a, "oh": b})`, then `for name, n in SHEET: mouth.set(drawing=name); scene.wait(n/24)`; or all at once, `P.Act(mouth, SHEET)` |
 | draw on twos, repeat a walk, slow a thing down, let it go on later | `P.Layer(..., frames_held=2)`, `loop=1.2, drawings=12`, `speed=.5`, `delay=.4`: [above](#on-twos-round-and-round-slower) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
+| have a shader follow the rule by which the script moves things | `P.ShaderEffect("look.slang", "Streaks", way=way)`, a function for a `Formula2<float2>`: [above](#one-rule-for-the-script-and-the-shader) |
 | put the camera in a room, or under a painted sky | a `P.Box`; `P.Sphere(radius=400, material=sky, casts_shadows=False)`: [above](#a-scene-in-3d) |
 | paint a shape with a pattern of your own | `P.Circle(fill_color=P.ShaderPaint("look.slang", "Hatch", gap=.25), fill_opacity=1)`: [above](#a-paint-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
@@ -1784,7 +1830,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | a motion worked out before, a value a frame | `body.rotate(X.sampled(X.SampledTable(0, T, angles), X.time()), axis=P.RIGHT, about_point=pivot)`, over the seconds 0 to `T`; `.shift` takes three such values |
 | read numbers on a grid: a map's heights, a plate's heat | `relief = P.Field(heights, y=(-90, 90), x=(-180, 180), wrap="x")`, the axes in the array's order, `smooth=False` for classes; `relief(x, y)` takes numbers, arrays and changing values. Over time: `gas = P.Field.from_samples(24, dict(heat=t, velocity=v), y=..., x=...)`, moments first, `gas["heat"](x, y)`. It draws nothing itself: [a map and its section](../examples/relief/scene.py) |
 | take the mean over a stretch | `spectrum = P.Field(values, x=(380, 780))`, `spectrum.mean(500, 510)`, `ax.plot(lambda x: spectrum.mean(x - 5, x + 5))` |
-| a surface over measured data | the same table read along `u` or `v` in the surface's function; it is lit as smooth, or as folded at each entry with `SampledTable(..., corners=True)` |
+| a surface over measured data | the same table read along `u` or `v` in the surface's function; it is lit as smooth, or as folded at each entry with `SampledTable(..., corners=True)` (plates, steps, a bent strip: each side of a fold by itself). An edge of the surface's faces then lies on every entry, unless the place in the table moves, both `u` and `v` move it, or there are over twice as many entries as faces: there a fold is as wide as a face, so give more `resolution=` |
 | add up a changing speed | `gone.add_updater(lambda m, dt: m.increment_value(speed.value*dt))` on a tracker, and `scene.add(gone)`, which starts it |
 | compute something slow once | `@P.cached` above a function of numbers, a simulation or a table: later runs read its result until its code, a value it reads or its arguments change. Its arrays can't be written to, and its random numbers come from a generator it makes itself, `np.random.default_rng(7)` |
 | tell the time | `X.time()`, seconds from the scene's start; `X.maximum(X.time(since=go), 0)`, from the start of the action `go` |

@@ -268,6 +268,77 @@ TEST_F(Paints, APictureIsTheSameDrawnInParts) {
   ASSERT_NO_FATAL_FAILURE(draw(By::Slide, flat, {.width = kWide, .height = kHigh, .dispatch_ns = 300'000, .overlay = "coverage2d"}, parts));
   EXPECT_EQ(whole, parts);
 }
+/// Rings, a board and lines of a third of a pixel on one sheet, all by `<`: asked as the engine does, once a pixel, and at 1024 places.
+const std::string kHard = R"(import palladion.shader;
+float4 hard(float2 q, float unused) {
+    const float2 r = q + float2(0.31, 0.17);
+    float v = frac(length(r) * 3.0) < 0.5 ? 1.0 : 0.0;
+    if (r.x > 0.5) v = (frac(dot(r, float2(0.96, 0.28)) * 2.5) < 0.5) != (frac(dot(r, float2(-0.28, 0.96)) * 2.5) < 0.5) ? 0.9 : 0.1;
+    if (r.y < -0.4) v = frac(dot(r, float2(0.35, 0.94)) * 4.0) < 0.06 ? 1.0 : 0.0;
+    return float4(float3(v, 0.5 * v, 0.2), 1.0) * (q.y > 0.6 && v < 0.5 ? 0.0 : 1.0);
+}
+struct Hard : IPaint {
+    struct Params { float x; };
+    static const uint reads = 0;
+    static float4 eval(Params p, PaintPoint at, uint seed) { return hard(at.position, p.x); }
+};
+struct HardOnce : IPaint {
+    struct Params { float x; };
+    static const uint reads = kAskedOnce;
+    static float4 eval(Params p, PaintPoint at, uint seed) { return hard(at.position, p.x); }
+};
+struct HardExactly : IPaint {
+    struct Params { float x; };
+    static const uint reads = kAskedOnce;
+    static float4 eval(Params p, PaintPoint at, uint seed) {
+        float4 sum = 0.0;
+        for (int k = 0; k < 1024; ++k) {
+            const float2 o = (float2(k & 31, k >> 5) + 0.5) / 32.0 - 0.5;
+            sum += hard(at.position + at.positionX * o.x + at.positionY * o.y, p.x);
+        }
+        return sum / 1024.0;
+    }
+};
+)";
+TEST_F(Paints, AHardEdgeIsSmooth) {
+  const auto drawn = [](const char* type, std::uint32_t steps, std::uint64_t dispatch_ns, Pictures& out) {
+    Scene x(By::Slide);
+    const U sheet = x.square(x.view, {0, 0}, 3);
+    x.turns(sheet, 0.4);
+    const U shader = x.s.shader(At::Paint, type, kHard);
+    x.s.shader_value(shader, "x", {0});
+    x.s.paint_with(sheet, true, shader);
+    const auto scene = x.built();
+    ASSERT_TRUE(scene);
+    Drawing ask{.width = kWide, .height = kHigh, .steps = steps, .frames = 2, .overlay = "coverage2d"};
+    if (dispatch_ns) ask.dispatch_ns = dispatch_ns;
+    draw_frames(*device, scene, ask, out);
+    ASSERT_EQ(out.size(), 2u);
+  };
+  for (const std::uint32_t steps : {1u, 4u}) {
+    Pictures now, once, exact, parts;
+    ASSERT_NO_FATAL_FAILURE(drawn("Hard", steps, 0, now));
+    ASSERT_NO_FATAL_FAILURE(drawn("HardOnce", steps, 0, once));
+    ASSERT_NO_FATAL_FAILURE(drawn("HardExactly", steps, 0, exact));
+    ASSERT_NO_FATAL_FAILURE(drawn("Hard", steps, 300'000, parts));
+    EXPECT_EQ(now, parts);
+    const auto off = [&](const Pictures& p) {
+      double sum = 0;
+      std::size_t n = 0, far = 0;
+      for (std::size_t f = 0; f < p.size(); ++f)
+        for (std::size_t k = 0; k < p[f].size(); ++k, ++n) {
+          const double d = double(p[f][k]) - double(exact[f][k]);
+          sum += d * d, far += std::abs(d) > 40;
+        }
+      return std::pair{std::sqrt(sum / double(n)), double(far) / double(n)};
+    };
+    const auto [rms, far] = off(now);
+    const auto [rms_once, far_once] = off(once);
+    std::printf("edges: steps %u: rms %.2f, off by over 40 %.4f; asked once %.2f, %.4f\n", steps, rms, far, rms_once, far_once);
+    EXPECT_LT(rms, 0.25 * rms_once);
+    EXPECT_LT(far, 0.002);
+  }
+}
 TEST_F(Paints, APresetThatDrawsNoneSaysSo) {
   Scene x(By::Slide);
   x.paint(x.square(x.view, {0, 0}, 1), true, kWarm, kCold);

@@ -9,6 +9,7 @@
 //   resolve_stage(*build, d);                       // 5. tracks on solved times
 //   //   K3/K9: lay out key poses
 //   bake_stage(*build, d, threads);                 // 7. the bakes: stateful domains and captured outlines
+//   light_stage(*build, d, threads);                //    and the light that its surfaces send on
 //   //   K9: check every named blob
 //   entity_stage(*build, d);                        //    the entity table (FD5)
 //   build->finish(d);                               // 8. the .pldn bytes
@@ -28,6 +29,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/eval/surface_answers.h"
 #include "palladion/ir/blobs.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
@@ -172,11 +174,16 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// session's builder, or a replay of a recorded session. Without one they are refused by name.
 /// `step_outcome`, where given, receives the step stage's outcome: a Rebuild (the builder's
 /// moves) or a refusal returns false and writes nothing.
-/// `kept_light`, where given, holds what was measured before of the light that surfaces send on (sent_light_kept.h).
-/// `blobs`: where the bytes of the package's blobs are, for what is measured of a mesh whose points are in them (sent_light.h).
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0,
-                eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr, const Blobs* blobs = nullptr,
-                eval::KeptSentLight* kept_light = nullptr);
+                eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr);
+
+/// The light that the scene's surfaces send on (cpp/eval's sent_light.h), measured on the package with every other bake where a light of
+/// the scene, or what shines, asks for it; writes `baked.sent_light`, and to `baked.given` that of the views that are lit apart. After
+/// the shaders' compile: `answers` says what the surfaces that wear one are like, and without it each is its one BaseColor. `blobs`:
+/// where the bytes of the package's blobs are, for a mesh whose points are in them. `kept_light`, where given, holds what was measured
+/// before (sent_light_kept.h). The bytes depend on neither `threads` nor that.
+bool light_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0, const eval::OpenSurfaceAnswers& answers = {},
+                 const Blobs* blobs = nullptr, eval::KeptSentLight* kept_light = nullptr);
 
 /// The entity table (FD5) as far as evaluation needs it: entry 0 the null entity,
 /// then one entry per node in node order (entry i + 1 names node i, sub-element -1,
@@ -188,7 +195,7 @@ struct BuildOptions {
   unsigned threads = 0;
   eval::StepCallout* step_callout = nullptr;      // bake_stage's
   eval::ExternalOutcome* step_outcome = nullptr;  // bake_stage's
-  const Blobs* blobs = nullptr;                   // bake_stage's
+  const Blobs* blobs = nullptr;                   // light_stage's
 };
 
 /// K1's stages in order, from the wire to the package.

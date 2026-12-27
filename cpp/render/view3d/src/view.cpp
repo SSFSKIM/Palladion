@@ -377,6 +377,8 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
         throw std::invalid_argument("view3d: an image on a mesh whose points are data over time (entity " + std::to_string(draw.entity) + "), by coordinates that it has not");
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
+      const auto streams = exprnodes::layout_of(draw.kernel);
+      head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
     }
     std::uint32_t stride = 0;
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {

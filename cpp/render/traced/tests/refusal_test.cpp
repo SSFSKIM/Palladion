@@ -93,10 +93,10 @@ TEST(AllLight, SaysOfEveryPartOfAFrame) {
 
 TEST(AllLight, SaysOfEveryPartOfTheScene) {
   Scene3 none;
-  auto& [lamps, sky, fill, sent, picture, origin, runs, draw_count, cards, cutters, draw_lamps, lamps_of, densities, lines, air_look, middle, hash] = none;
+  auto& [lamps, sky, fill, sent, picture, origin, runs, draw_count, cards, cutters, draw_lamps, lamps_of, densities, lines, glow, air_look, middle, hash] = none;
   (void)lamps, (void)sky, (void)fill, (void)picture, (void)runs, (void)cards, (void)cutters, (void)densities, (void)lines;
-  // Which lamps are whose goes to the shader; what surfaces send on it finds itself; the air's look and the middle are of what is refused.
-  (void)sent, (void)origin, (void)draw_count, (void)draw_lamps, (void)lamps_of, (void)air_look, (void)middle, (void)hash;
+  // Which lamps are whose goes to the shader; what surfaces send on, and what glows, it finds itself; the air's look and the middle are of what is refused.
+  (void)sent, (void)glow, (void)origin, (void)draw_count, (void)draw_lamps, (void)lamps_of, (void)air_look, (void)middle, (void)hash;
   drawn("a thing", [](Frame&) {});
   drawn("lamps", [](Frame& f) { with_lamps(f, 3); });
   refused("a lamp that stands in a thing beside more than 64 lamps", [](Frame& f) { with_lamps(f, 65), f.scene.lamps[0].stands_in = {0}; });

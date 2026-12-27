@@ -7,7 +7,7 @@ struct TextureFill : IPaint {
         Sampler s;
         float2 texels;
     };
-    static const uint reads = 0;
+    static const uint reads = kAskedOnce;  // it looks at all that a pixel covers itself
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
         const float2 uv = float2(at.box.x, 1.0 - at.box.y), x = float2(at.boxX.x, -at.boxX.y), y = float2(at.boxY.x, -at.boxY.y);

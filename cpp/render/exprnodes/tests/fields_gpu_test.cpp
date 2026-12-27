@@ -41,6 +41,14 @@ struct Waves : IDataTexel {
 )";
 std::array<double, 3> waves(U x, U y) { return {double(x * 3 % 17) / 4 - 0.5, double((x ^ y * 5) & 15) / 8, double(y)}; }
 
+const std::vector<double> kTeeth{0, .8, .3, .9, .1, 0, .5};
+/// kTeeth at u.
+double teeth(double u) {
+  const double place = 6 * u;
+  const std::size_t low = std::min<std::size_t>(std::size_t(place), 5);
+  return std::lerp(kTeeth[low], kTeeth[low + 1], place - double(low));
+}
+
 /// Where a surface reads: along axis a the place from[a] + u du[a] + v dv[a].
 struct Reading {
   std::string name;
@@ -50,6 +58,7 @@ struct Reading {
   double width = 0;               // of a mean
   U twin = 0;                     // of a made column: the one that holds the same numbers
   bool slopes = true;             // whether its slope is the mix of those at the places
+  bool teeth = false;             // whether kTeeth is added along u, a table with corners
 };
 
 class SurfaceFields : public testing::Test {
@@ -65,7 +74,15 @@ class SurfaceFields : public testing::Test {
     for (const auto& [from, du, dv] : r.place) at.push_back(b.constant(from) + u * du + v * dv);
     at.push_back(r.seconds ? b.constant(*r.seconds) : b.time());
     if (r.width) at.push_back(b.constant(r.width));
-    s.surface(0, u, v, b.field(nullptr, U(all.size() - 1), at), samples);
+    E z = b.field(nullptr, U(all.size() - 1), at);
+    if (r.teeth) {
+      const auto t = std::make_shared<eval::SampledTable>();
+      t->domain_min = 0, t->domain_max = 6, t->dims = 1, t->values = kTeeth, t->corners = true;
+      flatbuffers::FlatBufferBuilder fbb;
+      fbb.Finish(S::CreateSampledFunctionDirect(fbb, 0, 6, 1, &kTeeth, true));
+      z = z + b.sampled(t, s.resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}), 6.0 * u, 0);
+    }
+    s.surface(0, u, v, z, samples);
 
     readings_.push_back(std::move(r));
   }
@@ -136,8 +153,25 @@ class SurfaceFields : public testing::Test {
                 slope[0] += along * r.place[a][1], slope[1] += along * r.place[a][2];
               }
           }
+          if (r.teeth) want += teeth(u);
           EXPECT_NEAR(word(2), want, 1e-4) << "at " << j << " of step " << step << ", which is " << at[0];
           most = std::max(most, std::fabs(want));
+          if (r.teeth) {  // each side of a fold is as steep as its own stretch, and at the same place
+            const U x = j % n, each = (n - 1) / 6;
+            ASSERT_EQ(p.layout.folds, 1u);
+            for (U side = 1; side <= 2 && x % each == 0; ++side) {
+              const U entry = x / each;
+              if (side == 1 ? entry == 0 : entry == 6) continue;
+              const double along = slope[0] + 6 * (side == 1 ? kTeeth[entry] - kTeeth[entry - 1] : kTeeth[entry + 1] - kTeeth[entry]);
+              const std::size_t at_side = p.layout.draw_offset(step) / 4 + 6 * std::size_t(side * p.layout.side_corners() + j);
+              const double size = std::sqrt(1 + along * along + slope[1] * slope[1]);
+              EXPECT_EQ(words[at_side + 2], words[p.layout.draw_offset(step) / 4 + 6 * j + 2]);
+              EXPECT_NEAR(double(std::bit_cast<float>(words[at_side + 3])), -along / size, 1e-2) << j << " on side " << side;
+              EXPECT_NEAR(double(std::bit_cast<float>(words[at_side + 4])), -slope[1] / size, 1e-2) << j << " on side " << side;
+              turn = std::max(turn, std::fabs(along));
+            }
+            continue;
+          }
           if (!r.slopes || r.width) continue;
           const double length = std::sqrt(1 + slope[0] * slope[0] + slope[1] * slope[1]);
           EXPECT_NEAR(word(3), -slope[0] / length, 2e-3) << j;
@@ -270,6 +304,8 @@ TEST_F(SurfaceFields, AStoredFieldIsReadAsItsDefinitionHasIt) {
   readings_.back().slopes = false;
   of("after the last", cubic, 0, 0, across, 7);
   of("by the scene's time", mixed, 0, 0, across, std::nullopt);
+  // Its record says both where its textures and where its folds are.
+  read(s, {.name = "on a folded surface, by the scene's time", .node = mixed, .column = 0, .component = 0, .place = across, .teeth = true}, 25);
   s.t().root = s.frames(60);
   draw(s, 2);
 }

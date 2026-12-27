@@ -20,6 +20,7 @@
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/look.h"
+#include "palladion/render/materials/materials.h"
 #include "palladion/render/package/package.h"
 #include "palladion/render/traced/traced.h"
 #include "palladion/render/view3d/lit.h"
@@ -467,6 +468,14 @@ void set_edges(schema::PresetT& p, const W::RenderSettings* s) {
     else line->implementations = {view3d::edge_group(edges == ir::Edges::every ? 2 : view3d::kEdgeContrasts[0])};
   }
 }
+/// How often the shaders on solids are asked at a pixel (render::materials::Often). `--edges every` asks for all of it in a film too.
+void set_asking(schema::PresetT& p, const W::RenderSettings* s, bool video) {
+  namespace materials = palladion::render::materials;
+  const bool every = !video || (s && s->edges() && s->edges()->str() == "every");
+  const std::string group = materials::group_of(every ? materials::Often::Every : finished(s) ? materials::Often::Film : materials::Often::Quick);
+  for (auto& line : p.class_preferences)
+    if (materials::asks(line->node)) line->implementations = {group};
+}
 }  // namespace
 
 std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph::RegistrySnapshot& registry, bool flat) const {
@@ -486,6 +495,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       set_moving_places(*p.settings, settings);
       set_output(*p.settings, settings);
       set_edges(p, settings);
+      set_asking(p, settings, what_ == For::Video);
       if (!kernels_) return;
       p.settings->expr_evaluator = schema::ExprEvaluator::Kernel;
       for (const auto& line : p.class_preferences)

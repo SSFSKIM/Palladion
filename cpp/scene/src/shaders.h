@@ -48,16 +48,16 @@ struct ShaderPrep {
   std::uint32_t node = 0;
   /// The call but for what the scene animates: its values, its reach, and what its textures' shaders make.
   ShaderCall fixed;
-  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`, its component `from` on.
+  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`, its component `row` on.
   struct Value {
     std::uint32_t node = 0;
-    std::uint8_t from = 0;
     S::ShaderFieldType type = S::ShaderFieldType::Float;
     std::uint8_t size = 1;
     bool held = false;  // to [low, high]
+    bool bare = false;  // of what a formula goes by (eval::kGivenField): any 32-bit number as it is, no number and -0 included
     double low = 0, high = 0;
     enum Whose : std::uint8_t { Scene, Way, Light, Rest } whose = Scene;  // or what whoever asks a Matter states of the body (Stated)
-    std::uint8_t row = 0;  // of Rest
+    std::uint8_t row = 0;  // of Rest that row of its matrix
   };
   std::vector<Value> values;
   std::vector<std::int32_t> made;  // per texture, the place in ShaderPlan::shaders of what makes it, or -1
@@ -85,8 +85,9 @@ struct ShaderPlan {
   std::map<std::uint32_t, std::vector<KernelField>> surfaces;  // by node, as its KernelInfo has them
   std::map<std::uint32_t, std::uint32_t> lamps;  // Lamp::named of the Light nodes that they name
   std::int64_t place(std::uint32_t node) const;  // of a Shader node, there; or -1
-  /// Where in the values that Shader node `node` is called with those of ShaderValue node `value` begin, and how many they are.
-  std::array<std::uint32_t, 2> words(std::uint32_t node, std::uint32_t value) const;
+  /// Where in the values that Shader node `node` is called with those of ShaderValue node `value` begin, how many they are, and 1 where a
+  /// formula goes by them (Value::bare).
+  std::array<std::uint32_t, 3> words(std::uint32_t node, std::uint32_t value) const;
   /// Likewise of the light that the body states (Stated::light): none of a type that always says its own.
   std::array<std::uint32_t, 2> light_words(std::uint32_t node) const;
 };

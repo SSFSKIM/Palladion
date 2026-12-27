@@ -57,6 +57,8 @@ class Target {
 /// Writes the whole kernel body through `t`.
 void walk_kernel(const Lowered& lowered, const EmitOptions& options, Target& t);
 
+/// And a formula of a place (lower_place) at `arguments`, one value for each of its Params: its outputs.
+std::vector<V> walk_place(const Lowered& lowered, std::span<const V> arguments, Target& t);
 /// Of a surface: its place at (u, v) and what that changes by with u and with v, 0 where it doesn't.
 struct Answer {
   V at[3], slope[2][3];
