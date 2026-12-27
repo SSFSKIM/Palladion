@@ -265,7 +265,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   std::vector<std::int64_t> beats = mixing ? std::vector<std::int64_t>() : facts.beats;
   for (std::int64_t& b : beats) b -= first;
   std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
-  for (const media::ChunkRange& c : media::chunkRanges(keys, beats, media::CutRule::at(format.rate)))
+  for (const media::ChunkRange& c : media::chunkRanges(keys, beats, media::CutRule::at(format.rate, all_light(r.settings()))))
     specs.push_back(W::CreateChunkSpecDirect(
         fbb, first + c.first, c.count,
         media::chunkKey(maker.stream, maker.preset_key, keys.subspan(std::size_t(c.first), std::size_t(c.count))).hex().c_str()));
@@ -444,7 +444,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   ChunkPath& path = *drawn.path;
   const ChunkMaker& maker = path.maker();
   const std::string epoch = maker.render_epoch.hex();
-  const media::CutRule rule = media::CutRule::at(maker.format.rate);
+  const media::CutRule rule = media::CutRule::at(maker.format.rate, all_light(r.settings()));
   const auto name = [&](std::span<const ir::Hash> keys) { return media::chunkKey(maker.stream, maker.preset_key, keys).hex(); };
 
   const fs::path out = resolve(q, r.out(), "output directory") / epoch.substr(0, 16);

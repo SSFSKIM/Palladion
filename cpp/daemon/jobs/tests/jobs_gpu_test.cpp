@@ -612,10 +612,10 @@ TEST(JobsGpu, APickFindsWhatStandsInTheWorldWhereTheCameraSeesIt) {
 }
 
 // A triangle that a rectangle lights, which no pass but the lit view's draws light of, and which casts a shadow.
-std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false, bool moves = false, bool bright = false) {
+std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false, bool moves = false, bool bright = false, int frames = 0) {
   using P = S::PropertyId;
   et::Package p;
-  p.t().root = p.frames(moves ? 3 : 2);
+  p.t().root = p.frames(frames ? frames : moves ? 3 : 2);
   const auto camera = p.camera(), mesh = p.mesh(0), panel = p.light(0, S::LightKind::Rectangle);
   p.base(camera, P::VerticalFov, et::constant({2 * std::atan(4.0 / 20)}));
   p.base(camera, P::Translation, et::constant({0, 0, 20}));
@@ -798,6 +798,17 @@ TEST(JobsGpu, AVideoWithAllTheLight) {
         EXPECT_GT(bytes, 100u);
       }
     }
+
+  // Cut by the second, as each frame of it is dear; the ordinary one is a single chunk.
+  const fs::path longer = daemon.dir / "longer.pldn";
+  const std::string longer_hash = write_package(longer, lit_by_a_panel(false, true, true, false, 240));
+  for (const std::uint32_t samples : {0u, 16u}) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), longer.c_str(), longer_hash.c_str(), settings(b, samples), "readback"));
+    const auto* plan = daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+    ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+    EXPECT_EQ(plan->chunks()->size(), samples ? 240 * plan->rate_den() / plan->rate_num() : 1u) << plan->rate_num() << "/" << plan->rate_den();
+  }
 }
 
 // A polished block beside a red one, under a sky that what stands in its way shuts out: the metal mirrors the red.
