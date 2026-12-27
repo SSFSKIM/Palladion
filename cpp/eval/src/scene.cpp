@@ -479,6 +479,7 @@ class Preparer {
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
   bool shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads);
   bool bend(std::uint32_t i, const std::string& name);
+  bool bend_drawn(const Graph& bend, const std::string& name, std::uint32_t i);
   bool rig(std::uint32_t i);
   bool skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t reads);
   const OpenedSkin* opened_skin(std::uint32_t i, const S::SkinnedMesh& s);  // null: refused
@@ -486,6 +487,7 @@ class Preparer {
   struct LayersStated {
     bool any = false, drawn_out = false;  // a coat, a sheen or an anisotropy; the last alone, where it is or may come to be over 0
     bool sheet = false;                   // light goes on through it, or may come to
+    bool gloss = false;  // any of them, or a Specular
   };
   /// By its properties, its images and the tracks that move it.
   LayersStated layers_stated(std::uint32_t i, const S::Node& n, const S::Surface& s);
@@ -904,7 +906,7 @@ bool Preparer::run() {
     const bool airy = e_.holds_density(i);
     if (airy) e_.densities = true;
     e_.nodes[i].stood_for = n.parent >= 0 && (e_.nodes[std::size_t(n.parent)].stood_for || (e_.holds_density(std::size_t(n.parent)) && e_.nodes[std::size_t(n.parent)].density.kind == S::DensityKind::Point));
-    if (n.kind == S::NodeKind::Surface || airy || n.space_lines || (n.draws_2d() && n.card >= 0)) three_d = true;
+    if (!n.beside && (n.kind == S::NodeKind::Surface || airy || n.space_lines || (n.draws_2d() && n.card >= 0))) three_d = true;
   }
   if (three_d && e_.camera < 0)
     return unsupported("the scene has 3D content (a Surface, a Density, a Lines, an in-world card or a sky's picture) and no Camera; add a Camera node", -1);
@@ -1240,6 +1242,7 @@ bool Preparer::node(std::uint32_t i) {
   if (p.embedding == S::Embedding::PlanarInWorld)
     p.card = n.embedding() == S::Embedding::Inherit && parent ? parent->card : std::int32_t(i);
   p.in_view = parent && (std::uint32_t(p.parent) == e_.view_group || parent->in_view);
+  p.beside = (parent && parent->beside) || (p.kind == S::NodeKind::Group && n.kind_as_Group()->space());
 
   switch (p.kind) {
     case S::NodeKind::Group:
@@ -1253,6 +1256,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::SoftPicture:
     case S::NodeKind::ImagePaint:
     case S::NodeKind::Shader:
+    case S::NodeKind::Inside:
     case S::NodeKind::ShaderValue:
     case S::NodeKind::FieldPaint:
     case S::NodeKind::FieldSet:
@@ -1338,7 +1342,7 @@ bool Preparer::node(std::uint32_t i) {
           }
         made->parts = sky_parts(*data, made->caps);
         p.sky_image = std::move(made);
-        e_.sky_picture = std::int32_t(i);
+        if (!p.beside) e_.sky_picture = std::int32_t(i);
       }
       return true;
     }
@@ -1382,18 +1386,34 @@ bool Preparer::paints(std::uint32_t i) {
   e_.nodes[i].sourced = comp_->nodes()->Get(i)->part() == S::Part::Source || (above && (above->sourced || above->flat_copies()));
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
   const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
+  const std::uint32_t inside = inside_of(*comp_->nodes()->Get(i));
   if (const std::uint32_t material = material_of(*comp_->nodes()->Get(i)); material != 0xFFFFFFFFu) e_.nodes[i].shader = std::int32_t(material);
-  for (const std::uint32_t shader : shaders_worn(*comp_, i)) {
+  if (const std::uint32_t matter = matter_of(*comp_, *comp_->nodes()->Get(i)); matter != 0xFFFFFFFFu) e_.nodes[i].matter = std::int32_t(matter);
+  const std::uint32_t scale = scale_of(*comp_->nodes()->Get(i));
+  if (const auto shaders = shaders_worn(*comp_, i); !shaders.empty() || inside != 0xFFFFFFFFu || scale != 0xFFFFFFFFu) {
     NodePrep& p = e_.nodes[i];
-    e_.materials = true;
-    for (const std::uint32_t s : shaders_of(*comp_, shader))
-      for (const std::uint32_t c : e_.nodes[s].children)
+    const auto values = [&](std::uint32_t of) {
+      for (const std::uint32_t c : e_.nodes[of].children)
         if (e_.nodes[c].kind == S::NodeKind::ShaderValue) p.shader_values.push_back(c);
-    for (const std::uint32_t f : fields_of(*comp_, shader)) p.shader_values.push_back(f);
+    };
+    const auto takes = [&](std::uint32_t of) {
+      e_.materials = true;
+      for (const std::uint32_t s : shaders_of(*comp_, of)) values(s);
+      for (const std::uint32_t f : fields_of(*comp_, of)) p.shader_values.push_back(f);
+    };
+    for (const std::uint32_t shader : shaders) takes(shader);
+    if (inside != 0xFFFFFFFFu) {
+      p.inside = std::int32_t(inside), values(inside);
+      for (const std::uint32_t c : e_.nodes[inside].children)
+        if (const S::ShaderValue* v = comp_->nodes()->Get(c)->kind_as_ShaderValue())
+          for (std::size_t k = 0; k < 3; ++k)
+            if (v->field() && v->field()->string_view() == std::array{"color", "way", "light"}[k]) p.inside_values[k] = c;
+    }
+    if (scale != 0xFFFFFFFFu) p.shader_values.push_back(scale);
     std::sort(p.shader_values.begin(), p.shader_values.end());
     p.shader_values.erase(std::unique(p.shader_values.begin(), p.shader_values.end()), p.shader_values.end());
+    if (scale != 0xFFFFFFFFu) p.scale_value = p.value_at(scale);
   }
-  if (const std::uint32_t scale = scale_of(*comp_->nodes()->Get(i)); scale != 0xFFFFFFFFu) e_.nodes[i].shader_values = {scale};
   if (KernelInfo& k = e_.nodes[i].kernel; !k.fields.empty()) {
     e_.materials = true;
     for (const KernelInfo::Field& f : k.fields) {
@@ -1900,6 +1920,9 @@ bool Preparer::geometry(std::uint32_t i) {
     }
     case S::NodeKind::Surface: {
       const S::Surface& s = *n.kind_as_Surface();
+      if (p.domain == S::RadiometricDomain::DisplayReferred && !p.cut_by.empty() && matter_of(*comp_, n) != 0xFFFFFFFFu)
+        return invalid(name + ": it is drawn without light (display-referred), and the shader that says what it is made of inside shows by the light that falls on a cut; "
+                              "give its inside a colour", std::int32_t(i));
       p.double_sided = s.double_sided();
       p.closed = s.closed() && !p.double_sided;
       if (const auto* box = s.closed_box(); box && box->size()) {
@@ -1913,9 +1936,13 @@ bool Preparer::geometry(std::uint32_t i) {
       p.casts_shadows = s.casts_shadows(), p.own_through = s.own_through();
       p.lights_others = s.lights_others();
       p.body = s.body(), p.body_with = s.body_with();
+      if (const auto* rest = s.at_rest())  // columns
+        for (std::uint32_t c = 0; c < 4; ++c)
+          for (std::uint32_t r = 0; r < 3; ++r) p.at_rest[4 * r + c] = rest->Get(3 * c + r);
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
       const LayersStated layers = p.domain == S::RadiometricDomain::DisplayReferred ? LayersStated{} : layers_stated(i, n, s);
       p.overlaid = layers.any, e_.overlaid = e_.overlaid || layers.any, e_.sheets = e_.sheets || layers.sheet;
+      e_.glosses = e_.glosses || layers.gloss;
       if (p.overlaid && s.shader() != 0xFFFFFFFFu) {
         d_.add(ir::code("NOT_DRAWN_YET"), name + ": it has a shader's material and a coat, a sheen or a gloss drawn out, which lie over a surface without one alone yet");
         return false;
@@ -1926,6 +1953,9 @@ bool Preparer::geometry(std::uint32_t i) {
       const std::uint32_t reads = row < 0 ? 0 : e_.pkg->baked()->shaders()->Get(std::uint32_t(row))->reads();
       if (s.shader() != 0xFFFFFFFFu && p.domain == S::RadiometricDomain::DisplayReferred)
         return invalid(name + ": it is drawn without light (display-referred), and a shader's material says how light falls on it", std::int32_t(i));
+      if (const auto* codes = row >= 0 && s.bend() ? e_.pkg->baked()->shaders()->Get(std::uint32_t(row))->codes() : nullptr;
+          codes && std::ranges::any_of(*codes, [](const S::ShaderCode* c) { return c->kernel() && c->kernel()->string_view() == kPlaceKernel; }))
+        return unsupported(name + ": its material says where its light is asked (ILitAtPlace), which on a surface that is bent isn't drawn yet: make it an IPaintedSurface, or leave it out of the bend", std::int32_t(i));
       const auto lacks = [&](const std::string& what) {
         d_.add(ir::code("SHADER_INVALID"), name + ": its material reads " + what);
         return false;
@@ -2461,6 +2491,7 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
     if (const S::ColorBy* c = of.color_by(); c && c->value() <= S::SurfaceValue::Z) all.resize(4), all[3] = all[std::size_t(c->value())];
     std::vector<std::uint32_t> to;
     const Graph then = extract(e_.graph, facts_, bent, e_.container->resources, to, k.leaves, values, kernel.contents);
+    if (!bend_drawn(then, name, i)) return false;
     kernel = joined(std::move(kernel), then, std::span(all).first(3), to);
     std::copy_n(to.begin(), 3, all.begin());
   }
@@ -2492,14 +2523,16 @@ Preparer::LayersStated Preparer::layers_stated(std::uint32_t i, const S::Node& n
   using P = S::PropertyId;
   const auto state = [](LayersStated& to, P id, bool some) {
     if (id == P::Translucency) to.sheet = to.sheet || some;
-    if (id < P::Coat || id > P::SheenRoughness) return;
+    if (id < P::Specular || id > P::SheenRoughness) return;
+    to.gloss = true;
+    if (id == P::Specular) return;
     to.any = true, to.drawn_out = to.drawn_out || (id == P::Anisotropy && some);
   };
   if (!layers_moved_) {
     layers_moved_.emplace();
     if (comp_->tracks())
       for (const S::Track* t : *comp_->tracks())
-        if ((t->property() >= P::Coat && t->property() <= P::SheenRoughness) || t->property() == P::Translucency) state((*layers_moved_)[t->node()], t->property(), true);
+        if ((t->property() >= P::Specular && t->property() <= P::SheenRoughness) || t->property() == P::Translucency) state((*layers_moved_)[t->node()], t->property(), true);
   }
   const auto moved = layers_moved_->find(i);
   LayersStated out = moved == layers_moved_->end() ? LayersStated{} : moved->second;
@@ -2519,6 +2552,14 @@ bool Preparer::bend(std::uint32_t i, const std::string& name) {
   e_.bends = true;
   e_.nodes[i].bend = compile({outputs.data(), 3}, 3, [&] { return name + "'s bend"; }, std::int32_t(i));
   return e_.nodes[i].bend != nullptr;
+}
+
+/// Whether what a bend is worked out from can be, at each point.
+bool Preparer::bend_drawn(const Graph& bend, const std::string& name, std::uint32_t i) {
+  for (const ExprNode& e : bend.nodes)
+    if (e.op == ExprOp::Field || e.op == ExprOp::ScaleColor)
+      return unsupported(name + ": its bend reads a " + (e.op == ExprOp::Field ? "field at a place" : "ColorScale at a value") + " that differs over the surface, which is not drawn yet", std::int32_t(i));
+  return true;
 }
 
 bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads) {
@@ -2574,8 +2615,7 @@ bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t rea
     std::vector<std::uint32_t> renumbered, values;
     KernelInfo& k = p.bend_kernel;
     const Graph kernel = extract(e_.graph, facts_, to, e_.container->resources, renumbered, k.leaves, values);
-    if (std::ranges::any_of(kernel.nodes, [](const ExprNode& e) { return e.op == ExprOp::Field; }))
-      return unsupported(name + ": its bend reads a field at a place that differs over the surface, which is not drawn yet", std::int32_t(i));
+    if (!bend_drawn(kernel, name, i)) return false;
     std::vector<std::uint8_t> bytes = serialize(kernel);
     if (!values.empty() && !(k.values = compile(values, 0, [&] { return name + "'s bend, the tables it reads"; }, std::int32_t(i)))) return false;
     k.hash = ir::blake3(bytes);
@@ -3689,6 +3729,22 @@ std::array<double, 6> own_then_place(const NodePrep::PaintPrep& use, const Evalu
   return out;
 }
 
+/// Into whose spaces a paint's user and the source or lamp it takes are carried, to lie in one: that of the nearest node
+/// above both. Where they lie on two sheets, each its own, its card's or the scene's (package.fbs SoftPicture).
+std::array<std::uint32_t, 2> sheets_of(const SceneEvaluator::Impl& e, std::uint32_t user, std::uint32_t from, std::int32_t common) {
+  const std::int32_t a = e.nodes[user].card, b = e.nodes[from].card;
+  const auto of = [](std::int32_t node) { return node < 0 ? kWorldFrame : std::uint32_t(node); };
+  return a == b ? std::array{of(common), of(common)} : std::array{of(a), of(b)};
+}
+
+/// The same for one that may be `apart` (lie_apart), of `from` and then of `user`, as lamp_in takes it: nothing where their planes
+/// say how they lie, which two sheets have no use for.
+std::optional<std::array<std::uint32_t, 2>> under_of(const SceneEvaluator::Impl& e, std::uint32_t user, std::uint32_t from, std::int32_t common, bool apart) {
+  if (apart && e.nodes[user].card == e.nodes[from].card) return std::nullopt;
+  const auto [its, own] = sheets_of(e, user, from, common);
+  return std::array{own, its};
+}
+
 /// How much of `n` is there beside `user`: its own Opacity and LayerOpacity, and those of the nodes above it that the user
 /// isn't under too; and the light of its own that it has. `common`: the nearest node above both, or the one that holds the
 /// other; `placed`: whether one of the nodes over them may be ordered by another. Nullopt where it doesn't show.
@@ -3743,8 +3799,8 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
   if (!use.tinted) g.brightness = shows->light;  // of a tinted one no colour is the source's, and so no light
   g.alpha = shows->alpha;
   if (g.alpha == 0) return g;
-  const std::uint32_t frame = use.common < 0 ? kWorldFrame : std::uint32_t(use.common);
-  const std::array<double, 6> u = affine2(e.relative(scene, user, frame, {})), s = affine2(e.relative(scene, use.source, frame, {}));
+  const auto [its, from] = sheets_of(e, user, use.source, use.common);
+  const std::array<double, 6> u = affine2(e.relative(scene, user, its, {})), s = affine2(e.relative(scene, use.source, from, {}));
   const double det = u[0] * u[3] - u[1] * u[2];
   if (det == 0 || s[0] * s[3] - s[1] * s[2] == 0) return g;  // the one or the other is a line
   // The source's space to the user's, u^-1 s; then the paint's own transform and the use's place.
@@ -3838,7 +3894,7 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
   }
   out.marks = scene.node(form).geometry.path;
   if (!out.marks) return std::nullopt;
-  const auto in = e.caster_in(c.node, user, c.apart ? std::nullopt : std::optional(c.common), scene);
+  const auto in = e.caster_in(c.node, user, under_of(e, user, c.node, c.common, c.apart), scene);
   // Its form's space to its own, to the user's, and back through the paint's place to that of the form it shades.
   const auto &to = use.place, &m = in.place;
   const double det = to[0] * to[3] - to[1] * to[2], shrink = 1 / std::sqrt(std::fabs(det));
@@ -3925,7 +3981,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
     l.shadowed = unit_value(light[P::LightShadowed][0]);
     finite = finite && std::isfinite(l.shadowed) && std::isfinite(light[P::LightSoftness][0]) && std::isfinite(lamp[P::LampReach][0]);
     // In the user's space, then in the form's, where a length is `shrink` times as long.
-    const auto [at, unit] = e.lamp_in(prep.lamp, l.far, user, prep.apart ? std::nullopt : std::optional(prep.common), scene);
+    const auto [at, unit] = e.lamp_in(prep.lamp, l.far, user, under_of(e, user, prep.lamp, prep.common, prep.apart), scene);
     const auto into = [&](double x, double y) { return std::array{(use.place[3] * x - use.place[2] * y) / own, (use.place[0] * y - use.place[1] * x) / own}; };
     const double shrink = 1 / std::sqrt(std::fabs(own));
     if (l.far) {
@@ -4849,7 +4905,7 @@ bool SceneEvaluator::draws_3d() const { return impl_->draws_3d(); }
 bool SceneEvaluator::Impl::draws_3d() const {
   if (sees_sky()) return true;
   for (std::size_t i = 0; i < nodes.size(); ++i)
-    if (const NodePrep& p = nodes[i]; p.kind == schema::NodeKind::Surface || holds_density(i) || p.space_lines || p.card == std::int32_t(i)) return true;
+    if (const NodePrep& p = nodes[i]; !p.beside && (p.kind == schema::NodeKind::Surface || holds_density(i) || p.space_lines || p.card == std::int32_t(i))) return true;
   return false;
 }
 std::int32_t SceneEvaluator::colored_by_vertices() const {

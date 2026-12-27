@@ -1,4 +1,4 @@
-"""The `examples` gate job: run every scene listed in examples/SUPPORTED (C1 FD2).
+"""The `examples` gate job: run every scene listed in examples/SUPPORTED, and on Linux those of SUPPORTED_VULKAN (C1 FD2).
 
 Each non-comment line names a directory under examples/, optionally followed by flags for its
 script; the script runs as
@@ -129,6 +129,8 @@ def main() -> int:
               "name a directory outside it", flush=True)
         return 2
     listed = scenes(ROOT / "examples/SUPPORTED")
+    if sys.platform == "linux" and (alone := ROOT / "examples/SUPPORTED_VULKAN").is_file():
+        listed += scenes(alone)
     names = [name for name, _ in listed]
     bad = [n for n in names if bad_name(n)]
     if bad:

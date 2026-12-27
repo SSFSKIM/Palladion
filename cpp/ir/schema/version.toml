@@ -105,7 +105,12 @@
 #     the table stands, as a Copies' are.
 # 80: numbers on a grid that a shader makes as a frame needs them: ColumnSource.Made, Column.maker, least and
 #     greatest.
-# 81 (the number is given at the merge): a surface whose points go on from where its source puts them: Surface.bend. Light through a thin
-#     sheet: Translucency and TranslucentColor with their images, and Surface.own_through.
-version = 81
-fingerprint = "ab1d1ca61fa239e4cc2d66e468b7d09e6139be164c16cf1dd60c501a6279bdd6"
+# 81: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
+# 82: what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
+#     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize,
+#     and InsideShare with its image, SurfaceMapKind.Inside.
+# 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
+#     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
+# 84: a surface whose points go on from where its source puts them: Surface.bend.
+version = 84
+fingerprint = "fb8b015d8567fdf172f971b0916e07ee5f1c316e3121979dcc408bdfe21cf181"

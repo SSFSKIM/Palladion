@@ -34,7 +34,7 @@ from palladion.core import nodes as N
 from palladion.core.nodes import Node, Tracker
 from palladion.ir.diagnostics import DiagnosticError
 
-from .composition import _called, _reads_live
+from .composition import _called, _is_live, _reads_live
 from .presence import _read_targets, _subtree
 from .view import carry_marks
 
@@ -111,6 +111,18 @@ class _Some:
 
 
 # -- what the same move already moves ------------------------------------------------------------
+def goes_by(exprs) -> bool:
+    """Whether anything live has a part in `exprs`, on numbers: what a placement took off its value may still name it."""
+    if not _reads_live(exprs):
+        return False
+    for seed in range(2):
+        some, other = _Some(seed), _Some(seed + 2)
+        a, b = (_numbers(exprs, lambda e, live=live: (live if _is_live(e) else some).leaf(e)) for live in (some, other))
+        if _apart(a, b).any():
+            return True
+    return False
+
+
 class _Moved:
     """What live reads give before and after the nodes of one move are put elsewhere, each moved
     component by an amount of its own. The poses are arbitrary, so a value that is the same before
@@ -1243,6 +1255,8 @@ class _Before:
                     top = n
                 n = n.parent
             top = r.frame or top
+        while isinstance(top, N.Glyph):  # a letter is drawn in its text alone
+            top = top.parent
         if any(id(n) not in self.copies for n in (r.node, top)):
             self._keep(top)
         return self.copies[id(r.node)]
@@ -1255,6 +1269,11 @@ class _Before:
             while getattr(n, "drawings", ()) and self._after(n.drawings[-1].during):
                 N.undraw(n)
         pairs = list(zip(_subtree(top), _subtree(copy), strict=True))
+        for old, new in pairs:  # an outline the instant finds may have given way to a later one of its frame
+            for clip in old.clips("choice") if self.compiler.gave_way and isinstance(old, N.DRAWS) else ():
+                if self._after(clip.interval) and (found := [x for x in self.compiler.gave_way.get(id(clip.interval), ()) if not (
+                        self._after(x[0].interval))]):
+                    self.compiler.choose(new, *found[-1])
         within = {id(old): new for old, new in pairs}
         self.copies.update(within)
         shapes = self.compiler.__dict__.get("shapes")
@@ -1466,12 +1485,35 @@ class Maps:
     def __init__(self):
         self.offsets = []
         self.edits = {}  # id(interval) -> (interval, [(item, change, writer, fn)])
+        self.of, self.left = {}, {}  # (id(node), property) -> its edits as they were written, and what some of them leave
 
     def record(self, compiler, c, interval, fn, mode="MAP"):
         """An edit of a binding: "MAP" moves what it finds, "KEEP" leaves the value it ends at, "SET" is another
         binding from there on."""
         writer = None if mode != "MAP" else next(iter(c.by), compiler.current)
         self.edits.setdefault(id(interval), (interval, []))[1].append((compiler.current, c, writer, fn, mode))
+        self.of.setdefault((id(c.node), c.prop), []).append((compiler.current, c, writer, fn, mode))
+
+    def took_off(self, compiler, node, prop, item) -> bool:
+        """Whether the edits before `item` leave nothing of what `node`'s `prop` was to follow: a placement
+        (`x.animate.move_to(point)`) takes it off that. It is numbers from there on, and what changes it lasts."""
+        edits = [e for e in self.of.get((id(node), prop), ()) if compiler.before(e[0], item)]
+        if not edits:
+            return False
+        key = id(node), prop, *(id(c) for _, c, *_ in edits)
+        if key not in self.left:
+            now = _components(node.base(prop))
+            for _, c, writer, fn, mode in edits:
+                if mode != "MAP":
+                    now = tuple(map(X.lift, fn(1., *now)))
+                    continue
+                expr, inputs = Move(writer, c.chain, lambda n, p, now=now: now if n is node and p == prop else n.base(
+                    p)).expression(c, fn, 1.)
+                given = {i + 1: X.lift(_components(now if n is node and p == prop else n.base(p))[k])
+                         for i, (n, p, k) in enumerate(inputs)}
+                now = tuple(X.substitute(expr, given))
+            self.left[key] = not goes_by([v for v in now if isinstance(v, X.Expr)])
+        return self.left[key]
 
     def leave_out(self, change, interval) -> tuple:
         """Takes off the record of `change` over `interval`."""

@@ -78,6 +78,8 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
     for (const auto& given : n.paints->shader)  // what a shader makes of them is not known, so any other number is another look
       for (double v : given) h = mix(h, v);
   }
+  if (n.geometry.bent)
+    for (float v : *n.geometry.bent) h = mix(h, double(v));
   if (n.geometry.path) {
     for (double v : n.geometry.path->points) h = mix(h, v);
   } else {
@@ -222,7 +224,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
         continue;
       }
       if (!flat(x)) {
-        if (x.geometry.kind == K::Kernel)
+        if (x.geometry.kind == K::Kernel || x.geometry.kind == K::Shape)
           for (double v : evaluator.surface_inputs(i, s)) h = mix(h, v);
         out[i] = mix(h, seen_from) | 1;
         continue;

@@ -13,9 +13,9 @@ LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("
 LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left") for around in ("", "_around")] + ["lit_left", "lit_left_around"]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", "shade_cards", "opaque_shade", "shaded_lists",
-          *LIT, "lit_see", "lit_materials_see", "lit_see_metal",
-          "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
-          "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air", "lit_materials_see_air",
+          *LIT, "lit_see", "lit_materials_see", "lit_see_metal", "see_metal", "shade_cards_metal",
+          "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "shade_cards_metal_air", "opaque_shade_air",
+          "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air", "lit_materials_see_air", "lit_see_metal_air",
           "lit_materials_air", "opaque_lit_materials_air", "lit_materials_around_air", "opaque_lit_materials_around_air",
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
@@ -274,7 +274,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
         emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
 
     # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers; that of a lit view
-    # holds triangle numbers on both.
+    # holds triangle numbers on both, as does a view with card pictures.
     ids = "#define VIEW_IDS\n#define VIEW_PLACES\n"
     variants("build_metal", whole + build)
     variants("card_build_metal", whole + cards)
@@ -289,6 +289,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
         emit(f"view_{name}see", defines + see)
         emit(f"view_{name}cards", defines + cards)
     emit("view_lit_materials_see", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_MATERIALS\n" + see)
+    emit("view_see_metal", ids + whole + "#define VIEW_GATED\n" + see)
+    emit("view_cards_metal", ids + whole + gated)
     emit("view_lit_see_metal", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_GATED\n" + see)
     emit("view_lit_cards_metal", ids + "#define VIEW_LIT_THROUGH\n" + gated)
 
@@ -386,6 +388,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_opaque_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
     # The same where some of the surfaces are opaque tiles of cards' pictures, and what draws those and the others.
     emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
+    emit("view_shade_cards_metal", ids + whole + "#define VIEW_CARDS\n#define VIEW_CARD_ROWS\n#define VIEW_RESOLVE\n" + shallow)
     # The same of frames whose air holds light or mist (air.slang).
     emit("air", (here / "air.slang").read_text())
     emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
@@ -395,12 +398,13 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
     emit("view_shade_air", airy + shallow)
     emit("view_shade_cards_air", "#define VIEW_CARDS\n" + airy + shallow)
+    emit("view_shade_cards_metal_air", whole + "#define VIEW_CARDS\n#define VIEW_CARD_ROWS\n" + airy + shallow)
     emit("view_opaque_shade_air", "#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
     emit("view_lit_air", "#define VIEW_LIT\n" + airy + shallow)
     emit("view_opaque_lit_air", "#define VIEW_LIT\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
     emit("view_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n" + airy + shallow)
     emit("view_opaque_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
-    for name in ("see", "cards", "lit_see", "lit_materials_see", "lit_cards"):
+    for name in ("see", "cards", "lit_see", "lit_materials_see", "lit_cards", "lit_see_metal", "lit_cards_metal"):
         emit(f"view_{name}_air", "#define VIEW_AIR\n" + (out / f"view_{name}.slang").read_text())
     head_bits = "../../cpp/render/view3d/include/palladion/render/view3d/head_bits.h"
     emit("head_bits", (here / head_bits).read_text())

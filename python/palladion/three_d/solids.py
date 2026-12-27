@@ -23,7 +23,7 @@ from palladion.core.nodes import FILL_RULES
 from palladion.expr import call_site
 from palladion.mobject.frame import Frame, Hull, add, direction_turn, is_live, matrix_quaternion, mul
 from palladion.mobject.owner import Owner
-from palladion.mobject.values import as_point, fold, is_expr, point
+from palladion.mobject.values import as_middle, as_point, fold, is_expr, point
 from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, WHITE
 
@@ -140,8 +140,8 @@ class Solid(_Closed):
     that falls on it goes on through it and lights its other side, in `translucent_color`, the solid's own colour unless one
     is given. Of a solid it is the wall that is thin, and a lamp inside lights it from behind, a paper lantern:
     `P.Sphere(translucent=.6)` with a `Light(kind="ball")` in it. It is as opaque as before and throws its shadow;
-    `opacity` is what lets things be seen through it. `material` is a `ShaderMaterial` in place of them all. `inside` is its
-    colour inside, seen where it is cut open (`cut_by`), the same as outside unless given.
+    `opacity` is what lets things be seen through it. `material` is a `ShaderMaterial` in place of them all. `inside` is what it is
+    made of inside, seen where it is cut open (`cut_by`): a colour, or a `ShaderMatter`; the same as outside unless given.
     `double_sided`: whether its inside is drawn too; None draws it where it can be
     seen, which is while the camera is in it, or where it is see-through.
 
@@ -174,7 +174,7 @@ class Solid(_Closed):
         node.translation, node.rotation, node.scale = tuple(place), tuple(turn), tuple(size)
         super().__init__(node)
         self._closes = shape.closes
-        self._made = self._stood = tuple(place), tuple(turn), tuple(size)
+        self._made = self._stood = node.made = tuple(place), tuple(turn), tuple(size)
         self._first_effects(None, glow)
         if inside is not None:
             self.inside = inside
@@ -207,7 +207,7 @@ class Sphere(Solid):
     def __init__(self, center=C.ORIGIN, radius=1, *, resolution=None, **kwargs):
         r = _size(radius, type(self).__name__, "radius")
         super().__init__(shapes.sphere(_even(_sides(resolution, r, type(self).__name__))),
-                         place=as_point(center, "center"), size=(r, r, r), **kwargs)
+                         place=as_middle(center, type(self).__name__), size=(r, r, r), **kwargs)
         _turned_round(self, shapes.sphere, r, resolution)
 
     def _deep(self, x, y, z):
@@ -428,7 +428,7 @@ class Solids(depth.Deep, Owner):
         super().__init__(node, *parts, **kwargs)
         for m in parts:
             if isinstance(m, Solid):
-                m._inner = True
+                m.node.inner = True
 
     def _has_own_points(self) -> bool:
         return False

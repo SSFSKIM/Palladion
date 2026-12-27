@@ -13,14 +13,13 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Surface, shapes
-from palladion.core.lighting import _Start, _Unknown
+from palladion.core import PLACING, Copies, Surface, shapes
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import call_site
 from palladion.ir import builder
 from palladion.mobject import at_line
-from palladion.mobject.bending import _cross, _dot, _inverse
-from palladion.mobject.frame import add, mul, multiplied
+from palladion.mobject.bending import _cross, _dot
+from palladion.mobject.frame import add, inverse, mul, standing, world_linear
 from palladion.mobject.values import as_point, fold, is_expr, point
 from palladion.rows import Row, Rows, chances, of_a_row
 
@@ -47,6 +46,8 @@ class _Part(NamedTuple):
     values: np.ndarray | None  # n x 3
     colors: np.ndarray  # n x 3 x 3, linear
     member: int  # which of the thing's own it belongs to
+    numbers: np.ndarray | None  # n x 3 x how many: a simulation's
+    round: bool  # whether its triangles stand for a round thing, which more of them come nearer to (`roundness.py`)
 
     @property
     def formula(self) -> bool:
@@ -55,13 +56,13 @@ class _Part(NamedTuple):
 
 # -- the thing as it stands ------------------------------------------------------------------------------
 def _parts(thing) -> list[_Part]:
-    from .copies import Copies
+    from .copies import Copies as Copied
 
     out, state = [], at_line.script()
     of = {id(h): k for k, m in enumerate(thing.submobjects) for h in m.get_family()}
     handled = {id(h.node) for h in thing.get_family()}
     for h in thing.get_family():
-        if isinstance(h, Copies):
+        if isinstance(h, Copied):
             _refuse("NOT_DRAWN_YET", f"Rows.on({thing!r}): it holds copies, and rows don't lie on copies yet.", "Name what else is in it.")
         node = (h if state is None else state.state(h)).node
         for n, real in _surfaces(node, h.node, handled):
@@ -90,15 +91,13 @@ def _surfaces(node, real, handled: set) -> list:
 
 
 def _part(thing, node: Surface, real: Surface, member: int) -> _Part | None:
-    start, stands, n = _Start(), np.eye(4), node
-    try:
-        while n is not None:
-            stands = start.placed(n) @ stands
-            n = n.parent
-    except _Unknown:
+    from palladion.flow import start
+
+    stands = np.vstack([start.stands(node), (0, 0, 0, 1)])
+    if not np.isfinite(stands).all():
         _refuse("NOT_DRAWN_YET", f"Rows.on({thing!r}): where it stands at this line follows a value that is known only as the film plays, so its "
                 "sizes are not known here.", "Make the rows before it is given that place: they stay on it.")
-    colors = None
+    colors = numbers = None
     if node.mesh is None:
         found = _of_formula(node)
         if found is None:
@@ -107,8 +106,12 @@ def _part(thing, node: Surface, real: Surface, member: int) -> _Part | None:
         values = None
     else:
         points, tri = node.mesh[0].reshape(-1, 3), node.mesh[1].reshape(-1, 3)
-        corners = points[tri]
-        normals = node.mesh[2].reshape(-1, 3)[tri] if node.mesh[2].size else None
+        if node.shape is None:
+            corners, normals = points[tri], node.mesh[2].reshape(-1, 3)[tri] if node.mesh[2].size else None
+        elif (found := _then(node)) is None:
+            _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}): how far along its samples it is at this line is known only as the film plays.")
+        else:
+            corners, normals, numbers = found
         uvs = None if node.uvs is None else node.uvs.reshape(-1, 2)[tri]
         values = None if node.values is None else node.values.reshape(-1)[tri]
         colors = None if node.colors is None else node.colors.reshape(len(points), -1)[tri][..., :3]
@@ -118,28 +121,51 @@ def _part(thing, node: Surface, real: Surface, member: int) -> _Part | None:
     if normals is None:
         normals = np.repeat(flat[:, None], 3, 1)
     if colors is None:
-        try:
-            base = np.array([float(start.at_start(c)) if is_expr(c) else float(c) for c in node.base("base_color")])
-        except _Unknown:
-            base = np.ones(3)
-        colors = np.broadcast_to(base, (len(corners), 3, 3))
-    return _Part(real, stands, corners, normals, uvs, values, colors, member)
+        base = start.starts(node.base("base_color"))
+        colors = np.broadcast_to(np.ones(3) if base is None else np.array(base), (len(corners), 3, 3))
+    return _Part(real, stands, corners, normals, uvs, values, colors, member, numbers,
+                 node.rounder is not None and node.values is None and node.colors is None)
 
 
 def _over(values, params: list) -> np.ndarray | None:
-    """Expressions of param(0), param(1), ... at arrays of them, a row for each place, as the film starts."""
-    from palladion.layout.ink import _Over
+    """Expressions of param(0), param(1), ... at arrays of them, a row for each place, as things stand at this line."""
+    from palladion.flow.start import starts
 
-    class Start(_Over):
-        def value(self, e, frame):
-            return 0.0 if e.op == X.Op.Time else super().value(e, frame)
+    got = starts(values, params)
+    return None if got is None else np.stack([np.broadcast_to(v, params[0].shape) for v in got], 1)
 
-    over = Start(params, {})
-    try:
-        with np.errstate(all="ignore"):
-            return np.stack([np.broadcast_to(np.asarray(over.value(X.lift(v), None), float), params[0].shape) for v in values], 1)
-    except Exception:  # noqa: BLE001 -- it reads where another object is, which the engine alone knows
+
+def _then(node: Surface) -> tuple | None:
+    """A mesh by samples as it is at this line: its corners, their normals and the numbers there."""
+    from palladion.flow.start import starts
+
+    shape = node.shape
+    if (time := starts((node.read("sample_time"),))) is None or not np.isfinite(time[0]):
         return None
+    along = min(max(float(time[0]) * FLICKS_PER_SECOND / shape.step, 0.0), len(shape.samples) - 1.0)
+    k = min(int(along), max(len(shape.samples) - 2, 0))
+    c, s = shape.constant, along - k
+    tri, ends = c.vertices[c.indices], [shapes.moment(m) for m in shape.samples[k: k + 2]]
+    a, b = ends[0], ends[-1]
+    mixed = lambda p, q: p * (1 - s) + q * s  # noqa: E731
+    at = mixed(a["place"].astype(float), b["place"])
+    if shape.carried and "speed" in a:  # along the curve that the speeds at both ends give
+        second = shape.step / FLICKS_PER_SECOND
+        go = b["place"].astype(float) - a["place"]
+        at = at + s * (1 - s) * ((1 - s) * (a["speed"] * second - go) - s * (b["speed"] * second - go))
+    return at[tri], mixed(_corner_normals(c, a), _corner_normals(c, b)), mixed(a["values"], b["values"])[tri] if "values" in a else None
+
+
+def _corner_normals(c: shapes.Constant, moment: dict) -> np.ndarray:
+    """The normals at the corners of a mesh by samples at one of its moments."""
+    tri = c.vertices[c.indices]
+    if "normal" in moment:
+        return moment["normal"][tri]
+    name = (np.arange(len(c.vertices)) if c.shares is None else c.shares)[c.indices]  # whose normals are one
+    q = moment["place"].astype(np.float64)[tri]
+    each = np.repeat(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), 3, 0)
+    n = np.stack([np.bincount(name.reshape(-1), each[:, k], len(c.vertices)) for k in range(3)], 1)
+    return (n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300))[name]
 
 
 def _slopes(components) -> tuple:
@@ -191,7 +217,7 @@ class _Deal:
     """Candidates one after another, each from the seed and its number alone."""
 
     def __init__(self, parts: list[_Part], seed: int):
-        self.random = np.random.Generator(np.random.PCG64(seed))
+        self.random, self.parts = np.random.Generator(np.random.PCG64(seed)), parts
         corners, normals, part = [], [], []
         for k, p in enumerate(parts):
             M = p.stands[:3, :3]
@@ -207,9 +233,33 @@ class _Deal:
         t = np.minimum(np.searchsorted(self.ends, r[:, 0] * self.area, "right"), len(self.ends) - 1)
         s = np.sqrt(r[:, 1])
         shares = np.stack([1 - s, s * (1 - r[:, 2]), s * r[:, 2]], 1)
+        return self.laid(t, shares, r[:, 3:])
+
+    def laid(self, t: np.ndarray, shares: np.ndarray, chance: np.ndarray) -> _Dealt:
+        """Those at the shares of the corners of the triangles `t`."""
         normal = np.einsum("ni,nij->nj", shares, self.normals[t])
         long = np.linalg.norm(normal, axis=1, keepdims=True)
-        return _Dealt(self.part[t], t, shares, np.einsum("ni,nij->nj", shares, self.corners[t]), normal / np.where(long > 0, long, 1), r[:, 3:])
+        place, own = np.zeros((len(t), 3)), _own_places(self.parts, self.part[t], t, shares)
+        for k, p in enumerate(self.parts):
+            mine = self.part[t] == k
+            place[mine] = own[mine] @ p.stands[:3, :3].T + p.stands[:3, 3]
+        return _Dealt(self.part[t], t, shares, place, normal / np.where(long > 0, long, 1), chance)
+
+
+def _own_places(parts: list[_Part], part: np.ndarray, triangle: np.ndarray, shares: np.ndarray) -> np.ndarray:
+    """Where places are in the own space of the surface that each is on. Of a round thing on that itself, which its triangles come
+    nearer to where it is made again with more: half way from the triangle to where the planes at its corners lie, by their shares,
+    which is the surface that is curved as its normals say."""
+    first, own = np.cumsum([0] + [len(p.corners) for p in parts]), np.zeros((len(part), 3))
+    for k, p in enumerate(parts):
+        mine = part == k
+        s, c = shares[mine], p.corners[triangle[mine] - first[k]]
+        at = np.einsum("ni,nij->nj", s, c)
+        if p.round:
+            n = p.normals[triangle[mine] - first[k]]
+            at = at + np.einsum("ni,ni,nij->nj", s, np.einsum("nij,nij->ni", c - at[:, None], n), n) / 2
+        own[mine] = at
+    return own
 
 
 def _cofactors(M) -> tuple:
@@ -367,9 +417,23 @@ def _stated(thing, parts: list[_Part], count: int | None, at, uv, seed: int) -> 
             k = off[0]
             _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}, uv=...): row {k}, at ({given[k, 0]:g}, {given[k, 1]:g}), is not on it: its u goes from "
                     f"{low[0]:g} to {high[0]:g} and its v from {low[1]:g} to {high[1]:g}.")
-    n = np.einsum("ni,nij->nj", shares, deal.normals[t])
-    long = np.linalg.norm(n, axis=1, keepdims=True)
-    return _Dealt(deal.part[t], t, shares, np.einsum("ni,nij->nj", shares, deal.corners[t]), n / np.where(long > 0, long, 1), deal.random.random((len(t), 5))[:, 3:])
+    return deal.laid(t, shares, deal.random.random((len(t), 5))[:, 3:])
+
+
+def _below(skin: np.ndarray, at: np.ndarray, asked: str = "r.inside_by") -> np.ndarray:
+    """How far each place is from a skin, whichever way its triangles run."""
+    make, ask = (builder.compiled(name) for name in ("body_depth", "depths"))
+    if make is None:
+        raise RuntimeError(f"{asked} is worked out by the SDK's compiled part, and this tree has none that fits: build the release preset")
+    q = skin - skin.mean((0, 1))
+    if np.einsum("ni,ni->", q[:, 0], np.cross(q[:, 1], q[:, 2])) < 0:
+        skin = skin[:, ::-1]
+    far = np.abs(np.frombuffer(ask(make(np.ascontiguousarray(skin)), np.ascontiguousarray(at))))
+    lost = ~np.isfinite(far)  # it shuts in nothing, so none of it is a skin for that
+    if lost.any():
+        far = np.where(lost, 0, far)
+        far[lost] = nearest(at[lost], skin)[2]
+    return far
 
 
 def _inside(parts: list[_Part], d: _Dealt, far: bool = False) -> np.ndarray:
@@ -409,10 +473,7 @@ def _inside(parts: list[_Part], d: _Dealt, far: bool = False) -> np.ndarray:
         if not far:
             through[mine] |= within
         elif len(mine := mine[within]):
-            make, ask = (builder.compiled(name) for name in ("body_depth", "depths"))
-            if make is None:
-                raise RuntimeError("r.inside_by is worked out by the SDK's compiled part, and this tree has none that fits: build the release preset")
-            through[mine] = np.maximum(through[mine], np.abs(np.frombuffer(ask(make(np.ascontiguousarray(q)), np.ascontiguousarray(at[mine])))))
+            through[mine] = np.maximum(through[mine], _below(q, at[mine]))
     return through
 
 
@@ -500,11 +561,9 @@ def _wanted(thing, parts: list[_Part], d: _Dealt, where) -> np.ndarray:
     """Whom `where` leaves."""
     asked = _Candidate(thing, parts, d, {}, None)
     names = asked._arrays
-    for p in parts:  # the numbers of a simulation, as they are at its first moment
-        if len(parts) == 1 and p.node.shape is not None and p.node.shape.names:
-            c = p.node.shape.constant
-            at = shapes.moment(p.node.shape.samples[0])["values"][c.vertices[c.indices[d.triangle]]]
-            names |= {n: np.einsum("ni,ni->n", d.shares, at[..., i])[:, None] for i, n in enumerate(p.node.shape.names)}
+    if len(parts) == 1 and parts[0].numbers is not None:  # a simulation's
+        at = np.einsum("ni,nij->nj", d.shares, parts[0].numbers[d.triangle])
+        names |= {n: at[:, i: i + 1] for i, n in enumerate(parts[0].node.shape.names)}
     share = where(asked)
     if isinstance(share, (tuple, list, np.ndarray)):
         _refuse("ROWS_ON_INVALID", "Rows.on(..., where=...): one condition for a row, or a share from 0 to 1; two conditions are (a) & (b), or P.expr.where(a, b, 0).")
@@ -519,11 +578,7 @@ def _wanted(thing, parts: list[_Part], d: _Dealt, where) -> np.ndarray:
 
 def _of_parts(parts: list[_Part], d: _Dealt) -> dict:
     """Which of a group's things each lies on, and where in the own space of the surface there."""
-    first, own = np.cumsum([0] + [len(p.corners) for p in parts]), np.zeros((len(d.part), 3))
-    for k, p in enumerate(parts):
-        mine = d.part == k
-        own[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.corners[d.triangle[mine] - first[k]])
-    return {"part": np.array([p.member for p in parts], float)[d.part][:, None], "own": own}
+    return {"part": np.array([p.member for p in parts], float)[d.part][:, None], "own": _own_places(parts, d.part, d.triangle, d.shares)}
 
 
 def _laid(parts: list[_Part], d: _Dealt) -> tuple[dict, dict]:
@@ -563,11 +618,15 @@ def _chosen(of, values: list):
     return X.where(of < half - .5, _chosen(of, values[:half]), _chosen(of - half, values[half:]))
 
 
-def _unit(v, otherwise=None) -> tuple:
+def _unit(v, otherwise=None, least: float = 1e-30) -> tuple:
+    """`v` at a length of 1, however small it is; `otherwise` where it is no longer than `least`."""
+    if otherwise is not None:
+        most = X.maximum(X.maximum(abs(X.lift(v[0])), abs(X.lift(v[1]))), abs(X.lift(v[2])))
+        v = [c / X.maximum(most, least) for c in v]
     long = X.sqrt(sum((X.lift(c) * c for c in v[1:]), X.lift(v[0]) * v[0]))
     if otherwise is None:
         return tuple(fold(X.lift(c) / long) for c in v)
-    return tuple(X.where(long > 1e-6, X.lift(c) / X.maximum(long, 1e-6), o) for c, o in zip(v, otherwise, strict=True))
+    return tuple(X.where(most > least, c / X.maximum(long, .5), o) for c, o in zip(v, otherwise, strict=True))
 
 
 def _linear(A, v) -> tuple:
@@ -606,37 +665,24 @@ def _by_samples(part: _Part, triangle: np.ndarray, shares: np.ndarray, way: np.n
     values of its points."""
     shape, node = part.node.shape, part.node
     c = shape.constant
-    tri = c.vertices[c.indices]  # which points
-    mine = tri[triangle]
-    name = np.arange(len(c.vertices)) if c.shares is None else c.shares  # whose normals are one
-    corner = name[c.indices].reshape(-1)
-    held = name[c.indices[triangle]]
+    mine = c.vertices[c.indices[triangle]]  # which points
     mixed = lambda a: np.einsum("ni,nij->nj", shares, a[mine])  # noqa: E731
     out: tuple = [], [], [], [], []
-    by = None
+    a, b = (part.corners[triangle, k] - part.corners[triangle, 0] for k in (1, 2))
+    aa, ab, bb, aw, bw = ((x * y).sum(1) for x, y in ((a, a), (a, b), (b, b), (a, way), (b, way)))
+    det = np.maximum(aa * bb - ab * ab, 1e-300)
+    by = ((aw * bb - bw * ab) / det)[:, None], ((bw * aa - aw * ab) / det)[:, None]
     for sample in shape.samples:
         m = shapes.moment(sample)
         p = m["place"].astype(np.float64)
         out[0].append(mixed(p))
         if shape.carried and "speed" in m:
             out[1].append(mixed(m["speed"]))
-        if "normal" in m:
-            out[2].append(mixed(m["normal"]))
-        else:
-            q = p[tri]
-            each = np.repeat(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), 3, 0)
-            n = np.stack([np.bincount(corner, each[:, k], len(c.vertices)) for k in range(3)], 1)
-            n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
-            out[2].append(np.einsum("ni,nij->nj", shares, n[held]))
+        out[2].append(np.einsum("ni,nij->nj", shares, _corner_normals(c, m)[triangle]))
         if "values" in m:
             out[4].append(mixed(m["values"]))
         q = p[mine]
-        a, b = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
-        if by is None:
-            aa, ab, bb, aw, bw = ((x * y).sum(1) for x, y in ((a, a), (a, b), (b, b), (a, way), (b, way)))
-            det = np.maximum(aa * bb - ab * ab, 1e-300)
-            by = ((aw * bb - bw * ab) / det)[:, None], ((bw * aa - aw * ab) / det)[:, None]
-        w = by[0] * a + by[1] * b
+        w = by[0] * (q[:, 1] - q[:, 0]) + by[1] * (q[:, 2] - q[:, 0])
         out[3].append(w / np.maximum(np.linalg.norm(w, axis=1, keepdims=True), 1e-300))
     if len(out[1]) != len(out[0]):
         out[1].clear()
@@ -655,6 +701,7 @@ class OnRows(Rows):
     """What `Rows.on` gives."""
 
     _rates = {"its speed": "its place"}
+    _straight: tuple = ()  # the parts by samples that go straight from one moment to the next, beside others that don't
 
     def __init__(self, thing, count, *, gap, where, at, up, along, offset, side, seed, source, unit, columns: dict):
         self._thing, self._seed = repr(thing), seed
@@ -682,18 +729,17 @@ class OnRows(Rows):
             ours["uv"] = uv = np.asarray(uv, float)
         # In the space of its part: where it is, the normal, and a way that lies across, by which its turn about its own up holds.
         way = _across(d.normal, d.chance[:, 1] * 2 * math.pi)
-        if (combed := _combed(thing, parts, d, first, along, columns, seed)) is not None:
+        places, (normals, ways, own_uv) = ours["own"], (np.zeros((len(d.part), k)) for k in (3, 3, 2))
+        for k, p in enumerate(parts):
+            if p.formula:
+                mine = d.part == k
+                own_uv[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.uvs[d.triangle[mine] - first[k]]) if uv is None else uv
+        if (combed := _combed(thing, parts, d, first, along, columns, seed, own_uv)) is not None:
             way, self._along = combed, None
-        places, normals, ways, own_uv = (np.zeros((len(d.part), k)) for k in (3, 3, 3, 2))
         for k, p in enumerate(parts):
             mine = d.part == k
-            t = d.triangle[mine] - first[k]
-            back = np.linalg.inv(p.stands[:3, :3])
-            places[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.corners[t])
-            normals[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.normals[t])
-            ways[mine] = way[mine] @ back.T
-            if p.formula:
-                own_uv[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.uvs[t]) if uv is None else uv
+            normals[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.normals[d.triangle[mine] - first[k]])
+            ways[mine] = way[mine] @ np.linalg.inv(p.stands[:3, :3]).T
         long = np.linalg.norm(normals, axis=1, keepdims=True)
         normals /= np.where(long > 0, long, 1)
         if len(parts) > 1:
@@ -728,13 +774,15 @@ class OnRows(Rows):
             if (n.shape.step, len(n.shape.samples)) != (step, count) or n.base("sample_time") is not time and n.base("sample_time") != time:
                 _refuse("NOT_DRAWN_YET", f"Rows.on({thing!r}): its parts are data over time with moments of their own each: make rows on each by itself.")
         place, normal, way = (np.broadcast_to(a.astype(np.float32), (count, *a.shape)).copy() for a in still)
-        speed, carried = None, {}
+        speed, carried, straight = None, {}, []
         for k in moving:
             mine = np.flatnonzero(d.part == k)
             if len(mine):
                 p, v, n, w, values = _by_samples(parts[k], d.triangle[mine] - first[k], d.shares[mine], still[2][mine])
                 place[:, mine], normal[:, mine], way[:, mine] = p, n, w
-                if v is not None:
+                if v is None:
+                    straight.append(k)
+                else:
                     speed = np.zeros_like(place) if speed is None else speed
                     speed[:, mine] = v
                 for i, name in enumerate(node.shape.names if len(moving) == 1 else ()):
@@ -742,6 +790,8 @@ class OnRows(Rows):
                         carried[name] = np.zeros((count, len(d.part), 1), np.float32)
                         carried[name][:, mine] = values[..., i: i + 1]
         out = {"its place": place, "its normal": normal, "its way": way, **({} if speed is None else {"its speed": speed}), **carried}
+        if speed is not None and straight:
+            self._straight, out["its place straight"] = tuple(straight), place
         return Fraction(FLICKS_PER_SECOND, step), out, None, node.read("sample_time")
 
     @staticmethod
@@ -793,6 +843,9 @@ class OnRows(Rows):
             order = [k for k, p in enumerate(self._parts) if not p.formula]
             A = tuple(tuple(_by_part(part, order, [w[i][j] for w in worlds]) for j in range(4)) for i in range(3))
             place, normal, way = (self._read(n) for n in ("its place", "its normal", "its way"))
+            if self._straight:
+                place = tuple(_by_part(part, order, [b if k in self._straight else a for k in order]) for a, b in
+                              zip(place, self._read("its place straight"), strict=True))
             out.append((order, (tuple(add(_dot(r[:3], place), r[3]) for r in A), _with_normals(A, normal), _linear(A, way))))
         for k, p in enumerate(self._parts):
             if p.formula:
@@ -836,13 +889,13 @@ class OnRows(Rows):
         return _unit(v, (0.0, 0.0, 1.0))
 
     def _turn(self, r) -> tuple:
-        normal, way = self._read(_OURS["normal"]), self._own()[2]
+        normal, way = self._read(_OURS["normal"]), _unit(self._own()[2], (1.0, 0.0, 0.0))
         z = normal if self._up is None else self._way_said(self._up, r, "up")
         level = lambda v: tuple(add(c, mul(mul(-1.0, _dot(z, v)), k)) for c, k in zip(v, z, strict=True))  # noqa: E731
         # Of a way that goes straight along the up nothing lies across: some other does.
-        x = _unit(level(way), _unit(level(_beside(z)), (1.0, 0.0, 0.0)))
+        x = _unit(level(way), _unit(level(_beside(z)), (1.0, 0.0, 0.0)), 1e-6)
         if self._along is not None:
-            x = _unit(level(self._way_said(self._along, r, "along")), x)
+            x = _unit(level(self._way_said(self._along, r, "along")), x, 1e-6)
         return quaternion_of(x, _cross(z, x), z)
 
     def _grown(self, r):
@@ -877,7 +930,7 @@ def _seen_from(side) -> tuple | None:
     return tuple(side.node.read_world(12 + k) for k in range(3)) if isinstance(side, Camera) else tuple(_seen_point(side))
 
 
-def _combed(thing, parts: list[_Part], d: _Dealt, first, along, columns: dict, seed: int) -> np.ndarray | None:
+def _combed(thing, parts: list[_Part], d: _Dealt, first, along, columns: dict, seed: int, uv) -> np.ndarray | None:
     """The way that each lies, in the scene at this line, which then goes with the thing: a direction, one a row, or the way in
     which its own `u` or `v` grows there. None for what the scene says at each moment."""
     if along is None:
@@ -910,6 +963,10 @@ def _combed(thing, parts: list[_Part], d: _Dealt, first, along, columns: dict, s
     out = np.zeros((len(d.part), 3))
     for k, p in enumerate(parts):
         mine = d.part == k
+        if p.formula:
+            if (way := _over(_slopes(p.node.components)[along == "v"], [uv[mine, 0], uv[mine, 1]])) is not None:
+                out[mine] = np.where(np.isfinite(way), way, 0) @ p.stands[:3, :3].T
+            continue
         t = d.triangle[mine] - first[k]
         q, w = p.corners[t] @ p.stands[:3, :3].T, p.uvs[t]
         a, b = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
@@ -947,32 +1004,37 @@ def _across(n: np.ndarray, turn: np.ndarray) -> np.ndarray:
     return a * np.cos(turn)[:, None] + np.cross(n, a) * np.sin(turn)[:, None]
 
 
-def in_the_copies(rows: OnRows, node, by: dict) -> dict:
-    """The names of the columns that say where the copies of `node` stand in its own space, which it is moved in with whatever holds
-    it: they go by the thing alone."""
-    table, back, read = rows.table, _inverse(_world(node)), rows._read
-    names, out = {c.name for c in table.columns}, dict(by)
+def stand(compiler) -> None:
+    """Has the copies that lie on things stand in the scene itself, whatever holds them and whatever moves them: their rows say where
+    they are there, and one turn and size a row could not undo a group that is mirrored or stretched."""
+    stack, seen = [compiler.core.root], set()
+    while stack:
+        n = stack.pop()
+        if id(n) in seen:
+            continue
+        seen.add(id(n))
+        stack.extend((*n.children, *n.named()))
+        if isinstance(n, Copies) and n.lies_on:
+            _undo(n)
 
-    def add_column(word: str, value, kind: str) -> None:
-        name = next(x for i in range(len(names) + 1) if (x := f"{word} in the copies{f' {i + 1}' if i else ''}") not in names)
-        table.formula(name, [X.lift(v) for v in value], kind)
-        out[word] = name
 
-    A = _world(node)
-    c = [tuple(A[i][j] for i in range(3)) for j in range(3)]
-    grown = abs(_dot(_cross(c[0], c[1]), c[2])) ** (1 / 3)
-    x = _unit(c[0], (1.0, 0.0, 0.0))
-    z = _unit(_cross(x, c[1]), (0.0, 0.0, 1.0))
-    q = quaternion_of(x, _cross(z, x), z)
-    with of_a_row():
-        if "place" in by:
-            p = read(by["place"])
-            add_column("place", tuple(add(_dot(r[:3], p), r[3]) for r in back), "place")
-        if "turn" in by:
-            add_column("turn", multiplied((*(mul(-1.0, v) for v in q[:3]), q[3]), read(by["turn"])), "turn")
-        if "size" in by:
-            add_column("size", [X.lift(v) / grown for v in read(by["size"])], "number")
-    return out
+def _undo(node: Copies) -> None:
+    """Has `node` undo what holds it."""
+    for c in node.clips():
+        if c.prop.name in PLACING:
+            node.drop_clip(c)
+    node.replace_stated_properties({k: v for k, v in node.stated_properties().items() if k not in PLACING})
+    up = node.parent
+    while up is not None and not any(up.clips(p) or p in up.stated_properties() for p in PLACING):
+        up = up.parent
+    if up is None:
+        return
+    A = world_linear(up)
+    there = abs(_dot(_cross(A[:, 0], A[:, 1]), A[:, 2])) > 0  # what is pressed flat is not undone: the copies are then as small as nothing
+    back = inverse(np.array([[X.where(there, A[i, j], float(i == j)) for j in range(3)] for i in range(3)], dtype=object))
+    node.rotation, node.angle, node.skew, size = standing(back)
+    node.scale = tuple(X.where(there, v, 0.0) for v in size)
+    node.translation = tuple(mul(-1.0, _dot(r, [up.read_world(12 + k) for k in range(3)])) for r in back)
 
 
 def on(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None, unit=None, **columns) -> OnRows:
@@ -993,4 +1055,4 @@ def on(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None,
                   offset=offset, side=side, seed=int(seed), source=source, unit=unit, columns=columns)
 
 
-__all__ = ["OnRows", "in_the_copies", "on"]
+__all__ = ["OnRows", "on", "stand"]

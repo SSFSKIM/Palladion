@@ -34,7 +34,7 @@ from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
 from .animation import TRANSFORM, Parallel
-from .mapped import Move, left_to, maps, moves_what_swings
+from .mapped import Move, _numbers, _Some, goes_by, left_to, maps, moves_what_swings
 
 _UNKNOWN = plain_reads._NotNumbers
 _HELD = ("moves a live value that another animation of its play holds (suspend_mobject_updating=True), and "
@@ -504,7 +504,8 @@ class Cut:
                 v = self._captured(v)
                 if v.has_time:
                     raise _UNKNOWN
-                yield fold(X.replace_leaves((v,), substitute)[0])
+                v = fold(X.replace_leaves((v,), substitute)[0])
+                yield v if not isinstance(v, X.Expr) or goes_by([v]) else float(_numbers([v], _Some(0).leaf)[0])
             except _UNKNOWN:
                 yield None
 
@@ -590,6 +591,9 @@ class Cut:
             yield h, change.prop, tuple(map(self._number, self._end(h, change))), False
 
     def publish(self):
+        for h in {id(h): h for c, _ in self.changes if c.prop in ("angle", "rotation") and not c.silent
+                  for h in (self.handles[id(c.node)],)}.values():
+            self.state.turned.setdefault(id(h), []).append(self.item)
         with settling(), plain_reads.Off():
             for h, prop, result, style in self.writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)

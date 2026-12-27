@@ -116,6 +116,8 @@ constexpr PropertyInfo kRows[] = {
     {P::MotionBlur, "motion_blur", 1, {1}},
     {P::ScaleRange, "scale_range", 2, {0, 1}},
     {P::Age, "age", 1, {1}},
+    {P::RestSize, "rest_size", 3, {1, 1, 1}},
+    {P::InsideShare, "inside_share", 1, {1}},
     {P::Translucency, "translucency", 1, {0}},
     {P::TranslucentColor, "translucent_color", 3, {1, 1, 1}},
 };

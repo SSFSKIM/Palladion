@@ -346,6 +346,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     from palladion.mobject.owner import LayoutOwner
     from palladion.mobject.layer import line_scale, widen
     from palladion.mobject.slots import copy_slot, shifted
+    from palladion.mobject.turn_to import detached
     from palladion.mobject.typeset import Typeset
     from palladion.mobject.values import fold, is_expr
 
@@ -357,6 +358,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     family = _prepare(handle, memo, family)
     before = {id(h) for h in family if id(h) in memo}
     new = _copy_handle(handle, memo)
+    detached(handle, new)
     for orig in family:
         if orig.node is None:
             continue
@@ -594,10 +596,16 @@ def rebind_reads(memo: dict) -> None:
     Internal shadows and compiler copies are not new authoring graphs.
     """
     from palladion import expr as X
-    from palladion.core.tables import Lines, Table, of_copies
+    from palladion.core.tables import Copies, Lines, Table, of_copies
     from palladion.expr.containers import PLAIN, expressions, mapped
 
     leaf = read_in_copy(memo)
+    for obj in list(memo.values()):  # copies that lie on what was copied with them lie on its copy
+        if isinstance(obj, Copies) and any(id(n) in memo for n in obj.lies_on):
+            obj.lies_on = tuple(memo.get(id(n), n) for n in obj.lies_on)
+            if id(obj.table) not in memo:
+                memo[id(obj.table)] = obj.table.reading(leaf)
+            obj.table = memo[id(obj.table)]
     seen, roots, fields = set(), [], []
     for k, obj in memo.items():
         if not (isinstance(obj, (Mobject, Node)) or hasattr(type(obj), "in_copy")) or id(obj) in seen or k == id(obj):

@@ -203,7 +203,7 @@ struct Film : eval::test::Package {
       if (shapes) base(n, P::SampleTime, expr({later ? b.time().id : (b.time() + kStep).id}));
     }
     settle();
-    const auto built = eval::test::build(*this);
+    const auto built = eval::test::build(*this, {}, blobs.get());
     EXPECT_TRUE(built);
     ir::Diagnostics d;
     auto o = built ? scene::OpenedScene::open(built->file, d) : nullptr;
@@ -304,10 +304,8 @@ void same_film(int cut, bool dense = false) {
       const double pixels = double(posed[f].size()) / 4;
       std::fprintf(stderr, "[shapes] frame %zu: %.4f %% of the pixels are apart, %.4f of 255 in the mean\n", f, 100 * double(far) / pixels, sum / 3 / pixels);
       // Not the same bytes: soft shadows are asked for with a chance of their own.
-      // And until the 53rd the light that surfaces send on, measured at build, has no body in it whose points are data: up to 1.15 in
-      // the mean, and with a map of normals 1.42 and 1.2 % of the pixels. With them there (c5/sent-light-samples) it is .004 and .4 again.
-      EXPECT_LT(double(far) / pixels, cut < 0 ? .014 : .004) << "frame " << f << ", " << steps << " steps";
-      EXPECT_LT(sum / 3 / pixels, cut < 0 ? 1.6 : 1.3) << "frame " << f << ", " << steps << " steps";
+      EXPECT_LT(double(far) / pixels, .004) << "frame " << f << ", " << steps << " steps";
+      EXPECT_LT(sum / 3 / pixels, .4) << "frame " << f << ", " << steps << " steps";
     }
   }
 }
@@ -380,7 +378,7 @@ std::shared_ptr<const scene::OpenedScene> bent(Film& f, Bent how) {
     s.color_by->palette.emplace_back(0., S::Vec3(.9, .2, .1)), s.color_by->palette.emplace_back(1., S::Vec3(.1, .3, .9));
   }
   f.settle();
-  const auto built = eval::test::build(f);
+  const auto built = eval::test::build(f, {}, f.blobs.get());
   EXPECT_TRUE(built);
   ir::Diagnostics d;
   auto o = built ? scene::OpenedScene::open(built->file, d) : nullptr;
@@ -409,7 +407,7 @@ TEST(BendsFrames, TheSamePictureHoweverItIsSaid) {
       source::Brought brought = source::brought_by(opened);
       brought.blobs = scene.blobs;
       auto& to = pictures.emplace_back(all.size());
-      FramesAsk ask{640, 360, steps, "", 0, 0, film, {}, 360};
+      FramesAsk ask{.width = 640, .height = 360, .steps = steps, .film = film, .angle = 360};
       std::mutex m;
       ask.deliver = [&](std::uint32_t at, std::span<const std::uint8_t> bytes) {
         const std::lock_guard lock(m);

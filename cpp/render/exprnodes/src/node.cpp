@@ -149,7 +149,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     if (!s.error.empty()) return s;
     s.counts = counts_of(work);
     s.slots = {input};
-    if (c.nodes.front()->params[1].u) s.slots.push_back(8 * std::max<std::size_t>(g->textures.size(), 1));
+    if (!im.bends && c.nodes.front()->params[1].u) s.slots.push_back(8 * std::max<std::size_t>(g->textures.size(), 1));
   } catch (const std::exception& e) {
     s.error = e.what();
   }
