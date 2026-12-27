@@ -40,7 +40,7 @@ std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& 
   return job;
 }
 
-std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& k, const StreamsLayout& l, std::uint64_t offset, std::uint32_t step, std::uint32_t places) {
+std::array<std::uint32_t, expr::abi::kJobWords> patches_record(const scene::Kernel& k, const StreamsLayout& l, std::uint64_t offset, std::uint32_t step, std::uint32_t places) {
   namespace abi = expr::abi;
   auto job = job_record(k, l, offset);
   const auto at = [&](std::uint64_t region) { return std::uint32_t((offset + region) / 4); };

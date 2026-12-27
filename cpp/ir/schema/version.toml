@@ -133,4 +133,4 @@
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 # 87 (as numbered at the merge): triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
 version = 87
-fingerprint = "0"
+fingerprint = "e0272faed723915bb67b97024454f9bb935e89cc2104be8f35aad8f6cae5e650"

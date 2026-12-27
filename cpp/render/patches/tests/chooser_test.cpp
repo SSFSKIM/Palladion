@@ -249,6 +249,18 @@ TEST(Chooser, AFramesTrianglesFollowFromItAlone) {
   EXPECT_NE(forward[0], forward[1]);
 }
 
+// A fold has its two normals from the formula at the pixel: patches have no corners of a side, and a grid keeps them.
+TEST(Chooser, WhatIsFoldedIsCutToo) {
+  Scenes all;
+  const Shape crease = shape("crease");
+  scene::Draw3 asked = all.draw(crease, 0), kept = all.draw(crease, 0, false);
+  asked.kernel.folds = kept.kernel.folds = 1;
+  const auto made = by_the_picture(all.frame({asked, kept}, crease.flight(0)), all.find, {1080});
+  EXPECT_TRUE(made->scene3->draw(0).kernel.patches);
+  EXPECT_EQ(made->scene3->draw(0).kernel.folds, 0u);
+  EXPECT_EQ(made->scene3->draw(1).kernel.folds, 1u);
+}
+
 // What light from all round is worked out from shows the surface as finely, and once for all the frames that share it.
 TEST(Chooser, KeyViewsAreGivenThemToo) {
   Scenes all;
