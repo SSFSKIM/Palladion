@@ -43,7 +43,7 @@ struct Turned {
     __init(Placed now, Placed then) {
         from = now, to = then;
         x = cross(now.y, now.z), y = cross(now.z, now.x), z = cross(now.x, now.y);
-        const float volume = dot(x, now.x), by = 1.0 / (abs(volume) > 1e-30 ? volume : 1e-30);
+        const float volume = dot(x, now.x), by = volume != 0.0 ? 1.0 / volume : 0.0;
         x *= by, y *= by, z *= by;
     }
     float3 way(float3 v) { return to.way(float3(dot(x, v), dot(y, v), dot(z, v))); }
