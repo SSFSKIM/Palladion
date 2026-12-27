@@ -4493,14 +4493,15 @@ gpu::DeviceOptions frameBudget(std::uint64_t bytes, std::optional<bool> queue = 
 }
 using Members = std::vector<std::string>;
 
-// What a frame needs with only this member beside today's, or with today's alone.
+// What a frame needs with only this member beside today's, or with today's alone: one that keeps no more than its roots, as
+// those after the first do (Engine::learnSettled), and the first where there is no room for two that keep more.
 Charge needWith(std::uint32_t views, std::uint64_t bytes, std::optional<bool> queue = {}) {
   gpu::DeviceOptions device;
   device.queueMemory = queue;
   FoldRig w(views > 1 ? std::map<std::uint32_t, std::uint64_t>{{views, bytes}} : std::map<std::uint32_t, std::uint64_t>{}, device);
-  EXPECT_EQ(w.run(1, 1), Failure::None);
+  EXPECT_EQ(w.run(2, 1), Failure::None);
   EXPECT_EQ(w.members(), Members{views > 1 ? ".views" + std::to_string(views) : ""});
-  return w.made.front().need;
+  return w.made.back().need;
 }
 
 // An earlier job's heavy frame leaves sizes with which a light one fits at one view a pass and not at eight. It is drawn
@@ -4544,7 +4545,9 @@ TEST(TraceLoop, ASizeOfAnEarlierJobCostsNoViews) {
 // down with a byte less. The keys are the same whichever runs. With what frames use in turn in one chunk (gpu.h, "The queue's
 // memory") the room for two has that chunk once.
 TEST(TraceLoop, AJobTakesTheMostViewsThatFit) {
-  const std::map<std::uint32_t, std::uint64_t> members{{2, kMiB}, {4, 2 * kMiB}, {8, 4 * kMiB}};
+  // A little under the size of a chunk, which so has room for what a frame keeps or shares there by turns.
+  constexpr std::uint64_t kUnder = 32 * 1024;
+  const std::map<std::uint32_t, std::uint64_t> members{{2, kMiB - kUnder}, {4, 2 * kMiB - kUnder}, {8, 4 * kMiB - kUnder}};
   for (const bool queue : {false, true}) {
     SCOPED_TRACE(queue ? "one chunk in turn" : "each its own");
     std::vector<std::vector<ir::Hash>> keys;
@@ -4566,7 +4569,7 @@ TEST(TraceLoop, AJobTakesTheMostViewsThatFit) {
     }
     // One frame needs the room of one.
     FoldRig one(members, frameBudget(below, queue));
-    EXPECT_EQ(one.run(1, 4), Failure::None);
+    EXPECT_EQ(one.run(2, 1), Failure::None);
     EXPECT_EQ(one.members(), Members{".views8"});
     // Where no member fits as often as it should, the one that needs the least runs.
     FoldRig tight(members, frameBudget(needWith(1, 0, queue).whole() + 1, queue));
