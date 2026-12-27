@@ -103,6 +103,9 @@ struct MirrorFrame {
     uint mixes;        // passes of csMix
     float narrow, wide, widePlain;  // from the first width of a lobe on what the places say comes in, at the second it is all there is; a metal's, and what is none's
     float little;      // what mirrors less than this share of an even light asks nothing, and from two and a half times that on in full
+    float widely;      // as `leans`, for what a thing sends that is no mirror itself
+    float blends;      // csMix takes a neighbour that mirrors another way by so much of the lobe
+    uint2 spare;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -188,8 +191,9 @@ struct Apart {
 struct Piece {
     uint of;      // which of the list mirrors it
     uint what;    // whose it is (met.slang's nameOf)
-    uint normal;  // 16 bits an axis
-    uint ray;     // the pixel's ray, and which of what that has crossed, that stands for it, 4 bits each; from the 16th on a half: its part of all that the pixel mirrors
+    uint normal;  // 8 bits an axis, and from the 16th on a half: one over how long the way is by which it is lit, from here to what it mirrors in turn
+    uint ray;     // the pixel's ray, and which of what that has crossed, that stands for it, 4 bits each; 8 bits: how far a neighbour may look elsewhere
+                  // and still hear of the same light, over `widely`; from the 16th on a half: its part of all that the pixel mirrors
     uint tint;    // its own colour, a shared exponent's: what lights it changes less from pixel to pixel than a picture on it
 };
 struct Says {
@@ -260,6 +264,8 @@ float polished(Scattering s, Lobe lobe) {
 struct Asking {
     float weight;     // of what the rays say; 0: it asks for nothing
     Scattering s;
+    float3 normal;    // as the record has it, by which the view is shaded; `s` has it exactly,
+    float nv;         // and what that is to the eye
     Lobe lobe;
     float3 flat;
     Round round;      // what the sky's node says there
@@ -288,6 +294,7 @@ Asking askingOf(uint2 p, Surface f) {
 #else
     if (wearsShader(d)) return o;  // what a package's shader makes of it is not known here
 #endif
+    o.normal = s.normal, o.nv = s.nv;
     if (!leans && s.width < .1) {  // the record's normal is told to a thousandth, which steps in what a polished bent thing mirrors
         const Placed place = placeOf(chunk);
         const Corners c = cornersOf(f.triangle, chunk, place);
@@ -653,8 +660,15 @@ struct Stop {  // a thing met, for what it mirrors
     float shines, mirrors;  // how much of that is followed by rays; and how often it was asked for, and not the matte part
     float width;            // the lobe's that what comes next is seen in
 };
-float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint moment, inout Numbers u, out float3 tint) {
-    tint = 1.0;
+// What a neighbour needs to know of the light that a thing sends, to take it for its own.
+struct Lights {
+    float3 tint;  // the thing's own colour
+    float leans;  // MirrorFrame's, or up to `widely` for what is no mirror
+    float past;   // how far off what the thing mirrors in turn stands; 0 for what is matte, whose light lies on it
+};
+float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint moment, inout Numbers u, out Lights says) {
+    says.tint = 1.0, says.leans = g.frame->widely, says.past = 0.0;
+    float clear = 0.0;  // how much of a mirror the thing is
     const GlintLight c = *(GlintLight*)sky(), seen = glinting();
     float3 light = 0.0, part = h.before;
     const float first = max(share.r, max(share.g, share.b));
@@ -668,9 +682,14 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             Stop o = fork;
             if (n == 0u || step != 1u) {
                 const Met m = metAt(h, from, way, h.far * width);
-                if (n == 0u && step == 1u) tint = max(m.shown ? m.colour : m.s.diffuse + m.s.f0, .02);
+                if (n == 0u && step == 1u) says.tint = max(m.shown ? m.colour : m.s.diffuse + m.s.f0, .02);
                 Lobe lobe = lobeOf(m.s);
                 shapeLobe(lobe, m.s, lobes());
+                if (n == 0u && step == 1u) {
+                    const float glint = dot(lobe.reflected * lobe.bounces, float3(1));
+                    clear = glint / max(glint + dot(lobe.matte, float3(1)), 1e-9) * (1.0 - smoothstep(.02, .15, m.s.width));
+                    says.leans = lerp(g.frame->widely, g.frame->leans, clear);
+                }
                 light += part * m.s.emitted * thrown(h.draw, width);
                 Surface shown;
                 int2 p;
@@ -769,6 +788,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             if (!wayOf(mirrorsOf(o.m.s, o.m.flat), o.m.s, u.next(), to, share, density)) break;
             share *= o.lobe.bounces / o.mirrors;
             const Hit next = hitOf(o.m.from, to, moment, o.m.s.width);
+            if (n == 0u && step == 1u) says.past = clear * min(next.far, 1e6);
             const float3 left = o.round * share * next.before;
             const float on = step < g.frame->steps && next.far < 1e6 ? o.shines * saturate(first * float(forks) * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) : 0.0;
             light += o.round * share * (skyAlong(seen, to, o.m.s.width, float(forks)) * next.through + seen.fill.rgb * lerp(next.fill, next.through, on));
@@ -849,8 +869,8 @@ Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
         hit.before = sum;
     }
 #endif
-    float3 tint;
-    if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, share, moment, u, tint);
+    Lights says;
+    if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, share, moment, u, says);
     o.way = octahedral(way, 16), o.far = packHalf2(min(hit.far, 6e4), hit.through);
     o.sent = sharedExponent(sent);
     return o;
@@ -867,10 +887,13 @@ float4 brightOf(Kept k) { return float4(fromHalves(k.other).xyz, unpackHalf2(k.o
 // surface, and not as a few ways have it, its own or those of others that lean another way: under a roof no more than a little of
 // a bright sky left over would show.
 float3 otherOf(float4 bright, float3 closed) { return bright.xyz - (1.0 - bright.w) * closed; }
+// What the view is shaded by, to the last bit: a sky's picture has another colour a hair beside, and what is told here is only how much more or less comes.
 float3 closedSky(Asking v) {
     Lobe lobe = v.lobe;
-    shapeLobe(lobe, v.s, lobes());
-    return skyMirrored(glinting(), v.s, lobe) / max(withBounces(lobe.reflected, lobe.bounces), 1e-6);
+    Scattering s = v.s;
+    s.normal = v.normal, s.nv = v.nv;
+    shapeLobe(lobe, s, lobes());
+    return skyMirrored(glinting(), s, lobe) / max(withBounces(lobe.reflected, lobe.bounces), 1e-6);
 }
 uint2 halves(float4 v) { return uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w)); }
 float4 fromHalves(uint2 v) { return float4(unpackHalf2(v.x), unpackHalf2(v.y)); }
@@ -1127,6 +1150,10 @@ Says* says(uint pass) { return (Says*)(pieces() + g.frame->pieces) + (pass & 1u)
 Apart* aparts() { return (Apart*)(says(0u) + 2u * g.frame->pieces); }
 uint2* shows(uint pass) { return (uint2*)(aparts() + g.frame->list) + (pass & 1u) * g.frame->list; }
 bool sameSide(uint what, float3 normal, uint its, float3 theirs) { return what == its && dot(normal, theirs) > .9; }
+float3 sideOf(Piece s) { return fromOctahedral(s.normal & 0xffffu, 8); }
+float nearOf(Piece s) { return f16tof32(s.normal >> 16); }
+float leansOf(Piece s) { return g.frame->widely * float((s.ray >> 8 & 255u) + 1u) / 256.0; }
+uint sayLeans(float leans) { return uint(clamp(leans / g.frame->widely * 256.0 - .5, 0.0, 255.0)) << 8; }
 float greyOf(float3 v) { return dot(v, float3(1.0 / 3.0)); }
 
 // Where in a pixel its rays begin, in 16ths of it: the same places in each, so that an edge that a mirror shows is as even as they are.
@@ -1200,7 +1227,7 @@ void csSee(uint3 id : SV_DispatchThreadID) {
     aparts()[id.x] = a;
     for (uint k = 0u; k < count; ++k) {
         Piece s;
-        s.of = id.x, s.what = what[k], s.normal = octahedral(normal[k], 16), s.ray = ray[k] | f32tof16(share[k] / sent) << 16, s.tint = 0u;
+        s.of = id.x, s.what = what[k], s.normal = octahedral(normal[k], 8), s.ray = ray[k] | f32tof16(share[k] / sent) << 16, s.tint = 0u;
         pieces()[first + k] = s;
     }
 }
@@ -1218,8 +1245,8 @@ float turnedBy(float3 lean, float3 way, float near, float its) {
 // How many pixels about one, of the eight two away, have the same thing in much the same place: they share what light it is found to send.
 float likeIt(uint2 p, Apart own, Piece s) {
     const SurfaceCamera v = *camera();
-    const float3 normal = fromOctahedral(own.normal, 16), place = placeOf(v, int2(p), own.depth), side = fromOctahedral(s.normal, 16);
-    const float near = unpackHalf2(own.open).y;
+    const float3 normal = fromOctahedral(own.normal, 16), place = placeOf(v, int2(p), own.depth), side = sideOf(s);
+    const float near = nearOf(s), leans = leansOf(s);
     float all = 0.0;
     for (int i = 0; i < 9; ++i) {
         const int2 q = int2(p) + (int2(i % 3, i / 3) - 1) * 2;
@@ -1228,8 +1255,8 @@ float likeIt(uint2 p, Apart own, Piece s) {
         const Apart a = aparts()[j];
         if (a.draw != own.draw) continue;
         bool has = false;
-        for (uint n = firstOf(a), end = n + piecesOf(a); n < end && !has; ++n) has = sameSide(s.what, side, pieces()[n].what, fromOctahedral(pieces()[n].normal, 16));
-        if (has) all += exp(-turnedBy(fromOctahedral(a.normal, 16) - normal, placeOf(v, q, a.depth) - place, near, unpackHalf2(a.open).y) / (g.frame->leans * g.frame->leans));
+        for (uint n = firstOf(a), end = n + piecesOf(a); n < end && !has; ++n) has = sameSide(s.what, side, pieces()[n].what, sideOf(pieces()[n]));
+        if (has) all += exp(-turnedBy(fromOctahedral(a.normal, 16) - normal, placeOf(v, q, a.depth) - place, near, near) / (leans * leans));
     }
     return all;
 }
@@ -1238,7 +1265,7 @@ float likeIt(uint2 p, Apart own, Piece s) {
 void csLight(uint3 id : SV_DispatchThreadID) {
     if (id.x == 0u) g.own[kPieces] = g.tiles[kThings];
     if (id.x >= min(g.tiles[kThings], g.frame->pieces)) return;
-    const Piece s = pieces()[id.x];
+    Piece s = pieces()[id.x];
     uint2 p;
     Surface f;
     uint time, times;
@@ -1247,9 +1274,8 @@ void csLight(uint3 id : SV_DispatchThreadID) {
     const Mirrors m = mirrorsOf(v.s, v.flat);
     const Apart own = aparts()[s.of];
     const float share = f16tof32(s.ray >> 16);
-    const float3 side = fromOctahedral(s.normal, 16);
-    // Once, where those about it will say the rest; else by several of the rays that met it.
-    const uint often = clamp(uint(ceil(float(g.frame->often) / (1.0 + likeIt(p, own, s)))), 1u, g.frame->often);
+    const float3 side = sideOf(s);
+    uint often = g.frame->often;
     float3 tint = 1.0, light = 0.0;
     float squares = 0.0, n = 0.0;
     if (g.frame->steps != 0u)
@@ -1269,15 +1295,20 @@ void csLight(uint3 id : SV_DispatchThreadID) {
             }
             if (o.hit.far >= 1e6) continue;
             u.i = turnOf(p), u.seed = seedOf(g.frame->set, 2u + (id.x - firstOf(own)) + kMost * i), u.pair = 0u;
-            float3 its;
+            Lights its;
             const float3 sends = sentBy(o.hit, o.from, o.way, v.s.width, o.share * share, o.moment, u, its);
-            if (n == 0.0) tint = its;
-            const float grey = greyOf(sends / its);
-            light += sends / its, squares += grey * grey, n += 1.0;
+            if (n == 0.0) {
+                // Once, where those about it will say the rest; else by several of the rays that met it.
+                tint = its.tint, s.normal |= f32tof16(1.0 / max(o.hit.far + its.past, 1e-4)) << 16, s.ray |= sayLeans(its.leans);
+                often = clamp(uint(ceil(float(often) / (1.0 + likeIt(p, own, s)))), 1u, often);
+            }
+            const float grey = greyOf(sends / its.tint);
+            light += sends / its.tint, squares += grey * grey, n += 1.0;
         }
     n = max(n, 1.0);
     const float mean = greyOf(light) / n;
-    pieces()[id.x].tint = sharedExponent(tint);
+    s.tint = sharedExponent(tint);
+    pieces()[id.x] = s;
     Says told;
     told.light = sharedExponent(light / n), told.off = packHalf2(n > 1.0 ? sqrt(max(squares / n - mean * mean, 0.0) / (n - 1.0)) : 0.0, n);
     says(0u)[id.x] = told;
@@ -1305,12 +1336,12 @@ void csEven(uint3 id : SV_DispatchThreadID) {
     const float3 normal = fromOctahedral(own.normal, 16), place = placeOf(v, p, own.depth);
     uint what[kMost];
     float3 side[kMost], light[kMost];
-    float grey[kMost], off[kMost], sum[kMost], squares[kMost], some[kMost], apart[kMost], together[kMost], errors[kMost], those[kMost];
+    float grey[kMost], off[kMost], sum[kMost], squares[kMost], some[kMost], apart[kMost], together[kMost], errors[kMost], those[kMost], nears[kMost], leans[kMost];
     for (uint c = 0u; c < kMost; ++c) {
-        what[c] = 0u, side[c] = light[c] = 0.0, grey[c] = off[c] = sum[c] = squares[c] = some[c] = apart[c] = together[c] = errors[c] = those[c] = 0.0;
+        what[c] = 0u, side[c] = light[c] = 0.0, grey[c] = off[c] = sum[c] = squares[c] = some[c] = apart[c] = together[c] = errors[c] = those[c] = nears[c] = 0.0, leans[c] = 1.0;
         if (c >= count) continue;
         const Piece s = pieces()[first + c];
-        what[c] = s.what, side[c] = fromOctahedral(s.normal, 16);
+        what[c] = s.what, side[c] = sideOf(s), nears[c] = nearOf(s), leans[c] = leansOf(s);
     }
     // What each may be off by, of those about it: by what they say themselves, and where each is lit once, by how much they differ.
     for (int i = 0; i < 9; ++i) {
@@ -1321,7 +1352,7 @@ void csEven(uint3 id : SV_DispatchThreadID) {
         if (a.draw != own.draw || dot(lean, lean) > .25) continue;
         for (uint n = firstOf(a), end = n + piecesOf(a); n < end; ++n) {
             const Piece s = pieces()[n];
-            const float3 its = fromOctahedral(s.normal, 16);
+            const float3 its = sideOf(s);
             const Says told = from[n];
             const float grey_ = greyOf(fromSharedExponent(told.light));
             const float2 e = unpackHalf2(told.off);
@@ -1336,7 +1367,7 @@ void csEven(uint3 id : SV_DispatchThreadID) {
         grey[c] = g.pass == 0u ? mean : greyOf(fromSharedExponent(from[first + c].light));
         sum[c] = squares[c] = 0.0;
     }
-    const float near = unpackHalf2(own.open).y, lobe = g.frame->turns * own.width, wide = v.perspective != 0.0 ? v.pixel * own.depth : v.pixel, chance = g.frame->chance * g.frame->chance;
+    const float lobe = g.frame->turns * own.width, wide = v.perspective != 0.0 ? v.pixel * own.depth : v.pixel, chance = g.frame->chance * g.frame->chance;
     for (int i = 0; i < 25; ++i) {
         const int2 by = int2(i % 5, i / 5) - 2;
         const uint j = i == 12 ? id.x : apartAt(p + by * step);
@@ -1344,12 +1375,11 @@ void csEven(uint3 id : SV_DispatchThreadID) {
         const Apart a = aparts()[j];
         if (a.draw != own.draw) continue;
         const float3 way = placeOf(v, p + by * step, a.depth) - place, lean = fromOctahedral(a.normal, 16) - normal;
-        const float turned = turnedBy(lean, way, near, unpackHalf2(a.open).y);
         const float base = kSpread[abs(by.x)] * kSpread[abs(by.y)] * exp(-abs(dot(way, normal)) / (wide * (1.0 + float(step))));
         if (base < 1e-4) continue;
         for (uint n = firstOf(a), end = n + piecesOf(a); n < end; ++n) {
             const Piece s = pieces()[n];
-            const float3 its = fromOctahedral(s.normal, 16);
+            const float3 its = sideOf(s);
             const Says told = from[n];
             const float3 sends = fromSharedExponent(told.light);
             const float2 e = unpackHalf2(told.off);
@@ -1357,8 +1387,9 @@ void csEven(uint3 id : SV_DispatchThreadID) {
             const bool tells = g.pass != 0u || e.y > 1.0;
             for (uint c = 0u; c < count; ++c) {
                 if (!sameSide(what[c], side[c], s.what, its)) continue;
+                const float close = .5 * (nears[c] + nearOf(s)), looks = min(leans[c], leansOf(s)), turned = turnedBy(lean, way, close, close);
                 const float d = grey_ - grey[c], least = g.frame->same * grey[c], unsure = chance * (off[c] + (tells ? e.x * e.x : 0.0)) + least * least + 1e-12;
-                const float unlike = n == first + c ? 0.0 : min(turned / (lobe * lobe + 1e-12), max(d * d / unsure, turned / (g.frame->leans * g.frame->leans)));
+                const float unlike = n == first + c ? 0.0 : min(turned / (lobe * lobe + 1e-12), max(d * d / unsure, turned / (looks * looks)));
                 const float w = base * e.y * exp(-unlike), error = tells ? e.x * e.x : off[c];
                 light[c] += w * sends, sum[c] += w, squares[c] += w * w / e.y, apart[c] += w * w * error, together[c] += w * error;
             }
@@ -1394,7 +1425,7 @@ void csMix(uint3 id : SV_DispatchThreadID) {
     const int step = 1 << g.pass;
     const SurfaceCamera v = *camera();
     const float3 normal = fromOctahedral(own.normal, 16), place = placeOf(v, p, own.depth);
-    const float near = unpackHalf2(own.open).y, lobe = g.frame->turns * own.width, wide = v.perspective != 0.0 ? v.pixel * own.depth : v.pixel;
+    const float near = unpackHalf2(own.open).y, lobe = g.frame->blends * own.width, wide = v.perspective != 0.0 ? v.pixel * own.depth : v.pixel;
     float4 all = 0.0;
     float sum = 0.0;
     for (int i = 0; i < 25; ++i) {
