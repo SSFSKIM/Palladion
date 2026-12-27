@@ -237,6 +237,8 @@ requirements and never relaxes a plan.
   what made them. The run says at its start what runs again and for which paths; `summary.json`
   gives each node taken over the commit and the run its pass is of (`taken_over`), and the posted status their number.
   A new check script, or a test that reads a document, gets its line there (`tools/tests/test_reads.py` finds most).
+  `tools/gate mend [PATH...]` says beforehand what a mend costs: the jobs that run again for these paths, or for each
+  kind that the table names, with the minutes they took in the newest runs.
 - `--host` narrows what runs, and the gate says what it dropped. A job named with no entry on
   the chosen hosts is refused, naming the hosts it has. Entries asked for that run on none of
   them are named at the start, in the final line, and in `summary.json`'s `left_out`. A pass

@@ -762,7 +762,7 @@ void register_composite(graph::Registry& r, ViewReads views) {
   ids.memory = gpu::Memory::Readback;
   require(r.add_form({kOverlay, {overlay}, "roundHalf"}, &error));
   require(r.add_form(overlay_tiled_form(), &error));
-  require(r.add_form(picture_form(), &error));
+  require(r.form(kPicture) || r.add_form(picture_form(), &error));
   require(r.add_form({kPicking, {ids}, "exact"}, &error));
   Implementation i;
   i.kind = "engine.composite";
