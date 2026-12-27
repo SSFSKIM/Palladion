@@ -1,4 +1,5 @@
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/made_rows.h"
 
 #include <algorithm>
 
@@ -330,7 +331,7 @@ Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage) 
   Encoder e(kLinesDomain, preimage);
   e.u8(std::uint8_t(look)).count(all);
   for (const Lines& l : all) {
-    e.hash(l.places ? l.places->hash : Hash{}).present(bool(l.looks));
+    e.hash(l.made ? l.made->hash : l.places ? l.places->hash : Hash{}).present(bool(l.looks));
     if (l.looks) e.hash(l.looks->hash);
     for (const std::uint32_t v : l.values) e.u32(v);
     e.raw(l.origin.data(), sizeof l.origin).u8(l.color_width).u8(l.color_encoded).u32(l.rows);
@@ -563,6 +564,7 @@ Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
   for (const ShaderCall::Texture& t : c.textures) e.present(t.maker() != nullptr).hash(texture_hash(t));
   e.count(c.samplers);
   for (const ShaderCall::Sampler& s : c.samplers) e.present(s.smooth).u8(std::uint8_t(s.u)).u8(std::uint8_t(s.v));
+  if (c.point == schema::ShaderPoint::DataRow) e.count(c.point_counts).raw(c.point_counts.data(), sizeof(std::uint32_t) * c.point_counts.size());
   if (c.point == schema::ShaderPoint::DataTexel) e.u8(std::uint8_t(c.format)).u32(c.width).u32(c.height);
   if (c.point == schema::ShaderPoint::FrameFilter) e.u8(std::uint8_t(c.reach_unit)).f32(c.reach);
   if (c.point == schema::ShaderPoint::PaintedSurface) {

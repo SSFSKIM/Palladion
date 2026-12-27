@@ -859,7 +859,11 @@ struct Density {
 
 /// Lines in space, and points of light (package.fbs Lines): their points are the rows of a table, which engine.rows works out,
 /// and the GPU alone knows where they are (view3d/lines.h). No FrameSnapshot holds one.
+struct MadeRows;
 struct Lines {
+  // When made, Place (and Shown if made_shown) index outputs of the shader instead of columns of places.
+  std::shared_ptr<const MadeRows> made;
+  bool made_shown = false;
   /// What a row says, by its place in `values`. Those from Line on are read at the frame's instant, the others at each step.
   enum Of : std::uint8_t { Place, Shown, Start, End, Line, Width, Color, Light, Along, kOf };
   std::shared_ptr<const eval::RowWork> places;  // of Place, Shown, Start and End, those that the package names, kept in this order
@@ -1114,6 +1118,8 @@ struct Around {
 
 /// A shader of the package as a frame calls it (package.fbs Shader): its code by name, and what its Params holds.
 struct ShaderCall {
+  /// A DataRow's point counts in Params order, also available in the build trial before any surface has been posed.
+  std::vector<std::uint32_t> point_counts;
   schema::ShaderPoint point = schema::ShaderPoint::FrameEffect;
   /// What its pixels follow of its code (hashes.h shader_program_hash). Never the code itself.
   Hash program;

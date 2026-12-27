@@ -34,6 +34,8 @@ bool check_tables(const schema::ScenePackage& package, ir::Diagnostics& diagnost
 /// a SampledField's at as many places as it has axes, that a Column without a row stands in a formula of its own table, and
 /// that no column is worked out from itself. `graph` is a valid one's.
 bool check_column_reads(const schema::ScenePackage& package, const Graph& graph, ir::Diagnostics& diagnostics);
+/// Whether the reflected DataRow takes the current view as an input.
+bool row_reads_eye(const schema::BakedShader& row);
 /// A DataRow cannot depend even indirectly on its own table. After check_tables,
 /// check_column_reads and read_graph have checked the sources and references.
 bool check_row_dependencies(const schema::ScenePackage& package, const Graph& graph, ir::Diagnostics& diagnostics);
@@ -116,6 +118,10 @@ class RowTable {
   double seconds() const;  // from one sample to the next
 
   std::uint32_t rows() const { return rows_; }
+  /// Only a Constant or Sampled column has data here. A copied node's own formulas follow the table's columns.
+  bool stored(std::uint32_t column) const {
+    return column < columns_.size() && (columns_[column].source == schema::ColumnSource::Constant || columns_[column].source == schema::ColumnSource::Sampled);
+  }
   bool sampled(std::uint32_t column) const { return columns_[column].sampled != kNone; }
   /// Where one sample of a column that has every row lies in the package, or a constant column (`k` is not read).
   enum class Width : std::uint8_t { Half, Single, Double };
@@ -177,6 +183,7 @@ class RowTable {
  private:
   struct Column {
     schema::ColumnKind kind;
+    schema::ColumnSource source;
     std::uint32_t width, rate;
     std::uint32_t sampled = kNone;  // its place among the sampled ones
     Numbers constant;
@@ -286,7 +293,8 @@ struct RowWork {
 };
 
 /// Every table of a package, with its columns' formulas. What a copied node has by the copy's row is one more column of the
-/// table, after its own.
+/// table, after its own. Made columns have no host values, keys or plan entries: those requests are invalid arguments.
+/// Their reader takes the shader's outputs separately.
 class RowTables {
  public:
   /// Of a package that passed the checks; `graph` is package_graph's. An error for one that has not.
@@ -307,7 +315,7 @@ class RowTables {
   const RowTable* table(std::uint32_t node) const;
   /// Where the instant lies along the table's samples.
   RowTable::Moment moment(std::uint32_t node, const Instant& at) const;
-  /// The values of any column at a row, as many as it is wide; false where there is no such row or it is not there.
+  /// The values of an ordinary column at a row, as many as it is wide; false where there is no such row or it is not there.
   bool value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const;
   /// The same at every row, one after another, worked out a row at a time: not a number where it is not there.
   void values(std::uint32_t node, std::uint32_t column, const Instant& at, std::span<double> out) const;
@@ -330,7 +338,7 @@ class RowTables {
   RowAsk keeping(std::uint32_t table, std::span<const std::uint32_t> columns, std::uint32_t place = kNone) const;
   /// `ask` at the instants of a shutter's steps.
   static RowWork work(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask, std::span<const Instant> steps);
-  bool stored(std::uint32_t node, std::uint32_t column) const { return !tables_.at(node).formulas[column]; }  // constants or samples
+  bool stored(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).rows->stored(column); }
   schema::ColumnKind kind(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).kinds[column]; }
   std::uint32_t width(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).widths[column]; }
 
@@ -357,6 +365,7 @@ class RowTables {
     std::vector<schema::ColumnKind> kinds;
     std::vector<std::uint32_t> widths;
     std::uint32_t nth = 0;  // among `nodes`
+    RowPlan::Value::Of of(std::uint32_t column) const;
   };
   struct Values;   // what a formula's Column leaves read
   struct Working;  // of one instant: what was worked out for it already, since several leaves lead to one column

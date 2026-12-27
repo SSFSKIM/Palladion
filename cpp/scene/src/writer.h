@@ -319,6 +319,7 @@ class Writer {
   /// Whether every value of an effect is a finite number.
   bool effects_finite() const { return effects_finite_; }
   /// The name of a number of the scene's finish that is none at the frame's start, or nothing.
+  const std::string& rows_fault() const { return rows_fault_; }
   const std::string& finish_fault() const { return finish_fault_; }
   /// What is wrong with the size of the camera's frame at the first step where something is (eval::frame_size_fault), or nothing.
   const std::string& frame_size_fault() const { return frame_size_fault_; }
@@ -673,7 +674,10 @@ class Writer {
   struct Lines3 {
     std::uint32_t node = 0;
     eval::RowWorking places;
+    std::vector<MadeRows::Step> steps;
   };
+  void row_step(Lines3& l, const Scene& sc);
+  void rows_done(Lines3& l, Lines& line, const Scene3& scene);
   std::vector<Lines3> lines3_;  // parallel to scene3_'s lines
   bool cards_finite_ = true;
   std::vector<CameraStep> camera_steps_;
@@ -690,7 +694,7 @@ class Writer {
   std::vector<Sky3> sky3_;  // by step, of a frame whose camera sees one
   std::optional<eval::FinishNumbers> finish_;  // at the opening
   bool finish_rests_ = false;                  // it changes nothing there, and is only what a caption lies over
-  std::string finish_fault_, frame_size_fault_;
+  std::string finish_fault_, frame_size_fault_, rows_fault_;
   struct Shown {  // at the opening too: a Footage node, and its picture there; of a view the frame of it, once something shows it
     std::uint32_t node = 0;
     Hash picture;

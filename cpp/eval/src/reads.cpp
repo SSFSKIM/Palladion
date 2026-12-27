@@ -1135,10 +1135,27 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     // So is a redraw slot's: its Choice selects the alternate drawn.
     if (is_glyph(*comp->nodes()->Get(i)) || is_slot(*comp->nodes()->Get(i)))
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
-    if (uses_paint(*comp->nodes()->Get(i))) {
+    const auto shaders = shaders_given(*comp, i);
+    if (!shaders.empty() || uses_paint(*comp->nodes()->Get(i))) {
       waits_for(gradient(i), geometry(i));
-      for (const std::uint32_t shader : shaders_worn(*comp, i)) {
-        if (shader >= count || !comp->nodes()->Get(shader)->kind_as_Shader()) continue;
+      for (const std::uint32_t shader : shaders) {
+        const auto* def = shader < count ? comp->nodes()->Get(shader)->kind_as_Shader() : nullptr;
+        if (!def) continue;
+        if (def->point() == S::ShaderPoint::DataRow) {
+          // These are the actual poses and view of this scene, not a second evaluation at a line's private time.
+          if (def->frame() < count) waits_for(geometry(i), transform(def->frame()));
+          if (def->points())
+            for (const auto* point : *def->points())
+              if (const auto n = point->surface(); n < count) {
+                waits_for(geometry(i), transform(n));
+                waits_for(geometry(i), geometry(n));
+              }
+          if (const auto row = baked_shader(pkg, shader); row >= 0 && row_reads_eye(*pkg.baked()->shaders()->Get(std::uint32_t(row)))) {
+            const Viewer eye = eye_of(*comp);
+            each_eye(*comp, eye, [&](std::uint32_t m) { waits_for(geometry(i), transform(m)); });
+            if (eye.camera < count) wait(geometry(i), eye.camera, kEyeProps);
+          }
+        }
         for (const std::uint32_t s : shaders_of(*comp, shader))
           for (const std::uint32_t c : children[s])
             if (comp->nodes()->Get(c)->kind_as_ShaderValue()) waits_for(gradient(i), prop(c, S::PropertyId::ShaderElement));

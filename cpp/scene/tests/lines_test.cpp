@@ -3,11 +3,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <set>
 
 #include "corpus.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/made_rows.h"
 #include "program.h"
 #include "table_build.h"
 
@@ -51,6 +53,58 @@ struct Thread : eval::test::Rows {
     base(line, id, constant(values));
   }
 };
+
+// The only animation is a number of the maker. Its rows are not columns of zeros, nor the opening's answer held all frame.
+TEST(SceneLines, NumbersOfTheMakerMoveTheLine) {
+  using T = S::ShaderFieldType;
+  using eval::test::shader_field;
+  eval::test::Rows s;
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  const auto maker = s.shader(S::ShaderPoint::DataRow, "Bend");
+  const auto data = s.table(6), ink = s.lines(data, 0);
+  s.base(ink, P::Emission, constant({4, 2, 1}));
+  s.base(ink, P::StrokeWidth, constant({.02}));
+  auto& place = s.column(data, "place", Kind::Place, 3, S::ColumnSource::Made);
+  place.maker = maker, place.least = {-4, -4, -4}, place.greatest = {4, 4, 4};
+  auto& there = s.column(data, "there", Kind::Whole, 1, S::ColumnSource::Made);
+  there.maker = maker, there.output = 1, there.least = {0}, there.greatest = {1};
+  s.of_lines(ink).shown = 1;
+  Spans span{s, {}};
+  s.tween(s.shader_value(maker, "bend", {0}), P::ShaderElement, span(2, 12), constant({0, 0, 0, 0}), constant({1, 0, 0, 0}));
+  span.finish(30);
+  const auto built = build(s, [](ir::PackageBuild& pb) {
+    eval::test::add_shaders(pb, {{"Bend", {shader_field("bend", T::Float)}}});
+    auto& row = *pb.object().baked->shaders.at(0);
+    row.run = 3;
+    row.outputs.push_back(std::make_unique<S::ShaderFieldT>(shader_field("place", T::Float, 3)));
+    row.outputs.push_back(std::make_unique<S::ShaderFieldT>(shader_field("there", T::Uint)));
+  });
+  const auto o = open(built);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  const auto a = described(w, 4, 8), b = described(w, 5, 8), again = described(w, 4, 8);
+  ASSERT_TRUE(a && b && again && a->scene3 && b->scene3 && again->scene3);
+  ASSERT_EQ(a->scene3->lines.size(), 1u);
+  const auto& l = a->scene3->lines.front();
+  ASSERT_TRUE(l.made && l.made_shown);
+  ASSERT_EQ(l.made->steps.size(), 8u);
+  ASSERT_EQ(l.made->columns.size(), 2u);
+  EXPECT_EQ(l.made->rows, 6u);
+  EXPECT_TRUE(l.places->ask->plan.wanted.empty());
+  EXPECT_EQ(moving_steps(*a), 8u);
+  for (std::size_t k = 1; k < l.made->steps.size(); ++k) {
+    const auto& step = l.made->steps[k];
+    ASSERT_EQ(step.call->values.size(), 1u);
+    EXPECT_GT(std::bit_cast<float>(step.call->values[0]), std::bit_cast<float>(l.made->steps[k - 1].call->values[0]));
+  }
+  EXPECT_NE(a->scene3->hash, b->scene3->hash);
+  EXPECT_EQ(a->scene3->hash, again->scene3->hash);
+  const auto one = described(w, 4), held = described(w, 18, 8), later = described(w, 22, 8);
+  ASSERT_TRUE(one && held && later && one->scene3 && held->scene3 && later->scene3);
+  EXPECT_NE(one->scene3->hash, a->scene3->hash);
+  EXPECT_EQ(held->scene3->hash, later->scene3->hash);
+  EXPECT_EQ(held->scene3->lines[0].made->steps.size(), 1u);
+}
 
 TEST(SceneLines, EachSaysWhatItShows) {
   Thread s;

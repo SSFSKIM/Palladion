@@ -1,4 +1,5 @@
 #include "palladion/scene/description.h"
+#include "palladion/scene/made_rows.h"
 
 #include <set>
 #include <algorithm>
@@ -289,6 +290,7 @@ std::size_t moving_steps(const FrameDescription& d) {
     for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
     for (const Density& a : d.scene3->densities) n = std::max(n, a.pose.size());
     for (const Lines& l : d.scene3->lines) {
+      if (l.made) n = std::max(n, l.made->steps.size());
       n = std::max({n, l.pose.size(), l.part.size(), l.places ? std::size_t(l.places->steps) : 1});
       if (l.copied) n = std::max({n, l.copied->below.size(), l.copied->places ? std::size_t(l.copied->places->steps) : 1});
     }
@@ -935,6 +937,11 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       const std::string at = "tier1.lines[" + std::to_string(k) + "]";
       if (!l.places || l.places->ask->placing || !l.rows) in.fail(at + ".places", "lines without points");
       for (std::uint32_t v = 0; v < Lines::kOf; ++v) {
+        if (l.made && (v == Lines::Place || (v == Lines::Shown && l.made_shown))) {
+          if (l.values[v] >= l.made->columns.size() || l.made->columns[l.values[v]].width != (v == Lines::Place ? 3u : 1u))
+            in.fail(at + ".made", "is no such output of the shader");
+          continue;
+        }
         const auto& work = v < Lines::Line ? l.places : l.looks;
         if (l.values[v] == Lines::kNone ? v == Lines::Place : !work || l.values[v] >= work->ask->plan.wanted.size())
           in.fail(at + ".values[" + std::to_string(v) + "]", "is no value of its work");

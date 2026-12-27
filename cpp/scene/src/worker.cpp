@@ -1147,6 +1147,10 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     const bool no_frame = !w.frame_size_fault().empty();  // nothing that was made of it is worth a word more
     if (no_frame) eval::frame_size_refused(*o.e, frame, w.frame_size_fault(), own), d = nullptr;
     else eval::settle_incomplete(w.unresolved(), frame, *o.e->pkg->composition(), ev.grid(), own);
+    if (!w.rows_fault().empty()) {
+      own.add(ir::code("SHADER_FIELD"), "frame " + std::to_string(frame) + ": " + w.rows_fault());
+      d = nullptr;
+    }
     if (stand && !no_frame) {
       const bool blends = d && stand->world() && (!d->world.empty() || (d->scene3 && !d->scene3->cards.empty())) && std::ranges::any_of(d->overlay, [](const auto& s) { return blends_with_light(*s); });
       eval::layer_faults(frame, stand->faults(), blends, own);
