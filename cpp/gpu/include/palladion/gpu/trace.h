@@ -15,6 +15,7 @@
 #include "palladion/gpu/gpu.h"
 
 #include <chrono>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -140,6 +141,9 @@ public:
         uint32_t count = 0, instances = 0;
     };
     std::vector<IndexedDraw> indexedDraws() const;
+    // How many draws and dispatches the native lists of this device were given, by their pipelines' labels. An indirect one
+    // counts too, though its arguments, which no kernel wrote here, would run nothing.
+    std::map<std::string, uint64_t> commands() const;
     // Every pass at which a recording began to use the queue's memory (gpu.h, "The queue's memory"), in the order recorded:
     // the recording and pass, and the texture objects whose contents it said are dead there, inside its full dependency.
     struct QueueHead {
