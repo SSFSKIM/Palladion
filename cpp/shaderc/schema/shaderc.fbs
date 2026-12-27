@@ -75,6 +75,7 @@ table CheckValues {
   textures:[CheckTexture];  // by the order of the fields that are textures
   samplers:[CheckSampler];  // likewise
   inside:[float];   // of a Matter, by wrapper.h's kInsideFields: the time, and the way and the light that hold for the whole body
+  stand:uint;       // of what gives rows: which of Check's
 }
 table CheckTexture {
   /// The shader that makes it, or none for an image.
@@ -124,18 +125,21 @@ table Check {
                             // coordinates and its greatest; none: everywhere
   tables:[CheckTable];
   extent_known:bool = true;  // of a Matter: whether `box` holds all the bodies that it is in
-  /// Of what gives rows: Compiled's; the calls that the longest table takes; its meshes by the fields that are Points, and what each
-  /// output is held between by the scene.
+  /// Of what gives rows: Compiled's, and what it reads and gives in the scene, once for each of its nodes.
   run:uint = 1;
   outputs:[Field];
   says_there:bool;
-  calls:uint = 1;
-  points:[CheckPoints];
-  bounds:[CheckBounds];     // by output; none where nobody wants it
+  stands:[CheckStand];
 }
-/// A mesh: how many points it has, and the box that it lies in in the space of the rows, its least three coordinates and its greatest;
-/// none where that isn't known.
-table CheckPoints { count:uint; box:[float]; }
+table CheckStand {
+  calls:uint = 1;           // that its table takes
+  points:[CheckPoints];     // by the order of the fields that are Points
+  bounds:[CheckBounds];     // by output, what the scene holds it between
+}
+/// A mesh: how many points it has, by the author's number; their places at rest with their normals, or the box that they lie in, its least
+/// three coordinates and its greatest, or neither where that isn't known. Of both the way to the space of the rows is `to`, three rows of
+/// four; absent: they are in it.
+table CheckPoints { count:uint; places:[float]; normals:[float]; box:[float]; to:[float]; }
 table CheckBounds { least:[float]; greatest:[float]; }
 table Checked { messages:[Message]; steps:ulong; runs:uint; }
 

@@ -46,7 +46,7 @@ target_include_directories(pld_shaderc_messages PRIVATE "${CMAKE_CURRENT_SOURCE_
 pld_library(pld_shaderc_answers SOURCES src/wrapper.cpp src/answers.cpp PUBLIC_DEPS pld_shaderc_code pld_shaderc_messages)
 target_include_directories(pld_shaderc_answers PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-add_executable(pld-shaderc src/main.cpp src/compile.cpp src/check.cpp)
+add_executable(pld-shaderc src/main.cpp src/compile.cpp src/check.cpp src/check_rows.cpp)
 target_compile_options(pld-shaderc PRIVATE -Wall -Wextra)
 target_link_libraries(pld-shaderc PRIVATE pld_shaderc_answers pld_shaderc_code pld_shaderc_messages slang::slang)
 set_target_properties(pld-shaderc PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

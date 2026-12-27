@@ -1131,11 +1131,11 @@ public interface IMatter {
 // ---- Rows of a table: lines and shapes that follow a body, an actor's face, the eye that looks -----------------------------
 
 // What P.ShaderRows makes a table of: numbers for things drawn from its rows, worked out from the posed points of a mesh, from the
-// eye that looks and from values of the scene, at every moment anew. A crease of ink where a cheek is pushed up:
+// eye that looks and from values of the scene, at every moment anew. Lines of ink over a cheek, which end where it turns away:
 //
 //     struct Crease : IDataRow {
 //         struct Params { Points skin; Eye eye; [Range(0, 1)] float smile; int first; }
-//         struct Row { float3 place; float width; uint there; }
+//         struct Row { float3 place; uint there; }
 //         static const uint run = 32;                       // one call gives the 32 points of one line
 //         static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
 //             for (int i = 0; i < run; ++i) {
@@ -1143,8 +1143,8 @@ public interface IMatter {
 //                 const float side = dot(q.normal, -p.eye.ray(p.eye.seen(q.place).xy).towards);
 //                 if (side < 0.1) continue;                 // turned away: not put, and so not there
 //                 Row row;
-//                 row.place = q.place + 0.001 * q.normal;
-//                 row.width = p.smile * sin(3.1416 * float(i) / float(run - 1));
+//                 row.place = q.place + p.smile * sin(3.1416 * float(i) / float(run - 1)) * 0.01 * q.normal;
+//                 row.there = 1u;
 //                 rows.put(i, row);
 //             }
 //         }
@@ -1152,11 +1152,11 @@ public interface IMatter {
 //
 //  - A call gives `run` rows that follow one another and knows of no other call. The calls are at.runs in number, as many as the
 //    script's count of rows needs.
-//  - `Row` has float, int and uint alone, each 1 to 4 wide. What each means (a place, a colour, a width) and what it lies between
-//    is said in the script, and a value past that is held to it.
-//  - A row that is not put is not there. A type that may leave one out has a `uint there` among its Row, which the engine sets: 1
-//    where a row was put, 0 where not. Set it yourself where a row is put and only sometimes shows. A row keeps its number when
-//    others go, so what is one stroke over time stays one.
+//  - `Row` has float, int and uint alone, each 1 to 4 wide. What each means and what it lies between is said in the script, and a
+//    value past that is held to it.
+//  - A row that is not put is not there. A type that may leave one out has a `uint there` among its Row: it is 0 where no row was
+//    put. Where one is put it is what the type gave it, and a row put with 0 is not there either, whatever else it holds or lacks;
+//    in a type that never says it, it is 1. A row keeps its number when others go, so what is one stroke over time stays one.
 //  - Whole numbers are exact to 2^24.
 //  - One call is one thread of the GPU: it may take long, a walk of hundreds of steps, but a large array of its own makes all of
 //    them slow. Put each row as soon as it is known.

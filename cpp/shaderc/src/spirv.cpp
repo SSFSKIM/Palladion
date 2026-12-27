@@ -516,10 +516,7 @@ class Scan {
         for (std::size_t k = from; k < o.size(); ++k) number(o[k]);
         return is(Set(m_.types[i.type].leaves, kNumber));
       }
-      case OpImageWrite:  // what it returns
-        number(o[1]);
-        if (g_.maybe < 0 || written_at(m_, o[1]) != std::uint32_t(g_.maybe)) number(o[2]);
-        return false;
+      case OpImageWrite: return number(o[1]), number(o[2]), false;  // what it returns
       case OpImageQuerySizeLod: return number(o[1]), is(Set(m_.types[i.type].leaves, kNumber));
       case OpImageQuerySize:
       case OpImageQueryLevels: return is(Set(m_.types[i.type].leaves, kNumber));
@@ -592,8 +589,9 @@ class Scan {
 
 }  // namespace
 
-bool says(const Module& m, std::uint32_t at) {
+bool says(const Module& m, const Given& given, std::uint32_t at) {
   using namespace spv;
+  const auto to = pointers(m, given);
   std::set<std::pair<std::uint32_t, std::uint32_t>> had;
   const auto something = [&](auto&& self, std::uint32_t id, std::uint32_t leaf) -> bool {
     if (!had.insert({id, leaf}).second) return false;
@@ -631,6 +629,17 @@ bool says(const Module& m, std::uint32_t at) {
         }
         return self(self, o[0], leaf);
       }
+      case OpLoad:  // a row that it keeps in memory of its own: whatever is stored in that place
+        for (const Pointer& p : to[o[0]]) {
+          if (m.operands(m.instructions[std::size_t(m.where[p.variable])])[0] != StorageClassFunction) return true;
+          for (const Instruction& s : m.instructions) {
+            if (s.op != OpStore) continue;
+            const std::uint32_t value = m.operands(s)[1];
+            for (const Pointer& q : to[m.operands(s)[0]])
+              if (q.variable == p.variable && p.leaf + leaf >= q.leaf && p.leaf + leaf - q.leaf < m.types[m.type_of[value]].leaves && self(self, value, p.leaf + leaf - q.leaf)) return true;
+          }
+        }
+        return false;
       default: return true;
     }
   };

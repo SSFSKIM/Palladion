@@ -8,15 +8,10 @@
 #include <utility>
 
 #include "shader_run.h"
+#include "tries.h"
 
 namespace palladion::shaderc {
 namespace {
-
-std::string shown(double v) {
-  char s[32];
-  std::snprintf(s, sizeof s, "%.4g", v);
-  return s;
-}
 
 constexpr std::uint32_t kColours = 6;
 
@@ -288,7 +283,7 @@ class Check {
       const auto& moment = *q_.scene[round % q_.scene.size()];
       shader_.give(moment);
       words = moment.words;
-      const std::string with = ranged(words, round);
+      const std::string with = ranged(q_, words, round, random_);
       for (std::uint32_t k = 0; k < 6; ++k) {
         const std::uint32_t p = round * 6 + k;
         one(words, moment.reach, places[p % places.size()], shader_.effect() ? p % 10 : 0, with);
@@ -311,7 +306,7 @@ class Check {
       const auto& moment = *q_.scene[round % q_.scene.size()];
       shader_.give(moment);
       words = moment.words;
-      const std::string with = own ? "" : ranged(words, round - moments);
+      const std::string with = own ? "" : ranged(q_, words, round - moments, random_);
       if (!counted(words, with)) continue;
       Fault why;
       const std::uint32_t colour = shader_.effect() ? kPictures[round % std::size(kPictures)] : 0;
@@ -385,25 +380,6 @@ class Check {
     return true;
   }
 
-  // Every ranged field somewhere in its range: all at the low end, all at the high, then each at either or between.
-  std::string ranged(std::vector<std::uint32_t>& words, std::uint32_t round) {
-    std::string with;
-    std::uint32_t at = 0;
-    for (const auto& f : q_.fields) {
-      if (f->type > kBool) continue;
-      const std::uint32_t n = std::uint32_t(f->size) * f->elements;
-      for (std::uint32_t k = 0; f->ranged && k < n; ++k) {
-        const std::uint32_t pick = round < 2 ? round : random_.below(4);
-        const double v = pick == 0 ? f->low : pick == 1 ? f->high : f->low + (f->high - f->low) * double(random_.unit());
-        const double whole = std::nearbyint(std::clamp(v, std::ceil(f->low), std::max(std::ceil(f->low), std::floor(f->high))));
-        words[at + k] = f->type == kFloat ? bits(float(v)) : f->type == kInt ? std::uint32_t(std::int32_t(whole)) : std::uint32_t(whole);
-        if (k < 4) with += (with.empty() ? "" : ", ") + f->name + (n > 1 ? "[" + std::to_string(k) + "]" : "") + " = " + shown(f->type == kFloat ? v : whole);
-      }
-      at += n;
-    }
-    return with;
-  }
-
   void one(const std::vector<std::uint32_t>& words, std::uint32_t reach, std::array<std::uint32_t, 2> p, std::uint32_t colour, const std::string& with) {
     if (out_->steps > most_ || out_->messages.size() >= 8) return;
     const Outcome o = shader_.at(words, reach, p[0], p[1], colour);
@@ -452,22 +428,7 @@ class Check {
           "in a frame of " + std::to_string(q_.width) + " x " + std::to_string(q_.height));
   }
 
-  void say(const Fault& f, const std::string& where, bool error = true) {
-    // The first example of each; a refusal takes the place of the advice on the same.
-    const auto same = std::find_if(out_->messages.begin(), out_->messages.end(), [&](const auto& m) {
-      return m->line == (f.at.line ? f.at.line : q_.type_line) && m->text.starts_with(f.what.substr(0, f.what.find_first_of("0123456789")));
-    });
-    if (same != out_->messages.end()) {
-      if ((*same)->error || !error) return;
-      out_->messages.erase(same);
-    }
-    auto m = std::make_unique<wire::MessageT>();
-    m->error = error;
-    m->file = f.at.line ? f.at.file : q_.type_file;
-    m->line = f.at.line ? f.at.line : q_.type_line;
-    m->text = f.what + (where.empty() ? "" : " (" + where + ")");
-    out_->messages.push_back(std::move(m));
-  }
+  void say(const Fault& f, const std::string& where, bool error = true) { tell(*out_, q_, f, where, error); }
 
   const wire::CheckT& q_;
   Tried shader_;
@@ -480,6 +441,7 @@ class Check {
 }  // namespace
 
 std::unique_ptr<wire::CheckedT> check(const wire::CheckT& q) {
+  if (q.point == kDataRow) return check_rows(q);
   auto out = Check(q).run();
   if (q.examined_place.empty()) return out;
   wire::CheckT place(q);

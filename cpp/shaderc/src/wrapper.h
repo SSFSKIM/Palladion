@@ -154,7 +154,8 @@ struct Kernel {
   std::uint32_t seed = 0, reads = 0;    // a Matter's: its random numbers' source, and kReadsDepth
   std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`
   const std::vector<std::unique_ptr<wire::FieldT>>* outputs = nullptr;  // of what gives rows, the fields of its Row
-  bool says_there = false;                                              // and whether it says which are there
+  bool says_there = false;                                              // and whether it says which are there; `there` is written as it is
+  bool asks_there = false;                                              // the kernel that this is found out by: all is written, `there` with it
   std::string formulas, asked;          // the code of its formulas, and the statements that give its Params theirs; or nothing (formula_code)
 };
 /// A field of Params that is a formula (palladion.shader's Formula1 to Formula4): which of the request's it is, or below 0 where none is given:

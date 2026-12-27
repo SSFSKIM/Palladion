@@ -426,13 +426,13 @@ class Job {
   }
 
   /// The wrapper round the type, linked. Null after its message.
-  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker };
+  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, There };
   ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
     const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker, in_place = far && !in_place_.empty();
-    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, &out_->outputs, out_->says_there, {}, {}};
+    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, &out_->outputs, out_->says_there, of == Of::There, {}, {}};
     formula_code(kernel, formulas_, q_.formulas, marked);
     const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
-    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker"};
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "there"};
     const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "") + (marked ? "_marked" : "");
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
@@ -693,8 +693,9 @@ class Job {
       return;
     }
     const auto counting = repeats_ ? linked(Of::Passes) : nullptr;
+    if (block.rows && !there(block)) return;
     const auto pushed = linked(Of::Near);
-    const bool later = block.painted || block.rows;  // of rows once it is known whether it says which are there; of a painted surface once it is known what of its light it looks at, as that alone lies there
+    const bool later = block.painted;  // once it is known what of its light it looks at, as that alone lies there
     auto shipping = !block.far ? pushed : pushed && !later ? linked_far() : nullptr;
     if (!pushed || (!shipping && !later) || (repeats_ && !counting)) return;
     out_->kernel = kernel_name(point_, format_, repeats_);
@@ -909,7 +910,20 @@ class Job {
     return !o.bits[0] || say("has a `reads` of " + std::to_string(o.bits[0]) + "; a paint's is 0");
   }
 
-  /// How many rows a call gives, and whether the type says itself which of those it puts are there.
+  /// Whether a type that gives rows says itself which of those it puts are there: that of its code, as the engine's kernels follow from it.
+  bool there(const Block& block) {
+    const auto of = std::ranges::find(out_->outputs, kThere, &wire::FieldT::name);
+    if (of == out_->outputs.end()) return true;
+    const auto all = linked(Of::There);
+    if (!all) return false;
+    Fault why;
+    const auto m = parse(words_of(emit(all, kShipped)), why);
+    if (!m) return fault(why), false;
+    out_->says_there = says(*m, given(block), std::uint32_t(of - out_->outputs.begin()));
+    return true;
+  }
+
+  /// How many rows a call gives.
   bool reads_run(const Module& m, const Given& with, const Block& block) {
     std::vector<std::uint32_t> push(block.leaves());
     push[kRowsAsks] = 1;
@@ -918,7 +932,6 @@ class Job {
     constexpr std::uint32_t kMostRun = 1 << 16;
     if (!o.bits[0] || o.bits[0] > kMostRun) return say("has a `run` of " + std::to_string(std::int32_t(o.bits[0])) + "; a call gives 1 to " + std::to_string(kMostRun) + " rows");
     out_->run = o.bits[0];
-    out_->says_there = with.maybe >= 0 && says(m, std::uint32_t(with.maybe));
     return true;
   }
 
@@ -1001,8 +1014,6 @@ class Job {
       constexpr double kMost = 1 << 24;  // of a table's rows
       g.held.push_back({kRowsCall, Type::Int, false, 0, kMost}), g.held.push_back({kRowsCalls, Type::Int, false, 1, kMost});
       for (std::uint32_t k = 0; k < kMostPoints; ++k) g.held.push_back({kRowsCounts + k, Type::Int, false, 0, 2147483647});
-      const auto there = std::ranges::find(out_->outputs, kThere, &wire::FieldT::name);
-      if (there != out_->outputs.end()) g.maybe = std::int32_t(there - out_->outputs.begin());
       g.call = true;
     }
     if (b.inside) g.held.push_back({kInWidth, Type::Float, false, 0, 1e38});
