@@ -349,7 +349,7 @@ def _extend(spec: dict, extra: dict) -> None:
 _PRIMARIES = {"bt709": 1, "bt470bg": 5, "smpte170m": 6, "smpte240m": 7, "bt2020": 9, "smpte432": 12}
 _TRANSFER = {"bt709": 1, "smpte170m": 6, "srgb": 13, "iec61966-2-1": 13, "bt2020-10": 14, "bt2020-12": 15,
              "smpte2084": 16, "arib-std-b67": 18}
-_MATRIX = {"bt709": 1, "bt470bg": 5, "bt601": 6, "smpte170m": 6, "bt2020": 9, "bt2020nc": 9}
+_MATRIX = {"rgb": 0, "bt709": 1, "bt470bg": 5, "bt601": 6, "smpte170m": 6, "bt2020": 9, "bt2020nc": 9}
 _CHROMA = {"left": 0, "center": 1, "topleft": 2}
 
 
@@ -541,7 +541,11 @@ class GeneratedVideo(_Generated, Animation):
         return pixels(Path(self.scene._lock_sources()[1].get(self.plate.blob)), repr(self))
 
     def _file_media(self) -> ClipMedia:
+        from palladion_materializer.ingest import has_alpha
+
         try:
+            if has_alpha(self.entry["media"].get("pix_fmt") or ""):
+                raise ValueError("the file has an alpha, which a generated clip is drawn without; the file itself, as a P.VideoMobject, has it")
             return clip_media(self.entry["media"])
         except ValueError as why:
             raise DiagnosticError("CLIP_NOT_READABLE", f"video {self.asset_id!r} ({self.entry['blob']}): {why}", *self.declared_at) from None

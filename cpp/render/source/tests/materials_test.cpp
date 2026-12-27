@@ -531,7 +531,7 @@ struct Stripe : IPaintedSurface {
   }
 }
 
-TEST_F(Materials, PaintAloneCanChangeBetweenTheTwoViews) {
+TEST_F(Materials, PaintAloneCanChangeWithinTheShutter) {
   // The plate is red for the first half of the exposure and green for the second. Even behind a still
   // blue veil the changing paint counts, not just the nearest layer's motion.
   for (const bool glass : {false, true}) {
@@ -574,21 +574,24 @@ struct Glass : IPaintedSurface {
     const auto d = Describer(scene).describe(0, {.shutter = {8, 360}, .size = {kWide, kHigh}, .lit = true}, diagnostics);
     ASSERT_TRUE(d) << eval::test::messages(diagnostics);
     ASSERT_EQ(scene::scene3_steps(*d), 2u);
-    Pictures out;
-    ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8, .two_views = true}, out));
-    ASSERT_EQ(out.size(), 1u);
-    const auto each = out[0].size() / (kWide * kHigh);
-    ASSERT_GE(each, 3u);
-    const auto* c = out[0].data() + (kHigh / 2 * kWide + kWide / 2) * each;
-    // Linear-light red and green: 0.5 each, or 0.125 after two half-transparent layers.
-    EXPECT_NEAR(c[0], glass ? 99 : 188, 2);
-    EXPECT_NEAR(c[1], glass ? 99 : 188, 2);
-    EXPECT_NEAR(c[2], glass ? 188 : 0, 2);
-    if (glass) {
-      const auto* clear = c - 40 * each;
-      EXPECT_NEAR(clear[0], 0, 2);
-      EXPECT_NEAR(clear[1], 137, 2);
-      EXPECT_NEAR(clear[2], 0, 2);
+    for (const bool two_views : {true, false}) {  // at every step too, where nothing moves but the paint
+      SCOPED_TRACE(two_views);
+      Pictures out;
+      ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8, .two_views = two_views}, out));
+      ASSERT_EQ(out.size(), 1u);
+      const auto each = out[0].size() / (kWide * kHigh);
+      ASSERT_GE(each, 3u);
+      const auto* c = out[0].data() + (kHigh / 2 * kWide + kWide / 2) * each;
+      // Linear-light red and green: 0.5 each, or 0.125 after two half-transparent layers.
+      EXPECT_NEAR(c[0], glass ? 99 : 188, 2);
+      EXPECT_NEAR(c[1], glass ? 99 : 188, 2);
+      EXPECT_NEAR(c[2], glass ? 188 : 0, 2);
+      if (glass) {
+        const auto* clear = c - 40 * each;
+        EXPECT_NEAR(clear[0], 0, 2);
+        EXPECT_NEAR(clear[1], 137, 2);
+        EXPECT_NEAR(clear[2], 0, 2);
+      }
     }
   }
 }
