@@ -1,7 +1,7 @@
 # What a change touches, for the parts of the gate that go by it (tools/lib/areas.py). The driver of a run compares its head
 # with where it left origin/main and tells every job the areas with a path in that difference ($PALLADION_GATE_CHANGED).
 # Where that can't be told (GitHub's runners, main itself, ctest by hand) every part runs, and `--all-tests` runs every
-# test. So GitHub's Linux check runs all of the tests below on every landing, in both builds.
+# test. So GitHub's Linux check runs on every landing all of the tests below that [never] doesn't name.
 
 # An area's paths: a file, or everything under a name that ends in a slash.
 [area]
@@ -21,10 +21,14 @@ exact-reads = ["exact-renderer", "exact-renderer-reads"]
 exact = ["exact-renderer"]
 exact-reads = ["exact-renderer"]
 
-# Labels a role never runs. GitHub's Mac has three cores: the exact renderer's tests took most of its lanes, and draw
-# there what they draw on the mini.
+# Labels that a role never runs, or no role in the build of a test preset.
+# - GitHub's Mac has three cores: the exact renderer's tests took most of its lanes, and draw there what they draw on the mini.
+# - The sanitizer's build, until the 54th landing: with the exact renderer's 3D part as the 53rd has it, pld_reference_scene_test
+#   there takes over an hour on 16 processors, which no slice of GitHub's nor a gate has room for. It judges pictures and draws none
+#   of a film's, and `release` runs all of it. The 54th brings cases cut for the sanitizer; this line goes with them.
 [never]
 mac-hosted = ["exact", "exact-reads"]
+sanitize = ["exact", "exact-reads"]
 
 # Which jobs read a path, for a run that goes on at a new head (`--resume` at a commit that contains the one tested): a pass
 # is taken over where its job reads nothing of what differs. `job` is that job on every role, `job@role` on one. A path that
