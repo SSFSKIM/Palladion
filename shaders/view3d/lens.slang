@@ -758,9 +758,11 @@ static const float kHalves = 8.0, kQuarters = 20.0;
 static const float kTwice = 0.085, kFourTimes = 0.18;  // from which unrest on a tile has so many more places
 // How many places a tile's pixels have: a few of them make a grain, which shows by how unlike the light is that comes to the tile; in codes of the
 // picture, by a look like most.
-uint levelOf(float much, float light, float square) {
+float unrestOf(float much, float light, float square) {
     const float mean = light / max(much, 1e-3), apart = sqrt(max(square / max(much, 1e-3) - mean * mean, 0.0));
-    const float unrest = 0.45 * pow(mean / (1.0 + mean), 0.45) * apart / max(mean * (1.0 + mean), 1e-4);
+    return 0.45 * pow(mean / (1.0 + mean), 0.45) * apart / max(mean * (1.0 + mean), 1e-4);
+}
+uint levelOf(float unrest) {
     return unrest < kTwice ? 0u : unrest < kFourTimes ? 1u : 2u;
 }
 // How far a place has gone at `t`, px, if it stands in the one depth or in the other.
@@ -781,7 +783,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
     float focus = -1.0, goes = 0.0;  // of what is in focus: the widest disc, the longest way
     bool edges = false, soft = false;
     uint inFocus = 0u;  // of the poses, a bit each
-    float much = 0.0, light = 0.0, square = 0.0;
+    float much = 0.0, light = 0.0, square = 0.0, unrest = 0.0;
     uint n = 0u, set[kFew] = {}, whose[kFew] = {};
     float from[kFew] = {}, to[kFew] = {}, by_[kFew] = {};
     // The tiles round it; where something far off may come, by blocks of them, of which most have nothing that does.
@@ -803,6 +805,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
         const float itsWidest = its->widest, itsLeast = its->least, itsFocus = its->focus;
         const uint own = its->n;
         bool comes = false;
+        float into = 0.0, moves = 0.0;  // how far over this tile it comes at most, px; the longest way
         for (uint j = 0; j < own; ++j) {
             const Go go = its->go[j];
             const float2 off = max(abs(float2(by) * 16.0 + 0.5 * (go.box.xy + go.box.zw)) - 16.0 - 0.5 * (go.box.zw - go.box.xy), 0.0);
@@ -811,6 +814,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
             if (sharp) { focus = max(focus, itsFocus); goes = max(goes, go.moves); }
             if (reach < away) continue;
             comes = true;
+            into = max(into, reach - away); moves = max(moves, go.moves);
             const float nearer = abs(go.first) >= away ? go.first : -away;
             first = max(first, nearer); last = min(last, go.last);
             edges = edges || r->edges[ownIndex(uint2(q))].reach > 0.0;
@@ -831,7 +835,12 @@ void csReach(uint3 i : SV_DispatchThreadID) {
             from[m] = max(from[m], nearer); to[m] = min(to[m], go.last); by_[m] = max(by_[m], go.moves);
             if (sharp) inFocus |= 1u << m;
         }
-        if (comes) { much += its->much; light += its->light; square += its->square; }
+        if (comes) {
+            much += its->much; light += its->light; square += its->square;
+            // Where the discs are small one tile's things may be all that a pixel sees: by how much of a disc and of its way the tile fills.
+            const float radius = max(itsWidest > 0.0 ? itsLeast : 0.0, 1.0), area = kPi * radius * radius + 2.0 * radius * moves;
+            if (itsWidest > 0.0) unrest = max(unrest, unrestOf(its->much, its->light, its->square) * sqrt(min(256.0 / area, 1.0) * saturate(into / min(2.0 * radius + moves, 16.0))));
+        }
     }
     }
     // Whether something in focus goes far, as keepsOf tells it: of what bends by all of it.
@@ -854,7 +863,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
     for (uint j = 0; j < n; ++j) if (by_[j] > kFar) t.plain |= kFast;
     t.kind = !soft ? kNone_ : least < kHalves ? kEach : least < kQuarters ? kHalf : kQuarter;
     t.moves = far ? 2u : goes > 0.05 ? 1u : 0u;
-    t.plain |= levelOf(much, light, square) << 8u;
+    t.plain |= levelOf(max(unrest, unrestOf(much, light, square))) << 8u;
     if (focus >= 0.0) t.focus = !soft && !far && focus < 0.5 && goes < 0.2 ? kAsItIs : 1u + uint(clamp(int(ceil(smallOf(focus).x + 0.5 + (t.moves != 0u ? 0.5 * wayOver(goes) : 0.0))) - 1, 0, 3));
     const uint index = tileIndex(i.xy);
     r->first[index] = t;
