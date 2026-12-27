@@ -70,6 +70,13 @@ def sky():
     return P.Mobject(light)
 
 
+def stage():
+    """A set beside the scene with a card and a cut body on it, which a view in the corner shows."""
+    log = P.Sphere(radius=.9, color="#4b3626", inside=wood()).cut_by(P.HalfSpace(P.DOWN))
+    beside = P.Stage(log, words("set", (0, 1.2, 1.4)), camera=P.Camera(look_at=(0, 0, .3), distance=6))
+    return P.View(beside, width=3, height=1.8).to_corner(P.UL)
+
+
 def picture(**given):  # what is of the whole picture and no body: the camera says it
     away = {name: 0 for name in given}
     return lambda: lambda scene, there: scene.camera.set(**(given if there else away))
@@ -108,6 +115,8 @@ THINGS = {
     "still drawings": Thing(lambda: P.Group(*(P.Circle(radius=2.5, color="#ffffff").set_fill("#aa3377", .3).shift((.02*k - 1, 0, 0)) for k in range(60))), "packLayer"),
     "layer": Thing(lambda: P.Circle(radius=.8, color="#ffffff").set_fill("#33aa77", 1).at_distance(7), "world2d.lay"),
     "bloom": Thing(picture(bloom=1), "loop.finish"),
+    "view": Thing(lambda: P.View(P.Camera(look_at=(0, 0, .8), distance=12, azimuth=.4), width=3, height=1.8).to_corner(P.UR), "coverage2d"),
+    "stage": Thing(stage, "materials.Rings", refused=WEARS),
     "lamp": Thing(lamp, "shadows.", beside="body|moving body"),
     "sky": Thing(sky, "sky_light", beside="body|moving body"),
 }

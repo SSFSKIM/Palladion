@@ -826,16 +826,17 @@ class Scene:
         self._declared.append(n)
         return n
 
-    def image(self, /, asset_id: str, prompt: str, *, model, aspect=None, background=None, seed=None, references=(),
+    def image(self, /, asset_id: str, prompt: str, *, model="openai/gpt-image-2.6-flare", aspect=None, background=None, seed=None, references=(),
               tier="draft", quality=None, attempt_cap=None, **extra):
         """Declares a generated image request (C6's `palladion.requests/1`, kind `image`,
         provider openrouter) and returns its `GeneratedImage`: a handle, not a drawn node
-        (C2's image layer takes it). An unbound one carries C6's placeholder plate and does
+        (`P.ImageMobject(image, height=5)` draws it, `P.ImagePaint(image)` paints with it). An unbound one carries C6's placeholder plate and does
         not stop the build. `references` are images of this scene or blob ids
         ("sha256:..."), each a `reference` input. `quality` (low, medium or high) is the
         final rendition's; the draft's is C6's. C6's validator refuses a request at this line.
         `.size` is the final rendition's declared size at either tier, so nothing moves when
-        the author switches tier or an asset binds.
+        the author switches tier or an asset binds. `model`: this one or "openai/gpt-image-2.6-sunburst". Either costs about
+        $0.02 a draft and up to $0.10 a final picture of high quality, and a cent for each reference.
 
         The spec written is the request's identity, so the rule that writes it is frozen:
         changing it later marks every asset bound under it stale. `aspect` is always written,
@@ -1215,11 +1216,7 @@ class Scene:
             camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
-        if seen_by := inset.cameras(self):
-            self.camera._posed = True  # among several the package names the scene's own
-            self._handles.extend(c for c in seen_by if not any(m is c for m in self._handles))
-            for c in seen_by[1:]:
-                c._begin_beside(self, layers)
+        views = inset.settle(self, layers)
         from palladion.mobject.cuts import standing
 
         self._handles += standing(self._handles, self._timeline_handles())  # as is what cuts from where it stands
@@ -1263,7 +1260,7 @@ class Scene:
             stand_apart(handles, self._timeline_items())
             for m in handles:
                 if (seen := getattr(m, "_seen_by", None)) is not None:  # words that face the camera
-                    seen(camera if camera is not None and camera._posed else None)
+                    seen(inset.faced(m, views, camera if camera is not None and camera._posed else None))
             from .lens import prepare_items
 
             prepare_items(self._timeline_items())

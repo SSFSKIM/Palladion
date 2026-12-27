@@ -877,8 +877,30 @@ P.run(scene)
 - **A 3D scene through another camera:** `P.View(P.Camera(look_at=well, distance=4), width=4, height=4)`, and that camera moves as the scene's does. It shows the world, and of flat words and arrows only those that `only=` names.
 - `P.View(width=3)` is the whole picture, small. `exclude=roof` leaves something out, with its light and its shadow, `only=[engine, gears]` shows some things alone, under the scene's lamps. Where it names a lamp, that one alone lights them: `only=[engine, sun]` beside `only=[engine, moon]`. What a transform puts in the place of a thing goes with it; what `TransformFromCopy` makes of one is a thing of its own.
 - **Another moment:** `P.View(time=8, speed=0)` is the scene as it stood at 8 s, and `trim`, `speed`, `loop`, `delay` and `time` are as for [a video](#your-own-video). `view.animate.set(speed=0)` holds the picture that it has then.
+- **The same thing with another value:** where the size of a thing or the way it moves follows a `P.ValueTracker`, `given=` shows it beside itself with another one, built once:
+
+  ```python
+  mass = P.ValueTracker(1)
+  end = (-3, 2 - .5 * mass.value, 0)
+  scene.add(P.Line((-3, 3, 0), end), P.Dot(end, radius=.3))
+  heavy = P.View(given={mass: 4}, width=5).to_edge(P.RIGHT)
+  what_if = P.View(given={rate: 2 * rate.value})          # goes on following the scene's own
+  ```
+
+  Springs, morphs and trails are worked out anew for it. At another moment of the scene (`time=8` beside `given=`) the value is a plain number so far. A line of the script that reads such a tracker as a plain number (`if mass.get_value() > 2`) is refused, since what Python makes of it stands in every view. What a row or a grid laid out keeps its place there. A label or a line for a thing in such a view goes beside the thing itself, in the scene: `project` has no answer for it.
+- **Another scene:** `P.View("shots/area.py", trim=(12.5, 20), width=5)` shows the scene that this script makes, as a video of it would be shown, but sharp at any size: a memory, a result from before, two chapters side by side. It plays from when it comes on screen, at its own frame rate, whole, with its look and its finish and without its sound; `trim`, `speed`, `loop`, `delay` and `time` are as for a video, and `.duration` and `.end` too. `scene="light"` names one of a film's script. Another camera, some of its things alone or another value (`camera=`, `only=`, `exclude=`, `given=`) are said in its own script, and refused here. The script is run with this one, which takes its time at each build.
 - In an HDR video (`--output-transform PQ`) a view goes up to white and no further, as a picture on an ordinary screen does, and the render says which views that may show on.
 - `lens.project(thing)` is where a thing is seen in the view: `P.Line(name, lens.project(vein))`.
+- **A set beside the scene:** what stands on a `P.Stage` is in no picture but its views', with its own light, sky and background. It is for the inside of a thing, a second case, the same machine by night:
+
+  ```python
+  cell = P.Stage(membrane, pores, background="#101a24")
+  inside = P.View(cell, width=5).to_corner(P.UR)
+  scene.add(leaf, inside, P.Line(leaf, inside))
+  scene.play(pores.animate.shift(P.UP), cell.camera.animate.orbit(40 * P.DEGREES))
+  ```
+
+  Its things are played as any are, and `cell.add(x)` puts another there. `P.View(cell, camera=other)` sees it from elsewhere, and of a flat one `P.View(window)` shows the part that a window lies on which stands there too.
 - A view holds neither itself nor the scene's bloom, grain and effects, nor what `fix_in_frame()` holds.
 
 ### A generated shot
@@ -898,6 +920,7 @@ P.run(scene)
 - **Until it is bought** a striped plate stands in for it, for as long, so nothing moves when the clip comes. `palladion-materializer run scene.py` buys a draft; `first=True` and `last=True` give the model the scene's frames before and after it, which join it to them without a jump.
 - Of a clip with another shape than the frame's the edges are cut away.
 - `P.VideoMobject(lake, width=5)` stands where you put it and needs no `scene.play(lake)`; `P.VideoPaint(lake)` is on a wall. Both are the clip as [your own video](#your-own-video) is.
+- **A picture** is made alike: `sky = scene.image("sky/dawn", "a pale dawn over a lake", aspect=(16, 9))`, then `P.ImageMobject(sky, height=5)`, or `P.ImagePaint(sky)` on a shape or a surface. A draft costs about $0.02, a final picture up to $0.10; `model="openai/gpt-image-2.6-sunburst"` is the other model there is.
 
 ### Painted frames, one after another
 
@@ -1711,7 +1734,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | show a video, draw over it, stop it, run it by a value | `lake = P.VideoMobject("lake.mov", width=14)`, `lake.animate.set(speed=0)`: [above](#your-own-video) |
 | play a video on a screen in 3D, or in a shape | `color=P.VideoPaint("lake.mov")`: [above](#your-own-video) |
-| magnify a part, show a second camera's picture, compare two moments | `P.View(window, width=4)`, `P.View(P.Camera(...))`, `P.View(time=8, speed=0)`: [above](#a-picture-in-the-picture) |
+| magnify a part, show a second camera's picture, compare two moments, look inside a thing | `P.View(window, width=4)`, `P.View(P.Camera(...))`, `P.View(time=8, speed=0)`, `P.View(P.Stage(...))`: [above](#a-picture-in-the-picture) |
 | fill the frame with a generated clip | `scene.play(scene.video("dawn", "a lake at dawn", duration_s=6))`: [above](#a-generated-shot) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |

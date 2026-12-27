@@ -126,19 +126,21 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   std::vector<Brought> all{{exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()),
                             asks.empty() ? nullptr : rows::Package::open(asks), scene->has_world(), scene->may_finish(), scene->has_finish(), scene->may_layer(), false, {}, scene->has_planes()}};
   std::vector<const scene::OpenedScene*> seen;
-  const auto views = [&](const auto& self, const scene::OpenedScene& of) -> void {
+  const auto views = [&](const auto& self, const scene::OpenedScene& of, std::shared_ptr<const package::Package> shaders) -> void {
     for (const auto& v : of.views())
       if (std::ranges::find(seen, v.scene.get()) == seen.end()) {
         seen.push_back(v.scene.get());
         std::vector<exprnodes::SurfaceKey> theirs;
         for (auto& f : v.scene->formulas()) theirs.push_back({f.kernel, std::move(f.outputs)});
         const auto rows = v.scene->row_asks();
-        all.push_back({exprnodes::Package::open(resources_of(v.scene), std::move(theirs)), all[0].shaders,
+        const schema::View& view = *eval::view_of(*of.container().package()->composition(), v.node);
+        const auto own = view.shot() ? package::Package::open(v.scene->container()) : shaders;
+        all.push_back({exprnodes::Package::open(resources_of(v.scene), std::move(theirs)), own,
                        rows.empty() ? nullptr : rows::Package::open(rows), v.scene->has_world(), v.scene->may_finish(), v.scene->has_finish(), v.scene->may_layer(), false, {}, v.scene->has_planes()});
-        self(self, *v.scene);
+        self(self, *v.scene, own);
       }
   };
-  views(views, *scene);
+  views(views, *scene, all[0].shaders);
   return join(all);
 }
 
@@ -592,7 +594,10 @@ void InSteps::white(const scene::OpenedScene& scene, const std::string& shot) {
   if (of_) return of_->white(scene, shot);
   const schema::ScenePackage& pkg = *scene.container().package();
   const std::lock_guard l(mutex_);
-  for (const std::uint32_t i : eval::views_past_white(pkg)) {
+  std::vector<std::uint32_t> all = eval::views_past_white(pkg);
+  for (const auto& v : scene.views())
+    if (eval::view_of(*pkg.composition(), v.node)->shot() && eval::past_white(*v.scene->container().package())) all.push_back(v.node);
+  for (const std::uint32_t i : all) {
     const schema::Node& n = *pkg.composition()->nodes()->Get(i);
     const schema::Provenance* from = n.provenance();
     white_.emplace(std::tuple<std::string, std::string, std::uint32_t, std::uint64_t>{shot, from && from->file() ? from->file()->str() : "", from ? from->line() : 0, n.id()}, "node " + std::to_string(i));
