@@ -29,6 +29,7 @@ struct Own {
   U first, uniforms, records, color, depth, meshes;
   static constexpr U kNot = ~0u;
   U lit = kNot;
+  bool metal = false;  // of a lit layer: Metal's fragments keep what they cover by themselves (see_through.slang), and its groups cost more
   U operator()(Slot s) const { return first + s; }
 };
 /// The passes of a view, each with these uses first. `resolve` runs once for every page (Axis::Band), and the node adds
@@ -46,8 +47,8 @@ graph::Judgement judge(U views, std::span<const std::byte> report, bool samples 
 inline constexpr U kPipelines = 9;  // and last the films'
 using ExecPipeline = graph::PipelineDesc;
 /// `materials`: of a lit layer whose surfaces may wear a package's material.
-std::vector<ExecPipeline> pipelines(bool lit = false, bool materials = false);
-std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit = false, bool materials = false);
+std::vector<ExecPipeline> pipelines(bool lit = false, bool materials = false, bool metal = false);
+std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit = false, bool materials = false, bool metal = false);
 
 void record_clear(graph::RecordContext&), record_initialize(graph::RecordContext&), record_report(graph::RecordContext&);
 /// `meshes`: of pipelines()' first, `cards` the second.

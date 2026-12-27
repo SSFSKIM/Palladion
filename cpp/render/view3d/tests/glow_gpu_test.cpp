@@ -152,7 +152,6 @@ void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<s
 // still and glows before one; and one that moves behind a still pane.
 TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Drawer draw(*dev);
   loop::Finish bloom;
   bloom.bloom = 1, bloom.bloom_from = .1f;
@@ -171,7 +170,6 @@ TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
 // A veil starts from light that is hundreds of times brighter, which is summed apart.
 TEST(GlowGpu, AVeilOfWhatMovesIsTheMeanOfItsMoments) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Drawer draw(*dev);
   loop::Finish f;
   f.glare = .02f;
@@ -184,7 +182,6 @@ TEST(GlowGpu, AVeilOfWhatMovesIsTheMeanOfItsMoments) {
 // An exposure that a half cannot tell from 1 is none, in a frame of one step and in one from two views.
 TEST(GlowGpu, AnExposureNextToOneChangesNoLight) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Drawer draw(*dev);
   const Shot shot{{{{-1.5f, .5f, 0}, {1, 1, 1}, {1, 0, 0}, kBlack, .7f}}};
   loop::Finish next;
