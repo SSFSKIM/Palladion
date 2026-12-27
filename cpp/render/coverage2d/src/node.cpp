@@ -87,7 +87,7 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
     f.slots.push_back({"found", gpu::SlotKind::Bytes, gpu::Memory::Readback});
   }
   read_shaded(p, shapes.front());
-  if (const uint32_t layers = layers_of(shapes.front()), views = views_of(shapes.front()); layers || views) read_products(f, p, 0, layers, views);
+  if (const uint32_t layers = layers_of(shapes.front()), views = views_of(shapes.front()); layers || views) read_products(f, p, 0, layers, views, view_port(shapes.front().kind));
   f.passes.push_back(std::move(p));
   return f;
 }
@@ -319,7 +319,7 @@ Sizes sizes_pictures(const SizeContext& c) {
     std::array<uint64_t, 4> bytes;
     picture_streams(data, bytes);
     for (const uint64_t n : bytes) s.slots.push_back(std::max<uint64_t>(n, 16));
-    if (!all.names().empty()) s.slots.push_back(picture_table_bytes(all));
+    if (const size_t views = view_count(c.nodes); views || !all.names().empty()) s.slots.push_back(picture_table_bytes(all, views));
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     if (const uint64_t largest = std::max(std::ranges::max(s.slots), all.tiles() * kTilePixels); largest > limit)
       s.error = "coverage2d: a buffer of " + std::to_string(largest) + " bytes; the device binds at most " + std::to_string(limit);
@@ -373,13 +373,20 @@ std::shared_ptr<const gpu::ShaderModule> parts::paint_kernels(const Options& o) 
   return o.paint_module ? o.paint_module : shaders::coverage2d_compose_paint();
 }
 uint32_t parts::layers_of(const NodeShape& s) { return s.inputs.empty() ? 0 : uint32_t(s.inputs[0].size()); }
-uint32_t parts::views_of(const NodeShape& s) { return s.inputs.size() < 4 ? 0 : uint32_t(s.inputs[3].size()); }
-size_t parts::view_count(std::span<const Node* const> nodes) { return nodes.front()->kind->id != kKind ? 0 : nodes.front()->inputs.at(3).size(); }
-void parts::read_products(Fragment& f, PassTemplate& p, uint32_t runs, uint32_t layers, uint32_t views) {
+uint32_t parts::view_port(std::string_view kind) { return kind == kLayersKind ? 2 : 3; }
+uint32_t parts::views_of(const NodeShape& s) {
+  const uint32_t port = view_port(s.kind);
+  return s.inputs.size() <= port ? 0 : uint32_t(s.inputs[port].size());
+}
+size_t parts::view_count(std::span<const Node* const> nodes) {
+  const std::string_view kind = nodes.front()->kind->id;
+  return kind != kKind && kind != kLayersKind ? 0 : nodes.front()->inputs.at(view_port(kind)).size();
+}
+void parts::read_products(Fragment& f, PassTemplate& p, uint32_t runs, uint32_t layers, uint32_t views, uint32_t view_port) {
   p.table = uint32_t(f.slots.size());
   f.slots.push_back({"products", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   p.uses.push_back({SlotRef::own(*p.table), gpu::Access::Read, gpu::kStageCompute});
-  for (uint32_t k = views; k-- > 0;) p.uses.push_back({SlotRef::input(3, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
+  for (uint32_t k = views; k-- > 0;) p.uses.push_back({SlotRef::input(view_port, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
   for (uint32_t k = 0; k < runs; ++k)
     for (const uint32_t part : {regions::OverlayPixels, regions::OverlayTiles}) p.uses.push_back({SlotRef::input(1, int32_t(k), part), gpu::Access::Read, gpu::kStageCompute});
   for (uint32_t k = 0; k < layers; ++k) p.uses.push_back({SlotRef::input(0, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
@@ -445,18 +452,23 @@ PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, 
   if (shape.kind == kKind || shape.kind == kLayersKind) read_shaded(p, shape);
   return p;
 }
-uint64_t parts::picture_table_bytes(const DrawnLayers& all) {
+uint64_t parts::picture_table_bytes(const DrawnLayers& all, size_t views) {
   uint64_t n = 0;
-  for (const auto& p : all.pictures()) n += 8 * p.reads.size();
+  for (const auto& p : all.pictures()) n += 8 * (views + p.reads.size());
   return std::max<uint64_t>(n, 8);
 }
 std::vector<uint64_t> parts::write_picture_products(const RecordContext& c, const gpu::PassEncoder& e, const DrawnLayers& all) {
   std::vector<uint64_t> out(all.pictures().size());
-  if (all.names().empty()) return out;
+  const size_t views = view_count(c.nodes);
+  if (all.names().empty() && !views) return out;
   const TableRow row = c.table(e);
-  const size_t first = c.uses.size() - all.names().size();  // they are its last uses
+  const size_t first = c.uses.size() - all.names().size();  // they are its last uses, and the views those before them
   size_t k = 0;
   for (size_t i = 0; i < out.size(); ++i) {
+    for (size_t v = 0; v < views; ++v) {
+      const uint64_t at = e.handle(c.uses[first - views + v][0]);
+      std::memcpy(row.bytes.data() + 8 * k++, &at, 8);
+    }
     out[i] = row.address + 8 * k;
     for (const uint32_t n : all.pictures()[i].reads) {
       const uint64_t at = e.address(c.uses[first + n][0]);
@@ -542,7 +554,7 @@ Implementation parts::layers2d_records(const Options& o) {
   i.kind = kLayersKind;
   i.id = "coverage2d.layers.records";
   i.group = kGroup;
-  i.forms = {kLayersForm, "", {{kLayerForm}, {regions::kShaderPaint}}};
+  i.forms = {kLayersForm, "", {{kLayerForm}, {regions::kShaderPaint}, regions::picture_forms()}};
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   add_records(i, plain);
   i.exec.plan = [plain](auto shapes, const PlanContext& pc) { return plan_pictures(shapes, pc, plain); };

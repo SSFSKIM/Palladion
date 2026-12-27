@@ -33,6 +33,7 @@
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/materials/materials.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/placed.h"
@@ -296,6 +297,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (still && !middle && worker_.shading_varies(frame, blur.shutter)) return no("a shader's numbers may change while its shutter is open");
   if (std::string refused; !still && (scene::moving_steps(*two) != 2 || !(refused = view3d::shutter_refuses(*two, blur.size[0], blur.size[1])).empty())) return no(std::move(refused));
   if (!still && scene::comes_or_goes(*two->scene3)) return no("a thing comes or goes while its shutter is open");  // the two don't tell when
+  if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
   // Where a row is between the two, no renderer works out yet; one view asks for its middle too.
   const bool copied = !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; });
   if (copied && !middle) return blur.middle ? no(std::move(pair)) : nullptr;
@@ -601,10 +603,12 @@ std::shared_ptr<loop::Described> FrameMaker::beside(const loop::Described& own,
     return out;
   }
   std::vector<std::shared_ptr<const loop::ResidentSet>> residents{own.residents};
-  auto& data = out->neighbours.emplace_back();
+  auto& data = out->neighbours;
   for (std::size_t k = 0; k < near.size(); ++k) {
     if (std::ranges::none_of(out->graph->nodes(), [&](const graph::Node& n) { return n.frame == near[k].offset; })) continue;
-    data.emplace(near[k].offset, frames[k]->contexts.at(0));
+    const auto& theirs = frames[k]->contexts;  // its own, and those of the views on its surfaces, which its record sees
+    data.resize(std::max(data.size(), theirs.size()));
+    for (std::size_t c = 0; c < theirs.size(); ++c) data[c].emplace(near[k].offset, theirs[c]);
     out->others.insert(frames[k]->others.begin(), frames[k]->others.end());
     if (std::ranges::find(residents, frames[k]->residents) == residents.end()) residents.push_back(frames[k]->residents);
   }
@@ -660,7 +664,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
       roots_(std::move(roots)), bounds_(bounds), whose_(whose == Kept::All && preset_ && !keeps_layers(*preset_) ? Kept::Worlds : whose),
       layer_bytes_(kept.layer_bytes), in_steps_(std::move(in_steps)), plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()),
       sizes_(std::make_shared<Sizes>()), key_views_(std::make_shared<sky::KeptViews>()), draw_sets_(std::make_shared<view3d::DrawSets>()),
-      cuts_(kept.cuts ? kept.cuts : std::make_shared<cuts::Faced>()) {
+      cuts_(kept.cuts ? kept.cuts : std::make_shared<cuts::Faced>()), spreads_(std::make_shared<MeshSpreads>()) {
   if (!registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("a frame is made with a registry, preset settings and a resident store");
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
@@ -697,7 +701,7 @@ std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::ui
     return out;
   };
   auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_, cuts_, nullptr, layer_bytes_}, plans_, as(flat_), whose_);
-  made->key_views_ = key_views_, made->draw_sets_ = draw_sets_;
+  made->key_views_ = key_views_, made->draw_sets_ = draw_sets_, made->spreads_ = spreads_;
   all.emplace_back(nth, made);
   if (all.size() > 16) all.pop_front();
   return made;
@@ -754,9 +758,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse(e.what());
   }
   // The views that it shows, each made as a frame of its own size is; before anything is found by the description.
+  const OnSurfaces on{resources, *spreads_, [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; }};
   std::vector<std::shared_ptr<loop::Described>> views;
+  std::vector<std::uint32_t> maps;  // which of them is on surfaces, by FrameDescription::maps
   try {
-    PlacedViews placed = place_views(description, preset_->table.settings->output_width, preset_->table.settings->output_height);
+    PlacedViews placed = place_views(description, preset_->table.settings->output_width, preset_->table.settings->output_height, on);
+    maps = placed.maps;
     description = placed.frame;
     if (!placed.shown.empty() && roots_.ids) return refuse("a frame that shows views has no entity ids");
     beside *= std::uint32_t(1 + placed.shown.size());
@@ -785,12 +792,22 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   for (const auto& v : views) {
     const auto& of = v->contexts[0]->settings;
     const bool same = of.output_width == settings.output_width && of.output_height == settings.output_height;
-    roots.views.push_back({v->graph.get(), std::uint32_t(v->contexts.size()), same ? std::array<std::uint32_t, 2>{} : std::array{of.output_width, of.output_height}});
+    roots.views.push_back({v->graph.get(), std::uint32_t(v->contexts.size()), same ? std::array<std::uint32_t, 2>{} : std::array{of.output_width, of.output_height}, std::ranges::find(maps, std::uint32_t(roots.views.size())) != maps.end()});
   }
+  if (!maps.empty())
+    roots.maps = [&](graph::GraphBuilder& b, std::span<const graph::NodeRef> shown) {
+      std::vector<graph::NodeRef> out;
+      for (std::size_t k = 0; k < maps.size(); ++k) {
+        const scene::ViewMap& m = description->maps[k];
+        out.push_back(pictures::add_map(b, graph::Input::of(shown[maps[k]]), m.width, m.height, m.numbers));
+      }
+      return out;
+    };
   const bool layers_only = world2d::world_alone(*description);  // layers there, and nothing else in 3D
   // Two views don't tell what lies between them where a cut goes through a body (Describer::at_two).
   const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !scene::cutters_slide(*description);
   roots.two_views = roots.two_views && !layers_only && by_two && !preset_->group(view3d::kShutter).empty();
+  if (view3d::has_lines(*description) && !registry_->kind(view3d::kShutterLookup)) roots.two_views = false;  // engine.shutter alone draws none
   const bool two = by_two && looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup);
   std::string wrong;  // what a shader asks for and is not made
   const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
@@ -965,8 +982,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (!layers_only && on_planes)
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
-  // in all its frames: its glow reads one.
-  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows);
+  // in all its frames: its glow reads one. And those of a frame with lines, which are laid against what two such views show.
+  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || view3d::has_lines(*description));
   view3d::CardFrames pictures;
   std::vector<graph::Params> card_parts;
   std::vector<graph::Params> drawn;
@@ -987,7 +1004,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       ir::Diagnostics said;  // what it says was said of the first
       auto again = describe(said, over);
       if (!again || said.has_errors()) break;
-      again = place_views(drawn_as(std::move(again)).description, settings.output_width, settings.output_height).frame;
+      again = place_views(drawn_as(std::move(again)).description, settings.output_width, settings.output_height, on).frame;
       if (again->digest == description->digest) break;
       description = std::move(again);
     }
@@ -1072,7 +1089,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (wide) {
     try {
       data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true, description->finish && (description->finish->bloom > 0 || description->finish->halation > 0 || description->finish->glare > 0));
-      roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin};
+      roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin}, roots.margin = data.shutter->margin;
     } catch (const std::exception& e) {
       return failed(e);
     }
