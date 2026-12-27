@@ -113,6 +113,11 @@ def moved(f) -> dict:
     return {(how, k): f._posed(("art", how), shape.points, h) - shape.points for how, them in f._art.items() for k, (h, shape, *_) in enumerate(them)}
 
 
+def goes(h, yaw: float) -> float:
+    """That turn, or as far to that side as the drawing goes."""
+    return float(np.clip(yaw, *h._goes_to()[0]))
+
+
 def bodies(f) -> list:
     """The ways of a view's shoulders to bend, each with a path."""
     if f._body is not None:
@@ -147,17 +152,17 @@ def test_shoulders_follow_a_turn_by_one_share_however_they_are_built(side, stand
     own = SIDES[side]
     f = build(side, by, stands)
     assert bodies(f)
-    for yaw in (0.0, .6, 1.57):
+    for yaw in (goes(f, y) for y in (0.0, .6, 1.57)):
         f.set(turn=yaw)
         for how, path in bodies(f):
             assert wide(f, how, path) / 3.2 == pytest.approx(math.cos(round_(yaw)) / math.cos(round_(own)), abs=.004), (yaw, how)
     if stands == "body":  # which is one under all views, seen from the front
         h = P.Head(build(side, by), body=bust(), collar=FOOT, mirrored=False)
-        for yaw in (0.0, 1.57):
+        for yaw in (goes(h, 0.0), goes(h, 1.57)):
             assert wide(h.set(turn=yaw), ("body", None), h._body[2][0]) / 3.2 == pytest.approx(math.cos(round_(yaw)), abs=.004)
         return
     h = P.Head(f := build(side, by, stands), mirrored=False)
-    for yaw in (own, 1.57):
+    for yaw in (own, goes(h, 1.57)):
         h.set(turn=yaw)
         for how, path in bodies(f):
             assert wide(f, how, path) / 3.2 == pytest.approx(math.cos(round_(yaw)) / math.cos(round_(own)), abs=.004), (yaw, how)

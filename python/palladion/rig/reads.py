@@ -31,7 +31,7 @@ def _script():
 
     state = None if _begins.get() else current()
     scene = None if state is None else state._scene()
-    return None if scene is None or scene.core._compiling else state
+    return None if scene is None or scene.core.is_compiling else state
 
 
 def on_stage(node=None) -> list:
