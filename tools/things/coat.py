@@ -154,14 +154,25 @@ def coat(folder, many=300000, long=LONG, short=SHORT, seed=1, tuft=.2, calm=.045
     ball = melted(one, whole, np.ones(len(one)), .03 * scale)
     body = thickness(ball, ball, normals_of(ball, whole), .3 * scale) / scale
     if not leaf and many >= 20000:
-        melt = np.clip((body - .022) / .04, 0, 1) * np.clip(1.5 - 3 * onto.sampled(bare, *uv[first].T)[:, 0], 0, 1)
+        kept = np.clip(1.5 - 3 * onto.sampled(bare, *uv[first].T)[:, 0], 0, 1)
         for p in parts.values():
             if p:  # the parts named are few, and small: the eyes, the nose
-                melt *= np.clip(np.linalg.norm(one - p, axis=1) / (.12 * scale) - .35, 0, 1)
+                kept *= np.clip(np.linalg.norm(one - p, axis=1) / (.12 * scale) - .35, 0, 1)
         eyes = onto.sampled(pic("part-0.png", "L"), *uv[first].T)[:, 0] > .5 if (folder / "part-0.png").exists() else np.zeros(len(one), bool)
         if eyes.any():
-            melt *= np.clip(cKDTree(one[eyes]).query(one, workers=4)[0] / (.05 * scale) - .3, 0, 1)
-        one = melted(one, whole, melt, calm * scale)
+            kept *= np.clip(cKDTree(one[eyes]).query(one, workers=4)[0] / (.05 * scale) - .3, 0, 1)
+        melt = np.clip((body - .022) / .04, 0, 1) * kept
+        # What is thin and small is a wisp of clay, no ear and no paw: it goes, wherever it stands but beside an eye or the nose.
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        thin, e = body < .022, np.concatenate([whole[:, [0, 1]], whole[:, [1, 2]]])
+        e = e[thin[e].all(1)]
+        which = connected_components(coo_matrix((np.ones(len(e)), e.T), (len(one), len(one))), directed=False)[1]
+        most = np.full((which.max() + 1, 3), -np.inf)
+        least = -most
+        np.maximum.at(most, which, one), np.minimum.at(least, which, one)
+        wisp = thin & ((most - least).max(1)[which] < .13 * scale)
+        one = melted(one, whole, np.where(wisp, kept, melt), calm * scale)
     points, n = one[back], normals_of(one, whole)[back]
     normals = np.where(np.linalg.norm(n, axis=1, keepdims=True) > .5, n, normals)
     a, b, c = (faces[:, k] for k in range(3))

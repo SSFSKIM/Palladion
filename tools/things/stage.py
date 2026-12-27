@@ -40,7 +40,7 @@ table = P.Box(3 * sees, 2 * behind, .1, material=ground).move_to((0, 0, -.05 + l
 wall = P.Box(sees, .05, sees * 9 / 16, color=P.BLACK, roughness=1, emission=tuple(.25 * v for v in plain) if plain[0] else P.ImagePaint("made/room.png", strength=float(E("ROOM", ".8"))))
 wall.move_to((0, behind, sees * 9 / 32 * .96)).rotate(back, axis=P.OUT, about_point=P.ORIGIN)
 it = thing(f"made/{N}", height=H, seen=16 / 9 / wide, coat=E("COAT", "1") == "1", thick=float(E("THICK", ".0004")), rough=float(E("ROUGH", ".62")), relief=float(E("RELIEF", "1")), deep=float(E("DEEPER", "1.25")), lamps=LAMPS if E("INSIDE") or E("GLOSS") else (), gloss=float(E("GLOSS", "1")), inside=[float(v) for v in E("INSIDE").split(",")] if E("INSIDE") else None, shine=json.loads(E("SHINE", "{}"))).rotate(float(E("TURN", "0")) * D, axis=P.OUT, about_point=P.ORIGIN)
-scene.add(table, wall, it, window, edge, room, P.Mobject(Light(kind="fill", color=E("FILL", "#20242c"))))
+scene.add(table, wall, *([] if E("EMPTY") else [it]), window, edge, room, P.Mobject(Light(kind="fill", color=E("FILL", "#20242c"))))
 scene.camera.set(bloom=.6, grain=.6)
 if E("SHOTS"):  # where the film looks from, in the thing's own space: for the second painting (`repaint.py --shots`)
     out, a, orbit = [], -float(E("TURN", "0")) * D, float(E("ORBIT", "14")) if E("SECONDS") else 0
