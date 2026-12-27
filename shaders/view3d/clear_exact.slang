@@ -41,12 +41,13 @@ float3 sentFrom(Hit h, float3 from, float3 way, inout Chance by, float thin, out
         }
         light += comes * one.total();
     }
-    if (!metal) {
+    {
         const float2 u = by.two();
         const float r = sqrt(u.x), a = 6.28318531 * u.y;
         on = normalize(mul(float3(r * cos(a), r * sin(a), sqrt(max(1.0 - u.x, 1e-6))), axesAbout(m.s.normal)));
-        round = dot(on, m.flat) > 0.0 ? lobe.matte + lobe.reflected * lobe.bounces : float3(0.0);
-        light += (lobe.matte + lobe.reflected * lobe.bounces) * fillAbout(m.s.position, m.s.normal) + lobe.matte * thrown;
+        const float3 sends = metal ? lobe.matte : lobe.matte + lobe.reflected * lobe.bounces;  // a metal's way goes on by itself
+        round = dot(on, m.flat) > 0.0 ? sends : float3(0.0);
+        light += sends * fillAbout(m.s.position, m.s.normal) + lobe.matte * thrown;
     }
     return light;
 }
@@ -126,9 +127,11 @@ void csExact(uint3 t : SV_DispatchThreadID) {
                     float3 round, on;
                     got += through * sentFrom(x, from, way, by, in.rules() == kNobody ? 1.0 : 1.0 / (g.bodies[in.rules()].ior * g.bodies[in.rules()].ior), metal, m, round, on);
                     if (mirrors == 7u || (!metal && !(bright(round) > 0.0))) { ended = true; break; }
-                    if (!metal) { bounced = asked = true, through *= round, way = on, from = m.from; continue; }
+                    // Of a thing that both mirrors and scatters one of the two is followed.
+                    const bool both = metal && bright(round) > 0.0;
+                    if (!metal || (both && by.one() < 0.5)) { bounced = asked = true, through *= round * (both ? 2.0 : 1.0), way = on, from = m.from; continue; }
                     const Lobe lobe = lobeOf(m.s);
-                    through *= lobe.reflected * lobe.bounces;
+                    through *= lobe.reflected * lobe.bounces * (both ? 2.0 : 1.0);
                     mirrored = true, way = reflectFrom(way, m.s.normal, m.flat), from = m.s.position + m.flat * slack(m.s.position), asked = true;
                 }
                 if (ended || !(bright(through) > 1e-4)) break;

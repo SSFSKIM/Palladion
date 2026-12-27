@@ -74,7 +74,10 @@ class Clear:
     scene. So a thick piece is darker than a thin one. Without `after` it is the body's own mean thickness (four times its
     volume over its area), and a bead and a boulder of one stuff have one colour. `roughness` is that of its faces, 0 for polished: above
     it, what is seen through them is blurred, the more the further away it stands. `thin=True` is for one sheet that stands
-    for a wall, a pane or a soap bubble: it bends nothing, and `tint` is what light has become behind it."""
+    for a wall, a pane or a soap bubble: it bends nothing, and `tint` is what light has become behind it.
+
+    Solids and surfaces are seen through it. Lines, flat drawings, text and what is itself see-through aren't yet, and end at its
+    edge: put no graph behind a glass. A `thin=True` sheet shows them all."""
 
     ior: float
     tint: object

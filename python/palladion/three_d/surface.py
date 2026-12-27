@@ -88,7 +88,8 @@ class ParametricSurface(SurfaceHandle):
     `material=` is a `ShaderMaterial`, which gives all of its look.
     `clear="water"`, or a `P.Clear`, makes it a clear solid that bends what is seen through it, in place of a colour. A closed one, a
     ball or a ring, has a thickness of its own; an open one, the top of a pool, says a length after which light has the tint,
-    `clear=P.Clear("water", after=2)`, or that it is a thin sheet, `P.Clear("glass", thin=True)`.
+    `clear=P.Clear("water", after=2)`, or that it is a thin sheet, `P.Clear("glass", thin=True)`. Lines, flat
+    drawings and text behind a clear solid aren't seen through it yet: they end at its edge.
     Light and reflections follow the formula itself, finer than its triangles. One that is very long, as a sum of more than
     about 190 waves is, takes them from its triangles' corners: a finer `resolution=` makes up for it.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it keeps no light out."""

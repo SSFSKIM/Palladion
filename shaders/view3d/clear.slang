@@ -710,7 +710,9 @@ struct Going {
     float foot, wide;          // how far about the way its light is gathered here, and how fast that grows
 #endif
 };
-static const uint kFor = 1u << 31, kBent = 1u << 30, kMirrored = 1u << 29, kTurns = kMirrored - 1u;  // kBent: a metal has bent it; kMirrored: that or a face has mirrored it
+// kBent: a metal has bent it; kMirrored: that or a face has mirrored it; kMain: it took the brighter way at every face. That one each pixel follows
+// itself, however little a body's colour leaves of it: a ruby shows what stands behind it by nothing else.
+static const uint kFor = 1u << 31, kBent = 1u << 30, kMirrored = 1u << 29, kMain = 1u << 28, kTurns = kMain - 1u;
 static const uint kAsked = 1u << 30;  // kAsked, in in_: the lamps on this way have been asked for
 static const uint kStack = 5u;
 // Which of the four kinds of weak ways a pixel follows: each two neighbours of a row or a column, and each two that are followed at first, differ.
@@ -739,7 +741,7 @@ struct Walk {
     static Main even() { Main o = Main(); o.draw = 1u; return o; }
     float3 fill(float3 way, uint in_) { return leftAlong(body, way, (in_ & 1023u) != kNobody); }
     [mutating] void push(float3 at, float3 flat, float3 way, float3 through, uint in_, uint tree_) {
-        if (shared > 0.0 && (tree_ & kFor) == 0u && (tree_ & kTurns) >= 4u && bright(through) < shared) {
+        if (shared > 0.0 && (tree_ & (kFor | kMain)) == 0u && (tree_ & kTurns) >= 4u && bright(through) < shared) {
             if ((mixed(tree_) >> 7 & phases) != phase) return;
             tree_ |= kFor;
         }
@@ -782,20 +784,21 @@ struct Walk {
         const Turns w = turnsAt(s.flat, v, eta, h);
         const float3 a = through * w.share, b = through * (1.0 - w.share);
         const float la = bright(a), lb = bright(b);
+        const uint on = (tree & ~kTurns) | (tree << 1 & kTurns), aside = on & ~kMain;
         const uint before = mixed(seen + mixed(which * 2u + uint(s.within) + s.facet));
 #ifdef VIEW_DULL
         const float before_ = wide;
         wide = sqrt(before_ * before_ + 4.0 * width * width);
 #endif
         seen = mixed(before + 1u);
-        if (first || la > least) push(s.at, s.flat, w.back, a, in_, (tree & ~kTurns) | (tree << 1 & kTurns) | kMirrored); else add(a * fill(w.back, in_));
+        if (first || la > least) push(s.at, s.flat, w.back, a, in_, (la > lb ? on : aside) | kMirrored); else add(a * fill(w.back, in_));
 #ifdef VIEW_DULL
         // A slope of the face turns what goes through by 1 - eta of itself, and what came in spread out leaves spread by eta.
         const float turn = abs(1.0 - eta) * width;
         wide = sqrt(before_ * before_ * eta * eta + turn * turn);
 #endif
         seen = mixed(before);
-        if (first || lb > least) push(s.at, s.flat, w.on, b, then.w, (tree & ~kTurns) | (tree << 1 & kTurns) | 1u); else if (lb > 0.0) add(b * fill(w.on, then.w));
+        if (first || lb > least) push(s.at, s.flat, w.on, b, then.w, (la > lb ? aside : on) | 1u); else if (lb > 0.0) add(b * fill(w.on, then.w));
     }
     [mutating] void begins(uint entry, uint slot) {
         const uint pixel = entry & 0xffffffu, k = entry >> 24 & 3u, place = entry >> 26;
@@ -803,7 +806,7 @@ struct Walk {
         const Surface f = surfaceAt(fronts(), p, k);
         const Chunk chunk = chunkOf(SHADED, f.triangle);
         body = solidOf(chunk.draw);
-        n = 0u, done = 0u, light = side = 0.0, passed = last = seen = 0u, main = 0.0, tree = 1u, ended = Main();
+        n = 0u, done = 0u, light = side = 0.0, passed = last = seen = 0u, main = 0.0, tree = kMain | 1u, ended = Main();
 #ifdef VIEW_DULL
         foot = wide = 0.0;
 #endif
