@@ -229,6 +229,7 @@ struct Instant {
   const LampReach* reach = nullptr;
   std::vector<V3> much;  // of each light, by which its numbers count
   bool filled = false;   // the last of them is Around
+  std::uint32_t on = 0;  // how far after Glow lies GlowOn, which the ShineOn follow; or 0
   std::vector<std::pair<double, std::uint32_t>> shining;  // the chances up to each body that shines and its own
   Eye eye;
   std::size_t stamp = 0;                                  // of all that the numbers follow
@@ -279,6 +280,7 @@ class Gatherer {
       else if (nodes.Get(i)->kind_type() == S::NodeKind::Light) lights_.push_back(i);
     for (const std::uint32_t i : lights_)
       if (ir::is_lamp(e_.nodes[i].light)) lamps_.push_back(i);
+      else if (e_.nodes[i].light == S::LightKind::Fill && e_.nodes[i].automatic) split_ = split_ || !as_it_is(i);
       else filled_ = filled_ || (is_fill(i) && !std::getenv("PLD_NO_AROUND"));  // the switch is for the trial
     // What changes how it shines has numbers of its own, up to so many; the rest of them are Glow's, moment by moment.
     std::vector<char> tracked(nodes.size(), 0);
@@ -299,6 +301,10 @@ class Gatherer {
     for (const std::uint32_t i : lamps_) out.push_back({Of::Lamp, i});
     for (const Of of : {Of::Overhead, Of::Horizon, Of::Ground, Of::Glow, Of::Even}) out.push_back({of, 0});
     for (const std::uint32_t i : shines_) out.push_back({Of::Shine, i});
+    if (split_) {
+      out.push_back({Of::GlowOn, 0});
+      for (const std::uint32_t i : shines_) out.push_back({Of::ShineOn, i});
+    }
     if (filled_) out.push_back({Of::Around, 0});  // the last
     return out;
   }
@@ -438,8 +444,13 @@ class Gatherer {
     out.much.insert(out.much.end(), sky.begin(), sky.end());
     out.much.push_back({1, 1, 1}), out.much.push_back({0, 0, 0});
     for (const std::uint32_t i : shines_) out.much.push_back(now.nodes[i].visible ? to_light(v3(now.nodes[i][P::Emission])) : V3{});
+    if (split_) {
+      const std::size_t glow = lamps_.size() + 3;
+      out.much.push_back(V3(out.much[glow]));
+      for (std::size_t j = 0; j < shines_.size(); ++j) out.much.push_back(V3(out.much[glow + 2 + j]));
+    }
     if (filled_) out.much.push_back(around);
-    out.filled = filled_;
+    out.filled = filled_, out.on = split_ ? std::uint32_t(shines_.size()) + 2 : 0;
     bodies(now, out);
     for (const Lamp& l : out.lamps) out.stamp = stir(stir(stir(stir(stir(out.stamp, l.at), l.x), l.y), l.way), std::size_t(l.lit)), out.stamp = stir(out.stamp, V3{l.radius, l.angle, l.softness});
     for (const Look& l : out.looks)
@@ -1176,6 +1187,12 @@ class Gatherer {
   bool is_fill(std::uint32_t i) const { return e_.nodes[i].light == S::LightKind::Fill && !e_.nodes[i].automatic; }
   std::vector<std::uint32_t> surfaces_, lights_, lamps_, shines_;
   bool filled_ = false;  // there is one
+  /// Whether an automatic fill lets surfaces send on all that they do, at every moment.
+  bool as_it_is(std::uint32_t i) const {
+    constexpr std::size_t kMuch = std::size_t(P::Illuminance);
+    return e_.nodes[i].track[kMuch] < 0 && !e_.nodes[i].base[kMuch].program && e_.nodes[i].base[kMuch].values[0] == 1;
+  }
+  bool split_ = false;  // it doesn't: what surfaces send on of what shines is told apart from what comes straight
   std::vector<float> strong_;  // by node: the most that it shone so far
   std::map<ir::Hash, std::shared_ptr<const SentInside>> sends_;  // by all that one is made of
   std::set<std::uint32_t> untold_;
@@ -1571,9 +1588,11 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           const auto shone = [&](const Hit& hit, V3 x, V3 light) {
             const Matter m = tracer.matter(hit, x);
             const float throws = tracer.throws(hit, mirrored ? dull : 1);
-            V3& to = e[tracer.shine(hit) < 0 ? L + 3 : L + 5 + std::size_t(tracer.shine(hit))];
+            const bool on = bounce && in.on;
+            const std::size_t glows = on ? L + 3 + in.on : L + 3, shines = on ? glows + 1 : L + 5;
+            V3& to = e[tracer.shine(hit) < 0 ? glows : shines + std::size_t(tracer.shine(hit))];
             to = to + light * m.glow * throws;
-            e[L + 3] = e[L + 3] + light * m.told * throws;
+            e[glows] = e[glows] + light * m.told * throws;
           };
           if (const auto from = mirrored ? std::nullopt : tracer.ask(r)) {
             const V3 q = from->second - o;
@@ -2491,7 +2510,7 @@ std::shared_ptr<const SentLight> held_sent_light(const ir::Container& package, s
       if (const S::Light* of = package.package()->composition()->nodes()->Get(l->node())->kind_as_Light();
           !of || !ir::is_lamp(of->kind()))
         return wrong("is of a lamp that is none");
-    if (l->of() == S::SentLightOf::Shine && !package.package()->composition()->nodes()->Get(l->node())->kind_as_Surface()) return wrong("is of what shines and is no surface");
+    if ((l->of() == S::SentLightOf::Shine || l->of() == S::SentLightOf::ShineOn) && !package.package()->composition()->nodes()->Get(l->node())->kind_as_Surface()) return wrong("is of what shines and is no surface");
     out->lights.push_back({SentLight::Of(l->of()), l->node()});
   }
   out->frames.assign(s->frames()->begin(), s->frames()->end());

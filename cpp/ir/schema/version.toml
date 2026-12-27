@@ -116,7 +116,7 @@
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
 # 86: a window far away: Light.width and Light.height of a Directional, in radians. A Fill's light in the colour of what stands
-#     about, measured: SentLightOf.Around.
+#     about, measured: SentLightOf.Around; and of what glows, apart, what surfaces send on: GlowOn, ShineOn.
 #     A video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
 #     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
 #     And light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:

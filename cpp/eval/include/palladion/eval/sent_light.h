@@ -34,6 +34,8 @@ struct SentLight {
     Even,                       // light that comes evenly from far off, of which this counts what arrives too
     Shine,                      // `node`: a surface whose emission changes, for each unit of it
     Around,                     // the fills: what arrives of them where the way is open, and where a thing shuts it as much in its colour
+    GlowOn,                     // where an automatic fill isn't 1: what surfaces send on of Glow, which then holds what comes straight
+    ShineOn,                    // and of a Shine
   };
   struct Light {
     Of of = Of::Glow;

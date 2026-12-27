@@ -159,6 +159,8 @@ class LightSteps {
         from_.push_back(at == lamps_.end() ? kNoLight : std::size_t(at - lamps_.begin()));  // none: a view leaves it out
       }
       else if (l.of == SentLight::Of::Shine) from_.push_back(lamps_.size() + 6 + shines_.size()), shines_.push_back(l.node);
+      else if (l.of == SentLight::Of::GlowOn) from_.push_back(lamps_.size() + 3);
+      else if (l.of == SentLight::Of::ShineOn) from_.push_back(lamps_.size() + 6 + std::size_t(std::ranges::find(shines_, l.node) - shines_.begin()));  // after the Shines
       else if (l.of == SentLight::Of::Around) from_.push_back(lamps_.size() + 5), measured_ = true;
       else from_.push_back(lamps_.size() + std::size_t(l.of) - 1);
     shining_.resize(shines_.size());
