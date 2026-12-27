@@ -135,7 +135,8 @@ TEST_F(LensGpu, WhatIsOutOfFocusIsTheMeanOfAllOfTheLens) {
 TEST_F(LensGpu, WhatIsTransparentHasItsOwnDisc) {
   const Shutter s{.way = .3f, .glass = true};
   const Off o = off(lensed(s, .3, 7), exact(s, .3, 7, 24));
-  EXPECT_LT(o.rms, 3), EXPECT_LT(o.worst, 16);
+  EXPECT_LT(o.rms, 3);
+  EXPECT_LT(o.worst, 16);
 }
 TEST_F(LensGpu, KeepsAllLightOfWhatIsSmall) {
   // A ground with small cubes on it, which are not one pixel wide where they are sharp.
@@ -149,7 +150,8 @@ TEST_F(LensGpu, WhatIsInFocusIsAsWithoutALens) {
   // Discs under a hundredth of a pixel.
   const Shutter s{.way = .001f};
   const Off o = off(lensed(s, 1e-4, 9), exact(s, 0, 9, 1));
-  EXPECT_LT(o.rms, .6), EXPECT_LT(o.worst, 3);
+  EXPECT_LT(o.rms, .6);
+  EXPECT_LT(o.worst, 3);
 }
 }  // namespace
 }  // namespace palladion::render::view3d::raster_test

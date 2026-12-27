@@ -252,9 +252,10 @@ def test_what_is_sharp_of_a_solid_is_the_side_that_the_camera_sees(lenses) -> No
     s.camera.set(aperture=.2, focus=ball)
     s.play(ball.animate(run_time=1, rate_func=P.linear).shift((3, 2, 1)))
     s.play(s.camera.animate(run_time=1).set(focus=box, aperture=.05))
+    s.wait(.2)
     s.camera.focus = (0, 4, 0)
     s.wait(.5)
-    assert lenses(s, 0, 5, 10, 20, 22) == [pytest.approx(v, abs=1e-5) for v in ((.2, 9.5), (.2, 10.5), (.2, 11.5), (.05, 15.9), (.05, 14))]
+    assert lenses(s, 0, 5, 10, 21, 24) == [pytest.approx(v, abs=1e-5) for v in ((.2, 9.5), (.2, 10.5), (.2, 11.5), (.05, 15.9), (.05, 14))]
 
 
 def test_two_solids_are_sharp_with_all_between_them(lenses) -> None:

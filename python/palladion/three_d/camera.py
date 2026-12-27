@@ -578,9 +578,9 @@ class Camera(FrameCamera, Mobject):
         from palladion.mobject.style import is_solid
 
         ahead = self._across(_seen_point(of))[2]
-        return X.maximum(ahead - self._before(of), self.node.near) if isinstance(of, Mobject) and is_solid(of) else ahead
+        return X.maximum(ahead - self._near_side(of), self.node.near) if isinstance(of, Mobject) and is_solid(of) else ahead
 
-    def _before(self, solid):
+    def _near_side(self, solid):
         """How much nearer than its middle the side of a solid is that the camera sees, which is what is to be sharp: as of a ball that
         fills the box around it."""
         aside, live = self._aside(), solid if is_view(solid) else solid.live

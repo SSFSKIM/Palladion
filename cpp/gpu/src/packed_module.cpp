@@ -29,6 +29,14 @@ std::shared_ptr<ShaderModule> unpackedModule(std::string id, std::span<const uin
     auto m = std::make_shared<ShaderModule>();
     m->id = std::move(id);
     unpack(m->id, spirv, m->spirv);
+    if (const char* dir = std::getenv("PLD_SPV"))  // trial: a module's code from a file in place of what was built
+        if (std::FILE* f = std::fopen((std::string(dir) + "/" + m->id + ".spv").c_str(), "rb")) {
+            m->spirv.clear();
+            uint8_t some[4096];
+            for (size_t n; (n = std::fread(some, 1, sizeof some, f)) > 0;) m->spirv.insert(m->spirv.end(), some, some + n);
+            std::fclose(f);
+            std::fprintf(stderr, "PLD_SPV: %s, %zu bytes\n", m->id.c_str(), m->spirv.size());
+        }
     unpack(m->id, msl, m->msl);
     return m;
 }
