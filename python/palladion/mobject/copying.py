@@ -223,6 +223,8 @@ def _name(memo: dict) -> None:
                 had = {id(a): b for a, b in n.__dict__.get("_palladion_lamps", ())}
                 now = [(a, had.get(id(a), a)) for a in worn.lamps]
                 n._palladion_lamps = tuple((a, memo.get(id(b), b)) for a, b in now)
+            if (stood := n.__dict__.get("stood")) is not None:
+                n.stood = stood.under(memo)
             for name in n.NAMES:
                 use = getattr(n, name)
                 if isinstance(use, tuple):

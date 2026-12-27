@@ -208,6 +208,12 @@ class Store:
             Path(path).unlink(missing_ok=True)
             self._held -= size
 
+    def settle(self, most: float) -> None:
+        """Counts what is there anew, what other runs wrote meanwhile too, and makes room."""
+        self._held = None
+        with contextlib.suppress(OSError):
+            self._make_room(0, most)
+
     def nearest(self, name: str, parts: dict) -> list[str] | None:
         """Of what the latest results of this function were computed from, what is another now: the fewest names; None
         where it has none."""

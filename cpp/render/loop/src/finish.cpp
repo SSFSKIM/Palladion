@@ -744,7 +744,10 @@ abi::SpreadBlock design_spread(U width, U height, float bloom, float halation) {
   kernel(left(kBloomWidths[2].width, wide + 256 * read, 16), d.wide, 0);
   d.wide.at[0][1] = 1;
   const double all[5] = {kBloomWidths[0].width, kBloomWidths[1].width, kBloomWidths[2].width, kHalationWidths[0].width, kHalationWidths[1].width};
-  for (int i = 0; i < 5; ++i) d.across[i][0] = float(1 / std::sqrt(2 * std::max(all[i] * all[i] * unit - read, 0.05)));
+  // In a small picture a width may be finer than what the steps add by themselves, and what lies past the edge is measured by the width that there is.
+  const double narrowest = splat - 0.3, middling = middle + 16 * read - 16 * 0.3, widest = wide + 256 * read - 256 * 0.3;
+  const double least[5] = {narrowest, middling, widest, narrowest, middling};
+  for (int i = 0; i < 5; ++i) d.across[i][0] = float(1 / std::sqrt(2 * std::max(all[i] * all[i] * unit - read, least[i])));
   return d;
 }
 

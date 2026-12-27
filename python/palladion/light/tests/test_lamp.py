@@ -837,7 +837,7 @@ def test_seen_in_a_face_as_the_camera_moves(film) -> None:
     held, put = P.Lamp((0, 0, 9), size=(1, 1)), P.Lamp((0, 0, 9), size=(1, 1)).mirror_in(face, distance=3)
     held.always.mirror_in(face, distance=3)
     s.add(body, held, put)
-    s.play(s.camera.animate.orbit(.5, .2))
+    s.play(s.camera.animate.orbit(.5, .2), run_time=1)
     s.wait(.25)
     s.play(put.animate.mirror_in(face, distance=2))
     s.wait(.25)

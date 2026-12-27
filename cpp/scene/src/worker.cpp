@@ -391,6 +391,96 @@ bool finite(std::span<const float> v) {
 
 }  // namespace
 
+namespace {
+
+/// The scenes a worker's frames read their layers from, one an instant of the shutter: kept from frame to frame, each moved to
+/// the next frame's instant by the steps that can vary between the two, and never put back. What doesn't vary stands in the
+/// resident scene.
+class LayersKept final : public eval::LayerScenes {
+ public:
+  LayersKept(const OpenedScene::Impl& o, detail::Varies::Scratch& scratch) : o_(o), scratch_(scratch) {}
+
+  void release() override {
+    for (std::size_t k = 0; k < used_; ++k) scenes_[k]->own.views.reset();  // whole scenes, which the next instant makes anew
+    used_ = 0;
+    // Of a shutter of very many moments not all are kept.
+    const std::size_t each = 1 + sizeof(eval::EvaluatedNode) * o_.layer_owned.size() + (sizeof(double) + 1) * o_.resident.reads.size() * std::max<std::size_t>(o_.e->domains.size(), 1);
+    if (const std::size_t most = std::max<std::size_t>(4, kKept / each); scenes_.size() > most) scenes_.resize(most);
+  }
+  const Scene& at(std::int64_t t) override {
+    for (std::size_t k = 0; k < used_; ++k)
+      if (scenes_[k]->own.time == t) return *scenes_[k]->view;
+    if (used_ == scenes_.size()) scenes_.push_back(made());
+    One& s = *scenes_[used_++];
+    if (s.stands && s.own.time == t) return *s.view;
+    if (s.stands) o_.varies->layer_steps(s.own.time, t, scratch_, run_);
+    else o_.varies->layer_steps(run_);
+    s.stands = false;  // until all of them ran
+    o_.e->stand_at(s.own, t);
+    std::ranges::fill(s.own.has_read, 0);
+    s.own.in_frame.clear();
+    for (const std::uint32_t step : run_) o_.e->run_step(*s.view, step, t, {});
+    s.stands = true;
+    if (ir::self_check()) check(*s.view);
+    return *s.view;
+  }
+
+  template <class F>
+  void each(F&& f) const {
+    for (const auto& s : scenes_) f(s->own);
+  }
+
+ private:
+  struct One {
+    EvaluatedScene own;
+    std::unique_ptr<Scene> view;
+    bool stands = false;
+  };
+  std::unique_ptr<One> made() const {
+    auto s = std::make_unique<One>();
+    o_.e->shell_of(o_.resident, s->own);
+    s->own.nodes.reserve(o_.layer_owned.size());
+    for (const std::uint32_t i : o_.layer_owned) s->own.nodes.push_back(o_.resident.nodes[i]);
+    s->view = std::make_unique<Scene>(s->own, std::span<const eval::EvaluatedNode>(o_.resident.nodes), std::span<const std::int32_t>(o_.layer_place));
+    return s;
+  }
+
+  /// What Impl::layer_run makes, against the full evaluation.
+  void check(const Scene& s) const {
+    const detail::EvalImpl& e = *o_.e;
+    Stale others;
+    others.properties.assign(e.nodes.size(), {});  // first those that it makes
+    for (auto* of : {&others.transform, &others.paint, &others.opacity, &others.geometry, &others.gradient}) of->assign(e.nodes.size(), 1);
+    // Of what the steps may read only what they took: a track takes the reads of its clip in force.
+    const auto alone = e.run_at(s.time, {}, e.layer_run);
+    for (const char took : alone->has_read) others.read.push_back(!took);
+    for (const std::uint32_t k : e.layer_run) {
+      const eval::EvalStep& step = e.order[k];
+      switch (step.kind) {
+        case eval::EvalStep::Kind::Property: others.properties[step.node].add(step.property); break;
+        case eval::EvalStep::Kind::Transform: others.transform[step.node] = 0; break;
+        case eval::EvalStep::Kind::Paint: others.paint[step.node] = others.opacity[step.node] = 0; break;
+        case eval::EvalStep::Kind::Geometry: others.geometry[step.node] = 0; break;
+        case eval::EvalStep::Kind::Gradient: others.gradient[step.node] = 0; break;
+        case eval::EvalStep::Kind::Content: break;
+      }
+    }
+    for (eval::PropertySet& p : others.properties)
+      for (std::uint64_t& w : p.words) w = ~w;
+    if (const std::string d = scene_difference(s, e.nodes.size(), e.evaluate(s.time), false, o_.inexact, others); !d.empty())
+      defect(e.grid.frame_at(s.time), std::uint32_t(used_), "the scene its layers are read from differs from the full evaluation at " + std::to_string(s.time) + " Flicks: " + d);
+  }
+
+  static constexpr std::size_t kKept = std::size_t(256) << 20;  // bytes
+  const OpenedScene::Impl& o_;
+  detail::Varies::Scratch& scratch_;
+  std::vector<std::unique_ptr<One>> scenes_;
+  std::size_t used_ = 0;  // by this frame, the first so many
+  std::vector<std::uint32_t> run_;
+};
+
+}  // namespace
+
 struct Worker::State {
   Views views;  // who describes them, but by default `own_views`, by OpenedScene::views()
   std::vector<std::optional<Worker>> own_views;
@@ -409,6 +499,7 @@ struct Worker::State {
   std::shared_ptr<const OpenedScene> scene;
   const OpenedScene::Impl& o;
   detail::Varies::Scratch scratch;
+  LayersKept layers_kept{o, scratch};
   // The one scene (D6, M3d): its own nodes (OpenedScene::Impl::owned), reads and time, and its view
   // over the resident scene's nodes; what its advances changed; and per shutter step the records
   // kept (made at first need, by index).
@@ -421,16 +512,16 @@ struct Worker::State {
   std::vector<std::uint32_t> inline_guess;  // the resources under path operations the last frame drew inline
   std::vector<std::uint32_t> rerun;
   std::vector<std::uint32_t> fresh;  // the steps a scene copied from the resident scene runs
-  // A frame's hops between its instants and what each runs again, asked of Varies back to back
-  // before the writer moves the scene through them (plan()), by the step each reaches: the first
-  // `hops_planned` hold this frame's, and one with nothing to ask (`asked` clear) is not taken.
+  // What a frame's moves run again, asked of Varies before the writer moves the scene (plan_within, plan_first):
+  // `first_hop` from the scene's instant to the shutter's first, where the two differ (`asked`); and `within` for every
+  // move between instants of `shutter`, asked once for them all, since what moves mostly moves all the way through.
   struct Hop {
     std::int64_t from = 0, to = 0;
     bool asked = false;
     std::vector<std::uint32_t> run;
-  };
-  std::vector<Hop> hops;
-  std::size_t hops_planned = 0;
+  } first_hop;
+  detail::Span shutter{0, 0};
+  std::vector<std::uint32_t> within;
   // The scene's instant is own->time but after open(), until the next advance: then only Varies::opening_steps are at
   // own->time, and every other step at `rest`, or at none in a scene just made.
   bool opened = false;
@@ -677,29 +768,25 @@ struct Worker::State {
     return kp;
   }
 
-  /// Asks Varies, back to back, what each hop of the frame's instants runs again: from the scene's
-  /// instant to the first, then from each to the next. The queries read only Varies' tables, so
-  /// asked together they keep them in cache, as a worker with a scene per step asked them, where
-  /// asked as the writer reaches each step they follow the walk and the hash, which evict them.
-  /// advance() takes step k's answer where its ends are the hop it makes (the replay's hop back to
-  /// t_0 is not).
-  void plan(std::span<const std::int64_t> times) {
-    hops_planned = 0;
-    if (o.varies->ever().empty() || times.empty()) return;
-    using Clock = std::chrono::steady_clock;
-    const auto v0 = Clock::now();
-    if (hops.size() < times.size()) hops.resize(times.size());
-    std::int64_t from = !own ? times[0] : opened && rest ? *rest : own->time;  // a scene made at t_0 needs no query to reach it
-    for (std::size_t k = 0; k < times.size(); ++k) {
-      Hop& h = hops[k];
-      h.from = from;
-      h.to = times[k];
-      h.asked = times[k] != from;
-      if (h.asked) o.varies->steps(from, times[k], scratch, h.run);
-      from = times[k];
-    }
-    hops_planned = times.size();
-    counts.varies_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - v0).count());
+  /// Asks Varies what frame `f` runs again between any two of its instants `times`; whether that is anything.
+  bool plan_within(std::int64_t f, std::span<const std::int64_t> times) {
+    shutter = {times.front(), times.back()};
+    within.clear();
+    if (times.size() > 1) asking([&] { o.varies->steps(f, shutter, scratch, within); });
+    return !within.empty();
+  }
+  /// And what the move to the first of them, `t`, does. The queries read only Varies' tables, so asked before the writer
+  /// starts they keep them in cache, which the walk and the hash evict.
+  void plan_first(std::int64_t t) {
+    const std::int64_t from = !own ? t : opened && rest ? *rest : own->time;  // a scene made at t needs no query to reach it
+    first_hop.from = from, first_hop.to = t, first_hop.asked = t != from && !o.varies->ever().empty();
+    if (first_hop.asked) asking([&] { o.varies->steps(from, t, scratch, first_hop.run); });
+  }
+  template <class F>
+  void asking(F&& f) {
+    const auto v0 = std::chrono::steady_clock::now();
+    f();
+    counts.varies_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - v0).count());
   }
 
   /// The scene at the frame's opening t, for what is read there: made from the resident scene, or moved from its instant,
@@ -752,7 +839,7 @@ struct Worker::State {
 
   /// The scene at instant t: made from the resident scene with every step that can vary run, or
   /// moved from its instant by the steps that can vary between the two; null when nothing can vary.
-  const Scene* advance(std::int64_t t, std::size_t k) {
+  const Scene* advance(std::int64_t t) {
     // Nothing can vary: every record and the whole overlay are resident, so nothing writes into
     // the scene and it serves every frame uncopied.
     if (o.varies->ever().empty()) return nullptr;
@@ -766,8 +853,10 @@ struct Worker::State {
       run_list = &fresh;
     } else {
       const std::int64_t from = opened ? *rest : own->time;
-      if (k < hops_planned && hops[k].asked && hops[k].from == from && hops[k].to == t) run_list = &hops[k].run;
-      if (run_list == &rerun) o.varies->steps(from, t, scratch, rerun);
+      const auto inside = [&](std::int64_t x) { return shutter.t0 <= x && x <= shutter.t1; };
+      if (first_hop.asked && first_hop.from == from && first_hop.to == t) run_list = &first_hop.run;
+      else if (inside(from) && inside(t)) run_list = &within;
+      else o.varies->steps(from, t, scratch, rerun);
       if (opened) {  // and what stands at the opening, from there
         o.varies->opening_steps(own->time, t, scratch, opening_run);
         joined.clear();
@@ -865,15 +954,16 @@ Worker::StateParts Worker::state_parts() const {
           out.record_paths += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2) + p->widths.capacity() * sizeof(float);
     }
   };
-  if (const EvaluatedScene* own = s_->own.get()) {  // the one scene: its own nodes only (D6)
-    ++out.step_scenes;
-    out.nodes += sizeof(EvaluatedScene) + sizeof(Scene) + own->nodes.capacity() * sizeof(eval::EvaluatedNode) +
-                 own->reads.capacity() * sizeof(double) + own->has_read.capacity() +
-                 own->in_frame.size() * (sizeof(eval::Mat4) + 32);
-    for (const eval::EvaluatedNode& n : own->nodes)
+  const auto scene_bytes = [&](const EvaluatedScene& of) {  // its own nodes only (D6)
+    out.nodes += sizeof(EvaluatedScene) + sizeof(Scene) + of.nodes.capacity() * sizeof(eval::EvaluatedNode) +
+                 of.reads.capacity() * sizeof(double) + of.has_read.capacity() +
+                 of.in_frame.size() * (sizeof(eval::Mat4) + 32);
+    for (const eval::EvaluatedNode& n : of.nodes)
       if (const eval::EvaluatedPath* p = n.geometry.path.get(); once(p))
         out.node_paths += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + (p->points.capacity() + p->widths.capacity()) * sizeof(double);
-  }
+  };
+  if (s_->own) ++out.step_scenes, scene_bytes(*s_->own);
+  s_->layers_kept.each(scene_bytes);
   const detail::Clock& c = s_->clock;
   out.slots += (c.changed_at.capacity() + c.moved_at.capacity() + c.local_at.capacity()) * sizeof(std::uint64_t) +
                c.identity.capacity() * sizeof(ir::Hash) + c.movers.capacity() * sizeof(detail::Clock::Placed) +
@@ -890,9 +980,8 @@ Worker::StateParts Worker::state_parts() const {
   out.fixed += x.properties.capacity() * sizeof(x.properties[0]) + x.geometry.capacity() * sizeof(x.geometry[0]) + x.transform.capacity() + x.paint.capacity() +
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
-               s_->hops.capacity() * sizeof(State::Hop) + (s_->opening_run.capacity() + s_->joined.capacity()) * sizeof(std::uint32_t);
+               (s_->first_hop.run.capacity() + s_->within.capacity()) * sizeof(std::uint32_t) + (s_->opening_run.capacity() + s_->joined.capacity()) * sizeof(std::uint32_t);
   if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(h->held3[0]) + h->inside3.capacity() * sizeof(h->inside3[0]) + h->held_cards.capacity() * sizeof(h->held_cards[0]);
-  for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
   if (s_->layers) out.fixed += s_->layers->bytes();
   if (s_->cards) out.fixed += s_->cards->bytes();
   out.owned_nodes = s_->o.owned.size();
@@ -1075,9 +1164,9 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       s.hold = hold;
     }
     std::optional<eval::FrameLayers> stand;
-    if (!o.e->layers.empty()) stand.emplace(*o.e, frame, shutter);
+    if (!o.e->layers.empty()) stand.emplace(*o.e, frame, shutter, false, &s.layers_kept);
     times = stand ? stand->times() : ev.step_times(frame, shutter);
-    const bool held = times.size() == 1 || !o.varies->any(frame, detail::Span{times.front(), times.back()}, s.scratch);
+    const bool held = !s.plan_within(frame, times);
     const std::size_t m = held ? 1 : times.size();
     // Per step the records it keeps; the one scene is moved to each step's instant as the writer
     // reaches it (Stepper).
@@ -1087,7 +1176,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     for (std::size_t k = 0; k < m; ++k) kept.push_back(varies ? &s.kept_at(k) : &s.none);
     if (std::find(s.expected.begin(), s.expected.end(), times[0]) == s.expected.end())
       s.expect({times.begin(), times.begin() + std::ptrdiff_t(m)});
-    s.plan(std::span<const std::int64_t>(times).first(m));
+    s.plan_first(times[0]);
     std::vector<EvaluatedScene> full;  // under the self-check: each step's full evaluation
     Stale stale;                       // and what presence leaves stale at the frame
     if (ir::self_check()) {
@@ -1095,7 +1184,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       stale = stale_at(o, frame);
     }
     const auto step = [&](std::size_t k) -> const Scene* {
-      const Scene* sc = s.advance(times[k], k);
+      const Scene* sc = s.advance(times[k]);
       if (!sc) sc = &resident;
       if (ir::self_check())
         if (const std::string d =
@@ -1153,7 +1242,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (shade == Shade::AtMiddle) ctx.shading = [&] {
       // The middle of three equal parts is also the middle of the whole. Never approximate a jump
       // or a whole number from the neighbouring poses. No additional scene or render is needed.
-      const auto* at = s.advance(eval::step_time(ev.grid(), frame, {3, shutter.angle}, 1), m);
+      const auto* at = s.advance(eval::step_time(ev.grid(), frame, {3, shutter.angle}, 1));
       return at ? at : &resident;
     };
     detail::Writer w(o, m, step, times, ctx);
