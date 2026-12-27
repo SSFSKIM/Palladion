@@ -143,8 +143,8 @@ class Numbers {
 
 /// In a kernel that has run a surface's shader: only one whose code can give an opacity looks at that word.
 const std::string kAsksOpacity = "    if (gaveOpacity() && pldPush.pldPoint[" + std::to_string(std::uint32_t(kPointOne)) + "] == 0u) pldPush.output[t.xy] = 0u;\n";
-/// A surface's shader on one point.
-std::string examined_surface(const Kernel& k, const std::string& values, const std::string& fill) {
+/// A surface's shader on one point. `alone`: its opacity and nothing else.
+std::string examined_surface(const Kernel& k, const std::string& values, const std::string& fill, bool alone = false) {
   const bool painted = k.point == kPainted;
   std::string s = "struct PldPush { uint pldPoint[" + std::to_string(kPointWords + (painted ? kArrivingWords : 0)) + "]; " + values +
                   "DescriptorHandle<RWTexture2D<uint4>> output; Tex2D input; };\n"
@@ -164,7 +164,8 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
     s += std::string("    at.") + part.name + " = " + value(f, "pldPush.pldPoint", at) + ";\n";
     at += part.size;
   }
-  if (!painted) return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at).packed(1.0);\n" + kAsksOpacity + "}\n";
+  const std::string end = alone ? ".covers()), 0u, 0u, 0u);\n}\n" : ".packed(1.0);\n" + kAsksOpacity + "}\n", stores = std::string("    pldPush.output[t.xy] = ") + (alone ? "uint4(asuint(" : "") + k.type_name;
+  if (!painted) return s + stores + "::eval(p, at)" + end;
   s += "    Arriving light;\n";
   at = kPointWords;
   const auto part = [&](const std::string& to, const auto& x) {
@@ -177,7 +178,7 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
   for (std::uint32_t l = 0; l < kMostLamps; ++l)
     for (const auto& x : kLampParts) part("lamps[" + std::to_string(l) + "].", x);
   for (const auto& x : kArrivingParts) part("", x);
-  return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at, light).packed(1.0);\n" + kAsksOpacity + "}\n";
+  return s + stores + "::eval(p, at, light)" + end;
 }
 
 constexpr const char* kSurfacePush =
@@ -396,6 +397,28 @@ std::string shipped_place(const Kernel& k, const std::string& values, const std:
          "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + surface_point(own + " + arrivingWords(" + std::to_string(k.told) + "u)") +
          "    " + k.type_name + ".Params p;\n" + k.asked + fill +
          "    writeLightPlace(pldFrom + " + own + ", " + k.type_name + "::place(p, placePointOf(readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look), pldFrom + " + own + ")));\n"
+         "}\n";
+}
+
+/// What the engine pushes to the kernel that asks an opacity alone (opacity_alone.slang): the lists' head, the addresses of what is made for the
+/// frame, the asker's words; the slab's dispatch with how many of the list's entries it has at most, and the first of them; and whose list it is.
+constexpr const char* kOpacityPush =
+    "struct PldPush { uint* asks; uint64_t* sources; Atomic<uint>* words; uint4* slab; uint first; uint code; };\n"
+    "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n";
+/// Where rays go through such a surface, a thread to a place: what the author's code covers there is taken from the ray, and all that doesn't
+/// lead to it is no part of the kernel. A painted surface is told of no light.
+std::string shipped_opacity(const Kernel& k, const std::string& values, const std::string& fill) {
+  return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kOpacityPush +
+         "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
+         "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n"
+         "    const uint pldNth = 64u * (g.x + 64u * g.y) + i;\n"
+         "    if (pldNth >= pldPush.slab[0].w) return;\n"
+         "    const uint pldEntry = pldPush.first + pldNth;\n"
+         "    if (!opacityMatters(pldPush.asks, pldPush.words, pldPush.code, pldEntry)) return;\n"
+         "    const OpacityPlace pldPlace = opacityPlace(pldPush.asks, pldPush.sources, pldPush.code, pldEntry, " + k.type_name + "::reads);\n"
+         "    PldValues* pldValues = (PldValues*)(pldPush.asks + pldPlace.values);\n"
+         "    " + k.type_name + ".Params p;\n" + k.asked + fill +
+         "    opacityTakes(pldPush.asks, pldPush.words, pldPush.code, pldEntry, pldPlace.opacity * " + k.type_name + "::eval(p, pldPlace.at" + (k.point == kPainted ? ", nothingArrives()" : "") + ").covers());\n"
          "}\n";
 }
 
@@ -683,6 +706,11 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
 std::string place_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far) {
   const auto [values, pushed, fill, _] = filling(block_of(fields, false, k.point), fields, tables, far, true);
   return head(k) + "import palladion.graph.material_points;\n" + (far ? shipped_place(k, values, fill) : examined_place(k, values, fill));
+}
+
+std::string opacity_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far) {
+  const auto [values, pushed, fill, _] = filling(block_of(fields, false, k.point), fields, tables, far, true);
+  return head(k) + "import palladion.graph.material_points;\n" + (far ? "import palladion.graph.opacity_alone;\n" + shipped_opacity(k, values, fill) : examined_surface(k, values, fill, true));
 }
 
 std::string matter_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables) {

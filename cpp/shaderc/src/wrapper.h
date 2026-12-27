@@ -162,6 +162,9 @@ std::string wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire
 /// Of an ILitAtPlace, the kernel that asks its `place`. The one that is examined is pushed a surface's point as `eval`'s is, whose
 /// words for `own`, `normal`, `uv`, `uv2`, `color` and `value` are those of a PlacePoint, and stores PlaceSaid.
 std::string place_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);
+/// Of a surface that can let something through, the kernel that asks its opacity and nothing else (opacity_kernel). The one that is examined is
+/// pushed what `wrapper`'s is, and stores the opacity.
+std::string opacity_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);
 /// Of a Matter, the one that asks it at a place, which is examined. It stores MatterSaid.
 std::string matter_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 enum MatterSaid : std::uint32_t { kSaidWay = 0, kSaidLight = 3 };  // floats: the least of its way, and of its light

@@ -25,13 +25,15 @@ set(_modules "${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang" "${CMA
              "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/material_points.slang" "${CMAKE_SOURCE_DIR}/shaders/package/palladion/space.slang"
              "${CMAKE_SOURCE_DIR}/shaders/package/palladion/body.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/space_rays.slang"
              "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/tables.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/skin_depth.slang"
-             "${CMAKE_BINARY_DIR}/shaders/view3d/kernels/found_points.slang")  # shaders/view3d's, bound to the records of the engine's kernels
+             "${CMAKE_BINARY_DIR}/shaders/view3d/kernels/found_points.slang"
+             "${CMAKE_BINARY_DIR}/shaders/view3d/kernels/opacity_alone.slang")  # shaders/view3d's, bound to the records of the engine's kernels
 set(_generator src/wrapper.cpp src/compile.cpp src/spirv.cpp)
 list(TRANSFORM _generator PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 add_custom_command(
   OUTPUT "${_gen}/modules.cpp"
   COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/embed.py" "${_gen}/modules.cpp" ${_modules} -- ${_generator}
   DEPENDS embed.py ${_modules} ${_generator} "${CMAKE_SOURCE_DIR}/shaders/common/palladion/light_colour.slang"
+          "${CMAKE_SOURCE_DIR}/shaders/common/palladion/opacity_asks.slang" "${CMAKE_SOURCE_DIR}/shaders/common/palladion/taken.slang"
   COMMENT "the modules a package's shader is compiled with"
   VERBATIM)
 

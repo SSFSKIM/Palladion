@@ -1095,6 +1095,44 @@ TEST(Shaderc, APaintedSurfaceMaySayWhereItsLightIsAsked) {
   EXPECT_NE(said(surface(strokes("        return { at.position, at.normal, 0.0 };"))->compiled->messages).find("look.slang:6: "), std::string::npos);
 }
 
+// What a ray asks of it: a kernel of its own, with the opacity's code and no other's, and only of a type that can let something through.
+TEST(Shaderc, AnOpacityIsAskedAloneOfWhatCanLetSomethingThrough) {
+  const auto leaf = [](const std::string& more) {
+    return "import palladion.shader;\nstruct E : ISurfaceMaterial {\n    struct Params { Tex2D image; Tex2D colours; Sampler s; float x; };\n    static const uint reads = kReadsUv;\n"
+           "    static Material eval(Params p, MaterialPoint at) {\n        const float share = at.sample(p.image, p.s).x;\n"
+           "        return metalRough(at.sample(p.colours, p.s).xyz * saturate(at.noise(float3(4.0))), 0.0, saturate(p.x))" + more + ";\n    }\n};\n";
+  };
+  const auto r = surface(leaf(".withOpacity(share)"), true);
+  ASSERT_TRUE(r->compiled);
+  const wire::CompiledT& c = *r->compiled;
+  ASSERT_EQ(said(c.messages), "");
+  ASSERT_EQ(c.opacities.size(), 2u);
+  EXPECT_FALSE(c.opacities[0]->metal);
+  EXPECT_TRUE(c.opacities[1]->metal);
+  EXPECT_TRUE(valid(c.opacities[0]->code));
+  const auto reads = [](const wire::CodeT& code) {
+    std::vector<std::uint32_t> words(code.code.size() / 4);
+    std::memcpy(words.data(), code.code.data(), words.size() * 4);
+    Fault why;
+    const auto m = parse(words, why, true);
+    EXPECT_TRUE(m) << why.what;
+    return !m ? 0 : std::ranges::count_if(m->instructions, [](const Instruction& i) { return i.op == 88; });  // OpImageSampleExplicitLod
+  };
+  EXPECT_EQ(reads(*c.opacities[0]), 1);
+  EXPECT_EQ(reads(*c.codes[0]), 2);
+  EXPECT_LT(c.opacities[0]->code.size(), c.codes[0]->code.size() / 2);
+  EXPECT_TRUE(surface(leaf(""), true)->compiled->opacities.empty());
+
+  // A painted one is asked with no light, and one whose opacity goes by it is told.
+  const auto plain = surface(painted("return shown(light.lamps[0].lit.value).withOpacity(p.x);"), true), lit = surface(painted("return shown(p.x).withOpacity(light.open.value);"), true);
+  EXPECT_EQ(said(plain->compiled->messages), "");
+  EXPECT_EQ(plain->compiled->opacities.size(), 2u);
+  EXPECT_TRUE(valid(plain->compiled->opacities.at(0)->code));
+  EXPECT_NE(said(lit->compiled->messages).find("has an opacity that hangs on the light"), std::string::npos);
+  EXPECT_FALSE(lit->compiled->messages.at(0)->error);
+  EXPECT_EQ(lit->compiled->opacities.size(), 2u);
+}
+
 TEST(Shaderc, WhereLightIsAskedIsTriedToo) {
   const auto says = [](const std::string& place, const std::string& reads = "0") { return surface_says(strokes("        " + place, reads)); };
   EXPECT_EQ(says("return { (floor(at.own / p.x) + 0.5) * p.x, at.normal, 0.05 };"), "");

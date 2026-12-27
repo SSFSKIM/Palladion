@@ -8,6 +8,9 @@ namespace palladion::shaderc {
 const char* surface_kernel();
 /// The written point and the wrapper of a painted surface, including its light-place kernel.
 const char* painted_kernel();
+/// That which asks a surface's shader its opacity alone, where rays go through it (cpp/render/opacity). A package has it for each shader that can
+/// let something through (eval::kLetsThrough).
+const char* opacity_kernel();
 /// That in which a Matter is a surface: a cut face, or that of a thing carved out of it. As surface_kernel.
 const char* matter_kernel();
 

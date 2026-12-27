@@ -376,13 +376,14 @@ class Job {
   }
 
   /// The wrapper round the type, linked. Null after its message.
-  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker };
+  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, Opacity, OpacityFar };
   ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
-    const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker, in_place = far && !in_place_.empty();
+    const bool place = of == Of::Place || of == Of::PlaceFar, opacity = of == Of::Opacity || of == Of::OpacityFar;
+    const bool far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker || of == Of::OpacityFar, in_place = far && !in_place_.empty();
     Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, {}, {}};
     formula_code(kernel, formulas_, q_.formulas, marked);
-    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
-    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker"};
+    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : opacity ? opacity_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "opacity", "opacity_far"};
     const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "") + (marked ? "_marked" : "");
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
@@ -652,6 +653,7 @@ class Job {
     if (counting) counts.emplace(*this, counting, kShipped), counts_plain.emplace(*this, counting, kPlain);
     std::optional<Beside> metal;
     if (q_.metal && shipping) metal.emplace(*this, shipping, kMetal);
+    std::optional<Alone> alone;
     std::optional<Beside> marked, marked_rule;
     mark(marked, Of::Near);
     if (counting) mark(marked_rule, Of::Passes);
@@ -674,6 +676,7 @@ class Job {
         if (!(shipping = linked_far())) return;
         if (q_.metal) metal.emplace(*this, shipping, kMetal);
       }
+      if (faults.empty() && block.surface && (out_->reads & kLetsThrough)) alone.emplace(*this);
       const auto loops = faults.empty() ? parse(words_of(plain.get()), why, true) : std::nullopt;
       if (loops) {
         if (block.surface && draws_by_place(*loops, with)) out_->reads |= kDrawsByPlace;
@@ -704,8 +707,49 @@ class Job {
     }
     if (counts) count(words_of(counts->get()), words_of(counts_plain->get()), block);
     if (placed_ && m) place();
+    if (alone) opacity(*alone, block);
     if (metal) {
       if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
+      else push(true, "#pragma METAL fp contract(off)\n" + text);
+    }
+  }
+
+  /// The kernel that asks a surface's opacity alone, on its way beside the others: an edit is waited for. Only of a type that can let something
+  /// through, so that no other's costs more than without it.
+  struct Alone {
+    explicit Alone(Job& job) : shipping(job.linked(Of::OpacityFar)) {
+      if (!shipping) return;
+      spirv.emplace(job, shipping, kShipped);
+      if (job.q_.metal) metal.emplace(job, shipping, kMetal);
+      if (job.point_ != kPainted) return;
+      if ((asked = job.linked(Of::Opacity))) looks.emplace(job, asked, kShipped);
+    }
+    ComPtr<slang::IComponentType> shipping, asked;
+    std::optional<Beside> spirv, metal, looks;  // the last of a painted surface: what its opacity looks at
+  };
+  /// Its code was held to what a shader's is with the rest: this is a part of that. What is priced for that is no less than it takes.
+  void opacity(Alone& alone, const Block& block) {
+    if (!alone.shipping || (point_ == kPainted && !alone.asked)) return;  // after a message
+    if (alone.looks) {
+      Fault why;
+      if (const auto m = parse(words_of(alone.looks->get()), why)) {
+        const std::vector<bool> used = pushed_leaves_read(*m, given(block));
+        if (std::any_of(used.begin() + kPointWords, used.begin() + kPointWords + kArrivingWords, [](bool b) { return b; }))
+          say("has an opacity that hangs on the light that arrives there; the shadow that it throws can't, and is as of a place that no light reaches", {}, 0, false);
+      } else {
+        fault(why);
+      }
+    }
+    const auto push = [&](bool metal_code, std::string_view code) {
+      auto c = std::make_unique<wire::CodeT>();
+      c->metal = metal_code, c->entry = kEntry, c->code.assign(code.begin(), code.end());
+      out_->opacities.push_back(std::move(c));
+    };
+    std::string spirv = alone.spirv->get();
+    if (spirv.empty()) spirv = emit(alone.shipping, kShipped);  // which says why
+    if (auto p = parse_any(words_of(spirv))) push(false, as_bytes(shipped(*p, true)));
+    if (alone.metal) {
+      if (const std::string& text = alone.metal->get(); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);
     }
   }
@@ -1062,6 +1106,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   slang::IModule* engine = published ? session_->loadModule("palladion/graph/rounding", why.writeRef()) : nullptr;
   if (engine) engine = session_->loadModule("palladion/graph/material_points", why.writeRef());
   if (engine) engine = session_->loadModule("palladion/graph/found_points", why.writeRef());
+  if (engine) engine = session_->loadModule("palladion/graph/opacity_alone", why.writeRef());
   if (!engine) throw std::runtime_error("the engine's shader modules do not compile: " + blob_text(why));
   // One shader through to both targets, so that what the compiler loads when it first needs it is there for every child.
   wire::CompileT warm;

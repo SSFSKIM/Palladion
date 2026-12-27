@@ -779,6 +779,8 @@ public struct Material {
         return m;
     }
 
+    // For the engine: the share of what lies behind it that it covers.
+    public float covers() { return share; }
     // For the engine: with what a body sends inside, where it is cut open, on top.
     public Material shiningBy(float3 more) {
         Material m = this;
@@ -916,6 +918,8 @@ public struct Answer {
         return a;
     }
 
+    // For the engine, as Material.covers.
+    public float covers() { return share; }
     // For the engine: the 16 bytes that it is handed on in.
     public uint4 packed(float exposure) {
         return light ? packedLight(toLight(colour) * exposure, share) : packedShown(colour, share);

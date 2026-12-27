@@ -15,6 +15,11 @@ pld_test(pld_materials_gpu_test SOURCES tests/materials_test.cpp tests/material_
     pld_view3d pld_render_materials pld_render_package pld_render_rays pld_render_shadows pld_rows
   LABELS gpu)
 target_include_directories(pld_materials_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
+pld_test(pld_opacity_gpu_test SOURCES tests/opacity_test.cpp
+  DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_daemon_build
+    pld_view3d pld_render_opacity pld_opacity_check_shaders pld_render_package pld_render_rays pld_rows
+  LABELS gpu)
+target_include_directories(pld_opacity_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
 pld_test(pld_lines_gpu_test SOURCES tests/lines_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
   LABELS gpu)
