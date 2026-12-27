@@ -1,6 +1,7 @@
 # cpp/render/traced/ — owner C12: all the light of a view, by paths followed to their end.
 pld_library(pld_render_traced SOURCES src/traced.cpp src/frame.cpp src/arrived.cpp
   PUBLIC_DEPS pld_graph pld_scene pld_view3d pld_render_rays pld_render_package DEPS pld_render_materials pld_render_met pld_traced_shaders pld_light pld_render_context pld_render_shadows pld_exprnodes pld_rows pld_shapes)
+target_include_directories(pld_render_traced PUBLIC "${CMAKE_SOURCE_DIR}/cpp/render/kept/include")  # the places that a key leaves to be asked
 pld_test(pld_render_traced_test SOURCES tests/refusal_test.cpp DEPS pld_render_traced)
 # A package's frames with it, as raw RGBA. Run by hand (tests/frames_main.cpp).
 add_executable(pld-traced-frames tests/frames_main.cpp)

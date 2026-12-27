@@ -95,8 +95,9 @@ struct Arrived {
   std::uint32_t cell = 4;   // one place in cells of so many pixels on a side: 1, 2, 4 or 8
   std::uint32_t ways = 32;  // of each by the cosine, and as many by its lobe where it has one that is kept
 };
-/// `formulas`: as add_view's; `surfaces`: view3d::kSurfaces' product of the same view and `step`.
-graph::NodeRef add_arrived(graph::GraphBuilder&, const scene::FrameDescription&, const Things&, const std::vector<graph::Input>& formulas, const graph::Input& surfaces, std::uint32_t step, const Arrived& = {});
+/// `formulas`: as add_view's; `surfaces`: view3d::kSurfaces' product of the same view and `step`; `kept`: engine.arrived_kept's of the same cells, whose asked places
+/// alone it then finds, and says nothing of the others.
+graph::NodeRef add_arrived(graph::GraphBuilder&, const scene::FrameDescription&, const Things&, const std::vector<graph::Input>& formulas, const graph::Input& surfaces, std::uint32_t step, const Arrived& = {}, const std::optional<graph::Input>& kept = {});
 /// How many ways a preset may ask for, by naming the group for the kind: none does of itself. The node's `ways` says how many are followed.
 inline constexpr std::uint32_t kArrivedPaths[] = {8, 16, 32, 64, 128, 256, 512, 1024, 4096};
 std::string paths_group(std::uint32_t ways);         // "paths.32"

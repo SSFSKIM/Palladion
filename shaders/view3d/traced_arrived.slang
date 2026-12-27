@@ -7,6 +7,7 @@
 #define MOVED_OF (uint*)nullptr
 #include "traced_walk.slang"
 #include "traced_place.slang"
+#include "kept/asked_arrived.slang"
 
 struct Finds {             // arrived.cpp's Push
     TracedFrame* frame;
@@ -17,10 +18,12 @@ struct Finds {             // arrived.cpp's Push
     [MayBeNull] Cell* cells;
     uint* places;          // kArrivedWords each
     DescriptorHandle<Texture2D<uint2>> k, s;  // of the view's surfaces (surfaces.slang)
+    [MayBeNull] uint* asked;  // ArrivedAsked's words: those places alone, a tile a group; null: every place
     uint cell;             // how many pixels wide one is
     uint ways;             // by the cosine, and by the lobe as many
-    uint first;            // of the rows of groups, this dispatch's
+    uint first;            // of the rows of groups, this dispatch's; or which of `of` dispatches that share the tiles
     uint moment;           // of the frame's, at which the view is
+    uint of, pad;
 };
 [[vk::push_constant]] ConstantBuffer<Finds> g;
 
@@ -48,8 +51,14 @@ void csArrived(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
     TracedMoment* now = &g.frame->moment[g.moment];
     SurfaceCamera eye = now->camera;
     const uint2 size = uint2(eye.width, eye.height), cells = (size + g.cell - 1u) / g.cell;
-    const uint2 cell = uint2(group.x, group.y + g.first) * 8u + local.xy;
-    if (any(cell >= cells)) return;
+    uint2 tile = uint2(group.x, group.y + g.first);
+    const ArrivedAsked asked = { g.asked, (cells + 7u) / 8u };
+    if (g.asked != nullptr) {
+        if (group.x % g.of != g.first) return;
+        tile = asked.tile(group.x);
+    }
+    const uint2 cell = tile * 8u + local.xy;
+    if (any(cell >= cells) || (g.asked != nullptr && !asked.here(cell))) return;
     uint words[kArrivedWords];
     for (uint k = 0u; k < kArrivedWords; ++k) words[k] = 0u;
     uint* to = g.places + kArrivedWords * (cell.y * cells.x + cell.x);
