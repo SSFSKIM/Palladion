@@ -58,5 +58,6 @@ program, with a switch:
 
 - **The last column is what stands.** A refit of a structure that was built quickly takes half the time of one built for tracing,
   and rays go through both as fast, to 1%.
+- **No byte of the pictures changes:** frames 30, 42 and 54 are the same in all three ways. A frame keeps about 30 MB more.
 - With the clocks free the frame takes 29 to 33 ms in place of 33, by three runs of the new and three of the old.
 - Six figures gain nothing that a whole frame shows (15.6 to 15.8 ms in both, free clocks, at rest built for tracing).
