@@ -146,6 +146,8 @@ struct PlanNode {
   std::vector<Fragment> ids_fragments;  // per member, writing its ids too, when they are demanded
   /// Per member, that of a published product where it has one of its own (Executable::plan_published); empty where none has.
   std::vector<std::optional<Fragment>> published_fragments;
+  /// The first node of the same members and shape, whose fragments these are too: a chain of many such nodes is lowered, checked and printed as one is.
+  std::optional<std::uint32_t> like;
   std::optional<std::uint32_t> main, ids;  // its products
   /// Why a node any of whose members declares itself regional is in no run and is not cut by rows ("" otherwise):
   /// "writes Records" (a table has no rows). Printed beside the node, so a declaration that cannot take effect is seen;
