@@ -15,7 +15,7 @@ from palladion.mobject.tracker import ComplexValueTracker, ValueTracker
 from palladion.mobject.values import as_point
 from palladion.rate import linear
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.timeline.animation import Animation, Change, Parallel, Sequential, TimePoint, _Anchor
+from palladion.timeline.animation import Animation, Change, TimePoint, _Anchor
 from palladion.timeline.rests import GoesOn
 
 from . import walk as G
@@ -32,8 +32,6 @@ from .stance import EASY
 
 #: Rows a second of what an act or a walk says: between two of them a hand is right to a twentieth of a pixel of a 4K frame.
 RATE = 240
-#: What is this near its pose, in units of the scene or in radians, is there.
-NEAR = 1e-3
 STANDS = {"drawn": None, "easy": EASY}
 
 
@@ -44,7 +42,6 @@ class _Number:
         def value_at_rest(self, control) -> float:
             return 0.0
 
-    _RESTS_WITHIN = False
     _IT, _controls, _ACTS = ("the value", "is"), _Controls(), {"overlap": .06, "push": 0.0}
 
     def _change(self) -> dict:
@@ -156,7 +153,6 @@ class Act(Animation):
     _off = {}  # what is elsewhere then than when it was made, by how much
     #: The seconds of it that are played, where all of it has to come to rest in them (`_second`).
     _given: float | None = None
-    _made = None  # the length it was made with, where that is its poses', and of one on words how long it goes on after the last
 
     def __init__(self, rig: Posable | ValueTracker, poses: Mapping[float, Pose | Mapping | str | float | list] | list, *, overlap: float | Mapping[str, float] | None = None, push: float | None = None,
                  arc: float = 1.0, within: float | Mapping | None = None, fps: float = 24, times: int = 1, run_time=None, rate_func=linear, key: str | None = None, **more):
@@ -191,9 +187,8 @@ class Act(Animation):
         self.suspend_mobject_updating = False
         if self._cued:
             self.until(self._moments[-1].at + self._after())
-            self.__dict__["_made"] = self._after()
         elif run_time is None:
-            self.__dict__.update(_given=self.seconds, _made=self.length)
+            self.__dict__["_given"] = self.seconds
 
     def _moves(self) -> None:
         for c in self._ways:  # each has its value from here on, whichever play comes first
@@ -311,8 +306,6 @@ class Act(Animation):
             stand = self._rig._pose_of(places)
             if any(abs(v - self._start.get(c, 0.0)) > 1e-12 for c, v in stand.items()):
                 self._work_out(Pose({**self._start, **stand}, self._start.of, self._start.figure))
-        if self._rig._RESTS_WITHIN:
-            self._lasts_until_it_rests()
         at = {c: float(now([current_value(said[c])], "an act")[0]) for c in (*self._ways, *self._stay) if c in said and not self._new(c)}
         self._off = {c: v - self._start.get(c, 0.0) for c, v in at.items() if abs(v - self._start.get(c, 0.0)) > 1e-12}
         self._take({c for c in self._stay if c in self._off})
@@ -320,18 +313,6 @@ class Act(Animation):
         from .misses import misses
 
         self.__dict__["_short"] = misses(self)
-
-    def _lasts_until_it_rests(self) -> None:
-        """Of a figure that comes to rest within its act: as it begins elsewhere than when it was made that may take longer. The act is as long where nothing
-        is timed by its length yet; else it comes to its end in the time there is."""
-        play = _script()._play
-        may = self is play or type(play) in (Parallel, Sequential) and any(x is self for x in play.items)
-        if self._cued:
-            if may:
-                self.__dict__.update(_until=self._until + (self._after() - self._made), _made=self._after())
-        elif self._made is not None and self.length == self._made:
-            made = ("fixed", self.seconds) if may and self._until is None else self._made
-            self.__dict__.update(length=made, _made=made, _given=float(made[1]))
 
     def _has_played(self) -> None:
         """The script has come past the play that the act is in: a hand that stopped short as all else was before is said to if it does as all is now."""
@@ -390,10 +371,7 @@ class Act(Animation):
         else:
             self._work_out(self._start)
         lasts = (ends - begins) / second  # a whole number of frames
-        if self._rig._RESTS_WITHIN and all(abs(float(w(lasts)) - float(w(self.seconds))) < NEAR for w in self._ways.values()):
-            self.__dict__["seconds"] = lasts  # what that leaves out of its end is nothing, or it is fitted in
-        else:
-            self.__dict__.update({"_given": lasts} if self._rig._RESTS_WITHIN else {"seconds": lasts, "_given": lasts})
+        self.__dict__.update({"seconds": lasts, "_given": lasts})
 
     def _work_out(self, start: Pose) -> None:
         """The way of each control, those that are anywhere other than where it began (`_going`) and those that stand (`_stay`), which
@@ -407,7 +385,7 @@ class Act(Animation):
         going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or getattr(w, "lifts", False) or w.values[0] != start.get(c, self._at_rest(c))}
         whole = max([self._ends, *(float(w.times[-1]) for w in going.values())])
         last = float(max(self._poses))
-        seconds = (whole or last if self._rig._RESTS_WITHIN else max(self._ends, last) or whole) or 1.0
+        seconds = max(self._ends, last) or whole or 1.0
         kept = {} if "_ways" not in self.__dict__ else {c for c in self._ways if c not in self._going}
         self.__dict__.update(_going=going, _stay={c: w for c, w in ways.items() if c not in going}, seconds=seconds, _whole=max(whole, seconds))
         self._take(kept)
@@ -465,7 +443,7 @@ class Act(Animation):
 
     def _goes_on(self, at, w) -> GoesOn | None:
         """A way at its own pace, through the act's end and after it until it rests."""
-        if self.rate_func is not linear or self._rig._RESTS_WITHIN:
+        if self.rate_func is not linear:
             return None
         long, rests = self.seconds, float(w.times[-1])
         late = np.linspace(long, rests, max(math.ceil((rests - long) * RATE), 1) + 1) if rests > long + 1e-6 else ()

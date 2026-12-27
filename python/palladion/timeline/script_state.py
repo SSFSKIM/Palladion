@@ -1201,6 +1201,8 @@ class ScriptState:
                 continue
             self._carried.update(map(id, unit))
             settled = self._publish(settled, unit[0] if len(unit) == 1 and _of_a_figure(unit[0].item) else None, order)
+            for leaf in unit:
+                self._as_held(leaf.item)
             if self._filled() != filled:  # an earlier leaf filled a slot
                 unit = [self._refilled(leaf) for leaf in unit]
                 self._carried.update(map(id, unit))
@@ -1230,6 +1232,18 @@ class ScriptState:
         for leaf in acting:
             if (then := getattr(leaf.item, "_has_played", None)) is not None:
                 then()
+
+    @staticmethod
+    def _as_held(item) -> None:
+        """Notes how a hand has what changes its shape, as that begins: from there its outlines are taken (`rig.holding.place`)."""
+        from palladion.mobject import membership
+
+        if not membership.HELD[0] or not getattr(item, "_changes_shape", False):
+            return
+        for h in {id(h): h for m in (item.mobject, item.target_mobject) if m is not None for h in m.get_family()}.values():
+            if (of := vars(h).get("_lent")) is not None and of.hands:
+                with contextlib.suppress(DiagnosticError):  # not known at this line: they are taken from where it is in the film
+                    vars(item).setdefault("_held_at", {})[id(of.node)] = of.matrix_now()
 
     def _comes_to(self, leaves, order) -> None:
         """Tells what asks for it (`_in_play`) that the script has come to its play, and when in that it begins."""

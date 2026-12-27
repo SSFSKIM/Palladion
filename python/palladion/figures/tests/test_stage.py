@@ -387,7 +387,7 @@ def test_two_acts_of_one_part_at_once_leave_it_unknown_and_say_so(file):
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     s.add(girl)
     s.play(P.Act(girl, {.5: {"head": {"turn": .4}}}), P.Act(girl, {.5: {"head": {"turn": -.4}}}).at(.2))
-    with pytest.raises(Exception, match="nothing says which comes first"):
+    with pytest.raises(Exception, match="nothing says that one is over before the other starts"):
         s.play(P.Act(girl, {.5: {"head": {"nod": .2}}}))
 
 

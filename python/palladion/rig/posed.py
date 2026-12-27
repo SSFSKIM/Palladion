@@ -46,7 +46,6 @@ class Posable(Mobject):
     _unsettled = True
     #: How an act goes through its poses unless it says otherwise (`pose.act`).
     _ACTS = {"overlap": .06, "push": 1.0}
-    _RESTS_WITHIN = False  # whether its acts last until all of it has come to rest, and not only until their last pose
 
     def _change(self) -> dict:
         """How long the changes between the drawings of its parts take in an act that doesn't say it of that part, by the part's name: 0 where one takes
