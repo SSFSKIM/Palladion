@@ -95,7 +95,7 @@ frame_snapshot.cpp	c6d15ffd67fd976a53c2b12479013879
 # read graph, varies.cpp and presence.cpp alike; and its Age and its rows are read at the opening like all of a Density.
 # C5 read (schema 81): what a bend reads of time is in surface_time, whatever the surface's source: varies.cpp takes it so too.
 # C5 (schema 82): RestSize and InsideShare are read at the opening like the rest of a Surface's look; varies.cpp asks read_at_opening.
-# C5 (schema 87): what a SurfaceMark is laid with (its paint, its coat, its depth among marks) is read at the opening as a Surface's look is.
+# C5 (schema 86): what a SurfaceMark is laid with (its paint, its coat, its depth among marks) is read at the opening as a Surface's look is.
 # Drawing from a performance: read_at_opening still supplies Varies::one_epoch and index_presence. The user's
 # gradient takes its direct shader numbers at each step (writer.cpp shade_at); no new read channel.
 static_path.cpp	5a2d0200e8536cf3fef81e1a58f8ae9b
