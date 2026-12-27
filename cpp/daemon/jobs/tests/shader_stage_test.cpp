@@ -844,6 +844,8 @@ struct Large : IDataPasses {
         return sum;
       };
       EXPECT_NEAR(all(numbers({.says = shines, .carved = true, .changes = true})) / all(lit), 1, .05);  // measured by other rays
+      // Where the shader leaves the light as it is stated, that has its numbers for each unit of it, which every frame goes by.
+      EXPECT_GT(all(numbers({.says = blue, .carved = true, .changes = true})), 1.1 * all(numbers({.says = blue, .carved = true})));
     }
     // It is asked for light as one is that states so much, and not only met by chance: the same rays find the same.
     if (carved) EXPECT_LT(apart(numbers({.says = shines, .carved = true}), numbers({.glow = {2, 0, 0}, .carved = true})), 2e-3);

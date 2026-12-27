@@ -126,8 +126,8 @@ struct Look {
   float told = 0;                  // how strongly it glows by what its shader says, in the mean (grow)
   bool mute = false;               // no glow of its is sent: it is shown in its own colour, or a lamp stands in it that gives the light
   bool shines() const { return !unlit && (glow.x > 0 || glow.y > 0 || glow.z > 0 || told > 0); }
-  /// Or its cut faces do.
-  bool glows_anywhere() const { return shines() || (!mute && (inside.says || inner_glow.x > 0 || inner_glow.y > 0 || inner_glow.z > 0)); }
+  /// Or some place of it may, its cut faces with it, that no mean of its glow has met.
+  bool glows_anywhere() const { return shines() || (!mute && (skin.says || inside.says || inner_glow.x > 0 || inner_glow.y > 0 || inner_glow.z > 0)); }
 };
 struct Body {
   Shape* shape = nullptr;
@@ -284,7 +284,6 @@ class Gatherer {
       if (t.property == P::Emission && std::size_t(t.node) < tracked.size()) tracked[std::size_t(t.node)] = 1;
     for (const std::uint32_t i : surfaces_) {
       const bool changes = e_.nodes[i].base[std::size_t(P::Emission)].program || tracked[i];
-      if (says_ && made_of_any(e_.nodes[i])) continue;  // what its shader says doesn't go by that
       if (changes && e_.nodes[i].lights_others > 0 && !stood_for(i) && e_.nodes[i].domain == S::RadiometricDomain::SceneReferred && shines_.size() < kShines) shines_.push_back(i);
     }
     strong_.resize(nodes.size(), 0);
@@ -843,7 +842,6 @@ class Gatherer {
     return out;
   }
   bool is_matter(std::uint32_t shader) const { return package_.package()->composition()->nodes()->Get(shader)->kind_as_Shader()->point() == S::ShaderPoint::Matter; }
-  bool made_of_any(const NodePrep& p) const { return (p.shader >= 0 && is_matter(std::uint32_t(p.shader))) || p.matter >= 0; }
   /// Of the bodies `of` that bound one together; or of the `skin` of a carved one, which lies at a depth of 0 everywhere.
   std::shared_ptr<const SentInside> sends(const Instant& in, const Made& m, std::span<const Body> of, bool skin) {
     const bool deep = m.says->reads_depth && !skin;
@@ -1083,6 +1081,7 @@ class Gatherer {
 struct Matter {
   V3 matte, mirror, glow;
   float rough = .5f;
+  V3 told;  // light that its shader says, in the place of `glow` or of a share of it; not for a unit of a Shine, as that may be
 };
 
 class Tracer {
@@ -1167,12 +1166,14 @@ class Tracer {
     }
     color = {std::clamp(color.x, 0.f, 1.f), std::clamp(color.y, 0.f, 1.f), std::clamp(color.z, 0.f, 1.f)};
     color = to_light(color), glow = to_light(glow);
+    V3 told;
     if (const auto& sends = (h.cut ? l.inside : l.skin).sends) {
       const SentInside::Sent s = sends->at(rested(l.at_rest, b.to_own.point(x)));
       color = V3{s.color[0], s.color[1], s.color[2]} + color * (1 - s.colors);
-      glow = (l.mute ? V3{} : V3{s.light[0], s.light[1], s.light[2]}) + glow * (1 - s.lights);
+      if (!l.mute) told = V3{s.light[0], s.light[1], s.light[2]};
+      glow = glow * (1 - s.lights);
     }
-    return {color * (1 - metal), color * metal + V3{1, 1, 1} * (.04f * (1 - metal)), glow, rough};
+    return {color * (1 - metal), color * metal + V3{1, 1, 1} * (.04f * (1 - metal)), glow, rough, told};
   }
 
   /// Whether something is partly open, which a ray meets by chance.
@@ -1381,8 +1382,11 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           // Of what shines a point is asked for by its power, and the way that light comes from finds some too: each counts by how
           // likely it was to find the point, against both.
           const auto shone = [&](const Hit& hit, V3 x, V3 light) {
+            const Matter m = tracer.matter(hit, x);
+            const float throws = tracer.throws(hit, mirrored ? dull : 1);
             V3& to = e[tracer.shine(hit) < 0 ? L + 3 : L + 5 + std::size_t(tracer.shine(hit))];
-            to = to + light * tracer.matter(hit, x).glow * tracer.throws(hit, mirrored ? dull : 1);
+            to = to + light * m.glow * throws;
+            e[L + 3] = e[L + 3] + light * m.told * throws;
           };
           if (const auto from = mirrored ? std::nullopt : tracer.ask(r)) {
             const V3 q = from->second - o;
