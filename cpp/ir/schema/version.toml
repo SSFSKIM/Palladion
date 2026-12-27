@@ -117,6 +117,9 @@
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
 # 86: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
 #     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
+#     And light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
+#     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
+#     softer and shadow.
 #     Clear solids: Surface.clear (ClearBody).
 version = 86
-fingerprint = "65e35a5e95f87ce92a2d5d1f2d4b63fa17f8281a4beb669f5ae7cba13a18895e"
+fingerprint = "a0a3311a4c86885de28669d9ef9ec94923f49d22b1f3d7ae191ee0e354fc5ccb"

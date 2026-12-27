@@ -30,6 +30,7 @@ from typing import ClassVar
 import numpy as np
 
 from palladion.core import meshes
+from palladion.core.pictures import Unread
 from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
 from palladion.expr import Expr, Op, SampledTable, call_site, lift, maximum, param, read, reads_in, time, trace
@@ -556,6 +557,7 @@ class Node:
     waits = False
     # Of a picture of another object laid beside it (`mobject/effects.py`): "shadow", "glow" or "blur".
     casts: str | None = None
+    smears = 0  # of what is drawn as an open shutter sees it, and nothing else with it: how many degrees that is open (`mobject.own_time`)
     settled = False  # whether a layout itself says where it goes when all of the layout is moved (`LabelColumn`)
     # What is stated of where its numbers or its picture are from, each with a column of a Table (`palladion/claims.py`).
     claims: tuple = ()
@@ -642,7 +644,9 @@ class Node:
                 elif named is not None and (new := made.get(id(named))) is not None:
                     setattr(c, name, new)
             if isinstance(c, FormPaint):
-                c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form)) for by in c.casters)
+                c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form), picture=made.get(id(by.picture), by.picture),
+                                                  lamp=made.get(id(by.lamp), by.lamp), stands=made.get(id(by.stands), by.stands),
+                                                  softer=tuple(made.get(id(p), p) for p in by.softer)) for by in c.casters)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
             if c.cut_by:  # by the copy of a cutter copied with it
@@ -1322,26 +1326,38 @@ class SoftPicture(_Paint):
 
 class ImagePaint(_Paint):
     """An image as a paint, from (0, 0) to (1, 1) of its own space, upright: `pixels` is height by width by 4, 8 bits
-    of encoded sRGB and straight alpha, the first row the top one. `wrap`: what lies past its edges across and along, two
-    of SPREADS; its translation, angle and scale move it before a use's place. `footage` (`core/footage.py`): the video
-    whose frame it shows instead of `pixels`, which are None then."""
+    of encoded sRGB and straight alpha, the first row the top one; or an `Unread` of them (`core/pictures.py`), whose file is
+    read when they are asked for. `wrap`: what lies past its edges across and along, two of SPREADS; its translation, angle
+    and scale move it before a use's place. `trims`: the package has it without its empty margin (`core/pictures.py`), and its uses
+    lie by what is left. `footage` (`core/footage.py`): the video whose frame it shows instead of
+    `pixels`, which are None then."""
 
     KIND = fb.NodeKind.ImagePaint
     NAMES = ("footage",)
 
     def __init__(self, pixels, *children: Node, pixelated: bool = False, tinted: bool = False,
-                 wrap: tuple[str, str] = ("pad", "pad"), footage: Node | None = None, **kw):
+                 wrap: tuple[str, str] = ("pad", "pad"), footage: Node | None = None, trims: bool = False, **kw):
         super().__init__(*children, **kw)
-        self.wrap, self.footage = tuple(SPREADS[w] for w in wrap), footage
+        self.wrap, self.footage, self.trims = tuple(SPREADS[w] for w in wrap), footage, bool(trims) and footage is None
         if footage is not None:
             if pixels is not None:
                 raise ValueError("a paint shows an image or a video, one of the two")
             self.pixels, self.pixelated, self.tinted = None, bool(pixelated), bool(tinted)
             return
-        pixels = np.asarray(pixels)
-        if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4 or not pixels.size:
-            raise ValueError(f"an image is height by width by 4 bytes, not {pixels.shape} of {pixels.dtype}")
-        self.pixels, self.pixelated, self.tinted = np.ascontiguousarray(pixels), bool(pixelated), bool(tinted)
+        if not isinstance(pixels, Unread):
+            pixels = np.asarray(pixels)
+            if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4 or not pixels.size:
+                raise ValueError(f"an image is height by width by 4 bytes, not {pixels.shape} of {pixels.dtype}")
+            pixels = np.ascontiguousarray(pixels)
+        self.pixels, self.pixelated, self.tinted = pixels, bool(pixelated), bool(tinted)
+
+    @property
+    def pixels(self) -> np.ndarray | None:
+        return self.unread.pixels if self.unread is not None else self._pixels
+
+    @pixels.setter
+    def pixels(self, pixels) -> None:
+        self.unread, self._pixels = (pixels, None) if isinstance(pixels, Unread) else (None, pixels)
 
 
 class FormPiece:
@@ -1358,7 +1374,7 @@ class FormPiece:
         self.size, self.place, self.low, self.high = size, place, float(low), float(high)
 
 
-FORM_SHAPES = {"capsule": fb.FormShape.Capsule, "swell": fb.FormShape.Swell, "picture": fb.FormShape.Picture}
+FORM_SHAPES = {"capsule": fb.FormShape.Capsule, "swell": fb.FormShape.Swell, "picture": fb.FormShape.Picture, "plane": fb.FormShape.Plane}
 
 
 class Form(_Paint):
@@ -1394,13 +1410,25 @@ class FormLamp(_Paint):
 class FormCaster:
     """What takes the lamps from a FormPaint (package.fbs FormCaster): the capsules of `form`, in `node`'s coordinates, or without
     one those of the form that `node`'s fill is lit by; `up` is added to their heights, which are over what they lie on where
-    it `lies`. `filled`: it is there as far as its fill is."""
+    it `lies`. `filled`: it is there as far as its fill is. Or a `picture` of `node`, tinted: a flat thing that takes them by what it
+    covers, `height` over `node`'s plane, or over whatever it is moved before where it `lies`, with a shadow no longer than `far` where that
+    isn't 0, both in the units of what `node` stands in, whatever its own scale is; as an `inverse` it takes what the picture leaves. Its
+    `node` may be what is painted, or hold it. With a `lamp` it takes that one alone, and wholly unless it is a `shadow`.
+    `stands` is its sheet (a Plane), `softer` its further pictures in order of increasing blur."""
 
     node: Node
     form: Form | None = None
     up: float = 0.0
     filled: bool = False
     lies: bool = False
+    picture: SoftPicture | None = None
+    height: float = 0.0
+    far: float = 0.0
+    inverse: bool = False
+    lamp: FormLamp | None = None
+    stands: Form | None = None
+    softer: tuple[SoftPicture, ...] = ()
+    shadow: bool = False
 
 
 class FormPaint(_Paint):
@@ -1413,20 +1441,21 @@ class FormPaint(_Paint):
     what its softness gains by each unit it has gone; `ground`: a Form that a caster lies on, None for `form`."""
 
     KIND = fb.NodeKind.FormPaint
-    NAMES = ("form", "strokes", "base_paint", "ground")
+    NAMES = ("form", "strokes", "base_paint", "ground", "stands")
     fill_color = Prop(P.FillColor, 3)
     shade = Prop(P.Shade, 3)
 
     def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0,
                  base: PaintUse | None = None, shade_sheen: float = 0.0, casters: Iterable[FormCaster] = (),
-                 shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), ground: Form | None = None, torn: float = 0.0, **kw):
+                 shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), ground: Form | None = None, torn: float = 0.0,
+                 stands: Form | None = None, **kw):
         super().__init__(*children, **kw)
-        self.casters, self.shadow, self.ground = tuple(casters), shadow, ground
+        self.casters, self.shadow, self.ground, self.stands = tuple(casters), shadow, ground, stands
         self.form, self.strokes, self.reach, self.share, self.torn = form, strokes, float(reach), float(share), float(torn)
         self.base_paint, self.shade_sheen = base, float(shade_sheen)
 
     def named(self) -> list[Node]:
-        return super().named() + [n for c in self.casters for n in (c.node, c.form) if n is not None]
+        return super().named() + [n for c in self.casters for n in (c.node, c.form, c.picture, c.lamp, c.stands, *c.softer) if n is not None]
 
 
 class FormLight(Node):

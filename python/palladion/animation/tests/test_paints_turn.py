@@ -75,8 +75,6 @@ KINDS = {
 @pytest.mark.parametrize("kind", list(KINDS))
 @pytest.mark.parametrize("paint", [G, picture()], ids=["a gradient", "a picture"])
 def test_an_edit_before_the_timeline_takes_it_where_a_play_does(tmp_path, pld_ir, kind, edits, paint) -> None:
-    if isinstance(paint, P.ImagePaint) and ("stretch" in edits or "matrix" in edits):
-        return  # a picture that covers a shape before the timeline does so in its own proportions
     x, y = keyed(KINDS[kind](paint)), keyed(KINDS[kind](paint))
     for e in EDITS[edits]:
         e(y)
@@ -110,24 +108,24 @@ def test_a_shape_that_is_painted_after_its_turn_has_it_upright(tmp_path, pld_ir,
     np.testing.assert_allclose(turned, np.split(np.array(seen(tmp_path, pld_ir, z.rotate(.7, axis=UP))), 2)[0], atol=1e-5)
 
 
-def test_a_picture_with_a_size_keeps_it_however_large_its_shape_becomes(tmp_path, pld_ir) -> None:
+def test_a_picture_with_a_size_has_it_when_it_is_given_and_goes_with_its_shape(tmp_path, pld_ir) -> None:
     for held in (False, True):
-        x = P.Square(1.1, fill_color=picture(width=.4), fill_opacity=1).rotate(.5).scale(3)
-        x = keyed(P.Layer(x).rotate(.7).scale(.3) if held else x)
-        first, last = seen(tmp_path, pld_ir, x, lambda x: x.animate.scale(2))
-        turn = .5 + .7 * held
-        side = np.array([np.cos(turn), np.sin(turn)])
-        np.testing.assert_allclose((first[1] - first[0], first[2] - first[0]), (side, (-side[1], side[0])), atol=1e-6)  # units
-        np.testing.assert_allclose(last[1] - last[0], 2 * side, atol=1e-6)
+        for given in (False, True):  # it is given once the shape is as large as it gets before the timeline
+            x = P.Square(1.1, fill_color=picture(width=.4), fill_opacity=1).rotate(.5).scale(3)
+            x = keyed(P.Layer(x).rotate(.7).scale(.3) if held else x)
+            if given:
+                x.set_fill(picture(width=.4))
+            first, last = seen(tmp_path, pld_ir, x, lambda x: x.animate.scale(2))
+            turn, unit = (.7 * held, 1.) if given else (.5 + .7 * held, .9 if held else 3.)  # a layer keeps its own way up
+            side = unit * np.array([np.cos(turn), np.sin(turn)])
+            np.testing.assert_allclose((first[1] - first[0], first[2] - first[0]), (side, (-side[1], side[0])), atol=1e-6)
+            np.testing.assert_allclose(last[1] - last[0], 2 * side, atol=1e-6)
 
 
 def test_what_stays_upright() -> None:
-    """A list of colours, which has a direction of its own that a turn turns; a paint with a place in the scene; and what a
-    shape is made with, however it is made."""
+    """A list of colours, which has a direction of its own that a turn turns; and what a shape is made with, however it is made."""
     x = P.Square(1.1, color=[P.RED, P.BLUE], fill_opacity=1).rotate(P.PI / 2)
     assert x.node.fill_paint.place is None and np.allclose(x.sheen_direction, (-1, -1, 0))
-    x = P.Square(1.1, fill_color=P.LinearGradient(P.RED, P.BLUE, start=P.LEFT, end=P.RIGHT)).rotate(1.)
-    assert np.allclose(x.node.fill_paint.placed(x.node), (1, 0, 0, 1, 0, 0))
     brace = P.Brace(P.Square(), P.LEFT, color=G)
     axis = P.NumberLine((0, 2), rotation=P.PI / 2, color=G)
     arrow = P.Arrow(P.ORIGIN, P.UR, color=G)
@@ -138,6 +136,14 @@ def test_what_stays_upright() -> None:
     arrow.rotate(1.)
     assert all(m.node.stroke_paint.place is not None for m in arrow.get_family())
     assert P.Square(fill_color=G).rotate(1.).rotate(-1.).scale(2).stretch(2, 0).node.fill_paint.place is None
+
+
+def test_a_paint_with_a_place_in_the_scene_goes_with_its_shape_from_there(tmp_path, pld_ir) -> None:
+    x, y = (keyed(P.Square(1.1, fill_color=P.LinearGradient(P.RED, P.BLUE, start=P.LEFT, end=P.RIGHT), fill_opacity=1)) for _ in range(2))
+    y.rotate(1.)
+    np.testing.assert_allclose(y.node.fill_paint.placed(y.node), (np.cos(1), np.sin(1), -np.sin(1), np.cos(1), 0, 0), atol=1e-9)
+    _, played = seen(tmp_path, pld_ir, x, lambda x: x.animate.rotate(1.))
+    np.testing.assert_allclose(seen(tmp_path, pld_ir, y)[0], played, atol=1e-5)
 
 
 def middle_of(paint) -> list:

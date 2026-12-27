@@ -10,17 +10,20 @@
 
 namespace palladion::eval {
 
+class OpensShaderSays;  // shader_says.h
+
 struct SceneWatch {
   /// By frame: how much has moved since the frame before of all that light meets, about as a share of what is seen of it; 0 where
   /// nothing has. The brightness of lamps and the camera are no part of it.
   std::vector<float> moved;
   /// Ascending: f is one where a thing comes or goes, or where one (the camera, a lamp and how bright it is, a surface, a cutter)
   /// changes by far more from f - 1 to f than it does before and after that: a step of a track or of a formula, a cut. What moves
-  /// fast and evenly doesn't jump. A surface whose formula jumps within itself, and a shader's picture, are not looked into.
+  /// fast and evenly doesn't jump. A surface whose formula jumps within itself, and a shader's picture, are not looked into; of what a body is made
+  /// of, where `says` knows its shader, that it is another.
   std::vector<std::int64_t> jumps;
 };
 /// Both empty for one frame, or where the scene has no camera.
-SceneWatch watch_scene(const ir::Container& package, unsigned threads = 0);
+SceneWatch watch_scene(const ir::Container& package, unsigned threads = 0, const OpensShaderSays* says = nullptr);
 
 /// The jumps that a built package holds (package.fbs, Baked.jumps).
 inline std::span<const std::int64_t> jumps(const schema::ScenePackage& package) {
