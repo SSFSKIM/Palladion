@@ -111,7 +111,7 @@ TEST(GlowBodies, WhatKeepsItsPlaceToOneAnotherAndStandsNearIsOne) {
 TEST(GlowBodies, WhatBendsIsOneOfItsOwnWithRoomToGo) {
   Stage s;
   auto& b = s.b;
-  const U wave = s.surface(0, b.param(0), b.param(1), b.param(0) * sin(b.time() * b.constant(3)), 24), flat = s.shining(0);
+  const U wave = s.surface(0, b.param(0), b.param(1), b.param(0) * sin(b.time() * b.constant(6)), 24), flat = s.shining(0);
   s.base(wave, P::Emission, constant({3, 2, 1}));
   const Made m(s);
   ASSERT_TRUE(m.body(wave));
