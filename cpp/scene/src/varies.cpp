@@ -528,6 +528,10 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
   if (!looks.empty())
     for (std::uint32_t s : ever_)
       if (const auto at = looks.find(e_.order[s].node); at != looks.end()) at->second.push_back(s);
+      else if (const eval::EvalStep& step = e_.order[s]; e_.nodes[step.node].holds_mark && step.kind == Kind::Property && step.property == P::PaintRank)
+        for (auto& [node, own_steps] : looks)  // which lies over which, by what holds them
+          for (std::int32_t up = e_.nodes[node].parent; up >= 0; up = e_.nodes[std::size_t(up)].parent)
+            if (std::uint32_t(up) == step.node) own_steps.push_back(s);
   // Surfaces that bound one body together have its cut faces from all of them, by the first.
   std::map<std::uint32_t, std::vector<std::uint32_t>> bodies;
   for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)

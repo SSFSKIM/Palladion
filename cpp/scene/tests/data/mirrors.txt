@@ -98,7 +98,9 @@ frame_snapshot.cpp	7404ab606f7832e6764800ea02bcf991
 # C5 (schema 86): what a SurfaceMark is laid with (its paint, its coat, its depth among marks) is read at the opening as a Surface's look is.
 # Drawing from a performance: read_at_opening still supplies Varies::one_epoch and index_presence. The user's
 # gradient takes its direct shader numbers at each step (writer.cpp shade_at); no new read channel.
-static_path.cpp	5a2d0200e8536cf3fef81e1a58f8ae9b
+# C5 read (schema 86): the rows of a Copies of marks, and the PaintRank of what holds a mark, are read at the opening; varies.cpp asks
+# read_at_opening.
+static_path.cpp	8492844277262c990ae0019a2d49efde
 # PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 # C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a

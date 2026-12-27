@@ -61,7 +61,7 @@ Box reach_of(const scene::DrawMark& m, const Box& room, const scene::Vec3d& orig
       way[c][r] = a[s][d] * a[t][e] - a[s][e] * a[t][d];
     }
   }
-  double long_[3], most = 1;
+  double long_[3], most = 1, slope[3];
   for (std::size_t r = 0; r < 3; ++r) room_of += a[0][r] * way[r][0], long_[r] = std::hypot(a[r][0], a[r][1], a[r][2]), most *= long_[r];
   if (!(std::abs(room_of) > 1e-9 * most) || !std::isfinite(room_of)) return out;  // pressed flat
   for (std::size_t c = 0; c < 3; ++c) {
@@ -72,22 +72,27 @@ Box reach_of(const scene::DrawMark& m, const Box& room, const scene::Vec3d& orig
       if (std::abs(by) * long_[r] < 1e-12) continue;
       from += std::min(by * (lo[r] - w[r]), by * (hi[r] - w[r])), to += std::max(by * (lo[r] - w[r]), by * (hi[r] - w[r]));
     }
-    spread = std::max(spread, far);
+    slope[c] = std::max(1., far);
     out.lo[c] = std::max(out.lo[c], from), out.hi[c] = std::min(out.hi[c], to);
   }
   // A long one that leans goes through a thin thing at a short stretch of itself: each of its sides holds an axis by what the others leave.
+  // What a pixel's reach moves the sides by, and the others, moves such a bound by `s` times as much; one that goes far by that is not taken.
   for (int again = 0; again < 3; ++again)
     for (std::size_t r = 0; r < 3; ++r)
       for (std::size_t c = 0; c < 3; ++c) {
         if (std::abs(a[r][c]) < 1e-6 * long_[r]) continue;
-        double least = lo[r] - w[r], top = hi[r] - w[r];
+        double least = lo[r] - w[r], top = hi[r] - w[r], s = long_[r];
         for (std::size_t o = 0; o < 3; ++o)
-          if (o != c) least -= std::max(a[r][o] * out.lo[o], a[r][o] * out.hi[o]), top -= std::min(a[r][o] * out.lo[o], a[r][o] * out.hi[o]);
+          if (o != c) least -= std::max(a[r][o] * out.lo[o], a[r][o] * out.hi[o]), top -= std::min(a[r][o] * out.lo[o], a[r][o] * out.hi[o]), s += std::abs(a[r][o]) * slope[o];
+        s /= std::abs(a[r][c]);
+        if (s > std::max(4., slope[c])) continue;
         const double x = least / a[r][c], y = top / a[r][c];
-        out.lo[c] = std::max(out.lo[c], std::min(x, y)), out.hi[c] = std::min(out.hi[c], std::max(x, y));
+        if (std::min(x, y) <= out.lo[c] && std::max(x, y) >= out.hi[c]) continue;
+        out.lo[c] = std::max(out.lo[c], std::min(x, y)), out.hi[c] = std::min(out.hi[c], std::max(x, y)), slope[c] = std::max(slope[c], s);
       }
   for (std::size_t c = 0; c < 3; ++c) {
-    if (!(out.lo[c] <= out.hi[c])) out.lo[c] = out.hi[c] = std::clamp((out.lo[c] + out.hi[c]) / 2, -kFar, kFar);  // it misses the thing
+    if (out.lo[c] > out.hi[c]) std::swap(out.lo[c], out.hi[c]);  // it misses the thing, but for a pixel that reaches over both
+    spread = std::max(spread, slope[c]);
     const double loose = 1e-6 * (std::abs(out.lo[c]) + std::abs(out.hi[c]) + std::abs(room.lo[c] > -kFar ? room.hi[c] - room.lo[c] : 0)) + 1e-30;  // what floats lose
     out.lo[c] = std::max(out.lo[c] - loose, -kFar), out.hi[c] = std::min(out.hi[c] + loose, kFar);
   }

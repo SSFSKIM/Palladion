@@ -1055,6 +1055,7 @@ bool Preparer::marks(const S::ScenePackage& pkg) {
     }
     if (!any && on && on->only()) refuse(i, " lies on nothing that is a surface, and only surfaces take a mark yet");
     e_.marks.push_back(mark);
+    for (std::int32_t up = std::int32_t(i); up >= 0; up = e_.nodes[std::size_t(up)].parent) e_.nodes[std::size_t(up)].holds_mark = true;
   }
   return ok;
 }

@@ -294,7 +294,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
                                                     std::to_string(property_info(p.id())->components));
       } else if (nodes->Get(i)->kind_type() == S::NodeKind::SurfaceMark && !marks[std::size_t(over[i])])
         refuse(ir::code("NOT_DRAWN_YET"), i, "is painted onto what is copied with it, and has a " + property + " that each copy has its own of, which nothing draws yet");
-      else if ((nodes->Get(i)->kind_type() != S::NodeKind::Surface && !marks[std::size_t(over[i])]) || !own_of_each_copy(nodes->Get(i)->kind_type(), p.id()))
+      else if ((nodes->Get(i)->kind_type() != S::NodeKind::Surface && nodes->Get(i)->kind_type() != S::NodeKind::SurfaceMark) || !own_of_each_copy(nodes->Get(i)->kind_type(), p.id()))
         refuse(ir::code("NOT_DRAWN_YET"), i, "has a " + property + " that each copy has its own of; only a surface's or a mark's BaseColor, Metalness, "
                                                  "Roughness, Emission and Opacity can be so yet, and place, turn and size by the table's columns");
       else if (outputs.size() != property_info(p.id())->components)

@@ -130,7 +130,8 @@ FilmOut film(VSOut i, bool front, uint coverage, bool keeps) {
     const int2 p = int2(i.pos.xy);
 #ifdef VIEW_GLASS
     // They are blended into the coded colours of what is opaque. A pixel that shows the background, whose light is of the
-    // other kind, has its films in its list.
+    // other kind, has its films in its list. Whose draw is opaque there cannot be read while it is blended into: of two in one
+    // plane the film is always in front, by the 64th part that it covers at the most.
     const float z = depthAt(dp, float2(p) + 0.5);
     uint m = 0u;
     bool listed = false;

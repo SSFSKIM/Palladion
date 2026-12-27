@@ -456,8 +456,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   for (const std::uint32_t i : o.parts3.nodes) {
     if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];
     for (const std::uint32_t m : e.nodes[i].marks) {
-      drawn_varying[i] |= varying[e.marks[m].node];
-      if (e.marks[m].copies != eval::kNone) drawn_varying[i] |= varying[e.marks[m].copies];
+      for (std::int32_t up = std::int32_t(e.marks[m].node); up >= 0; up = e.nodes[std::size_t(up)].parent) drawn_varying[i] |= varying[std::size_t(up)];
     }
   }
   o.parts3.part(drawn_varying);

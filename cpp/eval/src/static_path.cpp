@@ -276,6 +276,7 @@ bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
       p.maps.empty() && p.inside < 0 && !p.shader_values.empty() &&
       std::ranges::all_of(p.shader_values, [&](std::uint32_t i) { return nodes[i].at_hit; }))
     return false;
+  if (p.holds_mark && property && step.property == P::PaintRank) return true;
   if (is_shader(p.kind) || p.kind == S::NodeKind::FrameFinish || p.kind == S::NodeKind::Footage) return property;
   if ((p.kind == S::NodeKind::Surface || p.kind == S::NodeKind::SurfaceMark) &&
       (step.kind == Kind::Paint || step.kind == Kind::Gradient ||
@@ -285,7 +286,7 @@ bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
     return true;
   if (p.kind == S::NodeKind::Density && (step.kind == Kind::Paint || step.kind == Kind::Gradient || (property && (step.property == P::LightColor || step.property == P::Strength || step.property == P::Age)) || step.kind == Kind::Geometry)) return true;
   if (p.kind == S::NodeKind::Lines && (step.kind == Kind::Paint || (property && is_line_look(step.property)))) return true;
-  if (const auto* rows = p.by_rows(); rows && rows->looks) return step.kind == Kind::Geometry;  // what its rows make of it, or of the surfaces below it
+  if (const auto* rows = p.by_rows(); rows && (rows->looks || (p.copies && p.copies->marks))) return step.kind == Kind::Geometry;  // what its rows make of it, or of the surfaces or marks below it
   if (p.card < 0) return false;
   if (std::uint32_t(p.card) == step.node)  // the card itself: its plane is a value of each step
     return step.kind != Kind::Transform && !(property && kTransformSet.has(step.property));

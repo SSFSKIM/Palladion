@@ -190,6 +190,52 @@ TEST(SceneMarks, ARankOrdersThemFromItsMoment) {
   EXPECT_EQ(at(o, w, 15)->scene3->draw(0).marks.back().mark->opacity, .75f);
 }
 
+// And the rank of what holds them, where nothing else of the thing or of the marks changes.
+TEST(SceneMarks, WhatHoldsThemOrdersThem) {
+  Painted s;
+  const auto box = s.thing(0, 0), one = s.group(), other = s.group();
+  const auto b = s.mark(one, {box}), a = s.mark(other, {box});
+  s.base(one, P::PaintRank, constant({3})), s.base(other, P::PaintRank, constant({2})), s.base(b, P::Opacity, constant({.25})), s.base(a, P::Opacity, constant({.75}));
+  s.tween(other, P::PaintRank, s.span(10, 0), constant({4}), constant({4}));
+  const auto o = s.open(20);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  for (const std::int64_t f : {4, 5, 9, 10, 11, 15}) EXPECT_EQ(at(o, w, f, 3)->scene3->draw(0).marks.back().mark->opacity, f < 10 ? .25f : .75f) << f;
+}
+
+// What the rows show and how they look is as the shutter opens, whatever else has the frame look there.
+TEST(SceneMarks, RowsLookAsTheShutterOpens) {
+  for (const bool other : {false, true}) {
+    Painted s;
+    const auto box = s.thing(0, 0), beside = s.thing(0, 3);
+    const auto t = tracker(s);
+    s.base(t, P::Value, constant({0, 0}));
+    s.tween(t, P::Value, s.span(0, 40), constant({0, 0}), constant({1, 0}));
+    if (other) s.base(beside, P::BaseColor, constant({0, 0, 0})), s.tween(beside, P::BaseColor, s.span(0, 40), constant({0, 0, 0}), constant({1, 1, 1}));
+    const auto rows = s.table(3);
+    s.formula(rows, "at", {s.b.param(0) * .2, s.b.constant(.1), s.b.constant(0)}, eval::test::Kind::Place);
+    s.formula(rows, "there", {read(s, t, C::Property, 0, P::Value)});
+    S::CopiesT c;
+    c.table = rows, c.place = 0;
+    S::NodeKindUnion u;
+    u.Set(std::move(c));
+    const auto m = s.mark(s.add(std::move(u), 0, "Copies"), {box}, {0, 0, 0}, {.2, .2});
+    s.base(m, P::Opacity, expr({s.b.column(s.reads(rows, 1, 0)).id}));
+    const auto o = s.open(50);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    float before = -1;
+    for (const std::int64_t f : {10, 11, 12, 30}) {
+      const auto d = at(o, w, f, 4);
+      ASSERT_EQ(d->scene3->draw(0).marks.size(), 3u);
+      const float now = d->scene3->draw(0).marks[0].mark->opacity;
+      EXPECT_NEAR(now, double(f) / 40, 1e-6) << f;
+      EXPECT_NE(now, before);
+      before = now;
+    }
+  }
+}
+
 // A coat that is hidden leaves the thing without one, in the film as in the frame alone.
 TEST(SceneMarks, OnlyACoatThatShowsIsOne) {
   Painted s;

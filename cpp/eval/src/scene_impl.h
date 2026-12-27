@@ -636,6 +636,7 @@ struct NodePrep : SourcePrep {
     }
   };
   std::shared_ptr<const CopiesPrep> copies;
+  bool holds_mark = false;  // it is a SurfaceMark or above one: its PaintRank says which mark lies over which
   /// Of a Lines: what a row says (lines.h LineValue), by its place among the values of `places` or `looks`, kNone for
   /// nothing; and what the node says itself.
   struct SpaceLinesPrep : RowsPrep {

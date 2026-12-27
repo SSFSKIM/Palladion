@@ -78,8 +78,13 @@ PER_PIXEL NearMarks marksNear(MarkTree* tree, uint count, uint from, float3 own,
     }
     const MarkTree t = *tree;
     uint* always = (uint*)(tree + 1);
-    for (uint k = 0u; k < t.always; ++k)
-        if (always[k] >= from) o.take(always[k]);
+    uint first = 0u, last = t.always;  // ascending: the first from `from` on, and no more of them than tell whether there are more
+    while (first < last) {
+        const uint middle = (first + last) >> 1;
+        if (always[middle] < from) first = middle + 1u;
+        else last = middle;
+    }
+    for (uint k = first; k < min(first + kNearMarks + 1u, t.always); ++k) o.take(always[k]);
     MarkNode* nodes = (MarkNode*)(tree + 1u + (t.always + 11u) / 12u);
     if (t.own != 0u) o.within(nodes, own, reachOwn * t.spreadOwn, from);
     if (t.scene != 0u) o.within(nodes + t.own, scene, reachScene * t.spreadScene, from);

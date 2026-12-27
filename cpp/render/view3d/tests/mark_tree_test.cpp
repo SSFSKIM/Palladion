@@ -80,7 +80,8 @@ TEST(MarkTree, NamesWhateverCoversAPlaceAndFewOthers) {
       std::size_t nodes = 0, named = 0, there = 0;
       constexpr int kAsked = 400;
       for (int s = 0; s < kAsked; ++s) {
-        const float at[3] = {float(any(-5, 5)), float(any(-5, 5)), float(any(0, .01))};
+        const auto across = [&] { return s % 5 == 4 ? (s % 2 ? -5 : 5) * any(.999, 1) : any(-5, 5); };  // some at its edge
+        const float at[3] = {float(across()), float(any(-5, 5)), float(any(0, .01))};
         const float reach = s % 2 ? 0 : float(any(0, .01));
         const Found f = ask(tree, at, reach);
         nodes += f.nodes, named += f.marks.size();
@@ -101,6 +102,21 @@ TEST(MarkTree, NamesWhateverCoversAPlaceAndFewOthers) {
       EXPECT_LT(double(nodes) / kAsked, 16);
       EXPECT_LT(double(named) / kAsked, 6);
     }
+}
+
+// A pixel at the edge of a thing reaches past it, to where a mark that leans goes on.
+TEST(MarkTree, APixelReachesPastTheEdge) {
+  constexpr double kRoom[6] = {0, 0, 0, 1, 1, 0};
+  const double c = std::sqrt(1 - .05 * .05);
+  scene::Mark m;
+  m.size = {1, 1}, m.near = -1, m.far = 1;
+  const std::vector<scene::DrawMark> marks(9, {std::make_shared<const scene::Mark>(m), {scene::CutterPlace{c, -.05, 0, .05, c, 0, 0, 0, 1, .49, 0, 0}}, false});
+  std::vector<const scene::DrawMark*> on;
+  for (const auto& x : marks) on.push_back(&x);
+  std::vector<std::byte> tree(mark_tree_bytes(on));
+  put_mark_tree(on, kRoom, {0, 0, 0}, 0, tree.data());
+  EXPECT_EQ(ask(tree, {.001f, .24f, 0}, .01f).marks.size(), 9u);
+  EXPECT_EQ(ask(tree, {.001f, .6f, 0}, .01f).marks.size(), 0u);
 }
 }  // namespace
 }  // namespace palladion::render::view3d
