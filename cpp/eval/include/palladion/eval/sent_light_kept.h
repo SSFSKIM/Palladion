@@ -24,7 +24,7 @@ class KeptSentLight {
 
   struct Next {
     std::int64_t frame = -1;                  // the one that is looked at next, or
-    std::shared_ptr<const SentLight> result;  // but for its lights and rests, which are the scene's own
+    std::shared_ptr<const SentLight> result;  // but for its lights, its jumps and how the way between the moments goes, which are the scene's own
   };
   std::optional<Next> find(const ir::Hash& state);
   void keep(const ir::Hash& state, Next next);

@@ -116,5 +116,6 @@
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
 # 86: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
+#     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
 version = 86
-fingerprint = "bd53927a33482ae6de5fa02c4bbcc96c620675e691d512496f1767aa3e78bd21"
+fingerprint = "d43ced59e1c6f67192b786d770ac0b51897d34c54094ff0d83282d2b13a88a1b"

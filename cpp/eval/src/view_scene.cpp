@@ -761,13 +761,13 @@ std::vector<std::uint8_t> given_scene(const S::ScenePackage& pkg, std::uint32_t 
   made->composition->nodes[node]->kind.AsFootage()->view->given.clear();
   // What was worked out for the scene's own values the build has worked out for these too.
   if (made->baked) {
-    // What surfaces send on by the values it gives stays its own, and is the scene's where it sees that as the scene's camera does. A
+    // How it goes and what surfaces send on by the values it gives stays its own, and is the scene's where it sees that as the scene's camera does. A
     // view that is shown in it keeps what was found for that one alone.
     const bool same = LitBy(Tree(*pkg.composition()), node).scenes_own();
     for (auto& own : made->baked->given)
       if (own->view == node) {
         made->baked->tracks = std::move(own->tracks), made->baked->outlines = std::move(own->outlines), made->baked->trails = std::move(own->trails), made->baked->color_ranges = std::move(own->color_ranges);
-        if (same) made->baked->sent_light = own->sent_light ? std::make_unique<S::SentLightT>(*own->sent_light) : nullptr;
+        if (same) made->baked->jumps = own->jumps, made->baked->sent_light = own->sent_light ? std::make_unique<S::SentLightT>(*own->sent_light) : nullptr;
       }
   }
   return packed(*made);
@@ -816,13 +816,13 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
     to.nodes.back()->kind.Set(S::GroupT{});
     to.nodes.back()->parent = to.nodes[group]->parent;
   }
-  if (made->baked) {  // what surfaces send on, by the values that it gave itself, else by where it is seen from
+  if (made->baked) {  // how it goes and what surfaces send on, by the values that it gave itself, else by where it is seen from
     auto& given = made->baked->given;
     auto its = std::ranges::find(given, node, [](const auto& of) { return of->view; });
     if (const LitBy by(t, node); its == given.end() && !by.scenes_own())
       its = std::ranges::find_if(given, [&](const auto& of) { return !gives(comp, of->view) && LitBy(t, of->view) == by; });
-    if (its != given.end()) made->baked->sent_light = std::move((*its)->sent_light);
-    else if (room != kNone) made->baked->sent_light = nullptr;
+    if (its != given.end()) made->baked->sent_light = std::move((*its)->sent_light), made->baked->jumps = std::move((*its)->jumps);
+    else if (room != kNone) made->baked->sent_light = nullptr, made->baked->jumps.clear();
   }
   if (room != kNone) {  // it is an ordinary group there, with its background, whatever is seen in it
     to.nodes[room]->properties.clear();

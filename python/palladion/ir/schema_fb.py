@@ -16361,12 +16361,13 @@ def CreateSentLightKey(builder, of, node):
 
 # What the scene's surfaces send on of its light, over every bounce, measured by the build from what the camera sees
 # (cpp/eval sent_light.h). A surface at x that faces n gets from each light, times that light, in each colour
-#   min(o / .1, 1) sum over the places k of w_k (a + A / o b . t - (1 - A) c),   w_k = v_k / sum v,   v_k = p_k max(1 - p_k |x - place_k|^2, 0)^3,   p_k = 1 / (4.5 reach_k)^2
+#   min(o / .4, 1) sum over the places k of w_k (a + A / o b . t - (1 - A) c),   w_k = v_k / sum v,   v_k = p_k max(1 - p_k |x - place_k|^2, 0)^3,   p_k = 1 / (4.5 reach_k)^2
 # (where none reaches, v_k = p_k / (1 + p_k |x - place_k|^2)^4), with (a, b, c) the five numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly
 # between. o is how open it is, 1, less where something stands nearer than `near`, and A = o / (1 - .9 m (1 - o)) what one whose
 # matte color is m keeps of even light, as what stands there sends light on too. t is by which way that light comes: n, less 3/2 of the
-# mean of the ways of even light, each by what is kept off along it. No sum comes under a tenth of A times that of the a, so that its
-# colour stays the place's; and a mirror's, a + b . the way it sees, not under three tenths of it.
+# mean of the ways of even light, each by what is kept off along it. No sum comes under 0, nor over
+# A / o (a + b . n), what it gets with nothing near it; and a mirror's, a + b . the way it sees, times min(o / .4, 1) and as much of its
+# lobe as is open, not over 2 - alpha times a + b . n.
 class SentLight(object):
     __slots__ = ['_tab']
 
@@ -16506,32 +16507,33 @@ class SentLight(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 1.2
 
-    # Of each stretch in which nothing that they follow moves its first and its last frame, ascending and apart. There the
-    # numbers keep still until the last one ends, and the way from a moment to the next is even in the time that is left.
+    # Of all that moves from a moment to the next, how much has by the start of each frame from the first moment to the last, 0 to
+    # 1: that far the numbers have gone on from the one's to the next's. Between two frames evenly, but where the second one is
+    # one of Baked.jumps: there not before it starts.
     # SentLight
-    def Rests(self, j):
+    def Gone(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         if o != 0:
             a = self._tab.Vector(o)
-            return self._tab.Get(flatbuffers.number_types.Int64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
         return 0
 
     # SentLight
-    def RestsAsNumpy(self):
+    def GoneAsNumpy(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         if o != 0:
-            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Int64Flags, o)
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
         return 0
 
     # SentLight
-    def RestsLength(self):
+    def GoneLength(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         if o != 0:
             return self._tab.VectorLen(o)
         return 0
 
     # SentLight
-    def RestsIsNone(self):
+    def GoneIsNone(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         return o == 0
 
@@ -16568,11 +16570,11 @@ def SentLightAddNumbers(builder, numbers):
 def SentLightAddNear(builder, near):
     builder.PrependFloat64Slot(5, near, 1.2)
 
-def SentLightAddRests(builder, rests):
-    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(rests), 0)
+def SentLightAddGone(builder, gone):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(gone), 0)
 
-def SentLightStartRestsVector(builder, numElems):
-    return builder.StartVector(8, numElems, 8)
+def SentLightStartGoneVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def SentLightEnd(builder):
     return builder.EndObject()
@@ -17019,8 +17021,8 @@ def ShaderBuildEnd(builder):
 
 # What the build bakes for a view that gives a tracker another value (View.given): the scene's own bakes of these kinds, worked
 # out once more with that value. In place of the scene's in what that view shows. And of those that give nothing, for the first
-# that sees a Space (Group.space), or through a camera that is not the scene's: what surfaces send on of the light there, for
-# every view that sees the same so.
+# that sees a Space (Group.space), or through a camera that is not the scene's: what surfaces send on of the light there and where
+# it jumps, for every view that sees the same so.
 class GivenBakes(object):
     __slots__ = ['_tab']
 
@@ -17155,8 +17157,35 @@ class GivenBakes(object):
             return obj
         return None
 
+    # GivenBakes
+    def Jumps(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # GivenBakes
+    def JumpsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Int64Flags, o)
+        return 0
+
+    # GivenBakes
+    def JumpsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # GivenBakes
+    def JumpsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
 def GivenBakesStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def GivenBakesAddView(builder, view):
     builder.PrependUint32Slot(0, view, 0)
@@ -17187,6 +17216,12 @@ def GivenBakesStartColorRangesVector(builder, numElems):
 
 def GivenBakesAddSentLight(builder, sentLight):
     builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(sentLight), 0)
+
+def GivenBakesAddJumps(builder, jumps):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(jumps), 0)
+
+def GivenBakesStartJumpsVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
 
 def GivenBakesEnd(builder):
     return builder.EndObject()
@@ -17498,8 +17533,37 @@ class Baked(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
         return o == 0
 
+    # Of a scene with a Camera and Surfaces, the frames at whose start something of it is not where it would be by going on evenly
+    # from the frame before: it comes or goes, it steps, the camera cuts, a lamp is switched (cpp/eval watch.h). Ascending.
+    # Baked
+    def Jumps(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # Baked
+    def JumpsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Int64Flags, o)
+        return 0
+
+    # Baked
+    def JumpsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Baked
+    def JumpsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        return o == 0
+
 def BakedStart(builder):
-    builder.StartObject(13)
+    builder.StartObject(14)
 
 def BakedAddSolved(builder, solved):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(solved), 0)
@@ -17572,6 +17636,12 @@ def BakedAddGiven(builder, given):
 
 def BakedStartGivenVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def BakedAddJumps(builder, jumps):
+    builder.PrependUOffsetTRelativeSlot(13, flatbuffers.number_types.UOffsetTFlags.py_type(jumps), 0)
+
+def BakedStartJumpsVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
 
 def BakedEnd(builder):
     return builder.EndObject()
