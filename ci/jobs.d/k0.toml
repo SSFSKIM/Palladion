@@ -89,7 +89,7 @@ groups = ["premerge"]
 timeout = 240  # an L4 whose driver has none of a landing's new shaders yet; 42 when it has them
 
 [[job]]
-# Every scene in examples/SUPPORTED, under the preview preset; scenes render, so
+# Every scene in examples/SUPPORTED, and on Linux in SUPPORTED_VULKAN, under the preview preset; scenes render, so
 # the hosts are the GPU ones. Children add scenes to the list, not jobs.
 name = "examples"
 hosts = ["mac", "l4"]
