@@ -356,6 +356,12 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     node_varies_[e.order[s].node] = 1;
   }
   join_changes();
+  for (std::size_t slot = 0, k = 0; slot < ever_.size(); ++slot) {
+    while (k < e_.layer_run.size() && e_.layer_run[k] < ever_[slot]) ++k;
+    if (k == e_.layer_run.size() || e_.layer_run[k] != ever_[slot]) continue;
+    if (layers_.empty() || layers_.back().end != slot) layers_.push_back({std::uint32_t(slot), std::uint32_t(slot)});
+    ++layers_.back().end;
+  }
   one_epoch();
 }
 
@@ -1089,9 +1095,24 @@ void Varies::opening_steps(std::int64_t from, std::int64_t to, Scratch& sc, std:
   carried_ ? clear_in<true>(begin, end, sc) : clear_in<false>(begin, end, sc);
 }
 
-void Varies::opening_steps(std::vector<std::uint32_t>& out) const {
+void Varies::layer_steps(std::int64_t from, std::int64_t to, Scratch& sc, std::vector<std::uint32_t>& out) const {
+  if (every_step_) return layer_steps(out);
   out.clear();
-  for (const Range& r : opening_) out.insert(out.end(), ever_.begin() + r.begin, ever_.begin() + r.end);
+  if (layers_.empty() || from == to) return;
+  // A layer's place is read whole, what the view group carries too, and no draw is kept by it: none of D19.
+  const Span span = Span::between(from, to);
+  enter(span, true, sc);
+  for (const Range& r : layers_)
+    for (std::uint32_t slot = r.begin; slot < r.end; ++slot)
+      if (step_varies<false>(slot, span, sc)) out.push_back(ever_[slot]);
+  clear_in<false>(layers_.data(), layers_.data() + layers_.size(), sc);
+}
+
+void Varies::opening_steps(std::vector<std::uint32_t>& out) const { steps_of(opening_, out); }
+
+void Varies::steps_of(std::span<const Range> ranges, std::vector<std::uint32_t>& out) const {
+  out.clear();
+  for (const Range& r : ranges) out.insert(out.end(), ever_.begin() + r.begin, ever_.begin() + r.end);
 }
 
 bool Varies::any(std::int64_t frame, Span span, Scratch& sc) const {

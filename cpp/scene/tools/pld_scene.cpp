@@ -59,7 +59,7 @@
 //                      [--no-memo] [--no-formulas] [--no-gate] [--counts] [--digests <file>]
 //       Describing alone, for a profiler: the frames dealt to the threads in blocks of k (1) as each comes
 //       free, as the frame loop deals them; what a frame cost by part, and with --digests a line per frame,
-//       its digest and the hash of its snapshot's bytes (untimed). --hold n keeps the last n descriptions, as the
+//       its digest and the hash of its snapshot's bytes, where one can have it (untimed). --hold n keeps the last n descriptions, as the
 //       loop's window does: a thread that has described a frame reads one described half a window before, record by
 //       record and point by point, and lets go of the one a window before, each made on any thread; what each cost
 //       is printed apart. (describe_cmd, below)
@@ -2201,10 +2201,14 @@ int describe_cmd(const Args& a) {
             reading[k] += std::chrono::duration<double, std::milli>(a2 - a1).count();
             letting_go[k] += std::chrono::duration<double, std::milli>(Clock::now() - a3).count();
           }
-          if (!digests.empty())
-            lines[std::size_t(f - first)] =
-                std::to_string(f) + (desc ? " " + hex(desc->digest) + " " + hex(ir::blake3(scene::to_snapshot(*desc)))
-                                          : " refused " + messages(x));
+          if (!digests.empty()) {
+            std::string bytes = " none";  // of what no snapshot has
+            try {
+              if (desc) bytes = " " + hex(ir::blake3(scene::to_snapshot(*desc)));
+            } catch (const std::invalid_argument&) {
+            }
+            lines[std::size_t(f - first)] = std::to_string(f) + (desc ? " " + hex(desc->digest) + bytes : " refused " + messages(x));
+          }
         }
       }
       busy[k] = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();

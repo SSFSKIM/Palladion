@@ -228,6 +228,10 @@ class Varies {
   /// Of the steps those values need, the ones that can vary between instants `from` and `to`, ascending; and all of them.
   void opening_steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   void opening_steps(std::vector<std::uint32_t>& out) const;
+  /// Of the steps that place a frame's layers (eval's Impl::layer_run), the ones that can vary between instants `from` and `to`,
+  /// ascending; and all of ever()'s. Whatever is present: a scene in which they ran at `from` stands at `to` once these have.
+  void layer_steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
+  void layer_steps(std::vector<std::uint32_t>& out) const { steps_of(layers_, out); }
   /// Whether a step needed at `frame` can vary over `span`.
   bool any(std::int64_t frame, Span span, Scratch& scratch) const;
   /// Whether frames a and b need the same steps and none of them can vary over `span`.
@@ -419,6 +423,8 @@ class Varies {
   std::vector<Tagged> tagged_;
   // opening_steps' stretches of slots, and the changes of what is read, joined and in order of time.
   std::vector<Range> opening_;
+  std::vector<Range> layers_;  // layer_steps'
+  void steps_of(std::span<const Range> ranges, std::vector<std::uint32_t>& out) const;
   std::vector<Change> opening_changes_;
   bool opening_always_ = false;
   /// The same of the steps of each domain, in that domain's time; `reach`: the latest `last` up to and with this one.
@@ -785,6 +791,9 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> owned;
   /// Every node at -1: the place index of a view that owns no node (ResidentView).
   std::vector<std::int32_t> no_place;
+  /// The same two of the scenes that a worker reads a frame's layers from (Varies::layer_steps).
+  std::vector<std::int32_t> layer_place;
+  std::vector<std::uint32_t> layer_owned;
 
   /// Per node: its place among the Screen 2D nodes that can vary, whose records a worker keeps
   /// between frames (D17), or -1.

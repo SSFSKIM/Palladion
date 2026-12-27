@@ -3,6 +3,7 @@
 // they stand to one another. The arithmetic itself is judged in cpp/eval/tests/world_layers_test.cpp.
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numbers>
 #include <random>
 
@@ -178,6 +179,60 @@ TEST(ScenePlanes, OverAShutterASmearedPlaneGoesByItsMomentsAndASharpOneStays) {
   if (!one) return;
   EXPECT_EQ(one->view->steps.size(), 1u);
   EXPECT_EQ(one->scene3->cards.at(0).plane.size(), 1u);
+}
+
+/// A worker keeps the scenes its layers are read from, one for each moment of the shutter, and moves them on: a frame is
+/// the same whichever were asked before, where a layer's place goes by its parent, by a value that another node holds, or by
+/// one that is worked out from both, and where the film cuts.
+TEST(ScenePlanes, AFrameIsTheSameInWhateverOrderTheyAreAskedFor) {
+  Planes w;
+  Package& s = w.s;
+  const auto held = tracker(s, w.view), far = tracker(s, w.view);
+  s.tween(held, P::Value, w.span(3, 15), constant({0, 0}), constant({4, 0}));
+  s.base(far, P::Value, constant({9, 0}));
+  s.tween(far, P::Value, w.span(8, 9), constant({9, 0}), constant({15, 0}));
+  const E at = read(s, held, C::Property, 0, P::Value), off = read(s, far, C::Property, 0, P::Value);
+  const auto floor = w.floor(10);
+  w.square(floor, 0, 6);
+  const auto carried = s.group(w.view);  // goes by the value, and with it all below
+  s.base(carried, P::Translation, expr({at.id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto below = w.layer(12, carried);
+  w.square(below, 0.1);
+  const auto worked = s.group(w.view);
+  w.entry(worked);
+  s.base(worked, P::WorldChoice, constant({1}));
+  s.base(worked, P::Distance, expr({(off + 0.25 * at).id}));
+  const auto part = w.square(worked);
+  s.base(part, P::Translation, expr({(0.5 * at).id, (0.1 * off).id, s.b.constant(0).id}));
+  const auto standing = w.layer(10);
+  w.on(standing, floor, false), w.square(standing);
+  s.tween(standing, P::Translation, w.span(0, 20), constant({-3, 0, 0}), constant({3, 0, 0}));
+  const auto lies = w.layer(10);
+  w.on_plane(lies, S::LayerPlane::InPlan), w.on(lies, floor, true), w.square(lies, 0.05);
+  s.tween(lies, P::Visible, w.span(14, 0), constant({1}), constant({0}));  // a cut
+  s.tween(w.camera, P::Translation, w.span(0, 14), constant({0, 0, 20}), constant({6, 1, 18}));
+  s.tween(w.camera, P::Translation, w.span(14, 0), constant({6, 1, 18}), constant({-2, 0, 21}));
+  const Opened o = opened(w, 24);
+  ASSERT_TRUE(o.scene);
+  expect_same("in turn", *o.built);
+  Worker walks(o.scene), jumps(o.scene);
+  const auto digest = [](Worker& by, std::int64_t f, std::uint32_t steps) {
+    ir::Diagnostics d;
+    const auto y = by.describe(f, {steps, steps > 1 ? 180u : 360u}, d, true);
+    EXPECT_TRUE(y) << "frame " << f << ": " << messages(d);
+    return y ? y->digest : ir::Hash{};
+  };
+  std::map<std::pair<std::int64_t, std::uint32_t>, ir::Hash> in_turn;
+  for (const std::uint32_t steps : {8u, 1u})
+    for (std::int64_t f = 0; f < 24; ++f) in_turn[{f, steps}] = digest(walks, f, steps);
+  EXPECT_NE(in_turn.at({5, 8}), in_turn.at({6, 8}));
+  std::mt19937 rng(7);
+  for (int k = 0; k < (kSanitized ? 40 : 400); ++k) {
+    const std::int64_t f = std::int64_t(rng() % 24);
+    const std::uint32_t steps = rng() % 4 ? 8 : 1;
+    EXPECT_EQ(digest(jumps, f, steps), in_turn.at({f, steps})) << "frame " << f << " of " << steps << " steps, as number " << k;
+  }
+  for (const std::int64_t f : {0, 7, 13, 14, 23}) EXPECT_EQ(described(o, f, 8, true)->digest, in_turn.at({f, 8})) << "a worker of its own, frame " << f;
 }
 
 /// A lettered card on a plane that turns, whose move is written on each of its parts, goes through the open shutter as the

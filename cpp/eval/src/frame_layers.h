@@ -22,10 +22,22 @@
 
 namespace palladion::eval {
 
+/// The scenes that a frame's layers are read from, for whoever keeps them from frame to frame: in each, what Impl::layer_run makes
+/// is as it is at its instant.
+class LayerScenes {
+ public:
+  virtual ~LayerScenes() = default;
+  /// A frame begins: those of the last one are read no more.
+  virtual void begin() = 0;
+  /// The one at `t`, as it is until the next frame begins.
+  virtual const StepScene& at(std::int64_t t) = 0;
+};
+
 class FrameLayers {
  public:
-  /// `whole`: the scene is evaluated in full at every instant, for whoever checks that a part of it is enough.
-  FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter, bool whole = false);
+  /// `whole`: the scene is evaluated in full at every instant, for whoever checks that a part of it is enough. `kept`: its scenes
+  /// are read, else each is made for this frame.
+  FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter, bool whole = false, LayerScenes* kept = nullptr);
 
   /// The instants at which the frame's overlay, and every content, is evaluated: the shutter's, or the one of a frame with
   /// a layer in the world.
@@ -110,7 +122,7 @@ class FrameLayers {
  private:
   enum class Way : std::uint8_t { Plain, Flat, World, Plane };
   std::uint32_t layer(std::uint32_t node) const { return std::uint32_t(e_.clip_graph->layer_of(node)); }
-  const EvaluatedScene& at(std::int64_t t);
+  const StepScene& at(std::int64_t t);
   const std::optional<SeeingCamera>& camera(std::int64_t t);
   void fault(std::uint32_t node, std::string what);
   /// The map of layer l at `t` by its entry in force, and how far off it is; of one that LaidOut::leans also the whole map,
@@ -139,13 +151,14 @@ class FrameLayers {
 
   const SceneEvaluator::Impl& e_;
   const bool whole_;
+  LayerScenes* const kept_;
   /// What stands between the node and the view group, its own transform included, and what multiplies its strokes there but
   /// for its own StrokeScale.
   struct Own {
     std::array<double, 6> map{};
     double stroke = 1;
   };
-  Own own(std::uint32_t node, const EvaluatedScene& sc) const;
+  Own own(std::uint32_t node, const StepScene& sc) const;
   /// What node `node` is painted beside, by its order in the middle of the shutter; null: its own place.
   const Ordered::Entry* beside(std::uint32_t node);
   /// The layers in the world that are shown, in paint order.
@@ -171,7 +184,8 @@ class FrameLayers {
   std::int64_t opens_ = 0, middle_ = 0, closes_ = 0;
   struct Instant {
     std::int64_t t = 0;
-    std::shared_ptr<const EvaluatedScene> scene;
+    std::shared_ptr<const EvaluatedScene> made;  // null where `scene` is one of kept_
+    std::shared_ptr<const StepScene> scene;
     std::optional<std::optional<SeeingCamera>> camera;
   };
   std::vector<Instant> instants_;

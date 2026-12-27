@@ -391,6 +391,95 @@ bool finite(std::span<const float> v) {
 
 }  // namespace
 
+namespace {
+
+/// The scenes a worker's frames read their layers from, one an instant of the shutter: kept from frame to frame, each moved to
+/// the next frame's instant by the steps that can vary between the two, and never put back. What doesn't vary stands in the
+/// resident scene.
+class LayersKept final : public eval::LayerScenes {
+ public:
+  LayersKept(const OpenedScene::Impl& o, detail::Varies::Scratch& scratch) : o_(o), scratch_(scratch) {}
+
+  void begin() override {
+    // Of a shutter of very many moments not all are kept.
+    const std::size_t each = sizeof(eval::EvaluatedNode) * std::max<std::size_t>(o_.layer_owned.size(), 1);
+    if (const std::size_t most = std::max<std::size_t>(4, kKept / each); scenes_.size() > most) scenes_.resize(most);
+    used_ = 0;
+  }
+  const Scene& at(std::int64_t t) override {
+    for (std::size_t k = 0; k < used_; ++k)
+      if (scenes_[k]->own.time == t) return *scenes_[k]->view;
+    if (used_ == scenes_.size()) scenes_.push_back(made());
+    One& s = *scenes_[used_++];
+    if (s.stands && s.own.time == t) return *s.view;
+    if (s.stands) o_.varies->layer_steps(s.own.time, t, scratch_, run_);
+    else o_.varies->layer_steps(run_);
+    s.stands = false;  // until all of them ran
+    o_.e->stand_at(s.own, t);
+    std::ranges::fill(s.own.has_read, 0);
+    s.own.in_frame.clear();
+    for (const std::uint32_t step : run_) o_.e->run_step(*s.view, step, t, {});
+    s.stands = true;
+    if (ir::self_check()) check(*s.view);
+    return *s.view;
+  }
+
+  template <class F>
+  void each(F&& f) const {
+    for (const auto& s : scenes_) f(s->own);
+  }
+
+ private:
+  struct One {
+    EvaluatedScene own;
+    std::unique_ptr<Scene> view;
+    bool stands = false;
+  };
+  std::unique_ptr<One> made() const {
+    auto s = std::make_unique<One>();
+    o_.e->shell_of(o_.resident, s->own);
+    s->own.nodes.reserve(o_.layer_owned.size());
+    for (const std::uint32_t i : o_.layer_owned) s->own.nodes.push_back(o_.resident.nodes[i]);
+    s->view = std::make_unique<Scene>(s->own, std::span<const eval::EvaluatedNode>(o_.resident.nodes), std::span<const std::int32_t>(o_.layer_place));
+    return s;
+  }
+
+  /// What Impl::layer_run makes, against the full evaluation.
+  void check(const Scene& s) const {
+    const detail::EvalImpl& e = *o_.e;
+    Stale others;
+    others.properties.assign(e.nodes.size(), {});  // first those that it makes
+    for (auto* of : {&others.transform, &others.paint, &others.opacity, &others.geometry, &others.gradient}) of->assign(e.nodes.size(), 1);
+    others.read.assign(s.reads.size(), 1);
+    for (const std::uint32_t k : e.layer_run) {
+      const eval::EvalStep& step = e.order[k];
+      if (e.domains.empty() || e.domains[e.domain_of[step.node]].seen_from.empty())
+        for (const std::uint32_t r : step.reads) others.read[r] = 0;
+      switch (step.kind) {
+        case eval::EvalStep::Kind::Property: others.properties[step.node].add(step.property); break;
+        case eval::EvalStep::Kind::Transform: others.transform[step.node] = 0; break;
+        case eval::EvalStep::Kind::Paint: others.paint[step.node] = others.opacity[step.node] = 0; break;
+        case eval::EvalStep::Kind::Geometry: others.geometry[step.node] = 0; break;
+        case eval::EvalStep::Kind::Gradient: others.gradient[step.node] = 0; break;
+        case eval::EvalStep::Kind::Content: break;
+      }
+    }
+    for (eval::PropertySet& p : others.properties)
+      for (std::uint64_t& w : p.words) w = ~w;
+    if (const std::string d = scene_difference(s, e.nodes.size(), e.evaluate(s.time), false, o_.inexact, others); !d.empty())
+      defect(e.grid.frame_at(s.time), std::uint32_t(used_), "the scene its layers are read from differs from the full evaluation at " + std::to_string(s.time) + " Flicks: " + d);
+  }
+
+  static constexpr std::size_t kKept = std::size_t(256) << 20;  // bytes
+  const OpenedScene::Impl& o_;
+  detail::Varies::Scratch& scratch_;
+  std::vector<std::unique_ptr<One>> scenes_;
+  std::size_t used_ = 0;  // by this frame, the first so many
+  std::vector<std::uint32_t> run_;
+};
+
+}  // namespace
+
 struct Worker::State {
   Views views;  // who describes them, but by default `own_views`, by OpenedScene::views()
   std::vector<std::optional<Worker>> own_views;
@@ -409,6 +498,7 @@ struct Worker::State {
   std::shared_ptr<const OpenedScene> scene;
   const OpenedScene::Impl& o;
   detail::Varies::Scratch scratch;
+  LayersKept layers_kept{o, scratch};
   // The one scene (D6, M3d): its own nodes (OpenedScene::Impl::owned), reads and time, and its view
   // over the resident scene's nodes; what its advances changed; and per shutter step the records
   // kept (made at first need, by index).
@@ -865,15 +955,16 @@ Worker::StateParts Worker::state_parts() const {
           out.record_paths += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2) + p->widths.capacity() * sizeof(float);
     }
   };
-  if (const EvaluatedScene* own = s_->own.get()) {  // the one scene: its own nodes only (D6)
-    ++out.step_scenes;
-    out.nodes += sizeof(EvaluatedScene) + sizeof(Scene) + own->nodes.capacity() * sizeof(eval::EvaluatedNode) +
-                 own->reads.capacity() * sizeof(double) + own->has_read.capacity() +
-                 own->in_frame.size() * (sizeof(eval::Mat4) + 32);
-    for (const eval::EvaluatedNode& n : own->nodes)
+  const auto scene_bytes = [&](const EvaluatedScene& of) {  // its own nodes only (D6)
+    out.nodes += sizeof(EvaluatedScene) + sizeof(Scene) + of.nodes.capacity() * sizeof(eval::EvaluatedNode) +
+                 of.reads.capacity() * sizeof(double) + of.has_read.capacity() +
+                 of.in_frame.size() * (sizeof(eval::Mat4) + 32);
+    for (const eval::EvaluatedNode& n : of.nodes)
       if (const eval::EvaluatedPath* p = n.geometry.path.get(); once(p))
         out.node_paths += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + (p->points.capacity() + p->widths.capacity()) * sizeof(double);
-  }
+  };
+  if (s_->own) ++out.step_scenes, scene_bytes(*s_->own);
+  s_->layers_kept.each(scene_bytes);
   const detail::Clock& c = s_->clock;
   out.slots += (c.changed_at.capacity() + c.moved_at.capacity() + c.local_at.capacity()) * sizeof(std::uint64_t) +
                c.identity.capacity() * sizeof(ir::Hash) + c.movers.capacity() * sizeof(detail::Clock::Placed) +
@@ -1061,7 +1152,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       s.hold = hold;
     }
     std::optional<eval::FrameLayers> stand;
-    if (!o.e->layers.empty()) stand.emplace(*o.e, frame, shutter);
+    if (!o.e->layers.empty()) stand.emplace(*o.e, frame, shutter, false, &s.layers_kept);
     times = stand ? stand->times() : ev.step_times(frame, shutter);
     const bool held = times.size() == 1 || !o.varies->any(frame, detail::Span{times.front(), times.back()}, s.scratch);
     const std::size_t m = held ? 1 : times.size();
