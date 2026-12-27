@@ -52,6 +52,9 @@ TEST(MadeRows, StepInEachRequestedColumnAndPoseInFieldOrder) {
   d.eyes[0].projection[9] = 12;
 
   ASSERT_NO_THROW(detail::check(d, 256));
+  // This resident table is indexed by the two author points, not the three posed vertices.
+  ASSERT_NO_THROW(detail::check_order(d, 0, 8));
+  EXPECT_THROW(detail::check_order(d, 0, 4), std::invalid_argument);
   EXPECT_THROW(detail::check(d, 255), std::invalid_argument);
   d.sources[0].layout.steps = 3;
   EXPECT_THROW(detail::check(d, 0), std::invalid_argument);

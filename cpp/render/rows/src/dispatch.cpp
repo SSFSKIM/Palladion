@@ -77,12 +77,12 @@ Sizes sizes(const SizeContext& c, const ImplementationData& impl) {
     if (n.params[1].u != d.layout.steps || n.inputs[0].size() != d.groups.size())
       throw std::invalid_argument("the graph and frame disagree on shutter steps or pose inputs");
     detail::check(d, c.slot_bytes_limit);
-    for (const auto& source : d.sources) {
+    for (std::size_t k = 0; k < d.sources.size(); ++k) {
+      const auto& source = d.sources[k];
       if (source.order.is_zero()) continue;
       const auto order = f.orders.find(source.order);
-      if (!f.set || order == f.orders.end() || order->second >= f.set->size() ||
-          f.set->layout(order->second).bytes < 4 * Bytes(source.layout.vertices))
-        throw std::invalid_argument("missing inverse point numbering of mesh " + source.order.hex());
+      const bool found = f.set && order != f.orders.end() && order->second < f.set->size();
+      detail::check_order(d, k, found ? f.set->layout(order->second).bytes : 0);
     }
     const auto& shader = impl.kernel(f, d).shader;
     if (!shader.row->run() || d.layout.rows % shader.row->run() != 0)

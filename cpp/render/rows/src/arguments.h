@@ -45,6 +45,11 @@ inline void check(const Drawing& d, Bytes limit) {
   }
 }
 
+inline void check_order(const Drawing& d, std::size_t k, Bytes bytes) {
+  if (bytes < 4 * Bytes(d.made->steps.front().call->point_counts[k]))
+    throw std::invalid_argument("missing inverse point numbering of mesh " + d.sources[k].order.hex());
+}
+
 inline Bytes argument_bytes(const Drawing& d) {
   return sizeof(package::PointsInput) * d.sources.size() + (d.eyes.empty() ? 0 : sizeof(package::EyeInput)) +
          4 * d.made->steps.front().call->values.size();
