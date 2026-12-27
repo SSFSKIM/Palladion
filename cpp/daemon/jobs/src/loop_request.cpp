@@ -698,18 +698,16 @@ std::uint32_t LoopRequest::steps() const { return how.two_views ? 1 : std::max(1
 
 std::string LoopRequest::less(std::uint64_t needs) const {
   const double most = double(g.device->frameBudget().limit()), all = double(needs);
-  // What an M2 Pro's frames of eight steps needed, 8.7 GB at 1080p and 27.9 at 4K: a part that no size changes, and the rest by pixels.
-  const double whatever = std::min(double(2300u << 20), all / 2);
+  // By pixels: a Mac's frames of eight steps need .8 GB at 1080p and 4.9 at 4K. Fewer steps save little, since one is drawn after another.
   const std::uint32_t w = preset->table.settings->output_width, h = preset->table.settings->output_height;
   std::string out;
   for (const std::uint32_t side : {1440u, 1080u, 720u, 540u, 360u}) {
     const double by = double(side) / std::min(w, h);
-    if (by >= 1 || whatever + (all - whatever) * by * by > .95 * most) continue;
+    if (by >= 1 || all * by * by > .95 * most) continue;
     const auto even = [&](std::uint32_t n) { return std::to_string(2 * std::uint32_t(std::lround(n * by / 2))); };
     out = "--size " + even(w) + "x" + even(h) + " should have room for it";
     break;
   }
-  if (steps() > 4 && .6 * all < most) out += std::string(out.empty() ? "" : ", ") + "--shutter-steps 4 takes less and shows what is fast as separate edges";
   return out;
 }
 
