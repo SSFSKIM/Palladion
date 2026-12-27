@@ -226,6 +226,25 @@ float3 pictured(RayImage* h, Face f, float2 corner, float area, float wide) {
     return nonuniform(m.image).SampleLevel(nonuniform(m.sampler), imageAt(m, a + b * corner.x + c * corner.y), log2(max(wide * texels, 1.0))).rgb;
 }
 
+// What a draw gives off at a place of a triangle, `by` its corners, as a mean over about `wide` metres: the one place where a glow is read.
+float3 lightOf(Shine* s, Face f, float3 by, float wide) {
+    float3 light = float3(s->glow[0], s->glow[1], s->glow[2]);
+    if (s->light != nullptr) {
+        const float3 v = float3(s->light[3 * f.row], s->light[3 * f.row + 1], s->light[3 * f.row + 2]);
+        if (all((asuint(v) & 0x7F800000u) != 0x7F800000u)) light = (s->flags & kTurns) != 0 ? v : toLight(v);
+    }
+    if (s->image != 0) light *= pictured((RayImage*)s->image, f, by.yz, length(cross(f.corner[1] - f.corner[0], f.corner[2] - f.corner[0])) / 2, wide);
+    if ((s->flags & kTurns) != 0) light = toLight(light);
+    light *= s->part;
+    const uint word = s->takes != nullptr ? s->takes[s->draw] : 0u;
+    if (imaged(word)) {  // holes, and what an image leaves of it
+        const float3 p = vertexOf(s, f.at.x) * by.x + vertexOf(s, f.at.y) * by.y + vertexOf(s, f.at.z) * by.z;
+        float3x4 placed;
+        placed[0] = float4(s->own[0], s->own[1], s->own[2], s->own[3]), placed[1] = float4(s->own[4], s->own[5], s->own[6], s->own[7]), placed[2] = float4(s->own[8], s->own[9], s->own[10], s->own[11]);
+        light *= 1 - lets(takenAt(uint64_t(s->takes), word, f.number, by.yz, p, placed, wide));
+    }
+    return max(light, 0.0);
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csPieces(uint3 id: SV_DispatchThreadID) {
@@ -266,24 +285,9 @@ void csPieces(uint3 id: SV_DispatchThreadID) {
     if (f.turned) by = by.xzy;
     const float3 mid = (q[0] + q[1] + q[2]) * (1.0 / 3.0), n = cross(q[1] - q[0], q[2] - q[0]);
     const float wide = sqrt(length(n));
-    float3 light = float3(s->glow[0], s->glow[1], s->glow[2]);
-    if (s->light != nullptr) {
-        const float3 v = float3(s->light[3 * f.row], s->light[3 * f.row + 1], s->light[3 * f.row + 2]);
-        if (all((asuint(v) & 0x7F800000u) != 0x7F800000u)) light = (s->flags & kTurns) != 0 ? v : toLight(v);
-    }
-    if (s->image != 0) light *= pictured((RayImage*)s->image, f, by.yz, length(cross(f.corner[1] - f.corner[0], f.corner[2] - f.corner[0])) / 2, wide);
-    if ((s->flags & kTurns) != 0) light = toLight(light);
-    light *= s->part;
-    const uint word = s->takes != nullptr ? s->takes[s->draw] : 0u;
-    if (imaged(word)) {  // holes, and what an image leaves of it
-        const float3 p = vertexOf(s, f.at.x) * by.x + vertexOf(s, f.at.y) * by.y + vertexOf(s, f.at.z) * by.z;
-        float3x4 placed;
-        placed[0] = float4(s->own[0], s->own[1], s->own[2], s->own[3]), placed[1] = float4(s->own[4], s->own[5], s->own[6], s->own[7]), placed[2] = float4(s->own[8], s->own[9], s->own[10], s->own[11]);
-        light *= 1 - lets(takenAt(uint64_t(s->takes), word, f.number, by.yz, p, placed, wide));
-    }
+    const float3 light = lightOf(s, f, by, wide);
     Piece p;
     for (uint c = 0; c < 3; ++c) { const float3 v = pointBy(body.place, q[c]); p.corner[3 * c] = v.x, p.corner[3 * c + 1] = v.y, p.corner[3 * c + 2] = v.z; }
-    light = max(light, 0.0);
     p.light[0] = light.x, p.light[1] = light.y, p.light[2] = light.z;
     b->pieces[id.x] = p;
     const uint3 where = uint3(clamp(floor(mid * body.perHalf), 0.0, float((1u << body.bits) - 1)));

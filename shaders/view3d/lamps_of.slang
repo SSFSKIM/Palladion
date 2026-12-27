@@ -115,7 +115,7 @@ float3 glowIn(LitGlow at, int2 p, Surface s) {
     if (s.index == kFirstSurface) return at.first.Load(int3(p, 0)).rgb * at.scale;
     if (s.index >= at.room) return 0.0;
     const uint2 w = at.rest[s.index];
-    return float3(f16tof32(w.x & 0xffffu), f16tof32(w.x >> 16), f16tof32(w.y & 0xffffu)) * at.scale;
+    return float3(unpackHalf2(w.x), h2f(w.y)) * at.scale;
 }
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
 // The nearest transparent surfaces and what arrives at them, by a draw's class: 1 for one of glass (kFlagGlass). Lies before

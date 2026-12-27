@@ -207,7 +207,7 @@ void write4(uint t, int2 p, float4 v) { ((DescriptorHandle<RWTexture2D<float4>>*
 void write2(uint t, int2 p, float2 v) { ((DescriptorHandle<RWTexture2D<float2>>*)g.view->textures)[t].Store(p, v); }
 void write1(uint t, int2 p, uint v) { ((DescriptorHandle<RWTexture2D<uint>>*)g.view->textures)[t].Store(p, v); }
 
-uint countAt(int2 p) { return readKey(K, p).y >> 28; }
+uint countAt(int2 p) { return min(readKey(K, p).y >> 28, 4); }
 Surface surfaceOf(int2 p, uint k) {
     if (k == 0) return unpackSurface(readKey(K, p), readKey(S, p), kFirstSurface);
     const uint index = read1(More, p) + k - 1;
@@ -237,6 +237,7 @@ uint2 pixelOf(uint2 place, float which) { const uint k = uint(which + .5) - 1; r
 // ---- The cells of a tile ----------------------------------------------------------------------------------------------
 
 static const uint kMost = 384, kQueue = 2048;
+static const uint kRounds = 1024;  // more than any tree takes; a broken one must not hold the card
 groupshared uint gQueue[kQueue], gTo[64], gOut[kMost], gHead, gTail, gMany;
 groupshared float gTotal[64];
 groupshared float3 gLow[64], gHigh[64], gTurn[64];
@@ -290,7 +291,7 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
         if (lane == 0) gQueue[0] = v.head->root, gHead = 0, gTail = 1, gMany = 0;
         gTotal[lane] = 0;
         GroupMemoryBarrierWithGroupSync();
-        [loop] for (;;) {
+        [loop] for (uint rounds = 0; rounds < kRounds; ++rounds) {
             const uint from = gHead, to = gTail, many = gMany;
             GroupMemoryBarrierWithGroupSync();
             if (from >= to || many > kMost) break;
@@ -395,7 +396,8 @@ float3 aimAt(uint i, float u, float3 x, out uint whose) {
 float3 pieceIn(uint i, float u, float3 x, float3 n) {
     const View v = *g.view;
     if (!isLeaf(i)) {
-        const Walk k = v.walk[i];
+        Walk k = v.walk[i];
+        k.many = min(k.many, 8);
         float by[8], all = 0;
         for (uint j = 0; j < k.many; ++j) by[j] = brings(k.from + j, x, n) + 1e-20, all += by[j];
         u *= all, i = k.from;
@@ -466,6 +468,7 @@ Heard look(uint2 px, Spot s, uint sh, uint many, uint salt, bool first) {
     uint2 l = v.tiles[at_].xy;
     if (s.depth >= asfloat(v.tiles[at_].z)) l = v.tiles[at_ + 1].xy;
     if (l.y == 0) l = v.tiles[at_ ^ 1].xy;  // a pixel between the tile's samples
+    l.y = min(l.y, kMost);
     float c[kMost];
     float all = 0;
     float3 way = 0, w0 = 0, w1 = 0;
@@ -643,7 +646,7 @@ Sum along(uint2 id, int2 by, float width, uint asked, uint seen) {
     const int2 px = int2(pixelOf(id, read4(Whole, int2(id)).w));
     const Spot s = spotOf(px, surfaceOf(px, 0), false);
     const float tol = 2 * stepOf(s), wide = max(width * .5, 1);
-    const int R = int(ceil(wide));
+    const int R = min(int(ceil(wide)), 16);
     for (int u = -R; u <= R; ++u) {
         const int2 q = int2(id) + by * u;
         if (any(q < 0) || any(q >= int2(half2()))) continue;
@@ -794,7 +797,7 @@ float2 widthsAt(int2 px, Spot s, out float tol) {
 }
 Sum mineAlong(int2 px, Spot s, int2 by, float width, float tol, bool rows) {
     Sum o = {};
-    const int R = int(ceil(width));
+    const int R = min(int(ceil(width)), 16);
     for (int u = -R; u <= R; ++u) {
         const int2 p = px + by * u;
         if (any(p < 0) || any(p >= int2(size()))) continue;
