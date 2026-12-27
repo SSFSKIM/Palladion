@@ -181,6 +181,8 @@ float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * satur
 
 // Of light that is what is left of larger numbers, and with them of `like`: how much there is, they say, and hardly which colour it is.
 // A floor in a green box's shade would be red. So the less of `like` it is, from a half on, the more it has that one's colour.
+static float3 sA, sAlong, sLacks, sWhole, sKeeps, sDiffuse, sFacing;
+static float sOpen, sPixel;
 float3 hueHeld(float3 left, float3 like) {
     const float much = dot(left, float3(1)), all = max(dot(like, float3(1)), 1e-12);
     return lerp(like * (much / all), left, saturate(2.0 * much / all));
@@ -221,8 +223,21 @@ void sentBack(AroundLight* c, float3 at, float3 normal, float3 toward, float3 r,
     // nothing arrives: the places are much larger than what lies about a contact, and would light it as the open table is.
     const float3 whole = max(a + float3(dot(red.yzw, normal), dot(green.yzw, normal), dot(blue.yzw, normal)), 0.0), lifted = keeps / max(open, 1e-4);
     const float reaches = min(open / kFillDeep, 1.0) / all;
-    facing = hueHeld(max(min(a + along * lifted - lacks * (1.0 - keeps), whole * lifted), 0.0), a * lifted) * reaches;
-    from = hueHeld(clamp(float3(dot(red, b), dot(green, b), dot(blue, b)), 0.0, (2.0 - width) * whole), a) * reaches;
+    const float form = c->middle.w, one = c->finer.w, two = c->first.w, three = c->slabs.w;
+    const float3 mend = max(min(a + along * lifted - lacks * (1.0 - keeps), whole * lifted), 0.0);
+    const float3 old = max(a + along * lifted - lacks * (1.0 - keeps), .1 * a * keeps);
+    if (width == 1.0) sA = a / all, sAlong = along / all, sLacks = lacks / all, sWhole = whole / all, sOpen = open, sKeeps = keeps;
+    from = clamp(float3(dot(red, b), dot(green, b), dot(blue, b)), 0.0, (2.0 - width) * whole);
+    facing = mend;
+    if (form == 1.0) facing = hueHeld(mend, a * lifted), from = hueHeld(from, a);
+    if (form == 2.0) facing = old, from = max(float3(dot(red, b), dot(green, b), dot(blue, b)), .3 * a) / max(min(open / kFillDeep, 1.0), 1e-3);
+    if (form == 3.0) {  // the cap opens up from `one` to `two`; one factor for what is taken
+        const float cap = 1.0 + 8.0 * smoothstep(one, two, open);
+        const float3 sent = max(a + along, .1 * a) * lifted;
+        const float some = dot(min(a + along * lifted, whole * lifted * cap) - lacks * (1.0 - keeps) * three, float3(1)), total = dot(sent, float3(1));
+        facing = sent * max(some / max(total, 1e-12), 0.0);
+    }
+    facing *= reaches, from *= reaches;
 }
 
 // How much of what stands about a surface is near enough to keep off a fill's light, and by which way that light comes to it.
@@ -269,9 +284,10 @@ float3 allRound(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lo
     if (c->overhead.w > 0.0) {
         float3 facing, from;
         sentBack(c, s.position, s.normal, close.toward, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, s.width, part.w, keeps, facing, from);
-        fill += facing, glossy += from * glossily;
+        fill += facing, glossy += from * glossily, sFacing = facing;
     }
     const LampLight near = evenLight(s, lobe, 1.0);
+    sDiffuse = near.diffuse;
     float3 shines = mirrored * open + near.mirrored * glossy;
     if (asked.w > 0.0) shines = lerp(shines, max(mirrored + near.mirrored * (stated + asked.rgb), 0.0), asked.w);
     return lobe.matte * even + near.diffuse * fill + shines;
@@ -361,5 +377,14 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         if (one.cosine > 0.0) light += share.x == share.y ? one.total() * share.x : one.diffusePart() * share.x + one.mirroredPart() * share.y;
 #endif
     }
+#ifdef VIEW_ALL_ROUND
+    // Form 100 + 3 t + colour: one number, twenty stops of it from 2^-14 on, as a grey of ten from 2^-8 on; 99: a ramp of those across 480 pixels.
+    if (around->middle.w >= 99.0) {
+        const int what = int(around->middle.w) - 100;
+        const float3 all[9] = { sA, sAlong, -sAlong, sLacks, sWhole, sKeeps, sDiffuse, sFacing, light };
+        const float value = what < 0 ? 0.0 : what >= 30 ? sOpen : what >= 27 ? max(-sLacks[what - 27], 0.0) : all[what / 3][what % 3];
+        return exp2(10.0 * (what < 0 ? frac(sPixel / 480.0) : saturate((log2(max(value, 1e-9)) + 14.0) / 20.0)) - 8.0);
+    }
+#endif
     return light;
 }

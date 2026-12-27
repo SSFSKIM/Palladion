@@ -1,6 +1,8 @@
 #include "palladion/scene/bridge.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <stdexcept>
@@ -555,7 +557,7 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       if (!draws) return nullptr;
       f.fixed = own_overlay_step(std::move(*draws), in.groups(s->groups()));
     }
-    if (static_cast<const eval::FinishNumbers&>(f) != eval::FinishNumbers{} || f.fixed) out.finished(std::move(f));
+    if (static_cast<const eval::FinishNumbers&>(f) != eval::FinishNumbers{} || f.fixed) if (!std::getenv("PLD_NOFINISH")) out.finished(std::move(f));
     out.above_white(x->above_white(), x->overlay_above());
   }
   return out.finish();

@@ -10,6 +10,8 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstdio>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -427,6 +429,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill.color[c]) * exposure);
     }
     std::memcpy(a.middle, places.middle, offsetof(AroundLight, at) - offsetof(AroundLight, middle));
+    if (const char* knobs = std::getenv("PLD_KNOBS")) std::sscanf(knobs, "%f,%f,%f,%f", &a.middle[3], &a.finer[3], &a.first[3], &a.slabs[3]);  // STUDY
     a.overhead[3] = float(s.sent.places.size());
     for (size_t i = 0; i < s.sent.places.size(); ++i) {
       std::copy_n(s.sent.places[i].data(), 3, a.at[i]), a.at[i][3] = 1 / (ir::kSentFar * ir::kSentFar * s.sent.reaches[i] * s.sent.reaches[i]);
