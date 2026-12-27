@@ -287,8 +287,8 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
     from .animate import POINTWISE_FORMS, scales_plainly
 
     kwargs = kwargs or {}
-    if (own := getattr(handle, "_line_item", None)) is not None:
-        return own(name, args, kwargs)
+    if (own := getattr(handle, "_line_item", None)) is not None and (item := own(name, args, kwargs)) is not None:
+        return item
     if name in getattr(handle, "_LIVE_WORDS", ()):  # an object given to it is followed, as before the first play
         args, kwargs = tuple(map(_live, args)), {k: _live(v) for k, v in kwargs.items()}
     if name not in _NOT_FOLLOWED and _follow_something((*args, *kwargs.values())):
