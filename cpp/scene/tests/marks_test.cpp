@@ -314,8 +314,8 @@ TEST(SceneMarks, OneForEachRow) {
     const auto m = s.mark(in, {box, other}, {0, 0, 0}, {.2, .2});
     s.of(m).goes_along = along;
     s.of(m).source.AsThrown()->near = -1, s.of(m).source.AsThrown()->far = 1;
-    s.base(m, P::BaseColor, s.expr({s.b.column(s.reads(rows, 2, 0)).id, s.b.column(s.reads(rows, 2, 1)).id, s.b.column(s.reads(rows, 2, 2)).id}));
-    s.base(m, P::Opacity, s.expr({s.b.column(s.reads(rows, 3, 0)).id}));
+    s.base(m, P::BaseColor, expr({s.b.column(s.reads(rows, 2, 0)).id, s.b.column(s.reads(rows, 2, 1)).id, s.b.column(s.reads(rows, 2, 2)).id}));
+    s.base(m, P::Opacity, expr({s.b.column(s.reads(rows, 3, 0)).id}));
     const auto o = s.open(70);
     ASSERT_TRUE(o);
     Worker w(o);
