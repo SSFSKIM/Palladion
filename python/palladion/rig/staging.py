@@ -116,7 +116,7 @@ class Stages:
         self._bends_by: dict[str, set] = {}  # and the joints and marks by which its drawings bend
         self._of_sides: dict[str, dict[str, list]] = {}  # of a figure that turns: what is on the left limb and on the right one, and what keeps its place in the order of painting
         self._choosers: dict[str, Chooser] = {}
-        self._stands: dict[bool, Chooser] = {}  # how near the figure is to each of those it is posed in, by which its marks go, and to each side it is seen from (True)
+        self._by_nearness: dict[bool, Chooser] = {}  # how near the figure is to each of those it is posed in, by which its marks go, and to each side it is seen from (True)
         self._moved_by: dict[tuple, tuple] = {}  # of a way of bending in a stance: the joints it goes by, and how far past the last of them
         self._views: Views | None = None  # where its joints are in depth, of one that is drawn from other sides too
         self._flat: dict[str, tuple] = {}  # where they are in the plane in which it is posed, and how far turned
@@ -246,8 +246,8 @@ class Stages:
         """The figure has another stance or mark: how it stands in each is worked out anew, and what went by that."""
         self._solved = None
         self._bodies.clear()
-        gone = {id(v) for c in self._stands.values() for v in c.values}
-        self._stands, self._unsettled = {}, True
+        gone = {id(v) for c in self._by_nearness.values() for v in c.values}
+        self._by_nearness, self._unsettled = {}, True
         if gone:
             self.trackers = tuple(t for t in self.trackers if id(t) not in gone)
 
@@ -677,7 +677,7 @@ class Stages:
         if isinstance(part, Mapping):
             shows = {st: ([Laid(h, shape) for h, _, shape in paths], self._stance(st).rest[on], self._stance(st).turn.get(on, 0.0)) for st, (_, paths, _) in part.items()}
         else:
-            x, y, turned = self._places[on]._stands()
+            x, y, turned = self._places[on]._where_now()
             shows = {None: ([p for m in part if not isinstance(m, Posed) for p in self._painted_there(m)], (x, y), turned)}
         for (_, st), e in ends.items():
             its, (x, y), turned = shows.get(st) or next(iter(shows.values()))
@@ -743,10 +743,10 @@ class Stages:
 
     def _among(self, seen: bool) -> Chooser:
         """How near the figure is to each of the stances it is posed in, which may speak of different joints, or to each of the sides it is `seen` from."""
-        if seen not in self._stands:
+        if seen not in self._by_nearness:
             its = [n for n, st in self._stances.items() if (st.view is not None) is seen and (seen or not self._is_as_drawn(st))]
-            self._stands[seen] = Chooser(self, (None, *its), beside=not seen)
-        return self._stands[seen]
+            self._by_nearness[seen] = Chooser(self, (None, *its), beside=not seen)
+        return self._by_nearness[seen]
 
     def _is_as_drawn(self, st: Stance) -> bool:
         """Whether the figure stands in a stance as in its own drawing, by all that tells how near it is to that one."""
@@ -832,8 +832,8 @@ class Stages:
 
     def _write_stances(self) -> None:
         """Which drawings are seen follows from how the figure stands and from what its poses say of them."""
-        if False in self._stands:
-            self._stands[False].write(self)
+        if False in self._by_nearness:
+            self._by_nearness[False].write(self)
         read = lambda t: t.node.read("value", 0)  # noqa: E731
         for name, it in self._staged.items():
             words: list[dict] = [{}, {}]

@@ -106,9 +106,11 @@ class Sees(Posed):
             return changes
         seconds = float(builder.run_time) if isinstance(builder.run_time, (int, float)) else 1.0
         fit = builder.__dict__.get("_fit")
-        if fit is None:  # the first time it is asked, at the script's line
-            ends = {mine[id(c.node)]: c.destination[0] for c in changes if id(c.node) in mine}
-            angles = face._goes({c: t.node.read("value", 0) for c, t in said.items() if is_share(c)}, {c: ends.get(c, 0.0) for c in said if is_share(c)})
+        if fit is None:
+            views = builder._views.__dict__  # which the script has with the package: how far it goes is known at the script's line, where it is asked first
+            if (angles := views.get("_looks_by")) is None:
+                ends = {mine[id(c.node)]: c.destination[0] for c in changes if id(c.node) in mine}
+                angles = views["_looks_by"] = face._goes({c: t.node.read("value", 0) for c, t in said.items() if is_share(c)}, {c: ends.get(c, 0.0) for c in said if is_share(c)})
             look = looks.Look(0.0, *angles)
             fit = builder.__dict__["_fit"] = Fit(looks.Look(look.dart, *angles), until=seconds)
         if builder.rate_func is smooth:

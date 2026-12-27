@@ -25,11 +25,13 @@ _begins = contextvars.ContextVar("palladion_rig_reads_as_it_begins", default=Fal
 
 
 def _script():
-    """The script's account of the film so far, or None: before a play, and where its scene is gone."""
+    """The script's account of the film so far, or None, where what is read is read as the film begins: before a play, while its package is written, when the script is
+    over and the plays are clips, and where its scene is gone."""
     from palladion.timeline.script_state import current
 
     state = None if _begins.get() else current()
-    return None if state is None or state._scene() is None else state
+    scene = None if state is None else state._scene()
+    return None if scene is None or scene.core._compiling else state
 
 
 def on_stage(node=None) -> list:
