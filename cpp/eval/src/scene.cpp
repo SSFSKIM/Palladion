@@ -39,6 +39,7 @@
 #include "frame_light.h"
 #include "own_time.h"
 #include "scene_impl.h"
+#include "palladion/eval/wide_selection.h"
 #include "time_changes.h"
 
 namespace palladion::eval {
@@ -652,6 +653,14 @@ bool Preparer::run() {
     if (!error.empty()) return invalid(error);
   }
   e_.nodes.resize(count);
+  for (const auto* n : *comp_->nodes())
+    if (const auto* room = n->kind_as_WideLight())
+      for (const auto* giver : *room->gives())
+        if (const auto* surface = giver->kind_as_WideSurface()) {
+          const WideSelection selected(*comp_, *surface->nodes());
+          for (std::uint32_t i = 0; i < count; ++i)
+            if (selected.of[i] >= 0) e_.nodes[i].gives_light = true;
+        }
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
       const S::Entity* en = entities->Get(k);
@@ -4061,10 +4070,10 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
     f.wide_gain = unit_value(def[P::LightGain][0]);
     finite = finite && std::isfinite(f.wide_gain);
     f.standing = {body.offset[0], body.offset[1], body.offset[2], body.scale};
-    // A room needs the surface even under a solid colour: the shade is not the albedo.
-    if (!f.base) f.base = std::make_shared<const EvaluatedPaint>(EvaluatedPaint{.kind = EvaluatedPaint::Kind::Solid, .color = {g.color[0], g.color[1], g.color[2], 1}});
   }
-  if (!f.base && any && g.color[3] != 1) {  // such a light keeps to what the colour covers
+  // A giver needs its surface too, even when it does not take the
+  // room's light: without a lamp the shade is not emitted light.
+  if (!f.base && (f.wide != kNone || e.nodes[user].gives_light || (any && g.color[3] != 1))) {
     f.base = std::make_shared<const EvaluatedPaint>(EvaluatedPaint{.kind = EvaluatedPaint::Kind::Solid, .color = {g.color[0], g.color[1], g.color[2], 1}});
   } else if (!f.base && (any || f.shade != std::array<double, 3>{1, 1, 1} || f.shade_sheen != 0)) {  // one colour: all of them now
     const auto b = lights(g.color);

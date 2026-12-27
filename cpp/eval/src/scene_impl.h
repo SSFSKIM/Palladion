@@ -920,6 +920,7 @@ struct NodePrep : SourcePrep {
   /// A SoftPicture names it; it is a Source or lies under one, so no frame paints it; it is a path without a source,
   /// filled with a whole SoftPicture.
   bool pictured = false, sourced = false, whole = false;
+  bool gives_light = false;  // a WideSurface needs both the original colour and the lit one
   bool layered = false;   // it has entries in Node.world (LayerPrep)
   bool in_layer = false;  // it or a node above it has
   bool stood_for = false;  // it lies under a point of light that is drawn as a density: never visible

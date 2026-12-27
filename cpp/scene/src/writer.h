@@ -614,7 +614,9 @@ class Writer {
   std::vector<eval::IncompleteDraw> incomplete_;                    // what each reads (gather)
   std::vector<eval::IncompleteDraw>* content_loose_ = nullptr;      // where a picture's content is being made: its own
   bool direct_ = false;  // even a picture in a mask in a giver sees no WideLight
-  std::map<std::pair<std::uint32_t, std::int64_t>, std::shared_ptr<const WideRoom>> rooms_;
+  // A receiver can see the same room on a different clock than its neighbour.
+  std::map<std::pair<std::uint32_t, std::int64_t>, EvaluatedScene> room_views_;
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::int64_t>, std::shared_ptr<const WideRoom>> rooms_;
   std::shared_ptr<const WideUse> wide_use(std::uint32_t id, std::uint32_t user, const Affine2d& place,
                                          const std::array<double, 4>& standing, const Scene& sc);
   bool covers_ = false;  // and it shades a form: a form in it is what it covers,

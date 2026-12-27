@@ -148,6 +148,8 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
 # C2 read (WideLight): a room's Content takes the inputs of its drawings without wide light. varies.cpp and
 # still.cpp follow those PictureWaits, presence.cpp also keeps the paints needed when writing those pictures.
+# WideSelection also includes the possible host chains of an ordered giver and their masks. Their waits use the
+# same PictureWaits in varies.cpp and still.cpp; the read_graph body itself did not change.
 read_graph	0332647701183a47fb8daa70a5bf65b6
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422

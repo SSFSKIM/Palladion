@@ -100,6 +100,48 @@ float3 wgSky(WG_READ room, float3 dir) {
   return light;
 }
 
+// The wall's first row can cover nearly half of a floor point's sky.
+// Its centre alternates between zenith and horizon as we pass each joint.
+// Divide the *angle*, not the wall, and integrate the sky removed by that
+// cell in proportion to its projected area. For small angles use the mean ray.
+float3 wgArc(float3 a,float3 b,uint k) {
+  if (k==0) return a;
+  if (k==4) return b;
+  float3 middle=wgUnit(a+b);
+  return k==2 ? middle : wgUnit((k==1 ? a : b)+middle);
+}
+float3 wgCoveredSky(WG_READ room,uint c,float3 p,float3 n,float3 v) {
+  if (wgDot(n,v)<.012f) return wgSky(room,wgUnit(v));
+  float3 a=wgUnit(wgXYZ(room[c+2])-p), b=wgUnit(wgXYZ(room[c+3])-p);
+  float3 d=wgUnit(wgXYZ(room[c+4])-p), e=wgUnit(wgXYZ(room[c+5])-p);
+  float3 sum=float3(0.f,0.f,0.f);
+  float weight=0.f;
+  float3 top=a, bottom=e;
+#ifndef __cplusplus
+  [loop]
+#endif
+  for (uint x=1;x<=4;++x) {
+    float3 right=wgArc(a,b,x), end=wgArc(e,d,x);
+    float3 left=top, next=right;
+#ifndef __cplusplus
+    [loop]
+#endif
+    for (uint y=1;y<=4;++y) {
+      float3 low=wgArc(top,bottom,y), last=wgArc(right,end,y);
+      float3 ray=(wgEdge(left,next)+wgEdge(next,last))+(wgEdge(last,low)+wgEdge(low,left));
+      if (wgDot(ray,v)<0.f) ray=ray*(-1.f);
+      float w=max(0.f,wgDot(ray,n));
+      sum=sum+wgSky(room,wgUnit(ray))*w;
+      weight+=w;
+      left=low;
+      next=last;
+    }
+    top=right;
+    bottom=end;
+  }
+  return sum*WG_INV(max(weight,1.e-8f));
+}
+
 void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
   const uint terms=uint(field[0].w);
   const float3 p=wgXYZ(field[13+site]), n=wgXYZ(field[0]);
@@ -124,10 +166,18 @@ void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
         cursor=uint(room[c+2].w);
       }
       if (terms==1 && wgDot(n,delta)<=0.f) continue;
+      float3 v;
+      if (run.z==2.f) {
+        const float inv=WG_ROOT(max(wgDot(delta,delta),run.w));
+        v=delta*((cell.w*.31830988618f)*((inv*inv)*inv));
+      } else {
+        v=wgIntegral(room,c,p,delta,abs(side),cell.w);
+        if (run.z==1.f) v=v*wgSmooth(abs(side)*room[s+4].w);
+      }
       float4 lit=room[c+1];
       float3 value=wgXYZ(lit);
       if (room[0].z>room[0].y+1.f || run.z==2.f) {
-        float3 sky=wgSky(room,wgUnit(delta));
+        float3 sky=run.z==2.f ? wgSky(room,wgUnit(delta)) : wgCoveredSky(room,c,p,n,v);
         if (run.z==2.f) {
           float loss=wgSmooth(abs(side)*room[s+4].w)*abs(side)*WG_ROOT(max(wgDot(delta,delta),run.w));
           sky=(sky+wgXYZ(room[uint(room[0].y)]))*loss;
@@ -136,14 +186,6 @@ void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
       }
       for (uint o=1;o<end;o+=6) {
         if (o!=s && field[omit+(o-1u)/6u].x==0.f) value=value*wgThrough(room,o,p,delta,wgRow(room[o],p));
-      }
-      float3 v;
-      if (run.z==2.f) {
-        const float inv=WG_ROOT(max(wgDot(delta,delta),run.w));
-        v=delta*((cell.w*.31830988618f)*((inv*inv)*inv));
-      } else {
-        v=wgIntegral(room,c,p,delta,abs(side),cell.w);
-        if (run.z==1.f) v=v*wgSmooth(abs(side)*room[s+4].w);
       }
       if (terms==1) {
         sums[0]=sums[0]+value*max(0.f,wgDot(n,v));
