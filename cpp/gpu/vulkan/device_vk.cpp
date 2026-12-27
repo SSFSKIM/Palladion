@@ -61,6 +61,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <list>
 #include <map>
 #include <mutex>
 #include <set>
@@ -444,10 +445,23 @@ struct VkBuf {
     uint64_t pieceBytes = 0;
 };
 
+// Memory that products' textures lie in side by side. The driver takes a third of a millisecond to allocate and as long to
+// free, whatever the size, and one at a time for the whole process (an L4), and a film with a lens makes a handful of
+// textures a frame. A block goes back with the last of its textures, so nothing is held for later.
+struct TexBlock {
+    static constexpr uint64_t kBytes = 32ull << 20, kLargest = kBytes / 4;  // larger textures have memory of their own
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    uint32_t type = 0;
+    uint64_t left = kBytes;
+    std::map<uint64_t, uint64_t> gaps{{0, kBytes}};  // from where, how many bytes
+};
+
 struct VkTex {
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory own = VK_NULL_HANDLE;    // a texture of its own memory
-    VkDeviceMemory bound = VK_NULL_HANDLE;  // the memory it is bound to: its own, or its arena's
+    TexBlock* block = nullptr;              // or of a share of this one's:
+    uint64_t at = 0, bytes = 0;             // from where, how much
+    VkDeviceMemory bound = VK_NULL_HANDLE;  // the memory it is bound to: its own, its block's, or its arena's
     VkImageView view = VK_NULL_HANDLE;      // every level and layer
     std::map<std::pair<uint32_t, uint32_t>, VkImageView> attachViews;  // (level, layer)
     uint32_t sampledSlot = 0, storageSlot = 0;
@@ -756,7 +770,11 @@ private:
     void destroyBuffer(VkBuf&);
     uint32_t takeSlot();
     void writeSlot(uint32_t slot, VkDescriptorType, VkImageView);
-    bool makeTexture(const TextureDesc&, VkDeviceMemory mem, uint64_t offset, VkTex& t);
+    bool makeTexture(const TextureDesc&, VkDeviceMemory mem, uint64_t offset, VkTex& t, bool shares = false);
+    bool takeShare(const VkMemoryRequirements&, uint32_t type, VkTex& t);
+    void giveShare(VkTex& t);  // its image is destroyed
+    std::mutex blocksM;        // no other lock is taken under it
+    std::list<TexBlock> blocks;
     // A texture makeTexture made and then refused (its view, or the table full): undone at once, or, when the caller
     // holds a lock of the layer's (a placement inside the core's record), kept and undone at the backend's next free or
     // at the close: no driver call is made under a layer lock that need not be, and its image goes before any memory
@@ -1902,7 +1920,54 @@ void VkBackend::writeSlot(uint32_t slot, VkDescriptorType type, VkImageView view
 }
 
 // Without `m`: the driver's calls; tableM for the table, `m` for the image's first-use list.
-bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t offset, VkTex& t) {
+bool VkBackend::takeShare(const VkMemoryRequirements& req, uint32_t type, VkTex& t) {
+    if (type == ~0u || req.size > TexBlock::kLargest) return false;
+    std::lock_guard<std::mutex> l(blocksM);
+    const auto from = [&](TexBlock& b) {
+        for (auto it = b.gaps.begin(); b.type == type && it != b.gaps.end(); ++it) {
+            const auto [start, bytes] = *it;
+            const uint64_t at = (start + req.alignment - 1) / req.alignment * req.alignment;
+            if (at + req.size > start + bytes) continue;
+            b.gaps.erase(it);
+            if (at > start) b.gaps[start] = at - start;
+            if (at + req.size < start + bytes) b.gaps[at + req.size] = start + bytes - (at + req.size);
+            b.left -= req.size;
+            t.block = &b, t.at = at, t.bytes = req.size;
+            return true;
+        }
+        return false;
+    };
+    for (TexBlock& b : blocks)  // the oldest first, so that the younger ones empty
+        if (from(b)) return true;
+    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    mai.allocationSize = TexBlock::kBytes;
+    mai.memoryTypeIndex = type;
+    TexBlock made;
+    made.type = type;
+    if (vkAllocateMemory(dev, &mai, nullptr, &made.memory) != VK_SUCCESS) return false;  // one of its own may still fit
+    countDriver(DriverOp::Made, DriverClass::Memory);
+    return from(blocks.emplace_back(std::move(made)));
+}
+
+void VkBackend::giveShare(VkTex& t) {
+    TexBlock* const b = std::exchange(t.block, nullptr);
+    if (!b) return;
+    VkDeviceMemory empty = VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> l(blocksM);
+        const auto it = b->gaps.emplace(t.at, t.bytes).first;
+        b->left += t.bytes;
+        if (const auto next = std::next(it); next != b->gaps.end() && it->first + it->second == next->first) it->second += next->second, b->gaps.erase(next);
+        if (it != b->gaps.begin())
+            if (const auto last = std::prev(it); last->first + last->second == it->first) last->second += it->second, b->gaps.erase(it);
+        if (b->left == TexBlock::kBytes) empty = b->memory, blocks.remove_if([&](const TexBlock& x) { return &x == b; });
+    }
+    if (!empty) return;
+    countDriver(DriverOp::Released, DriverClass::Memory);
+    vkFreeMemory(dev, empty, nullptr);
+}
+
+bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t offset, VkTex& t, bool shares) {
     t.desc = d;
     VkImageCreateInfo ci = imageInfo(d);
     countDriver(DriverOp::Made, DriverClass::Texture);
@@ -1916,14 +1981,16 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = memoryType(req.memoryTypeBits, {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0});
-        countDriver(DriverOp::Made, DriverClass::Memory);
-        if (mai.memoryTypeIndex == ~0u || vkAllocateMemory(dev, &mai, nullptr, &t.own) != VK_SUCCESS) {
-            vkDestroyImage(dev, t.image, nullptr);
-            t.image = VK_NULL_HANDLE;
-            return false;
+        if (!shares || !takeShare(req, mai.memoryTypeIndex, t)) {
+            countDriver(DriverOp::Made, DriverClass::Memory);
+            if (mai.memoryTypeIndex == ~0u || vkAllocateMemory(dev, &mai, nullptr, &t.own) != VK_SUCCESS) {
+                vkDestroyImage(dev, t.image, nullptr);
+                t.image = VK_NULL_HANDLE;
+                return false;
+            }
         }
-        vkBindImageMemory(dev, t.image, t.own, 0);
-        t.bound = t.own;
+        t.bound = t.block ? t.block->memory : t.own;
+        vkBindImageMemory(dev, t.image, t.bound, t.at);
     }
     // The whole-image view the descriptors name, made only for a usage that has one: a view of an image whose usage
     // allows none (a copy-only texture) is invalid (VUID-VkImageViewCreateInfo-image-04441). Attachments have their
@@ -1987,6 +2054,7 @@ void VkBackend::undoMade(VkTex& t) {
     if (t.view) vkDestroyImageView(dev, t.view, nullptr), t.view = VK_NULL_HANDLE;
     vkDestroyImage(dev, t.image, nullptr), t.image = VK_NULL_HANDLE;
     if (t.own) vkFreeMemory(dev, t.own, nullptr), t.own = VK_NULL_HANDLE;
+    giveShare(t);
     t.bound = VK_NULL_HANDLE;
 }
 
@@ -2031,6 +2099,7 @@ void VkBackend::destroyTexture(VkTex& t) {
     }
     if (t.image) vkDestroyImage(dev, t.image, nullptr);
     if (t.own) vkFreeMemory(dev, t.own, nullptr);
+    giveShare(t);
     t = {};
 }
 
@@ -2108,9 +2177,9 @@ Serial VkBackend::unplaceTexture(uint64_t id) {
     return 0;
 }
 
-bool VkBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {
+bool VkBackend::allocateTexture(MemKind kind, const TextureDesc& d, Allocation& out) {
     auto t = std::make_unique<VkTex>();
-    if (!makeTexture(d, VK_NULL_HANDLE, 0, *t)) return false;
+    if (!makeTexture(d, VK_NULL_HANDLE, 0, *t, kind == MemKind::Product)) return false;
     out.id = ++nextId;
     out.texture = reinterpret_cast<uint64_t>(t.get());
     out.buffer = reinterpret_cast<uint64_t>(t->image);
