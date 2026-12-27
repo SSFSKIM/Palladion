@@ -502,7 +502,7 @@ TEST(SceneLayers, OneNarrowBlurIsWorthKeepingAndAWideOneIsNot) {
   for (const double sigma : {.004, .3}) {
     Package s;
     Spans span{s, {}};
-    const auto world = s.group(), shape = sheet(s, world);
+    const auto world = s.group(), shape = sheet(s, world, 0, 1.5);
     s.pkg->composition->nodes[shape]->part = S::Part::Source;
     s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
     s.whole_picture(world, s.soft_picture(shape, {sigma, sigma}));

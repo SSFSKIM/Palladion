@@ -300,6 +300,16 @@ The daemon again, after the limit counts what parts can take and parts have that
 
 No film was refused, and each gave one file in all its runs with the same setting. The daemon held at most 15.8 GiB for 13.4. The clock fell to 885 MHz of 2040 for most of it, so these seconds compare with each other and not with the table above. So `master-4k` keeps layers.
 
+**Two 4K films at once on one L4** (2026-12-26, the same code, seconds until both are done, layers off and on):
+
+| | one daemon, off | on | two daemons, off | on |
+|---|---|---|---|---|
+| `pan24` with `push20` | 27.1 | 17.7 | 25.2 | 15.2 |
+| `painted` with `orbits` | 16.8 | 14.2 | 17.0 | 13.8 |
+| `push20` with `hub_gear` | 99.0 | 96.6 | 92.1 | 94.3 |
+
+None was refused, and each gave the same file in any company. They took at most 22.2 GB of the card.
+
 ## What is worth keeping (2026-12-25)
 
 A layer pays where drawing it takes more than reading it, and that depends on its paints, not on how many shapes it has. 216 forms in twelve layers that pan, each time with another paint, 1080p on an L4, layers off and on:
