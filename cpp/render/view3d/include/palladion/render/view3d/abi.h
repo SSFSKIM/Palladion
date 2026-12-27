@@ -152,7 +152,7 @@ struct ImageHead {
 // have no room for.
 inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadCuts = 2, kHeadScale = 32, kHeadStride = 8, kHeadLater = 16;
 inline constexpr std::uint32_t kHeadLayers = 1u << 31;  // SurfaceLayers come after the lines
-inline constexpr std::uint32_t kHeadMarks = 64;         // and last a MarkList, then for each mark a CutterPlace, a MarkLook, a MarkShape and its image
+inline constexpr std::uint32_t kHeadMarks = 64;         // and last a MarkList, then for each mark a CutterPlace, a MarkLook, a MarkShape and its image, and a MarkTree of many
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;
@@ -179,8 +179,19 @@ struct CutterPlace {
 struct MarkList {
   std::uint32_t count, sheet;
   float glass;
-  std::uint32_t pad[9];
+  std::uint32_t tree, pad[8];
 };
+// Which of many marks may reach a place (shaders/view3d/mark_tree.slang).
+struct MarkTree {
+  std::uint32_t always, own, scene;
+  float spread_own, spread_scene;
+  std::uint32_t pad[7];
+};
+struct MarkNode {
+  float lo[3];
+  std::uint32_t steps, boxes[12], child[8];
+};
+static_assert(sizeof(MarkTree) == 48 && sizeof(MarkNode) == 96);
 // What is painted onto a surface (shaders/view3d/marks.slang).
 inline constexpr std::uint32_t kMarkColours = 1, kMarkMetals = 2, kMarkRoughens = 4, kMarkGlows = 8, kMarkCoats = 16, kMarkSheer = 32, kMarkMultiplies = 64,
                                kMarkShades = 128, kMarkPictured = 256, kMarkFromScene = 512, kMarkFront = 1024, kMarkBack = 2048, kMarkCoatRoughens = 4096;
@@ -209,7 +220,7 @@ struct RayCuts {
   std::uint32_t next;  // what is left of the surface takes this: a draw's word without cutters
   std::uint32_t marks, first;  // so many RayMarks, from so many bytes behind this on
   float pane;
-  std::uint32_t pad[3];
+  std::uint32_t tree, pad[2];  // a MarkTree of theirs, so many bytes behind this
   CutterPlace places[4];
 };
 static_assert(sizeof(RayCuts) == 240);

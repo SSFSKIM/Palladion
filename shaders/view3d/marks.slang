@@ -5,13 +5,15 @@
 #include "cutter.slang"
 #include "surface_image.slang"
 #include "mark_cover.slang"
+#include "mark_tree.slang"
 // view3d/abi.h's: after a draw's cutters a MarkList, then for each mark, the lowest first, the way to it (CutterPlace), a MarkLook, a
-// MarkShape and its image.
+// MarkShape and its image; and where they are many a MarkTree.
 struct MarkList {
     uint count;
     uint sheet;   // its two sides are told apart
     float glass;  // of a draw that lets light through for good: 1 over how opaque it is by what fades its marks too; else 0
-    uint pad[9];
+    uint tree;    // so many entries behind this; 0: all are asked, one after another
+    uint pad[8];
 };
 struct MarkLook {
     float3 color;      // as it is stated
@@ -52,50 +54,59 @@ PER_PIXEL float2 laidOver(float2 x, float share, float v) { return float2(x.x * 
 struct MarkSpot {
     float3 at, normal, x, y;
 };
+// One more over what they are already.
+PER_PIXEL void layMark(inout Marked o, MarkList* list, uint k, MarkSpot own, MarkSpot scene, bool front) {
+    CutterPlace* entry = (CutterPlace*)(list + 1) + 4u * k;
+    const MarkLook look = *(MarkLook*)(entry + 1);
+    MarkSpot s = own;
+    if ((look.bits & kMarkFromScene) != 0u) s = scene;
+    const CutterPlace to = entry[0];
+    const float3 q = to.into(s.at), dx = to.way(s.x), dy = to.way(s.y);
+    const MarkShape shape = *(MarkShape*)(entry + 2);
+    float share = markWithin(shape, q, dx, dy) * look.opacity;
+    if (share <= 0.0) return;
+    const float leans = markLeans(to, s.normal);
+    if (list->sheet != 0u && (look.bits & ((leans > 0.0) == front ? kMarkFront : kMarkBack)) == 0u) return;
+    share *= markFacing(shape, list->sheet != 0u ? abs(leans) : leans);
+    float3 c = look.color;
+    if ((look.bits & kMarkPictured) != 0u && share > 0.0) {
+        const float4 of = markPicture(*(SurfaceImage*)(entry + 3), shape, q, dx, dy);
+        c *= of.rgb, share *= of.a;
+    }
+    if (share <= 0.0) return;
+    o.any = true;
+    if ((look.bits & kMarkShades) != 0u) {
+        o.shade *= 1.0 - share + toLight(c) * share, o.shadeShown *= 1.0 - share + c * share;
+        return;
+    }
+    if ((look.bits & (kMarkSheer | kMarkMultiplies)) == 0u) {
+        const float seen = share + (1.0 - share) * o.covers;
+        share /= seen, o.covers = seen;
+    }
+    const float left = 1.0 - share;
+    if ((look.bits & kMarkColours) != 0u) {
+        if ((look.bits & kMarkMultiplies) != 0u) o.times *= left + c * share, o.plus *= left + c * share;
+        else o.times *= left, o.plus = o.plus * left + c * share, o.clear *= left;
+    }
+    if ((look.bits & kMarkMetals) != 0u) o.metal = laidOver(o.metal, share, look.metalness);
+    if ((look.bits & kMarkRoughens) != 0u) o.rough = laidOver(o.rough, share, look.roughness);
+    if ((look.bits & kMarkCoats) != 0u) o.coat = laidOver(o.coat, share, look.coat);
+    if ((look.bits & kMarkCoatRoughens) != 0u) o.coatRough = laidOver(o.coatRough, share, look.coatRoughness);
+    if ((look.bits & kMarkGlows) != 0u) o.glowTimes *= left, o.glow = o.glow * left + look.emission * share;
+    if ((look.bits & (kMarkSheer | kMarkMultiplies)) == 0u) o.bare *= left;
+}
 PER_PIXEL Marked marksAt(MarkList* list, MarkSpot own, MarkSpot scene, bool front, float pane) {
     Marked o = unmarked();
     o.covers = pane;
-    CutterPlace* entry = (CutterPlace*)(list + 1);
-    for (uint k = 0u; k < list->count; ++k, entry = entry + 4u) {
-        const MarkLook look = *(MarkLook*)(entry + 1);
-        MarkSpot s = own;
-        if ((look.bits & kMarkFromScene) != 0u) s = scene;
-        const CutterPlace to = entry[0];
-        const float3 q = to.into(s.at), dx = to.way(s.x), dy = to.way(s.y);
-        const MarkShape shape = *(MarkShape*)(entry + 2);
-        float share = markWithin(shape, q, dx, dy) * look.opacity;
-        if (share <= 0.0) continue;
-        const float leans = markLeans(to, s.normal);
-        if (list->sheet != 0u && (look.bits & ((leans > 0.0) == front ? kMarkFront : kMarkBack)) == 0u) continue;
-        share *= markFacing(shape, list->sheet != 0u ? abs(leans) : leans);
-        float3 c = look.color;
-        if ((look.bits & kMarkPictured) != 0u && share > 0.0) {
-            const float4 of = markPicture(*(SurfaceImage*)(entry + 3), shape, q, dx, dy);
-            c *= of.rgb, share *= of.a;
-        }
-        if (share <= 0.0) continue;
-        o.any = true;
-        if ((look.bits & kMarkShades) != 0u) {
-            o.shade *= 1.0 - share + toLight(c) * share, o.shadeShown *= 1.0 - share + c * share;
-            continue;
-        }
-        if ((look.bits & (kMarkSheer | kMarkMultiplies)) == 0u) {
-            const float seen = share + (1.0 - share) * o.covers;
-            share /= seen, o.covers = seen;
-        }
-        const float left = 1.0 - share;
-        if ((look.bits & kMarkColours) != 0u) {
-            if ((look.bits & kMarkMultiplies) != 0u) o.times *= left + c * share, o.plus *= left + c * share;
-            else o.times *= left, o.plus = o.plus * left + c * share, o.clear *= left;
-        }
-        if ((look.bits & kMarkMetals) != 0u) o.metal = laidOver(o.metal, share, look.metalness);
-        if ((look.bits & kMarkRoughens) != 0u) o.rough = laidOver(o.rough, share, look.roughness);
-        if ((look.bits & kMarkCoats) != 0u) o.coat = laidOver(o.coat, share, look.coat);
-        if ((look.bits & kMarkCoatRoughens) != 0u) o.coatRough = laidOver(o.coatRough, share, look.coatRoughness);
-        if ((look.bits & kMarkGlows) != 0u) o.glowTimes *= left, o.glow = o.glow * left + look.emission * share;
-        if ((look.bits & (kMarkSheer | kMarkMultiplies)) == 0u) o.bare *= left;
+    const uint count = list->count, tree = list->tree;
+    const float reachOwn = 0.5 * (length(own.x) + length(own.y)), reachScene = 0.5 * (length(scene.x) + length(scene.y));
+    uint from = 0u;
+    while (true) {
+        const NearMarks here = marksNear(tree != 0u ? (MarkTree*)(list + tree) : nullptr, count, from, own.at, reachOwn, scene.at, reachScene);
+        for (uint k = 0u; k < here.count; ++k) layMark(o, list, here.at[k], own, scene, front);
+        if (!here.more) return o;
+        from = here.at[kNearMarks - 1u] + 1u;
     }
-    return o;
 }
 // What of them lies, lit as paint is, on a surface that gives a picture of its own and takes no light (lit.slang, see_through.slang): so much
 // of what is seen, of this base colour, as stated, this metalness and this roughness. What they give off comes on top of it all.
