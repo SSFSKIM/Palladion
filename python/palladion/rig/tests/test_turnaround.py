@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -71,14 +72,15 @@ def test_it_is_told_once_and_every_view_does_it() -> None:
 
 
 @pytest.mark.parametrize("made", [view, lambda yaw: P.Head(view(yaw), mirrored=False)], ids=["a face", "a head"])
-@pytest.mark.parametrize("yaw", [0, .6, -.75, 1.57])
+@pytest.mark.parametrize("yaw", [0, .4, -.4, 1.57])
 def test_a_turn_counts_from_the_front_however_it_is_drawn(yaw, made) -> None:
     f, names = made(yaw), ("mouth", "chin", *(["left eye", "right eye"] if abs(yaw) < 1 else []))
     drawn = spots(f, *names)
     assert f.get_pose()["face", ("number", "turn")] == pytest.approx(yaw)
     assert np.allclose(spots(f.set(turn=yaw, nod=0), *names), drawn, atol=1e-6)
-    f.set(turn=.3)
-    assert np.allclose(spots(f, *names), spots(view(yaw).set(turn=.3), *names), atol=.02) and spots(f, "mouth")[0, 0] > (.1 if abs(yaw) < 1 else -9)
+    to = .1 if abs(yaw) < 1 else 1.3
+    f.set(turn=to)
+    assert np.allclose(spots(f, *names), spots(view(yaw).set(turn=to), *names), atol=.02) and spots(f, "mouth")[0, 0] > .03
     if abs(yaw) < 1:
         assert np.allclose(spots(f.set(turn=0), "mouth", "chin")[:, 0], 0, atol=.03)
     f.set_pose(f.rest)
@@ -87,14 +89,18 @@ def test_a_turn_counts_from_the_front_however_it_is_drawn(yaw, made) -> None:
 
 @pytest.mark.parametrize("made", [lambda: view(.75), lambda: view(-.75), lambda: view(0), lambda: P.Head(view(.75)), lambda: P.Head(view(0), view(.75), mirrored=False)])
 def test_a_gaze_takes_a_head_no_farther_than_it_shows_both_its_eyes(made) -> None:
-    """A turn that somebody says goes on; one that sees a side goes to that."""
+    """A turn that somebody says goes on as far as its drawings hold; one that sees a side goes to that."""
     for way in (1, -1):
         f = made()
         f.look_at((40 * way, 0, 0), head=1)
         turned = now([f._decide().turn.yaw], "turn")[0]
         assert abs(turned) <= .95 and turned * way > -.35
         assert np.abs(spots(f, "left eye", "right eye", "mouth")[:, 0]).max() < .95
-        assert abs(now([f.set(turn=1.3 * way)._decide().turn.yaw], "turn")[0]) == pytest.approx(1.3)
+        said = min(1.3, max(way * v for v in f._goes_to()[0]))
+        with warnings.catch_warnings(record=True) as told:
+            warnings.simplefilter("always")
+            f.set(turn=1.3 * way)
+        assert now([f._decide().turn.yaw], "turn")[0] * way == pytest.approx(said) and said >= way * turned - 1e-6 and len(told) == (said < 1.3)
     h = P.Head(view(0), view(.75), view(1.57)).look_at((400, 0, 0), head=1)
     assert now([h._decide().turn.yaw], "turn")[0] > 1.5
 

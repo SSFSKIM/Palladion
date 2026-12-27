@@ -121,7 +121,7 @@ def test_what_a_view_from_the_side_does_not_show_is_gone_where_it_comes(changed)
         near = [p[np.abs(p).max(1) < 2.5] for v in (a, b) for p in [outline(v._skin._clip)]]  # the lips' end of the opening
         assert apart(*near) < .06, at
         there = next(n for k, n in enumerate(a._as.beside) if a._as.next(k).face is b)
-        far = next(side for side in ("left", "right") if there.called(f"{side} eye") not in b._shows)
+        far = next(side for side in ("left", "right") if there.called(f"{side} eye") not in b._in_sight)
         for part in ("eye white", "eye iris", "brow"):
             p = outline(a[f"{far} {part}"])
             assert np.linalg.svd(p - p.mean(0))[1][1] < 1e-6, (at, part)  # a line, with nothing in it
