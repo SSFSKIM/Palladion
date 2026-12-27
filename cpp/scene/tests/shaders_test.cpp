@@ -451,6 +451,60 @@ TEST(SceneShaders, ASurfaceInALayerHasItsMaterialAtTheLayersTime) {
   EXPECT_NE(call(2, first)->hash, call(7, first)->hash) << "the grid's samples, before the value changes";
 }
 
+TEST(SceneShaders, ADelayedSurfaceAndItsTextureShareTheOpeningButOnlyThePaintAges) {
+  Package s(10, 1);
+  Spans span{s, {}};
+  const auto surface = s.mesh(0);
+  const auto t = s.b.time();
+  auto& nodes = s.pkg->composition->nodes;
+  nodes[surface]->own_time = std::make_unique<S::ExprRefT>();
+  nodes[surface]->own_time->outputs = {(t - .2).id};
+
+  // As on the SDK wire, the hold is grouped at the root, not under the surface whose time both shaders take.
+  const auto numbers = s.group();
+  nodes[numbers]->at_opening = true;
+  const auto opening = tracker(s, numbers);
+  const auto zero = s.b.constant(0.).id;
+  s.base(opening, P::Value, expr({t.id, zero}));
+  const auto held = read(s, opening, C::Property, 0, P::Value);
+  const auto past = s.shader(At::DataTexel, "Past", "past");
+  const auto paint = s.shader(At::SurfaceMaterial, "Paint", "paint");
+  for (const auto shader : {past, paint}) {
+    const auto clock = s.shader_value(shader, "clock", {0, 0, 0});
+    nodes[clock]->properties.clear();
+    s.base(clock, P::ShaderElement, expr({held.id, t.id, (t - held).id, zero}));
+  }
+  s.shader_texture(paint, "past", {}, past);
+  nodes[surface]->kind.AsSurface()->shader = paint;
+  s.camera();
+  span.finish(12);
+  const auto made = eval::test::build(s, [&](ir::PackageBuild& pb) {
+    const auto clock = shader_field("clock", T::Float, 3);
+    eval::test::add_shaders(pb, {{"Past", {clock}}, {"Paint", {clock, shader_field("past", T::Texture)}}});
+  });
+  ASSERT_TRUE(made);
+  const auto at = frames(*made, 11, 4);
+  ASSERT_EQ(at.size(), 11u);
+  ASSERT_TRUE(at[10] && at[10]->scene3);
+  const auto calls = material_calls(*at[10]->scene3);
+  ASSERT_EQ(calls.size(), 1u);
+  const auto& call = *calls[0];
+  ASSERT_EQ(call.moments(), 4u);
+  for (std::size_t k = 0; k < 4; ++k) {
+    const auto& v = call.values_at(k);
+    const auto age = (float(k) + .5f) / 40;
+    EXPECT_FLOAT_EQ(number(v.at(0)), .8f);
+    EXPECT_FLOAT_EQ(number(v.at(1)), .8f + age);
+    EXPECT_FLOAT_EQ(number(v.at(2)), age);
+  }
+  const auto& texture = call.textures.at(0).made;
+  ASSERT_TRUE(texture);
+  EXPECT_EQ(texture->moments(), 1u);
+  EXPECT_FLOAT_EQ(number(texture->values.at(0)), .8f);
+  EXPECT_FLOAT_EQ(number(texture->values.at(1)), .8f);
+  EXPECT_FLOAT_EQ(number(texture->values.at(2)), 0.f);
+}
+
 TEST(SceneShaders, AClipIsMetWhereALayerOfItsOwnTimeShowsIt) {
   // Ten frames of three thousand, in a layer that comes 1500 frames late, runs at a third of the pace, or goes round.
   for (const int how : {0, 1, 2}) {

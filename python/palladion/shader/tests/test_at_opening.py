@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+
 import pytest
 
 import palladion as pl
 from palladion import expr as X
+from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.ir import schema_fb as fb
 
-from .test_effects import LOOK, Wire, smear
+from .test_effects import Wire, smear
 
 
 class Held(Wire):
@@ -74,41 +78,36 @@ def test_what_is_so_or_not_is_held_too():
     assert len(Held(s).held()) == 1
 
 
-def test_a_value_of_a_formulas_place_is_refused_where_it_is_written():
+@pytest.mark.parametrize("factor", [1, X.time()])
+def test_a_formula_parameter_is_not_one_number_in_a_frame(factor):
     with pytest.raises(ValueError, match="at_opening.*parameter"):
-        X.trace(lambda u: (pl.at_opening(u * X.time()),), 1)
+        X.trace(lambda u: (pl.at_opening(u * factor),), 1)
 
 
-@pytest.mark.parametrize("of", ["handle", "node"])
-def test_of_a_thing_it_is_taken_in_that_things_time(of):
-    s = pl.Scene(fps=10)
-    late = pl.Square()
-    s.add(late)
-    late.node.own_time = lambda t: t - .2
-    radius = pl.at_opening(X.time(), of=late if of == "handle" else late.node)
-    e = smear(radius=radius)
-    s.camera.add_effects(e)
-    late.add(pl.Circle())  # which keeps it
+@pytest.mark.parametrize("factor", [1, X.time()])
+def test_a_free_loop_index_or_state_cannot_leave_its_body(factor):
+    with pytest.raises(ValueError, match="at_opening.*loop"):
+        X.summation(3, lambda k: pl.at_opening(k * factor))
+    with pytest.raises(ValueError, match="at_opening.*loop"):
+        X.loop(3, 0.0, lambda k, total: pl.at_opening(total * factor))
+
+
+def test_a_completed_sum_can_be_held():
+    s, _ = effect(radius=pl.at_opening(X.summation(3, lambda k: k * X.time())))
     s.wait(1)
-    assert radius.owner.node.parent is late.node
     w = Held(s)
     (one,) = w.held()
-    at = w.nodes[one].Parent()
-    while at and w.nodes[at].OwnTime() is None:
-        at = w.nodes[at].Parent()
-    assert at, "it stands under the group, whose time is its own"
+    assert one in w.read()
+
+
+def test_a_hold_cannot_adopt_an_unshown_drawable():
+    with pytest.raises(TypeError, match="of"):
+        pl.at_opening(X.time(), of=pl.Square())
 
 
 def test_what_would_go_on_changing_unheld_is_refused():
     with pytest.raises(TypeError, match="value"):
         pl.at_opening(pl.ValueTracker(1))
-
-
-def test_of_takes_a_thing_that_has_a_node():
-    with pytest.raises(TypeError, match="of="):
-        pl.at_opening(X.time(), of=3)
-    with pytest.raises(ValueError, match="node of its own"):
-        pl.at_opening(X.time(), of=pl.VGroup(pl.Square()))
 
 
 # -- the sea's foam: which moment is drawn of what folded is chosen as the shutter opens --------------------------------------
@@ -120,25 +119,57 @@ def sea_scene(*more):
     return s, sea
 
 
-def reads_of(e) -> tuple[list, bool]:
-    """The trackers an expression reads, and whether it takes the time itself too."""
-    leaves = list(X.leaves(e))
-    return [n.owner.node for n in leaves if n.op == X.Op.Read], any(n.op == X.Op.Time for n in leaves)
+def output(w, node, component):
+    prop = w.nodes[node].Properties(0)
+    assert prop.ValueType() == fb.Value.ExprRef
+    ref = fb.ExprRef()
+    ref.Init(prop.Value().Bytes, prop.Value().Pos)
+    return w.comp.Expr().Nodes(ref.Outputs(component))
 
 
-def test_the_sea_holds_which_moment_and_not_the_time_since(monkeypatch):
+def inputs(w, expr):
+    """The direct reads and live time in a scalar expression on the wire."""
+    if expr.Op() == X.Op.Read:
+        return {w.comp.Reads(expr.Index()).Node()}
+    if expr.Op() == X.Op.Time:
+        return {"time"}
+    return set().union(*(inputs(w, w.comp.Expr().Nodes(i)) for i in (expr.A(), expr.B(), expr.C()) if i != 2**32 - 1))
+
+
+def check_foam(w):
+    (moment,) = w.held()
+    assert output(w, moment, 0).Op() == X.Op.Floor
+    # The receiver supplies its time to both shaders. The hold must not apply that map a second time.
+    i = moment
+    while i >= 0:
+        assert w.nodes[i].OwnTime() is None
+        i = w.nodes[i].Parent()
+
+    def field(shader, name):
+        return next(i for i, n in enumerate(w.nodes) if n.KindType() == fb.NodeKind.ShaderValue
+                    and w.shader(n.Parent()).TypeName() == shader and (v := w.table(i, fb.ShaderValue)).Field() == name
+                    and v.Element() == 0)
+
+    assert inputs(w, output(w, field(b"Water", b"clock"), 0)) == {moment, "time"}
+    assert moment in inputs(w, output(w, field(b"Before", b"sets"), 1))
+
+
+def test_a_late_sea_shares_one_choice_with_its_texture_even_after_another_play():
     s, sea = sea_scene()
-    seen = []
-    from palladion.water import sea as module
+    sea.node.own_time = lambda t: t - .2
+    s.play(sea.animate(run_time=1).set(wind=12))
+    check_foam(Held(s))
 
-    made = module.ShaderMaterial
-    monkeypatch.setattr(module, "ShaderMaterial", lambda *a, **kw: seen.append(kw["values"]["clock"]) or made(*a, **kw))
-    s.to_wire()
-    (since, every), = seen
-    reads, live = reads_of(since)
-    held, = {id(n): n for n in reads}.values()
-    assert live and held.at_opening
-    assert held.base("value")[0].op == X.Op.Floor
+
+def test_the_engine_accepts_the_wire_when_a_play_brings_the_sea_in(pld_ir, tmp_path):  # noqa: F811
+    s = pl.Scene(fps=10)
+    s.wait(1)
+    s.play(pl.FadeIn(pl.Sea(wind=6, size=(40, 40))), run_time=1)
+    check_foam(Held(s))
+    wire = tmp_path / "sea.wire"
+    s.write_wire(wire)
+    solved = subprocess.run([pld_ir, "solve", wire], check=True, stdout=subprocess.PIPE)
+    assert json.loads(solved.stdout)["frames"] == 20
 
 
 def test_the_sea_is_handed_over_twice_alike_and_leaves_nothing_behind():
@@ -147,7 +178,7 @@ def test_the_sea_is_handed_over_twice_alike_and_leaves_nothing_behind():
     first = s.to_wire()
     assert list(sea.node.children) == before
     assert s.to_wire() == first
-    assert Held(s).held()
+    check_foam(Held(s))
 
 
 def test_each_sea_has_a_moment_of_its_own_and_a_copy_is_not_made_again():
@@ -156,11 +187,3 @@ def test_each_sea_has_a_moment_of_its_own_and_a_copy_is_not_made_again():
     copy = sea.copy()
     assert len(Held(s).held()) == 2 and len(Held(s).held()) == 2
     assert not copy.node.children and not other.node.children
-
-
-def test_a_late_sea_counts_its_moments_in_its_own_time():
-    s, sea = sea_scene()
-    sea.node.own_time = lambda t: t - .2
-    w = Held(s)
-    (one,) = w.held()
-    assert w.nodes[w.nodes[one].Parent()].OwnTime() is not None
