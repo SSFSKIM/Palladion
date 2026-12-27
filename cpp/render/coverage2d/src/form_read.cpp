@@ -119,6 +119,20 @@ struct Reader {
     return sum;
   }
 
+  // From the two of the `count` pictures at `level` that are about as blurred as it asks for.
+  F4 leveled(const SheetRead& at, size_t level, uint32_t count, bool colour) const {
+    const size_t end = level + (count - 1) * LEVEL_WORDS;
+    while (level < end && at.blur >= real(level + LEVEL_WORDS + LEVEL_WIDTH)) level += LEVEL_WORDS;
+    F4 has = sheet_colour(at, level, colour);
+    const float low = real(level + LEVEL_WIDTH);
+    if (level < end && at.blur > low) {
+      const float mix = std::min(1.f, (at.blur - low) * inverse(real(level + LEVEL_WORDS + LEVEL_WIDTH) - low));
+      const F4 next = sheet_colour(at, level + LEVEL_WORDS, colour);
+      for (size_t i = 0; i < 4; ++i) has[i] += mix * (next[i] - has[i]);
+    }
+    return has;
+  }
+
   void sheet(const uint32_t* c, GroundPoint p, float3 v, bool far, Behind& to) const {
     const uint32_t which = c[FLAT_PICTURE];
     const bool colour = which & FLAT_COLOUR;
@@ -131,15 +145,7 @@ struct Reader {
       if (at.taps < 0 && back) to.take(a, a);
       return;
     }
-    size_t level = s + FORM_SHEET_WORDS, end = level + (c[1] - 1) * LEVEL_WORDS;
-    while (level < end && at.blur >= real(level + LEVEL_WORDS + LEVEL_WIDTH)) level += LEVEL_WORDS;
-    F4 has = sheet_colour(at, level, colour);
-    const float low = real(level + LEVEL_WIDTH);
-    if (level < end && at.blur > low) {
-      const float mix = std::min(1.f, (at.blur - low) * inverse(real(level + LEVEL_WORDS + LEVEL_WIDTH) - low));
-      const F4 next = sheet_colour(at, level + LEVEL_WORDS, colour);
-      for (size_t i = 0; i < 4; ++i) has[i] += mix * (next[i] - has[i]);
-    }
+    const F4 has = leveled(at, s + FORM_SHEET_WORDS, c[1], colour);
     if (colour && !back) {
       for (size_t i = 0; i < 3; ++i) to.through[i] *= 1.f - a * (has[3] - edge.w * std::min(has[i], has[3]));
       return;
@@ -202,11 +208,18 @@ struct Reader {
       const bool through = vz > high * 0x1p-12f || v(FLAT_FAR) > 0.f;  // else the way there never comes to it
       if (!(high > 0.f && (through || back > 0.f))) return;
       const float up = std::max(vz, 0.f) * inverse(high), side = across * v(FLAT_FAR);
-      const float t = inverse_root((up * up + side * side) + 0x1p-60f), px = x + t * vx, py = y + t * vy;
+      const float t = inverse_root((up * up + side * side) + 0x1p-60f);
       const float free = far ? 1.f : std::clamp(2.f - 2.f * t, 0.f, 1.f);  // less where the lamp comes down to it
-      const PlacedPicture& picture = pictures[(which & FLAT_AT) / (PICTURE_WORDS / 4)];
-      const float pu = (v(FLAT_TURN) * px + v(FLAT_TURN + 2) * py) + v(FLAT_FROM), pv = (v(FLAT_TURN + 1) * px + v(FLAT_TURN + 3) * py) + v(FLAT_FROM + 1);
-      const std::array<float, 4> has = which & FLAT_COLOUR ? colours_at(picture, pu, pv) : std::array{0.f, 0.f, 0.f, coverage_at(picture, pu, pv)};
+      F4 has;
+      if (which & FLAT_LEVELS) {
+        const SheetRead at = onFlat(p, {vx, vy, vz}, far, t, up, side, v(FLAT_FAR), high, high == over_it ? v(FLAT_STANDS) : 0.f, real(c[0] + LEVEL_WIDTH), turn);
+        has = leveled(at, c[0], c[1], which & FLAT_COLOUR);
+      } else {
+        const PlacedPicture& picture = pictures[(which & FLAT_AT) / (PICTURE_WORDS / 4)];
+        const float px = x + t * vx, py = y + t * vy;
+        const float pu = (v(FLAT_TURN) * px + v(FLAT_TURN + 2) * py) + v(FLAT_FROM), pv = (v(FLAT_TURN + 1) * px + v(FLAT_TURN + 3) * py) + v(FLAT_FROM + 1);
+        has = which & FLAT_COLOUR ? colours_at(picture, pu, pv) : F4{0.f, 0.f, 0.f, coverage_at(picture, pu, pv)};
+      }
       const float shows = has[3];
       const float seen = back + (1.f - 2.f * back) * (through ? shows : 0.f);
       const float over = std::max(std::min(high * per, 1.f), whole);  // from nothing where it touches the place
