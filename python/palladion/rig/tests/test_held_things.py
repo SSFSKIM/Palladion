@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.core.tests.test_order_and_skew import film, pld_ir  # noqa: F401  (fixtures)
 
 from ..reads import now
@@ -216,6 +217,39 @@ def test_moved_in_the_hand_it_goes_as_far_as_it_is_told(by, since, parts, pld_ir
     x = seen(s, tmp_path, pld_ir, "on")[:, 0]
     k = round((.8 + since + (.5 if by == "a play" else 0) + .4) * FPS)
     assert np.allclose(x[k], np.add(LIES, (.1, .2)), atol=2e-3) and np.allclose(x[-1], np.add((-1, 2.9), turn((.1, .2), -.5)), atol=2e-3)
+
+
+@pytest.mark.parametrize("since", [0, .6], ids=["at once", "later"])
+@pytest.mark.parametrize("by", ["a line", "a play"])
+@pytest.mark.parametrize("stood", ["on a tray that a hand holds", "on one that goes by the time", "by the time itself"])
+def test_taken_off_what_moves_it_goes_as_far_as_it_is_told(stood, by, since, pld_ir, tmp_path) -> None:  # noqa: F811
+    """The film alone knows where it lay by itself as the hand took it, and the hand goes on being there whatever the script does with the thing."""
+    s, g, h = P.Scene(fps=FPS), girl(), girl().shift((-2.6, 0, 0))
+    sways = lambda t: 2.6 + .05 * (X.sin(3 * t) if isinstance(t, X.Expr) else math.sin(3 * t))  # noqa: E731
+    held, itself = stood == "on a tray that a hand holds", stood == "by the time itself"
+    tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-1.2, 2.3 if held else sways(P.time()), 0))
+    cup = P.Square(.12, key="cup").move_to((-1, sways(P.time()), 0) if itself else tray.live.get_center() + (.2, .09, 0))
+    s.add(g, h, tray, cup, *(P.Dot(key=k).move_to(x.live.get_center()) for k, x in (("on", cup), ("hand", h[L]))))
+    s.play(P.Act(g, {.5: {R: {"at": tray, "holds": tray}}, 1.0: {R: {"at": (-1.2, 2.6)}}})) if held else s.wait(1)
+    s.play(P.Act(h, {.8: {L: {"at": cup, "holds": cup}}}))
+    if since:
+        s.wait(since)
+    cup.shift((.1, .2, 0)) if by == "a line" else s.play(cup.animate(run_time=.5).shift((.1, .2, 0)))
+    if held:
+        assert np.allclose(at(cup), (-.9, 2.89), atol=1e-3)
+    s.wait(.5)
+    if not itself:  # of which nobody but the film knows where it then is
+        s.play(P.Act(h, {.8: {L: {"at": (-1.4, 2.9)}}}))
+        s.wait(1)
+    x = seen(s, tmp_path, pld_ir, "on", "hand")
+    k, had = round((1.8 + since + (.5 if by == "a play" else 0) + .45) * FPS), round(1.8 * FPS)
+    told = np.array((.1, .2) if by == "a line" and not since else (0, 0))  # is in it by then
+    assert np.allclose(x[k, 1], x[had, 1], atol=5e-3) and np.allclose(x[had, 0] - told, x[had, 1], atol=5e-3)  # the hand is where the thing was, and stays there
+    if itself:
+        assert np.allclose(x[k, 0], (-.9, sways(k / FPS) + .2), atol=2e-3)
+    else:
+        assert np.allclose(x[k, 0] - x[k, 1], (.1, .2), atol=5e-3) and np.allclose(x[-1, 0], (-1.3, 3.1), atol=2e-3) and np.allclose(x[-1, 1], (-1.4, 2.9), atol=5e-3)
+    assert np.sum(np.linalg.norm(np.diff(x[:, 0], axis=0), axis=1) > .12) == (by == "a line")
 
 
 @pytest.mark.parametrize("how", ["a line", "a play"])

@@ -6,6 +6,7 @@ import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.figures import skin, stage, vrm
 from palladion.rig import holding
+from palladion.rig.reads import now
 from palladion.rig.tests.test_figure import values
 
 from .test_figures import small
@@ -92,6 +93,28 @@ def test_what_a_hand_has_tilted_is_turned_and_widened_along_the_scenes_axes(does
     was = M[round(1.8 * FPS)]
     assert abs(was[2, 2] - 1) > .05
     assert np.allclose(M[-1, :3, :3], np.array(along) @ was[:3, :3], atol=2e-3) and np.allclose(M[-1, :3, 3], was[:3, 3], atol=2e-3)
+
+
+@pytest.mark.parametrize("by", ["a line", "a play"])
+def test_taken_off_what_a_hand_holds_it_goes_as_far_as_it_is_told(by, file, pld_ir, tmp_path):  # noqa: F811
+    """The hand that has it stays where it took it."""
+    s, waiter, guest = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0).shift((.1, -.75, 0)).rotate(np.pi, axis=P.OUT)
+    tray = P.Box(.2, .14, .01, key="tray").move_to((.1, -.38, 1.0))
+    mug = P.Cylinder(radius=.02, height=.08, key="mug").move_to(tray.live.get_center() + (-.05, 0, .045))
+    s.add(waiter, guest, tray, mug)
+    s.play(P.Act(waiter, {.8: {L: {"at": tray, "holds": tray}}, 1.4: {L: {"at": (.1, -.4, 1.1)}}}))
+    s.play(P.Act(guest, {.8: {R: {"at": mug, "holds": mug}}}))
+    s.wait(.5)
+    mug.shift((.01, -.02, .06)) if by == "a line" else s.play(mug.animate(run_time=.5).shift((.01, -.02, .06)))
+    where = lambda: now(tuple(mug.get_center()), "a place")  # noqa: E731
+    there = where()
+    s.wait(.5)
+    s.play(P.Act(guest, {.8: {R: {"at": (-.15, -.4, 1.2)}}}))
+    s.wait(.5)
+    last, at = where(), _frames(values(s, tmp_path, pld_ir), "mug")[:, :3, 3]
+    k = round((2.7 + (.5 if by == "a play" else 0) + .45) * FPS)
+    assert np.allclose(there, (.06, -.42, 1.205), atol=1e-3) and np.allclose(at[k], there, atol=1e-3)
+    assert np.allclose(at[-1], last, atol=1e-3) and abs(last[2] - 1.26) < 1e-3 and abs(np.linalg.norm(last - (-.15, -.4, 1.2)) - np.linalg.norm((.01, -.02, .06))) < 1e-3
 
 
 def test_a_hand_takes_a_flat_picture(file):
