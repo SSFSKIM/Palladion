@@ -922,6 +922,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (!roots.samples && registry_->kind(view3d::kLit) && description->scene3 && (roots.lens || shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies || (apple && view3d::asks_air(*description)))) {
     roots.lit = true;
     if (roots.lens) roots.behind = view3d::lens_apart(*description->view, settings.output_height);
+    if (const char* v = std::getenv("PLD_BEHIND"); v && two) roots.behind = std::strtof(v, nullptr);  // trial
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
       choice.bytes = mesh_bytes;
