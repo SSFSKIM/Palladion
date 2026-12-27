@@ -372,7 +372,8 @@ class Gatherer {
         to.put(where), to.put(std::uint8_t(u)), to.put(std::uint8_t(v)), to.put(set);
         const Picture& image = *picture;
         to.put(held_[&image].of([&](Bytes& h) {
-          const auto& [width, height, texels] = image;
+          const auto& [width, height, texels, mean] = image;  // the last is of the others
+          static_cast<void>(mean);
           h.put(width), h.put(height), h.all(texels);
         }));
       }
