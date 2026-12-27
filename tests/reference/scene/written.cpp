@@ -577,7 +577,7 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
     }
   } gone{name};
   const fs::path& where = gone.where;
-  for (const File& f : files) {
+  for (const File& f : texts) {
     const fs::path path = fs::path(f.path).lexically_normal();
     if (path.is_absolute() || path.empty() || *path.begin() == "..") throw std::runtime_error("a shader's file outside its own: " + f.path);
     write(where / "of" / path, f.text);
