@@ -105,7 +105,8 @@ struct MirrorFrame {
     float little;      // what mirrors less than this share of an even light asks nothing, and from two and a half times that on in full
     float widely;      // as `leans`, for what a thing sends that is no mirror itself
     float blends;      // csMix takes a neighbour that mirrors another way by so much of the lobe
-    uint2 spare;
+    uint deep;         // how often what comes to a thing met is followed among what stands about it
+    uint open;         // what all of the sky and the fill reaches asks nothing: nothing stands in the way of any of its lobe
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -323,6 +324,7 @@ Asking askingOf(uint2 p, Surface f) {
     sides(v, way, f.depth, f.flat, o.across, o.down);
     o.at = s.position + lifted(way, f.flat, rayBegins(v, s.position, f.depth, o.across, o.down, f.lift, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing])));
     if (f.samples != 15u) o.across = o.down = 0.0;
+    if (g.frame->open != 0u && round.opens.a.x >= .997 * kAllOpen && round.part.w >= .997) o.weight = 0.0;
     return o;
 }
 
@@ -634,7 +636,12 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
     for (uint k = step; k < 4u && met.far < g.frame->reach; ++k) {
         const Met next = metAt(met, at, along, met.far * .3);
         const float3 of = min(next.s.diffuse + next.s.f0, 1.0);
-        const float left = 1.0 - past, stays = left * max(of.r, max(of.g, of.b));
+        const float left = 1.0 - past;
+        if (k >= g.frame->deep) {  // no further: it sends what things there do
+            comes += sends * left * (next.s.emitted * thrown(met.draw, 1.0) + of * facing);
+            break;
+        }
+        const float stays = left * max(of.r, max(of.g, of.b));
         // Of itself, and by its lamps: what is measured says that of what stands further off alone.
         if (left > 0.0) comes += sends * left * (next.s.emitted * thrown(met.draw, 1.0) + lampsBy(next, met.draw, moment, u));
         if (u.next().x >= stays) break;
