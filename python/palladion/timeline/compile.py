@@ -859,10 +859,13 @@ class Compiler(PresenceMixin):
         light.stand(self)
 
     def _flows(self) -> None:
-        """How far what flows along a line has gone, once every clip is written (`flow/settle.py`)."""
+        """How far what flows along a line has gone, and from when sparks fly, once every clip is written (`flow/settle.py`,
+        `three_d/sparks.py`)."""
         from palladion.flow.settle import settle
+        from palladion.three_d import sparks
 
         settle(self)
+        sparks.settle(self)
 
     def _root_children(self) -> tuple[list, set]:
         """`(children, flattened)`: the root children in order, and the ids of the root and

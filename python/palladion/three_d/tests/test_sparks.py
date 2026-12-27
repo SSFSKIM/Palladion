@@ -1,0 +1,349 @@
+"""Sparks: a table of formulas, so what it says is worked out here for every row at a time and held against the motion that the
+words ask for, stepped by hand."""
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion import expr as X
+from palladion.animation.tests import golden
+from palladion.animation.tests.conftest import pld_ir  # noqa: F401
+from palladion.core import Lines, Table
+from palladion.expr import Op
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.layout.ink import _Over
+from palladion.theme.colors import srgb_to_linear
+from palladion.timeline import moments
+
+G = 9.81
+
+
+class Now(_Over):
+    """The rows of a table at a time, or each at a time of its own."""
+
+    def __init__(self, table, columns, t, rows):
+        super().__init__([rows, rows], {})
+        self.table, self.columns, self.t = table, columns, t
+
+    def value(self, e, frame):
+        if e.op == Op.Time:
+            return self.t
+        if e.op == Op.Random:
+            at = np.broadcast_arrays(*(np.asarray(self.value(a, frame), float) for a in e.args))
+            return np.array([X._random(e.index, of) for of in zip(*map(np.ravel, at))]).reshape(at[0].shape)
+        if e.op == X.AT:
+            return Now(self.table, self.columns, np.maximum(self.value(e.args[1], frame), 0.0), self.params[0]).value(e.args[0], frame)
+        if e.op == Op.Column:
+            assert e.owner.table is self.table
+            return column(self, e.owner.column)[..., e.owner.component]
+        return super().value(e, frame)
+
+
+def column(now: Now, k: int) -> np.ndarray:
+    c, got = now.columns[k], now.__dict__.setdefault("got", {})
+    if k not in got:
+        rows = now.params[0]
+        got[k] = c.values[rows.astype(int)] if c.values is not None else np.stack(
+            [np.broadcast_to(np.asarray(now.value(e, None), float), rows.shape) for e in c.formula], -1)
+    return got[k]
+
+
+def look(sparks, t, columns=None) -> dict:
+    """What its table says of every row at the time `t`, or of each at one of its own, by the columns' names."""
+    table = sparks.node.table
+    now = Now(table, columns or table.columns, t, np.arange(table.rows, dtype=float))
+    with np.errstate(all="ignore"):
+        got = {c.name: column(now, k) for k, c in enumerate(now.columns)}
+    age, turns, life, big = got["born"].T
+    bit = got["bit"][:, 0] > 0 if "bit" in got else np.zeros(table.rows, bool)
+    there = got["shown"][:, 0] > 0
+    return {**got, "age": age, "turns": turns, "life": life, "big": big, "there": there & ~bit, "bits": there & bit, "every": ~bit}
+
+
+def stepped(at, v, k, seconds, falls=1.0, n=4000) -> np.ndarray:
+    """Where what is thrown so stands after so long, by small steps: slowed by the share `k` of its speed a second."""
+    p, v, dt = np.array(at, float) * np.ones(3), np.array(v, float), np.asarray(seconds)[:, None] / n
+    p = np.broadcast_to(p, v.shape).copy()
+    pull = np.array([0.0, 0.0, -G * falls])
+    for _ in range(n):
+        half = v + (pull - k[:, None] * v) * dt / 2
+        p, v = p + half * dt, v + (pull - k[:, None] * half) * dt
+    return p
+
+
+# -- the way of one ------------------------------------------------------------------------------------------------------------
+def test_each_flies_as_a_thing_that_falls_and_that_the_air_slows():
+    got = look(P.Sparks((1, 2, 3), P.RIGHT, falls=.5, rate=200), 4.0)
+    there = got["there"]
+    assert there.sum() > 20
+    v, k = got["thrown"][there, :3], got["thrown"][there, 3]
+    assert np.allclose(got["place"][there], stepped((1, 2, 3), v, k, got["age"][there], falls=.5), atol=1e-4)
+    free = look(P.Sparks((0, 0, 0), P.RIGHT, falls=0, air=0, rate=200), 4.0)
+    there = free["there"]
+    assert np.allclose(free["place"][there], free["thrown"][there, :3] * free["age"][there, None], rtol=.02, atol=1e-3), "straight on"
+
+
+def test_most_of_them_stay_within_the_spread_and_to_all_sides_is_even():
+    v = look(P.Sparks(direction=(1, 1, 0), spread=20 * P.DEGREES, rate=3000, bursts=0), 0.0)["thrown"][:, :3]
+    aside = np.degrees(np.arccos(v @ (1, 1, 0) / np.linalg.norm(v, axis=1) / math.sqrt(2)))
+    assert .92 < (aside < 20).mean() < .98 and np.median(aside) < 12 and aside.max() < 45
+    v = look(P.Sparks(spread=P.PI, rate=3000, bursts=0), 0.0)["thrown"][:, :3]
+    v /= np.linalg.norm(v, axis=1)[:, None]
+    assert np.abs(v.mean(0)).max() < .04 and np.allclose((v * v).mean(0), 1 / 3, atol=.02)
+    assert np.allclose(look(P.Sparks(direction=P.LEFT, spread=0), 0.0)["thrown"][:, 1:3], 0, atol=1e-12)
+
+
+def test_many_are_small_and_soon_out_and_few_are_large_and_go_far():
+    got = look(P.Sparks(rate=3000, speed=(2, 9), lasts=(.1, 1.2), size=(.001, .004), bursts=0), 0.0)
+    v, k, width = np.linalg.norm(got["thrown"][:, :3], axis=1), got["thrown"][:, 3], got["width"][:, 0]
+    assert 2 <= v.min() < v.max() <= 9 and .1 <= got["life"].min() and got["life"].max() <= 1.2 and .0006 < width.min() and width.max() <= .004
+    far = v * (1 - np.exp(-k * got["life"])) / k
+    assert np.median(got["life"]) < .35 and np.median(far) < 1.5 and far.max() > 4 and (far > 3).mean() < .1
+    assert np.corrcoef(got["big"], far)[0, 1] > .8
+
+
+def test_they_bounce_on_the_floor_with_less_speed_and_never_go_through_it():
+    s = P.Sparks((0, 0, 1), P.RIGHT, floor=.2, rate=600, lasts=(.8, 1.4), bursts=0)
+    one = look(s, 3.0)
+    there = one["there"] & (one["first bounce"][:, 0] < one["life"] - .05)
+    assert there.sum() > 100
+    born, hits, e = 3.0 - one["age"], one["first bounce"][:, 0], 1e-4
+
+    def at(age) -> np.ndarray:
+        return look(s, born + age)["place"]
+
+    assert np.allclose(at(hits)[there, 2], .2, atol=1e-3)
+    before, after = (at(hits - e) - at(hits - 2 * e)) / e, (at(hits + 2 * e) - at(hits + e)) / e
+    had, has = ((v[there] ** 2).sum(1) for v in (before, after))
+    assert (before[there, 2] < 0).all() and (after[there, 2] > 0).all()
+    assert (has < .85 * had).all() and .1 < np.median(has / had) < .5, "it loses more than half of its energy, as a rule"
+    turned = np.degrees(np.arctan2(after[there, 1], after[there, 0]) - np.arctan2(before[there, 1], before[there, 0]))
+    assert np.percentile(np.abs(turned), 80) > 5, "and scatters"
+    for age in np.linspace(0, 1.4, 15):
+        assert at(np.minimum(age, one["life"]))[:, 2].min() >= .2 - 1e-9
+    again = one["second bounce"][:, 0]
+    assert np.allclose(at(hits + again)[there & (again < 5), 2], .2, atol=2e-3)
+
+
+def test_some_burst_into_a_star_of_small_ones_where_they_end():
+    s = P.Sparks((0, 0, 1), P.RIGHT, rate=1000, bursts=.3, floor=.9)
+    table = {c.name: c.values for c in s.node.table.columns}
+    every = table["bit"][:, 0] == 0
+    ends_so = table["bursts"][every, 0] > 0
+    assert .25 < ends_so.mean() < .35 and (~every).sum() == 5 * ends_so.sum()
+    got = look(s, 2.0)
+    bits, since = got["bits"], got["age"] - got["life"]
+    assert bits.sum() > 30 and since[bits].min() >= 0 and since[bits].max() < .1 and got["place"][:, 2].min() >= .9
+    first = look(s, 2.0 - since - 1e-6)  # each just before its spark went out
+    parent = got["spark"][:, 0].astype(int)
+    assert np.allclose(first["place"][parent][bits], look(s, 2.0 - since + 1e-6)["place"][bits], atol=1e-4), "they begin where it ended"
+    away = np.linalg.norm(got["place"] - first["place"][parent], axis=1)[bits]
+    assert .02 < np.percentile(away, 90) < 1
+    assert (got["light"][bits].max(1) > 0).all() and not look(P.Sparks(bursts=0), 1.0)["bits"].any()
+
+
+def test_a_floor_is_a_height_or_the_top_of_a_thing():
+    bench = P.Box(2, 1, .5).move_to((0, 0, .5))
+    assert P.Sparks((0, 0, 1), floor=bench)._floor == pytest.approx(.75)
+    on_it = look(P.Sparks((0, 0, 0), spread=30 * P.DEGREES, floor=0, rate=500), 2.0)
+    assert (on_it["first bounce"][:, 0] > .1).all(), "one struck out of the floor itself flies off"
+
+
+def test_they_are_light_that_goes_from_pale_to_deep_and_out():
+    s = P.Sparks(color="#ffa040", rate=2000, bursts=0)
+    got = look(s, 1.0)
+    x, light = (got["age"] / got["life"])[got["there"]], got["light"][got["there"]]
+    order = np.argsort(x)
+    x, light = x[order], light[order]
+    assert (np.diff(light[:, 0]) <= 1e-9).all() and light[0, 0] > 50 * light[-1, 0]
+    red = light / light[:, :1]
+    assert red[0, 1] > .6 and red[0, 2] > .3 and red[-1, 1] < .25 and red[-1, 2] < .02
+    n = s.node
+    assert isinstance(n, Lines) and n.dots and not n.covers and n.width_in == fb.LineWidth.Space and n.most_smear == 0 and not n.casts_shadows
+    s.set_color("#4080ff")
+    blue = look(s, 1.0)["light"][got["there"]][order]
+    assert np.argmax(blue[-1]) == 2 and blue[0].min() > .3 * blue[0].max()
+
+
+# -- how many, and when ----------------------------------------------------------------------------------------------------------
+def test_so_many_are_born_a_second_and_a_row_is_used_again():
+    s = P.Sparks(rate=300, lasts=(.1, .6), bursts=0)
+    assert s.node.table.rows == math.ceil(300 * .7) + 1
+    born, step = {}, .02
+    out = {}
+    for t in np.arange(0, 4, step):
+        got = look(s, t)
+        there, turns = got["there"], got["turns"]
+        for row in np.flatnonzero(there):
+            born.setdefault((row, turns[row]), t - got["age"][row])
+            before = out.get(row)
+            if before is not None and before[0] != turns[row]:
+                assert t - got["age"][row] - before[1] >= .1 - 1e-6, "the row was empty for longer than a shutter is open"
+            out[row] = turns[row], t - got["age"][row] + got["life"][row]
+    begun = np.array(list(born.values()))
+    assert ((begun >= 1) & (begun < 3)).sum() == pytest.approx(600, abs=6)
+    row = next(r for r, k in born if (r, k + 1) in born)
+    a, b = (look(s, t) for t in (1.0, 1.0 + s.node.table.rows / 300))
+    assert np.allclose(a["age"], b["age"]) and np.allclose(b["turns"] - a["turns"], 1)
+    assert not np.allclose(a["thrown"][row], b["thrown"][row]), "another one"
+
+
+def test_the_same_seed_throws_the_same_sparks():
+    a, b, c = (look(P.Sparks(seed=k, bursts=0), 2.5) for k in (4, 4, 5))
+    assert np.array_equal(a["place"], b["place"]) and np.array_equal(a["light"], b["light"]) and not np.allclose(a["place"], c["place"])
+
+
+def test_when_they_begin_and_end():
+    s = P.Sparks(rate=400, begins=1, ends=1.5, lasts=(.1, .8))
+    assert [look(s, t)["there"].any() for t in (.5, .99, 1.02, 1.5, 1.7, 2.4)] == [False, False, True, True, True, False]
+    got = look(s, 1.7)
+    assert ((1.7 - got["age"])[got["there"]] < 1.5).all()
+    assert look(P.Sparks(), 0.0)["there"].any(), "it goes on already as the scene begins"
+    assert not look(P.Sparks(begins=0), 0.0)["there"].any()
+
+
+def test_a_blow_throws_so_many_at_once():
+    s = P.Sparks(count=120, begins=1, lasts=(.3, .6), bursts=0)
+    assert s.node.table.rows == 120
+    assert [int(look(s, t)["there"].sum()) for t in (.99, 1.02, 1.25, 1.7)] == [0, 120, 120, 0]
+    age = look(s, 1.1)["age"]
+    assert .08 - 1e-9 <= age.min() and age.max() <= .1 + 1e-9
+    slower = look(P.Sparks(count=100, begins=1, ends=1.5), 1.5)["age"]
+    assert slower.max() > .49 and slower.min() < .01
+
+
+def test_a_rate_that_follows_a_value():
+    s = P.Sparks(rate=X.where(X.time() < 2, 600.0, 60.0), most=600, lasts=(.2, .4))
+    many, few = look(s, 1.9)["there"].sum(), look(s, 3.0)["there"].sum()
+    assert .05 < few / many < .2
+    got = look(s, 2.1)
+    born = (2.1 - got["age"])[got["there"]]
+    assert (born < 2).sum() > 3 * (born >= 2).sum(), "those in the air fly on"
+
+
+def test_a_spark_keeps_the_place_and_the_way_it_was_born_with():
+    t = X.time()
+    s = P.Sparks((3 * t, 0, 1), (X.cos(t), X.sin(t), 0), spread=0, falls=0, rate=300)
+    got = look(s, 2.0)
+    there, born = got["there"], 2.0 - got["age"]
+    v, k = got["thrown"][there, :3], got["thrown"][there, 3]
+    way = v / np.linalg.norm(v, axis=1)[:, None]
+    assert np.allclose(way[:, 0], np.cos(born[there]), atol=1e-6) and np.allclose(way[:, 1], np.sin(born[there]), atol=1e-6)
+    gone = (1 - np.exp(-k * got["age"][there])) / k
+    assert np.allclose(got["place"][there], np.c_[3 * born[there], 0 * born[there], 1 + 0 * born[there]] + v * gone[:, None], atol=1e-6)
+
+
+# -- in a scene --------------------------------------------------------------------------------------------------------------------
+def package(scene):
+    return fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir).Composition()
+
+
+def test_a_tool_that_the_script_moves(monkeypatch):
+    kept, settle = {}, moments.settle
+
+    def settled(compiler):
+        settle(compiler)
+        kept.update({id(n): n.columns for n in moments._tree(compiler.core.root) if isinstance(n, Table)})
+
+    monkeypatch.setattr(moments, "settle", settled)
+    s, x, tool = P.Scene(fps=10), P.ValueTracker(0), P.Sphere(radius=.1)
+    by_value = P.Sparks((x.value, 0, 1), rate=300)
+    of_a_thing = P.Sparks(tool, rate=300)
+    s.add(x, tool, by_value, of_a_thing)
+    s.play(x.animate.set_value(4), tool.animate.shift(4 * P.RIGHT), rate_func=P.linear, run_time=2)
+    s.to_wire()
+    for sparks in (by_value, of_a_thing):
+        assert not any(X.holds(e, *X.MOMENTS) for c in kept[id(sparks.node.table)] for e in c.formula or ())
+    got = look(by_value, 1.5, kept[id(by_value.node.table)])
+    there, k = got["there"], got["thrown"][:, 3]
+    gone = (1 - np.exp(-k * got["age"])) / k
+    from_ = (got["place"][:, 0] - got["thrown"][:, 0] * gone)[there]
+    assert there.sum() > 20 and np.allclose(from_, 2 * (1.5 - got["age"][there]), atol=1e-6)
+
+
+def test_what_comes_on_later_begins_then(pld_ir, tmp_path):  # noqa: F811
+    s = P.Scene(fps=10)
+    first, later, blow, said = P.Sparks(), P.Sparks(), P.Sparks(count=20), P.Sparks(begins=1.2)
+    s.add(first)
+    s.wait(1)
+    s.add(P.Group(P.Sphere(), later), blow, said)
+    s.wait(1)
+    film = golden.Evaluated(pld_ir, s, tmp_path)
+
+    def since(sparks) -> list:
+        return [float.fromhex(v) for v in film.node(sparks._gate, 15)["properties"]["value"]]
+
+    assert since(first)[0] > 1e5 and since(later)[0] == pytest.approx(.5) and since(said)[0] == pytest.approx(.3)
+    assert since(blow) == pytest.approx([.5, .48])
+
+
+def test_they_begin_and_end_with_what_the_script_plays():
+    s, ball = P.Scene(fps=10), P.Sphere()
+    s.add(ball)
+    falls = ball.animate(run_time=.5).shift(P.DOWN)
+    s.add(P.Sparks(count=50, begins=falls.end), P.Sparks(rate=P.stops({falls.start: 0, falls.end: 400}), most=400))
+    s.wait(.5)
+    s.play(falls)
+    s.wait(1)
+    s.to_wire()
+    s.to_wire(at=8)
+
+
+def test_no_node_for_a_spark():
+    def count(rate) -> int:
+        s = P.Scene(fps=10)
+        s.add(P.Sparks((0, 0, 1), P.RIGHT, floor=0, rate=rate))
+        s.wait(1)
+        return package(s).NodesLength()
+
+    assert count(3000) == count(30) < 12
+
+
+def test_as_one_object():
+    s, wheel = P.Scene(fps=10), P.Sphere()
+    sparks = P.Sparks((0, 0, 1), P.RIGHT, floor=0, strength=2)
+    group = P.Group(wheel, sparks)
+    assert group.width == pytest.approx(2) and sparks.strength == 2
+    s.add(group)
+    s.play(P.Rotate(group, P.PI / 2), run_time=1)
+    s.play(sparks.animate.set(strength=5), rate_func=P.linear)
+    s.play(sparks.animate.set_color(P.BLUE).set_opacity(.5))
+    s.play(P.FadeOut(sparks))
+    s.to_wire()
+    other = sparks.copy()
+    assert other.node.table is not sparks.node.table and np.array_equal(look(other, 1.0)["place"], look(sparks, 1.0)["place"])
+    copies = P.Scene(fps=10)
+    copies.add(P.Copies(P.Sparks((0, 0, 1)), P.Rows(place=[(0, 0, 0), (3, 0, 0)])))
+    copies.wait(1)
+    copies.to_wire()
+
+
+def test_their_strength_is_animated(pld_ir, tmp_path):  # noqa: F811
+    s = P.Scene(fps=10)
+    sparks = P.Sparks(strength=1, key="sparks")
+    s.add(sparks)
+    s.play(sparks.animate.set(strength=3), rate_func=P.linear)
+    film = golden.Evaluated(pld_ir, s, tmp_path)
+    assert film.prop("sparks", "emission", 5) == pytest.approx([2, 2, 2])
+
+
+@pytest.mark.parametrize("words, says", [
+    (dict(speed=(5, 2)), "speed=.*the smaller first"), (dict(speed=0), "speed="), (dict(lasts=(.1, .2, .3)), "lasts="), (dict(size=-1), "size="),
+    (dict(spread=4), "spread=.*P.PI"), (dict(direction=(0, 0, 0)), "no direction.*spread=P.PI"), (dict(falls=-1), "falls="), (dict(seed=-1), "seed="),
+    (dict(rate=0), "rate="), (dict(rate=P.ValueTracker(3).value), "most="), (dict(rate=300, most=400), "Leave it out"), (dict(rate=300, count=5), "Give one"),
+    (dict(count=0), "count="), (dict(count=2.5), "count="), (dict(rate=1e7), "at once"), (dict(begins="soon"), "begins=.*moment"), (dict(floor="low"), "floor="), (dict(bursts=2), "bursts="),
+    (dict(spread=P.ValueTracker(1).value), "spread=.*rate=, may follow"), (dict(strength=-1), "strength=")], ids=str)
+def test_what_it_cannot_be_is_named(words, says):
+    with pytest.raises(DiagnosticError, match=says):
+        P.Sparks(**words)
+
+
+def test_a_colour_is_what_they_cool_to_and_no_drawing_becomes_of_them():
+    s = P.Sparks(color=P.RED)
+    assert s.get_color() == P.RED and srgb_to_linear(P.RED)[0] > 0
+    with pytest.raises((NotImplementedError, DiagnosticError)):
+        s.set_fill(P.RED, 1)
