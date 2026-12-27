@@ -122,4 +122,4 @@
 #     softer and shadow.
 # 87: a line's own glow: Lines.glow (LineGlow), GlowColor, GlowSize and GlowStrength.
 version = 87
-fingerprint = "5b69ae22878ff72d6cdd90126c86fd7d72c5f606e9b823df93ec3c927c0df7c2"
+fingerprint = "ec10d4b35fbf22446f27d0d248e2f9d9286a8159dab4b4fcefb67e5d790cb37b"

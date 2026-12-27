@@ -150,12 +150,18 @@ TEST(SpaceLines, WhatIsNotDrawnYetIsSaidByName) {
 }
 
 TEST(SpaceLines, WhatIsTheirsIsOnNothingElse) {
-  Threads s;
-  s.base(s.mesh(0), P::MotionBlur, constant({.5}));
-  const std::string text = refusal(s);
-  EXPECT_TRUE(has(text, "PACKAGE_INVALID", "motion_blur")) << text;
+  const std::pair<P, const char*> theirs[] = {{P::MotionBlur, "motion_blur"}, {P::GlowColor, "glow_color"}, {P::GlowSize, "glow_size"}, {P::GlowStrength, "glow_strength"}};
+  for (const auto& [id, name] : theirs) {
+    Threads s;
+    s.base(s.mesh(0), id, constant(id == P::GlowColor ? std::vector<double>{1, 1, 1} : std::vector<double>{.5}));
+    const std::string text = refusal(s);
+    EXPECT_TRUE(has(text, "PACKAGE_INVALID", name)) << text;
+  }
   Threads own;
+  own.of().glow = S::LineGlow::Stated;
   own.base(own.threads, P::MotionBlur, constant({.5}));
+  own.base(own.threads, P::GlowColor, constant({1, .5, 0}));
+  own.base(own.threads, P::GlowSize, constant({.3}));
   own.base(own.threads, P::TrimEnd, constant({.5}));
   EXPECT_TRUE(build(own));
 }
