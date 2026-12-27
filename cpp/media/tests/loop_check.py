@@ -514,6 +514,12 @@ def main() -> int:
         packages["inked"], lengths["inked"] = scene("inked", INKED + RUN, **{"look.slang": LOOK}), 60
         _, _, inked = finished("inked")
         hold(np.abs(inked[-1].astype(int) - inked[-1][0, 0]).max() > 50 and inked[0][0, 0, 1] > 60, "a shader draws a finished video's flat frames")
+        its, _, log = daemon("stills")
+        drawn = all(run("frame", packages["inked"], "--frame", f, "--size", a.size, "--png", scratch / f"still{f}.png", env=its).returncode == 0
+                    for f in (10, 40))
+        brings = [int(n) for n in re.findall(r"the package brings (\d+) pipelines", log.read_text())]
+        run("daemon", "stop", env=its)
+        hold(drawn and len(brings) == 2 and brings[0] > 0 == brings[1], f"a still at another time asks for no pipelines but the first's: {brings}")
         n = 30
         w = (np.arange(n) + 1)[:, None, None, None] / (n + 1)
         for name, after in (("both", shown), ("inked", inked)):
