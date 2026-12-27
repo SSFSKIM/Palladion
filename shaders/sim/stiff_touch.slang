@@ -53,7 +53,6 @@ void stiffFind(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     const Pose pa = G.poses[ia], pb = G.poses[ib];
     const float3 o = of(G.bodies[ia].X) - of(G.bodies[ib].X);
     const float go = pa.go + pb.go + .05 * a.soft;
-    const bool parted = haveParted(ia, ib);
     float3 way;
     for (uint k = l; k < min(a.partN, 65536); k += 64) {
         const Part p = partOf(a, k);
@@ -76,8 +75,7 @@ void stiffFind(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
         if (at >= G.maxHits) continue;
         Touch t;
         t.a = ia, t.b = ib, t.part = k, t.s = s, t.held = -1, t.back = 0, t.was = 0, t.rub = to(0);
-        // Who comes near is found before he touches, so this one was put there; unless he came so far in the last small step of a period.
-        t.over = parted || p.r - best > 1.5 * (pa.fast + pb.fast) * G.dt ? max(p.r - best, 0) : 0;
+        t.over = 0;
         list()[at] = t;
     }
 }
@@ -194,15 +192,18 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     }
 #undef LOOK
     const float r = sa.soft;
-    // Two that were put into each other: no spring, which would throw them apart with all that so many places at once would have
-    // stored. What it does is to a speed: they come no nearer, and part slowly until they only just touch.
-    if (t.over > 0) t.over = max(p.r - far, 0) > kJust * r ? p.r - far : 0;
-    const bool into = t.over > 0;
-    const float d = into ? kJust * r : p.r - far;
-    const float3 own1 = g + turned(db, g), n = rows(pb.r, own1), ca = arm - n * (far + .5 * d), cb = ca + X + u;
+    const float deep = p.r - far;
+    const float3 own1 = g + turned(db, g), n = rows(pb.r, own1), ca = arm - n * (far + .5 * clamp(deep, 0, r)), cb = ca + X + u;
     const float3 wa = of(a.w) + turned(da, of(a.w)), wb = of(b.w) + turned(db, of(b.w));
     const float3 v = of(a.v) + cross(rows(pa.r, wa), ca) - of(b.v) - cross(rows(pb.r, wb), cb);
     const float vn = dot(v, n), h = G.dt;
+    // Two that were put into each other, as the scene begins or as what joined them breaks: no spring, which would throw them apart with
+    // all that so many places at once would have stored. What it does is to a speed: they come no nearer, and part slowly until they only
+    // just touch. It shows by how deep they are as they begin to touch: deeper than they came in a small step.
+    const bool fresh = t.held < 0;
+    const bool into = deep > kJust * r && (t.over > 0 || (fresh && deep > kJust * r + 1.5 * max(-vn, 0) * h));
+    t.over = into ? deep : 0;
+    const float d = into ? kJust * r : deep;
     // One that would be through a wall in a step: shorter ones.
     if (G.most == 0 && -vn * h > .35 * r && d - vn * h > 0) InterlockedMin(G.count[HARD], P.at);
     if (d < -.05 * r) {
@@ -228,13 +229,12 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     if (P.last != 0) InterlockedAdd(G.count[NEAR], 1u);
     // A knock: from when they part it pushes by that part of what it did as they met which leaves the stuff's share of the speed, however
     // many places meet at once and wherever they lie. What lies on something loses all it can, as does what is put down.
-    const bool fresh = t.held < 0;
     if (fresh) {
         const float knocks = saturate((-vn - .05) / .2), e = max(ba.bounce, bb.bounce) * knocks;
         t.held = knocks > 0 && !into ? 0 : 1, t.back = 2 + max(e * e, .004), t.rub = to(0);
     }
     t.held = min(t.held + h / kSettle, 1);
-    const float lies = t.held * t.held, S = max(a.S, Sa) + max(b.S, Sb), w = sqrt(S), tau = fresh ? 0 : 2 * kLoss / (w * (1 + 2 * kLoss * w * h));  // only what is lost knows of the step's length; and how much is right hangs on how stiffly all that touch push, which is known a step later
+    const float lies = t.held * t.held, S = max(a.S, Sa) + max(b.S, Sb), w = sqrt(S), tau = fresh || dbg(4) ? 0 : 2 * kLoss / (w * (1 + 2 * kLoss * w * h));  // only what is lost knows of the step's length; and how much is right hangs on how stiffly all that touch push, which is known a step later
     float f = base * r * kGive * (soft - 1), loses = lies;
     if (t.back >= 2) {  // they turn round once it has taken their speed, which may be within the step
         const float turns = vn < 0 ? -vn / (f * (ya + yb) * h) : 0;
@@ -246,6 +246,7 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     if (into) {  // each does its share of it, by how much of all that touch the two it is, which is known a step later
         const float share = min(fa ? Sa / max(a.S, Sa) : 1, fb ? Sb / max(b.S, Sb) : 1);
         f = fresh ? 0 : max(kPart - vn, 0) / ((ya + yb) * h) * share;
+        if (dbg(2)) f = 0;
     }
     // It rubs: a spring from where it took hold, and past the friction's limit that goes along.
     const float3 vt = v - n * vn;
@@ -255,10 +256,11 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     const float most = sqrt(ba.mu * bb.mu) * f, much = length(drag0);
     float3 drag = drag0;
     if (much > most) drag *= most / much, rub *= most / much;
+    if (dbg(1)) drag = 0, rub = 0;
     t.rub = to(rub);
     // It rolls and turns on the spot less and less.
     float3 twist = 0;
-    const float roll = ba.roll + bb.roll;
+    const float roll = dbg(32) ? 0 : ba.roll + bb.roll;
     if (roll > 0) {
         const float3 rel = rows(pa.r, wa) - rows(pb.r, wb);
         const float l = length(rel);

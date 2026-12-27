@@ -77,7 +77,7 @@ void stiffHold(uint2 id2 : SV_DispatchThreadID) {
     if (a.idle && b.idle) return;
     float Sa, Sb;
     float3 armA, armB;
-    if (borne(q, a, b, Sa, Sb) > q.most && G.trying == 0) {
+    if (borne(q, a, b, Sa, Sb) > q.most && G.trying == 0 && !dbg(16)) {
         G.holds[i] = 1;
         if (a.loose) InterlockedMax(G.stirred[q.a], 1u);
         if (b.loose) InterlockedMax(G.stirred[q.b], 1u);
@@ -85,7 +85,7 @@ void stiffHold(uint2 id2 : SV_DispatchThreadID) {
     }
     if (a.loose) InterlockedAdd(G.sums[13 * q.a + 12], int(min(Sa / kRate, 2.1e9 / max(G.among[q.a], 1))));
     if (b.loose) InterlockedAdd(G.sums[13 * q.b + 12], int(min(Sb / kRate, 2.1e9 / max(G.among[q.b], 1))));
-    const float h = G.dt, w = sqrt(max(a.loose ? G.bodies[q.a].S : 0, Sa) + max(b.loose ? G.bodies[q.b].S : 0, Sb)), tau = 2 * kLoss / (w * (1 + 2 * kLoss * w * h));
+    const float h = G.dt, w = sqrt(max(a.loose ? G.bodies[q.a].S : 0, Sa) + max(b.loose ? G.bodies[q.b].S : 0, Sb)), tau = dbg(8) ? 0 : 2 * kLoss / (w * (1 + 2 * kLoss * w * h));
     const bool rests = a.rests || b.rests;
     bool stirs = false;
     for (uint k = 0; k < q.n; k++) {

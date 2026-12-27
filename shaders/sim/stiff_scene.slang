@@ -23,6 +23,7 @@ uint inRows(uint2 id) { return id.x + 64 * kAcross * id.y; }
 // Whether something went wrong before the small step `at`: the rest of what was sent does nothing then.
 bool halted() { return P.at > min(G.count[HARD], min(G.count[STRAY], G.count[OVER])); }
 
+bool dbg(uint k) { return (G.wake >> 1 & k) != 0; }
 Touch* list() { return P.turn != 0 ? G.hits1 : G.hits0; }
 Touch* last() { return P.turn != 0 ? G.hits0 : G.hits1; }
 

@@ -425,7 +425,7 @@ class StiffSolver final : public StiffPartner {
     measures_.shortest = h_ / periods_ / subs_;
     over_pairs_ = count[kOver] != ~0u && count[kPairs] > most_pairs_ ? count[kPairs] : 0, over_hits_ = count[kOver] != ~0u && count[kHits] > most_hits_ ? count[kHits] : 0;
     swing_ = std::max(swing_, std::bit_cast<float>(count[kSwing]));
-    if (std::getenv("PLD_SIM_SAY")) {
+    if (std::getenv("PLD_SIM_SAY") && at_ >= std::uint32_t(std::atoi(std::getenv("PLD_SIM_SAY")))) {
       std::fprintf(stderr, "SAY at %u level %u swing %.3g deep %.3g near %u hits %u hard %u stray %u done %u\n", at_, course_.level, swing_, std::bit_cast<float>(count[kDeep]), count[kNear], count[kHits], count[kHard], count[kStray], count[kDone]);
       const std::vector<Motion> now = motions();
       const Body* const its = reinterpret_cast<const Body*>(f_.constant.data() + f_.at.body);
@@ -436,6 +436,20 @@ class StiffSolver final : public StiffPartner {
         const Body& b = its[all[k].second];
         std::fprintf(stderr, "   body %u w %.0f mass %.3g gyr2 %.3g %.3g %.3g at %.2f %.2f %.2f\n", all[k].second, std::sqrt(all[k].first), 1 / b.im, b.im / b.ii[0], b.im / b.ii[1], b.im / b.ii[2], now[all[k].second].X[0], now[all[k].second].X[1], now[all[k].second].X[2]);
       }
+      double ke = 0, pz = 0;
+      for (std::uint32_t k = 0; k < n_; ++k)
+        if (its[k].im > 0) {
+          const double v2 = now[k].v[0] * now[k].v[0] + now[k].v[1] * now[k].v[1] + now[k].v[2] * now[k].v[2];
+          ke += .5 / its[k].im * v2, pz += now[k].v[0] / its[k].im;
+          for (int c = 0; c < 3; ++c) if (its[k].ii[c] > 0) ke += .5 / its[k].ii[c] * now[k].w[c] * now[k].w[c];
+        }
+      std::uint32_t broke = 0;
+      if (joints_) {
+        card_->read(o_.holds, 4ull * joints_);
+        const Bytes b = card_->finish();
+        for (std::uint32_t k = 0; k < joints_; ++k) broke += reinterpret_cast<const std::uint32_t*>(b.data())[k] != 0;
+      }
+      std::fprintf(stderr, "   KE %.0f J px %.0f broke %u of %u small %u\n", ke, pz, broke, joints_, periods_ * subs_);
       std::uint32_t quick = 0;
       for (std::uint32_t k = 0; k < n_; ++k)
         if (std::hypot(now[k].v[0], now[k].v[1], now[k].v[2]) > std::hypot(now[quick].v[0], now[quick].v[1], now[quick].v[2])) quick = k;
@@ -735,7 +749,7 @@ class StiffSolver final : public StiffPartner {
     s.jointN = joints_, s.tieN = f_.ties, s.namesN = f_.names, s.holdN = holds_;
     s.roles = p.record + sizeof(Scene), s.led = s.roles + (4ull * n_ + 15) / 16 * 16, s.turns = p.turns;
     s.bodyN = n_, s.tableN = table_, s.maxPairs = most_pairs_, s.maxHits = most_hits_;
-    s.gravity = given_.gravity, s.T = float(h_ / periods_), s.dt = float(h_ / periods_ / subs_), s.straight = at_ < f_.tries ? 0 : float(straight_), s.allow = kAllow, s.most = course_.level >= kFinest, s.wake = wake_, s.trying = at_ < f_.tries;
+    s.gravity = given_.gravity, s.T = float(h_ / periods_), s.dt = float(h_ / periods_ / subs_), s.straight = at_ < f_.tries ? 0 : float(straight_), s.allow = kAllow, s.most = course_.level >= kFinest, s.wake = std::uint32_t(wake_) | (std::getenv("PLD_SIM_DBG") ? std::uint32_t(std::atoi(std::getenv("PLD_SIM_DBG"))) << 1 : 0), s.trying = at_ < f_.tries;
     std::memcpy(to.data(), &s, sizeof s);
     if (roles_.size() == n_) std::memcpy(to.data() + sizeof s, roles_.data(), 4ull * n_);
     else std::memset(to.data() + sizeof s, 0, 4ull * n_);
