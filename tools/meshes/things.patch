@@ -102,7 +102,15 @@
      }
 --- a/tools/things/repaint.py
 +++ b/tools/things/repaint.py
-@@ -30,7 +30,7 @@
+@@ -11,6 +11,7 @@
+ 5. *Light taken out* of every picture (`apart.py`); what is laid on the mesh in the end is colour alone.
+ Reads glb/<name>.glb here and tmp/th/<name>.png, its first picture; writes made/<name>/: texture.png (colour), sure.png, sheet.png, sides, check.png.
+ """
++import os
+ import argparse
+ import contextlib
+ import io
+@@ -30,7 +31,7 @@
  from comfy import ROOT, Comfy, Graph  # noqa: E402
  from glbs import calmed, eyes_of, normals_of, one_piece, read, smoothed  # noqa: E402
  
@@ -111,7 +119,7 @@
  HOLD = "exactly the same position, outline, pose, size and framing: nothing moves, nothing is added"
  SHEET = (
      "The first picture is a sheet with {n} views of one computer model of {what}, turned a little from view to view. Make each view a real photograph of the same single subject, in exactly the same place "
-@@ -109,7 +109,7 @@
+@@ -109,7 +110,7 @@
          back = back.reshape(-1)
          whole = back[F]
          whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
@@ -120,7 +128,16 @@
          self.points, self.faces, self.uv, self.normals = one[back], F, uv, normals_of(one, whole)[back]
          self.texture = texture_of(g, body)
  
-@@ -496,6 +496,9 @@
+@@ -218,7 +219,7 @@
+     def best(self, text, view, models, mask, there, wide, high, prefix, good, seeds, judge=None, keep=0):
+         """The first picture whose outline is the mesh's, or the best of `seeds`."""
+         found = None
+-        for seed in range(1, seeds + 1):
++        for seed in range(int(os.environ.get("SEED", 1)), int(os.environ.get("SEED", 1)) + seeds):
+             g, (a, b) = redrawn(text, view, models, mask, seed, f"repaint/{self.name}-{prefix}", wide, high, keep=keep)
+             files = self.comfy.run(g)
+             new, cut = Image.open(files[a][0]).convert("RGB"), np.asarray(Image.open(files[b][0]).convert("L")) / 255.
+@@ -496,6 +497,9 @@
                  c, l = seen[near], (seen[near] @ [.3, .59, .11])
                  lo, hi = np.quantile(l, [.25, .6])  # neither the pupil nor the glint
                  out.append(eye | dict(colour=np.median(c[(l >= lo) & (l <= hi)], 0).round(3).tolist()))
