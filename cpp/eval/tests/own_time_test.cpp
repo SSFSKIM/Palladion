@@ -997,6 +997,27 @@ TEST(OwnTime, OnACardAFormIsLitByWhatStandsOffItAsInTheSceneWithoutItsTime) {
   expect_as_without(s, g, {n}, {g});
 }
 
+// What shades it as far as its fill is there does so by its fill then, whether that alone moves outside the card or its place too.
+TEST(OwnTime, OnACardAFormIsShadedByWhatFadesOffItAsInTheSceneWithoutItsTime) {
+  for (const bool moves : {false, true}) {
+    SCOPED_TRACE(moves);
+    Package s(24);
+    s.camera();
+    const auto stage = s.group(), card = s.group(stage, S::Embedding::PlanarInWorld), g = s.group(card), arm = s.path(stage, unit_square());
+    const E t = s.b.time(), zero = s.b.constant(0), one = s.b.constant(1);
+    if (moves) s.base(arm, P::Translation, expr({(t * 2.0).id, t.id, zero.id}));
+    s.base(arm, P::FillOpacity, expr({(1.0 - t * 0.5).id}));
+    const auto bones = s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}});
+    const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+    s.base(s.form_light(paint, s.form_lamp({1, 1, 2}, stage), s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}})), P::LightShadowed, constant({1}));
+    s.cast(paint, arm, bones).filled = true;
+    const auto n = s.path(g, unit_square());
+    s.base(n, P::FillOpacity, constant({1})), s.paint_with(n, true, paint);
+    s.t().root = s.frames(30);
+    expect_as_without(s, g, {n}, {g});
+  }
+}
+
 // And by a far lamp that is a card itself: its direction is that of the layer's own time too.
 TEST(OwnTime, AFarLampThatIsACardLightsALayerByItsDirectionThen) {
   Package s(24);
