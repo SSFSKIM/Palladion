@@ -359,22 +359,32 @@ void register_layers2d(graph::Registry& r, const Options& options) {
 }
 
 namespace {
-// The contents that a frame draws itself, as the parts that it reads are taken to need more than `most` bytes: each that does
-// alone, and of the rest the lowest, so that they are one run of draws below those that are read, and nearly the same ones
-// from frame to frame. Whether there are any; they are added to `drawn`.
-bool too_much(const std::vector<std::shared_ptr<const scene::PictureContent>>& contents, const std::map<ir::Hash, uint64_t>& bytes, uint64_t most, std::vector<ir::Hash>& drawn) {
-  uint64_t all = 0;
-  for (const auto& [content, n] : bytes) all += n;
+// What the parts of a content take of the memory that frames share: what they are taken to need, and at the most.
+struct Takes {
+  uint64_t need = 0, most = 0;
+  void add(const LayerFacts& f) {
+    need += 4 * (uint64_t(f.place.first()) + f.words), most += 4 * (uint64_t(f.place.first()) + std::max(f.words, f.most_words));
+  }
+  // `limit` is half of that memory. A frame whose layers could take more than all of it might find no room for them, however
+  // long it waits, so they stay under 15/16 of it at the most.
+  bool within(uint64_t limit) const { return need <= limit && most <= limit / 8 * 15; }
+};
+
+// The contents that a frame draws itself, as the parts that it reads take too much: each that does alone, and of the rest
+// the lowest, so that they are one run of draws below those that are read, and nearly the same ones from frame to frame.
+// Whether there are any; they are added to `drawn`.
+bool too_much(const std::vector<std::shared_ptr<const scene::PictureContent>>& contents, const std::map<ir::Hash, Takes>& takes, uint64_t limit, std::vector<ir::Hash>& drawn) {
+  Takes all;
+  for (const auto& [content, t] : takes) all.need += t.need, all.most += t.most;
   const size_t before = drawn.size();
   for (const bool alone : {true, false})
     for (const auto& c : contents) {
-      const auto n = bytes.find(c->hash);
-      if (n == bytes.end() || (alone ? n->second <= most : n->second > most || all <= most)) continue;
-      drawn.push_back(c->hash), all -= n->second;
+      const auto t = takes.find(c->hash);
+      if (t == takes.end() || (alone ? t->second.within(limit) : !t->second.within(limit) || all.within(limit))) continue;
+      drawn.push_back(c->hash), all.need -= t->second.need, all.most -= t->second.most;
     }
   return drawn.size() > before;
 }
-uint64_t part_bytes(const LayerFacts& f) { return 4 * (uint64_t(f.place.first()) + f.words); }
 
 // Layers without parts: one of them is not for the front passes.
 FrameReads read_alone(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, LayerStore& store, bin::PathStore* paths,
@@ -398,13 +408,13 @@ FrameReads read_alone(const scene::FrameDescription& frame, int width, int heigh
         });
     }
     std::vector<LayerInput*> of;
-    std::map<ir::Hash, uint64_t> bytes;
+    std::map<ir::Hash, Takes> takes;
     for (const auto& [name, window] : windows) {
       LayerInput& in = std::ranges::find(have, name, [](const auto& h) { return h.first; })->second;
       if (!in.facts->error.empty() || in.facts->packed) return {std::move(layers), nullptr, nullptr};
-      of.push_back(&in), bytes[name.content] += part_bytes(*in.facts);
+      of.push_back(&in), takes[name.content].add(*in.facts);
     }
-    if (too_much(layers->contents, bytes, most, drawn)) continue;
+    if (too_much(layers->contents, takes, most, drawn)) continue;
     std::vector<LayerInput> inputs;
     for (LayerInput* in : of) inputs.push_back(std::move(*in));
     auto parts = FrameParts::make(*layers, std::move(inputs));
@@ -440,13 +450,13 @@ FrameReads read_layers(const scene::FrameDescription& frame, int width, int heig
     for (const LayerName& n : names)
       if (!store->facts(n)) unknown[std::ranges::any_of(unknown[0], [&](const LayerName* x) { return x->content == n.content; })].push_back(&n);
     for (const auto& some : unknown) store->share(some.size(), [&](size_t i) { out.data->facts(*some[i], resources); });
-    std::map<ir::Hash, uint64_t> bytes;
+    std::map<ir::Hash, Takes> takes;
     for (const LayerName& n : names) {
       const auto facts = out.data->facts(n, resources);
       if (!facts || !facts->error.empty()) continue;  // the lowering says what is wrong with it
-      bytes[n.content] += part_bytes(*facts);
+      takes[n.content].add(*facts);
     }
-    if (!too_much(out.layers->contents, bytes, most, drawn)) return out;
+    if (!too_much(out.layers->contents, takes, most, drawn)) return out;
   }
 }
 

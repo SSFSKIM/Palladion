@@ -141,8 +141,9 @@ class LayerData {
 };
 
 // What a frame reads, and what makes it. The layers that it reads take at most `most` bytes, by what they are taken to need
-// (LayerFacts::words, which many together do not pass): where it is more, the lowest are drawn in the frame. So what is kept
-// still follows from the package, the frame and its size. Null where it reads none.
+// (LayerFacts::words, which many together do not pass), and nearly twice that whatever their tiles hold: where it is more,
+// the lowest are drawn in the frame. So what is kept still follows from the package, the frame and its size. Null where it
+// reads none.
 // `drawn`: the contents of those drawn. A draw of such a picture alone has no draws but its content's, which the CPU then
 // makes pixels of in every frame: so a frame is described anew without them (scene::Worker::describe), and read again.
 struct FrameReads {

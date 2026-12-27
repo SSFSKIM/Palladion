@@ -602,6 +602,25 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
   EXPECT_EQ(over(1, bytes - 1), std::vector{contents[1]->hash});
   EXPECT_EQ(over(1, own[0] - 1), std::vector{contents[0]->hash});
   EXPECT_TRUE(over(0, bytes).empty());
+
+  // One of gradients may need far more than it is taken to. It is read only where all its tiles would find room if full.
+  for (int k = 0; k < 20; ++k) {
+    const auto ground = make.content(900, 0, true, false);
+    const auto g = coverage2d::testing::KeptScenes::frame({coverage2d::testing::KeptScenes::layer(ground, coverage2d::testing::KeptScenes::even(1, 0, false, 3, 0), 1, 1, 1)}, 160, 96);
+    const auto reads = read_layers(*g, 160, 96, coverage2d::testing::scene_images, store);
+    uint64_t need = 0, full = 0;
+    for (const LayerName& n : reads.layers->steps.empty() ? reads.layers->read.at(0).names : reads.layers->steps.at(0).laid.names) {
+      const auto facts = reads.data->facts(n, coverage2d::testing::scene_images);
+      need += 4 * (uint64_t(facts->place.first()) + facts->words), full += 4 * (uint64_t(facts->place.first()) + facts->most_words);
+    }
+    if (full < 3 * need) continue;  // of one colour
+    const auto drawn = [&](uint64_t most) { return read_layers(*g, 160, 96, coverage2d::testing::scene_images, store, nullptr, nullptr, most).drawn; };
+    EXPECT_EQ(drawn(need), std::vector{ground->hash});
+    EXPECT_EQ(drawn(full / 2), std::vector{ground->hash});
+    EXPECT_TRUE(drawn(full / 15 * 8 + 16).empty());
+    return;
+  }
+  FAIL() << "no ground of a gradient";
 }
 
 // A part is given a quarter more room than it is taken to need. Where one took more, the others of its content are given as
