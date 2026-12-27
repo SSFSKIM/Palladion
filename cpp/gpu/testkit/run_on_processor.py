@@ -4,11 +4,13 @@
 A machine without a card so finds what a kernel does wrong: a read by a bad address, which a card answers with a hang or
 with whatever lies there, ends the process here. Slots share memory by their lives, as frames' do. From a checkout's root:
 
-    tools/env python3 cpp/gpu/testkit/run_on_processor.py [-R SUITES] [-T CASES] [--each SECONDS] [--guard] [--out DIR]
+    tools/env python3 cpp/gpu/testkit/run_on_processor.py [-R SUITES] [-T CASES] [--each SECONDS] [--guard | --fill [PATTERN]] [--out DIR]
 
 -R picks suites by a regular expression over ctest's names, -T cases by one over theirs. A line for each case that
 failed, died or took too long, one for each suite, and the exit code says whether all is well; a case that took too long
-isn't well, and says so. The validation layer crashes under --guard where a kernel traces rays: those cases need a card.
+isn't well, and says so. What this driver can't show right is in KNOWN, and is no failure. The validation layer crashes
+under --guard where a kernel traces rays: those cases need a card. Under --fill each slot of a frame holds rubbish before its
+first declared use and after its last, so what reaches one through an address that its pass doesn't declare finds that.
 """
 import argparse
 import collections
@@ -23,8 +25,16 @@ import time
 
 THREADS = 4  # the driver's, for each case
 
+# Cases that fail here and pass on cards, by a regular expression over their names, and why. Dying is never known.
+KNOWN = {
+    r"ShutterGpu\.(WiresThatCrossThePictureLeaveNoComb|WhatAppearsDoesNotGrowOutOfAPoint|AFenceKeepsItsBars|WhatComesOutFromUnderAThingIsNotThatThing)/Given": "a store of more than the 2 GB that the driver gives as one",
+    r"ShutterGpu\.WhatComesOutFromBehindAPaneLeavesItsColour/Given": "a bound that was taken on cards",
+    r"ShutterCodesGpu\.AreTheSamplesOfThePassesTheyReplace/": "two kernels round apart by more than one code",
+    r"FormulaPlaceGpu\.BothEvaluatorsAnswerWithTheFormulasPlaceAndSlopes": "the driver's own arcsine",
+}
 
-def driver_environment(guard: bool) -> dict[str, str]:
+
+def driver_environment(guard: bool, fill: str | None) -> dict[str, str]:
     """What makes the tests open the processor's driver and no other; those that need a card's are counted as skipped."""
     icd = os.environ.get("PALLADION_LAVAPIPE_ICD", "")
     if not os.path.isfile(icd):
@@ -45,6 +55,8 @@ def driver_environment(guard: bool) -> dict[str, str]:
     }
     if guard:
         out["PALLADION_GPU_GUARD"] = "1"
+    if fill:
+        out["PALLADION_GPU_FILL_LIVES"] = fill
     return out
 
 
@@ -89,12 +101,14 @@ def main() -> int:
     p.add_argument("-R", dest="suites", default=".", metavar="SUITES")
     p.add_argument("-T", dest="cases", default=".", metavar="CASES")
     p.add_argument("--each", type=int, default=1200, metavar="SECONDS")
-    p.add_argument("--guard", action="store_true", help="every read and write by address checked by the validation layer")
+    how = p.add_mutually_exclusive_group()
+    how.add_argument("--guard", action="store_true", help="every read and write by address checked by the validation layer")
+    how.add_argument("--fill", nargs="?", const="0xDEADBEEF", metavar="PATTERN", help="rubbish in each slot before and after its uses")
     p.add_argument("--build", default="build/release")
     p.add_argument("--out", default="build/on-processor")
     p.add_argument("--jobs", type=int, default=max(1, int(os.environ.get("DEVCLOUD_CORES", os.cpu_count() or 1)) // THREADS))
     asked = p.parse_args()
-    driver = driver_environment(asked.guard)
+    driver = driver_environment(asked.guard, asked.fill)
     os.makedirs(asked.out, exist_ok=True)
 
     def run(suite: dict, case: str | None) -> tuple[str, str | None, str, float]:
@@ -125,9 +139,11 @@ def main() -> int:
     with concurrent.futures.ThreadPoolExecutor(asked.jobs) as pool:
         for done in concurrent.futures.as_completed([pool.submit(run, *w) for w in work]):
             name, case, what, seconds = done.result()
+            if what == "failed" and any(re.search(k, case or "") for k in KNOWN):
+                what = "known to fail"
             tally[name][what] += 1
             took[name] += seconds
-            if what not in ("ok", "skipped"):
+            if what not in ("ok", "skipped", "known to fail"):
                 bad += 1
                 print(f"{what}: {name} {case or ''} after {seconds:.0f} s", flush=True)
     for name in sorted(tally):
