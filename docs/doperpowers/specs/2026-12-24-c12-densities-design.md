@@ -71,16 +71,36 @@ What a renderer that sums by small steps has to draw (written 2026-12-25 for `ex
 
 ### Under motion blur
 
-Until the shutter's one view stands (the 3D picture's design, section 4), a frame with something in its air takes a view for every step of the shutter, each seen through the air as it is at that step. That is exact, and dear.
+*Revised 2026-12-27. Asked for by `Palladion-advisor` before any further quality of clouds: a moving frame with anything in its air is still drawn once for every step of the shutter (`shutter_refuses`, `looked_up`), and five of six blind judgements of the first two authored films named what that shows (copies of a thing side by side, rings). The one view that this waited for hasn't come; the lookup from two views (`shutter.h`) has, with light, glass, cards and lines, so the air goes into that.*
 
-In the one view, a pixel looks for the thing that each moment shows it. What is stored of things is their own light, without the air. The air is asked afterwards, for the distance at which the thing was found and for that moment:
+**What must be true.** A blurred frame with a haze, shaft, cone, halo, glow, cloud, gas or an author's own in it is looked up in two views like one without. Against 64 steps it is no worse than the same scene without air is today. It costs at most 1.5 ms over the sharp frame's own air at 1080p on an L4, in an ordinary scene of haze and shafts. Tried on `church_window`, `found`, `street_lamps` with a moving camera, and three frames that C9 chooses unseen.
 
-- **Moments in a row that find one thing are asked together**, at the middle of their time, as often as what lies there passes by its own width while they last. An even haze before a thing that keeps its distance asks once.
-- **Each of a pixel's samples has its own distance** at an edge. A pixel that is half a dark cube and half a bright sky far behind it would be given one distance for both, and an outline would show round every solid thing in a haze.
-- **A tile whose air changes is never copied** from the sharp picture. One bit for each tile says so.
-- Cards at moments ask directly: each is drawn at each moment anyway.
+**The idea.** The two views keep the light of solid things *bare*, as it leaves them. The lookup finds, for each pixel and moment, which thing is seen and how far away it is. What the air does to it depends on the pixel, the distance and the moment, and on nothing of the thing. So it is worked out beside the lookup, once for each distance that a pixel sees while the shutter is open, and laid over what the lookup reads, before the look:
 
-The same work once stood in the lookup between two views, which now goes (commit 961dcbeec0: the air at moments, how often a tile asks, `SHUTTER_AIR` in `shaders/regions/shutter.slang`): within 0.55 to 1.3 of 255 RMS of 64 steps, about what the lookup itself was off by without air.
+> `S' = left(d) S + sent(d)`, at each moment for that moment's `d`; summed; then developed.
+
+Averages of the two sides apart would be wrong at a blurred edge in thick air, by a quarter of what the sides differ by, since what is far is also what the air dims.
+
+**The pieces** (each a node; the names are the code's). They stand on the records of `solids.v1` alone, so whoever makes those, two views or one in the middle, is no matter to them.
+
+1. `engine.lit3d.wide` leaves the air out. Its stored samples hold how near each is, in the half that is free there (the last word's; where a frame has air and no blur that half holds the cover at which light was sent, so the bare form has a name of its own).
+2. `engine.air.tiles`, for each tile of 16 px and the whole shutter: is there anything in its air at any step; do the distances in it change smoothly or in jumps (`engine.solids.tiles`: `least`, `most`, `lean`); and does the air itself change there within the shutter by more than its middle shows. That is asked of the air, at five places and three moments, and of the layers: one whose bright middle is smaller than a tile, or that passes by more than its own width, says so by its bounds, since five places can all miss it. Its product asks `engine.solids` for the pixels of the tiles with jumps that move, and for no others.
+3. `engine.air.over`, for each pixel of the tiles with air: one to four *knots*. A knot is a distance and what the air makes of light from there, in the form in which a sharp frame lays it over a sample (`WordsInAir`): the light it sends, what is left of what lies behind, how much of the pixel that has, and the cover at which it was sent; 16 bytes, or 32 where something in the air is shown as it is. A tile whose distances change smoothly has one knot a pixel, at the distance that the pixel has in the middle of the time. At the edges of things at rest they are the samples' distances. Elsewhere they are the distances of the pixel's eight moments and the nearest and farthest of the tile, those within 2 % of each other as one. The air of a knot is taken at the middle of the moments that it stands for; where the tile's air changes, as the mean of one for each. A halo whose middle goes by fast is taken by itself, at moments that crowd round the time when it passes the pixel (evenly in the angle, as its light falls with the square of the distance): eight even ones would leave beads. This kernel is the only one that carries `airSum`.
+4. The lookup's kernels have twins, for frames with air alone. In a smooth tile they lay the pixel's one knot over a whole read. Where distances jump, each texel or sample that a read takes is laid by itself, with the knot of its own distance, before the read's sum and its clamp: half of a read may be a dark post and half a bright fog behind it, and what is right for the one draws an outline in the other. A tile without air takes a branch and nothing else.
+5. The source of a glow (`engine.finish.source3d`), which starts from the first view and goes the way of the surfaces there, has the same knots; what the air itself sends is added after that, and isn't sent along the way of what stands behind it.
+
+A tile that changes its class from one frame to the next changes how much is worked out and not what is meant: one knot, four of them and the mean of moments are all taken about the same middle of the time.
+
+**Said by name, and left for later**
+
+- *What is transparent*, glass and cards drawn from their paths, has the air of its view's instant, since its layer is made whole there. In air that holds still, or nearly, that is right; else it is wrong by what the air changes from that instant to the frame's ends.
+- *Cards that are read as pictures* have a kernel of their own that knows no air: a frame with air draws its cards from their paths.
+- *Lines* ask the air themselves, at any distance and moment (`airSum` over the record of a step), in `C12-lines-3d`'s order.
+- Where paint moves under a shaft that also moves, each knot has the mean of the one and the lookup of the other.
+
+**First to be measured,** since reading can't settle it: a bright edge that goes slowly before something as bright and far behind it, in a thick haze, over the tiles' borders; a halo of 2 px that goes 100 px, behind glass and under an overlay that changes; each as crops beside 64 steps and as the change from frame to frame. And the time of a haze over the whole picture (one knot), apart from that of the tiles with jumps.
+
+**Why not otherwise.** *The air in the lookup's own kernels* (built once, 2026-12-24, `SHUTTER_AIR` at 961dcbeec0): right, but `airSum` is the longest thing we have, and there are now some forty of these kernels. *The air left in the views' light and corrected for the way it goes*: cheap for a haze, but what a cloud hides in the view can't be brought back when it comes out. *A grid of the air, a fraction of the picture by some depths* (froxels): the outline of a shaft and the core of a small halo are lost in it, and it costs the whole picture where one tile asks.
 
 ## Bodies that are marched: clouds, gas, an author's shader in space
 
