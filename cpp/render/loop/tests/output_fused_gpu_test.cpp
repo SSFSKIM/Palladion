@@ -219,7 +219,7 @@ void frame(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
       return add_finish(b, light, b.add(kGlow, {}, {}), fixed, f, {.grain_seed = 7, .above_white = true, .bits = bits_of(form), .look = in.view ? 1u : 0u});
     };
   }
-  const auto built = build_today(*desc, *reg, {{kind_of(form)}, false, false}, {}, {}, nullptr, {}, nullptr, finish);
+  const auto built = build_today(*desc, *reg, {{kind_of(form)}, false, false}, {}, {}, {}, {}, nullptr, finish);
   ASSERT_TRUE(built.graph) << built.errors.at(0).message;
   const Canonical canon = canonical(*built.graph);
   const Lowered lowered = lower(canon.shape, *preset, *reg);
