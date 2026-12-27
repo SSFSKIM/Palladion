@@ -76,6 +76,8 @@ ON_KNEE = .32, .34
 ARM_SWINGS, LIMB_SWINGS = Spring(.95, .32, limit=.45, inertia=1.5), Spring(.80, .32, limit=.60, inertia=2.0)
 #: How much further a head comes round, as a share of its share, to a thing that it goes on looking at, and in how many seconds: at first a look is the eyes'.
 STAYS_ON, STAYS_IN = .5, 1.4
+#: How far from the eyes, by how far the mouth is from them, a thing is for which no head nods, and from where on one does: over a cup at one's own lips one looks with the eyes alone.
+AT_LIPS = 1.6, 2.8
 #: How much shorter than it hangs an arm is that is held in, and where the hand goes then: forward and out, in arms.
 HELD_IN = .11, .08, .02
 #: What a body does for the force that its hands put on something, 1 as hard as it can: hips and chest nod, in radians, and the hips go forward and up, in legs, as it pushes ahead, pulls to itself, lifts and presses down; how far the hips go aside
@@ -1593,6 +1595,15 @@ class Figure:
         held = values.get(("gaze", (which, goal)), values.get(("gaze", ("stays", goal))))
         return share if held is None else np.minimum(share * (1.0 + STAYS_ON * np.clip(held, 0.0, 1.0)), max(share, 1.0))
 
+    def _off_lips(self, goal, S, values):
+        """How much a head nods to what it looks at: not to what is at its own lips."""
+        if "mouth" not in self.own_places:
+            return 1.0
+        mid, _ = self.middle(S)
+        far = np.linalg.norm(self.where(goal, S, values) - mid, axis=1) / np.maximum(np.linalg.norm(self.own_places["mouth"](S) - mid, axis=1), 1e-6)
+        x = np.clip((far - AT_LIPS[0]) / (AT_LIPS[1] - AT_LIPS[0]), 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
     def _asks(self, S, goal, values, stands):
         """How far aside and up what is looked at lies from where the chest looks, and how much of that it gives up, since it is behind its back."""
         a, b = toward(np.einsum("nji,nj->ni", self.middle(S)[1], self.way_to(goal, S, values)))
@@ -1751,7 +1762,7 @@ class Figure:
                 a = asks - came + np.arctan2(np.sin(off), np.cos(off))  # the same way round as the trunk went
                 share = self._stays_on(values, g, share)
                 a = self._turns_there(head[:, 0], share, a, there, self.reach[0])
-                b = self._turns_there(head[:, 1], share, _within(b, *NODS_TO), there, (self.reach[2], self.reach[1]))
+                b = self._turns_there(head[:, 1], share, _within(b, *NODS_TO), there * self._off_lips(g, S, values), (self.reach[2], self.reach[1]))
             yaw, pitch = yaw + w * a, pitch + w * b
         sway = [values.get(("gaze", ("sway", i)), 0.0) for i in range(3)]
         yaw = _within(yaw, TURNS, TURNS)
