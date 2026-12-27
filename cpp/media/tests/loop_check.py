@@ -279,7 +279,7 @@ def main() -> int:
                  f"the bytes of the loop's own program ({result['encode']['seconds']:.2f} s){wrong}")
             measured[name] = result["encode"]
             begun = rows(listing, listing["chunks"])
-            # The clock's one jump is at frame 270; what the solids send on to one another passes over it within three frames.
+            # The clock's one jump is at frame 270; frames share their mirrored rays with those up to three away (kRecordOffsets).
             hold(result["encode"]["rendered"] == len(begun) and
                  (name != "clock" or (len(listing["chunks"]) == 2 and 270 in begun and all(k in (0, 180) or 267 <= k <= 273 for k in begun))),
                  f"{name}: one frame drawn for each row of one key in a chunk")
