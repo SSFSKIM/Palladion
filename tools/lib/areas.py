@@ -69,7 +69,8 @@ def readers(cfg: dict, path: str) -> set[str] | None:
 
 def between(root: Path, was: str, now: str) -> list[str] | None:
     """The paths that differ from commit `was` to commit `now`, a moved one by both its names; None where git can't say."""
-    r = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", was, now, "--"], cwd=root, capture_output=True, text=True)
+    r = subprocess.run(["git", "diff-tree", "-r", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", was, now, "--"],
+                       cwd=root, capture_output=True, text=True)
     return None if r.returncode else [p for p in r.stdout.split("\0") if p]
 
 

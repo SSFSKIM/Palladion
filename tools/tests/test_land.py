@@ -193,6 +193,11 @@ def test_second_candidate_on_one_tip_waits_until_it_merged_main_and_passed_again
     assert r.returncode == 0, r.stderr
 
 
+merges_trees = pytest.mark.skipif(
+    subprocess.run(["git", "merge-tree", "--write-tree", "HEAD", "HEAD"], cwd=REPO, capture_output=True).returncode != 0,
+    reason="git merge-tree --write-tree is git 2.38's; without it a landing is refused")
+
+
 def after_the_landing_before(world):
     """`b` is built on `a`'s head and passes there; then `a` lands, by a merge commit that `b` lacks."""
     wt_a, head_a = world.branch("a", "a.txt")
@@ -211,6 +216,7 @@ def on_main(world, path, text):
     sh("git", "push", "-q", "origin", "main", cwd=world.main)
 
 
+@merges_trees
 def test_a_head_that_contains_the_landing_before_it_lands_as_it_was_tested(world):
     wt, head = after_the_landing_before(world)
     on_main(world, "docs/notes.md", "more notes\n")
@@ -220,11 +226,13 @@ def test_a_head_that_contains_the_landing_before_it_lands_as_it_was_tested(world
     assert got == ["docs/notes.md"]
 
 
+@merges_trees
 @pytest.mark.parametrize("path, text, said", [
     ("src.txt", "one line more\n", "src.txt"),  # code
     ("a.txt", "x\ny\n", "a.txt"),  # code, in what the landing before brought
     ("cpp/CLAUDE.md", "new\n", "cpp/CLAUDE.md"),  # a document's name, and none of the documents
     ("b.txt", "another\n", "b.txt (a conflict)"),
+    (" docs/run.py", "new\n", " docs/run.py"),  # code, for all that its name is near a document's
     ("docs/guide.md", "new\n", "docs/guide.md (read by unit@linux)"),
     ("docs/theirs.md", "new\n", "docs/theirs.md (read by unit)"),
 ])
@@ -246,6 +254,45 @@ def test_one_line_that_the_head_was_not_tested_with_forces_a_retest(world, path,
     assert world.origin_main() == before
 
 
+def test_a_git_that_can_t_say_what_the_merge_brings_lands_nothing(world):
+    wt, _ = after_the_landing_before(world)
+    write(world.tmp, "bin/git", '#!/bin/sh\n[ "$1" = merge-tree ] && { echo "usage: git merge-tree" >&2; exit 129; }\n'
+                                f'exec {shutil.which("git")} "$@"\n')
+    (world.tmp / "bin/git").chmod(0o755)
+    before = world.origin_main()
+    r = world.land(wt, "b")
+    assert r.returncode != 0 and "what this git can't say (usage: git merge-tree)" in r.stderr, r.stdout + r.stderr
+    assert world.origin_main() == before
+
+
+@merges_trees
+def test_a_writer_that_came_between_without_the_lock_is_told_of(world):
+    wt, _ = after_the_landing_before(world)
+    world.set_state({**world.gh_state(), "between": "src.txt"})
+    r = world.land(wt, "b")
+    assert r.returncode != 0 and "main now has what was not tested" in r.stderr and "src.txt" in r.stderr, r.stdout + r.stderr
+
+
+@merges_trees
+def test_the_settings_of_this_machine_s_git_hide_nothing_of_main(world):
+    """Such as a merge that keeps the head's side of a file that both changed."""
+    lines = [f"{i}\n" for i in range(20)]
+    on_main(world, "both.txt", "".join(lines))
+    wt_a, head_a = world.branch("a", "a.txt")
+    wt, _ = world.branch("b", "both.txt", "".join(["b\n", *lines[1:]]))
+    sh("git", "merge", "-q", "--no-edit", "a", cwd=wt)
+    wt, head = world.push(wt, "b")
+    world.green(head_a)
+    world.green(head)
+    assert world.land(wt_a, "a").returncode == 0
+    on_main(world, "both.txt", "".join([*lines[:-1], "main\n"]))
+    for k, v in (("merge.default", "ours"), ("merge.ours.driver", "true"), ("diff.ignoreSubmodules", "all")):
+        sh("git", "config", k, v, cwd=world.main)
+    r = world.land(wt, "b")
+    assert r.returncode != 0 and "not tested there: both.txt." in r.stderr, r.stdout + r.stderr
+
+
+@merges_trees
 def test_a_landing_before_that_was_changed_as_it_landed_forces_a_retest(world):
     """What main has of it is not what the head contains: a line was taken back after it."""
     wt, _ = after_the_landing_before(world)

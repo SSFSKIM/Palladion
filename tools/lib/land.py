@@ -22,7 +22,8 @@ Under the land lock (<git common dir>/palladion-land.lock, which every writer to
      on `main` at the next head's `unit`. Or, where `main` has other commits (the
      landing before this one, whose head this one contains), merging it into the head
      changes nothing there but documents that nobody reads, by trunk's ci/areas.toml
-     [reads] and by the head's. That is judged by the merge's tree, path by path;
+     [reads] and by the head's. That is judged path by path, in a merge made here
+     before the landing and in `main` itself after it;
   5. merges with a merge commit pinned to that head (`gh pr merge --merge
      --match-head-commit`), never squash or rebase, then fast-forwards local `main`.
 
@@ -37,6 +38,7 @@ import os
 import platform
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,11 +52,15 @@ class Refused(SystemExit):
         super().__init__(f"tools/land: refused: {msg}")
 
 
-def git(*args: str, cwd: Path, check: bool = True) -> str:
+def git_raw(*args: str, cwd: Path, check: bool = True) -> str:
     r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
     if check and r.returncode:
         raise SystemExit(f"tools/land: git {' '.join(args)}: {r.stderr.strip()}")
-    return r.stdout.strip()
+    return r.stdout
+
+
+def git(*args: str, cwd: Path, check: bool = True) -> str:
+    return git_raw(*args, cwd=cwd, check=check).strip()
 
 
 def gh(*args: str, cwd: Path) -> str:
@@ -118,25 +124,44 @@ def config_at(sha: str, cwd: Path) -> gate.Config | None:
     return gate.load_config(cwd, sources)
 
 
-def merge_brings(head: str, co: Path) -> tuple[str, list[str]]:
-    """The tree that merging origin/main into `head` gives, and what in it was not tested at `head`: each path that differs
-    from the head's own, but documents that nobody reads by trunk's ci/areas.toml [reads] and by the head's."""
-    r = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages", head, "origin/main"], cwd=co,
-                       capture_output=True, text=True)
-    lines = r.stdout.splitlines()
-    if r.returncode == 1:  # conflicts, by name after the tree
-        return "", [f"{p} (a conflict)" for p in lines[1:]] or ["a conflict"]
-    paths = None if r.returncode or not lines else areas.between(co, head, lines[0])
+def some(names: list[str]) -> str:
+    return ", ".join(names[:5]) + (" ..." if len(names) > 5 else "")
+
+
+def merge_of(head: str, co: Path) -> tuple[str, list[str]]:
+    """The tree of the merge of `head` into origin/main, or "" and why there is none. It is made as GitHub makes it: by git's
+    own rule, in this order, and by no setting or attribute of this machine or checkout. GitHub's refs/pull/N/merge won't do,
+    since it stays the one of an older main for as long as GitHub likes."""
+    with tempfile.TemporaryDirectory() as d:
+        env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "HOME": d, "XDG_CONFIG_HOME": d, "GIT_DIR": d,
+               "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1"}
+        subprocess.run(["git", "init", "-q", "--bare", d], env=env, check=True, capture_output=True)
+        env["GIT_OBJECT_DIRECTORY"] = git("rev-parse", "--path-format=absolute", "--git-path", "objects", cwd=co)
+        r = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", git("rev-parse", "origin/main", cwd=co),
+                            head], cwd=d, env=env, capture_output=True, text=True)
+    tree, *names = r.stdout.split("\0")
+    if r.returncode == 1 and tree:
+        return "", [f"{n} (a conflict)" for n in names if n]
+    if r.returncode or not tree:  # such as a git before 2.38, which has no such merge
+        return "", [f"what this git can't say ({(r.stderr.strip().splitlines() or ['no tree'])[0]})"]
+    return tree, []
+
+
+def not_tested(head: str, tree: str, co: Path) -> list[str]:
+    """What `tree` has that wasn't tested at `head`: each path that differs from the head's own, but documents that
+    nobody reads by trunk's ci/areas.toml [reads] and by the head's."""
+    paths = areas.between(co, head, tree)
     if paths is None:
-        raise SystemExit(f"tools/land: git merge-tree {head[:12]} origin/main: {r.stderr.strip()}")
-    tables = [areas.parse(git("show", f"{rev}:{areas.CONFIG}", cwd=co, check=False)) for rev in ("origin/main", head)]
-    brings = []
+        raise SystemExit(f"tools/land: git can't compare {head[:12]} with {tree[:12]}")
+    tables = [areas.parse(git("show", f"{rev}:{areas.CONFIG}", cwd=co) if git("ls-tree", "--name-only", rev, areas.CONFIG, cwd=co) else "")
+              for rev in ("origin/main", head)]
+    out = []
     for p in paths:
         if not areas.is_document(p):
-            brings.append(p)
-        elif by := {j for t in tables for j in areas.readers(t, p) or ()}:
-            brings.append(f"{p} (read by {', '.join(sorted(by))})")
-    return lines[0], brings
+            out.append(p)
+        elif by := {j for t in tables for j in areas.readers(t, p)}:
+            out.append(f"{p} (read by {', '.join(sorted(by))})")
+    return out
 
 
 def land(a) -> int:
@@ -208,16 +233,14 @@ def land(a) -> int:
 
     # Every commit of origin/main the head lacks, one by one, renames as delete + add,
     # so a revert or a move into docs/ cannot hide a change to code.
-    tree = None
-    moved = sorted({p for p in git("log", "--diff-merges=first-parent", "--format=", "--name-only", "--no-renames",
-                                   f"{head}..origin/main", cwd=main_co).splitlines()
+    moved = sorted({p for p in git_raw("log", "-z", "--diff-merges=first-parent", "--format=", "--name-only", "--no-renames",
+                                       "--ignore-submodules=none", f"{head}..origin/main", cwd=main_co).split("\0")
                     if p and not areas.is_document(p)})
     if moved:
-        tree, brings = merge_brings(head, main_co)
-        if brings:
-            raise Refused(f"origin/main has changes outside docs/ that {head[:12]} lacks, and merging it brings what was not tested "
-                          f"there: {', '.join(brings[:5])}{' ...' if len(brings) > 5 else ''}. Merge main into the branch, push, and "
-                          "pass premerge again")
+        tree, none = merge_of(head, main_co)
+        if new := not_tested(head, tree, main_co) if tree else none or ["a conflict"]:
+            raise Refused(f"origin/main has changes outside docs/ that {head[:12]} lacks ({some(moved)}), and merging it brings what "
+                          f"was not tested there: {some(new)}. Merge main into the branch, push, and pass premerge again")
         print(f"land: merging origin/main changes nothing in {head[:12]} but documents that nobody reads")
 
     if a.dry_run:
@@ -235,9 +258,10 @@ def land(a) -> int:
     git("fetch", "--quiet", "origin", cwd=main_co)
     git("merge", "--quiet", "--ff-only", "origin/main", cwd=main_co)
     print(f"land: #{pr['number']} landed; main is {git('rev-parse', '--short=12', 'main', cwd=main_co)}")
-    if tree and git("rev-parse", "main^{tree}", cwd=main_co) != tree:
-        raise SystemExit(f"tools/land: GitHub's merge gave another tree than {tree[:12]}, which was judged here: compare them "
-                         f"(git diff {tree[:12]} main) before anything else lands")
+    if moved and (new := not_tested(head, "main", main_co)):
+        raise SystemExit(f"tools/land: main now has what was not tested at {head[:12]}: {some(new)}. Another writer came between "
+                         f"without the lock, or GitHub merged otherwise than git does here: read `git diff {head[:12]} main` "
+                         "before anything else lands")
     return 0
 
 
