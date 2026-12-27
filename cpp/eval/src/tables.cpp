@@ -1510,6 +1510,8 @@ RowWork RowWorking::done() {
   }
   if (made_.ask->counted != kNone) whole.u32(made_.ask->counted);  // whose key says from where
   for (std::uint32_t s = 0; s < made_.steps; ++s) whole.hash(keys_[s]);
+  // With nothing wanted no key says which rows these are, and their number lays out the result.
+  if (plan.wanted.empty()) whole.u32(made_.tables->table(made_.ask->table)->rows());
   made_.hash = whole.done();
   return std::move(made_);
 }
