@@ -160,22 +160,9 @@ struct FormReader {
         return read.taps == 1 ? sum : sum * inverse(float(read.taps));
     }
 
-    void sheet(uint4* c, GroundPoint p, float3 v, bool far, inout Behind to) {
-        const uint4 more = c[FLAT_ALPHA / 4];
-        const uint which = more[FLAT_PICTURE % 4];
-        const bool colour = (which & FLAT_COLOUR) != 0u;
-        const uint s = c[0].x;
-        float4* m = (float4*)(w + s);
-        const float4 edge = m[4];
-        const SheetRead read = onSheet(p, v, far, (which & FLAT_OVER_ALL) != 0u, m[0], m[1], m[2], m[3], edge, turn);
-        const float a = asfloat(more[FLAT_ALPHA % 4]) * edge.x;
-        const bool back = more[FLAT_INVERSE % 4] != 0u;
-        if (read.taps <= 0) {
-            if (read.taps < 0 && back) to.take(a, a);
-            return;
-        }
-        uint level = s + FORM_SHEET_WORDS;
-        const uint end = level + (c[0].y - 1u) * LEVEL_WORDS;
+    // From the two of the `count` pictures at `level` that are about as blurred as it asks for.
+    float4 leveled(SheetRead read, uint level, uint count, bool colour) {
+        const uint end = level + (count - 1u) * LEVEL_WORDS;
         [loop] while (level < end) {
             if (read.blur < asfloat(w[level + LEVEL_WORDS + LEVEL_WIDTH])) break;
             level += LEVEL_WORDS;
@@ -191,6 +178,24 @@ struct FormReader {
                 has += mix * (next - has);
             }
         }
+        return has;
+    }
+
+    void sheet(uint4* c, GroundPoint p, float3 v, bool far, inout Behind to) {
+        const uint4 more = c[FLAT_ALPHA / 4];
+        const uint which = more[FLAT_PICTURE % 4];
+        const bool colour = (which & FLAT_COLOUR) != 0u;
+        const uint s = c[0].x;
+        float4* m = (float4*)(w + s);
+        const float4 edge = m[4];
+        const SheetRead read = onSheet(p, v, far, (which & FLAT_OVER_ALL) != 0u, m[0], m[1], m[2], m[3], edge, turn);
+        const float a = asfloat(more[FLAT_ALPHA % 4]) * edge.x;
+        const bool back = more[FLAT_INVERSE % 4] != 0u;
+        if (read.taps <= 0) {
+            if (read.taps < 0 && back) to.take(a, a);
+            return;
+        }
+        const float4 has = leveled(read, s + FORM_SHEET_WORDS, c[0].y, colour);
         if (colour && !back) {
             to.through *= 1.0f - a * (has.w - edge.w * min(has.xyz, float3(has.w)));
             return;
@@ -204,9 +209,10 @@ struct FormReader {
 
     // One flat thing that shades it from the way `v`, `across` long along the form. `whole`: 1 where neither the reach nor how near it is
     // makes it less.
-    void flat(uint k, float whole, float3 p, float3 v, float across, bool far, inout Behind to) {
+    void flat(uint k, float whole, GroundPoint seen, float3 v, float across, bool far, inout Behind to) {
+        const float3 p = seen.p;
         uint4* c = (uint4*)(w + w[FORM_FLATS]) + (FLAT_WORDS / 4u) * k;
-        const float4 turn = asfloat(c[0]), from_ = asfloat(c[FLAT_FROM / 4]);
+        const float4 cells = asfloat(c[0]), from_ = asfloat(c[FLAT_FROM / 4]);
         const uint4 more = c[FLAT_ALPHA / 4];
         const uint which = more[FLAT_PICTURE % 4];
         const float over_it = from_[FLAT_HIGH % 4] - from_[FLAT_STANDS % 4] * p.z, high = (which & FLAT_OVER_ALL) != 0u ? max(over_it, asfloat(0x35800000u)) : over_it;  // over the place; 2^-20
@@ -215,15 +221,20 @@ struct FormReader {
         if (!(high > 0.0f && (through || back > 0.0f))) return;
         const float up = max(v.z, 0.0f) * inverse(high), side = across * per_far;
         const float t = inverseRoot((up * up + side * side) + asfloat(0x21800000u));  // 2^-60
-        const float2 onto = p.xy + t * v.xy, at = (turn.xy * onto.x + turn.zw * onto.y) + from_.xy;
         const float free = far ? 1.0f : clamp(2.0f - 2.0f * t, 0.0f, 1.0f);  // less where the lamp comes down to it
         const bool colour = (which & FLAT_COLOUR) != 0u;
-        const float4 has = sheetSample(places + (which & FLAT_AT), at, colour);
+        float4 has;
+        [branch] if ((which & FLAT_LEVELS) != 0u)
+            has = leveled(onFlat(seen, v, far, t, up, side, per_far, high, high == over_it ? from_[FLAT_STANDS % 4] : 0.0f, asfloat(w[c[0].x + LEVEL_WIDTH]), turn), c[0].x, c[0].y, colour);
+        else {
+            const float2 onto = p.xy + t * v.xy, at = (cells.xy * onto.x + cells.zw * onto.y) + from_.xy;
+            has = sheetSample(places + (which & FLAT_AT), at, colour);
+        }
         const float shows = has.w;
-        const float seen = back + (1.0f - 2.0f * back) * (through ? shows : 0.0f), alpha = asfloat(more[FLAT_ALPHA % 4]);
+        const float met = back + (1.0f - 2.0f * back) * (through ? shows : 0.0f), alpha = asfloat(more[FLAT_ALPHA % 4]);
         const float over = max(min(high * (asfloat(w[FORM_CAST]) * hard), 1.0f), whole);  // from nothing where it touches the place
         const float reaches = max(clamp(asfloat(w[FORM_CAST + 1]) - (t * across) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f), max(back, whole));
-        to.take(alpha * (((seen * free) * over) * reaches), alpha);
+        to.take(alpha * (((met * free) * over) * reaches), alpha);
         if (colour && through && shows > 0.0f) {  // of all that comes, the share that its colours are in
             const float there = alpha * free, with = there * shows, share = with * inverse(((1.0f - there) + with) + asfloat(0x21800000u)), per_shows = inverse(shows);
             to.through = to.through * (1.0f - share * (1.0f - min(has.xyz * per_shows, float3(1.0f))));
@@ -269,7 +280,7 @@ struct FormReader {
             Behind to = behind;
             if (!joined) to = alone;
             [branch] if ((which & FLAT_SHEET) != 0u) sheet(c, seen, v, far, to);
-            else flat(k, j < flats ? 0.0f : 1.0f, p, v, across, far, to);
+            else flat(k, j < flats ? 0.0f : 1.0f, seen, v, across, far, to);
             if (joined) behind = to;
             else alone = to;
         }
