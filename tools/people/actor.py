@@ -433,10 +433,10 @@ def lined(m, others, deep, far, log=print):
     hid = np.nonzero(~seen)[0]
     P, N_ = np.concatenate([m.P, *(x.P for x in others)]), np.concatenate([N, *(S.normals(x.P, S.triangles(x)[0]) for x in others)])
     d, i = cKDTree(P).query(m.P[hid], 64, distance_upper_bound=deep, workers=8)
-    ok, i = np.isfinite(d), np.minimum(i, len(P) - 1)
-    ok &= np.einsum("nkj,nj->nk", N_[i], N[hid]) < -.4
+    near, i = np.isfinite(d), np.minimum(i, len(P) - 1)
+    ok = near & (np.einsum("nkj,nj->nk", N_[i], N[hid]) < -.4)
     ahead = np.einsum("nkj,nj->nk", P[i] - m.P[hid][:, None], N[hid]) / np.maximum(d, 1e-9)
-    room = np.where(ok & (ahead > .5), d, np.inf).min(1)  # to the inner side across, of a thin lock
+    room = np.where(near & (ahead > .5), d, np.inf).min(1)  # to the inner side across, of a thin lock, or to what is worn over it
     go = np.zeros(len(m.P))
     go[hid] = np.where((ok & (ahead < 0)).any(1), np.minimum(far, .35 * room), 0)
     log(f"{int((go > 0).sum())} points of an inner side led further in")
@@ -856,12 +856,13 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     M.P = MP - NM * sunk[:, None]
     lock = np.abs(line) < 1e-9
     HM = pieces(HM, (line[HM.F[:, :3]].max(1) < -.2 * unit) | shows[HM.F].any(1), 60, lit, lock)
-    HM.P = HM.P + lined(HM, [h.face, M], .005 * height, .0024 * height, log)
+    HM.P = HM.P + lined(HM, [h.face, M], .005 * height, .0024 * height, log) * np.clip(h.edge(HM.P) / (.05 * face.wide) - .4, 0, 1)[:, None]  # not at the edge of the face, or it opens there
     # What is worn ends where it was cut, the skin a little further in, under the head's.
     ends = smooth(M, fM - .06 - .18 * np.clip(M.W["#skin"] * 1.5 - .25, 0, 1), 8)
     ends = np.where((of_line < .24 * unit) & (M.W["#skin"] > .5), np.minimum(ends, -.01), ends)
     M, ends, off, NM = sliced(M, ends, off, NM)
     body = pieces(M, (ends[M.F[:, :3]].max(1) > 1e-9) & (ends[M.F[:, :3]].min(1) >= 0) | off[M.F].any(1), 60, NM / np.maximum(np.linalg.norm(NM, axis=1, keepdims=True), 1e-9))
+    body.P = body.P + lined(body, [HM, h.face], .005 * height, .0024 * height, log)
     keys, likes = {k: OURS(d) for k, d in p.shapes.items() if ".mid" not in k}, []
     for m, kk in ((HM, keys), (body, {})):
         on, bones = m.W["#on"], m.W["#bones"] * (m.W["#on"] < 0)[:, None]
