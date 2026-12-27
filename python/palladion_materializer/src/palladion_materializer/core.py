@@ -1534,6 +1534,26 @@ class Materializer:
         lock.write_import(name, entry)
         return name, entry
 
+    def restore(self, lock_dir: str | os.PathLike[str], ids: Iterable[str] | None = None) -> list[str]:
+        """Fetch from the remote what a lock names and this store lacks: the assets ``ids``, or all that it names.
+        The names of those that are whole now and were not."""
+        lock = LockDirectory(lock_dir)
+        if self.remote is None or not lock.header_path.is_file():
+            return []
+        lock = lock.load()
+        its = [(k, e) for k, e in lock.assets.items() if ids is None or k in set(ids)]
+        if ids is None:
+            its += [*lock.imports.items(), *lock.tex.items()]
+
+        def whole(e: Mapping[str, Any]) -> bool:
+            return self.store.has(e["blob"]) and not (files.is_list(e.get("media") or {}) and not all(
+                self.store.has(b) for b in files.whole(e["blob"], e["media"], self.store)))
+
+        lacking = [(k, e) for k, e in its if not whole(e)]
+        for _, e in lacking:
+            self._hydrate_entry(e) if "media" in e else self._hydrate_one(e["blob"])
+        return sorted(k for k, e in lacking if whole(e))
+
     def lock_verify(self, lock_dir: str | os.PathLike[str]) -> list[dict]:
         """Honour every entry with its digest checked; hydrates missing blobs first when a remote is configured."""
         lock = LockDirectory(lock_dir).load()

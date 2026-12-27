@@ -41,7 +41,7 @@ fix = "List the candidates and approve with the exact hash of the one you viewed
 [LOCK_BLOB_MISSING]
 severity = "error"
 summary = "A lock entry names a blob that is in neither the local store nor a reachable remote."
-fix = "Configure the blob remote and hydrate (lock verify does), or copy the blob in from a closure export; otherwise rematerialize the asset."
+fix = "`palladion-materializer run <script>` fetches what the lock names from the blob remote (`remote` in ~/.palladion/config.json or $PALLADION_REMOTE), and spends nothing on it; or copy the blob in from a closure export. Only where neither has it is the asset made again."
 
 [LOCK_BLOB_MISMATCH]
 severity = "error"

@@ -21,7 +21,9 @@ the runner's report ``generated``, read only when that report names the manifest
 
 The loop stops, naming the ids, when a build reports unbound a request this run's speech
 step found or made locked (the script reads another lock directory or blob store than the
-materializer writes), and with nothing spent on any other failing status. After the
+materializer writes), and with nothing spent on any other failing status. One of those it
+mends itself: where a blob that a lock names isn't here (a fresh clone), it fetches what the
+scene shows from the remote and builds again. After the
 successful build, 7 and 8: conditioning frames are rendered from its package through the
 frame-source port and image and video requests are materialized.
 """
@@ -34,7 +36,7 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from .blobstore.remote import RemoteError
-from .codes import ASSET_SCOPE_CONFLICT, PROJECT_MISMATCH, MaterializerError
+from .codes import ASSET_SCOPE_CONFLICT, LOCK_BLOB_MISSING, PROJECT_MISMATCH, MaterializerError
 from .conditioning import FrameSource
 from .core import RETRYABLE, Materializer, Outcome, Report, bindings, depends_on
 from .engine import EXIT_OK, EXIT_UNBOUND, Build
@@ -171,7 +173,7 @@ class RunLog:
                 "stopped": self.stopped, "code": self.code, "retry": self.retry, "ids": self.ids, "unused": self.unused, "steps": self.steps}
 
     def lines(self) -> list[str]:
-        out = []
+        out, failed = [], ""
         for s in self.steps:
             k = s["step"]
             if k == "build":
@@ -179,6 +181,10 @@ class RunLog:
                 out.append(f"build {s['n']}: status {s['status']}, {state} manifest, speech "
                            f"{', '.join(s['speech']) or 'none'}"
                            + (f"; unbound {', '.join(s['unbound'])}" if s["unbound"] else ""))
+                failed = s.get("output", "")
+            elif k == "restore":
+                failed = ""  # it failed for want of these
+                out.append(f"restore: {', '.join(s['ids'])}, from the store that the project shares; nothing was spent")
             elif k in ("speech", "generation", "resume"):
                 for o in s["outcomes"]:
                     out.append(f"{k}: {o['asset']} {o['outcome']}" + (f" {o['code']}" if o.get("code") else "")
@@ -192,6 +198,7 @@ class RunLog:
                 out.append(f"unused: {s['id']} was materialized {why}"
                            + (f"; it cost {cost['amount']} {cost['unit']}" if cost else ""))
             elif k == "stop":
+                out += [f"  {line}" for line in failed.splitlines()]  # what the script itself said, last
                 out.append(f"stopped: {s['reason']}" + (f" ({', '.join(s['ids'])})" if s["ids"] else ""))
             elif k == "push":
                 out.append(f"push: the remote holds the lock's {len(s['ids'])} blobs")
@@ -241,6 +248,11 @@ def run(
         log.step("build", n=len(log.builds) + 1, status=b.status, complete=b.complete, speech=sorted(current),
                  unbound=b.unbound, **({"output": b.output} if b.status not in (EXIT_OK, EXIT_UNBOUND) else {}))
         if b.status not in (EXIT_OK, EXIT_UNBOUND):
+            if b.code == LOCK_BLOB_MISSING:  # a fresh clone: what the locks name is in the remote, and was paid for
+                got = materializer.restore(lock_dir) + (materializer.restore(shared.lock_dir, shared.uses) if shared is not None else [])
+                if got:
+                    log.step("restore", ids=sorted(got))
+                    continue
             return log.stop(f"build {len(log.builds)} exited with status {b.status}; nothing was spent on it")
         if b.status == EXIT_UNBOUND and b.manifest is None:
             return log.stop(f"build {len(log.builds)} reported unbound speech but wrote no requests.json")
