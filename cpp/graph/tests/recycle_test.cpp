@@ -498,6 +498,7 @@ Graph frame_of_two(const RegistrySnapshot& r, std::uint32_t steps, bool also) {
   return built(b.build());
 }
 
+/// Its device's slots lie apart: what is measured here is what the graph itself saves by recycling.
 struct RWorld {
   Registry r;
   gpu::DeviceClass cls;
@@ -508,7 +509,9 @@ struct RWorld {
 
   RWorld(gpu::DeviceClass c, const Options& o) : cls(c) {
     register_world(r, o);
-    td = gpu::trace::TraceDevice::create(c);
+    gpu::DeviceOptions d;
+    d.shareMemory = false;
+    td = gpu::trace::TraceDevice::create(c, d);
     snap = r.freeze();
     std::string e;
     warmed = Pipelines::warm(*snap, td->device(), nullptr, &e);
@@ -3187,7 +3190,7 @@ TEST(RecycleUndeclared, InstancePrintsArePinned) {
   for (const Case& c : cases)
     for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
       for (std::size_t t = 0; t < tunings.size(); ++t) {
-        World w(c.standins, cls);
+        World w(c.standins, cls, {}, false);
         const Graph g = c.make(*w.snapshot());
         const ResolvedPreset pr = w.preset(tunings[t], c.steps);
         const Planned p = plan_of(g, pr, w.r);

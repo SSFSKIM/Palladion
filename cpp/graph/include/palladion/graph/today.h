@@ -129,6 +129,9 @@ struct TodayRoots {
   bool cards = true;
   /// Whether some card is left to its paths, and so to the layer of what is transparent in a view: said with the pictures.
   bool cards_in_views = true;
+  /// Where each sharp view reads its own pictures, in step order. Equal makers are one graph node.
+  struct CardInputs { std::vector<Params> kept, drawn; };
+  std::vector<CardInputs> card_steps{};
   /// With `ids` and no output: nobody sees the picture. The graph has the shutter's first step alone, whose ids they are, and
   /// no frame filter. Its frame key is then its own, and not the frame's.
   bool ids_alone = false;
@@ -265,7 +268,7 @@ struct WorldInputs {
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
 /// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view reads, or the two of
-/// engine.shutter (not where each step is drawn), and `drawn` the parameters of the engine.cards2d that draws the rest of
+/// engine.shutter (card_steps where each step has its own), and `drawn` the parameters of the engine.cards2d that draws the rest of
 /// them, which comes after. `world`: of a description with layers in the world, on planes or not, which is refused without; its frame has nothing
 /// else in 3D, and one overlay for the whole shutter. Such a frame has no engine.composite: engine.world2d takes the background's
 /// place, and engine.over2d the composite's, where the overlay draws anything. Without `passes` every shader runs once,

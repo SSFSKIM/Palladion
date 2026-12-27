@@ -142,9 +142,9 @@ Sizes sizes(const SizeContext& c) {
     if (s.error.empty() && (!pixels || c.width > 65535 || c.height > 65535 || !parts::addressable(nodes, 1) || !parts::addressable(edges, 16)))
       s.error = "view exceeds guarded pool addressing";
     if (!s.error.empty()) return s;
-    s.slots = {sizeof(StepUniforms), parts::whole_records(f), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
+    s.slots = {sizeof(StepUniforms), parts::whole_records(f, c.nodes.front()->params[2].u), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
                v.words.size() * sizeof(U), (v.list->entities.size() + v.entities.size()) * sizeof(U), kReport, kReport, kReport,
-               raster_step::addresses_bytes(f), 0, 0, 0, nodes * kNodeWords * sizeof(U)};
+               raster_step::addresses_bytes(f, c.nodes.front()->params[2].u), 0, 0, 0, nodes * kNodeWords * sizeof(U)};
     s.bands = bands;
     s.counts = {{"pixels", pixels, c.width}, {"triangles", mesh_triangles(f) + 2 * v.glyphs.size(), std::nullopt}};
     if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edges * 64) > c.slot_bytes_limit)

@@ -43,7 +43,8 @@ Bytes planes_at(const CardPictures& p) { return (depths_at(p) + p.cards.size() *
 Bytes cuts_at(const CardPictures& p) { return planes_at(p) + p.planes.size() * sizeof(Plane); }
 Bytes places_at(const CardPictures& p) {
   std::size_t cuts = 0;
-  for (const auto& c : p.cards) cuts += c.cuts.size();
+  for (const auto& c : p.cards)
+    for (const auto& cut : c.cuts) cuts += 1 + cut.moments.size() / 2;
   return cuts_at(p) + cuts * sizeof(Cut);
 }
 }  // namespace
@@ -124,6 +125,13 @@ void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
         Cut& to = cuts.emplace_back();
         at_middle(cut.first, 0, to.first), at_middle(cut.last, 0, to.last);
         to.first[3] = cut.nearer ? 1.f : 0.f;
+        if (!cut.moments.empty()) {
+          to.last[3] = 1;
+          for (U j = 0; j < kMoments; j += 2) {
+            Cut& pair = cuts.emplace_back();
+            at_middle(cut.moments[j], 0, pair.first), at_middle(cut.moments[j + 1], 0, pair.last);
+          }
+        }
       }
     }
     if (c.leans) {
@@ -146,9 +154,8 @@ void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
     }
     o.place = c.table;
     std::memcpy(to.data() + i * sizeof o, &o, sizeof o);
-    // Two cards that pass each other in depth within the shutter stay in the first view's order. Those that lean have no
-    // say here.
-    for (std::size_t v = 0; v < 2; ++v) depths[v * n + i] = std::min(i ? depths[v * n + i - 1] : INFINITY, c.leans ? INFINITY : c.depths[v]);
+    // Only those that keep one order have ranks. Fill the gaps of the others with the depth just before them.
+    for (std::size_t v = 0; v < 2; ++v) depths[v * n + i] = c.leans ? (i ? depths[v * n + i - 1] : INFINITY) : c.depths[v];
   }
   std::memcpy(to.data() + depths_at(p), depths.data(), depths.size() * sizeof(float));
   std::vector<Plane> planes;
