@@ -290,10 +290,14 @@ def sights(scene) -> dict:
     return out
 
 
+def windows(root: Node) -> list:
+    """`(what shows it, the middle and the height)` of each part of the picture that a view shows, as it goes."""
+    return [(n, _framed(n.seeing, _where(n.seeing, root))) for n in views(root) if n.seeing.window is not None]
+
+
 def frames(scene) -> list:
     """The expressions that the views' frames will hold, for the values they read, which must be on the scene."""
-    root = scene.core.root
-    return [e for n in views(root) if n.seeing.window is not None for e in _framed(n.seeing, _where(n.seeing, root)) if is_expr(e)]
+    return [e for _, shown in windows(scene.core.root) for e in shown if is_expr(e)]
 
 
 def _where(seeing: Seeing, root: Node):
@@ -307,7 +311,8 @@ def place(scene, compiler) -> list[Group]:
     root = scene.core.root
     from palladion.timeline.view import _subtree
 
-    frames = []
+    frames, followers = [], compiler.__dict__.get("followers")
+    followed = followers.windows if followers is not None else {}  # where another took the place of the window
     own = scene.__dict__.get("_camera_handle")
     for n in views(root):
         s = n.seeing
@@ -324,8 +329,14 @@ def place(scene, compiler) -> list[Group]:
                 raise DiagnosticError("VIEW_INVALID", "P.View(only=...): nothing of what it is to show is in the scene", *s.site[:2])
             v.lamps = not any(isinstance(x, Light) for n in v.only for x in _subtree(n))
         v.but = _nodes(compiler, s.exclude, root)
+        for more in compiler.shapes.not_of(s.exclude, v.but):
+            play = more.shape.item
+            raise DiagnosticError("VIEW_INVALID", f"P.View(exclude=...): the {type(play).__name__} at {play.site[0]}:{play.site[1]} drew more shapes "
+                                  "out of a part that is left out, which belong to the whole and would be left out with it. Leave the whole out, "
+                                  "or write ReplacementTransform(x, y) for that change, and leave out the parts of y", *s.site[:2])
+        v.but += tuple(p.node for p in compiler.shapes.not_of(s.only or (), v.only or ()))
         if s.window is not None:
-            x, y, h = _framed(s, _where(s, root))
+            x, y, h = followed.get(id(n)) or _framed(s, _where(s, root))
             k = high / h
             v.frame = Group(type_name=FRAME_TYPE)
             v.frame.site = s.site
@@ -360,7 +371,7 @@ def _nodes(compiler, handles: tuple, root: Node) -> tuple:
         out.extend(got)
         return bool(got)
 
-    add(family_nodes(list(handles), "P.View"))
+    add([*family_nodes(list(handles), "P.View"), *compiler.shapes.carriers(handles)])
     wholes, parts, drawn = _successors(compiler)
     more = True
     while more:

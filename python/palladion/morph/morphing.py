@@ -25,6 +25,7 @@ import numpy as np
 from palladion.animation._base import ManimAnimation
 from palladion.core import Group as CoreGroup
 from palladion.core.nodes import _Shape
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.membership import _is_root, _top
 from palladion.theme.constants import OUT
@@ -170,6 +171,11 @@ class Morphing(ManimAnimation):
     def _plan_as(self, compiler, item) -> None:
         """Gives the nodes their drawings, for the timeline's `item`: this animation, or the one that holds it."""
         what = type(item).__name__
+        if not self._stays and not self._keeps_source() and (n := self.mobject.node) is not None and n.group_part != fb.Part.Content:
+            at, how = ("what a layer shows inside", "clip") if n.group_part == fb.Part.Clip else ("what a layer shows through", "mask")
+            raise NotImplementedError(
+                f"{what} at {item.site[0]}:{item.site[1]}: {self.mobject!r} is {at} (`{how}=`), and another object doesn't come to be "
+                f"that by taking its place: `Transform(layer.{how}, y)` gives it another shape")
         self._aligned = None  # the family of what draws it, aligned, where what comes after finds it so
         ends = self._families(lambda h: compiler.shapes.tree(item, h, what, item.site, gone=self._takes_up and h is self.mobject))
         self._check_ends(compiler, item, ends)

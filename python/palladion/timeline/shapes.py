@@ -39,8 +39,9 @@ from palladion.core.properties import PLACING
 from palladion.core.scene import SceneInvalid
 from palladion.core import timing as T
 from palladion.expr import Expr, reads_in
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import effects
+from palladion.mobject import effects, in_frame
 from palladion.mobject.handle import Mobject
 from palladion.mobject.membership import CARRIER, members_now
 from palladion.paint import node as gradients
@@ -108,7 +109,8 @@ class Shape:
     pairs: list = field(default_factory=list)
     nodes: tuple = ()  # the object's outermost nodes, which its way moves
     hidden: list = field(default_factory=list)  # the leaves whose own ink is not to be seen beside what a child draws
-    carrier: Mobject | None = None  # what holds the pairs of an object that draws nothing
+    carrier: Mobject | None = None  # what holds the pairs of an object that draws nothing, which is `carries`
+    carries: object = None
     casts: list = field(default_factory=list)  # (a picture it casts, the one like it at the other end, a pair's index, whether it came with this)
     shapes: object = None
     apart: tuple | None = None  # how far its way goes, where the object's own place goes it; `jumps`: from its first frame
@@ -430,7 +432,11 @@ class Shapes:
                 if arrives and handle.node is not None:
                     under = handle.node
                 if under is None:
-                    under = self._carrier(shape).node
+                    under = self._carrier(shape, handle).node
+                if any(n.group_part == fb.Part.Clip for n in _above(under)):
+                    raise NotImplementedError(
+                        f"{type(by).__name__} at {item.site[0]}:{item.site[1]}: {handle!r} is the one shape that a layer shows inside "
+                        "(`clip=`), and this makes several of it: join them into one, `P.Union(...)`, or give the layer them as `mask=`")
                 node = PathSwitch([], type_name="Unpaired")
                 node.site, node._of_a_play = item.site, True
                 c._enroll(under)
@@ -623,11 +629,28 @@ class Shapes:
         walk(tree)
 
     @staticmethod
-    def _carrier(shape: Shape) -> Mobject:
+    def _carrier(shape: Shape, handle) -> Mobject:
+        """What holds the drawings of `handle`, which draws nothing."""
         if shape.carrier is None:
-            shape.carrier = Mobject(Group(type_name="Drawings"))
+            shape.carrier, shape.carries = Mobject(Group(type_name="Drawings")), handle
             shape.carrier.node.site = shape.item.site
+            in_frame.joined(handle, [shape.carrier])
         return shape.carrier
+
+    def carriers(self, handles) -> list[N.Node]:
+        """The nodes that draw those of `handles`, and of what they hold, that draw nothing themselves."""
+        its = {id(m) for h in handles for m in h.get_family()} if any(s.carrier is not None for s in self.all) else ()
+        return [s.carrier.node for s in self.all if s.carrier is not None and id(s.carries) in its]
+
+    def not_of(self, handles, nodes) -> list[Pair]:
+        """What changes of shape draw inside `nodes`, which draw `handles`, that is not of these: it is of a whole that holds one."""
+        if not self._parts:
+            return []
+        its = set().union(*(self._reach(h) for h in handles))
+        within = lambda n: any(any(x is m for m in nodes) for x in _above(n))  # noqa: E731
+        drawn = {id(p.node): p for of in self._parts.values() for p in of}
+        return [p for k, p in drawn.items() if k not in its and within(p.node) and not all(
+            within(m.node) for m in p.shape.by.mobject._carriers())]
 
     @staticmethod
     def _end(end, at_end: bool) -> N.OutlineEnd:
@@ -1066,6 +1089,7 @@ class Shapes:
         if (got := self._reached.get(key)) is not None:
             return got
         out, seen, stack = set(), set(), [h]
+        whose = {id(s.carrier): s.carries for s in self.all if s.carrier is not None}
         if item is not None:
             try:
                 at = [self.tree(item, h, "it", lazy=True)]
@@ -1081,6 +1105,8 @@ class Shapes:
                 seen.add(id(x))
                 if isinstance(x, _Drawn):
                     out.add(id(x.node))
+                if id(x) in whose:
+                    stack.append(whose[id(x)])
                 stack += [*members_now(x), *vars(x).get("_stood", ()), *(m for v in self._versions.get(id(x), ()) for m, _ in v.members)]
         got = self._reached[key] = frozenset(out)
         return got
