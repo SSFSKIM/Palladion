@@ -263,7 +263,9 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
     const auto& draws = card.content->draws;
     if (draws.size() > 65535) throw std::invalid_argument("tier1.cards[" + std::to_string(c) + "]: more than 65535 draws");
     slots.push_back(s.draw_count + uint32_t(p.entities.size()));
-    if (pictured && pictured(c).pictured) {
+    bool all = bool(pictured);
+    for (uint32_t k = 0; all && k < p.steps3d; ++k) all = pictured(c, k).pictured;
+    if (all) {
       p.entities.push_back(card.entity);
       continue;
     }
@@ -275,8 +277,8 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
       try {
         if (only_as_picture({&d, 1}, card.content->groups))
           throw std::invalid_argument("only a card's picture has a stroke, a gradient, an image or another paint, a soft edge, a blend mode or a group that shows as one, and here "
-                                      "the card is drawn from its paths: in a moving frame that is drawn step by step, as one with light or mist in its air is, of a scene-referred card, where entities are requested, "
-                                      "or where the frame's cards have more on them than its pictures hold");
+                                      "the card is drawn from its paths: on a scene-referred card, where entities are requested, "
+                                      "or where the cards need more than 32 frames' worth of cells in one step");
         for (float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
           if (!(v >= 0 && v <= 1)) throw std::invalid_argument("colour or opacity outside [0, 1]");
         shape = shapes.get(d.geometry.hash, [&] { return outline(d.geometry, resources); });
@@ -580,14 +582,14 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       const auto& card = s.cards[c];
       const auto draw = s.draw_count + c;
       auto& r = records[1 + c];
-      if (first && card.plane.size() == 1) {
+      if (first && card.plane.size() == 1 && (!pictured || pictured(c, 0).nearer == pictured(c, k).nearer)) {
         r = first[1 + c], records[p.planes() + c] = first[p.planes() + c];
         for (; next < p.glyphs.size() && p.glyphs[next].meta[0] == draw; ++next) records[p.glyphs[next].loc[3]] = first[p.glyphs[next].loc[3]];
         continue;
       }
       const M4 clip = transform(r, v, pv, at_step(card.plane, k));
       if (pictured)
-        for (size_t col = 0; col < 4; ++col) r.mvp[4 * col + 2] = float(r.mvp[4 * col + 2] * pictured(c).nearer);
+        for (size_t col = 0; col < 4; ++col) r.mvp[4 * col + 2] = float(r.mvp[4 * col + 2] * pictured(c, k).nearer);
       r.base[3] = 1;
       r.emission[3] = 1;  // lit paper: roughness 1, no metal or emission
       r.meta[0] = kFlagTranslucent | kFlagDoubleSided | (card.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u);
