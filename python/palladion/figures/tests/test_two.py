@@ -180,3 +180,37 @@ def test_hands_join_of_a_figure_that_has_no_bone_for_its_shoulders(file, monkeyp
     a, b = joined(mom, girl)
     s.play(P.Act(mom, {1: a}), P.Act(girl, {1: b}))
     assert np.linalg.norm(palm(mom, "left hand")[0] - palm(girl, "right hand")[0]) < .05
+
+
+def round_it(who, whose):
+    """How far a right palm is from a left forearm's middle line, in hands, how far toward its hand, and how its fingers go along that."""
+    at, _, fingers = palm(who, "right hand")
+    F, S, (A, b) = whose.plain, whose._state_now(), whose._stands_at()
+    wrist, elbow = whose._part_now("left hand"), F.elbow_at(S, "left") @ A.T + b
+    way = (wrist - elbow) / np.linalg.norm(wrist - elbow)
+    long = float(np.linalg.norm(who.plain.hand("right").knuckles - who.plain.hand("right").wrist))
+    return np.linalg.norm(at - wrist - ((at - wrist) @ way) * way) / long, (at - wrist) @ way / long, abs(fingers @ way)
+
+
+def test_a_hand_goes_round_anothers_wrist_and_with_it(file):  # noqa: F811
+    s, mom, girl = pair(file, small=1.0, apart=0.0)
+    girl.rotate(math.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((0, -.8, 0))
+    s.play(P.Act(girl, {1: {"left hand": {"at": (.05, -.4, 1.0)}}}))
+    s.play(P.Act(mom, {1: {"right hand": {"at": girl["left wrist"], "hold": 1}}}))
+    off, on, across = round_it(mom, girl)
+    assert off < .8 and -1.2 < on < .5 and across < .4
+    s.play(P.Act(girl, {1: {"left hand": {"at": (.05, -.4, 1.15)}}}))
+    assert np.allclose(round_it(mom, girl), (off, on, across), atol=.25)
+
+
+def test_a_hand_goes_round_the_other_wrist_of_its_own(file):  # noqa: F811
+    s, girl, _ = pair(file)
+    head = girl["head"].get_center()
+    s.play(P.Act(girl, {1: {"left hand": {"at": (.05, -.3, 1.0)}}, 1.6: {"right hand": {"at": girl["left wrist"], "hold": 1}}}))
+    off, on, across = round_it(girl, girl)
+    assert off < .8 and -1.2 < on < .5 and across < .4
+    assert np.linalg.norm(girl["head"].get_center() - head) < .1  # nobody bends for that
+    s.play(P.Act(girl, {1: {"left hand": {"at": (.05, -.3, 1.15)}}}))
+    assert np.allclose(round_it(girl, girl), (off, on, across), atol=.35)  # it goes with the hand, whose wrist bends
+    with pytest.raises(ValueError, match="not its own"):
+        s.play(P.Act(girl, {1: {"left hand": {"at": girl["left wrist"], "hold": 1}}}))

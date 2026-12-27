@@ -2166,10 +2166,10 @@ class Figure(Hands, Posable, SpaceHandle):
             if of is not None:
                 m = F.file.skins.meshes[name]
             if isinstance(of, tuple):
-                (p, q, wide), rest = of, m.points if m.own is None else m.points @ m.own[0][:3, :3].T + m.own[0][:3, 3]
+                (p, q, wide), rest = of, F.file.skins.points(name, F._at_rest, "cage")[0]
                 along = np.clip((rest - p) @ (q - p) / ((q - p) @ (q - p)), 0, 1)
                 much = (np.linalg.norm(rest - p - along[:, None] * (q - p), axis=1) < wide) * 1.0
-                these = these[much[these].max(1) > .5] if m.n == len(P) else these
+                these = these[much[these].max(1) > .5]
             elif of is not None:
                 mine = np.isin(m.weight_group, [i for i, g in enumerate(m.meta["groups"]) if g in of])
                 much = np.bincount(m.weight_point[mine], m.weight[mine], m.n) / np.maximum(np.bincount(m.weight_point, m.weight, m.n), 1e-9)
