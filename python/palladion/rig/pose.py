@@ -416,6 +416,10 @@ class Pose(_Mapping):
         placed = {c[0] for c in other._says if c[1] == "reach" or c == gaze.AT}  # where a hand is and what the eyes are on is said as a whole
         return Pose({**{c: v for c, v in self._says.items() if not (c[0] in placed and (c[0] == gaze.GAZE or is_place(c[1])))}, **other._says}, self.of, self.figure)
 
+    def __ror__(self, other) -> "Pose":
+        """A plain dict first, `{"right hand": {"at": cup}} | girl.pose("sit")`: what this says, and that where this says nothing."""
+        return self.of.pose(other, self.figure) | self if isinstance(other, _Mapping) else NotImplemented
+
     def _same(self, other: "Pose") -> None:
         if other.of is not self.of:
             raise ValueError("the two poses are of two rigs: a pose goes with the joints it was made for")
