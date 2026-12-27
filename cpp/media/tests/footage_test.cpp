@@ -196,14 +196,19 @@ TEST(Footage, ACutOutHasItsAlpha) {
     EXPECT_EQ(drawn(Shown(30, cut, 0, false, rgb), 7), (std::vector<int>{200, 90, 30, 255})) << "whose alpha nobody asked for";
     const Shown over(30, cut, 0, false, [&](S::ClipFileT& f) { rgb(f), f.alpha = S::ClipAlpha::Premultiplied; });
     EXPECT_EQ(drawn(over, 29), (std::vector<int>{255, 255, 111, 69}));
-    const Shown second(30, whole, 0, false, [&](S::ClipFileT& f) {
+    const auto with_matte = [&](S::ClipFileT& f) {
         rgb(f), f.alpha = S::ClipAlpha::Straight;
         f.matte = std::make_unique<S::ClipFileT>();
         f.matte->blob = 1, f.matte->frames = 15, f.matte->rate = std::make_unique<S::Rational>(15, 1), f.matte->width = 34, f.matte->height = 18, f.matte->primaries = 1, f.matte->transfer = 13;
         rgb(*f.matte);
-    }, matte);
+    };
+    const Shown second(30, whole, 0, false, with_matte, matte);
     // Two of the picture to one of the matte, and midway between two the earlier.
     for (const auto& [n, k] : {std::pair(0, 0), {1, 0}, {2, 1}, {3, 1}, {10, 5}, {28, 14}, {29, 14}}) EXPECT_EQ(drawn(second, n), (std::vector<int>{200, 90, 30, 100 + k})) << n;
+    // A matte of one grey, and one in colour, whose brightness counts: BT.709's of red is .2126.
+    const fs::path grey = made("grey.mkv", "r='100+N':g='100+N':b='100+N':a='255'", "gray16le", 15, 15), red = made("red.mkv", "r='255':g='0':b='0':a='255'", "gbrp10le", 15, 15);
+    EXPECT_NEAR(drawn(Shown(30, whole, 0, false, with_matte, grey), 28)[3], 114, 1);
+    EXPECT_NEAR(drawn(Shown(30, whole, 0, false, with_matte, red), 28)[3], 54, 1);
     std::set<ir::Hash> names;
     for (const Shown* s : {&own, &over, &second}) names.insert(s->clip.name);
     EXPECT_EQ(names.size(), 3u);

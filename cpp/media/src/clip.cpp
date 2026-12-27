@@ -70,10 +70,12 @@ std::optional<ClipFile> openClip(const std::string& file, std::string* error, co
     }
     if (!c.width || !c.height || times.empty()) return refuse("holds no video");
     const auto has = [&](const char* part) { return format.find(part) != std::string::npos; };
-    c.rgb = has("rgb") || has("bgr") || has("gbr") || format == "pal8";
+    // A picture of one grey is read as one of three equal colours.
+    const bool grey = format.starts_with("gray") || format.starts_with("ya8") || format.starts_with("ya16") || format.starts_with("mono");
+    c.rgb = has("rgb") || has("bgr") || has("gbr") || format == "pal8" || grey;
     if (!(c.rgb || format.starts_with("yuv") || format.starts_with("nv12") || format.starts_with("p010")))
         return refuse("its pixel format " + format + " is not read");
-    c.alpha = format.starts_with("yuva") || has("rgba") || has("bgra") || has("argb") || has("abgr") || has("gbrap") || format == "pal8";
+    c.alpha = format.starts_with("yuva") || has("rgba") || has("bgra") || has("argb") || has("abgr") || has("gbrap") || format.starts_with("ya8") || format.starts_with("ya16") || format == "pal8";
     c.bits = (format.ends_with("le") || format.ends_with("be")) && !has("565") && !has("555") && !has("444le") && !has("444be") ? 10 : 8;
     // Colour that is as fine as the picture stays so: red letters on black are soft otherwise.
     c.halfAcross = !c.rgb && !has("444");

@@ -103,9 +103,12 @@ public:
         if (!picture_) throw std::runtime_error(error_);
         const int64_t at = fileFrame(placed_, picture_->file, n);
         ClipFrame f = picture_->frame(at), m;
+        std::vector<uint8_t> bright;
         if (matte_) {
             m = matte_->frame(matteFrame(matte_->file, picture_->file, at));
-            f.planes.alpha = m.planes.luma, f.planes.alphaBits = m.planes.bits, f.planes.alphaFull = placed_.matte->colour.fullRange;
+            f.planes.alpha = m.planes.luma;
+            if (matte_->file.rgb) bright = brightness(m.planes), f.planes.alpha = {bright.data(), bright.size() / m.planes.height};
+            f.planes.alphaBits = m.planes.bits, f.planes.alphaFull = placed_.matte->colour.fullRange;
         }
         f.planes.premultiplied = placed_.premultiplied;
         auto out = std::make_shared<std::vector<uint8_t>>(size_t(width()) * height() * 4);

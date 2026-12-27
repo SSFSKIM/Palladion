@@ -453,11 +453,28 @@ def test_a_cut_out_has_its_alpha_from_its_own_file(files):
             assert m.matte[2].full_range and (m.matte[2].width, m.matte[2].frames) == (64, 30)
 
 
+def test_a_webms_alpha_is_taken_out_at_its_own_times():
+    from palladion.video_files import alpha_stream
+
+    webm = (HERE / "data" / "half_red_vp9.webm").read_bytes()
+    pictures = lambda ivf: int.from_bytes(ivf[24:28], "little")  # noqa: E731
+    clock = lambda ivf: (int.from_bytes(ivf[16:20], "little"), int.from_bytes(ivf[20:24], "little"))  # noqa: E731
+    whole = alpha_stream(webm)
+    assert (pictures(whole), clock(whole)) == (30, (1000, 1))
+    milliseconds = bytes.fromhex("2ad7b1830f4240")
+    assert webm.count(milliseconds) == 1
+    assert clock(alpha_stream(webm.replace(milliseconds, bytes.fromhex("2ad7b1832dc6c0")))) == (1000, 3)  # ticks of 3 ms
+    cut_short = [alpha_stream(webm[:n]) for n in range(len(webm))]  # what came before the cut is read, and nothing fails
+    assert [pictures(c) for c in cut_short if c] == sorted(pictures(c) for c in cut_short if c) and 0 < pictures(cut_short[-200]) < 30
+
+
 def test_a_cut_out_has_its_alpha_from_a_matte(files, seconds):
     from palladion.ir import schema_fb as fb
 
     ffmpeg("-f", "lavfi", "-i", "testsrc2=s=64x36:r=30:d=4,hue=s=0", "-c:v", "mpeg4", files / "matte.mp4")
     ffmpeg("-f", "lavfi", "-i", "testsrc2=s=32x18:r=30:d=4", "-c:v", "mpeg4", files / "small.mp4")
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=64x36:r=30:d=4,format=gray", "-c:v", "ffv1", files / "grey.mkv")
+    assert P.VideoMobject("lake.mp4", matte="grey.mkv").playing.file.media.matte[2].matrix == 0
     s = P.Scene(fps=60)
     cut = P.VideoMobject("lake.mp4", matte="matte.mp4", premultiplied=True, width=4)
     s.add(cut)

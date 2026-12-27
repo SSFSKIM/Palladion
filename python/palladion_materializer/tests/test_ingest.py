@@ -52,3 +52,4 @@ def test_a_turned_file_is_recorded(tmp_path):
 def test_a_file_in_red_green_and_blue_says_so(tmp_path):
     colour = make(tmp_path / "a.mkv", "-pix_fmt", "bgra", "-c:v", "ffv1")["colour"]
     assert (colour["matrix"], colour["range"], colour["transfer"]) == ("rgb", "full", "srgb")
+    assert make(tmp_path / "c.mkv", "-pix_fmt", "gray", "-c:v", "ffv1")["colour"]["matrix"] == "rgb"

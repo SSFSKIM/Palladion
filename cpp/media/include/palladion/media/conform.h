@@ -69,6 +69,10 @@ inline constexpr ColourMatch kNoMatch = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 // are R'G'B', and where that is 0 they are black.
 std::vector<float> toRgb(const ClipPlanes&, const ClipColour&, const ColourMatch& match = kNoMatch);
 
+// The brightness of a picture in RGB, as a matte has it: BT.709's luma of its code values, in as many bits and of the same range, its
+// rows one after another.
+std::vector<uint8_t> brightness(const ClipPlanes&);
+
 // The alpha at a pixel, 0 to 1.
 double alphaAt(const ClipPlanes&, uint32_t x, uint32_t y);
 

@@ -8,6 +8,7 @@ its alpha as a second stream that decoders pass over, so that stream becomes a f
 from __future__ import annotations
 
 import dataclasses
+import mmap
 import os
 import struct
 import subprocess
@@ -73,13 +74,18 @@ def _measured(path: Path, name: str, digest: str) -> VideoFile:
     clip = clip_media(media)._replace(turned=int(shown["turned"]), uneven=shown["uneven"])
     if has_alpha(media["pix_fmt"] or "") or media["codec"] == "hevc" and has_alpha(_decoded(path)):
         clip = clip._replace(alpha=fb.ClipAlpha.Straight)
-    elif media["container"] == "matroska" and media["codec"] in ("vp8", "vp9") and (own := alpha_stream(path.read_bytes())) is not None:
+    elif media["container"] == "matroska" and media["codec"] in ("vp8", "vp9") and (own := _alpha_beside(path)) is not None:
         own = _stored(own, name)  # whose whole range counts, whatever its codec's usual one is
         clip = with_matte(clip, dataclasses.replace(own, media=own.media._replace(full_range=True)), name)
     wide, high = clip.width * shown["square"], clip.height
     ratio = high / wide if clip.turned % 2 else wide / high
     starts = Fraction(0) if shown["sound_starts"] is None else shown["starts"] - shown["sound_starts"]
     return VideoFile(name, digest, path.stat().st_size, clip, float(ratio), starts)
+
+
+def _alpha_beside(path: Path) -> bytes | None:
+    with path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:  # of a long film little is read
+        return alpha_stream(data)
 
 
 def _decoded(path: Path) -> str:
@@ -113,64 +119,83 @@ def with_matte(clip: ClipMedia, matte: VideoFile, name: str) -> ClipMedia:
 
 # Matroska's elements that lie on the way to the alpha of a WebM's pictures (RFC 9559; WebM's container guidelines, "Alpha").
 _WITHIN = {0x18538067: "segment", 0x1F43B675: "cluster", 0xA0: "group", 0x75A1: "additions", 0xA6: "more", 0x1654AE6B: "tracks", 0xAE: "track", 0xE0: "video", 0x1549A966: "info"}
-_VALUES = {0xE7: "time", 0xA1: "block", 0xEE: "id", 0xA5: "alpha", 0xD7: "number", 0x86: "codec", 0xB0: "width", 0xBA: "height", 0x53C0: "alpha_mode", 0x2AD7B1: "scale"}
+_VALUES = {0xE7: "time", 0xA1: "block", 0xEE: "id", 0xA5: "alpha", 0xD7: "number", 0x86: "codec", 0xB0: "width", 0xBA: "height", 0x2AD7B1: "scale"}
 
 
-def alpha_stream(data: bytes) -> bytes | None:
+def alpha_stream(data: bytes | mmap.mmap) -> bytes | None:
     """The alpha of a WebM's pictures, as the IVF file of its own that its bytes make: each picture's at that picture's time. None
-    where there is none."""
-    def number(at: int, keep: bool) -> tuple[int, int]:  # a number of variable length, with its marker for a name
-        first = data[at]
-        length = 9 - first.bit_length()
-        if length > 8:
-            raise ValueError("it is not a Matroska file that can be read")
-        value = int.from_bytes(data[at:at + length], "big")
-        return (value if keep else value & (1 << 7 * length) - 1), at + length
+    where there is none. What cannot be read ends it: a recording that was cut short has what came before."""
+    class End(Exception):
+        pass
 
+    def number(at: int, end: int) -> tuple[int, int, bool]:
+        """A number of variable length without its marker, where it ends, and whether all its bits are set, as an unknown size's are."""
+        first = data[at] if at < end else 0
+        length = 9 - first.bit_length()
+        if length > 8 or at + length > end:
+            raise End
+        value, most = int.from_bytes(data[at:at + length], "big"), (1 << 7 * length) - 1
+        return value & most, at + length, value & most == most
+
+    def walk():
+        """Each element on the way: what it is, what it is in, and where its content lies. One that holds others comes before them."""
+        stack = [(0, len(data), "")]
+        while stack:
+            at, end, inside = stack.pop()
+            while at < end:
+                _, k, _ = number(at, end)
+                name = int.from_bytes(data[at:k], "big")
+                size, at, unknown = number(k, end)
+                stop = end if unknown else at + size  # a live recording's lasts to the end, and what follows it is found inside
+                if stop > end:
+                    raise End
+                what = _WITHIN.get(name) or _VALUES.get(name)
+                if what is not None:
+                    yield what, inside, at, stop
+                if name in _WITHIN:
+                    stack.append((stop, end, inside))
+                    end, inside = stop, what
+                else:
+                    at = stop
+
+    whole = lambda at, stop, **how: int.from_bytes(data[at:stop], "big", **how)  # noqa: E731
     tracks, scale, time, found = [], 1_000_000, 0, []
-    stack = [(0, len(data), "")]
-    while stack:
-        at, end, inside = stack.pop()
-        while at < end:
-            name, at = number(at, True)
-            unknown = data[at] == 0xFF or data[at:at + 8] == b"\x01" + b"\xff" * 7  # a live recording's: to the end, as what follows is found inside
-            size, at = number(at, False)
-            stop = end if unknown else min(at + size, end)
-            if name in _WITHIN:
-                what = _WITHIN[name]
-                if what == "track":
-                    tracks.append({})
-                elif what == "group":
-                    found.append({"id": 1})
-                stack.append((stop, end, inside))
-                at, end, inside = at, stop, what
-                continue
-            what = _VALUES.get(name)
-            if what == "time" and inside in ("cluster", "segment"):
-                time = int.from_bytes(data[at:stop], "big")
-            elif what == "scale":
-                scale = int.from_bytes(data[at:stop], "big")
+    try:
+        for what, inside, at, stop in walk():
+            if what == "track":
+                tracks.append({})
+            elif what == "group":
+                found.append({"id": 1})
+            elif what == "time" and inside in ("cluster", "segment"):
+                time = whole(at, stop)
+            elif what == "scale" and inside == "info":
+                scale = whole(at, stop)
             elif what == "block" and inside == "group":
-                track, k = number(at, False)
-                found[-1] |= {"track": track, "time": time + int.from_bytes(data[k:k + 2], "big", signed=True)}
-            elif what == "id" and inside == "more":
-                found[-1]["id"] = int.from_bytes(data[at:stop], "big")
-            elif what == "alpha" and inside == "more":
-                found[-1].setdefault("held", {})[found[-1]["id"]] = data[at:stop]
+                track, k, _ = number(at, stop)
+                found[-1] |= {"track": track, "time": time + whole(k, k + 2, signed=True)}
+            elif what == "id" and inside == "more" and found:
+                found[-1]["id"] = whole(at, stop)
+            elif what == "alpha" and inside == "more" and found:
+                found[-1].setdefault("held", {})[found[-1]["id"]] = (at, stop)
                 found[-1]["id"] = 1
-            elif what in ("number", "width", "height", "alpha_mode") and tracks:
-                tracks[-1][what] = int.from_bytes(data[at:stop], "big")
+            elif what in ("number", "width", "height") and tracks:
+                tracks[-1][what] = whole(at, stop)
             elif what == "codec" and tracks:
-                tracks[-1][what] = data[at:stop].decode("ascii", "replace")
-            at = stop
-    of = next((t for t in tracks if t.get("codec") in ("V_VP8", "V_VP9")), None)
+                tracks[-1][what] = bytes(data[at:stop])
+    except End:
+        pass
+    of = next((t for t in tracks if t.get("codec") in (b"V_VP8", b"V_VP9") and t.keys() >= {"number", "width", "height"}), None)
     if of is None:
         return None
-    frames = [(f["time"], f["held"][1]) for f in found if f.get("track") == of.get("number") and 1 in f.get("held", {})]
+    frames = [(f["time"], *f["held"][1]) for f in found if f.get("track") == of["number"] and 1 in f.get("held", {})]
     if not frames:
         return None
-    head = b"DKIF" + struct.pack("<HH4sHHIIII", 0, 32, b"VP80" if of["codec"] == "V_VP8" else b"VP90", of["width"], of["height"], 1_000_000_000 // scale, 1, len(frames), 0)
-    return head + b"".join(struct.pack("<IQ", len(alpha), at) + alpha for at, alpha in frames)
+    ticks = Fraction(1_000_000_000, scale or 1_000_000)  # a second
+    try:
+        head = b"DKIF" + struct.pack("<HH4sHHIIII", 0, 32, b"VP80" if of["codec"] == b"V_VP8" else b"VP90", of["width"], of["height"], ticks.numerator, ticks.denominator, len(frames), 0)
+        return head + b"".join(part for time, at, stop in frames for part in (struct.pack("<Iq", stop - at, time), data[at:stop]))
+    except struct.error:  # a size or a time that no file has
+        return None
 
 
 def is_video(given) -> bool:

@@ -152,6 +152,19 @@ double sample(const ClipPlane& plane, int bits, uint32_t x, uint32_t y) {
 
 }  // namespace
 
+std::vector<uint8_t> brightness(const ClipPlanes& p) {
+    const size_t bytes = p.bits == 10 ? 2 : 1;
+    std::vector<uint8_t> out(size_t(p.width) * p.height * bytes);
+    uint8_t* to = out.data();
+    for (uint32_t y = 0; y < p.height; ++y)
+        for (uint32_t x = 0; x < p.width; ++x, to += bytes) {
+            const auto v = uint32_t(0.2126 * sample(p.cr, p.bits, x, y) + 0.7152 * sample(p.luma, p.bits, x, y) + 0.0722 * sample(p.cb, p.bits, x, y) + 0.5);
+            to[0] = uint8_t(v);
+            if (bytes == 2) to[1] = uint8_t(v >> 8);
+        }
+    return out;
+}
+
 double alphaAt(const ClipPlanes& p, uint32_t x, uint32_t y) {
     if (!p.alpha.at) return 1;
     const double scale = p.alphaBits == 10 ? 4 : 1, v = sample(p.alpha, p.alphaBits, x, y);
