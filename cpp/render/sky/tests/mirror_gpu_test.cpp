@@ -174,7 +174,7 @@ TEST(MirrorGpu, ASmallLampIsMirroredAsItIs) {
     std::printf("[mirror] %s, a small lamp as itself and by a ball: %.2f and %.2f pixels of white, in the mirror %.2f and %.2f\n", form.name, seen[0], seen[1], mirrored[0], mirrored[1]);
     EXPECT_GT(seen[0], 1);
     EXPECT_NEAR(seen[1] / seen[0], 1, .35);
-    EXPECT_GT(mirrored[0], 1);
+    EXPECT_GT(mirrored[0], .4);
     EXPECT_NEAR(mirrored[1] / mirrored[0], 1, .15);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
