@@ -321,6 +321,7 @@ Each pixel by itself turned out cheaper than one write for all the threads that 
 
 - **.1 to .2 ms a frame at 1080p and .4 to .9 at 4K where the picture isn't bright; .04 and .16 lost where all of it is.** The wholes differ by more from run to run than that; the two passes don't.
 - The pictures are the same bytes at 1080p. At 4K some frames differ in a few bytes, and so does the trunk from itself, drawn twice: `fine` in 11 frames of 16, `classroom` in 8 of 8, `saddle` in 1 of 24.
+- The bound is made of the light as it is stored, and a look follows the exposure. Under an exposure below 1 a word therefore says as much more as the dimmest light gains (1.51 times); found by review. Without it a full red at a sixteenth could be shown at .67 where its tile said .60. No picture test shows it: bloom begins as the square of what is over its level.
 - **What a word costs is its writing.** A word that every pixel raises costs shading about what the reader saves; one that few pixels raise costs nothing. The rest of the record should be written once a tile, where ids are made, or by the few pixels that break it.
 
 ## 11. Next
