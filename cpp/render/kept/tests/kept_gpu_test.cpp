@@ -76,6 +76,10 @@ struct Film : eval::test::Package {
   }
 };
 constexpr std::int64_t kFrames = 72;
+std::string pipes() {  // PLD_PIPES: a folder in which its pipelines are kept from one run to the next
+  const char* folder = std::getenv("PLD_PIPES");
+  return folder ? folder : "";
+}
 std::vector<std::int64_t> run_of(std::int64_t first, std::int64_t end) {
   std::vector<std::int64_t> out;
   for (; first < end; ++first) out.push_back(first);
@@ -88,7 +92,7 @@ TEST(LightFromKeys, TheSameBytesWhoeverDraws) {
   std::vector<ir::Hash> want;
   bool film = false;
   const auto draw = [&](gpu::DeviceOptions options, const std::vector<std::int64_t>& frames, std::uint32_t threads, std::uint32_t window, FramesMade& out) {
-    options.rays = true;
+    options.rays = true, options.pipelineCache = pipes();
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
     FramesAsk ask{.width = 640, .height = 360, .steps = film ? 8u : 1u, .workers = threads, .window = window, .film = film};
@@ -141,7 +145,7 @@ TEST_P(CloseToOwnLight, APictureWithLightFromKeys) {
   auto workers = std::make_shared<source::SceneWorkers>(Film().open(of.lamps, of.sky));
   ASSERT_TRUE(workers->scene);
   gpu::DeviceOptions options = tk::options();
-  options.rays = true;
+  options.rays = true, options.pipelineCache = pipes();
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   std::vector<std::vector<std::uint8_t>> pictures[2];
