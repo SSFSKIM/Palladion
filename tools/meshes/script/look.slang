@@ -21,6 +21,19 @@ float cloud(float3 p, float cell, int octaves, float pixel, uint n) {
     }
     return 1.5 * s / all;
 }
+// Round spots, one to a cell at most, of many sizes.
+float dots(float3 p, float cell, float pixel, uint n) {
+    const float3 q = p / cell;
+    const int3 k = int3(floor(q));
+    float s = 0.0;
+    for (int c = 0; c < 27; ++c) {
+        const int3 o = k + int3(c % 3, (c / 3) % 3, c / 9) - 1;
+        const float3 at = float3(o) + 0.2 + 0.6 * float3(random(12u, n, o), random(13u, n, o), random(14u, n, o));
+        const float size = 0.10 + 0.26 * pow(random(15u, n, o), 2.5), soft = 0.06 + pixel / cell;
+        s = max(s, (random(16u, n, o) < 0.6 ? 1.0 : 0.0) * (1.0 - smoothstep(size - soft, size + soft, length(q - at))));
+    }
+    return s * resolved(cell * 0.4, pixel);
+}
 // The normal of a surface that is `h` higher, hx and hy at the next pixels.
 float3 raised(MaterialPoint at, float h, float hx, float hy) {
     const float3 r1 = cross(at.positionY, at.normal), r2 = cross(at.normal, at.positionX);
@@ -88,7 +101,7 @@ struct Brass : ISurfaceMaterial {
         c = lerp(c, p.brown * 0.35, 0.7 * smoothstep(0.55, 0.8, mid + 0.4 * fine));
         const float deep = smoothstep(0.18, 0.75, at.uv.x + 0.22 * mid);
         c = lerp(c, p.brown * 0.22, 0.85 * deep);
-        const float green = 0.8 * smoothstep(0.50, 0.95, at.uv.x + 0.42 * big + 0.35 * fine);
+        const float green = at.uv.x > 1.1 ? 0.0 : 0.8 * smoothstep(0.50, 0.95, at.uv.x + 0.42 * big + 0.35 * fine);     // above 1: the dark of a barrel
         c = lerp(c, p.green * (0.7 + 0.4 * fine), green);
         const float metal = 1.0 - green, rough = lerp(lerp(0.24, 0.44, old) - 0.05 * rub + 0.25 * deep, 0.9, green);
         const float a = 0.000045;
@@ -120,7 +133,7 @@ struct Canvas : ISurfaceMaterial {
         const float px = max(length(at.ownX), length(at.ownY)), seen = resolved(p.weave, px * 0.8);
         const float3 o = at.own;
         const float big = cloud(o, 0.20, 5, px, 22u), mid = cloud(o, 0.05, 5, px, 42u), fine = cloud(o, 0.012, 4, px, 62u);
-        float3 c = lerp(p.cloth, p.dirt, saturate(0.28 + 0.46 * big + 0.32 * mid + 0.20 * fine + 0.85 * at.uv.y));
+        float3 c = lerp(p.cloth, p.dirt, saturate(0.24 + 0.22 * big + 0.13 * mid + 0.16 * fine + 0.95 * at.uv.y));
         c *= 1.0 + 0.10 * cloud(float3(o.x, o.y, o.z * 0.05), 0.0035, 2, px, 90u) + 0.10 * cloud(float3(o.x * 0.05, o.y * 0.05, o.z), 0.0035, 2, px, 95u);
         const float h = height(p, o, at.uv.x, seen), hx = height(p, o + at.ownX, at.uv.x, seen), hy = height(p, o + at.ownY, at.uv.x, seen);
         c *= lerp(1.0, 0.72 + 0.42 * h / 0.0003, seen);
@@ -220,13 +233,13 @@ struct Pod : ISurfaceMaterial {
         c = lerp(c, p.red, smoothstep(0.42, 0.72, red));
         c = lerp(c, p.red * float3(0.42, 0.30, 0.45), smoothstep(0.78, 1.05, red));
         c *= 1.0 + 0.13 * fine;
-        const float speck = smoothstep(0.62, 0.74, cloud(at.own, 0.0042, 2, px, 74u)) * 0.6;
+        const float speck = 0.55 * dots(at.own, 0.0105, px, 74u) + 0.30 * smoothstep(0.35, 1.0, cloud(at.own, 0.0030, 3, px, 78u));
         const float dark = smoothstep(0.22, 0.62, at.uv.y + 0.20 * fine * at.uv.y + 0.12 * mid * at.uv.y);
         c = lerp(c, p.red * 0.35, speck * (1.0 - dark));
-        c = lerp(c, p.scab * (1.0 + 0.75 * fine), dark);
+        c = lerp(c, p.scab * (1.0 + 0.6 * fine + 0.7 * cloud(at.own, 0.0022, 3, px, 88u) + 0.5 * mid), dark * (0.90 + 0.10 * fine));
         const float h = height(at.own, px) * (1.0 + 1.4 * dark), hx = height(at.own + at.ownX, px) * (1.0 + 1.4 * dark), hy = height(at.own + at.ownY, px) * (1.0 + 1.4 * dark);
         const float3 n = raised(at, h, hx, hy);
-        const float rough = lerp(0.40 + 0.08 * mid, 0.88, dark);
+        const float rough = lerp(0.47 + 0.10 * mid + 0.08 * fine, 0.88, dark);
         return metalRough(c, 0.0, rough).withNormal(n, 0.0).emitting(p.room * mirrored(n, at.toEye, c, 0.0, rough));
     }
 };
@@ -245,8 +258,8 @@ struct Flesh : ISurfaceMaterial {
         c *= 1.0 + 0.05 * fine + 0.05 * mid;
         const float line = exp(-(u - 0.60) * (u - 0.60) / 0.000484);      // the harder layer in the wall
         c = lerp(c, p.inner * 0.86, 0.5 * line);
-        c = lerp(c, p.brown, saturate(at.uv.y + 0.5 * at.uv.y * (mid + fine) + 0.7 * smoothstep(0.66, 0.8, cloud(at.own, 0.006, 2, px, 85u))) * 0.75);
-        const float a = 0.0005;
+        c = lerp(c, p.brown, saturate(at.uv.y + 0.5 * at.uv.y * (mid + fine) + 0.35 * smoothstep(0.55, 1.1, cloud(at.own, 0.007, 4, px, 85u))) * 0.75);
+        const float a = 0.00028;
         const float3 n = raised(at, a * fine, a * cloud((at.own + at.ownX) * float3(0.35, 1, 1), 0.0045, 4, px, 65u), a * cloud((at.own + at.ownY) * float3(0.35, 1, 1), 0.0045, 4, px, 65u));
         return metalRough(c, 0.0, 0.42).withNormal(n, 0.0).emitting(c * float3(1.0, 0.86, 0.6) * p.through + p.room * mirrored(n, at.toEye, c, 0.0, 0.35));
     }
@@ -256,7 +269,7 @@ struct Flesh : ISurfaceMaterial {
 struct Pulp : ISurfaceMaterial {
     struct Params { [Color] float3 white, deep, seed; [Range(0, 1)] float through; [Range(0, 3)] float room; };
     static const uint reads = kReadsUv;
-    static float height(float3 o, float px) { return 0.0007 * cloud(o, 0.016, 3, px, 7u) + 0.00012 * cloud(o, 0.003, 2, px, 17u); }
+    static float height(float3 o, float px) { return 0.00035 * cloud(o, 0.018, 2, px, 7u) + 0.00004 * cloud(o, 0.003, 2, px, 17u); }
     static Material eval(Params p, MaterialPoint at) {
         const float px = max(length(at.ownX), length(at.ownY));
         const float mid = cloud(at.own, 0.020, 4, px, 46u), fine = cloud(at.own, 0.005, 3, px, 66u);
@@ -266,7 +279,7 @@ struct Pulp : ISurfaceMaterial {
         const float h = height(at.own, px), hx = height(at.own + at.ownX, px), hy = height(at.own + at.ownY, px);
         const float3 n = raised(at, h, hx, hy);
         const float rim = pow(1.0 - saturate(dot(n, at.toEye)), 2.0);
-        const float rough = saturate(0.16 + 0.06 * mid);
+        const float rough = saturate(0.17 + 0.05 * mid);
         return metalRough(c, 0.0, rough).withNormal(n, 0.0).emitting(c * float3(1.0, 0.92, 0.80) * p.through * (0.55 + 0.7 * rim) * (1.0 - 0.6 * at.uv.x) + p.room * mirrored(n, at.toEye, c, 0.0, rough));
     }
 };

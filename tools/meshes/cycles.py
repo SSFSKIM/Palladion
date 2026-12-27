@@ -118,6 +118,7 @@ if E("MADE"):
     d = np.load(folder / "thing.npz")
     c = np.load(folder / "coat.npz") if E("COAT", "1") == "1" and (folder / "coat.npz").exists() else None
     P, F, N = (d if c is None else c)["points"] * tall, d["faces"], (d if c is None else c)["normals"]
+    down = float(P[np.unique(F)][:, 2].min())
     me = bpy.data.meshes.new("skin")
     me.vertices.add(len(P)), me.vertices.foreach_set("co", P.astype(np.float32).ravel())
     me.loops.add(F.size), me.loops.foreach_set("vertex_index", F.astype(np.int32).ravel())
@@ -149,6 +150,9 @@ if E("MADE"):
         t.links.new(r, b.inputs["Roughness"])
     if E("METAL") and (k := next((k for k, w in enumerate(parts) if "metal" in w and (folder / f"part-{k}.png").exists()), None)) is not None:
         t.links.new(picture(t, folder / f"part-{k}.png", False).outputs["Color"], b.inputs["Metallic"])
+    if c is None and (folder / "relief.png").exists():
+        bump = t.nodes.new("ShaderNodeNormalMap")
+        t.links.new(picture(t, folder / "relief.png", False).outputs["Color"], bump.inputs["Color"]), t.links.new(bump.outputs[0], b.inputs["Normal"])
     if E("INSIDE"):
         far = [float(v) * .15 * tall for v in E("INSIDE").split(",")]  # ours says how far round light reaches, Cycles how deep
         b.inputs["Subsurface Weight"].default_value, b.inputs["Subsurface Scale"].default_value = 1, max(far)
@@ -156,7 +160,7 @@ if E("MADE"):
     me.materials.append(m)
     o = bpy.data.objects.new("skin", me)
     s.collection.objects.link(o)
-    o.parent = it
+    o.parent, o.location.z = it, -down
     if c is not None:  # each hair a curve, with its colours from root to tip
         long, n = c["size"] * tall, 6
         q = c["turn"]
@@ -168,7 +172,7 @@ if E("MADE"):
         hc = bpy.data.hair_curves.new("coat")
         hc.add_curves([n] * len(pts))
         hc.points.foreach_set("position", pts.astype(np.float32).ravel())
-        hc.points.foreach_set("radius", np.tile(.0005 * tall * np.maximum(1 - k ** 1.6, .06), len(pts)).astype(np.float32))
+        hc.points.foreach_set("radius", np.tile(.0004 * tall * np.maximum(1 - k ** 1.6, .06), len(pts)).astype(np.float32))
         col = c["root"][:, None] ** 1.1 * (1 - k)[None, :, None] + c["tip"][:, None] ** 1.1 * k[None, :, None]
         hc.attributes.new("own", "FLOAT_COLOR", "POINT").data.foreach_set("color", np.concatenate([col, np.ones((*col.shape[:2], 1))], 2).astype(np.float32).ravel())
         m = bpy.data.materials.new("hair")
@@ -182,7 +186,7 @@ if E("MADE"):
         hc.materials.append(m)
         o = bpy.data.objects.new("coat", hc)
         s.collection.objects.link(o)
-        o.parent = it
+        o.parent, o.location.z = it, -down
 elif E("BALLS"):
     for x, c, r, metal in ((-.36, "#808080", 1, 0), (0, "#c03020", .4, 0), (.36, "#d0a060", .3, 1)):
         bpy.ops.mesh.primitive_uv_sphere_add(segments=128, ring_count=64, radius=.16, location=(x, 0, .16))

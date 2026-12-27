@@ -10,7 +10,7 @@ MIDDLE = np.array([0, 0, .72])   # of the helmet's ball
 SIGHT = .652                     # the height of the front window's middle
 SIDE = np.array([np.sin(np.radians(74)), -np.cos(np.radians(74)), 0])   # where the right window looks
 COPPER = dict(room=1.0, bright="#c98e70", brown="#5e3a29", green="#6f8f7e")
-BRASS = dict(room=1.0, bright="#bfa069", brown="#5f4a29", green="#6a8576")
+BRASS = dict(room=1.0, bright="#b3976b", brown="#56442c", green="#6a8576")
 
 
 # ---- the copper --------------------------------------------------------------------------------------------------------
@@ -426,21 +426,28 @@ def suit():
 
     def folds(p, n):
         x, y, z = np.abs(p[:, 0]), p[:, 1], p[:, 2]
-        front = np.where(y < 0, 0., 40.)
-        side = np.sign(p[:, 0]) * 11 + front
-        h = 0
-        # creases that run out from the armpit over the chest, and round the sleeve
-        ax, az = .345, .075
-        r, a = np.hypot(x - ax, z - az), np.arctan2(z - az, ax - x)
-        wave = noise(np.stack([side + 0 * a, a * 1.0, r * 2.2], -1), (1, .34, 1.), 71, 2)
-        h = h + .016 * (1 - np.abs(wave)) ** 2.2 * smooth(.06, .15, r) * smooth(.34, .17, r) * smooth(.46, .33, x)
-        # the cloth hangs from the collar in upright folds
-        wave = noise(np.stack([p[:, 0], front, z * .16 + .05 * noise(p, .15, 5, 2)], -1), (.085, 1, .1), 72, 2)
-        h = h + .012 * (1 - np.abs(wave)) ** 2.5 * smooth(.40, .24, x) * smooth(.14, .03, z + .22 * x * x)
-        # the sleeve bunches
-        wave = noise(np.stack([side, y * .45 + .1 * noise(p, .1, 6, 2), z + .55 * (x - .42) + .3 * y], -1), (1, .20, .080), 73, 2)
-        h = h + .013 * (1 - np.abs(wave)) ** 2 * smooth(.40, .46, x) * smooth(.27, .15, z)
-        h = h + .011 * noise(p, .13, 74, 3) + .0030 * noise(p, (.045, .045, .030), 75, 3) + .0028 * (1 - np.abs(noise(p, (.09, .09, .055), 78, 2)))**4
+        rng = np.random.default_rng(41)
+        crest = lambda d, w: np.exp(-(np.sqrt(d * d + 9e-6) - .003) / w)  # noqa: E731 - a crease: a sharp back, soft flanks
+        h = .009 * noise(p, .13, 74, 3) + .0018 * noise(p, (.045, .045, .030), 75, 3)
+        wander = .012 * noise(p, .09, 72, 3)
+        for s in (-1, 1):
+            for back in (0, 1):
+                here = (p[:, 0] * s > 0) & ((y > 0) == back)
+                # pulled from the armpit over the chest
+                ax, az = .372, .118 - .02 * back
+                r = np.hypot(x - ax, z - az)
+                for way in np.linspace(-1.35, .62, 9) + rng.normal(0, .06, 9):
+                    along, off = (ax - x) * np.cos(way) + (z - az) * np.sin(way), (z - az) * np.cos(way) - (ax - x) * np.sin(way)
+                    long = rng.uniform(.10, .24)
+                    h = h + here * rng.uniform(.006, .015) * crest(off + wander, .009 + .055 * np.maximum(along, 0)) * smooth(0, .05, along) * smooth(long, .35 * long, along) * smooth(.012, .05, r)
+                # hung from the collar
+                for at in np.linspace(.03, .27, 6) + rng.normal(0, .012, 6):
+                    h = h + here * rng.uniform(.004, .010) * crest(x - at - rng.uniform(-.25, .25) * (z - .1) + wander, rng.uniform(.010, .020)) * smooth(.17, .04, z - .5 * x * x)
+            # the sleeve, bunched in slanting rings
+            round_ = np.arctan2(y, (x - .40) * 1.2 + .02)
+            for k in range(13):
+                mid, low, tilt = rng.uniform(-1.9, 1.9), .012 + .018 * k + rng.normal(0, .006), rng.uniform(-.055, .055)
+                h = h + (p[:, 0] * s > 0) * rng.uniform(.006, .015) * crest(z - low - tilt * (round_ - mid) - .012 * (round_ - mid)**2 + wander, rng.uniform(.008, .016)) * np.exp(-((round_ - mid) / rng.uniform(.55, 1.1))**2) * smooth(.405, .44, x) * smooth(.29, .22, z)
         # the seams: the sleeve's, laid flat, and the front's
         hole = x - (.405 + .10 * (z - .2))
         h = h - .0045 * np.exp(-(hole / .0022)**2) + .0022 * smooth(-.0165, -.0145, hole) * smooth(.001, -.001, hole)
@@ -455,7 +462,7 @@ def suit():
     q = cast(shape, (-.56, -.345, 0.0), (.56, .345, .40), .0034, .02, bump=folds)
     c = np.arctan2(q.v[:, 0] / .345, -q.v[:, 1] / .30)
     under = smooth(-.055, .0, q.v[:, 2] - rim(c)[:, 2])
-    hollow = np.clip(-14 * bent(q), 0, 1)
+    hollow = np.clip(-24 * bent(q), 0, 1)
     q.uv = np.stack([smooth(-.05, .05, np.abs(q.n[:, 0]) - np.abs(q.n[:, 1])), np.clip(.75 * under + .5 * hollow + .3 * smooth(.05, 0, q.v[:, 2]), 0, 1)], 1)
     return q
 
@@ -486,20 +493,18 @@ def man():
         x, z = q[..., 0], q[..., 2]
         shell = np.linalg.norm(q, axis=-1)
         t = np.clip(x / .0235, -1.2, 1.2)
-        top = .0072 * (1 - np.abs(t + .12)**2.2) + .0010 * t
+        top = .0061 * (1 - np.abs(t + .12)**2.2) + .0010 * t
         low = -.0066 * (1 - np.abs(t - .08)**2.4) + .0010 * t
         gap = np.maximum(np.maximum(z - top, low - z), np.abs(x) - .0235)
-        d = np.maximum(np.abs(shell - .0220) - .0014, -gap * .8)
-        fold = bar(p, EYE + [-.022, -.013, .006], EYE + [.024, -.008, .006], .0026)
-        fold = join(fold, bar(p, EYE + [-.012, -.0215, .0125], EYE + [.014, -.0205, .0125], .0028), .012)
-        return np.maximum(join(d, fold, .008), -np.maximum(gap, shell - .0216)), gap
+        d = np.maximum(np.abs(shell - .0224) - .0018, -gap * .8)
+        return np.maximum(d, -np.maximum(gap, shell - .0216)), gap
 
     def shape(p):
         m = np.stack([np.abs(p[..., 0]), p[..., 1], p[..., 2]], -1)
         d = join(egg(p, (0, -.010, .725), (.110, .132, .125)), egg(p, (0, -.045, .610), (.094, .098, .150)), .05)
         d = join(d, egg(m, (.064, -.094, .636), (.034, .034, .026)), .045)          # cheekbones
         d = join(d, bar(m, (.018, -.143, .716), (.072, -.113, .720), .0135, .011), .020)   # brows
-        d = cut(d, egg(m, (.0485, -.158, .688), (.030, .022, .0185)), .020)             # the sockets
+        d = cut(d, egg(m, (.0485, -.158, .688), (.030, .0185, .0170)), .020)             # the sockets
         d = join(d, egg(p, (0, -.118, .556), (.052, .040, .042)), .03)               # round the mouth
         d = join(d, egg(m, (.052, -.078, .540), (.034, .042, .055)), .04)
         d = join(d, egg(p, (.0, -.118, .497), (.044, .030, .028)), .040)             # chin
@@ -510,10 +515,11 @@ def man():
         d = cut(d, egg(m, (.0095, -.178, .6075), (.0058, .0095, .0065)), .004)
         d = cut(d, bar(m, (.031, -.160, .628), (.054, -.129, .572), .0014, .0030), .016)       # from the nose to the mouth
         lids_, gap = lids(m)
-        d = join(d, lids_, .0075)
+        d = join(d, lids_, .012)
+        crease = join(bar(m, EYE + [-.018, -.0165, .0088], EYE + [.001, -.0222, .0128], .0004), bar(m, EYE + [.001, -.0222, .0128], EYE + [.022, -.0135, .0070], .0004))
+        d = cut(d, crease, .006)
         d = np.maximum(d, -np.maximum(gap, np.linalg.norm(away(m, EYE), axis=-1) - .0216))
-        d = cut(d, bar(m, EYE + [-.016, -.0205, -.0165], EYE + [.022, -.012, -.0185], .0006, .0006), .012)   # under the eye
-        d = join(d, egg(m, EYE + np.array([.002, -.0125, -.0205]), (.018, .0065, .0050)), .014)
+        d = join(d, egg(m, EYE + np.array([.002, -.0050, -.0200]), (.025, .0115, .0110)), .026)     # the lower lid goes over into the cheek
         d = join(d, egg(p, (0, -.1555, .5385), (.026, .0085, .0068)), .008)            # the lower lip
         d = join(d, egg(p, (0, -.1560, .5515), (.030, .0085, .0062)), .006)
         d = cut(d, bar(m, (0, -.168, .5452), (.034, -.150, .5432), .0012), .005)
@@ -523,21 +529,29 @@ def man():
     def lined(p, n):
         """Lines of the brow, crow's feet, the rest of a life at sea."""
         x, z = p[:, 0], p[:, 2]
-        k = .0030 * noise(p, .035, 91, 2) * smooth(.62, .66, z)
+        m = np.abs(x)
+        off_eye = smooth(.026, .036, np.linalg.norm(np.stack([m, p[:, 1], z], -1) - EYE, axis=1))
+        k = .0026 * noise(p, .035, 91, 2) * smooth(.62, .66, z)
+        bag = EYE[2] - .0265 + 9 * (m - .050)**2
+        k -= .0006 * np.exp(-((z - bag) / .0018)**2) * smooth(.026, .036, m) * smooth(.082, .068, m)
         brow = smooth(.728, .738, z) * smooth(.80, .775, z) * smooth(.085, .05, np.abs(x))
         k -= .0014 * brow * np.exp(-((((z - .7 + .006 * np.cos(x * 40) + .004 * noise(p, .05, 92, 2)) / .0145) % 1 - .5) / .13)**2)
         for s in (-1, 1):
-            k -= .0015 * np.exp(-((x - s * (.0085 + .15 * (z - .705)) - .001) / .0016)**2) * smooth(.690, .702, z) * smooth(.735, .718, z)
+            k -= .0009 * np.exp(-((x - s * (.0085 + .15 * (z - .705)) - .001) / .0016)**2) * smooth(.690, .702, z) * smooth(.735, .718, z)
         m = np.abs(x) - (EYE[0] + .026)
         crow = smooth(.0, .012, m) * smooth(.05, .025, m)
         k -= .0011 * crow * np.exp(-((((np.arctan2(z - EYE[2] + .002, m + .03)) / .19) % 1 - .5) / .16)**2) * (np.abs(z - EYE[2]) < .025)
-        return k + .0006 * noise(p, .010, 93, 3)
+        return (k + .0006 * noise(p, .010, 93, 3)) * (.12 + .88 * off_eye)
     face = cast(shape, (-.118, -.21, .47), (.118, .02, .86), .0012, .008, bump=lined)
     v, m = face.v, np.stack([np.abs(face.v[:, 0]), face.v[:, 1], face.v[:, 2]], -1)
     spot = lambda c, r: np.exp(-(((m - c) / r)**2).sum(1))  # noqa: E731
     red = .20 + .62 * spot((0, -.185, .622), (.026, .04, .024)) + .42 * spot((.062, -.13, .628), (.036, .05, .028)) + .38 * spot((0, -.16, .543), (.032, .02, .009))
     red += .5 * spot(EYE + [0, -.02, -.010], (.026, .03, .009)) + .25 * spot(EYE + [0, -.02, .012], (.028, .03, .010))
     dark = .30 * smooth(.575, .54, v[:, 2]) * (1 - spot((0, -.16, .543), (.034, .03, .010))) + .55 * face.uv[:, 0] + .22 * spot(EYE + [-.006, -.02, -.020], (.024, .03, .008)) + .35 * smooth(-.105, -.03, v[:, 1])
+    e = m - EYE     # the lids' rims, dark with lashes
+    t = np.clip(e[:, 0] / .0235, -1.1, 1.1)
+    rim_ = np.abs(e[:, 2] - .0061 * (1 - np.abs(t + .12)**2.2) - .0010 * t)
+    dark += .85 * np.exp(-(rim_ / .0011)**2) * (np.abs(t) < 1) * (e[:, 1] < -.012)
     face.uv = np.stack([np.clip(red, 0, 1), np.clip(dark, 0, 1)], 1)
 
     rng = np.random.default_rng(12)
@@ -561,19 +575,19 @@ def man():
     way = np.stack([np.sign(x) * (.25 + 26 * np.abs(x)), -.28 + 0 * x, -1.05 + 7 * np.abs(x)], -1)
     beard = grown(at, way, rng.uniform(.017, .029, n) * (1 - .25 * (np.abs(x) < .008)), .00036, np.clip(rng.normal(.55, .22, n) + 3 * (np.abs(x) - .02), 0, 1), .22, .30)
     more = [beard]
-    n = 620
+    n = 900
     for s in (-1, 1):   # brows
         t = rng.uniform(0, 1, n)
         at = np.stack([s * (.018 + .062 * t), -.16 + .05 * t, .7135 + .011 * np.sin(t * 2.2) - .010 * t + rng.normal(0, .0032, n) * (1.1 - .6 * t)], -1)
-        more.append(grown(at, np.stack([s * (.5 + t), -.1 + 0 * t, .75 - 1.1 * t], -1), rng.uniform(.008, .013, n), .00030, np.clip(rng.normal(.36, .2, n), 0, 1), .25, .1))
-    n = 2600            # stubble
-    at = np.stack([rng.uniform(-.09, .09, n), np.full(n, -.12), rng.uniform(.475, .60, n)], -1)
+        more.append(grown(at, np.stack([s * (.5 + t), -.1 + 0 * t, .75 - 1.1 * t], -1), rng.uniform(.006, .012, n), .00022, np.clip(rng.normal(.50, .22, n), 0, 1), .32, .1))
+    n = 7000            # stubble
+    at = np.stack([rng.uniform(-.10, .10, n), np.full(n, -.11), rng.uniform(.470, .615, n)], -1)
     at = at[~((np.abs(at[:, 0]) < .036) & (np.abs(at[:, 2] - .545) < .010)) & (at[:, 2] < .53 + 1.0 * np.abs(at[:, 0]))]
-    more.append(grown(at, np.stack([0 * at[:, 0], 0 * at[:, 0] - .3, -1 + 0 * at[:, 0]], -1), rng.uniform(.002, .0045, len(at)), .00030, np.clip(rng.normal(.6, .25, len(at)), 0, 1), .4))
-    n = 11000           # what shows of his hair, from under a cap of wool
-    a = rng.uniform(.95, 2.9, n) * rng.choice([-1, 1], n)
+    more.append(grown(at, np.stack([0 * at[:, 0], 0 * at[:, 0] - .3, -1 + 0 * at[:, 0]], -1), rng.uniform(.0015, .0035, len(at)), .00020, np.clip(rng.normal(.5, .25, len(at)), 0, 1), .4))
+    n = 15000           # what shows of his hair, from under a cap of wool
+    a = (.95 + 1.95 * rng.uniform(0, 1, n)**.8 + rng.normal(0, .07, n)) * rng.choice([-1, 1], n)
     at = np.stack([.112 * np.sin(a), -.030 - .125 * np.cos(a), rng.uniform(.62, .80, n)], -1)
-    more.append(grown(at, np.stack([.2 * np.sin(a), .55 + 0 * a, -1 + 0 * a], -1), rng.uniform(.020, .045, n), .0004, np.clip(rng.normal(.16, .12, n), 0, 1), .30, .3))
+    more.append(grown(at, np.stack([.2 * np.sin(a), .55 + 0 * a, -1 + 0 * a], -1), rng.uniform(.020, .045, n), .00032, np.clip(rng.normal(.30, .20, n), 0, 1), .32, .3))
     # his cap
     t = np.linspace(0, 2 * np.pi, 360, endpoint=False)[:, None]
     u = np.linspace(0, 1, 90)[None]
@@ -618,10 +632,10 @@ def thing():
     copper, brass = material("Copper", **COPPER), material("Brass", **BRASS)
     black = material("Plain", color="#141416", dust="#4a4742", rough=.50, metal=0, room=.8)
     lining = material("Plain", color="#1a1613", dust="#2b231c", rough=.8, metal=0, room=0)
-    inner = shell(.006)
+    inner = shell(.014)
     inner = Piece(inner.v, inner.f[:, ::-1], -inner.n, inner.uv)
     face, hair, wool = (Piece(q.v + FORWARD, q.f, q.n, q.uv) for q in man())
-    balls = [P.Sphere(radius=.0214, material=material("Eye", middle=(0, 0, 0), gaze=(.14, -1, .01), radius=1, white="#d8cfc4", iris="#5f7f8c")).move_to(tuple(EYE * [s, 1, 1] + FORWARD)) for s in (-1, 1)]
+    balls = [P.Sphere(radius=.0214, material=material("Eye", middle=(0, 0, 0), gaze=(.14, -1, .01), radius=1, white="#c2b6a8", iris="#66797c")).move_to(tuple(EYE * [s, 1, 1] + FORWARD)) for s in (-1, 1)]
     eyeglass = material("Glass", room=.55, dirt=.20, body=.04)
     panes = [glass(.170, .252, .004, 256).at((0, 0, SIGHT), (0, -1, 0))]
     small = glass(.094, .290, .003).at((0, 0, .674), SIDE)

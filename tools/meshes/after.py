@@ -1,4 +1,4 @@
-"""The same later steps for every maker's mesh, by study 17's tools (`tools/things` at cf9dbe94d9, its files beside this one): the colour drawn anew, the light taken out of it, a coat.
+"""The same later steps for every maker's mesh, by study 17's tools (`tools/things` at c05e355db8, its files beside this one): the colour drawn anew, the light taken out of it, a coat.
 
     python3 after.py paint rabbit-hi3d ...      the sheet of all sides, then the three sides that the shots see      4 to 6 minutes each, 10 GB of the card
     python3 after.py bare rabbit-hi3d ...       the light out of the pictures                                       2 to 3 minutes each, 12 GB
@@ -6,6 +6,7 @@
 
 Reads glb/<name>.glb and pic/<subject>.png; writes made/<name>/. What is there stays."""
 import json
+import os
 import shutil
 import sys
 import time
@@ -32,22 +33,33 @@ def main():
     if do == "paint":
         from comfy import ROOT, Comfy
         from repaint import SHEET_OF, Painter, Thing
-        names = [n for n in names if not (HERE / "made" / n / "pictures.json").exists()]
-        with Comfy(card_gb=8) as comfy:
-            for n in names:
+        told = lambda n: json.loads((HERE / "made" / n / "parts.json").read_text())  # noqa: E731
+        asks = lambda n: of(n).get("parts", ["the eyes", "the bare inside of the ears"] if "coat" in of(n) else None)  # noqa: E731
+        begun = lambda n: (HERE / "made" / n / "begun").exists()  # noqa: E731
+        names = [n for n in names if not (HERE / "made" / n / "painted").exists()]
+        with Comfy(card_gb=float(os.environ.get("CARD_GB", "8"))) as comfy:
+            for n in names:  # each step keeps what it made, should the machine stop it
                 t, w, folder = time.time(), of(n), HERE / "made" / n
                 folder.mkdir(parents=True, exist_ok=True)
                 shutil.copy(HERE / "pic" / f"{n.rsplit('-', 1)[0]}.png", ROOT / "in" / f"{n}-first.png")
                 fur = "coat" in w
                 p = Painter(comfy, n, w["called"], Thing(HERE / "glb" / f"{n}.glb", 40 if fur else 0), folder, 4096, 1024, 4.0 if fur else 1.0)
-                p.sheet(SHEET_OF, f"{n}-first.png")
+                if begun(n):
+                    p.again(near=True)
+                else:
+                    p.sheet(SHEET_OF, f"{n}-first.png")
+                    p.done()
+                    (folder / "begun").touch()  # what the sheet laid down is whole on the disk
                 for k, side in enumerate(SIDES):
-                    p.side(k, side)
-                if parts := w.get("parts", ["the eyes", "the bare inside of the ears"] if fur else None):
-                    p.parts(SHEET_OF, parts)
+                    if all(q["file"] != f"{k}.png" for q in p.pictures):
+                        p.side(k, side)
+                        p.noted()
+                if asks(n) and not told(n):
+                    p.parts(SHEET_OF, asks(n))
                 if fur:
                     p.nose(SHEET_OF)
-                p.done()
+                p.noted()
+                (folder / "painted").write_text(f"{time.time() - t:.0f} s")
                 print(f"{n}: painted in {time.time() - t:.0f} s", flush=True)
     if do == "bare":
         from apart import Apart

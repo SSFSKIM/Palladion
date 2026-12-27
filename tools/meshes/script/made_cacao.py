@@ -149,7 +149,7 @@ def wall():
     across = np.broadcast_to(s, (len(w), len(s))).ravel()
     around = np.broadcast_to(w[:, None], (len(w), len(s))).ravel()
     mark = np.stack([np.cos(around), np.sin(around), across * .08], -1)
-    h = .0040 * noise(mark, (.16, .16, .05), 41, 3) + .0016 * noise(q.v, .010, 42, 3) - .006 * np.sin(np.pi * across) + .004 * smooth(.80, .95, across) * noise(q.v, .02, 43, 2)
+    h = .0032 * noise(mark, (.22, .22, .05), 41, 3) + .0007 * noise(q.v, .014, 42, 3) - .006 * np.sin(np.pi * across) + .004 * smooth(.80, .95, across) * noise(q.v, .02, 43, 2)
     q.v = q.v + q.n * (h * smooth(0, .06, across))[:, None]
     q.n = normals(q.v, q.f)
     brown = .75 * np.exp(-across / .035) * smooth(-.2, .5, noise(q.v, .03, 44, 3)) + .30 * smooth(.35, .85, noise(q.v, .04, 45, 3)) + .30 * smooth(.9, 1, across)
@@ -172,9 +172,9 @@ def seeds():
     """Rows of almonds round the middle string, each lying aslant, in a skin of pulp that runs from one to the next."""
     rng = np.random.default_rng(8)
     each = []
-    for row, turn in enumerate(np.radians([-104, -52, 0, 52, 104])):
-        for k in range(10):
-            x = -.235 + .066 * k + (.033 if row % 2 else 0) + rng.normal(0, .004)
+    for row, turn in enumerate(np.radians([-94, -47, 0, 47, 94])):
+        for k in range(11):
+            x = -.235 + .0605 * k + (.030 if row % 2 else 0) + rng.normal(0, .004)
             room = float(round_at(x)) - WALL
             if room < .062 or not -.25 < x < .42:
                 continue
@@ -186,7 +186,7 @@ def seeds():
             along /= np.linalg.norm(along)
             up = out - along * (out @ along)
             up /= np.linalg.norm(up)
-            size = rng.normal(1, .06) * min(1, room / .105)
+            size = rng.normal(1.06, .05) * min(1, room / .105)
             each.append((np.array([x, 0, AXIS]) + out * (room - .031 * size - .006 + rng.normal(0, .003)), np.stack([along, np.cross(up, along), up]).astype(np.float32), size))
 
     def one(p, c, m, size):
@@ -196,20 +196,20 @@ def seeds():
         return egg(q, (0, 0, 0), (.0500, .0315, .0265)) * size * .9
 
     def shape(p):
-        d = bar(p, (-.27, 0, AXIS), (.42, 0, AXIS), .026)
+        d = bar(p, (-.27, 0, AXIS), (.35, 0, AXIS), .040, .020)
         for c, m, size in each:
             near_ = np.abs(p[..., 0] - c[0]).min() < .075
             if near_:
-                d = join(d, one(p, c, m, size), .017)
+                d = join(d, one(p, c, m, size), .0085)
         return d
-    lift = lambda v, n: .0016 * noise(v, .024, 61, 3) + .0014 * smooth(.35, .9, noise(v, (.03, .012, .012), 62, 2))  # noqa: E731
-    q = cast(shape, (-.31, -.135, AXIS - .125), (.45, .135, AXIS + .135), .0021, .016, bump=lift)
+    lift = lambda v, n: .0010 * noise(v, .030, 61, 2) + .0010 * smooth(.45, .9, noise(v, (.03, .012, .012), 62, 2))  # noqa: E731
+    q = cast(shape, (-.31, -.150, AXIS - .150), (.45, .150, AXIS + .150), .0022, .016, bump=lift)
     thin = np.zeros(len(q.v))
     for k, (c, m, size) in enumerate(each):
-        if rng.random() < .34:                            # here and there the seed's own colour shows through
+        if rng.random() < .75:                            # here and there the seed's own colour shows through
             o = (q.v - c) @ m.T / size
-            bare = np.exp(-(((o - [.012 * rng.normal(), .006 * rng.normal(), .024]) / [.026, .014, .016])**2).sum(1))
-            thin = np.maximum(thin, bare * rng.uniform(.25, .60))
+            bare = np.exp(-(((o - [.012 * rng.normal(), .006 * rng.normal(), .024]) / [.024, .015, .030])**2).sum(1))
+            thin = np.maximum(thin, bare * rng.uniform(.15, .60))
     q.uv = np.stack([q.uv[:, 0], thin], 1)
     print("seeds", len(each))
     return q
@@ -221,19 +221,21 @@ def stalk():
         a = np.arctan2(p[..., 1], p[..., 2] - AXIS)
         d = join(bar(p, (-.40, 0, AXIS), (-.462, .003, AXIS + .003), .026, .0175), bar(p, (-.462, .003, AXIS + .003), (-.510, .008, AXIS + .012), .0165, .0190), .006)
         d = join(d, egg(p, (-.452, .001, AXIS), (.010, .0275, .0275)), .006)
-        d = d + .0016 * np.sin(a * 9 + 2 * np.sin(p[..., 0] * 60)) + .0010 * np.sin(p[..., 0] * 2 * np.pi / .011)
-        return -join(-d, p[..., 0] + .497 + .12 * (p[..., 2] - AXIS), .003)
-    q = cast(shape, (-.505, -.04, AXIS - .04), (-.40, .04, AXIS + .045), .0011, .005, bump=lambda v, n: .0022 * noise(v, (.03, .007, .007), 71, 3))
-    return q
+        d = d + .0013 * np.sin(a * 11 + 3 * np.sin(p[..., 0] * 40)) + .0006 * np.sin(a * 23 + 50 * p[..., 0])
+        d = -join(-d, p[..., 0] + .497 + .12 * (p[..., 2] - AXIS), .003)
+        return join(d, bar(p, (.462, 0, AXIS), (.487, .001, AXIS + .002), .0105, .0060))      # what the flower left at the tip
+    q = cast(shape, (-.505, -.04, AXIS - .04), (-.40, .04, AXIS + .045), .0011, .005, bump=lambda v, n: .0030 * noise(v, (.05, .007, .007), 71, 4))
+    tip = cast(shape, (.45, -.02, AXIS - .02), (.497, .02, AXIS + .02), .0009, .005, bump=lambda v, n: .0020 * noise(v, .010, 72, 3))
+    return q + tip
 
 
 def thing():
     pod, open_, room, pulp, stem = skin(), wall(), hollow(), seeds(), stalk()
     print("triangles", sum(len(q.f) for q in (pod, open_, room, pulp, stem)))
-    flesh = material("Flesh", skin="#7a2a16", rind="#d98a35", cream="#f3e6bd", inner="#ecd79a", brown="#9a6a34", through=.10, room=.6)
+    flesh = material("Flesh", skin="#7a2a16", rind="#d98a35", cream="#fdf0cc", inner="#f1dda2", brown="#a87a45", through=.17, room=.35)
     low = pod.v[:, 2].min()
-    it = P.Group(drawn(pod, material("Pod", yellow="#e3a01c", orange="#d2701a", red="#8c2218", scab="#3a2418", room=.7)),
+    it = P.Group(drawn(pod, material("Pod", yellow="#dc9a26", orange="#cc6a1c", red="#8a2419", scab="#38251a", room=.45)),
                  drawn(open_, flesh), drawn(room, flesh),
-                 drawn(pulp, material("Pulp", white="#f6f1e4", deep="#dcc894", seed="#8a5560", through=.14, room=1.2)),
+                 drawn(pulp, material("Pulp", white="#fff5dc", deep="#e0cb98", seed="#8d5560", through=.15, room=.55)),
                  drawn(stem, material("Bark", light="#8a6a4a", dark="#33241a")))
     return it.shift((0, 0, -low)).rotate(11 * P.DEGREES, axis=P.OUT, about_point=P.ORIGIN)
