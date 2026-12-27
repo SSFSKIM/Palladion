@@ -141,7 +141,7 @@ class Lit {
   std::map<std::uint32_t, Moving> now_;  // by the surfaces' node
   std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
   std::optional<std::pair<graph::NodeRef, std::uint32_t>> record_;  // mirror's, and the step that it is of
-  bool beside_ = false, gathers_ = false;
+  bool beside_ = false, gathers_ = false, gathered_ = false;  // `gathers_`: the preset has a group for kGather; `gathered_`: some node of it was asked for
 };
 
 /// The last key views' data. Thread-safe.

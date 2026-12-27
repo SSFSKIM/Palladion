@@ -188,6 +188,7 @@ std::uint32_t gather_cell(std::uint32_t height) { return height > 1620 ? 8 : 4; 
 
 std::optional<NodeRef> Lit::arrived(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
   if (!all_at_ || !gathers_) return std::nullopt;
+  gathered_ = true;
   auto [params, inputs] = sends::made(b, *d_, formulas, surfaces, all_at_, materials, step, light, whole, casters);
   inputs[Shares] = shares, inputs[Round] = {Input::of(around)};
   const NodeRef places = b.add(kGather, params, inputs);
