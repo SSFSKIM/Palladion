@@ -433,8 +433,13 @@ void register_traced(Registry& r) {
   x.modules = {shaders::traced_show()};
   x.pipelines = {gpu::ComputePipelineDesc{x.modules[0], "csShow", "traced.show"}};
   x.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return show_plan(nodes); };
-  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, 0, (light_records(c.width, c.height) + A(c.width) * c.height) * 64}}; };
-  x.sizes = [](const SizeContext&) { return Sizes{}; };
+  static constexpr auto stored = [](const SizeContext& c) { return (light_records(c.width, c.height) + A(c.width) * c.height) * 64; };
+  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, 0, stored(c)}}; };
+  x.sizes = [](const SizeContext& c) {
+    Sizes s;
+    if (c.slot_bytes_limit && stored(c) > c.slot_bytes_limit) s.error = "all the light: a stored view exceeds the contiguous byte limit";
+    return s;
+  };
   x.record = record_show;
   require(r.add_implementation(std::move(i), &error));
   require(r.prefer(kView, gpu::DeviceClass::VulkanCore, {"traced.show"}, &error));

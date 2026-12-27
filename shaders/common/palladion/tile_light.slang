@@ -19,10 +19,10 @@ uint lightRecords(uint2 size) {
 // The most that light can come to on a screen, `shown` without a look and `lit` through any; and a little, for the halves that hold it.
 float brightOf(float3 shown, float3 lit) { return 1.01 * (max(max(shown.x, shown.y), shown.z) + LOOK_MOST * max(max(lit.x, lit.y), lit.z)); }
 
-// The threads of a group all find the word as it was, so those that run together and are of one tile write once between them.
+// Threads that run together and are of one tile write once between them.
 void raiseLight(uint* store, uint2 p, uint width, float bright) {
+    if (!(bright > 0.0)) return;
     const uint at = lightTile(p, width);
-    if (!(bright > asfloat(store[at]))) return;
     const uint2 ends = WaveActiveMax(uint2(at, ~at));
     if (ends.x == ~ends.y) {
         const float most = WaveActiveMax(bright);

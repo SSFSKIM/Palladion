@@ -943,7 +943,7 @@ constexpr U kListRole = 6;  // the short lists' place in Fragment::capacities
 // before there is any view work; no CPU preparation or resident read here.
 Bytes edge_records(const SizeContext& c, U capacity, bool lit) {
   const Bytes pixels = Bytes(c.width) * c.height, tiles = light_records(c.width, c.height);
-  return std::min(tiles + pixels, c.learned[capacity].value_or(tiles + (lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16))));
+  return std::clamp(c.learned[capacity].value_or(tiles + (lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16))), tiles + 1, tiles + pixels);
 }
 
 const Count& count_of(const Sizes& s, std::string_view name) { return *std::ranges::find(s.counts, name, &Count::name); }

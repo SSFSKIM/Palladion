@@ -128,7 +128,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
 const FrameData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
 Address edge_records(const SizeContext& c) {
   const Address pixels = Address(c.width) * c.height, tiles = light_records(c.width, c.height);
-  return std::min(tiles + pixels, c.learned[1].value_or(tiles + first_edges(pixels)));
+  return std::clamp(c.learned[1].value_or(tiles + first_edges(pixels)), tiles + 1, tiles + pixels);
 }
 
 Sizes sizes(const SizeContext& c) {
