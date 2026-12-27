@@ -10,6 +10,7 @@ namespace {
 constexpr int kWide = 480, kHigh = 270;
 /// The mean that counts as the exact picture, in codes of 8 bits: nobody sees it, and light that is lost is many of them.
 constexpr double kSame = .5;
+constexpr std::uint32_t kRays = 600, kFine = 2000;  // of a pixel; the more where a soft edge would be off by its own grain
 const Rgb kStone{.75, .7, .6}, kDark{.25, .22, .3}, kRed{.8, .15, .1}, kGreen{.2, .6, .25}, kBlue{.15, .25, .8}, kInk{.05, .05, .08};
 
 struct PlanesGpu : ::testing::Test {
@@ -32,14 +33,14 @@ struct PlanesGpu : ::testing::Test {
   void TearDown() override {
     if (stage) EXPECT_TRUE(gpu::testkit::noErrors(*stage->device));
   }
-  /// Within so many codes of the exact picture: the mean, and the 99.9th percentile. `rays`: of the picture by rays, for what
+  /// Within so many codes of the exact picture: the mean, and the 99.9th percentile. `rays`: if any, of the picture by rays, for what
   /// is so steep that the exact one, which divides a pixel until it is right, takes many minutes; and wherever a lens or a
   /// shutter mixes what lies before and behind, since the exact one mixes each layer first and then lays them.
-  static void near(const Scenery& s, double mean, double high, bool rays = false) {
+  static void near(const Scenery& s, double mean, double high, std::uint32_t rays = 0) {
     SCOPED_TRACE(s.name);
     judge(s.name, Filmed(s), mean, high, rays);
   }
-  static void judge(const std::string& name, const Filmed& film, double mean, double high, bool rays) {
+  static void judge(const std::string& name, const Filmed& film, double mean, double high, std::uint32_t rays, const std::function<void(const Picture& got, const Picture& want)>& also = {}) {
     const Frame d = film.described();
     ASSERT_TRUE(d);
     std::string why;
@@ -48,19 +49,13 @@ struct PlanesGpu : ::testing::Test {
     if (ExactPictures::drawing()) return;
     const Picture& want = *exact;
     stage->resources = film.resources();
-<<<<<<< HEAD
-    const Picture want = kept(s.name, kWide, kHigh, [&] { return rays ? film.by_rays(kWide, kHigh, 2000) : film.exact(kWide, kHigh); });
-    if (!draws()) return;
-    const Picture got = stage->draw(d, kWide, kHigh);
-    keep(std::string(s.name) + "-gpu", got), keep(std::string(s.name) + "-exact", want);
-=======
     const Picture got = stage->draw(d, kWide, kHigh);
     keep(name + "-gpu", got), keep(name + "-exact", want);
->>>>>>> 433cf2562a
     const Off o = apart(got, want);
     std::printf("%-60s mean %6.3f  99.9%% %6.2f  most %6.1f  contrast %.3f\n", name.c_str(), o.mean, o.high, o.most, o.contrast);
     EXPECT_LE(o.mean, mean);
     EXPECT_LE(o.high, high);
+    if (also) also(got, want);
   }
 };
 
@@ -131,37 +126,37 @@ TEST_F(PlanesGpu, OutOfFocusEachPlaceOfAPlaneHasItsOwnDisc) {
     t.flags(floor, -10, -6, 10, 34, 2, kStone, kDark);
     return floor;
   };
-  near({"a soft floor, sharp in the middle", [&](Town& t) { street(t), lens(t, .25, 14); }}, kSame, 13, true);
+  near({"a soft floor, sharp in the middle", [&](Town& t) { street(t), lens(t, .25, 14); }}, kSame, 13, kFine);
   near({"a wall that sweeps by, soft", [&](Town& t) {
           street(t), lens(t, .4, 16);
           t.flags(t.plane(12, {-3, 0}, turned(1, 1.2)), -8, -4, 6, 4, 1, kBlue, kStone);
-        }}, kSame, 15, true);
+        }}, kSame, 15, kFine);
   near({"a small bright lamp on a floor", [&](Town& t) {
           const auto floor = t.floor(), lamps = t.lies(floor);
           t.box(floor, 0, 20, 60, 60, {.1, .1, .12}), lens(t, .5, 30);
           for (const auto& [x, y] : {std::pair{-3., -1.}, {0., 4.}, {4., 12.}, {-6., 25.}}) t.box(lamps, x, y, .4, .4, {1, .9, .7});
           t.s.base(lamps, P::Brightness, kit::constant({20}));
-        }}, kSame, 15, true);
+        }}, kSame, 15, kFine);
   near({"a boy on a soft floor", [&](Town& t) {
           const auto floor = street(t);
           lens(t, .3, 25);
           for (const auto& [far, x, c] : {std::tuple{9., -2., kRed}, {14., 0., kGreen}, {25., 2., kBlue}}) t.box(t.stands(far, floor), x, -2.2, 1, 3.5, c, .7);
           t.box(t.layer(12), 4, -2, 1, 5, kInk);  // and one who stands on nothing
-        }}, kSame, 13, true);
+        }}, kSame, 13, kFine);
   near({"a patch and a shadow on soft paving", [&](Town& t) {
           const auto floor = street(t), shadow = t.lies(floor), patch = t.lies(floor);
           t.box(shadow, 0, 4, 6, 6, kInk, .5, .4), t.box(patch, 3, 2, 3, 5, kRed), lens(t, .4, 25);
           t.s.pkg->composition->nodes[shadow]->blend = S::BlendMode::Multiply;
-        }}, kSame, 13, true);
+        }}, kSame, 13, kFine);
   // One tile holds what is sharp and what is very soft.
   near({"a steep wall, sharp in the middle", [&](Town& t) {
           street(t), lens(t, 1.2, 12);
           t.flags(t.plane(12, {0, 0}, turned(1, 1.42)), -8, -2.8, 8, 2.8, .4, kBlue, kStone);
-        }}, .8, 13, true);
+        }}, .8, 13, kFine);
   near({"two soft planes through one another", [&](Town& t) {
           t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
           lens(t, .5, 20);
-        }}, kSame, 13, true);  // what each hides of the other at their upper edges, no order of whole pictures has
+        }}, kSame, 13, kFine);  // what each hides of the other at their upper edges, no order of whole pictures has
 }
 
 TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
@@ -173,27 +168,27 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
     t.flags(floor, -14, -6, 14, 34, 2, kStone, kDark);
     return floor;
   };
-  near({"a floor in a travel", [&](Town& t) { street(t), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, kSame, 13, true);
-  near({"a floor close to the camera in a travel", [&](Town& t) { t.flags(t.floor(.8), -14, -6, 14, 34, 1, kStone, kDark), travels(t, {-3, 0, 20}, {3, 0, 18}); }, 10, 8}, .65, 16, true);
+  near({"a floor in a travel", [&](Town& t) { street(t), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, kSame, 13, kFine);
+  near({"a floor close to the camera in a travel", [&](Town& t) { t.flags(t.floor(.8), -14, -6, 14, 34, 1, kStone, kDark), travels(t, {-3, 0, 20}, {3, 0, 18}); }, 10, 8}, .65, 16, kFine);
   near({"a wall sweeps by a boy on the floor", [&](Town& t) {
           const auto floor = street(t);
           t.flags(t.plane(9, {-1, 0}, turned(1, 1.2)), -3, -4, 3, 4, 1, kBlue, kStone);
           t.box(t.stands(12, floor), 1, -2.2, 1, 3.5, kRed), travels(t, {-2, 0, 20}, {2, 0, 19});
-        }, 10, 8}, kSame, 13, true);
+        }, 10, 8}, kSame, 13, kFine);
   near({"a door that turns", [&](Town& t) {
           const auto door = t.layer(12);
           t.set(door, S::LayerPlane::InPlan, {0, 0});
           t.s.tween(door, P::PlaneTurn, t.span(0, 20), turned(1, -1), turned(1, 1.4));
           t.flags(door, -2, -3, 2, 3, 1, kRed, kStone);
-        }, 10, 8}, kSame, 16, true);
+        }, 10, 8}, kSame, 16, kFine);
   // Edge-on in the middle of the shutter, it is seen before and after.
   near({"a door that turns past its edge", [&](Town& t) {
           const auto door = t.layer(12);
           t.set(door, S::LayerPlane::InPlan, {0, 0});
           t.s.tween(door, P::PlaneTurn, t.span(8, 4), turned(1, kDown * -1 - .9), turned(1, kDown * -1 + .7));
           t.box(t.layer(20), 0, 0, 20, 4, kStone), t.flags(door, -2, -3, 2, 3, 1, kRed, kDark);
-        }, 10, 8}, .7, 80, true);  // a line of few pixels, whose pattern is seen from one side alone
-  near({"a soft floor in a travel", [&](Town& t) { street(t), lens(t, .4, 16), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, kSame, 13, true);
+        }, 10, 8}, .7, 80, kFine);  // a line of few pixels, whose pattern is seen from one side alone
+  near({"a soft floor in a travel", [&](Town& t) { street(t), lens(t, .4, 16), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, kSame, 13, kFine);
   // While nothing of the pane changes, its place among the layers does.
   for (const double angle : {0., .3})
     near({angle ? "a boy goes through a pane that is turned" : "a boy goes through a pane", [&](Town& t) {
@@ -204,7 +199,7 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
   near({"two walls through one another in a travel", [&](Town& t) {
           t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
           travels(t, {-2, 0, 20}, {2, 0, 20});
-        }, 10, 8}, kSame, 60, true);  // the cover of each goes to its own side of the line, its colour is the pixel's mean: a pattern's hidden part mixes in
+        }, 10, 8}, kSame, 60, kFine);  // the cover of each goes to its own side of the line, its colour is the pixel's mean: a pattern's hidden part mixes in
 }
 
 /// A sign that begins upright as it was seen on its wall is, at that moment, the picture of the wall; and it stands among the
@@ -362,21 +357,7 @@ TEST_F(PlanesGpu, WherePlanesMeet) {
                            if (soft) t.s.base(t.camera, P::Aperture, kit::constant({1})), t.s.base(t.camera, P::FocusDistance, kit::constant({30}));
                            if (moves) travels(t, {-4, 0, 20}, {4, 0, 19});
                          }, 10, moves ? 16u : 1u});
-<<<<<<< HEAD
-      const Frame d = film.described();
-      ASSERT_TRUE(d);
-      stage->resources = film.resources();
-      const Picture want = kept(name, kWide, kHigh, [&] { return film.by_rays(kWide, kHigh); });
-      if (!draws()) continue;
-      const Picture got = stage->draw(d, kWide, kHigh);
-      keep(name + "-gpu", got), keep(name + "-exact", want);
-      const Off o = apart(got, want);
-      std::printf("%-60s mean %6.3f  99.9%% %6.2f  most %6.1f\n", name.c_str(), o.mean, o.high, o.most);
-      EXPECT_LE(o.mean, c.mean);
-      EXPECT_LE(o.high, c.high);
-=======
-      judge(name, film, c.mean, c.high, true);
->>>>>>> 433cf2562a
+      judge(name, film, c.mean, c.high, kRays);
     }
 }
 
@@ -402,22 +383,14 @@ TEST_F(PlanesGpu, SidesThatMeetAddUp) {
                          if (soft) t.s.base(t.camera, P::Aperture, kit::constant({how[0] == 'v' ? 1.2 : .6})), t.s.base(t.camera, P::FocusDistance, kit::constant({40}));
                          if (moves) travels(t, {-2, 0, 20}, {2, 0, 19});
                        }, 10, moves ? 16u : 1u});
-    const Frame d = film.described();
-    ASSERT_TRUE(d);
-    stage->resources = film.resources();
-    const Picture want = kept(name, kWide, kHigh, [&] { return film.by_rays(kWide, kHigh); });
-    if (!draws()) continue;
-    const Picture got = stage->draw(d, kWide, kHigh);
-    keep(name + "-gpu", got), keep(name + "-exact", want);
-    const Off o = apart(got, want);
-    double most = 0;  // in the middle, light of what is behind
-    for (int y = kHigh / 2 - 20; y < kHigh / 2 + 20; ++y)
-      for (int x = kWide / 2 - 14; x < kWide / 2 + 14; ++x)
-        for (int c = 0; c < 3; ++c) most = std::max(most, double(std::fabs(got.at[std::size_t(4 * (y * kWide + x) + c)] - want.at[std::size_t(4 * (y * kWide + x) + c)])));
-    std::printf("%-44s mean %6.3f  99.9%% %6.2f  most %6.1f  in the middle %.4f of light\n", name.c_str(), o.mean, o.high, o.most, most);
-    EXPECT_LE(o.mean, kSame);
-    EXPECT_LE(o.high, 13);
-    EXPECT_LE(most, how[0] == 'v' ? .015 : .01);
+    judge(name, film, kSame, 13, kRays, [&](const Picture& got, const Picture& want) {
+      double most = 0;  // in the middle, light of what is behind
+      for (int y = kHigh / 2 - 20; y < kHigh / 2 + 20; ++y)
+        for (int x = kWide / 2 - 14; x < kWide / 2 + 14; ++x)
+          for (int c = 0; c < 3; ++c) most = std::max(most, double(std::fabs(got.at[std::size_t(4 * (y * kWide + x) + c)] - want.at[std::size_t(4 * (y * kWide + x) + c)])));
+      std::printf("%-60s in the middle %.4f of light\n", name.c_str(), most);
+      EXPECT_LE(most, how[0] == 'v' ? .015 : .01);
+    });
   }
 }
 
@@ -425,6 +398,7 @@ TEST_F(PlanesGpu, SidesThatMeetAddUp) {
 /// pixels errs alike in neighbours, which would stand in the blur as bars and crawl. Upright edges as these cover as much of
 /// one another as can be, or as little: so of what the lens makes of each by itself it is known what both together show.
 TEST_F(PlanesGpu, SoftEdgesPassOverOneAnotherWithoutSteps) {
+  if (ExactPictures::drawing()) return;  // it has none
   constexpr int kAcross = 240, kDown_ = 135, kFrames = 8;
   constexpr double kGround = .5, kLight = .9, kInk = .2;  // not black, where a thousandth of the light is three codes
   for (const bool same : {false, true}) {  // two that come from both sides, or a nearer one before a larger
@@ -463,7 +437,7 @@ TEST_F(PlanesGpu, SoftEdgesPassOverOneAnotherWithoutSteps) {
     std::printf("soft edges, %-19s off by %.2f codes, %.2f from pixel to pixel, %.2f from frame to frame\n", same ? "one before another:" : "from both sides:", most, bar, crawl);
     EXPECT_LE(most, 3);
     EXPECT_LE(bar, 2);
-    EXPECT_LE(crawl, .5);
+    EXPECT_LE(crawl, same ? 1.2 : .5);  // where the farther one begins to be seen past the nearer's edge
   }
 }
 

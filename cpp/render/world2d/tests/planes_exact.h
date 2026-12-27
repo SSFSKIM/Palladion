@@ -140,11 +140,10 @@ class ExactPictures {
   }
 };
 
-/// The exact picture that is kept of a film, by rays or by dividing each pixel until it is right.
-inline std::optional<Picture> exact_picture(const std::string& name, const Filmed& film, int width, int height, bool rays, std::string& why) {
-  constexpr std::uint32_t kRays = 600;
-  const std::string how = "frame " + std::to_string(film.frame) + ", " + std::to_string(film.steps) + " steps, " + (rays ? std::to_string(kRays) + " rays" : "divided");
-  return ExactPictures::of(name, said(*film.scene.built->container->package()), how, width, height, why, [&] { return rays ? film.by_rays(width, height, kRays) : film.exact(width, height); });
+/// The exact picture that is kept of a film, by so many rays a pixel, or without any by dividing each pixel until it is right.
+inline std::optional<Picture> exact_picture(const std::string& name, const Filmed& film, int width, int height, std::uint32_t rays, std::string& why) {
+  const std::string how = "frame " + std::to_string(film.frame) + ", " + std::to_string(film.steps) + " steps, " + (rays ? std::to_string(rays) + " rays" : "divided");
+  return ExactPictures::of(name, said(*film.scene.built->container->package()), how, width, height, why, [&] { return rays ? film.by_rays(width, height, rays) : film.exact(width, height); });
 }
 
 }  // namespace palladion::render::world2d::test
