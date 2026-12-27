@@ -44,6 +44,8 @@ Written 2026-12-26, before the second. In the first our films were their authors
 
 Written 2026-12-27, before the second was read. Of the seventeen fields fifteen take their films from channels that explain something. Palladion is an engine for animation and visual effects of every kind, with mathematics and science as one kit in it, so the set was asking mostly about the kit.
 
+**When the third round comes** (the owner, 2026-12-27): sets by new authors are milestone audits and no longer part of every landing. The third is drawn once the lens for solids, moving and lit air, quicker reflections, imported models and the mended 3D characters are in the engine, which are what the authors of the first two rounds asked for most. In between, those who build look for gaps with shots of their own, held against exact pictures.
+
 - **Eight of a round's twelve films are now kinds of shot, and four are of the seventeen subjects.** The nine kinds: acting in 3D, acting that is drawn, action, a creature, an effect, a place, motion design, a product, and a music video without a story. Within each group two in three stay from the round before, as before.
 - **Their films** are [the better-seen half](wide/works.json) of what thirteen channels have: short films that studios and film schools made, music videos, makers' films of their products, studios for motion design. The lot draws them as it draws the others, and no film twice in a round.
 - **The author of a story film is told what its makers say happens in it,** in their own one to three sentences, since a name like "Plum" says nothing. A film whose makers say nothing is passed over. Beside it stands one sentence on the kind of shot, the same in every round; [`wide.py`](wide.py) has all nine.
