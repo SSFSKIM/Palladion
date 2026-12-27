@@ -17,6 +17,7 @@
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/lens.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_view3d_edge_shaders.h"
 #include "palladion/shaders/pld_view3d_exact_shaders.h"

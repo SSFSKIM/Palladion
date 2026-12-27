@@ -109,7 +109,10 @@ bool tells(float4 light[2], float disc) {
 static const float kGapSoft = 1.0;   // and one whose places aren't seen apart any more
 float softAt(int2 p) {
     float disc = 1e9;
-    [ForceUnroll] for (int s = 0; s < 4; ++s) disc = min(disc, abs(g.frame->disc.x * loadMS(DescriptorHandle<Texture2DMS<float>>(g.films), p, s) + g.frame->disc.y));
+    __target_switch {
+        case metal: return 0.0;  // no lens there yet
+        default: [ForceUnroll] for (int s = 0; s < 4; ++s) disc = min(disc, abs(g.frame->disc.x * loadMS(DescriptorHandle<Texture2DMS<float>>(g.films), p, s) + g.frame->disc.y));
+    }
     return disc;
 }
 // Two lights that both show white look alike, but not where a lens has spread them.
