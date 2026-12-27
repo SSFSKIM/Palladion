@@ -59,6 +59,7 @@ from .formats.jsonio import dump_bytes
 from .formats.lockfile import LockDirectory, honour_entry, lock_dir_for, named_blobs, pins_of, read_blobs, validate_entry
 from .formats.manifest import DEFAULT_CAP, request_hash, request_identity, sha256_id, submission_hash, under, validate_manifest
 from .formats.project import PROJECT_FILE, assets_script, project_of_directory, refuse_shadowed
+from .formats.recipes import DEFAULT as RECIPES
 from .formats.status import LOCKED as S_LOCKED
 from .formats.status import PLACEHOLDER as S_PLACEHOLDER
 from .formats.status import REJECTED as S_REJECTED
@@ -1062,7 +1063,7 @@ class Materializer:
 
         lent = set() if regenerate else self._lent(order, lock, asked)
         for request in order:
-            rid = request["id"]
+            rid, left_out = request["id"], []
             if kinds is not None and request["kind"] not in kinds or not (asked(request) or rid in lent):
                 continue
             before_it = open_ & set(deps[rid])
@@ -1070,15 +1071,31 @@ class Materializer:
                 open_.add(rid)
                 report.add(Outcome(rid, "waiting", message=f"{', '.join(sorted(before_it))} is to be bound anew first"))
                 continue
+            if regenerate:
+                request, left_out = self._on_what_is_there(request, lock, ids)
             o = self._materialize_one(request, lock, project, scene, regenerate=regenerate, renew=rid in renewed,
                                       shows=[(b, kind_of[b]) for b in shows.get(rid, ())], bound_before=before)
             if request["kind"] == made.KIND:
                 o = self._fitted(o, request, order, lock, project, scene, report, regenerate=regenerate, renew=rid in renewed,
                                  may=lambda s: (kinds is None or s["kind"] in kinds) and (asked(s) or s["id"] in lent))
+            if left_out:
+                o.message = f"{o.message + '; ' if o.message else ''}without {' and '.join(left_out)}, which it can do without: --renew {rid} gets it"
             report.add(o)
             if rid in renewed and o.outcome not in ("locked", "adopted"):
                 open_.add(rid)
         return report
+
+    def _on_what_is_there(self, request: dict, lock: LockDirectory, ids: Iterable[str] = ()) -> tuple[dict, list[str]]:
+        """A thing that stands, as its recipe can be asked for it without a purchase: its chain may have got a step since, whose result the recipe
+        can do without, and that nobody has asked for here. Such an input is left out; which were, is told. Nothing is left out of a thing that isn't
+        there yet, or that had such an input the last time, or whose author named its inputs himself (no ``asked``): that waits."""
+        entry = lock.read_asset(request["id"]) if request["kind"] == made.KIND and "asked" in request and lock.header_path.is_file() else None
+        if entry is None or entry["kind"] != made.KIND:
+            return request, []
+        takes, had = RECIPES[request["recipe"]["name"]].inputs, {i["role"] for i in entry["inputs"]}
+        off = [i for i in request["inputs"] if takes[i["role"]][1] == 0 and i["role"] not in had and "id" in (s := i["source"]) and "scope" not in s
+               and s["id"] not in ids and lock.read_asset(s["id"]) is None]
+        return ({**request, "inputs": [i for i in request["inputs"] if i not in off]} if off else request), [i["source"]["id"] for i in off]
 
     def _own_names(self, manifest: Mapping[str, Any], lock_dir: str | os.PathLike[str]) -> None:
         """An id is a scene's or the project's, never both (``ASSET_SCOPE_CONFLICT``), and an asset of the project takes
@@ -1288,7 +1305,7 @@ class Materializer:
                                  bound_before=bound_before, refused=refused)
         if isinstance(prepared, Outcome):
             return prepared
-        r, _adapter = prepared
+        r, adapter = prepared
         failed = self._not_created.get((project, scene, r.asset, r.tier), 0)
         if failed >= NOT_CREATED_PER_INVOCATION:
             return Outcome(r.asset, "refused", ATTEMPT_CAP_EXCEEDED,
@@ -1296,6 +1313,14 @@ class Materializer:
                            tier=r.tier)
         deadline = time.monotonic() + self.wait_s
         while True:
+            if (lacks := getattr(adapter, "lacks", None)) and isinstance(self.ledger.reserve(r, dry_run=True), L.Would):
+                try:
+                    how, why = "refused", lacks(r.model)
+                except Exception as e:  # noqa: BLE001 - it can't be asked now
+                    how, why = "error", f"{type(e).__name__}: {e}"
+                if why is not None:
+                    self.say(f"{r.asset}: {how}, {' '.join(why.split())[:300]}")
+                    return Outcome(r.asset, how, message=f"{why}; nothing was sent, and no attempt is used up: run again", tier=r.tier)
             faults.point("reserve:before")
             res = self.ledger.reserve(r)
             if not isinstance(res, L.Busy) or time.monotonic() >= deadline:
@@ -1595,6 +1620,7 @@ class Materializer:
     def _accept_made(self, request: Mapping[str, Any], st: BindingStatus, by: str, lock: LockDirectory) -> Outcome:
         """Keeps a made entry for what is asked now. What it was made of stays as it is written: what is
         asked now is recorded beside it, and later requests are compared with that."""
+        request, _ = self._on_what_is_there(request, lock)
         pins = self.conditioner.freeze(request, self._caps(request), lock)
         inputs = [{**p, "id": i["source"].get("id")} for p, i in zip(pins, request["inputs"], strict=True)]
         push(self.store, self.remote, dict.fromkeys(p["blob"] for p in pins))

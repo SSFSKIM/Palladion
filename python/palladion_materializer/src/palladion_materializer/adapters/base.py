@@ -21,6 +21,8 @@ adapter only talks to its provider and says what a reply means:
   ``Found`` (job ids), ``NotCreated`` (proof), or ``None`` (nothing known). An
   adapter whose provider has no such path returns ``None`` (class ``"none"``).
 - ``reserve_estimate(call) -> Cost``: what to reserve, at the catalogue rate.
+- ``lacks(model) -> str | None``, which an adapter needn't have: why this model can't be had there now, in the words of
+  whoever has to change that. Asked when a call is about to be made, before anything is reserved.
 - ``capabilities() -> {(provider, model): ModelSpec}``: what each model accepts
   (registered into ``formats``' table for validation) and how it behaves.
 """

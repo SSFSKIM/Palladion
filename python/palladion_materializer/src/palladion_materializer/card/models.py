@@ -43,7 +43,8 @@ class Models:
                  self.root / "venv/.palladion": hashlib.sha256(Path(__file__).with_name("requirements.txt").read_bytes()).hexdigest()}
         for mark, wanted in there.items():
             if not mark.exists() or mark.read_text().strip() != wanted:
-                raise RuntimeError(f"{mark.relative_to(self.root)} is not there, or is of another version: palladion-materializer card setup")
+                raise RuntimeError(f"the machine with the card lacks what {model} needs ({mark.relative_to(self.root)} is not there, or is of another version): "
+                                   f"palladion-materializer card setup {model}")
         return made_with(model)
 
     def run(self, job: dict, folder: Path, until: float) -> list[str]:
