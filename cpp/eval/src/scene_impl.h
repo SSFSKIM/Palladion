@@ -1409,7 +1409,8 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
-  std::shared_ptr<const RowTables> rows;  // of a package with copies or lines in space
+  bool copies = false;                    // a package with copies or lines in space, or a cloud of points
+  std::shared_ptr<const RowTables> rows;  // of one, or of one in which a formula reads a row
   /// Of a package with copies whose rows are worked out here: `content` without what lies below them, whose box is the copies'.
   std::vector<std::vector<std::uint32_t>> uncopied;
   std::shared_ptr<const SentLight> sent;  // what the surfaces send on, where the build measured it

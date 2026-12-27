@@ -317,6 +317,17 @@ def _let_go_by_rows(core, space: Node, things: list[Node], step: int) -> tuple[T
     return table, leads
 
 
+def moves(root: Node) -> bool:
+    """Whether a simulation moves anything of a scene."""
+    stack = [root] if made else []
+    while stack:
+        n = stack.pop()
+        if any(n.__dict__.get(name) is not None for name in ("cloth", "smoke", "loose")):
+            return True
+        stack.extend(n.children)
+    return False
+
+
 def settle(core) -> None:
     """Before the wire is written: makes the run of each cloth, each smoke and all that is loose together, of the winds that are there."""
     if not made:

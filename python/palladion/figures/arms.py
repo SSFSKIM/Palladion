@@ -7,7 +7,6 @@ an arm keeps out of its own body and face, out of the head of who is beside it, 
 from __future__ import annotations
 
 import os
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -193,5 +192,7 @@ def each_cost(places: Places, long: float, at, L, clear: bool = True, some=ROUND
     parts = range(0, len(at), step)
     if len(parts) < 3:
         return np.concatenate([of(i) for i in parts], 1)
+    from concurrent.futures import ThreadPoolExecutor  # with it comes `queue`, which a script may have one of its own of
+
     with ThreadPoolExecutor(min(len(parts), os.cpu_count() or 1, 12)) as pool:
         return np.concatenate(list(pool.map(of, parts)), 1)

@@ -127,7 +127,8 @@ def _insets(compiler) -> list[_Inset]:
             if high is None or not begins > 0:  # it follows what nobody knows yet, or grows out of nothing
                 continue
             high = float(high[0]) / begins ** .5
-        only, but = (None if some is None else {id(n) for n in inset._nodes(compiler, some, root)} for some in (seeing.only, seeing.exclude))
+        room = root if (stage := shown.shown_by._stage()) is None else stage.node
+        only, but = (None if some is None else {id(n) for n in inset._nodes(compiler, some, root, room)} for some in (seeing.only, seeing.exclude))
 
         def shows(way: list, held: bool, only=only, but=but) -> bool:
             return not any(id(n) in but for n in way) and (not held if only is None else any(id(n) in only for n in way))

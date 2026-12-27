@@ -624,7 +624,8 @@ bool Preparer::run() {
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
-  if (const auto* nodes = comp_->nodes(); nodes && ((comp_->column_reads() && comp_->column_reads()->size()) || std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies() || n->kind_as_Lines() || (n->kind_as_Density() && n->kind_as_Density()->cloud()); }))) {
+  if (const auto* nodes = comp_->nodes()) e_.copies = std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies() || n->kind_as_Lines() || (n->kind_as_Density() && n->kind_as_Density()->cloud()); });
+  if (e_.copies || (comp_->nodes() && comp_->column_reads() && comp_->column_reads()->size())) {
     std::string error;
     auto rows = RowTables::open(pkg, e_.graph, resources, error);
     if (!rows) return invalid(error);

@@ -1831,7 +1831,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "a FrameSnapshot holds no layer on a plane (WorldLayer.plane); the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
-  if (impl_->rows) {
+  if (impl_->copies) {
     diagnostics.add(ir::code("COPIES_INVALID"),
                     "a FrameSnapshot holds no copies; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;

@@ -44,7 +44,7 @@ from .named_order import NamedOrder, is_flat, pairs_of, things_of
 _NOT_PAINTED = frozenset({
     NodeKind.Camera, NodeKind.Light, NodeKind.Cutter, NodeKind.FrameFinish, NodeKind.Shader, NodeKind.ShaderValue,
     NodeKind.SampledField, NodeKind.FieldSet, NodeKind.Table, NodeKind.Inside, NodeKind.ColorScale, NodeKind.Rig, NodeKind.AudioStemNode,
-    NodeKind.Tracker})
+    NodeKind.Tracker, NodeKind.Bake, NodeKind.Wind, NodeKind.Pin, NodeKind.Vent})
 
 
 class PresenceRefused(DiagnosticError, NotImplementedError):
