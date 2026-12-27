@@ -304,7 +304,7 @@ def _check_requests(
                 )
         else:
             cond = ck.lst(r.get("conditioning", []), f"{w}.conditioning")
-            wordless = kind in caps.SOLID_KINDS or model_caps.spec_fields is not None and "prompt" not in model_caps.spec_fields
+            wordless = kind in caps.SOLID_KINDS or kind == "image" and model_caps.spec_fields is not None and "prompt" not in model_caps.spec_fields
             if not wordless or "prompt" in spec:
                 ck.string(spec.get("prompt"), f"{w}.spec.prompt")
             elif "name" not in spec and not [c for c in cond if isinstance(c, dict) and (c.get("role") != "mesh" or kind != "texture")]:
