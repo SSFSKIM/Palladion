@@ -304,7 +304,7 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
     # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers; that of a lit view
     # holds triangle numbers on both, as does a view with card pictures.
     ids = "#define VIEW_IDS\n#define VIEW_PLACES\n"
-    variants("build_metal", relaxed(whole + build, "coverAt depthPlane"))
+    variants("build_metal", relaxed(whole + build, kept="coverAt depthPlane buildMask buildWrite"))
     variants("card_build_metal", whole + cards)
     gated = cards
     cards = cards[:cards.index("// Metal: the node")]

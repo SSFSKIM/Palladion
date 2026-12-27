@@ -90,9 +90,9 @@ void see(VSOut i, bool front, uint coverage) {
 // Relaxed math on Metal (gpu/push.slang) for the light, but not for which samples are covered nor how deep a layer lies. The
 // functions named hold mirrored.slang's `precise`.
 #ifdef VIEW_LIT_THROUGH
-#define SHADES_LAYERS [RelaxedMathWhere("litLight litRadiance allRound wearAt", "coverAt depthPlane")]
+#define SHADES_LAYERS [RelaxedMathWhere("litLight litRadiance allRound wearAt", "coverAt depthPlane buildMask packSlopes")]
 #else
-#define SHADES_LAYERS [RelaxedMathWhere("wholeRadiance wearAt", "coverAt depthPlane")]
+#define SHADES_LAYERS [RelaxedMathWhere("wholeRadiance wearAt", "coverAt depthPlane buildMask packSlopes")]
 #endif
 SHADES_LAYERS [shader("fragment")]
 void fsSeeGated(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage, uint sid : SV_SampleIndex) {

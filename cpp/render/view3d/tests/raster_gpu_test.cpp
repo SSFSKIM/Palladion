@@ -50,17 +50,19 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
                                        << " at most, the first at " << first;
 }
 
-// The most that a channel of the two differs by, in codes of 8 bits; of ten bits each is a word, its code above six zeros.
-double most_apart(const Pair& p, std::uint32_t bits) {
-  int most = 0;
-  if (bits == 8)
-    for (std::size_t i = 0; i < p.chain.size(); ++i) most = std::max(most, std::abs(int(p.chain[i]) - int(p.fused[i])));
-  else
-    for (std::size_t i = 0; i + 1 < p.chain.size(); i += 2) {
-      const auto code = [i](const auto& b) { return (int(b[i]) | int(b[i + 1]) << 8) >> 6; };
-      most = std::max(most, std::abs(code(p.chain) - code(p.fused)));
-    }
-  return bits == 8 ? most : most / 4.;
+// How far the two are apart: the most by a channel, in codes of 255, and how many channels differ, of how many. Of ten bits
+// each channel is a word, its code above six zeros.
+struct Apart {
+  double most = 0;
+  std::size_t differ = 0, of = 0;
+};
+Apart apart(const Pair& p, std::uint32_t bits) {
+  Apart out;
+  const std::size_t bytes = bits == 8 ? 1 : 2;
+  const auto code = [bytes](const auto& b, std::size_t i) { return bytes == 1 ? int(b[i]) : (int(b[i]) | int(b[i + 1]) << 8) >> 6; };
+  for (std::size_t i = 0; i + bytes <= p.chain.size(); i += bytes, ++out.of)
+    if (const int by = std::abs(code(p.chain, i) - code(p.fused, i))) ++out.differ, out.most = std::max(out.most, bytes == 1 ? by : by / 4.);
+  return out;
 }
 
 TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
@@ -310,10 +312,12 @@ TEST(TransparentListsGpu, EitherSortGivesOnePicture) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// The layers kept in tile memory (tile.cpp) are blended to the picture that the lists give, within one code, since the lists'
-// fragments shade in relaxed math and the tile's do not (gpu/push.slang): under and over solid surfaces, on
-// surfaces given as a formula and with images, few and many to a sample, over a shutter, after a part of the nodes ran out,
-// in bands of rows, and in the light of rectangles.
+// The layers kept in tile memory (tile.cpp) are blended to the bytes that the lists give, or to within a code of 255 where the
+// lists' fragments are marked [RelaxedMath] (gpu/push.slang): the tile's are not, so the colours that the two shade differ by the
+// last bits of a division; which samples are covered, how deep a layer lies and the order are safe math in both. No preset keeps
+// layers in tile memory today. One that comes to do so needs both in the same math, and this bound back at equal bytes. Under
+// and over solid surfaces, on surfaces given as a formula and with images, few and many to a sample, over a shutter, after a part
+// of the nodes ran out, in bands of rows, and in the light of rectangles.
 TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::AppleTile || !dev->facts().tile.pixelBytes16x16) GTEST_SKIP() << "the device has no tile kernels";
@@ -350,6 +354,8 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
       {"in bands, over hills", {.hills = true, .pile = 60}, {.width = 333, .height = 187}, 1 << 20, 2, 64 << 20},
       {"under panels", {.translucent = true, .hills = true, .pile = 6}, {.width = 256, .height = 144}, 1 << 20, 1, 0, true},
   };
+  const auto marked = [](const auto& module) { return std::ranges::any_of(module->entries, [](const auto& e) { return e.relaxedMath; }); };
+  const bool relaxed = dev->facts().backend == gpu::Backend::Metal && (marked(shaders::view_opaque()) || marked(shaders::view_count_build_metal()));
   const std::string lists = view_implementation(gpu::DeviceClass::AppleTile, CountLinks::Granted);
   for (Case c : cases) {
     SCOPED_TRACE(c.what);
@@ -374,9 +380,9 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
       if (tile) EXPECT_EQ(attempts, c.attempts);
     }
     ASSERT_EQ(p.fused.size(), p.chain.size());
-    const double apart = most_apart(p, loop::bits_of(c.ask.form));
-    std::printf("[tile] %s: %.2f codes of 255 apart at most\n", c.what, apart);
-    EXPECT_LE(apart, 1);
+    const Apart by = apart(p, loop::bits_of(c.ask.form));
+    std::printf("[tile] %s: %zu of %zu channels differ, by %.2f codes of 255 at most\n", c.what, by.differ, by.of, by.most);
+    EXPECT_LE(by.most, relaxed ? 1 : 0);
     EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 32u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
