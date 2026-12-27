@@ -118,7 +118,8 @@ A third agent saw two runs of eight neighbouring frames from each film, where it
 | | `hub_gear` 2000, spokes, from 64 steps | `history` 184, window bars, from 64 steps at 4K |
 |---|---:|---:|
 | A finished video | 5.9 | 11.8 |
-| Eight plain steps; 64 at 1080p | 5.7; – | –; 9.6 |
+| Eight plain steps, each drawn and lit | 5.7 | – |
+| 64 of them | the comparison | 9.6 |
 | What covers a pixel at 16, 32, 64 moments, its colour from one picture | 10.2, 7.5, 6.8 | – |
 | **One picture with four times the samples, looked up** | **2.7** | **2.2** |
 
