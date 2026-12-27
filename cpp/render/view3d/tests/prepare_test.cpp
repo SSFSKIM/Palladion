@@ -324,6 +324,38 @@ TEST(View3dPrepare, TheAirOfAShutterIsThatOfEachOfItsMoments) {
   }
 }
 
+// What comes into the picture fast is in every tile of its way, though it stands beside the picture at the end before.
+TEST(View3dPrepare, LightThatFliesIntoThePictureIsInAllTilesOfItsWay) {
+  const auto frame_at = [](const std::vector<double>& times) {
+    scene::DescriptionBuilder b;
+    scene::View view;
+    view.frame_size = {16, 8};
+    view.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+    b.view(view);
+    scene::Density halo{.kind = scene::Density::Kind::Halo, .color = {1, .5f, 0}, .amount = 1, .shape = {.1f, 0}};
+    for (const double t : times) {
+      scene::Pose p;
+      p.turn = {.2f, 0, 0, 0, 0, .2f, 0, 0, 0, 0, .2f, 0, 0, 0, 0, 1};
+      p.at = {-40 + 80 * t, 0, 0};
+      halo.pose.push_back(p);
+    }
+    b.density(halo), b.overlay_step({});
+    return b.finish();
+  };
+  const AirPicture picture{640, 320, 0};
+  const auto frame = frame_at({.25, .75});
+  const AirShutter air(*frame, picture);
+  std::vector<std::byte> bytes(air.bytes());
+  air.put(1, 0, 0, bytes);
+  abi::AirShutter all;
+  std::memcpy(&all, bytes.data(), sizeof all);
+  std::vector<std::uint32_t> table(40 * 20);
+  std::memcpy(table.data(), bytes.data() + std::size_t(4) * all.needs + sizeof(abi::AirNeed), 4 * table.size());
+  std::size_t in = 0;
+  for (std::uint32_t x = 0; x < 40; ++x) in += table[10 * 40 + x] != 0;
+  EXPECT_EQ(in, 40u);
+}
+
 // The shader reads a surface's colour from its position before the model (tier1_geometry.slang, vsMesh): the same sum
 // here, for a model that flattens the surface within the shutter.
 TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {

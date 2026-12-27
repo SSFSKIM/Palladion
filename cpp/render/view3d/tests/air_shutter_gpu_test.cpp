@@ -49,8 +49,9 @@ struct Shot {
   // A known limit: what is seen through glass has the air of its view's own instant, so what shines behind a pane is there twice instead of along its way.
   bool twice = false;
   // Light that is shown as it is goes over what sends light, which many steps take for a thing that has gone meanwhile and so make brighter: then the exact
-  // picture is the mean of as many finished ones.
+  // picture is the mean of as many finished ones, if nothing of another colour than what it goes by moves.
   bool finished = false;
+  bool covered = false;  // by an overlay, for the first half of the time
 };
 
 scene::Pose placed(D3 at, D3 s, double turn = 0) {
@@ -124,6 +125,14 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
       if (std::ranges::all_of(d.pose, [&](const auto& p) { return p.turn == d.pose[0].turn && p.at == d.pose[0].at; })) d.pose.resize(1);
       b.density(d);
     }
+  for (U k = 0, n = s.covered ? std::max(steps, 8u) : 0; k < n; ++k) {
+    scene::Draw2 d;
+    if (2 * k < n) {
+      d.geometry = scene::GeometryRef::generated(scene::make_path32(std::vector<std::uint8_t>{0, 1, 1, 1, 4}, std::vector<scene::Vec2>{{-9, -5}, {9, -5}, {9, 5}, {-9, 5}}));
+      d.transform = {1, 0, 0, 1, 0, 0}, d.color = {.2f, .2f, .25f}, d.opacity = 1;
+    }
+    b.overlay_step({d});
+  }
   for (U k = 0, n = s.overlay ? std::max(steps, 8u) : 0; k < n; ++k) {
     scene::Draw2 d;
     d.opacity = 1 - .01f * float(8 * k / n);
@@ -246,9 +255,14 @@ std::vector<Shot> shots() {
     out.push_back({"light through a window, the camera goes by", window, light, 0, {.6, 0, 0}});
   }
   out.push_back({"balls of mist between things", all(kRoom, posts(.5)), {ball(true, kScene, {.5f, .5f, .55f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kScene, {.1f, .5f, .9f}, 1, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}});
-  out.push_back({"shown mist, and light shown as it is", all(kRoom, posts(.5)), {ball(true, kShown, {.8f, .8f, .85f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kShown, {.1f, .5f, .9f}, .6f, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}, 0, {}, false, {}, false, true});
+  out.push_back({"shown mist, and light shown as it is", all({kFar, kRoom[4]}, posts(.5)), {ball(true, kShown, {.8f, .8f, .85f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kShown, {.1f, .5f, .9f}, .6f, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}, 0, {}, false, {}, false, true});
   out.push_back({"a cloud goes by posts", all(kRoom, posts(.3)), {cloud({.9f, .92f, .95f}, .9f, {{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}}, goes({0, .2, 0}, {1, .2, 0}))}});
   out.push_back({"posts turn and go in thick air", {kFar, {goes({-1, 0, 1}, {1.6, 0, 0}), {.3, 2.4, .3}, {1.2f, .3f, .1f}, true, 1, 0, 1}, {goes({1.5, 0, 3}, {-1, .5, 0}), {.4, .4, .4}, {.02f, .02f, .02f}, true, 1, .3, .6}}, {haze({.35f, .4f, .5f}, .3f)}});
+  // What goes by while the overlay is before it isn't there later; and two walls of one colour are two for the light between them.
+  Shot late{"a halo goes, first behind an overlay", kRoom, {halo({2, 1.6f, .8f}, 1, .1f, 1, goes({0, .3, 1}, {4, .4, 0}))}};
+  late.covered = true;
+  out.push_back(late);
+  out.push_back({"light between two walls of one colour", all({kFar}, posts(0)), {ball(false, kScene, {.5f, .6f, .9f}, 1, 1.6, goes({-.5, .2, -3}, {.4, 0, 0}))}});
   return out;
 }
 
