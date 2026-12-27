@@ -167,9 +167,9 @@
 #define NET_SQUEEZED 1.5f
 #define NET_ALONG 8   // at so many places at most the way it is squeezed most,
 #define NET_ACROSS 4  // and across that
-// Behind the triangles, where a cell has either: a bit for each tile of 16 by 16 of the output's pixels that has a pixel of such a cell,
-// or may have. Such tiles are drawn by kernels of their own. The first tile's x | y << 16; the tiles across | down << 16; and the bits,
-// each row beginning a word. A tile that lies past the map's is as the nearest of it, as pixels past the net's cells are.
+// Behind a net's words, or a plane's, where one of its cells has either: a map of the tiles that such a cell's pixels lie in, or may; they
+// are drawn by kernels of their own. The first tile's x | y << 16; the tiles across | down << 16; and a bit for each, a row beginning a
+// word. A tile past the map's is as the nearest of it, as pixels past the net's cells are.
 #define CREASES_FROM 0
 #define CREASES_SIZE 1
 #define CREASES_BITS 2

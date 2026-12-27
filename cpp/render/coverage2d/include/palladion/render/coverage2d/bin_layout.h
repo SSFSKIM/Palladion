@@ -160,7 +160,7 @@
 #define V_BRUSH (V_LIT + 1)  // likewise from the far end of the drawn complex list
 #define V_CREASED (V_BRUSH + 1)  // H_CREASED tiles, from the far end of V_MANY's list, and those of them with complex pixels from that of its complex one
 #define V_ARGS (V_CREASED + 2)
-#define V_FIRST 40      // where the lists begin; the values' count is the word before
+#define V_FIRST 44      // where the lists begin; the values' count is the word before
 #define V_LISTS 0       // two words a tile, V_VALUES + 1 lists of as many as the frame has
 #define V_RAW 1         // by cover: G2_RAW_WORDS
 #define V_PIXELS 2      // of the covers, three words each: the area and its four points as in a record, the mask

@@ -180,21 +180,19 @@ struct PlacedNet {
   uint32_t within = 0;          // of a plane: 1 + the place among the nets of the draw's own, which is laid out in it
   bool leans = false;           // the drawing is on a plane, and what a pixel covers of it differs from place to place
   double fine = 1, covers = 1;  // of a plane: scene::OnPlane's, the latter of the output's pixels
-  uint32_t creases = 0;          // the word of its map of the output's tiles whose pixels may show more than one place (CREASES_*); 0: none do
-  bool creased_in(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) const {  // any of these, the last included
+  uint32_t creases = 0;         // the word of its map of the tiles whose pixels may show more than one place (CREASES_*); 0: none do
+  uint32_t tile = 16;           // how wide those are: of a net in a plane no narrower than its cells, for that frame can be very large
+  // Whether pixels may in any tile from x0, y0 to x1, y1, both included.
+  bool creased_in(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) const {
     if (!creases) return false;
     const uint32_t* w = words.begin() + creases;
     const uint32_t across = w[CREASES_SIZE] & 0xffff, down = w[CREASES_SIZE] >> 16;
     const auto in = [](uint32_t at, uint32_t from, uint32_t many) { return at < from ? 0 : std::min(at - from, many - 1); };
-    const uint32_t from = w[CREASES_FROM] & 0xffff, top = w[CREASES_FROM] >> 16;
-    for (uint32_t y = in(y0, top, down); y <= in(y1, top, down); ++y)
-      for (uint32_t x = in(x0, from, across); x <= in(x1, from, across); ++x)
-        if (w[CREASES_BITS + y * ((across + 31) / 32) + x / 32] >> (x % 32) & 1) return true;
+    const uint32_t left = in(x0, w[CREASES_FROM] & 0xffff, across), right = in(x1, w[CREASES_FROM] & 0xffff, across);
+    for (uint32_t y = in(y0, w[CREASES_FROM] >> 16, down); y <= in(y1, w[CREASES_FROM] >> 16, down); ++y)
+      for (uint32_t k = left / 32; k <= right / 32; ++k)
+        if (w[CREASES_BITS + y * ((across + 31) / 32) + k] & (k == left / 32 ? ~0u << left % 32 : ~0u) & (k == right / 32 ? ~0u >> (31 - right % 32) : ~0u)) return true;
     return false;
-  }
-};
-    const uint32_t cx = in(x, w[CREASES_FROM] & 0xffff, w[CREASES_SIZE] & 0xffff), cy = in(y, w[CREASES_FROM] >> 16, w[CREASES_SIZE] >> 16);
-    return w[CREASES_BITS + cy * (((w[CREASES_SIZE] & 0xffff) + 31) / 32) + cx / 32] >> (cx % 32) & 1;
   }
 };
 // The place at rest of a pixel's centre, less half a pixel as pixels' numbers are, and what it gains by a pixel along x,
@@ -242,7 +240,6 @@ class RestPlaces {
   const uint32_t* net_;
   std::array<Part, 2> parts_;
   bool shared_ = false;
-};
 };
 // Nets kept across a frame's readers and across frames, by all that they are made from, so that keeping one changes no byte.
 // Bounded: what was used longest ago goes first. A copy is the same store.

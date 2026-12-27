@@ -82,7 +82,6 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
 }
 
 namespace {
-constexpr uint32_t kTile = 16;
 // A map of tiles (CREASES_*), those from x0, y0 up to and with x1, y1.
 class Creases {
  public:
@@ -384,14 +383,16 @@ std::optional<PlacedNet> place_net(const scene::Rest& rest, const scene::Affine2
         for (size_t k = 0; k < 4; ++k) real(much[c][back(t)] > 0 ? about[c][back(t)][k] / much[c][back(t)] : own[k]);
     }
   }
-  // The tiles of the output that have a pixel of a cell with either bit.
-  Creases creases(uint32_t(x0 * kCell) / kTile, uint32_t(y0 * kCell) / kTile, uint32_t((x1 + 1) * kCell - 1) / kTile, uint32_t((y1 + 1) * kCell - 1) / kTile);
+  // The tiles that have a pixel of a cell with either bit; on a plane, where a pixel is read at one place of each part, with the first.
+  if (pixels)
+    while (net.tile < uint32_t(kCell) || uint32_t(std::max(width, height)) / net.tile > UINT16_MAX - 1) net.tile *= 2;
+  Creases creases(uint32_t(x0 * kCell) / net.tile, uint32_t(y0 * kCell) / net.tile, uint32_t((x1 + 1) * kCell - 1) / net.tile, uint32_t((y1 + 1) * kCell - 1) / net.tile);
   for (uint32_t cy = 0; cy < rows; ++cy)
     for (uint32_t cx = 0; cx < columns; ++cx) {
-      if (!(w[NET_HEADER + 2 * (cy * columns + cx) + 1] & (NET_LAPS | NET_SQUEEZES))) continue;
+      if (!(w[NET_HEADER + 2 * (cy * columns + cx) + 1] & (pixels ? NET_LAPS : NET_LAPS | NET_SQUEEZES))) continue;
       const uint32_t px = (uint32_t(x0) + cx) * uint32_t(kCell), py = (uint32_t(y0) + cy) * uint32_t(kCell), last = uint32_t(kCell) - 1;
-      for (uint32_t y = py / kTile; y <= (py + last) / kTile; ++y)
-        for (uint32_t x = px / kTile; x <= (px + last) / kTile; ++x) creases.set(x, y);
+      for (uint32_t y = py / net.tile; y <= (py + last) / net.tile; ++y)
+        for (uint32_t x = px / net.tile; x <= (px + last) / net.tile; ++x) creases.set(x, y);
     }
   net.creases = creases.put(w);
   net.words = std::move(w);
@@ -426,20 +427,21 @@ uint32_t Nets::lean(const scene::OnPlane& plane, const scene::Affine2d& px, int 
   words[PLANE_LEAST] = std::bit_cast<uint32_t>(float(plane.least)), words[PLANE_FINE] = std::bit_cast<uint32_t>(float(plane.fine));
   if (const PlacedNet* own = within ? &placed[within - 1] : nullptr; own && own->creases) {
     // A tile's pixels lie on the plane between where its corners' do, and all tiles count where one of those lies behind the eye.
-    Creases creases(0, 0, uint32_t(width - 1) / kTile, uint32_t(height - 1) / kTile);
+    const uint32_t across = uint32_t(width - 1) / net.tile, down = uint32_t(height - 1) / net.tile;
+    Creases creases(0, 0, across, down);
     const auto real = [&](size_t i) { return std::bit_cast<float>(words[i]); };
-    for (uint32_t ty = 0; ty <= uint32_t(height - 1) / kTile; ++ty)
-      for (uint32_t tx = 0; tx <= uint32_t(width - 1) / kTile; ++tx) {
+    for (uint32_t ty = 0; ty <= down; ++ty)
+      for (uint32_t tx = 0; tx <= across; ++tx) {
         std::array<float, 4> box{INFINITY, INFINITY, -INFINITY, -INFINITY};
         bool behind = false;
         for (uint32_t k = 0; k < 4; ++k) {
-          const float x = float(kTile * tx + k % 2 * (kTile - 1)), y = float(kTile * ty + k / 2 * (kTile - 1));
+          const float x = float(net.tile * (tx + k % 2)), y = float(net.tile * (ty + k / 2));
           behind |= !((real(PLANE_Q) * x + real(PLANE_Q + 1) * y) + real(PLANE_Q + 2) > real(PLANE_LEAST));
           const RestPlace at = plane_at(words, x, y);
           box = {std::min(box[0], at.x), std::min(box[1], at.y), std::max(box[2], at.x), std::max(box[3], at.y)};
         }
-        const auto tile = [](float v) { return uint32_t(std::clamp(v, 0.f, 0x1p20f)) / kTile; };
-        if (behind || own->creased_in(tile(box[0] - 1), tile(box[1] - 1), tile(box[2] + 1), tile(box[3] + 1))) creases.set(tx, ty);
+        const auto of = [&](float v) { return uint32_t(std::clamp(v, 0.f, 0x1p30f)) / own->tile; };  // a pixel more to every side, for what is rounded
+        if (behind || own->creased_in(of(box[0] - 1), of(box[1] - 1), of(box[2] + 1), of(box[3] + 1))) creases.set(tx, ty);
       }
     net.creases = creases.put(words);
   }

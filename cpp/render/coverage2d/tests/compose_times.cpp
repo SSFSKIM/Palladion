@@ -172,10 +172,10 @@ int main(int argc, char** argv) try {
     const StepData* s = frames[0][0]->data->find(frame->overlay[0]->hash);
     const TileLists& l = s->lists;
     const StreamBytes n = stream_bytes(l, *s->drawn);
-    std::printf("{\"file\": \"%s\", \"width\": %u, \"height\": %u, \"empty\": %u, \"flat\": %u, \"edged\": %u, \"complex\": %u, "
+    std::printf("{\"file\": \"%s\", \"width\": %u, \"height\": %u, \"empty\": %u, \"flat\": %u, \"edged\": %u, \"few\": %u, \"many\": %u, \"drawn\": %u, \"lit\": %u, \"brush\": %u, \"creased\": %u, \"complex\": %u, "
                 "\"entries\": %llu, \"deepest\": %u, \"payload\": %llu, \"batches\": %llu, \"batch_entries\": %llu, "
                 "\"masks\": %llu, \"stream_bytes\": %zu}\n",
-                name.c_str(), size.width, size.height, l.empty.count, l.flat.count, l.edged.count, l.complex.count,
+                name.c_str(), size.width, size.height, l.empty.count, l.flat.count, l.edged.count, l.few.count, l.many.count, l.drawn.count, l.lit.count, l.brush.count, l.creased.count, l.complex.count,
                 (unsigned long long)l.edged_work.entries, l.edged_work.worst.entries, (unsigned long long)l.edged_work.payload,
                 (unsigned long long)l.complex_work.batches, (unsigned long long)l.complex_work.batch_entries,
                 (unsigned long long)l.complex_work.payload, n.tiles + n.words + n.paints);
@@ -191,7 +191,7 @@ int main(int argc, char** argv) try {
         write_streams(l, *s->drawn, std::as_writable_bytes(std::span(t)), std::as_writable_bytes(std::span(w)), std::as_writable_bytes(std::span(p)));
         return t;
       }();
-      for (const TileList* of : {&l.edged, &l.few, &l.many, &l.drawn, &l.lit, &l.brush})
+      for (const TileList* of : {&l.edged, &l.few, &l.many, &l.drawn, &l.lit, &l.brush, &l.creased})
         for (uint32_t i = 0; i < of->count; ++i) {
           const uint32_t* r = view.words.data() + list[of->first + 2 * i + 1];
           const uint32_t* e = r + (r[1] & 1 ? 10 : 2);
