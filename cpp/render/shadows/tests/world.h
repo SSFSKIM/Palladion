@@ -50,7 +50,7 @@ struct Looks {
 };
 struct CheckPush {
   A frame, looks, seen, others, rest[2];
-  U where, room, row, column;
+  U where, room, alone_room, at;
   A glass, scene, k, s, more, first[2], many;
 };
 static_assert(sizeof(CheckPush) <= 128 && sizeof(CheckPush) == check::push::check::gCheck::size);
@@ -234,15 +234,20 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     const std::size_t lamps_here = asked.size();
     for (U j = 0; j < lamps_here; ++j) p.where |= (many ? asked[j] : j + 1) << 8 * j;  // by the place in the node, which the kernel counts by
     if (many) p.rest[1] = e->address(c.uses[at + 2][0]), p.where |= 1u << 31;
-    p.room = ~0u;
+    const auto bytes = [&](std::size_t use) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + use].slot].bytes; };
+    p.room = U(bytes(at + 1) / (many ? 8 : 4));
+    if (many) p.alone_room = U((bytes(at + 2) - view3d::ManyPlaces::of(c.width, c.height).alone) / view3d::kManyAloneBytes);
     p.frame = e->address(c.uses[0][0]), p.looks = e->address(c.uses[1][0]), p.seen = e->address(c.uses[2][0]);
     if (scenes) p.scene = e->handle(c.uses[c.uses.size() - scenes][0]), p.glass = e->handle(c.uses.back()[0]);
     if (ask->read) {
       const U rows = ask->exact ? kBand : c.height, lamps = U(lamps_here);
       const U columns = ask->exact ? std::max(kMostRays / (rows * ask->exact * lamps), 8u) / 8 * 8 : c.width;
       gpu::Pipeline* pipeline = c.pipelines[variant(*ask, d, c.nodes[0]->inputs.at(1).size()).index()];
-      for (; p.row < c.height; p.row += rows)
-        for (p.column = 0; p.column < c.width; p.column += columns) e->dispatch(pipeline, &p, sizeof p, (std::min(columns, c.width - p.column) + 7) / 8, (rows + 7) / 8);
+      for (U row = 0; row < c.height; row += rows)
+        for (U column = 0; column < c.width; column += columns) {
+          p.at = column | row << 16;
+          e->dispatch(pipeline, &p, sizeof p, (std::min(columns, c.width - column) + 7) / 8, (rows + 7) / 8);
+        }
     }
     e->end();
   };
