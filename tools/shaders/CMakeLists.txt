@@ -70,6 +70,20 @@ endfunction()
 # optimizer kept from merging constants as well (pld_shaderc.py says when that matters). `//! mutation-safe` in a module
 # sets its mutationSafe mark. shaders/gpu is on the include path (`import palladion.gpu.table;`), then each directory
 # INCLUDES names.
+#
+# On Metal an entry that says nothing is safe math, as IEEE 754 has it, and [RelaxedMath] relaxes one (palladion/gpu/push.slang
+# says what that allows and what to check). Relaxed are what shades a view on a Mac: view3d's view_opaque, view_*build_metal,
+# view_*see_metal, view_*lit* and view_shade_cards_metal. The others were looked at too (2026-12-28) and stay safe:
+#   coverage2d, overlay2d, view3d's card kernels, pictures, world2d: whether and how much a sample is covered, by what is told of
+#     two sides of an edge from the same numbers; cards and places in two floats correct their own rounding.
+#   every vertex entry, ids, shape, find_surfaces, surfaces, formula, shapes, rows, copies, fields, exprnodes: places, depths,
+#     triangle numbers and values that other kernels or C++ compare, or go on from.
+#   rays, shadows, sky: which way a ray goes and what it meets: a last bit there is another shadow for a pixel, not another shade.
+#   regions, loop, graph and the fused forms: a fused form equals the chain that it replaces, and a frame is read back by its bytes.
+#   view3d's resolves of an unlit view, tails and lists: they put layers in order and over each other, and hardly divide.
+#   lines, clouds, bodies, tile memory's pass: not measured with relaxed math, so not marked.
+#   checks, controls, probes: they test the others.
+#   mirror, traced, edges, motion's two views, *_layers: not on Metal, where alone the mark says something.
 set(PLD_SHADERS_GPU "${CMAKE_SOURCE_DIR}/shaders/gpu" CACHE INTERNAL "")
 
 function(pld_gpu_shader_library target)

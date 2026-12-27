@@ -87,7 +87,14 @@ void see(VSOut i, bool front, uint coverage) {
 // Metal: once for each covered sample from its first atomic on, so the first of them alone keeps it (tier1_build.slang). No depth
 // test comes before it there: one that left out just that sample would take the others' fragment with it.
 #ifdef VIEW_GATED
-[shader("fragment")]
+// Relaxed math on Metal (gpu/push.slang) for the light, but not for which samples are covered nor how deep a layer lies. The
+// functions named hold mirrored.slang's `precise`.
+#ifdef VIEW_LIT_THROUGH
+#define SHADES_LAYERS [RelaxedMathWhere("litLight litRadiance allRound wearAt", "coverAt depthPlane")]
+#else
+#define SHADES_LAYERS [RelaxedMathWhere("wholeRadiance wearAt", "coverAt depthPlane")]
+#endif
+SHADES_LAYERS [shader("fragment")]
 void fsSeeGated(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage, uint sid : SV_SampleIndex) {
     if (sid == firstCoveredSample(coverage)) see(i, front, coverage);
 }
@@ -144,7 +151,7 @@ FilmOut film(VSOut i, bool front, uint coverage, bool keeps) {
     return o;
 }
 #ifdef VIEW_GATED
-[shader("fragment")]
+SHADES_LAYERS [shader("fragment")]
 FilmOut fsFilmGated(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage, uint sid : SV_SampleIndex) {
     return film(i, front, coverage, sid == firstCoveredSample(coverage));
 }

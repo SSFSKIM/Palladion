@@ -90,9 +90,22 @@ void resolvePixel(int2 p, bool alone = false) {
 #ifdef VIEW_LIT
 #include "left_over.slang"
 #endif
+// On Metal what shades here is relaxed math (gpu/push.slang), since it ends as colour: a lit view's kernels, and those that a Mac
+// shades card pictures with. The functions named hold mirrored.slang's `precise`, which is for Vulkan's kernels to agree; not
+// placedAt, whose `precise` is a place. The other kernels made of this file are not a Mac's, or have to equal a fused form.
+#if defined(VIEW_LIT) && defined(VIEW_AROUND)
+#define SHADES_LIGHT [RelaxedMathWhere("litLight scatteringOf allRound", "")]
+#elif defined(VIEW_LIT)
+#define SHADES_LIGHT [RelaxedMathWhere("litLight scatteringOf", "")]
+#elif defined(VIEW_CARDS) && defined(VIEW_WHOLE_LAMPS)
+#define SHADES_LIGHT [RelaxedMathWhere("triangleColour wholeRadiance", "")]
+#else
+#define SHADES_LIGHT
+#endif
+
 #ifdef VIEW_LEFT
 // The pixels that the kernels below have left, in a module of its own, for a view with lists or without.
-[shader("compute")]
+SHADES_LIGHT [shader("compute")]
 [numthreads(64, 1, 1)]
 void csLeftPixels(uint3 t : SV_DispatchThreadID) {
     int2 p;
@@ -232,7 +245,7 @@ void visit(int2 p, bool ours, uint lane) {
 #endif
 
 // From firstRow's origin, its columns in eights, to width's end, its rows in the high half.
-[shader("compute")]
+SHADES_LIGHT [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPixels(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     const uint2 p = t.xy + uint2(8u * (gRes.firstRow >> 16), gRes.firstRow & 0xffffu);
@@ -241,7 +254,7 @@ void csPixels(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
 
 // Only the tiles listed after the step's record (view.cpp's listed_tiles), kTilesPerRow to a row of groups. firstRow is
 // the first one's place in the list; width is the chunk's first row and, in the high half, its end.
-[shader("compute")]
+SHADES_LIGHT [shader("compute")]
 [numthreads(8, 8, 1)]
 void csTilePixels(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
     const uint width = gScene.step[0].size.x, across = (width + 7) / 8;
