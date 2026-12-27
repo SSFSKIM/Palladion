@@ -25,6 +25,7 @@ class Thing:
     drawn: str
     beside: str = ""  # but only beside one of these: a lamp alone lights nothing
     refused: dict = field(default_factory=dict)  # by device, the words of its refusal, for as long as it isn't drawn there
+    plain: str = ""  # its words on Metal, where a surface has one colour in the place of a package's shader
 
 
 def words(text, at, moves=0.0):
@@ -70,13 +71,19 @@ def sky():
     return P.Mobject(light)
 
 
+def stage():
+    """A set beside the scene with a card and a cut body on it, which a view in the corner shows."""
+    log = P.Sphere(radius=.9, color="#4b3626", inside=wood()).cut_by(P.HalfSpace(P.DOWN))
+    beside = P.Stage(log, words("set", (0, 1.2, 1.4)), camera=P.Camera(look_at=(0, 0, .3), distance=6))
+    return P.View(beside, width=3, height=1.8).to_corner(P.UL)
+
+
 def picture(**given):  # what is of the whole picture and no body: the camera says it
     away = {name: 0 for name in given}
     return lambda: lambda scene, there: scene.camera.set(**(given if there else away))
 
 
-SOLID, FORMULA, AIR = "view3d.opaque|surfaces.view", "exprnodes.kernel|exprnodes.tape", {"metal": "light and mist in the air are not drawn yet"}
-WEARS = {"metal": "a surface wears a shader of the package"}
+SOLID, FORMULA = "view3d.opaque|surfaces.view", "exprnodes.kernel|exprnodes.tape"
 THINGS = {
     "body": Thing(lambda: P.Group(P.Box(7, 7, .1, color="#8a8f96").shift(.05*P.IN), P.Box(1.2, 1.2, 1.2, color="#c05a3a").move_to((-1.6, 0, .6))), SOLID),
     "moving body": Thing(lambda: P.Sphere(radius=.7, color="#3a7ac0").move_to((1.2, .4 + X.sin(3*T()), .8)), SOLID),
@@ -84,29 +91,31 @@ THINGS = {
     "glass": Thing(lambda: P.Sphere(radius=.6, color="#90d0ff").move_to((0, -1.4, 1)).set_opacity(.35), "fsSee|fsBuild|glass"),
     "cut body": Thing(lambda: P.Sphere(radius=.8, color="#dd8855").move_to((2.6, -1, 1)).cut_by(P.HalfSpace(P.RIGHT, at=(2.6, -1, 1))), "cut|images"),
     "body with an inside": Thing(lambda: P.Sphere(radius=.7, color="#4b3626", inside=wood()).move_to((-2.6, -1.4, .8)).cut_by(P.HalfSpace(P.DOWN, at=(-2.6, -1.4, .8))), "materials.Rings",
-                                 refused=WEARS),
+                                 plain="cut|images"),
     "carved copies": Thing(lambda: P.Copies(P.Box(.3, .3, .3, material=wood(.1), roughness=.4), P.Rows(place=[(.6*x - 1, 2.2 + .5*y, .2) for x in range(5) for y in range(2)])), "materials.copies",
-                           refused=WEARS),
+                           plain="copiesWrite"),
     "pictured body": Thing(lambda: P.Box(1, 1, 1, color=P.ImagePaint(np.random.default_rng(1).integers(0, 255, (16, 16, 3), np.uint8))).move_to((2.2, 1.6, .5)), "images"),
     "cloth": Thing(cloth, SOLID),
     "copies": Thing(lambda: P.Copies(P.Sphere(radius=.15, color="#77cc88"), P.Rows(place=[(.6*x - 2, .6*y - 2, .2) for x in range(6) for y in range(6)])), "copiesWrite"),
     "formula": Thing(lambda: P.ParametricSurface(lambda a, b: (3*a - 1.5, 3*b - 1.5, .3*X.sin(5*a + T()) + 1.8), color="#aa66cc"), FORMULA),
     "coloured formula": Thing(lambda: P.ParametricSurface(lambda a, b: (3*a - 1.5, 3*b + .5, .5*X.sin(5*a)*X.cos(4*b) + 1), color_by="z"), FORMULA),
-    "sea": Thing(lambda: P.Sea(wind=(5, 6), fetch=1.2e5), FORMULA, refused=WEARS),
+    "sea": Thing(lambda: P.Sea(wind=(5, 6), fetch=1.2e5), FORMULA),
     "line": Thing(lambda: P.Curve3D(lambda t: (3*t - 1.5, -1, 1 + X.sin(6*t)), color="#ffee88", stroke_width=4), "view3d.lines|shutter.lines",
                   refused={"metal": "lines in space are drawn by Vulkan alone"}),
     "words": Thing(lambda: P.Group(words("flat", (-1.5, -1, 2.2)), words("cards", (1.4, .6, 2))), "Card|card"),
     "painted card": Thing(lambda: painted("card", (.4, 2, 1.4)), "Card|card"),
     "moving words": Thing(lambda: words("move", (0, -1.2, 1.6), moves=.6), "Card|card"),
-    "haze": Thing(lambda: P.Haze(half_at=14), ".air", refused=AIR),
-    "cone": Thing(lambda: P.LightCone((0, 0, 5), (0, 0, 0), radius=1.6, color="#ffe2b0"), ".air", refused=AIR),
-    "halo": Thing(lambda: P.Halo((0, 1, 2), radius=1.2, color="#ffb84e"), ".air", refused=AIR),
-    "cloud": Thing(lambda: P.Cloud(at=(0, 3, 3), width=5), "clouds.walk", refused={"metal": "engine.clouds"}),
+    "haze": Thing(lambda: P.Haze(half_at=14), ".air"),
+    "cone": Thing(lambda: P.LightCone((0, 0, 5), (0, 0, 0), radius=1.6, color="#ffe2b0"), ".air"),
+    "halo": Thing(lambda: P.Halo((0, 1, 2), radius=1.2, color="#ffb84e"), ".air"),
+    "cloud": Thing(lambda: P.Cloud(at=(0, 3, 3), width=5), "clouds.walk"),
     "drawing": Thing(lambda: P.Circle(radius=.8, color="#ffffff").set_fill("#3355aa", .7).shift((2 + X.sin(2*T()), 1, 0)), "coverage2d"),
     "figure": Thing(figure, "coverage2d"),
     "still drawings": Thing(lambda: P.Group(*(P.Circle(radius=2.5, color="#ffffff").set_fill("#aa3377", .3).shift((.02*k - 1, 0, 0)) for k in range(60))), "packLayer"),
     "layer": Thing(lambda: P.Circle(radius=.8, color="#ffffff").set_fill("#33aa77", 1).at_distance(7), "world2d.lay"),
     "bloom": Thing(picture(bloom=1), "loop.finish"),
+    "view": Thing(lambda: P.View(P.Camera(look_at=(0, 0, .8), distance=12, azimuth=.4), width=3, height=1.8).to_corner(P.UR), "coverage2d"),
+    "stage": Thing(stage, "materials.Rings", plain="Card|card"),
     "lamp": Thing(lamp, "shadows.", beside="body|moving body"),
     "sky": Thing(sky, "sky_light", beside="body|moving body"),
 }

@@ -69,7 +69,8 @@ def faults(mix, on, row):
     if "refused" in row:
         return [] if any(words in row["refused"] for words in named) else [row["refused"]]
     shown = [n for n in mix if not THINGS[n].beside or set(THINGS[n].beside.split("|")) & set(mix)]
-    return [f"nothing draws the {n}" for n in shown if not any(w in label for label in row["runs"] for w in THINGS[n].drawn.split("|"))]
+    words = {n: on == "metal" and THINGS[n].plain or THINGS[n].drawn for n in shown}
+    return [f"nothing draws the {n}" for n in shown if not any(w in label for label in row["runs"] for w in words[n].split("|"))]
 
 
 def main() -> int:

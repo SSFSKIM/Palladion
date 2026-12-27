@@ -1,5 +1,5 @@
 // The finish: what camera, lens and film do to the whole frame. By C4's page docs/doperpowers/specs/2026-12-26-c4-finish.md
-// alone, as it stood at f1e57159e8 (`finish-1`), without grain and dither. A pixel gets the mean over its area of what is spread, as
+// alone, as it stands at 029746c403 (`finish-2`; `finish-1` differed in what lies past the frame's edge), without grain and dither. A pixel gets the mean over its area of what is spread, as
 // it has the mean of the picture; it may lie below 0 before that comes. Colours are linear
 // light over sRGB's primaries, 1 is white; a width is a share of the picture's height.
 //
@@ -128,8 +128,10 @@ struct Screens {
   Shoulder shoulder;
   std::function<Vec(const Vec&)> bright;  // what a screen of 100 times white shows of light over sRGB's primaries, by the scene's look
 };
-/// The picture on an output, up to what is fixed to the frame. `solids`: of a frame that has any.
-Finished finished(const Unfinished& frame, const Finish& finish, int threads, const Screens* solids = nullptr, const Output& output = {});
+/// What an author's own effects make of a whole frame, one after another: light over sRGB's primaries, three numbers a pixel, held to nothing.
+using Effects = std::function<std::vector<float>(const std::vector<float>&)>;
+/// The picture on an output, up to what is fixed to the frame. `solids`: of a frame that has any. `effects` come after the tints.
+Finished finished(const Unfinished& frame, const Finish& finish, int threads, const Screens* solids = nullptr, const Output& output = {}, const Effects& effects = {});
 
 /// What is fixed to the frame at an instant, by its mean over a pixel: sRGB-encoded, premultiplied.
 struct Fixed {
