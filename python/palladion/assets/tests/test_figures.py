@@ -364,7 +364,7 @@ def test_whoever_is_to_be_approved_has_a_page(scene, tmp_path, body):  # noqa: F
         (at / "card.toml").write_text(bodies.toml(bodies.card(kind, b.bones, b.spots, standin_figures.SHUT[kind] if "wings" in form else None)))
     page = sheet.scene_of(at if body != "person" else at / "figure.glb", kind)
     acts = [a for play in page._plays for a in (play, *getattr(play, "items", ()))]
-    assert {P.Act} | ({W.Walk} if body != "four-legged" else set()) <= {type(a) for a in acts}
+    assert {P.Act, W.Walk} <= {type(a) for a in acts}
 
 
 def test_a_thing_is_no_figure(scene):  # noqa: F811

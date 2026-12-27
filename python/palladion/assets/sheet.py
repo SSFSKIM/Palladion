@@ -142,7 +142,7 @@ def _figure(scene, it, body: str) -> None:
         for word in () if winged else known.get("its own words", [])[:3]:
             cell(whole, -40, {word: 1}, {word: 0})
     stands = EVERY * len(shots) - 1.1
-    walks = "left foot" in known.get("its own limbs", known.get("hands and feet", ()))
+    walks = "left foot" in known.get("hands and feet", ()) or any(limb.limb.stands for limb in it.plain.chains.values())
     scene.play(P.Wait(stands), P.Act(it, acts), *plays, *_shots(scene, shots))
     if walks:  # two shots of where it is then: the camera stays where a part of a figure was, and doesn't follow it
         far, long, view = 2.1 * size, 3.9, scene.camera
