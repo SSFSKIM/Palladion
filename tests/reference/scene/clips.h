@@ -41,7 +41,7 @@ class Clips {
   /// The store that the author's tools use.
   static std::filesystem::path usual_blobs();
   /// The picture that the evaluator names (EvaluatedPaint::image), of the Footage node `footage` of `package`: each is made once.
-  std::shared_ptr<const Pixels> picture(const schema::ScenePackage& package, std::uint32_t footage, const ir::Hash& name) const;
+  std::shared_ptr<const reference::Pixels> picture(const schema::ScenePackage& package, std::uint32_t footage, const ir::Hash& name) const;
 
  private:
   struct Store;
