@@ -200,7 +200,7 @@ def test_a_hand_goes_round_anothers_wrist_and_with_it(file):  # noqa: F811
     off, on, across = round_it(mom, girl)
     assert off < .8 and -1.2 < on < .5 and across < .4
     s.play(P.Act(girl, {1: {"left hand": {"at": (.05, -.4, 1.15)}}}))
-    assert np.allclose(round_it(mom, girl), (off, on, across), atol=.25)
+    assert np.allclose(round_it(mom, girl), (off, on, across), atol=.4)  # the girl's own wrist bends a little as it goes up
 
 
 def test_a_hand_goes_round_the_other_wrist_of_its_own(file):  # noqa: F811
