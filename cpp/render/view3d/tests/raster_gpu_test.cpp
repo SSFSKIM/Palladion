@@ -375,7 +375,7 @@ TEST(RasterOutputsGpu, TheFacesTurnedAwayAreTheSameWhoeverLeavesThemOut) {
   TestStore store(*dev);
   const auto reg = registry(false);
   std::string why;
-  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
   ASSERT_TRUE(pl) << why;
   struct Case {
     const char* what;
