@@ -296,6 +296,7 @@ struct KeptShare : IQuick {
     uint lamp;
     bool shines;  // of what the surface mirrors, and not of what it scatters
     bool many;
+    bool named;   // by the surface's shader
     float at(int2 p, Surface s) { return share.at(p, s); }
     float first(int2 q) { return share.first(q); }
     float least() { return 1.5 / 1023.0; }
@@ -306,10 +307,10 @@ struct KeptShare : IQuick {
         for (uint k = 0u; k < 16u; ++k) {
             const int2 q = clamp(p + ringAt(ringOf(k >> 3), k & 7u), 0, last);
             const ManyTile t = lit->many.tiles[uint(q.y >> 3) * lit->many.across + uint(q.x >> 3)];
-            const bool open = hasLamp(t.open, lamp);
-            bool named = hasLamp(t.part | t.rest, lamp);
-            [ForceUnroll] for (uint j = 0u; j < kSlots; ++j) named = named || slotLamp(t.slots, j) == lamp + 1u;
-            if (here == 1.0 ? !open : open || named) return false;
+            const bool open = hasLamp(t.open, lamp), weak = hasLamp(t.part, lamp);
+            bool kept = hasLamp(t.rest, lamp);
+            [ForceUnroll] for (uint j = 0u; j < kSlots; ++j) kept = kept || slotLamp(t.slots, j) == lamp + 1u;
+            if (weak ? named : here == 1.0 ? !open : open || kept) return false;
         }
         return true;
     }
@@ -333,9 +334,10 @@ struct KeptShare : IQuick {
 }
 // How much of a lamp arrives: its shadow alone, 0 to 1. `lamp`: its place in the frame's list. 1 of one that does not cast. `shines`: of
 // what the surface mirrors of it, and not of what it scatters. `here`: that of the surface alone (LitSpot::arrives).
-Amount lampShare<let Longer : bool>(Lit* lit, int2 p, Surface s, LitSpot spot, inout Near near, uint lamp, bool shines, float here, inout bool fits) {
+// Of many lamps those that are weak somewhere are told by blocks of pixels, which have no grain: such a one is fitted only if it is `named`.
+Amount lampShare<let Longer : bool>(Lit* lit, int2 p, Surface s, LitSpot spot, inout Near near, uint lamp, bool shines, bool named, float here, inout bool fits) {
     KeptShare kept;
-    kept.lit = lit, kept.lamp = lamp, kept.shines = shines, kept.many = (lit->kinds & kManyLit) != 0u;
+    kept.lit = lit, kept.lamp = lamp, kept.shines = shines, kept.many = (lit->kinds & kManyLit) != 0u, kept.named = named;
     const uint place = kept.many ? 1u : sharesPlace(lit, lamp);
     if (spot.stated || !s.lit || place == 0u) return Amount(here);
     kept.share = sharesOf(lit, place);

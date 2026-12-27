@@ -114,7 +114,7 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         Amount share = Amount(0.0), back = Amount(0.0);
         bool second = !scattered;
         if (scattered || mirrored) [loop] for (;;) {
-            const Amount v = lampShare<Longer>(lit, p, s, spot, near, k, second, second ? kept.y : kept.x, fits);
+            const Amount v = many && !named_here && known.byBlocks(k) ? Amount(second ? kept.y : kept.x) : lampShare<Longer>(lit, p, s, spot, near, k, second, named_here, second ? kept.y : kept.x, fits);
             if (!second) share = v;
             if (second || !many) back = v;
             if (second || !many || !mirrored) break;
