@@ -111,6 +111,7 @@ struct LoopGpu {
   std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h), under the one above
   std::unique_ptr<render::loop::Engine> engine;
   render::source::OverlayStores overlay = render::source::OverlayStores::make();
+  std::vector<ir::Hash> tried;  // packages whose blur had room at their heaviest frames, each under a drawing's name (chunks_loop.cpp, try_blur)
   render::loop::JobId last_job = 0;
   std::uint64_t positions = 0;  // of all the engine's jobs so far
   std::chrono::steady_clock::time_point last_request = {};  // that may have left memory; 0: none since it was let go of
@@ -174,14 +175,20 @@ class LoopRequest {
   // Has the engine give the device back what nobody reads, once the other requests are over. This one may have no job, and
   // asks for the engine again afterwards. False where no request had left anything since it last did.
   bool let_go();
-  // A stream's window in the engine: this machine's, and fewer frames where they are blurred. Each of those
-  // holds about a gigabyte at 1080p: more at once keep the GPU no busier, and wait for memory that the driver has to make.
-  std::uint32_t window() const;
+  // Of how many pictures one is made that is blurred by separate ones: 1 where it is sharp, or blurred from two views.
+  std::uint32_t steps() const;
+  // What would take less than such a picture, which needs so many bytes and has no room: a size and a number of steps, as far as
+  // that can be told from here. A clause, or nothing.
+  std::string less(std::uint64_t needs) const;
   // `of`, a source of frames with the first so many of their sums, as the source of them made part by part (source/sums.h). `has`: by
   // frame, whether it has 3D.
   std::shared_ptr<render::source::SumsSource> in_parts(const Making&, std::function<std::shared_ptr<render::loop::JobSource>(std::uint32_t sums)> of,
                                                       std::vector<bool> has, render::loop::Engine&) const;
-  static std::uint32_t widest_window();
+  static std::uint32_t widest_window();  // a stream's in the engine, on this machine
+  std::uint32_t window() const;          // ... of this request: a traced film has as many as it traces at once
+  // JobSpec::begun: set where frames are blurred. Each of those holds about a gigabyte at 1080p: more at once keep the
+  // GPU no busier, and wait for memory that the driver has to make.
+  std::uint32_t begun() const;
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::loop::JobSource>, std::uint32_t positions,
                                  std::shared_ptr<render::loop::Sink>, render::loop::Class = render::loop::Class::Master) const;

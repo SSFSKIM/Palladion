@@ -173,7 +173,7 @@ LoopRequest::How blur_of(LoopRequest::For what, const W::RenderSettings* s) {
   if (light_samples(s)) return {};  // every sample has a moment of its own
   if ((s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
   if (s && s->shutter_angle()) return {.two_views = true};
-  const bool film = what == LoopRequest::For::Video && finished(s);
+  const bool film = what == LoopRequest::For::Video && blurred_unasked(s);
   return {.two_views = film, .only_3d = film};
 }
 
@@ -421,8 +421,11 @@ void Running::refuse_failure(loop::JobId id) const {
   if (!id) id = jobs_.back();
   const loop::Failure failure = engine.failure(id);
   if (failure == loop::Failure::None) return;
-  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted(id))
-    throw LoopRefusal(engine.failureText(id));
+  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted(id)) {
+    LoopRefusal said(engine.failureText(id));
+    engine.read([&](const loop::Core& c) { said.needs = c.failureNeeds(id); });
+    throw said;
+  }
   throw JobError(engine.failureText(id));
 }
 
@@ -681,8 +684,33 @@ std::uint32_t LoopRequest::widest_window() { return loop::defaultWindow(loop::de
 std::uint32_t LoopRequest::window() const {
   const auto& of = *preset->table.settings;
   if (samples) return std::max(1u, render::traced::at_once(of.output_width, of.output_height, g.device->derivedBudget().limit()));
-  constexpr std::uint32_t kBlurred = 4;  // of 4, 8 and 16 the best on an L4, and at a film's cuts as good
-  return how.two_views && (!how.only_3d || draws_3d_) ? std::min(kBlurred, widest_window()) : widest_window();
+  return widest_window();
+}
+std::uint32_t LoopRequest::begun() const {
+  // A bound of memory, not of speed. The loop's own count (Event::enough) would begin more of these, and they fill the
+  // frame pool: from there on the driver makes and frees chunks for each. It goes once the frames of a queue use one
+  // scratch in turn (N4's plan, "Open rows").
+  constexpr std::uint32_t kBlurred = 4;
+  return (how.two_views || how.only_3d) && (!how.only_3d || draws_3d_) ? kBlurred : 0;
+}
+
+std::uint32_t LoopRequest::steps() const { return how.two_views ? 1 : std::max(1u, preset->table.settings->shutter_steps); }
+
+std::string LoopRequest::less(std::uint64_t needs) const {
+  const double most = double(g.device->frameBudget().limit()), all = double(needs);
+  // What an M2 Pro's frames of eight steps needed, 8.7 GB at 1080p and 27.9 at 4K: a part that no size changes, and the rest by pixels.
+  const double whatever = std::min(double(2300u << 20), all / 2);
+  const std::uint32_t w = preset->table.settings->output_width, h = preset->table.settings->output_height;
+  std::string out;
+  for (const std::uint32_t side : {1440u, 1080u, 720u, 540u, 360u}) {
+    const double by = double(side) / std::min(w, h);
+    if (by >= 1 || whatever + (all - whatever) * by * by > .95 * most) continue;
+    const auto even = [&](std::uint32_t n) { return std::to_string(2 * std::uint32_t(std::lround(n * by / 2))); };
+    out = "--size " + even(w) + "x" + even(h) + " should have room for it";
+    break;
+  }
+  if (steps() > 4 && .6 * all < most) out += std::string(out.empty() ? "" : ", ") + "--shutter-steps 4 takes less and shows what is fast as separate edges";
+  return out;
 }
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobSource> from, std::uint32_t positions,
@@ -694,6 +722,7 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobS
   out.renderEpoch = by.epoch;
   out.spec.cls = cls;
   out.spec.window = std::min(window(), positions);
+  out.spec.begun = begun();
   out.spec.streams.push_back({positions, 0});
   out.source = std::move(from);
   out.sinks.push_back(std::move(sink));

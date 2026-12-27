@@ -172,7 +172,7 @@ for (y, middle), k, points, lines in FIGURES.values():
         add(P.Curve3D(on_vault(np.linspace(a0, a1, 9), np.linspace(y0, y1, 9)), thickness=.010, color="#e0b768", metalness=.2, roughness=.45, casts_shadows=False))
 star_a = np.array(star_a)
 star = P.Extrusion(P.Star(8, outer_radius=1, inner_radius=.42), .18, color="#ffd884", metalness=.25, roughness=.45, casts_shadows=False)
-add(P.Copies(star, P.Rows(place=on_vault(star_a, np.array(star_y)), turn=P.quaternion(np.arctan2(-np.cos(star_a), -np.sin(star_a)), P.UP), size=np.array(star_r))))
+add(P.Copies(star, P.Rows(place=on_vault(star_a, np.array(star_y)), turn=P.turn(np.arctan2(-np.cos(star_a), -np.sin(star_a)), P.UP), size=np.array(star_r))))
 
 # ================================================================ shelves in two tiers, the gallery between them
 TIERS = ((.12, GALLERY - .28, 7), (GALLERY + .14, SPRING - .32, 6))       # from, to, how many shelves

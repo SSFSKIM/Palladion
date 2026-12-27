@@ -540,7 +540,7 @@ void register_lit_kind(Registry& r) {
     m.id = wide_view ? kWideThroughMaterials : kThroughMaterials;
     m.inputs = lit_ports;
     PortDecl textures;
-    textures.name = "textures", textures.list = true;
+    textures.name = "textures", textures.list = textures.tables = true;
     m.inputs.push_back(casts), m.inputs.push_back(textures);
     if (wide_view) m.params.push_back(lit_as);
     m.params.insert(m.params.end(), placed.begin(), placed.end());
@@ -552,7 +552,7 @@ void register_lit_kind(Registry& r) {
       m.reuse = Reuse::Frame;  // it lies in the order of those very surfaces, which another making of them has otherwise
       m.id = painted ? wide_view ? kWideLitMaterials : kLitMaterials : wide_view ? kWideMaterials : kMaterials;
       PortDecl textures;
-      textures.name = "textures", textures.list = true;
+      textures.name = "textures", textures.list = textures.tables = true;
       m.inputs = painted ? lit_ports : std::vector<PortDecl>{view->inputs.at(0), seen};
       if (painted) m.inputs.push_back(casts);
       m.inputs.push_back(textures);
