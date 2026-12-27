@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -14,6 +15,7 @@
 #include <fstream>
 #include <thread>
 
+#include "palladion/shaderc/asked.h"
 #include "palladion/shaderc/client.h"
 #include "palladion/shaderc/kernels.h"
 #include "palladion/shaderc/passes.h"
@@ -1142,6 +1144,73 @@ TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
     std::remove(path.c_str());
     EXPECT_EQ(matter_says(made_of(c.body)), "") << c.body;
   }
+}
+
+TEST(ShadercMatter, WhatItSaysAtAPlaceIsToldWithoutAGpu) {
+  const auto asked = [](const std::string& body, std::vector<std::uint32_t> words, const std::string& fields = "float x;", std::vector<RunResource> with = {}) {
+    const auto r = matter(made_of(body, fields));
+    EXPECT_TRUE(r->compiled && !r->compiled->examined.empty()) << (r->compiled ? said(r->compiled->messages) : "");
+    return Asked::matter(r->compiled->examined, std::move(words), std::move(with));
+  };
+  // Its colour by the place, the time and the depth; and light only on one side.
+  const auto one = asked("        Matter m = Matter(float3(at.place.x, p.x * at.seconds, at.depth));\n        if (at.place.y > 0.0) m.light = float3(at.width, 0.0, 300.0);\n        return m;", {bits(0.25f)});
+  ASSERT_TRUE(one);
+  const auto a = one->inside({{0.5f, -1, 0}, 0.1f, 2, 0.09f}), b = one->inside({{0.5f, 1, 0}, 40, 0, 3});
+  ASSERT_TRUE(a && b);
+  ASSERT_TRUE(a->color && !a->light && b->color && b->light);
+  // As light, whose primaries are others than the colour's: what the two add up to is told by white.
+  const auto white = asked("        return Matter(float3(0.25));", {bits(1)})->inside({});
+  ASSERT_TRUE(white && white->color);
+  for (const float c : *white->color) EXPECT_NEAR(c, 0.25f, 1e-3f);
+  EXPECT_GT((*a->color)[0], 0.3f);
+  EXPECT_LT((*a->color)[2], 0.2f);
+  EXPECT_NEAR((*b->color)[2], 1, 0.15f);
+  EXPECT_NEAR((*b->light)[2], 300, 40);
+  EXPECT_GT((*b->light)[0], 20.f);
+  // One that leaves both unsaid, and one that is no number there.
+  const auto none = asked("        Matter m;\n        m.way = p.x;\n        return m;", {bits(1)})->inside({});
+  ASSERT_TRUE(none);
+  EXPECT_FALSE(none->color || none->light);
+  EXPECT_FALSE(asked("        return Matter(p.x / at.place.x);", {bits(1)})->inside({}));
+  // A table, by many at once.
+  std::vector<RunResource> table(1);
+  table[0].texture = RunTexture{8, 1, 1, [](std::uint32_t, std::uint32_t x, std::uint32_t) { return std::array{bits(float(x) / 8), 0u, 0u, bits(1)}; }};
+  const auto by = asked("        return Matter(p.t.Load(int3(int(at.place.x), 0, 0)).xxx);", {}, "Tex2D t;", std::move(table));
+  ASSERT_TRUE(by);
+  std::vector<std::thread> all;
+  std::atomic<int> wrong = 0;
+  for (int t = 0; t < 8; ++t)
+    all.emplace_back([&, t] {
+      for (int k = 0; k < 200; ++k)
+        if (const auto s = by->inside({{float(t) + 0.5f, 0, 0}}); !s || !s->color || std::fabs((*s->color)[1] - float(t) / 8) > 2e-3f) ++wrong;
+    });
+  for (auto& t : all) t.join();
+  EXPECT_EQ(wrong, 0);
+}
+
+TEST(Shaderc, WhatASurfaceLooksLikeIsToldWithoutAGpu) {
+  const auto asked = [](const std::string& body, std::vector<std::uint32_t> words) {
+    const auto r = surface(material(body));
+    EXPECT_TRUE(r->compiled && !r->compiled->examined.empty()) << (r->compiled ? said(r->compiled->messages) : "");
+    return Asked::surface(r->compiled->examined, std::move(words), {});
+  };
+  const auto one = asked("return metalRough(at.own, p.x, 0.25).emitting(at.position.xxx).withOpacity(0.5);", {bits(1)});
+  ASSERT_TRUE(one);
+  EXPECT_FALSE(one->by_eye());
+  const auto a = one->on({.position = {300, 0, 0}, .own = {0.5f, 0.5f, 0.5f}});
+  ASSERT_TRUE(a);
+  for (const float c : a->color) EXPECT_NEAR(c, 0.5f, 2e-3f);
+  for (const float c : a->light) EXPECT_NEAR(c, 300, 1);
+  EXPECT_EQ(a->metal, 1);
+  EXPECT_NEAR(a->roughness, 0.25f, 3e-3f);
+  EXPECT_NEAR(a->opacity, 0.5f, 1e-2f);
+  const auto alone = asked("return Material::lightOnly(float3(1.0 - dot(at.toEye, at.normal)) * 80.0);", {bits(1)});
+  ASSERT_TRUE(alone);
+  EXPECT_TRUE(alone->by_eye());
+  const auto rim = alone->on({.to_eye = {1, 0, 0}});
+  ASSERT_TRUE(rim);
+  EXPECT_NEAR(rim->light[1], 80, 0.1f);
+  EXPECT_EQ(rim->color[0], 0);
 }
 
 TEST(ShadercMatter, WhatItCannotBeIsToldAtTheLine) {

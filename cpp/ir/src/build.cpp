@@ -677,7 +677,7 @@ bool in_3d(const schema::ScenePackage& package) {
 
 /// How a 3D scene goes from frame to frame (watch.h), on the package with every other bake: writes `baked.jumps`. And what its surfaces
 /// send on of its light (sent_light.h): writes `baked.sent_light`.
-bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, const Blobs* blobs, eval::KeptSentLight* kept) {
+bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options) {
   const bool measured = eval::wants_sent_light(build.view());
   if (!measured && !in_3d(build.view())) return true;
   const auto so_far = build.closed_so_far(diagnostics);
@@ -685,12 +685,12 @@ bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, unsigned th
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const eval::SceneWatch watch = eval::watch_scene(*package, threads);
+  const eval::SceneWatch watch = eval::watch_scene(*package, options.threads, options.says);
   if (!watch.jumps.empty()) baked(build).jumps = watch.jumps;
   if (!measured) return true;
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = kept, .threads = threads, .watch = &watch, .blobs = blobs});
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = options.kept, .threads = options.threads, .watch = &watch, .blobs = options.blobs, .says = options.says});
   if (!sent) return false;
-  if (sent->places.empty()) return true;
+  if (eval::sends_nothing(*package->package(), *sent)) return true;
   auto out = std::make_unique<schema::SentLightT>();
   for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));
   out->reaches = sent->reaches, out->near = sent->near, out->frames = sent->frames;
@@ -709,7 +709,7 @@ bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, unsigned th
 /// What the bakes above are for each view that gives a tracker another value (view_scene.h), and that its scene can be shown; and
 /// how it goes from frame to frame and what surfaces send on in each Space and before each other camera that a view sees through: writes
 /// `baked.given`.
-bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, const Blobs* blobs, eval::KeptSentLight* kept_light) {
+bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options) {
   std::vector<std::uint32_t> views;
   for (std::uint32_t i = 0; i < build.object().composition->nodes.size(); ++i)
     if (const auto* f = build.object().composition->nodes[i]->kind.AsFootage(); f && f->view && !f->view->given.empty()) views.push_back(i);
@@ -742,7 +742,7 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
       const auto first = std::uint32_t(build.resource_count());
       schema::BakedT& made = baked(own);
       made.tracks.clear(), made.outlines.clear(), made.trails.clear(), made.color_ranges.clear(), made.given.clear();
-      if (!spring_bakes(own, diagnostics, threads) || !outline_bakes(own, false, diagnostics) || !step_bakes(own, diagnostics, threads, nullptr, nullptr) || !trail_bakes(own, diagnostics) ||
+      if (!spring_bakes(own, diagnostics, options.threads) || !outline_bakes(own, false, diagnostics) || !step_bakes(own, diagnostics, options.threads, nullptr, nullptr) || !trail_bakes(own, diagnostics) ||
           !outline_bakes(own, true, diagnostics) || !color_ranges(own, diagnostics))
         return false;
       auto g = std::make_unique<schema::GivenBakesT>();
@@ -768,7 +768,7 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
     if (!bytes) return false;
     PackageBuild own = build.beside(std::unique_ptr<schema::ScenePackageT>(schema::GetScenePackage(bytes->data())->UnPack()));
     baked(own).sent_light = nullptr, baked(own).jumps.clear();
-    if (!frames_and_light(own, diagnostics, threads, blobs, kept_light)) return false;
+    if (!frames_and_light(own, diagnostics, options)) return false;
     auto sent = std::move(baked(own).sent_light);
     if (sent) {
       const auto b = own.resource(sent->numbers->index());
@@ -802,8 +802,7 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
 
 }  // namespace
 
-bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
-                eval::ExternalOutcome* step_outcome, const Blobs* blobs, eval::KeptSentLight* kept_light) {
+bool moving_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout, eval::ExternalOutcome* step_outcome) {
   // In the order build.h states: each bake evaluates the package with the earlier ones written.
   // A camera's Upright is made as soon as all that the camera goes by is there: in resolve_stage, before the layout, or here.
   if (!uprights(build, diagnostics, false)) return false;
@@ -823,8 +822,6 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!names_bakes(build, diagnostics, threads)) return false;
   if (!color_ranges(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
-  glows(build, diagnostics);
-  if (!frames_and_light(build, diagnostics, threads, blobs, kept_light)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.
@@ -835,7 +832,16 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
     if (!eval::check_deferred_choices(so_far->container, build.deferred_choices, diagnostics, &unchecked)) return false;
     build.deferred_choices = std::move(unchecked);  // finish() refuses a build that leaves one unchecked
   }
-  return given_bakes(build, diagnostics, threads, blobs, kept_light);
+  return true;
+}
+
+bool light_stage(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options) {
+  glows(build, diagnostics);
+  return frames_and_light(build, diagnostics, options) && given_bakes(build, diagnostics, options);
+}
+
+bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout, eval::ExternalOutcome* step_outcome, const Blobs* blobs) {
+  return moving_stage(build, diagnostics, threads, step_callout, step_outcome) && light_stage(build, diagnostics, {.threads = threads, .blobs = blobs});
 }
 
 bool entity_stage(PackageBuild& build, Diagnostics& diagnostics) {

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/eval/shader_says.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
@@ -26,6 +27,9 @@ class ShaderStage {
   /// filter, the form of a texture's texels, and a sampler (smooth, held at the edge) for each the scene does not state.
   /// SHADER_SOURCE at the shader's own line; SHADER_COMPILER where a shader ended the compiler or none could be asked.
   bool write(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
+
+  /// Then: what they say at a place, for the stages that ask. It holds what this one does, and goes before it.
+  std::unique_ptr<const eval::OpensShaderSays> says() const;
 
   /// Each shader run on what the built scene gives it at moments of it, and over its fields' ranges (cpp/shaderc check.h).
   bool check(const ir::BuiltPackage& built, ir::Diagnostics& diagnostics) const;

@@ -13,6 +13,7 @@
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/ir/shader_source.h"
 #include "palladion/shaderc/client.h"
 #include "saved_shaders.h"
@@ -714,6 +715,345 @@ TEST(ShaderStage, AShaderOfSeveralPassesStatesNoReach) {
   const std::string reach = refused(smeared(0.005, true)), many = refused(smeared(5.0, false));
   EXPECT_NE(reach.find("states a reach, and its type is an IFramePasses"), reach.npos) << reach;
   EXPECT_NE(many.find("\"Smear\" asks for 5000 passes at 640 x 360; it has 1 to 4096"), many.npos) << many;
+}
+
+// A body whose inside a shader says sends on what that says where light meets it, and its own colour and light where the type leaves
+// them unsaid: as one whose inside is stated for all of it (Baked.sent_light).
+TEST(ShaderStage, ABodySendsOnWhatItIsMadeOf) {
+  struct Of {
+    std::string says = {};                   // of the Matter; none: no shader
+    std::array<double, 3> color{.9, .4, .05};  // of the cut face, as stated
+    std::array<double, 3> glow{};              // of the skin
+    bool carved = false;                     // the skin is made of it, and nothing is cut
+    bool dark = false;                       // no lamp nor sky
+    bool changes = false;                    // the glow that is stated goes on to another
+    bool heavy = false;                      // its shader reads what one makes in passes too large to ask
+  };
+  static const std::string kLarge = R"(import palladion.shader;
+struct Large : IDataPasses {
+    struct Params { float x; };
+    typealias Texel = float;
+    static int passes(Params p, int2 extent) { return 2; }
+    static float eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float> before, uint seed) { return p.x; }
+};
+)";
+  const auto numbers = [](const Of& of) {
+    et::Package s;
+    s.base(s.camera(), P::Translation, et::constant({0, 0, 9}));
+    const auto block = [&](std::array<double, 3> low, std::array<double, 3> high, const std::array<double, 3>& color) {
+      std::vector<double> p;
+      for (int k = 0; k < 8; ++k)
+        for (std::size_t a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? high[a] : low[a]);
+      const auto n = s.mesh(0);
+      s.resources.back() = et::mesh_data(p, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, et::constant({color[0], color[1], color[2]}));
+      return n;
+    };
+    block({-6, -4, -1}, {6, 4, 0}, {.7, .7, .7});
+    block({1.4, -1.5, 0}, {1.6, 1.5, 2.5}, {.7, .7, .7});  // which the cut faces
+    const auto solid = block({-1, -1, 0}, {of.carved ? .2 : 1, 1, 2}, of.color);
+    S::SurfaceT& surface = *s.pkg->composition->nodes[solid]->kind.AsSurface();
+    if (of.changes) s.tween(solid, P::Emission, s.frames(2), et::constant({0, 0, 0}), et::constant({0, 1, 0}));
+    else if (!of.dark) s.base(solid, P::Emission, et::constant({of.glow[0], of.glow[1], of.glow[2]}));
+    std::uint32_t shader = 0;
+    if (!of.says.empty()) shader = s.shader(At::Matter, "In", kLarge + "struct In : IMatter {\n    struct Params { float x;" + (of.heavy ? " Tex2D large;" : "") + " };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        " + of.says + "\n    }\n};\n"), s.shader_value(shader, "x", {1});
+    if (of.heavy) {
+      const std::uint32_t large = s.shader(At::DataTexel, "Large", kLarge);
+      s.shader_of(large).width = s.shader_of(large).height = 2048;
+      s.shader_value(large, "x", {1});
+      s.shader_texture(shader, "large", {}, large);
+    }
+    if (of.carved) {
+      if (!of.says.empty()) s.pkg->composition->nodes[solid]->kind.AsSurface()->shader = shader;
+    } else {
+      surface.body = true;
+      const auto add = [&](auto kind, const char* name) {
+        S::NodeKindUnion k;
+        k.Set(std::move(kind));
+        return s.add(std::move(k), 0, name);
+      };
+      S::CutterT c;
+      c.shape = S::CutterShape::HalfSpace;
+      const auto cutter = add(std::move(c), "Cutter");
+      s.base(cutter, P::Rotation, et::constant({.5, .5, .5, .5})), s.base(cutter, P::Translation, et::constant({.2, 0, 0}));  // its z along x
+      s.pkg->composition->nodes[solid]->cut_by = {cutter};
+      if (!of.says.empty()) {
+        S::InsideT in;
+        in.shader = shader;
+        const auto node = add(std::move(in), "Inside");
+        s.pkg->composition->nodes[solid]->kind.AsSurface()->inside = node;
+      }
+    }
+    if (!of.dark) s.base(s.light(0, S::LightKind::Sky), P::Illuminance, et::constant({1}));
+    s.t().root = s.frames(of.changes ? 2 : 1);
+    ir::Diagnostics d;
+    const auto b = [&] {
+      jobs::BuildOptions o;
+      o.threads = 4;
+      return jobs::build_package(s.wire(), d, o);
+    }();
+    EXPECT_TRUE(b) << said(d);
+    std::vector<float> out;
+    const auto c = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    if (!c || !c->package()->baked()->sent_light()) return out;
+    const auto* data = flatbuffers::GetRoot<S::ColumnData>(c->resource(c->package()->baked()->sent_light()->numbers()->index()).data())->singles();
+    return out.assign(data->begin(), data->end()), out;
+  };
+  const auto apart = [](const std::vector<float>& a, const std::vector<float>& b) {
+    double off = a.size() == b.size() && !a.empty() ? 0 : 1e9, all = 0;
+    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) off += std::abs(double(a[i]) - double(b[i])), all += std::abs(double(b[i]));
+    return off / all;
+  };
+  const std::string blue = "return Matter(float3(0.0, 0.0, 1.0));", unsaid = "Matter m;\n        return m;", shines = "Matter m;\n        m.light = float3(2.0, 0.0, 0.0);\n        return m;";
+  for (const bool carved : {false, true}) {
+    const auto plain = numbers({.carved = carved}), other = numbers({.color = {0, 0, 1}, .carved = carved});
+    EXPECT_GT(apart(other, plain), .01) << carved;
+    // Two that send the same are apart by the ten bits that the shader's colour is handed on in.
+    if (carved) {
+      EXPECT_LT(apart(numbers({.says = blue, .carved = true}), other), 2e-3);
+    } else {
+      // The skin keeps its own colour here: a face like it, and one that is not.
+      EXPECT_LT(apart(numbers({.says = "return Matter(float3(0.9, 0.4, 0.05));"}), plain), 5e-3);
+      EXPECT_GT(apart(numbers({.says = blue}), plain), .01);
+    }
+    EXPECT_LT(apart(numbers({.says = unsaid, .carved = carved}), plain), 1e-6) << carved;
+    // Where there is no other light, too; and nothing is measured where nothing shines.
+    EXPECT_FALSE(numbers({.says = shines, .carved = carved, .dark = true}).empty()) << carved;
+    EXPECT_TRUE(numbers({.says = blue, .carved = carved, .dark = true}).empty()) << carved;
+    EXPECT_FALSE(numbers({.says = "Matter m;\n        if (at.place.z > 1.0) m.light = float3(2.0, 0.0, 0.0);\n        return m;", .carved = carved, .dark = true}).empty()) << carved;
+    // One that can't be asked sends as much as its own colour, and none of it.
+    const double grey = .2126 * .9 + .7152 * .4 + .0722 * .05;
+    EXPECT_LT(apart(numbers({.says = "return Matter(p.large.Load(int3(0, 0, 0)).x * float3(0.0, 0.0, 1.0));", .carved = carved, .heavy = true}),
+                    carved ? numbers({.color = {grey, grey, grey}, .carved = true}) : numbers({.says = "return Matter(float3(" + std::to_string(grey) + "));"})), 5e-3) << carved;
+    // Where it says one colour and where another: the place counts, which every wall round it has its own of.
+    const auto low = numbers({.says = "return at.place.z < 1.0 ? Matter(float3(0.0, 0.0, 1.0)) : Matter(float3(1.0, 0.0, 0.0));", .carved = carved});
+    EXPECT_GT(apart(low, numbers({.says = blue, .carved = carved})), .01) << carved;
+    EXPECT_GT(apart(low, numbers({.says = "return Matter(float3(1.0, 0.0, 0.0));", .carved = carved})), .01) << carved;
+    // How deep it lies: all of the skin is at 0, and none of a cut face's middle.
+    const auto deep = numbers({.says = "return at.depth < 0.02 ? Matter(float3(0.0, 0.0, 1.0)) : Matter(float3(1.0, 0.0, 0.0));", .carved = carved});
+    EXPECT_GT(apart(deep, numbers({.says = carved ? "return Matter(float3(0.0, 1.0, 0.0));" : blue, .carved = carved})), .01) << carved;
+    EXPECT_GT(apart(numbers({.says = shines, .carved = carved}), plain), .1) << carved;
+    // The skin is at a depth of 0, though a cell of it isn't; and what the shader says stays as it is where the glow that it takes the place of changes.
+    if (carved) {
+      const auto lit = numbers({.says = shines, .carved = true});
+      EXPECT_LT(apart(numbers({.says = "Matter m;\n        m.light = at.depth <= 0.0 ? float3(2.0, 0.0, 0.0) : float3(0.0, 0.0, 0.0);\n        return m;", .carved = true}), lit), 1e-6);
+      const auto all = [](const std::vector<float>& v) {
+        double sum = 0;
+        for (const float x : v) sum += std::abs(double(x));
+        return sum;
+      };
+      EXPECT_NEAR(all(numbers({.says = shines, .carved = true, .changes = true})) / all(lit), 1, .05);  // measured by other rays
+      // Where the shader leaves the light as it is stated, that has its numbers for each unit of it, which every frame goes by.
+      EXPECT_GT(all(numbers({.says = blue, .carved = true, .changes = true})), 1.1 * all(numbers({.says = blue, .carved = true})));
+    }
+    // It is asked for light as one is that states so much, and not only met by chance: the same rays find the same.
+    if (carved) EXPECT_LT(apart(numbers({.says = shines, .carved = true}), numbers({.glow = {2, 0, 0}, .carved = true})), 2e-3);
+    EXPECT_EQ(low, numbers({.says = "return at.place.z < 1.0 ? Matter(float3(0.0, 0.0, 1.0)) : Matter(float3(1.0, 0.0, 0.0));", .carved = carved}));
+  }
+}
+
+/// What a shader of the scene says, asked at its first frame as a build does; nothing where it can't be asked.
+void told(et::Package& s, std::uint32_t shader, const std::function<void(const ev::ShaderSays*)>& with) {
+  ir::Diagnostics d;
+  const auto wire = s.wire();
+  auto open = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(open && ir::validate_stage(*open, d)) << said(d);
+  jobs::detail::ShaderStage stage(*open);
+  ASSERT_TRUE(ir::solve_stage(*open, d) && ir::resolve_stage(*open, d) && ir::moving_stage(*open, d) && stage.write(*open, d) && ir::entity_stage(*open, d)) << said(d);
+  const auto built = open->finish(d);
+  ASSERT_TRUE(built) << said(d);
+  const auto package = ir::parse_container(built->file, ir::Verify::Full, d);
+  const auto scene = package ? ev::SceneEvaluator::create(*package, d) : std::nullopt;
+  ASSERT_TRUE(scene) << said(d);
+  const auto now = scene->evaluate(0);
+  const auto opens = stage.says();
+  ASSERT_TRUE(opens);
+  const auto all = opens->of(*scene);
+  ASSERT_TRUE(all);
+  const auto says = all->says(shader, [&](std::uint32_t v, std::uint32_t k) { return now.nodes[v][P::ShaderElement][k]; });
+  with(says && says->opens() ? says.get() : nullptr);
+}
+
+// What a surface's material says at a point, with all that it reads: a picture and its smaller copies, what another shader makes, a table,
+// numbers on a grid, and the surface's own.
+TEST(ShaderStage, WhatASurfaceLooksLikeIsToldWithoutAFrame) {
+  const std::string text = R"(import palladion.shader;
+struct Steps : IDataTexel {
+    struct Params { float by; };
+    typealias Texel = float;
+    static float eval(Params p, uint2 xy, uint2 extent, uint seed) { return p.by * float(xy.x) / float(extent.x); }
+};
+struct Tiles : ISurfaceMaterial {
+    struct Params { [Color] Tex2D picture; Tex2D steps; Sampler s; float rough; Field1<float> heights; float rows[12]; };
+    static const uint reads = kReadsUv;
+    static Material eval(Params p, MaterialPoint at) {
+        if (at.own.z > 0.5) return metalRough(p.heights.at(at.own.x), 0.0, p.rows[int(at.own.y)]);
+        return metalRough(at.sample(p.picture, p.s).rgb * at.base, 1.0, p.rough).emitting(float3(100.0) * p.steps.Load(int3(int(at.uv.x * 8.0), 0, 0)).x);
+    }
+};
+)";
+  et::Package s;
+  s.camera();
+  const std::uint32_t shader = s.shader(At::SurfaceMaterial, "Tiles", text), steps = s.shader(At::DataTexel, "Steps", text);
+  s.shader_value(steps, "by", {0.5});
+  // White and black by columns: from near one of them, from far their mean, as light.
+  std::vector<std::uint8_t> pixels;
+  for (int k = 0; k < 16; ++k)
+    for (int c = 0; c < 4; ++c) pixels.push_back(c == 3 || k % 2 == 0 ? 255 : 0);
+  s.shader_texture(shader, "picture", et::image_data(4, 4, pixels));
+  s.shader_texture(shader, "steps", {}, steps);
+  s.shader_value(shader, "rough", {0.25});
+  std::vector<double> rows;
+  for (int k = 0; k < 12; ++k) rows.push_back(k / 12.);
+  for (std::uint32_t k = 0; k < 12; ++k) s.shader_value(shader, "rows", {rows[k]}, k);
+  const std::uint32_t grid = s.grid({et::axis(3, 0, 1)});
+  s.grid_column(grid, "heights", 1, et::column_data(std::vector<float>{0.25f, 0.5f, 1}));
+  s.shader_grid(shader, "heights", grid, 0);
+  const std::uint32_t thing = s.surface(0, s.b.param(0), s.b.param(1), s.b.param(0) * 0.0, 5);
+  s.pkg->composition->nodes[thing]->kind.AsSurface()->shader = shader;
+  s.pkg->composition->nodes[thing]->domain = S::RadiometricDomain::SceneReferred;
+  told(s, shader, [&](const ev::ShaderSays* says) {
+    ASSERT_TRUE(says);
+    using Point = ev::ShaderSays::Point;
+    const auto near = says->surface(Point{.uv = {0.125f, 0.9f}, .base = {1, 0.5f, 1}}), far = says->surface(Point{.uv = {0.125f, 0.9f}, .uv_x = {1, 0}, .uv_y = {0, 1}, .base = {1, 1, 1}});
+    ASSERT_TRUE(near && far);
+    EXPECT_GT(near->color[0], 0.8f);  // with less green, which the light's wider primaries spread
+    EXPECT_LT(near->color[1], 0.7f);
+    EXPECT_EQ(near->metal, 1);
+    EXPECT_NEAR(near->roughness, 0.25f, 0.003f);
+    EXPECT_EQ(near->opacity, 1);
+    for (const float c : far->color) EXPECT_NEAR(c, 0.5f, 2e-3f);
+    for (const float l : near->light) EXPECT_NEAR(l, 100 * 0.5f / 64, 0.005f);  // the second texel of 64
+    const auto on = says->surface(Point{.own = {1, 6, 1}});
+    ASSERT_TRUE(on);
+    for (const float c : on->color) EXPECT_NEAR(c, 0.5f, 2e-3f);
+    EXPECT_NEAR(on->roughness, 0.5f, 0.003f);
+    EXPECT_EQ(on->metal, 0);
+    // One that answers to the light is not asked; nor is this one a Matter.
+    EXPECT_FALSE(says->inside({}, 0, 0).color);
+  });
+}
+
+// One type that makes a texture of 16 bits a number and another of 32: each is told as its own holds it, whichever comes first.
+TEST(ShaderStage, ATextureIsToldInItsOwnPrecision) {
+  const std::string text = R"(import palladion.shader;
+struct Third : IDataTexel {
+    struct Params { float of; };
+    typealias Texel = float;
+    static float eval(Params p, uint2 xy, uint2 extent, uint seed) { return p.of / 3.0; }
+};
+struct Two : IMatter {
+    struct Params { Tex2D coarse, fine; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        Matter m = Matter(float3(0.5));
+        m.light = float3(p.coarse.Load(int3(0, 0, 0)).x);
+        if (at.place.x > 0.5) m.light = float3(p.fine.Load(int3(0, 0, 0)).x);
+        return m;
+    }
+};
+)";
+  for (const bool fine_first : {false, true}) {
+    et::Package s;
+    s.camera();
+    std::array<std::uint32_t, 2> made{};
+    for (const bool fine : {fine_first, !fine_first}) {
+      const std::uint32_t m = made[fine] = s.shader(At::DataTexel, "Third", text);
+      s.shader_of(m).format = fine ? S::TexelFormat::Float : S::TexelFormat::Half;
+      s.shader_value(m, "of", {1});
+    }
+    const std::uint32_t shader = s.shader(At::Matter, "Two", text), thing = s.surface(0, s.b.param(0), s.b.param(1), s.b.param(0) * 0.0, 5);
+    s.shader_texture(shader, "coarse", {}, made[0]), s.shader_texture(shader, "fine", {}, made[1]);
+    s.pkg->composition->nodes[thing]->kind.AsSurface()->shader = shader;
+    s.pkg->composition->nodes[thing]->domain = S::RadiometricDomain::SceneReferred;
+    told(s, shader, [&](const ev::ShaderSays* says) {
+      ASSERT_TRUE(says);
+      const auto coarse = says->inside({0, 0, 0}, 0, 0).light, fine = says->inside({1, 0, 0}, 0, 0).light;
+      ASSERT_TRUE(coarse && fine);
+      EXPECT_NEAR((*coarse)[1], 0.333251953125f, 3e-6f) << fine_first;
+      EXPECT_NEAR((*fine)[1], 1 / 3.f, 3e-6f) << fine_first;
+    });
+  }
+}
+
+// Numbers on a grid that another shader makes, in one pass and in several, each reading the one before: held between what the grid
+// states, and their means over many places.
+TEST(ShaderStage, AGridThatAShaderMakesIsReadWithItsMeans) {
+  const std::string text = R"(import palladion.shader;
+struct Hill : IDataTexel {
+    struct Params { float up; };
+    typealias Texel = float2;
+    static float2 eval(Params p, uint2 xy, uint2 extent, uint seed) { return float2(float((xy.x * 3u + xy.y * 5u) % 16u) / 16.0 + p.up, float(xy.x) / 16.0); }
+};
+struct Spread : IDataPasses {
+    struct Params { int steps; Field2<float2> from; };
+    typealias Texel = float;
+    static int passes(Params p, int2 extent) { return p.steps; }
+    static float eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float> before, uint seed) {
+        const int2 q = int2(xy);
+        if (pass.first) return p.from.sample(q).x;
+        return 0.5 * (before.load(q) + before.load(q + int2(1, 0)));
+    }
+};
+struct Reads : IMatter {
+    struct Params { Field2<float2> hill; Field2<float> wide; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        const float2 to = float2(at.place.xy);
+        if (at.place.z > 0.5) return Matter(float3(p.hill.mean(to, at.width), p.wide.mean(to, at.width).x));
+        return Matter(float3(p.hill.at(to), p.wide.at(to).x));
+    }
+};
+)";
+  constexpr int kAcross = 13, kDown = 9;
+  const auto hill = [](int x, int y) { return std::clamp(((x * 3 + y * 5) % 16) / 16. + .25, .3, .9); };
+  const auto wide = [&](int x, int y) {  // three passes: what they start from, and twice the mean with the next
+    const auto at = [&](int i) { return i < kAcross ? hill(i, y) : hill(kAcross - 1, y); };
+    return std::min((at(x) + 2 * at(x + 1) + at(x + 2)) / 4, .7);
+  };
+  for (const int steps : {3, 0}) {
+    et::Package s;
+    s.camera();
+    const std::uint32_t shader = s.shader(At::Matter, "Reads", text), grid = s.grid({et::axis(kAcross, 0, 1), et::axis(kDown, 0, 1)});
+    const auto made = [&](const char* type, S::TexelFormat format, std::uint8_t parts, std::vector<double> least, std::vector<double> greatest) {
+      const std::uint32_t m = s.shader(At::DataTexel, type, text);
+      s.shader_of(m).width = kAcross, s.shader_of(m).height = kDown, s.shader_of(m).format = format;
+      S::ColumnT& c = s.grid_column(grid, type, parts);
+      c.source = S::ColumnSource::Made, c.maker = m, c.least = std::move(least), c.greatest = std::move(greatest);
+      return m;
+    };
+    s.shader_value(made("Hill", S::TexelFormat::Float2, 2, {.3, 0}, {.9, 1}), "up", {.25});
+    const std::uint32_t spread = made("Spread", S::TexelFormat::Float, 1, {0}, {.7});
+    s.shader_value(spread, "steps", {double(steps)});
+    s.shader_grid(spread, "from", grid, 0), s.shader_grid(shader, "hill", grid, 0), s.shader_grid(shader, "wide", grid, 1);
+    const std::uint32_t thing = s.surface(0, s.b.param(0), s.b.param(1), s.b.param(0) * 0.0, 5);
+    s.pkg->composition->nodes[thing]->kind.AsSurface()->shader = shader;
+    s.pkg->composition->nodes[thing]->domain = S::RadiometricDomain::SceneReferred;
+    told(s, shader, [&](const ev::ShaderSays* says) {
+      if (!steps) {
+        EXPECT_FALSE(says);  // it asks for no pass at all, which the check refuses
+        return;
+      }
+      ASSERT_TRUE(says);
+      const auto colour = [&](std::array<float, 3> at, float width) {
+        const auto o = says->inside(at, width, 0);
+        EXPECT_TRUE(o.color);
+        return o.color ? ir::from_light(*o.color) : decltype(ir::from_light(*o.color)){};
+      };
+      for (const auto& [x, y] : {std::array{0, 0}, {5, 2}, {11, 8}, {12, 3}}) {
+        const auto c = colour({float(x), float(y), 0}, 0);
+        EXPECT_NEAR(c[0], hill(x, y), 4e-3) << x << " " << y;
+        EXPECT_NEAR(c[1], x / 16., 4e-3) << x << " " << y;
+        EXPECT_NEAR(c[2], wide(x, y), 4e-3) << x << " " << y;
+      }
+      for (const auto& [x, y] : {std::array{0, 0}, {1, 1}, {3, 2}}) {  // of 4 x 4 places, or of those that are there
+        double sum[3]{}, many = 0;
+        for (int j = 4 * y; j < std::min(4 * y + 4, kDown); ++j)
+          for (int i = 4 * x; i < std::min(4 * x + 4, kAcross); ++i) sum[0] += hill(i, j), sum[1] += i / 16., sum[2] += wide(i, j), ++many;
+        const auto c = colour({4 * x + 1.5f, 4 * y + 1.5f, 1}, 4);
+        for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(c[k], sum[k] / many, 4e-3) << x << " " << y << " " << k;
+      }
+    });
+  }
 }
 
 }  // namespace

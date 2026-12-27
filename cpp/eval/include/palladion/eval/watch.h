@@ -10,6 +10,8 @@
 
 namespace palladion::eval {
 
+class OpensShaderSays;  // shader_says.h
+
 struct SceneWatch {
   /// By frame: how much has moved since the frame before of all that light meets, about as a share of what is seen of it; 0 where
   /// nothing has. The brightness of lamps and the camera are no part of it.
@@ -20,7 +22,8 @@ struct SceneWatch {
   std::vector<std::int64_t> jumps;
 };
 /// Both empty for one frame, or where the scene has no camera.
-SceneWatch watch_scene(const ir::Container& package, unsigned threads = 0);
+/// `says`: by it a body whose shader has other numbers counts as one that changes.
+SceneWatch watch_scene(const ir::Container& package, unsigned threads = 0, const OpensShaderSays* says = nullptr);
 
 /// The jumps that a built package holds (package.fbs, Baked.jumps).
 inline std::span<const std::int64_t> jumps(const schema::ScenePackage& package) {
