@@ -9,7 +9,7 @@
 //   PLD_PICTURES=DIR   writes DIR/N.ppm     PLD_RAYS=fine: many rays for every place, for a picture to compare with
 //   PLD_WARM=<seconds> draws the beginning over and over before what counts     PLD_WHOLE=1: no pass is timed, the submissions alone
 //   PLD_ALONE=1        nothing is kept from one frame to the next: each is drawn as if it were asked for alone
-//   PLD_STEPS=8, PLD_SIZE=WxH, PLD_VALIDATE=1
+//   PLD_STEPS=8, PLD_SIZE=WxH, PLD_VALIDATE=1     PLD_PIPES=DIR: its pipelines are kept there
 #include <cmath>
 #include <chrono>
 #include <fstream>
@@ -39,7 +39,7 @@ std::string text(const char* name, const std::string& otherwise) {
 
 TEST(Package, Film) {
   gpu::DeviceOptions options = gpu::testkit::options();
-  options.rays = true, options.validation = std::getenv("PLD_VALIDATE") != nullptr;
+  options.rays = true, options.validation = std::getenv("PLD_VALIDATE") != nullptr, options.pipelineCache = text("PLD_PIPES", "");
   PLD_GPU_OPEN(dev, options);
   ASSERT_TRUE(dev->facts().rays.enabled) << gpu::rayRefusal(dev->facts());
   ir::Diagnostics diagnostics;

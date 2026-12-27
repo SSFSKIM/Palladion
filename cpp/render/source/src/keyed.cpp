@@ -18,7 +18,7 @@ using graph::GraphBuilder;
 using graph::NodeRef;
 
 namespace {
-kept::Seen seen_of(const LitAt& at) { return {at.description, at.size[0], at.size[1]}; }
+kept::Seen seen_of(const LitAt& at) { return {at.description, at.size[0], at.size[1], at.context->producers.view}; }
 // TRIAL: how many places of a tile ask at each instant between two keys.
 std::uint32_t trial_places() {
   static const std::uint32_t places = std::getenv("PLD_BETWEEN") ? std::uint32_t(std::atoi(std::getenv("PLD_BETWEEN"))) : 1;

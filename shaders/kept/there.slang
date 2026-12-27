@@ -15,8 +15,8 @@ struct KeyPlace {          // there.h's
 };
 struct Carried {      // a draw at the key's instant
     float4 row[3];    // take a point of it, in the space of the picture that asks, to where it is there, in the key's space
-    uint there;       // 0: it isn't, or is of another shape; 2: its copies stand elsewhere, by the CopiedThere of number
-    uint copied;
+    uint there;       // 0: it isn't; 2: its copies stand elsewhere, by the CopiedThere of number; 3: its corners do, by the ReshapedThere
+    uint number;      // among the Tables' of either sort
     uint pad0, pad1;
 };
 struct CopiedThere {  // where a draw's copies stand there
@@ -25,6 +25,14 @@ struct CopiedThere {  // where a draw's copies stand there
     float4 space[3];  // from what those lead to, to the key's space; and from the mesh's own space to the copied child's
     float4 below[3];
     uint child, rows, pad0, pad1;
+};
+struct ReshapedThere {  // where the corners are of a draw that changes its shape: as large as the other
+    float* now;       // of the picture that asks, six floats a corner, and of the key's instant; null: there are none
+    float* then;
+    uint* corners;    // the draw's triangles, which are the same at both
+    uint first, pad;  // the draw's first chunk
+    float4 here[3];   // from the space of the corners to the picture's, and at the key's instant to the key's
+    float4 there[3];
 };
 struct KeyLight {     // of a key, as a pass is recorded: its product (light_key.v1)
     uint4* lamps;     // by pixelIn, `stride` of them a pixel: its first surface's k, and two nodes' shares; then the others', four in each
@@ -94,9 +102,30 @@ bool copyThere(Tables* t, uint copy, CopiedThere* c, out float4 row[3]) {
     }
     return true;
 }
-struct Whose { uint draw, copy; };  // the thing that a surface is of
+float3 cornerOf(float* points, uint i) { return float3(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]); }
+bool isPoint(float3 p) { return all(abs(p) < 1e30); }  // false of no number, too
+// A point of a triangle where the same three corners have it at the key's instant.
+bool cornersThere(Finder* f, ReshapedThere* r, uint triangle, inout float3 at, inout float3 flat) {
+    if (r->now == nullptr || r->then == nullptr) return false;
+    const uint bits = ((uint*)f + f->chunks)[0] & 31u, n = triangle - 1u;
+    const uint one = 3u * ((((n >> bits) - r->first) << bits) + (n & ((1u << bits) - 1u)));
+    float3 a[3], b[3];
+    [ForceUnroll] for (uint k = 0; k < 3; ++k) {
+        const uint i = r->corners[one + k];
+        const float4 p = float4(cornerOf(r->now, i), 1.0), q = float4(cornerOf(r->then, i), 1.0);
+        if (!isPoint(p.xyz) || !isPoint(q.xyz)) return false;
+        a[k] = float3(dot(r->here[0], p), dot(r->here[1], p), dot(r->here[2], p)), b[k] = float3(dot(r->there[0], q), dot(r->there[1], q), dot(r->there[2], q));
+    }
+    const float3 x = a[1] - a[0], y = a[2] - a[0], d = at - a[0], up = cross(x, y), u = b[1] - b[0], v = b[2] - b[0], then = cross(u, v);
+    const float all2 = dot(up, up);
+    if (!(all2 > 0.0) || !(dot(then, then) > 0.0)) return false;
+    at = b[0] + u * (dot(cross(d, y), up) / all2) + v * (dot(cross(x, d), up) / all2);
+    flat = normalize(dot(up, flat) < 0.0 ? -then : then);
+    return true;
+}
+struct Whose { uint draw, copy, triangle; };  // the thing that a surface is of
 Whose whoseIs(Finder* f, Tables* t, uint triangle) {
-    Whose o = { drawIn((uint*)f + f->chunks, triangle), 0u };
+    Whose o = { drawIn((uint*)f + f->chunks, triangle), 0u, triangle };
     if (o.draw < f->draws || t->copies == nullptr) return o;
     CopiedPlaces* places = placesOf(t);
     o.copy = copyOf(t->copies, places, triangle);
@@ -108,8 +137,9 @@ bool thereIn(Finder* f, Tables* t, uint key, Whose whose, inout float3 at, inout
     if (whose.draw >= f->draws) return false;
     const Carried c = *((Carried*)((uint*)f + f->carried) + f->draws * key + whose.draw);
     if (c.there == 0u) return false;
+    if (c.there == 3u) return cornersThere(f, (ReshapedThere*)(t + 1) + c.number, whose.triangle, at, flat);
     float4 row[3] = { c.row[0], c.row[1], c.row[2] };
-    if (c.there == 2u && !copyThere(t, whose.copy, (CopiedThere*)(t + 1) + c.copied, row)) return false;
+    if (c.there == 2u && !copyThere(t, whose.copy, (CopiedThere*)(t + 1) + c.number, row)) return false;
     const float3x3 turn = float3x3(row[0].xyz, row[1].xyz, row[2].xyz);
     at = mul(turn, at) + float3(row[0].w, row[1].w, row[2].w);
     flat = turned(turn, flat);
