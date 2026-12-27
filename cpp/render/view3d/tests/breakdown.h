@@ -181,7 +181,7 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
       } else {
         ASSERT_EQ(node.kind->id, "engine.view3d");
         step = node.params[2].u;
-        if (name == "clear light" || name == "addresses") stage = Opaque;  // a view's first pass, and what its shading reads
+        if (name == "addresses") stage = Opaque;  // what its shading reads
         else if (name == "opaque") {
           stage = Opaque;
           auto& work = meter.work(step);
@@ -192,7 +192,7 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
               if (c.name == "transparent") work.transparent += c.total;
             }
           }
-        } else if (name == "clear heads" || name == "initialize pools") stage = ClearInit;
+        } else if (name == "clear light" || name == "clear heads" || name == "initialize pools") stage = ClearInit;
         else if (name == "build" || name == "films") stage = Build;
         else if (name == "resolve") {
           stage = Shallow;
@@ -221,13 +221,13 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
   }
   for (const auto& row : counts) {
     for (U n : row) ASSERT_GT(n, 0u);
-    ASSERT_EQ(row[ClearInit], 2u);
+    ASSERT_EQ(row[ClearInit], 3u);
     ASSERT_GE(row[TailArgsAndSort], 2u);
   }
   stamp(U(g.uses.size()), u.passes.back().work, 0, End);
   ++g.lists.back().passCount;
   // No trailing work after the end stamp, so one commit per stamp.
-  ASSERT_LE(meter.sites.size(), meter.focus ? 12u : 64u + views);  // a view's clearing of its tiles' light may stand by itself
+  ASSERT_LE(meter.sites.size(), meter.focus ? 12u : 64u);
   ASSERT_LE(meter.sites.size(), d.facts().limits.timestampsPerSubmission);
   ASSERT_EQ(check_unit(u, d.deviceClass()), "");
 }

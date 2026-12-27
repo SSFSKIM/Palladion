@@ -735,9 +735,8 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
       ASSERT_EQ(split->span(), u.passes.size() - 1);
       const bool outer = focus == 0 || focus == steps - 1;
       for (auto stage : {breakdown::Opaque, breakdown::Build, breakdown::Report}) {
-        // A pass and its boundary; two passes where the opaque raster's addresses are written first and films blended last; and before the
-        // opaque raster the light of the tiles is cleared.
-        const U each = 2 + (stage == breakdown::Opaque) + (stage != breakdown::Report && d.deviceClass() == gpu::DeviceClass::VulkanCore);
+        // A pass and its boundary; two passes where the opaque raster's addresses are written first and films blended last.
+        const U each = 2 + (stage != breakdown::Report && d.deviceClass() == gpu::DeviceClass::VulkanCore);
         ASSERT_EQ(split->outer.ns[stage], each * (focus ? U(outer) : 2u));
         ASSERT_EQ(split->middle.ns[stage], each * (focus ? U(!outer) : steps - 2));
       }
