@@ -5,6 +5,7 @@
 #include <functional>
 
 #include "../src/scene_impl.h"
+#include "palladion/eval/on_screen.h"
 #include "shape_build.h"
 
 namespace palladion::eval::test {
@@ -144,6 +145,16 @@ TEST(Bends, ABoxGoesWhereThePointsGo) {
     EXPECT_NEAR(at.local_bounds.min[0], (formula ? 0 : 2) + .5, 1e-9) << formula;
     EXPECT_NEAR(at.local_bounds.max[0], (formula ? 2 : 4) + .5, 1e-9) << formula;
     EXPECT_NEAR(at.local_bounds.min[2], formula ? -1 : -2, 1e-9) << formula;
+    EXPECT_EQ(e->surface_inputs(n, scene), std::vector<double>{.5}) << formula;  // the time that its bend reads
+    if (!formula) continue;
+    const OnScreen screen(*e, [](std::size_t n, const auto& f) { for (std::size_t k = 0; k < n; ++k) f(k); });
+    const auto f = screen.frame(30);
+    const auto seen = screen.seen(*f, std::array{1.5, .5, -.5});
+    ASSERT_TRUE(seen);
+    const auto met = screen.solid_at(*f, (*seen)[0], (*seen)[1]);
+    ASSERT_TRUE(met);
+    EXPECT_EQ(met->node, n);
+    EXPECT_NEAR(met->at[0], 1.5, 1e-3);
   }
 }
 

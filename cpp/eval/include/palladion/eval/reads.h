@@ -386,7 +386,7 @@ inline schema::PropertyId given_by(schema::NodeKind k) {
 }
 inline constexpr schema::PropertyId kShaderProps[] = {schema::PropertyId::ShaderElement, schema::PropertyId::SampleTime, schema::PropertyId::ScaleRange};
 /// A shader of the package, or what gives one a field (package.fbs Shader).
-inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue || k == schema::NodeKind::SampledField; }
+inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue || k == schema::NodeKind::SampledField || k == schema::NodeKind::Inside; }
 /// A node that only what uses it sees (package.fbs LinearGradient).
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
@@ -449,6 +449,20 @@ std::int32_t lit_above(std::uint32_t user, std::uint32_t lamp, Parent&& parent) 
   const std::int32_t common = common_above(user, lamp, parent);
   return common == std::int32_t(lamp) ? parent(lamp) : common;
 }
+/// The sheet that a node lies on: the in-world card that it is or is on, or -1, the scene's.
+inline std::int32_t sheet_of(const schema::Composition& comp, std::uint32_t node) {
+  for (std::int32_t m = std::int32_t(node); m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent()) {
+    const schema::Embedding own = comp.nodes()->Get(std::uint32_t(m))->embedding();
+    if (own != schema::Embedding::Inherit) return own == schema::Embedding::PlanarInWorld ? m : -1;
+  }
+  return -1;
+}
+/// Under which nodes a paint's user and the source or lamp that it takes are placed for one another: `common`, the one above
+/// both; or, on two sheets, each under its own.
+inline std::array<std::int32_t, 2> sheets_of(const schema::Composition& comp, std::uint32_t user, std::uint32_t from, std::int32_t common) {
+  const std::int32_t a = sheet_of(comp, user), b = sheet_of(comp, from);
+  return a == b ? std::array{common, common} : std::array{a, b};
+}
 /// A sibling's key in the 2D paint order (its ZIndex, then its PaintRank, a NaN as 0; ties by node order): a clip below
 /// its siblings and a mask above them, whatever they hold (package.fbs Part).
 inline std::pair<double, double> paint_key(schema::Part part, double z, double rank) {
@@ -495,6 +509,17 @@ inline std::uint32_t material_of(const schema::Node& n) {
   const schema::Surface* s = n.kind_as_Surface();
   return s ? s->shader() : 0xFFFFFFFFu;
 }
+/// The Inside that a surface's body is made of (package.fbs Surface.inside); 0xFFFFFFFF for none, and for any other node.
+inline std::uint32_t inside_of(const schema::Node& n) {
+  const schema::Surface* s = n.kind_as_Surface();
+  return s ? s->inside() : 0xFFFFFFFFu;
+}
+/// And the Shader node of that; 0xFFFFFFFF for none.
+inline std::uint32_t matter_of(const schema::Composition& comp, const schema::Node& n) {
+  const std::uint32_t inside = inside_of(n);
+  const schema::Inside* of = inside < comp.nodes()->size() ? comp.nodes()->Get(inside)->kind_as_Inside() : nullptr;
+  return of ? of->shader() : 0xFFFFFFFFu;
+}
 /// The ColorScale that a surface is coloured by (package.fbs ColorBy.scale); 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t scale_of(const schema::Node& n) {
   const schema::Surface* s = n.kind_as_Surface();
@@ -507,12 +532,13 @@ inline std::vector<const schema::PaintUse*> paint_uses_under(const schema::Compo
     if (const schema::FormPaint* lit = out[k]->node() < comp.nodes()->size() ? comp.nodes()->Get(out[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) out.push_back(lit->base());
   return out;
 }
-/// The Shader nodes that give a node its look: a surface's material, and what a path's fill and stroke use, by itself or under a
+/// The Shader nodes that give a node its look: a surface's material and what its body is made of inside, and what a path's fill and stroke use, by itself or under a
 /// form's lights, each once.
 inline std::vector<std::uint32_t> shaders_worn(const schema::Composition& comp, std::uint32_t i) {
   const schema::Node& n = *comp.nodes()->Get(i);
-  if (const std::uint32_t material = material_of(n); material != 0xFFFFFFFFu) return {material};
   std::vector<std::uint32_t> out;
+  for (const std::uint32_t shader : {material_of(n), matter_of(comp, n)})
+    if (shader != 0xFFFFFFFFu && std::find(out.begin(), out.end(), shader) == out.end()) out.push_back(shader);
   if (n.kind_as_Path2D())
     for (const schema::PaintUse* use : paint_uses_under(comp, i))
       if (use->node() < comp.nodes()->size() && comp.nodes()->Get(use->node())->kind_as_Shader() && std::find(out.begin(), out.end(), use->node()) == out.end()) out.push_back(use->node());
@@ -523,9 +549,9 @@ inline std::uint32_t edge_of(const schema::Node& n) {
   const schema::Path2D* path = n.kind_as_Path2D();
   return path ? path->edge() : 0xFFFFFFFFu;
 }
-/// Whether it has a definition to paint with, an edge, a shader's material, or a scale that its colours come from.
+/// Whether it has a definition to paint with, an edge, a shader's material, an inside, or a scale that its colours come from.
 inline bool uses_paint(const schema::Node& n) {
-  return edge_of(n) != 0xFFFFFFFFu || material_of(n) != 0xFFFFFFFFu || scale_of(n) != 0xFFFFFFFFu || !paint_uses(n).empty();
+  return edge_of(n) != 0xFFFFFFFFu || material_of(n) != 0xFFFFFFFFu || scale_of(n) != 0xFFFFFFFFu || inside_of(n) != 0xFFFFFFFFu || !paint_uses(n).empty();
 }
 /// The StopList of a gradient, a ColorScale, a FieldPaint, a FormLight or an Edge; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t stops_of(const schema::Node& n) {

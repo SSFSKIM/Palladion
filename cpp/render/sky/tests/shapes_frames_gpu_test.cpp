@@ -409,7 +409,7 @@ TEST(BendsFrames, TheSamePictureHoweverItIsSaid) {
       source::Brought brought = source::brought_by(opened);
       brought.blobs = scene.blobs;
       auto& to = pictures.emplace_back(all.size());
-      FramesAsk ask{640, 360, steps, "", 0, 0, film, {}, 360};
+      FramesAsk ask{.width = 640, .height = 360, .steps = steps, .film = film, .angle = 360};
       std::mutex m;
       ask.deliver = [&](std::uint32_t at, std::span<const std::uint8_t> bytes) {
         const std::lock_guard lock(m);

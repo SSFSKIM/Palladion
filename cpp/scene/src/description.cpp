@@ -73,7 +73,7 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.opaque += !d.translucent;
     r.steps = std::max(r.steps, std::uint32_t(d.model.size()));
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred || shows_sky(d);
-    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader != nullptr;
+    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader || d.cut_shader;
     r.layers |= d.layers != nullptr;
     r.images |= !d.maps.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z));
     r.cut |= !d.cut_by.empty();
@@ -893,6 +893,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         for (const Pose& p : x.model)
           if (p.turn[12] != 0 || p.turn[13] != 0 || p.turn[14] != 0) in.fail(at + ".model", "a translation beside its place");
         if (x.shader) in.shader(at + ".shader", x.shader.get(), Integrity::For::Surface);
+        if (x.cut_shader) in.shader(at + ".cut_shader", x.cut_shader.get(), Integrity::For::Surface);
         const Kernel& k = x.kernel;
         if (k.texture_count ? k.textures.size() % k.texture_count || (k.leaf_count && k.params.size() != std::size_t(k.leaf_count) * k.steps()) : !k.textures.empty())
           in.fail(at + ".geometry.textures", "are not as many at each of the steps");
@@ -992,7 +993,6 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         OverlayStep s;
         s.draws = order, s.groups = c.content->groups;
         in.groups(at, s);
-        if (!c.layer) in.fail(at + ".groups", "of a card that is no layer");
       }
       if (const auto& l = c.layer) in.layer(at + ".layer", *l);
       in.check(at, c.leaf, card_leaf(c), "leaf");
@@ -1104,17 +1104,18 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     for (auto& step : bare.overlay) plain(step);
     for (SeenLayer& l : bare.world)
       if (l.content) plain(l.content);  // one that leans has its drawing in its card
-    if (bare.scene3 && std::ranges::any_of(bare.scene3->cards, [](const Card& c) { return c.layer.has_value(); })) {
+    const auto apart = [](const Card& c) { return std::ranges::any_of(c.content->draws, [](const Draw2& x) { return needs_pictures(x) || x.rest; }); };
+    if (bare.scene3 && std::ranges::any_of(bare.scene3->cards, apart)) {
       auto scene = std::make_shared<Scene3>(*bare.scene3);
       for (Card& c : scene->cards) {
-        if (!c.layer) continue;
+        if (!apart(c)) continue;
         std::vector<const Draw2*> order;
         for (const Draw2& x : c.content->draws) order.push_back(&x);
         std::shared_ptr<const OverlayStep> step = make_overlay_step(std::move(order), {}, std::nullopt);
         plain(step);
         std::vector<Draw2> shown;
         for (const Draw2* x : step->draws) shown.push_back(*x);
-        c.content = make_card_content(std::move(shown));
+        c.content = make_card_content(std::move(shown), c.content->groups);
       }
       bare.scene3 = std::move(scene);
     }

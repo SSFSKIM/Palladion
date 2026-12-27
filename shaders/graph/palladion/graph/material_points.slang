@@ -28,7 +28,7 @@ public struct MaterialView {
     public uint lists;    // where the lists of the materials' points begin, in words of the pool, one after another
     public uint room;     // of each, in points
     public uint listed;   // how many words from here on each one's number of points
-    public uint pad3;
+    public uint deeps;    // likewise a skin_depth.slang SkinOf for each draw's look; 0: no look asks how deep it lies
     // Of the points that are listed for a material, how many run `n` of them has.
     public uint packed(uint* counts, uint n) { return min(max(min(counts[0], room), kRunPoints * n) - kRunPoints * n, kRunPoints); }
 };
@@ -38,9 +38,11 @@ public struct MaterialLook {
     public uint values;    // where its values lie, in words from the first look
     public uint code;      // whose material it is, among the frame's
     public uint lamps;     // that a painted surface names: their places among the frame's, eight bits each
-    public uint cut;       // of a cut face kCut, and kInsideGiven
+    public uint cut;       // of a cut face kCut, kInsideGiven and kInsideLit
+    // Whether a light is stated for the body's inside, which a cut face's point brings (found_points.slang).
+    public bool lit() { return (cut & kInsideLit) != 0u; }
 };
-static const uint kCut = 1u, kInsideGiven = 2u;
+static const uint kCut = 1u, kInsideGiven = 2u, kInsideLit = 4u;
 // Points of one material, one after another. Of a painted surface's, which writeMaterialPoint has written, and of see-through
 // fragments, which writeThrough has: the first one's word in the pool, and how many, to kRunPoints. Of all others, kWholeTile: the
 // first surfaces of all of eight by eight pixels, which nobody lists, by the corner's materialPlace; or kPacked: the so many-th
@@ -192,6 +194,27 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
         at.ownX = float3(d, e.x), at.ownY = float3(e.y, f);
     }
     return completed(at, *view, look);
+}
+
+// ---- What a body is made of at a point of its face ------------------------------------------------------------------------
+// The same record. `rest` is where the surface lies in the body at rest, in metres (palladion/eval/shaders.h, AtRest): what turns the
+// point's `own`, and by way of the look the pixel's, into what an author is told. The look's colour is the one that the face has
+// where the type says none, and its `lamps`, which such a point has none of, the metal and the roughness of the face, 16 bits each:
+// they are the skin's to say.
+
+public InsidePoint insidePoint(MaterialPoint at, float3x4 rest, float seconds, float depth) {
+    InsidePoint o;
+    o.place = mul(rest, float4(at.own, 1.0));
+    const float3 x = mul(rest, float4(at.ownX, 0.0)), y = mul(rest, float4(at.ownY, 0.0));
+    o.width = at.steps * sqrt(max(dot(x, x), dot(y, y)));
+    o.seconds = seconds;
+    o.depth = depth;
+    return o;
+}
+// What is opaque, lit as a surface.
+public Material faceOf(Matter m, MaterialLook look, float3 way, float3 light) {
+    const Matter of = m.over(float3(look.own[0].w, look.own[1].w, look.own[2].w), way, light);
+    return metalRough(of.color, float(look.lamps & 0xffffu) / 65535.0, float(look.lamps >> 16) / 65535.0).emitting(of.light);
 }
 
 // ---- What arrives at a point of a painted surface: what of it its shader looks at, and 4 words for each lamp that it names -------

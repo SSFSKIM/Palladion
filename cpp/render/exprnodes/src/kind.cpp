@@ -30,13 +30,14 @@ void register_kind(Registry& r) {
   k.stochastic = false;
   k.frame_cache = false;
   NodeKind patches = k;
-  patches.id = kPatchesKind;
+  patches.id = kPatchesKind, patches.params.resize(1), patches.inputs.clear();  // it reads no pictures
   NodeKind bend = k;
   bend.id = kBend;
   PortDecl points;
   points.name = "points";
   points.domain = Domain::Data, points.structure = Structure::Records;
   bend.inputs = {points};
+  bend.params.resize(1);  // it reads no pictures
   bend.params[0].name = "shapes";
   for (NodeKind* kind : {&k, &patches, &bend})
     if (std::string error; !r.add_kind(std::move(*kind), &error)) throw std::logic_error("exprnodes: " + error);
