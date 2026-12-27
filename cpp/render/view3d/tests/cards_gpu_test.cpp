@@ -501,6 +501,48 @@ TEST(CardsGpu, OpaqueCardsExchangeDepthInsideAPixel) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A drawing in the plane of a box's face, whose numbers differ from the face's in their last bits alone, lies on it at every
+// moment: as one a thousandth of the box above it does.
+TEST(CardsGpu, ADrawingOnAFaceLiesOnItWhileTheCameraMoves) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  constexpr U kWidth = 192, kHeight = 108;
+  for (const double turn : {0., .37, .9, 1.3}) {
+    const auto frame = [&](double above, bool drawn) {
+      scene::DescriptionBuilder b;
+      scene::View v;
+      v.frame_size = {8.f * float(kWidth) / float(kHeight), 8.f}, v.background = {0, 0, 0};
+      for (U k = 0; k < 8; ++k) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -.9f * (float(k) + .5f) / 8, 0, -9, 1}, schema::Projection::Perspective, .9f, 8.f, .1f, 100.f});
+      b.view(v);
+      const double c = std::cos(turn), q = std::sin(turn), g = std::cos(.6 * turn), h = std::sin(.6 * turn), half = 1.7;
+      const double x[3] = {c, 0, -q}, y[3] = {q * h, g, c * h}, z[3] = {q * g, -h, c * g};  // the box's sides
+      scene::Draw3 d;
+      d.mesh = meshes.cube;
+      d.model = {scene::Mat4{float(half * x[0]), float(half * x[1]), float(half * x[2]), 0, float(half * y[0]), float(half * y[1]), float(half * y[2]), 0,
+                             float(half * z[0]), float(half * z[1]), float(half * z[2]), 0, .3f, -.2f, .1f, 1}};
+      d.domain = schema::RadiometricDomain::DisplayReferred, d.material = {{0, 0, .4f, 1}, 0, 1, {}};
+      b.draw3(d);
+      if (drawn)
+        b.card({{float(x[0]), float(x[1]), float(x[2]), 0, float(y[0]), float(y[1]), float(y[2]), 0, float(z[0]), float(z[1]), float(z[2]), 0,
+                 float(.3 + half * (1 + above) * z[0]), float(-.2 + half * (1 + above) * z[1]), float(.1 + half * (1 + above) * z[2]), 1}},
+               schema::RadiometricDomain::DisplayReferred, {shape({box(-1.2f, -1.1f, 1.2f, 1.1f)}, {1, .8f, .1f, 1})}, 900, true);
+      return b.finish();
+    };
+    const Ask ask{.width = kWidth, .height = kHeight, .steps = 8, .two_views = true, .cards = Ask::Cards::Pictures};
+    std::vector<std::uint8_t> on, above, none;
+    ASSERT_NO_FATAL_FAILURE(draw(frame(0, true), ask, on));
+    ASSERT_NO_FATAL_FAILURE(draw(frame(.001, true), ask, above));
+    ASSERT_NO_FATAL_FAILURE(draw(frame(0, false), ask, none));
+    const Off by = off(on, above, kWidth), there = off(above, none, kWidth);
+    std::printf("[cards] on a face turned by %.2f: rms %.3f, at most %.0f at %u,%u; without the drawing %.1f\n", turn, by.rms, by.most, by.x, by.y, there.rms);
+    EXPECT_GT(there.rms, 20);
+    EXPECT_LT(by.rms, 1) << turn;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // The tile at the cube's edge has light beside it but none through it, even where the drawing adds no alpha.
 TEST(CardsGpu, ACardAddsLightOnlyBesideASolid) {
   PLD_GPU_OPEN(dev, tk::options());

@@ -86,13 +86,17 @@ struct Cards {
 };
 static const uint kRankBits = 11u, kRankMask = (1u << kRankBits) - 1u;
 
-// How many cards lie before what is at depth `z` in a view; those in its plane do.
+// How much farther than a card a solid may lie and still touch it, by the card's slopes: tier1_depth.slang's `touching`, 1/256 of a
+// pixel across the surface or 2^-18 of the depth. What touches lies under the card, as one drawn before it does without a shutter.
+float cardTouches(float z, float2 slope) { return (abs(slope.x) + abs(slope.y)) * 0x1p-8 + abs(z) * 0x1p-18; }
+// How many cards lie before what is at depth `z` in a view; those that touch it do.
 uint cardRank(Cards* cards, uint view, float z) {
     float* at = cards->depths + view * cards->count;
+    const float from = z - cardTouches(z, 0.0);
     uint lo = 0u, hi = cards->count;
     while (lo < hi) {
         const uint mid = (lo + hi) / 2u;
-        if (at[mid] >= z) lo = mid + 1u;
+        if (at[mid] >= from) lo = mid + 1u;
         else hi = mid;
     }
     return lo;
@@ -106,7 +110,8 @@ uint cardsBehind(Cards* cards, uint view, float2 pixel, float z) {
         LeaningPlane* plane = cards->leaning + j;
         const float4 box = plane->box;
         if (any(pixel < box.xy) || any(pixel > box.zw)) continue;
-        behind |= dot(plane->depth[view].xyz, float3(pixel, 1.0)) < z ? 1u << plane->bit : 0u;
+        const float3 d = plane->depth[view].xyz;
+        behind |= dot(d, float3(pixel, 1.0)) < z - cardTouches(z, d.xy) ? 1u << plane->bit : 0u;
     }
     return behind;
 }
