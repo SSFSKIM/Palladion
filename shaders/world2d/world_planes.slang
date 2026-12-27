@@ -322,7 +322,7 @@ static const uint kItems = 12u, kNone = 0xFFFFFFFFu;
 
 // The pixels of a tile that ask their looks are answered by all of its lanes together, a look each, a few pixels at a time. What
 // they tell one another lies where the reads of a layer that moves lie else (world_shutter.slang), which are done with by then.
-static const uint kTold = 12u, kSummed = 15u;  // words, of each of a pixel's things: what is told of it, and what comes back
+static const uint kTold = 14u, kSummed = 15u;  // words, of each of a pixel's things: what is told of it, and what comes back
 static const uint kPixels = 16u;               // at once, at the most
 groupshared uint sHard[8];                     // the tile's pixels that ask, a bit each
 groupshared uint sAnyOpen, sWide;
@@ -333,17 +333,11 @@ void share(uint at, uint v) {
     if ((at & 1u) != 0u) sRead[at >> 1].y = v;
     else sRead[at >> 1].x = v;
 }
-void addTo(uint at, float v) {  // in whole numbers, so that the order in which the lanes come makes no difference
-    const uint n = uint(v + 0.5f);
-    if (n == 0u) return;
-    if ((at & 1u) != 0u) InterlockedAdd(sRead[at >> 1].y, n);
-    else InterlockedAdd(sRead[at >> 1].x, n);
+void addTo(uint at, uint v) {
+    if ((at & 1u) != 0u) InterlockedAdd(sRead[at >> 1].y, v);
+    else InterlockedAdd(sRead[at >> 1].x, v);
 }
-void addSigned(uint at, float v) {
-    const uint n = uint(int(round(v)));  // around the clock, if it is below nothing
-    if ((at & 1u) != 0u) InterlockedAdd(sRead[at >> 1].y, n);
-    else InterlockedAdd(sRead[at >> 1].x, n);
-}
+uint wholeOf(float v) { return uint(int(round(v))); }  // around the clock, if it is below nothing
 static const float kPart = 65536.0f, kPartLight = 4096.0f, kMostLight = 4096.0f;  // a look's light is told in parts of the pixel's own
 
 // What a look sees of a pixel's things, of which it is told by the pixel's own lane.
@@ -356,7 +350,9 @@ struct AtLook {
     float near[kItems];
     uint edge[kItems];    // halves, where that grows,
     uint2 lit[kItems];    // halves, its light,
-    uint order[kItems];   // and from the front
+    uint order[kItems];   // and from the front;
+    float3 left[kItems];  // what of it those before it leave
+    bool alike;           // the lanes that run as one all look at one pixel
 
     Item item(uint i) {
         Item o;
@@ -366,6 +362,18 @@ struct AtLook {
     }
     uint kind(uint i) { return shared(tell(slot, i, 6u)); }    // of a layer, the plane that goes through it here; of a plane the level that is read
     uint first(uint i) { return shared(tell(slot, i, 7u)); }   // halves, what the layer covers on its own side and on the other; that level's first cell
+    uint name(uint i) { return shared(tell(slot, i, 12u)); }   // of the plane, or of that on which the layer stands
+    float whole(uint i) { return abs(asfloat(shared(tell(slot, i, 13u)))); }  // what it covers of them all,
+    bool coloured(uint i) { return asfloat(shared(tell(slot, i, 13u))) < 0.0f; }  // and whether of one colour more than of another
+    // Adds up what all the looks of a pixel say. A card lets one lane after another add to one place, so those that run as one do
+    // it among themselves first; as whole numbers, for the sum to be the same in any order.
+    void sums(uint at, uint v) {
+        if (!alike) addTo(at, v);
+        else {
+            const uint all = WaveActiveSum(v);
+            if (WaveIsFirstLane()) addTo(at, all);
+        }
+    }
     [mutating] void shines(uint i, float3 light) { lit[i] = uint2(packHalf2(light.x, light.y), packHalf2(light.z, 0.0f)); }
 
     // Between four cells of a plane's picture: how much it covers, where that grows, and its light.
@@ -399,8 +407,8 @@ struct AtLook {
         const float steep = length(grows), room = max(min(v, 1.0f - v), 1e-3f);
         const float2 n = steep > 1e-4f ? grows * (saturate(steep / room) / steep) : float2(0.0f);
         edge[i] = packHalf2(n.x, n.y);
-        addTo(sumAt(slot, i, 0u), kPart * v), addTo(sumAt(slot, i, 1u), kPart * v * (1.0f - v));
-        if (steep > 1e-4f) addSigned(sumAt(slot, i, 12u), kPart * n.x), addSigned(sumAt(slot, i, 13u), kPart * n.y), addTo(sumAt(slot, i, 14u), kPart * length(n));
+        sums(sumAt(slot, i, 0u), wholeOf(kPart * v)), sums(sumAt(slot, i, 1u), wholeOf(kPart * v * (1.0f - v)));
+        sums(sumAt(slot, i, 12u), wholeOf(kPart * n.x)), sums(sumAt(slot, i, 13u), wholeOf(kPart * n.y)), sums(sumAt(slot, i, 14u), wholeOf(kPart * length(n)));
     }
     // Reads all of them, and tells what each covers here.
     [mutating] void read() {
@@ -479,15 +487,24 @@ struct AtLook {
             const bool before = lowOf(word) > k || (highOf(word) > k && near[la ? j : i] > near[la ? i : j]);
             return before != la;
         }
-        const uint na = nameOf(planeOf(a.x)), nb = nameOf(planeOf(b.x));
+        const uint na = name(i), nb = name(j);
         if (na == nb) return a.x > b.x;
         return near[i] != near[j] ? near[i] > near[j] : na > nb;
+    }
+    uint mask(uint i) { return shared(tell(slot, i, 1u)); }
+    float3 hue(uint i) {
+        if (!coloured(i)) return float3(1.0f);
+        const Item a = item(i);
+        return a.covers / a.covered();
     }
     // How much of what each covers there is seen.
     [mutating] void meet() {
         uint count = 0u;
         for (uint i = 0u; i < many; ++i) {
-            if (!(e[i] > 0.0f) && item(i).covered() > 0.0f) continue;
+            if (!(e[i] > 0.0f) && whole(i) > 0.0f) {
+                e[i] = near[i] = 0.0f, left[i] = float3(0.0f), lit[i] = uint2(0u);
+                continue;
+            }
             uint at = count++;
             while (at > 0u && nearer(i, order[at - 1u])) order[at] = order[at - 1u], --at;
             order[at] = i;
@@ -496,43 +513,41 @@ struct AtLook {
         float3 taken = float3(0.0f);
         for (uint b = 0u; b < count; ++b) {
             const uint i = order[b];
-            const Item a = item(i);
-            const float3 light = halves4(lit[i]).xyz;
-            const float whole = a.covered();
-            const bool bare = !(whole > 0.0f), layer = a.mask != 0u;
-            const uint name = a.name();
+            const bool bare = !(whole(i) > 0.0f), layer = mask(i) != 0u;
+            const uint of = name(i);
             float own = bare ? 1.0f : e[i], stays = 1.0f;
             // A figure is not hidden by the ground on which he stands: where he covers, that lies behind him.
-            if (!layer && a.waits != kNone)
+            if (!layer && shared(tell(slot, i, 2u)) != kNone)
                 for (uint c = b + 1u; c < count; ++c) {
-                    const Item o = item(order[c]);
-                    if (o.mask != 0u && o.name() == name && o.covered() > 0.0f) stays *= 1.0f - e[order[c]];
+                    const uint j = order[c];
+                    if (mask(j) != 0u && name(j) == of && whole(j) > 0.0f) stays *= 1.0f - e[j];
                 }
             float3 v = float3(1.0f), each = float3(1.0f), free = 1.0f - taken;
+            const float2 faces = unpackHalf2(edge[i]);
             for (uint c = 0u; c < b; ++c) {
                 const uint j = order[c];
-                const Item o = item(j);
-                const float others = o.covered();
-                if (!(others > 0.0f)) continue;
-                const float3 hue = o.covers / others;
-                if (layer && o.mask == 0u && name == o.name()) {
-                    free += hue * seen[c];
+                if (!(whole(j) > 0.0f)) continue;
+                if (layer && mask(j) == 0u && name(j) == of) {
+                    free += hue(j) * seen[c];
                     continue;
                 }
-                const float both = bare ? e[j] : overlap(e[j], own, unpackHalf2(edge[j]), unpackHalf2(edge[i]));
-                v *= saturate(1.0f - hue * (both / max(own, 1e-9f))), each *= saturate(1.0f - hue * e[j]);
+                const float both = bare ? e[j] : overlap(e[j], own, unpackHalf2(edge[j]), faces);
+                v *= saturate(1.0f - hue(j) * (both / max(own, 1e-9f))), each *= saturate(1.0f - hue(j) * e[j]);
             }
             // Those before it close among themselves, or leave less free than the product of what each does.
             v = stays * saturate(select(each > 1e-4f, v * saturate(free) / max(each, 1e-4f), v));
             seen[b] = own * (1.0f / 3.0f) * (v.x + v.y + v.z);
-            if (!bare) taken += (a.covers / whole) * own * v;
+            if (!bare) taken += hue(i) * own * v;
+            near[i] = own, left[i] = v;  // how near it is, all that lie behind it have asked
             e[i] = own * stays;  // of a ground, for all that lie behind it
-            const float3 part = light * (kPartLight / max(a.light, 1e-9f));
-            addTo(sumAt(slot, i, 2u), kPart * own);
+        }
+        for (uint i = 0u; i < many; ++i) {
+            const float own = near[i];
+            const float3 part = min(halves4(lit[i]).xyz * (kPartLight / max(item(i).light, 1e-9f)), kPartLight * kMostLight);
+            sums(sumAt(slot, i, 2u), wholeOf(kPart * own));
             [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
-                const float of = min(part[k], kPartLight * kMostLight);
-                addTo(sumAt(slot, i, 3u + k), kPart * own * v[k]);
-                addTo(sumAt(slot, i, 6u + k), of * v[k]), addTo(sumAt(slot, i, 9u + k), of);
+                sums(sumAt(slot, i, 3u + k), wholeOf(kPart * own * left[i][k]));
+                sums(sumAt(slot, i, 6u + k), wholeOf(part[k] * left[i][k])), sums(sumAt(slot, i, 9u + k), wholeOf(part[k]));
             }
         }
     }
@@ -737,6 +752,7 @@ struct Planes {
             if (a.mask != 0u) share(tell(slot, i, 6u), kinds[i]), share(tell(slot, i, 7u), first);
             const uint4 w = asuint(ways);
             [ForceUnroll] for (uint k = 0u; k < 4u; ++k) share(tell(slot, i, 8u + k), w[k]);
+            share(tell(slot, i, 12u), a.name()), share(tell(slot, i, 13u), asuint(all(a.covers == a.covers.x) ? a.covered() : -a.covered()));
             for (uint k = 0u; k < kSummed; ++k) share(sumAt(slot, i, k), 0u);
         }
         // Edges that share a line close where both are read by cells as large.
@@ -813,6 +829,7 @@ struct Planes {
             const bool looked = begin + slot < count;
             if (looked) {
                 of.words = words, of.slot = slot, of.pixel = sSum[slot].xy, of.many = uint(sSum[slot].z), of.look = pixelLook(lane % looks);
+                of.alike = WaveActiveAllEqual(slot);
                 if (looks == 16u) of.look.lens = float2(0.0f), of.look.moment = 0.5f;
                 of.read();
             }
