@@ -244,7 +244,7 @@ class CopiesOnTheGpu : public ::testing::Test {
     register_reader(r);
     const auto reg = r.freeze(&why);
     ASSERT_TRUE(reg) << why;
-    const auto pl = Pipelines::warm(*reg, *dev_, nullptr, &why);
+    const auto pl = Pipelines::begin(*reg, *dev_, nullptr, &why, 0);
     ASSERT_TRUE(pl) << why;
     Frame f;
     std::shared_ptr<const schema::PresetSettingsT> settings;

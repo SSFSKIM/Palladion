@@ -50,7 +50,8 @@ float(x.value + palladion.expr.time())
 palladion.run(s)
 """,
 }
-EXAMPLES = [line.split("#")[0].split()[0] for line in (ROOT / "examples" / "SUPPORTED").read_text().splitlines()
+EXAMPLES = [line.split("#")[0].split()[0] for listing in ("SUPPORTED", "SUPPORTED_VULKAN")
+            for line in (ROOT / "examples" / listing).read_text().splitlines()
             if line.split("#")[0].strip()]
 
 
@@ -64,7 +65,8 @@ def run(script: Path, writer: str):
     shutil.rmtree(out, ignore_errors=True)
     if package:
         assert report["wire_writer"]["writer"] == report["expression_nodes"]["nodes"] == writer
-    return package, p.returncode, p.stdout, re.sub(r"palladion: .*started palladiond.*\n", "", p.stderr)
+    told = re.sub(r"palladion: .*started palladiond.*\n", "", p.stderr)
+    return package, p.returncode, p.stdout, re.sub(r"palladion: the script took .*\n(?: .*\n)*", "", told)  # said of a slow run only
 
 
 @pytest.mark.parametrize("name", [*EXAMPLES, *SCRIPTS])
