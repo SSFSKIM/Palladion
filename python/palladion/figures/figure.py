@@ -19,7 +19,7 @@ from palladion.rig import breath, feels, looks
 from palladion.rig.pose import Pose, Way, _slopes, act
 from palladion.rig.spring import Spring
 
-from . import draft, files, leaning, limbs, riding, sheet, standing, walking
+from . import draft, files, laid, leaning, limbs, riding, sheet, standing, walking
 from . import turns as T
 from .card import Card, add
 from .tape import np
@@ -1163,12 +1163,21 @@ class Figure:
                     along = along[:, :, 0]
                 if lap is not None:
                     along = T.unit(along + lap[0] * (lap[1] - along))
+                lies = self._lies_on(values, limb, goals, total, n)  # as it does on that place of the body, wherever that is turned
+                along_ = along
+                for g, much, (F0, _, _) in lies:
+                    H = S.matrix(bone_ := self.card.places[g.at][0])[:, :3, :3] @ self.rig.bones[bone_]["back"][:3, :3]
+                    along = along + much[:, None] * (H @ F0[:, 0] - along_)
                 f = _else(f, along)
                 usual = sum((np.asarray(v, float) * np.ones(n))[:, None] * (self._faces(g.at, S) if g.at in self.card.places else body @ np.array([-1. * x, .35, -.2])) for g, v in goals)
                 if lap is not None:
                     usual = usual + lap[0] * (lap[2] - usual)
                 # Where the palm looks is said and not where the fingers go, they lie as flat as the palm does.
                 flat = np.clip(np.linalg.norm(p, axis=1), 0.0, 1.0) * (1 - np.clip(np.linalg.norm(get("fingers"), axis=1), 0.0, 1.0))
+                usual = usual_ = T.unit(usual)
+                for g, much, (F0, _, _) in lies:
+                    H = S.matrix(bone_ := self.card.places[g.at][0])[:, :3, :3] @ self.rig.bones[bone_]["back"][:3, :3]
+                    usual = usual + much[:, None] * (H @ F0[:, 2] - usual_)
                 p = _else(p, T.unit(usual))
                 f = f - p * (flat * (f * p).sum(-1))[:, None] * .999
                 F = _frame(f, p)
@@ -1187,6 +1196,9 @@ class Figure:
                 rest = 1 - sum(v for _, v in by_with) if by_with else 1.0
                 by_tips = sum((share for (g, _), (share, _, _) in zip(goals, places) if g.at in BY_FINGERS), 0.0 * np.ones(n))[:, None]
                 part = np.broadcast_to(part, (n, 3)) + (rest * np.ones(n))[:, None] * (hand.grip("palm", shape) * (1 - by_tips) + hand.grip("fingers", shape) * by_tips)
+                part_ = part
+                for _, much, (_, at, _) in lies:
+                    part = part + much[:, None] * (at - part_)
                 if np.ndim(held):
                     part = part * (1.0 - along_with) + held @ hand.frame
 
@@ -1245,6 +1257,23 @@ class Figure:
             way = _else(np.einsum("nij,nj->ni", about, way), usual) if hand is None else elbow
             self._bends(out, S, [top, self.card.side(low, side), bone], to, R, way, np.array([0, 1. if kind == "hand" else -1., 0]), n)
         return ended
+
+    def _lies_on(self, values, limb, goals, total, n) -> list:
+        """The places of its own body that a hand lies on by itself (`laid.py`), as a pose says nothing of how it is turned and what of it is there: each goal, how much of the hand is so there, and how it lies."""
+        out, given = [], [np.asarray(values.get((limb, k), 0.0), float) for k in (("fitted",), ("with", "wrist"), ("with", "palm"), ("with", "fingers"), ("with", "pinch"))]
+        if self.hand(limb.split(" ")[0]) is None or not any(isinstance(g.at, str) and g.at in self.card.places for g, _ in goals):
+            return out
+        free = 1.0 - np.clip(sum(given) * np.ones(n), 0.0, 1.0)
+        for w in ("fingers", "palm"):
+            free = free * (1.0 - np.clip(sum((np.asarray(values.get((limb, (w, i)), 0.0), float) ** 2 for i in range(3)), 0.0 * np.ones(n)), 0.0, 1.0))
+        drawn = {w[1]: v for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "drawing"} or {"relaxed": 1.0}
+        for g, v in goals:
+            for d, much in drawn.items() if isinstance(g.at, str) and g.at in self.card.places else ():
+                if (its := laid.lies(self, limb.split(" ")[0], g.at, d)) is not None:
+                    much = np.clip(np.asarray(much, float), 0.0, 1.0) * free * np.asarray(v, float) / np.maximum(total, 1e-9)
+                    if not isinstance(much, numpy.ndarray) or much.any():
+                        out.append((g, much, its))
+        return out
 
     def _folds(self, side, goals, places, to, far, S):
         """The way of a hand between where it is held up and where it hangs: not out from the body as on a hinge. The upper arm goes down first, or comes up last, with the elbow bent,
@@ -2033,9 +2062,15 @@ class Figure:
                     up = np.clip(((ended[hand][1] @ self.hand(side).along)[:, 2] - GOES_UP[0]) / GOES_UP[1], 0.0, 1.0)
                     much = (up * up * (3 - 2 * up) * np.clip(shown * np.asarray(values[hand, ("drawing", "relaxed")], float), 0.0, 1.0) * np.ones(n))[:, None]
                     how = {k: v + much * (np.atleast_1d(np.asarray(RAISED[k], float)) - np.atleast_1d(np.asarray(HANDS["relaxed"][k], float))) for k, v in how.items()}
+                lie = 0.0  # on its own body each finger lies on the skin
+                on = [(w[1], v) for (name, w), v in values.items() if name == hand and isinstance(w, tuple) and w[0] == "on"]
+                for _, much, (_, _, joints) in self._lies_on(values, hand, on, np.maximum(sum((np.asarray(v, float) for _, v in on), 0.0 * np.ones(n)), 1.0), n):
+                    if joints is not None:
+                        lie = lie + much
+                        how = {k: v + much[:, None] * (joints[k] - np.asarray(HANDS["relaxed"][k], float)) if k in joints else v for k, v in how.items()}
                 if ("gaze", ("finger unrest", side, 0)) in values:  # fingers that hold nothing and say nothing are never quite still
                     loose = sum((np.asarray(values[c], float) for k in ("relaxed", "open", "flat") if (c := (hand, ("drawing", k))) in values), 0.0) * np.ones(n)
-                    loose = loose * (1.0 - np.asarray(values.get((hand, ("fitted",)), 0.0), float))  # and those that lie on something lie still
+                    loose = loose * (1.0 - np.asarray(values.get((hand, ("fitted",)), 0.0), float)) * (1.0 - lie)  # and those that lie on something lie still
                     for i, k in enumerate(_FOUR):
                         if k in how:
                             more = np.asarray(values["gaze", ("finger unrest", side, i)], float) + np.asarray(values.get(("gaze", ("stands", side, "closes")), 0.0), float) * (.8 + .15 * i)
@@ -2047,11 +2082,13 @@ class Figure:
 
     def on_goals(self, keys, start=None, laden=None):
         """A hand is on one thing at a time: a pose that names one has it on none of the others that the act names, and until it is said where a hand
-        is, it is where the figure stands with it. On a place of the figure's own it is held as is usual there unless the same pose says how; over
+        is, it is where the figure stands with it. On a place of the figure's own it is held as is usual there, its fingers too, unless the same pose says how; over
         points of the scene it stays as it was told. `start`: what it does before the first of them. `laden`: whether a hand holds something at a second (`ways`)."""
         first = self.stands if start is None else start
         hold = dict.fromkeys(c for p in [first, *keys.values()] for c in p if isinstance(c[1], tuple) and c[1][0] in ("fingers", "palm", "with"))
+        was = {}  # what each was on in the pose before
         for h in (*self._controls.limbs, "hips", "head"):
+            was[h] = next((c for c in first if c[0] == h and isinstance(c[1], tuple) and c[1][0] == "on" and first[c] > .5), None)
             goals = dict.fromkeys(c for p in [first, *keys.values()] for c in p if c[0] == h and isinstance(c[1], tuple) and c[1][0] == "on")
             for t, p in keys.items():
                 if (h, ("off",)) in p:  # as it stands when nothing is said of it; but for its fingers, as long as it has something in them
@@ -2071,7 +2108,14 @@ class Figure:
                     usual = [*(c for c in hold if c[0] == h), *((h, k) for k in ("turn", "nod", "tilt") if h in self._controls.hands and any((h, k) in q for q in (first, *keys.values())))] if any(isinstance(c[1][1].at, str) and p[c] for c in mine) else []
                     if h in self._controls.hands and not usual and any(p[c] for c in mine) and any((h, (k, 0)) in p for k in ("fingers", "palm")):  # how it is held there is said: no turn of before is on top
                         usual = [(h, k) for k in ("turn", "nod", "tilt") if any((h, k) in q for q in (first, *keys.values()))]
-                    keys[t] = Pose({**{c: 0.0 for c in [*(g for g in goals if g not in mine), *usual]}, **p._says}, p.of)
+                    shape = {}
+                    to = next((c for c in mine if p[c] and isinstance(c[1][1].at, str) and c[1][1].at in self.card.places), None)
+                    if h in self._controls.hands and to is not None and was.get(h) != to and not (laden is not None and laden(h, t)):  # and its fingers, as it comes there from elsewhere
+                        kind = lambda c: c[0] == h and isinstance(c[1], tuple) and c[1][0] in ("curl", "drawing", "joint")  # noqa: B023, E731
+                        if not any(kind(c) for c in p):
+                            shape = {c: self.stands.get(c, self._controls.value_at_rest(c)) for q in (first, *keys.values()) for c in q if kind(c)}
+                    keys[t] = Pose({**{c: 0.0 for c in [*(g for g in goals if g not in mine), *usual]}, **shape, **p._says}, p.of)
+                    was[h] = next((c for c in mine if p[c]), None)
 
     # -- acting ----------------------------------------------------------------------------
     def feels(self, plain: Mapping, begins: Mapping, start, *, within=None, overlap=None, push: float = 0.0) -> dict:

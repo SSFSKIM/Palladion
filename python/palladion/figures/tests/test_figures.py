@@ -813,9 +813,9 @@ def test_a_foot_on_a_step_stays_flat_as_the_body_goes_for_a_hand(figure):
     assert b.matrix("leftFoot")[0, 2, 3] > a.matrix("leftFoot")[0, 2, 3] + .005
 
 
-def test_a_palm_may_be_said_where_fingers_are_usual(figure):
+def test_what_of_a_hand_is_at_a_chin_may_be_said(figure):
     at = [figure.state({"right hand": {"at": "chin", **how}}).matrix("rightHand")[0, :3, 3] for how in ({}, {"with": "fingers"}, {"with": "palm"})]
-    assert np.allclose(at[0], at[1], atol=1e-6) and np.linalg.norm(at[2] - at[0]) > .03
+    assert min(np.linalg.norm(a - b) for a, b in ((at[0], at[1]), (at[1], at[2]), (at[0], at[2]))) > .02
 
 
 def test_a_hand_that_holds_and_is_relaxed_holds_as_much_as_is_said(figure):  # noqa: F811
