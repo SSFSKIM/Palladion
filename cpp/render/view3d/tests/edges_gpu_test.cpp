@@ -204,12 +204,12 @@ TEST_F(Edges, AThingOfManyPiecesKeepsItsRim) {
   for (std::size_t k = 1; k < got.size(); ++k) EXPECT_LT(got[k].rms, 1.05 * got[0].rms);
 }
 
-// A solid of a few pixels whose triangles are far smaller than one: no sample sees most of them, and nobody names them. Its
-// pixels stay as the samples have them, so that it keeps its light.
+// A solid of a few pixels whose triangles are far smaller than one: no sample sees most of them, and hundreds lie in a pixel.
+// They are found from those that a sample sees, so that it keeps its light.
 TEST_F(Edges, ASmallSolidOfManyTrianglesKeepsItsLight) {
   Things t;
   t.eye();
-  const double px = 9. * 2 * std::tan(.5 * 50 * M_PI / 180) / kHeight;
+  const double px = 9. * 2 * std::tan(.5 * 45 * M_PI / 180) / kHeight;  // at z = 0, by a camera's own lens: each ball is where its pixels are counted
   t.sheet({-12, -8, -1}, {24, 0, 0}, {0, 16, 0}, {.05, .05, .08});
   constexpr std::array radii{.5, .75, 1., 1.5, 2., 3.};  // pixels
   constexpr U kEach = 12, kApart = 20;

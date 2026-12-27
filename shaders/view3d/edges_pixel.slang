@@ -1,9 +1,9 @@
 // Which places of a pixel each of its surfaces has. A card waits for its memory hundreds of times as long as it counts, and what it can run
 // meanwhile is what has room there: so a pixel is one thread's from its first triangle to its record's places, and it hands nobody a list.
 //
-//   1. The triangles that the pixel's samples and the nearest ones round it see, from those beside the pixel the way to it, and from them on
-//      across every side that passes through the pixel, until none is left. Samples miss what is narrow, and at a round thing's rim many triangles lie in one pixel; but what is
-//      seen in part is joined to what isn't.
+//   1. The triangles that the pixel's samples and the nearest ones round it see, and from those that touch the pixel on across every side that
+//      passes through it, until none is left. Samples miss what is narrow, and at a round thing's rim many triangles lie in one pixel; but what
+//      is seen in part is joined to what isn't.
 //   2. Which of them is nearest at each of 64 places (coverage2d's sample_layout.h), and which triangles show one surface.
 //   3. Which of its samples see each surface. For one that none sees csLend asks round (edges_lend.slang).
 //
@@ -69,17 +69,6 @@ uint2 covered(Tri t) {
     if (leastOf(t.b) < 0.0) m &= halfOf(b, d.y);
     if (leastOf(t.c) < 0.0) m &= halfOf(c, d.z);
     return m;
-}
-// Of one that lies beside the pixel, as a sample beside it sees it, the side across which the way to the pixel leads: 3 for none.
-uint towards(Tri t) {
-    uint to = 3u;
-    float far = 0.0;
-    [ForceUnroll] for (uint s = 0; s < 3; ++s) {
-        const float3 side = t.side(s);
-        const float its = mostOf(side) / max(length(side.xy), 1e-30);
-        if (its < far) far = its, to = s;
-    }
-    return to;
 }
 float depthAt(float3 z, float2 at) { return dot(z, float3(at, 1.0)); }
 struct Slot {
@@ -345,14 +334,13 @@ void csEach(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             const uint id = groupMet[k * kLanes + lane];
             const TriangleRead r = readOf(id);
             const Tri t = over(id, r, p);
-            const uint way = t.there ? 3u : towards(t);
-            if (!t.there && way == 3u) continue;
-            leave = t.there && t.leaves;
+            if (!t.there) continue;
+            leave = t.leaves;
             if (leave) break;
             depthsOf(own, t);
             bool last = false;
             if (((t.front ? front : back) >> k & 1u) != 0u) [ForceUnroll] for (uint s = 0; s < 3; ++s) {
-                if (t.there ? !(leastOf(t.side(s)) < 0.0) : s != way) continue;
+                if (!(leastOf(t.side(s)) < 0.0)) continue;
                 const uint next = r.beside[s];
                 if (next == id) {
                     last = true;
@@ -370,7 +358,6 @@ void csEach(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
                 else back |= 1u << at;
             }
             if (crowded) break;
-            if (!t.there) continue;
             const uint2 m = covered(t);
             if (any(m != 0u)) add(a, t, m, last, own);
         }
@@ -472,20 +459,18 @@ void csCrowded(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             const uint its = groupNamed[i];
             const TriangleRead r = readOf(its);
             const Tri t = over(its, r, p);
-            const uint way = t.there ? 3u : towards(t);
-            if (!t.there && way == 3u) continue;
-            if (t.there && t.leaves) {
+            if (!t.there) continue;
+            if (t.leaves) {
                 InterlockedOr(groupLeave, 1u);
                 continue;
             }
             const uint faces = t.front ? kFront : kBack;
             bool last = false;
             if ((fromOf(its) & faces) != 0u) [ForceUnroll] for (uint s = 0; s < 3; ++s) {
-                if (t.there ? !(leastOf(t.side(s)) < 0.0) : s != way) continue;
+                if (!(leastOf(t.side(s)) < 0.0)) continue;
                 if (r.beside[s] == its) last = true;
                 else name(r.beside[s], faces);
             }
-            if (!t.there) continue;
             uint2 left = covered(t);
             if (last && any(left != 0u)) InterlockedAdd(groupLasts, 1u);
             while (any(left != 0u)) {
