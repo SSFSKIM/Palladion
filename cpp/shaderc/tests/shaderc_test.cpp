@@ -1448,7 +1448,7 @@ TEST(Shaderc, APaintCompilesForBothTargets) {
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 5);
   EXPECT_EQ(c.reads, 0u);
-  EXPECT_EQ(c.kernel, "paint.v1");
+  EXPECT_EQ(c.kernel, "paint.v2");
   ASSERT_EQ(c.codes.size(), 2u);
   EXPECT_GT(c.operations, 30u);
   EXPECT_GE(c.texture_reads, 1u);
@@ -1466,7 +1466,7 @@ TEST(Shaderc, WhatIsNoPaintIsRefused) {
   EXPECT_EQ(compiled_says(paint("return p.x;")), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
   EXPECT_EQ(why(paint("return at.across * p.x;", "float x;", "kReadsStroke")),
             "look.slang:2: has a `reads` of kReadsStroke, and a paint is not told yet where along a stroke it is; static const uint reads = 0;\n");
-  EXPECT_EQ(why(paint("return p.x;", "float x;", "3")), "look.slang:2: has a `reads` of 3; a paint's is 0\n");
+  EXPECT_EQ(why(paint("return p.x;", "float x;", "3")), "look.slang:2: has a `reads` of 3; a paint's is 0 or kAskedOnce\n");
   std::string fields = "float x;", sum = "p.x * 0.0";
   for (int k = 0; k < 7; ++k) fields += " Tex2D t" + std::to_string(k) + ";", sum += " + p.t" + std::to_string(k) + ".Load(int3(0)) * 0.1";
   const std::string many = why(paint("return " + sum + ";", fields));

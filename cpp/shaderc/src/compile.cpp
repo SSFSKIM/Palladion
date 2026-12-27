@@ -850,14 +850,15 @@ class Job {
     return o.stored && !o.fault && std::bit_cast<float>(o.bits[0]) == 1;
   }
 
-  /// What a paint says it reads of the stroke it is on: nothing yet.
+  /// What a paint says of itself: whether it is asked once a pixel, and what it reads of the stroke it is on, nothing yet.
   bool reads_stroke(const Module& m, const Given& with, const Block& block) {
     std::vector<std::uint32_t> push(block.leaves());
     push[kPaintAsks] = 1;
     const Outcome o = Runner(m, with).run(push, {0, 0, 0}, {}, 1000);
     if (!o.stored) return say("does not say whether it reads where along a stroke it is: static const uint reads = 0;");
-    if (o.bits[0] == 16) return say("has a `reads` of kReadsStroke, and a paint is not told yet where along a stroke it is; static const uint reads = 0;");
-    return !o.bits[0] || say("has a `reads` of " + std::to_string(o.bits[0]) + "; a paint's is 0");
+    if (o.bits[0] == 32) return say("has a `reads` of kReadsStroke, and a paint is not told yet where along a stroke it is; static const uint reads = 0;");
+    out_->reads = o.bits[0];
+    return !o.bits[0] || o.bits[0] == 16 || say("has a `reads` of " + std::to_string(o.bits[0]) + "; a paint's is 0 or kAskedOnce");
   }
 
   /// What a surface's shader says it reads of the mesh and how many lamps it names, and that its code reads no more: a point
