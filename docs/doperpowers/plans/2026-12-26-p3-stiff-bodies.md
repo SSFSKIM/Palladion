@@ -151,7 +151,8 @@ crack shows before it breaks. `P.Loose` takes the breaks as glue.
 
 **Known limits.** What is see-through shows its breaks before it breaks: a thing would have to be drawn whole until then, which a run knows only once it is worked out. Glued things give back more
 of a knock than their kind says, for the glue is a spring. Five balls that touch as a cradle's do pass a knock on spread over all; a gap of half a millimetre makes it the real thing. Cutting 160 crooked
-pieces takes Python some 5 s at every build.
+pieces takes Python some 5 s, once.
+Two pieces that break apart meet each other from the next period on: until then, some thousandths of a second, they may go a little into one another.
 
 **`.hold()` after a release is put off.** Where a thing is as it is taken hold of comes out of the run, so a hand's way that begins there hangs on results before there are any, and a run's names are known before
 it. Ways relative to where it was taken could be done, and are of little use.
