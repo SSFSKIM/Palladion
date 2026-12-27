@@ -573,10 +573,10 @@ def _still(v) -> bool:
 
 def wanted(scene) -> bool:
     """Whether something of the scene stands in the world, so that it needs a camera."""
-    from .membership import reachable
+    from .membership import everything  # asked before the equations' pages are bound
 
     return _ANY[0] and (any(isinstance(it, Stand) and it.stands == WORLD for it in scene._timeline_items()) or any(
-        h.__dict__.get("_stands") is not None for h in reachable([*scene._handles, *scene._timeline_handles()])))
+        h.__dict__.get("_stands") is not None for h in everything([*scene._handles, *scene._timeline_handles()])))
 
 
 def place(compiler) -> None:
