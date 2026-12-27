@@ -433,7 +433,7 @@ def _as_drawn(shapes: list, objects: dict, whole: bool = False) -> list[Body]:
     lies = [lying(m, number) for m in shapes]
     alone, figures = [], [on for on in lies if on is not None]
     for node in (m.node for m, on in zip(shapes, lies) if on is None):
-        a, b, c, d, e, f = _paint._scene_from_local(node, "light", "light the object before it follows", number=number)
+        a, b, c, d, e, f = begins_at(node, "light", "light the object before it follows", number=number)
         lines = [] if not isinstance(node, Path) or isinstance(node.points, tuple) else F.flattened(node.verbs, node.points)
         placed = [np.stack([a * p[:, 0] + c * p[:, 1] + e, b * p[:, 0] + d * p[:, 1] + f], 1) for p in lines]
         if lines and not _holds(np.vstack(placed)) and _holds(np.vstack(lines)):  # of no size yet, by no value that says when it has one
@@ -772,7 +772,7 @@ def _bodies(figures: list[Lying], number: Callable, objects: dict) -> list[Body]
 
 def _size(by, number: Callable) -> tuple[float, float]:
     """How large a length of a figure is in the scene, and how large the figure is as it was drawn, all of it."""
-    a, b, c, d, _, _ = _paint._scene_from_local(by.node, placed=False)
+    a, b, c, d, _, _ = begins_at(by.node, placed=False)
     ends = [end for m in by.get_family() if m.node is not None and _paint.takes_gradients(m.node) and (on := lying(m, number)) is not None
             and on.by is by and on.points is not None and len(on.points) for end in (on.points.min(0), on.points.max(0))]
     return max(abs(a * d - b * c) ** .5, 1e-9), float(np.ptp(ends, 0).max()) if ends else 0.0
@@ -1061,7 +1061,9 @@ def place(core, compiler) -> None:
             compiler.__dict__.setdefault("_for_drawings", set()).add(id(lamp.node))
             lamp._upright = 1  # also in a scene of solids
             if lamp._kind == "near":  # one that burns where something on a card in the world is, for the drawings there: by its place on that
-                lamp.node.translation = sheeted(lamp.node.base("translation"))
+                where = lamp.node.base("translation")
+                if any(a is not b for a, b in zip(where, sheeted(where))):
+                    lamp.node.translation = sheeted(where)
         lamp.begins()
         for screen in lamp._screens:
             if screen.node.parent is None:
