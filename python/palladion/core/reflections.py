@@ -76,10 +76,8 @@ def _room(d: _Drawing, lamp, background) -> None:
 
 def _strips(d: _Drawing, lamp, background) -> None:
     d.light[:] = .02 * _hue(background, .5)
-    for middle in (-.9, 0.0, .9):  # overhead, along the way the camera looks
+    for middle in (-1.1, 0.0, 1.1):  # overhead, along the way the camera looks
         d.lay(d.on_the_ceiling(0, 0, (.09, 1.6), .06, aside=middle), (3.0, 3.0, 3.1))
-    for side in (-95, 95):
-        d.lay(_soft(np.abs(d.beside(side)) - 5, 3) * _soft(np.abs(d.up - 25) - 30, 3), (2.4, 2.4, 2.5))
     d.lay(_soft(d.up + 1.5, 4), (.03, .03, .03))
 
 
