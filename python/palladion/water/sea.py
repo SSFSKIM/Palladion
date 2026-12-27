@@ -24,8 +24,8 @@ from palladion.core import lighting
 from palladion.core import nodes as N
 from palladion.core.fields import Axis, SampledField
 from palladion.expr import trace
-from palladion.mobject.tracker import ValueTracker
-from palladion.mobject.typeset import Typeset
+from palladion.mobject.membership import everything, reachable
+from palladion.mobject.tracker import ValueTracker, at_opening
 from palladion.mobject.values import fold, is_expr, point
 from palladion.shader import PaintedMaterial, ShaderField, ShaderMaterial, ShaderSampler, ShaderTexture
 from palladion.shader.source import PICTURES
@@ -289,7 +289,7 @@ class Sea(SurfaceHandle):
 
         return story.once(("asked", len(story.asked)), make) if story.asked else None
 
-    def _place(self, scene) -> None:
+    def _place(self, scene, *, in_play: bool) -> None:
         story = self._story
         states, now = story.states, self._sets()
         tiles, seas = self._tiles()
@@ -302,7 +302,7 @@ class Sea(SurfaceHandle):
         root = self.node
         while root.parent is not None:
             root = root.parent
-        if root is scene.core.root:
+        if root is scene.core.root or in_play:
             sun, given = self._sun(scene), worn_material(self.node)
             drawn = story.once(("drawn", len(states), len(story.asked), sun, id(given)), lambda: self._drawn(scene, tiles, seas, asked, depth, now, sun, given))
             self.__dict__["_as_said"] = self.node.components, self.node.shader
@@ -348,7 +348,8 @@ class Sea(SurfaceHandle):
         t = X.time() + START
         peaks = [story.once(("waves of", s), s.waves).peak for s in states]
         every = max(.18, .03 * math.sqrt(max(peaks)))
-        moment = X.floor(t / every)
+        # Both shaders bring this tracker to the root. The surface supplies its own time to them once.
+        moment = at_opening(X.floor(t / every))  # one choice in a frame; the time since it goes on
         folds = story.once(("folds", len(states)), lambda: [[W.longer(c, l, peak / 28) for c, l in zip(sea[:3], tiles.lengths)] for sea, peak in zip(seas, peaks)])
         begins = story.once(("begins", len(states)), lambda: [_fold(s, cs, tiles, chop) for s, cs in zip(states, folds)])
         ago = (moment + 1.0) * every - t
@@ -551,14 +552,7 @@ def begin(scene) -> None:
     sees of water is the sky: a scene that says nothing about light has a clear one with a few clouds, and its sun."""
     if not _ALL:
         return
-    # An equation holds no sea, and may not be asked for its parts before it is set.
-    shown = [m for m in (*scene._handles, *scene._timeline_handles()) if not isinstance(m, Typeset)]
-    handles, stack = {}, list(shown)
-    while stack:
-        m = stack.pop()
-        if id(m) not in handles and not isinstance(m, Typeset):
-            handles[id(m)] = m
-            stack.extend(m._placed_members())
+    handles = {id(m): m for m in everything([*scene._handles, *scene._timeline_handles()])}
     here = [sea for sea in list(_ALL) if id(sea) in handles]
     if not here:
         return
@@ -583,8 +577,13 @@ def begin(scene) -> None:
 
 def place(scene) -> None:
     """Makes what is asked of the seas of `scene`, as it is handed over."""
+    if not _ALL:
+        return
+    # A later play attaches its surfaces only during presence, after this hook. Prepare their
+    # shaders now, but leave attachment to the timeline so they don't appear a frame early.
+    played = {id(m) for m in reachable(scene._timeline_handles()) if isinstance(m, Sea)}
     for sea in list(_ALL):
-        sea._place(scene)
+        sea._place(scene, in_play=id(sea) in played)
 
 
 def done(scene) -> None:

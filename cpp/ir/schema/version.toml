@@ -111,7 +111,8 @@
 #     and InsideShare with its image, SurfaceMapKind.Inside.
 # 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
-# 84: a surface whose points go on from where its source puts them: Surface.bend.
-# 85: what is painted onto surfaces: SurfaceMark, MarkLay, MarkSides, MarkSource (Thrown, Along, Everywhere), LaidOn and TakenAlong.
-version = 85
+# 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
+# 86: a surface whose points go on from where its source puts them: Surface.bend.
+# 87: what is painted onto surfaces: SurfaceMark, MarkLay, MarkSides, MarkSource (Thrown, Along, Everywhere), LaidOn and TakenAlong.
+version = 87
 fingerprint = "083d6cbdfdc78926aa91d90e1cf7da66694ff1f4127a09bb596ebc531bea1131"
