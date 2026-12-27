@@ -32,7 +32,7 @@ scene.play(P.Transform(fox, owl, same=[((-.4, 1.1), (-.3, 1.4)), "tail"])) # pla
 
 The first plan bent both drawings along `lay`'s flow and hid behind the common outline what only one shows. On two things that have little in common that gave rags: an outline drawn in as a flag, a hole that ran out to the edge, islands. An in-between artist does something else: he keeps the silhouette simple while a thing is on its way. So the outline is built and not found (`morph/as_one/contour.py`):
 
-- **Each drawing's silhouette** without its gaps, closed lines round each of its pieces (one for each pair of pieces; a piece with none facing it grows out of, or into, the nearest).
+- **Each drawing's silhouette** without its gaps, closed lines round each of its pieces (one for each pair of pieces; by where they lie and how large they are, and first those in which a mark of `same=` lies; a piece with none facing it grows out of, or into, the largest).
 - **The two are walked along together**, each place of the one with one of the other, in order and without a jump, by where they lie, how the line runs there and what colour is beside it. Places of `same=` are met on the way.
 - **Two things**: a line is what is large of it, the line smoothed, and what is small, the rest. `(1 - r) large1 + r large2 + small1 (1 -> 0, early) + small2 (0 -> 1, late)`: the corners and the flag's points go first, in the middle there is one clean curve, and the other's come last.
 - **One thing** (`lay` finds the two close and their paint alike, or fairly alike and there are marks): each stretch of the line turns and grows from its one direction and length to the other, told at five shares of the way, with the one curve through these five between.
