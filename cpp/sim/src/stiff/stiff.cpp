@@ -168,7 +168,12 @@ void joints_of(Fixed& f, const std::vector<Body>& bodies, std::vector<Joint>& jo
     r.way = f3(turned(back(f.axes[f.stiff.bodies[q.a].shape]), {q.way[0], q.way[1], q.way[2]}));
     joints.push_back(r);
     const auto yields = [](const Body& body, const V& at) {  // at most, whichever way it is pushed there
-      return body.im > 0 ? body.im + (at[0] * at[0] + at[1] * at[1] + at[2] * at[2]) * std::max({body.ii[0], body.ii[1], body.ii[2]}) : 0.;
+      if (!(body.im > 0)) return 0.;
+      // The largest of the values that go with at x d, d of length 1, along the main axes: one of the three is 0, as a push along `at` turns nothing.
+      const double x = at[0], y = at[1], z = at[2], i = body.ii[0], j = body.ii[1], k = body.ii[2];
+      const double xx = j * z * z + k * y * y, yy = i * z * z + k * x * x, zz = i * y * y + j * x * x, xy = -k * x * y, xz = -j * x * z, yz = -i * y * z;
+      const double sum = xx + yy + zz, pairs = xx * yy - xy * xy + xx * zz - xz * xz + yy * zz - yz * yz;
+      return body.im + (sum + std::sqrt(std::max(sum * sum - 4 * pairs, 0.))) / 2;
     };
     for (const StiffTie& t : q.ties) {
       const V pa = own_place(f, q.a, t.a), pb = two ? own_place(f, q.b, t.b) : V{t.b[0], t.b[1], t.b[2]};

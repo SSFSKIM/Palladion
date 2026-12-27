@@ -470,6 +470,40 @@ TEST(Stiff, WhatIsTiedSwings) {
   EXPECT_LT(sway, 1e-3);
 }
 
+/// A heavy ball at the end of a row of rods, let go from a hand's breadth above where it hangs: how far it goes up and down in the second second.
+double bobs(float eases, gpu::Device& d) {
+  Stiff s = floor();
+  s.bodies[0].start.place[2] = -9;
+  const float half = .025f;
+  s.shapes.push_back(rod(.01f, half)), s.shapes.push_back(ball(.05f));
+  const auto tie = [&](std::uint32_t a, std::uint32_t b, StiffTie t) {
+    StiffJoint q;
+    q.a = a, q.b = b, q.ties = {t}, q.eases = eases;
+    s.joints.push_back(q);
+  };
+  constexpr std::uint32_t kRods = 10;
+  for (std::uint32_t k = 0; k < kRods; ++k) {
+    s.bodies.push_back({1, .015, .5f, 0, 0, {{0, 0, -half - 2 * half * float(k)}}, {}});
+    if (k == 0) tie(1, StiffJoint::kNoBody, {{0, 0, half}, {0, 0, 0}});
+    else tie(k + 1, k, {{0, 0, half}, {0, 0, -half}});
+  }
+  s.bodies.push_back({2, 1, .5f, 0, 0, {{0, 0, -2 * half * float(kRods)}}, {}});
+  tie(kRods + 1, kRods, {{0, 0, 0}, {0, 0, -half}});
+  s.steps = 120;
+  const auto at = all_of(*stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; }), d);
+  double low = 1e9, high = -1e9;
+  for (std::size_t n = 60; n < at.size(); ++n) low = std::min(low, double(at[n].back().at[2])), high = std::max(high, double(at[n].back().at[2]));
+  EXPECT_LT(high, 0);
+  EXPECT_GT(low, -.52) << "it sags by a few hundredths of its length at most";
+  return high - low;
+}
+TEST(Stiff, WhatBouncesOnATieThatEasesComesToRest) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const double bounces = bobs(0, *d), rests = bobs(.7f, *d);
+  std::printf("%.3g mm and %.3g mm\n", 1000 * bounces, 1000 * rests);
+  EXPECT_LT(rests, .1 * bounces);
+}
+
 /// Twenty-seven blocks that are glued to one cube, which goes down with `speed` onto the floor; they bear a fall of 2 m/s.
 Stiff glued(float speed, std::uint32_t steps) {
   Stiff s = floor();
@@ -547,6 +581,7 @@ TEST(Stiff, NoKernelReachesPastWhatItWasGiven) {
   PLD_GPU_OPEN(d, o);
   EXPECT_EQ(all_of(*stiff_plan(cup(3), [](std::uint32_t) { return StiffGiven{}; }), *d).size(), 4u);
   Stiff all = glued(12, 3);
+  for (StiffJoint& q : all.joints) q.eases = .5f;
   all.shapes.push_back(rod(.02f, .1f)), all.bodies.push_back({std::uint32_t(all.shapes.size() - 1), .3, .5f, .1f, 0, {{.3f, 0, .05f}}, {}});
   EXPECT_EQ(all_of(*stiff_plan(all, [](std::uint32_t) { return StiffGiven{}; }), *d).size(), 4u);
   EXPECT_EQ(d->errorCount(), 0u);
@@ -589,7 +624,9 @@ TEST(Stiff, StoppedAndGoneOnWithItIsTheSame) {
 }
 TEST(Stiff, StoppedAsItBreaksAndGoneOnWithItIsTheSame) {
   PLD_GPU_OPEN(d, gpu::testkit::options());
-  stops_and_goes_on(glued(8, 16), *d);
+  Stiff s = glued(8, 16);
+  for (std::size_t k = 0; k < s.joints.size(); k += 2) s.joints[k].eases = .5f;
+  stops_and_goes_on(s, *d);
 }
 
 }  // namespace
