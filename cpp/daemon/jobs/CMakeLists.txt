@@ -115,7 +115,7 @@ pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp tests/plan_ahead_test.
   pld_exprnodes_layout pld_package_source)  # as frame_keys.h includes it
 target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # frame_files.h
-pld_test_memory(pld_daemon_jobs_test 1 2)
+pld_test_memory(pld_daemon_jobs_test 1 3)
 # How a plan keeps up with a draw, timed without one.
 add_executable(pld-plan-times EXCLUDE_FROM_ALL tests/plan_times.cpp)
 target_include_directories(pld-plan-times PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

@@ -9,8 +9,6 @@
 # where eight places share four processors, and as many under `sanitize`. The slices of pld_reference_scene_test draw with
 # eight threads each and pld_exact_frame_python with two; theirs were measured alone (the 53rd). ci/areas.toml [never] keeps
 # both out of the sanitizer's build until the 54th.
-# So does one that runs beside nothing (cmake/Palladion.cmake pld_test_memory): pld_view3d_foldgroup_trace_test takes a runner
-# for some 25 s of `release` and 47 of `sanitize`.
 # The GPU programs' are from an L4 instead (the 51st's gpu-smoke), one at a time: a landing halves them over two
 # cards (ci/hosts.toml `shares`), and no hosted runner has a GPU.
 default = 2
@@ -74,7 +72,6 @@ pld_coverage2d_cpu_test = 237
 "pld_reference_paint_Blur.AnyPicture" = 220
 "pld_reference_paint_Agree.TornOnNets" = 213
 pld_overlay2d_test = 204
-pld_view3d_foldgroup_trace_test = 200
 "pld_reference_paint_World.Lit" = 199
 pld_loop_model_test_shard_9 = 196
 "pld_reference_paint_Agree.GrainOnNets" = 194
@@ -223,7 +220,7 @@ pld_reference_paint_packages = 219
 "pld_reference_paint_Agree.BlurredEdges" = 215
 pld_eval_test = 208
 "pld_reference_paint_Agree.Edges" = 192
-pld_view3d_foldgroup_trace_test = 190
+pld_view3d_foldgroup_trace_test = 130
 "pld_reference_paint_Agree.GrainOnNets" = 178
 pld_coverage2d_test = 151
 pld_curve_test = 150
