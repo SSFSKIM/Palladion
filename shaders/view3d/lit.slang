@@ -109,7 +109,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     ArrivesAt arriving = { lit, f, p, leans };
     if ((lit->kinds & kManyLit) != 0u) arriving.known = manyAt(lit->many, *lit->camera, p, f, s.position);
 #ifdef VIEW_ALL_ROUND
-    sPixel = float(p.x);
+    sRampAt = float(p.x);
 #endif
     return float4(roundHalf3(litLight(lit, s,
 #ifdef VIEW_LAYERS

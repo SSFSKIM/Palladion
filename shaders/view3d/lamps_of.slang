@@ -182,7 +182,7 @@ float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * satur
 // Of light that is what is left of larger numbers, and with them of `like`: how much there is, they say, and hardly which colour it is.
 // A floor in a green box's shade would be red. So the less of `like` it is, from a half on, the more it has that one's colour.
 static float3 sA, sAlong, sLacks, sWhole, sKeeps, sDiffuse, sFacing;
-static float sOpen, sPixel;
+static float sOpen, sRampAt;
 float3 hueHeld(float3 left, float3 like) {
     const float much = dot(left, float3(1)), all = max(dot(like, float3(1)), 1e-12);
     return lerp(like * (much / all), left, saturate(2.0 * much / all));
@@ -383,7 +383,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         const int what = int(around->middle.w) - 100;
         const float3 all[9] = { sA, sAlong, -sAlong, sLacks, sWhole, sKeeps, sDiffuse, sFacing, light };
         const float value = what < 0 ? 0.0 : what >= 30 ? sOpen : what >= 27 ? max(-sLacks[what - 27], 0.0) : all[what / 3][what % 3];
-        return exp2(10.0 * (what < 0 ? frac(sPixel / 480.0) : saturate((log2(max(value, 1e-9)) + 14.0) / 20.0)) - 8.0);
+        return exp2(10.0 * (what < 0 ? frac(sRampAt / 480.0) : saturate((log2(max(value, 1e-9)) + 14.0) / 20.0)) - 8.0);
     }
 #endif
     return light;
