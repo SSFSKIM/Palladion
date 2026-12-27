@@ -5,6 +5,7 @@
 #include <limits>
 #include <string>
 
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "table_build.h"
 
@@ -88,6 +89,13 @@ void refuses(std::string_view why, const std::function<void(Drawing&)>& change) 
   change(s);
   const auto bad = s.problem();
   EXPECT_NE(bad.find(why), std::string::npos) << why << " in " << bad;
+}
+
+TEST(MadeRows, ALineNeedsItsMakerEvenWithoutAColumnExpression) {
+  Drawing s;
+  const auto unused = s.shader(Point::DataRow, "Unused");
+  ASSERT_NE(unused, s.maker);
+  EXPECT_EQ(shaders_in_use(*s.pack().composition()), std::vector<U>{s.maker});
 }
 
 TEST(MadeRows, OrdinaryColumnsCanSurroundACompleteSetOfOutputs) {

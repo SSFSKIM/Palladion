@@ -470,8 +470,17 @@ std::vector<std::uint32_t> shaders_of(const S::Composition& comp, std::uint32_t 
 std::vector<std::uint32_t> shaders_in_use(const S::Composition& comp) {
   std::vector<std::uint32_t> from;
   if (comp.effects()) from.assign(comp.effects()->begin(), comp.effects()->end());
-  for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
+  for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i) {
     for (const std::uint32_t shader : shaders_worn(comp, i)) from.push_back(shader);
+    // Lines read the place and presence by column number, without an expression to lead us there.
+    const auto* lines = comp.nodes()->Get(i)->kind_as_Lines();
+    if (!lines || lines->table() >= comp.nodes()->size()) continue;
+    const auto* table = comp.nodes()->Get(lines->table())->kind_as_Table();
+    if (!table || !table->columns()) continue;
+    for (const auto field : {lines->place(), lines->shown()})
+      if (field < table->columns()->size())
+        if (const auto* c = table->columns()->Get(field); c->source() == S::ColumnSource::Made) from.push_back(c->maker());
+  }
   // What makes the numbers that a formula reads, whichever formula it is.
   if (const auto* reads = comp.column_reads())
     for (const S::ColumnRead* r : *reads) {

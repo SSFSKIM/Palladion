@@ -16,7 +16,9 @@
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/expr_graph.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/tables.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/timing.h"
@@ -314,6 +316,13 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
       return std::nullopt;
     }
   if (!eval::check_shaders(view(), diagnostics)) return std::nullopt;
+  // The output types, the number of rows per invocation, and whether the maker reads the eye are
+  // known only after reflection. A dependency through the eye can close a cycle then.
+  if (package_->baked && std::ranges::any_of(package_->baked->shaders, [](const auto& s) { return s->point == schema::ShaderPoint::DataRow; })) {
+    if (!eval::check_tables(view(), diagnostics) ||
+        !eval::check_row_dependencies(view(), eval::from_schema(view().composition()->expr()), diagnostics))
+      return std::nullopt;
+  }
   const auto& nodes = package_->composition->nodes;
   // An evaluator takes a captured outline without its bake as not baked yet (the bake stage's own packages hold such), so
   // a package closed without one would not draw it.
