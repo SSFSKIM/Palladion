@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from ..clean import groups
-from ..rays import unit
+from ..rays import Rays, unit
 from . import plain
 from .marks import Marks
 from .plain import BROWS, IRIS, SIDES
@@ -28,7 +28,7 @@ def glasses(s: Surface, marks: Marks, skin: np.ndarray, log=lambda *_: None) -> 
     nose, top = at[1], max(at[list(BROWS[side][0]), 2].max() for side in SIDES)
     ears = max(at[234, 1], at[454, 1])
     there = (np.abs(p[:, 0] - nose[0]) < .75 * wide) & (p[:, 2] > nose[2] - .05 * wide) & (p[:, 2] < top + .12 * wide) & (p[:, 1] < ears + .25 * wide)
-    thin, of = tubes(s, wide, there & (skin < .6), .035)
+    thin, of = tubes(s, wide, there & (skin < .6), .035, False)
     if not thin.any():
         return None
     x, piece = p[s.faces].mean(1), of[s.faces[thin, 0]]
@@ -120,7 +120,7 @@ def _rim(x: np.ndarray, which: np.ndarray, eye: np.ndarray, wide: float) -> _Rim
     v, y = v[its], x[its, 1]
     middle, w = (v.max(0) + v.min(0)) / 2, np.ones(len(v))
     far, m = np.hypot(*(v - middle).T), _waves(np.arctan2(*(v - middle).T[::-1]))
-    soft = np.diag([0, *np.repeat([.01, .03, .3, .5], 2)]) * len(v)  # a part of it that isn't known is as round as the rest
+    soft = np.diag([0, *np.repeat([.01, .04, .6, 1.5], 2)]) * len(v)  # a part of it that isn't known is as round as the rest
     for _ in range(8):
         go = np.linalg.solve(m.T @ (m * w[:, None]) + soft, m.T @ (far * w))
         off = np.abs(far - m @ go)
@@ -173,13 +173,24 @@ def off(s: Surface, which: np.ndarray, marks: Marks) -> Surface:
     return without(s, which, groups(len(s.points), f[:, [0, 1]].ravel(), f[:, [1, 2]].ravel()), marks.wide)
 
 
-def under(x: np.ndarray, frame: Surface, wide: float) -> np.ndarray:
+def before(frame: Surface, face: Surface, marks: Marks) -> Surface:
+    """The frame so far forward that the skin which was laid on the face lies behind it everywhere, its arms less and less towards the ears."""
+    p, wide = frame.points, marks.wide
+    front, ears = p[:, 1].min(), max(marks.at[234, 1], marks.at[454, 1])
+    rims = p[:, 1] < marks.at[IRIS["left"][0], 1] + .05 * wide
+    hit = Rays(face.points, face.faces).cast(p[rims] * (1, 0, 1) + (0, front - wide, 0), np.broadcast_to((0.0, 1.0, 0.0), (rims.sum(), 3)))
+    deep = np.where(hit.face >= 0, p[rims, 1] - (front - wide + hit.far), -np.inf)
+    by = float(np.clip(np.percentile(deep, 99) + .002 * wide, 0, .06 * wide))
+    return replace(frame, points=p - np.outer(by * (1 - step((p[:, 1] - front) / (ears - front), .3, 1)), (0, 1, 0)))
+
+
+def under(x: np.ndarray, frame: Surface, wide: float, near: float = .012) -> np.ndarray:
     """How much places lie behind the frame, seen from in front: what a picture or a mesh has for their colour is the frame's or its shade."""
     from scipy.spatial import cKDTree
 
     p = np.concatenate([frame.points, frame.points[frame.faces].mean(1)])
     far, i = cKDTree(p[:, [0, 2]]).query(x[:, [0, 2]])
-    return (1 - step(far / wide, .012, .022)) * (np.abs(p[i, 1] - x[:, 1]) < .3 * wide)
+    return (1 - step(far / wide, near, near + .010)) * (np.abs(p[i, 1] - x[:, 1]) < .3 * wide)
 
 
 def coloured(frame: Surface, seen: Surface, skin: np.ndarray) -> Surface:

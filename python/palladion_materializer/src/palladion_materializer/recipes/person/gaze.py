@@ -1,5 +1,6 @@
-"""How the eyes stand in a picture of a face: a detector's marks lie a little over the upper lid and miss the iris by some of its size, and a
-person whose lids are a millimetre too far open looks frightened. So the iris and the lids over it are looked for once more, in the picture itself."""
+"""How the eyes and a shut mouth stand in a picture of a face: a detector's marks lie a little over the upper lid and miss the iris by some of its
+size, and a person whose lids are a millimetre too far open looks frightened. So the iris, the lids over it and the line between the lips are looked
+for once more, in the picture itself."""
 
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .plain import IRIS, LIDS, SIDES
+from .plain import IRIS, LIDS, LIPS_IN, MEET, OVAL, SIDES
 from .surface import lab
 
 
@@ -23,6 +24,7 @@ class Look(NamedTuple):
     wide: float
     pupil: float  # its radius
     colour: np.ndarray  # of the iris, in Lab
+    told: tuple[float, float]  # what the marks say of the lids
 
 
 def looks(picture: np.ndarray, seen: np.ndarray, side: str) -> Look | None:
@@ -62,7 +64,7 @@ def looks(picture: np.ndarray, seen: np.ndarray, side: str) -> Look | None:
         for way, out in ((-1, ups), (1, lows)):
             line = np.stack([at(colour[..., i], np.full(len(far), cx + a * r), cy + way * far * r) for i in range(3)], -1)
             rises = np.interp(far + .10, far, line[:, 0]) - np.interp(far - .06, far, line[:, 0])  # out of the iris into a lid
-            is_white = np.linalg.norm((line - white) * (.4, 1.6, 1.6), axis=1) < 9
+            is_white = (np.linalg.norm((line - white) * (.4, 1.6, 1.6), axis=1) < 9) & (line[:, 0] > white[0] - 12)
             rim, i = np.sqrt(1 - a * a), int(np.searchsorted(far, np.sqrt(1 - a * a) + .12))
             if is_white[i:i + 6].all():  # it goes on over the iris, as in a drawn eye
                 while i < len(far) and is_white[i:i + 3].any():
@@ -86,7 +88,7 @@ def looks(picture: np.ndarray, seen: np.ndarray, side: str) -> Look | None:
     ends = marks[[LIDS[side][0][0], LIDS[side][0][-1]]]
     where = first + np.array([cx, cy]) * k
     return Look(where, r * k, up, low, float((ends[:, 1].mean() - where[1]) / (r * k)), float(np.linalg.norm(ends[0] - ends[1]) / (r * k)),
-                float(np.clip(hole, .25, .7)), iris)
+                float(np.clip(hole, .25, .7)), iris, (told[0] - .2, told[1]))
 
 
 def both(picture: np.ndarray, seen: np.ndarray) -> list[Look] | None:
@@ -96,4 +98,34 @@ def both(picture: np.ndarray, seen: np.ndarray) -> list[Look] | None:
         return None
     a, b = (x or y for x, y in zip(out, out[::-1]))
     mean = {k: (getattr(a, k) + getattr(b, k)) / 2 for k in ("upper", "lower", "corners", "wide", "pupil")}
+    for i, k in enumerate(("upper", "lower")):  # far from alike: one was looked for in vain
+        if abs(getattr(a, k) - getattr(b, k)) > .45:
+            mean[k] = min((abs(getattr(x, k) - x.told[i]), getattr(x, k)) for x in (a, b))[1]
     return [x._replace(**mean) for x in (a, b)]
+
+
+def lipped(picture: np.ndarray, seen: np.ndarray) -> np.ndarray:
+    """The marks of a face whose lips touch, those of the line between them where it is dark there."""
+    from scipy.ndimage import gaussian_filter1d, map_coordinates
+
+    wide, line = float(np.ptp(seen[OVAL, 0])), (seen[LIPS_IN[1:10], :2] + seen[LIPS_IN[:10:-1], :2]) / 2  # the lower ones and the upper ones, from its right to its left
+    line = np.concatenate([seen[[LIPS_IN[0]], :2], line, seen[[LIPS_IN[10]], :2]])
+    x, off = np.linspace(line[0, 0], line[-1, 0], 121), np.linspace(-.03, .03, 61)
+    y = np.interp(x, *line.T)
+    at = np.stack([y[:, None] + off * wide, np.broadcast_to(x[:, None], (121, 61))]) - .5
+    light = lab(np.stack([map_coordinates(picture[..., i].astype(float), at, order=1, mode="nearest") for i in range(3)], -1) / 255)[..., 0]
+    light = gaussian_filter1d(gaussian_filter1d(light, 1.5, 0), 1.5, 1)
+    cost = light - gaussian_filter1d(light, 10, 1) + 6 * (off / .03) ** 2
+    total, came = cost[0], np.zeros((121, 61), int)
+    for i in range(1, 121):  # the darkest way through, no step of it steep
+        tries = np.stack([np.pad(total, 2, constant_values=1e9)[2 + k:63 + k] + 1.5 * abs(k) for k in (-2, -1, 0, 1, 2)])
+        came[i] = np.arange(61) + tries.argmin(0) - 2
+        total = tries.min(0) + cost[i]
+    way = [int(total.argmin())]
+    for i in range(120, 0, -1):
+        way.append(came[i, way[-1]])
+    found = y + gaussian_filter1d(off[way[::-1]], 2) * wide
+    out = seen.copy()
+    for two in (*MEET, (LIPS_IN[0],) * 2, (LIPS_IN[10],) * 2):
+        out[list(two), 1] = np.interp(seen[list(two), 0].mean(), x, found)
+    return out

@@ -50,7 +50,7 @@ class Room:
         self.size, self.turn, self.shift = similar(here, to, w)
         self.eyes = [self._eye(k) for k in (0, 1)]
         for a, b in MEET:  # a mouth that is shut there is shut here: both lips to one line
-            if np.linalg.norm(to[a] - to[b]) < .04 * marks.wide:
+            if marks.shut or marks.shut is None and np.linalg.norm(to[a] - to[b]) < .04 * marks.wide:
                 to[[a, b]] = (to[a] + to[b]) / 2
         to = self.back(to)
         corners = [78, 308]
@@ -78,7 +78,9 @@ class Room:
         corner, look = float(np.interp(0, e.t, e.low)), self.looks and self.looks[k]
         big = float(np.hypot(a[0], a[2])) / look.wide / e.r if look else None  # the iris, of the ball
         at = lambda x: float(np.arcsin(np.clip(x * big / 1.03, -.9, .9)))  # noqa: E731
-        down = float(np.clip(at(-look.corners) - corner, -.35, .15)) if look else -.10
+        ahead = -self.turn[1]  # which way that is in this room
+        level = float(np.arctan2(ahead @ e.u, ahead @ e.f))
+        down = level + (float(np.clip(at(-look.corners) - corner, -.35, .15)) if look else -.10)
         c, s = np.cos(down), np.sin(down)
         r = r @ np.stack([e.a, e.f, e.u], 1) @ np.array([[1, 0, 0], [0, c, -s], [0, s, c]]) @ np.stack([e.a, e.f, e.u])
         middle = (lines[0][0] + lines[0][-1]) / 2 - size * r @ ((mine[0][0] + mine[0][-1]) / 2 - e.c)
@@ -94,7 +96,7 @@ class Room:
             by = np.interp(e.t, t, h) - np.interp(e.t, t0, h0)
             setattr(its, name, was + (even @ by / even.sum(1)) * soft)
         if look:
-            for name, to in (("high", at(look.upper) - down), ("low", at(-look.lower) - down)):
+            for name, to in (("high", at(look.upper) + level - down), ("low", at(-look.lower) + level - down)):
                 was = getattr(its, name)
                 so = float(np.interp(.5, e.t, was)) - corner
                 setattr(its, name, corner + (was - corner) * float(np.clip((to - corner) / so if abs(so) > .02 else 1, .5, 2.0)))
@@ -104,7 +106,7 @@ class Room:
         its.iris = float(np.arcsin(np.clip(big, .3, .87)))
         mid = lambda v: np.degrees(np.interp(.5, e.t, v))  # noqa: E731
         self.log(f"the {side} eye is {size * self.size:.2f} times as large as the plain one, open from {mid(its.low):.0f} to {mid(its.high):.0f} degrees "
-                 f"(the plain one {mid(e.low):.0f} to {mid(e.high):.0f}), its iris {np.degrees(its.iris):.0f} wide, {-np.degrees(down):.0f} above its corners' middle")
+                 f"(the plain one {mid(e.low):.0f} to {mid(e.high):.0f}), its iris {np.degrees(its.iris):.0f} wide, {np.degrees(level - down):.0f} above its corners' middle")
         return its
 
     def _warp(self, here, to, w) -> None:

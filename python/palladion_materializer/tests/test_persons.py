@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import tomllib
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -15,7 +16,7 @@ from palladion_materializer import bodies, recipes
 from palladion_materializer.formats.recipes import DEFAULT
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.measure import measure
-from palladion_materializer.recipes.person import detect, head, marks, plain, within
+from palladion_materializer.recipes.person import detect, gaze, head, marks, paint, plain, wears, within
 from palladion_materializer.recipes.person import surface as S
 
 SKIN = np.array([198, 150, 128], "u1")
@@ -46,7 +47,7 @@ def other(size=1.4, turn=.1, shift=(.3, -.2, .1)):
 
 def white(surfaces, balls, middle, wide, **shapes):
     """How many points of a picture show the ball of an eye."""
-    moved = [S.replace(s, points=s.points + sum((v * s.shapes[n] for n, v in shapes.items() if n in s.shapes), np.zeros_like(s.points))) for s in surfaces]
+    moved = [replace(s, points=s.points + sum((v * s.shapes[n] for n, v in shapes.items() if n in s.shapes), np.zeros_like(s.points))) for s in surfaces]
     v = S.View([*moved, *balls], middle, wide, 240)
     return int((v.of[v.face[v.face >= 0]] >= len(moved)).sum())
 
@@ -117,6 +118,52 @@ def test_a_person_has_a_face_that_acts_on_the_body_of_a_rigger(tmp_path, monkeyp
     eye = g.table(named["left eye"]["primitives"][0]["attributes"]["POSITION"]).astype(float) @ S.OURS.T
     assert card["eyes"]["left"][0] == "leftEye" and np.linalg.norm(eye - np.array(card["eyes"]["left"][1:]), axis=1).max() < .05
     assert card["clear"] == ["left cornea", "right cornea"]
+
+
+def test_the_line_between_lips_is_taken_from_the_picture():
+    seen = plain.Face().marks_of() @ np.array([[4000.0, 0, 0], [0, 0, 1], [0, -4000, 0]]) + (400, 3200, 0)
+    seen = np.concatenate([seen, np.zeros((10, 3))])
+    y = seen[13, 1] + 9  # where it is dark; the marks lie above that
+    im = np.full((900, 800, 3), 190, "u1")
+    im[int(y) - 1:int(y) + 2] = 60
+    out = gaze.lipped(im, seen)
+    assert abs(out[13, 1] - y) < 2 and abs(out[14, 1] - y) < 2 and out[0, 1] == seen[0, 1]
+
+
+def test_glasses_are_found_taken_off_and_drawn_anew(face):
+    theirs, its = other()
+    of, parts = [theirs], []
+    for side in plain.SIDES:
+        eye = its.at[plain.IRIS[side][0]]
+        t = np.linspace(-np.pi, np.pi, 97)[:-1]
+        line = np.stack([eye[0] + .17 * its.wide * np.cos(t), np.full(96, its.at[4, 1] + .02 * its.wide), eye[2] + .17 * its.wide * np.sin(t)], 1)
+        parts.append(wears._tube(line, .012 * its.wide, .012 * its.wide, True))
+    for q in parts:
+        q.pictures["colour"] = np.full((4, 4, 3), 20, "u1")
+    n = np.cumsum([0, *(len(q.points) for q in (*of, *parts))])
+    whole = S.Surface(np.concatenate([q.points for q in (*of, *parts)]), np.concatenate([q.faces + k for q, k in zip((*of, *parts), n)]),
+                      np.concatenate([theirs.uv * (.4, 1), *(q.uv * (.4, 1) + (.55, 0) for q in parts)]), {"colour": np.concatenate([np.broadcast_to(SKIN, (16, 8, 3)), np.full((16, 8, 3), 20, "u1")], 1)})
+    skin = head.Skin(whole, its).much
+    worn = wears.glasses(whole, its, skin)
+    assert worn is not None and (worn.which[len(theirs.faces):]).mean() > .95 and worn.which[:len(theirs.faces)].mean() < .01
+    assert wears.glasses(theirs, its, head.Skin(theirs, its).much) is None
+    bare = wears.off(whole, worn.which, its)
+    assert bare.points[bare.faces][..., 1].min() > theirs.points[:, 1].min() - 1e-6  # nothing stands before the nose now
+    frame = wears.before(replace(worn.frame, points=worn.frame.points + (0, .05 * its.wide, 0)), theirs, its)
+    assert frame.points[:, 1].min() < worn.frame.points[:, 1].min() + .05 * its.wide  # one that lay in the skin comes out of it
+
+
+def test_hairs_are_combed_and_a_stuff_is_strewn_without_its_square():
+    rng = np.random.default_rng(0)
+    square = rng.normal(size=(90, 90))
+    a, b = rng.uniform(-500, 500, (2, 20000))
+    got = paint._strewn(square, a, b)
+    assert abs(got.std() - 1) < .1 and abs(np.corrcoef(got, paint._strewn(square, a + 180, b))[0, 1]) < .2
+    s, its = other()
+    hair = wears._tube(its.at[1] + np.outer(np.linspace(0, 1, 40), (0, -.4, .1)) * its.wide, .004 * its.wide, .004 * its.wide, False)
+    both = S.Surface(np.concatenate([s.points, hair.points]), np.concatenate([s.faces, hair.faces + len(s.points)]), np.concatenate([s.uv, hair.uv]), s.pictures)
+    combed = S.combed(both, its.wide)
+    assert combed.points[combed.faces][..., 1].min() > s.points[:, 1].min() - 1e-6 and len(combed.faces) > .98 * len(s.faces)
 
 
 def test_without_a_face_a_person_is_a_figure_and_says_so(tmp_path):

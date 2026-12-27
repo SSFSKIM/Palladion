@@ -290,11 +290,19 @@ def outside(s: Surface, *others: Surface, ways: int = 72) -> Surface:
     return s.only(point[s.faces].any(1))
 
 
-def tubes(s: Surface, wide: float, may: np.ndarray, thick: float) -> tuple[np.ndarray, np.ndarray]:
-    """The triangles of what is thinner than ``thick`` of a face's width: hairs, the frame of glasses, a brim; and which of these hang together, as a number
-    for each point. ``may``: the points that are asked about."""
-    n, at = unit(across(s.points, s.faces)), s.points[s.faces].mean(1)
-    thin = (Rays(s.points, s.faces).cast(at - n * 1e-4 * wide, -n).far < thick * wide) & may[s.faces].all(1)
+def tubes(s: Surface, wide: float, may: np.ndarray, thick: float, round_: bool = True) -> tuple[np.ndarray, np.ndarray]:
+    """The triangles of what is thinner than ``thick`` of a face's width, and which of these hang together, as a number for each point. ``may``: the
+    points that are asked about; ``round_``: only what is thin whichever way but one, as a hair is, and a brim or an ear isn't."""
+    n, at, rays = unit(across(s.points, s.faces)), s.points[s.faces].mean(1), Rays(s.points, s.faces)
+    deep = rays.cast(at - n * 1e-4 * wide, -n).far
+    thin = (deep < thick * wide) & may[s.faces].all(1)
+    some = np.flatnonzero(thin) if round_ else np.zeros(0, int)
+    middle, a = at[some] - n[some] * deep[some, None] / 2, unit(np.cross(n[some], np.where(np.abs(n[some, 2:]) < .8, (0, 0, 1.0), (1.0, 0, 0))))
+    b, narrow = np.cross(n[some], a), np.full(len(some), np.inf)
+    for t in np.arange(8) * np.pi / 8:
+        way = np.cos(t) * a + np.sin(t) * b
+        narrow = np.minimum(narrow, rays.cast(middle, way).far + rays.cast(middle, -way).far)
+    thin[some] = narrow < 1.5 * thick * wide
     a, b = np.repeat(np.arange(len(s.faces)), 3), s.faces.ravel()
     count = np.maximum(np.bincount(b, minlength=len(s.points)), 1)
     for _ in range(3):  # a hair where it ends, and no single face of what isn't one
@@ -304,15 +312,27 @@ def tubes(s: Surface, wide: float, may: np.ndarray, thick: float) -> tuple[np.nd
     return thin, groups(len(s.points), f[:, [0, 1]].ravel(), f[:, [1, 2]].ravel())
 
 
-def combed(s: Surface, wide: float, may: np.ndarray, thick: float = .022, small: float = .05) -> Surface:
-    """A head without its single hairs, which are tubes in a mesh and would be flakes in a thinned one. A brim or a collar is thin as well, but larger
-    than ``small`` of the face's square."""
-    thin, of = tubes(s, wide, may, thick)
-    much = np.bincount(of[s.faces[thin, 0]], np.linalg.norm(across(s.points, s.faces[thin]), axis=1) / 2, len(s.points))
-    s = without(s, thin & (much[of[s.faces[:, 0]]] < small * wide ** 2), of, wide)
+def combed(s: Surface, wide: float, thick: float = .022) -> Surface:
+    """A head without its single hairs, which are tubes in a mesh and would be flakes in a thinned one."""
+    s = without(s, *tubes(s, wide, np.ones(len(s.points), bool), thick), wide)
     of = groups(len(s.points), s.faces[:, [0, 1]].ravel(), s.faces[:, [1, 2]].ravel())  # and nothing is left in the air
     many = np.bincount(of, minlength=of.max() + 1)
     return s.only(many[of[s.faces[:, 0]]] > .01 * len(s.points))
+
+
+def calmed(s: Surface, much: np.ndarray, rounds: int = 14) -> Surface:
+    """The surface without its scales and splinters, by as ``much`` at each point as is asked: it keeps its size, and its edges stay."""
+    side = np.sort(np.concatenate([s.faces[:, [i, (i + 1) % 3]] for i in range(3)]), 1)
+    pair, times = np.unique(side, axis=0, return_counts=True)
+    ends = np.zeros(len(s.points))
+    ends[pair[times == 1]] = 1
+    mean = mean_of(s.faces, len(s.points))
+    much = (much * (1 - np.minimum(1, 4 * smoothed(ends, mean, 5))))[:, None]
+    p = s.points
+    for _ in range(rounds):
+        p = p + .55 * much * (mean @ p - p)
+        p = p - .58 * much * (mean @ p - p)
+    return replace(s, points=p)
 
 
 def without(s: Surface, gone: np.ndarray, of: np.ndarray, wide: float) -> Surface:

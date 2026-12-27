@@ -10,7 +10,7 @@ import numpy as np
 from ..bake import covered
 from ..rays import unit
 from . import gaze
-from .surface import Surface, View, lab, looked_up, normals, rgb, step
+from .surface import Surface, View, lab, looked_up, mean_of, normals, rgb, smoothed, step
 
 ON = [i for i in range(468) if i % 3 == 0]
 
@@ -125,8 +125,51 @@ class Shown:
         self.lift = gaussian_filter(.8 * np.clip(np.median(off[skin > .5]) - off - 4, 0, 24) * skin, size / 150) if (skin > .5).sum() > 500 else off * 0
         self.good = alike * step(distance_transform_edt(on) / size, .003, .014) * step(behind, .003, .014)
         self.clear = self.good
+        self.light = there[..., 0]
+        self.stuffs = self._stuffs(soft(there), np.median(there[j, i], 0))
         if frame is not None:
             self.clear = self.good * step(distance_transform_edt(~(on & frame[np.maximum(self.v.face, 0)].reshape(size, size))) / size, .003, .008)
+
+    def _stuffs(self, c: np.ndarray, skin: np.ndarray, least: float = .06) -> list[tuple[np.ndarray, np.ndarray]]:
+        """What the head shows of its own, by colour: skin, hair, a beard; and how light the finer things are in the largest square of the picture that shows
+        nothing else: strands, a weave, of skin the pores alone, for its folds have their places."""
+        from scipy.cluster.vq import kmeans2
+        from scipy.ndimage import distance_transform_cdt, gaussian_filter, uniform_filter
+
+        ok, out, wide = self.good > .85, [], self.marks.wide * self.v.k
+        its = c[ok]
+        if len(its) < 5000:
+            return out
+        for m in kmeans2(its[np.random.default_rng(0).permutation(len(its))[:20000]], 9, minit="++", seed=1)[0]:
+            like = ok & (np.linalg.norm((c - m) * (.5, 1, 1), axis=2) < 9)
+            far = distance_transform_cdt(np.pad(uniform_filter(like * 1.0, 9) > .7, 1), "chessboard")[1:-1, 1:-1]
+            j, i = np.unravel_index(far.argmax(), far.shape)
+            half = int(far[j, i]) - 1
+            if 2 * half > least * wide:
+                pores = np.linalg.norm((m - skin) * (.4, 1, 1)) < 13
+                there = self.light[j - half:j + half, i - half:i + half]
+                fine = there - gaussian_filter(there, (.005 if pores else .018) * wide)
+                out.append((m, np.clip(fine, *((-5, 5) if pores else (-30, 30)))))
+        return out
+
+    def grain(self, x: np.ndarray, normal: np.ndarray, colour: np.ndarray) -> np.ndarray:
+        """How much lighter or darker than their colour (Lab) places are where the picture doesn't reach, had they the finer things of what is of their
+        colour in it. Pieces of that are laid round the head, each from another place of the square and led into the next."""
+        out = np.zeros(len(x))
+        if not self.stuffs:
+            return out
+        off = np.stack([np.linalg.norm((colour - m) * (.7, 1, 1), axis=1) for m, _ in self.stuffs], 1)
+        which, much = off.argmin(1), 1 - step(off.min(1), 8, 17)
+        middle = (self.marks.at[234] + self.marks.at[454]) / 2
+        v, k = self.marks.back(x) - self.marks.back(middle[None]), self.v.k
+        n = self.marks.back(x + 1e-3 * normal) - self.marks.back(x)
+        above = step(np.abs(n[:, 2]) / np.maximum(np.linalg.norm(n, axis=1), 1e-12), .6, .85)
+        round_ = np.arctan2(v[:, 0], -v[:, 1]) * np.linalg.norm(self.marks.at[234] - self.marks.at[454]) / 2 * 1.15
+        for i, (_, fine) in enumerate(self.stuffs):
+            on = np.flatnonzero((which == i) & (much > 0))
+            if len(on):
+                out[on] = much[on] * (_strewn(fine, -v[on, 2] * k, round_[on] * k) * (1 - above[on]) + _strewn(fine, v[on, 1] * k, v[on, 0] * k) * above[on])
+        return out
 
     def _to(self, uv: np.ndarray) -> np.ndarray:
         return looked_up(self.grid, (uv * (self.grid.shape[0] - 1) + .5) / self.grid.shape[0])
@@ -141,6 +184,21 @@ class Shown:
         behind = np.nan_to_num(np.abs(px[:, 2] - self.v.far[j * size + i]), posinf=1, nan=1) * self.v.k / size
         holds = step(-(unit(ahead - x) @ self.v.axes[1]), .30, .65) * (1 - step(behind, .005, .012)) * (self.good if over else self.clear)[j, i]
         return colour, holds * ((uv > 0) & (uv < 1)).all(1)
+
+
+def _strewn(square: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """A square of a stuff without end: windows that overlap by half, each onto a place of it that chance gives."""
+    size = len(square) // 3
+    total, much = np.zeros(len(a)), np.zeros(len(a))
+    for da in (0, 1):
+        for db in (0, 1):
+            i, j = np.floor(a / size).astype(int) - da, np.floor(b / size).astype(int) - db
+            u, v = a - i * size, b - j * size  # 0 to twice the size
+            by = np.stack([(i * p + j * q + 77) % 1009 * r % 997 / 997 for p, q, r in ((131, 389, 571), (443, 233, 757))]) * size
+            w = (np.sin(np.pi * u / (2 * size)) * np.sin(np.pi * v / (2 * size))) ** 2
+            total += w * square[(u + by[0]).astype(int).clip(0, len(square) - 1), (v + by[1]).astype(int).clip(0, len(square) - 1)]
+            much += w * w
+    return total / np.sqrt(np.maximum(much, 1e-9))
 
 
 def worn(s: Surface, shown: Shown, log=lambda *_: None, over: bool = False) -> Surface:
@@ -167,7 +225,9 @@ def worn(s: Surface, shown: Shown, log=lambda *_: None, over: bool = False) -> S
         x, y, t, share = x[ok], y[ok], t[ok], np.stack([1 - b[ok] - c_[ok], b[ok], c_[ok]], 1)[..., None]
         mix = lambda v: (v[s.faces[t]] * share).sum(1)  # noqa: B023, E731
         colour, much = shown(mix(s.points), unit(mix(n)), over)
-        led = rgb(lab(im[y, x] / 255) + mix(by))
+        led = lab(im[y, x] / 255) + mix(by)
+        led[:, 0] += shown.grain(mix(s.points), unit(mix(n)), mix(lab(own)) + mix(by)) * (1 - much)
+        led = rgb(led)
         im[y, x] = np.clip((led + (colour - led) * much[:, None]) * 255 + .5, 0, 255).astype(np.uint8)
     log(f"the picture shows {np.mean(holds > .5):.0%} of the head, the rest is led by it")
     return replace(s, pictures={**s.pictures, "colour": im})
@@ -180,6 +240,9 @@ def led_into(s: Surface, share: np.ndarray, near, other: Surface) -> Surface:
     on = np.flatnonzero(share[s.faces].max(1) > .01)
     if not len(on):
         return s
+    f, its = near(s.points, among=6)
+    alike = np.linalg.norm(lab(looked_up(other.pictures["colour"], (other.uv[f] * its[..., None]).sum(1)) / 255) - lab(s.colours), axis=1)
+    share = share * smoothed(1 - step(alike, 22, 40), mean_of(s.faces, len(s.points)), 4)  # not skin into cloth
     im = s.pictures["colour"].copy()
     h, w = im.shape[:2]
     done = np.zeros((h, w), bool)
@@ -191,7 +254,7 @@ def led_into(s: Surface, share: np.ndarray, near, other: Surface) -> Surface:
         p, k = (s.points[s.faces[t]] * corner[..., None]).sum(1), (share[s.faces[t]] * corner).sum(1)[:, None]
         f, its = near(p, among=6)
         theirs = looked_up(other.pictures["colour"], (other.uv[f] * its[..., None]).sum(1))
-        k = k * (1 - step(np.linalg.norm(lab(theirs / 255) - lab(im[y, x] / 255), axis=1), 22, 40))[:, None]  # not skin into cloth
+        k = k * (1 - step(np.linalg.norm(lab(theirs / 255) - lab(im[y, x] / 255), axis=1), 30, 60))[:, None]
         im[y, x] = np.clip(im[y, x] * (1 - k) + theirs * k + .5, 0, 255).astype(np.uint8)
         done[y, x] = True
     far, (j, i) = distance_transform_edt(~done, return_indices=True)

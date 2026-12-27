@@ -13,7 +13,7 @@ from ..rays import across, dot, unit
 from . import plain, wears
 from .fit import Room
 from .marks import Marks
-from .plain import BROWS, LIPS_IN, MEET, SIDES
+from .plain import BROWS, LIPS_IN, SIDES
 from .surface import Near, Surface, filled, finer, lab, laid, looked_up, mean_of, normals, rgb, seen, sliced, smoothed, step
 
 #: Of the face's width: how far within the edge of our skin the generated one ends, how far ours goes on under that, and how deep.
@@ -171,19 +171,32 @@ def _unfolded(f, room, q, still) -> np.ndarray:
 
 def _shut(f, q, marks) -> np.ndarray:
     """Lips that touch as one sees them from in front touch all the way in."""
-    if np.median([np.linalg.norm(marks.at[i] - marks.at[j]) for i, j in MEET]) > .03 * marks.wide:
+    if not (marks.lips < .03 if marks.shut is None else marks.shut):
         return q
-    d = plain.data()
-    number = np.full(len(d["points"]), -1)
-    number[f.used] = np.arange(len(f.used))  # an old point keeps its number on the finer skin
-    pairs = number[d["lips_meet"].astype(int)]
-    a, b = pairs[(pairs >= 0).all(1)].T
-    by, count, n = np.zeros_like(q), np.zeros(len(q)), normals(q, f.three)  # a little into one another, or what is behind shines through
-    for i, j in ((a, b), (b, a)):
-        np.add.at(by, i, (q[j] - q[i]) / 2 + .002 * marks.wide * n[i]), np.add.at(count, i, 1)
-    by = by / np.maximum(count, 1)[:, None]
-    near = from_line(q, marks.at[LIPS_IN + LIPS_IN[:1]]) < .05 * marks.wide
-    return q + filled(by, near & (count == 0), f.mean)
+    by, known = np.zeros_like(q), np.zeros(len(q), bool)
+    x, *ends = _rims(f, q)
+    deep = marks.wide * (.002 + .005 * step(np.abs(np.linspace(-1, 1, len(x))), .6, .95))  # a little into one another, or what is behind shines through
+    for lip, end, other in zip(f.lips, ends, ends[::-1]):
+        its = np.interp(q[lip, 0], x, end)
+        lip = lip[np.abs(q[lip, 2] - its) < .006 * marks.wide]
+        by[lip, 2] = np.interp(q[lip, 0], x, (other - end) / 2 + (-deep if end is ends[0] else deep))
+        known[lip] = True
+    return q + filled(by, ~known & (from_line(q, marks.at[LIPS_IN + LIPS_IN[:1]]) < .05 * marks.wide), f.mean)
+
+
+def _rims(f, q) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """How low the upper lip hangs and how high the lower one stands, from corner to corner."""
+    from scipy.ndimage import gaussian_filter1d
+
+    low, high = (g(q[np.concatenate(f.lips), 0]) for g in (np.min, np.max))
+    x = np.linspace(low, high, 48)
+    out = []
+    for lip, least in zip(f.lips, (np.minimum, np.maximum)):
+        end = np.full(48, np.inf if least is np.minimum else -np.inf)
+        least.at(end, np.round((q[lip, 0] - low) / (high - low) * 47).astype(int), q[lip, 2])
+        ok = np.isfinite(end)
+        out.append(gaussian_filter1d(np.interp(x, x[ok], end[ok]), 1))
+    return x, *out
 
 
 def _shapes(f, room, rest, at_rest) -> dict[str, np.ndarray]:
@@ -261,14 +274,25 @@ def _painted(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, shown
 
     q, wide, theirs = skin.points, marks.wide, h.pictures["colour"]
     near = Near(h.points, h.faces)
-    found = near(q)
+    # What a picture has at the line between the lips is worn where ours meet.
+    off = np.zeros_like(q)
+    if marks.shut:
+        line = marks.at[LIPS_IN[:11]]
+        x, high, low = _rims(f, q)
+        lips = np.concatenate([lip[np.abs(q[lip, 2] - np.interp(q[lip, 0], x, end)) < .006 * wide] for lip, end in zip(f.lips, (high, low))])
+        off[lips, 2] = np.interp(q[lips, 0], x, (high + low) / 2) - np.interp(q[lips, 0], *line[np.argsort(line[:, 0])][:, [0, 2]].T)
+        some = from_line(q, marks.at[LIPS_IN + LIPS_IN[:1]]) < .09 * wide
+        some[lips] = False
+        off = filled(off, some, f.mean)
+    seen_at, shut = q - off, q + skin.shapes["eyeBlinkLeft"] + skin.shapes["eyeBlinkRight"]
+    found = near(seen_at)
     own, n = looked_up(theirs, (h.uv[found[0]] * found[1][..., None]).sum(1)) / 255, normals(q, f.three)
     if shown is not None:
-        its, holds = shown(q, n)
+        its, holds = shown(seen_at, n)
         own = own + (its - own) * holds[:, None]
     eyes, seam = _open(f, room, q), from_line(f.points, f.marks_of(LIPS_IN + LIPS_IN[:1])) / .14
     # Round the open eye: what a generator paints or models there, lashes, their shade, the white, is no colour of a lid; nor is the line between lips.
-    lid = 1 - step(eyes, 2.4, 3.4)
+    lid = 1 - step(eyes, 1.9, 2.8)
     for side, e, its in zip(SIDES, f.eyes, room.eyes):
         brow, (t, _, high) = marks.at[BROWS[side][1]], ((q - room.there(its.middle)) @ (room.turn @ its.turn @ np.stack([e.a, e.f, e.u], 1))).T
         o = np.argsort(brow[:, 0])
@@ -278,11 +302,12 @@ def _painted(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, shown
     lining, c = step(f.lining, .05, .4), lab(own)
     about = (eyes > 1.8) & (eyes < 3.4) & (lid > .1) & (tone.of(c) > .5)
     skin_there = np.median(c[about], 0) if about.sum() > 40 else tone.tone
-    odd = np.linalg.norm((c - skin_there) / (13, 8, 8), axis=1) > 1
+    odd = np.linalg.norm((c - skin_there) / (17, 9, 9), axis=1) > 1
     line = ~f.inner & (seam < .018)
     bad = ((eyes < 1.6) | (lining > 0) | (lid > .1) & (f.mean @ odd.astype(float) > 0) | line) & (~f.inner | (lining > 0))
     if frame is not None:
-        bad |= (wears.under(q, frame, wide) > .5) & ~f.inner
+        dark = np.linalg.norm((c - filled(c, wears.under(q, frame, wide, .05) > .5, f.mean)) / (11, 9, 9), axis=1) > 1  # a picture of it lies a little beside
+        bad |= ((wears.under(q, frame, wide) > .5) | (wears.under(q, frame, wide, .04) > .5) & (f.mean @ (f.mean @ dark.astype(float)) > .1)) & ~f.inner
     whole = np.clip(filled(own, bad | f.inner | (eyes < 3.6) & (f.mean @ odd.astype(float) > 0), f.mean), 0, 1)
     whole = whole * .75 + .25 * np.where((eyes < 3)[:, None], rgb(skin_there), whole)
     bad = np.clip(smoothed((bad | f.inner) * 1.0, f.mean, 6) * 1.4, 0, 1)
@@ -301,14 +326,17 @@ def _painted(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, shown
         x, y, t, b, c = x[ok], y[ok], t[ok], b[ok], c[ok]
         share = np.stack([1 - b - c, b, c], 1)
         mix = lambda v: (v[f.three[t]] * (share if v.ndim == 1 else share[..., None])).sum(1)  # noqa: B023, E731
-        g = near(mix(q), among=6)
+        g = near(mix(seen_at), among=6)
         colour = looked_up(theirs, (h.uv[g[0]] * g[1][..., None]).sum(1)) / 255
         if shown is not None:
-            its, holds = shown(mix(q), unit(mix(n)))
+            its, holds = shown(mix(seen_at), unit(mix(n)))
             colour = colour + (its - colour) * holds[:, None]
         dark = step(np.abs(mix(light) - lab(colour)[:, 0]), 7, 14) * step(mix(lid), .1, .5)  # a stroke finer than our points
         k, i = np.maximum(mix(bad), dark)[:, None], step(mix(inside), .2, .8)[:, None]
-        colour = colour * (1 - k) + mix(whole) * k
+        plain_ = lab(mix(whole))
+        if shown is not None:
+            plain_[:, 0] += shown.grain(mix(shut), unit(mix(n)), plain_)  # a lid is folded away while its eye is open
+        colour = colour * (1 - k) + rgb(plain_) * k
         out[y * size + x], much[y * size + x] = colour * (1 - i) + mix(lip) * i, True
     j, i = distance_transform_edt(~much.reshape(size, size), return_distances=False, return_indices=True)
     return (np.clip(out.reshape(size, size, 3)[j, i], 0, 1) * 255 + .5).astype(np.uint8)
@@ -334,7 +362,7 @@ def _left(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, log) -> 
     eyes = _open(f, room, p)
     top = max(marks.at[list(BROWS[s][0]), 2].max() for s in SIDES) + .02 * wide
     hair = (much[some] < .5) & (p[:, 2] > top) & (over > -.004)
-    level = np.where((far < .10) & ((over < .012 + .04 * step(edge, .03, .10)) | (eyes < 1.7)) & ~hair, edge - EDGE, -.01)
+    level = np.where((far < .10) & ((over < .012 + .04 * step(edge, .02, .07)) | (eyes < 1.7)) & ~hair, edge - EDGE, -.01)
     level = np.where((eyes < 1.5) & (over < .10) & (over > -.2) | (eyes < 2.6) & (over < .03) & (over > -.05), np.maximum(level, .01), level)  # lashes that were modelled
     whole = np.full(len(h.points), -.02)
     whole[some] = level

@@ -16,8 +16,8 @@ from ... import bodies, standin_figures
 from .. import Job, NotMade, bones, figure, thing, thin
 from ..clean import places
 from ..glb import Glb, Unread
-from . import detect, head, marks, paint, plain, wears, whole, within
-from .surface import OURS, Surface, combed, lab, normals, outside, read
+from . import detect, gaze, head, marks, paint, plain, wears, whole, within
+from .surface import OURS, Surface, calmed, combed, lab, normals, outside, read
 
 #: How the triangles are shared out, in thousandths; what lies in a face is small, and its edges show.
 SHARES = {"body": 455, "head": 215, "face": 240, "teeth": 60, "tongue": 8, "glasses": 30}
@@ -69,9 +69,8 @@ def make(job: Job) -> dict:
     top = tree.names.index("head")
     (skin, rest), body = whole.joined([h.face, h.rest], body, its, cut, far, far_body, top, log)
 
-    rest = outside(rest, skin)
-    ear = np.min([np.abs(rest.points - its.at[i]).max(1) for i in (234, 454)], 0) < .45 * its.wide
-    rest = combed(rest, its.wide, ~ear | (tone.of(lab(rest.colours)) < .5))
+    rest = combed(outside(rest, skin), its.wide)
+    rest = calmed(rest, 1 - tone.of(lab(rest.colours)))
     parts = {"body": _dull(outside(body), tone), "head": _dull(rest, tone), "face": skin, **inside.meshes}
     if frame is not None:
         parts["glasses"] = frame
@@ -115,12 +114,15 @@ def faced(close: Surface, its: marks.Marks, shown: tuple | None, log) -> tuple[h
     """A generated head with a face that acts, what lies inside that, and its glasses. ``shown``: the picture that it was made from, and the marks there."""
     face, frame, picture = plain.Face(), None, None if shown is None else shown[0]
     worn = wears.glasses(close, its, head.Skin(close, its).much, log)
-    shown = None if shown is None else paint.Shown(its, *shown, None if worn is None else worn.which)
+    if shown is not None:
+        its = its.lipped(marks.apart(shown[1][:, :2]) < (.02 if its.lips < .03 else .01))
+        shown = paint.Shown(its, picture, gaze.lipped(*shown) if its.shut else shown[1], None if worn is None else worn.which)
     if worn is not None:
         frame = worn.frame if shown is None else wears.coloured(worn.frame, paint.worn(worn.as_made, shown, over=True), head.Skin(close, its).tone)
         close = wears.off(close, worn.which, its)
     close = close if shown is None else paint.worn(close, shown, log)
     h = head.headed(face, close, its, log, shown, frame)
+    frame = None if frame is None else wears.before(frame, h.face, its)
     return h, within.filled_in(face, h, picture, log), frame
 
 
@@ -239,6 +241,7 @@ def _file(parts: dict[str, Surface], its: bones.Named, form, origin: np.ndarray,
     g.doc["extensions"] = {**g.doc.get("extensions", {}), "VRMC_vrm": {
         "specVersion": "1.0", "meta": {"name": form["parts"][0]["name"], "version": "1", "authors": ["generated"], "licenseUrl": "https://vrm.dev/licenses/1.0/"},
         "humanoid": {"humanBones": {n: {"node": i} for i, n in enumerate(its.names)}}}}
+    thin.pictures_within(g, size)
     g.compact()
     log(f"{before} triangles to {count}")
     return g

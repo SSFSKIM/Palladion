@@ -10,7 +10,7 @@ import numpy as np
 
 from ..rays import Rays
 from . import detect
-from .plain import OVAL
+from .plain import MEET, OVAL
 from .surface import Surface, View, normals
 
 
@@ -22,10 +22,28 @@ class Marks:
     pixels: np.ndarray  # (478, 2) in the picture from in front
     view: View
     back: Callable[[np.ndarray], np.ndarray] = lambda x: x  # noqa: E731 - from where the mesh lies now to where that picture was taken
+    shut: bool | None = None  # whether its lips touch, where that is known of the picture the mesh was made from
+
+    def lipped(self, shut: bool) -> "Marks":
+        """The same of a face whose lips are known to touch, or not to."""
+        at, pixels = self.at.copy(), self.pixels.copy()
+        for a, b in MEET if shut else ():
+            for v in (at, pixels):
+                v[[a, b]] = (v[a] + v[b]) / 2
+        return replace(self, at=at, pixels=pixels, shut=shut)
+
+    @property
+    def lips(self) -> float:
+        """How far they are apart, of the face's width."""
+        return apart(self.at)
 
     def moved(self, go, back) -> "Marks":
         at = go(self.at)
         return replace(self, at=at, wide=float(np.ptp(at[OVAL, 0])), back=back)
+
+
+def apart(at: np.ndarray) -> float:
+    return float(np.median([np.linalg.norm(at[a] - at[b]) for a, b in MEET]) / np.ptp(at[OVAL, 0]))
 
 
 def found(s: Surface, where: tuple | None = None) -> Marks | None:

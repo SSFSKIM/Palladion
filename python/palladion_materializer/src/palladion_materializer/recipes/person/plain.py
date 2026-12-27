@@ -1,4 +1,4 @@
-"""The plain person: MakeHuman's face, with the shapes that its artists gave it, teeth, a tongue, two eyes and two hands (CC0,
+"""The plain person: MakeHuman's face, with the shapes that its artists gave it, teeth, a tongue and two eyes (CC0,
 ``person.npz``, written by ``scripts/make_person_data.py``). Whatever acts is made right here once, on this one face whose eyes are
 true balls, and only then laid on others: ``Face`` is the dense skin of it with its lids posed as an eye asks, ``fit.py`` lays it on."""
 
@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from ..rays import dot, unit
-from .surface import Near, edges, mean_of, step
+from .surface import Near, edges, mean_of, normals, step
 
 LIDS = {"left": ([263, 466, 388, 387, 386, 385, 384, 398, 362], [263, 249, 390, 373, 374, 380, 381, 382, 362]),
         "right": ([33, 246, 161, 160, 159, 158, 157, 173, 133], [33, 7, 163, 144, 145, 153, 154, 155, 133])}  # upper and lower, from the outer corner
@@ -216,6 +216,7 @@ class Face:
         lips = self.points[:, 2] < d["balls"][0, 2] - 1.6 * d["balls"][0, 3]
         self.deep = step(self._behind(self.inner & lips), .008, .028)
         self.marks = d["marks"], d["marks_share"].astype(float)
+        self.lips = self._lips()
         self.eyes = [Lids(self, k) for k in (0, 1)]
         for e, name in zip(self.eyes, ("Left", "Right")):
             e.made(self, name)
@@ -229,6 +230,16 @@ class Face:
         far, n = np.linalg.norm(self.points[e[:, 0]] - self.points[e[:, 1]], axis=1), len(self.points)
         g = coo_matrix((np.r_[far, far], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n)).tocsr()
         return np.where(which, dijkstra(g, indices=np.flatnonzero(~which), min_only=True, limit=.05), 0)
+
+    def _lips(self) -> list[np.ndarray]:
+        """Points of the upper lip where it looks down on the lower one, and of that where it looks up."""
+        from scipy.spatial import cKDTree
+
+        x, n, line = self.points, normals(self.points, self.three)[:, 2], self.marks_of(LIPS_IN)
+        near = (cKDTree(line).query(x)[0] < .010) & (np.abs(x[:, 0]) < np.abs(line[:, 0]).max())
+        o = np.argsort(line[:, 0])
+        over = x[:, 2] - np.interp(x[:, 0], line[o, 0], line[o, 2])
+        return [np.flatnonzero(near & (n * way > .25) & (over * way < .002)) for way in (-1, 1)]
 
     def marks_of(self, which=slice(None), points=None) -> np.ndarray:
         """Where the detector's marks lie on it."""

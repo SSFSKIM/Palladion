@@ -1,4 +1,4 @@
-"""Where a face and a body are in a picture: MediaPipe's landmark models (Google, Apache-2.0), run by LiteRT alone, which is
+"""Where a face is in a picture: MediaPipe's landmark models (Google, Apache-2.0), run by LiteRT alone, which is
 a twentieth of what the program around them weighs. A picture is an array (height, width, 3) of 8 bits; a mark is its
 column, its row and how near it is, in points of that picture."""
 
@@ -27,8 +27,6 @@ class File(NamedTuple):
 FILES = {
     "face": File(_AT + "face_landmarker/face_landmarker/float16/1/face_landmarker.task", 3758596,
                  "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"),
-    "pose": File(_AT + "pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task", 30664242,
-                 "64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b"),
 }
 
 
@@ -158,19 +156,3 @@ def face(picture: np.ndarray, near: tuple | None = None, least: float = 0.5) -> 
         if best[0] > .8:
             break
     return best[1] if best is not None and best[0] >= least else None
-
-
-def body(picture: np.ndarray, middle, side: float) -> tuple[np.ndarray, np.ndarray] | None:
-    """The 33 marks of a body and how sure each is to be seen. ``middle`` is about its hips, and ``side`` that of a square that holds all of it."""
-    net = _nets("pose")["pose_landmarks_detector.tflite"]
-    where = np.asarray(middle, float), float(side), 0.0
-    for _ in range(3):
-        small, back = _cut(picture, *where, net.size)
-        out = net(small)
-        rows = next(o for o in out if o.size == 195).reshape(39, 5)
-        if max(float(o.ravel()[0]) for o in out if o.size == 1) < 0.3:
-            return None
-        marks = _back(rows[:, :3], back, net.size)
-        up = marks[34, :2] - marks[33, :2]
-        where = marks[33, :2], 2.5 * float(np.linalg.norm(up)), float(np.arctan2(up[0], -up[1]))
-    return marks[:33], 1 / (1 + np.exp(-rows[:33, 3]))

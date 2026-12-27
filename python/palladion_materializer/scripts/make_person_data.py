@@ -1,11 +1,11 @@
-"""Writes ``recipes/person/person.npz``: what of MakeHuman's body the recipe ``person`` needs, a face that acts and a hand that
-grips, as small tables. Run once, by hand, when what is taken changes:
+"""Writes ``recipes/person/person.npz``: what of MakeHuman's body the recipe ``person`` needs, a face that acts, as
+small tables. Run once, by hand, when what is taken changes:
 
     python scripts/make_person_data.py <folder>
 
 The folder holds what MakeHuman gives away under CC0: ``base.obj``, ``rig.default.json`` and ``weights.default.json`` (its body, as
 MPFB 2 carries them), ``faceunits/*.target`` (the asset pack "Faceunits 01"), ``teeth_base.{obj,mhclo}`` with ``teeth.png``,
-``tongue01.{obj,mhclo}`` with ``tongue01_diffuse.png``, ``young_lightskinned_female_diffuse.png`` (its system assets), and ``marks.npz``:
+``tongue01.{obj,mhclo}`` with ``tongue01_diffuse.png`` (its system assets), and ``marks.npz``:
 where MediaPipe's 468 marks lie on the body, as three points and their shares each (the medians over pictures of five bodies)."""
 
 from __future__ import annotations
@@ -18,14 +18,11 @@ import numpy as np
 from PIL import Image
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components, dijkstra
-from scipy.spatial import cKDTree
 
 from palladion_materializer.recipes.person import surface as S
 
 OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127,
         162, 21, 54, 103, 67, 109]
-FINGERS = {1: ("ThumbMetacarpal", "ThumbProximal", "ThumbDistal"), **{k: (f"{n}Proximal", f"{n}Intermediate", f"{n}Distal")
-                                                                      for k, n in ((2, "Index"), (3, "Middle"), (4, "Ring"), (5, "Little"))}}
 
 
 def ours(p):
@@ -58,26 +55,13 @@ def three(f):
     return t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 2] != t[:, 0])]
 
 
-def vrm(name, parents):
-    """VRM's bone that one of MakeHuman's goes into; None for what lies below the neck and isn't an arm."""
-    side = {"L": "left", "R": "right"}.get(name[-1]) if name[-2:-1] == "." else None
-    stem = name[:-2] if side else name
-    if stem.startswith("finger"):
-        return side + FINGERS[int(stem[6])][int(stem[8]) - 1]
-    if stem.startswith(("wrist", "metacarpal")):
-        return side + "Hand"
-    if stem.startswith("lowerarm"):
-        return side + "LowerArm"
-    if stem.startswith("upperarm"):
-        return side + "UpperArm"
-    if stem.startswith("neck"):
+def goes_with(bone: str, parents) -> str | None:
+    """The neck, the head, or neither."""
+    if bone.startswith("neck"):
         return "neck"
-    at = name
-    while at:
-        if at == "head":
-            return "head"
-        at = parents[at]
-    return "upperChest"
+    while bone and bone != "head":
+        bone = parents[bone]
+    return bone
 
 
 def main(folder: Path) -> None:
@@ -87,26 +71,15 @@ def main(folder: Path) -> None:
     rig = json.loads((folder / "rig.default.json").read_text())
     rig = rig.get("bones", rig)
     parents = {k: b.get("parent") or None for k, b in rig.items()}
-    names = ["neck", "head", "upperChest", *(s + b for s in ("left", "right") for b in ("UpperArm", "LowerArm", "Hand", *(x for f in FINGERS.values() for x in f)))]
-    bones = np.zeros((n, len(names)))
+    of = {"neck": np.zeros(n), "head": np.zeros(n)}
+    total = np.zeros(n)
     for bone, rows in json.loads((folder / "weights.default.json").read_text())["weights"].items():
         if rows and bone in rig:
             r = np.array(rows)
-            np.add.at(bones[:, names.index(vrm(bone, parents))], r[:, 0].astype(int), r[:, 1])
-    bones /= np.maximum(bones.sum(1, keepdims=True), 1e-9)
-    of = {b: bones[:, i] for i, b in enumerate(names)}
-    joint = lambda c: p[np.unique(groups[c][..., 0])].mean(0)  # noqa: E731
-
-    def begins(bone):
-        h = rig[bone]["head"]
-        return joint(h["cube_name"]) if h["strategy"] == "CUBE" else p[h["vertex_index"]] if h["strategy"] == "VERTEX" else p[h["vertex_indices"]].mean(0)
-
-    joints = {"neck": begins("neck01"), "head": begins("head")}
-    for s, side in (("L", "left"), ("R", "right")):
-        joints |= {side + "LowerArm": begins(f"lowerarm01.{s}"), side + "Hand": begins(f"wrist.{s}")}
-        for k, bs in FINGERS.items():
-            joints |= {side + b: begins(f"finger{k}-{i + 1}.{s}") for i, b in enumerate(bs)}
-            joints[f"{side} tip {k}"] = joint(f"joint-{s.lower()}-finger-{k}-4")
+            np.add.at(total, i := r[:, 0].astype(int), r[:, 1])
+            if name := goes_with(bone, parents):
+                np.add.at(of[name], i, r[:, 1])
+    of = {k: w / np.maximum(total, 1e-9) for k, w in of.items()}
 
     # The eyes' balls: a ball with a bulge before it.
     balls = []
@@ -183,10 +156,7 @@ def main(folder: Path) -> None:
     inner |= np.isin(np.arange(n), faces[out & nose & keep]) & (way[:, 1] > -.1)
 
     heads = is_skin & (of["head"] + of["neck"] > .02)
-    # A cap over the neck's lower end, so far down that a collar hides it.
-    hands = [is_skin & (sum(of[b] for b in names if b.startswith(side) and not b.endswith("UpperArm")) > .5) & (np.linalg.norm(p - joints[side + "Hand"], axis=1) < .24)
-             & ((p - joints[side + "Hand"]) @ S.unit(joints[side + "LowerArm"] - joints[side + "Hand"]) < .09) for side in ("left", "right")]
-    part = np.where(keep, 1, np.where(heads[faces].all(1) & ~deep[faces].any(1), 0, np.where(hands[0][faces].all(1), 2, np.where(hands[1][faces].all(1), 3, -1))))
+    part = np.where(keep, 1, np.where(heads[faces].all(1) & ~deep[faces].any(1), 0, -1))
     faces, uv, part = faces[part >= 0], vt[skin[..., 1]][part >= 0], part[part >= 0]
     used, faces = np.unique(faces, return_inverse=True)
     faces = faces.reshape(-1, 4)
@@ -203,23 +173,6 @@ def main(folder: Path) -> None:
     far = np.linalg.norm(ps[e[:, 0]] - ps[e[:, 1]], axis=1)
     edge = dijkstra(coo_matrix((np.r_[far, far], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (len(ps),) * 2).tocsr(), indices=rim, min_only=True)
     edge = np.where(np.isfinite(edge), edge, -1)
-
-    # Lips that touch: each point of the upper one with that of the lower one under it.
-    line = at[[78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308]]
-    a, v = line[:-1], np.diff(line, axis=0)
-    k = np.clip(((ps[:, None] - a) * v).sum(2) / (v * v).sum(1), 0, 1)
-    close = np.flatnonzero((np.linalg.norm(ps[:, None] - (a + k[..., None] * v), axis=2).min(1) < .012) & heads[used])
-    g = coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), (len(ps),) * 2)
-    g = (g + g.T).tocsr()[close][:, close]
-    steps = dijkstra(g, unweighted=True, limit=5)
-    looks = way[used][close]
-    pairs = []
-    for i, js in enumerate(cKDTree(ps[close]).query_ball_point(ps[close], .0018)):
-        js = [j for j in js if steps[i, j] > 4 and looks[i] @ looks[j] < -.2]
-        if js:
-            j = min(js, key=lambda j: np.linalg.norm(ps[close[i]] - ps[close[j]]))
-            pairs.append((close[i], close[j]) if ps[close[i], 2] + looks[j, 2] * 1e-9 > ps[close[j], 2] or looks[i, 2] < 0 else (close[j], close[i]))
-    pairs = np.unique(np.array(pairs), axis=0)
 
     shapes = {}
     for path in sorted((folder / "faceunits").glob("*.target")):
@@ -250,11 +203,9 @@ def main(folder: Path) -> None:
 
     out = {"points": ps.astype("f4"), "faces": faces.astype("u2"), "part": part.astype("u1"), "inner": inner[used], "lining": lining[used], "edge": edge.astype("f4"),
            "marks": new[corner].astype("i4"), "marks_share": share.astype("f4"), "rims": np.array([new[c] for c, _ in rims], "i4"), "rims_share": np.array([s for _, s in rims], "f4"),
-           "balls": balls.astype("f4"), "lips_meet": pairs.astype("u2"), "bones": np.array(names), "joints": np.array(list(joints)), "joints_at": np.array(list(joints.values()), "f4")}
+           "balls": balls.astype("f4")}
     u, i = np.unique(uv.reshape(-1, 2).round(5), axis=0, return_inverse=True)
     out["uv"], out["uv_of"] = u.astype("f4"), i.reshape(-1, 4).astype("u2")
-    order = np.argsort(-bones[used], 1)[:, :4]
-    out["bone_of"], out["bone_share"] = order.astype("u1"), np.take_along_axis(bones[used], order, 1).astype("f4")
     row = lambda k, d: {f"{k}.at": (at_ := np.flatnonzero(np.abs(d).max(1) > 4e-5)).astype("u2"), f"{k}.by": np.round(d[at_] * 1e5).astype("i2")}  # noqa: E731
     out["shapes"] = np.array(list(shapes))
     for k, d in shapes.items():
@@ -265,21 +216,11 @@ def main(folder: Path) -> None:
         for k, d in moves.items():
             out |= row(f"{name}/{k}", d)
 
-    def picture(path, size, box=None):
-        im = Image.open(folder / path).convert("RGB")
-        if box is not None:
-            im = im.crop([round(v * s) for v, s in zip(box, im.size * 2)])
-        return np.asarray(im.resize(size, Image.LANCZOS))
-
+    picture = lambda path, size: np.asarray(Image.open(folder / path).convert("RGB").resize(size, Image.LANCZOS))  # noqa: E731
     out["teeth/picture"], out["tongue/picture"] = picture("teeth.png", (512, 512)), picture("tongue01_diffuse.png", (128, 128))
-    for k, side in ((2, "left"), (3, "right")):  # the lines and nails of a hand, as how much lighter or darker than its mean each point is
-        its = uv[part == k].reshape(-1, 2)
-        box = np.r_[its.min(0), its.max(0)]
-        g = picture("young_lightskinned_female_diffuse.png", (512, 512), box).astype(float)
-        out[f"{side} hand/box"], out[f"{side} hand/picture"] = box.astype("f4"), np.clip(g / np.median(g, (0, 1)) * 128, 0, 255).astype("u1")
     at_ = Path(__file__).parents[1] / "src/palladion_materializer/recipes/person/person.npz"
     np.savez_compressed(at_, **out)
-    print(f"{at_}: {at_.stat().st_size / 1e6:.2f} MB; {len(ps)} points, faces by part {np.bincount(part)}, {len(pairs)} pairs of lips, {int(inner[used].sum())} inside, "
+    print(f"{at_}: {at_.stat().st_size / 1e6:.2f} MB; {len(ps)} points, faces by part {np.bincount(part)}, {int(inner[used].sum())} inside, "
           f"teeth {len(worn['teeth'][1])}, tongue {len(worn['tongue'][1])}, balls {balls.round(4).tolist()}")
 
 

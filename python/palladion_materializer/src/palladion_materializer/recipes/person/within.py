@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from ..clean import groups
-from ..rays import across, dot, unit
+from ..rays import Rays, across, dot, unit
 from . import detect, plain
 from .head import Head
 from .plain import IRIS, LIDS, SIDES
@@ -204,27 +204,35 @@ def mouth(face: plain.Face, head: Head, log) -> tuple[Surface, Surface]:
         shapes = {n: room(p + plain.moves(n, f"{name}/"), p, whole) - here for n in jaw}
         q, u = np.concatenate([quads[:, :3], quads[:, [0, 2, 3]]]), np.concatenate([uv[:, :3], uv[:, [0, 2, 3]]])
         out.append(Surface(here, q, u, {"colour": d[f"{name}/picture"]}, shapes={n: x for n, x in shapes.items() if np.abs(x).max() > 1e-6}).only(np.arange(len(q))))
-    # Nothing of it comes out through a lip or the chin, shut or open: it stands back as far as that asks.
+    # Nothing of it comes out through a lip, a cheek or the chin, shut, open or smiling: its arch is so narrow and stands so far back as that asks.
     skin = face.three[~face.inner[face.three].any(1) & (np.linalg.norm(head.at_rest[face.three].mean(1) - room.there(room.mouth[1]), axis=1) < .6 * head.marks.wide)]
+    wide, rows = head.marks.wide, np.linalg.norm(out[0].shapes["jawOpen"], axis=1)
+    lower, middle = rows > .3 * rows.max(), room.there(room.mouth[1])[0]
+    aside = np.abs(out[0].points[:, 0] - middle) / np.abs(out[0].points[:, 0] - middle).max()
+    posed = lambda at, shapes, pose: at + sum((k * shapes[n] for n, k in pose.items() if n in shapes), np.zeros_like(at))  # noqa: E731
 
-    def back(which: str | None) -> np.ndarray:
-        """How far each of the two must go back, their own for what goes with the jaw and what doesn't."""
-        x = head.at_rest + (0 if which is None else head.shapes[which])
-        near, n = Near(x, skin, unit(across(x, skin))), normals(x, skin)
-        teeth = out[0].points + (0 if which is None else out[0].shapes[which])
-        found = near(teeth)
-        at = near.at(n, found)
-        off = dot(teeth - near.at(x, found), at) + .012 * head.marks.wide
-        off = np.where(at[:, 1] < -.35, off / np.maximum(-at[:, 1], .5), 0)
-        lower = np.linalg.norm(out[0].shapes["jawOpen"], axis=1) > .3 * np.linalg.norm(out[0].shapes["jawOpen"], axis=1).max()
-        return np.array([max(float(np.percentile(off[k], 99.5)), 0.0) for k in (~lower, lower)]), lower
+    def told(pose: dict[str, float]):
+        x = posed(head.at_rest, head.shapes, pose)
+        rays, out_ = Rays(x, skin), unit(across(x, skin))[:, 1] < -.05
 
-    (up, low), lower = back(None)
-    by = min(max(up, low), .06 * head.marks.wide)
-    out = [replace(s, points=s.points + (0, by, 0)) for s in out]
-    (_, more), lower = back("jawOpen")
-    more = min(more, .06 * head.marks.wide)
+        def back(teeth: np.ndarray) -> np.ndarray:
+            """How far each point of them must go back to be behind the skin, with a little between."""
+            hit = rays.cast(teeth - (0, .012 * wide, 0), np.broadcast_to((0.0, 1.0, 0.0), teeth.shape))
+            return np.where((hit.face >= 0) & (hit.far < .10 * wide) & out_[hit.face], hit.far, 0)
+
+        return back
+
+    poses = [{}, {"jawOpen": 1.0}, {"jawOpen": .6, "mouthFunnel": .7}, {"jawOpen": .3, "mouthSmileLeft": 1.0, "mouthSmileRight": 1.0}]
+    asks, most = [told(p) for p in poses], lambda off, on: float(np.percentile(off[on], 99.5))
+    for narrow in np.arange(1, .79, -.04):
+        slim = lambda p: np.c_[middle + (p[:, 0] - middle) * narrow, p[:, 1:]]  # noqa: B023, E731
+        teeth = slim(out[0].points)
+        by = min(most(asks[0](teeth), aside < .6), .06 * wide)
+        if all(most(ask(posed(teeth, out[0].shapes, p) + (0, by, 0)), aside > .6) < .004 * wide for ask, p in zip(asks, poses)):
+            break
+    out = [replace(s, points=slim(s.points) + (0, by, 0)) for s in out]
+    more = min(most(asks[1](posed(out[0].points, out[0].shapes, poses[1])), lower & (aside < .6)), .025 * wide)
     out[0].shapes["jawOpen"] = out[0].shapes["jawOpen"] + np.outer(lower, (0, more, 0))
     out[1].shapes["jawOpen"] = out[1].shapes["jawOpen"] + (0, more, 0)
-    log(f"the teeth stand {by * 1000:.1f} mm further back than the plain ones, the lower ones {more * 1000:.1f} more in an open mouth (of a face {head.marks.wide * 1000:.0f} mm wide)")
+    log(f"the teeth stand {by / wide * 160:.1f} mm further back than the plain ones in an arch {narrow:.2f} as wide, the lower ones {more / wide * 160:.1f} more in an open mouth (on a face 16 cm wide)")
     return out[0], out[1]
