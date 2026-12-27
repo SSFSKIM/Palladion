@@ -15,18 +15,31 @@ uint tailGather(uint head, uint limit, int2 p) {
 // A fragment once: its samples, its depth at each, its id and its colour.
 void tailDepths(uint i, uint start) {
     const Seen f = seenAt(groupWords[i]);
-    const uint key = start + 8 * i;
+    const uint key = start + TAIL_KEY * i;
+#if TAIL_KEY == 7
+    const uint at = key;
+    groupWords[i] = (key + 1) | f.mask << 28;
+#else
+    const uint at = key + 1;
     tailKeys[key] = f.mask;
-    for (uint s = 0; s < 4; ++s) tailKeys[key + 1 + s] = asuint(sampleDepthAt(f.z, f.slope, s));
-    tailKeys[key + 5] = f.id, tailKeys[key + 6] = f.rg, tailKeys[key + 7] = f.ba;
     groupWords[i] = key + 1;
+#endif
+    for (uint s = 0; s < 4; ++s) tailKeys[at + s] = asuint(sampleDepthAt(f.z, f.slope, s));
+    tailKeys[at + 4] = f.id, tailKeys[at + 5] = f.rg, tailKeys[at + 6] = f.ba;
 }
 Frag tailFrag(uint n, uint s) {
+#if TAIL_KEY == 7
+    n = (n & 0xfffffff) - 1;
+#endif
     Frag f;
     f.z = asfloat(tailKeys[n + s]), f.id = tailKeys[n + 4], f.rg = tailKeys[n + 5], f.ba = tailKeys[n + 6];
     return f;
 }
+#if TAIL_KEY == 7
+uint tailMask(uint n) { return n >> 28; }
+#else
 uint tailMask(uint n) { return tailKeys[n - 1]; }
+#endif
 #else
 // Gather into the one permutation that the four sorts reuse.
 uint tailGather(uint head, uint limit) {
