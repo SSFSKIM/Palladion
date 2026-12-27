@@ -134,7 +134,7 @@ uint thingIn(Corner i, float code) { return drawOf(code); }
 bool shows(Corner i, bool front) {
     if (left(i, front)) return false;
     const float code = codeOf(i);
-    if (g.under == 1u && g.nearest.Load(int3(int2(i.pos.xy), 0)).y == code) return false;
+    if (g.under == 1u && abs(g.nearest.Load(int3(int2(i.pos.xy), 0)).y) == code) return false;
     return !(g.under == 2u && g.given.Load(int3(int2(i.pos.xy), 0)).y == thingIn(i, code) + 1u);
 }
 [shader("fragment")]
