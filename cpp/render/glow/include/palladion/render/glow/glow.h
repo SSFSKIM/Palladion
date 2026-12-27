@@ -53,7 +53,7 @@ struct Layout {
   std::uint64_t bytes = 0;
 };
 inline constexpr std::uint32_t kMapAcross = kWays + 2;  // with a border as the octahedron folds
-inline constexpr std::uint64_t kMapBytes = kMapAcross * kMapAcross * 10;
+inline constexpr std::uint64_t kMapBytes = kMapAcross * kMapAcross * 14;
 Layout layout_of(const cells::Room&);
 
 /// A frame's glowing draws, as the node reads them.

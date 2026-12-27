@@ -53,7 +53,7 @@ static_assert(sizeof(MapsPush) == layout::maps::p::size && offsetof(MapsPush, sc
 struct Packed {
   Bytes cells, walk;
 };
-constexpr Bytes kMapRow = 20;
+constexpr Bytes kMapRow = 32;
 
 enum Slot : U { Work, Args, Frame, Rows, Shines };
 enum Kernel : U { Try, Choose, Starts, Cut, Sorted, Pack, MapArgs, Send, RunParts, Run, Texels };
@@ -79,7 +79,7 @@ Scratch scratch_of(const Shining& g) {
   s.pieces = take(Bytes(g.room.items) * sizeof(abi::Piece));
   s.tried = take(4ull * (kSizes + 1) * ((g.triangles + kTriangles - 1) / kTriangles)), s.starts = take(4ull * g.triangles + 8);
   s.rows = take(kMapRow * kDirections * g.room.cells), s.parts = take(kMapRow * kDirections * ((g.room.cells + kRun - 1) / kRun));
-  s.sums = take(kMapRow * kDirections * (g.room.cells + 1ull));
+  s.sums = take(kMapRow * kDirections * g.room.cells);
   return s;
 }
 

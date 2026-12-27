@@ -73,7 +73,7 @@ struct Fixture {
   explicit Fixture(gpu::Device& d, U steps = 1) : w(d, nullptr, steps) {
     w.also = [this](Registry& r) { register_glow(r), register_back(r, bytes); };
     w.back = [this](U, std::span<const std::byte> b) { back.assign(b.begin(), b.end()); };
-    w.change = [](InstanceContext& c) { c.time_each_pass = tk::executor() != "lavapipe"; };  // whose clock doesn't tell every pass
+    w.change = [](InstanceContext& c) { c.time_each_pass = false; };  // more passes than a list has times for
   }
   void frame(const std::shared_ptr<const scene::FrameDescription>& d, const std::function<void(Shining&)>& change = {}) {
     back.clear();
@@ -243,7 +243,8 @@ void expect_as_the_oracle(const Fixture& f, const std::vector<std::array<V, 3>>&
       const U texel = (d / kWays + 1) * kMapAcross + d % kWays + 1;
       const abi::Cell& s = lit[g.room.cells + c];
       const double by = testing::weight_of({s.light[0], s.light[1], s.light[2]});
-      const double sent = testing::weight_of({half(map[4 * texel]), half(map[4 * texel + 1]), half(map[4 * texel + 2])}) * by;
+      // Less than nothing: where between two directions the light ends (maps.slang).
+      const double sent = std::max(testing::weight_of({half(map[4 * texel]), half(map[4 * texel + 1]), half(map[4 * texel + 2])}), 0.f) * by;
       EXPECT_NEAR(sent, sum_of(c, c + 1), 2e-3 * by + 2e-6 * mine[d]);
       hidden[0] += half(map[4 * texel + 3]) * by;
     }

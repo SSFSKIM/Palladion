@@ -92,24 +92,29 @@ float3 midOf(Walk k) { return float3(k.mid[0], k.mid[1], k.mid[2]) - g.view->shi
 
 // What a map says it sends one way: light over the cell's weight, and what more of it reaches a place before the part that hides
 // it. A mean of four directions falls short of one, which is made good.
-float4 mapAt(uint map, float3 to, float far) {
+float4 mapAt(uint map, float3 to, float far, out float3 from) {  // `from`: of the light, in the cell's box, -1 to 1
     const float2 u = octaOf(to) * float(kWays) + .5;
     const uint2 at = min(uint2(u), kWays);
     const float2 f = u - float2(at);
     const float w[4] = { (1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y };
     static const uint kAcross = kWays + 2, kTexels = kAcross * kAcross;
-    uint* m = g.view->maps + map * (kTexels * 2 + kTexels / 2);
+    uint* m = g.view->maps + map * (kTexels * 3 + kTexels / 2);
     float* d = g.view->dots + 6 * (at.y * (kWays + 1) + at.x);
     float4 s = 0;
-    float off = 0;
+    float off = 0, by = 0;
+    from = 0;
     const float all = w[0] * w[0] + w[1] * w[1] + w[2] * w[2] + w[3] * w[3] + 2 * (w[0] * (w[1] * d[0] + w[2] * d[1] + w[3] * d[2]) + w[1] * (w[2] * d[3] + w[3] * d[4]) + w[2] * w[3] * d[5]);
     for (uint k = 0; k < 4; ++k) {
         const uint t = (at.y + (k >> 1)) * kAcross + at.x + (k & 1);
-        s += w[k] * float4(wholes(m[2 * t]), wholes(m[2 * t + 1]));
+        const float4 one = float4(wholes(m[2 * t]), wholes(m[2 * t + 1]));
+        const uint place = m[2 * kTexels + kTexels / 2 + t];
+        s += w[k] * one;
+        from += w[k] * abs(grey(one.rgb)) * (float3(place & 1023, place >> 10 & 1023, place >> 20 & 1023) - 511.5), by += w[k] * abs(grey(one.rgb));
         off += w[k] * wholes(m[2 * kTexels + t / 2])[t & 1];
     }
+    from *= 1 / max(by * 511.5, 1e-20);
     const float up = 1 / sqrt(max(all, .25));
-    const float3 o = s.rgb * up;
+    const float3 o = max(s.rgb, 0) * up;
     const float have = grey(o);
     if (s.w <= 0) return float4(o, have);
     const float t = saturate(1.5 - far * s.w / max(off, 1e-20) * 1.5), more = s.w * up * t * t * (3 - 2 * t);
@@ -146,22 +151,31 @@ struct Part { float3 m; float c, out, close, far; float3 to; };
 // What one cell gives a place with nothing else in the way.
 Part part(uint number, Lit k, float3 at, float3 n) {
     Part o = {};
-    const float3 d = midOf(k) - at;
-    const float d2 = max(dot(d, d), 1e-12), dist = sqrt(d2), size = k.size;
+    const float size = k.size;
+    const Box b = boxOf(k.box, size);
+    const bool mapped = !isLeaf(number);
+    // A pair's own map lies behind the cells'.
+    const uint map = isPair(number) ? g.view->room + number : k.map;
+    float3 d = midOf(k) - at;
+    if (dot(d + b.off, n) + dot(abs(n), b.half_) <= 0) return o;
+    if (mapped) {
+        // What a body sends one way comes from some place in the cell, not from its middle: of what stands in a mould from the edge that is open.
+        const float far = length(d);
+        float3 from;
+        mapAt(map, -d / max(far, 1e-9), far, from);
+        d += (b.off + from * b.half_) * (1 - nearOf(number, k.map, far));
+    }
+    const float d2 = max(dot(d, d), 1e-12), dist = sqrt(d2);
     const float3 to = d / dist;
     o.to = to, o.far = dist, o.out = 1;
-    const Box b = boxOf(k.box, size);
-    const float h = dot(d, n), c = h + dot(b.off, n), r = dot(abs(n), b.half_);
-    if (c + r <= 0) return o;
+    const float h = dot(d, n), c = dot(midOf(k) - at + b.off, n), r = dot(abs(n), b.half_);
     const float faces = facesOf(k, to);
     if (faces <= 1e-6) return o;
-    const bool mapped = !isLeaf(number);
     const float3 gives = lightOf(k);
     const float w = grey(gives);
     o.close = nearOf(number, k.map, dist);
-    // A pair's own map lies behind the cells'.
-    const uint map = isPair(number) ? g.view->room + number : k.map;
-    float4 sent = mapAt(map, -to, dist);
+    float3 unused;
+    float4 sent = mapAt(map, -to, dist, unused);
     float3 all = gives * faces;
     if (mapped) {
         sent *= w;
