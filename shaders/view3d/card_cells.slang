@@ -2,6 +2,7 @@
 #pragma once
 float inverse(float v) { return 1.0 / v; }
 #define LAYER_READ_ALONE
+#define LAYER_CELLS_PLAIN  // which a card's own picture has
 #include "coverage2d_layer.slang"
 
 float cardDecode1(float x) { return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }

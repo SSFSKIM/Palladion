@@ -7,14 +7,17 @@ uint2 layerBetween(uint from, uint to, uint at) {
     const uint w = (at * 273u + 32u) >> 6;
     return (((64u - w) * layerPairs(from) + w * layerPairs(to) + 0x00200020u) >> 6) & 0x00FF00FFu;
 }
-// Of one that is fine, whose cells begin at `cells`; `col` and `row` count from the first of the border.
+// Of one that is fine (LAYER_FULL with LAYER_CELLS_PLAIN alone), whose cells begin at `cells`; `col` and `row` count from the first of the border.
 uint2 layerCellPairs(uint word, uint* cells, uint col, uint row) {
+#ifdef LAYER_CELLS_PLAIN
     if ((word & 7u) == uint(LAYER_FULL)) return layerPairs(cells[row * uint(LAYER_PITCH) + col]);
+#endif
     const uint4 block = ((uint4*)cells)[(row >> 2) * uint(LAYER_BLOCKS) + (col >> 2)];
     const uint k = 4u * (row & 3u) + (col & 3u);
-    if (block.x < block.y) return layerPairs(cells[block.y + k]);
-    const uint at = ((k < 8u ? block.z : block.w) >> (4u * (k & 7u))) & 15u;
-    return layerBetween(block.x, block.y, at);
+    // No branch: a pixel's 48 cells each with some took the driver minutes to compile.
+    const bool own = block.x < block.y;
+    const uint cell = cells[own ? block.y + k : 0u], at = ((k < 8u ? block.z : block.w) >> (4u * (k & 7u))) & 15u;
+    return select(own, layerPairs(cell), layerBetween(block.x, block.y, at));
 }
 uint layerCell(uint word, uint* cells, uint col, uint row) {
     const uint2 two = layerCellPairs(word, cells, col, row);

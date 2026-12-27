@@ -5,6 +5,7 @@
 #include "../coverage2d/coverage2d_arith.slang"
 float inverse(float v) { return 1.0f / v; }
 #define LAYER_READ_ALONE 1
+#define LAYER_CELLS_PLAIN 1  // its sheets are pictures of engine.cards2d
 #include "../coverage2d/coverage2d_layer.slang"
 #include "../coverage2d/coverage2d_light.slang"
 #include "../tier1/half16.slang"
