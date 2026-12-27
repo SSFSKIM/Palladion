@@ -453,5 +453,41 @@ TEST(PlaneDraw, LitStrokesAreThoseOfThePlaceThatIsSeen) {
     }
   }
 }
+
+// The shadow of what lies flat over a drawing, finer than a pixel spans of the plane, is averaged over that: a fence of thin bars under a
+// lamp far away, under one near by, and with an end to its shadow, over what is itself in relief.
+TEST(PlaneDraw, AFinePicturesShadowIsAveragedOverAPixel) {
+  using Shape = scene::FormPiece::Shape;
+  scene::PictureContent bars;
+  for (int k = -30; k < 30; ++k) {
+    auto d = fill({0, 1, 1, 1}, {{3.f * k, -90}, {3.f * k + 1.3f, -90}, {3.f * k + 1.3f, 90}, {3.f * k, 90}});
+    d.color = {0, 0, 0, 1}, bars.draws.push_back(d);
+  }
+  const auto soft = scene::make_soft_picture(scene::make_picture_content(std::move(bars.draws)), {.05, .05}, schema::Interpolation::Encoded, true).picture;
+  for (uint32_t variant = 0; variant < 4; ++variant) {
+    scene::FormUse f;
+    f.form = scene::make_form(0, {{.shape = Shape::Swell, .from = {10, 5, 3, 60}, .to = {10, 5, 3, 60}}}), f.base = {0, 0, 0, 1};
+    scene::FormLight sun;
+    sun.stops = scene::make_stop_list({{0, {1, 1, 1, 1}}, {1, {1, 1, 1, 1}}}, schema::Interpolation::Encoded, false);
+    sun.far = variant != 1, sun.lamp = sun.far ? std::array{.3, .2, .93} : std::array{20., 30., 160.}, sun.softness = 1, sun.shadowed = 1;
+    f.lights = {sun};
+    auto by = std::make_shared<scene::PictureUse>();
+    by->soft = soft, by->tinted = true, by->place = {.96, .28, -.28, .96, 0, 0};
+    scene::FormCaster fence;
+    fence.picture = std::move(by), fence.rise = 5, fence.lies = variant == 3, fence.far = variant >= 2 ? 4 : 0;
+    f.casters = {fence};
+    auto d = fill({0, 1, 1, 1}, {{-900, -900}, {900, -900}, {900, 900}, {-900, 900}});
+    d.color = {0, 0, 0, 1}, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
+    Leaning is(std::array{d});
+    double level = 0;
+    for (const double pitch : {0., .8, 1.15}) {
+      double far = 0;
+      const double rms = is.off(pitch, "fence-" + std::to_string(variant), far);
+      if (pitch == 0) level = rms;
+      std::printf("[fence] %u at %.2f: %.3f of 255 rms, %.1f %% off by more than 6\n", variant, pitch, rms, 100 * far);
+      EXPECT_LT(rms, 1.3 * level + 2) << variant << " at " << pitch;
+    }
+  }
+}
 }  // namespace
 }  // namespace palladion::render::coverage2d
