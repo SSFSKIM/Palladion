@@ -683,8 +683,8 @@ std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& sce
   }
   std::map<std::uint32_t, std::size_t> sharing;  // how many are calls of one code
   for (const auto& [k, _] : roots) ++sharing[plan->shaders[k].fixed.shader];
-  std::vector<std::vector<Root::Met>> each;
-  for (const auto& [k, r] : roots) each.push_back(spread(*plan, k, r, std::max<std::size_t>(kMostMoments / sharing[plan->shaders[k].fixed.shader], 3)));
+  std::vector<std::pair<std::uint32_t, std::vector<Root::Met>>> each;  // by their place in the plan
+  for (const auto& [k, r] : roots) each.emplace_back(k, spread(*plan, k, r, std::max<std::size_t>(kMostMoments / sharing[plan->shaders[k].fixed.shader], 3)));
   std::map<Hash, std::size_t> had;  // in `out`
   const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> MetCall& {
     if (const auto at = had.find(c->hash); at != had.end()) return out[at->second];
@@ -694,10 +694,12 @@ std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& sce
     return out.emplace_back(c);
   };
   for (std::size_t n = 0; n < kMostMoments; ++n)  // the first of each, then the second
-    for (const auto& calls : each)
+    for (const auto& [k, calls] : each)
       if (n < calls.size()) {
-        auto& from = keep(keep, calls[n].call).from;
-        from.insert(from.end(), calls[n].from.begin(), calls[n].from.end());
+        MetCall& met = keep(keep, calls[n].call);
+        met.from.insert(met.from.end(), calls[n].from.begin(), calls[n].from.end());
+        const std::uint32_t node = plan->shaders[k].node;
+        if (const auto to = std::ranges::lower_bound(met.rows, node); plan->shaders[k].making && (to == met.rows.end() || *to != node)) met.rows.insert(to, node);
       }
   return out;
 }

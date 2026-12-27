@@ -1,6 +1,7 @@
 #include "shader_stage.h"
 
 #include <algorithm>
+#include <iterator>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -542,7 +543,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
   };
   // What each maker of rows reads and gives where it stands in the scene, by its row in Baked.shaders: a kind of type may have several.
   struct Stand {
-    std::vector<std::uint32_t> counts;  // ShaderCall::point_counts
+    std::uint32_t node;
     std::unique_ptr<W::CheckStandT> is;
   };
   std::map<std::uint32_t, std::vector<Stand>> stands;
@@ -607,12 +608,13 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       const S::Shader* s = comp.nodes()->Get(node)->kind_as_Shader();
       if (!s || s->point() != S::ShaderPoint::DataRow || eval::baked_shader(pkg, node) != std::int64_t(row)) continue;
       Stand& stand = to->second.emplace_back();
+      stand.node = node;
       stand.is = std::make_unique<W::CheckStandT>();
       if (b.fields())
         for (const S::ShaderField* f : *b.fields())
           if (f->type() == S::ShaderFieldType::Points)
             for (const S::ShaderPoints* p : *s->points())
-              if (p->field()->string_view() == f->name()->string_view()) stand.is->points.push_back(points_of(p->surface(), s->frame())), stand.counts.push_back(stand.is->points.back()->count);
+              if (p->field()->string_view() == f->name()->string_view()) stand.is->points.push_back(points_of(p->surface(), s->frame()));
       for (std::uint32_t o = 0; o < b.outputs()->size(); ++o) stand.is->bounds.push_back(std::make_unique<W::CheckBoundsT>());
       for (const S::Node* n : *comp.nodes()) {
         const S::Table* t = n->kind_as_Table();
@@ -628,7 +630,6 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     return to->second;
   };
   // The question of one call; what others give the same shader joins it.
-  std::size_t turns = 0;
   const auto question = [&](auto&& self, const scene::ShaderCall& c, Tables& tables) -> std::unique_ptr<W::CheckT> {
     auto q = std::make_unique<W::CheckT>();
     const Source* x = source_of(*container, c);
@@ -685,14 +686,6 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     given.words = scene::params_words(row_of(c), c);
     if (c.point == S::ShaderPoint::Matter) given.inside = taken_out(given.words, code);
     given.reach = scene::reach_pixels(c, q->height, frame_height);
-    if (c.point == S::ShaderPoint::DataRow) {
-      // Of several that have as many points each, which one a call is of doesn't show: they take turns.
-      const auto& all = stands_of(c.shader);
-      std::vector<std::uint32_t> such;
-      for (std::uint32_t k = 0; k < all.size(); ++k)
-        if (all[k].counts == c.point_counts) such.push_back(k);
-      if (!such.empty()) given.stand = such[turns++ % such.size()];
-    }
     return q;
   };
   struct Asked {
@@ -710,12 +703,19 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     auto& [source, whole, tables] = questions[{c->shader, c->width, c->height, c->format}];
     auto q = question(question, *c, tables);
     if (c->point == S::ShaderPoint::Matter) q->scene[0]->places = places_of(n);
+    if (c->point == S::ShaderPoint::DataRow) {  // once for each of the nodes that make it, whose tables and meshes may be others
+      const auto& all = stands_of(c->shader);
+      const std::unique_ptr<W::CheckValuesT> one = std::move(q->scene[0]);
+      q->scene.clear();
+      for (std::uint32_t k = 0; k < all.size(); ++k)
+        if (std::ranges::binary_search((*calls)[n].rows, all[k].node)) q->scene.push_back(std::make_unique<W::CheckValuesT>(*one)), q->scene.back()->stand = k;
+    }
     if (!whole) {
       whole = std::make_shared<W::RequestT>();
       source = std::size_t(source_of(*container, *c) - sources_.data());
       whole->check = std::move(q);
     } else {
-      whole->check->scene.push_back(std::move(q->scene[0]));
+      std::ranges::move(q->scene, std::back_inserter(whole->check->scene));
     }
   }
   for (auto& [_, q] : questions) q.whole->check->tables = std::move(q.tables.all);
