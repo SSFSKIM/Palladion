@@ -3,3 +3,6 @@
 pld_library(pld_render_pictures SOURCES src/pictures.cpp PUBLIC_DEPS pld_loop_residency pld_gpu pld_ir DEPS Threads::Threads)
 
 pld_test(pld_render_pictures_test SOURCES tests/pictures_test.cpp DEPS pld_render_pictures)
+
+# A picture that the frame's own graph makes, with its smaller copies (map.h): engine.map.
+pld_library(pld_render_map SOURCES src/map.cpp PUBLIC_DEPS pld_graph pld_gpu DEPS pld_pictures_map_shaders pld_render_context pld_motion_composite)
