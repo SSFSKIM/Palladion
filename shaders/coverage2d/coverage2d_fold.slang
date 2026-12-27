@@ -387,7 +387,9 @@ groupshared uint sHave[DRAW_WORDS], sBelow[DRAW_WORDS], sCount[LANES];
 void foldAny(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   if (refused(lid)) return;
   constants();
-  uint* deep = gDraws+cU(C_DEEP)+G2_DEEP_WORDS*group.x;
+  const uint which = placed(group.x);
+  if (which >= cU(C_DEEPS)) return;
+  uint* deep = gDraws+cU(C_DEEP)+G2_DEEP_WORDS*which;
   const uint tile = deep[0], word = at(R_TCNT,1u,tile,0u), taken = gWork[word], n = taken&0xffffu, first = gWork[at(R_TOFF,1u,tile,0u)];
   if ((taken&G2_FLAT) != 0u) return;
   const uint words = (cU(C_ND)+31u)/32u, each = DRAW_WORDS/LANES;
@@ -475,7 +477,7 @@ void foldDeep(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   constants();
   if (lid == 0u) sDeep = 0u;
   GroupMemoryBarrierWithGroupSync();
-  const uint first = LOOKED*group.x;
+  const uint first = LOOKED*placed(group.x);
   if (lid < LOOKED && first+lid < cU(C_TX)*cU(C_TY) && (gWork[at(R_TCNT,1u,first+lid,0u)]&G2_DEEP) != 0u) InterlockedOr(sDeep,1u<<lid);
   GroupMemoryBarrierWithGroupSync();
   for (uint left=sDeep; left!=0u; left&=left-1u) {
@@ -488,10 +490,11 @@ void foldDeep(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 [shader("compute")]
 [numthreads(LANES,1,1)]
 void foldTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  if (group.x == 0u && lid < V_FIRST) g.cover[lid] = lid < 3u*V_ARGS && lid%3u != 0u ? 1u : 0u;  // the composite's dispatches, before any has a tile
+  const uint tile = placed(group.x);
+  if (tile == 0u && lid < V_FIRST) g.cover[lid] = lid < 3u*V_ARGS && lid%3u != 0u ? 1u : 0u;  // the composite's dispatches, before any has a tile
   if (refused(lid)) return;
   constants();
-  fold_tile(group.x,lid);
+  if (tile < cU(C_TX)*cU(C_TY)) fold_tile(tile,lid);
 }
 #endif
 #endif

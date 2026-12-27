@@ -22,6 +22,7 @@
 #include "palladion/ir/light.h"
 #include "palladion/ir/schema.h"
 #include "palladion/eval/time.h"
+#include "palladion/eval/watch.h"
 
 namespace palladion::eval {
 
@@ -51,11 +52,12 @@ struct SentLight {
   /// Of each of those, by way (ir::kSentWay), then colour: what comes from about there, for who mirrors it. Empty: it is not known.
   using From = std::array<std::array<float, 3>, ir::kSentWays>;
   std::vector<From> from;
-  /// Stretches in which nothing that the numbers follow moves, the first and the last frame of each, ascending: there they keep
-  /// still, so that frames which are alike are alike in this light, too.
-  std::vector<std::array<std::int64_t, 2>> rests;
+  /// Of all that moves from a moment to the next, how much has by the start of each frame from the first moment on, 0 to 1: where
+  /// nothing moves the numbers keep still, and what moves at once takes them along at once.
+  std::vector<float> gone;
+  std::vector<std::int64_t> jumps;  // the scene's (watch.h)
 
-  /// The moments between which a time lies, and how far on it is from the first to the next: by the time in which something moves.
+  /// The moments between which a time lies, and how far on it is from the first to the next: by how much has moved.
   struct Between {
     std::size_t one = 0, next = 0;
     double share = 0;
@@ -71,6 +73,7 @@ class KeptSentLight;  // sent_light_kept.h
 struct SentLightOptions {
   KeptSentLight* kept = nullptr;  // asked first, and told: the result is the same one
   unsigned threads = 0;
+  const SceneWatch* watch = nullptr;  // of the package, where it is there already
   const ir::Blobs* blobs = nullptr;  // where the points of a SampledMesh are; without them, or where one is missing, such a body is left out
   std::uint32_t most_places = 64;
   std::uint32_t most_moments = 24;

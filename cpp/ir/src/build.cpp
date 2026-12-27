@@ -13,6 +13,7 @@
 #include "palladion/eval/names.h"
 #include "palladion/eval/outline_capture.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/eval/watch.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
@@ -139,7 +140,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
                    count(baked->outlines()) || count(baked->trails()) || count(baked->color_ranges()) ||
-                   count(baked->shaders()) || baked->shader_build() || baked->sent_light()))) {
+                   count(baked->shaders()) || baked->shader_build() || baked->sent_light() || baked->jumps()))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -633,9 +634,11 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   return eval::check_lamps(so_far->container, diagnostics);
 }
 
-/// What the surfaces send on of the scene's light (sent_light.h), on the package with every other bake: writes `baked.sent_light`.
-bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, const Blobs* blobs, eval::KeptSentLight* kept) {
-  if (!eval::wants_sent_light(build.view())) {
+/// How a 3D scene goes from frame to frame (watch.h), on the package with every other bake: writes `baked.jumps`. And what its surfaces
+/// send on of its light (sent_light.h): writes `baked.sent_light`.
+bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, const Blobs* blobs, eval::KeptSentLight* kept) {
+  const bool measured = eval::wants_sent_light(build.view());
+  if (!measured) {
     if (const auto i = eval::glow_that_lights_nothing(build.view())) {
       const schema::Node& n = *build.view().composition()->nodes()->Get(*i);
       Diagnostic& diag = diagnostics.add(code("GLOW_LIGHTS_NOTHING"), "node " + std::to_string(*i) + (n.key() && n.key()->size() ? " \"" + n.key()->str() + "\"" : "") +
@@ -646,20 +649,25 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
         diag.line = p->line();
       }
     }
-    return true;
   }
+  bool camera = false, surface = false;
+  for (const schema::Node* n : *build.view().composition()->nodes()) camera = camera || n->kind_type() == schema::NodeKind::Camera, surface = surface || n->kind_type() == schema::NodeKind::Surface;
+  if (!measured && !(camera && surface)) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = kept, .threads = threads, .blobs = blobs});
+  const eval::SceneWatch watch = eval::watch_scene(*package, threads);
+  if (!watch.jumps.empty()) baked(build).jumps = watch.jumps;
+  if (!measured) return true;
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = kept, .threads = threads, .watch = &watch, .blobs = blobs});
   if (!sent) return false;
   if (sent->places.empty()) return true;
   auto out = std::make_unique<schema::SentLightT>();
   for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));
   out->reaches = sent->reaches, out->near = sent->near, out->frames = sent->frames;
-  for (const auto& r : sent->rests) out->rests.insert(out->rests.end(), r.begin(), r.end());
+  out->gone = sent->gone;
   for (const eval::SentLight::Light& l : sent->lights) out->lights.push_back(schema::SentLightKey(schema::SentLightOf(l.of), l.node));
   schema::ColumnDataT numbers;
   numbers.singles.resize(3 * eval::SentLight::kNumbers * sent->numbers.size());
@@ -702,7 +710,7 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!names_bakes(build, diagnostics, threads)) return false;
   if (!color_ranges(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
-  if (!sent_light(build, diagnostics, threads, blobs, kept_light)) return false;
+  if (!frames_and_light(build, diagnostics, threads, blobs, kept_light)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.
