@@ -7,10 +7,10 @@ uint4 told(uint i, uint row) { return sTold[kItemRows * i + row]; }
 uint summed(uint i, uint word) { return sAdds[kSummed * i + word]; }
 void sums(uint i, uint word, uint v) { InterlockedAdd(sAdds[kSummed * i + word], v); }  // whole numbers: the same in any order
 
-// What a lane keeps of each of a pixel's things as one of its looks: how much it covers there, how near it is, and at last what
-// it has of its own; where the cover grows, halves; its light, halves; and what of it those before it leave. Not in a struct,
+// What a lane keeps of each of a pixel's things as one of its looks: how much it covers there, how near it is, what it has of
+// its own; where the cover grows, halves; its light, halves; and what of it those before it leave. Not in a struct,
 // which a compiler copies into each method and back.
-static float tCovers[kMost], tNear[kMost];
+static float tCovers[kMost], tNear[kMost], tOwn[kMost];
 static uint tEdge[kMost], tLeft[kMost];
 static uint2 tLit[kMost];
 
@@ -18,6 +18,7 @@ static uint2 tLit[kMost];
 struct AtLook {
     uint many;
     PixelLook look;
+    bool wide;     // a lens or the shutter spreads them, and not the pixel alone
     uint2 orders;  // four bits each: its things from the front
     uint order(uint at) { return (orders[at >> 3u] >> (4u * (at & 7u))) & 15u; }
     [mutating] void place(uint at, uint i) {
@@ -59,6 +60,28 @@ struct AtLook {
         grows = float2(lerp(across.x, across.y, f.y), down.y - down.x);
         return lerp(down.x, down.y, f.y);
     }
+    // What a pixel covers that holds an edge, at `to` from its middle: how much it covers and how much those beside it do say
+    // where in it the edge lies, taken as straight, and a look sees of that the small square about it. Between the pixels'
+    // means, as a picture is read elsewhere, the same edge would lie over two pixels: a wall that ends on a floor would reach
+    // under it there, and lose what the floor hides of that.
+    static float edgeAt(float all, float4 beside, float2 to, out float2 grows) {
+        const float low = min(all, min(min(beside.x, beside.y), min(beside.z, beside.w))), high = max(all, max(max(beside.x, beside.y), max(beside.z, beside.w)));
+        grows = 0.5f * float2(beside.y - beside.x, beside.w - beside.z);
+        const float sum = abs(grows.x) + abs(grows.y);
+        if (!(high - low > 1e-3f) || !(sum > 1e-4f)) return all;
+        const float2 n = grows * (1.0f / sum);  // over the pixel dot(to, n) goes from -1/2 to 1/2
+        const float less = min(abs(n.x), abs(n.y)), more = 1.0f - less, share = (all - low) / (high - low), corner = 0.5f * less / more;
+        const float deep = share < corner ? sqrt(2.0f * less * more * share) : share > 1.0f - corner ? 1.0f - sqrt(2.0f * less * more * (1.0f - share)) : share * more + 0.5f * less;
+        return low + (high - low) * saturate(0.5f + 4.0f * (dot(to, n) - 0.5f + deep));
+    }
+    // How much of a plane's own cell it covers.
+    static float coverOf(uint4 row, int2 one) {
+        const int2 size = int2(int(row.z & 0xFFFFu), int(row.z >> 16u));
+        if (any(one < 0) || any(one >= size)) return 0.0f;
+        uint2* cells = (uint2*)((uint64_t(row.y & 0xFFFFFFu) << 32u) | uint64_t(row.x));
+        const uint cell = uint(one.y) * uint(size.x) + uint(one.x);
+        return row.w != 0u ? (1.0f / 3.0f) * dot(halves4(cells[row.w + cell]).xyz, float3(1.0f)) : halves4(cells[cell]).w;
+    }
     // Tells what one covers here, and where that grows.
     static void tells(uint i, float v, float2 grows) {
         // An edge covers all or nothing within a cell or two; what is half clear changes slowly.
@@ -83,6 +106,12 @@ struct AtLook {
                 if (is.x != kNone || is.z == 0u) continue;
                 // From the pixel's middle towards its neighbours', as between a plane's cells.
                 const float4 beside = asfloat(told(i, 3u));
+                if (!wide) {
+                    float2 grows;
+                    tCovers[i] = edgeAt(all, beside, to, grows);
+                    tells(i, tCovers[i], grows);
+                    continue;
+                }
                 const float2 there = float2(to.x < 0.0f ? beside.x : beside.y, to.y < 0.0f ? beside.z : beside.w);
                 tCovers[i] = saturate(all + abs(to.x) * (there.x - all) + abs(to.y) * (there.y - all));
                 tells(i, tCovers[i], 0.5f * float2(beside.y - beside.x, beside.w - beside.z));
@@ -98,9 +127,28 @@ struct AtLook {
             const float2 from = float2(float(int(corner << 16) >> 16), float(int(corner) >> 16));
             float2 grows;
             float3 light;
+            if (edge && !wide) {  // by the pixel's own cells
+                const int2 one = -int2(from);
+                const float4 beside = float4(coverOf(is, one - int2(1, 0)), coverOf(is, one + int2(1, 0)), coverOf(is, one - int2(0, 1)), coverOf(is, one + int2(0, 1)));
+                tCovers[i] = edgeAt(all, beside, to, grows);
+                shines(i, lightOf(i) * (tCovers[i] / all));
+                tells(i, tCovers[i], grows);
+                continue;
+            }
             const float v = between(is, (p - off - from + 0.5f) * (1.0f / float(1u << (is.y >> 24u))) - 0.5f, grows, light);
             shines(i, light);
             if (edge) tCovers[i] = v, tells(i, v, grows);
+        }
+        // A blurred layer through which a plane goes: in what part of the look that is before it.
+        for (uint i = 0u; i < many; ++i) {
+            const uint4 is = told(i, 2u);
+            if (!layer(i) || is.x == kNone) continue;
+            float2 toward;
+            const float part = before(is.x, i, toward);
+            const float2 side = unpackHalf2(is.y);
+            tCovers[i] = part;
+            if (part > 0.0f && part < 1.0f) tEdge[i] = packHalf2((side.y - side.x) * toward.x, (side.y - side.x) * toward.y);
+            sums(i, 0u, two(part, 0.0f));
         }
     }
     // So many looks are a few hundredths off of what all rays would find covered, which would stand as bars in a wide soft edge over
@@ -120,8 +168,10 @@ struct AtLook {
             const float all = whole(i), v = tCovers[i];
             const float3 light = lightOf(i);
             if (stands && is.x != kNone) {
+                // So that all looks together have what it covers, however many of them lie on either side.
                 const float2 side = unpackHalf2(is.y);
-                tCovers[i] = tNear[is.x] > tNear[i] ? side.y : side.x;
+                const float part = twoOf(summed(i, 0u)).x / looks;
+                tCovers[i] = min(lerp(side.x, side.y, tCovers[i]) * (all / max(lerp(side.x, side.y, part), 1e-4f)), 1.0f);
             } else if (all >= 0.9995f) tCovers[i] = 1.0f;
             else if (all > 0.0f && !(stands && is.z == 0u)) {
                 const float2 found = twoOf(summed(i, 0u));
@@ -150,12 +200,38 @@ struct AtLook {
         if (a.z == b.z) return x > y;
         return tNear[i] != tNear[j] ? tNear[i] > tNear[j] : a.z > b.z;
     }
+    // In what part of a look j lies before i. Two that go through one another do so along a line, and a look stands for a small
+    // square of the pixel about it, for as much of the lens and for a while: so near that line it sees some of each. With one or
+    // the other alone the line would be known to a sixteenth of the pixel, where nothing is blurred that could hide it.
+    float before(uint j, uint i, out float2 grows) {
+        grows = float2(0.0f);
+        const uint4 a = told(j, 0u), b = told(i, 0u);
+        const bool la = (a.x & kLayer) != 0u, lb = (b.x & kLayer) != 0u;
+        const uint x = a.x & 0xFFFFu, y = b.x & 0xFFFFu;
+        if (la && lb) return x > y ? 1.0f : 0.0f;
+        if (la != lb) {
+            const uint word = la ? b.y : a.y, k = la ? x : y;
+            if (lowOf(word) > k) return la ? 0.0f : 1.0f;
+            if (highOf(word) <= k) return la ? 1.0f : 0.0f;
+        } else if (a.z == b.z) return x > y ? 1.0f : 0.0f;
+        const float4 p = asfloat(told(j, 4u)), q = asfloat(told(i, 4u));
+        const float2 slope = p.yz - q.yz;
+        const float d = tNear[j] - tNear[i], steep = length(slope);
+        float reach = (0.25f * 0.25f) * steep * steep;
+        if (wide) {
+            const float disc = max(la ? 0.0f : abs(unpackHalf2(told(j, 3u).x).x), lb ? 0.0f : abs(unpackHalf2(told(i, 3u).x).x)), lens = 0.25f * disc * steep, gains = (1.0f / 16.0f) * (p.w - q.w);
+            reach += lens * lens + gains * gains;
+        }
+        reach = sqrt(reach);
+        if (steep > 0.0f) grows = slope * (1.0f / steep);
+        return reach > 1e-6f * abs(d) ? saturate(0.5f + d / reach) : d > 0.0f || (d == 0.0f && a.z > b.z) ? 1.0f : 0.0f;
+    }
     // How much of what each covers there is seen.
     [mutating] void meet() {
         uint count = 0u;
         for (uint i = 0u; i < many; ++i) {
             if (!(tCovers[i] > 0.0f) && whole(i) > 0.0f) {
-                tNear[i] = 0.0f, tLeft[i] = 0u, tLit[i] = uint2(0u);
+                tOwn[i] = 0.0f, tLeft[i] = 0u, tLit[i] = uint2(0u);
                 continue;
             }
             uint at = count++;
@@ -177,25 +253,37 @@ struct AtLook {
                 }
             float3 v = float3(1.0f), each = float3(1.0f), free = 1.0f - taken;
             const float2 faces = unpackHalf2(tEdge[i]);
-            for (uint c = 0u; c < b; ++c) {
+            for (uint c = 0u; c < count; ++c) {
                 const uint j = order(c);
-                if (!(whole(j) > 0.0f)) continue;
+                if (c == b || !(whole(j) > 0.0f)) continue;
                 const float3 of = hue(j);
-                if (stands && !layer(j) && told(j, 0u).z == is.z) {
-                    free += of * (tNear[j] * (1.0f / 3.0f) * dot(shareOf(tLeft[j]), float3(1.0f)));
+                const bool ground = told(j, 0u).z == is.z && layer(j) != stands;  // of i, or the other way round
+                if (ground && stands) {
+                    if (c < b) free += of * (tOwn[j] * (1.0f / 3.0f) * dot(shareOf(tLeft[j]), float3(1.0f)));
                     continue;
                 }
-                const float both = bare ? tCovers[j] : overlap(tCovers[j], own, unpackHalf2(tEdge[j]), faces);
-                v *= saturate(1.0f - of * (both / max(own, 1e-9f))), each *= saturate(1.0f - of * tCovers[j]);
+                float2 toward = float2(0.0f);
+                const float part = ground ? (c < b ? 1.0f : 0.0f) : before(j, i, toward);
+                if (!(part > 0.0f) && c > b) continue;
+                // What both cover, and of that where j is before: an edge that ends at the line where they meet lies along it.
+                const float2 edge = unpackHalf2(tEdge[j]);
+                const float both = bare ? tCovers[j] : overlap(tCovers[j], own, edge, faces);
+                float hides = both;
+                if (part < 1.0f) {
+                    const float there = overlap(tCovers[j], part, edge, toward);
+                    hides = bare ? there : min(overlap(there, own, tCovers[j] < part ? edge : toward, faces), both);
+                }
+                v *= saturate(1.0f - of * (hides / max(own, 1e-9f)));
+                if (c < b) each *= saturate(1.0f - of * (tCovers[j] - (both - hides)));
             }
             // Those before it close among themselves, or leave less free than the product of what each does.
             v = stays * saturate(select(each > 1e-4f, v * saturate(free) / max(each, 1e-4f), v));
             if (!bare) taken += hue(i) * own * v;
-            tNear[i] = own, tLeft[i] = packedShare(v);  // how near it is, all that lie behind it have asked
+            tOwn[i] = own, tLeft[i] = packedShare(v);
             tCovers[i] = own * stays;  // of a ground, for all that lie behind it
         }
         for (uint i = 0u; i < many; ++i) {
-            const float own = tNear[i];
+            const float own = tOwn[i];
             const float3 light = lightOf(i), left = shareOf(tLeft[i]), part = min(halves4(tLit[i]).xyz * (kPartLight / max(light, 1e-9f)), kPartLight * kMostLight);
             sums(i, 3u, two(own, own * left.x));
             if (asfloat(told(i, 1u).w) < 0.0f) sums(i, 4u, two(own * left.y, own * left.z));
@@ -239,6 +327,7 @@ void layByLooks<let LIST : uint>(uint3 group, uint lane) {
         AtLook of;
         of.many = many, of.orders = uint2(0u);
         of.look = PixelLook((float*)planeOf(g.planes), lane);  // behind the planes' records
+        of.wide = wide;
         if (!wide) of.look.lens = float2(0.0f), of.look.moment = 0.5f;
         if (looks) of.read();
         GroupMemoryBarrierWithGroupSync();
