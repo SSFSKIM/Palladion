@@ -175,3 +175,19 @@ def test_who_is_dazed_looks_through_what_is_near(figure, monkeypatch):  # noqa: 
         figure.act({0: {"gaze": (0, -.35, 1.5)}, **poses}, alive=0, seconds=5).state([4.5])
         return seen[-1]
     assert far({}) < 1 and far({1: {"feels": "dazed"}}) > 5
+
+
+def test_what_is_said_of_its_breath_goes_over_a_feeling_and_stays(figure, file):  # noqa: F811
+    at = lambda poses, t: float(figure.act(poses, alive=0, seconds=8).ways["breath", "rate"](np.array([t]))[0])  # noqa: E731
+    quick = at({0: {"breath": "quick"}, 1: {"feels": "sad", "breath": "quick"}}, 4.0)
+    assert at({1: {"feels": "sad"}, 1.1: {"breath": "quick"}}, 4.0) == pytest.approx(quick)
+    assert at({1: {"feels": "sad"}, 1.1: {"face": "calm"}}, 4.0) == pytest.approx(1)
+    for later in ({"face": "calm"}, None):
+        s, girl = P.Scene(fps=FPS), P.Figure(file)
+        s.add(girl)
+        girl.set_pose({"feels": "sad", "breath": "quick"})
+        if later is None:
+            girl.set_pose({"feels": "sad"})
+            girl.set_pose({"breath": "quick"})
+        girl.set_pose({"face": "calm"}) if later is None else s.play(P.Act(girl, {1: later}, run_time=2))
+        assert girl._starts([])["breath", "rate"] == pytest.approx(quick)

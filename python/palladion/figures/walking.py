@@ -717,9 +717,9 @@ class Walk(Animation):
         if self._own:
             much, points = 1.0, own[np.unique(np.searchsorted(far, np.linspace(0, far[-1], max(math.ceil(far[-1] / leg / 2), 1) + 1)).clip(0, len(far) - 1))] + (*going.guide(F, going.says(F)), 0.0)
             for _ in range(3):
-                way = going.Way(F, points if not back else points[:1], -float(far[-1]) if back else None, [h.but(pace=much * h.pace) for h in self._how], ends=float(ends), ground=ground, was=self._was)
+                way = going.Way(F, points if not back else points[:1], -float(far[-1]) if back else None, [h.but(pace=much * h.pace) for h in self._how], ends=float(ends), ground=ground, was=self._was, back=path if back else None)
                 much *= way.seconds / (whole + self._behind)
-            way.in_time(far[here], times, (own[here, :2], turns[here]) if back else None)
+            way.in_time(far[here], times)
         else:
             way = Way(F, path, -path.long if back else path.long, [self._as_fast(h, fast, back) for h in self._how], ends=float(ends), first=g["first"], ground=ground, lies=self._lies, keeps=(far[here], times))
         self._comes(way, A, b)

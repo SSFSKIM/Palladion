@@ -2138,7 +2138,7 @@ class Figure(Hands, Posable, SpaceHandle):
         M = S.matrix(bone)[0] @ self._goes_with(part.name)[1][0]
         size = float(np.linalg.norm(A[:, 0]))
         if whole is None:  # what lies about the arm at rest is of it
-            top, tip = (F.goes_with(f"{part.name.split(' ')[0]} {k}")[1] for k in ("shoulder", "hand"))
+            top, tip = (np.asarray(F.rig.bones[F.card.side(F.card.body[k], part.name.split(" ")[0])]["rest"], float)[:3, 3] for k in ("arm", "hand"))
             whole = (top + .6 * (tip - top), tip + .3 * (tip - top), .09 * float(np.linalg.norm(tip - top)))
             elbow = F.elbow_at(S, part.name.split(" ")[0])
             way = way if elbow is None else M[:3, :3].T @ T.unit((M[:3, 3] - elbow)[None])[0]

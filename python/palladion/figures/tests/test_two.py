@@ -214,3 +214,26 @@ def test_a_hand_goes_round_the_other_wrist_of_its_own(file):  # noqa: F811
     assert np.allclose(round_it(girl, girl), (off, on, across), atol=.35)  # it goes with the hand, whose wrist bends
     with pytest.raises(ValueError, match="not its own"):
         s.play(P.Act(girl, {1: {"left hand": {"at": girl["left wrist"], "hold": 1}}}))
+
+
+def test_two_hands_hold_each_others_wrist_one_after_the_other(file):  # noqa: F811
+    def last(before):
+        s, girl, _ = pair(file)
+        side = lambda h: {"at": f"{h} side"}  # noqa: E731
+        if before:
+            s.play(P.Act(girl, {1: {"right hand": {"at": (-.05, -.3, 1.0)}, "left hand": {"at": girl["right wrist"], "hold": 1}}, 2: {"left hand": side("left"), "right hand": side("right")}}))
+        s.play(P.Act(girl, {1: {"left hand": {"at": (.05, -.3, 1.0)}, "right hand": {"at": girl["left wrist"], "hold": 1}}}))
+        return round_it(girl, girl)
+    assert np.allclose(last(True), last(False), atol=.2)
+
+
+def test_what_hops_beside_one_who_turns_goes_over_the_ground_there_and_looks_where_it_is_told(file):  # noqa: F811
+    def made(**how):
+        mom = P.Figure(file, alive=0)
+        other = P.Figure.made("hops", {"body": (0, 0, 0)}, parts={"body": P.Box(.2, .2, .3).shift((0, 0, .15))}, goes={"hops": {}}).shift((.5, 0, 0))
+        go = P.Walk(mom, facing=math.pi / 2) if not how else P.Walk(mom, by=-1)
+        return P.Walk(other, along=go, **(how or {"ground": lambda x, y: .2 * x}))
+    way = made()
+    assert np.allclose(way.after[1], (0, .5, -.1), atol=.01)
+    A = made(facing=1.57).after[0]
+    assert math.atan2(A[1, 0], A[0, 0]) == pytest.approx(1.57, abs=1e-3)

@@ -975,9 +975,19 @@ class Figure:
         return by / np.linalg.norm(by) * 1.10
 
     def _limbs(self, out, values, n, sits=None, steps={}, hung=None):
+        """`_limbs_so`, twice where each of two hands goes for the other one at some time: neither can be the first to know where the other is then, and after the first time both are known."""
+        goes_for = {limb for limb, w in values if isinstance(w, tuple) and w[0] == "on" and any(("place", (w[1], h, "itself")) in values for h in self._controls.hands)}
+        if len(goes_for) < 2:
+            return self._limbs_so(out, values, n, sits, steps, hung)
+        before = dict(out)
+        known = self._limbs_so(out, values, n, sits, steps, hung)
+        out.clear(), out.update(before)
+        return self._limbs_so(out, values, n, sits, steps, hung, known)
+
+    def _limbs_so(self, out, values, n, sits=None, steps={}, hung=None, known={}):
         """Puts hands and feet where poses have them. `sits`: how much of it does; then feet that nothing is said of stand before it. `steps`: what a walk
         says: of feet, over where they stand, and of hands, as far as they hang. Returns where each hand has come to, and how it is turned."""
-        S, ended = self._so_far(out, n), {}  # where each hand has come to, and how it is turned
+        S, ended = self._so_far(out, n), dict(known)  # where each hand has come to, and how it is turned
         waits = {limb for limb, w in values if isinstance(w, tuple) and w[0] in ("along", "on") and any(("place", (w[1], h, "has")) in values for h in self._controls.hands)}
         for limb in sorted(self._controls.limbs, key=lambda limb: limb in waits):  # one that has hold of what another has after that
             if limb in self.chains:  # one of its own (`_others`)
