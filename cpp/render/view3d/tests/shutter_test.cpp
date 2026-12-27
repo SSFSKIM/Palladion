@@ -9,6 +9,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/view3d/copies.h"
 #include "shutter_frames.h"
+#include "stepped_cards.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
@@ -26,6 +27,36 @@ std::multiset<std::string> ran(const Shutter& s, U steps, bool two_views = true,
   instantiate_frame(*d, reg, pl, desc, meshes, store,
                     {.width = 320, .height = 180, .steps = steps, .ids = ids, .two_views = two_views && shutter_draws(*desc, 320, 180)}, f);
   return ::testing::Test::HasFailure() ? std::multiset<std::string>{} : f.ran();
+}
+
+TEST(Shutter, EachStepReadsItsOwnSharpPictures) {
+  const Meshes meshes;
+  for (const auto cls : kClasses) {
+    const auto d = gpu::trace::TraceDevice::running(cls);
+    TestStore store(*d);
+    const auto reg = registry(false);
+    std::string why;
+    const auto pl = Pipelines::warm(*reg, *d, nullptr, &why);
+    ASSERT_TRUE(pl) << why;
+    Frame all;
+    ASSERT_NO_FATAL_FAILURE(instantiate_frame(*d, reg, pl, stepped_card(meshes), meshes, store, {.width = 160, .height = 96, .steps = 8, .cards = Ask::Cards::Pictures}, all));
+    EXPECT_EQ(record_refusals(*all.inst.instance, *d), std::vector<std::string>{});
+    const auto& nodes = all.built.graph->nodes();
+    U seen = 0, made = 0;
+    for (const auto& node : nodes) {
+      if (node.kind->id == coverage2d::kCardsKind) ++made;
+      if (node.kind->id != "engine.view3d") continue;
+      ++seen;
+      const U step = node.params[2].u;
+      const auto still = card_pictures(*stepped_card(meshes, int(step)), 160, 96, {}, std::make_shared<coverage2d::LayerCells>());
+      ASSERT_TRUE(still);
+      const auto want = still->drawn ? still->drawn->params() : std::vector<Params>{};
+      ASSERT_EQ(node.inputs[1].size(), want.size()) << step;
+      for (std::size_t i = 0; i < want.size(); ++i) EXPECT_EQ(nodes[node.inputs[1][i].node.index].params, want[i]) << step;
+    }
+    EXPECT_EQ(seen, 8u);
+    EXPECT_EQ(made, 6u) << "one hidden, one repeated";
+  }
 }
 
 TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
