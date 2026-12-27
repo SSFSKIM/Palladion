@@ -350,6 +350,21 @@ The clocks fell below their hold in part of these runs, and a kept film's rate h
 
 So the rule finds the choice that takes the frame least. A layer that is kept counts three readings for each picture it is cut into, their reading and a share of their making. What is drawn counts what it takes, and each stretch of draws between two that are kept three readings besides, as do a group's clip and mask; and laying any layers at all takes three more. A layer alone among draws is so kept from nine readings on, and a light one where no draw is left beside it. A frame whose kept layers come to less than nine in all keeps none. With two readings for a layer and none for the laying, `pan` kept three layers worth 7 in all and took 1.35 s for 1.24, and `illustration` three worth 12 and took 0.40 for 0.30.
 
+Through the daemon on an L4 (2026-12-26, 38c6014bd6, seconds, the shorter of two runs; "before" keeps layers as #1101 does):
+
+| film | 1080p, no layers | before | now | 4K, no layers | before | now |
+|---|---|---|---|---|---|---|
+| `fade8`, two shots of 8 painted planes, one fades into the other | 1.51 | 1.59 | 1.03 | 3.19 | 3.12 | 3.10 |
+| `fade12`, of 12 planes each | 2.53 | 2.52 | 1.68 | | | |
+| `iris8`, an iris opens on the second | 1.43 | 1.50 | 0.87 | 2.96 | 2.92 | 2.34 |
+| `painted`, a pan over 12 painted layers | 2.43 | 1.37 | 1.36 | 5.02 | 1.94 | 2.58 |
+| `push8` | 1.72 | 1.57 | 1.33 | | | |
+| `orbits` | 5.21 | 4.92 | 5.22 | | | |
+| `raindrop` | 4.19 | 3.94 | 3.95 | | | |
+| `pan`, `illustration`: keep nothing | 1.34, 0.49 | 1.34, 0.45 | 1.30, 0.42 | 3.12 | 3.16 | 3.27 |
+
+The clock was not held for all of it. `painted` at 4K gives the same file before and now, so its 1.94 and 2.58 are the spread of one thing. At 4K a cross-fade gains little yet: the most that 16 planes can take is above the limit ("Memory"), so some are drawn, in a run of their own. `orbits` lost what it gained: from frame 2,500 on its main layer, three pictures deep and worth 16, is drawn, for a layer in several pictures must be worth six for each.
+
 ## Layers that change: `engine.layers2d` (2026-12-24)
 
 A layer in the world (`2026-12-24-c4-world-layers-engine-design.md`) that changes in this frame can't be kept, yet the lens and the world's pass need it as a picture of its own. One node draws them all:
