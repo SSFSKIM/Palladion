@@ -11,6 +11,7 @@
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/tier0/strips.h"
 #include "palladion/scene/encoder.h"
+#include "edge.h"
 #include "path_input.h"
 
 namespace palladion::render::coverage2d {
@@ -52,6 +53,7 @@ struct Projector {
   scene::Path32 out;
   std::array<double, 4> box{INFINITY, INFINITY, -INFINITY, -INFINITY};
   Loop loop, cut;
+  int cut_depth = 10;
 
   At seen(At p) const {
     const double over = 1 / at(w, p);
@@ -95,7 +97,7 @@ struct Projector {
         whole = whole && in == c.points + 1, none = none || !in;
       }
     if (whole) loop.pieces.push_back(c);
-    else if (none || depth == 10) loop.pieces.push_back({1, {c.end()}});
+    else if (none || depth == cut_depth) loop.pieces.push_back({1, {c.end()}});
     else {
       const auto two = halves(from, c);
       add(from, two[0], depth + 1), add(two[0].end(), two[1], depth + 1);
@@ -268,6 +270,18 @@ std::shared_ptr<const scene::OnPlane> on_plane(const scene::Draw2& d, const Plan
   return out;
 }
 }  // namespace
+
+scene::Path32 clipped_edge(const scene::Path32& path, const scene::Affine2d& px, int width, int height, double margin) {
+  check_path(path);
+  Projector p{};
+  p.x = {px[0], px[2], px[4]}, p.y = {px[1], px[3], px[5]}, p.w = {0, 0, 1};
+  p.keep = {before({1, 0, margin}, px), before({-1, 0, width + margin}, px),
+            before({0, 1, margin}, px), before({0, -1, height + margin}, px)};
+  // A curve crossing a cut can be millions of pixels long. Each split quarters its departure from the chord.
+  p.cut_depth = 28;
+  p.draw(path);
+  return std::move(p.out);
+}
 
 std::optional<PlaneDrawing> plane_drawing(const scene::PictureContent& content, const PlaneMap& map, const std::array<double, 4>& window, const CpuResources& resources) {
   std::vector<Row> keep = map.keep;

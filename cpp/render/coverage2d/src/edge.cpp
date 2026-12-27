@@ -207,9 +207,24 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
   if (path->verbs.empty()) return false;
   std::vector<curve::Point> points;
   points.reserve(path->points.size());
-  for (const auto& p : path->points)
-    points.push_back({float(px[0] * p[0] + px[2] * p[1] + px[4]), float(px[1] * p[0] + px[3] * p[1] + px[5])});
-  if (std::ranges::any_of(points, [](const curve::Point& p) { return !(std::fabs(p.x) < 0x1p22f && std::fabs(p.y) < 0x1p22f); })) return false;
+  const auto fits = [](double x, double y) { return std::fabs(x) < 0x1p22 && std::fabs(y) < 0x1p22; };
+  for (const auto& p : path->points) {
+    const double x = px[0] * p[0] + px[2] * p[1] + px[4], y = px[1] * p[0] + px[3] * p[1] + px[5];
+    if (net && net->leans && !fits(x, y)) {
+      // Cut the original loops, not their rounded vertices: the winding may come from far beyond the frame.
+      decoded = clipped_edge(*path, px, width, height, most + 2);
+      path = &decoded;
+      if (path->verbs.empty()) return false;
+      points.clear();
+      for (const auto& q : path->points) points.push_back({q[0], q[1]});
+      break;
+    }
+    points.push_back({float(x), float(y)});
+  }
+  if (std::ranges::any_of(points, [&](const curve::Point& p) { return !fits(p.x, p.y); })) {
+    if (net && net->leans) throw std::invalid_argument("coverage2d: a soft edge too large for its plane");
+    return false;
+  }
   std::vector<curve::Verb> verbs(path->verbs.size());
   std::ranges::transform(path->verbs, verbs.begin(), [](uint8_t v) { return curve::Verb(v); });
   const float beside = float(most) + 2;

@@ -5,6 +5,9 @@
 
 namespace palladion::render::coverage2d {
 
+// The part of a very large outline that a plane's frame can see, in its pixels (plane_draw.cpp).
+scene::Path32 clipped_edge(const scene::Path32& path, const scene::Affine2d& px, int width, int height, double margin);
+
 // Gives `paint`, the draw's, its edge. False where nothing of the draw shows.
 bool paint_edge(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                 SoftStore& store, Placed& to, Paint& paint, const PlacedNet* net);
