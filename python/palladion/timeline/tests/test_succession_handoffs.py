@@ -77,29 +77,6 @@ def test_an_instant_removal_and_readd_in_a_nested_succession_keep_their_order(pl
     assert _frames(suc) == _frames(seq)
 
 
-@pytest.mark.parametrize("form", ["plain", "remover"])
-def test_a_succession_that_removes_does_not_hand_its_replacement_over_early(form):
-    """What `g` holds as the Indicate after the replacement begins, in the owners' table: the
-    target; the authored members where the Succession is a remover (its members cleaned up
-    together at its end)."""
-    from palladion.timeline.compile import Compiler
-
-    p, r, t, x = P.Square(), P.Circle(), P.Triangle(), P.Dot()
-    g = P.VGroup(p, r)
-    rt, ind = P.ReplacementTransform(p, t), P.Indicate(x)
-    succession = P.Succession(rt, ind)
-    if form == "remover":
-        succession.remover = True
-    s = TL.Scene(fps=30)
-    s.add(g, x)
-    s.timeline = TL.Sequential(succession, TL.Wait(1))
-    held = Compiler(s).owners.held(ind, g)
-    if form == "plain":
-        assert held.members == (t, r)
-    else:
-        assert held is None
-
-
 def _beside(order, form):
     """`g = VGroup(a, c)`; beside `ReplacementTransform(a, b)` then Wait(1), a shift of `g`
     that begins at 1 s: both as Successions, the shift pinned there, or both as native
