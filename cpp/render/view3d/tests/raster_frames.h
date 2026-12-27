@@ -150,10 +150,9 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     };
     FusedForm two = loop::fused_output(o);
-    two.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-    form(std::move(two), 1);
+    form(two, 1);
     for (auto cls : kClasses)
-      if (raster) form(raster_output(o, cls), 2);
+      if (raster && two.runs_on(cls)) form(raster_output(o, cls), 2);
   }
   if (codes)
     for (FusedForm& f : shutter_codes(r, with)) {
@@ -549,7 +548,7 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
 /// The pools must hold what they are asked for, or `demands` gets those that did not, and nothing after them is run.
 inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::vector<std::uint8_t>& out,
                 regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr,
-                loop::RowHashes* rows = nullptr) {  // what the frame's linear plane told of its rows
+                loop::FoldedRows* rows = nullptr) {  // what the frame's linear plane told of its rows
   const regions::CounterScope scope(counts);
   std::string why;
   for (U n = 0; n < f.inst.instance->units.size(); ++n) {

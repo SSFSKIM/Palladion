@@ -76,8 +76,7 @@ struct CloudLights {
     std::uint64_t work;     // floats, from the beginning of all
   };
   std::vector<Cast> casts;             // `suns` of each grid, by its place; none where a cloud is alone
-  static constexpr std::uint32_t kNone = ~0u;
-  std::vector<std::uint32_t> of;       // by the clouds' order in the frame; kNone: it is not lit
+  std::vector<std::uint32_t> of;       // by the clouds' order in the frame
   std::uint32_t suns = 0, panels = 0;  // how many lamps are told apart
   std::uint32_t width = 0, rows = 0;   // and the rows once for each sun, below each other
   std::uint32_t below = 0;             // the casts' rows

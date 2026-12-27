@@ -180,8 +180,9 @@ def test_a_sky_of_clouds_hides_as_much_as_it_says_and_leaves_blue_between():
             assert hidden == pytest.approx(cover, rel=.15), (cover, seed)
     made = [c.node.table for c in P.Clouds(.3)]
     assert len({t.columns[0].values.tobytes() for t in made}) <= 22 + 6 < len(made), "so many shapes, each used again"
-    with pytest.raises(DiagnosticError, match="more than 960 clouds"):
+    with pytest.raises(DiagnosticError, match="takes about 2216 clouds, and 1350 is the most"):
         P.Clouds(.5, reach=30000)
+    assert 1200 < len(list(P.Clouds(.8, reach=15700))) < 1.03 * 1350, "the rows beyond and the small ones between are counted"
     assert [c.node.translation for c in P.Clouds(seed=3)] != [c.node.translation for c in P.Clouds(seed=4)]
     with pytest.raises(DiagnosticError, match="share of the sky"):
         P.Clouds(cover=2)

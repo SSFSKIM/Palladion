@@ -129,7 +129,7 @@ float3 thrownAt(Cloud c, CloudLamps* lamps, float3 p, float2 others) {  // the l
     const float4 v = lerp(g.light.SampleLevel(g.linear, at * g.lit, 0.0), g.light.SampleLevel(g.linear, next * g.lit, 0.0), t);
     if (c.others == 0u) return v.rgb;
     // The suns' part of it goes where others stand in their way, and has their colour.
-    const float3 one = lamps->sunLight[0].rgb, two = c.suns > 1u ? lamps->sunLight[1].rgb : float3(0);
+    const float3 one = leavesOut(c, 0u) ? float3(0) : lamps->sunLight[0].rgb, two = c.suns < 2u || leavesOut(c, 1u) ? float3(0) : lamps->sunLight[1].rgb;
     const float all = dot(one + two, float3(1.0 / 3.0));
     return max(v.rgb - v.a / max(all, 1e-20) * (one * (1.0 - others.x) + two * (1.0 - others.y)), 0.0);
 }

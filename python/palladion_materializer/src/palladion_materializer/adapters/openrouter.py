@@ -394,7 +394,7 @@ class OpenRouterImage(_OpenRouter):
         return self.MODELS
 
     def reserve_estimate(self, call: Call) -> Cost:
-        refs = sum(1 for i in call.inputs if i.role == "reference")
+        refs = sum(1 for i in call.inputs if i.role in ("reference", "base"))
         return Cost(str(IMAGE_ESTIMATE[call.rendition["quality"]] + IMAGE_PER_REFERENCE * refs), "USD")
 
     def body(self, call: Call) -> dict:
@@ -408,7 +408,8 @@ class OpenRouterImage(_OpenRouter):
         for k in ("background", "seed"):
             if k in spec:
                 body[k] = spec[k]
-        refs = [{"type": "image_url", "image_url": {"url": self._data_url(i.sent)}} for i in call.inputs]
+        refs = [{"type": "image_url", "image_url": {"url": self._data_url(i.sent)}} 
+                for i in sorted(call.inputs, key=lambda i: i.role != "base")]  # the picture that is changed comes first
         if refs:
             body["input_references"] = refs
         return body
