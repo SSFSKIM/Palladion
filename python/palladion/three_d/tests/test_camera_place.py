@@ -38,8 +38,10 @@ def poses(tmp_path, pld_ir):  # noqa: F811
             frame = json.loads(got.stdout)
             view = np.array([_number(v) for v in frame["view"]["steps"][0]["view_from_world"]["m"]]).reshape(4, 4)
             ball = np.array([_number(v) for v in frame["tier1"]["draws"][0]["model"][0]["m"]])[12:15]
-            eyes.append(-ball)  # it is drawn at the origin
             turns.append(view[:3, :3])  # stored by columns: this is its transpose, from the camera to the world
+            # The ball stands at the world's origin. The frame counts its places from somewhere near the camera, not from
+            # the camera itself.
+            eyes.append(-turns[-1] @ view[3, :3] - ball)
         return np.array(eyes), np.array(turns)
     return of
 
