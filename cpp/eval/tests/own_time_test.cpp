@@ -977,6 +977,44 @@ TEST(OwnTime, EveryPaintIsAsInTheSceneWithoutItsLayersOwnTime) {
   }
 }
 
+// What stands off a card has its place in the scene (reads.h sheets_of), and so what is above both of them counts, at the time of
+// the form that it lights or shades.
+TEST(OwnTime, OnACardAFormIsLitByWhatStandsOffItAsInTheSceneWithoutItsTime) {
+  Package s(24);
+  s.camera();
+  const auto stage = s.group(), card = s.group(stage, S::Embedding::PlanarInWorld), g = s.group(card), arm = s.group(stage);
+  const E t = s.b.time(), zero = s.b.constant(0), one = s.b.constant(1);
+  s.base(stage, P::Translation, expr({(t * 2.0).id, t.id, zero.id}));
+  const auto lamp = s.form_lamp({1, 1, 2}, stage);
+  s.base(arm, P::Translation, constant({1, 0, 0.5}));
+  const auto bones = s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}});
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+  s.base(s.form_light(paint, lamp, s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}})), P::LightShadowed, constant({1}));
+  s.cast(paint, arm, bones);
+  const auto n = s.path(g, unit_square());
+  s.base(n, P::FillOpacity, constant({1})), s.paint_with(n, true, paint);
+  s.t().root = s.frames(30);
+  expect_as_without(s, g, {n}, {g});
+}
+
+// And by a far lamp that is a card itself: its direction is that of the layer's own time too.
+TEST(OwnTime, AFarLampThatIsACardLightsALayerByItsDirectionThen) {
+  Package s(24);
+  s.camera();
+  const auto g = s.group(0, S::Embedding::PlanarInWorld);
+  const E t = s.b.time(), zero = s.b.constant(0), one = s.b.constant(1);
+  const auto lamp = s.form_lamp({0, 0, 1}, 0, S::FormLampKind::Far);
+  s.pkg->composition->nodes[lamp]->embedding = S::Embedding::PlanarInWorld;
+  s.pkg->composition->nodes[lamp]->properties.clear();
+  s.base(lamp, P::Translation, expr({(t * 2.0).id, t.id, one.id}));
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1});
+  s.form_light(paint, lamp, s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}}));
+  const auto n = s.path(g, unit_square());
+  s.base(n, P::FillOpacity, constant({1})), s.paint_with(n, true, paint);
+  s.t().root = s.frames(30);
+  expect_as_without(s, g, {n}, {g});
+}
+
 TEST(OwnTime, WhatStandsOutsideIsLitByALampInALayerWhereThatIsDrawn) {
   // The lamp goes round on threes, half as fast; a shape outside and one in another layer, which is late, have it where it
   // is at the time each of them is at.
@@ -1138,8 +1176,8 @@ TEST(OwnTime, AFormInALayerOfTheWorldIsLitByALampInAnotherAsThatStandsAtTheForms
 
 TEST(OwnTime, AFormInALayerOfTheWorldIsLitAsInTheSceneWithoutItsLayersTime) {
   // The camera moves and turns, before it a second entry begins as the first is seen, and the lamps move by clips: one lies in
-  // the form's layer, one in another that comes nearer and one flat.
-  for (const Keeps where : {Keeps::Layer, Keeps::Around, Keeps::Inside}) {
+  // the form's layer, one in another that comes nearer and one flat. And the same of layers on planes that turn meanwhile.
+  for (const auto& [where, planes] : {std::pair{Keeps::Layer, false}, {Keeps::Around, false}, {Keeps::Inside, false}, {Keeps::Layer, true}, {Keeps::Around, true}, {Keeps::Inside, true}}) {
     Package s(24);
     Before w(s);
     const auto whole = w.span(0, 30), first = w.span(3, 10), second = w.span(12, 12);
@@ -1152,8 +1190,14 @@ TEST(OwnTime, AFormInALayerOfTheWorldIsLitAsInTheSceneWithoutItsLayersTime) {
       const auto l = layers.emplace_back(w.standing(2));
       s.base(l.layer, P::WorldChoice, constant({1})), s.base(l.layer, P::Distance, constant({distance}));
       over(l.layer, P::Distance, first, {distance + 4});
-      w.entry(l.layer, S::Stands::World, 14, true);
-      s.tween(l.layer, P::WorldChoice, w.span(14, 0), constant({1}), constant({2}));
+      if (planes) {
+        const auto turn = [](double by) { return constant({std::sin(by), 0, 0, std::cos(by)}); };
+        s.pkg->composition->nodes[l.layer]->world[0]->plane = S::LayerPlane::InPlan;
+        s.base(l.layer, P::PlaneTurn, turn(-0.7)), s.tween(l.layer, P::PlaneTurn, first, turn(-0.7), turn(-0.4 - distance / 100));
+      } else {
+        w.entry(l.layer, S::Stands::World, 14, true);
+        s.tween(l.layer, P::WorldChoice, w.span(14, 0), constant({1}), constant({2}));
+      }
       over(l.around, P::Translation, second, {0.5, 1, 0}), over(l.inside, P::Angle, whole, {1});
     }
     const std::vector<std::uint32_t> lamps{s.form_lamp({1, 1, 2}, layers[0].inside), s.form_lamp({-1, 0, 1}, layers[1].inside),

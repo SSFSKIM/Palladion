@@ -41,7 +41,7 @@ struct MotionPush {
 #else
     uint target;      // its width and, 16 bits up, its height
     float range;      // draw_code.slang's
-    [MayBeNull] uint* tiles;  // the tiles that the view is drawn in, x | y << 16, or null: all of them
+    [MayBeNull] uint* tiles;  // tiles drawn, x | y << 16, or null: all. csRoute: tiles whose paint changes, or null: none
 #endif
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
@@ -133,9 +133,9 @@ float2 resolve<let lights : uint>(int2 xy, uint i = 0u) {
 // the group asks at once for those of its short lists: 64 at most, as many as the queue's guard is declared for (view.cpp).
 groupshared uint listedRows[8], groupBase[4];
 groupshared uint groupSeen, groupLong;
-void route(uint2 xy, bool ours, uint i, uint tile) {
+void route(uint2 xy, bool ours, uint i, uint tile, uint changing = 0u) {
     if (i < 8u) listedRows[i] = 0u;
-    if (i == 0u) { groupSeen = 0u; groupLong = 0u; }
+    if (i == 0u) { groupSeen = changing; groupLong = 0u; }
     GroupMemoryBarrierWithGroupSync();
     const uint across = targetOf() & 0xffffu, pixel = xy.y * across + xy.x;
     const uint cells = cellCount(uint2(across, targetOf() >> 16u)), cell = cellOf(xy, across);
@@ -157,7 +157,7 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
         InterlockedAdd(g.seen[0], 1u, n);
         g.seen[1] = 1u;
         g.seen[2] = 1u;
-        g.seen[4u + n] = tile;
+        g.seen[4u + n] = tile | (groupSeen & kChanging);
         // The report's word for a list past the walk's limit: just before its queues (view.cpp's Report). The address is
         // worked out as a number: an L4's driver goes elsewhere for a pointer with a negative index.
         if (groupLong != 0u) *(uint*)(uint64_t(g.queues) - 4ull) = 1u;
@@ -227,7 +227,12 @@ void csMotionGlassShown(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, ui
 [numthreads(16, 16, 1)]
 void csRoute(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) {
     const uint2 xy = gid.xy * 16u + lid.xy;
-    route(xy, all(xy < sizeOf()), i, gid.y * ((sizeOf().x + 15u) / 16u) + gid.x);
+    const uint tile = gid.y * ((sizeOf().x + 15u) / 16u) + gid.x;
+    uint changing = 0u;
+#ifndef POSED
+    if (i == 0u && g.tiles != nullptr) changing = g.tiles[tile] != 0u ? kChanging : 0u;
+#endif
+    route(xy, all(xy < sizeOf()), i, tile, changing);
 }
 
 // The transparent layer's motions, once glass_pixel.slang has said which of its surfaces is nearest, in the tiles that have
@@ -269,10 +274,10 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
     const float range = layer.range;
 #endif
     const uint2 tiles = (size + 15u) / 16u;
-    const uint at = layer.seen[4u + gid.x];
+    const uint marked = layer.seen[4u + gid.x], at = marked & ~kChanging;
     const uint2 xy = uint2(at % tiles.x, at / tiles.x) * 16u + lid.xy;
     const bool ours = all(xy < size);
-    if (i == 0u) sharedFlags = 0u;
+    if (i == 0u) sharedFlags = (marked & kChanging) != 0u ? kChanging | (1u << 31u) : 0u;  // two views alone mark a tile so
     sharedMotion[i] = 0u;
     GroupMemoryBarrierWithGroupSync();
 #ifdef POSED

@@ -367,12 +367,7 @@ class StillBoxes {
   std::vector<std::vector<regions::Box>> levels_{1};
 };
 
-// The frame's cards that no view has. Null too where none of them shows anything: then no product is an input.
-const CardPictures* pictures_of(const void* frame) {
-  const CardPictures* all = regions::FrameContext::from(frame).producers.view->pictures.get();
-  return all && all->products() ? all : nullptr;
-}
-constexpr Address kCardsAt = (kViews + 1) * kRef + kRefsEnd, kCardsRef = (1 + 2 * (kViews + 1)) * kOverlayRef;  // shutter.slang's
+constexpr Address kCardsAt = (kViews + 1) * kRef + kRefsEnd;  // shutter.slang's
 
 std::string name_of(Pass p, U view) {
   const auto of = [&](const char* name) { return "shutter." + std::string(name) + std::to_string(view); };
@@ -1003,20 +998,10 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const auto overlay = [&](U k, U component) { return Named{c, e}.overlay(Overlay, k, component); };
   const float range = depth_range(c.frame, part(view, steps).step);
   if (pass == CardAddresses) {
-    std::vector<Address> slots, products;
+    std::vector<Address> slots;
     for (U s = 0; s <= moment_step::Spans; ++s) slots.push_back(address(SlotRef::own(cards + s)));
-    const auto& list = c.nodes.front()->inputs[Pictures];
-    const auto product = [&](std::size_t i) {
-      std::size_t same = 0;
-      while (list[same].node != list[i].node) ++same;
-      return address(SlotRef::input(Pictures, std::int32_t(same)));
-    };
-    const std::size_t kept = pictures->layers.names.size();
-    for (std::size_t i = 0; i < kept; ++i) products.push_back(product(i));
-    if (pictures->drawn)
-      for (const auto& drawn : pictures->drawn->laid()) products.push_back(product(kept) + drawn.first);
     const float ranges[] = {depth_range(c.frame, part(0, steps).step), depth_range(c.frame, part(1, steps).step)};
-    moment_step::record_addresses(*e, c.pipelines[card_first + moment_step::WriteAddresses], c.table(*e), *pictures, cards_shape, slots, products, ranges);
+    moment_step::record_addresses(*e, c.pipelines[card_first + moment_step::WriteAddresses], c.table(*e), *pictures, cards_shape, slots, moment_step::products(*pictures, {c, e}, Pictures), ranges);
     e->end();
     return;
   }
@@ -1630,6 +1615,25 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   const auto still = [](const DrawMotion& m) { return std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; }); };
   const Part parts[kViews] = {part(0, v.steps3d), part(1, v.steps3d)};
   const ViewPart own[kViews] = {{parts[0].step, parts[0].from, parts[0].to}, {parts[1].step, parts[1].from, parts[1].to}};
+  std::vector<U> moving_glass;
+  if (wide && views == 2) {
+    const auto differs = [&](const auto& call) {
+      return call && call->moments() > 1 && call->values_at(own[0].at) != call->values_at(own[1].at);
+    };
+    for (const auto& placed : f.source->scene3->runs) {
+      if (!placed.run->shaded || placed.run->steps == 1) continue;
+      U draw = placed.first;
+      for (const auto& d : placed.run->draws) {
+        if (differs(d.shader) || differs(d.cut_shader)) {
+          if (d.translucent && (f.source->view->steps.size() > 1 || d.model.size() > 1 || changes(d))) moving_glass.push_back(draw);
+          auto& bits = paint[d.translucent];
+          if (bits.empty()) bits.resize((f.source->scene3->draw_count + 31) / 32);
+          bits[draw / 32] |= 1u << (draw % 32);
+        }
+        ++draw;
+      }
+    }
+  }
   if (views == 1) poses = prepare_poses(*f.source, f.width, f.height);
   auto both = views == 1 ? std::vector<std::vector<DrawMotion>>{} : prepare_motions(*f.source, f.width, f.height, own);
   // Of what the camera alone moves.
@@ -1711,6 +1715,45 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   if (unknown) margin = std::max(margin, usual_margin(f.height));
   if (wide) margin = room_of(f.width, f.height, margin, views == 1);
   margin += tiles(more) * kTile;
+  // A pane can arrive clear of its first footprint, even from outside the frame. Mark both the
+  // second view's source tiles and the places that read them. With fixed projected w the displacement
+  // is affine in pixel and depth, so extrema over a clipped box are at the corners. Where the shape
+  // is known only on the GPU, or perspective makes this bound unsafe, open the whole second view.
+  if (!moving_glass.empty()) {
+    const U across = tiles(f.width + 2 * margin), down = tiles(f.height + 2 * margin);
+    const auto& p = parts[1];
+    const ClipOf clip(*f.source, f.width, f.height, p.step);
+    swept.resize((across * down + 31) / 32);
+    for (U draw : moving_glass) {
+      const auto& d = f.source->scene3->draw(draw);
+      const auto& ends = motions[1][draw].end;
+      const auto projective = [](const auto& e) { return e[2][0] != 0 || e[2][1] != 0 || e[2][2] != 0; };
+      if (d.copied || d.kind != scene::Draw3::Kind::Mesh || projective(ends[0]) || projective(ends[1])) {
+        std::ranges::fill(swept, ~0u);
+        break;
+      }
+      float to[16];
+      std::ranges::copy(clip(d.model[d.model.size() == 1 ? 0 : p.step]), to);
+      double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+      const double bound = longest_way(f.mesh(draw).bounds, to, f.width, f.height, widest, [&](double x, double y, double z) {
+        const auto a = shift(ends[0][0], ends[0][1], ends[0][2], x, y, z), b = shift(ends[1][0], ends[1][1], ends[1][2], x, y, z);
+        for (U k = 0; k < 2; ++k) {
+          const double at = (k ? y : x) + margin, reach = std::abs(b[k] - a[k]) * p.scale * p.reach() + 3;  // the filter too
+          lo[k] = std::min(lo[k], at - reach), hi[k] = std::max(hi[k], at + reach);
+        }
+        return 0.;
+      }, true);
+      if (!std::isfinite(bound)) {
+        std::ranges::fill(swept, ~0u);
+        break;
+      }
+      for (U y = U(std::clamp(lo[1] / kTile, 0., double(down))); y < down && y * kTile <= hi[1]; ++y)
+        for (U x = U(std::clamp(lo[0] / kTile, 0., double(across))); x < across && x * kTile <= hi[0]; ++x) {
+          const U tile = y * across + x;
+          swept[tile / 32] |= 1u << (tile % 32);
+        }
+    }
+  }
   // The same motions where the frame begins `margin` px in: with x = x' - margin, and all of it moved by as much.
   for (auto& view_motions : motions) {
     const DrawMotion* after = nullptr;  // the last one's, which the next is often the same as

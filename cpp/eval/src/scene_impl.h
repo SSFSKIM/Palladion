@@ -356,6 +356,7 @@ struct PaintPrep {
     std::uint32_t node = 0, lamp = 0;
     std::int32_t common = -1;  // the nearest node above the lamp and the user, or the one that holds the other; -1 for none
     bool apart = false;        // they lie on planes that may differ (reads.h lie_apart)
+    std::vector<std::uint32_t> layers;  // the layers whose stands say how those lie, where they may
     std::vector<std::uint32_t> stops;
     EvaluatedPaint::FormLight light;
     double strength = 1, power = 1;
@@ -367,6 +368,7 @@ struct PaintPrep {
     double raise = 0;
     std::int32_t common = -1;  // the nearest node that is it or the user or above, and holds the other; -1 for none
     bool apart = false, placed = false;  // as a LightPrep's, and as below
+    std::vector<std::uint32_t> layers;   // as a LightPrep's
     bool filled = false;                 // its fill's opacity counts
     bool lies = false;                   // on `ground`
   };
@@ -661,6 +663,7 @@ struct NodePrep : SourcePrep {
   /// Below the composition's view group (package.fbs Composition.view_group): its overlay
   /// draws carry Draw2D.scene_map, the product of the locals below the group (relative).
   bool in_view = false;
+  bool beside = false;  // in a Space (package.fbs), so in no picture of this scene: a view that sees it has it as a plain Group
   std::uint32_t entity = 0;
   /// The node's layout key poses (package.fbs LayoutBox): frame and origin, by frame.
   std::vector<std::pair<std::int64_t, std::array<double, 2>>> layout;
@@ -848,9 +851,17 @@ struct NodePrep : SourcePrep {
   float cut = 0;
   /// The Shader node of a Surface's material (package.fbs Surface.shader), and what this one or those a path paints with are
   /// given: the ShaderValue nodes of them and of those whose textures they read, and the SampledField nodes they read, ascending.
-  /// Of a surface coloured by a scale the ColorScale alone.
+  /// And of a surface coloured by a scale the ColorScale.
   std::int32_t shader = -1;
+  bool at_hit = false;  // ShaderValue of a surface or volume: asked at the instant it shades, not the opening
   std::vector<std::uint32_t> shader_values;
+  std::size_t value_at(std::uint32_t node) const { return std::size_t(std::lower_bound(shader_values.begin(), shader_values.end(), node) - shader_values.begin()); }
+  std::size_t scale_value = 0;  // where among them its ColorScale is, if it has one
+  /// The Inside of its body, or -1, and that one's Shader node, or -1; what both are given is among `shader_values`. And how its own
+  /// space lies in the body at rest, before RestSize: three rows of four (package.fbs Surface.at_rest).
+  std::int32_t inside = -1, matter = -1;
+  std::array<std::uint32_t, 3> inside_values{kNone, kNone, kNone};  // the Inside's own: its color, way and light
+  std::array<double, 12> at_rest{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
   std::uint32_t shader_from = kHere;  // as PaintPrep::seen_from, of those values
   bool shader_further_in = false;
   /// The net that a RestMesh has at rest, in its package's resources; its corners now are its geometry's points.
@@ -861,7 +872,7 @@ struct NodePrep : SourcePrep {
            any_source([](const SourcePrep& s) { return s.grain_rest != 0xFFFFFFFFu; });
   }
   bool uses_paint() const {
-    return !shader_values.empty() || shader >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
+    return !shader_values.empty() || shader >= 0 || inside >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
   }
   /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it too.
   template <class F>
@@ -1022,24 +1033,26 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
   if (use.rest != 0xFFFFFFFFu) points(use.rest);
   for (const std::uint32_t s : use.stops) values(s, Ids(kStopProps));
   if (use.form != 0xFFFFFFFFu) {
-    const auto lies = [&](std::uint32_t n, std::int32_t common, bool apart) {  // reads.cpp
-      constexpr S::PropertyId stands[] = {S::PropertyId::WorldChoice, S::PropertyId::Distance};
+    const auto lies = [&](std::uint32_t n, const auto& prep) {  // reads.cpp
+      constexpr S::PropertyId stands[] = {S::PropertyId::WorldChoice, S::PropertyId::Distance, S::PropertyId::PlaneTurn};
+      const bool sheets = nodes[user].card != nodes[n].card;  // each up to its own (sheets_of)
       for (const std::uint32_t from : {user, n})
-        for (std::int32_t m = std::int32_t(from); m != common; m = nodes[std::size_t(m)].parent) {
-          place(std::uint32_t(m));
-          if (apart) values(std::uint32_t(m), Ids(stands));
-        }
+        for (std::int32_t m = std::int32_t(from), to = sheets ? nodes[from].card : prep.apart ? -1 : prep.common; m != to; m = nodes[std::size_t(m)].parent) place(std::uint32_t(m));
+      if (sheets) return;
+      for (const std::uint32_t l : prep.layers) values(l, Ids(stands));
     };
     values(use.node, Ids(kFormPaintProps)), values(use.form, Ids(kFormProps)), points(use.form);
     for (const PaintPrep::LightPrep& l : use.lights) {
       values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
       for (const std::uint32_t s : l.stops) values(s, Ids(kStopProps));
-      lies(l.lamp, l.apart ? -1 : l.common, l.apart);
+      constexpr S::PropertyId direction[] = {S::PropertyId::Translation};
+      if (l.light.far) values(l.lamp, Ids(direction));  // wherever it stands (reads.cpp)
+      lies(l.lamp, l);
     }
     for (const PaintPrep::CasterPrep& c : use.casters) {
       constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
       constexpr S::PropertyId choice[] = {S::PropertyId::Choice};
-      lies(c.node, c.apart ? -1 : c.common, c.apart);
+      lies(c.node, c);
       for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
       values(c.node, Ids(choice));
       if (c.lies) points(use.ground->form);
@@ -1520,7 +1533,9 @@ struct SceneEvaluator::Impl {
   /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a
   /// colour that is no number is one that nothing is painted in.
   bool scales = false, colourless = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !rows && !densities && !cutters && !scales && !planes && sky_picture < 0; }
+  /// A surface states its Specular or what lies over it, which none holds either.
+  bool glosses = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !rows && !densities && !cutters && !scales && !glosses && !planes && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;
@@ -1584,22 +1599,22 @@ struct SceneEvaluator::Impl {
   /// The place of `lamp`'s origin, by how the two lie.
   std::array<double, 3> place_by(const std::array<Lying, 2>& two, std::uint32_t lamp, const StepScene& scene, const Activation& activation) const;
   /// A FormLamp in the space of `part`: a near one's place, and what a unit of its own is there; a far one's direction, as
-  /// long as its Translation. Under `common`, a node that holds both or -1, or, where they lie apart (reads.h lie_apart), as
-  /// place_in has it. NaN where the part has no size.
+  /// long as its Translation. `under`: the nodes that the lamp and the part are placed under for one another, one that holds both
+  /// or the sheet of each (reads.h sheets_of), or nothing where they lie apart (lie_apart), as place_in has it. NaN where the part has no size.
   struct LampIn {
     std::array<double, 3> at;
     double unit = 1;
   };
-  /// How `caster`'s space lies in that of `part`, under `common` as a lamp_in's: its map, and how high its origin stands over it.
+  /// How `caster`'s space lies in that of `part`, `under` as a lamp_in's: its map, and how high its origin stands over it.
   /// NaN as there.
   struct CasterIn {
     std::array<double, 6> place{};
     double height = 0;
   };
-  CasterIn caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
-  /// The two under `common`, or, without one, each as `lying` has it.
-  std::optional<std::array<Lying, 2>> two_of(std::uint32_t n, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
-  LampIn lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
+  CasterIn caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under, const StepScene& scene) const;
+  /// The two, each in its space of `under`, or, without them, as `lying` has it.
+  std::optional<std::array<Lying, 2>> two_of(std::uint32_t n, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under, const StepScene& scene) const;
+  LampIn lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under, const StepScene& scene) const;
   /// A Seen read (package.fbs). NaN where the frame could not show it.
   std::array<double, 10> seen(std::uint32_t node, std::uint32_t through, const StepScene& scene) const;
   /// Every layout made, refused by name where one is none, or begins as seen where the film shows another entry just before.

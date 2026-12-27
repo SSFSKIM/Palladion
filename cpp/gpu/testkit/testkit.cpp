@@ -56,7 +56,10 @@ DeviceOptions options() {
     const std::string e = executor();
     o.backend = e == "metal" ? Backend::Metal : Backend::Vulkan;
     if (e == "lavapipe") o.adapter = "llvmpipe";
-    o.validation = !envOn("PALLADION_GPU_API_VALIDATION_ONLY") && !envOn("PALLADION_GPU_NO_VALIDATION");
+    // The option is the layer's checks of the API on Vulkan, where only the guard (open, below) has it rewrite shaders. On
+    // Metal it asks for the checks of shaders too, so there the API's alone are what the process's environment turned on.
+    const bool vulkan = e == "vulkan" || e == "lavapipe" || e == "kosmickrisp";
+    o.validation = !envOn("PALLADION_GPU_NO_VALIDATION") && (vulkan || !envOn("PALLADION_GPU_API_VALIDATION_ONLY"));
     if (const char* kept = std::getenv("PALLADION_GPU_PIPELINES"); kept && *kept) o.pipelineCache = kept;  // a directory, for a suite run again and again
     return o;
 }
@@ -97,7 +100,7 @@ std::unique_ptr<Device> open(DeviceOptions o, std::string* why) {
     if (!o.backend) o.backend = base.backend;
     if (o.adapter.empty()) o.adapter = base.adapter;
     // Any battery's binary in the guard mode, the engine's checks among them, over the devices it opens validated.
-    if (o.validation && envOn("PALLADION_GPU_GUARD")) o.guard = true;
+    if (o.validation && envOn("PALLADION_GPU_GUARD") && !envOn("PALLADION_GPU_API_VALIDATION_ONLY")) o.guard = true;
     std::string error;
     std::unique_ptr<Device> d = Device::create(o, &error);
     if (!d && why) *why = error;

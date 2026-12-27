@@ -92,18 +92,30 @@ inline std::vector<std::vector<uint64_t>> layers2d_outputs(const graph::SizeCont
   const uint64_t tiles = std::max<uint64_t>(drawn_layers(regions::FrameContext::from(c.frame)).tiles(), 1);
   return {{tiles * kTilePixels, tiles * kTileRecord}};
 }
+// Whether a drawing has groups or paints and so is one for the passes that fold. More than their own rule
+// (bin::Upload::folds) would be no harm, and less a refusal.
+template <typename Draws>
+bool folds_of(const Draws& draws, std::span<const scene::DrawGroup> groups) {
+  return std::ranges::any_of(groups, [](const scene::DrawGroup& g) { return g.clipped || g.isolated(); }) ||
+         std::ranges::any_of(draws, [](const auto& each) {
+           const scene::Draw2& d = [&]() -> const scene::Draw2& { if constexpr (requires { each->paint; }) return *each; else return each; }();
+           return d.paint != scene::PaintKind::Solid || d.edge || d.blend != schema::BlendMode::Normal;
+         });
+}
 
 // `folds`: the one for steps with groups or paints, else for steps of solid draws.
 graph::Implementation front_member(const Options&, bool folds);
 // The member for a step that is cut into runs and the kept layers about them (stack.cpp).
 graph::Implementation stack_member();
-// What the front passes work on.
+// What the front passes work on, and the first of them, if any, that would draw it for longer at once than the graph lets a
+// dispatch last on apple_tile (front_cost.h).
 std::vector<graph::Count> front_counts(const bin::Upload&);
+const char* too_long(const bin::Upload&);
 // The same of engine.layer2d.
 graph::Implementation layer_member(const Options&, bool folds);
 graph::Implementation packed_layer_member();
 // And of engine.cards2d (drawn_cards.h).
-graph::Implementation cards_member(const Options&);
+graph::Implementation cards_member(const Options&, bool folds);
 // And of engine.parts2d (frame_parts.h).
 graph::Implementation parts_member(const Options&, bool folds);
 // Of engine.layers2d: by the front passes, and by the CPU's records.

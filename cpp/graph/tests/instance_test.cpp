@@ -3964,7 +3964,7 @@ class RefusingDevice final : public CountingDevice {
       l.unlock();
       return CountingDevice::computePipeline(d);
     }
-    cv_.wait(l, [&] { return refused_; });
+    EXPECT_TRUE(cv_.wait_for(l, std::chrono::seconds(60), [&] { return refused_; })) << "no other thread came to " << later_;
     if (throws) throw std::runtime_error("the driver gave up");
     return nullptr;
   }
@@ -3985,11 +3985,13 @@ TEST(Threading, TheFirstRefusalInOrderIsTheOneNamedWhateverEndsFirst) {
   ASSERT_GT(order.size(), 4u);
   for (const std::size_t at : {1, 3})
     ASSERT_EQ(std::ranges::count(order, order[at].second, [](const auto& o) { return o.second; }), 1) << order[at].second;
-  RefusingDevice device(w.td->device(), order[1].second, order[3].second);
   std::string e;
+  CountingDevice all(w.td->device());  // the fused forms' too, which `order` has not
+  ASSERT_TRUE(Pipelines::warm(*w.snapshot(), all, nullptr, &e, 4)) << e;
+  RefusingDevice device(w.td->device(), order[1].second, order[3].second);
   EXPECT_FALSE(Pipelines::warm(*w.snapshot(), device, nullptr, &e, 4));
   EXPECT_NE(e.find("'" + order[1].first + "'"), std::string::npos) << e;
-  EXPECT_LE(device.created, order.size() - 2);
+  EXPECT_LE(device.created, all.created - 2);  // how many the other threads make before they hear of it is the host's affair
   RefusingDevice throwing(w.td->device(), order[1].second, order[3].second);
   throwing.throws = true;
   EXPECT_THROW(Pipelines::warm(*w.snapshot(), throwing, nullptr, &e, 4), std::runtime_error);
@@ -4112,6 +4114,44 @@ TEST(Beside, APassThatNobodyAskedForWaitsForItsOwnAsItRecords) {
   w.td->completeAll();
   for (auto& f : frames) f->release();
   device.let_all();
+}
+
+// With no thread for the rest: an instance that records unasked has all of its own made side by side, and nobody else's are.
+TEST(Beside, WithoutThreadsOnlyWhatFramesAskForIsMade) {
+  World w;
+  const auto registry = with_unused(*w.snapshot());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  HoldingDevice device(w.td->device());
+  std::string e;
+  auto set = Pipelines::begin(*registry, device, nullptr, &e, 0);
+  ASSERT_TRUE(set) << e;
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.pipelines = set, ctx.device = &device;
+  Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  std::set<std::string> labels;
+  for (const gpu::Pipeline* x : unmade(*in.instance, device)) labels.insert(x->label());
+  ASSERT_GT(labels.size(), 1u);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  EXPECT_TRUE(device.await_held(0).empty()) << "one is begun, and nobody asked";
+  std::vector<std::shared_ptr<gpu::Frame>> frames;
+  std::vector<std::shared_ptr<gpu::Recording>> recordings;
+  auto recorded = std::async(std::launch::async, [&] { return submit_all(*w.td, device, *in.instance, ctx, frames, recordings); });
+  const auto held = device.await_held(std::min<std::size_t>(labels.size(), std::max(2u, std::thread::hardware_concurrency())));
+  EXPECT_TRUE(std::ranges::all_of(held, [&](const std::string& l) { return labels.contains(l); }));
+  device.let_all();
+  EXPECT_EQ(recorded.get(), "");
+  w.td->completeAll();
+  for (auto& f : frames) f->release();
+  EXPECT_EQ(device.made(), labels);
+  EXPECT_FALSE(set->complete());
+  // It goes without making the rest.
+  recordings.clear(), in = {}, ctx.pipelines = nullptr, set.reset();
+  EXPECT_EQ(device.made(), labels);
 }
 
 TEST(Beside, TheRestAreMadeByFewAndNoneIsBegunWhileAFrameWaits) {

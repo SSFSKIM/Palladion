@@ -11,6 +11,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/card_pictures.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
@@ -55,7 +56,7 @@ struct Params {
   float time[2][4];
   float apart_on_screen, slow, unused[2];
 };
-inline constexpr U kLayered = 1, kFollows = 2;  // Params' flags
+inline constexpr U kLayered = 1, kFollows = 2, kSwept = 4, kTimedPaint = 8;  // Params' flags
 static_assert(sizeof(Params) == 128);
 struct Push {
   Address tables = 0, params = 0, views = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
@@ -141,7 +142,7 @@ struct Moved {
   Address draws, chunks, rest, own;
   U width, height;
   float scale, tolerance, depth[2];
-  U flags, count;  // 1: in perspective; from bit 1 on how many layers. How many chunks are the set's and the cards'
+  U flags, count;  // 1: in perspective; bits 1–2: how many layers; 8: paint bits follow chunks. How many chunks are the set's and the cards'
   Address tiles, copies;
   Address k, s, more, near, motion, shapes;
 };
@@ -189,9 +190,17 @@ enum class Lights : U { Two, Lit, Shown };
 Lights lights_of(const void* frame);
 inline bool one_light(const void* frame) { return lights_of(frame) == Lights::Lit; }
 // Whether the views have a layer of transparent surfaces and cards.
-inline bool has_layer(const scene::Scene3& s) {
-  return !s.cards.empty() || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
+inline bool has_layer(const void* frame) {
+  const auto& f = regions::FrameContext::from(frame);
+  const auto& s = *f.description->scene3;
+  return cards_in_views(s, f.producers.view->pictures.get()) || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
 }
+// The frame's cards that no view has. Null too where none of them shows anything: then no product is an input.
+inline const CardPictures* pictures_of(const void* frame) {
+  const CardPictures* all = regions::FrameContext::from(frame).producers.view->pictures.get();
+  return all && all->products() ? all : nullptr;
+}
+inline constexpr Address kCardsRef = (1 + 2 * (kViews + 1)) * kOverlayRef;  // shutter.slang's, after kRefsEnd
 // Whether some transparent surface or card is display-referred.
 bool display_glass(const void* frame);
 // Whether a frame is described for as many views as a member draws it from: with a step in the middle of its shutter for one there.

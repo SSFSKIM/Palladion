@@ -299,8 +299,7 @@ Args parse(int argc, char** argv) {
       a.moving_places = value();
       if (!palladion::ir::moving_places_of(a.moving_places))
         throw Usage("--moving-places takes one of " + std::string(palladion::ir::kMovingPlacesNames) + ", got " + a.moving_places);
-    }
-    else if (s == "--edges") {
+    } else if (s == "--edges") {
       a.edges = value();
       if (!palladion::ir::edges_of(a.edges)) throw Usage("--edges takes one of " + std::string(palladion::ir::kEdgesNames) + ", got " + a.edges);
     } else if (s == "--blur-views") {
@@ -446,8 +445,8 @@ std::string write_json(const cli::json::Value& v) {
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
   return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str(),
-                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.moving_places.c_str(), a.edges.c_str(), a.all_light ? a.light_samples ? a.light_samples : 1024 : 0,
-                                       a.light.c_str(), a.blur_views.c_str());
+                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.moving_places.c_str(), a.edges.c_str(),
+                                       a.all_light ? a.light_samples ? a.light_samples : 1024 : 0, a.light.c_str(), a.blur_views.c_str());
 }
 
 fs::path project_of(const fs::path& p) {
