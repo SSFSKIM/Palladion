@@ -14,12 +14,15 @@ Under the land lock (<git common dir>/palladion-land.lock, which every writer to
      sets (`premerge (mac)`, `premerge (l4)`, `premerge (cross)`), as named in
      that commit's ci/hosts.toml; `--owe HOST` excuses one host's context, and
      the debt is printed and written on the pull request;
-  4. requires the head to contain every commit of `origin/main` that touches
-     anything outside `docs/` and the root's `CLAUDE.md` (areas.DOCUMENTS), so two
-     candidates tested on one tip never both land untested against each other (the
-     second merges `main` and passes again). No build reads those documents, and few
-     tests do (the guide's examples; ci/areas.toml [reads] names them): a change to
-     one on `main` meets them at the next head's `unit`;
+  4. requires that what was tested is what lands, so that two candidates tested on
+     one tip never both land untested against each other (the second merges `main`
+     and passes again). Either every commit of `origin/main` that the head lacks
+     touches nothing but documents (areas.DOCUMENTS: `docs/` and the root's
+     `CLAUDE.md`). No build reads those and few tests do, which meet a change to one
+     on `main` at the next head's `unit`. Or, where `main` has other commits (the
+     landing before this one, whose head this one contains), merging it into the head
+     changes nothing there but documents that nobody reads, by trunk's ci/areas.toml
+     [reads] and by the head's. That is judged by the merge's tree, path by path;
   5. merges with a merge commit pinned to that head (`gh pr merge --merge
      --match-head-commit`), never squash or rebase, then fast-forwards local `main`.
 
@@ -115,6 +118,27 @@ def config_at(sha: str, cwd: Path) -> gate.Config | None:
     return gate.load_config(cwd, sources)
 
 
+def merge_brings(head: str, co: Path) -> tuple[str, list[str]]:
+    """The tree that merging origin/main into `head` gives, and what in it was not tested at `head`: each path that differs
+    from the head's own, but documents that nobody reads by trunk's ci/areas.toml [reads] and by the head's."""
+    r = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages", head, "origin/main"], cwd=co,
+                       capture_output=True, text=True)
+    lines = r.stdout.splitlines()
+    if r.returncode == 1:  # conflicts, by name after the tree
+        return "", [f"{p} (a conflict)" for p in lines[1:]] or ["a conflict"]
+    paths = None if r.returncode or not lines else areas.between(co, head, lines[0])
+    if paths is None:
+        raise SystemExit(f"tools/land: git merge-tree {head[:12]} origin/main: {r.stderr.strip()}")
+    tables = [areas.parse(git("show", f"{rev}:{areas.CONFIG}", cwd=co, check=False)) for rev in ("origin/main", head)]
+    brings = []
+    for p in paths:
+        if not areas.is_document(p):
+            brings.append(p)
+        elif by := {j for t in tables for j in areas.readers(t, p) or ()}:
+            brings.append(f"{p} (read by {', '.join(sorted(by))})")
+    return lines[0], brings
+
+
 def land(a) -> int:
     main_co = common_dir().parent
     git("fetch", "--quiet", "origin", cwd=main_co)
@@ -184,12 +208,17 @@ def land(a) -> int:
 
     # Every commit of origin/main the head lacks, one by one, renames as delete + add,
     # so a revert or a move into docs/ cannot hide a change to code.
+    tree = None
     moved = sorted({p for p in git("log", "--diff-merges=first-parent", "--format=", "--name-only", "--no-renames",
                                    f"{head}..origin/main", cwd=main_co).splitlines()
                     if p and not areas.is_document(p)})
     if moved:
-        raise Refused(f"origin/main has changes outside docs/ that {head[:12]} lacks ({', '.join(moved[:5])}"
-                      f"{' ...' if len(moved) > 5 else ''}): merge main into the branch, push, and pass premerge again")
+        tree, brings = merge_brings(head, main_co)
+        if brings:
+            raise Refused(f"origin/main has changes outside docs/ that {head[:12]} lacks, and merging it brings what was not tested "
+                          f"there: {', '.join(brings[:5])}{' ...' if len(brings) > 5 else ''}. Merge main into the branch, push, and "
+                          "pass premerge again")
+        print(f"land: merging origin/main changes nothing in {head[:12]} but documents that nobody reads")
 
     if a.dry_run:
         print(f"land: #{pr['number']} at {head[:12]} would land (dry run)")
@@ -206,6 +235,9 @@ def land(a) -> int:
     git("fetch", "--quiet", "origin", cwd=main_co)
     git("merge", "--quiet", "--ff-only", "origin/main", cwd=main_co)
     print(f"land: #{pr['number']} landed; main is {git('rev-parse', '--short=12', 'main', cwd=main_co)}")
+    if tree and git("rev-parse", "main^{tree}", cwd=main_co) != tree:
+        raise SystemExit(f"tools/land: GitHub's merge gave another tree than {tree[:12]}, which was judged here: compare them "
+                         f"(git diff {tree[:12]} main) before anything else lands")
     return 0
 
 

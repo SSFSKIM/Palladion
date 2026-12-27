@@ -38,7 +38,11 @@ def is_document(path: str) -> bool:
 
 def load(root: Path) -> dict:
     p = root / CONFIG
-    cfg = tomllib.loads(p.read_text()) if p.is_file() else {}
+    return parse(p.read_text() if p.is_file() else "")
+
+
+def parse(text: str) -> dict:
+    cfg = tomllib.loads(text)
     areas = cfg.get("area", {})
     unknown = {a for labels in cfg.get("tests", {}).values() for of in labels.values() for a in of} - set(areas)
     if unknown or set(cfg) - {"area", "tests", "never", "reads"} or any(" " in a for a in areas):

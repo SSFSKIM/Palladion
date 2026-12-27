@@ -193,6 +193,69 @@ def test_second_candidate_on_one_tip_waits_until_it_merged_main_and_passed_again
     assert r.returncode == 0, r.stderr
 
 
+def after_the_landing_before(world):
+    """`b` is built on `a`'s head and passes there; then `a` lands, by a merge commit that `b` lacks."""
+    wt_a, head_a = world.branch("a", "a.txt")
+    wt_b, _ = world.branch("b", "b.txt")
+    sh("git", "merge", "-q", "--no-edit", "a", cwd=wt_b)
+    wt_b, head_b = world.push(wt_b, "b")
+    world.green(head_a)
+    world.green(head_b)
+    assert world.land(wt_a, "a").returncode == 0
+    return wt_b, head_b
+
+
+def on_main(world, path, text):
+    write(world.main, path, text)
+    world.commit(world.main, f"{path} on main")
+    sh("git", "push", "-q", "origin", "main", cwd=world.main)
+
+
+def test_a_head_that_contains_the_landing_before_it_lands_as_it_was_tested(world):
+    wt, head = after_the_landing_before(world)
+    on_main(world, "docs/notes.md", "more notes\n")
+    r = world.land(wt, "b")
+    assert r.returncode == 0 and "changes nothing in" in r.stdout, r.stdout + r.stderr
+    got = sh("git", "diff", "--name-only", head, "main", cwd=world.main).stdout.split()
+    assert got == ["docs/notes.md"]
+
+
+@pytest.mark.parametrize("path, text, said", [
+    ("src.txt", "one line more\n", "src.txt"),  # code
+    ("a.txt", "x\ny\n", "a.txt"),  # code, in what the landing before brought
+    ("cpp/CLAUDE.md", "new\n", "cpp/CLAUDE.md"),  # a document's name, and none of the documents
+    ("b.txt", "another\n", "b.txt (a conflict)"),
+    ("docs/guide.md", "new\n", "docs/guide.md (read by unit@linux)"),
+    ("docs/theirs.md", "new\n", "docs/theirs.md (read by unit)"),
+])
+def test_one_line_that_the_head_was_not_tested_with_forces_a_retest(world, path, text, said):
+    on_main(world, "ci/areas.toml", '[reads]\n"docs/guide.md" = ["unit@linux"]\n')
+    wt_a, head_a = world.branch("a", "a.txt")
+    wt, _ = world.branch("b", "b.txt")
+    sh("git", "merge", "-q", "--no-edit", "a", cwd=wt)
+    write(wt, "ci/areas.toml", '[reads]\n"docs/theirs.md" = ["unit"]\n"src.txt" = []\n')  # its own table takes no line of trunk's away
+    world.commit(wt, "a table of its own")
+    wt, head = world.push(wt, "b")
+    world.green(head_a)
+    world.green(head)
+    assert world.land(wt_a, "a").returncode == 0
+    on_main(world, path, text)
+    before = world.origin_main()
+    r = world.land(wt, "b")
+    assert r.returncode != 0 and said in r.stderr and "pass premerge again" in r.stderr, r.stdout + r.stderr
+    assert world.origin_main() == before
+
+
+def test_a_landing_before_that_was_changed_as_it_landed_forces_a_retest(world):
+    """What main has of it is not what the head contains: a line was taken back after it."""
+    wt, _ = after_the_landing_before(world)
+    sh("git", "rm", "-q", "a.txt", cwd=world.main)
+    world.commit(world.main, "take it back")
+    sh("git", "push", "-q", "origin", "main", cwd=world.main)
+    r = world.land(wt, "b")
+    assert r.returncode != 0 and "a.txt" in r.stderr, r.stdout + r.stderr
+
+
 def test_commits_on_main_that_touch_only_docs_do_not_force_a_retest(world):
     wt, head = world.branch("a")
     world.green(head)
