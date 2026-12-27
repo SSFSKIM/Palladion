@@ -29,6 +29,7 @@ from .helpers import __all__ as _helpers
 from .helpers import *  # noqa: F401,F403  (Manim's vector and curve helpers)
 from .picture import ImageMobject
 from .inset import View
+from .stage import Stage
 from .video import VideoMobject
 from .trace import trace
 from .owner import LayoutOwner, Owner
@@ -46,4 +47,4 @@ from .vmobject import VectorizedPoint, VMobject
 np = _np
 
 __all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "VDict", "CurvesAsSubmobjects",
-           "InWorld", "Layer", "Shadow", "Glow", "CastShadow", "SVGMobject", "ImageMobject", "VideoMobject", "View", "trace", "ValueTracker", "ComplexValueTracker", "np", *_helpers]
+           "InWorld", "Layer", "Shadow", "Glow", "CastShadow", "SVGMobject", "ImageMobject", "VideoMobject", "View", "Stage", "trace", "ValueTracker", "ComplexValueTracker", "np", *_helpers]

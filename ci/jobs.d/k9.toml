@@ -31,7 +31,7 @@ timeout = 40
 # carried compressed (xbackend/frames.json and frames.bin: each buffer a delta from the one before
 # it of its kind, then zlib; the render manifest's per-frame `tier1` gives each frame's class)
 # (`replay_check.py --xbackend-only`). One package, the one replay built on `mac`, is what both
-# backends render (root I3). Rendering reads no blob. Bound: the gate's 64 MiB artifact cap per
+# backends render (root I3). Rendering reads no blob. Bound: the gate's 128 MiB artifact cap per
 # node; the job prints each scene's carried bytes and the node's total against the cap whether it
 # passes or not (a row that adds a scene quotes them), and above the cap fails, naming the scenes
 # a second carrier job would take (issue #251). At 640x360 the four scenes' 3089 frames carry

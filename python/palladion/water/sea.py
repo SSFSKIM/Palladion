@@ -157,6 +157,8 @@ class Sea(SurfaceHandle):
         node = Surface(lambda u, v: (at[0] + (2 * u - 1) * half[0], at[1] + (2 * v - 1) * half[1], 0.0), samples=(resolution[0] + 1, resolution[1] + 1),
                        double_sided=True, casts_shadows=False, key=key, type_name="Sea")
         surface_look(node, "Sea", material=material, color=color, default="height")
+        if material is None:
+            node.roughness = .1  # its plain look, where a device runs no shader on a surface yet
         super().__init__(node)
         if ground is not None and size is None:
             raise ValueError("Sea(ground=...): the ground is known over a rectangle: give the sea a size=(width, length)")

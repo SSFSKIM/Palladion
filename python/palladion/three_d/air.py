@@ -17,7 +17,7 @@ from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.ir import schema_fb as fb
 from palladion.mobject.collection import Group
 from palladion.mobject.frame import Hull, is_live, map_points, matrix_quaternion, mul, numbers
-from palladion.mobject.values import as_point, fold, is_expr
+from palladion.mobject.values import as_middle, as_point, fold, is_expr
 from palladion.rows import Rows
 from palladion.theme import constants as C
 from palladion.theme.colors import WHITE
@@ -87,7 +87,7 @@ class Halo(_Shining):
         if is_expr(core) or not core:
             _refuse(f"{what}(lamp={lamp!r}): the share of its radius that its bright middle takes, a number above 0 and up to 1")
         node = Density(kind="halo", core=core, key=key, type_name=what)
-        node.translation, node.scale = tuple(as_point(center, "center")), (r, r, r)
+        node.translation, node.scale = tuple(as_middle(center, what)), (r, r, r)
         node.strength = _strength(strength, what)
         if opacity is not None:
             node.opacity = opacity
@@ -673,5 +673,5 @@ def tie_glow(h, casts) -> None:
             light = [v + X.minimum(strength, 2.0) * _OWN * c for v, c in zip(light, own)]
         if not cast.fixed[0]:  # of no colour of its own
             halo.base_color = tuple(src.read("base_color", k) for k in range(3))
-    if src.shader is None and not shines_by_image(src):
+    if (src.shader is None or src.shader.matter) and not shines_by_image(src):  # what a Matter leaves unsaid is the body's
         with_glow(src, light)

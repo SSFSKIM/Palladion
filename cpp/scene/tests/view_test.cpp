@@ -11,6 +11,11 @@ namespace {
 
 using Frame = std::shared_ptr<const FrameDescription>;
 
+template <class V>
+bool alike(const ir::Within<V>& a, const ir::Within<V>& b) {
+  return a.steps == b.steps && std::ranges::equal(a.values, b.values, [](const V& x, const V& y) { return same_light(x, y); });
+}
+
 struct Scene2 {
   Package s{60, 1};
   Spans span{s, {}};
@@ -153,6 +158,138 @@ TEST(SceneView, TwoThatWouldShowEachOtherAreLeftOutOfEachOther) {
   EXPECT_EQ(o->views()[0].scene->views()[0].scene, o->views()[1].scene);
 }
 
+// A square of the scene's, and beside it a Space with a square and a ball in it.
+struct Beside : Scene2 {
+  std::uint32_t space = 0, there = 0, lamp = 0;
+  explicit Beside(bool framed, bool deep = false) : Scene2({}, false) {
+    space = s.group();
+    auto& g = *s.pkg->composition->nodes[space];
+    g.kind.AsGroup()->space = std::make_unique<S::SpaceT>();
+    g.kind.AsGroup()->space->background = std::make_unique<S::Vec3>(.25, .5, .75);
+    s.base(space, P::Visible, constant({0}));
+    there = s.path(space, unit_square()), styled(s, there);
+    s.tween(there, P::Translation, span(8, 2), constant({0, 0, 0}), constant({1, 0, 0}));
+    if (deep) lamp = s.light(space);
+    auto& v = *s.pkg->composition->nodes[view]->kind.AsFootage()->view;
+    v.sees = std::make_unique<S::ThingsT>();
+    v.sees->only = {space};
+    if (framed) v.frame = frame;
+  }
+};
+
+TEST(SceneView, WhatIsInASpaceIsInTheViewsThatSeeItAlone) {
+  for (const bool framed : {false, true}) {
+    Beside s(framed);
+    const auto o = s.open();
+    ASSERT_TRUE(o);
+    expect_same(framed ? "view-space-framed" : "view-space", *s.built);
+    const Frame at = described(o, 6);
+    EXPECT_EQ(at->overlay[0]->draws.size(), 6u);  // the scene's own three squares
+    const ViewUse* v = view_in(at);
+    ASSERT_TRUE(v);
+    ASSERT_EQ(v->frame->overlay[0]->draws.size(), 2u);  // the one in it
+    EXPECT_EQ(v->frame->view->background, (Vec3{.25, .5, .75}));
+    EXPECT_NE(at->view->background, v->frame->view->background);
+    if (framed) {
+      ASSERT_TRUE(v->frame->overlay[0]->header);
+      EXPECT_EQ(v->frame->overlay[0]->header->transform, (Affine2d{2, 0, 0, 2, 0, 0}));
+    }
+    // The scene's camera moves from 4 to 8, which is nothing to it, and what stands in it from 8 on.
+    EXPECT_EQ(view_in(described(o, 5))->frame->digest, view_in(described(o, 7))->frame->digest);
+    EXPECT_NE(view_in(described(o, 8))->frame->digest, view_in(described(o, 9))->frame->digest);
+    EXPECT_FALSE(o->holds_between(8, 9, {}));
+  }
+}
+
+// A morph reads where its group is, which may be the Space.
+TEST(SceneView, WhatReadsTheSpaceItselfIsSeenThroughAFrameOnIt) {
+  Beside s(true);
+  const auto more = s.s.path(s.space, unit_square());
+  styled(s.s, more);
+  s.s.base(more, P::Translation, expr({read(s.s, s.space, C::World, 12).id, s.s.b.constant(1).id, s.s.b.constant(0).id}));
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  const Frame at = described(o, 6);
+  const ViewUse* v = view_in(at);
+  ASSERT_TRUE(v);
+  EXPECT_EQ(v->frame->overlay[0]->draws.size(), 4u);
+}
+
+// Its background is what a view of it has, whatever of it is left out.
+TEST(SceneView, ASpaceWithNothingSeenInItHasItsBackground) {
+  Beside s(false);
+  s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->sees->but = {s.there};
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  const Frame seen_at_v = described(o, 6);
+  const ViewUse* v = view_in(seen_at_v);
+  ASSERT_TRUE(v);
+  EXPECT_TRUE(v->frame->overlay[0]->draws.empty());
+  EXPECT_EQ(v->frame->view->background, (Vec3{.25, .5, .75}));
+}
+
+// A fill in a Space darkens nothing in the scene, whose light is that of a scene without it; nor does the scene's one there.
+TEST(SceneView, ASpacesLightIsItsOwn) {
+  const auto made = [](bool scene, bool space) {
+    Package s{60, 1};
+    Spans span{s, {}};
+    const std::uint32_t camera = s.camera();
+    s.base(camera, P::Translation, constant({0, 0, 9}));
+    const auto set = [&](std::uint32_t parent, bool filled) {
+      const auto u = s.b.param(0), v = s.b.param(1);
+      s.surface(parent, u * 2.0, v * 2.0, 0. * u, 4);
+      s.pkg->composition->nodes[s.light(parent, S::LightKind::Environment)]->kind.AsLight()->casts_shadows = false;
+      if (filled) s.light(parent, S::LightKind::Fill);
+    };
+    set(0, scene);
+    const std::uint32_t room = s.group();
+    s.pkg->composition->nodes[room]->kind.AsGroup()->space = std::make_unique<S::SpaceT>();
+    s.base(room, P::Visible, constant({0}));
+    set(room, space);
+    S::ViewT seen;
+    seen.camera = s.camera(room);
+    s.base(seen.camera, P::Translation, constant({0, 0, 9}));
+    seen.sees = std::make_unique<S::ThingsT>();
+    seen.sees->only = {room};
+    const std::uint32_t inset = s.path(0, unit_square());
+    styled(s, inset);
+    s.paint_with(inset, true, s.video_paint(s.view(std::move(seen))), S::PaintUnit::Box);
+    span.finish(12);
+    const auto built = build(s);
+    ir::Diagnostics d;
+    auto o = built ? OpenedScene::open(built->file, d) : nullptr;
+    EXPECT_TRUE(o) << messages(d);
+    if (built) expect_same("view-space-light", *built);
+    return o ? described(o, 6) : nullptr;
+  };
+  const Frame none = made(false, false), scene = made(true, false), space = made(false, true);
+  ASSERT_TRUE(none && scene && space);
+  const auto fill = [](const Frame& f) { return f->scene3->fill; };
+  const auto in = [](const Frame& f) { return view_in(f)->frame; };
+  EXPECT_FALSE(alike(fill(none), fill(scene)));
+  EXPECT_TRUE(alike(fill(none), fill(space)));
+  EXPECT_TRUE(alike(fill(in(none)), fill(none)));
+  EXPECT_TRUE(alike(fill(in(scene)), fill(none)));
+  EXPECT_TRUE(alike(fill(in(space)), fill(scene)));
+}
+
+TEST(SceneView, WhatASpaceIsRefusedFor) {
+  const auto refused = [](const std::function<void(Beside&)>& change, const std::string& what) {
+    Beside s(false);
+    change(s);
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.Finish(S::ScenePackage::Pack(fbb, s.s.pkg.get()));
+    ir::Diagnostics d;
+    EXPECT_FALSE(eval::check_views(*S::GetScenePackage(fbb.GetBufferPointer()), d));
+    EXPECT_NE(messages(d).find(what), std::string::npos) << messages(d);
+  };
+  refused([](Beside& s) { s.s.pkg->composition->nodes[s.space]->properties.clear(); }, "SPACE_INVALID");
+  refused([](Beside& s) { s.s.base(s.space, P::Translation, constant({1, 0, 0})); }, "SPACE_INVALID");
+  refused([](Beside& s) { s.s.pkg->composition->nodes[s.space]->parent = std::int32_t(s.group); }, "SPACE_INVALID");
+  refused([](Beside& s) { s.s.pkg->composition->camera = s.s.camera(s.space); }, "SPACE_INVALID");
+  refused([](Beside& s) { s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->sees->only = {s.space, s.thing}; }, "do not stand in one Space");
+}
+
 TEST(SceneView, WhatIsLeftOutAsksForNoViewOfItsOwn) {
   Scene2 s({}, false);
   const auto wall = s.s.path(s.group, unit_square()), label = s.s.path(wall, unit_square());
@@ -168,11 +305,6 @@ TEST(SceneView, WhatIsLeftOutAsksForNoViewOfItsOwn) {
   const ViewUse* view = view_in(d);
   ASSERT_TRUE(view);
   EXPECT_FALSE(view_in(view->frame));
-}
-
-template <class V>
-bool alike(const ir::Within<V>& a, const ir::Within<V>& b) {
-  return a.steps == b.steps && std::ranges::equal(a.values, b.values, [](const V& x, const V& y) { return same_light(x, y); });
 }
 
 // What a lamp is for holds in a view as in the scene, of the lamps that the view has. Whatever it leaves out, a lamp, a fill or
@@ -265,7 +397,88 @@ TEST(SceneView, WhatItIsRefusedFor) {
   refused([](Scene2& s, S::ViewT& v) { v.camera = s.group; }, "VIEW_INVALID");
   refused([](Scene2&, S::ViewT& v) { v.size = std::make_unique<S::Vec2>(0, 1); }, "VIEW_INVALID");
   refused([](Scene2&, S::ViewT& v) { v.light = true; }, "VIEW_UNSUPPORTED");
-  refused([](Scene2&, S::ViewT& v) { v.shot = 1; }, "VIEW_UNSUPPORTED");
+  refused([](Scene2&, S::ViewT& v) { v.shot = std::make_unique<S::ResourceRef>(0); }, "VIEW_INVALID");
+}
+
+/// A scene of its own at half the rate of the others, wider than they are high, with a view in it: its built package.
+std::vector<std::uint8_t> another(double at = 0) {
+  Scene2 s;
+  s.s.pkg->frame_rate = std::make_unique<S::Rational>(30, 1);
+  s.s.pkg->composition->frame_size = std::make_unique<S::Vec2>(8, 4);
+  s.s.base(s.caption, P::Translation, constant({at, 0, 0}));
+  const auto o = s.open();
+  return o ? s.built->file : std::vector<std::uint8_t>{};
+}
+/// It is view `s.view` of `s`, at the second that is so far.
+void shown_in(Scene2& s, std::vector<std::uint8_t> file) {
+  S::ViewT& v = *s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view;
+  v = {};
+  v.shot = std::make_unique<S::ResourceRef>(s.s.ref(std::move(file)));
+  v.size = std::make_unique<S::Vec2>(8, 4);
+  s.s.base(s.view, P::SampleTime, expr({s.s.b.time().id}));
+}
+
+TEST(SceneView, AnotherSceneIsShownWholeAtItsOwnRate) {
+  const auto file = another();
+  ASSERT_FALSE(file.empty());
+  ir::Diagnostics d;
+  const auto own = OpenedScene::open(file, d);
+  ASSERT_TRUE(own) << messages(d);
+  Scene2 s;
+  shown_in(s, file);
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  expect_same("view-shot", *s.built);
+  ASSERT_EQ(o->views().size(), 1u);
+  EXPECT_EQ(o->views()[0].scene->package_hash(), own->package_hash());
+  EXPECT_EQ(o->views()[0].scene->views().size(), 1u);
+  EXPECT_EQ(o->packages().size(), 3u);  // its own, the other's, and that one's as its view has it
+  for (const auto [now, then] : {std::pair{0, 0}, {4, 2}, {7, 3}, {11, 5}}) {  // of two as near the earlier
+    const Frame at = described(o, now);
+    const ViewUse* v = view_in(at);
+    ASSERT_TRUE(v);
+    EXPECT_EQ(v->size, (Vec2{8, 4}));
+    EXPECT_EQ(v->frame->digest, described(own, then)->digest) << now;
+  }
+}
+
+TEST(SceneView, AnotherSceneOfWhichTwoAreShownIsOpenedOnce) {
+  const auto file = another(), other = another(1);
+  Scene2 s;
+  shown_in(s, file);
+  S::ViewT v;
+  v.shot = std::make_unique<S::ResourceRef>(s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->shot->index());
+  v.size = std::make_unique<S::Vec2>(8, 4);
+  S::ViewT third;
+  third.shot = std::make_unique<S::ResourceRef>(s.s.ref(other)), third.size = std::make_unique<S::Vec2>(8, 4);
+  for (S::ViewT* x : {&v, &third}) {
+    const std::uint32_t view = s.s.view(std::move(*x)), on = s.s.path(0, unit_square());
+    s.s.base(view, P::SampleTime, constant({.1}));
+    styled(s.s, on), s.s.paint_with(on, true, s.s.video_paint(view), S::PaintUnit::Box);
+  }
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  ASSERT_EQ(o->views().size(), 3u);
+  EXPECT_EQ(o->views()[0].scene, o->views()[1].scene);
+  EXPECT_NE(o->views()[0].scene, o->views()[2].scene);
+  EXPECT_NE(o->views()[0].scene->views()[0].scene, o->views()[2].scene->views()[0].scene);  // by one index in two packages
+}
+
+TEST(SceneView, AnotherSceneThatIsNotBuiltOrOfAnotherSizeIsRefused) {
+  const auto refused = [](const std::function<void(Scene2&)>& change) {
+    Scene2 s;
+    shown_in(s, another());
+    change(s);
+    s.span.finish(12);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.s.wire(), d));
+    EXPECT_NE(messages(d).find("VIEW_INVALID"), std::string::npos) << messages(d);
+  };
+  const auto view = [](Scene2& s) -> S::ViewT& { return *s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view; };
+  refused([&](Scene2& s) { view(s).size = std::make_unique<S::Vec2>(8, 8); });
+  refused([&](Scene2& s) { view(s).frame = s.frame; });
+  refused([&](Scene2& s) { s.s.pkg->composition->nodes[s.view]->properties.clear(); });
+  refused([&](Scene2& s) { s.s.resources.back() = Scene2().s.wire(); });
 }
 
 }  // namespace

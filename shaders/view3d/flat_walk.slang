@@ -96,6 +96,7 @@ struct FlatFold {
         const uint m = f.samples & samples & open;
         if (m == 0u) return;
         const float4 v = flatLight(f);
+        if (all(v == 0.0)) return;  // beside its paths, in a tile that they cross
         changed |= m;
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
             if ((m >> s & 1u) == 0u) continue;
@@ -106,21 +107,30 @@ struct FlatFold {
     }
 };
 static const uint kFlatMost = 8u;
+// Whether a card may show there.
+bool flatsNear(int2 p) {
+    CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);
+    if (draws->words == 0u) return false;
+    FlatBits bits = FlatBits(draws, p);
+    return bits.more();
+}
 // All of them over the pixel's samples. Where their records are not in order they are folded by their depth at the pixel's middle; of equal
 // depth the one whose record comes first is in front. The nearest eight are kept in order and folded; where light still comes through,
 // the next eight behind them, and so on. Where two of them cross between the samples, each sample has that by itself, by its own depths.
-void flatsOver(int2 p, inout uint4 words[4]) {
+// Whether any shows; `left` is what they let through at each sample.
+bool flatsOver(int2 p, inout uint4 words[4], out float4 left) {
+    left = 1.0;
     CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);
-    if (draws->words == 0u) return;
+    if (draws->words == 0u) return false;
     FlatBits bits = FlatBits(draws, p);
-    if (!bits.more()) return;
+    if (!bits.more()) return false;
     const FlatGround ground = FlatGround(p);
     FlatFold fold = FlatFold();
     const bool ordered = bits.last() < draws->ordered;
     uint at = 4u, samples = 15u;
     float depth[kFlatMost];
     uint which[kFlatMost];
-    uint left = 0u, last = 0u;  // how many of these are still to come
+    uint coming = 0u, last = 0u;  // how many of these are still to come
     float lastDepth = 2.0;
     Flat before;
     bool first = true, behind = true;  // there may be others behind these
@@ -130,7 +140,7 @@ void flatsOver(int2 p, inout uint4 words[4]) {
             if (fold.open == 0u || !bits.more()) break;
             f = flatAt(bits.next(), p, ground);
         } else {
-            if (left == 0u && behind && (fold.open & samples) != 0u) {
+            if (coming == 0u && behind && (fold.open & samples) != 0u) {
                 uint count = 0u;
                 [ForceUnroll] for (uint i = 0; i < kFlatMost; ++i) depth[i] = -1.0, which[i] = 0xFFFFFFFFu;
                 FlatBits all = FlatBits(draws, p);
@@ -147,10 +157,10 @@ void flatsOver(int2 p, inout uint4 words[4]) {
                             depth[i] = z, which[i] = k, z = d, k = w;
                         }
                 }
-                left = min(count, kFlatMost), behind = count > kFlatMost;
+                coming = min(count, kFlatMost), behind = count > kFlatMost;
             }
             bool again = false;
-            if (left == 0u || (fold.open & samples) == 0u) {
+            if (coming == 0u || (fold.open & samples) == 0u) {
                 if (at >= 3u) break;
                 again = true, ++at;
             } else {
@@ -161,10 +171,10 @@ void flatsOver(int2 p, inout uint4 words[4]) {
                 }
             }
             if (again) {
-                samples = 1u << at, left = 0u, last = 0u, lastDepth = 2.0, first = true, behind = true;
+                samples = 1u << at, coming = 0u, last = 0u, lastDepth = 2.0, first = true, behind = true;
                 continue;
             }
-            before = f, first = false, lastDepth = depth[0], last = which[0], --left;
+            before = f, first = false, lastDepth = depth[0], last = which[0], --coming;
             [ForceUnroll] for (uint i = 1; i < kFlatMost; ++i) depth[i - 1u] = depth[i], which[i - 1u] = which[i];
         }
         fold.under(f, samples);
@@ -176,12 +186,14 @@ void flatsOver(int2 p, inout uint4 words[4]) {
         const float2 last = unpackHalf2(w.w);
         float3 l = float3(unpackHalf2(w.z), last.x);
         float sent = last.y;
-        const float left = fold.left[s];
-        const float3 o = fold.light[s] + left * ow.rgb;
-        overItsOwn(l, sent, ow, float4(o, left * ow.w));
-        const float3 r = left * l;
-        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, left * left * sent));
+        const float through = fold.left[s];
+        left[s] = through;
+        const float3 o = fold.light[s] + through * ow.rgb;
+        overItsOwn(l, sent, ow, float4(o, through * ow.w));
+        const float3 r = through * l;
+        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, through * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, through * through * sent));
     }
+    return fold.changed != 0u;
 }
 // Where the pixel has a list they join it, in any order: how many links they add. They take the places that are left
 // (fragments.slang), and what is over takes nodes, eight at a time
