@@ -191,6 +191,8 @@ struct Seen {
   std::vector<Input> cards{};
   /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn).
   std::vector<Input> lined{};
+  /// What the air makes of the views' light over the whole shutter, where something is in it (engine.air.over).
+  std::vector<Input> aired{};
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. Of a frame without 3D only

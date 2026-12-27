@@ -14,6 +14,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/air_over.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lines_tiles.h"
 #include "palladion/render/view3d/shutter.h"
@@ -28,7 +29,7 @@ namespace {
 using namespace graph;
 using U = std::uint32_t;
 
-enum Port : U { View, Wide, Glass, Overlay, Motion, Pictures, Lined };
+enum Port : U { View, Wide, Glass, Overlay, Motion, Pictures, Lined, Air };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 enum Own : U { Row, Sums, Away, Cards /* moment_step::kAsks, where cards are read as pictures */ };
 enum Param : U { Level, Exposure, Veils, LookOf };
@@ -47,9 +48,10 @@ struct Params {
   float range = 0;
   U pad = 0;
   std::uint64_t lines_at = 0, cards = 0;
-  LinedRef lines;  // which that says the address of
+  std::uint64_t air_words = 0, air_knots = 0;
+  LinedRef lines;  // which `lines_at` says the address of
 };
-static_assert(sizeof(Params) == 360 && offsetof(Params, lines) == 232);
+static_assert(sizeof(Params) == 376 && offsetof(Params, lines) == 248);
 struct Push {
   std::uint64_t params = 0;
   U row0 = 0, rows = 0;
@@ -73,16 +75,23 @@ moment_step::Shape shape_of(const void* frame) {
 
 bool present(const NodeShape& n, U port) { return n.inputs.at(port).at(0).from != InputShape::From::Absent; }
 
-// `two`: whether the registry has what makes a picture of two views.
-Implementation implementation(bool two) {
+// `two`: whether the registry has what makes a picture of two views. `aired`: of those of frames with something in their air (air_over.h).
+Implementation implementation(bool two, bool aired) {
   Implementation i;
   i.kind = kGlowLight;
-  i.id = "view3d.glow";
+  i.id = aired ? "view3d.glow.aired" : "view3d.glow", i.group = "view3d.glow";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}, {coverage2d::kLayerForm}, {kLinesDrawnForm}}};
+  if (aired) i.classes = {gpu::DeviceClass::VulkanCore};  // engine.air.over's
+  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}, {coverage2d::kLayerForm}, {kLinesDrawnForm}, {kAirOverForm}}};
   const auto module = loop::shaders::finish_light();
   i.exec.modules = {module};
-  for (const char* entry : {"csGlowLight", "csGlowLightVeil", "csGlowMoved", "csGlowMovedVeil", "csGlowMovedCards", "csGlowMovedCardsVeil", "csGlowClear", "csGlowCollect"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.glow.") + entry});
+  if (aired) i.exec.modules.push_back(loop::shaders::finish_light_aired());
+  // Of a frame with something in its air those that read what it makes of the light stand in the others' places. No card is read as a picture there.
+  for (const char* entry : {"csGlowLight", "csGlowLightVeil", "csGlowMoved", "csGlowMovedVeil", "csGlowMovedCards", "csGlowMovedCardsVeil", "csGlowClear", "csGlowCollect"}) {
+    const bool own = aired && std::string_view(entry).starts_with("csGlowMoved") && !std::string_view(entry).starts_with("csGlowMovedCards");
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[own], entry, i.id + "." + entry});
+  }
+  i.exec.fits = [aired](const FitContext& c) { return c.within(aired ? "a frame with nothing in its air" : "light or mist in the air", c.nodes.front()->inputs[Air].empty() == aired, 0); };
   if (two) {
     std::ranges::copy(moment_step::modules(), std::back_inserter(i.exec.modules));
     const auto cards = moment_step::pipelines();
@@ -144,6 +153,7 @@ Implementation implementation(bool two) {
       p.uses.push_back({SlotRef::own(Away), gpu::Access::Read, gpu::kStageCompute});
       p.uses.push_back({SlotRef::own(Sums), gpu::Access::ReadWrite, gpu::kStageCompute});
       for (U k = 0; k < n.inputs[Lined].size() * kLinePictures; ++k) p.uses.push_back({SlotRef::input(Lined, std::int32_t(k / kLinePictures), k % kLinePictures), gpu::Access::Read, gpu::kStageCompute});
+      if (!n.inputs[Air].empty()) read(Air, AirWords), read(Air, AirKnots);
       if (cards) card_uses(p);
       f.passes.push_back(std::move(p));
       f.passes.push_back(pass("glow collect", "glow.cells", 100));
@@ -256,6 +266,7 @@ Implementation implementation(bool two) {
     if (pass == Light && moves && !n.inputs[Lined].empty()) {
       p.lines = lined_ref(lined_of(*f.description), [&](U, U) { return handle(); });  // in the order that the pass names them
     }
+    if (pass == Light && moves && !n.inputs[Air].empty()) p.air_words = e->address(c.uses[use++][0]), p.air_knots = e->address(c.uses[use++][0]);
     if (cards && pass == Light) p.cards = by.address(card(1));
     else if (use < c.uses.size()) p.records = e->address(c.uses[use][0]);
     const std::string_view shown = ir::shown_by(f.settings.view_transform, f.description->view->look);
@@ -296,10 +307,10 @@ void register_glow_light(Registry& r, bool with_cards) {
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_glow_light: " + error); };
   const NodeKind *flat = r.kind(loop::kFinishSource), *composite = r.kind("engine.composite");
   if (!flat || !composite) throw std::logic_error("register_glow_light: after register_finish");
-  ensure_lines_drawn_form(r);
+  ensure_lines_drawn_form(r), ensure_air_forms(r);
   NodeKind k = *flat;
   k.id = kGlowLight;
-  PortDecl view = composite->inputs.at(0), wide, glass, overlay = composite->inputs.at(1), motion, lined;
+  PortDecl view = composite->inputs.at(0), wide, glass, overlay = composite->inputs.at(1), motion, lined, air;
   view.list = overlay.list = false;
   view.optional = overlay.optional = true;
   view.ids_reads = overlay.ids_reads = IdsRead{};
@@ -308,16 +319,19 @@ void register_glow_light(Registry& r, bool with_cards) {
   motion.name = "motion", motion.optional = true;
   PortDecl cards = r.kind("engine.view3d")->inputs.at(1);  // that `wide` is without
   lined.name = "lined", lined.list = true;
-  k.inputs = {view, wide, glass, overlay, motion, cards, lined};
+  air.name = "air", air.list = true, air.structure = Structure::Records;
+  k.inputs = {view, wide, glass, overlay, motion, cards, lined, air};
   coverage2d::ensure_layer_form(r);
   k.params.push_back(composite->params.at(2));  // the look
   require(r.add_kind(std::move(k), &error));
-  require(r.add_implementation(implementation(r.form(kGlassForm) != nullptr), &error));
+  const bool two = r.form(kGlassForm) != nullptr;
+  require(r.add_implementation(implementation(two, false), &error));
+  if (two) require(r.add_implementation(implementation(two, true), &error));
   for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) require(r.prefer(kGlowLight, c, {"view3d.glow"}, &error));
 }
 
 NodeRef add_glow_light(GraphBuilder& b, const Seen& seen, const loop::Finish& f, schema::Look look) {
-  return b.add(kGlowLight, {Value::f32(f.bloom_from), Value::f32(f.exposure), Value::boolean(f.veils()), look_param(look, 1)}, {{seen.view}, {seen.wide}, {seen.glass}, {seen.overlay}, {seen.motion}, seen.cards, seen.lined});
+  return b.add(kGlowLight, {Value::f32(f.bloom_from), Value::f32(f.exposure), Value::boolean(f.veils()), look_param(look, 1)}, {{seen.view}, {seen.wide}, {seen.glass}, {seen.overlay}, {seen.motion}, seen.cards, seen.lined, seen.aired});
 }
 
 }  // namespace palladion::render::view3d

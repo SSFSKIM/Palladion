@@ -535,7 +535,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       for (std::size_t k = 0; k < kinds.size(); ++k) drawn.push_back(Input::of(b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards})));
       if (air) aired.push_back(Input::of(b.add("engine.air.over", whole, {{need, motion}, {stands}, {asked.back()}, {solids}, {light}, walked})));
     }
-    seen->lined = drawn;  // what glows begins from them too
+    seen->lined = drawn, seen->aired = aired;  // what glows begins from them too
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, std::move(overlay_in), std::move(glass),
                   cards.empty() ? std::vector<Input>{} : std::vector<Input>{Input::of(one), Input::of(two)}, cards, std::move(drawn), std::move(aired)});

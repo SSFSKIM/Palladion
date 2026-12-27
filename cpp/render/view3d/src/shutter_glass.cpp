@@ -1,6 +1,7 @@
 // engine.shutter.glass (shutter.h): glass_step's lists over the raster of the opaque triangles' numbers that the view's surfaces give, lit as engine.lit3d
 // lights what is transparent, and resolved over the light that the view has already.
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -42,11 +43,10 @@ struct GlassLayer {
   U flags = 0;
   float range = 0;
   U records = 0, pad = 0;
-  Address samples = 0, store = 0;
+  Address samples = 0, store = 0, bodies = 0, pad1 = 0;
   Address depth = 0, solid_ow = 0, solid_s = 0, solid_edge = 0, light = 0, display = 0, near = 0, ow = 0, s = 0, edge = 0;
-  Address bodies = 0, pad1 = 0;
 };
-static_assert(sizeof(GlassLayer) == 128);
+static_assert(sizeof(GlassLayer) == 128 && offsetof(GlassLayer, depth) == 48);
 
 SlotRef out(U component) { return SlotRef::output(graph::Port::Main, component); }
 SlotRef drawn(U component) { return SlotRef::input(lit_step::Seen, 0, component); }

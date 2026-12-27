@@ -1,11 +1,17 @@
 // engine.finish.source3d (cpp/render/view3d/include/palladion/render/view3d/glow.h): the small picture that bloom and halation
 // start from (palladion/glow_source.slang), of a frame with 3D. The composite's own picture ends at white, so this reads the view
 // and the overlay that the composite reads, and gives the 3D light the look of a screen 100 times as bright (look_light.slang).
+//
+// AIRED: for a frame that moves and has something in its air, whose view holds the light as it leaves things, and in the fourth number of S how near they are
+// (view3d/air_knots.slang).
 #include "palladion/look_light.slang"
 #include "palladion/glow_source.slang"
 #include "../view3d/lined.slang"
 
 #include "../view3d/moment_cards.slang"
+#ifdef AIRED
+#include "../view3d/air_knots.slang"
+#endif
 
 struct LightParams {
     uint3* records;
@@ -41,6 +47,8 @@ struct LightParams {
     uint pad;
     LinedRef* lines;                                   // the lines, which are in none of the views; or null
     Cards* cards;                                      // csGlowMovedCards': those that are read as pictures, which no view has
+    uint* airWords;                                    // AIRED: what the air makes of the light (view3d/air_knots.slang)
+    uint4* airKnots;
 };
 struct LightPush {
     uint64_t p;       // LightParams: Metal takes no pushed pointer to handles
@@ -87,9 +95,26 @@ float3 bareOf(Places p, float4 q) {
     [ForceUnroll] for (uint j = 1; j < 4; ++j) sum += q[j] * (p.at[j].ow.xyz + sceneInSrgb(p.at[j].s.xyz));
     return sum;
 }
+#ifdef AIRED
+// What the air at a pixel of the frame makes of a place's light in the whole shutter. `own`: 1 with the light that it sends itself, or 0.
+void throughAir(inout Parts p, uint2 pixel, uint word, float near, float own) {
+    p.s.w = p.ow.w * lightLuminance(p.s.xyz);
+    if (word == 0u) return;
+    Parts sum = { float4(0), float4(0) };
+    const uint parts = airParts(word);
+    [loop] for (uint k = 0; k < parts; ++k) {
+        const AirHere air = AirHere(gLight.airKnots, word, pixel, (float(k) + 0.5) / float(parts));
+        Parts its = p;
+        airOverSum(air.at(near), air.wide, own, its.ow, its.s);
+        gather(sum, its, 1.0 / float(parts));
+    }
+    p = sum;
+}
+uint airWordAt(uint2 pixel) { return gLight.airWords[pixel.y / 16u * (((gLight.extent & 0xffffu) + 15u) / 16u) + pixel.x / 16u]; }
+#endif
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
-// `least`: what is under it need not be known. `lines`: laid over it, if there are any.
-Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
+// `least`: what is under it need not be known. `lines`: laid over it, if there are any. `air`: with the light that the air sends itself, 1, or 0.
+Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines, float air) {
     const uint width = gLight.extent & 0xffffu;
     const OverlayRec ov = unpackOverlay(inFrame && (gLight.flags & HAS_OVERLAY) != 0u ? overlayRecord(gLight.overlay, gLight.overlayTiles, xy, width) : uint4(0u));
     Light to = { float3(0.0), float3(0.0), true, float3(0.0), float3(0.0), 0.0, 0.0 };
@@ -106,7 +131,21 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
     if ((gLight.flags & GLASS) != 0u && gLight.glassNear.Load(int3(at, 0)).y != 0.0) {
         const View whole = { gLight.glassSamples, gLight.glassStored, 1u, gLight.glassOw, gLight.glassS, gLight.glassEdge };
         places = contribution(whole, at, liesEven(ov));
-    } else places = contribution(solidView(), at, liesEven(ov));
+    } else {
+        places = contribution(solidView(), at, liesEven(ov));
+#ifdef AIRED
+        // The air is known in the frame alone: past its edge it is as there.
+        const uint2 pixel = uint2(clamp(int2(at) - int(gLight.margin), int2(0), int2(int(width), int(gLight.extent >> 16)) - 1));
+        const uint word = airWordAt(pixel);
+        uint4* its = gLight.samples + 4u * (gLight.edge.Load(int3(at, 0)) - 1u);
+        const float near = places.apart ? 0.0 : gLight.s.Load(int3(at, 0)).w;
+        for (uint j = 0; j < (places.apart ? 4u : 1u); ++j) {
+            Parts p = places.at[j];
+            throughAir(p, pixel, word, places.apart ? unpackHalf2(its[j].w).y : near, air);
+            places.at[j] = p;
+        }
+#endif
+    }
     if (lines.any)
         for (uint j = 0; j < (places.apart ? 4u : 1u); ++j) {
             const Parts p = places.at[j];
@@ -131,8 +170,8 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
     return to;
 }
 
-Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
-    Light to = composed(at, xy, inFrame, least, lines);
+Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines, float air) {
+    Light to = composed(at, xy, inFrame, least, lines, air);
     // The overlay's own lamps, by how much of the pixel they cover.
     if (!inFrame || (gLight.flags & ABOVE) == 0u || to.plain || !(most(to.all) > (1.0 / 128.0) * gLight.exposure)) return to;
     const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16));
@@ -141,7 +180,7 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
     to.all = max(to.all, lamp), to.allBare = max(to.allBare, lamp);
     return to;
 }
-Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) { return lightAt(at, xy, inFrame, least, (LinedHere)0); }
+Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) { return lightAt(at, xy, inFrame, least, (LinedHere)0, 0.0); }
 
 // Paper is no lamp: what is drawn, or shown without a look, glows from white on, and only lit things from a lower level. Else the
 // light of a white page would lie as a haze over the black words on it.
@@ -168,12 +207,14 @@ void light<let VEIL : bool>(uint3 t) {
     gLight.records[cell.y * across + cell.x] = sum.record();
     if (VEIL) gLight.records[veilRecords() + cell.y * across + cell.x] = veil.record();
 }
+#ifndef AIRED
 [shader("compute")]
 [numthreads(16, 4, 1)]
 void csGlowLight(uint3 t : SV_DispatchThreadID) { light<false>(t); }
 [shader("compute")]
 [numthreads(16, 4, 1)]
 void csGlowLightVeil(uint3 t : SV_DispatchThreadID) { light<true>(t); }
+#endif
 
 // ---- The same of a frame that moves: the light of each cell of the view goes to every cell that it passes in the shutter, in
 // equal parts, or a fast lamp's glow would stand at one place of the streak that the lamp draws. The cells begin in the view's
@@ -189,12 +230,14 @@ static const float SUM_UNIT = 65536.0, MOMENT_UNIT = 16384.0;
 // Of the veil's sums, which lie after all of those: its light ends at 65504, and some sixty cells of that may meet in one.
 static const float VEIL_UNIT = 64.0, VEIL_MOMENT_UNIT = 16.0;
 
+#ifndef AIRED
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csGlowClear(uint3 t : SV_DispatchThreadID) {  // `row0` words a row, `rows` in all
     const uint i = t.y * gPush.row0 + t.x;
     if (i < gPush.rows) gLight.sums[i] = 0u;
 }
+#endif
 
 void give(uint* to, float v, float unit) { if (v != 0.0) InterlockedAdd(*to, uint(int(floor(clamp(v * unit, -0x1p30, 0x1p30) + 0.5)))); }
 
@@ -361,25 +404,29 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         }
         float4 glow = min(glowOf(light.all, levelOf(light.ink), 1.0 - light.ink), 200.0);
         float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
-        // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
-        // goes on without it.
-        if (gLight.lines != nullptr && all(xy >= 0) && all(xy < extent)) {
-            LinedHere lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
-            if (lines.any) {
-                // What lies behind the transparent layer hides nothing of its light.
-                if (layered) {
-                    const float own = layerPart(uint2(on));
-                    [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].cover *= 1.0 - lines.behind[which] * own;
-                }
-                const Light lined = lightAt(uint2(on), uint2(xy), true, VEIL ? min(gLight.level, 1.0) : gLight.level, lines);
-                const float4 whole = min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
-                still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0), float3(0.0));
-                glow = min(glow, whole);
-                if (VEIL) {
-                    const float4 wholeVeil = glareOf(lined.all, lined.allBare);
-                    stillVeil.add(at, max(wholeVeil - veil, 0.0), float2(0.0), float2(0.0), float3(0.0));
-                    veil = min(veil, wholeVeil);
-                }
+        // The lines' pictures are of the whole shutter, as far as they go in it, and so is what the air makes of the light: what they add stays where they are,
+        // and what they leave of the rest goes on without it.
+        const bool inFrame = all(xy >= 0) && all(xy < extent);
+        LinedHere lines = (LinedHere)0;
+        if (gLight.lines != nullptr && inFrame) lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
+        bool over = lines.any;
+#ifdef AIRED
+        over = over || (inFrame && airWordAt(uint2(xy)) != 0u);
+#endif
+        if (over) {
+            // What lies behind the transparent layer hides nothing of its light.
+            if (layered && lines.any) {
+                const float own = layerPart(uint2(on));
+                [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].cover *= 1.0 - lines.behind[which] * own;
+            }
+            const Light lined = lightAt(uint2(on), uint2(xy), true, VEIL ? min(gLight.level, 1.0) : gLight.level, lines, 1.0);
+            const float4 whole = min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
+            still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0), float3(0.0));
+            glow = min(glow, whole);
+            if (VEIL) {
+                const float4 wholeVeil = glareOf(lined.all, lined.allBare);
+                stillVeil.add(at, max(wholeVeil - veil, 0.0), float2(0.0), float2(0.0), float3(0.0));
+                veil = min(veil, wholeVeil);
             }
         }
         if (all(glow == 0.0) && (!VEIL || all(veil == 0.0))) continue;
@@ -420,6 +467,7 @@ void csGlowMoved(uint3 t : SV_DispatchThreadID) { moved<false, false>(t); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csGlowMovedVeil(uint3 t : SV_DispatchThreadID) { moved<false, true>(t); }
+#ifndef AIRED  // cards are read as pictures where nothing is in the air
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csGlowMovedCards(uint3 t : SV_DispatchThreadID) { moved<true, false>(t); }
@@ -444,3 +492,4 @@ void csGlowCollect(uint3 t : SV_DispatchThreadID) {
     sum.second = float3(float(int(s[7])), float(int(s[8])), float(int(s[9]))) * momentUnit;
     gLight.records[i] = sum.record();
 }
+#endif

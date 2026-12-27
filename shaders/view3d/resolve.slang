@@ -25,6 +25,8 @@ struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
     uint pad;
     uint4* samples;       // the lit view's, four a record
     uint* store;          // its own, of the pixels whose samples differ
+    BodyAt* bodies;       // where the view's table has its bodies' products, in a frame with some in its air
+    uint2 pad1;
     DescriptorHandle<Texture2DMS<float>> depth;   // the solid surfaces'
     DescriptorHandle<Texture2D<float4>> solidOW;
     DescriptorHandle<Texture2D<float4>> solidS;
@@ -35,8 +37,6 @@ struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
     DescriptorHandle<WTexture2D<float4>> outOW;   // the whole pixel, as a stored view has it
     DescriptorHandle<WTexture2D<float4>> outS;
     DescriptorHandle<WTexture2D<uint>> outEdge;
-    BodyAt* bodies;       // where the view's table has its bodies' products, in a frame with some in its air
-    uint2 pad1;
 };
 #else
 // Of a view of engine.shutter: its transparent layer by itself (glass_pixel.slang), over the samples of its raster.
