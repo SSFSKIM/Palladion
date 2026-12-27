@@ -40,14 +40,14 @@ def test_the_room_is_read_where_the_layout_stands(change, inside):
     s.to_wire()
 
 
-def test_what_a_morphed_item_draws_is_still_not_read_from_the_layout():
+def test_a_copy_is_laid_out_with_what_a_morphed_item_draws_and_another_layout_is_not_read():
     a = P.MathTex("a")
     grid = P.Grid(a, P.MathTex("b"), columns=2)
     s = P.Scene(fps=30)
     s.add(grid)
     s.play(P.Transform(a, P.MathTex("c")))
-    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
-        grid.copy()
+    assert grid.copy().width == pytest.approx(P.Grid(P.MathTex("c"), P.MathTex("b"), columns=2).width)
+    assert grid.width == pytest.approx(P.Grid(P.MathTex("a"), P.MathTex("b"), columns=2).width)
     s.play(grid.animate.layout(column_gap=1))
     with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):  # laid out again: its room is the build's
         grid.get_center()
