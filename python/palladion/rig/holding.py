@@ -76,6 +76,7 @@ class Thing:
 
     def __init__(self, of):
         self.of = of.__dict__.get("_real", of)
+        worn(self.of)
         Lay.named.add(self.of)
 
     def __eq__(self, other) -> bool:
@@ -1156,6 +1157,13 @@ def holding(thing) -> Held:
                 setattr(n, "_lent", got)
     _ANY[0] = membership.HELD[0] = True
     return got
+
+
+def worn(thing) -> None:
+    """A limb is to go to a thing: if that is on a part of a figure, that part has it from here on as a hand would, so that where it is can be asked at every line."""
+    thing = thing.__dict__.get("_real", thing)
+    if hasattr(thing, "get_family") and held(thing) is None:
+        _worn(thing)
 
 
 def _worn(thing) -> Held | None:

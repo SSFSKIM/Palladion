@@ -15,7 +15,7 @@ HAT = (0.0, 0.0, .22)
 
 def _hat(rim=False):
     top = P.Cylinder(radius=.10, height=.10, key="hat").move_to(HAT)
-    return P.Group(top, P.Cylinder(radius=.16, height=.01, key="rim").move_to((0, 0, .17))) if rim else top
+    return P.Group(top, P.Cylinder(radius=.16, height=.01, key="rim").move_to((0, 0, .17))).rotate(-.2, axis=(1, 0, 0)) if rim else top
 
 
 def _on(frames, girl_rows):
@@ -30,14 +30,19 @@ def test_a_hat_is_lifted_and_goes_back_as_it_sat(size, rim, file, pld_ir, tmp_pa
     girl.scale(size)
     s.add(girl)
     girl["head"].add(hat := _hat(rim))
+    if rim:  # said before it is played, and with a head that is turned then
+        s.play(P.Act(girl, {.5: {"head": {"turn": .3}}}))
     s.play(P.Act(girl, {.4: {"head": {"nod": .15}}, 1.0: {R: {"at": hat, "holds": hat}}, 1.8: {R: {"at": tuple(size * np.array((-.3, -.35, 1.5)))}, "head": {"turn": .5}}, 2.8: {"head": {"wears": hat, "nod": .2}}, 3.4: {R: None, "head": {"nod": -.2}}, 4.2: {"head": {"turn": -.4}}}))
     then = (hat[0] if rim else hat).get_center()
     rows = values(s, tmp_path, pld_ir)
     M, H = _frames(rows, "hat"), _frames(rows, "at head")
+    M, H = (v[round(.5 * FPS) * rim:] for v in (M, H))
     lies = _on(M, H)
     assert np.allclose(lies[:round(.9 * FPS)], lies[0], atol=1e-4)
     assert rim or np.allclose(M[round(2.1 * FPS), :3, 3], size * np.array((-.3, -.35, 1.5)), atol=.01)
-    assert not rim or np.allclose(np.linalg.inv(M) @ _frames(rows, "rim"), (np.linalg.inv(M) @ _frames(rows, "rim"))[0], atol=1e-5)
+    if rim:
+        of = np.linalg.inv(_frames(rows, "hat")) @ _frames(rows, "rim")
+        assert np.allclose(of, of[0], atol=1e-5)
     assert np.allclose(lies[round(3.0 * FPS):], lies[0], atol=.03)  # where it sat, and stays there as the head goes on
     assert np.allclose(np.linalg.norm(M[:, :3, 0], axis=1), np.linalg.norm(M[0, :3, 0]), atol=1e-4)  # as large in a hand
     assert np.abs(np.diff(M[:, :3, 3], axis=0)).max() < .12 * size

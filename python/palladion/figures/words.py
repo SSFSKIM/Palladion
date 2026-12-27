@@ -12,7 +12,7 @@ from typing import Callable, Mapping
 from palladion.rig.face import EXPRESSIONS
 from palladion.rig.grips import CURLS, GRIPS
 from palladion.rig.grips import HANDS as DRAWN
-from palladion.rig.holding import Thing, lay
+from palladion.rig.holding import Thing, lay, worn
 from palladion.rig.pose import Controls, Pose, _number, _told
 from palladion.rig.skeleton import SIDES, _near
 
@@ -137,6 +137,8 @@ class Goal:
         from palladion.expr import Expr
 
         if hasattr(at, "get_center"):
+            if on is not None:
+                worn(at)
             at = Follows(at)
         elif not isinstance(at, str) and not callable(at):
             at = tuple(at)
