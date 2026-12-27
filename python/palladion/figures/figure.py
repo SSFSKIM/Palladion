@@ -52,6 +52,8 @@ NODS_TO, BEHIND, BEHIND_IT = (.85, .8), (1.40, 2.90), (2.95, 3.14)
 #: A look that begins from this far aside on has a side: it goes round that way, on past its back until there, and back the other way until there. One without gives up
 #: what comes by its back between these, since the other way round is as near there.
 HAS_A_SIDE, ON_ROUND, BACK_ROUND, EITHER_WAY = 2.4, (3.5, .38), (1.8, .4), (2.45, .6)
+#: How the chest comes along with any look aside: `a x x / (x + b)`, next to nothing of a glance, a third of the way of a look at somebody beside one.
+ALONG = .55, .45
 #: How far a head is turned on its shoulders before the chest gives way to it, whatever that is doing, and how much of what is more than that it takes.
 WRY = .75, .55
 #: What of a turn that is more than a head's own the trunk takes: from what angle on, in radians, and by how much of each further one, the chest, and the hips of one
@@ -108,7 +110,9 @@ STRAINS = .94, .99
 STRIKES = .30
 #: Where a hand is drawn back to before it hits, by its arm's length and from its shoulder: out to its side, to the front, and against the blow; how long before the blow it is there at most; and
 #: how far back a pose before has it for none to be put in.
-DRAWN_BACK, DRAWN_FOR, IS_BACK = (.42, .60, .40), .32, .12
+DRAWN_BACK, DRAWN_FOR, IS_BACK = (.55, .52, .46), .32, .12
+#: How far a tool springs back from what it hit, by the arm's length, and in how many seconds.
+SPRINGS = .11, .17
 #: What the rest of the body gives to a blow, back as the hand is drawn back and on as it hits: how far the chest nods, and turns with that shoulder; how far that is raised; and how long before the blow and after it.
 THROWS, THROWN = {("chest", "nod"): (.08, -.15), ("chest", "turn"): (.15, -.10), ("shoulder", "up"): (.45, -.05)}, (.70, .24, .50)
 #: How much further the small jumps of resting eyes go for each radian that half of what is looked at is wide.
@@ -1544,7 +1548,7 @@ class Figure:
             wish = head[:, 0] if g is None else self._turns_there(0.0, self._stays_on(values, g, share, "stayed"), seen[g][0], seen[g][2], self.reach[0])
             far, way = np.abs(wish), wish / np.sqrt(wish * wish + .01)
             near, hips = np.minimum(far, TURNS), COMES[1][1] * _past(far, COMES[1][0])
-            chest = way * (.30 * near * near / (near + .35) + (1 - .2 * held) * COMES[0][1] * _past(far, COMES[0][0]) + .3 * (1 - stands) * hips)
+            chest = way * (ALONG[0] * near * near / (near + ALONG[1]) + (1 - .2 * held) * COMES[0][1] * _past(far, COMES[0][0]) + .3 * (1 - stands) * hips)
             rows.append((w, chest, way * hips * (stands * (1 - .4 * held) if turns_ else 0.0), way * hips * (1 - .4 * held)))
         if not goes or "chest" not in self.card.body:
             return seen, 0.0, None
@@ -1660,8 +1664,11 @@ class Figure:
             yaw, pitch = yaw + w * a, pitch + w * b
         sway = [values.get(("gaze", ("sway", i)), 0.0) for i in range(3)]
         yaw = _within(yaw, TURNS, TURNS)
-        if goes and "chest" in self.card.body:  # what else the trunk does, for a hand that is out before it, may have it turned away from there: no neck makes up for all of that
-            over = yaw / np.sqrt(yaw * yaw + 1e-4) * _past(np.sqrt(yaw * yaw + 1e-4), WRY[0]) * WRY[1]
+        on, body = self._looked_at(values, "head"), self._looked_at(values, "body")  # as far as the trunk is told to come along with what the head is on
+        of = lambda rows, goal: sum((v for (g, _), v in rows.items() if g == goal), 0.0)  # noqa: E731
+        looks = [np.minimum(of(on, g), of(body or on, g)) for g in {g: None for g, _ in on if g is not None}]
+        if goes and "chest" in self.card.body and looks:  # what else the trunk does, for a hand that is out before it, may have it turned away from there: no neck makes up for all of that
+            over = np.clip(sum(looks), 0.0, 1.0) * yaw / np.sqrt(yaw * yaw + 1e-4) * _past(np.sqrt(yaw * yaw + 1e-4), WRY[0]) * WRY[1]
             for bone, share in self.card.shares["chest"]:
                 self._turn(out, bone, T.about(2, share * over))
             yaw = yaw - over
@@ -1778,7 +1785,7 @@ class Figure:
         `stops`: seconds at which a hand doesn't pass, since it takes something or lets go. `off`: boxes of the scene that hands go round (`round_box`).
         `laden`: whether a hand holds something at a second; then it sets out no sooner than is usual, for another may be about to take that from it.
         `gives`: the seconds from which another has what a hand had, by hand; it goes away then and not before, quickly if need be."""
-        keys = self._raised_for(keys, start, place or self._place_now, there or self._to_scene)
+        keys = self._raised_for(keys, start, place or self._place_now, there or self._to_scene, laden)
         hits = {(c[0], t): float(v) for t, p in keys.items() for c, v in p.items() if c[1] == ("hits",)}
         if hits:
             keys = {t: Pose({c: v for c, v in p._says.items() if c[1] != ("hits",)}, p.of) for t, p in keys.items()}
@@ -1801,9 +1808,9 @@ class Figure:
         ways, softly = _struck(_thrown(ways, {(h, t): v for (h, t), v in hits.items() if h in hands}, self._has_joint), hits) if hits else (ways, {})
         return carried(ways, {*self._controls.limbs, *self.chains, "left elbow", "right elbow"}, hands, softly)
 
-    def _raised_for(self, keys, start, place, there) -> dict:
+    def _raised_for(self, keys, start, place, there, laden=None) -> dict:
         """The poses with one more before each in which a hand hits a place of the scene, where it isn't drawn back for that yet: beside its shoulder, on the other side of it than the blow goes to, and
-        as far as the blow is hard. Two hands that meet as they hit, a clap, come from where they are."""
+        as far as the blow is hard; and what a hand holds that hits springs back a little after it. Two hands that meet as they hit, a clap, come from where they are."""
         hits = {(c[0], t): float(v) for t, p in keys.items() for c, v in p.items() if c[1] == ("hits",) and c[0] in self._controls.hands and v > 0}
         if not hits or "arm" not in self.card.body:
             return keys
@@ -1832,6 +1839,10 @@ class Figure:
             to = shoulder + long * (numpy.array([aside * x, -front, 0.0]) - back * way)
             to[0] += .35 * (p[0] - to[0])
             to = p + min(hard, 1.0) * (to - p)
+            after = min((u for u in keys if u > t and any(c[0] == hand and (c[1] == ("off",) or isinstance(c[1], tuple) and c[1][0] in ("on", "holds")) for c in keys[u])), default=math.inf)
+            if laden is not None and laden(hand, t) and after - t > SPRINGS[1] + .1:
+                off = Goal(tuple(float(v) for v in there(p - SPRINGS[0] * long * min(hard, 1.0) * way, t)), hand)
+                out[t + SPRINGS[1]] = Pose({**(out[t + SPRINGS[1]]._says if t + SPRINGS[1] in out else {}), (hand, ("on", off)): 1.0}, keys[t].of)
             was = is_at(hand, before[-1] if before else None)
             gap = t - (before[-1] if before else 0.0)
             if gap < .16 or was is not None and was is not False and not (hand, before[-1] if before else None) in hits and (was - p) @ -way > IS_BACK * long:

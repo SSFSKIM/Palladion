@@ -43,6 +43,8 @@ from .words import HANDS, Follows, Goal, look_anew
 
 #: How far a hand has gone from a table, by its own lengths, as its fingers begin to close under what it took from there, and as they have.
 CLEAR = (.08, .45)
+#: How long they take for it at the least where there is time, in seconds: a hand that is a fist from one frame to the next has not moved.
+GATHERS = .34
 #: How long a hand has at the least until its next pose, in seconds, for what it takes to go up in it (`grasp.comes_on`).
 SETTLES = .5
 
@@ -853,23 +855,29 @@ class Figure(Hands, Posable, SpaceHandle):
                     ways = ahead.hands(hand, some, lie)[:, :3, 3]
                     left, still = (np.linalg.norm(ways - M[:3, 3], axis=1) / long for M in (A, B))
                     out, back = (left > CLEAR[1]).argmax() if x is not None else 0, len(some) - 1 - (still[::-1] > CLEAR[1]).argmax() if y is not None else len(some) - 1
+                    room = (b - a) * (.5 if x is not None and y is not None else .9)
+                    done, starts_ = float(some[out]), float(some[back])  # by when they have closed, and from when they come open again
+                    if x is not None and (left > CLEAR[1]).any():
+                        done = max(done, min(float(some[(left > CLEAR[0]).argmax()]) + GATHERS, a + room))
+                    if y is not None:
+                        starts_ = min(starts_, max(float(some[len(some) - 1 - (still[::-1] > CLEAR[0]).argmax()]) - GATHERS, b - room))
                     if x is not None:
                         if not (left > CLEAR[1]).any():
                             continue
                         plain[a] = {**plain.get(a, {}), **x}
-                        off = min(some[(left > CLEAR[0]).argmax()], some[out] - .1)
+                        off = min(float(some[(left > CLEAR[0]).argmax()]), done - .1)
                         if off > a:
                             plain[off] = {**plain.get(off, {}), **x}
-                        moves.append((max(off, a), some[out]))
+                        moves.append((max(off, a), done))
                         plain |= {t: {k: v for k, v in plain[t].items() if k not in held} for t in plain if a < t < off}
                     if out <= back:
-                        for t in {float(some[out]) if x is not None else None, float(some[back]) if y is not None else None} - {None}:
+                        for t in {done if x is not None else None, starts_ if y is not None else None} - {None}:
                             plain[t] = {**plain.get(t, {}), **held}
                     if y is not None:
-                        on = max(some[len(some) - 1 - (still[::-1] > CLEAR[0]).argmax()], some[back] + .1)
+                        on = max(float(some[len(some) - 1 - (still[::-1] > CLEAR[0]).argmax()]), starts_ + .1)
                         if on < b:
                             plain[on] = {**plain.get(on, {}), **y}
-                        moves.append((some[back], min(on, b)))
+                        moves.append((starts_, min(on, b)))
                         plain |= {t: {k: v for k, v in plain[t].items() if k not in held} for t in plain if on < t < b}
                 for t, x in zip(own, lies):
                     if x is not None:

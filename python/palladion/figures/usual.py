@@ -211,7 +211,7 @@ def fitted(task, hand, ways, turned_cost, what=None, where: bool = False) -> lis
         seldom = seldom + LOOSE * grasp.swings(task) * np.array([not k.palm for k in every])
     # Every hold at every place, in every way round that is as usual.
     cost, of, at, L = [], [], [], []
-    far = np.linalg.norm(spots, axis=1) / long
+    far, swung = np.linalg.norm(spots, axis=1) / long, grasp.swings(task)  # of a tool that is swung the weight is to be far from the hand
     for n, kind in enumerate(every):
         for p, V, size, away in zip(spots, axes, sizes, far):
             other = float(((size - kind.size) ** 2).sum()) / .35 ** 2
@@ -220,7 +220,7 @@ def fitted(task, hand, ways, turned_cost, what=None, where: bool = False) -> lis
             Ls = _laid(p, V, size, kind)
             S = np.einsum("nji,j,njk->nik", (W := np.einsum("ij,nik->njk", V, Ls)), size, W)
             other = ((S - kind.shape) ** 2).sum((1, 2)) / .35 ** 2
-            cost.append(OTHER * other + seldom[n] + task.away * away)
+            cost.append(OTHER * other + seldom[n] + task.away * (1.0 - swung) * away)
             of.append(np.full(len(Ls), n))
             at.append(kind.at - p @ Ls)
             L.append(Ls)

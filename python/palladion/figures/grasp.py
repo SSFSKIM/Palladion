@@ -67,6 +67,8 @@ USUAL, RECKONED = (1.5, 5.0), 10
 #: What it costs that a hand is at a place of a thing that it is to stay off; that a place which works, a hammer's face, a knife's point, a cup's rim, is not on the side of its thumb or its fingertips; and that what has its
 #: weight at the end that works isn't held at the other one.
 LEAVES, WORKS, FAR_END = 2.5, .8, 7.0
+#: How far from the end of a tool's handle the middle of the palm is at least, by hands' lengths.
+END = .6
 #: How much less the force counts that it takes to carry a tool that is swung.
 LIGHT = .8
 #: From how well fingers lie on a thing on that they are no better there.
@@ -709,6 +711,17 @@ def _as_usual(task, hand, ways, free: float) -> tuple | None:
         return more
 
     got = [(cost + _dear(task, one, hand, angles, idle=False), one, angles, cost) for cost, one, angles in usual.fitted(task, hand, ways, turned, task.what)[:RECKONED]]
+    if got and swings(task) > .1:  # and along its handle, from how people have those of other lengths to the end of this one
+        tip = task.tips.mean(0)
+        way = np.linalg.svd(task.field.near - task.field.near.mean(0), full_matrices=False)[2][0]
+        way = way if (task.field.near.mean(0) - tip) @ way > 0 else -way
+        end = float((task.field.near @ way).max()) - END * long
+        for _, one, angles, cost in sorted(got, key=lambda g: g[0])[:3]:
+            fits, first = cost - float(turned(one)[0]), end - float(one.of_thing(np.array([[(.8 * long, 0.0, .2 * long)]]))[0, 0] @ way)
+            for by in np.linspace(0, first, max(int(first / (.15 * long)), 0) + 2)[1:] if first > 0 else ():
+                there = Rows(one.at - by * way @ one.L, one.L)
+                cost = fits + float(turned(there)[0])
+                got.append((cost + _dear(task, there, hand, angles, idle=False), there, angles, cost))
     if not got:
         return None
     cost, one, angles, fits = min(got, key=lambda g: g[0])

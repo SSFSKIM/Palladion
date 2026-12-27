@@ -243,7 +243,7 @@ class SolidControls(Controls):
         """Warns of what this figure can't show: one script may be played by several."""
         if name in _FACE or name in SIDED:
             if self.lacks(name):
-                warnings.warn(f"this figure's face has no {name!r}, and nothing shows of it. It has {', '.join(sorted({n.removesuffix('Left').removesuffix('Right') for n in self.has if ':' not in n}))}", stacklevel=5)
+                warnings.warn(f"this figure's own face has no {name!r}: it shows in a drawing of yours that reads `.control({name!r})`, and in nothing else. It has {', '.join(sorted({n.removesuffix('Left').removesuffix('Right') for n in self.has if ':' not in n}))}", stacklevel=5)
         elif name.split(" ")[-1].rstrip("s") in ("eye", "brow") or name == "mouth":
             part = "mouth" if name == "mouth" else name.split(" ")[-1].rstrip("s") + "s"
             for shape in [v] if isinstance(v, str) else v if isinstance(v, Mapping) else ():
