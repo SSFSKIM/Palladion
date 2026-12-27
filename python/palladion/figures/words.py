@@ -406,7 +406,9 @@ class SolidControls(Controls):
             return super().value_at_rest(control)
         return 1.0 if isinstance(what, tuple) and what[0] == "scale" else 0.0
 
-    def pose(self, says=None, figure=None, /, **more):
+    def pose(self, says=None, figure=None, beside=None, /, **more):
+        if beside is not None:
+            raise TypeError(f"a pose is said as one thing; what goes beside it is for a stance that a figure is drawn in, and {says!r} is none")
         return Pose(self.told({**(says or {}), **more}), self, figure)
 
 

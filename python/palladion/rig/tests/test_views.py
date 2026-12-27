@@ -55,15 +55,15 @@ def film(kind, of_views):
     return s, h
 '''
 
-#: Of each what it had before a drawing was anything beside itself (46bbd6e9cd), as a `Face` and as a `Head` of that alone: how many bytes, and what they say (`told`).
+#: Of each what it had before a drawing was anything beside itself (46bbd6e9cd; as many bytes as f89c9b0649 gave a `Face`), as a `Face` and as a `Head` of that alone: how many bytes, and what they say (`told`).
 BYTES = {
-    ("front", False): (123000, "50354825d2be8a73f9d0b61bdd585cf7"), ("front", True): (127800, "eb025369a4ed9335fdfe1253d20c44dd"),
-    ("quarter", False): (123704, "bae7f5f091973e886326e2dc91b00b44"), ("quarter", True): (128760, "bc516532b0291ddca4edeac7cff25cfd"),
-    ("side", False): (83064, "ca0acbca718e39d381624f6ff0fde8d7"), ("side", True): (87608, "70ef88e35d325df10f614760e16c476b"),
-    ("hair", False): (163000, "fbc335e0664d859a77c20663725f4fe1"), ("hair", True): (168696, "a1528bf5699d973c72852040f9f1edd0"),
-    ("coat", False): (158456, "638a118242bda20b2b03769cbe96ade1"), ("coat", True): (162808, "5d2c190a73be2965f34b9e9a2bcbaeed"),
-    ("alight", False): (2036188, "50354825d2be8a73f9d0b61bdd585cf7"), ("alight", True): (2040924, "eb025369a4ed9335fdfe1253d20c44dd"),
-    ("behind", False): (10936, "2887a496466da2a20ce13054ac2f4865"), ("behind", True): (12408, "4473a7f1bdf867611bd3d340e11e4cab")}
+    ("front", False): (123640, "50354825d2be8a73f9d0b61bdd585cf7"), ("front", True): (128504, "eb025369a4ed9335fdfe1253d20c44dd"),
+    ("quarter", False): (124472, "bae7f5f091973e886326e2dc91b00b44"), ("quarter", True): (129464, "bc516532b0291ddca4edeac7cff25cfd"),
+    ("side", False): (83640, "ca0acbca718e39d381624f6ff0fde8d7"), ("side", True): (88120, "70ef88e35d325df10f614760e16c476b"),
+    ("hair", False): (163832, "fbc335e0664d859a77c20663725f4fe1"), ("hair", True): (169592, "a1528bf5699d973c72852040f9f1edd0"),
+    ("coat", False): (159160, "638a118242bda20b2b03769cbe96ade1"), ("coat", True): (163576, "5d2c190a73be2965f34b9e9a2bcbaeed"),
+    ("alight", False): (2040684, "50354825d2be8a73f9d0b61bdd585cf7"), ("alight", True): (2045484, "eb025369a4ed9335fdfe1253d20c44dd"),
+    ("behind", False): (11128, "2887a496466da2a20ce13054ac2f4865"), ("behind", True): (12536, "4473a7f1bdf867611bd3d340e11e4cab")}
 
 
 def film(kind: str, of_views: bool) -> tuple:

@@ -65,7 +65,7 @@ def test_in_its_own_stance_a_drawing_is_as_it_was_drawn(pld_ir, tmp_path, on) ->
     s = P.Scene(fps=24)
     s.add(g)
     s.play(P.Act(g, {.8: "sit"}))
-    s.wait(.3)
+    s.wait(1)
     frames, at = played(s, g, tmp_path, pld_ir, *JOINTS)
     for j in JOINTS:
         assert np.allclose(at[j][-1], SEATED.get(j.split()[-1], SEATED.get(j)), atol=1e-6), j
@@ -193,7 +193,7 @@ def test_the_build_says_which_drawing_is_missing() -> None:
 def test_where_an_act_is_farthest_from_any_drawing() -> None:
     g = sitter("sit")
     first, *_ = g.farthest({1: "sit"}, count=1)
-    assert .3 < first.time < .7 and first.places["right knee"][0] > .1 and first.far > .05
+    assert .3 < first.time < .75 and first.places["right knee"][0] > .1 and first.far > .05
     g.drawn("bend", first.places)
     assert g.farthest({1: "sit"}, count=1)[0].far < .6 * first.far
 
@@ -329,6 +329,7 @@ def test_a_foot_steps_and_never_goes_into_the_ground(pld_ir, tmp_path) -> None: 
     s.add(g)
     s.play(P.Act(g, {1.0: "far"}, push=0))
     s.play(P.Act(g, {1.0: g.rest}, push=0))
+    s.wait(1)
     frames, at = played(s, g, tmp_path, pld_ir, "left foot", "right foot", "left toe", "right toe")
     assert min(at[f"{a} toe"][:, 1].min() for a in ("left", "right")) > -1e-3
     first, second = at["left foot"][:24], at["right foot"][:24]

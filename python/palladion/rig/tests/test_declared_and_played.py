@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import sys
 from hashlib import blake2b
 from typing import Callable, NamedTuple
@@ -239,6 +240,7 @@ def test_declared_so_and_played_in_every_way(pld_ir, tmp_path, name) -> None:  #
         for a in acts:
             s.play(act := P.Act(g, a))
             frame += round(act.seconds * 20)  # a play is so many frames
+            wait = max(wait, math.ceil((act._whole - act.seconds) * 20) / 20 + .15)  # it comes to rest after its last pose
         s.wait(wait)
         frame += round(wait * 20)
         checks.append((frame - 1, check))
@@ -481,8 +483,10 @@ def test_a_place_on_the_ground_says_nothing_of_a_walk_or_another_place(pld_ir, t
         s.add(g)
         for a in acts:
             s.play(a)
+            if a is acts[0]:
+                s.wait(.35)  # until the foot rests where it was put
         dots = watched(s, g["right foot"], g["right toe"])
-        until = sum(round(a.seconds * 20) for a in acts)
+        until = 7 + sum(round(a.seconds * 20) for a in acts)
         if later:
             s.play(P.Act(g, {.5: "sit"}))
         return np.array([[place(f, k) for k in dots] for f in values(s, tmp_path, pld_ir)[:until]])
@@ -510,8 +514,8 @@ s.play(P.Act(g, {.5: g.rest}))
 s.play(P.Walk(g, by=1))
 wire = s.to_wire()
 """
-#: Taken before figures were drawn in more than one stance (5f3903bb81), on the platforms whose sines differ in the last bit.
-BEFORE = {"linux": "7c52f12b44a99fe1ec04362fcb4ed5b6", "darwin": "e7731bcc90d13ca65092e306a40f851c"}
+#: Taken before figures were drawn in more than one stance (f89c9b0649), on the platforms whose sines differ in the last bit.
+BEFORE = {"linux": "aa20d7da80efc717d5067c6635480648", "darwin": "4ef4cec02a8d8b328ba8ddf79a062e01"}
 
 
 def test_a_figure_in_one_stance_is_the_bytes_it_was(monkeypatch, tmp_path) -> None:
