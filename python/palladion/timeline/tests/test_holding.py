@@ -461,3 +461,71 @@ def test_what_leaves_a_layer_that_turns_and_what_comes_into_it(what, line, film)
     x = what(s, layer, b, c, new, layer.rotate if line else lambda by: s.play(layer.animate.rotate(by), run_time=.2))
     said = last(x), last(a)
     assert np.allclose([y[-1] for y in film(s, x.key, "a")], said, atol=1e-6)
+
+
+# -- what bends the hand, and what an updater does to the cup, are read from how they are written --------------------------
+def bent(s, bend):
+    hand, cup = P.Rectangle(width=10, height=.4, key="hand"), square("cup", 4, 1)
+    s.add(hand, cup)
+    s.wait(.1)
+    cup.attach_to(hand)
+    s.play(bend(hand), run_time=.2)
+
+
+@pytest.mark.parametrize("bend", [
+    lambda h: P.ApplyPointwiseFunction(lambda p: np.array([p[0], p[1] + X.where(p[0] > 3, 1., 0.), p[2]]), h),
+    lambda h: P.ApplyPointwiseFunction(lambda p: np.array([np.minimum(p[0], 3.5), p[1], p[2]]), h),
+    lambda h: P.Homotopy(lambda x, y, z, t: (x, y + t * np.exp(-(x - 4.5) ** 2 * 40), z), h),
+    lambda h: P.ApplyWave(h, rate_func=lambda t: .5 * t)], ids=["far", "clamp", "bump", "a wave half of the way"])
+def test_a_bend_that_only_acts_far_out_is_a_bend(bend, film) -> None:
+    s = P.Scene(fps=10)
+    bent(s, bend)
+    with pytest.raises(AttachRefused, match="a bend has no place, turn or size to go by"):
+        film(s, "cup")
+
+
+@pytest.mark.parametrize("bend", [
+    lambda h: P.ApplyPointwiseFunction(lambda p: p * 2, h, rate_func=P.rate.there_and_back),
+    lambda h: P.ApplyPointwiseFunction(lambda p: p * 2, h, path_arc=1., rate_func=P.rate.there_and_back),
+    lambda h: P.Homotopy(lambda x, y, z, t: (x, y + t * np.sin(x), z), h, rate_func=P.rate.there_and_back),
+    lambda h: P.Homotopy(lambda x, y, z, t: (x, y + np.sin(np.pi * t) * np.sin(x), z), h, rate_func=P.linear),
+    lambda h: P.Homotopy(lambda x, y, z, t: (x, X.where(t < 1, y + t, y), z), h),
+    lambda h: P.Homotopy(lambda x, y, z, t: (x + t, y, z), h, rate_func=P.rate.wiggle),
+    lambda h: P.ApplyWave(h), lambda h: P.ApplyWave(h, ripples=3, time_width=.4, rate_func=P.rate.there_and_back),
+    lambda h: P.LaggedStart(P.ApplyWave(h), lag_ratio=.5)],
+    ids=["there and back", "on an arc", "a homotopy", "by its own time", "until its end", "wiggle", "a wave", "a wave back", "a wave in a group"])
+def test_a_bend_that_goes_back_leaves_the_cup(bend, film) -> None:
+    s = P.Scene(fps=10)
+    bent(s, bend)
+    assert np.allclose(film(s, "cup"), (4, 1, 0), atol=1e-6)
+
+
+@pytest.mark.parametrize("step", [
+    lambda m, dt: m.set_y(np.maximum(m.get_y() - dt, -3.)), lambda m, dt: m.shift(P.DOWN * np.minimum(dt, m.get_y() + 3)),
+    lambda m, dt: m.set_x(X.where(m.get_x() < -5, 5., m.get_x() - dt)), lambda m: m.move_to((0, 0, 0)),
+    lambda m, dt: m.rotate(dt, about_point=(0, 0, 0))], ids=["a floor", "as far as a floor", "round", "a place", "about a place"])
+def test_an_updater_that_holds_the_cup_at_a_place_far_off_says_where_it_is(step, film) -> None:
+    s, hand, cup = P.Scene(fps=10), square("hand"), square("cup", 1)
+    s.add(hand, cup)
+    cup.attach_to(hand)
+    s.wait(.1)
+    cup.add_updater(step)
+    s.play(hand.animate.shift(4 * P.DOWN), run_time=.4)
+    with pytest.raises(AttachRefused, match="an updater says where it is"):
+        film(s, "cup")
+
+
+@pytest.mark.parametrize("step, by", [
+    (lambda m, dt: m.shift(RIGHT * dt), .1), (lambda m, dt: m.set_x(m.get_x() + dt), .1), (lambda m, dt: m.move_to(m.get_center() + RIGHT * dt), .1),
+    (lambda m, dt: m.rotate(dt), 0), (lambda m, dt: m.scale(1 + dt), 0), (lambda m, dt: m.shift(RIGHT * dt).rotate(dt).scale(1 + dt), .1),
+    (lambda m, dt: m.shift(RIGHT * X.where(m.get_x() > 90, 0., dt)), .1)],
+    ids=["shift", "set_x", "move_to", "rotate", "scale", "all", "until a place"])
+def test_an_updater_that_only_moves_the_cup_on(step, by, film) -> None:
+    s, hand, cup = P.Scene(fps=10), square("hand"), square("cup", 1)
+    s.add(hand, cup)
+    cup.attach_to(hand)
+    s.wait(.1)
+    cup.add_updater(step)
+    s.play(hand.animate(rate_func=P.linear).shift(UP), run_time=.4)
+    its = film(s, "cup")
+    assert np.allclose(its[1:6, 0] - its[1, 0], np.arange(5) * by, atol=1e-6) and np.allclose(its[1:6, 1], np.arange(5) / 4, atol=1e-6)

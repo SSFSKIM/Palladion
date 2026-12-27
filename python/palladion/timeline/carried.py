@@ -11,6 +11,7 @@ where it stood without one (`put_aside`).
 
 from __future__ import annotations
 
+import operator
 from dataclasses import dataclass, field
 from functools import partial
 
@@ -34,10 +35,9 @@ from . import led
 from .holding import after
 from .led import Lead
 from .led import above as _above
-from .mapped import _apart, _numbers, ends_as_it_starts
+from .mapped import _Sum, ends_as_it_starts
 from .lens import _operands
 from .members import _said, each, which
-from .moves import _Anywhere
 from .seats import _tops as _all_tops
 from .seats import flat_between, flat_then
 
@@ -544,7 +544,7 @@ class Carriers:
             self._refuse(time.what, time.by, "an updater says where it is in this film, and not only by how much it moves on", time.site)
         for clip in by.clips("geometry") if hasattr(by, "warp") else ():
             item = c.item_of.get(id(clip.interval))
-            if not clip.release and _bent(clip) and (item is None or self._now(time, item)):
+            if not clip.release and (item is None or self._now(time, item)) and not self._rests(by, clip) and _bent(clip):
                 raise AttachRefused(f"{_said(item) if item else 'an animation'} bends {which(time.by)}, with which {which(time.what)} "
                                     "goes along, and a bend has no place, turn or size to go by. Write a change into the bent shape, "
                                     "whose way it goes, `Transform(x, x.copy().apply_function(f))`, or end that before "
@@ -615,13 +615,29 @@ class Carriers:
 
     @staticmethod
     def _places(time: Carried, prop: str, clip) -> bool:
-        """Whether a step puts what goes along at a place of the scene, wherever that has gone, and does not only move it on."""
-        away = {id(time.node): (time.node, {"translation": np.ones(3, dtype=bool)})}
-        for seed in range(2):
-            there = _Anywhere(seed, away)
-            if _apart(*(_numbers(clip.expr, there.leaf(time.drawn, prop, 0.5, k)) for k in (0, 1))).any():
-                return True
-        return False
+        """Whether a step puts what goes along at a place of the scene, wherever that has gone, and does not only move it on: by how
+        it is written, more of what that reads goes on with it than its own place does, or that isn't told."""
+        def goes(r) -> dict | None:
+            if r.channel == "property":
+                return None if r.node is time.node else {}
+            its, by = ([] if n is None else _above(n) for n in (r.node, r.frame))
+            mine, framed = (any(n is time.node for n in x) for x in (its, by))
+            if not mine:
+                return None if framed or r.channel != "world" and any(n is r.node for n in _above(time.node)) else {}
+            if framed or r.channel == "world" and r.component < 12:
+                return {}
+            return {(id(r.frame), r.captured, r.component % (4 if r.channel == "world" else 3)): 1.} if (
+                r.channel == "world" or r.channel.endswith("_box")) else None
+
+        try:
+            return any(_goes_on_by(e, goes, {}) != {} for e in clip.expr)
+        except RecursionError:
+            return True
+
+    def _rests(self, by: Node, clip) -> bool:
+        """Whether what bends `by` says that it has passed over it by then (a wave)."""
+        its = [item for item in self.compiler.writers(by, "geometry") if item.site[:2] == clip.site[:2]]
+        return bool(its) and all(hasattr(item, "_passes") and item._passes() for item in its)
 
     def _instant(self, n: Node) -> bool:
         """Whether a change of no length places `n` anew."""
@@ -741,23 +757,66 @@ def _instead(old: Node, new: Node) -> None:
 
 
 def _bent(clip) -> bool:
-    """Whether `clip`, which bends an outline, leaves it bent, whatever it reads."""
-    rng = np.random.default_rng(0)
-    for _ in range(3):
-        at, read = rng.uniform(-2.0, 2.0, 2), {}
+    """Whether `clip`, which bends an outline, leaves it bent: at its end, as it is written, a point is not itself."""
+    try:
+        return any(_some_left(_chosen(e, {}) - X.param(k + 1)) for k, e in enumerate(X.substitute(clip.expr, {0: 1.0})))
+    except RecursionError:
+        return True
 
-        def leaf(e, read=read):  # a box around the point, and any other number
-            low = e.op == X.Op.Read and e.owner.channel.endswith("_box") and e.owner.component < 3
-            return None if e.op != X.Op.Read else X.lift(read.setdefault(e.owner, float(rng.uniform(2.0, 3.0)) * (-1.0 if low else 1.0)))
 
-        try:
-            end = [X._evaluate(x) for x in X.substitute(X.replace_leaves(tuple(map(X.lift, clip.expr)), leaf),
-                                                        {0: 1.0, 1: float(at[0]), 2: float(at[1])})]
-        except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError):  # by what no number stands for
-            return True
-        if np.abs(at - end).max() > 1e-9:
-            return True
-    return False
+def _some_left(v) -> bool:
+    """Whether `v`, as it is written, is not 0."""
+    its = _Sum()
+    its.TERMS = 4096  # several turns and sizes, one in the other
+    return any(k or abs(share) > 1e-9 for k, share in its._terms(X.lift(v)).items())
+
+
+def _chosen(e, done: dict):
+    """`e`, with what is taken wherever that is known by now."""
+    if id(e) not in done:
+        if e.op == X.Op.Select and not is_expr(on := fold(e.args[0])):
+            got = _chosen(e.args[1 if on else 2], done)
+        elif e.op in _DOES:
+            got = _DOES[e.op](*(_chosen(a, done) for a in e.args))
+        else:
+            got = e
+        done[id(e)] = got, e
+    return done[id(e)][0]
+
+
+def _goes_on_by(e, goes, done: dict) -> dict | None:
+    """By how much `e` goes on as what it reads does, by how it is written: `{what goes on: its share}`; None where it does by no
+    share. `goes(r)`: that of a read. What only says which of two is taken has no part in it."""
+    if id(e) in done:
+        return done[id(e)][0]
+    if e.op == X.Op.Read:
+        got = goes(e.owner)
+    elif e.op in (X.Op.Select, X.Op.Min, X.Op.Max):  # whichever it is, where all go on alike
+        a, b = (_goes_on_by(x, goes, done) for x in e.args[-2:])
+        got = a if None not in (a, b) and not any(_some_left(a.get(k, 0.0) - b.get(k, 0.0)) for k in {**a, **b}) else None
+    else:
+        its = [_goes_on_by(a, goes, done) for a in e.args]
+        a, b = its[0] if its else {}, its[-1] if its else {}
+        if None in its:
+            got = None
+        elif not any(its):
+            got = {}
+        elif e.op in (X.Op.Add, X.Op.Sub):
+            got = {k: _DOES[e.op](a.get(k, 0.0), b.get(k, 0.0)) for k in {**a, **b}}
+        elif e.op == X.Op.Neg:
+            got = {k: -v for k, v in a.items()}
+        elif e.op == X.Op.Mul and not (a and b):
+            got = {k: v * fold(e.args[0 if b else 1]) for k, v in (a or b).items()}
+        elif e.op == X.Op.Div and not b:
+            got = {k: v / fold(e.args[1]) for k, v in a.items()}
+        else:
+            got = None
+        got = got and {k: v for k, v in got.items() if _some_left(v)}
+    done[id(e)] = got, e
+    return got
+
+
+_DOES = {X.Op.Add: operator.add, X.Op.Sub: operator.sub, X.Op.Mul: operator.mul, X.Op.Div: operator.truediv, X.Op.Neg: operator.neg}
 
 
 def _none_yet(site) -> Tracker:
