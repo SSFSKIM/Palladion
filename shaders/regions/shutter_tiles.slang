@@ -295,13 +295,13 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     }
     const float whole = 1.0 / (time.z - time.y);  // a view's motions are over its own part of the shutter
     if (meet.met.changing && (forNeed.p->flags & TIMED_PAINT) != 0u) InterlockedOr(forNeed.kinds[tile], kChanging);
-    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out, meet.met.changing);
+    const uint enough = enoughIn(whole * meet.met.most, whole * distance(meet.met.low, meet.met.high), meet.met.out, meet.met.changing, forNeed.p->unit);
     if (enough != 0u) {
         InterlockedOr(forNeed.kinds[tile], enough);
         if (enough == kHeld || layers < 2u || forNeed.finished == nullptr) return;
         // Past the way: a read's filter, what kAlike allows between the motions, and how far one that the lists take for
         // another goes from it by the shutter's end.
-        const float past = 2.0 + kAlike + forNeed.p->tolerance * whole * max(time.x, 1.0 - time.x);
+        const float past = 2.0 + kAlike * forNeed.p->unit + forNeed.p->tolerance * whole * max(time.x, 1.0 - time.x);
         Finishing finish;
         for (uint layer = 0; layer < layers; ++layer) {
             const List all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
