@@ -171,8 +171,9 @@ void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<s
     std::array<double, 2> sum{};
     for (std::size_t i = 0; i < with.size(); ++i)
       if (bare[i] == 0 && bares[i] == 0) off += std::fabs(with[i] - all[i]), glow += all[i], sum[0] += with[i], sum[1] += all[i];
-      // Light in the air is everywhere: there the glow is what is more than the frame without it, where that is far from white.
-      else if (!shot.air.empty() && std::max(bare[i], bares[i]) < .3) off += std::fabs(with[i] - bare[i] - (all[i] - bares[i])), glow += all[i] - bares[i], sum[0] += with[i] - bare[i], sum[1] += all[i] - bares[i];
+      // Light in the air is everywhere: there the glow is by how much the frame is another than without it, where that is right and far from white.
+      else if (!shot.air.empty() && std::max(bare[i], bares[i]) < .3 && std::fabs(code(bare[i]) - code(bares[i])) < 2)
+        off += std::fabs(with[i] - bare[i] - (all[i] - bares[i])), glow += std::fabs(all[i] - bares[i]), sum[0] += with[i] - bare[i], sum[1] += all[i] - bares[i];
     const Apart by = apart(with, all), blur = apart(bare, bares);
     std::printf("[glow] %s: %.3f of the glow is elsewhere, its sum %.1f for %.1f; the frame rms %.3f codes and at most %.1f, without it %.3f and %.1f\n", name, off / glow, sum[0], sum[1],
                 by.rms, by.most, blur.rms, blur.most);

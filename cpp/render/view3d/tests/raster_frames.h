@@ -27,6 +27,7 @@
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/shapes/shapes.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/view3d/air_over.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
@@ -457,6 +458,7 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
     capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, pixels);
     for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
     for (const char* member : {"shutter.glass", "shutter.glass.air"}) capacities.learn({kShutterGlass, member, "edges", preset.key}, pixels);
+    capacities.learn({kAirOver, kAirOver, "records", preset.key}, pixels / 16);
   }
   for (const auto& [name, records] : ask.pools) {
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);
