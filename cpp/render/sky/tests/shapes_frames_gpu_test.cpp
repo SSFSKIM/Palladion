@@ -21,11 +21,6 @@ using P = schema::PropertyId;
 constexpr std::int64_t kFrames = 8;
 constexpr double kStep = .05;  // seconds from one sample to the next
 constexpr double kFast = 3;    // units a second that the large one goes
-#ifdef __APPLE__
-constexpr bool kLit = false;  // panels, and a blurred frame from two views, are Vulkan's alone (source::Parts)
-#else
-constexpr bool kLit = true;
-#endif
 
 struct Film : eval::test::Package {
   std::shared_ptr<st::Blobs> blobs = std::make_shared<st::Blobs>();
@@ -175,7 +170,7 @@ struct Film : eval::test::Package {
     base(eye, P::Translation, constant({-.3, 0, 9}));
     base(eye, P::ExposureEv100, constant({0}));
     base(light(), P::Illuminance, constant({2}));
-    if (kLit) {
+    {
       const auto lamp = light(0, S::LightKind::Rectangle);
       auto& l = *pkg->composition->nodes[lamp]->kind.AsLight();
       l.width = 1, l.height = 1;
@@ -276,7 +271,6 @@ void same_film(int cut, bool dense = false) {
     bool film;
   };
   for (const auto [steps, film] : {How{1, false}, How{8, false}, How{8, true}}) {
-    if (film && !kLit) continue;
     std::vector<ir::Hash> want, other;
     Pictures posed, single;
     const gpu::DeviceOptions plain = tk::options();
@@ -320,7 +314,6 @@ TEST(ShapesFrames, ANormalMapLiesAsOnPlainMeshes) { same_film(-1); }
 // Finer holes than its rays are apart: the image's smaller copies tell how much of it is open, as on a plain mesh.
 TEST(ShapesFrames, FineHolesLetTheLightThrough) { same_film(512); }
 TEST(ShapesFrames, ADenseOneIsShownAtTwoMoments) {
-  if (!kLit) GTEST_SKIP() << "a blurred frame from two views is Vulkan's alone";
   same_film(0, true);
 }
 
