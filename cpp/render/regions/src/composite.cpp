@@ -388,7 +388,7 @@ void record(RecordContext& c) {
     p.ids = c.address(*e, SlotRef::output(Port::Ids));
   }
   if (f.local()) p.flags |= Local;
-  auto* pipeline = c.pipelines[f.single_run() ? 1 : 0];
+  auto* pipeline = c.pipelines[f.steps() == 1 ? 2 : f.single_run() ? 1 : 0];
   if (compact) {
     const U limit = c.device.facts().limits.maxDispatch[0];
     const U cols = groups(c.width);
@@ -772,7 +772,8 @@ void register_composite(graph::Registry& r, ViewReads views) {
   auto module = shaders::motion();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csComposite", i.id},
-                      gpu::ComputePipelineDesc{module, "csSingleRun", i.id + ".single"}};
+                      gpu::ComputePipelineDesc{module, "csSingleRun", i.id + ".single"},
+                      gpu::ComputePipelineDesc{module, "csOneStep", i.id + ".one"}};
   i.exec.plan = plan;
   i.exec.sizes = sizes;
   if (views == ViewReads::ActiveTiles) {

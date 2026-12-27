@@ -85,6 +85,25 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
     compose<false>(tid, gid);
 }
 
+// The same of an exposure of one step, which has no runs and holds nothing: a frame without blur. Without the code for those
+// a group keeps far less at once.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csOneStep(uint3 tid : SV_DispatchThreadID) {
+    const uint2 extent = halvesOf(g.extent), lo = halvesOf(g.lo), xy = (lo / 8u) * 8u + tid.xy;
+    if (any(xy < lo) || any(xy >= min(halvesOf(g.hi), extent))) return;
+    if ((g.flags & IDS) != 0u) {
+        uint id = 0u;
+        if ((g.flags & HAS_OVERLAY) != 0u) id = g.overlayIds.Load(int3(xy, 0));
+        if (id == 0u && (g.flags & HAS_VIEW) != 0u) id = g.viewIds.Load(int3(xy, 0));
+        g.ids[xy.y * extent.x + xy.x] = id;
+    }
+    uint4 raw = uint4(0u);
+    if ((g.flags & HAS_OVERLAY) != 0u) raw = overlayRecord(g.overlay, g.overlayTiles, xy, extent.x);
+    const View view = {g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge};
+    g.picture[xy] = float4(oneStep(view, xy, raw), 1);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csSingleRun(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
