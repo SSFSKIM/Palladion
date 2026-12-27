@@ -34,7 +34,8 @@ struct Solid {
   std::array<std::array<double, 3>, 3> axes{};  // rows: its main axes in its own space
 };
 /// An open sheet is given a back, away from the side that its faces look to, or towards it with `turned_over`.
-Solid solid_of(const StiffShape& shape, bool turned_over = false);
+/// `weight`: of a mesh only what its weight hangs on.
+Solid solid_of(const StiffShape& shape, bool turned_over = false, bool weight = false);
 /// Of an open sheet, on which side of it a place lies: 1 where its faces look, -1 behind.
 class Side {
  public:

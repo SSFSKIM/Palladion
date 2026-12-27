@@ -140,10 +140,10 @@ points may lie beside their piece goes by how small the smallest loose thing is.
 
 **One primitive holds bodies together: a joint of ties.** A tie leads a place of one body to a place of another as a stiff spring. One tie is a shoulder, two a hinge,
 several spread over a break are glue, one that is slack a rope. A joint breaks as a whole, once and for all, where what its ties take passes what it bears; pressing counts
-.15 of pulling. While it holds, its two don't touch (unless it says so). A body's ties together never swing it faster than √1.5 of a touch, so the small steps are never
+.15 of pulling. While it holds, its two don't touch (unless it says so). A body's ties together never swing it faster than √2.5 of a touch, so the small steps are never
 shorter for them; the price is that something heavy hung by something very light sags, by g over that swing squared. The state that a run goes on from has which joints broke.
 
-**Glue is told as the speed of a knock** (`StiffJoint.knock`): the force follows from the whole's mass, how many pieces it is and each break's area, and a factor found by trying
+**Glue is told as the speed of a knock** (`StiffJoint.knock`): the force follows from what a piece weighs and from how large each break is beside the others, and a factor found by trying
 (twenty-seven blocks in a cube, on a corner: at `knock` 2 nothing breaks at 1 m/s, a fifth at 4, most at 9).
 
 **`P.Shards`** (`python/palladion/three_d/shards.py`, `shatter.py`) cuts a closed skin by the nearest of some seeds, in a space that is bent a little. The skin keeps its points to the bit, so that no

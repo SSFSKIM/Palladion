@@ -36,8 +36,8 @@ KINDS = {
 
 # Metres a second at which what is broken into P.Shards begins to break where it hits something hard.
 HOLDS = {
-    "glass": 1.2, "porcelain": 1.5, "clay": 2, "ice": 2.5, "paper": 2, "brick": 4, "foam": 5, "stone": 6, "concrete": 6, "cardboard": 8, "cork": 10,
-    "wood": 12, "oak": 15, "plastic": 15, "gold": 40, "brass": 60, "aluminium": 60, "rubber": 80, "steel": 100,
+    "glass": .8, "porcelain": 1, "clay": 1.3, "ice": 1.5, "paper": 1.5, "brick": 2, "stone": 3, "concrete": 3, "foam": 4, "cardboard": 6, "cork": 7,
+    "wood": 8, "oak": 10, "plastic": 10, "gold": 30, "brass": 40, "aluminium": 40, "rubber": 60, "steel": 80,
 }
 
 

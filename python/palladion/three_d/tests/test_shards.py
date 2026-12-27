@@ -87,6 +87,6 @@ def test_a_run_has_a_joint_for_each_break():
     loose = P.Loose(a, b, kind={a: "glass", b: "stone"})
     joints = loose._run.joints
     assert len(joints) == sum(len(s.breaks) for g in (a, b) for s in g)
-    assert {q.knock for q in joints} == {1.2, 3.}
+    assert {q.knock for q in joints} == {.8, 3.}
     assert len(P.Loose(P.Shards(P.Box(1, 1, 1), 8, holds=0))._run.joints) == 0
     assert {q.knock for q in P.Loose(P.Shards(P.Box(1, 1, 1), 8, holds=float("inf")))._run.joints} == {0.}

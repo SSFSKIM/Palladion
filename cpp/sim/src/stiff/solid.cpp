@@ -427,7 +427,7 @@ StiffShape backed(const StiffShape& s, double thick) {
   return out;
 }
 
-Solid mesh(const StiffShape& shape, double cells) {
+Solid mesh(const StiffShape& shape, double cells, bool weight = false) {
   Solid s;
   s.kind = StiffShape::Kind::Mesh;
   if (shape.points.empty() || shape.faces.empty()) throw std::runtime_error("it has no faces");
@@ -442,6 +442,7 @@ Solid mesh(const StiffShape& shape, double cells) {
   std::vector<Face> faces;
   Pieces(p, shape.points, shape.faces, faces);
   if (faces.empty() || !weigh(s, p, faces)) throw std::runtime_error("it has no inside: its faces close no space, or look inward");
+  if (weight) return s;
   std::vector<V3> own;
   double longest = 0;
   s.low.fill(1e30f), s.high.fill(-1e30f);
@@ -484,7 +485,7 @@ Solid mesh(const StiffShape& shape, double cells) {
 
 }  // namespace
 
-Solid solid_of(const StiffShape& shape, bool turned_over) {
+Solid solid_of(const StiffShape& shape, bool turned_over, bool weight) {
   const auto real = [](double v) {
     if (!(v > 0) || !std::isfinite(v)) throw std::runtime_error("it has no extent");
     return v;
@@ -495,7 +496,7 @@ Solid solid_of(const StiffShape& shape, bool turned_over) {
     case StiffShape::Kind::Can: s = can(real(shape.size[0]), real(shape.size[1])); break;
     case StiffShape::Kind::Box: s = box({real(shape.size[0]), real(shape.size[1]), real(shape.size[2])}); break;
     case StiffShape::Kind::Mesh: {
-      if (!shape.open) return mesh(shape, 64);
+      if (!shape.open) return mesh(shape, shape.cells ? shape.cells : 64, weight);
       for (const Face& f : shape.faces)
         for (const std::uint32_t v : f)
           if (v >= shape.points.size()) throw std::runtime_error("one of its faces names a point that there is not");

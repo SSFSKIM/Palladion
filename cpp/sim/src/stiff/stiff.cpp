@@ -150,7 +150,7 @@ std::uint32_t name_of(std::uint32_t a, std::uint32_t b) {  // stiff_scene.slang'
 /// The joints, as their kernels have them. A tie is as stiff as a touch, but no body's together make it swing faster than kTied: so
 /// the small steps are never shorter for them.
 void joints_of(Fixed& f, const std::vector<Body>& bodies, std::vector<Joint>& joints, std::vector<Tie>& ties, std::vector<std::uint32_t>& names) {
-  constexpr double kBase = 3000. * 3000, kTied = 1.5 * kBase;  // stiff_scene.slang's
+  constexpr double kBase = 3000. * 3000, kTied = 2.5 * kBase;  // stiff_scene.slang's
   const std::vector<StiffJoint>& all = f.stiff.joints;
   if (all.size() > 1u << 20) throw std::runtime_error("there are " + std::to_string(all.size()) + " joints, and " + std::to_string(1u << 20) + " are the most");
   std::vector<double> swing(bodies.size(), 0);
@@ -812,7 +812,7 @@ class StiffPlan final : public Plan {
     }
     number(f_.stiff.step), number(f_.tries), number(double(f_.stiff.shapes.size())), number(double(f_.stiff.bodies.size()));
     for (const StiffShape& s : f_.stiff.shapes) {
-      number(double(s.kind)), number(s.open), number(s.back), number(double(s.points.size())), number(double(s.faces.size()));
+      number(double(s.kind)), number(s.open), number(s.back), number(s.cells), number(double(s.points.size())), number(double(s.faces.size()));
       add(s.size.data(), 12), add(s.points.data(), s.points.size() * 12), add(s.faces.data(), s.faces.size() * 12);
     }
     for (const StiffBody& b : f_.stiff.bodies) {
@@ -963,17 +963,18 @@ void stiff_glue(Stiff& s, const std::vector<StiffGlue>& glue) {
   std::vector<double> mass(of.size(), 0), area(of.size(), 0), many(of.size(), 0);
   for (std::uint32_t i = 0; i < of.size(); ++i) mass[whole(i)] += s.bodies[i].mass, many[whole(i)] += 1;
   for (const StiffGlue& g : glue) area[whole(s.joints[g.joint].a)] += g.area;
-  // A piece that hits something hard is stopped in the time of a touch's swing, and with it the rest of the whole, through the breaks round it.
-  constexpr double kHit = .16;  // by trying: twenty-seven blocks in a cube that comes down on a corner
+  // A piece that hits something hard is stopped in the time of a touch's swing, and so the breaks round it are pulled at by the pieces beside it: as hard
+  // however many there are behind those, for a knock goes on from piece to piece.
+  constexpr double kHit = .8;  // by trying: twenty-seven blocks in a cube that comes down on a corner
   for (const StiffGlue& g : glue) {
     StiffJoint& q = s.joints[g.joint];
     const std::uint32_t i = whole(q.a);
-    const double force = kHit * g.speed * 3000 * mass[i] / std::sqrt(many[i]), each = 2 * area[i] / many[i];
+    const double force = kHit * g.speed * 3000 * mass[i] / many[i], each = 2 * area[i] / many[i];
     q.most = each > 0 ? float(std::max(force * g.area / each, 1e-20)) : 0;
   }
 }
 StiffWeight stiff_weight(const StiffShape& shape) {
-  const Solid s = solid_of(shape);
+  const Solid s = solid_of(shape, false, true);
   if (!(s.volume > 0)) throw std::runtime_error("it has no inside");
   return {s.volume, s.middle};
 }

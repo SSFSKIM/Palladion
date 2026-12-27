@@ -330,6 +330,21 @@ std::array<float, 12> rows(const Mat4& m, double grain) {
 
 /// The skin of something in the way, in its own units: its triangles, and where its points are at some moments, the run's first
 /// before the others.
+/// Whether its faces close a space but for slits as thin as a rounding, as a break may have where many meet.
+bool shut(const sim::ClothBody& b) {
+  V3 open{};
+  double skin = 0;
+  for (const auto& f : b.faces) {
+    std::array<V3, 3> p{};
+    for (std::size_t j = 0; j < 3; ++j) p[j] = {b.points[f[j]][0], b.points[f[j]][1], b.points[f[j]][2]};
+    for (std::size_t a = 0; a < 3; ++a) p[1][a] -= p[0][a], p[2][a] -= p[0][a];
+    const V3 n{p[1][1] * p[2][2] - p[1][2] * p[2][1], p[1][2] * p[2][0] - p[1][0] * p[2][2], p[1][0] * p[2][1] - p[1][1] * p[2][0]};
+    for (std::size_t a = 0; a < 3; ++a) open[a] += n[a];
+    skin += std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+  }
+  return std::sqrt(open[0] * open[0] + open[1] * open[1] + open[2] * open[2]) < 1e-3 * skin;
+}
+
 struct Skin {
   std::vector<std::array<std::uint32_t, 3>> faces;
   std::vector<std::vector<V3>> at;
@@ -1532,7 +1547,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
   const auto shape_of = [&](sim::StiffShape s) {
     std::vector<std::uint8_t> key(1, std::uint8_t(s.kind));
     const auto put = [&](const void* p, std::size_t bytes) { key.insert(key.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + bytes); };
-    put(&s.size, sizeof s.size), put(s.points.data(), s.points.size() * sizeof s.points[0]), put(s.faces.data(), s.faces.size() * sizeof s.faces[0]);
+    put(&s.cells, sizeof s.cells), put(&s.size, sizeof s.size), put(s.points.data(), s.points.size() * sizeof s.points[0]), put(s.faces.data(), s.faces.size() * sizeof s.faces[0]);
     const auto [at, fresh] = known.try_emplace(std::move(key), std::uint32_t(run.shapes.size()));
     if (fresh) run.shapes.push_back(std::move(s));
     return at->second;
@@ -1544,6 +1559,9 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
   // Copies: no node leads one of them, and those that are held stay where they begin.
   struct Many { std::vector<std::uint32_t> bodies; std::uint32_t within; bool goes; std::uint32_t until = 0; std::vector<char> there{}; };
   std::vector<Many> many;
+  std::set<std::uint32_t> glued;  // pieces that something breaks into: there are many, all unlike, and none is looked at for long
+  for (std::uint32_t k = 0; solver.joints() && k < solver.joints()->size(); ++k)
+    if (const S::StiffJoint& q = *solver.joints()->Get(k); q.knock() > 0) glued.insert({q.a(), q.b()});
   std::map<std::uint32_t, double> weighs;  // of a shape, how much there is of it
   std::vector<Mat4> own;                   // of each thing, what takes its own space to its body's
   for (std::uint32_t k = 0; k < solver.things()->size(); ++k) {
@@ -1594,10 +1612,11 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
     }
     if (rims > 1) {  // sides of one thing, which are closed together
       std::vector<std::uint32_t> picks;
-      if (const sim::ClothBody q = body_of(name, rest, rows({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, kPlace), false, picks); !q.open) add(q);
+      if (const sim::ClothBody q = body_of(name, rest, rows({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, kPlace), false, picks); !q.open || (glued.contains(t.within()) && shut(q))) add(q);
     }
     if (shape.faces.empty()) refuse("has " + name + " among its things, whose surface (" + open + ") has a rim and no inside, and so no weight: a sheet is cloth or something that others touch; give it a thickness");
     told_by_numbers(shape);
+    if (glued.contains(t.within()) && shape.kind == sim::StiffShape::Kind::Mesh) shape.cells = 32;
     const std::uint32_t looks = shape_of(std::move(shape));
     if (!t.masses() && !weighs.count(looks)) {
       try {
