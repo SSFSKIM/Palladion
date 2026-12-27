@@ -4,6 +4,49 @@ Trial on the 52nd's landing head, 85cd397a3b, not a patch for landing.
 **Do not subtract the savings promised in [study 16](2026-12-26-3d-picture-study-16-lit-films.md) again.**
 The landing already finds material points inside the author's kernel, runs separate kernels for edges and whole pixels, sorts the shutter's tiles, and can write the codes from that fold.
 
+## Result at 1080p
+
+**Keep the demand for a surface from occurring twice. Don't put the tile shortcut or the shutter's answer array into the engine.** On one L4 the eight films average 30.84 ms per frame on the card, before encoding. Lighting dispatches take 19.41, other dispatches and draws 10.54. The first surface, author and shading alone take 3.29 (1.00 + .59 + 1.70). Even deleting every other pass beside light wouldn't put that under 2.5. This is a cost of this representation, not a hardware lower bound. The trial's first view is **3.33**, and the whole goes up to **31.06**. At 1.55 GHz the control first view projects to 3.86 and the non-light passes to 12.35. No threefold saving on the plain path: these are costs on connected views, not timings of isolated flat tiles.
+
+| GPU ms, equal weights | down | lens | before | rain | saddle | hub | room | port | mean |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Frames | 80 | 56 | 72 | 56 | 72 | 80 | 72 | 80 | 71 |
+| Measured MHz, pass run | 1963 | 1946 | 1516 | 1672 | 1930 | 1835 | 1859 | 1838 | 1820 |
+| Pass sum | 14.72 | 14.90 | 34.79 | 51.11 | 21.75 | 57.75 | 22.21 | 22.36 | 29.95 |
+| Mirrors | 2.11 | 4.56 | 8.36 | 29.23 | 3.18 | 28.07 | 0 | 7.07 | 10.32 |
+| Lamps | 2.18 | 2.00 | 10.97 | 3.98 | 1.17 | 9.57 | 13.15 | 3.98 | 5.87 |
+| All light including sky | 6.14 | 7.98 | 23.98 | 40.24 | 6.50 | 42.43 | 13.15 | 14.83 | 19.41 |
+| Rest | 8.58 | 6.92 | 10.81 | 10.87 | 15.25 | 15.32 | 9.07 | 7.53 | 10.54 |
+| Of rest: first view through shading | 3.52 | 2.03 | 3.38 | 3.45 | 4.50 | 2.90 | 3.43 | 3.11 | 3.29 |
+| Of rest: +3 surface and material | 2.26 | .50 | 1.50 | 1.70 | 3.02 | .80 | 0 | 1.31 | 1.39 |
+| Whole stamped | 15.55 | 15.77 | 35.85 | 52.36 | 22.70 | 58.63 | 23.09 | 23.11 | 30.88 |
+| Whole without interior stamps | 15.42 | 15.74 | 34.99 | 52.41 | 22.28 | 60.25 | 22.83 | 22.78 | 30.84 |
+| Trial without interior stamps | 15.45 | 15.97 | 35.25 | 52.55 | 22.54 | 61.01 | 22.69 | 22.99 | 31.06 |
+| Production loop wall, starts included | 27.67 | 28.69 | 116.15 | 75.68 | 37.41 | 81.34 | 28.83 | 40.36 | – |
+
+The mean difference with and without stamps was .04 ms but on the hub it was −1.62. Don't read hundredths as confidence. Fills, copies and other work outside the timed passes account for .93 ms between their sum and the outer stamps. The control charged no retries on these counted frames. The clock was higher than a sustained film's, and short starts matter enormously: in particular the loop's 116 ms in `before_play` is not an estimate of the cost of rendering a continuous shot.
+
+**Why so much more than study 16?** The hub without mirrors would be 30.56 ms by subtraction; the 51st had 31.8 at film clocks. The comparison explains the scale, not a clock-matched difference. The reading room has no mirror work. At 1550 MHz its 23.09 projects to 27.69 and its lamps to 15.54, against study 16's 23.7 and 13.7. Thus roughly half the excess at this clock is already in direct light. The two tables don't establish that a particular kernel caused a 23% wall-time change: the sampling, clocks, and how many starts and key views a frame pays for differ.
+
+**The expensive mirrors are two different cases.** In the hub / rain, the grafted record spends 2.64 / 1.47 ms on its first rays and 6.40 / .11 on its own extra rays. The second shutter view spends 2.84 / 1.28 and 7.86 / .13 respectively. The final sky mirror spends 2.16 / 9.89 on its own rays, .11 / 6.71 joining, 1.39 / 1.97 finding places, 1.80 / 2.87 filtering and 1.70 / 3.08 spreading. Rain's final pass calls for about 3.89 million list entries per frame. Dropping the first view's duplicate draw saves neither the record nor the second shutter view's rays.
+
+**Pictures and cold compilation.** Each of the eight trial/control comparisons covers 48 frames (99,532,800 pixels). First frames in table order: 900, 800, 1120, 1900, 1700, 2000, 1450, 2708. Five exact. Before: 4 pixels differ, worst 3 codes. Rain: 3,175, worst 101, RMS .166, worst block swing .230. Hub: 245, worst 83, RMS .014, swing .031. These aren't proof of exactness. The slowest individual pipeline creation clocked from the empty trial driver cache was 13.67 s, shutter's csOverGlass. This covers the requested kernels, not every combination in the registry or Metal.
+
+### What keeping the view bought
+
+Independent pairs on the unmodified renderer. Each cell is whole GPU ms without interior stamps off → on; in parentheses, reduction of non-light pass time. Clocks moved too. The pass costs are a better guide to what disappeared.
+
+| film | 1080p | 4K | peak live payload MB at 1080p / 4K |
+|---|---|---|---|
+| down | 15.06 → 12.80 (2.33) | 43.54 → 34.58 (7.38) | 422 / 1688 |
+| hub | 64.44 → 61.39 (1.07) | 138.31 → 137.89 (.40) | 209 / 209 |
+| port | 24.17 → 22.31 (1.56) | 66.46 → 58.86 (6.50) | 379 / 1517 |
+| hub sharp | 28.14 → 26.46 (.96) | 61.66 → 58.43 (1.81) | 182 + 265 raster / 547 + 796 raster |
+
+At 1080p each read 55 earlier views over five starts of 12 and held up to four. At 4K the hub only read eight and held one; the sharp hub read 39 and held three. Payload counts the actual components and edge capacity, not allocator padding. The other three rows held no extra raster in the timed sample. At 4K the rain exceeded the 12.08 GB frame limit in both arms of the tile trial (12.36 and 13.98 GB), lens exceeded it in the trial (12.90 GB), and the reading-room control stopped on a device watchdog. No eight-film 4K claim.
+
+**A same-host fault before any hold.** [Hold comparison](../../../perf/tools/litframe/hold-proof.sh), 36 frames per clip. Down and port were exact. For hub, cut and rain respectively 202, 856, 2336 pixels changed of 74,649,600. The identical stock binary in two processes with **nothing switched on** also differed on those same ranges by 174, 880, 2241 pixels, maximum 152, 192 and 102 codes. The cut clip starts at frame 0, images compared 1–36. A difference this sparse is easy to miss; it blocks any claim of same-host bit identity, including for the held view.
+
 ## What is paid for twice
 
 Follow one opaque pixel in an author's material, far from an edge, in a moving view.
