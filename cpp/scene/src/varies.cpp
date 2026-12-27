@@ -533,6 +533,12 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
       if (const auto body = bodies.find(with != eval::kNone ? with : nodes[n]); body != bodies.end())
         for (const std::uint32_t other : body->second) stack.insert(stack.end(), own[other].begin(), own[other].end());
     }
+    for (const auto& m : e_.nodes[nodes[n]].maps)  // a video that says where it has holes: whenever another frame of it shows
+      if (thins(m) && m.paint->footage != eval::kNone) {
+        if (e_.nodes[m.paint->footage].footage->view) out[n].always = true;
+        for (const std::uint32_t s : ever_)
+          if (e_.order[s].node == m.paint->footage && e_.order[s].kind == Kind::Property && e_.order[s].property == P::SampleTime) stack.push_back(s);
+      }
     if (const std::int32_t over = e_.nodes[nodes[n]].copied; over >= 0)  // the rows that it is copied for
       stack.insert(stack.end(), own[std::size_t(over)].begin(), own[std::size_t(over)].end());
     found.clear();
