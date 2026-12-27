@@ -2,7 +2,10 @@
 // that thing drawn there; with nothing in the way nothing changes; few rays come out as many do; and a frame is the same
 // bytes whoever draws it.
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <map>
+#include <numbers>
 
 #include "frames.h"
 #include "palladion/gpu/testkit.h"
@@ -71,12 +74,37 @@ struct Room : eval::test::Rows {
     const auto read = [&](std::uint32_t of_, std::uint32_t part) { return b.column(reads(rows, of_, part)).id; };
     base(n, P::BaseColor, eval::test::expr({read(1, 0), read(1, 1), read(1, 2)})), base(n, P::Emission, eval::test::expr({read(2, 0), read(2, 1), read(2, 2)}));
   }
-  Room() {
+  explicit Room(bool even = true) {
     const auto eye = camera();
     base(eye, P::Translation, constant({0, .4, 6})), base(eye, P::ExposureEv100, constant({0}));
+    if (!even) return;
     const auto sky = light(0, S::LightKind::Sky), fill = light(0, S::LightKind::Fill);
     base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.4, .5, .6})), base(sky, P::GroundColor, constant({.3, .3, .3}));
     base(sky, P::Illuminance, constant({.6})), base(fill, P::Illuminance, constant({.2}));
+  }
+  /// The same light from every side.
+  void grey() {
+    const auto sky = light(0, S::LightKind::Sky);
+    for (const P of : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, of, constant({.3, .3, .3}));
+    base(sky, P::Illuminance, constant({.6}));
+  }
+  /// A sky that is a picture, with the light that comes along each way.
+  template <typename Of>
+  void sky(Of of, std::uint32_t high = 128) {
+    std::vector<std::uint16_t> texels;
+    const auto half = [](double v) {
+      int e = 0;
+      const double m = std::frexp(v, &e);
+      return std::uint16_t((e + 14) << 10 | int((2 * m - 1) * 1024));
+    };
+    for (std::uint32_t y = 0; y < high; ++y)
+      for (std::uint32_t x = 0; x < 2 * high; ++x) {
+        const double az = std::numbers::pi * ((x + .5) / high - 1), down = std::numbers::pi * (y + .5) / high;
+        for (const double v : of(V{std::sin(az) * std::sin(down), std::cos(az) * std::sin(down), std::cos(down)})) texels.push_back(half(v));
+      }
+    const auto n = light(0, S::LightKind::Environment);
+    pkg->composition->nodes[n]->kind.AsLight()->picture = std::make_unique<S::ResourceRef>(ref(eval::test::half_data(2 * high, high, texels)));
+    base(n, P::LightColor, constant({1, 1, 1})), base(n, P::Illuminance, constant({1}));
   }
   std::shared_ptr<const scene::OpenedScene> open() {
     if (!t().root) t().root = frames(16);
@@ -136,6 +164,92 @@ TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// How far `got` is from `want` where `want` has an edge: a pixel that differs from one of the four about it.
+struct Apart {
+  double codes = 0;
+  int worst = 0;
+  std::uint32_t pixels = 0;
+};
+Apart at_edges(const Picture& got, const Picture& want) {
+  Apart o;
+  const auto of = [](const Picture& p, std::size_t x, std::size_t y, std::size_t c) { return int(p[4 * (y * kWide + x) + c]); };
+  for (std::size_t y = 1; y + 1 < kHigh; ++y)
+    for (std::size_t x = 1; x + 1 < kWide; ++x) {
+      int step = 0, off = 0;
+      for (std::size_t c = 0; c < 3; ++c) {
+        const int w = of(want, x, y, c);
+        for (const int other : {of(want, x - 1, y, c), of(want, x + 1, y, c), of(want, x, y - 1, c), of(want, x, y + 1, c)}) step = std::max(step, std::abs(other - w));
+        off = std::max(off, std::abs(of(got, x, y, c) - w));
+      }
+      if (step < 30) continue;
+      ++o.pixels, o.codes += double(off) * off, o.worst = std::max(o.worst, off);
+    }
+  o.codes = std::sqrt(o.codes / std::max(o.pixels, 1u));
+  return o;
+}
+
+constexpr std::size_t kAbove = std::size_t(kWide) * (kHigh * 3 / 5) * 4;  // what of the picture isn't floor
+
+// Rays thrown one by one would draw it in dots.
+TEST(MirrorGpu, AnEdgeInAFlatMirrorIsAsCleanAsOneSeenStraight) {
+  PLD_MIRROR_OPEN(dev);
+  Room room(false), behind(false);
+  room.grey(), behind.grey();
+  room.floor(.02), room.block({-.8, -.1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
+  behind.block({-.8, 2 * Room::kFloor + .1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
+  const auto shown = room.open(), there = behind.open();
+  ASSERT_TRUE(shown && there);
+  Picture got = picture(*dev, shown), want = picture(*dev, there);
+  ASSERT_EQ(got.size(), std::size_t(kWide) * kHigh * 4);
+  ASSERT_EQ(want.size(), got.size());
+  for (Picture* p : {&got, &want}) std::fill_n(p->begin(), kAbove, 0);
+  const Apart is = at_edges(got, want);
+  std::printf("[mirror] at the edges of a thing: %u pixels, %.2f codes apart, %d at worst\n", is.pixels, is.codes, is.worst);
+  EXPECT_GT(is.pixels, 60u);
+  EXPECT_LE(is.codes, 12.);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A mirror shows a pane, by its own light and by what is seen through it, as the pane is seen.
+TEST(MirrorGpu, AMirrorShowsAPaneAndWhatIsBehindIt) {
+  PLD_MIRROR_OPEN(dev);
+  Room room(false), behind(false);
+  room.grey(), behind.grey();
+  room.floor(.02);
+  for (const auto& [to, up] : {std::pair{&room, -.1}, std::pair{&behind, 2 * Room::kFloor + .1}}) {
+    const auto pane = to->block({-.6, up, .4}, {.5, .3, .02}, {0, 0, 0}, 0, 1, {.05, .3, .5});
+    to->base(pane, P::Opacity, constant({.5}));
+    to->block({-.3, up, -.6}, {.5, .2, .1}, {0, 0, 0}, 0, 1, kGlow);
+  }
+  const auto shown = room.open(), there = behind.open();
+  ASSERT_TRUE(shown && there);
+  Picture got = picture(*dev, shown), want = picture(*dev, there);
+  ASSERT_EQ(got.size(), std::size_t(kWide) * kHigh * 4);
+  ASSERT_EQ(want.size(), got.size());
+  // By what shows there: the pane alone, the pane before the block, the block alone.
+  struct Kind {
+    std::uint32_t pixels = 0;
+    std::array<double, 3> off{};
+  };
+  std::map<std::array<int, 3>, Kind> kinds;
+  for (std::size_t k = kAbove; k < want.size(); k += 4) {
+    const std::array<int, 3> w{want[k], want[k + 1], want[k + 2]};
+    auto& kind = kinds[w];
+    ++kind.pixels;
+    for (std::size_t c = 0; c < 3; ++c) kind.off[c] += int(got[k + c]) - w[c];
+  }
+  std::uint32_t seen = 0;
+  for (const auto& [w, kind] : kinds) {
+    if (kind.pixels < 100 || w[0] == w[2]) continue;
+    ++seen;
+    std::printf("[mirror] %3d %3d %3d on %u pixels: off by", w[0], w[1], w[2], kind.pixels);
+    for (const double off : kind.off) std::printf(" %.2f", off / kind.pixels), EXPECT_LE(std::abs(off / kind.pixels), 2.);
+    std::printf("\n");
+  }
+  EXPECT_GE(seen, 3u);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(MirrorGpu, EachCopyIsMirroredWithItsOwnLook) {
   PLD_MIRROR_OPEN(dev);
   Room things, copies;
@@ -166,6 +280,55 @@ TEST(MirrorGpu, WithNothingInTheWayTheRaysChangeNothing) {
   const Picture few = picture(*dev, scene);
   EXPECT_FALSE(few.empty());
   EXPECT_EQ(few, picture(*dev, scene, kMany));
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Where nothing stands in the way, a polished floor shows the sky's picture as it stands beneath it, turned upside down.
+TEST(MirrorGpu, AMirrorShowsTheSkysPicture) {
+  PLD_MIRROR_OPEN(dev);
+  const auto of = [](V d) { return V{.35 + .25 * d[0], .35 + .2 * std::sin(6 * d[1] + 2 * d[0]), .35 + .25 * d[2]}; };
+  Room room(false), behind(false);
+  room.floor(.02), room.sky(of);
+  behind.block({0, 0, 20}, {.1, .1, .1}, {1, 1, 1}, 0, 1), behind.sky([&](V d) { return of({d[0], -d[1], d[2]}); });
+  const auto shown = room.open(), there = behind.open();
+  ASSERT_TRUE(shown && there);
+  const Picture got = picture(*dev, shown), want = picture(*dev, there);
+  ASSERT_EQ(got.size(), std::size_t(kWide) * kHigh * 4);
+  ASSERT_EQ(want.size(), got.size());
+  double all = 0;
+  int worst = 0;
+  std::uint32_t pixels = 0;
+  std::array<int, 2> range{255, 0};
+  for (std::size_t y = kHigh * 3 / 4; y < kHigh; ++y)
+    for (std::size_t x = kWide / 4; x < kWide * 3 / 4; ++x, ++pixels)
+      for (std::size_t c = 0; c < 3; ++c) {
+        const int g = got[4 * (y * kWide + x) + c], w = want[4 * (y * kWide + x) + c];
+        worst = std::max(worst, std::abs(g - w)), all += std::abs(g - w) / 3., range = {std::min(range[0], w), std::max(range[1], w)};
+      }
+  std::printf("[mirror] the sky's picture: %.2f codes apart, %d at worst, of codes %d to %d\n", all / pixels, worst, range[0], range[1]);
+  EXPECT_GT(range[1] - range[0], 40);
+  EXPECT_LE(all / pixels, 1.);
+  EXPECT_LE(worst, 4);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// And a dull one shows it blurred, by few rays as by many, though a window in it is much brighter than what is about it.
+TEST(MirrorGpu, FewRaysShowASkysPictureAsManyDo) {
+  PLD_MIRROR_OPEN(dev);
+  for (const double rough : {.1, .3, .6}) {
+    Room room(false);
+    room.floor(rough), room.block({1, .1, .5}, {.4, .6, .4}, {.1, .3, .6}, 0, .3);
+    room.sky([](V d) { return d[1] > .2 && std::abs(d[0]) < .3 && std::abs(d[2]) < .3 ? V{6, 5.5, 5} : V{.2, .25, .3}; });
+    const auto scene = room.open();
+    ASSERT_TRUE(scene);
+    const Picture many = picture(*dev, scene, kMany), few = picture(*dev, scene);
+    ASSERT_EQ(few.size(), std::size_t(kWide) * kHigh * 4);
+    double all = 0;
+    int worst = 0;
+    for (std::size_t k = 0; k < few.size(); ++k) all += std::pow(double(few[k]) - many[k], 2), worst = std::max(worst, std::abs(int(few[k]) - many[k]));
+    std::printf("[mirror] a sky's picture, roughness %.1f: %.2f codes, %d at worst\n", rough, std::sqrt(all / double(few.size())), worst);
+    EXPECT_LE(std::sqrt(all / double(few.size())), 1.5);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

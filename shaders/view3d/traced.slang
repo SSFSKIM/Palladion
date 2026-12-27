@@ -41,6 +41,7 @@ struct TracedMoment {
     float near, far;                   // along the camera's axis: what an eye sees lies between
     uint lamps;
     uint bit;                          // as the structures have it
+    SkyPicture picture;                // the sky where it is one, in place of the six
 };
 struct TracedFrame {
     uint first, count;     // the samples to add, by kRows of a picture's rows (unitsBefore)
@@ -216,7 +217,11 @@ Found follow(uint2 p, uint n) {
     for (uint step = 0u; step < kMostSteps; ++step) {
         Hit h = firstOn(from, way, begin, end, path, step);
         if (h.far >= 1e9) {
-            if (step != 0u) o.light += (part - glint) * skyRadiance(towards.z, now.overhead.rgb, now.horizon.rgb, now.ground.rgb) + glint * skyRadiance(towards.z, now.mirrored[0].rgb, now.mirrored[1].rgb, now.mirrored[2].rgb);
+            if (step != 0u) {
+                const Along there = { towards, 1e7 };
+                const float3 seen = now.picture.color.w > 0.0 ? pictureAlong(now.picture, there) : skyRadiance(towards.z, now.mirrored[0].rgb, now.mirrored[1].rgb, now.mirrored[2].rgb);
+                o.light += (part - glint) * skyBy(now.picture, now.overhead.rgb, now.horizon.rgb, now.ground.rgb, towards, 1e-3) + glint * seen;
+            }
             break;
         }
         Met m = metAt(h, from, way, 0.0);

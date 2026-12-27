@@ -234,6 +234,11 @@ NearBy nearBy(Round round, float3 normal) {
     }
     return o;
 }
+float3 skyMirrored(GlintLight c, Scattering s, Lobe lobe, bool fibres = false) {
+    const Along widely = { s.normal, 1.0 };
+    if (c.picture.color.w > 0.0) return withBounces(lobe.reflected, lobe.bounces) * pictureAlong(c.picture, fibres ? widely : alongLobe(s.normal, s.toEye, s.width));
+    return skyLight(s, lobe, c.overhead.rgb, c.horizon.rgb, c.ground.rgb).mirrored;
+}
 // What a matte surface of `color` gets of the fill and of what surfaces send on.
 float3 filled(AroundLight* c, Round round, float3 at, float3 normal, float3 color) {
     const float3 keeps = openByBounces(round.part.w, color);
@@ -242,14 +247,20 @@ float3 filled(AroundLight* c, Round round, float3 at, float3 normal, float3 colo
     return c->fill.rgb * keeps + facing;
 }
 
+// What a surface mirrors of the whole sky.
+float3 skyMirrored(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lobe lobe, bool fibres = false) {
+    if (!apart) return skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored;
+    return skyMirrored(*glints, s, lobe, fibres);
+}
+
 // The sky and the fill, of which what `round` says arrives: of the mirrored part of the sky as much as its lobe finds open. Where
 // the shaded normal is not the one that this is told about, the eye is put where that one would mirror it alike.
 // `apart`: what of them is mirrored is another light, `glints`. `asked`: mirrorIn's, what rays along the lobe have found, which goes
 // before what the openness tells of the mirrored part.
 float3 allRound(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lobe lobe, Round round, float4 asked) {
     const float4 part = round.part;
-    const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
-    const float3 mirrored = skyLight(s, lobe, apart ? glints->overhead.rgb : c->overhead.rgb, apart ? glints->horizon.rgb : c->horizon.rgb, apart ? glints->ground.rgb : c->ground.rgb).mirrored;
+    const float3 even = max(c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z, 0.0);  // overhead can be below 0 (as_sky)
+    const float3 mirrored = skyMirrored(c, apart, glints, s, lobe);
     const NearBy close = nearBy(round, s.normal);
     float3 open = 1.0, glossily = part.w;
     if (round.opens.a.x < .997 * kAllOpen || part.w < .997) {
@@ -280,7 +291,7 @@ float3 allRoundLayers(AroundLight* c, bool apart, GlintLight* glints, Over over,
     if (any(over.fibres.reflected > 0.0)) {
         const float3 whole = openSky(s.normal.z), part = round.part.xyz;
         const float open = saturate((part.x + part.y + part.z) / max(whole.x + whole.y + whole.z, 1e-4));
-        light += skyLight(s, over.fibres, apart ? glints->overhead.rgb : c->overhead.rgb, apart ? glints->horizon.rgb : c->horizon.rgb, apart ? glints->ground.rgb : c->ground.rgb).mirrored * open;
+        light += skyMirrored(c, apart, glints, s, over.fibres, true) * open;
         float3 fill = filled(c, round, s.position, s.normal, s.diffuse);  // as the matte surface under them gets it
         if (apart) fill += (glints->fill.rgb - c->fill.rgb) * round.part.w;
         light += over.fibres.reflected * fill;
