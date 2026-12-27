@@ -203,10 +203,8 @@ struct Args {
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
   std::string moving_places;  // empty: the preset's
   std::string edges;          // empty: by samples (jobs.fbs)
-  std::string light;  // "full", as when empty, or "quick"
+  cli::args::Light light;
   bool all_light = false;
-  std::uint32_t light_samples = 0;  // 0: not given
-  float light_grain = 0;            // likewise
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
   double every = 0;  // storyboard; 0: the frames the scene settles into
@@ -307,13 +305,13 @@ Args parse(int argc, char** argv) {
     } else if (s == "--light") {
       const std::string v = value();
       if (v != "all" && v != "quick" && v != "full") throw Usage("--light takes all, quick or full, got " + v);
-      a.all_light = v == "all", a.light = a.all_light ? "" : v;
-    } else if (s == "--light-samples") a.light_samples = up_to(1 << 16, value(), s);
+      a.all_light = v == "all", a.light.name = a.all_light ? "" : v;
+    } else if (s == "--light-samples") a.light.samples = up_to(1 << 16, value(), s);
     else if (s == "--light-grain") {
       const std::string v = value();
       char* end = nullptr;
-      a.light_grain = std::strtof(v.c_str(), &end);
-      if (*end || !(a.light_grain >= .1f && a.light_grain <= 255)) throw Usage("--light-grain takes .1 to 255 codes, got " + v);
+      a.light.grain = std::strtof(v.c_str(), &end);
+      if (*end || !(a.light.grain >= .1f && a.light.grain <= 255)) throw Usage("--light-grain takes .1 to 255 codes, got " + v);
     }
     else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
@@ -378,7 +376,8 @@ Args parse(int argc, char** argv) {
     throw Usage("unknown command " + a.command);
   }
   if (a.every > 0 && a.command != "storyboard") throw Usage("--every is for palladion storyboard");
-  if ((a.light_samples || a.light_grain > 0) && !a.all_light) throw Usage("--light-grain and --light-samples are for --light all");
+  if (a.light.all() && !a.all_light) throw Usage("--light-grain and --light-samples are for --light all");
+  if (a.all_light && !a.light.all()) a.light.grain = 2;
   if (const std::string& c = a.command; a.all_light && c != "render" && c != "sheet" && c != "frame" && c != "keys" && c != "storyboard" && c != "master" && c != "chunks")
     throw Usage("--light all is for pictures and videos: palladion render, sheet, frame, keys, storyboard, master and chunks");
   if (a.bits && a.command != "master" && a.command != "chunks") throw Usage("--bits is for palladion master and chunks");
@@ -450,8 +449,8 @@ std::string write_json(const cli::json::Value& v) {
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
   return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str(),
-                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.moving_places.c_str(), a.edges.c_str(), a.light_samples, a.light.c_str(),
-                                       a.all_light && !a.light_samples && !(a.light_grain > 0) ? 2.f : a.light_grain);
+                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.moving_places.c_str(), a.edges.c_str(), a.light.samples, a.light.name.c_str(),
+                                       a.light.grain);
 }
 
 fs::path project_of(const fs::path& p) {
