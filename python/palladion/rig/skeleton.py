@@ -61,7 +61,10 @@ class Reach:
     and turns with what carries the limb; for an arm, unless given, behind the back and up.
 
     `eases`, (a length, a width): a limb that is nearly straight at that length bends evenly as the way gets shorter than it, where one of
-    bones that keep their length would have its middle joint shoot out; its bones are up to a third of the width shorter meanwhile."""
+    bones that keep their length would have its middle joint shoot out; its bones are up to a third of the width shorter meanwhile.
+
+    `part`: what of the end goes to `to`, as it was drawn against the joint, a palm. `level`, (an angle, an amount): what the end's own turn is told
+    against, by so much this angle and else its bone."""
 
     end: str
     to: Sequence
@@ -72,6 +75,8 @@ class Reach:
     turn: object = None
     cut: float = -.75 * math.pi
     eases: tuple | None = None
+    part: tuple | None = None
+    level: tuple | None = None
 
 
 def hanging(out: float) -> Callable:
@@ -306,7 +311,7 @@ class Skeleton:
               loose: Mapping[str, Callable] | None = None) -> dict[str, Placed]:
         """Where every joint is. The angles are the figure's (a right arm's mirrored), `at` how far the root stands from its
         rest. Later reaches may stand on earlier ones' limbs. `keep(kind, joint, values)` is handed each "turn" and "place", and how
-        far a joint is "moved" out of its place, once it is made and gives back what to go on with: a tracker's reads, so that nothing is worked out twice. `loose`: for a
+        far a joint is "moved" out of its place, and what a hand's bone "aims" at, once it is made and gives back what to go on with: a tracker's reads, so that nothing is worked out twice. `loose`: for a
         joint whose bone hangs loose, its turn from where the bone is held, what carries it, and how the pose has it lie on that."""
         turn, swing, stretch, shift = turn or {}, swing or {}, stretch or {}, shift or {}
         for given in (turn, swing, stretch, shift):
@@ -361,7 +366,7 @@ class Skeleton:
                 total = over(total, *aim)
             for e in first.get(j, ()):
                 r, q = by_end[e], self.parent[e]
-                (to_q, k_q), (to_e, k_e) = self._two(r, place, base, stretch, m)
+                (to_q, k_q), (to_e, k_e) = self._two(r, place, base, stretch, m, angle(e, turn))
                 if kids[j] == [q]:  # the limb is all that hangs from it, and turns with it
                     total = over(total, to_q - angle(q, swing), r.weight)
                 else:
@@ -369,6 +374,9 @@ class Skeleton:
                 turned[q] = to_e - angle(e, swing), r.weight
                 for n, k in ((q, k_q), (e, k_e)):
                     length[n] = over(stretch.get(n, 1.0), k, r.weight)
+            if (r := by_end.get(j)) and r.level is not None:
+                (base,), (to, much) = keep("aims", j, (base,)), r.level
+                total = total + much * r.weight * _wrap(to - base, m)
             if (r := by_end.get(j)) and r.turn is not None:
                 total = total + r.weight * _wrap(r.turn * self.side[j] - total, m)  # no ankle turns by half a circle
             (total,) = keep("turn", j, (total,))
@@ -404,12 +412,18 @@ class Skeleton:
                 out[top] = x + by, y
         return out
 
-    def _two(self, r: Reach, at, base, stretch, m) -> tuple[tuple, tuple]:
+    def _two(self, r: Reach, at, base, stretch, m, turn=0.0) -> tuple[tuple, tuple]:
         """The two bones that lead from `at` to the point: for each, how far it is turned from its rest and how long it is
-        against it. `base`: how far what carries them has turned."""
+        against it. `base`: how far what carries them has turned; `turn`: how far the end is against its bone."""
         q = self.parent[r.end]
         (ax, ay), (bx, by) = self.bone(q), self.bone(r.end)
         l1, l2 = math.hypot(ax, ay) * stretch.get(q, 1.0), math.hypot(bx, by) * stretch.get(r.end, 1.0)
+        aims, drawn = None, math.hypot(bx, by)
+        if r.part is not None:  # the bone goes on to there, as the end is turned against it
+            (px, py), k, c, s = r.part, stretch.get(r.end, 1.0), _cos(turn, m), _sin(turn, m)
+            ex, ey = bx * k + c * px - s * py, by * k + s * px + c * py
+            aims, long = m.arctan2(ey, ex), m.sqrt(ex * ex + ey * ey)
+            l2, drawn = long, long / k
         full = l1 + l2
         vx, vy = r.to[0] - at[0], r.to[1] - at[1]
         d = m.sqrt(vx * vx + vy * vy + 1e-18)
@@ -439,8 +453,9 @@ class Skeleton:
         way = middle + m.arctan2(c * vy - s * vx, c * vx + s * vy)
         a, b = m.arctan2(across, along), m.arctan2(across, rest)
         turned = way + a - first
+        less = math.remainder(second - first, 2 * math.pi) if aims is None else _wrap(aims - first, m)
         return ((turned, m.sqrt(along * along + across * across) / math.hypot(ax, ay)),
-                (turned - a - b - math.remainder(second - first, 2 * math.pi), m.sqrt(rest * rest + across * across) / math.hypot(bx, by)))
+                (turned - a - b - less, m.sqrt(rest * rest + across * across) / drawn))
 
 
 def _within(js: Sequence[str], other: Sequence[str]) -> bool:

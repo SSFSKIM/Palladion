@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .glb import Glb, Unread, picture_size, summary
+from .glb import Glb, Unread, picture_size, shown, summary
 
 _PICTURES = (("colour", ("pbrMetallicRoughness", "baseColorTexture"), "srgb"),
              ("metal and roughness", ("pbrMetallicRoughness", "metallicRoughnessTexture"), "linear"),
@@ -106,9 +106,7 @@ def _pictures(g: Glb, drawn) -> list[dict]:
             for step in way:
                 at = (at or {}).get(step)
             if at is not None:
-                texture = g.doc["textures"][at["index"]]
-                source = texture.get("source", next(iter((e["source"] for e in texture.get("extensions", {}).values() if "source" in e)), None))
-                if source is not None:
+                if (source := shown(g.doc["textures"][at["index"]])) is not None:
                     worn.setdefault((source, name), [space, []])[1].append((d, at.get("texCoord", 0)))
     out = []
     for (image, name), (space, where) in worn.items():

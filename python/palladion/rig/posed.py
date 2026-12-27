@@ -27,7 +27,7 @@ from .parts import as_it_goes
 from .places import Follow, is_place
 from .points import Place
 from .pose import Controls, Pose, act
-from .reads import Pair, all_captured, current_value, now, place_of, taken
+from .reads import Pair, all_captured, current_value, now, pose_known, place_of, taken
 from .sheet import Nets, Sheet
 from .skeleton import _list, _near
 
@@ -124,6 +124,7 @@ class Posable(Mobject):
         at, all_said = self._at_rest, self._all_said()
         out, said = {c: at(c) for c in controls}, {c: v for c, v in all_said.items() if c in controls}
         if said:
+            pose_known(self._itself)
             out |= dict(zip(said, now([current_value(v) for v in said.values()], "the pose").tolist()))
         return Pose(self._whole_pose(out), self._controls, self._itself)
 
@@ -175,11 +176,15 @@ class Posable(Mobject):
         """The pose with all that follows from what it says for controls that it doesn't name."""
         return pose
 
+    def _spelled(self, moments: list) -> list:
+        """An act's poses at their moments with those that follow from one of them, a sigh's (`breath`)."""
+        return moments
+
     # What an act asks of it.
     def _starts(self, poses: Sequence[Pose]) -> Pose:
         """Where it stands at this line, of all that an act of these poses may move."""
         hands = {c[0] for p in poses for c, v in p.items() if c[1] == "reach" and v}
-        return self._pose_of({c for p in poses for c in p} | {c for c in self._all_said() if c[0] in hands and is_place(c[1])})
+        return self._pose_of(dict.fromkeys([*(c for p in poses for c in p), *(c for c in self._all_said() if c[0] in hands and is_place(c[1]))]))  # in one order in every run
 
     def _elsewhere(self, start: Pose, poses: Sequence[Pose]) -> Pose | None:
         """Where the script has come to the act and it stands elsewhere than at `start`: where it stands."""
@@ -312,7 +317,7 @@ class Posed(Posable, Layer):
     # -- its pose ------------------------------------------------------------------------
     def get_pose(self) -> Pose:
         """The pose at this line, every control in numbers, and of the hands that are at places where these are."""
-        rest, said = self.rest, [c for c in self._all_said() if is_place(c[1])]
+        rest, said = self.rest, [c for c in self._all_said() if is_place(c[1]) and "has" not in (c[1], c[1][0]) and c[1] not in ("level", "tip x", "tip y")]
         points = [(n, on[1]) for n, on in said if on[0] == "on"]
         places = [*said, *((n, w) for n, what in said if what == "reach" for w in ("at x", "at y")), *((n, (w, p)) for n, p in points for w in ("by x", "by y"))]
         whole = self._pose_of(dict.fromkeys((*rest, *places)))
@@ -333,17 +338,21 @@ class Posed(Posable, Layer):
             c = name, what if len(what) > 1 else what[0]
             return said[c].node.read("value", 0) if c in said else 0.0
 
-        to = plain = self._inwards((read("at x"), read("at y")), captured=False, live=True)
+        to = plain = self._placed_at(name, None, (read("at x"), read("at y")), read)
         for on in (c[1][1] for c in said if c[0] == name and c[1][0] == "on"):
-            dx, dy = read("by x", on), read("by y", on)
-            if isinstance(on, Follow):
-                there = self._inwards((on.point[0] + dx, on.point[1] + dy), captured=False)
-            else:
-                node = self._places[on].node
-                (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
-                there = x + c * dx - s * dy, y + s * dx + c * dy
+            there = self._placed_at(name, on, (read("by x", on), read("by y", on)), read)
             to = tuple(v + (b - a) * read("on", on) for v, a, b in zip(to, plain, there))  # the plain place has what the points leave of 1
         return to, read("reach")
+
+    def _placed_at(self, name: str, on, by: tuple, read) -> tuple:
+        """Where a hand that is put on something goes, in its own coordinates: so far `by` a point, or, `on` None, at that place of the scene."""
+        if on is None:
+            return self._inwards(by, captured=False, live=True)
+        if isinstance(on, Follow):
+            return self._inwards((on.point[0] + by[0], on.point[1] + by[1]), captured=False)
+        node = self._places[on].node
+        (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
+        return x + c * by[0] - s * by[1], y + s * by[0] + c * by[1]
 
     def _unknown(self, name):
         raise KeyError(f"{name!r} is none of its points; there are {_list(self._places)}")

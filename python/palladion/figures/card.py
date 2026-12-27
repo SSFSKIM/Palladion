@@ -9,8 +9,6 @@ moves both, and each side asks half of it. A word may be said for each side by i
 from __future__ import annotations
 
 import re
-import tomllib
-from pathlib import Path
 
 from palladion.rig.spring import Spring
 
@@ -73,11 +71,9 @@ class Card:
         self.fingers, self.limbs = data.get("fingers", {}), limbs.read(data.get("limbs", {}), bones, self.side)
         self.hidden, self.clear, self.inside = (tuple(data.get(k, ())) for k in ("hidden", "clear", "inside"))
         self.places, self.hangs = data.get("places", {}), data.get("hangs", {})
+        #: How high it stands in its own space: 0 but for one whose origin is its middle or its top. And what hangs from others of its kind and not from it.
+        self.ground, self.lacks = float(data.get("ground", 0.0)), tuple(data.get("lacks", ()))
         self.swings = {n: Spring(*of.get("swings", (1.8, .28))) for n, of in self.hangs.items()}
-
-    @classmethod
-    def read(cls, path, bones):
-        return cls(tomllib.loads(Path(path).read_text()), bones)
 
     def _hangs_from(self, bone, top) -> bool:
         bone, top = self.side(bone, "left"), self.side(top, "left")
@@ -96,9 +92,10 @@ class Card:
         if line.startswith("key:"):
             key, much = line[4:].rsplit(" ", 1)
             key = key.strip().replace("*", self.key_sides[side])
-            if key not in self.bones.get("keys", {"props": ()})["props"]:
+            holds = next((n for n, b in self.bones.items() if b.get("holds_keys")), "keys")
+            if key not in self.bones.get(holds, {"props": ()})["props"]:
                 raise KeyError(f"the card's line {line!r}: the figure has no shape key {key!r}")
-            return f"keys|prop:{key}", None, float(much)
+            return f"{holds}|prop:{key}", None, float(much)
         m = _LINE.match(line.strip())
         if m is None:
             raise ValueError(f"the card's line {line!r} isn't one: \"<bone> turn.x .35\"")

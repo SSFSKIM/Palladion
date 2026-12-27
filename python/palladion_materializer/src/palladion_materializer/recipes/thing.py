@@ -8,7 +8,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from . import Job, NotMade, clean, meshopt, stand, thin
+from . import Job, NotMade, clean, matter, meshopt, stand, thin
 from .glb import Glb, Unread
 
 _AXIS = {"x": 0, "y": 2, "z": 1}  # the engine's axes in glTF's
@@ -49,8 +49,12 @@ def tools() -> dict[str, str]:
 
 
 def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any]) -> dict[str, str]:
-    """Mends the mesh and brings it within ``limits`` (``triangles``, ``picture``)."""
+    """Mends the mesh and brings it within ``limits`` (``triangles``, ``picture``); one that is somebody's work (``thin.meant``) isn't
+    mended, and keeps its layout."""
     its = thin.pieces(g)
+    if why := thin.meant(g, its):
+        ask = {**ask, "layout": "own", "faces": False, "holes": "0", "shells": False, "specks": "0"}
+    said = {} if why else matter.mended(g)
     names = list(dict.fromkeys(p.drawn.part for p in its))
     shift = np.cumsum([0, *(len(p.drawn.points) for p in its)])
     faces = np.concatenate([(p.drawn.faces[:, ::-1] if p.drawn.mirrored else p.drawn.faces) + s for p, s in zip(its, shift)])
@@ -64,14 +68,21 @@ def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any]) -> dict[st
     new = [m.faces[m.piece == i] - s for i, s in zip(range(len(its)), shift)]
     new = [f[:, ::-1] if p.drawn.mirrored else f for f, p in zip(new, its)]
     turned, patch = ([v[m.piece == i] for i in range(len(its))] for v in (m.turned, m.source < 0))
-    said = {"mended": ", ".join(f"{n} {what}" for what, n in found.items())} if found else {}
+    if found:
+        said["mended"] = ", ".join(f"{n} {what}" for what, n in found.items())
+    if why:
+        said["left"] = f"as it came, but for its size and its limits: {why}"
 
     count, most = sum(len(f) * p.times for f, p in zip(new, its)), limits["triangles"]
     many = count > most
     if many and not ask["thin"]:
         raise NotMade(f"{count} triangles, and the limit is {most}; it was asked not to be thinned")
-    # A hole that is closed wears nothing yet, and a new layout gives it something.
-    own = [ask["layout"] == "own" or not (many or c.any()) or thin.repeats(g, p, p.drawn.faces) for p, c in zip(its, patch)]
+    # A hole that is closed wears nothing yet, and a new layout gives it something. All that wears a material gets it, or none.
+    holed = {p.material for p, c in zip(its, patch) if c.any()}
+    own = [ask["layout"] == "own" or not (many or p.material in holed) for p in its]
+    for i, p in enumerate(its):
+        if own[i] and len(new[i]) and (len(new[i]) != len(p.drawn.faces) or turned[i].any() or patch[i].any()):
+            its[i], new[i] = thin.mended(g, p, new[i], turned[i])
     got, strayed = thin.fewer(g, its, new, own, most) if many else (new, 0.0)
     anew: dict[int | None, list[int]] = {}
     for i, p in enumerate(its):
@@ -79,8 +90,8 @@ def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any]) -> dict[st
             continue
         if not own[i]:
             anew.setdefault(p.material, []).append(i)
-        elif many or len(new[i]) != len(p.drawn.faces) or turned[i].any() or patch[i].any():
-            thin.mended(g, p, got[i], turned[i] if not many else np.zeros(len(got[i]), bool))
+        elif many:
+            thin.mended(g, p, got[i])
     for material, which in anew.items():
         thin.laid_anew(g, [(its[i], new[i], turned[i], patch[i], got[i]) for i in which], material, limits["picture"], strayed,
                        ask["relief"] and many, np.radians(float(ask["crease"])))
@@ -116,10 +127,11 @@ def _size(its: list) -> float:
 
 
 def placed(g: Glb, form: Mapping[str, Any], ask: Mapping[str, Any]) -> dict[str, str]:
-    """Stands the thing up, turns it to face us and fits it to its form, all by one node above it."""
-    drawn = [(d.points, d.faces) for d in g.drawn() if len(d.faces)]
-    shift = np.cumsum([0, *(len(p) for p, _ in drawn)])
-    points, faces = np.concatenate([p for p, _ in drawn]), np.concatenate([f + s for (_, f), s in zip(drawn, shift)])
+    """Stands the thing up, turns it to face us and fits it to its form, all by one node above it, which has the name of the whole.
+    The author's sockets come beside it as empty nodes, where the stand-in has them (``standins.placed``)."""
+    drawn = [d for d in g.drawn() if len(d.faces)]
+    shift = np.cumsum([0, *(len(d.points) for d in drawn)])
+    points, faces = np.concatenate([d.points for d in drawn]), np.concatenate([d.faces + s for d, s in zip(drawn, shift)])
     used, faces = np.unique(faces, return_inverse=True)
     points, faces = points[used], faces.reshape(-1, 3)
     said, turned = [], float(ask["turned"])
@@ -139,18 +151,42 @@ def placed(g: Glb, form: Mapping[str, Any], ask: Mapping[str, Any]) -> dict[str,
     if not exact:
         raise NotMade(f"the mesh is flat along {form['exact']}, so no scale gives it that size")
     scale = min(float(form["extent"]["xyz".index(k)]) / size[_AXIS[k]] for k in exact)
-    at = (low + high) / 2
-    if form["origin"] == "ground":
-        at[1] = low[1]
-    elif form["origin"] == "top":
-        at[1] = high[1]
-    elif form["origin"].startswith("part:"):
-        at = back @ {node.get("name"): m[:3, 3] for _, node, m in g.nodes()}[form["origin"][5:]]
+    origin, at, places, all_ = form["origin"], (low + high) / 2, sockets(form), whole(form)
+    if origin != "middle":
+        at[1] = high[1] if origin == "top" else low[1]
+    if (part := origin.removeprefix("part:")) in places:
+        at = at + places[part] / scale
+    elif part != origin:
+        at = _middle(g, part, [d.points[d.faces.ravel()] @ back.T for d in drawn if part in (d.part, all_)], back)
+    if part != origin:  # they are told about the ground under it, and it moves
+        ground = np.array([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2])
+        places = {k: p + (ground - at) * scale for k, p in places.items()}
     nodes = g.doc["nodes"]
-    nodes.append({"name": "thing", "children": g.roots(), "scale": [scale] * 3, "rotation": _quaternion(back),
+    nodes.append({"name": all_ or "thing", "children": g.roots(), "scale": [scale] * 3, "rotation": _quaternion(back),
                   "translation": [float(v) for v in -at * scale]})
-    g.doc["scenes"], g.doc["scene"] = [{"nodes": [len(nodes) - 1]}], 0
+    first = len(nodes) - 1
+    nodes += [{"name": k, "translation": [round(float(v), 6) + 0.0 for v in p]} for k, p in places.items()]
+    g.doc["scenes"], g.doc["scene"] = [{"nodes": list(range(first, len(nodes)))}], 0
     return {"stood": ", ".join(said)} if said else {}
+
+
+def _middle(g: Glb, part: str, its: list[np.ndarray], back: np.ndarray) -> np.ndarray:
+    """The middle of a part, as its stand-in has it; of one that draws nothing by itself, where its node is."""
+    if its:
+        return (np.min([p.min(0) for p in its], 0) + np.max([p.max(0) for p in its], 0)) / 2
+    return back @ {node.get("name"): m[:3, 3] for _, node, m in g.nodes()}[part]
+
+
+def sockets(form: Mapping[str, Any]) -> dict[str, np.ndarray]:
+    """The points that the author named, a part of no extent each, in glTF's axes."""
+    at = {p["name"]: [float(v) for v in p["box"][0]] for p in form["parts"] if "box" in p and p["box"][0] == p["box"][1]}
+    return {k: np.array([x, z, -y]) for k, (x, y, z) in at.items()}
+
+
+def whole(form: Mapping[str, Any]) -> str | None:
+    """The name of all of it: the one row that is neither a socket nor said to move by itself."""
+    rows = [p["name"] for p in form["parts"] if p["name"] not in sockets(form) and not p.get("moves")]
+    return rows[0] if len(rows) == 1 else None
 
 
 def _quaternion(m: np.ndarray) -> list[float]:
@@ -163,16 +199,10 @@ def _quaternion(m: np.ndarray) -> list[float]:
 
 
 def named(g: Glb, form: Mapping[str, Any]) -> None:
-    """The parts the author named are the mesh's: one that is all of it takes the one name; others must be in the file."""
+    """The parts the author named must be the file's, but for the one name of the whole and the sockets, which ``placed`` gives."""
     there = list(dict.fromkeys(d.part for d in g.drawn() if len(d.faces)))
     if not there:
         raise Unread("draws nothing")
-    wanted = [p["name"] for p in form["parts"]]
-    names = {n.get("name") for _, n, _ in g.nodes()}
-    if len(wanted) == 1 and wanted[0] not in names and len(there) == 1:
-        for i, node, _ in g.nodes():
-            if (node.get("name") or f"node {i}") == there[0]:
-                node["name"] = wanted[0]
-        return
-    if missing := [w for w in wanted if w not in names]:
+    known = {whole(form), *sockets(form), *(n.get("name") for _, n, _ in g.nodes())}
+    if missing := [p["name"] for p in form["parts"] if p["name"] not in known]:
         raise NotMade(f"the mesh has no part named {', '.join(map(repr, missing))} (it has {', '.join(map(repr, there[:12]))})")

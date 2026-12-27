@@ -55,7 +55,7 @@ def _seen_point(of):
             raise NotImplementedError(f"look_at={of!r}: the camera looks at a place in the world, and a drawing at a distance "
                                       "faces it wherever it looks. To move the picture over it, write `camera.frame.animate."
                                       "move_to(...)`; to go towards it, `camera.animate.travel(...)`; to have it sharp, focus=it")
-        of = of.get_center() if is_view(of) else of.live.get_center()
+        of = of._seen_middle() if hasattr(type(of), "_seen_middle") and not is_view(of) else of.get_center() if is_view(of) else of.live.get_center()
     elif isinstance(of, Copy):
         of = of.get_center()
     return as_point(of, "point")

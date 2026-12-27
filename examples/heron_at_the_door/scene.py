@@ -1,4 +1,4 @@
-"""A night nurse comes into the kitchen for tea, and a heron is standing in the door. Four shots of one scene."""
+"""A night nurse comes into the kitchen for tea, and a heron is standing in the door. Six shots of one scene."""
 import palladion as P
 from palladion.core import Light
 
@@ -10,14 +10,14 @@ nurse, heron = P.Figure(P.project["nurse"]), P.Figure(P.project["heron"])
 kettle = P.Model(P.project["kettle"])
 
 floor = P.Box(7, 6, .1, color="#6a5a48", roughness=.7).move_to((0, 0, -.05))
-back = P.Box(7, .1, 3, color="#7d8f86", roughness=.95).move_to((0, 1.6, 1.5))
-side = [P.Box(.1, 1.3, 3, color="#7d8f86", roughness=.95).move_to((2.4, y, 1.5)) for y in (.95, -2.1)] + [P.Box(.1, 1.75, .9, color="#7d8f86", roughness=.95).move_to((2.4, -.575, 2.55))]
-board = P.Box(1.5, .62, .04, bevel=.008, color="#8a6238", roughness=.55).move_to((-.5, .75, TOP - .02))
-legs = [P.Box(.06, .06, TOP - .04, color="#6b4a2a", roughness=.7).move_to((-.5 + x, .75 + y, (TOP - .04)/2)) for x in (-.68, .68) for y in (-.25, .25)]
-mug = P.Cylinder(radius=.042, height=.09, color="#e9e2d2", roughness=.35).move_to((-.86, .66, TOP + .045))
-kettle.shift((-.42, .72, TOP))
-nurse.rotate(90*D, axis=P.OUT).shift((-2.3, -.05, 0))
-heron.rotate(-90*D, axis=P.OUT).shift((2.15, -.55, 0))
+back = P.Box(7, .1, 3, color="#8b9c92", roughness=.95).move_to((0, 1.6, 1.5))
+side = [P.Box(.1, 1.3, 3, color="#8b9c92", roughness=.95).move_to((2.4, y, 1.5)) for y in (.95, -2.1)] + [P.Box(.1, 1.75, .9, color="#8b9c92", roughness=.95).move_to((2.4, -.575, 2.55))]
+board = P.Box(1.5, .6, .04, bevel=.008, color="#8a6238", roughness=.55).move_to((-.5, -.1, TOP - .02))
+legs = [P.Box(.06, .06, TOP - .04, color="#6b4a2a", roughness=.7).move_to((-.5 + x, -.1 + y, (TOP - .04)/2)) for x in (-.68, .68) for y in (-.24, .24)]
+mug = P.Cylinder(radius=.042, height=.09, color="#e9e2d2", roughness=.35).move_to((-.98, -.05, TOP + .045))
+kettle.shift((-.62, -.12, TOP))
+nurse.rotate(90*D, axis=P.OUT).shift((-2.2, .5, 0))
+heron.rotate(-90*D, axis=P.OUT).shift((2.2, -.55, 0))
 
 
 def lamp(at, aim, lux, color, size):
@@ -26,16 +26,16 @@ def lamp(at, aim, lux, color, size):
     return P.Mobject(light.aim(aim, illuminance=lux))
 
 
-lights = [lamp((-.3, -.2, 2.7), (-.4, .2, .9), 7, "#ffcf96", (.45, .45)),          # the lamp over the table
-          lamp((4.2, -1.6, 2.6), (1.6, -.5, .6), 6, "#9db8f0", (1.2, 1.2)),        # the moon, in at the door behind the bird
-          lamp((-1.6, -3.0, 2.2), (0, 0, 1.0), 1.6, "#c9d2e6", (1.6, 1.2)),
-          P.Mobject(Light(kind="fill", color="#3b4250"))]
+lights = [lamp((-.7, -.5, 2.6), (-.5, .3, 1.0), 9, "#ffd3a0", (.5, .5)),           # the lamp over the table
+          lamp((4.2, -1.6, 2.6), (1.6, -.5, .6), 7, "#9db8f0", (1.2, 1.2)),        # the moon, in at the door behind the bird
+          lamp((1.0, -3.0, 2.0), (-.3, .3, 1.1), 2.6, "#d6dcea", (1.6, 1.2)),
+          P.Mobject(Light(kind="fill", color="#474e5c"))]
 
-sees, looks, goes = 3.6, 4.1, 6.4
-WIDE = dict(look_at=(0, .1, .95), distance=5.4, azimuth=-92*D, elevation=7*D, fov=30*D)
-HAND = dict(look_at=(-.42, .55, .95), distance=1.9, azimuth=-62*D, elevation=12*D, fov=24*D)
-FACE = dict(look_at=(-.42, .12, 1.52), distance=1.7, azimuth=-38*D, elevation=2*D, fov=20*D)
-BIRD = dict(look_at=(2.0, -.55, .62), distance=2.3, azimuth=-150*D, elevation=4*D, fov=24*D)
+there, sees, looks, goes = 2.9, 3.7, 4.2, 6.8       # she is at the table; the bird sees her, she the bird; the bird makes up its mind
+WIDE = dict(look_at=(.1, .1, .92), distance=5.2, azimuth=-92*D, elevation=6*D, fov=30*D)
+HAND = dict(look_at=(-.58, -.05, .98), distance=1.7, azimuth=-118*D, elevation=10*D, fov=24*D)
+FACE = dict(look_at=(-.46, .45, 1.46), distance=1.75, azimuth=-52*D, elevation=1*D, fov=20*D)
+BIRD = dict(look_at=(2.05, -.55, .66), distance=2.2, azimuth=-150*D, elevation=4*D, fov=24*D)
 
 
 def cut(at, shot):
@@ -44,13 +44,15 @@ def cut(at, shot):
 
 view.set(**WIDE)
 scene.add(floor, back, *side, board, *legs, mug, kettle, nurse, heron, *lights)
-scene.play(P.Wait(9), P.Walk(nurse, to=(-.42, .12), facing=kettle),
+scene.play(P.Wait(10.5),
+           P.Walk(nurse, to=(-.5, .5), facing=(-.5, -3, 0)),
            P.Act(nurse, {0: {"gaze": kettle},
-                         sees - .5: {"right hand": {"at": kettle, "by": (0, 0, .13), "palm": "down", "hold": .8}},
+                         there + .5: {"right hand": {"at": kettle, "by": (0, .03, .12), "palm": "down", "hold": .8}},
                          looks: {"gaze": {"at": heron["head"], "head": .8}},
-                         looks + .7: {"chest": {"nod": .05}, "brows": "up"},
-                         goes: {"gaze": {"at": heron["head"], "head": .8}, "head": {"tilt": .15}}, goes + 1.6: {"breath": 0}}),
-           P.Act(heron, {0: {"gaze": mug}, sees: {"gaze": {"at": nurse["head"], "head": .9}}, goes: {"head": {"tilt": .3}}, goes + 1.6: {"breath": 0}}),
-           cut(2.6, HAND), cut(looks + .1, FACE), cut(5.2, BIRD), cut(goes + .1, WIDE))
+                         looks + .6: {"chest": {"nod": .04}},
+                         goes + .9: {"head": {"tilt": .14}}}),
+           P.Act(heron, {0: {"gaze": mug}, sees: {"gaze": {"at": nurse["head"], "head": .9}}, looks + 1.6: {"head": {"tilt": .3}}, goes - .3: {"head": {"tilt": 0}}}),
+           P.Walk(heron, by=.75).at(goes),
+           cut(there - .2, HAND), cut(looks + .1, FACE), cut(5.4, BIRD), cut(goes - .1, WIDE), cut(9.0, FACE))
 if __name__ == "__main__":
     P.run(scene)

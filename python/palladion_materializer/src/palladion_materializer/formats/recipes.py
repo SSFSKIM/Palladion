@@ -35,7 +35,8 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     #   faced false     finds that angle, within 35 of the one told or, where that is clearly better, of its opposite, by the plane
     #                   it is most alike on both sides of;
     #   level "none"    "rest" stands it on its widest foot, "flat" lays it the way it is thinnest (a boat, a tray).
-    # What is mended, before anything else:
+    # What is mended, before anything else, in a mesh as generators give them; one that says more than a picture for each of its
+    # colour, roughness, relief and glow is left as it came (``recipes.thin.meant``):
     #   faces true      triangles there twice, or turned over;
     #   holes "0.02"    closes holes up to so wide, as a share of its size; "0" none;
     #   shells true     leaves out what lies inside and nobody sees (never of a thing with bones or shapes);
@@ -47,7 +48,9 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     #   crease "50"     degrees from which an edge is a hard one.
     "thing": RecipeSpec(2, "solid", {"mesh": ("solid", 1, 1)}, _THING),
     # Fits a mesh on bones as ``thing`` does, and has it act: its bones named by where they are, a card with it.
-    # ``body``: "person", or a creature's kind of body (``bodies.BODIES``). The rest is ``thing``'s.
+    # ``body``: "person", or a creature's kind of body (``bodies.BODIES``). The rest is ``thing``'s,
+    # but that ``faced`` goes by its bones, and by the mesh only where they can't say.
+    "figure": RecipeSpec(2, "solid", {"mesh": ("solid", 1, 1)}, {**_THING, "body": "string"}),
     # A person from the mesh of the whole figure and, for a face that holds near, that of the head with the shoulders (``near``): a face that
     # acts laid on the generated one, eyes, a mouth inside, hands, bones; the two joined at the neck, thinned and fitted. The pictures say the colours.
     #   turned "0"      degrees about up that the file stands turned.
@@ -55,5 +58,4 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
                          {"turned": "decimal"}),
     # The head with the shoulders cut out of a picture of a whole person, large, for a drawer that follows it. ``wide``: how many faces high the cut is.
     "near": RecipeSpec(1, "picture", {"picture": ("picture", 1, 1)}, {"wide": "decimal"}, form=False),
-    "figure": RecipeSpec(1, "solid", {"mesh": ("solid", 1, 1)}, {**_THING, "body": "string"}),
 })

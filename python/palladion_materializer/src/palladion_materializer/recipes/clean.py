@@ -86,9 +86,10 @@ def _over(m: Mesh, which: np.ndarray) -> Mesh:
 
 
 def _once(m: Mesh, place: np.ndarray, found: Counter) -> Mesh:
-    """A triangle that is there twice, once. A sheet drawn from both its sides, all of it double, is meant so."""
+    """A triangle that is there twice in one piece, once: two pieces may part, or are of two materials. A sheet drawn from both its
+    sides, all of it double, is meant so."""
     t = place[m.faces]
-    same = np.sort(t, 1)
+    same = np.column_stack([np.sort(t, 1), m.piece])
     order = np.lexsort(same.T)
     s = same[order]
     new = np.r_[True, (s[1:] != s[:-1]).any(1)]

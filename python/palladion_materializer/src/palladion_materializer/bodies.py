@@ -79,7 +79,8 @@ def _wave(names: Sequence[str], much: Sequence[float], behind: Sequence[float]) 
 
 
 def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]]) -> dict[str, Any]:
-    """The card of a creature. ``spots``: places of its skin by name: ``left eye`` and ``right eye``, those of ``PLACES``, ``left ear's end``.
+    """The card of a creature. ``spots``: places of its skin by name: ``left eye`` and ``right eye``, those of ``PLACES``, ``left ear's end``, and
+    ``ground``, a point as high as what it stands on.
     A word that this kind of body has is there even where nothing of it shows, as of one without ears: an act that says it plays on."""
     at = lambda b: bones[b][1]  # noqa: E731
     put = lambda b, p: [b, *(_short(v) for v in p)]  # noqa: E731
@@ -141,7 +142,7 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]]) -> dict[
         own["winds"], own["winds on"] = _wave(chain, [10.5 / n * min(1.0, .35 + 2.2 * k / n) for k in range(n)], [waves * k / n for k in range(n)])
         up = [*spine[len(spine) // 2:]] or spine
         over = [*neck, "head"]
-        own["rears"] = [f"{b} turn.x {_short(-1.25 / len(up), 3)}" for b in up] + [f"{b} turn.x {_short(1.25 / len(over), 3)}" for b in over]
+        own["rears"] = [f"{b} turn.x {_short(-1.25 / len(up), 3)}" for b in up] + [f"{b} turn.x {_short(1.25 / len(over), 3)}" for b in over] if up else []
         own["coils"] = [f"{b} turn.z {_short(5.6 / n, 3)}" for b in chain if b != "hips"]
     hangs = {}
     if tail and "tail's end" in spots and body == "four-legged":
@@ -156,6 +157,9 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]]) -> dict[
 
 def _down(at, front: list, hind: list, spots, neck: list, tail: list) -> dict[str, list[str]]:
     """How one on four legs sits and lies, by its own lengths: its hind end goes down and its front feet stay under its shoulders."""
+    ground, place = spots.get("ground", (0, 0, 0))[2], at
+    over_it = lambda p: (p[0], p[1], p[2] - ground)  # its origin may be anywhere  # noqa: E731
+    at, spots = lambda b: over_it(place(b)), {n: over_it(p) for n, p in spots.items()}
     hip, foot, shoulder, paw = at(hind[0]), at(hind[-1]), at(front[0]), at(front[-1])
     high, long = hip[2] - foot[2], max(hip[1] - shoulder[1], 1e-3)
     over = at("hips")
@@ -171,8 +175,7 @@ def _down(at, front: list, hind: list, spots, neck: list, tail: list) -> dict[st
     rows = [f"hips turn.x {_short(-nods, 3)}", f"hips move.z {_short(min(drop, -.8 * sinks))}", f"hips move.y {_short(.8 * back)}"]
     rows += [f"{b} turn.x {level}" for b in [*neck, "head"]]
     belly = spots.get("belly", (0, 0, .5 * min(hip[2], shoulder[2])))[2]
-    ground = min(foot[2], paw[2])
-    lies = [f"hips move.z {_short(-.94 * max(belly - .25 * ground, 0.0))}"]
+    lies = [f"hips move.z {_short(-.94 * max(belly - .25 * min(foot[2], paw[2]), 0.0))}"]
     if tail and "tail's end" in spots:  # which would go through the ground: it is lifted by as much as lies too steep
         root, end = at(tail[0]), spots["tail's end"]
         far, down = math.hypot(end[1] - root[1], end[2] - root[2]), root[2] - end[2]
