@@ -26,6 +26,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/paint_order.h"
+#include "palladion/eval/wide_selection.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
@@ -972,9 +973,19 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (w->factor() >= values) bad("has a factor missing from its values");
       const auto drawing = [&](const auto* list) {
         if (!count_of(list)) bad("has a drawing with no nodes");
-        else for (auto at : *list)
+        if (!list) return;
+        for (auto at : *list)
           if (at >= count || !shows_in_2d(kind(at)) || nodes->Get(at)->part() == schema::Part::Clip)
             bad("names " + named(at) + ", which draws nothing in 2D or is a clip");
+        const WideSelection selected(*comp, *list);
+        for (std::uint32_t m = 0; m < count; ++m) {
+          if (selected.of[m] < WideSelection::mask) continue;
+          const auto* path = nodes->Get(m)->kind_as_Path2D();
+          if (path && path->source_type() == schema::PathSource::LatticeLines)
+            refuse(ir::code("PAINT_UNSUPPORTED"), m, name(i) + " holds LatticeLines, " + name(m) + ", drawn for the frame's view");
+          if (path && !shaders_worn(*comp, m).empty())
+            refuse(ir::code("PAINT_UNSUPPORTED"), m, name(m) + " is painted by a shader, not drawn in a WideLight picture yet");
+        }
       };
       const auto sheet = [&](std::uint32_t at) {
         const auto* p = plane(at);

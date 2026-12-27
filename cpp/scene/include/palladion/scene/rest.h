@@ -18,6 +18,7 @@ Hash rest_net_hash(const RestNet& n, Bytes* preimage = nullptr);
 Hash rest_hash(const Rest& r, Bytes* preimage = nullptr);
 Hash field_hash(const FieldUse& f, Bytes* preimage = nullptr);
 Hash form_hash(const Form& f, Bytes* preimage = nullptr);
+Hash wide_room_hash(const WideRoom& room);
 Hash form_use_hash(const FormUse& f, Bytes* preimage = nullptr);
 Hash shader_use_hash(const ShaderUse& u, Bytes* preimage = nullptr);
 Hash edge_hash(const EdgeUse& e, Bytes* preimage = nullptr);

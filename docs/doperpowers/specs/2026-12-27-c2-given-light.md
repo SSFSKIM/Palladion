@@ -97,6 +97,10 @@ The regular picture raster makes the three pictures, at most 32 cells along the 
 
 `WideLight.DISABLED_RoomIntegral` compares interior samples of a room with a lit patch and a round receiver to a plain integral on 320 × 80 and 320 × 120 cells, with extra subdivisions near the corner. Maximum errors in 255ths: wall .751, floor 1.379, figure 1.373. This is a simpler room than the picture with the rug and the window; blockers have separate tests. The panel test compares with 400 × 400 cells: .175 of 255 on a plane, .0091 of the light on a figure between two panels.
 
+A tile covered by one opaque form with a solid under its wide light can still go straight to a lit kernel. A far lamp can prepare its border colour there; the *result* of a whole plane is never constant when a room lights it. The CPU placement test for this eight-form room measured 1.01–1.07 ms per change of lamp and about .11 ms for a repeated frame with the same store. This is the host's placement and exchange, not the cost of shading the film's pixels.
+
+The sheet raster turns with the vanishing line and clips there before laying out the grid. A light’s bounds take the group fades into account: the bounds are averaged over the last code of relative opacity, so the reach of a distant part falls continuously to zero without shrinking a whole picture that fades as one. At a corner one cell can hide almost half the sky. The gather integrates the missing sky over subdivisions of the angle itself, not the colour along the ray to the cell’s centre (a dashed line below a wall before this change).
+
 ## What must be true at the end
 
 - Each script draws, on Vulkan, Metal and the CPU alike; every number and object animates, and each frame is right alone.

@@ -97,8 +97,7 @@ V rgb(const Cells& c, uint32_t x, uint32_t y) {
 std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const CpuResources& resources, SoftStore& store) {
   const auto box = store.box(*source.picture, resources);
   if (!box) return {};
-  const double width = (*box)[2]-(*box)[0], height = (*box)[3]-(*box)[1];
-  if (!(width > 0 && height > 0)) return {};
+  if (!((*box)[2] > (*box)[0] && (*box)[3] > (*box)[1])) return {};
   const auto& a = source.sheet;
   Sheet s;
   s.kind = source.kind;
@@ -107,11 +106,32 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
   for (std::size_t i=0; i<3; ++i) s.map[i] = {a[4+4*i],a[5+4*i],a[6+4*i]};
   s.origin = {a[7],a[11],a[15]};
   s.much = std::clamp(a[16],0.,1.), s.clear = std::clamp(a[19],0.,1.);
+  // The depth of an inverse projection is H/(d - u du - v dv).
+  // Align the raster with that vanishing line, then clip its *support*
+  // before sampling. Even a fraction of the last row has four front-facing
+  // corners; the far two tend to infinity on the correct side. Rotating
+  // both maps also handles a horizon oblique to the sides of the drawing.
+  const V u=s.map[0], v=s.map[1], z=s.map[2], o=s.origin;
+  const double d=dot(s.n,cross(u,v)), du=dot(s.n,cross(z,v)), dv=dot(s.n,cross(u,z));
+  const double H=o.z*d-o.x*du-o.y*dv-s.r*dot(z,cross(u,v));
+  if (!(std::abs(H)>0)) return {};
+  double co=1, sn=0;
+  s.box=*box;
+  if (const double slope=std::hypot(du,dv); slope>0) {
+    co=dv/std::copysign(slope,H), sn=du/std::copysign(slope,H);
+    s.map[0]=u*co-v*sn, s.map[1]=u*sn+v*co;
+    s.origin={co*o.x-sn*o.y,sn*o.x+co*o.y,o.z};
+    s.box=maps::mapped({co,sn,-sn,co,0,0},*box);
+    const double limit=((H>0 ? d : -d)-std::max(1.e-7,1.e-6*std::abs(H)))/slope;
+    s.box[3]=std::min(s.box[3],limit);
+  }
+  const double width=s.box[2]-s.box[0], height=s.box[3]-s.box[1];
+  if (!(width>0 && height>0)) return {};
   const double scale = 32/std::max(width,height);
   // Preserve resolution along the receding axis of a ground even in a wide frame.
   const int minimum=s.kind==Kind::Surface ? 8 : 1;
   s.w = std::max(minimum,int(std::ceil(width*scale))), s.h = std::max(minimum,int(std::ceil(height*scale)));
-  s.box = *box, s.dx = width/s.w, s.dy = height/s.h;
+  s.dx = width/s.w, s.dy = height/s.h;
   // A physical transition width, independent of how finely this picture is sampled.
   s.thickness = std::max({a[17], .06*std::max(width,height), 1.e-6});
   const double x0 = s.box[0], top = s.box[3];
@@ -137,7 +157,7 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
       }
       content = scene::make_picture_content(std::move(draws),content->groups,{},true);
     }
-    CellsJob job{content,{1/s.dx,0,0,-1/s.dy,-x0/s.dx,top/s.dy},uint32_t(s.w),uint32_t(s.h),{true,true}};
+    CellsJob job{content,{co/s.dx,-sn/s.dy,-sn/s.dx,-co/s.dy,-x0/s.dx,top/s.dy},uint32_t(s.w),uint32_t(s.h),{true,true}};
     job.keep_linear=true;
     return store.get(job,resources);
   };
@@ -298,7 +318,10 @@ struct Transport {
           lost+=loss*c.area;
           const V sent=s.kind==Kind::Stopper ? V{} : c.sent;
           const V delta=s.kind==Kind::Picture ? sent : sent-unseen*loss;
-          const double w=c.area*(length(delta)+(skies.empty() ? 0 : length(loss)));
+          // A black display still removes the unseen room (at the
+          // receiver's angle, so that term cannot be in delta yet).
+          const double cover=s.kind==Kind::Picture ? length(unseen*loss) : 0;
+          const double w=c.area*(length(delta)+cover+(skies.empty() ? 0 : length(loss)));
           light+=delta*c.area, area+=c.area, centre+=c.at*w, weight+=w;
         }
         if (!(weight>0 && area>0)) return;

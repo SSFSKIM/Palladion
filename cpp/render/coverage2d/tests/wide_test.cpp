@@ -12,6 +12,7 @@
 #include "palladion/render/coverage2d/cpu.h"
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/rest.h"
 #include "scene_build.h"
 
 namespace palladion::render::coverage2d {
@@ -131,6 +132,202 @@ double rectangle(double x, double y, double z, RGB n, double left, double bottom
   return sum*(right-left)*(top-bottom)/(std::numbers::pi*N*N);
 }
 
+
+// A small facing receiver, illuminated by a hand-built room.
+struct LitRoom : Room {
+  uint32_t face=card(-1,-1,1,1,{});
+  LitRoom() { lit(face,plane({0,0,1,0},false)); }
+  void screen(uint32_t n, double z=2) {
+    S::WidePictureT part;
+    part.nodes={n}, part.strength=value(1.);
+    give(std::move(part),plane({0,0,1,-z},true));
+  }
+  uint32_t source() {
+    auto g=group();
+    pkg->composition->nodes[g]->part=S::Part::Source;
+    return g;
+  }
+  double red() {
+    finish_room();
+    return coverage2d::linear(shoot(*this,128,72).at(64,36)[0]);
+  }
+};
+
+TEST(WideReview, ARefusedScreenRefusesItsReceiverEvenFromTheCache) {
+  LitRoom s;
+  const auto n=s.card(-1,-1,1,1,{1,0,0},s.source());
+  s.overdash(n);
+  s.screen(n);
+  s.t().root=s.frames(3);
+  s.finish_room();
+  const auto built=build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto scene=scene::OpenedScene::open(built->file,d);
+  ASSERT_TRUE(scene) << messages(d);
+  scene::Worker w(scene);
+  for(int i=0;i<3;++i) {
+    ir::Diagnostics diagnostics;
+    EXPECT_FALSE(w.describe(i,{1},diagnostics)) << i;
+    EXPECT_NE(messages(diagnostics).find("node "+std::to_string(n)),std::string::npos) << messages(diagnostics);
+  }
+}
+
+TEST(WideReview, TwoClocksInOneRoom) {
+  LitRoom s;
+  auto& hold=s.pkg->composition->nodes[s.face]->own_time;
+  hold=std::make_unique<S::ExprRefT>();
+  hold->outputs={s.b.constant(0).id};
+  s.lit(s.card(2,-1,4,1,{}),s.plane({0,0,1,0},false));
+  s.sky({0,.1,0});
+  s.w.values->outputs[4]=s.b.time().id;
+  const auto g=s.source(), panel=s.card(-1,-1,1,1,{1,0,0},g);
+  s.base(g,P::Opacity,expr({s.b.time().id}));
+  s.screen(panel);
+  s.t().root=s.frames(60);
+  s.finish_room();
+  const auto shot=shoot(s,320,180,30);
+  EXPECT_LT(shot.at(160,90)[0],.01);
+  EXPECT_GT(shot.at(226,90)[0],.5);
+}
+
+TEST(WideReview, AHostNeedNotShine) {
+  LitRoom s;
+  const auto host=s.group(), group=s.group();
+  const auto panel=s.card(-1,-1,1,1,{1,0,0},group);
+  s.pkg->composition->nodes[panel]->order_by.emplace_back(host,S::OrderSide::InFront);
+  s.base(panel,P::Order,constant({1}));
+  s.screen(group);
+  s.base(panel,P::ZIndex,constant({-1}));
+  s.base(host,P::ZIndex,constant({-1}));
+  EXPECT_GT(s.red(),.1);
+}
+
+TEST(WideReview, EveryCopyShines) {
+  LitRoom s;
+  S::TableT t;
+  t.rows=2, t.sample_step=s.frame;
+  S::NodeKindUnion k;
+  k.Set(std::move(t));
+  S::CopiesT c;
+  c.table=s.add(std::move(k),0,"Table");
+  k.Set(std::move(c));
+  const auto copies=s.add(std::move(k),s.source(),"Copies");
+  s.card(-1,-1,1,1,{1,0,0},copies);
+  s.screen(copies);
+  EXPECT_GT(s.red(),.1);
+}
+
+TEST(WideReview, AScreenCannotContainAViewDependentGridOrShader) {
+  for(bool shader : {false,true}) {
+    LitRoom s;
+    auto g=s.source();
+    if (shader) {
+      const auto m=s.card(-1,-1,1,1,{1,0,0},g);
+      s.paint_with(m,true,s.shader(S::ShaderPoint::Paint,"Hatch"));
+    } else {
+      S::LatticeLinesT l;
+      l.origin=std::make_unique<S::Vec2>(0,0);
+      l.step=std::make_unique<S::Vec2>(1,1);
+      l.x_first=-7,l.x_last=7,l.y_first=-4,l.y_last=4;
+      l.domain_min=std::make_unique<S::Vec2>(-8,-4);
+      l.domain_max=std::make_unique<S::Vec2>(8,4);
+      S::Path2DT line;
+      line.source.Set(std::move(l));
+      S::NodeKindUnion k;
+      k.Set(std::move(line));
+      s.add(std::move(k),g,"Grid");
+    }
+    s.screen(g);
+    s.finish_room();
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(),d));
+    EXPECT_NE(messages(d).find("PAINT_UNSUPPORTED"),std::string::npos) << messages(d);
+    EXPECT_NE(messages(d).find(shader ? "shader" : "LatticeLines"),std::string::npos) << messages(d);
+  }
+}
+
+TEST(WideReview, AWallThatOnlyGivesDoesNotSendItsShade) {
+  LitRoom s;
+  const Plane plane{0,.8,.6,.5};
+  const auto n=s.card(-1,-2,1,-.6,{},s.source());
+  s.lit(n,s.plane(plane,false),{1,1,1},{.8,.8,.8});
+  s.users.pop_back();
+  s.surface({n},{0},s.plane(plane,true));
+  EXPECT_LT(s.red(),.001);
+}
+
+TEST(WideReview, AHorizonCrossesTheLastStripOfFloor) {
+  double prior=0;
+  for (int i=-2;i<=14;++i) {
+    LitRoom s;
+    const auto n=s.card(-1,-1,1,0,{},s.source());
+    const double horizon=-i*.004;
+    Plane ground{0,1,0,2.6};
+    const auto p=s.lit(n,s.plane(ground,false,.1,horizon));
+    s.form_light(p,s.form_lamp({0,1,0},0,S::FormLampKind::Far),s.stop_list({{0,{.7,0,0}},{1,{.7,0,0}}}));
+    s.surface({n},{1},s.plane(ground,true,.1,horizon));
+    s.w.closed=.5;
+    const double now=s.red();
+    EXPECT_LT(now,.1);
+    if(i>-2) EXPECT_NEAR(now,prior,.002) << horizon;
+    prior=now;
+  }
+}
+
+TEST(WideReview, ADarkScreenTakesTheUnseenRoomsLight) {
+  const auto draw=[](bool cover) {
+    LitRoom s;
+    const auto n=s.card(-2,-2,2,2,{},s.source());
+    const auto p=s.lit(n,s.plane({0,0,1,1},false));
+    s.form_light(p,s.form_lamp({0,0,1},0,S::FormLampKind::Far),s.stop_list({{0,{.6,0,0}},{1,{.6,0,0}}}));
+    s.surface({n},{1},s.plane({0,0,1,1},true));
+    s.w.closed=.5;
+    if(cover) s.panel(-2,-2,2,2,1,{0,0,0});
+    return s.red();
+  };
+  const auto open=draw(false);
+  EXPECT_GT(open,.1);
+  EXPECT_LT(draw(true),open*.5);
+}
+
+TEST(WideReview, ARemoteFadingGroupDoesNotWidenTheScreenAtZero) {
+  const auto draw=[](double alpha) {
+    LitRoom s;
+    const auto panel=s.source();
+    s.card(-.2,-.2,.2,.2,{.3,0,0},panel);
+    if(alpha>=0) {
+      const auto g=s.group(panel);
+      s.base(g,P::LayerOpacity,constant({alpha}));
+      s.card(40,0,41,1,{.3,0,0},g);
+    }
+    s.screen(panel,.2);
+    return s.red();
+  };
+  const auto alone=draw(-1);
+  EXPECT_GT(alone,.03);
+  EXPECT_NEAR(draw(0),alone,.002);
+  EXPECT_NEAR(draw(.0001),alone,.002);
+}
+
+TEST(WideReview, AHandMadeRoomHasAnIdentity) {
+  const auto make=[](double red) {
+    auto room=std::make_shared<scene::WideRoom>();
+    room->skies.push_back({{0,1,0,red,0,0}});
+    scene::FormUse f;
+    f.wide=std::make_shared<const scene::WideUse>(scene::WideUse{room,{1,0,0,1,0,0},{0,0,0,1}});
+    return scene::make_form_use(std::move(f))->hash;
+  };
+  EXPECT_EQ(make(.5),make(.5));
+  EXPECT_NE(make(.5),make(.6));
+}
+
+TEST(WideReview, AFlatParentDoesNotCollapseItsRoom) {
+  LitRoom s;
+  s.base(0,P::Scale,constant({1,1,0}));
+  s.sky({.25,0,0});
+  EXPECT_NEAR(s.red(),.25,.01);
+}
 TEST(WideLight, APanelLightsAPlaneAndTwoPanelsTurnAFigure) {
   for (bool flat : {true,false}) {
     Room s;

@@ -406,9 +406,18 @@ void Writer::gather(std::size_t from, const Scene& sc) {
           }
         };
         if (*use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) shown(**use);
-        if (*use && (*use)->form)
-          for (const auto& c : (*use)->form->casters)
+        if (*use && (*use)->form) {
+          const auto& form = *(*use)->form;
+          for (const auto& c : form.casters)
             if (c.picture) shown(*c.picture);
+          if (form.wide != eval::kNone) {
+            std::vector<eval::IncompleteDraw> loose;
+            auto* before = std::exchange(content_loose_, &loose);
+            wide_use(form.wide, i, (*use)->place, form.standing, sc);
+            content_loose_ = before;
+            for (auto y : loose) y.time = time, incomplete_.push_back(y);
+          }
+        }
       }
     if (incomplete_.size() == none) incomplete_.push_back({.node = i, .time = time});
   }
@@ -1445,7 +1454,17 @@ std::uint32_t followed_at(const eval::EvaluatedPaint& g) { return g.shades == ev
 // Only called with a complete step. In particular the room's own picture can include a receiver,
 // which has its ordinary FormLights here, but whose room is never entered from inside a picture.
 std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t user, const Affine2d& place,
-                                                const std::array<double, 4>& standing, const Scene& sc) {
+                                                const std::array<double, 4>& standing, const Scene& frame) {
+  const Scene own = e_.seen_by(frame, user);
+  // seen_by changes only the clock and the reads. A picture needs all
+  // its nodes at that instant, not the film's nodes with a different time.
+  const auto view = [&]() -> Scene {
+    if (own.reader == frame.state.domain) return frame;
+    auto [it, fresh] = room_views_.try_emplace(std::pair{own.reader, own.time});
+    if (fresh) it->second = e_.evaluate(own.time, e_.activation_at(frame, user, {}), own.reader);
+    return it->second;
+  };
+  const Scene sc = view();
   const auto& comp = *e_.pkg->composition();
   const auto& w = *comp.nodes()->Get(id)->kind_as_WideLight();
   const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); };
@@ -1455,17 +1474,22 @@ std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t 
     for (; i >= 0; i = prep(std::uint32_t(i)).parent) m = eval::multiply(e_.local_in(sc, std::uint32_t(i)), m);
     return m;
   };
-  const auto room_map = world_of(prep(id).parent);
-  if (!(std::abs(room_map[0] * room_map[5] - room_map[1] * room_map[4]) > 0)) return {};
-  const auto back = eval::inverse(room_map);
+  const auto m = eval::affine2(world_of(prep(id).parent));
+  const double det = m[0] * m[3] - m[1] * m[2];
+  if (!std::isfinite(det) || det == 0) return {};
+  auto back = kIdentity;
+  back[0] = m[3] / det, back[1] = -m[1] / det, back[4] = -m[2] / det, back[5] = m[0] / det;
+  back[12] = (m[2] * m[5] - m[3] * m[4]) / det, back[13] = (m[1] * m[4] - m[0] * m[5]) / det;
+  if (!std::ranges::all_of(back, [](double x) { return std::isfinite(x); })) return {};
   const auto into = [&](std::uint32_t i) { return eval::multiply(back, world_of(std::int32_t(i))); };
-  auto& made = rooms_[{id, sc.time}];
+  auto& made = rooms_[{id, sc.reader, sc.time}];
   if (!made) {
     const auto& values = at(id).geometry.path->points;
     const auto value = [&](std::uint32_t k) { return std::isfinite(values[k]) ? std::max(0., values[k]) : 0.; };
     auto room = std::make_shared<WideRoom>();
     room->factor = value(w.factor()), room->closed = w.closed();
     const eval::Beside beside(e_.ordered, at);
+    const auto* previous = std::exchange(picture_scene_, &sc);
     direct_ = true;
     const auto drawing = [&](WideSheet::Kind kind, std::uint32_t sheet, const auto& nodes, double strength,
                              const flatbuffers::Vector<std::uint32_t>* shares) {
@@ -1496,7 +1520,15 @@ std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t 
             double stroke = 1;
             for (auto m = std::int32_t(i); m >= 0 && m != prep(id).parent; m = prep(std::uint32_t(m)).parent)
               stroke *= at(std::uint32_t(m))[P::StrokeScale][0];
-            content_draws(i, {}, {into(i), prep(i).fades ? 1. : n.within, n.brightness, stroke}, sc, nullptr, draws);
+            const Passed from{into(i), prep(i).fades ? 1. : n.within, n.brightness, stroke};
+            if (prep(i).flat_copies()) {
+              // A copied receiver may be in the middle of its own shape walk.
+              auto outer = std::exchange(shapes_, {});
+              auto places = std::exchange(copied_places_, {});
+              copies(i, {Place::Direct, from.place, {}}, from, sc, false, nullptr, draws);
+              shapes_ = std::move(outer);
+              copied_places_ = std::move(places);
+            } else content_draws(i, {}, from, sc, nullptr, draws);
             const auto count = std::uint32_t(draws.size() - first);
             if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
             if (shares) plane.gives.insert(plane.gives.end(), count, which < 0 ? -1. : value(shares->Get(std::uint32_t(which))));
@@ -1520,19 +1552,19 @@ std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t 
     }
     if (w.stoppers()) for (const auto* s : *w.stoppers()) drawing(WideSheet::Kind::Stopper, s->stands(), *s->nodes(), 1., nullptr);
     direct_ = false;
-    Encoder key("palladion.wide.direct.v1");
-    key.raw(&room->factor, sizeof(double)).raw(&room->closed, sizeof(double)).count(room->sheets);
-    for (const auto& s : room->sheets)
-      key.u8(std::uint8_t(s.kind)).raw(s.sheet.data(), sizeof s.sheet).hash(s.picture->hash)
-          .raw(&s.strength, sizeof(double)).count(s.gives).raw(s.gives.data(), s.gives.size() * sizeof(double));
-    key.count(room->skies);
-    for (const auto& sky : room->skies) key.count(sky).raw(sky.data(), sky.size() * sizeof(sky[0]));
-    room->hash = key.done();
+    picture_scene_ = previous;
+    room->hash = wide_room_hash(*room);
     made = std::move(room);
   }
-  for (const auto& s : made->sheets) for (auto y : s.picture->loose) {
-    if (content_loose_) content_loose_->push_back(y);
-    else y.time = sc.time, incomplete_.push_back(y);
+  for (const auto& s : made->sheets) {
+    const auto& loose = s.picture->loose;
+    if (content_loose_) content_loose_->insert(content_loose_->end(), loose.begin(), loose.end());
+    else if (!loose.empty()) {
+      // Records remember the receiver; gather() resolves its sources
+      // anew at the step being replayed, including on a resident hit.
+      unresolved_.emplace_back(user, frame.time);
+      break;
+    }
   }
   WideUse use{made,eval::after(eval::affine2(into(user)),place),standing,{}};
   std::uint32_t index=0;

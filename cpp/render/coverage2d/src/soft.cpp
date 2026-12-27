@@ -225,8 +225,15 @@ std::array<double, 3> SoftTimes::read() { return spent; }
 
 std::optional<Box> content_box(const scene::PictureContent& content, const CpuResources& resources) {
   std::optional<Box> all;
-  std::vector<uint8_t> shown(content.draws.size(), 1);
+  std::vector<float> shown(content.draws.size(), 1);
+  std::vector<std::pair<double,Box>> extents;
+  const auto include = [&](size_t i, Box b) {
+    if (!content.direct) join(all,b);
+    else extents.emplace_back(double(shown[i]) * content.draws[i].color[3] * content.draws[i].opacity,b);
+  };
   for (const auto& g : content.groups) {  // neither a clip nor a mask shows anything
+    if (content.direct && g.opacity != 1)
+      for (size_t i=g.first; i<g.last; ++i) shown[i] *= g.opacity;
     if (g.clipped) shown[g.first] = 0;
     if (g.mask != scene::MaskKind::None) std::fill(shown.begin() + g.mask_first, shown.begin() + g.last, uint8_t(0));
   }
@@ -237,7 +244,7 @@ std::optional<Box> content_box(const scene::PictureContent& content, const CpuRe
     if (d.geometry.kind == scene::GeometryRef::Kind::Whole) {
       const auto& soft = *d.picture->soft;
       if (const auto inner = content_box(*soft.content, resources))
-        join(all, mapped(after(m, d.picture->place), widened(*inner, ir::kSoftReach * soft.sigma[0], ir::kSoftReach * soft.sigma[1])));
+        include(i, mapped(after(m, d.picture->place), widened(*inner, ir::kSoftReach * soft.sigma[0], ir::kSoftReach * soft.sigma[1])));
       continue;
     }
     Box b{INFINITY, INFINITY, -INFINITY, -INFINITY};
@@ -266,7 +273,25 @@ std::optional<Box> content_box(const scene::PictureContent& content, const CpuRe
       const double out = .5 * std::max(d.edge->softness, 0.) * most * std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]));
       b = widened(b, out, out);
     }
-    join(all, b);
+    include(i,b);
+  }
+  // A vanishing, distant part must not change a light's resolution or
+  // contact width in the last frame of a fade. Average the bounds of
+  // alpha cuts over the lowest code, relative to this picture's peak so
+  // fading a whole picture scales its light without shrinking the sheet.
+  if (!extents.empty()) {
+    std::ranges::sort(extents, [](const auto& a,const auto& b) { return a.first>b.first; });
+    std::optional<Box> support;
+    Box weighted{};
+    double previous=1;
+    for (size_t i=0; i<extents.size(); ++i) {
+      join(support,extents[i].second);
+      const double a=i+1==extents.size()?0:std::min(1.,255.*extents[i+1].first/extents[0].first);
+      const double next=a*a*(3-2*a);
+      for (size_t j=0;j<4;++j) weighted[j]+=(*support)[j]*(previous-next);
+      previous=next;
+    }
+    all=weighted;
   }
   if (all && !std::ranges::all_of(*all, [](double v) { return std::isfinite(v); })) throw std::invalid_argument("coverage2d: a blurred content without bounds");
   return all;
