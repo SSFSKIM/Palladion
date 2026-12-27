@@ -328,25 +328,31 @@ TEST_F(Sheets, HaveTheExactShadow) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 // Over a shutter the light is asked where each thing is at eight moments of it.
-TEST_F(Sheets, AreTheMeanOfWhatIsSeenWhileThingsMove) {
+struct Moving { std::string name; Shot shot; double mean, past; };
+std::vector<Moving> moving() {
   const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 9, .25}}};
   // A ball's worth of a thing beside it all that moves, so that the shadow on the card rests: nothing of it may change.
   std::vector<Bar> beside = column, goes = column, thin = column;
   beside.push_back({{-3.2, 1.8, .3}, {.1, .1, .1}, 0, {.3, 0, 0}});
-  as_many({.bars = beside}, "beside", .5, .003);
   goes[0].goes = {.4, 0, 0};
-  as_many({.bars = goes}, "column", .6, .004);
-  as_many({.lamps = {{{.5, .6, 0}, 4, .12}}, .bars = goes}, "column-wide", .6, .004);
-  as_many({.bars = column, .goes = {.4, .1, 0}}, "card", .6, .004);
-  as_many({.bars = column, .goes = {0, 0, .5}}, "card-nearer", .6, .006);
-  as_many({.bars = column, .turn = .5, .turns = .3}, "card-turns", .6, .006);
-  as_many({.bars = column, .eye_goes = {.3, 0, 0}}, "camera", .6, .006);
   // A narrow figure that crosses the column's shadow between the two views, and meets it.
   thin.push_back({{-1.6, 0, .35}, {.03, .8, .03}, 0, {1.6, 0, 0}});
-  as_many({.bars = thin}, "figure", .7, .006);
-  as_many({.bars = goes, .opacity = .6}, "see-through", .6, .004);
+  return {{"beside", {.bars = beside}, .5, .003},
+          {"column", {.bars = goes}, .6, .004},
+          {"columnWide", {.lamps = {{{.5, .6, 0}, 4, .12}}, .bars = goes}, .6, .004},
+          {"card", {.bars = column, .goes = {.4, .1, 0}}, .6, .004},
+          {"cardNearer", {.bars = column, .goes = {0, 0, .5}}, .6, .006},
+          {"cardTurns", {.bars = column, .turn = .5, .turns = .3}, .6, .006},
+          {"camera", {.bars = column, .eye_goes = {.3, 0, 0}}, .6, .006},
+          {"figure", {.bars = thin}, .7, .006},
+          {"seeThrough", {.bars = goes, .opacity = .6}, .6, .004}};
+}
+class SheetsThatMove : public Sheets, public testing::WithParamInterface<Moving> {};
+TEST_P(SheetsThatMove, AreTheMeanOfWhatIsSeen) {
+  as_many(GetParam().shot, GetParam().name, GetParam().mean, GetParam().past);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
+INSTANTIATE_TEST_SUITE_P(Shots, SheetsThatMove, testing::ValuesIn(moving()), [](const auto& i) { return i.param.name; });
 // Threads that lean every way: none of them is lost, wherever a lattice of rays has its wide strips.
 TEST_F(Sheets, LoseNoThread) {
   for (const double wide : {.012, .024}) {

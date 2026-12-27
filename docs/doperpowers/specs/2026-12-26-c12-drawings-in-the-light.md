@@ -105,7 +105,7 @@ The measure for speed, at 1080p on an L4: twelve sheets that rest, each with a h
 - *Where it is read.* `CardReader::whole` gives the card's unlit colour and `shows` lights it, between a tile's four corners and two moments or from the pixel's own two; what orders, cuts and hides cards doesn't know of light. The kernels that do are modules of their own (`LIT_CARDS`), for frames that have a sheet; the glow reads the same records.
 - *What a pixel makes of it.* The light is taken through the exposure and the look at each moment and mixes with the other cards as display light, by its alpha. In a sharp frame a sheet mixes with what lies behind it as scene light, before the look. The two are the same where the sheet is opaque or hides nothing bright.
 - *What is left out.* A lamp's strength and colour are those of the middle of the shutter, as for surfaces in such a frame. A sheet hidden by a nearer thing is asked too. Frames with lines or with something in the air draw lit cards by their paths, sharp and blurred alike.
-- *Tests* (`Sheets.AreTheMeanOfWhatIsSeenWhileThingsMove`): a blurred frame against the mean of 48 sharp ones: a column's shadow over a resting sheet, a sheet that goes through it, comes nearer or turns, a camera that moves, a narrow figure, and a see-through sheet.
+- *Tests* (`SheetsThatMove`): a blurred frame against the mean of 48 sharp ones: a column's shadow over a resting sheet, a sheet that goes through it, comes nearer or turns, a camera that moves, a narrow figure, and a see-through sheet.
 
 ## Order
 
