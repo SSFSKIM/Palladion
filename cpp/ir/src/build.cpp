@@ -651,7 +651,8 @@ bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, unsigned th
     }
   }
   bool camera = false, surface = false;
-  for (const schema::Node* n : *build.view().composition()->nodes()) camera = camera || n->kind_type() == schema::NodeKind::Camera, surface = surface || n->kind_type() == schema::NodeKind::Surface;
+  if (const auto* nodes = build.view().composition() ? build.view().composition()->nodes() : nullptr)
+    for (const schema::Node* n : *nodes) camera = camera || n->kind_type() == schema::NodeKind::Camera, surface = surface || n->kind_type() == schema::NodeKind::Surface;
   if (!measured && !(camera && surface)) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
