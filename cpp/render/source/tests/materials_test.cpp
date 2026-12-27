@@ -379,7 +379,7 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
       s.base(n, P::BaseColor, constant(ask.by == By::Matter || ask.by == By::MatterTold ? std::vector<double>{1, 0, 1} : look.base));
       s.base(n, P::Metalness, constant({look.metal}));
       s.base(n, P::Roughness, constant({look.rough}));
-      if (ask.glows) s.base(n, P::Emission, constant({0.02, 0.1, 0.3}));
+      if (ask.glows) s.base(n, P::Emission, constant({0.02, 0.1, 0.3})), of.lights_others = 0;  // what a shader's surface sends on isn't measured yet
       if (ask.by == By::Own) return;
       const U shader = of.shader = s.shader(At::Matter, ask.by == By::Matter ? "MatterSame" : ask.by == By::MatterTold ? "MatterTold" : "MatterLeft", kLook);
       if (ask.by == By::MatterLeft) return void(s.shader_value(shader, "none", {0}));
@@ -1062,6 +1062,7 @@ struct Swarm : eval::test::Rows {
         constants(rows, "metal", Kind::Number, 1, metals), constants(rows, "polish", Kind::Number, 1, roughs), constants(rows, "glow", Kind::Light, 3, glows);
         base(of, P::Metalness, eval::test::expr({b.column(reads(rows, 7, 0)).id}));
         base(of, P::Roughness, eval::test::expr({b.column(reads(rows, 8, 0)).id}));
+        pkg->composition->nodes[of]->kind.AsSurface()->lights_others = 0;  // what a shader's surface sends on isn't measured yet
         base(of, P::Emission, eval::test::expr({b.column(reads(rows, 9, 0)).id, b.column(reads(rows, 9, 1)).id, b.column(reads(rows, 9, 2)).id}));
       }
     } else {
@@ -1077,7 +1078,7 @@ struct Swarm : eval::test::Rows {
         pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
         base(n, P::Translation, constant(at(k))), base(n, P::Scale, constant({size(k), size(k), size(k)}));
         base(n, P::Rotation, constant({0, 0, std::sin(angle(k) / 2), std::cos(angle(k) / 2)}));
-        if (carved) base(n, P::Metalness, constant({metal(k)})), base(n, P::Roughness, constant({rough(k)})), base(n, P::Emission, constant(glow(k)));
+        if (carved) base(n, P::Metalness, constant({metal(k)})), base(n, P::Roughness, constant({rough(k)})), base(n, P::Emission, constant(glow(k))), pkg->composition->nodes[n]->kind.AsSurface()->lights_others = 0;
         if (clear) base(n, P::Opacity, constant({share(k)})), pkg->composition->nodes[n]->kind.AsSurface()->casts_shadows = false;
       }
     }

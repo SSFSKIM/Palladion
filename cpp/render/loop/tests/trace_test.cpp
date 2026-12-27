@@ -5330,6 +5330,43 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
   }
 }
 
+// A frame may be drawn again once for each of its stages, eight times (Config::retryLimit). One that shows another frame has
+// that one's stages too, so twice as often, and one that never fits ends by name then.
+TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
+  struct Showing : JobSource {
+    std::shared_ptr<ShotSource> of;
+    std::size_t pictures = 1;
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      auto d = std::make_shared<Described>(*of->describe(s, pos));
+      while (d->contexts.size() < pictures) d->contexts.push_back(d->contexts.front());
+      return d;
+    }
+  };
+  struct Case { std::size_t pictures; std::uint32_t short_of, draws; Failure end; };
+  for (const auto [pictures, short_of, drawn, end] : {Case{1, 11, 9, Failure::RetryLimit}, Case{2, 11, 12, Failure::None}, Case{2, UINT32_MAX, 17, Failure::RetryLimit}}) {
+    SCOPED_TRACE(testing::Message() << pictures << " frames, too small " << short_of << " times");
+    std::atomic<std::uint32_t> draws{0};
+    ShotRig w;
+    w.r.gpu->decide = [&, short_of](const std::vector<SubmittedSegment>&) {
+      Decision d;
+      const std::uint32_t n = draws++;
+      d.overflow = n < short_of;
+      d.scale = 64 * (n + 1);
+      return d;
+    };
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, 1, 1, sink);
+    auto source = std::make_shared<Showing>();
+    source->of = std::make_shared<ShotSource>(w.r, *j.preset, 4, 1, kMoving, kMoving);
+    source->pictures = pictures;
+    j.source = source;
+    w.r.engine->add(std::move(j));
+    ASSERT_TRUE(w.r.engine->wait(1, 30s));
+    EXPECT_EQ(w.r.engine->failure(1), end) << w.r.engine->failureText(1);
+    EXPECT_EQ(draws, drawn);
+  }
+}
+
 // A stream that is told of its positions while they are drawn, and runs dry between.
 TEST(TraceLoop, AnOpenStreamIsDrawnAsItGrows) {
   Rig r;

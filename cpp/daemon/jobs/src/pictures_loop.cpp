@@ -113,7 +113,7 @@ class LoopPictures final : public PicturePath {
       source::Brought brings;
       brings.blobs = blobs_;
       auto open = opened_scene(*of);
-      auto footage = media::openFootage(*open->container().package(), clips_);
+      auto footage = media::openFootage(open->packages(), clips_);
       scene = std::make_shared<source::SceneWorkers>(std::move(open), std::move(brings), name, source::SceneWorkers::Ahead{}, std::move(footage));
     }
     return scene;

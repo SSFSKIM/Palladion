@@ -83,11 +83,6 @@ TEST(Package, Times) {
     }
   };
   loop::EngineJob job = source::make_job(*dev, ir::Hash{}, named ? named : "preview", change, parts);
-  if (const auto shaders = source::brought_by(scene).shaders) {
-    job.registry = source::add_shaders(*job.registry, shaders);
-    job.preset = source::make_preset(named ? named : "preview", *job.registry, *dev, change);
-    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, *dev, job.pipelines.get());
-  }
   if (scene->may_finish()) {
     job.registry = source::add_finish(*job.registry);
     job.preset = source::make_preset("preview", *job.registry, *dev, change);
