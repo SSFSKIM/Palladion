@@ -59,7 +59,7 @@ def at(tmp_path):
 def doc(name="chair", **spec):
     return manifest({"id": "chair/mesh", "kind": "mesh", "tier": "draft", "approve": "on-delivery", "for": "chair",
                      "spec": {"provider": "library", "model": "polyhaven", "name": name, "resolution": "2k", **spec}},
-                    {"id": "chair", "kind": "made", "recipe": {"name": "thing", "version": 2, "parameters": {}},
+                    {"id": "chair", "kind": "made", "recipe": {"name": "thing", "version": 3, "parameters": {}},
                      "form": {**FORM, "parts": [{"name": "chair"}]}, "inputs": [asset("chair/mesh", "mesh")]})
 
 

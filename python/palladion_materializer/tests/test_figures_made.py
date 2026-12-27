@@ -11,7 +11,7 @@ import pytest
 
 from palladion_materializer import bodies, recipes, standin_figures
 from palladion_materializer.formats.recipes import DEFAULT
-from palladion_materializer.recipes import bake, bones
+from palladion_materializer.recipes import bake, bones, matter
 from palladion_materializer.recipes import figure as made
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.measure import measure
@@ -352,7 +352,24 @@ def test_what_is_all_metal_and_all_rough_said_nothing(tmp_path, picture, factor,
     done = run(tmp_path, g.bytes(), "bird")
     assert done["ok"] and ("no metal" in done["tools"].get("of", "")) == (metal == 0)
     has = Glb.read(tmp_path / "out/figure.glb").doc["materials"][0]["pbrMetallicRoughness"]
-    assert has.get("metallicFactor", 1) == metal and has["roughnessFactor"] == (0.8 if metal == 0 else factor) and ("metallicRoughnessTexture" in has) == (metal == 1)
+    rough = 0.8 if metal == 0 else factor * picture[1] / 255
+    assert has["metallicFactor"] == metal and abs(has["roughnessFactor"] - rough) < 0.001 and "metallicRoughnessTexture" not in has
+
+
+@pytest.mark.parametrize("rough, metal, living, thing", [(.68, .92, 0, 1), (.86, .5, 0, 0), (.3, .95, 1, 1), (.6, .05, 1, 1)])
+def test_feathers_are_no_metal_and_half_a_metal_is_none(tmp_path, rough, metal, living, thing):
+    """What a picture of one value makes of a creature (``living``) and of a thing: 1 where the metal stays."""
+    for alive, stays in ((True, living), (False, thing)):
+        g = Glb.read(_written(tmp_path / "rig.glb", rig("bird")))
+        picture = bake.written(np.tile(np.uint8([0, 255 * rough, 255 * metal]), (4, 4, 1)))
+        g.doc["images"], g.doc["textures"] = [{"bufferView": g.hold(picture), "mimeType": "image/png"}], [{"source": 0}]
+        p = g.doc["meshes"][0]["primitives"][0]["attributes"]
+        p["TEXCOORD_0"] = g.put(np.full((g.doc["accessors"][p["POSITION"]]["count"], 2), 0.5, "<f4"))
+        g.doc["materials"] = [{"pbrMetallicRoughness": {"metallicRoughnessTexture": {"index": 0}}}]
+        said = matter.mended(g, alive)
+        pbr = g.doc["materials"][0]["pbrMetallicRoughness"]
+        assert ("of" not in said) == bool(stays) and abs(pbr["metallicFactor"] - metal * stays) < .01 and abs(pbr["roughnessFactor"] - rough) < .01
+        assert "metallicRoughnessTexture" not in pbr  # one value is no picture
 
 
 def _written(path, data):

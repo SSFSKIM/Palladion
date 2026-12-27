@@ -48,13 +48,13 @@ def tools() -> dict[str, str]:
     return {**{k: version(k) for k in ("numpy", "scipy", "pillow", "embreex", "xatlas")}, "meshoptimizer": meshopt.VERSION}
 
 
-def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any]) -> dict[str, str]:
+def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any], living: bool = False) -> dict[str, str]:
     """Mends the mesh and brings it within ``limits`` (``triangles``, ``picture``); one that is somebody's work (``thin.meant``) isn't
-    mended, and keeps its layout."""
+    mended, and keeps its layout. ``living``: see ``matter.mended``."""
     its = thin.pieces(g)
     if why := thin.meant(g, its):
         ask = {**ask, "layout": "own", "faces": False, "holes": "0", "shells": False, "specks": "0"}
-    said = {} if why else matter.mended(g)
+    said = {} if why else matter.mended(g, living)
     names = list(dict.fromkeys(p.drawn.part for p in its))
     shift = np.cumsum([0, *(len(p.drawn.points) for p in its)])
     faces = np.concatenate([(p.drawn.faces[:, ::-1] if p.drawn.mirrored else p.drawn.faces) + s for p, s in zip(its, shift)])
