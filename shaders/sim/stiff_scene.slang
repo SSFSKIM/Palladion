@@ -29,6 +29,15 @@ Touch* last() { return P.turn != 0 ? G.hits0 : G.hits1; }
 uint howOf(uint i) { return howOf(P.g, i); }
 bool free(uint i) { return freeOf(P.g, i); }
 
+/// Its speeds live between the small steps, so what pushes it now lasts from the middle of the last one to the middle of this. Where this one is as long
+/// as the last and the scene pushes as it did, that is a whole step. Else the last one is ended by what pushed then, and the speeds are those of now.
+/// How long what pushes now does so, then.
+float caughtUp(inout Motion m) {
+    if (m.step == G.dt && !(P.which == 0 && P.a[1] == 0)) return G.dt;
+    m.v = to(of(m.v) + of(m.gain) * (.5 * m.step)), m.w = to(of(m.w) + of(m.twirl) * (.5 * m.step));
+    return .5 * G.dt;
+}
+
 // ---- Shapes ----------------------------------------------------------------------------------------------------------
 
 float share(int3 o, float3 f) { return (o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) * (o.z != 0 ? f.z : 1 - f.z); }

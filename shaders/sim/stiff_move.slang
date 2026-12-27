@@ -95,8 +95,7 @@ void stiffMove(uint i : SV_DispatchThreadID) {
     const uint role = G.roles[i], how = howOf(i);
     const float h = G.dt;
     if (how == 2 || (b.im == 0 && how == 0)) return;
-    // Its speed is that between two steps, and so what pushes it does so from the middle of the last one to that of this one.
-    const float push = .5 * (min(m.step, 2 * h) + h);
+    const float push = caughtUp(m);
     m.step = h;
     if (how == 1) {
         if (all(of(m.v) == 0) && all(of(m.w) == 0)) return;
@@ -126,7 +125,7 @@ void stiffMove(uint i : SV_DispatchThreadID) {
         m.v = to(v), m.w = to(w), m.gain = to(a), m.twirl = to(W), m.u = to(of(m.u) + v * h);
         const float fast = max(length(v), length(w) * reach);
         m.quiet = fast < kSlow && !(stirred && G.straight > 0) ? m.quiet + h : 0;  // what a cloth touches has no rest
-        if (m.quiet >= kRest) m.v = to(0), m.w = to(0), m.S = 0, m.gain = to(0), m.twirl = to(0);
+        if (m.quiet >= kRest) m.v = to(0), m.w = to(0), m.S = 0, m.step = 0, m.gain = to(0), m.twirl = to(0);
         if (!(fast < 1e5)) InterlockedAdd(G.count[WRONG], 1u);
     }
     const float3 r = of(m.w) * (h / 2);

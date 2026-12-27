@@ -17,7 +17,8 @@ End endOf(uint i) {
     e.X = 0, e.u = 0, e.v = 0, e.w = 0, e.d = 0, e.is = i != 0xFFFFFFFFu, e.loose = false, e.rests = false, e.idle = true;
     e.p = G.poses[0], e.b = G.body[0];
     if (e.is) {
-        const Motion m = G.bodies[i];
+        Motion m = G.bodies[i];
+        caughtUp(m);
         e.p = G.poses[i], e.b = G.body[i], e.loose = free(i), e.rests = e.loose && m.quiet >= kRest;
         e.idle = e.rests || (!e.loose && all(of(m.v) == 0) && all(of(m.w) == 0));
         e.X = of(m.X), e.u = of(m.u), e.d = of(m.d), e.v = of(m.v), e.w = rows(e.p.r, of(m.w) + turned(e.d, of(m.w)));
