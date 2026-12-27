@@ -310,6 +310,19 @@ No film was refused, and each gave one file in all its runs with the same settin
 
 None was refused, and each gave the same file in any company. They took at most 22.2 GB of the card.
 
+### How far such frames are from those drawn without layers (2026-12-27)
+
+`pld-n5-layer-holds FILM WIDTH HEIGHT FIRST,END,STEP pixels`, on the processor, six frames in a row (three at 4K), of 255:
+
+| frames | mean | off by more than 4 | the most | changing from frame to frame |
+|---|---|---|---|---|
+| `fade8`, before the cross-fade | 0.061 | 0.15% | 22 | 0.051 |
+| `fade8`, in it | 0.057 | 0.10% | 19 | 0.047 |
+| `iris8`, the iris open halfway | 0.062 | 0.31% | 40 | 0.042 |
+| `painted` | 0.17 | 0.40% | 36 | 0.096 |
+| `orbits`, frame 500 and 2,600 | 0.010, 0.015 | 0.02%, 0.08% | 15, 31 | 0.005, 0.009 |
+| `fade8` in the cross-fade, 4K | 0.033 | 0.01% | 13 | 0.032 |
+
 ### What parts hold at 4K (2026-12-27)
 
 Of all parts that the first frame reads, MB (`LayerCells::words` on the processor, against the counts of the host):
