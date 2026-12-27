@@ -558,6 +558,7 @@ void Writer::sections_at(const Scene& sc) {
     Lines& l = scene3_->lines[k];
     const EvaluatedNode& n = node(sc, lines3_[k].node);
     step(lines3_[k].places, sc, lines3_[k].node);
+    row_step(lines3_[k], sc);
     l.pose.push_back(pose(sc, lines3_[k].node));
     l.part.push_back({f32(clamp01(n[P::TrimStart][0])), f32(clamp01(n[P::TrimEnd][0]))});
   }
@@ -3853,7 +3854,7 @@ void Writer::tier1_opening(const Scene& s0) {
     auto l = lines(s0, i);
     if (!l) continue;
     if (prep(i).copied >= 0) copied3_.push_back({i, Copied3::kLines, std::uint32_t(t.lines.size()), rows_over(s0, i), {}});
-    lines3_.push_back({i, {e_.rows, prep(i).space_lines->places}});
+    lines3_.push_back({i, {e_.rows, prep(i).space_lines->places}, {}});
     t.lines.push_back(std::move(*l));
   }
   if (!light_) light_.emplace(e_, o_.lights, ctx_.all_light);
@@ -3884,7 +3885,7 @@ void Writer::tier1_first() {
   for (Copied3& c : copied3_) c.below.clear();
   for (Placed& p : cards3_) p.per_step.clear();
   for (Density& a : scene3_->densities) a.pose.clear();
-  for (Lines3& l : lines3_) l.places = {e_.rows, prep(l.node).space_lines->places};
+  for (Lines3& l : lines3_) l.places = {e_.rows, prep(l.node).space_lines->places}, l.steps.clear();
   for (Lines& l : scene3_->lines) l.pose.clear(), l.part.clear();
   camera_steps_.clear();
   cutters3_.assign(o_.cutters.size(), {});
@@ -4027,6 +4028,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   for (std::size_t k = 0; k < t.lines.size(); ++k) {
     Lines& l = t.lines[k];
     l.places = std::make_shared<const eval::RowWork>(lines3_[k].places.done());
+    rows_done(lines3_[k], l, t);
     stands(l.pose);
     if (std::ranges::all_of(l.part, [&](const Vec2& p) { return same_bits(p, l.part[0]); })) l.part.resize(1);
   }
@@ -4216,6 +4218,88 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   }
   if (!(a.amount > 0) || (!a.covers && a.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
   return a;
+}
+
+// A row shader is a reader of the scene, not of the material on the sampled surfaces.
+// Keep the frame in double until the final camera (including a view's crop) is known.
+void Writer::row_step(Lines3& l, const Scene& sc) {
+  const auto& p = prep(l.node);
+  const auto id = p.space_lines->maker;
+  if (id == eval::kNone || !rows_fault_.empty()) return;
+  const auto& m = *o_.shaders->shaders[std::size_t(o_.shaders->place(id))].making;
+  MadeRows::Step& step = l.steps.emplace_back();
+  step.call = material_at(*o_.shaders, id, [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+    const auto slot = std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v);
+    return node(sc, l.node).paints->shader[std::size_t(slot - p.shader_values.begin())][x];
+  });
+  if (!step.call->finite) {
+    rows_fault_ = m.name + " received a number that is not finite";
+    return;
+  }
+  const auto& basis = m.frame == eval::kNone ? kIdentity : world(at(sc, m.frame), Reader::W9);
+  if (m.eye) step.frame = basis;
+  for (const auto& source : m.sources) {
+    try {
+      step.maps.push_back(row_map(basis, world(at(sc, source.node), Reader::W9)));
+    } catch (const std::invalid_argument& error) {
+      rows_fault_ = source.name + ": " + error.what();
+      return;
+    }
+  }
+}
+
+// Resolve even shared runs here, after all their draws have their final numbers.
+// A missing surface is not a licence to read its rest points, or a neighbour's mesh.
+void Writer::rows_done(Lines3& l, Lines& line, const Scene3& scene) {
+  if (l.steps.empty() || !rows_fault_.empty()) return;
+  const auto& said = *prep(l.node).space_lines;
+  const auto& m = *o_.shaders->shaders[std::size_t(o_.shaders->place(said.maker))].making;
+  auto made = std::make_shared<MadeRows>();
+  made->rows = line.rows;
+  made->columns = m.columns;
+  made->eye = m.eye;
+  for (const auto& source : m.sources) {
+    const auto entity = prep(source.node).entity;
+    std::uint32_t found = eval::kNone;
+    for (const auto& [run, first] : scene.runs) {
+      if (!run->sampled) continue;
+      for (std::uint32_t k = 0; k < run->draws.size(); ++k) {
+        const auto& d = run->draws[k];
+        if (d.entity != entity) continue;
+        if (!entity || found != eval::kNone || !d.shape || d.shape->mesh != source.mesh || d.copied) {
+          rows_fault_ = source.name + ": not one draw of that mesh";
+          return;
+        }
+        found = first + k;
+      }
+    }
+    if (found == eval::kNone) {
+      rows_fault_ = source.name + ": no posed draw in this frame";
+      return;
+    }
+    made->points.push_back({found, source.reordered});
+  }
+  const auto& first = l.steps.front();
+  if (std::ranges::all_of(l.steps, [&](const MadeRows::Step& s) {
+        return s.call->hash == first.call->hash && s.maps == first.maps && s.frame == first.frame;
+      })) l.steps.resize(1);
+  made->steps = std::move(l.steps);
+  // The scene already hashes the poses in draw order. Here only the links into it matter,
+  // as well as the ordinary columns, the program and every number the shader receives.
+  Encoder e("palladion.lines.made.v1");
+  e.hash(line.places->hash).u32(line.rows).u8(said.made_shown).u8(m.eye).count(made->columns);
+  for (const auto& c : made->columns) e.u32(c.width).f32s(c.least).f32s(c.greatest);
+  e.count(made->points);
+  for (const auto& p : made->points) e.u32(p.draw);
+  e.count(made->steps);
+  for (const auto& step : made->steps) {
+    e.hash(step.call->hash);
+    if (m.eye) e.raw(step.frame.data(), sizeof step.frame);
+    for (const auto& map : step.maps) e.f32s(map.to_row).f32s(map.normal_to_row);
+  }
+  made->hash = e.done();
+  line.made = std::move(made);
+  line.made_shown = said.made_shown;
 }
 
 std::optional<Lines> Writer::lines(const Scene& s0, std::uint32_t i) {

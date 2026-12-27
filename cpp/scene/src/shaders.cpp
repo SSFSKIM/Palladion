@@ -10,6 +10,7 @@
 
 #include "lease.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/point_order.h"
 #include "palladion/ir/light.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/shaders.h"
@@ -58,6 +59,18 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
   std::map<std::uint32_t, std::uint32_t> lamps;  // the scene's lamps, counted from 1
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
     if (const S::Light* l = comp.nodes()->Get(i)->kind_as_Light(); l && ir::is_lamp(l->kind())) lamps.emplace(i, std::uint32_t(lamps.size() + 1));
+  // Only lines that ask for a made column need these tables. The binding order is the
+  // compiled Params order, not the order in which the script happened to give its meshes.
+  std::map<std::uint32_t, const S::Table*> made_tables;
+  for (const auto node : nodes)
+    if (comp.nodes()->Get(node)->kind_as_Shader()->point() == S::ShaderPoint::DataRow) {
+      for (const auto* n : *comp.nodes())
+        if (const auto* t = n->kind_as_Table(); t && t->columns())
+          for (const auto* c : *t->columns())
+            if (c->source() == S::ColumnSource::Made) made_tables.emplace(c->maker(), t);
+      break;
+    }
+  std::map<Hash, bool> reordered;
   for (const std::uint32_t i : nodes) {
     const S::Shader& s = *comp.nodes()->Get(i)->kind_as_Shader();
     const std::int64_t row = eval::baked_shader(*e.pkg, i);
@@ -77,8 +90,51 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     for (const std::uint32_t l : eval::lamps_of(comp, i)) c.lamps.push_back(lamps.at(l)), out.lamps.emplace(l, lamps.at(l));
     // check_shaders has held every field to its one giver.
     const auto* fields = e.pkg->baked()->shaders()->Get(std::uint32_t(row))->fields();  // null for a Params of nothing
+    if (s.point() == S::ShaderPoint::DataRow) {
+      auto m = std::make_shared<Making>();
+      m->name = "DataRow " + s.type_name()->str();
+      m->frame = s.frame();
+      const auto* outputs = e.pkg->baked()->shaders()->Get(std::uint32_t(row))->outputs();
+      m->columns.resize(outputs ? outputs->size() : 0);
+      for (const auto* column : *made_tables.at(i)->columns()) {
+        if (column->source() != S::ColumnSource::Made) continue;
+        auto& target = m->columns.at(column->output());
+        target.width = column->width();
+        for (std::uint32_t n = 0; n < target.width; ++n)
+          target.least[n] = float(column->least()->Get(n)), target.greatest[n] = float(column->greatest()->Get(n));
+      }
+      for (std::uint32_t k = 0; fields && k < fields->size(); ++k) {
+        const auto& f = *fields->Get(k);
+        if (f.type() == S::ShaderFieldType::Eye) m->eye = true;
+        if (f.type() != S::ShaderFieldType::Points) continue;
+        for (const auto* link : *s.points()) {
+          if (text(f.name()) != text(link->field())) continue;
+          const auto& n = *comp.nodes()->Get(link->surface());
+          const auto& surface = *n.kind_as_Surface();
+          const auto* sampled = surface.source_as_SampledMesh();
+          const auto* mesh = sampled ? sampled->mesh() : surface.source_as_SkinnedMesh()->mesh();
+          const auto hash = hash_of(mesh);
+          const std::string who = m->name + " takes Points " + f.name()->str() + " from " +
+                                  (n.key() ? n.key()->str() : "node " + std::to_string(link->surface()));
+          const auto bytes = e.container->resource(mesh->index());
+          const auto& face = *flatbuffers::GetRoot<S::ShapeMesh>(bytes.data());
+          c.point_counts.push_back(face.points());
+          if (!reordered.contains(hash)) {
+            try {
+              reordered[hash] = !eval::point_order(face).empty();
+            } catch (const std::invalid_argument& error) {
+              diagnostics.add(ir::code("SHADER_FIELD"), who + ": " + error.what());
+              return std::nullopt;
+            }
+          }
+          m->sources.push_back({link->surface(), hash, reordered.at(hash), who});
+        }
+      }
+      p.making = std::move(m);
+    }
     for (std::uint32_t k = 0; fields && k < fields->size(); ++k) {
       const S::ShaderField* f = fields->Get(k);
+      if (f->type() == S::ShaderFieldType::Points || f->type() == S::ShaderFieldType::Eye) continue;
       const std::string_view name = text(f->name());
       if (f->type() == S::ShaderFieldType::Sampler) {
         for (const S::ShaderSampler* t : *s.samplers())
@@ -562,6 +618,8 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
   for (const auto& [node, reads] : plan->surfaces)
     for (const detail::KernelField& f : reads)
       if (const std::int32_t maker = f.field->columns[f.column].maker; maker >= 0) makers.insert(std::uint32_t(maker));
+  for (std::uint32_t k = 0; k < plan->shaders.size(); ++k)
+    if (plan->shaders[k].making) makers.insert(k);
   if (plan->effects.empty() && materials.empty() && makers.empty()) return out;
   std::map<std::uint32_t, Root> roots;  // by their place in the plan
   const auto meet = [&](std::int64_t frame, std::uint32_t k, const std::shared_ptr<const ShaderCall>& c) {
