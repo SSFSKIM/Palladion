@@ -4,7 +4,7 @@ A trial of 27 December 2026, made before anything is built for good. `tools/` is
 
 **Goal.** A figure, creature or thing that exists as a row of whole paintings moves continuously between them at any frame rate: every frame looks painted, nothing is doubled, swims or stands half clear, and the author does little by hand. The held beat of 8 or 12 drawings a second stays there as a choice.
 
-**The films** (on the MacBook, `~/.local/share/palladion-rigs/between/`, at 60 a second): `smith-four-ways.mp4` and `girl-four-ways.mp4` show ways 1, 3 and 4 of the table beside the film as it is; `smith-moves-given-time.mp4` shows what "Time" below says; `…-full-before.mp4` and `…-full-after.mp4` are the whole picture.
+**The films** (judged from their frames, not yet by an eye watching them play; on the MacBook, `~/.local/share/palladion-rigs/between/`, at 60 a second): `smith-four-ways.mp4` and `girl-four-ways.mp4` show ways 1, 3 and 4 of the table beside the film as it is; `smith-moves-given-time.mp4` shows what "Time" below says; `…-full-before.mp4` and `…-full-after.mp4` are the whole picture.
 
 **The two samples**, from the film "Light comes in lumps": the smith wipes his forearm (0:10 to 0:14.6, 13 paintings, a big figure, cloth, an arm across the body), and the girl runs in, kneels and plunges her arms in the bucket (0:24, 15 paintings, crossing legs, a swinging dress, splashing water).
 
@@ -29,17 +29,17 @@ Way 4 is the one to build.
 
 ## Time
 
-The film's paintings stand for half a second and change within a tenth. A figure that goes on moving at those moments still darts from pose to pose, however good the frames between. When each move is given a part of the standing before and after it (up to 0.26 s before, 0.14 s after), the same frames read as one motion. So the timing of the moves is the author's as much as the paintings are, and the default has to be the one for continuous motion.
+The film's paintings stand for half a second and change within a tenth. A figure that goes on moving at those moments still darts from pose to pose, however good the frames between. When each move is given a part of the standing before and after it (up to 0.26 s before, 0.14 s after), neighbouring frames lie closer together and the arm no longer crosses in four of them. So the timing of the moves is the author's as much as the paintings are, and the default has to be the one for continuous motion.
 
 ## What to build
 
-**The primitive: a row of paintings with a way between each two.** For every gap the package holds, at steps along the way, small fields that say where each place of the picture lies in the one painting and in the other, how much each of them counts, and a patch of paint for what neither shows. The renderer samples the two paintings through these fields at any time, shutter step and size. A frame stays a pure function of package, time and settings; nothing learned runs at render time.
+**The primitive: a row of paintings with a way between each two.** For every gap the package holds, at steps along the way, small fields that say where each place of the picture lies in the one painting and in the other, how much each of them counts, and a patch of paint for what neither shows. The renderer samples the two paintings through these fields at any time, shutter step and size. A frame stays a pure function of package, time and settings; nothing learned runs at render time. How much room the fields take in a package has not been measured.
 
 - **The author** gives the paintings and the moments, as now. The default is continuous. `beat=12` (or 8) holds the drawings as the film does today, and a single gap can be told which guide to take, or be held.
 - **The build** works the ways out once per pair of paintings and keeps them in the blob store by the paintings' content, so a change of timing costs nothing. It reports the steps it is in doubt of, with a picture of the worst moment.
 - **The guide** is the interpolator by default, on the build machine. The video model comes through the materializer, either the open one on a machine of ours or a paid one, and only for the gaps that need it.
 
-**What else it opens.** Creatures, cloth, flames, smoke and water that exist as paintings; faces between painted expressions; a turnaround into a turning figure; storyboards into an animatic; a place in two lights or two seasons; a figure drawn on twos in a scene whose camera moves at 60, which now can also blur by the shutter, since the fields are its motion. A rig with parts and this can stand in one shot; where a rig exists it stays the better way for long acting, since a row of paintings has only the poses that were painted.
+**What else it opens** (none of it tried yet). Creatures, cloth, flames, smoke and water that exist as paintings; faces between painted expressions; a turnaround into a turning figure; storyboards into an animatic; a place in two lights or two seasons; a figure drawn on twos in a scene whose camera moves at 60, which now can also blur by the shutter, since the fields are its motion. A rig with parts and this can stand in one shot; where a rig exists it stays the better way for long acting, since a row of paintings has only the poses that were painted.
 
 **Where it caps what a film can show.**
 - Each figure moves only along the row it was painted in. It isn't directable the way a rig is.
