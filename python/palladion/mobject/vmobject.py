@@ -946,6 +946,19 @@ class VMobject(VectorFamily, Mobject):
         P = self._outline
         return [self._seen(_anchors(P) if anchors else P)]
 
+    def _placed_local_groups(self, anchors: bool) -> list:
+        if not self._bent_far() or self._base_box("anchor" if anchors else "points") is not None:
+            return super()._placed_local_groups(anchors)
+        P = self._bent.seen(self)  # as the engine's box of it
+        return [self._seen(_anchors(P) if anchors else P)] if len(P) else self._point_groups(anchors)
+
+    def _gives_boxes(self) -> bool:
+        return self._bent_far() or super()._gives_boxes()
+
+    def _bent_far(self) -> bool:
+        """Whether it is a part of a rig that bends by more than its own points say (`Posed._BENDS_FAR`)."""
+        return self._bent is not None and self._bent.by()._BENDS_FAR
+
     # An item of a layout container (AD11): a shift offsets it from its slot, so it goes to
     # the node's translation and leaves the shape alone; a linear edit changes the room it
     # takes, so it goes into the points (the offset moving with it). A shift made before the

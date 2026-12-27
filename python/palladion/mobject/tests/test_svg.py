@@ -228,3 +228,10 @@ def test_light_goes_with_a_shape_whose_curves_are_written_anew(tmp_path) -> None
         a, b, c, d, e, f = two.node.lit.now(two.node)  # to the drawing as it was lit
         x, y = np.subtract(two.get_critical_point(P.UR), two.node.base("translation"))[:2]
         assert np.allclose((a * x + c * y + e, b * x + d * y + f), one.get_critical_point(P.UR)[:2], atol=1e-5)
+
+
+def test_a_part_is_found_beside_a_formula(tmp_path) -> None:
+    drawing = P.SVGMobject(svg(tmp_path, '<rect id="box" x="60" y="20" width="5" height="9"/>'), height=4)
+    formula = P.MathTex("a", "+", "b")
+    drawing.add(formula)
+    assert drawing["box"] is drawing[0] and formula in drawing.submobjects
