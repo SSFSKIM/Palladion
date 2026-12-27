@@ -640,7 +640,7 @@ class One(Shape):
         if all(known):
             apart = tuple(b - a for a, b in zip(*ends))
             return (None if max(map(abs, apart)) < 1e-9 else apart), True
-        S, held = self.shapes, self.went or _held_way(self)
+        S, held = self.shapes, self.went or _held_way(self.item)
         S.ways[id(held)] = held
         S.compiler.change(Change(held, "value", lambda p, cur: tuple(b - a for a, b in zip(*ends, strict=True))), S._instant(self))
         return tuple(held.read("value", i) for i in range(2)), known[1]

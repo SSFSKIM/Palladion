@@ -209,6 +209,7 @@ class Morphing(ManimAnimation):
                     self._refuse_elsewhere(item, role, End(h))
         beside = not self._stays and compiler.shapes.beside(item)
         clock = compiler.clock(item)
+        item._moved = {}  # `animation.moved` of what it writes
         compiler.item_of.setdefault(id(clock.interval), compiler.lens.played(item))
         progress = Tracker(type_name="Progress")
         progress.site, progress.value = item.site, (0.0, 0.0)
