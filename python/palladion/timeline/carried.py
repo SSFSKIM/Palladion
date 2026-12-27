@@ -160,7 +160,8 @@ class Carriers:
                 continue
             if x.both:  # each goes there by itself, and from the end of that on they go along
                 self._ends(now, got.drawn, own, False)
-                since = x.by_what if lens.late(own) and not lens.late(x.by_what) else own
+                since = max((own, x.by_what), key=lambda item: (not lens.late(item), next(
+                    k for k, other in enumerate(self.compiler.items) if other is item)))  # the last of the two to end
                 begins += [(x, got, n, h, since, True) for n, h in (
                     [(n, d) for d, _ in x.takes for n in _tops(d)] or [(got.drawn, got.what)])]
             elif x.takes:
@@ -579,8 +580,9 @@ class Carriers:
         while self._aside:
             times = self._aside.pop()
             n, outer = times[0].drawn, times[-1].node
-            its = [x for x in n.parent.children if x is n or x.casts is not None and getattr(x.fill_paint.node, "source", None) is n]
-            n.parent.children[:] = [x for x in n.parent.children if x is n or not any(x is y for y in its)]
+            beside = n.parent.children if n.parent is not None else [n]  # (None: it never comes on the screen)
+            its = [x for x in beside if x is n or x.casts is not None and getattr(x.fill_paint.node, "source", None) is n]
+            beside[:] = [x for x in beside if x is n or not any(x is y for y in its)]
             _instead(n, outer)
             for x in its:  # what it casts goes with it
                 x.parent = times[0].inner

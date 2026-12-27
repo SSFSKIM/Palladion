@@ -191,3 +191,25 @@ def test_a_hand_that_is_replaced_beside_a_cup_that_changes_its_shape(hand_first,
     s.play(new.animate.shift(UP), run_time=.2)
     assert np.allclose(there, (3, 0, 0)) and np.allclose(last(cup), (3, 1, 0))
     assert np.allclose(film(s, "cup")[-1], (3, 1, 0), atol=1e-6)
+
+
+def test_what_never_comes_on_the_screen_may_go_along(film) -> None:
+    s, hand, cup = P.Scene(fps=10), square("hand"), square("cup", 1)
+    s.add(hand)
+    s.wait(.1)
+    cup.attach_to(hand)
+    s.play(hand.animate.shift(UP), run_time=.2)
+    assert np.allclose(film(s, "hand")[-1], (0, 1, 0), atol=1e-6)
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_chain_of_which_two_are_replaced_and_the_first_moves_at_the_frame_of_that(turned, film) -> None:
+    s = P.Scene(fps=10)
+    hand, cup, spoon, new, other = square("hand"), square("cup", 0, 1), square("spoon", 0, 2), square("new", 2, 1), square("other", 2, 2)
+    s.add(hand, cup, spoon)
+    cup.attach_to(hand)
+    spoon.attach_to(cup)
+    s.add(new, other)  # in sight already: the names go over where the two end
+    s.play(*[R(cup, new), R(spoon, other)][::-1 if turned else 1], run_time=.2)
+    hand.shift(P.DOWN)
+    assert np.allclose([x[-1] for x in film(s, "new", "other")], [(2, 0, 0), (2, 1, 0)], atol=1e-6)

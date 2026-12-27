@@ -31,6 +31,7 @@ class Film:
         self.r, self.scene, self.made, self.at = random.Random(seed), P.Scene(fps=10), {}, {}
         self.along, self.pictures, self.frame, self.said, self.new = {}, [], 0, [], 0
         self.group: dict = {}  # of what goes along with a group: all that is in it
+        self.by_ones = self.shared = False  # whether the change at hand has an animation for each, and whether one had
         for x in "hkcd":
             self.shape(x)
         self.names = {x: x for x in "hkcd"}  # what stands for each now
@@ -124,7 +125,8 @@ class Film:
                 changed = next((to for _, what, to in moves if what == "change" and x in to), {})
                 with_it = x in self.along and not (self.along[x] in changed)  # both changed at once: each by itself
                 on = went(self.along[x], self.group.get(x, (self.along[x],))) if with_it else went(self.holds(x)) if self.holds(x) and x not in self.along else EVEN
-                own = EVEN if x not in changed else changed[x](share)[0] if not held else self.way(changed, held, share)
+                own = EVEN if x not in changed else changed[x](share)[0] if not held else self.way(
+                    changed, held[:1] if self.by_ones else held, share)  # by what the first alone does, where each has an animation
                 for target, what, to in moves:
                     if what == "change":
                         continue
@@ -180,7 +182,8 @@ class Film:
                 return np.linalg.inv(now) @ ((1 - share) * now + share * then), TRIANGLE @ now, TRIANGLE @ then
 
             to[x] = goes
-        moves = [(whole, "change", to), *(self.map(*m) for m in beside)]
+        moves, self.by_ones = [(whole, "change", to), *(self.map(*m) for m in beside)], by_ones
+        self.shared |= by_ones and how == "T"
         a, b = (self.made[y[0]] if len(y) == 1 else P.VGroup(*(self.made[z] for z in y)) for y in (its, news))
         if late:
             self.scene.add(b)
@@ -264,7 +267,8 @@ class Film:
             late = how == "R" and r.random() < .3 and not any(map(self.holds, its))  # what was seen by itself joins no layer
             apart = [y for y in "hcdk" if y not in whole and not any(self.has_to_do(self.names[y], x) for x in its)]
             beside = [self.move(r.choice(apart))] if lasts and apart and r.random() < .5 else []
-            self.do("change", whole, how, [self.some() for _ in whole], late, lasts, *beside, by_ones=len(whole) > 1 and r.random() < .4)
+            self.do("change", whole, how, [self.some() for _ in whole], late, lasts, *beside,
+                    by_ones=len(whole) > 1 and r.random() < .4 and lasts > 0)  # (two of no length differ yet)
         elif how == "two":
             other = r.choice([x for x in "hcdk" if x not in whole and not (whole[0] == "L" and x in "hk")])
             self.do("moved", self.move(whole), self.move(other), lasts=2)
@@ -292,7 +296,8 @@ def check(film, pld_ir, tmp_path, steps: int, seed: int) -> None:
                 try:
                     read = np.asarray(film.made[x].get_center(), float)[:2]
                 except DiagnosticError as e:
-                    assert film.beside and ("PLAY_READ_UNKNOWN" in str(e) or "TIME_VARYING_READ" in str(e)), (  # by an `always`
+                    # by an `always`, or since two changes of shape in one play had to do with the same
+                    assert "PLAY_READ_UNKNOWN" in str(e) and (film.beside or film.shared) or film.beside and "TIME_VARYING_READ" in str(e), (
                         seed, x, str(e), film.layer, film.said)
                     continue
                 assert np.abs(read - (has.min(0) + has.max(0)) / 2).max() < 1e-3, (seed, x, read, film.layer, film.said)
