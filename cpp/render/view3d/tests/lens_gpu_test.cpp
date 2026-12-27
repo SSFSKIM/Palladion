@@ -41,15 +41,32 @@ std::shared_ptr<const scene::FrameDescription> through(const scene::FrameDescrip
 
 class LensGpu : public ::testing::Test {
  protected:
-  void SetUp() override {
-    dev = tk::open(tk::options());
-    if (!dev || dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  // One device and one set of pipelines for all of them, whose shaders take minutes to make.
+  struct Kept {
+    std::unique_ptr<gpu::Device> dev;
+    std::shared_ptr<const RegistrySnapshot> reg;
+    std::shared_ptr<const Pipelines> pl;
+    std::string why;
+  };
+  static std::unique_ptr<Kept>& kept() {
+    static std::unique_ptr<Kept> it;
+    return it;
+  }
+  static void SetUpTestSuite() {
+    kept() = std::make_unique<Kept>();
+    Kept& k = *kept();
+    k.dev = tk::open(tk::options(), &k.why);
+    if (!k.dev || k.dev->deviceClass() != gpu::DeviceClass::VulkanCore) return;
     ShutterOptions with;
     with.middle = true;
-    reg = registry(false, true, false, with, false, {}, false, true);
-    std::string why;
-    pl = Pipelines::warm(*reg, *dev, nullptr, &why);
-    ASSERT_TRUE(pl) << why;
+    k.reg = registry(false, true, false, with, false, {}, false, true);
+    k.pl = Pipelines::warm(*k.reg, *k.dev, nullptr, &k.why);
+  }
+  static void TearDownTestSuite() { kept().reset(); }
+  void SetUp() override {
+    dev = kept()->dev.get(), reg = kept()->reg, pl = kept()->pl;
+    if (!dev || dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone: " << kept()->why;
+    ASSERT_TRUE(pl) << kept()->why;
     store = std::make_unique<TestStore>(*dev);
   }
   Light draw(const std::shared_ptr<const scene::FrameDescription>& frame, U steps, bool lens) {
@@ -91,7 +108,7 @@ class LensGpu : public ::testing::Test {
     s.steps = 2;
     return draw(scene::with_middle(*through(*shutter_frame(meshes, s, kWidth, kHeight), diameter, focus)), 8, true);
   }
-  std::unique_ptr<gpu::Device> dev;
+  gpu::Device* dev = nullptr;
   std::shared_ptr<const RegistrySnapshot> reg;
   std::shared_ptr<const Pipelines> pl;
   const Meshes meshes;

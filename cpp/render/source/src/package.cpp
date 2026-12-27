@@ -227,7 +227,7 @@ Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scen
 Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, Kept kept, bool two_views) {
   const auto& settings = *preset.table.settings;
   Blur out{eval::Shutter::of(settings), only_3d, kept};
-  out.beside = !preset.group(graph::kRecord).empty() && !std::getenv("PLD_PARTS");  // trial: the second
+  out.beside = !preset.group(graph::kRecord).empty();
   out.cards = !preset.group(coverage2d::kCardsKind).empty();
   if (!two_views || preset.group(view3d::kShutter).empty()) return out;
   out.size = {settings.output_width, settings.output_height};
@@ -570,7 +570,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return refused("no package frame at stream " + std::to_string(stream) + ", position " + std::to_string(pos));
   const std::int64_t frame = runs_[pos].first;
   if (!maker_.blur().beside) return own(frame);
-  const auto it = kept(frame);
+  const auto it = std::getenv("PLD_PARTS") ? own(frame) : kept(frame);  // trial: the first
   if (!it->refusal.empty() || !graph::has_record(*it->graph)) return it;
   std::vector<std::shared_ptr<const loop::Described>> frames;
   for (const std::int32_t o : graph::kRecordOffsets) {
