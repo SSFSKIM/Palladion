@@ -371,7 +371,7 @@ TEST(RasterOutputsGpu, TheFacesTurnedAwayAreTheSameWhoeverLeavesThemOut) {
   const bool apple = dev->deviceClass() == gpu::DeviceClass::AppleTile;
   const Meshes meshes;
   TestStore store(*dev);
-  const auto reg = registry(false, false);
+  const auto reg = registry(false);
   std::string why;
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
   ASSERT_TRUE(pl) << why;
@@ -394,6 +394,7 @@ TEST(RasterOutputsGpu, TheFacesTurnedAwayAreTheSameWhoeverLeavesThemOut) {
   for (const Case& c : cases)
     for (const char* way : {"fused", "own", "tile"}) {
       const bool clear = c.scene.glass, tile = way == std::string("tile");
+      if (c.panels && !apple) continue;  // where a lamp's whole light is drawn by the light's own nodes
       if (clear ? way == std::string("fused") || (tile && !tile_kernels) : tile) continue;
       SCOPED_TRACE(std::string(c.what) + ", " + way);
       Pair p;
@@ -415,6 +416,7 @@ TEST(RasterOutputsGpu, TheFacesTurnedAwayAreTheSameWhoeverLeavesThemOut) {
           f.capacities = learned;
           ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, desc, meshes, store, ask, f));
           EXPECT_EQ(f.data->producers.view->mirrors, aside);
+          EXPECT_EQ(f.ran().contains(raster_output_id(ask.form, dev->deviceClass())), ask.fused && ask.steps == 1);
           ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, aside ? p.fused : p.chain, nullptr, &short_of));
           learned = f.capacities;
         } while (!short_of.empty());
