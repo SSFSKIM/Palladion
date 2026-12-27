@@ -40,6 +40,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                 "id", "embedding", "domain", "shown_frame", "own_time", "at_opening",  // as evaluated
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world", "cut_by"}},
+      {"Group", {"space"}},  // of a place beside the scene, which its group hides
       {kSurface, {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
                    "body", "body_with", "inside", "at_rest",  // of what a Cutter leaves
                    "closed", "closed_box", "clear"}},

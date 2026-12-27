@@ -7,15 +7,17 @@ import dataclasses
 
 import numpy as np
 
+from palladion.expr import lift
 from palladion.ir import schema_fb as fb
 
+from . import lighting
 from .nodes import Camera, Group, Light, Node, Prop, Tracker
 
 
 @dataclasses.dataclass(eq=False)
 class View:
     """What a camera sees (package.fbs View), by its nodes. `only`, where it is not None, and `but`: each with all under it.
-    `lamps`: with `only`, the scene's lamps and skies too, those that it has where it states none among them."""
+    `lamps`: with `only`, the lamps and skies that stand where they do too, those that there are where none is stated among them."""
 
     camera: Camera | None = None
     frame: Group | None = None
@@ -23,6 +25,9 @@ class View:
     only: tuple[Node, ...] | None = None
     but: tuple[Node, ...] = ()
     lamps: bool = False
+    given: tuple[tuple[Tracker, tuple], ...] = ()  # a Tracker, and the two values that it has there
+    shot: bytes | None = None  # another scene's built package, shown whole: then `size` is its frame, and the rest is left out
+    blobs: tuple[tuple[bytes, int, str], ...] = ()  # what that reads of the blob store: a digest, the size, what for
 
 
 class Footage(Tracker):
@@ -64,6 +69,7 @@ def write(emitter, n: Footage, clips: dict[str, int]) -> tuple[int, int]:
 
 def _view(emitter, n: Footage) -> int:
     b, v = emitter.b, n.view
+    shot = None if v.shot is None else emitter.resource(v.shot)
 
     def nodes(of) -> int:
         """Those on the scene; the others are seen nowhere."""
@@ -76,7 +82,8 @@ def _view(emitter, n: Footage) -> int:
         if v.only is not None and not only:
             raise ValueError(f"{n.label or 'a view'}: nothing of what it is to show is on the scene")
         if only and v.lamps:
-            only = nodes((*v.only, *(x for x in emitter.nodes if isinstance(x, Light))))
+            room = lighting.room_of(v.only[0])
+            only = nodes((*v.only, *(x for x in emitter.nodes if isinstance(x, Light) and (vars(x).get("_stands_on") or lighting.room_of(x)) is room)))
         if only or but:
             fb.ThingsStart(b)
             if only:
@@ -84,7 +91,24 @@ def _view(emitter, n: Footage) -> int:
             if but:
                 fb.ThingsAddBut(b, but)
             sees = fb.ThingsEnd(b)
+    given = []
+    for tracker, values in v.given:
+        if id(tracker) in emitter.node_index:  # else nothing reads it
+            value = emitter.expr_ref(tuple(lift(x) for x in values))
+            fb.ViewGivenStart(b)
+            fb.ViewGivenAddTracker(b, emitter.node_index[id(tracker)])
+            fb.ViewGivenAddValue(b, value)
+            given.append(fb.ViewGivenEnd(b))
+    if given:
+        fb.ViewStartGivenVector(b, len(given))
+        for g in reversed(given):
+            b.PrependUOffsetTRelative(g)
+        given = b.EndVector()
     fb.ViewStart(b)
+    if shot is not None:
+        fb.ViewAddShot(b, fb.CreateResourceRef(b, shot))
+    if given:
+        fb.ViewAddGiven(b, given)
     if sees is not None:
         fb.ViewAddSees(b, sees)
     if v.camera is not None:
