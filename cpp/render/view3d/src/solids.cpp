@@ -180,7 +180,7 @@ Fragment plan(const NodeShape& node) {
   const auto fill = [](const char* name, SlotRef s) { return PassTemplate{name, gpu::PassKind::Fill, 0, Axis::None, {use(s, Write, gpu::kStageCopy)}, {}, {}}; };
   auto gather = compute("solids.gather", {use(asked, ReadWrite), use(queue, ReadWrite)}, {{"tiles", Cost::Fs::fs(1'000'000)}}, readers);
   add(gather, {moves});
-  for (U k = 0; k < readers; ++k) add(gather, {SlotRef::input(Readers, std::int32_t(k))});
+  for (U k = 0; k < readers; ++k) add(gather, {SlotRef::input(Readers, std::int32_t(k), 0)});
   auto pixels = compute("solids.pixels", {use(queue, Read, gpu::kStageCompute | gpu::kStageIndirect), use(SlotRef::output(graph::Port::Main, SolidsSolid), Write), use(SlotRef::output(graph::Port::Main, SolidsVeil), Write)},
                         {{"pixels", Cost::Fs::fs(300'000)}});
   add(pixels, {asked, moves, refs, moved(1, ViewLists), moved(1, ViewKinds)});
@@ -226,7 +226,7 @@ void record(RecordContext& c) {
   p.asked = by.address(out(SolidsAsked)), p.queue = by.address(SlotRef::own(Queue));
   if (pass == Gather) {
     for (U k = 0; k < node.inputs[Readers].size(); ++k) {
-      p.reader = by.address(SlotRef::input(Readers, std::int32_t(k)));
+      p.reader = by.address(SlotRef::input(Readers, std::int32_t(k), 0));
       e->dispatch(c.pipelines[CsGather], &p, sizeof p, (size.tiles + 63) / 64);
     }
   } else {

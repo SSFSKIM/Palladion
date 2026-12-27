@@ -49,12 +49,13 @@ float ofDisc(float x) {
     const float y = x * x;
     return 0.5 + x * (0.63662 + y * (-0.10610 + y * (-0.0061 - 0.0244 * y)));
 }
-// Of what the pixel has along the line, from `from` to `to`, how much the line has: `out_` is how far past either end it is cut, `round` 1 where that is
-// round.
-float alongIt(float from, float to, float len, float r, float2 out_, float2 round) {
-    const float straight = max(min(to, len + out_.y) - max(from, -out_.x), 0.0), half = kHalfTurn * r;
-    const float first = half * (ofDisc(min(to, 0.0) / r) - ofDisc(min(from, 0.0) / r)), last = half * (ofDisc(max(to - len, 0.0) / r) - ofDisc(max(from - len, 0.0) / r));
-    return saturate((straight + first * round.x + last * round.y) / (to - from));
+// Of what the pixel has along the line, which is `reach` to either side of a place that lies `at` within an end of it, how much is within that: `out_` is
+// how far past the end it is cut, `round` 1 where that is round. Of either end, for they go each their own way.
+float2 within(float2 at, float2 reach, float r, float2 out_, float2 round) {
+    const float2 from = at - reach, to = at + reach;
+    float2 has = max(to + out_, 0.0) - max(from + out_, 0.0);
+    [ForceUnroll] for (uint k = 0; k < 2u; ++k) has[k] += round[k] * kHalfTurn * r * (ofDisc(min(to[k], 0.0) / r) - ofDisc(min(from[k], 0.0) / r));
+    return has / (2.0 * reach);
 }
 // The first integral of how much of the pixel's square a strip covers, at the far bound and the near one, summed over the strip's way. The square as it lies; or where
 // the strip goes by a few pixels, one that lies along it, which gives the same.
@@ -136,54 +137,62 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         if (t1 <= t0) continue;
         const float4 its = loadAligned<16>((float4*)at + 6);
         const float share = saturate(dot(on.xy, x) - on.z), half = shuts.w + its.z * share, r = max(half, 0.5), thin = half / r;
-        // w: its half width, where it ends less; scale: what it covers there counts so much; whole: and of its area; most: how much of the shutter it takes along itself
-        float w = r, scale = thin, whole = 1.0, most = 1.0, disc = -1.0, wide = 0.0;
+        // w: its half width, where it ends less; scale: what it covers there counts so much; whole: and of its area; most: how much of the shutter it takes along itself;
+        // slides: how fast its end goes along it there
+        float w = r, scale = thin, whole = 1.0, most = 1.0, slides = 0.0, disc = -1.0, wide = 0.0;
         if ((flags & QUICK_ENDS) != 0u) {
             const float4 ends = loadAligned<16>((float4*)at + 8);
-            const float a0 = opens.y * x.x - opens.x * x.y - ends.x, a1 = shuts.y * x.x - shuts.x * x.y - ends.y, along = abs(a1 - a0);
+            // How far within its first end and its last one the pixel lies, at the opening and at the close: each goes its own way.
+            const float a0 = opens.y * x.x - opens.x * x.y - ends.x, a1 = shuts.y * x.x - shuts.x * x.y - ends.y;
+            const float2 in0 = float2(a0, ends.z - a0), go = float2(a1, ends.w - a1) - in0, rate = abs(go);
             const uint2 kind = uint2(flags >> QUICK_CAP, flags >> QUICK_CAP2) & 3u;
             const float2 round = select(kind == 1u, 1.0, 0.0), out_ = select(kind == 2u, r, 0.0);
             if ((flags & (QUICK_FAST | QUICK_POINT)) == QUICK_FAST) {
                 // It is past the pixel in no time: what the pixel has along the line, it has at that moment.
-                const float when = clamp(-d0 / v, t0, t1), am = a0 + (a1 - a0) * when, len = ends.z + (ends.w - ends.z) * when;
-                const float reach = 0.5 * max(1.0, 2.0 * r * abs((a1 - a0) / v));
-                const float2 past = out_ + round * (0.7854 * r);
-                const float part = saturate((min(am + reach, len + past.y) - max(am - reach, -past.x)) / (2.0 * reach));
+                const float when = clamp(-d0 / v, t0, t1);
+                const float2 reach = 0.5 * max(1.0, 2.0 * r * rate / abs(v)), past = out_ + round * (0.7854 * r);
+                const float2 has = saturate((in0 + go * when + reach + past) / (2.0 * reach));
+                const float part = has.x + has.y - 1.0;
                 if (part <= 0.0) continue;
-                scale *= part, most = min(1.0, (len + 2.0 * r) / max(along, 1e-3));
+                scale *= part;
             } else {
-                const float e0 = ends.z - a0, e1 = ends.w - a1, R = r + 0.5;
-                if (min(min(a0, a1), min(e0, e1)) < R + 0.5 + along) {
+                const float R = r + 0.5;
+                const float2 in1 = in0 + go;
+                if (min(min(in0.x, in0.y), min(in1.x, in1.y)) < R + 0.5) {
                     // While the line's own ends are past the pixel it is not there.
-                    const float2 at0 = float2(a0, e0) + R, at1 = float2(a1, e1) + R, when = at0 / (at0 - at1);
+                    const float2 at0 = in0 + R, at1 = in1 + R, when = at0 / (at0 - at1);
                     is.x = max(is.x, max(at0.x < 0.0 ? (at1.x > 0.0 ? when.x : 2.0) : 0.0, at0.y < 0.0 ? (at1.y > 0.0 ? when.y : 2.0) : 0.0));
                     is.y = min(is.y, min(at1.x < 0.0 ? when.x : 1.0, at1.y < 0.0 ? when.y : 1.0));
                     t0 = max(t0, is.x), t1 = min(t1, is.y);
                     if (t1 <= t0) continue;
                     const float inv = 1.0 / (abs(v) > 1e-3 ? v : 1e-3), q0 = (-R - d0) * inv, q1 = (R - d0) * inv;
                     const float2 p = clamp(float2(min(q0, q1), max(q0, q1)), t0, t1);
-                    const float tm = 0.5 * (p.x + p.y), am = lerp(a0, a1, tm), len = max(lerp(ends.z, ends.w, tm), 0.0), reach = 0.5 * max(1.0, along * (p.y - p.x));
-                    const float part = alongIt(am - reach, am + reach, len, r, out_, round);
+                    const float tm = 0.5 * (p.x + p.y);
+                    const float2 at_ = in0 + go * tm, has = within(at_, 0.5 * max(1.0, rate * (p.y - p.x)), r, out_, round);
+                    const float part = saturate(has.x + has.y - 1.0);
                     if (part <= 0.0) continue;
-                    whole = lerp(part, 1.0, smoothstep(0.25, 1.0, max(abs(v), along)));
-                    if ((am + am < len ? round.x : round.y) == 0.0) scale *= part;
+                    const uint end = at_.x < at_.y ? 0u : 1u;  // the nearer one
+                    const float along = rate[end];
+                    whole = lerp(part, 1.0, smoothstep(0.25, 1.0, max(abs(v), along))), slides = along;
+                    if (round[end] == 0.0) scale *= part;
                     else {
                         // Of a thin round end the line is thinner there and the pixel has less along it, both together as much; a wide one that hardly moves is a disc
                         // past the line's end.
-                        const float past = am < 0.0 ? am : max(am - len, 0.0);
+                        const float past = min(at_[end], 0.0);
                         if ((flags & QUICK_ROUND) != 0u) wide = smoothstep(0.7, 1.4, r) * (1.0 - smoothstep(0.25, 1.0, max(along, abs(v)) * (p.y - p.x)));
                         const float third = pow(part, 1.0 / 3.0), full = past == 0.0 ? wide : 0.0;
                         w *= lerp(third, 1.0, full), scale *= lerp(third * third, 1.0, full);
                         if (past != 0.0 && wide > 0.0) {
-                            const float2 n = normalize(lerp(opens.xy, shuts.xy, tm)), to = float2(d0 + v * tm, past);
+                            const float2 n = normalize(lerp(opens.xy, shuts.xy, tm)), to = float2(d0 + v * tm, end == 0u ? past : -past);
                             const float far = length(to);
                             disc = area1(square((n * to.x + float2(n.y, -n.x) * to.y) / max(far, kTiny)), r - far);
                         }
                     }
-                    if ((flags & QUICK_POINT) != 0u) scale *= lerp(thin, 1.0, saturate(len));  // it is small both ways
-                    most = min(1.0, (len + 2.0 * r) / max(along, 1e-3));
+                    if ((flags & QUICK_POINT) != 0u) scale *= lerp(thin, 1.0, saturate(at_.x + at_.y));  // it is small both ways
                 }
             }
+            // As long as from one end to the other where both go by one way.
+            if (go.x * go.y < 0.0) most = min(1.0, (0.5 * (ends.z + ends.w) + 2.0 * r) / max(min(rate.x, rate.y), 1e-3));
         }
         const bool fast = (flags & QUICK_FAST) != 0u;
         const float4 box = loadAligned<16>((float4*)at + 7);
@@ -202,9 +211,11 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         float4 parts = quarters(flags, square_, d0, v, bend, t0, t1, w);
         // Its line's other pieces pass there before it and after it. Over one another they leave what the line as a whole leaves, of which this piece has its
         // share.
-        if ((flags & QUICK_HIDES) != 0u && (t0 > is.x || t1 < is.y)) {
+        float line = 0.0;  // how much its line covers there with all of them
+        if (t0 > is.x || t1 < is.y) {
             const float4 all_ = min(quarters(flags, square_, d0, v, bend, is.x, is.y, w) * scale, 0.98), part = parts * scale;
-            parts = select(all_ > part, (1.0 - pow(1.0 - all_, part / max(all_, 1e-6))) / scale, parts);
+            if ((flags & QUICK_HIDES) != 0u) parts = select(all_ > part, (1.0 - pow(1.0 - all_, part / max(all_, 1e-6))) / scale, parts);
+            line = dot(all_, float4(0.25));
         }
         if (disc >= 0.0) parts = lerp(parts * scale, disc * 4.0 * (clamp(float4(0.25, 0.5, 0.75, 1.0), t0, t1) - clamp(float4(0.0, 0.25, 0.5, 0.75), t0, t1)) * thin, wide);
         else parts *= scale;
@@ -213,8 +224,9 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         // How much of the pixel it touches in the shutter, and how much longer than the mean of the places that it touches those see it that see it longest.
         float area = clamp((fast ? saturate(dm + r + 0.5 * goes + 0.5) - saturate(dm - r - 0.5 * goes + 0.5) : strip(square_, dm, r + 0.5 * goes)) * whole, 1e-4, 1.0);
         const float both = clamp(c / max(thin, 1e-3), 1e-4, area);
-        area = max(lerp(area, min(both / max(t1 - t0, 0.05), 1.0), 1.0 - smoothstep(0.0, 0.5, goes)), both);  // at rest its end covers a part of the pixel, for all the time
-        const float high = min(max(min(most, 2.0 * r / max(goes, 1e-3)) * area / both, 1.0), 2.0);
+        const float lasts_ = lasts.y - lasts.x;
+        area = max(lerp(area, min(both / max(t1 - t0, 0.05), 1.0), 1.0 - smoothstep(0.0, 0.5, max(goes, slides * lasts_))), both);  // at rest its end covers a part of the pixel, for all the time
+        const float high = clamp(min(most, lasts_ * min(2.0 * r / max(goes, 1e-3), 1.0)) * area / max(both, line / max(thin, 1e-3)), 1.0, 2.0);
         // How far away it is there: its front, which lies before its middle by half of its width.
         const float between = lerp(a.w, b.w, share);
         const bool parallel_ = (flags & QUICK_PARALLEL) != 0u;
