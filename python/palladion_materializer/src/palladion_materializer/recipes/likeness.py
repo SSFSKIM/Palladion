@@ -265,6 +265,7 @@ class Shown:
         ends, stands = v.ends(), np.linalg.norm(self.there - ground, axis=2)
         dull = v.facing - .3 * v.gloss  # what mirrors does so most where it is seen from aside
         self.sure = v.on & inside & (ends > LOW) & (dull > .4) & ~((stands < 6) & (ends < 20))
+        self.sure &= ~((stands < 14) & (np.linalg.norm(lab(v.colour) - ground, axis=2) > 28))  # between hairs and leaves it shows the ground
         self.its = v.on & inside & (stands > 10)  # what stands out of the ground is the thing's own, though it isn't known just where
         mine, its = lab(v.colour), self.sure
         # A metal shows the room that it stands in: how light it is itself only the generator says, and its colour and its rust the picture.
@@ -462,45 +463,76 @@ def _apart(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.maximum((a * a).sum(1)[:, None] + (b * b).sum(1) - 2 * a @ b.T, 0)
 
 
+def _told(c: np.ndarray) -> np.ndarray:
+    """Colours (Lab) as they are told apart: what is all but black shows little of its hue, and that little says what it is."""
+    return c * np.where([False, True, True], 1 + 15 / (np.maximum(c[:, :1], 0) + 5), 1)
+
+
 def led_on(s: Skin, at: np.ndarray, was: np.ndarray, now: np.ndarray, ground: np.ndarray, worn: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
-    """How much the colour of each point moves (Lab), by what is known at some places: that ``was`` is ``now`` there. ``ground``: the colour behind. ``worn``:
-    places, and the colours that the picture shows there or near by."""
+    """How much the generator's colour of each point moves (Lab), by what is known at some places: that ``was`` is ``now`` there. It goes as those do that
+    are of its colour and nearest on the body, and as far as they agree. Hair and a blue coat are both all but black to a generator, so what is merely
+    alike says nothing, and a small move is another hue in the dark; and what none is like keeps its own. ``ground``: the colour behind. ``worn``: places,
+    and the colours that the picture shows there or near by."""
     from scipy.spatial import cKDTree
 
-    rng, size, off, left = np.random.default_rng(0), s.size, np.zeros_like(s.points), now - was
+    rng, size, own = np.random.default_rng(0), s.size, s.colour
+    some = rng.permutation(len(at))[:60000]
+    at, was, now = at[some], was[some], now[some]
+    few, wide = slice(15000), (.2 * size, 5)
+    d, i = cKDTree(np.c_[at[few] / wide[0], _told(was[few]) / wide[1]]).query(np.c_[s.points / wide[0], _told(own) / wide[1]], k=min(120, len(at[few])), workers=CORES)
+    w, move = np.exp((d[:, :1] ** 2 - d ** 2) * .7), (now - was)[i]
+    go = np.median(move, 1)
+    for _ in range(5):
+        v = w * (1 + ((move - go[:, None]) ** 2).sum(2) / 14 ** 2) ** -2
+        go = (v[..., None] * move).sum(1) / v.sum(1)[:, None]
+    odd, far = np.sqrt((w * ((move - go[:, None]) ** 2).sum(2)).sum(1) / w.sum(1)), np.linalg.norm(go, axis=1)
+    # They go alike; or all of them far more than they differ by, but not towards grey, for that is the mean of green and brown, too.
+    had, has = (np.linalg.norm(x[:, 1:], axis=1) for x in (own, own + go))
+    sure = np.maximum(1 - step(odd, 6, 24), (1 - step(odd / (far + 1e-6), .4, .9)) * (1 - step(1 - has / (had + 5), .15, .4)))
+    unlike = step(np.median(np.linalg.norm(was[i] - own[:, None], axis=2), 1), 9, 18)
+    go = go * ((1 - unlike) * sure)[:, None]
+    # Then what is just beside it.
+    left = now - was - go[cKDTree(np.c_[s.points / (.02 * size), own / 8]).query(np.c_[at / (.02 * size), was / 8], workers=CORES)[1]]
     left = left * np.minimum(1, 12 / (np.linalg.norm(left, axis=1, keepdims=True) + 1e-6))  # more is another thing that lies there
-    for far, tone, many, least in ((.3, 9, 3000, .5), (.08, 12, 12000, .5), (.025, 16, 40000, .7)):
-        some = rng.permutation(len(at))[:many]
-        a, b = np.c_[s.points / (far * size), s.led / tone], np.c_[at / (far * size), was / tone]
-        d, i = cKDTree(b[some]).query(a, k=min(40, len(some)), distance_upper_bound=3, workers=CORES)
-        w = np.where(np.isfinite(d), np.exp(-d * d / 2), 0)
-        got = (w[..., None] * left[some][np.minimum(i, len(some) - 1)]).sum(1) / (w.sum(1) + least)[:, None]
-        off, left = off + got, left - got[cKDTree(a).query(b, workers=CORES)[1]]
-    # What lies off the colours that it is known to have, more so near by, was made up, and goes to where they are many: whole parts do, since an eye
-    # or a rim is off them, too, and is meant. What is as the ground was taken for a part of the thing, and goes by itself, and the more easily.
+    d, i = cKDTree(np.c_[at / (.025 * size), was / 8]).query(np.c_[s.points / (.025 * size), own / 8], k=min(40, len(at)), distance_upper_bound=3, workers=CORES)
+    w = np.where(np.isfinite(d), np.exp(-d * d / 2), 0)
+    much, left = w.sum(1), left[np.minimum(i, len(left) - 1)]
+    more = (w[..., None] * left).sum(1) / (much + .7)[:, None]
+    odd = np.sqrt((w * ((left - more[:, None]) ** 2).sum(2)).sum(1) / (much + 1e-6))
+    off = go + more * (1 - step(odd, 5, 11))[:, None]
+    # What is as the ground, and as nothing that is seen near by, was taken for a part of the thing: it goes to what the picture shows there.
     some = rng.permutation(len(worn[0]))[:1500]
-    a, b, c, own = (v.astype("f4") for v in (s.points / (.12 * size), worn[0][some] / (.12 * size), worn[1][some], s.led + off))
-    as_ground = (1 - step(np.linalg.norm((s.colour - ground) * (.5, 1, 1), axis=1), 7, 14)).astype("f4")[:, None]
+    as_ground = 1 - step(np.linalg.norm((own - ground) * (.5, 1, 1), axis=1), 7, 14)
+    these = np.flatnonzero(as_ground)
+    d = cKDTree(np.c_[at / (.08 * size), was / 9]).query(np.c_[s.points[these] / (.08 * size), own[these] / 9], k=min(8, len(at)), workers=CORES)[0]
+    as_ground[these] *= step(np.median(d, 1), 1.1, 2)
+    these = np.flatnonzero(as_ground)
+    a, b, c, x0 = (v.astype("f4") for v in (s.points[these] / (.12 * size), worn[0][some] / (.12 * size), worn[1][some], (own + off)[these]))
 
-    few = rng.permutation(len(a))[:8000]
-    these = np.union1d(few, np.flatnonzero(as_ground))
-
-    def drawn(s: slice) -> np.ndarray:
-        k = these[s]
+    def drawn(k: slice) -> np.ndarray:
         far = _apart(a[k], b)
-        near, x = (1 + far) ** -1.5, own[k]
+        near, x = (1 + far) ** -1.5, x0[k]
         strange = step(np.sqrt(np.partition(_apart(x, c) + 9 * far, 4, 1)[:, 4:5]), 4, 10)
         for _ in range(3):
-            w = near * np.exp((as_ground[k] - 2.2) * np.log1p(_apart(x, c) / 14 ** 2))
+            w = near * np.exp(-1.2 * np.log1p(_apart(x, c) / 14 ** 2))
             x = w @ c / w.sum(1, keepdims=True)
-        return (x - own[k]) * np.maximum(strange, as_ground[k])
+        return (x - x0[k]) * strange * as_ground[these[k], None]
 
-    go = np.zeros_like(off)
-    go[these] = np.concatenate(in_parts(drawn, len(these), 1 << 13))
-    d, i = cKDTree(s.points[few]).query(s.points, k=min(48, len(few)), workers=CORES)
-    w = np.exp(-(d / (.05 * size)) ** 2 / 2) * (1 - .9 * as_ground[few, 0][i]) + 1e-9
-    broad = (w[..., None] * go[few][i]).sum(1) / w.sum(1)[:, None]
-    return off + s.led_along(broad + (go - broad) * as_ground, .006)
+    if len(these):
+        off[these] += np.concatenate(in_parts(drawn, len(these), 1 << 13))
+    return s.led_along(off, .004)
+
+
+def strayed(places: np.ndarray, own: np.ndarray, new: np.ndarray, at: np.ndarray, was: np.ndarray, now: np.ndarray, size: float) -> np.ndarray:
+    """How far the hue of each place (a and b of Lab) lies from both that it may have: the generator's ``own``, and what the picture has (``now``) at those
+    places nearest on the body whose colour ``was`` as its own is."""
+    from scipy.spatial import cKDTree
+
+    wide = np.array([.15 * size] * 3 + [2.5, 2.5, 2.5])
+    i = cKDTree(np.c_[at, was] / wide).query(np.c_[places, own] / wide, k=min(12, len(at)), workers=CORES)[1]
+    p, q, x = own[:, None, 1:], now[i][..., 1:], new[:, None, 1:]
+    t = np.clip(((x - p) * (q - p)).sum(2) / (((q - p) ** 2).sum(2) + 1e-6), 0, 1)[..., None]  # or what lies between the two
+    return np.linalg.norm(x - p - t * (q - p), axis=2).min(1)
 
 
 # -- all of it --------------------------------------------------------------------------------------------------------------------
@@ -523,20 +555,21 @@ def painted(s: Solid, worn: np.ndarray, picture: np.ndarray, matter: np.ndarray 
     skin = skin_of(s, worn, picked.table)
     other = other_side(skin) if alike >= SURELY else None
     its = picked.sure
-    at, was, now = v.places[its[v.on]], picked.led[its], (picked.led + picked.apart(picked.led))[its]
-    given, some, c, k = np.zeros(0), np.zeros(0, int), np.zeros((0, 3)), slice(None)
+    palette = v.places[picked.its[v.on]], picked.there[picked.its]
+    off, given = led_on(skin, v.places[its[v.on]], lab(v.colour[its]), picked.there[its], np.median(behind, (0, 1)), palette), 0.0
     if other is not None:
         other = other._replace(alike=other.alike * _agreed(picked, skin, other))
         q = np.flatnonzero((picked(skin.points, skin.normal)[1] < .5) & (other.alike > .05))
-        c, much = _beyond(picked, other.places[q], other.normal[q], other.alike[q], skin.led[q], skin.led[q])
-        given = much > .5
-        some = q[k := much > .7]
-        at, was, now = np.r_[at, skin.points[some]], np.r_[was, skin.led[some]], np.r_[now, c[k]]
-    palette = np.r_[v.places[picked.its[v.on]], skin.points[some]], np.r_[picked.there[picked.its], c[k]]
-    off = led_on(skin, at, was, now, np.median(behind, (0, 1)), palette)
+        given = (_beyond(picked, other.places[q], other.normal[q], other.alike[q], skin.led[q], (skin.colour + off)[q])[1] > .5).sum() / len(skin.points)
+
+    mine, pick = lab(v.colour), np.random.default_rng(0).permutation
+    hid = pick(np.flatnonzero(picked(skin.points, skin.normal)[1] < .1))[:20000]
+    seen = pick(its.sum())[:40000]
+    stray = strayed(skin.points[hid], skin.colour[hid], (skin.colour + off)[hid], v.places[its[v.on]][seen], mine[its][seen],
+                    (mine + picked.apart(mine))[its][seen], skin.size)
 
     high, wide = worn.shape[:2]
-    im, done = np.empty_like(worn), np.zeros((high, wide), bool)
+    im, done = worn.copy(), np.zeros((high, wide), bool)
     parts = covered((s.uv * (wide, high)).reshape(-1, 2), np.arange(3 * len(s.faces)).reshape(-1, 3), wide, high)
 
     def brush(r: slice) -> None:
@@ -544,29 +577,27 @@ def painted(s: Solid, worn: np.ndarray, picture: np.ndarray, matter: np.ndarray 
         ok = (x >= 0) & (x < wide) & (y >= 0) & (y < high)
         x, y, f, share = x[ok], y[ok], skin.faces[t[ok]], np.stack([1 - b[ok] - c[ok], b[ok], c[ok]], 1)[..., None]
         mix = lambda u, k=slice(None): (u[f[k]] * share[k]).sum(1)  # noqa: E731
-        led = through(picked.table, worn[y, x] / 255.0)
-        out = led + mix(off)
+        out = lab(worn[y, x] / 255.0) + mix(off)
         told, much = picked(mix(skin.points), unit(mix(skin.normal)))
         if other is not None:
             k = np.flatnonzero((much < .99) & (other.alike[f].max(1) > .02))
-            c, more = _beyond(picked, mix(other.places, k), unit(mix(other.normal, k)), mix(other.alike[:, None], k)[:, 0], led[k], out[k])
+            c, more = _beyond(picked, mix(other.places, k), unit(mix(other.normal, k)), mix(other.alike[:, None], k)[:, 0],
+                              through(picked.table, worn[y[k], x[k]] / 255.0), out[k])
             out[k] += (c - out[k]) * more[:, None]
         im[y, x] = whole(rgb(out + (told - out) * much[:, None]))
         done[y, x] = True
 
-    def between(r: slice) -> None:
-        im[r][~done[r]] = whole(rgb(through(picked.table, worn[r][~done[r]] / 255.0)))
-
     in_parts(brush, len(parts), 1)
-    in_parts(between, high, 256)
     _rimmed(im, done)
-    by, strayed = np.linalg.norm(picked.by, axis=1), np.linalg.norm(lay.off[v.on], axis=1)
+    by, bent = np.linalg.norm(picked.by, axis=1), np.linalg.norm(lay.off[v.on], axis=1)
     led_by = f"its colours were {by.mean():.0f} from the picture's in the mean, {by.max():.0f} at most (black to white is 100), and are led to them"
+    if len(hid):
+        led_by += f"; the hues of what it hides are {np.percentile(stray, 95):.0f} at most (but for a twentieth) from both the picture's and its own"
     if alike < SURELY:
         return im, f"{led_by}; the picture itself isn't laid on, the two being alike to {alike:.2f} of 1"
-    said = f"laid on {np.mean(picked.holds[v.on] > .5):.0%} of what it shows, parts moved by {strayed.mean():.1f} points in the mean, {strayed.max():.0f} at most"
-    if given.any():
-        said += f"; {given.sum() / len(skin.points):.0%} of its points have it from the other side"
+    said = f"laid on {np.mean(picked.holds[v.on] > .5):.0%} of what it shows, parts moved by {bent.mean():.1f} points in the mean, {bent.max():.0f} at most"
+    if given:
+        said += f"; {given:.0%} of its points have it from the other side"
     return im, f"{said}; elsewhere {led_by}"
 
 
@@ -589,6 +620,7 @@ def _beyond(picked: Shown, places: np.ndarray, normal: np.ndarray, alike: np.nda
     generator (``led``) must have the same there as here: an eye that lies beside the other's place would be painted over."""
     c, much = picked(places, normal, .03)
     much *= alike * (1 - step(np.linalg.norm((c - own) * (.7, 1, 1), axis=1), 30, 50))
+    much *= 1 - step(np.linalg.norm(c[:, 1:] - own[:, 1:] * ((c[:, :1] + 16) / (own[:, :1] + 16)), axis=1), 18, 30)  # another hue, not a line's shade
     k = np.flatnonzero(much)
     there = _taken(picked.led_soft, picked.v.pixels(places[k])[0])
     much[k] *= 1 - step(np.linalg.norm((there - led[k]) * (.7, 1, 1), axis=1), 9, 20)

@@ -39,10 +39,12 @@ def solid():
 def coat(solid, colour, size=512):
     """What a generator would paint on it."""
     p, f, uv = solid
-    im = np.full((size, size, 3), 128, "u1")
+    im, done = np.full((size, size, 3), 128, "u1"), np.zeros((size, size), bool)
     for part in covered(uv * size, f, size, size):
         x, y, t, b, c = part()
         im[y, x] = colour((p[f[t]] * np.stack([1 - b - c, b, c], 1)[..., None]).sum(1))
+        done[y, x] = True
+    likeness._rimmed(im, done)
     return im
 
 
@@ -115,6 +117,19 @@ def test_a_lamp_that_is_mirrored_in_enamel_is_not_painted_on_it(tmp_path, solid,
     under = (np.hypot(at[:, 0] - lamp[0], at[:, 1] - lamp[1]) < .03) & (at[:, 2] > 0)
     assert under.sum() > 5 and (off(c[under], np.full((under.sum(), 3), 255.0)) < 5) == stays
     assert stays or off(c[under], coloured(TRUE, at[under])) < 12
+
+
+def test_dark_hair_behind_takes_no_hue_from_the_blue_coat_that_a_generator_paints_as_dark(tmp_path, solid):
+    dark, true = ((21, 23, 30), (24, 24, 26)), ((25, 45, 115), (33, 31, 31))  # coat and hair, of which little is seen from in front
+    of = lambda two, p: np.where((p[:, 1] > .05 + .4 * p[:, 2])[:, None], *(np.array(t, float) for t in two[::-1]))  # noqa: E731
+    said, c, at = laid_on(tmp_path / "job", solid, coat(solid, lambda p: of(dark, p)), picture(solid, lambda p: of(true, p)))
+    new, own, over = lab(c / 255), lab(of(dark, at) / 255), at[:, 1] - .05 - .4 * at[:, 2]
+    behind = (at[:, 2] < -.05) & (np.linalg.norm(at - SMALL, axis=1) > .12)
+    hair, cloth, front = behind & (over > .04), behind & (over < -.04), at[:, 2] > .15
+    hue = np.linalg.norm(new[hair, 1:] - own[hair, 1:], axis=1)
+    assert np.percentile(hue, 95) < 5 and np.median(new[cloth, 2]) < -30, (np.percentile(hue, 95), said)
+    strays = lambda x: np.percentile(likeness.strayed(at[hair], own[hair], x, at[front], own[front], new[front], .6), 95)  # noqa: E731
+    assert strays(new[hair]) < 4 < 15 < strays(new[hair] + (0, 8, -25))  # and it is told, where one does
 
 
 def test_a_metal_keeps_its_own_light_since_the_picture_shows_the_room_that_it_mirrors(tmp_path, solid):
