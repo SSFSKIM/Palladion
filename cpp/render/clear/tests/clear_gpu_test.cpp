@@ -203,15 +203,21 @@ TEST(ClearGpu, APaneLetsThroughWhatItsFacesDontSendBack) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// d is as bright under a clear layer as light's page says, seen a little from the side: the engine takes the faces above it for a veil.
 TEST(ClearGpu, DISABLED_Probe) {
   PLD_CLEAR_OPEN(dev);
-  const auto at = [&](const Picture& p) { std::printf("  %d %d %d\n", p[4 * (90 * kWide + 160)], p[4 * (90 * kWide + 160) + 1], p[4 * (90 * kWide + 160) + 2]); const std::size_t m = 4 * (90 * kWide + 160); double a = 0; for (int k = -8; k < 8; ++k) a += p[m + std::size_t(4 * k)]; return a / 16; };
-  for (const auto& [ior, d] : {std::pair{1.0, .5}, {1.333, 0.}, {1.333, 1.}, {4., .5}}) {
+  const auto at = [&](const Picture& p) { double a = 0; for (int j = -8; j < 8; ++j) for (int k = -8; k < 8; ++k) a += p[4 * std::size_t((90 + j) * int(kWide) + 160 + k)]; return a / 256; };
+  std::vector<std::pair<double, double>> curve;
+  for (int k = 0; k <= 12; ++k) { Still s; s.block({0, .4, -1.2}, {8, 8, 1}, glows(.6 * k / 12)); curve.push_back({at(picture(*dev, std::move(s))), k / 12.}); }
+  const auto light = [&](double c) { for (std::size_t k = 1; k < curve.size(); ++k) if (c <= curve[k].first) return curve[k - 1].second + (c - curve[k - 1].first) / std::max(curve[k].first - curve[k - 1].first, 1e-6) / 12; return 9.; };
+  for (const auto& [ior, d] : {std::pair{1.0, .5}, {1.333, 0.}, {1.333, .5}, {1.333, .8}, {1.333, 1.}, {2.42, .8}, {4., .5}}) {
     const auto scene = [&](bool wet) { Still s; s.sky({.6, .6, .6}, {.6, .6, .6}, {.6, .6, .6}, 0); s.block({0, .4, -1.2}, {8, 8, 1}, {{d, d, d}, 0, 1, {}, {}}); if (wet) s.block({0, .4, -.2}, {8, 8, .4}, clear(ior)); return s; };
-    std::printf("[probe] ior %.3f d %.1f: dry %.1f, form %.1f, exact %.1f\n", ior, d, at(picture(*dev, scene(false))), at(picture(*dev, scene(true))), at(picture(*dev, scene(true), "256")));
+    const double t = ior < 1.01 ? 1 : 0; (void)t;
+    std::printf("[probe] ior %.3f d %.1f: dry %.4f, form %.4f, exact of 24 %.4f, of 256 %.4f\n", ior, d, light(at(picture(*dev, scene(false)))), light(at(picture(*dev, scene(true)))), light(at(picture(*dev, scene(true), "24"))), light(at(picture(*dev, scene(true), "256"))));
+    std::fflush(stdout);
   }
 }
+
+// d is as bright under a clear layer as light's page says, seen a little from the side: the engine takes the faces above it for a veil.
 TEST(ClearGpu, AFloorUnderWaterIsDarker) {
   PLD_CLEAR_OPEN(dev);
   const auto floor = [](double d, double ior) {

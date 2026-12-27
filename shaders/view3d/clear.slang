@@ -24,6 +24,7 @@
 //   csJoin    what neighbours have found is shared, and each surface has its light
 #define CLEAR_SCENE table()->scene
 #define MET_ROWS table()->rows
+#define MOVED_OF table()->moved
 #include "clear_solids.slang"
 
 struct SeenAt {        // a pixel's first surface: how much arrives, over what a white matte one would send of it
@@ -66,6 +67,7 @@ struct ClearTable {
     ManyShares many;   // the same of a frame of many lamps, 8 of `has`
     uint4* knots;
     uint64_t* rows;
+    uint* moved;       // where the view's hits were moved to (moved_place.slang), or null
 };
 // The counts before the lists: how many the first one has, the second, and the ends that were missed; how many of `rest` there are; and then
 // how many of each are held; and last how many rays each of the two lists has sent, for whoever asks what a frame costs, how many of the first

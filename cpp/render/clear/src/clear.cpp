@@ -37,9 +37,9 @@ struct ClearTable {
   U round_room, mirror_room, room, has, round_size, pad;
   view3d::LampShares shares;
   view3d::ManyShares many;
-  A knots, rows;
+  A knots, rows, moved;
 };
-static_assert(sizeof(ClearTable) == 19 * 8 + 24 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 16);
+static_assert(sizeof(ClearTable) == 19 * 8 + 24 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 24);
 struct Push {
   A frame, shaded, table, lists, bodies, seen, soft, fills, sums, missed, ends, mains, groups;
   U pass, pad;
@@ -89,6 +89,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool between, bool soft, U exact
         for (const U part : parts) p.uses.push_back({SlotRef::input(port, std::int32_t(e), part), Read, cs});
     };
     for (const U port : {U(Front), U(Opaque)}) reads(port, {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest});
+    if (!n.inputs[Formulas].empty()) reads(Opaque, {view3d::SurfacesMoved});
     if (!n.inputs[Shares].empty() && n.inputs[Shares][0].form == view3d::kManySharesForm) reads(Shares, {view3d::ManyLight, view3d::ManyRest, view3d::ManyTables});
     else reads(Shares, {view3d::LampSharesLight, view3d::LampSharesRest});
     reads(Round, {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest});
@@ -239,6 +240,7 @@ void record(RecordContext& c, bool between, bool soft, U exact) {
       to.shares.part[k] = {address(in(Shares, view3d::LampSharesRest, k)), handle(in(Shares, view3d::LampSharesLight, k))};
     }
   }
+  if (bytes_of(in(Opaque, view3d::SurfacesMoved)) > sizeof(U)) to.moved = address(in(Opaque, view3d::SurfacesMoved));  // else a word that says nothing
   const TableRow row = c.table(*e);
   if (!row.bytes.empty()) {
     to.rows = row.address + sizeof to;  // they follow
