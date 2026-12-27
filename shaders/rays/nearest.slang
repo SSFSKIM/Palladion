@@ -40,7 +40,7 @@ float3 pld_nearest_thing(raytracing::acceleration_structure<raytracing::instanci
     i.force_opacity(raytracing::forced_opacity::opaque);
     const auto hit = i.intersect(raytracing::ray(from, way, near, far), scene, mask);
     if (hit.type == raytracing::intersection_type::none) return float3(-1.0, 0.0, 0.0);
-    return float3(hit.distance, as_type<float>(hit.geometry_id), as_type<float>(hit.user_instance_id));
+    return float3(hit.distance, as_type<float>(hit.geometry_id), as_type<float>(hit.user_instance_id & 0xFFFFFFu));
 }
 )");
         __intrinsic_asm "pld_nearest_thing($0, $1, $2, $3, $4, $5)";

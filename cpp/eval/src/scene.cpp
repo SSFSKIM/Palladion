@@ -1963,7 +1963,8 @@ bool Preparer::geometry(std::uint32_t i) {
         d_.add(ir::code("SHADER_INVALID"), name + ": its material reads " + what);
         return false;
       };
-      p.lets_through = (reads & kLetsThrough) != 0 || (e_.rows && e_.rows->own(i, S::PropertyId::Opacity) != kNone);
+      p.shader_lets_through = (reads & kLetsThrough) != 0;
+      p.lets_through = p.shader_lets_through || (e_.rows && e_.rows->own(i, S::PropertyId::Opacity) != kNone);
       if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) {
         if (reads & kReadsUv2) return lacks("a second set of coordinates (kReadsUv2), and a surface given as a formula has one");
         if (reads & (kReadsColor | kReadsValue)) return lacks("a colour or a value of each vertex, and a surface given as a formula has none: work it out from its u and v (kReadsUv)");

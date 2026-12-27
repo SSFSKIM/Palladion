@@ -26,10 +26,7 @@ struct Hit {
 };
 float leaves(float t, float reach) { return t < reach ? .5 * t / reach : 1.0; }  // of a fill, what a thing at `t` does
 #ifdef GLASS
-uint takes(uint draw, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
-    const uint word = MET_WORDS[MET_TAKES + draw];
-    return imaged(word) ? takenAt(uint64_t(MET_WORDS), word, triangle, corner, at, placed, wide) : word;
-}
+uint wordOf(uint draw) { return MET_WORDS[MET_TAKES + draw]; }
 #endif
 RayDesc rayOf(float3 from, float3 way, float end) {
     RayDesc r;
@@ -48,7 +45,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     q.TraceRayInline(scene, RAY_FLAG_NONE, moment, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), width * q.CandidateTriangleRayT());
+            const uint take = q.candidateTakes(uint64_t(MET_WORDS), wordOf(q.candidateDraw()), width * q.CandidateTriangleRayT());
             if (take >= kTakesAll) q.CommitNonOpaqueTriangleHit();
             else some = some || take != 0u;
         }
@@ -59,7 +56,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
 #endif
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         o.through = 0.0, o.far = q.CommittedRayT(), o.fill = leaves(o.far, reach);
-        o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4();
+        o.draw = q.committedIndex(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4();
         o.instance = q.CommittedInstanceIndex();
         const uint geometry = q.CommittedGeometryIndex();
         if (geometry != 0u) {
@@ -75,7 +72,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
         while (l.Proceed())
             if (l.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && l.CandidateTriangleRayT() < o.far) {
                 const float at = l.CandidateTriangleRayT();
-                const uint take = takes(l.CandidateInstanceID() + l.CandidateGeometryIndex(), l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectRayOrigin() + l.CandidateTriangleRayT() * l.CandidateObjectRayDirection(), l.CandidateObjectToWorld3x4(), width * at);
+                const uint take = l.candidateTakes(uint64_t(MET_WORDS), wordOf(l.candidateDraw()), width * at);
                 took = min(took + take, kTakesAll);
                 filled += uint(-log2(max(1.0 - (1.0 - lets(take)) * (1.0 - leaves(at, reach)), 1e-6)) * float(kTakes) + .5);
             }

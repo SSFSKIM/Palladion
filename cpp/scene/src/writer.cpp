@@ -4237,7 +4237,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
       }
     }
   }
-  d.casts_shadows = p.casts_shadows && !p.lets_through && d.domain == S::RadiometricDomain::SceneReferred;
+  d.casts_shadows = p.casts_shadows && !p.shader_lets_through && d.domain == S::RadiometricDomain::SceneReferred;
   d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && (p.lets_through || e_.never_opaque(i));
   return d;
 }

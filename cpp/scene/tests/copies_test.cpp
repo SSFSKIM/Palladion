@@ -236,14 +236,17 @@ TEST(SceneCopies, WhatTheirMaterialIsCalledWithByTheRowIsInTheirFrame) {
       EXPECT_EQ(clear, x.copied->child == 1);
       EXPECT_EQ(x.translucent, clear);
       EXPECT_EQ(x.glass, clear);
-      EXPECT_EQ(x.casts_shadows, !clear);
+      EXPECT_TRUE(x.casts_shadows);
     });
     EXPECT_EQ(copied, 2u);
     EXPECT_EQ(single, 1u);
-    // What stands still there, for the light from all round, has its places alone.
+    // What stands still there, for the light from all round, has its places and what lets light through alone.
     detail::only_still(*d, std::vector<std::uint8_t>(3, 1))->scene3->each_draw([&](std::uint32_t, const Draw3& x) {
       EXPECT_FALSE(x.shader);
-      EXPECT_FALSE(x.copied && (x.copied->looks || !x.copied->params.empty()));
+      if (!x.copied) return;
+      EXPECT_TRUE(x.copied->params.empty());
+      EXPECT_EQ(x.copied->looks != nullptr, x.copied->child == 1);
+      for (std::uint32_t k = 0; k < 5; ++k) EXPECT_EQ(x.copied->own[k] != eval::kNone, k == 4 && x.copied->child == 1);
     });
     all.push_back(d->scene3->hash);
   }

@@ -26,7 +26,8 @@
 // (scene::Lamp::stands_in) is with no other.
 //
 // Copies (scene::Copied) are instances too, one for each row of their table at each step of theirs, made on the GPU from what
-// engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index.
+// engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index. Where
+// each has an opacity of its own, its instance says it to who meets it (candidateWord; rays/let_by.slang, thinned).
 //
 // Both sides of every triangle are hit. In-world cards are not here: a card's shape is a curve's coverage, which only a
 // kernel that draws it knows.
@@ -120,11 +121,13 @@ struct CopiesOf {
   float space[12], below[12];     // from where the rows' matrices lead to the scene; from the mesh to where they begin
   std::uint32_t matrices, which;  // words in the product of engine.rows, of that step (rows::Layout)
   std::uint32_t rows, child;
-  std::uint32_t first;            // its first instance, which others may have with it: of a row, at most one of them shows
+  std::uint32_t first;            // its first instance, which others that read the same `looks` may have with it: of a row, at most one of them shows
   std::uint32_t index, what;      // Placed's
   std::uint32_t work;             // of Casters::works
+  std::uint32_t looks = ~0u, opacity = ~0u;  // where each row's own opacity is: of `works`, and from which word on; ~0: they have none
+  std::uint32_t pad[2]{};
 };
-static_assert(sizeof(CopiesOf) == 128);
+static_assert(sizeof(CopiesOf) == 144);
 
 /// A formula surface's points in the product that has them.
 struct Sheet {

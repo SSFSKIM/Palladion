@@ -467,7 +467,7 @@ float lampOpen(Lamp l, uint lamp, uint part, Met m, Scattering s, float matte, i
             q.TraceRayInline(nonuniform(table()->casters[part]), g.frame->stands != 0u ? RAY_FLAG_NONE : RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, moment, r);
             q.Proceed();
             if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
-            if (q.CommittedGeometryIndex() != 0u || !standsIn(lamp, q.CommittedInstanceID())) return 0.0;
+            if (q.CommittedGeometryIndex() != 0u || !standsIn(lamp, q.committedIndex())) return 0.0;
             r.TMin = asfloat(asuint(q.CommittedRayT()) + 2u);
             if (!(r.TMin < r.TMax)) break;
         }
@@ -478,8 +478,8 @@ float lampOpen(Lamp l, uint lamp, uint part, Met m, Scattering s, float matte, i
         RayQuery<RAY_FLAG_NONE> q;
         q.TraceRayInline(nonuniform(table()->veils[part]), RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
         while (q.Proceed())
-            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !standsIn(lamp, q.CandidateInstanceID() + q.CandidateGeometryIndex()))
-                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), .01), kTakesAll);
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !standsIn(lamp, q.candidateIndex() + q.CandidateGeometryIndex()))
+                took = min(took + q.candidateTakes(uint64_t(MET_WORDS), wordOf(q.candidateDraw()), .01), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }
 #endif

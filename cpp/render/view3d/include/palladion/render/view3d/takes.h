@@ -16,6 +16,7 @@ struct FrameData;
 struct Takes {
   /// By draw, of the light that goes through a side of it: 1 << 20 for each half, 1 << 30 for all, 0 for one that nothing
   /// asks about. With the upper bit, the first of its images; with the one below it too, its cutters. Empty where no word would be other than 0.
+  /// A copy with an opacity of its own takes as much less as its instance says (rays/let_by.slang, thinned).
   std::vector<std::uint32_t> words;
   std::uint32_t images = 0;  // the records of images
   struct Cut {

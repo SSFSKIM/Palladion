@@ -109,8 +109,8 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
     q.TraceRayInline(g.seen, RAY_FLAG_NONE, path.bit, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex(), triangle = q.CandidatePrimitiveIndex();
-            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), path, draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
+            const uint draw = q.candidateDraw(), triangle = q.CandidatePrimitiveIndex();
+            if (meets(q.candidateTakes(uint64_t(MET_WORDS), wordOf(draw), 0.0), path, draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
         }
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
@@ -118,7 +118,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
     q.Proceed();
 #endif
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return o;
-    o.far = q.CommittedRayT(), o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4(), o.instance = q.CommittedInstanceIndex();
+    o.far = q.CommittedRayT(), o.draw = q.committedIndex(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4(), o.instance = q.CommittedInstanceIndex();
     o.draw = drawOf(o.draw, q.CommittedGeometryIndex());
     return o;
 }
@@ -134,7 +134,7 @@ float open(float3 from, float3 way, float end, Path path, uint lamp) {
         RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
         q.TraceRayInline(g.casters, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         while (q.Proceed())
-            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(casterOf(q.CandidateInstanceID(), q.CandidateGeometryIndex()), lamp)) q.CommitNonOpaqueTriangleHit();
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(casterOf(q.candidateIndex(), q.CandidateGeometryIndex()), lamp)) q.CommitNonOpaqueTriangleHit();
         if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return 0.0;
     } else if ((g.frame->has & 1u) != 0u) {
         RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
@@ -148,8 +148,8 @@ float open(float3 from, float3 way, float end, Path path, uint lamp) {
         RayQuery<RAY_FLAG_NONE> q;
         q.TraceRayInline(g.veils, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         while (q.Proceed())
-            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(q.CandidateInstanceID() + q.CandidateGeometryIndex(), lamp))
-                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), kTakesAll);
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(q.candidateDraw(), lamp))
+                took = min(took + q.candidateTakes(uint64_t(MET_WORDS), wordOf(q.candidateDraw()), 0.0), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }
 #endif

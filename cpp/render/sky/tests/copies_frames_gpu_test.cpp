@@ -60,12 +60,14 @@ struct Film : eval::test::Rows {
     for (const E e : v) out.push_back(e.id);
     return out;
   }
-  /// The two things that are copied: a cube of the row's colour, and a pane beside the thing's origin that lets light by.
+  /// The two things that are copied: a cube of the row's colour, and a pane beside the thing's origin that lets by as much
+  /// light as the row says, in its shadow too.
   void cube(std::uint32_t parent, std::vector<std::uint32_t> color) { block(parent, {0, 0, 0}, {1, 1, 1}, expr(std::move(color))); }
-  void pane(std::uint32_t parent) {
+  E share(E k) { return 0.1 + 0.017 * k; }
+  void pane(std::uint32_t parent, std::uint32_t share) {
     const auto g = group(parent);
     base(g, P::Translation, constant({.5, 0, 0}));
-    base(block(g, {0, 0, .5}, {1.2, 1, .1}), P::Opacity, constant({.5}));
+    base(block(g, {0, 0, .5}, {1.2, 1, .1}), P::Opacity, expr({share}));
   }
 
   std::shared_ptr<const scene::OpenedScene> open(bool copies) {
@@ -87,23 +89,23 @@ struct Film : eval::test::Rows {
     if (copies) {
       const auto rows = table(kRows);
       const E k = b.param(0);
-      formula(rows, "place", place(k), Kind::Place), formula(rows, "turn", turn(k), Kind::Turn), formula(rows, "size", {size(k)}), formula(rows, "tint", tint(k), Kind::Light);
+      formula(rows, "place", place(k), Kind::Place), formula(rows, "turn", turn(k), Kind::Turn), formula(rows, "size", {size(k)}), formula(rows, "tint", tint(k), Kind::Light), formula(rows, "share", {share(k)});
       std::vector<float> which;
       for (std::uint32_t i = 0; i < kRows; ++i) which.push_back(float(i % 2));
       constants(rows, "which", Kind::Whole, 1, which);
       S::CopiesT c;
-      c.table = rows, c.place = 0, c.turn = 1, c.size = 2, c.which = 4;
+      c.table = rows, c.place = 0, c.turn = 1, c.size = 2, c.which = 5;
       S::NodeKindUnion u;
       u.Set(std::move(c));
       const auto n = add(std::move(u), 0, "Copies");
       cube(n, ids({b.column(reads(rows, 3, 0)), b.column(reads(rows, 3, 1)), b.column(reads(rows, 3, 2))}));
-      pane(n);
+      pane(n, b.column(reads(rows, 4)).id);
     } else {
       for (std::uint32_t i = 0; i < kRows; ++i) {
         const E k = b.constant(i);
         const auto n = group();
         base(n, P::Translation, expr(ids(place(k)))), base(n, P::Rotation, expr(ids(turn(k)))), base(n, P::Scale, expr(ids({size(k), size(k), size(k)})));
-        i % 2 ? pane(n) : cube(n, ids(tint(k)));
+        i % 2 ? pane(n, share(k).id) : cube(n, ids(tint(k)));
       }
     }
     const auto built = eval::test::build(*this);  // the lamp with it

@@ -35,10 +35,13 @@ struct CopiesOf {
     uint first;                  // its first record
     uint index, what;            // a placed one's last two words
     uint work;
+    uint looks, opacity;         // of Casters::works, and from where on there is each row's own opacity; ~0 for none
+    uint pad[2];
 };
 struct CopiesPush {
     CopiesOf* of;
     uint* rows;            // a product of engine.rows
+    [MayBeNull] float* looks;  // and the one with the opacities of their own that all of them have, or none has
     uint64_t* structures;
     uint* records;
     uint absent;           // DeviceFacts::rays.absentInstances
@@ -88,14 +91,16 @@ void csCopies(uint3 id: SV_DispatchThreadID) {
     while (at + 1 < gCopies.count && gCopies.of[at].child != shown) ++at;
     const CopiesOf of = gCopies.of[at];
     const uint64_t structure = gCopies.structures[of.what & 0xFFFFFFu];
-    if (shown == of.child) {
+    // Copies of one draw differ in how much light they let by: each instance says its own (rays/let_by.slang, thinned).
+    const float there = of.opacity != ~0u ? saturate(gCopies.looks[of.opacity + row]) : 1.0;
+    if (shown == of.child && there > 0.0) {
         Matrix m;
         for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[of.matrices + 12 * row + k]);
         m = through(through(of.space, m), of.below);
         if (thick(m)) {
             uint words[12];
             for (uint k = 0; k < 12; ++k) words[k] = asuint(m[k]);
-            writeInstance(gCopies.records, of.first + row, words, of.index, of.what, structure);
+            writeInstance(gCopies.records, of.first + row, words, of.index, of.what, structure, min(uint((1.0 - there) * 16777216.0 + .5), 0xFFFFFFu));
             return;
         }
     }
