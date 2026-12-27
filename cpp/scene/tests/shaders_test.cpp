@@ -284,6 +284,64 @@ TEST(SceneShaders, ATextureIsTheFrameThatItsFootageStandsAt) {
   }
 }
 
+TEST(SceneShaders, PaintAndMistFollowTheMomentOfTheHit) {
+  Package s;
+  Spans span{s, {}};
+  const E t = s.b.time() * 60.;
+  // A control that changes only inside the first exposure. First and last samples also agree in the second frame.
+  const auto drive = [&](At point) {
+    const auto shader = s.shader(point, "Blur", point == At::AlongRay ? "gas" : "stone");
+    const auto v = s.shader_value(shader, "radius", {0});
+    s.pkg->composition->nodes[v]->properties.clear();
+    const auto zero = s.b.constant(0.).id;
+    s.base(v, P::ShaderElement, expr({max(s.b.constant(0.), s.b.constant(.25) - abs(t - .5)).id, zero, zero, zero}));
+    return shader;
+  };
+  const auto stone = drive(At::SurfaceMaterial);
+  const auto surface = s.mesh(0);
+  s.pkg->composition->nodes[surface]->kind.AsSurface()->shader = stone;
+  const auto air = drive(At::AlongRay);
+  const auto gas = s.density(S::DensityKind::Shader, true);
+  auto& d = *s.pkg->composition->nodes[gas]->kind.AsDensity();
+  d.shader = air, d.detail = .25, d.low = std::make_unique<S::Vec3>(-1, -2, -3), d.high = std::make_unique<S::Vec3>(1, 2, 3);
+  s.camera();
+  span.finish(3);
+  const auto made = eval::test::build(s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types()); });
+  ASSERT_TRUE(made);
+  const auto at = frames(*made, 3, 8);
+  ASSERT_EQ(at.size(), 3u);
+  ASSERT_TRUE(at[0] && at[1] && at[2]);
+  EXPECT_NE(at[0]->digest, at[1]->digest);
+  EXPECT_EQ(at[1]->digest, at[2]->digest);
+  EXPECT_EQ(scene3_steps(*at[0]), 8u);
+  EXPECT_EQ(scene3_steps(*at[1]), 1u);
+  // A single view in the middle needs its own evaluation. Neither quarter sees the pulse.
+  ir::Diagnostics diagnostics;
+  const auto scene = OpenedScene::open(made->file, diagnostics);
+  ASSERT_TRUE(scene) << messages(diagnostics);
+  Worker worker(scene);
+  const auto middle = worker.describe(0, {2}, diagnostics, false, false, {}, Worker::Shade::AtMiddle);
+  const auto two = worker.describe(0, {2}, diagnostics);
+  ASSERT_TRUE(middle && two) << messages(diagnostics);
+  EXPECT_NE(middle->digest, two->digest);
+  for (auto calls : {material_calls, space_calls}) {
+    const auto centre = calls(*middle->scene3).at(0);
+    EXPECT_EQ(centre->moments(), 1u);
+    EXPECT_EQ(number(centre->values.at(0)), .25f);
+    EXPECT_EQ(number(calls(*two->scene3).at(0)->values.at(0)), 0.f);
+    const auto first = calls(*at[0]->scene3), next = calls(*at[1]->scene3);
+    ASSERT_EQ(first.size(), 1u);
+    ASSERT_EQ(next.size(), 1u);
+    EXPECT_NE(first[0]->hash, next[0]->hash);
+    ASSERT_EQ(first[0]->moments(), 8u);
+    ASSERT_EQ(next[0]->moments(), 1u);
+    for (std::size_t k = 0; k < 8; ++k) {
+      EXPECT_FLOAT_EQ(number(first[0]->values_at(k).at(0)), std::max(0.f, .25f - std::abs((float(k) + .5f) / 8 - .5f)));
+      EXPECT_EQ(number(next[0]->values_at(k).at(0)), 0.f);
+    }
+  }
+}
+
 TEST(SceneShaders, ASurfaceIsDrawnWithTheCallOfItsMaterial) {
   Package s;
   Spans span{s, {}};

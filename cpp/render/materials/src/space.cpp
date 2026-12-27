@@ -144,7 +144,8 @@ void cpu(const CpuContext& c) {
   std::memset(to + sizeof h, 0xff, listed(a.list.size()));
   std::memcpy(to + sizeof h, a.list.data(), a.list.size() * sizeof(U));
   to += aligned(sizeof h + listed(a.list.size()));
-  std::memcpy(to, call.words.data(), call.words.size() * sizeof(U)), to += call.words.size() * sizeof(U);
+  const auto& words = call.words_at(step);
+  std::memcpy(to, words.data(), words.size() * sizeof(U)), to += words.size() * sizeof(U);
   const auto put = [&](Bytes handle) { std::memcpy(to, &handle, sizeof handle), to += sizeof handle; };
   std::size_t texture = 0, sampler = 0;
   if (const auto* fields = shaders_of(c.frame).package().shaders()[call.shader].row->fields())

@@ -254,7 +254,8 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
-  auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards, drawn_);
+  auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards, drawn_,
+                              blur.middle ? scene::Worker::Shade::AtMiddle : scene::Worker::Shade::AtSteps);
   if (!two || later.has_errors()) return nullptr;
   if (scene::cutters_slide(*two)) return nullptr;  // each step has cut faces of its own
   const bool still = scene::scene3_steps(*two) == 1;

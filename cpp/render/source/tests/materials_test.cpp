@@ -482,6 +482,55 @@ TEST_F(Materials, AMovingFrameIsBlurredAsItsOwn) {
   expect_alike(own, same);
 }
 
+TEST_F(Materials, AStripePaintedFromItsMovingOriginBlursAsOneInItsOwnSpace) {
+  // The same stripe in two channels of the very same samples. With the parameter held at opening, green stays sharp
+  // eight pixels to the left of the blurred red stripe. Holding it at the middle would fix the centre but not the profile.
+  const auto scene = built({.more = [](eval::test::Package& s, U, U) {
+    const U carrier = s.group(), plate = s.mesh(carrier);
+    s.resources.back() = eval::test::mesh_data({-6, -4, 0, 6, -4, 0, 0, 8, 0}, {0, 1, 2});
+    // At five metres from the eye, 0.75 m in the first of the two frames is about 16 pixels.
+    s.tween(carrier, P::Translation, s.t().root, constant({-0.375, 0, 2}), constant({1.125, 0, 2}));
+    const U shader = s.shader(At::PaintedSurface, "Stripe", R"(import palladion.shader;
+struct Stripe : IPaintedSurface {
+    struct Params { float origin; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static float stripe(float x) { return 1.0 - smoothstep(0.06, 0.12, abs(x)); }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        float own = stripe(at.own.x);
+        return shown(float3(own, stripe(at.position.x - p.origin), own));
+    }
+};)");
+    s.pkg->composition->nodes[plate]->kind.AsSurface()->shader = shader;
+    const U origin = s.shader_value(shader, "origin", {0});
+    auto& reads = s.pkg->composition->reads;
+    auto& x = reads.emplace_back(std::make_unique<schema::ReadT>());
+    x->node = plate, x->channel = schema::ReadChannel::World, x->component = 12;
+    const auto zero = s.b.constant(0).id;
+    s.pkg->composition->nodes[origin]->properties.clear();
+    s.base(origin, P::ShaderElement, eval::test::expr({s.b.read(U(reads.size() - 1)).id, zero, zero, zero}));
+  }});
+  for (const Ask& ask : {Ask{}, Ask{.steps = 8}, Ask{.steps = 8, .two_views = true}}) {
+    SCOPED_TRACE(::testing::Message() << ask.steps << " steps, two views: " << ask.two_views);
+    Pictures out;
+    ASSERT_NO_FATAL_FAILURE(draw(scene, ask, out));
+    ASSERT_EQ(out.size(), 1u);
+    const auto& picture = out.front();
+    const std::size_t each = picture.size() / (kWide * kHigh);
+    ASSERT_GE(each, 3u);
+    U width = 0;
+    int most = 0;
+    for (U x = kWide / 2 - 20; x < kWide / 2 + 20; ++x) {
+      const auto* p = picture.data() + (kHigh / 2 * kWide + x) * each;
+      width += p[0] > 50;
+      most = std::max(most, std::abs(int(p[0]) - int(p[1])));
+    }
+    EXPECT_LE(most, 3) << "red (own) and green (from the origin) must agree across the whole streak";
+    EXPECT_GE(width, ask.steps == 1 ? 2u : 11u);
+    EXPECT_LE(width, ask.steps == 1 ? 6u : 23u);
+  }
+}
+
 TEST_F(Materials, APictureIsTheSameDrawnInParts) {
   Pictures whole, parts;
   ASSERT_NO_FATAL_FAILURE(draw({.by = By::Same}, whole));
