@@ -108,6 +108,6 @@ add_dependencies(pld_view3d_edge_shaders pld_motion_shaders)
 pld_gpu_shader_library(pld_view3d_place_check_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT SOURCES ${_place_check}
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
-  SOURCES control.slang way_of_check.slang arrived_check.slang "${_poison}" INCLUDES "${_old}")
+  SOURCES control.slang way_of_check.slang arrived_check.slang "${_poison}" INCLUDES "${_old}" "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_control_exact_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
   SOURCES "${_poison_shade}")

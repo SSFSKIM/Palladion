@@ -7,6 +7,7 @@
 #define MOVED_OF (uint*)nullptr
 #include "traced_walk.slang"
 #include "traced_place.slang"
+#include "kept/asked_arrived.slang"
 
 struct Finds {             // arrived.cpp's Push
     TracedFrame* frame;
@@ -17,10 +18,12 @@ struct Finds {             // arrived.cpp's Push
     [MayBeNull] Cell* cells;
     uint* places;          // kArrivedWords each
     DescriptorHandle<Texture2D<uint2>> k, s;  // of the view's surfaces (surfaces.slang)
+    [MayBeNull] uint* asked;  // ArrivedAsked's words: those places alone, a tile a group; null: every place
     uint cell;             // how many pixels wide one is
     uint ways;             // by the cosine, and by the lobe as many
-    uint first;            // of the rows of groups, this dispatch's
-    uint pad;
+    uint first;            // of the rows of groups, this dispatch's; or which of `of` dispatches that share the tiles
+    uint moment;           // of the frame's, at which the view is
+    uint of, pad;
 };
 [[vk::push_constant]] ConstantBuffer<Finds> g;
 
@@ -45,11 +48,17 @@ bool placeIn(uint2 cell, uint2 size, out uint pixel, out Surface found) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csArrived(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
-    TracedMoment* now = &g.frame->moment[0];
+    TracedMoment* now = &g.frame->moment[g.moment];
     SurfaceCamera eye = now->camera;
     const uint2 size = uint2(eye.width, eye.height), cells = (size + g.cell - 1u) / g.cell;
-    const uint2 cell = uint2(group.x, group.y + g.first) * 8u + local.xy;
-    if (any(cell >= cells)) return;
+    uint2 tile = uint2(group.x, group.y + g.first);
+    const ArrivedAsked asked = { g.asked, (cells + 7u) / 8u };
+    if (g.asked != nullptr) {
+        if (group.x % g.of != g.first) return;
+        tile = asked.tile(group.x);
+    }
+    const uint2 cell = tile * 8u + local.xy;
+    if (any(cell >= cells) || (g.asked != nullptr && !asked.here(cell))) return;
     uint words[kArrivedWords];
     for (uint k = 0u; k < kArrivedWords; ++k) words[k] = 0u;
     uint* to = g.places + kArrivedWords * (cell.y * cells.x + cell.x);
@@ -75,7 +84,7 @@ void csArrived(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
     const float off = max(8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, f.depth)), f.lift * sqrt(min(dot(across, across), dot(down, down))));
 
     AskedPlace v = {};
-    v.from = at + lifted(sees, f.flat, off), v.axis = f.normal, v.flat = f.flat, v.seed = seedOf(g.frame->seed, p.x | p.y << 16);
+    v.from = at + lifted(sees, f.flat, off), v.axis = f.normal, v.flat = f.flat, v.moment = g.moment, v.seed = seedOf(g.frame->seed, p.x | p.y << 16);
     withLobe(v, s, lobeOf(s, LobeTableAt((uint4*)(MET_WORDS + g.frame->lobes))));
     packArrived(arrivedAt(v, g.ways), 1u + pixel, words);
     for (uint k = 0u; k < kArrivedWords; ++k) to[k] = words[k];

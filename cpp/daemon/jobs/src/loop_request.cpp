@@ -505,11 +505,11 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
 std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines(World world) const {
   if (!how.only_3d || draws_3d_) {
     const bool own = world != World::None;
-    Drawing& all = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, light) : drawing;
+    Drawing& all = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, found_by) : drawing;
     return pipelines_for(g, all, own ? *preset_on(*all.plain) : *preset);
   }
   // No frame of it is drawn from two views, whose pipelines are as many again and take longer than all the others.
-  Drawing& steps = drawing_of(g, overlay_of(settings), layers, false, world, false, light);
+  Drawing& steps = drawing_of(g, overlay_of(settings), layers, false, world, false, found_by);
   return pipelines_for(g, steps, *preset_on(*steps.plain, true));
 }
 
@@ -556,7 +556,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   const bool own = world != World::None;
   out.pipelines = pipelines(world);
   lap("pipelines");
-  const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, light) : drawing;
+  const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, found_by) : drawing;
   out.registry = by.plain, out.preset = own ? preset_on(*by.plain) : preset;
   out.kept = blur.kept;
   // The interpreter has neither textures nor the registers for all that a field takes: a scene with a formula it can't run is
@@ -589,7 +589,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.registry = with(out.registry);
     out.preset = preset_on(*out.registry);
     // As in pipelines(): for frames that are all flat, by a preset that names no two views.
-    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), layers, false, world, false, light).plain), true) : out.preset;
+    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), layers, false, world, false, found_by).plain), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
     when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {

@@ -798,6 +798,7 @@ std::string Plan::print() const {
                   std::to_string(context.samples) + " steps " + std::to_string(context.shutter_steps) + " tuning";
   for (const auto& [k, v] : context.tuning) o += " " + k + "=" + std::to_string(v);
   o += "\n";
+  std::vector<std::pair<std::size_t, std::size_t>> said(nodes.size());  // where each node's fragments stand in `o`, and how long they are
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     const PlanNode& n = nodes[i];
     o += "node " + std::to_string(i) + " " + n.shape.kind + " group " + n.group + " steps " +
@@ -827,6 +828,11 @@ std::string Plan::print() const {
     }
     if (!n.outside_runs.empty()) o += " regional, outside runs: " + n.outside_runs;
     o += "\n";
+    if (n.like) {
+      said[i] = said[*n.like], o.append(std::string(o, said[i].first, said[i].second));
+      continue;
+    }
+    said[i].first = o.size();
     for (std::size_t m = 0; m < n.fragments.size(); ++m) {
       o += "  member " + n.members[m] + "\n";
       print_fragment(o, n.fragments[m], "    ");
@@ -839,6 +845,7 @@ std::string Plan::print() const {
         print_fragment(o, *n.published_fragments[m], "    ");
       }
     }
+    said[i].second = o.size() - said[i].first;
   }
   for (std::size_t i = 0; i < products.size(); ++i) {
     const PlanProduct& p = products[i];
@@ -1361,9 +1368,18 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
 
   // Fragments: each member's for every node, without its ids and, where they are demanded, with them; each match's
   // fused form's, likewise.
+  std::map<const NodeKind*, std::vector<std::uint32_t>> firsts;  // of each kind, the nodes that none before is like
+  const auto alone = [&](std::uint32_t i) { return P.products[*P.nodes[i].main].storage == Storage::Shared && !P.nodes[i].shape.ids; };  // published with nothing but its main product
   for (std::uint32_t i = 0; i < N; ++i) {
     PlanNode& pn = P.nodes[i];
     const NodeKind* k = kinds[i];
+    auto& before = firsts[k];
+    if (const auto j = std::ranges::find_if(before, [&](std::uint32_t j) { return impls[j] == impls[i] && alone(j) == alone(i) && P.nodes[j].shape == pn.shape; }); j != before.end()) {
+      const PlanNode& same = P.nodes[*j];
+      pn.like = *j, pn.fragments = same.fragments, pn.ids_fragments = same.ids_fragments, pn.published_fragments = same.published_fragments;
+      continue;
+    }
+    before.push_back(i);
     for (int with_ids = 0; with_ids < (pn.shape.ids ? 2 : 1); ++with_ids) {
       NodeShape shape = pn.shape;
       shape.ids = with_ids;
@@ -1378,7 +1394,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       }
     }
     // Where the node may be published, and with nothing but its main product (Executable::plan_published).
-    if (P.products[*pn.main].storage != Storage::Shared || pn.shape.ids) continue;
+    if (!alone(i)) continue;
     for (std::size_t m = 0; m < impls[i].size(); ++m) {
       const Implementation* impl = impls[i][m];
       if (!impl->exec.plan_published) continue;
