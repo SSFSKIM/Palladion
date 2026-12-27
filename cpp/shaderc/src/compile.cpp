@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <csignal>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -594,23 +595,30 @@ class Job {
       if (child_ < 0) ::close(fd[0]);
       else from_ = fd[0];
     }
-    ~Beside() { get(); }
+    ~Beside() { take(); }
     Beside(const Beside&) = delete;
 
     /// Empty where there is none.
     const std::string& get() {
-      if (std::exchange(done_, true)) return text_;
-      if (child_ < 0) return text_ = quietly();  // the machine makes no more processes
+      // Made here where the machine makes no more processes, and where it ended this one: on macOS under AddressSanitizer
+      // some are killed. Never where it had used up its time.
+      if (!done_ && !take()) text_ = quietly();
+      return text_;
+    }
+
+   private:
+    /// What the child wrote, once; false: it could not.
+    bool take() {
+      if (std::exchange(done_, true) || child_ < 0) return child_ >= 0;
       char some[1 << 16];
       for (ssize_t n; (n = ::read(from_, some, sizeof some)) > 0;) text_.append(some, std::size_t(n));
       ::close(from_);
       int status = 0;
       ::waitpid(child_, &status, 0);
       if (status) text_.clear();
-      return text_;
+      return !status || (WIFSIGNALED(status) && WTERMSIG(status) == SIGXCPU);
     }
 
-   private:
     std::string quietly() {
       auto before = std::exchange(job_.out_->messages, {});
       std::string text = job_.emit(program_, target_);
