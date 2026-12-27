@@ -1166,7 +1166,7 @@ bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
   const auto& corner = shape.triangles[m.triangle->index];
   const auto &a = shape.places[corner[0]], &b = shape.places[corner[1]], &c = shape.places[corner[2]];
   const auto place = [&](std::size_t k) { return a[k] * (1 - m.b - m.c) + b[k] * m.b + c[k] * m.c; };
-  const double u0 = place(0), v0 = place(1);
+  const double u0 = place(0), v0 = place(1), rise = std::fabs(dot(way, s.g));
   for (const double far : {1.0, 2.0, 4.0, 8.0}) {
     double u = s.place[0] + (u0 - s.place[0]) * far, v = s.place[1] + (v0 - s.place[1]) * far, t = m.at * far;
     for (int i = 0; i < 12; ++i) {
@@ -1175,6 +1175,9 @@ bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
       const Vec off = s.at + way * t - p, side = cross(du, dv);  // du δu + dv δv − way δt = off
       const double det = -dot(side, way);
       if (!(std::fabs(det) > 0) || !finite(off)) break;
+      // The ray rises from its start over the surface there. Where it is still half as far over the surface as that rise makes, or more, the surface
+      // hasn't come back to it, and there's nothing to be looked for from here.
+      if (i == 0 && !in && std::fabs(dot(side, off)) >= 0.5 * t * rise * length(side) && dot(side, off) * dot(side, s.g) * dot(way, s.g) > 0) break;
       const double dt = dot(side, off) / det;
       u -= dot(cross(off, dv), way) / det, v -= dot(cross(du, off), way) / det, t += dt;
       if (!(std::fabs(dt) < 1e-12 * (1 + largest(p)))) continue;
