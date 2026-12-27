@@ -199,7 +199,7 @@ bool marksAsked();
 // Whether this process asked what the driver made of each pipeline (PALLADION_GPU_FIGURES=1): the Vulkan backend then
 // prints a line for each as it is built, `[gpu][vulkan] figures <module> <entry>: made in 412 ms ...; Register Count=80; ...`
 // (what a figure means and how to read it: docs/gpu-figures.md). Read once as a device opens. Such pipelines are built and cached apart from the
-// others; what they draw is the same. Metal gives no such figures and ignores it.
+// others; what they draw is the same. Metal says how long each took, and of a kernel how many threads a group may have.
 bool figuresAsked();
 struct MarkState {
     const std::string* name;  // the work it follows

@@ -10,7 +10,9 @@ PALLADION_GPU_FIGURES=1 PALLADION_GPU_NO_VALIDATION=1 tools/env <program> 2>&1 |
 
 Before the driver's own figures stand the module, the stage and entry, the constants that this pipeline fixes, how long the
 driver took (nothing, where it had the pipeline in a cache of its own: `__GL_SHADER_DISK_CACHE=0`) and the module's SPIR-V.
-It needs no profiler and no held clocks, only an NVIDIA driver (`VK_KHR_pipeline_executable_properties`; Metal gives none).
+It needs no profiler and no held clocks, only an NVIDIA driver (`VK_KHR_pipeline_executable_properties`).
+Metal prints a line too, `[gpu][metal] figures …`, for a module's library and for each pipeline: the time, and of a kernel **Most Threads**, what a
+group of it may have at most: 1024 where its registers are few, and less the more a lane holds.
 Being built says nothing about being used: take the figures only for a kernel whose time is known to matter.
 
 - **Register Count**: 32-bit registers a lane holds at the kernel's fullest point. A quarter of a core of the L4 has 512 of

@@ -763,6 +763,16 @@ private:
     // disjoint from hitBuildNs and missBuildNs: a hit costs its lookup plus its build by the compiler.
     std::atomic<uint64_t> frontEnds{0}, frontEndNs{0}, hitBuilds{0}, hitBuildNs{0}, missBuilds{0}, missBuildNs{0};
     std::atomic<uint64_t> archiveLookups{0}, archiveLookupNs{0};
+    // PALLADION_GPU_FIGURES=1 (watchdog.h, figuresAsked): a line for each library and pipeline as it is made.
+    const bool figuresOn = figuresAsked();
+    void printFigures(const ShaderModule& m, const std::string& what, const Constants& of, uint64_t ns, uint64_t threads = 0, uint64_t shared = 0) const {
+        if (!figuresOn) return;
+        std::string line = "[gpu][metal] figures " + m.id + " " + what;
+        for (const ConstantValue& c : of) line += " " + c.name + "=" + std::to_string(c.value);
+        line += ": made in " + std::to_string((ns + 500000) / 1000000) + " ms of " + std::to_string(m.msl.size()) + " bytes;";
+        if (threads) line += " Most Threads=" + std::to_string(threads) + "; Shared Memory Size=" + std::to_string(shared) + ";";
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
     // A module's library, by module id: compiled once per device whatever the threads asking. The first asker compiles
     // with no lock held; an asker for the same module waits for that compile (bounded by it), one for another module
     // does not; a failed compile is not kept, and every waiter gets its error.
@@ -1554,7 +1564,9 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
         NSError* err = nil;
         const uint64_t t0 = nowNs();
         lib = [compiler newLibraryWithDescriptor:ld error:&err];
-        ++frontEnds, frontEndNs += nowNs() - t0;
+        const uint64_t ns = nowNs() - t0;
+        ++frontEnds, frontEndNs += ns;
+        printFigures(mod, "library", {}, ns);
         if (!lib)
             why = "module '" + mod.id + "' does not compile: " + (err ? err.localizedDescription.UTF8String : "unknown");
     }
@@ -1625,7 +1637,9 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
     id<MTLComputePipelineState> s = [compiler newComputePipelineStateWithDescriptor:pd
                                                                compilerTaskOptions:taskOptions
                                                                              error:&err];
-    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
+    const uint64_t ns = nowNs() - t0;
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += ns;
+    if (s) printFigures(mod, "compute " + d.entry, d.constants, ns, s.maxTotalThreadsPerThreadgroup, s.staticThreadgroupMemoryLength);
     if (!s) {
         error = "compute pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
@@ -1689,7 +1703,9 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
     id<MTLRenderPipelineState> s = [compiler newRenderPipelineStateWithDescriptor:pd
                                                              compilerTaskOptions:taskOptions
                                                                            error:&err];
-    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
+    const uint64_t ns = nowNs() - t0;
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += ns;
+    if (s) printFigures(mod, d.vertex + " " + d.fragment, d.constants, ns);
     if (!s) {
         error = "render pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
@@ -1743,7 +1759,9 @@ std::shared_ptr<Pipeline> MtlBackend::tilePipeline(const TilePipelineDesc& d, st
     id<MTLRenderPipelineState> s = [compiler newRenderPipelineStateWithDescriptor:pd
                                                              compilerTaskOptions:taskOptions
                                                                            error:&err];
-    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
+    const uint64_t ns = nowNs() - t0;
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += ns;
+    if (s) printFigures(mod, "tile " + d.entry, d.constants, ns, s.maxTotalThreadsPerThreadgroup);
     if (!s) {
         error = what + " rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
