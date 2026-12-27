@@ -650,6 +650,36 @@ def test_what_a_value_comes_to_does_not_say_that_a_move_took_its_place_off_it(pl
         assert center(ev, "d", frame) == pytest.approx(at, abs=1e-6), frame
 
 
+def _beside(d, hold):
+    first, then = d.animate.move_to(P.RIGHT), d.animate(suspend_mobject_updating=hold).shift(P.UP)
+    return then.at(first.end), first
+
+
+def _remapped(d, hold):  # written after the leaves
+    first = P.Succession(d.animate.move_to(P.RIGHT), P.Wait(.5), rate_func=P.smooth)
+    return P.Sequential(first, d.animate(suspend_mobject_updating=hold).shift(P.UP)),
+
+
+def _with_an_instant(d, hold):
+    return d.animate(suspend_mobject_updating=hold).shift(P.UP), d.animate(run_time=0).move_to(P.RIGHT)
+
+
+@pytest.mark.parametrize("hold", [True, False])
+@pytest.mark.parametrize("plays", [_beside, _remapped, _with_an_instant])
+def test_a_placement_that_the_film_plays_first_is_first_wherever_the_script_writes_it(pld_ir, plays, hold):
+    v = P.ValueTracker(-2.)
+    d = P.Dot((v.value, 0, 0), key="d")
+    s = P.Scene(fps=10)
+    s.add(d, v)
+    s.play(*plays(d, hold))
+    assert np.allclose(d.get_center(), (1, 1, 0))
+    s.play(v.animate.set_value(-4.))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for frame in (len(ev.frames) - 11, len(ev.frames) - 1):
+        assert center(ev, "d", frame) == pytest.approx((1, 1, 0), abs=1e-6), frame
+
+
 LATER = {
     "shift": lambda b, whole, now: whole.animate(**now).shift((.5, .25, 0)),
     "move_to": lambda b, whole, now: whole.animate(**now).move_to((-1, .5, 0)),

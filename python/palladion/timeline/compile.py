@@ -36,11 +36,12 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import sys
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from fractions import Fraction
-from functools import cached_property, cmp_to_key
+from functools import cached_property, cmp_to_key, partial
 
 from palladion import expr as X
 from palladion.claims import nodes_of
@@ -3024,29 +3025,77 @@ class Compiler(PresenceMixin):
         self.__dict__["_leaves_emitting"] = True  # `live` is declared before this
         self.suspending = [pair for _, pair in self._suspending()]
         self._covered_holds: set[tuple] = set()  # (node id, property, holding item id) supplied by a writer
-        for a, iv in self.leaves:
-            self.current = a
-            a.emit(self, iv)
-        changes = {id(a): a.changes() for *_, a, _ in self.remapped}  # each member asked once
-        for *_, a, _ in self.remapped:
-            self._record_changes(a, changes[id(a)])
+        steps = [((a,), lambda a=a, iv=iv: a.emit(self, iv)) for a, iv in self.leaves]
+        changes = {}
+
+        def asked() -> dict:  # each member once
+            if not changes:
+                changes.update((id(a), a.changes()) for *_, a, _ in self.remapped)
+                for *_, a, _ in self.remapped:
+                    self._record_changes(a, changes[id(a)])
+            return changes
+
+        def member(g, k, span, a, iv):
+            for c in asked()[id(a)]:
+                # it ends on its finish, not on the last sample of the group's clock
+                self.change(replace(c, value=g.member_value(k, span, c), finish=_finish_of(c), tween=None,
+                                    destination=None), iv)
+
         runs: dict[int, tuple] = {}
         for g, k, span, a, iv in self.remapped:
             if id(a) in self.fold_of:
                 group, token, index = self.fold_of[id(a)]
                 runs.setdefault(token, (group, []))[1].append((index, a, iv))
                 continue
-            self.current = a
-            for c in changes[id(a)]:
-                # it ends on its finish, not on the last sample of the group's clock
-                self.change(replace(c, value=g.member_value(k, span, c), finish=_finish_of(c), tween=None,
-                                    destination=None), iv)
+            steps.append(((a,), partial(member, g, k, span, a, iv)))
         for group, run in runs.values():
-            self._emit_folded(group, run, changes)
+            steps.append((tuple(a for _, a, _ in run), lambda group=group, run=run: self._emit_folded(group, run, asked())))
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval
-            self.current = a
-            a._write_clips(self, iv)
+            steps.append(((a,), lambda a=a, iv=iv: a._write_clips(self, iv)))
+        for items, write in self._in_turn(steps):
+            self.current = items[0]
+            write()
         self.current = None
+
+    def _in_turn(self, steps: list):
+        """`steps`, `(items, what writes them)`, as listed, but for a move of what follows a value: that is written before
+        any of the same object that the film plays after it, which is written by what the move left (`Maps.took_off`)."""
+        def subjects(items) -> dict:
+            return {id(n): n for a in items for n in a.subjects()}
+
+        def moves(items) -> set:
+            todo, props = list(items), set()
+            while todo:
+                a = todo.pop()
+                props.update(p for p in TRANSFORM if mapped.maps(a, p))
+                todo.extend(getattr(a, "animations", ()))
+            return {i for i, n in subjects(items).items() if any(resumes_binding(n, p) for p in props)} if props else set()
+
+        play = {id(x): i for i, x in enumerate(self._root_children()[0])}  # each play of the root begins as the last is over
+
+        def nth(items) -> int:
+            return play.get(id(self.root_child(items[0])), 0)
+
+        live = sorted(((nth(items), k, items, of) for k, (items, _) in enumerate(steps) if k and (of := moves(items))),
+                      key=lambda x: x[:2], reverse=True)
+        done = set()
+
+        def write(k):
+            if k in done:
+                return
+            done.add(k)
+            while live and live[-1][1] in done:
+                live.pop()
+            items = steps[k][0]
+            if live and live[-1][0] <= (here := nth(items)):
+                its = subjects(items).keys()
+                for _, j, first, of in list(itertools.takewhile(lambda x: x[0] <= here, reversed(live))):
+                    if j not in done and of & its and any(self.before(x, a) for x in first for a in items):
+                        yield from write(j)
+            yield steps[k]
+
+        for k in range(len(steps)):
+            yield from write(k)
 
 
 def _seconds(x) -> str:
