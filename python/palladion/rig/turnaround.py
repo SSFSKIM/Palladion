@@ -187,6 +187,15 @@ class Head(Acting):
     def _rest(self, name: str) -> tuple[float, float]:
         return tuple(map(float, self._sides[self._nearest(name, 0)].place(name, self._sides[0].at)))
 
+    def _goes_to(self) -> tuple[tuple[float, float], tuple[float, float]]:
+        real = self._itself
+        if "_as_far" not in real.__dict__:
+            its = [s.view._goes_to() for s in real._sides]
+            turns = [sorted(_round(s.other_way(v) - s.at) + s.at for v in turn) for s, (turn, _) in zip(real._sides, its)]
+            round_ = any(abs(s.at) > math.pi / 2 + HOLDS for s in real._sides)  # it goes all the way
+            real._as_far = (-math.inf, math.inf) if round_ else (min(a for a, _ in turns), max(b for _, b in turns)), (max(n[0] for _, n in its), min(n[1] for _, n in its))
+        return real._as_far
+
     def _nearest(self, name: str, view: int) -> int:
         """The view that has a place, itself or the one nearest to it."""
         return min(self._where[name], key=lambda i: abs(_round(self._sides[i].at - self._sides[view].at)))

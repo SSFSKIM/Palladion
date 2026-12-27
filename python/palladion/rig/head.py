@@ -41,6 +41,7 @@ from palladion.timeline.stepped import Stepped
 from .bend import TOLERANCE, Bendable, bendables, cubics
 from .expressions import EXPRESSIONS
 from .face import BACK, BROWS, EYES, Drawn, Features, Ink, Line, Piece
+from .far import limits
 from .form import Alike, Form, Turn, _none, leaning
 from .gaze import ABOUT, FOLLOWS, GAZE, LIDS, STEADY, is_share
 from .lining import lining
@@ -191,7 +192,7 @@ class Acting(Sees):
             if what == "head":
                 goes = [v + much * (w - base) for v, w, base in zip(goes, ways[thing], (turn, nod))]
         if any(what == "head" for _, (what, _) in shares):
-            turn, nod = (_faces(v, more, *most) for v, more, most in zip((turn, nod), goes, self._round_by))
+            turn, nod = (_faces(v, more, *most) for v, more, most in zip((turn, nod), goes, self._gaze_goes()))
         for (_, (what, thing)), much in shares.items():
             if what == "eyes":
                 eyes = [v + much * (w - base) for v, w, base in zip(eyes, ways[thing], (turn, nod))]
@@ -218,10 +219,26 @@ class Acting(Sees):
         head, eyes = (math.hypot(*(b - a)[k:k + 2]) for k in (0, 2))
         return (eyes, head) if math.isfinite(eyes + head) else ABOUT
 
+    def _goes_to(self) -> tuple[tuple[float, float], tuple[float, float]]:
+        """The least and the greatest turn and nod that its drawings are good for (`far`)."""
+        raise NotImplementedError
+
+    def _gaze_goes(self) -> tuple:
+        """And those to which a gaze takes it."""
+        return tuple((max(a, c), min(b, d)) for (a, b), (c, d) in zip(self._round_by, self._goes_to()))
+
+    def _no_farther(self, name: str, said, which: int):
+        """A turn or a nod that follows a value, as far as its drawings go: how far that comes no line of a script says. Numbers are held where they are said (`Sees._fits`)."""
+        t = self._said.get((ALONE, ("number", name)))
+        if t is None or not isinstance(fold(t.node.base("value")[0]), X.Expr) or math.isinf((ends := self._goes_to()[which])[0]):
+            return said
+        return X.clip(said, *ends)
+
     def _decide(self) -> Does:
         """What it does, by all that is said of it and what it looks at."""
         says, read = self._numbers_said(), lambda t: t.node.read("value", 0)
-        turn, nod, look = says["turn"], says["nod"], (says["look x"], says["look y"])
+        turn, nod = (self._no_farther(n, says[n], k) for k, n in enumerate(("turn", "nod")))
+        look = says["look x"], says["look y"]
         if shares := {c: read(t) for c, t in self._said.items() if is_share(c)}:
             (turn, nod), eyes = self._toward(turn, nod, shares)
             look = tuple(v + X.tanh(X.lift(w) / far) for v, w, far in zip(look, eyes, (ASIDE, UP)))
@@ -539,6 +556,9 @@ class Face(Acting):
 
     def __repr__(self) -> str:
         return f"<Face, {len(self.expressions)} expressions>"
+
+    def _goes_to(self) -> tuple[tuple[float, float], tuple[float, float]]:
+        return limits(self._itself)
 
     def _hand_over(self) -> None:
         super()._hand_over()
