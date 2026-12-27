@@ -115,6 +115,120 @@ TEST(SceneLines, EachSaysWhatItShows) {
   EXPECT_NE(d->scene3->hash, Hash{});
 }
 
+/// Strands of three points each, two of them, that grow out of something, beside the thread; with a lamp that is not theirs.
+struct Coat : Thread {
+  std::uint32_t rows, coat;
+  Coat() {
+    rows = Rows::table(6);
+    constants(rows, "at", Kind::Place, 3, {0, 0, 0, 0, 0, 1, 0, 0, 2, 1, 0, 0, 1, 0, 1, 1, 0, 2});  // 0
+    constants(rows, "tint", Kind::Color, 3, std::vector<float>(18, .5f));                          // 1
+    constants(rows, "wide", Kind::Number, 1, {1, .5, 0, 1, .5, 0});                               // 2
+    constants(rows, "out", Kind::Place, 3, {0, 0, .1f, 0, 0, 0, 0, 0, 0, 0, 0, .2f, 0, 0, 0, 0, 0, 0});  // 3
+    coat = lines(rows, 0);
+    S::LinesT& l = of_lines(coat);
+    l.strand = 3, l.width_in = S::LineWidth::Space, l.color = 1, l.width = 2, l.ground = 3, l.scale_tilt = .05, l.casts_shadows = true;
+    base(coat, P::BaseColor, constant({.4, .2, .1}));
+    base(coat, P::StrokeWidth, constant({.01}));
+  }
+};
+
+TEST(SceneLines, StrandsHaveALookAndTheScenesLight) {
+  Coat s;
+  s.light();
+  const auto rim = s.light();
+  auto things = std::make_unique<S::ThingsT>();
+  things->only = {s.line};
+  s.pkg->composition->nodes[rim]->kind.AsLight()->lights = std::move(things);
+  s.base(s.coat, P::Specular, constant({.75}));
+  s.base(s.coat, P::Opacity, constant({.5}));
+  Spans span{s, {}};
+  s.tween(s.coat, P::Roughness, span(0, 16), constant({.2}), constant({.6}));
+  s.tween(s.coat, P::Translation, span(0, 16), constant({0, 0, 0}), constant({8, 0, 0}));
+  s.tween(s.coat, P::TrimEnd, span(0, 16), constant({0}), constant({1}));
+  span.finish(32);
+  const auto built = build(s);
+  const auto o = open(built);
+  ASSERT_TRUE(o);
+  expect_same("strands whose look changes as they grow and go", *built);
+  Worker w(o);
+  const auto d = described(w, 8, 4), first = described(w, 0), last = described(w, 20);
+  ASSERT_TRUE(d && first && last);
+  EXPECT_EQ(messages(validate_description(*d, 4)), "");
+  ASSERT_EQ(d->scene3->lines.size(), 2u);
+  const Lines &a = d->scene3->lines[0], &b = d->scene3->lines[1];
+  EXPECT_EQ(a.strand, 0u);
+  EXPECT_EQ(a.lamps, 0u);
+  EXPECT_EQ(a.base_color, Vec3{});
+  EXPECT_EQ(b.strand, 3u);
+  EXPECT_EQ(b.rows, 6u);
+  EXPECT_EQ(b.domain, S::RadiometricDomain::SceneReferred);
+  EXPECT_EQ(b.base_color, (Vec3{.4f, .2f, .1f}));
+  EXPECT_EQ(b.color, Vec3{});
+  EXPECT_NEAR(b.roughness, .4, 1e-6) << "as the frame opens, whatever its shutter";
+  EXPECT_FLOAT_EQ(b.specular, .75f);
+  EXPECT_FLOAT_EQ(b.scale_tilt, .05f);
+  EXPECT_TRUE(b.casts_shadows && b.covers && b.in_space);
+  EXPECT_FLOAT_EQ(b.opacity, .5f);
+  EXPECT_FLOAT_EQ(b.width, .01f);
+  EXPECT_EQ(b.lamps & 3, 1u) << "the second lights the thread alone";
+  EXPECT_EQ(b.color_width, 3);
+  EXPECT_TRUE(b.color_encoded);
+  EXPECT_EQ(b.values[Lines::Width], 0u);
+  EXPECT_EQ(b.values[Lines::Color], 1u);
+  EXPECT_EQ(b.values[Lines::Ground], 2u) << "the last of its looks";
+  ASSERT_TRUE(b.looks);
+  EXPECT_EQ(b.looks->steps, 1u);
+  EXPECT_EQ(b.looks->ask->plan.wanted.size(), 3u);
+  EXPECT_EQ(b.pose.size(), 4u);
+  EXPECT_EQ(b.part.size(), 4u);
+  EXPECT_NEAR(first->scene3->lines[1].roughness, .2, 1e-6);
+  EXPECT_NEAR(last->scene3->lines[1].roughness, .6, 1e-6);
+  EXPECT_EQ(described(w, 24)->scene3->hash, last->scene3->hash) << "nothing moves";
+}
+
+TEST(SceneLines, StrandsThatChangeInTheirLookAloneAreAnotherFrameEach) {
+  Coat s;
+  Spans span{s, {}};
+  s.tween(s.coat, P::Roughness, span(4, 8), constant({.2}), constant({.6}));
+  s.tween(s.coat, P::BaseColor, span(12, 8), constant({.4, .2, .1}), constant({0, 0, 0}));
+  span.finish(32);
+  const auto built = build(s);
+  const auto o = open(built);
+  ASSERT_TRUE(o);
+  expect_same("strands that turn rough and then black", *built);
+  Worker w(o);
+  std::vector<Hash> h;
+  for (std::int64_t f = 0; f < 32; ++f) h.push_back(described(w, f)->scene3->hash);
+  EXPECT_EQ(std::set<Hash>(h.begin(), h.begin() + 5).size(), 1u);
+  EXPECT_EQ(std::set<Hash>(h.begin() + 4, h.begin() + 21).size(), 17u);
+  EXPECT_EQ(std::set<Hash>(h.begin() + 20, h.end()).size(), 1u);
+  EXPECT_EQ(moving_steps(*described(w, 8, 4)), 1u) << "none of it moves within a shutter";
+  EXPECT_EQ(described(w, 30)->scene3->lines.size(), 2u) << "black ones hide what is behind them";
+}
+
+TEST(SceneLines, StrandsThatAreNoneAreFound) {
+  Coat s;
+  const auto o = open(build(s));
+  ASSERT_TRUE(o);
+  Worker w(o);
+  const auto d = described(w, 0);
+  ASSERT_TRUE(d);
+  const auto said = [&](std::size_t of, auto&& change) {
+    FrameDescription x = *d;
+    auto scene = std::make_shared<Scene3>(*x.scene3);
+    change(scene->lines[of]);
+    scene->hash = scene3_hash(*scene);
+    x.scene3 = scene;
+    return messages(validate_description(x, 1));
+  };
+  EXPECT_NE(said(0, [](Lines& l) { l.roughness = .5f; }).find("what strands alone have"), std::string::npos);
+  EXPECT_NE(said(1, [](Lines& l) { l.strand = 4; }).find("no whole number of strands"), std::string::npos);
+  EXPECT_NE(said(1, [](Lines& l) { l.dots = true; }).find("strands cover"), std::string::npos);
+  EXPECT_NE(said(1, [](Lines& l) { l.base_color[1] = -1; }).find("is no colour"), std::string::npos);
+  EXPECT_NE(said(1, [](Lines& l) { l.specular = -1; }).find("specular"), std::string::npos);
+  EXPECT_NE(said(1, [](Lines& l) { l.scale_tilt = 2; }).find("scale_tilt"), std::string::npos);
+}
+
 TEST(SceneLines, WhatShowsNothingIsNotThere) {
   const auto count = [](auto&& change) {
     Thread s;
@@ -367,6 +481,22 @@ TEST(SceneLines, AFramesNameHasAllThatShowsAndNothingElse) {
   changes("blur", [](Lines& x) { x.blur = 0; });
   changes("pose", [](Lines& x) { x.pose[0].at[0] += 1; });
   changes("part", [](Lines& x) { x.part[0][1] = .5f; });
+  changes("strand", [](Lines& x) { x.strand = 3; });
+  Lines coat = l;
+  coat.strand = 3;
+  const auto of_a_strand = [&](const char* what, auto&& change) {
+    Lines x = coat;
+    change(x);
+    names.insert(name(x));
+    EXPECT_EQ(names.size(), ++count) << what;
+  };
+  of_a_strand("base_color", [](Lines& x) { x.base_color[1] = .5f; });
+  of_a_strand("roughness", [](Lines& x) { x.roughness = .5f; });
+  of_a_strand("specular", [](Lines& x) { x.specular = .5f; });
+  of_a_strand("scale_tilt", [](Lines& x) { x.scale_tilt = .5f; });
+  of_a_strand("casts_shadows", [](Lines& x) { x.casts_shadows = true; });
+  of_a_strand("lamps", [](Lines& x) { x.lamps = 1; });
+  of_a_strand("ground", [](Lines& x) { x.values[Lines::Ground] = 0; });
   Lines same = l;
   same.entity += 1;
   EXPECT_EQ(name(same), name(l)) << "who it is shows nowhere";

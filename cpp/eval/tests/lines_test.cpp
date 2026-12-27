@@ -87,9 +87,79 @@ TEST(SpaceLines, WhatIsWrongIsRefusedWithTheNodeAndTheColumn) {
   }
 }
 
+/// Two strands of two points each, with all that they may have.
+struct Coat : Threads {
+  Coat() {
+    S::LinesT& l = of();
+    l.strand = 2, l.line = kNone, l.width_in = S::LineWidth::Space, l.width = kWide, l.color = kLit, l.ground = kAt, l.casts_shadows = true;
+    base(threads, P::BaseColor, constant({.4, .2, .1}));
+    base(threads, P::Roughness, constant({.3}));
+    base(threads, P::Specular, constant({1}));
+  }
+};
+
+TEST(SpaceLines, WhatStrandsMayNotHaveIsRefusedOnce) {
+  EXPECT_TRUE([] { Coat s; return build(s) != nullptr; }());
+  struct Case {
+    std::string what;
+    std::function<void(Coat&)> change;
+  };
+  const Case cases[] = {
+      {"strands of 1 row each", [](Coat& s) { s.of().strand = 1; }},
+      {"has strands of 3 rows each, and Table (node 2) has 4 rows", [](Coat& s) { s.of().strand = 3; }},
+      {"is of strands, and has dots", [](Coat& s) { s.of().dots = true; }},
+      {"is of strands, and is closed", [](Coat& s) { s.of().closed = true; }},
+      {"is of strands, and does not cover", [](Coat& s) { s.of().covers = false; }},
+      {"is of strands, and takes its width in units of the frame", [](Coat& s) { s.of().width_in = S::LineWidth::Frame; }},
+      {"is of strands, and names a column for which row is of which line", [](Coat& s) { s.of().line = Threads::kLine; }},
+      {"is of strands, and names a column of how much light", [](Coat& s) { s.of().light = Threads::kWide; }},
+      {"is of strands, and is DisplayReferred", [](Coat& s) { s.node().domain = S::RadiometricDomain::DisplayReferred; }},
+      {"is of strands, and has an emission over 0", [](Coat& s) { s.base(s.threads, P::Emission, constant({0, 0, 1})); }},
+      {"has a scale_tilt of 1.6", [](Coat& s) { s.of().scale_tilt = 1.6; }},
+      {"has a scale_tilt of nan", [](Coat& s) { s.of().scale_tilt = std::nan(""); }},
+      {"takes its color from the column \"tint\", a Color 4 wide, and it is a Color or a Light 3 wide", [](Coat& s) { s.of().color = Threads::kTint; }},
+      {"takes its ground from the column \"flat\", a Place 2 wide", [](Coat& s) { s.of().ground = Threads::kFlat; }},
+      {"names a column as its ground, what a strand grows from, and has no strands", [](Coat& s) {
+         s.of().strand = 0, s.of().casts_shadows = false;
+         std::erase_if(s.node().properties, [](const auto& p) { return p->id == P::BaseColor || p->id == P::Specular; });
+       }},
+  };
+  for (const Case& c : cases) {
+    Coat s;
+    c.change(s);
+    const std::string text = refusal(s);
+    EXPECT_TRUE(has(text, "LINES_INVALID", c.what)) << c.what << "\n" << text;
+    EXPECT_EQ(text.find("LINES_INVALID"), text.rfind("LINES_INVALID")) << c.what << " is said once\n" << text;
+    EXPECT_EQ(text.find("NOT_DRAWN_YET"), std::string::npos) << text;
+  }
+}
+
+TEST(SpaceLines, AStrandsBoxIsOfThePartOfEachThatIsThere) {
+  Coat s;
+  std::vector<double> out;
+  s.base(s.threads, P::TrimEnd, constant({.5}));
+  std::vector<std::uint32_t> readers;
+  for (const std::uint32_t k : {0u, 3u}) {
+    S::NodeKindUnion t;
+    t.Set(S::TrackerT{});
+    readers.push_back(s.add(std::move(t), 0, "Tracker"));
+    auto r = std::make_unique<S::ReadT>();
+    r->node = s.threads, r->channel = S::ReadChannel::AnchorBox, r->component = k;
+    s.pkg->composition->reads.push_back(std::move(r));
+    s.base(readers.back(), P::Value, expr({s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id, s.b.constant(0).id}));
+  }
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene at = e->evaluate(e->grid().frame_start(1));
+  EXPECT_NEAR(at.nodes[readers[0]].properties[std::size_t(P::Value)][0], 0, 1e-9);
+  EXPECT_NEAR(at.nodes[readers[1]].properties[std::size_t(P::Value)][0], 2.5, 1e-9) << "half of each strand, not of all";
+}
+
 TEST(SpaceLines, NoMoreRowsThanAreDrawn) {
   // Sampled, none there: a table that long needs no bytes for it.
-  const auto made = [](std::uint32_t rows, std::uint32_t copies = 0) {
+  const auto made = [](std::uint32_t rows, std::uint32_t copies = 0, std::uint32_t strand = 0) {
     Rows s;
     s.camera();
     const auto t = s.table(rows);
@@ -107,7 +177,7 @@ TEST(SpaceLines, NoMoreRowsThanAreDrawn) {
       k.Set(std::move(c));
       over = s.add(std::move(k), 0, "Copies");
     }
-    s.lines(t, 0, over);
+    if (S::LinesT& l = s.of_lines(s.lines(t, 0, over)); strand) l.strand = strand, l.width_in = S::LineWidth::Space;
     ir::Diagnostics d;
     ir::build_package(s.wire(), d);
     return messages(d);
@@ -116,6 +186,10 @@ TEST(SpaceLines, NoMoreRowsThanAreDrawn) {
   EXPECT_TRUE(has(made(kMostLineRows + 1), "LINES_INVALID", "for the 1048577 rows of")) << made(kMostLineRows + 1);
   EXPECT_EQ(made(kMostLineRows / 1024, 1024), "");
   EXPECT_TRUE(has(made(kMostLineRows / 1024 + 1, 1024), "LINES_INVALID", "for each of 1024 copies")) << made(kMostLineRows / 1024 + 1, 1024);
+  EXPECT_EQ(made(kMostStrandRows, 0, 8), "") << "of strands four times as many";
+  EXPECT_TRUE(has(made(kMostStrandRows + 8, 0, 8), "LINES_INVALID", "at most 4194304 can be"));
+  EXPECT_EQ(made(kMostStrandRows / 1024, 1024, 8), "");
+  EXPECT_TRUE(has(made(kMostStrandRows / 1024 + 8, 1024, 8), "LINES_INVALID", "for each of 1024 copies"));
 }
 
 TEST(SpaceLines, WhatIsNotDrawnYetIsSaidByName) {
