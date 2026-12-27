@@ -120,5 +120,6 @@
 #     And light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
 #     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
 #     softer and shadow.
-version = 86
+# 87: a line's own glow: Lines.glow (LineGlow), GlowColor, GlowSize and GlowStrength.
+version = 87
 fingerprint = "5b69ae22878ff72d6cdd90126c86fd7d72c5f606e9b823df93ec3c927c0df7c2"

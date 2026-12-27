@@ -659,6 +659,7 @@ struct NodePrep : SourcePrep {
     bool dots = false, closed = false, covers = true, in_space = false;
     S::LineCap cap = S::LineCap::Round;
     float most_smear = 0;
+    S::LineGlow glow = S::LineGlow::None;
   };
   std::shared_ptr<const SpaceLinesPrep> space_lines;
   const RowsPrep* by_rows() const { return copies ? static_cast<const RowsPrep*>(copies.get()) : space_lines.get(); }

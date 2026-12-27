@@ -218,7 +218,8 @@ Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* prei
 
 /// H("palladion.scene.lines.v1", u8 Scene3::air_look, vec(hash32 places, u8 whether it has looks, if so their hash32, u32x9 values,
 ///   f64x3 origin, u8 color_width, u8 color_encoded, u32 rows, u8 dots, u8 closed, u8 covers, u8 in_space, u8 cap, u8 domain, f32x3 color,
-///   f32 opacity, f32 width, f32 most_smear, f32 blur, vec(f32x16 turn, f64x3 at), vec(f32x2 part), u8 whether it is copied, if so
+///   f32 opacity, f32 width, f32 most_smear, f32 blur, u8 glow, unless that is None f32x3 glow_color, f32 glow_size, f32 glow_strength,
+///   vec(f32x16 turn, f64x3 at), vec(f32x2 part), u8 whether it is copied, if so
 ///   hash32 its places, u32 child, vec(f32x16 below))): lines in space, in the scene's order.
 Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage = nullptr);
 

@@ -1030,6 +1030,11 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (!(l.most_smear >= 0) || !std::isfinite(l.most_smear)) in.fail(at + ".most_smear", "is no length");
       for (const float v : l.color)
         if (!(v >= 0) || !std::isfinite(v)) in.fail(at + ".color", "is no light");
+      for (const float v : l.glow_color)
+        if (!(v >= 0) || !std::isfinite(v) || (v > 0 && l.glow != schema::LineGlow::Stated)) in.fail(at + ".glow_color", "is no light, or of a glow that states none");
+      if (l.glow == schema::LineGlow::None ? l.glow_size != 0 || l.glow_strength != 0
+                                           : !(l.glow_size > 0 && l.glow_strength > 0) || !std::isfinite(l.glow_size + l.glow_strength))
+        in.fail(at + ".glow", "is of no size or strength, or there is none and it says of one");
       if (l.copied && (!l.copied->places || !l.copied->places->ask->placing || l.copied->below.empty())) in.fail(at + ".copied", "copies without places");
     }
     for (std::size_t k = 0; k < t.lamps.size(); ++k)  // which a snapshot has no place for

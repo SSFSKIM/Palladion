@@ -1260,7 +1260,7 @@ bool Preparer::node(std::uint32_t i) {
       auto made = std::make_shared<NodePrep::SpaceLinesPrep>();
       made->table = l.table(), made->lines = &l;
       made->dots = l.dots(), made->closed = l.closed(), made->covers = l.covers(), made->in_space = l.width_in() == S::LineWidth::Space;
-      made->cap = l.cap(), made->most_smear = float(l.most_smear());
+      made->cap = l.cap(), made->most_smear = float(l.most_smear()), made->glow = l.glow();
       p.space_lines = std::move(made);  // rows() has the rest
       e_.space_lines = true;
       return true;
