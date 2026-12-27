@@ -1,6 +1,7 @@
 // Every paint, blend, clip, mask and group on a card (card_pictures.h): random drawings of all of them on one that stands in
 // the picture's plane, against the same drawing flat, to the value; and on one that leans, against the light that the flat
 // drawing, of many more pixels, has at the places that each of the picture's pixels sees.
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -10,6 +11,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "raster_frames.h"
+#include "stepped_cards.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
@@ -142,19 +144,19 @@ struct Drawer {
   std::multiset<std::string> ran;
   explicit Drawer(gpu::Device& device) : d(device), store(device) {
     std::string why;
-    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
     for (U n = 0; n < 8; ++n)
       for (const auto& h : {c2::testing::scene_image(n), c2::testing::scene_numbers(n)})
         if (const auto b = c2::testing::scene_images(h); !b.empty()) meshes.bytes[h] = {b.begin(), b.end()};
   }
-  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, std::vector<std::uint8_t>& out, U steps = 1) {
+  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, std::vector<std::uint8_t>& out, U steps = 1, bool each = false, bool lit = false, U width = W, U height = H) {
     Frame known;
     for (U attempts = 1;; ++attempts) {
       ASSERT_LE(attempts, 4u) << "drawn again with what it asked for, and that was too small";
       Frame f;
       f.capacities = known.capacities;
-      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, {.width = W, .height = H, .steps = steps, .two_views = steps > 1, .cards = Ask::Cards::Pictures}, f));
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, {.width = width, .height = height, .steps = steps, .two_views = steps > 1 && !each, .lit = lit, .cards = Ask::Cards::Pictures}, f));
       std::vector<std::pair<std::string, A>> demands;
       out.clear();
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out, nullptr, &demands));
@@ -260,6 +262,35 @@ double flat_off(const Drawing& d, const c2::CpuResources& images, const Pose& p,
   return std::sqrt(square / double(std::max<std::size_t>(many, 1)));
 }
 
+TEST(PaintedGpu, EachStepIsItsOwnSharpFrame) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Drawer draw(*dev);
+  std::vector<std::uint8_t> got;
+  for (bool lit : {false, true}) {
+    std::vector<double> want(3 * W * H);
+    for (int k = 0; k < 8; ++k) {
+      ASSERT_NO_FATAL_FAILURE(draw(stepped_card(draw.meshes, k), got, 1, true, lit));
+      for (std::size_t i = 0; i < want.size(); ++i) want[i] += light(got[i / 3 * 4 + i % 3] / 255.) / 8;
+    }
+    for (double& v : want) v = 255 * shown(v);
+    ASSERT_NO_FATAL_FAILURE(draw(stepped_card(draw.meshes), got, 8, true, lit));
+    const auto by = off(lit ? "each lit" : "each", got, want);
+    std::printf("[painted] each%s: %.3f of 255 rms, %.1f at %u,%u\n", lit ? " lit" : "", by.rms, by.most, by.x, by.y);
+    EXPECT_LE(by.most, 1.5);
+  }
+  if (std::getenv("PLD_TIME_CARDS")) {
+    for (bool painted : {false, true}) {
+      const auto frame = stepped_card(draw.meshes, -1, true, painted);
+      ASSERT_NO_FATAL_FAILURE(draw(frame, got, 8, true, false, 1920, 1080));
+      const auto start = std::chrono::steady_clock::now();
+      for (int i = 0; i < 3; ++i) ASSERT_NO_FATAL_FAILURE(draw(frame, got, 8, true, false, 1920, 1080));
+      std::printf("[painted] eight steps at 1080p, %s: %.3f ms with setup and readback\n", painted ? "gradient" : "solid",
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 3);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(PaintedGpu, OnACardInThePicturesPlaneAsFlat) {
   PLD_GPU_OPEN(dev, tk::options());
   Drawer draw(*dev);
@@ -279,8 +310,50 @@ TEST(PaintedGpu, OnACardInThePicturesPlaneAsFlat) {
       ASSERT_EQ(own.size(), want.size());
       const Off o = off(d.name + (still ? " kept" : " drawn"), got, own);
       std::printf("[painted] %-14s %s: %.3f of 255 rms, %.1f at %u,%u\n", d.name.c_str(), still ? "kept " : "drawn", o.rms, o.most, o.x, o.y);
-      if (!still) EXPECT_LE(o.most, 1.1);
+      // A kept picture averages smaller cells. Two borders in one pixel can differ by 88 codes there.
+      if (still) EXPECT_LT(o.rms, 8);
+      else EXPECT_LE(o.most, 1.1);
     }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// One channel is a fine hatch, another a coarser one, the last a dark wash.
+TEST(PaintedGpu, APlanesImageIsFilteredInLight) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Drawer draw(*dev);
+  const c2::CpuResources images = [&](const ir::Hash& h) { return draw.meshes(h); };
+  std::vector<uint8_t> pixels;
+  for (U y = 0; y < 64; ++y)
+    for (U x = 0; x < 64; ++x)
+      pixels.insert(pixels.end(), {uint8_t((x & 1) * 255), uint8_t((y / 4 & 1) * 255), 13, 255});
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(schema::CreateImageData(b, 64, 64, b.CreateVector(pixels)));
+  scene::PictureUse use;
+  use.image = c2::testing::scene_image(8), use.wrap_u = use.wrap_v = schema::Spread::Repeat;
+  draw.meshes.bytes[use.image] = {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+  for (bool square : {false, true}) {
+    Drawing d{square ? "square" : "smooth"};
+    auto& fill = d.content->draws.emplace_back();
+    fill.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-160, -160}, {160, -160}, {160, 160}, {-160, 160}}));
+    fill.transform = {1, 0, 0, 1, 0, 0}, fill.color = {1, 1, 1, 1}, fill.opacity = 1;
+    use.place = {.25, 0, 0, -.25, 0, 0}, use.pixelated = square;
+    fill.paint = scene::PaintKind::Picture, fill.picture = std::make_shared<scene::PictureUse>(use);
+    d.content->hash = scene::card_content_hash(d.content->draws, {});
+    const auto frame = describe(d, {52, 7});
+    std::vector<uint8_t> got;
+    ASSERT_NO_FATAL_FAILURE(draw(frame, got));
+    const auto want = laid(*frame, images);
+    ASSERT_EQ(want.size(), 3 * W * H);
+    double most = 0;
+    for (U y = H / 3; y < 2 * H / 3; ++y)
+      for (U x = W / 3; x < 2 * W / 3; ++x) {
+        const U i = y * W + x;
+        ASSERT_NEAR(got[4 * i], 187.52, 1.1);
+        ASSERT_NEAR(got[4 * i + 2], 13, 1);
+        most = std::max(most, std::fabs(got[4 * i + 1] - want[3 * i + 1]));
+      }
+    EXPECT_LE(most, 1.1);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -308,9 +381,9 @@ TEST(PaintedGpu, OnALeaningCardTheLightOfWhatIsSeen) {
       // What a paint is off by here is how a pixel of it differs from sixteen of a quarter's size: that of the flat drawing, too,
       // which plane_draw_test.cpp holds the two to, and which some blends make more of, for a paint is averaged before it is blended:
       // `level`, in the same places and as narrow. An image that is seen small has its edge from its coarser copies, and a form's lines
-      // thinner than a pixel are there or not. The bent ones have both.
+      // thinner than a pixel are there or not. The bent ones have both. A fifth more than `level`, as strokes on a leaning card have.
       static const std::map<std::string, double> kMost{{"groups", .8}, {"gradients", 2}, {"blurs", 2.5}, {"images", 30}, {"fields", 5.5}, {"forms", 4}, {"edges", 1.2}, {"bent", 10}};
-      EXPECT_LT(o.rms, std::max(kMost.at(d.name.substr(0, d.name.find(' '))), level));
+      EXPECT_LT(o.rms, std::max(kMost.at(d.name.substr(0, d.name.find(' '))), 1.2 * level));
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -383,8 +456,15 @@ TEST(PaintedGpu, WhereverACardIsAndWithAShutterTheMeanOfItsMoments) {
     std::string name;
     std::vector<Way> cards;
     double rms;
+    bool ortho = false;
   };
   const std::vector<Case> cases{
+      {"upright exchange", {[&](double) { return turned(0, {-20, 0, 0}, .6); }, [&](double t) { return turned(0, {20, 0, 40 * t - 20}, .6); }}, 1.3, true},
+      {"upright exchange twice", {[&](double) { return turned(0, {-20, 0, 0}, .6); }, [&](double t) { return turned(0, {20, 0, std::abs(t - .5) < .125 ? 20. : -20.}, .6); }}, 1, true},
+      {"only in the middle", {[&](double t) { return turned(0, {0, 0, e - (std::abs(t - .5) < .125 ? 2. : .5)}, .5); }}, 1, true},
+      {"through near", {[&](double t) { return turned(0, {0, 0, e - 2 + 2 * t}, .5); }}, 3.5, true},  // half the shutter, of which the sharp frames miss the last three before the plane
+      {"through far", {[&](double t) { return turned(0, {0, 0, e - 100010 + 20 * t}, .5); }}, 1, true},
+      {"sloping through near", {[&](double t) { return turned(.1, {0, 0, e - 5 + 8 * t}, .5); }}, 6, true},
       {"standing", {floor, [&](double t) { return turned(.5, {-30 + 6 * t, 0, -20}, .25); }, [&](double t) { return turned(0, {30, 0 + 4 * t, -30}, .25); }}, 2},
       {"through", {[&](double) { return turned(.6, {0, 0, 0}, .3); }, [&](double t) { return turned(-.6, {4 * t, 0, 0}, .3); }}, 2},
       {"through in time", {[&](double) { return turned(0, {0, 0, 0}, .3); }, [&](double t) { return turned(.01, {0, 0, -20 + 40 * t}, .3); }}, 2.5},
@@ -403,7 +483,7 @@ TEST(PaintedGpu, WhereverACardIsAndWithAShutterTheMeanOfItsMoments) {
       scene::DescriptionBuilder b;
       scene::View v;
       v.background = {.13f, .27f, .41f}, v.frame_size = {float(W), float(H)};
-      v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, float(-e), 1}, schema::Projection::Perspective, kFov, float(H), 1.f, 100000.f});
+      v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, float(-e), 1}, c.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, kFov, float(H), 1.f, 100000.f});
       b.view(v);
       for (const Way& way : c.cards) {
         scene::Card card;

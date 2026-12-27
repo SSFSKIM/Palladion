@@ -3235,6 +3235,7 @@ struct ShotRig {
     std::map<std::string, std::uint64_t> demands;  // of its views' capacities, by role
     std::vector<ir::Hash> keys;                    // of its products
     std::vector<std::string> stored;               // the implementations that made what it put into the store
+    std::uint32_t kept = 0;                        // slots its frame's unit keeps for a retry
   };
   struct Asked {  // the capacities of a view as it was sized
     std::optional<std::uint64_t> nodes, store;
@@ -3308,12 +3309,13 @@ struct ShotRig {
       o.publishAll = false;
       o.poolThreads = kPools;
       o.onInstance = [this](JobId job, std::uint32_t pos, bool retry, const graph::Instance& i) {
-        Made x{job, pos, retry, std::uint32_t(i.units.size()), 0, 0, {}, {}, {}, {}};
+        Made x{job, pos, retry, std::uint32_t(i.units.size()), 0, 0, {}, {}, {}, {}, 0};
         for (const auto& [id, demand] : i.demands) x.demands[id.role] = demand;
         for (const graph::ProductAnswer& a : i.answers) x.keys.push_back(a.key);
         for (const graph::Unit& u : i.units) {
           if (u.kind == graph::Unit::Kind::Producer) x.stored.push_back(i.works[u.works.back()].implementation);
           x.recycled += u.recycling.views;
+          if (u.kind == graph::Unit::Kind::Frame) x.kept += std::uint32_t(std::ranges::count_if(u.graph.slots, &gpu::SlotDecl::kept));
           x.declined += u.recycling.declined;
           x.charge += r.w.td->device().frameCharge(u.reservation);
         }
@@ -3733,7 +3735,23 @@ TEST(TraceLoop, ASurfaceUnderAViewTakenOverIsNotStored) {
 TEST(TraceLoop, AViewThatComesBackIsPublishedAtItsSecondSight) {
   constexpr std::uint32_t kSteps = 8, kWindow = 10, kApart = 11, kPositions = 3 * kApart + 1;
   static_assert((kApart - 1) * kSteps > 64);
+  // The memory is as long as two windows of what is described at the time, so no frame ends before the window ahead of it is
+  // described: on a slow host that was less, and the view was forgotten and drawn again.
+  std::mutex m;
+  std::condition_variable more;
+  std::set<std::uint32_t> described;
   ShotRig w;
+  w.onDescribe = [&](std::uint32_t p) {
+    const std::lock_guard l(m);
+    described.insert(p);
+    more.notify_all();
+  };
+  w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    const std::uint32_t pos = segs.front().pos;  // the first is described alone
+    std::unique_lock l(m);
+    more.wait_for(l, 2s, [&] { return !pos || described.size() >= std::min(pos + kWindow - 1, kPositions); });
+    return Decision{};
+  };
   const ViewOf view = [](std::uint32_t p, std::uint32_t) { return p % kApart ? "moving " + std::to_string(p) : "held"; };
   const auto sink = w.add(1, Class::Master, kSteps, kPositions, kWindow, view, kStill);
   w.delivered(1, *sink, kPositions);
@@ -5117,6 +5135,45 @@ TEST(TraceLoop, AKeptViewThatOverflowsRetriesItsFrame) {
   }
 }
 
+// A shot's first frame keeps its products for a retry, and so does the first after one that was drawn again; the others keep
+// their roots alone, and so do all where two that keep everything would not fit at once. Each is delivered either way.
+TEST(TraceLoop, AFrameKeepsForARetryWhereItsShotIsNotSettled) {
+  std::uint64_t limit = 0;
+  for (const bool tight : {false, true}) {
+    SCOPED_TRACE(tight ? "tight" : "roomy");
+    gpu::DeviceOptions device;
+    device.budgets.frame = limit;
+    ShotRig w(false, device);
+    std::atomic<bool> forced{false};
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      Decision d;
+      for (const SubmittedSegment& s : segs)
+        if (s.pos == 2 && !s.readbacks.empty() && !forced.exchange(true)) d.overflow = true;
+      return d;
+    };
+    const auto sink = w.add(1, Class::Master, /*steps=*/4, /*positions=*/6, /*window=*/1, kMoving, kStill);
+    w.delivered(1, *sink, 6);
+    ASSERT_TRUE(forced);
+    std::vector<std::uint32_t> kept(6);
+    std::uint64_t charge = 0;
+    std::uint32_t again = 0;
+    for (const ShotRig::Made& x : w.of(1)) {
+      if (x.retry) {
+        ++again;
+        EXPECT_EQ(x.kept, kept[x.pos]) << "a retry goes as its attempt does";
+      } else {
+        kept[x.pos] = x.kept;
+        if (x.pos == 0) charge = x.charge;
+      }
+    }
+    EXPECT_GE(again, 1u);
+    // The roots of a frame lie in its last segment here, where nothing is marked.
+    const bool all[] = {!tight, false, false, !tight, false, false};
+    for (std::size_t p = 0; p < kept.size(); ++p) EXPECT_EQ(kept[p] > 0, all[p]) << "position " << p;
+    limit = charge * 7 / 4;
+  }
+}
+
 // The one way an admitted frame is refused a stream region for want of room. An edit publishes its view; the view's pool
 // overflows, so the product is rejected, and the store has no room for a new one beside it. The retry's kept frame then
 // draws the view itself, and needs regions it never had, while the device has no memory for them. That costs the position one
@@ -5325,6 +5382,43 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
     EXPECT_EQ(draws, 3u);
     EXPECT_EQ(byThen, std::vector<std::uint32_t>{0});
     EXPECT_EQ(began.size(), 40u);
+  }
+}
+
+// A frame may be drawn again once for each of its stages, eight times (Config::retryLimit). One that shows another frame has
+// that one's stages too, so twice as often, and one that never fits ends by name then.
+TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
+  struct Showing : JobSource {
+    std::shared_ptr<ShotSource> of;
+    std::size_t pictures = 1;
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      auto d = std::make_shared<Described>(*of->describe(s, pos));
+      while (d->contexts.size() < pictures) d->contexts.push_back(d->contexts.front());
+      return d;
+    }
+  };
+  struct Case { std::size_t pictures; std::uint32_t short_of, draws; Failure end; };
+  for (const auto [pictures, short_of, drawn, end] : {Case{1, 11, 9, Failure::RetryLimit}, Case{2, 11, 12, Failure::None}, Case{2, UINT32_MAX, 17, Failure::RetryLimit}}) {
+    SCOPED_TRACE(testing::Message() << pictures << " frames, too small " << short_of << " times");
+    std::atomic<std::uint32_t> draws{0};
+    ShotRig w;
+    w.r.gpu->decide = [&, short_of](const std::vector<SubmittedSegment>&) {
+      Decision d;
+      const std::uint32_t n = draws++;
+      d.overflow = n < short_of;
+      d.scale = 64 * (n + 1);
+      return d;
+    };
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, 1, 1, sink);
+    auto source = std::make_shared<Showing>();
+    source->of = std::make_shared<ShotSource>(w.r, *j.preset, 4, 1, kMoving, kMoving);
+    source->pictures = pictures;
+    j.source = source;
+    w.r.engine->add(std::move(j));
+    ASSERT_TRUE(w.r.engine->wait(1, 30s));
+    EXPECT_EQ(w.r.engine->failure(1), end) << w.r.engine->failureText(1);
+    EXPECT_EQ(draws, drawn);
   }
 }
 

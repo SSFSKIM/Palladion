@@ -15,6 +15,8 @@ namespace palladion::reference {
 
 /// Refuses a finish that changes the frame whose numbers it has as `at` has them, by its words or by the bend above white alone.
 void refuse_finish(const ir::Container& package, const eval::EvaluatedScene& at);
+/// Refuses a package's own effects on the whole frame that show at `at`: none of the functions below looks at them.
+void refuse_effects(const ir::Container& package, const eval::EvaluatedScene& at);
 
 /// A frame without 3D. `scene` is `evaluator`'s of `package` at the instant. Refuses 3D. A finish isn't looked at.
 Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,

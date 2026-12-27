@@ -1,6 +1,6 @@
 # Data made from data
 
-Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner, on `science-animation`'s reading of the plans; for `C5-water`, `C12-package-shaders`, `C12-densities` and `C3-Manim-Advisor`. Status: **settled in its shape; `C5-water` builds step 1 with the record's first form, `C12-package-shaders` reads it.** Whoever needs one of the other uses first builds it.
+Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner, on `science-animation`'s reading of the plans; for `C5-water`, `C12-package-shaders`, `C12-densities` and `C3-Manim-Advisor`. Status: **settled in its shape; `C5-water` builds step 1 with the record's first form, `C12-package-shaders` reads it.** `visual-quality-advisor` builds step 2, rows by a shader, for the 54th landing, with `C12-package-shaders` for the compiler's side ([below](#rows-by-a-shader)). Whoever needs one of the other uses first builds it.
 
 ## What it is for
 
@@ -61,6 +61,42 @@ table Gather {
 - 32 bits, as all data on the card.
 - **A reader far away wants the mean over many places:** a field that is made has smaller copies of itself, made on the card with it, and `mean(from, to)` reads them as it does a sampled one's.
 
+## Rows by a shader
+
+Settled 2026-12-27 by the schema's owner on `visual-quality-advisor`'s record, for the 54th landing. Its first use is a [drawing made from a performance](2026-12-27-drawn-view-design.md): ink and filled shapes that go by the posed body, the acting's values and the eye that looks; field lines come after it.
+
+```
+// ShaderPoint.DataRow          // IDataRow: rows of a table, `run` of them at a call
+// ShaderFieldType.Points       // the posed points of a mesh
+// ShaderFieldType.Eye          // the camera that looks at what is drawn from the rows
+table ShaderPoints {
+  field:string (id: 0);
+  surface:uint = 4294967295 (id: 1);   // the node whose mesh it is
+}
+// Shader:       points:[ShaderPoints], by field, unique
+//               frame:uint = 4294967295       // of a DataRow: the node in whose own space it works; none: the scene's
+// Column:       output:uint                   // of a column whose maker is a DataRow: which field of its Row; else 0
+// BakedShader:  run:uint = 1                  // as the source says it: rows that one call gives
+//               outputs:[ShaderField]         // of a DataRow: the fields of its Row, numbers alone, each 1 to 4 wide
+```
+
+```slang
+struct Cheek : IDataRow {
+    struct Params { Points skin; Eye eye; [Range(0, 1)] float smile; };
+    struct Row { float3 place; float width; uint there; };
+    static const uint run = 125;
+    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) { ... rows.put(i, row); ... }
+};
+```
+
+- **Its space is a node's own,** the figure's as a rule, and what is drawn from the rows stands in the same space. A mesh that lies elsewhere is taken there by a map worked out in 64 bits on the processor, and so is the eye. So the card never takes one large number from another; bounds that are constants stay tight while the figure crosses the room; and rows that read no eye stay the same when it walks away as a whole.
+- **`Points`** are by the author's number of a point: place and normal after everything that moves the mesh, at the moment that is asked for. A mesh whose points don't exist on the card so is refused by name.
+- **The eye is found and not declared.** What reads it, through a maker, its table and what is drawn from that, is worked out once for each view and moment; everything else once for all views. It is another thing than a camera named by the script (`Seen`). A mirror and a lamp have no such eye: in the first form what reads one is drawn in its own view alone and casts no shadow.
+- **A column's kind says what an output means;** the source says how wide it is, and whole numbers go to a `Whole`. A maker fills one table, each output one column at most, and the table's count is a multiple of `run`. A row that a call doesn't put is not there: **where a run may leave one out, one output says which are there,** or the trial of the shader refuses it, since a zero held to its bounds would be drawn. A row keeps its number when others go.
+- **The trial says** how often a value had to be held to its bounds, as with a field.
+- `eval` draws nothing and depends on no other call, so a run may be long. A rule that needs its own last result is a bake.
+- Refused by name: a label or a layout that asks for a made row, a maker that reads its own table.
+
 ## What a script says
 
 The words are `C3-Manim-Advisor`'s, on the [names page](2026-12-23-c3-names-for-new-entries.md): numpy's and pandas' for sums, ranks and histograms, `P.Field.density`, `P.FieldLines`, and `P.ShaderField` and `P.ShaderRows` for who writes Slang.
@@ -75,5 +111,5 @@ All four authors of [the trial by lot](../ledgers/2026-12-24-science-animation-s
 ## In steps, by who needs one first
 
 1. A field that an author's or the engine's shader works out at a frame's moment: `C5-water`'s sea; then smoke that dims its own light (`C12-package-shaders`, `C12-densities`).
-2. Rows by a shader, `run` with it: live field lines, `P.FieldLines` among them. Points of a mesh by a shader.
+2. [Rows by a shader](#rows-by-a-shader), `run` with it (`visual-quality-advisor`): drawings from a performance; then live field lines, `P.FieldLines` among them (`C3`). Points of a mesh by a shader.
 3. `Gather`: running sums, totals and ranks for charts first (`C3`), with their processor's form; counts and densities.

@@ -455,6 +455,7 @@ class Preparer {
   bool color_by(std::uint32_t i, const S::ColorBy& c);
   struct LayersStated {
     bool any = false, drawn_out = false;  // a coat, a sheen or an anisotropy; the last alone, where it is or may come to be over 0
+    bool gloss = false;  // any of them, or a Specular
   };
   /// By its properties, its images and the tracks that move it.
   LayersStated layers_stated(std::uint32_t i, const S::Node& n, const S::Surface& s);
@@ -873,7 +874,7 @@ bool Preparer::run() {
     const bool airy = e_.holds_density(i);
     if (airy) e_.densities = true;
     e_.nodes[i].stood_for = n.parent >= 0 && (e_.nodes[std::size_t(n.parent)].stood_for || (e_.holds_density(std::size_t(n.parent)) && e_.nodes[std::size_t(n.parent)].density.kind == S::DensityKind::Point));
-    if (n.kind == S::NodeKind::Surface || airy || n.space_lines || (n.draws_2d() && n.card >= 0)) three_d = true;
+    if (!n.beside && (n.kind == S::NodeKind::Surface || airy || n.space_lines || (n.draws_2d() && n.card >= 0))) three_d = true;
   }
   if (three_d && e_.camera < 0)
     return unsupported("the scene has 3D content (a Surface, a Density, a Lines, an in-world card or a sky's picture) and no Camera; add a Camera node", -1);
@@ -1145,6 +1146,9 @@ bool Preparer::node(std::uint32_t i) {
   p.kind = n.kind_type();
   if (p.parent >= 0) {
     const NodePrep& up = e_.nodes[std::size_t(p.parent)];
+    if (p.kind == S::NodeKind::ShaderValue)
+      if (const auto* shader = comp_->nodes()->Get(std::uint32_t(p.parent))->kind_as_Shader())
+        p.at_hit = on_surface(shader->point()) || shader->point() == S::ShaderPoint::AlongRay;
     p.copied = up.copies ? p.parent : up.copied;
     p.child = !up.copies ? up.child : is_definition(p.kind) || p.kind == S::NodeKind::Tracker || n.part() != S::Part::Content ? kNone : copied_children_[std::uint32_t(p.parent)]++;
   }
@@ -1209,6 +1213,7 @@ bool Preparer::node(std::uint32_t i) {
   if (p.embedding == S::Embedding::PlanarInWorld)
     p.card = n.embedding() == S::Embedding::Inherit && parent ? parent->card : std::int32_t(i);
   p.in_view = parent && (std::uint32_t(p.parent) == e_.view_group || parent->in_view);
+  p.beside = (parent && parent->beside) || (p.kind == S::NodeKind::Group && n.kind_as_Group()->space());
 
   switch (p.kind) {
     case S::NodeKind::Group:
@@ -1308,7 +1313,7 @@ bool Preparer::node(std::uint32_t i) {
           }
         made->parts = sky_parts(*data, made->caps);
         p.sky_image = std::move(made);
-        e_.sky_picture = std::int32_t(i);
+        if (!p.beside) e_.sky_picture = std::int32_t(i);
       }
       return true;
     }
@@ -1908,6 +1913,7 @@ bool Preparer::geometry(std::uint32_t i) {
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
       const LayersStated layers = p.domain == S::RadiometricDomain::DisplayReferred ? LayersStated{} : layers_stated(i, n, s);
       p.overlaid = layers.any, e_.overlaid = e_.overlaid || layers.any;
+      e_.glosses = e_.glosses || layers.gloss;
       if (p.overlaid && s.shader() != 0xFFFFFFFFu) {
         d_.add(ir::code("NOT_DRAWN_YET"), name + ": it has a shader's material and a coat, a sheen or a gloss drawn out, which lie over a surface without one alone yet");
         return false;
@@ -2447,14 +2453,16 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
 Preparer::LayersStated Preparer::layers_stated(std::uint32_t i, const S::Node& n, const S::Surface& s) {
   using P = S::PropertyId;
   const auto state = [](LayersStated& to, P id, bool some) {
-    if (id < P::Coat || id > P::SheenRoughness) return;
+    if (id < P::Specular || id > P::SheenRoughness) return;
+    to.gloss = true;
+    if (id == P::Specular) return;
     to.any = true, to.drawn_out = to.drawn_out || (id == P::Anisotropy && some);
   };
   if (!layers_moved_) {
     layers_moved_.emplace();
     if (comp_->tracks())
       for (const S::Track* t : *comp_->tracks())
-        if (t->property() >= P::Coat && t->property() <= P::SheenRoughness) state((*layers_moved_)[t->node()], t->property(), true);
+        if (t->property() >= P::Specular && t->property() <= P::SheenRoughness) state((*layers_moved_)[t->node()], t->property(), true);
   }
   const auto moved = layers_moved_->find(i);
   LayersStated out = moved == layers_moved_->end() ? LayersStated{} : moved->second;
@@ -4789,7 +4797,7 @@ bool SceneEvaluator::draws_3d() const { return impl_->draws_3d(); }
 bool SceneEvaluator::Impl::draws_3d() const {
   if (sees_sky()) return true;
   for (std::size_t i = 0; i < nodes.size(); ++i)
-    if (const NodePrep& p = nodes[i]; p.kind == schema::NodeKind::Surface || holds_density(i) || p.space_lines || p.card == std::int32_t(i)) return true;
+    if (const NodePrep& p = nodes[i]; !p.beside && (p.kind == schema::NodeKind::Surface || holds_density(i) || p.space_lines || p.card == std::int32_t(i))) return true;
   return false;
 }
 std::int32_t SceneEvaluator::colored_by_vertices() const {

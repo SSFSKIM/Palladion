@@ -490,3 +490,15 @@ def test_a_changed_reference_image_the_sdk_cannot_compare_is_unchecked_not_stale
     assert img.bound and img.status.status == "LOCKED"
     if importlib.util.find_spec("PIL") is None:  # no comparison here: unchecked, as an unreadable input
         assert img.status.inputs_unchecked
+
+
+def test_an_image_is_drawn_and_painted_with(scene) -> None:
+    import palladion as P
+
+    img = scene.image("gen/dawn", "a pale dawn")
+    assert img.request["spec"]["model"] == IMAGE_MODEL
+    shown, wall = P.ImageMobject(img), P.Square(fill_color=P.ImagePaint(img), fill_opacity=1)
+    wide, high = img.size
+    assert shown.get_pixel_array().shape[2] == 4 and wall.node.fill_paint is not None
+    assert abs(shown.height - 8 * high / 1080) < 1e-6 and abs(shown.width / shown.height - wide / high) < .01
+    assert P.ImageMobject(img, height=5).height == pytest.approx(5)

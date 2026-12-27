@@ -109,5 +109,8 @@
 # 82: what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
 #     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize,
 #     and InsideShare with its image, SurfaceMapKind.Inside.
-version = 82
-fingerprint = "4949f7f5ce89035eb6319d75af772fad42d0e2b7c17358e146e6a603dce74eaa"
+# 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
+#     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
+# 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
+version = 85
+fingerprint = "2d60a8a5487477efd3141f3b9c0c006e82d4dabe0e2517da1b9e2b193da54f13"
