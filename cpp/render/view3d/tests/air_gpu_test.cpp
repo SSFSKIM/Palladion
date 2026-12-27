@@ -340,7 +340,7 @@ struct Drawer {
   std::shared_ptr<const Pipelines> pl;
   Drawer(gpu::Device& device, const Meshes& m) : d(device), meshes(m), store(device) {
     std::string why;
-    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
   }
   void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const Ask& ask, std::vector<std::uint8_t>& out) {
@@ -435,6 +435,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"a cloud over nothing", {{}, {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
       {"a cloud and glass", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
       {"drawings in a cloud, and no other thing that lets light through", {{{{0, 0, -2.5}, 1.5, 0, {.9f, .4f, .3f, 1}, false, {}, true}, {{.2, .1, .5}, .6, 0, {.3f, .7f, .9f, 1}, false, {}, true}}, {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
+      {"drawings in mist, and no other thing that lets light through", {{{{0, 0, -2.5}, 1.5, 0, {.9f, .4f, .3f, 1}, false, {}, true}, {{.2, .1, .5}, .6, 0, {.3f, .7f, .9f, 1}, false, {}, true}}, {even(kShown), low(kShown)}}},
       {"a cloud at half the size, and glass", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap, 2)}}},
       {"a cloud of scene light, a haze and a glow", {with_glass(), {cloud(kScene, {.8f, .7f, .6f}, 1.5f, kHeap), even(kScene), glow(kScene, 1.2, .6)}}},
       {"a cloud as steep as a wall, in a haze, a lamp's cone and a glow", {with_glass(), {cloud(kScene, {.8f, .7f, .6f}, 60, kHeap), even(kScene), low(kScene), glow(kScene, 1.2, .6), cone(kScene, .3f)}}},
@@ -646,7 +647,7 @@ TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
   std::string why;
   draw.reg = with.freeze(&why);
   ASSERT_TRUE(draw.reg) << why;
-  draw.pl = Pipelines::warm(*draw.reg, *dev, nullptr, &why);
+  draw.pl = Pipelines::begin(*draw.reg, *dev, nullptr, &why, 0);
   ASSERT_TRUE(draw.pl) << why;
   AirShot s{{{{2.2, 1.4, -1}, .8, .9, {0, 0, 0, 1}, true, {.9f, .5f, .2f}}},
             {density(Kind::Haze, true, kScene, {.1f, .12f, .16f}, .05f, {}), density(Kind::Halo, false, kScene, {1, .7f, .3f}, 2, placed({-1.2, .2, 1}, {3, 3, 3}), .1f)},

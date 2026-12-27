@@ -80,7 +80,7 @@
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
 # C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
 # both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
-frame_snapshot.cpp	d416028412cd3e972fbc1be17e267c8a
+frame_snapshot.cpp	ac20168e057cd1661519f64feb143c9c
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
@@ -91,7 +91,8 @@ frame_snapshot.cpp	d416028412cd3e972fbc1be17e267c8a
 # rows of a shader's values are a Copies' looks, whose step is its Geometry, as before.
 # C12-densities (schema 77): a Cloud stands by the rows of its table as a Copies does (NodePrep::uses_rows), in static_path.cpp, the
 # read graph, varies.cpp and presence.cpp alike; and its Age and its rows are read at the opening like all of a Density.
-static_path.cpp	84a5e3be31f08777c1b3a3fabe52204c
+# C5 (schema 82): RestSize and InsideShare are read at the opening like the rest of a Surface's look; varies.cpp asks read_at_opening.
+static_path.cpp	2d13fb1e8cb9c533c880f60ae8ca6894
 # PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 # C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a
@@ -133,12 +134,15 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # (gradient_follows by NodePrep::shader_values, the same list varies.cpp takes); no surface moves or thins by it.
 # C3 (c3/flow as it met schema 74): a flat Copies follows where its tables stand along the samples as one of solids does.
 # C2 read (schema 76): a form's light waits for its casters' fades, fills and places, and for their forms, which
-# PictureWaits carries to varies.cpp and still.cpp as its lamps'; and a paint's step for the form that they lie on.
+# PictureWaits carries to varies.cpp and still.cpp as its lamps'; and a paint's step for the form that they lie on. Of a lamp or a caster
+# on another sheet (reads.h sheets_of) each place up to its own, which PictureWaits carries alike.
 # C3 maps (schema 76): a path's paint step waits for the values of the shaders that paint it, by the same list
 # (NodePrep::shader_values), which varies.cpp takes through gradient_follows, those under a form's lights too (paint_uses_under, as
 # each_paint has them); they move and thin no path.
 # C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
-read_graph	a11317b1cafca852342474c91ca11fe6
+# C5 (schema 82): a Surface's paint waits for the values of its Inside and of that one's Matter, as for its own Shader's; varies.cpp
+# follows them by the same graph.
+read_graph	84aaee1e80074ca99f2e717385790b6f
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

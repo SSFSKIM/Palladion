@@ -385,8 +385,9 @@ class Engine {
   struct Inbox;
   class LettingGo;
   void post(Event e);
-  // Testing: a thread is held up for `post` after each event it posts, and a recording's for `letGo` before it lets go.
-  void slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo);
+  // Testing: a thread is held up for `post` after each event it posts, a recording's for `letGo` before it lets go, and one
+  // that gave memory back for `room` before it says so to who waits for it.
+  void slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo, std::chrono::microseconds room = {});
   std::uint64_t now() const;
   // On the scheduler thread: what gone attempts, passed generations and committed positions held goes to the pool, which
   // destroys it: that costs what the scene does, and the scheduler has every frame to serve.

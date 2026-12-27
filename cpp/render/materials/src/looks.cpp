@@ -41,9 +41,14 @@ const FrameData& data_of(const void* frame) {
 const S::BakedShader& row_of(const FrameData& d, U code) { return *d.shaders().package().shaders()[d.codes()[code]].row; }
 
 // What a point takes, as cpp/render/package's cost has it; finding it and storing what comes of it is some hundreds of operations.
+constexpr Bytes kDepthOperations = 20'000;  // provisional: of one that asks how deep it lies, the way through a skin's tree
+Bytes point_operations(const FrameData& d, U code) {
+  const S::BakedShader& row = row_of(d, code);
+  return row.operations() + kPointOperations + (d.deep() && (row.reads() & kReadsDepth) ? kDepthOperations : 0);
+}
 Bytes point_ps(const FrameData& d, U code, gpu::DeviceClass cls) {
   const S::BakedShader& row = row_of(d, code);
-  const long double fs = (long double)(row.operations() + kPointOperations) * package::operation_price(cls).value() + (long double)row.texture_reads() * package::read_price().value();
+  const long double fs = (long double)point_operations(d, code) * package::operation_price(cls).value() + (long double)row.texture_reads() * package::read_price().value();
   return Bytes(std::min<long double>(fs / 1000 + 1, 1e18L));
 }
 std::string too_dear(const FrameData& d, U code) {
@@ -95,13 +100,29 @@ void put_looks(const FrameData& d, U k, const LooksAt& at, std::byte* to) {
         for (int a = 0; a < 3; ++a) from += double(out.own[r][a]) * (origin[std::size_t(a)] - pose.at[std::size_t(a)]);
         in.own[r][3] = float(from);
       }
+      if (body.cut_light) std::ranges::copy(*body.cut_light, in.light);
       put(at.insides + i * sizeof in, in);
     }
     const bool given = draw.inside_of && body.cut_color;
-    for (std::size_t c = 0; c < 3; ++c) out.own[c][3] = given ? (*body.cut_color)[c] : body.material.base_color[c];
-    out.cut = draw.inside_of ? given ? 3 : 1 : 0;
+    // What a Matter leaves unsaid is as its face has it without one, also where images or a value colour the skin.
+    const bool matter = call.of->of->point == S::ShaderPoint::Matter;
+    for (std::size_t c = 0; c < 3; ++c) out.own[c][3] = given ? (*body.cut_color)[c] : (matter ? draw : body).material.base_color[c];
+    out.cut = draw.inside_of ? 1 | (given ? 2 : 0) | (body.cut_light ? 4 : 0) : 0;  // material_points.slang's
     out.values = U((at.values - at.looks) / sizeof(U)) + call.values, out.code = call.code, out.lamps = named;
+    if (matter) {
+      const auto part = [](float v) { return U(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535)); };
+      out.lamps = part(draw.material.metalness) | part(draw.material.roughness) << 16;
+    }
     put(at.looks + i * sizeof out, out);
+    if (const auto& skin = d.skins()[i]) {
+      Deep deep;
+      const scene::Draw3::InBody lies = body.in_body.value_or(scene::Draw3::InBody{});
+      for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t c = 0; c < 4; ++c) deep.rest[r][c] = float(lies.place[4 * r + c]);
+      std::ranges::copy(lies.size, deep.size);
+      deep.skin = f.residents()->address(*skin);
+      put(at.deeps + i * sizeof deep, deep);
+    }
   }
   for (const auto& call : d.calls()) {
     std::byte* by = to + at.values + call.values * sizeof(U);

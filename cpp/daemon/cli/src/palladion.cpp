@@ -301,8 +301,7 @@ Args parse(int argc, char** argv) {
       a.moving_places = value();
       if (!palladion::ir::moving_places_of(a.moving_places))
         throw Usage("--moving-places takes one of " + std::string(palladion::ir::kMovingPlacesNames) + ", got " + a.moving_places);
-    }
-    else if (s == "--edges") {
+    } else if (s == "--edges") {
       a.edges = value();
       if (!palladion::ir::edges_of(a.edges)) throw Usage("--edges takes one of " + std::string(palladion::ir::kEdgesNames) + ", got " + a.edges);
     } else if (s == "--light") {

@@ -27,6 +27,19 @@ pld_test(pld_views_gpu_test SOURCES tests/views_test.cpp
   DEPS pld_package_source pld_ir_build pld_eval_testing pld_coverage2d_frame pld_view3d pld_gpu_testkit pld_loop_engine pld_loop_sinks
   LABELS gpu)
 target_include_directories(pld_views_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+if(APPLE)  # Metal reads its validation switches when the process starts
+  set_tests_properties(pld_views_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
+# Every pipeline of a daemon's registries, made and not drawn with. Where the driver has kept none of them that takes minutes.
+pld_test(pld_source_forms_gpu_test SOURCES tests/forms_gpu_test.cpp
+  DEPS pld_package_source pld_exprnodes pld_coverage2d_node pld_gpu_testkit
+  LABELS gpu)
+set_tests_properties(pld_source_forms_gpu_test PROPERTIES TIMEOUT 1800)
+if(APPLE)
+  set_tests_properties(pld_source_forms_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
 # Frames that share their light with those beside them.
 pld_test(pld_source_neighbours_gpu_test SOURCES tests/neighbours_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_gpu_testkit pld_loop_engine pld_loop_mix pld_loop_sinks pld_loop_neighbours_check_shaders pld_view3d pld_overlay2d pld_coverage2d_node
@@ -98,3 +111,9 @@ foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-fade pld-so
   target_compile_options(${target} PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endforeach()
+# What the frame loop records for scenes that mix the engine's things, on the GPU layer's trace devices (tests/mixes/check.py).
+add_executable(pld-mixes EXCLUDE_FROM_ALL tests/mixes/mixes.cpp)
+target_link_libraries(pld-mixes PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks
+  pld_coverage2d_node pld_view3d pld_gpu_trace pld_daemon_build)
+target_compile_options(pld-mixes PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+set_target_properties(pld-mixes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

@@ -26,6 +26,7 @@
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/takes.h"
+#include "palladion/scene/cutting.h"
 #include "palladion/shaders/pld_traced_shaders.h"
 
 namespace palladion::render::traced {
@@ -470,6 +471,10 @@ std::vector<U> held(const scene::FrameDescription& d) {
       if (!p.run->display && std::ranges::any_of(std::span(w.material.base_color).first(3), [](float k) { return k > 1; })) out.push_back(w.entity);
   return out;
 }
+
+
+// What the shader that follows the paths (traced.slang, met.slang) doesn't look at. A kind of thing, or a word of a thing's look, that is
+// new in the scene's description comes here or into the shader: tests/refusal_test.cpp has them all.
 std::string refusal(const scene::FrameDescription& d) {
   const scene::Scene3& s = *d.scene3;
   const auto some = [&](auto&& of) { return std::ranges::any_of(s.runs, [&](const auto& p) { return std::ranges::any_of(p.run->draws, of); }); };
@@ -478,6 +483,7 @@ std::string refusal(const scene::FrameDescription& d) {
   has(!s.fill.dark(), "a fill light (it has to be described with all the light)");
   has(!s.cards.empty(), "drawings or text on cards in the world");
   has(!s.densities.empty(), "light or mist in the air");
+  has(!s.lines.empty(), "lines or points in space");
   has(!d.world.empty(), "layers in the world");
   has(s.picture.has_value(), "a sky that is a picture");
   has(s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }), "a lamp that stands in a thing beside more than 64 lamps");
@@ -485,6 +491,10 @@ std::string refusal(const scene::FrameDescription& d) {
   has(some([](const scene::Draw3& w) { return w.layers != nullptr; }), "a coat, a sheen or a gloss drawn out one way on a surface");
   has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
   has(some([](const scene::Draw3& w) { return (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) || (w.kind == scene::Draw3::Kind::Shape && shapes::steps_of(*w.shape) > 1); }), "a surface that changes its shape while the shutter is open");
+  has(some([](const scene::Draw3& w) { return w.copied && w.copied->own[4] != eval::kNone; }), "copies that have an opacity of their own");
+  has(some([](const scene::Draw3& w) { return w.vertex_colors && w.translucent; }), "a see-through surface with a colour at each corner");  // whose opacity no ray asks
+  has(some([](const scene::Draw3& w) { return w.material.throws != 1; }), "a glow that lights other things more or less than it shines");
+  has(scene::cutters_slide(d), "a cut that moves through a thing while the shutter is open");  // rays know of one place of it
   has(d.overlay.size() > 1 && steps_of(d).size() > 1, "drawings that move over 3D that moves, while the shutter is open");  // one view stands under all of the overlay's steps
   if (what.empty()) return "";
   std::string all = "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with ";

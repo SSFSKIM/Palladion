@@ -53,11 +53,18 @@ void ask(Asks* a, uint turn, uint slot, uint look, Hit h, float3 from, SeenBy by
     const float size = max(length(n), 1e-30);
     at.normal = n / size;
     const float3 x = by.x * (by.wide / a->view[turn].steps), y = by.y * (by.wide / a->view[turn].steps);
-    const float3 wx = t.shares(besideOn(by.way, at.flatNormal, x)), wy = t.shares(besideOn(by.way, at.flatNormal, y));
+    const float3 besideX = besideOn(by.way, at.flatNormal, x), besideY = besideOn(by.way, at.flatNormal, y);
+    const float3 wx = t.shares(besideX), wy = t.shares(besideY);
     const float3 nx = t.place.normal(t.c.normal(wx)) * side / size, ny = t.place.normal(t.c.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
-    readMesh(at, (ImageHead*)(words + a->heads) + look, t.c, t.place, t.w, wx, wy, reads);
+    ImageHead* of = (ImageHead*)(words + a->heads) + look;
+    readMesh(at, of, t.c, t.place, t.w, wx, wy, reads);
     by.ownX = t.c.point(wx), by.ownY = t.c.point(wy);
+    if (of->bits != 0u)  // a cut face, told in its body's own space, as readMesh has it
+        [ForceUnroll] for (uint r = 0u; r < 3u; ++r) {
+            const float3 row = words3((uint*)of + of->bits + 4u * r);
+            by.ownX[r] = dot(row, besideX), by.ownY[r] = dot(row, besideY);
+        }
     uint* to = words + (a->view[turn].asked + a->view[turn].stride * slot);
     writeMaterialPoint(to, reads, kOfRest | slot, look, at);
     writeSeen(to + materialPointWords(reads), by);

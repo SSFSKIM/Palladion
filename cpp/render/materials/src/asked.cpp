@@ -23,7 +23,7 @@ struct Head {
   U cut[kMostCodes + 2][2] = {};
   U counts[2][kMostCodes + 2] = {};
 };
-static_assert(sizeof(Head) == 1312);
+static_assert(sizeof(Head) == 1344);
 struct GroupsPush {
   Bytes asks, groups;
   U turn, across;
@@ -37,7 +37,7 @@ static_assert(kMostSlabs >= kMostCodes);
 constexpr Bytes even(Bytes v) { return (v + 15) & ~Bytes(15); }
 
 struct Lie {
-  Bytes draws = 0, told = 0, heads = 0, insides = 0, looks = 0, values = 0, runs = 0, given = 0;  // to `given` it is uploaded
+  Bytes draws = 0, told = 0, heads = 0, insides = 0, deeps = 0, looks = 0, values = 0, runs = 0, given = 0;  // to `given` it is uploaded
   Bytes points = 0, answers = 0, lists = 0, own = 0, bytes = 0;
   U stride = 0;  // words of a point
   std::vector<std::array<U, 2>> cut;  // of each shader, and one more
@@ -58,7 +58,7 @@ Lie lie(const FrameData& d, Asked::Room room, Bytes bound_ps, gpu::DeviceClass c
   l.cut.push_back({0, slabs});
   l.draws = sizeof(Head), l.told = l.draws + d.view().source->scene3->draw_count * sizeof(U);
   l.heads = even(l.told + looks * sizeof(U)), l.insides = l.heads + looks * sizeof(view3d::abi::ImageHead);
-  l.looks = even(l.insides + looks * sizeof(Inside)), l.values = l.looks + looks * sizeof(Look);
+  l.deeps = even(l.insides + looks * sizeof(Inside)), l.looks = l.deeps + (d.deep() ? looks * sizeof(Deep) : 0), l.values = l.looks + looks * sizeof(Look);
   l.runs = even(l.values + d.value_words() * sizeof(U)), l.given = l.runs + slabs * sizeof(Run);
   l.points = even(l.given), l.answers = even(l.points + room.slots * l.stride * sizeof(U)), l.lists = l.answers + room.slots * 4 * sizeof(U);
   l.own = even(l.lists + 2 * (codes + 1) * room.slots * sizeof(U)), l.bytes = l.own + room.slots * room.own * sizeof(U);
@@ -87,7 +87,7 @@ Asked::Asked(std::shared_ptr<const package::Package> package, Executable& x, gpu
   x.modules.push_back(view3d::shaders::addresses()), x.pipelines.push_back(view3d::id_step::addresses_pipeline());
   groups_ = add(view3d::shaders::asked_groups(), "csGroups", "materials.asked");
   for (const package::Shader& s : package_->shaders())
-    pipeline_.push_back(s.point == S::ShaderPoint::SurfaceMaterial ? std::int64_t(add(s.module, s.module->entries[0].name, "materials.asked." + s.name)) : -1);
+    pipeline_.push_back(s.point == S::ShaderPoint::SurfaceMaterial || s.point == S::ShaderPoint::Matter ? std::int64_t(add(s.module, s.module->entries[0].name, "materials.asked." + s.name)) : -1);
 }
 
 std::vector<SlotTemplate> Asked::slots() {
@@ -116,7 +116,7 @@ void Asked::sizes(const SizeContext& c, Room room, Sizes& s) const {
   Bytes operations = 0, reads = 0, most_operations = 0, most_reads = 0;
   for (U k = 0; k < d.codes().size(); ++k) {
     const Bytes slab = std::min<Bytes>(room.slots, kRunPoints << l.cut[k][0]), slabs = l.cut[k + 1][1] - l.cut[k][1], most = (Bytes(1) << 56) / slab / slabs;
-    const Bytes o = std::min<Bytes>(row_of(d, k).operations() + kPointOperations, most) * slab, t = std::min<Bytes>(row_of(d, k).texture_reads(), most) * slab;
+    const Bytes o = std::min<Bytes>(point_operations(d, k), most) * slab, t = std::min<Bytes>(row_of(d, k).texture_reads(), most) * slab;
     operations += o * slabs, reads += t * slabs, most_operations = std::max(most_operations, o), most_reads = std::max(most_reads, t);
   }
   s.counts.insert(s.counts.end(), {{"asked slabs", l.slabs(), 1}, {"asked operations", operations, most_operations}, {"asked reads", reads, most_reads}, {"asked bound", c.dispatch_bound_ps, std::nullopt}});
@@ -137,12 +137,14 @@ void Asked::put(const CpuContext& c, Room room, U step) const {
   for (U turn = 0; turn < 2; ++turn) {
     View& v = h.view[turn] = view_of(d, camera);
     v.through = kAsked, v.steps = kFiner, v.asked = words(l.points), v.stride = l.stride, v.room = h.slots;
+    v.heads = words(l.heads - l.draws), v.copies = U(d.looks().size());
+    v.deeps = d.deep() ? words(l.deeps - offsetof(Head, view) - turn * sizeof(View)) : 0;
     v.lists = words(l.lists) + turn * (h.codes + 1) * h.slots;
     v.listed = words(offsetof(Head, counts) + turn * sizeof h.counts[0] - offsetof(Head, view) - turn * sizeof(View));
   }
   for (std::size_t k = 0; k < l.cut.size(); ++k) h.cut[k][0] = l.cut[k][0], h.cut[k][1] = l.cut[k][1];
   std::memcpy(to.data(), &h, sizeof h);
-  put_looks(d, step, {.draws = l.draws, .codes = l.told, .lamps = 0, .heads = l.heads, .insides = l.insides, .looks = l.looks, .values = l.values}, to.data());
+  put_looks(d, step, {.draws = l.draws, .codes = l.told, .lamps = 0, .heads = l.heads, .insides = l.insides, .deeps = l.deeps, .looks = l.looks, .values = l.values}, to.data());
   for (std::size_t i = 0; i < d.looks().size(); ++i) {
     const U code = d.calls()[d.looks()[i].call].code, told = code | row_of(d, code).reads() << 16;
     std::memcpy(to.data() + l.told + i * sizeof told, &told, sizeof told);
@@ -207,7 +209,7 @@ void Asked::record_answers(RecordContext& c, Room room, U turn) const {
   const Lie l = lie(d, room, bound_of(c.sizes), cls_);
   const Bytes work = e->address(c.uses[0][0]), groups = e->address(c.uses[1][0]);
   FoundPush push{};
-  push.points = work, push.looks = work + l.looks, push.view = work + offsetof(Head, view) + turn * sizeof(View), push.rest = work + l.answers;
+  push.points = work, push.draws = work + l.draws, push.looks = work + l.looks, push.view = work + offsetof(Head, view) + turn * sizeof(View), push.rest = work + l.answers;
   for (Bytes slab = c.chunk.begin; slab < c.chunk.end; ++slab) {
     const U code = U(std::ranges::upper_bound(l.cut, U(slab), {}, [](const auto& k) { return k[1]; }) - l.cut.begin()) - 1;
     const package::Shader& shader = d.shaders().package().shaders()[d.codes()[code]];

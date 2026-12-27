@@ -186,7 +186,19 @@ StillTimes StillFinder::find_layer(std::span<const std::uint32_t> nodes, std::ui
   return found(nodes);
 }
 
+StillTimes StillFinder::find_card(std::span<const std::uint32_t> nodes, std::uint32_t card) {
+  space_ = card, scaled_ = eval::kWorldFrame, alone_ = false;
+  gather(nodes);
+  add_group(card);
+  return joined();
+}
+
 StillTimes StillFinder::found(std::span<const std::uint32_t> nodes) {
+  gather(nodes);
+  return joined();
+}
+
+void StillFinder::gather(std::span<const std::uint32_t> nodes) {
   out_.clear();
   if (!v_.presence_) {
     changes_of(nodes, nullptr);
@@ -197,7 +209,6 @@ StillTimes StillFinder::found(std::span<const std::uint32_t> nodes) {
     for (const auto& [frames, some] : together)
       if (!frames.empty()) changes_of(some, &frames);
   }
-  return joined();
 }
 
 StillTimes StillFinder::size(std::uint32_t node) {
@@ -211,14 +222,19 @@ StillTimes StillFinder::size(std::uint32_t node) {
 }
 
 StillTimes StillFinder::find_group(std::uint32_t node) {
+  out_.clear();
+  add_group(node);
+  return joined();
+}
+
+void StillFinder::add_group(std::uint32_t node) {
   ++search_;
   found_.clear();
   space_ = scaled_ = eval::kWorldFrame, alone_ = false;
   take_properties(node, std::span<const P>({P::LayerOpacity}));
   for (std::int32_t m = e_.nodes[node].mask; m >= 0; m = e_.nodes[std::size_t(m)].parent) take_properties(std::uint32_t(m), std::span<const P>({P::Visible}));
   walk();
-  out_ = found_.scene;
-  return joined();
+  out_.insert(out_.end(), found_.scene.begin(), found_.scene.end());
 }
 
 StillTimes StillFinder::size_of_layer(std::uint32_t layer) {
@@ -256,7 +272,7 @@ std::vector<StillTimes> card_times(const OpenedScene::Impl& o) {
     if (e.nodes[n].card >= 0 && e.nodes[n].draws_2d()) shows[std::uint32_t(e.nodes[n].card)].push_back(n);
   StillFinder finder(e, *o.varies);
   out.reserve(o.card_roots.size());
-  for (const std::uint32_t root : o.card_roots) out.push_back(finder.find(shows[root], root));
+  for (const std::uint32_t root : o.card_roots) out.push_back(finder.find_card(shows[root], root));
   return out;
 }
 

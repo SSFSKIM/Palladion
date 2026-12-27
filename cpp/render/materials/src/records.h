@@ -22,21 +22,33 @@ struct View {
   float scene[3];
   U asked = 0;
   U heads = 0, copies = 0, through = 0, none = 0;
-  U lists = 0, room = 0, listed = 0, stride = 0;
+  U lists = 0, room = 0, listed = 0, deeps = 0;
+  U stride = 0, pad[3]{};
 };
-static_assert(sizeof(View) == 112);
+static_assert(sizeof(View) == 128);
 struct Look {
   float own[3][4]{};  // its last column the surface's own colour
-  U values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each
-  U cut = 0;                               // kCut, kInsideGiven
+  U values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each; of a
+                                        // Matter's face its metal and its roughness, sixteen each
+  U cut = 0;                            // kCut, kInsideGiven, kInsideLit
 };
 static_assert(sizeof(Look) == 64);
 struct Run {
   U first, count;
 };
-struct Inside {  // rows: from a place in the view's space to the one in the space of the body that a cut face belongs to
-  float own[3][4];
+struct Inside {  // of a cut face; found_point.slang's
+  float own[3][4];     // rows: from a place in the view's space to the one in the space of the body that it belongs to
+  float light[4] = {};  // what the body is said to send inside
 };
+// skin_depth.slang's SkinOf, of a draw's look.
+struct Deep {
+  float rest[3][4]{};  // from the body's own space to the one that its skin is in, in metres
+  float size[3]{};     // what both are multiplied by, along the axes there
+  U pad = 0;
+  Bytes skin = 0;      // where it lies; 0: the look asks nothing, or is a skin itself
+  Bytes pad2 = 0;
+};
+static_assert(sizeof(Deep) == 80);
 struct Slab {
   U x = 64, y = 0, z = 1, runs = 0;
 };
@@ -49,6 +61,7 @@ struct FoundPush {
 };
 static_assert(sizeof(FoundPush) <= gpu::kPushBytes);
 constexpr U kRunPoints = 64, kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8, kPainted = 1u << 31, kLampsFrom = 8;
+using eval::kReadsDepth;
 constexpr U kPacked = 1u << 30;  // of a Run's count
 /// The words of a point as writeMaterialPoint writes it.
 constexpr U written_words(U reads) { return 13 + (reads & kReadsUv ? 5 : 0) + (reads & kReadsUv2 ? 4 : 0) + (reads & kReadsColor ? 2 : 0) + (reads & kReadsValue ? 1 : 0); }
@@ -58,13 +71,14 @@ const FrameData& data_of(const void* frame);
 const S::BakedShader& row_of(const FrameData&, U code);
 /// What a point takes, as cpp/render/package's cost has it, finding it and storing what comes of it with it: some hundreds of operations. And why one is too much.
 constexpr Bytes kPointOperations = 500;
+Bytes point_operations(const FrameData&, U code);
 Bytes point_ps(const FrameData&, U code, gpu::DeviceClass);
 std::string too_dear(const FrameData&, U code);
 
 /// Where a frame's looks lie, in bytes from `to`: for each draw 1 + its look; for each look whose code it wears, the lamps that it names (0: not
-/// asked for), its ImageHead, of a cut face its Inside, and its Look; and the calls' values, not behind 4 GB of the looks.
+/// asked for), its ImageHead, of a cut face its Inside, a Deep where the frame has one that asks, and its Look; and the calls' values, not behind 4 GB of the looks.
 struct LooksAt {
-  Bytes draws, codes, lamps, heads, insides, looks, values;
+  Bytes draws, codes, lamps, heads, insides, deeps, looks, values;
 };
 /// Of the shutter's step `k`.
 void put_looks(const FrameData&, U k, const LooksAt& at, std::byte* to);

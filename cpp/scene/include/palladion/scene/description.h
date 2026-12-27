@@ -210,6 +210,21 @@ struct RestNet {
   std::vector<std::uint32_t> triangles;
   Hash hash;
 };
+struct Draw2;
+/// A drawing on a plane seen at an angle, whose draws are laid out anew for each picture (coverage2d plane_draw.h): the
+/// draw as it is there, and a frame at rest that all of its paint is laid out in, `width` by `height` pixels large, y down.
+/// `frame` takes the drawing to that frame; `back` a place of the picture to it, (x, y, 1) times three rows, of which the
+/// third is what the first two are divided by: nowhere counted as less than `least`. `fine`: the most of the frame's pixels
+/// that the shorter side of one of the picture's spans. `covers`: the most of them that one in which the draw shows covers.
+/// `shown`: what of the picture the draw shows in: x0, y0, x1, y1.
+struct OnPlane {
+  std::shared_ptr<const Draw2> of;
+  Affine2d frame{1, 0, 0, 1, 0, 0};
+  std::array<double, 9> back{};
+  double least = 0, fine = 1, covers = 1;
+  int width = 0, height = 0;
+  std::array<double, 4> shown{};
+};
 /// A net with its corners' places now. `place` takes these to the draw's geometry, whose transform follows. `hash` is
 /// over all of it (rest.h makes one).
 struct Rest {
@@ -217,6 +232,7 @@ struct Rest {
   std::vector<Vec2> corners;
   Affine2d place{1, 0, 0, 1, 0, 0};
   Hash hash;
+  std::shared_ptr<const OnPlane> plane;  // then it is this, and none of the above but the hash
 };
 
 /// A set of a field: how far each place is from a border, and how wide the edge is there, as channels of a picture of
@@ -622,8 +638,9 @@ struct Draw3 {
   std::optional<ValueColor> color_by;
   std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
   float cut = 0;                 // of a Cut's
-  /// The shader that gives its look at every point (ShaderPoint::SurfaceMaterial or PaintedSurface): then `material` is its
-  /// base colour alone, and of a painted one the metal and the roughness of its highlight. No FrameSnapshot holds one.
+  /// The shader that gives its look at every point (ShaderPoint::SurfaceMaterial, PaintedSurface or Matter): then `material` is its
+  /// base colour alone, of a painted one the metal and the roughness of its highlight too, and of a Matter its own. No FrameSnapshot
+  /// holds one.
   std::shared_ptr<const ShaderCall> shader;
   std::shared_ptr<const Copied> copied;  // null: drawn once. No FrameSnapshot holds one
   std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
@@ -643,10 +660,25 @@ struct Draw3 {
   bool body = false;
   std::uint32_t joint = 0;
   std::optional<Vec3> cut_color;
+  /// Of a body that says what it is made of inside, and is cut: the shader of point Matter that gives its cut faces their colour by
+  /// place, `cut_color` where that says none, and the light that they send, linear, else what the skin does. No FrameSnapshot holds one.
+  std::shared_ptr<const ShaderCall> cut_shader{};
+  std::optional<Vec3> cut_light{};
+  /// Of a draw that is cut and bounds a body: how its own space lies in that of the body at rest, in metres (Surface.at_rest, three rows
+  /// of four), and what multiplies that along the body's axes (RestSize); absent where the two are one. No FrameSnapshot holds it.
+  struct InBody {
+    std::array<double, 12> place{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    Vec3 size{1, 1, 1};
+    bool operator==(const InBody&) const = default;
+  };
+  std::optional<InBody> in_body{};
   std::vector<CutterPlace> exact{};  // `model` as Cutter::exact is; of a draw that is cut alone
-  /// Of a cut face that wears its body's `shader`, which it does unless `cut_color` states a colour that the shader's code
-  /// doesn't look at: the body's draw in the scene, in whose own space the shader is told its places. No FrameSnapshot holds one.
+  /// Of a cut face that wears its body's `cut_shader`, or else its `shader`, which it does unless `cut_color` states a colour that
+  /// the shader's code doesn't look at: the body's draw in the scene, in whose own space the shader is told its places. No FrameSnapshot holds one.
   std::optional<std::uint32_t> inside_of;
+  /// And where that shader looks at how deep a place lies: the body's skin at rest, before `size`, as render/cuts makes it and
+  /// brings it with the frame (eval::BodyDepth::words); zero for none. No FrameSnapshot holds one.
+  Hash skin{};
   /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
   bool fleeting = false;
   std::uint32_t entity = 0;
@@ -698,7 +730,7 @@ struct Run3 {
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
   bool layers = false;       // a layer over it, or a gloss drawn out (SurfaceLayers),
   bool cut = false;          // or names a cutter,
-  bool shaded = false;       // or a shader's material
+  bool shaded = false;       // or a shader's material, or a body whose cut faces have one
   bool copied = false;       // is drawn for the rows of a table
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
@@ -732,7 +764,8 @@ struct DrawGroup {
   bool operator==(const DrawGroup&) const = default;
 };
 
-/// What a card shows: its 2D draws in paint order, their groups, which a layer's alone has, and their hash.
+/// What a card shows: its 2D draws in paint order, their groups, and their hash. It is a sheet of its own: what blends there blends
+/// with what lies below it on the sheet.
 struct CardContent {
   std::vector<Draw2> draws;
   std::vector<DrawGroup> groups;
@@ -1137,6 +1170,7 @@ struct ShaderCall {
   std::vector<std::uint32_t> lamps;  // of a PaintedSurface: Lamp::named of those it names, in its order; one may give no light now
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
   bool uses_base = false;    // of a surface's: whether its code looks at the surface's own colour; follows from `program`. In no hash
+  bool reads_depth = false;  // of a Matter: whether its code looks at how deep a place lies; likewise
   bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;
 };
@@ -1298,7 +1332,7 @@ class DescriptionBuilder {
             std::uint32_t entity = 0, bool still = false);
   void density(Density d);
   void lines(Lines l);
-  /// The same with what else a card has given in `card`; a layer's content may have groups.
+  /// The same with what else a card has given in `card`.
   void card(Card card, std::vector<Draw2> content, std::vector<DrawGroup> groups = {});
   /// The next layer in the world, from the back, with a content made before (one may stand in many frames).
   void world_layer(SeenLayer l);

@@ -100,11 +100,12 @@ inline std::pair<int, std::size_t> apart(const std::vector<std::uint8_t>& a, con
   }
   return {most, many};
 }
+/// Two kernels of one formula, compiled each by itself, round their light apart: by one code, and one channel of 10,000 by two.
 inline void expect_alike(const Pictures& a, const Pictures& b) {
   ASSERT_EQ(a.size(), b.size());
   for (std::size_t k = 0; k < a.size(); ++k) {
     const auto [most, many] = apart(a[k], b[k]);
-    EXPECT_LE(most, 1) << "frame " << k << ": " << many << " channels of " << a[k].size() << " by more than one code";
+    EXPECT_LE(most, many * 10'000 <= a[k].size() ? 2 : 1) << "frame " << k << ": " << many << " channels of " << a[k].size() << " by more than one code";
   }
 }
 

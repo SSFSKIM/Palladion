@@ -73,8 +73,7 @@ std::uint64_t tape_operations(const std::vector<std::uint32_t>& words) {
   return std::max<std::uint64_t>(1, tape_run(words, 1, words[0] + 1, 0));
 }
 
-std::shared_ptr<const Package> Package::open(
-    const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resources, std::vector<SurfaceKey> keys) {
+std::shared_ptr<const Package> Package::open(const ir::ResourceFn& resources, std::vector<SurfaceKey> keys) {
   auto p = std::make_shared<Package>();
   std::map<ir::Hash, std::shared_ptr<const eval::Graph>> graphs;
   std::map<ir::Hash, std::uint32_t> structures;
@@ -89,7 +88,7 @@ std::shared_ptr<const Package> Package::open(
       const std::span<const std::uint8_t> bytes = resources ? resources(s.key.kernel) : std::span<const std::uint8_t>();
       std::shared_ptr<const eval::Graph> graph;
       if (!bytes.empty()) {
-        if (auto read = eval::kernel_graph(bytes, resources, tables)) graph = std::make_shared<const eval::Graph>(std::move(*read));
+        if (auto read = eval::kernel_graph(bytes, resources.bytes(), tables)) graph = std::make_shared<const eval::Graph>(std::move(*read));
       }
       g = graphs.emplace(s.key.kernel, graph).first;
     }

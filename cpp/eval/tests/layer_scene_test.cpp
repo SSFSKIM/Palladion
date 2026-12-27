@@ -716,5 +716,53 @@ TEST(LayerPlanes, ReadsFollowThePlane) {
   }
 }
 
+/// A form that something in another layer lights, and shades, has it where a PlaceIn read says it is, on planes that turn and
+/// that lie on one another. In scenes of their own, since a read would make the light wait for what it itself doesn't ask for.
+TEST(LayerPlanes, WhatLightsAndShadesFollowsThePlanes) {
+  const auto turn = [](double angle) { return constant({std::sin(angle / 2), 0, 0, std::cos(angle / 2)}); };
+  const auto fill = [&](World& w, bool asked) {
+    Package& s = w.s;
+    const auto card = w.layer(14), cover = s.group(w.view);
+    std::array<std::uint32_t, 2> out{};
+    const std::array<double, 3> at{2, 1, 0.5};
+    for (const int k : {0, 1}) {
+      const auto from = k ? card : cover, user = w.at(k ? cover : card, {1, 0.5, 0}), there = w.at(from, at);
+      if (asked) {
+        out[std::size_t(k)] = w.holder(there, C::PlaceIn, user);
+        continue;
+      }
+      const auto n = out[std::size_t(k)] = lit(w, user, s.form_lamp(at, from));
+      const E zero = s.b.constant(0), large = s.b.constant(100);  // so that it comes near
+      s.cast(s.pkg->composition->nodes[n]->kind.AsPath2D()->fill_paint->node, there, s.form({zero.id, zero.id, zero.id, large.id}, {S::FormPieceT{}}));
+    }
+    const auto floor = w.layer(10);  // stated last, after all that waits for how it stands
+    auto& nodes = s.pkg->composition->nodes;
+    w.entry(cover), s.base(cover, P::WorldChoice, constant({1}));
+    nodes[floor]->world[0]->plane = nodes[cover]->world[0]->plane = S::LayerPlane::InPlan;
+    nodes[floor]->world[0]->anchor = std::make_unique<S::Vec2>(0, -3);
+    nodes[cover]->world[0]->on = floor, nodes[cover]->world[0]->on_as = S::OnLayer::Lies;
+    s.base(floor, P::PlaneTurn, turn(-1.4));
+    s.tween(floor, P::PlaneTurn, w.after(4, 12), turn(-1.4), turn(-0.8));
+    return out;
+  };
+  World asks, lights;
+  const auto places = fill(asks, true), parts = fill(lights, false);
+  const Shown said(asks), shown(lights);
+  ASSERT_TRUE(said.e && shown.e);
+  for (const int f : {18, 9, 0}) {
+    const auto sc = shown.e->evaluate(shown.e->grid().frame_start(f));
+    for (const std::size_t k : {0, 1}) {
+      const auto want = said.place(places[k], f);
+      const auto& paints = sc.nodes[parts[k]].paints;
+      ASSERT_TRUE(paints && paints->fill && paints->fill->form) << k << " at " << f;
+      const auto& form = *paints->fill->form;
+      ASSERT_TRUE(form.lights.size() == 1 && form.casters.size() == 1) << k << " at " << f << ": " << form.lights.size() << " lights, " << form.casters.size() << " shades";
+      near(form.lights[0].lamp, want, "its lamp " + std::to_string(k) + " at " + std::to_string(f));
+      const auto& by = form.casters[0];
+      near({by.place[4], by.place[5], by.rise}, want, "what shades it " + std::to_string(k) + " at " + std::to_string(f));
+    }
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

@@ -546,7 +546,9 @@ def _own_now(state, m) -> Own | None:
     if lost is not None and (lost.reads is None or lost.fields and lost.fields.keys() & set(PLACING)):
         return None
     shape = state.state(x)
-    at = place(shape._carriers()[0] if drawn is not None and drawn.whole else shape)
+    if not (of := shape._carriers() if drawn is not None and drawn.whole else [shape]):  # it became an empty group
+        return None
+    at = place(of[0])
     if is_live(*(v for p in PLACING for v in at[p])):
         return None
     (S, b), own = _affine(at), drawn and drawn.own[id(m.node)]

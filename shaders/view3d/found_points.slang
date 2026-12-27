@@ -21,6 +21,7 @@ public struct FoundPoint {
     public uint target;       // materialTarget, or kOfRest and a place
     public uint look;
     public SeenBy by;
+    public float3 light;      // of a cut face, that its body is said to send inside: on top of a surface's own, and in place of what a Matter leaves unsaid
 };
 // Point `i` of a run. `shaded`: the frame's Shaded; `points`: the pool of what the runs list; `draws`: for each draw 1 + its look;
 // `rest`, `k`, `s` and `more`: the view's Surfaces; `moved`: where its hits were moved to, or null (moved_place.slang).
@@ -33,6 +34,8 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
     if (view->through == kAsked) {
         uint* from = points + (view->asked + view->stride * points[view->lists + view->room * (run.count & ~kPacked) + kRunPoints * run.first + i]);
         o.at = storedPoint(from, reads), o.target = from[0], o.look = from[1] & 0x7fffffffu, o.by = readSeen(from + materialPointWords(reads));
+        ImageHead* its = (ImageHead*)(draws + view->heads) + o.look;
+        o.light = its->bits != 0u ? words3((uint*)its + its->bits + 12) : 0.0;
         return o;
     }
     if (view->through != 0u) {
@@ -61,7 +64,9 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
     const float2 at = float2(p) + on.place;
     const float3 aside = view->across * at.x + view->down * at.y;
     const float3 position = view->origin + view->ahead * on.depth + aside * (view->perspective != 0.0 ? on.depth : 1.0);
-    o.at = heldPoint(pointOf(v, chunk, (ImageHead*)(draws + view->heads) + look, on, position, p, reads, view->through != 0u ? 0u : movedWord(moved, uint2(v->step[0].size.xy), on, p)), reads, view->none);
+    ImageHead* of = (ImageHead*)(draws + view->heads) + look;
+    o.light = of->bits != 0u ? words3((uint*)of + of->bits + 12) : 0.0;
+    o.at = heldPoint(pointOf(v, chunk, of, on, position, p, reads, view->through != 0u ? 0u : movedWord(moved, uint2(v->step[0].size.xy), on, p)), reads, view->none);
     if (view->through != 0u) o.at.flatNormal = on.flat;  // which writeThrough has held already
     return o;
 }
