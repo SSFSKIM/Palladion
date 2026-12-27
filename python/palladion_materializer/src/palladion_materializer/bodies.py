@@ -279,8 +279,9 @@ def scaled(card: Mapping[str, Any], by: float) -> dict[str, Any]:
     for table in ("own", "face"):
         if table in out:
             out[table] = {n: [line(x) for x in rows] for n, rows in out[table].items()}
-    if "breath" in out:
-        out["breath"] = [line(x) for x in out["breath"]]
+    for lines in ("breath", "always"):
+        if lines in out:
+            out[lines] = [line(x) for x in out[lines]]
     if flies := out.get("goes", {}).get("flies"):  # as fast as one of that size
         slower = math.sqrt(by)
         out["goes"] = {"flies": {**flies, "pace": _short(flies["pace"] * slower, 3), "beats": {w: {**b, "seconds": _short(b["seconds"] * slower, 3)} for w, b in flies["beats"].items()}}}

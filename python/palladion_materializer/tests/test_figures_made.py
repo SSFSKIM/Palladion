@@ -442,7 +442,7 @@ def test_wings_that_were_drawn_half_open_lie_on_the_body_and_open_to_their_span(
     b = held_out(body)
     c, s = np.cos(np.radians(turned)), np.sin(np.radians(turned))
     b.moved(lambda p: (c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]))
-    done = run(tmp_path, rig(body, seed, stray=False, of=b, root=root), body, extent=list(WINGED[body]), wings=2, parameters={"wings": 2, "faced": True, "level": "none", "turned": str(turned)})
+    done = run(tmp_path, rig(body, seed, stray=False, of=b, root=root), body, extent=list(WINGED[body]), wings=2, parameters={"wings": 2, "faced": True, "level": "rest", "turned": str(turned)})
     path, card = tmp_path / "out" / done["main"], tomllib.loads((tmp_path / "out" / "card.toml").read_text())
     at = places(path)
     assert {f"{s} wing {k}" for s in ("left", "right") for k in range(1, 6)} <= set(at) and at["left wing 5"][0] > at["left wing 2"][0] > 0
@@ -459,6 +459,19 @@ def test_wings_that_were_drawn_half_open_lie_on_the_body_and_open_to_their_span(
     up, down = (posed(path, card, {"wings open": 1, "flaps": v})[0][wing > 0.9][:, 2] for v in (1, -1))
     assert up.max() > points[wing > 0.9][:, 2].max() + 0.1 * span and down.min() < points[wing > 0.9][:, 2].min() - 0.1 * span
     assert set(card["goes"]["flies"]) == {"opens", "with", "beats", "pace"} and card["places"]["left wing's tip"][1] == pytest.approx(span / 2, rel=0.25)
+
+
+def test_what_has_wings_stands_on_its_feet_and_not_on_a_wing_too():
+    from palladion_materializer.recipes import stand
+
+    def box(low, high):
+        p = np.array([[(low, high)[k >> a & 1][a] for a in range(3)] for k in range(8)], float)
+        return p, np.array([(0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 4), (1, 5, 4), (2, 6, 3), (3, 6, 7), (0, 4, 2), (2, 4, 6), (1, 3, 5), (3, 7, 5)])
+
+    parts = [box((-.1, 0, -.1), (.1, .05, .1)), box((-.15, .5, -.2), (.15, 1, .2)), box((-.02, .3, .9), (.02, .35, 1)), box((-.02, .8, .2), (.02, .84, .95))]
+    points, faces = np.concatenate([p for p, _ in parts]), np.concatenate([f + 8 * k for k, (_, f) in enumerate(parts)])
+    lean = lambda back: np.degrees(np.arccos(back[1, 1]))  # noqa: E731
+    assert lean(stand.at_rest(points, faces)) > 10 and lean(stand.on_feet(points, faces)) < 0.1
 
 
 def test_wings_on_a_body_that_has_none_are_refused(tmp_path):

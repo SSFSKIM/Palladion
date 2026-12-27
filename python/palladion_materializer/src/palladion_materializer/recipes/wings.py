@@ -235,7 +235,7 @@ def folded(its: Named, points: np.ndarray) -> dict[str, float]:
                 off = sign * (pose[:, 0] + root[0]) - has
                 ok = np.isfinite(off)
                 if ok.sum() >= 20:
-                    cost = float(np.mean(np.where(off[ok] < 0, -1.6 * off[ok], off[ok]))) / long + 0.15 * float(1 - ok.mean()) + 0.05 * abs(yaw)
+                    cost = float(np.mean(np.where(off[ok] < 0, -0.8 * off[ok], off[ok]))) / long + 0.15 * float(1 - ok.mean()) + 0.05 * abs(yaw)
                     found = min(found, (cost, roll, yaw))
         best.append((*found[1:], squeeze, short, sweep))
     return dict(zip(("slope", "roll", "yaw", "squeeze", "short", "sweep"), map(float, (np.arctan2(-axis[1], axis[0]), *np.mean(best, 0)))))

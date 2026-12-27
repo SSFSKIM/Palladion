@@ -37,9 +37,9 @@ def spread(points: np.ndarray, faces: np.ndarray, count: int) -> np.ndarray:
     return points[f[:, 0]] * (1 - u - v) + points[f[:, 1]] * u + points[f[:, 2]] * v
 
 
-def at_rest(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
+def at_rest(points: np.ndarray, faces: np.ndarray, below: float = np.inf) -> np.ndarray:
     """The turn that lays flat what it would come to rest on: of the planes that touch it from below with its middle above them,
-    the one with the widest foot, within ``LEAN`` of level."""
+    the one with the widest foot, within ``LEAN`` of level. Nothing touches it that is higher than ``below``, of its height."""
     from scipy.spatial import ConvexHull, QhullError
 
     try:
@@ -53,6 +53,8 @@ def at_rest(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
             continue
         tried.append(n)
         on = corners[corners @ n + d > -0.012 * size]
+        if np.ptp([points[:, 1].min(), *on[:, 1]]) > below * size:
+            continue
         x = np.cross(n, (0, 0, 1.0))
         x /= np.linalg.norm(x)
         z = np.cross(n, x)
@@ -64,6 +66,11 @@ def at_rest(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
         if inside < 0.02 * size and foot.volume > best * (1 + 1e-9):
             best, turn = foot.volume, _onto_up(-n)
     return turn
+
+
+def on_feet(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """The same for what stands on its feet and has something held out that it could also lean on, a wing or its tail."""
+    return at_rest(points, faces, 0.15)
 
 
 def thinnest(points: np.ndarray, faces: np.ndarray) -> np.ndarray:

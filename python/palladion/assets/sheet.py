@@ -134,8 +134,8 @@ def _figure(scene, it, body: str) -> None:
         if winged := "wings open" in known.get("its own words", ()):  # shut and near, open, and at both ends of a stroke
             high, wide = float(high[2]) - ground, dict(look_at=(x, y, middle[2] + .15 * size), distance=3.6 * size, fov=20 * D)
             cell(dict(look_at=(x, y, ground + .55 * high), fov=20 * D, distance=2.9 * high, elevation=10 * D), -20)
-            cell(wide | dict(elevation=20 * D), -70, {"wings open": 1})
-            cell(wide | dict(elevation=-8 * D), -130, {"flaps": .9, "in flight": 1})
+            cell(wide | dict(elevation=40 * D), -70, {"wings open": 1})
+            cell(wide | dict(elevation=3 * D), -130, {"flaps": .9, "in flight": 1})
             cell(wide | dict(elevation=35 * D), 50, {"flaps": -.8, "wings bent": -.4}, {"wings open": 0, "flaps": 0, "wings bent": 0, "in flight": 0})
         else:
             cell(whole, -40, {"head": {"turn": -.4, "nod": -.4}}, {"head": {"turn": 0, "nod": 0}})

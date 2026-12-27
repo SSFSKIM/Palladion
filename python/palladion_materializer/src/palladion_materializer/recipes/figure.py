@@ -88,6 +88,8 @@ def make(job: Job) -> dict:
 
 def _stood(g: Glb, form: Mapping[str, Any], ask: Mapping[str, Any], body: str, has: int) -> dict[str, str]:
     """``thing.placed``, but which way it looks its bones say, where they can: a head that is turned makes a mesh alike on no side."""
+    if has and ask["level"] == "rest":
+        ask = {**ask, "level": "feet"}
     if not ask["faced"]:
         return thing.placed(g, form, ask)
     said = [thing.placed(g, form, {**ask, "faced": False, "turned": "0"}).get("stood")]
