@@ -15,9 +15,11 @@ Under the land lock (<git common dir>/palladion-land.lock, which every writer to
      that commit's ci/hosts.toml; `--owe HOST` excuses one host's context, and
      the debt is printed and written on the pull request;
   4. requires the head to contain every commit of `origin/main` that touches
-     anything outside `docs/` and the root's `CLAUDE.md`, which no build, test or
-     job reads (gate.DOCUMENTS), so two candidates tested on one tip never both land untested
-     against each other (the second merges `main` and passes again);
+     anything outside `docs/` and the root's `CLAUDE.md` (areas.DOCUMENTS), so two
+     candidates tested on one tip never both land untested against each other (the
+     second merges `main` and passes again). No build reads those documents, and few
+     tests do (the guide's examples; ci/areas.toml [reads] names them): a change to
+     one on `main` meets them at the next head's `unit`;
   5. merges with a merge commit pinned to that head (`gh pr merge --merge
      --match-head-commit`), never squash or rebase, then fast-forwards local `main`.
 
@@ -36,6 +38,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import areas  # noqa: E402
 import gate  # noqa: E402  (load_config, required_contexts)
 
 
@@ -183,7 +186,7 @@ def land(a) -> int:
     # so a revert or a move into docs/ cannot hide a change to code.
     moved = sorted({p for p in git("log", "--diff-merges=first-parent", "--format=", "--name-only", "--no-renames",
                                    f"{head}..origin/main", cwd=main_co).splitlines()
-                    if p and not gate.is_document(p)})
+                    if p and not areas.is_document(p)})
     if moved:
         raise Refused(f"origin/main has changes outside docs/ that {head[:12]} lacks ({', '.join(moved[:5])}"
                       f"{' ...' if len(moved) > 5 else ''}): merge main into the branch, push, and pass premerge again")

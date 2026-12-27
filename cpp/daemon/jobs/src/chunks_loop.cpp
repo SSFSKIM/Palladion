@@ -613,6 +613,7 @@ class LoopChunks final : public ChunkPath {
       }
       loop::EngineJob job = job_of(by, s.film, s.positions, s.through);
       job.spec.window = by_.window();
+      job.spec.begun = by_.begun();
       job.spec.streams[0].open = true;
       s.id = run.add(std::move(job));
     };
