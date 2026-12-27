@@ -108,11 +108,11 @@ LoopGpu& loop_gpu() {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = kept_pipelines();
-  // A preview's set is 1.4 GB on an L4, a master's more and the 2D functions' and packages' own come to it: a limit that one build's
-  // sets don't fit under has each new daemon compile for minutes what the last one threw out. Two builds share most of theirs.
+  // A build's sets for previews and masters are 70 MB on an L4, and two builds share most of theirs.
   if (!o.pipelineCache.empty())
-    if (const std::size_t went = let_go_of_old(o.pipelineCache, std::uintmax_t(8) << 30))
-      std::fprintf(stderr, "palladiond: %zu kept pipelines longest not used were let go: %s had more than 8 GB\n", went, o.pipelineCache.c_str());
+    if (const std::size_t went = let_go_of_old(o.pipelineCache, std::uintmax_t(2) << 30, 24h * 14))
+      std::fprintf(stderr, "palladiond: %zu kept pipelines were let go: not used for two weeks, or longest not used where %s had more than 2 GB\n", went,
+                   o.pipelineCache.c_str());
   o.rays = true;  // where it has them
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
@@ -255,13 +255,19 @@ std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, c
   for (const auto& [_, drawing] : g.drawings)
     for (const auto& [__, other] : drawing.pipelines) base = other.get();
   const std::uint64_t before = g.device->errorCount();
+  const gpu::Device::PipelineCounts first = g.device->pipelineCounts();
   auto set = source::begin_pipelines(*by.plain, preset, *g.device, base, 0, [&g] { return g.presence.idle(); });
   when_made(
       g, *set, before,
-      [&g, size = set->size(), made = set->created(), overlay = std::string(preset.group("engine.overlay2d")),
+      [&g, first, size = set->size(), made = set->created(), overlay = std::string(preset.group("engine.overlay2d")),
        formulas = schema::EnumNameExprEvaluator(preset.table.settings->expr_evaluator)](double seconds) {
-        std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s\n",
-                     size, seconds, made, overlay.c_str(), formulas);
+        // The counts are the device's, so what other sets made meanwhile is in them too.
+        const gpu::Device::PipelineCounts now = g.device->pipelineCounts();
+        std::fprintf(stderr,
+                     "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s; the device compiled "
+                     "%llu meanwhile and took %llu from the store\n",
+                     size, seconds, made, overlay.c_str(), formulas, (unsigned long long)(now.compiled - first.compiled),
+                     (unsigned long long)(now.kept - first.kept));
       });
   return by.pipelines[groups] = std::move(set);
 }

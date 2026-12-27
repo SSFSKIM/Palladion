@@ -41,11 +41,22 @@ TEST(KeptPipelines, WhatWasLongestNotUsedGoesFirst) {
       if (fs::exists(files[std::size_t(i)])) out.insert(i);
     return out;
   };
-  EXPECT_EQ(let_go_of_old(dir.at, 1000), 0u);
+  EXPECT_EQ(let_go_of_old(dir.at, 1000, 24h * 30), 0u);
   EXPECT_EQ(there().size(), 10u) << "no more than it may be";
-  EXPECT_EQ(let_go_of_old(dir.at, 800), 4u);
+  EXPECT_EQ(let_go_of_old(dir.at, 800, 24h * 30), 4u);
   EXPECT_EQ(there(), (std::set<int>{0, 1, 2, 3, 4, 5}));
-  EXPECT_EQ(let_go_of_old(dir.at / "nowhere", 0), 0u);
+  EXPECT_EQ(let_go_of_old(dir.at, 1000, 60h), 3u) << "room for all, but nobody used them";
+  EXPECT_EQ(there(), (std::set<int>{0, 1, 2}));
+  EXPECT_EQ(let_go_of_old(dir.at / "nowhere", 0, 0h), 0u);
+  // What the pipelines of a folder are read with stays, however old, while one of them does.
+  const fs::path seed = dir.at / "one" / "dictionary.seed";
+  std::ofstream(seed) << std::string(100, 'x');
+  fs::last_write_time(seed, now - 24h * 90);
+  EXPECT_EQ(let_go_of_old(dir.at, 1000, 36h), 1u);
+  EXPECT_EQ(there(), (std::set<int>{0, 1}));
+  EXPECT_TRUE(fs::exists(seed));
+  EXPECT_EQ(let_go_of_old(dir.at, 1000, 12h), 2u);
+  EXPECT_FALSE(fs::exists(seed));
 }
 
 #ifndef __APPLE__

@@ -53,9 +53,9 @@ struct Gpu {
 // (gpu.h, DeviceOptions::pipelineCache): ${XDG_CACHE_HOME:-~/.cache}/palladion/pipelines, made here. "" where there is none,
 // and on a Mac, whose system keeps a program's by itself.
 std::string kept_pipelines();
-// Takes away the files below it that were longest not used, once they are more than `most` bytes in all, down to three
-// quarters of that. How many went.
-std::size_t let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most);
+// Takes away the files below it that nobody used for as long as `unused`, and, where they are more than `most` bytes in all, those
+// longest not used, down to three quarters of that. How many went.
+std::size_t let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most, std::chrono::hours unused);
 
 // Has the shader compiler's answers (cpp/shaderc) kept beside those pipelines, in palladion/shaders: a new daemon then compiles no author's
 // shader that one of the same build did. Before the first build. Not on a Mac, where an answer has the system's Metal compiler in it.

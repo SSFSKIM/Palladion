@@ -17,7 +17,7 @@ endif()
 # What cpp/rhi has of this directory while it is still here: how a Vulkan pipeline is kept from one process to the next.
 pld_library(pld_kept_pipeline SOURCES src/kept_pipeline.cpp DEPS pld_cache_file PUBLIC_DEPS Vulkan::Vulkan)
 # Its files, which need no Vulkan: the shader compiler's client keeps its answers in such too (cpp/shaderc).
-pld_library(pld_cache_file SOURCES src/cache_file.cpp DEPS BLAKE3::blake3)
+pld_library(pld_cache_file SOURCES src/cache_file.cpp DEPS BLAKE3::blake3 zstd::libzstd_static)
 target_compile_options(pld_cache_file PRIVATE ${_pld_gpu_prefix_map})
 target_compile_options(pld_kept_pipeline PRIVATE ${_pld_gpu_prefix_map})
 pld_library(pld_gpu
