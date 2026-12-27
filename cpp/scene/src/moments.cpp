@@ -348,7 +348,7 @@ bool rows_come_or_go(const Lines& l) {
   };
   const auto any = [](const std::vector<char>& in, std::uint32_t value) { return value != eval::kNone && in[value]; };
   // Only the maker can tell which slots survive. Equal endpoints do not rule out holes.
-  if (l.made && l.made_shown) return true;
+  if (l.from_shader(Lines::Shown)) return true;
   if (!l.made && l.places && l.places->steps > 1) {
     const Changes its = of(*l.places);
     const auto& wanted = l.places->ask->plan.wanted;

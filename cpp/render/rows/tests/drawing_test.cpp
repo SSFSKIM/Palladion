@@ -23,7 +23,7 @@ struct Ink {
     line.made = made;
     line.values[scene::Lines::Place] = 1;
     line.values[scene::Lines::Shown] = 2;
-    line.made_shown = true;
+    line.made_fields = (1u << scene::Lines::Place) | (1u << scene::Lines::Shown);
     auto call = std::make_shared<scene::ShaderCall>();
     call->point = schema::ShaderPoint::DataRow;
     scene::seal(*call);
@@ -52,6 +52,11 @@ TEST(Drawing, OnlyTheActualReaderAndViewDistinguishTheInk) {
   ASSERT_EQ(plain.layout.kept.size(), 3u);
   EXPECT_EQ(plain.layout.kept, (std::vector<std::uint64_t>{UINT64_MAX, 0, 30}));
   EXPECT_EQ(plain.layout.words, 40u);
+  t.line.values[scene::Lines::Width] = 0;
+  t.line.made_fields |= 1u << scene::Lines::Width;
+  EXPECT_EQ(t.get().layout.words, 50u);
+  EXPECT_NE(t.get().hash, plain.hash);
+  t.line.made_fields &= ~(1u << scene::Lines::Width);
   t.line.width = 8;
   t.view->steps[0].shift[0] = .25f;
   EXPECT_EQ(plain.hash, t.get().hash);

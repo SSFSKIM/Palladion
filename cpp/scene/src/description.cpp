@@ -938,8 +938,9 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       const std::string at = "tier1.lines[" + std::to_string(k) + "]";
       if (!l.places || l.places->ask->placing || !l.rows) in.fail(at + ".places", "lines without points");
       for (std::uint32_t v = 0; v < Lines::kOf; ++v) {
-        if (l.made && (v == Lines::Place || (v == Lines::Shown && l.made_shown))) {
-          if (l.values[v] >= l.made->columns.size() || l.made->columns[l.values[v]].width != (v == Lines::Place ? 3u : 1u))
+        if (l.from_shader(v)) {
+          const auto width = v == Lines::Place ? 3u : v == Lines::Color ? l.color_width : 1u;
+          if (!l.made || l.values[v] >= l.made->columns.size() || l.made->columns[l.values[v]].width != width)
             in.fail(at + ".made", "is no such output of the shader");
           continue;
         }

@@ -893,10 +893,11 @@ struct Density {
 /// and the GPU alone knows where they are (view3d/lines.h). No FrameSnapshot holds one.
 struct MadeRows;
 struct Lines {
-  // When made, Place (and Shown if made_shown) index outputs of the shader instead of columns of places.
+  // Fields made by a shader index its outputs instead of columns of places or looks.
   std::shared_ptr<const MadeRows> made;
-  bool made_shown = false;
-  /// What a row says, by its place in `values`. Those from Line on are read at the frame's instant, the others at each step.
+  std::uint32_t made_fields = 0;
+  bool from_shader(std::uint32_t field) const { return (made_fields & (1u << field)) != 0; }
+  /// What a row says, by its place in `values`. Ordinary fields from Line on are read at the frame instant; made ones at each step.
   enum Of : std::uint8_t { Place, Shown, Start, End, Line, Width, Color, Light, Along, kOf };
   std::shared_ptr<const eval::RowWork> places;  // of Place, Shown, Start and End, those that the package names, kept in this order
   std::shared_ptr<const eval::RowWork> looks;   // of the others; null where it names none

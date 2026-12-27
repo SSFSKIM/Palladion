@@ -472,14 +472,19 @@ TEST(ShaderStage, AFaultIsToldWhereItIs) {
 
 /// Lines over a bent sheet of four points, two rows to a point, by a type that works in the space of a group ten metres along x.
 struct Creases : et::BentSheet {
-  std::uint32_t maker, away, table, lines;
+  std::uint32_t away;
   explicit Creases(const std::string& place, const std::string& row = "float3 place; uint there;", std::uint32_t rows = 8) {
-    const std::string text = "import palladion.shader;\nstruct Crease : IDataRow {\n    struct Params { Points skin; float lift; };\n    struct Row { " + row + " };\n    static const uint run = 2;\n" +
-                             "    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {\n        const PosedPoint q = p.skin.at(int(at.run));\n        for (int i = 0; i < run; ++i) rows.put(i, { " + place + ", 1u });\n    }\n};\n";
     away = group();
     base(away, P::Translation, et::constant({10, 0, 0}));
-    maker = shader(At::DataRow, "Crease", text);
-    shader_value(maker, "lift", {0.25});
+    draw(text_of(place, row), 0.25, rows);
+  }
+  static std::string text_of(const std::string& place, const std::string& row) {
+    return "import palladion.shader;\nstruct Crease : IDataRow {\n    struct Params { Points skin; float lift; };\n    struct Row { " + row + " };\n    static const uint run = 2;\n" +
+                             "    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {\n        const PosedPoint q = p.skin.at(int(at.run));\n        for (int i = 0; i < run; ++i) rows.put(i, { " + place + ", 1u });\n    }\n};\n";
+  }
+  void draw(const std::string& text, double lift, std::uint32_t rows) {
+    const std::uint32_t maker = shader(At::DataRow, "Crease", text);
+    shader_value(maker, "lift", {lift});
     auto points = std::make_unique<S::ShaderPointsT>();
     points->field = "skin", points->surface = mesh;
     shader_of(maker).points.push_back(std::move(points)), shader_of(maker).frame = away;
@@ -494,12 +499,11 @@ struct Creases : et::BentSheet {
     made("place", S::ColumnKind::Place, 0, {-10, 0, 0}, {-9, 1, 1}), made("there", S::ColumnKind::Whole, 1, {0}, {1});
     S::NodeKindUnion k;
     k.Set(std::move(t));
-    table = add(std::move(k), 0, "Table");
     S::LinesT l;
-    l.table = table, l.place = 0, l.shown = 1;
+    l.table = add(std::move(k), 0, "Table"), l.place = 0, l.shown = 1;
     S::NodeKindUnion n;
     n.Set(std::move(l));
-    lines = add(std::move(n), away, "Lines");
+    add(std::move(n), away, "Lines");
   }
 };
 std::pair<std::string, std::optional<ir::BuiltPackage>> built_of(Creases s) {
@@ -540,6 +544,11 @@ TEST(ShaderStage, AFaultOfWhatGivesRowsIsToldWhereItIs) {
   EXPECT_TRUE(ok);
   holds(past, "asks for point 4 of `skin`, whose last is 3");
   holds(past, "gives `place` past what the script says it lies between in ");
+  // Two that draw with one type over one mesh, the second from its third point on and with half the rows: each is tried with what is its own.
+  const std::string two = "p.skin.at(int(at.run) + (p.lift > 1.0 ? 2 : 0)).place";
+  Creases both(two);
+  both.draw(Creases::text_of(two, "float3 place; uint there;"), 2, 4);
+  EXPECT_EQ(built_of(std::move(both)).first, "");
   // More rows than calls give, and an output that the script does not have as the type does.
   holds(built_of(Creases("q.place", "float3 place; uint there;", 7)).first, "runs of 2");
   EXPECT_FALSE(built_of(Creases("q.place", "float3 tip; uint there;")).second);

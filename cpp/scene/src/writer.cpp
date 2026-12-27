@@ -4310,7 +4310,7 @@ void Writer::rows_done(Lines3& l, Lines& line, const Scene3& scene) {
   // The scene already hashes the poses in draw order. Here only the links into it matter,
   // as well as the ordinary columns, the program and every number the shader receives.
   Encoder e("palladion.lines.made.v1");
-  e.hash(line.places->hash).u32(line.rows).u8(said.made_shown).u8(m.eye).count(made->columns);
+  e.hash(line.places->hash).u32(line.rows).u32(said.made_fields).u8(m.eye).count(made->columns);
   for (const auto& c : made->columns) e.u32(c.width).f32s(c.least).f32s(c.greatest);
   e.count(made->points);
   for (const auto& p : made->points) e.u32(p.draw);
@@ -4322,7 +4322,7 @@ void Writer::rows_done(Lines3& l, Lines& line, const Scene3& scene) {
   }
   made->hash = e.done();
   line.made = std::move(made);
-  line.made_shown = said.made_shown;
+  line.made_fields = said.made_fields;
 }
 
 std::optional<Lines> Writer::lines(const Scene& s0, std::uint32_t i) {
