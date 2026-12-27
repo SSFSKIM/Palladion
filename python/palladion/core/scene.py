@@ -41,6 +41,8 @@ from . import footage
 from . import rigs, scales, shaders, shapes, tables
 from . import timing as T
 from .invocation import scene_script
+from .pictures import together as read_together
+from .pictures import trimmed
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -957,6 +959,7 @@ class _Emitter:
         self.graph = Graph()
         self.resources: list[bytes] = []
         self._images: dict[int, int] = {}
+        self._pictures: dict[tuple[int, bool], tuple[int, tuple | None]] = {}
         self._resource_index: dict[bytes, int] = {}
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
@@ -1690,6 +1693,10 @@ class _Emitter:
         if use is None:
             return None
         b, of, place = self.b, self.named(n, use.node, "is painted with"), use.placed(n)
+        if isinstance(use.node, N.ImagePaint) and use.node.trims and (part := self.picture(use.node)[1]) is not None:
+            a, b_, c, d, x, y = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0) if place is None else place
+            wide, high, left, low = part
+            place = a * wide, b_ * wide, c * high, d * high, a * left + c * low + x, b_ * left + d * low + y
         fb.PaintUseStart(b)
         fb.PaintUseAddNode(b, of)
         if place is not None:
@@ -1729,12 +1736,7 @@ class _Emitter:
             fb.SoftPictureAddInterpolation(b, n.mix)
             return n.KIND, fb.SoftPictureEnd(b)
         seen = None if n.footage is None else self.named(n, n.footage, "shows")
-        r = None if n.pixels is None else self._images.get(id(n.pixels))  # one picture may paint many
-        if n.pixels is not None and r is None:
-            height, width, _ = n.pixels.shape
-            r = self._images[id(n.pixels)] = self.resource(self._flat_resource(fb.ImageDataStart, [
-                (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
-                (fb.ImageDataAddPixels, n.pixels.reshape(-1))], fb.ImageDataEnd))
+        r = None if n.pixels is None else self.picture(n)[0]
         fb.ImagePaintStart(b)
         if seen is None:
             fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
@@ -1745,6 +1747,21 @@ class _Emitter:
         fb.ImagePaintAddWrapU(b, n.wrap[0])
         fb.ImagePaintAddWrapV(b, n.wrap[1])
         return n.KIND, fb.ImagePaintEnd(b)
+
+    def picture(self, n: N.ImagePaint) -> tuple[int, tuple[float, float, float, float] | None]:
+        """The resource of its pixels, and which part of the whole picture that has where it isn't all: its width, height, left and
+        lower side, the picture being 1 by 1."""
+        key = id(n.pixels), n.trims
+        if key not in self._pictures:  # one may paint many
+            pixels, part = n.pixels, None
+            if n.trims and (box := trimmed(pixels[:, :, 3])) is not None:
+                (high, wide, _), (left, top, right, bottom) = pixels.shape, box
+                pixels = np.ascontiguousarray(pixels[top:bottom, left:right])
+                part = (right - left) / wide, (bottom - top) / high, left / wide, 1 - bottom / high
+            self._pictures[key] = self.resource(self._flat_resource(fb.ImageDataStart, [
+                (fb.ImageDataAddWidth, pixels.shape[1]), (fb.ImageDataAddHeight, pixels.shape[0]),
+                (fb.ImageDataAddPixels, pixels.reshape(-1))], fb.ImageDataEnd)), part
+        return self._pictures[key]
 
     def layout_table(self, table: str, members: dict) -> int:
         """A FlexContainer, GridContainer or LayoutItem holding `members` (as
@@ -2174,6 +2191,7 @@ class _Emitter:
         self.track_index = {k: i for i, k in enumerate(sorted(tracks))}
         # A video's file last, when every blob is known: it is written by its place among them.
         self._footage = {bytes.fromhex(n.file[0]): n.file[1] for n, _ in order if isinstance(n, footage.Footage) and n.file}
+        read_together([n.unread for n, _ in order if isinstance(n, N.ImagePaint) and n.unread is not None])
         node_offsets = [None if isinstance(n, footage.Footage) else self.node(n, parent) for n, parent in order]
         node_offsets = [self.node(*order[i]) if at is None else at for i, at in enumerate(node_offsets)]
 

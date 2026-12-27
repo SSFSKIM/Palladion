@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import os
+import shutil
+import struct
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -12,8 +17,11 @@ import palladion as P
 from palladion.core import nodes as N
 from palladion.glyphs.structure import TypesetToolProvider
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import set_measure_provider
+from palladion.mobject.picture import _File, _found, _read, _size
 from palladion.mobject.svg import SvgWarning, cubics
+from palladion.three_d.tests.gltf_maker import png
 
 ROOT = Path(__file__).resolve().parents[4]
 WALKER = Path(__file__).parent / "data" / "walker.svg"
@@ -141,15 +149,10 @@ def test_the_whole_file_painted_and_what_could_not_be_carried(tmp_path) -> None:
 
 
 def test_a_picture_file_and_an_array_of_pixels(tmp_path) -> None:
-    import struct
-    import zlib
-
     pixels = np.arange(5 * 7 * 4, dtype=np.uint8).reshape(5, 7, 4) | 1
     pixels[:, :, 3] = 255
-    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))  # noqa: E731
     path = tmp_path / "small.png"
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 7, 5, 8, 6, 0, 0, 0))
-                     + chunk(b"IDAT", zlib.compress(b"".join(b"\0" + row.tobytes() for row in pixels))) + chunk(b"IEND", b""))
+    path.write_bytes(png(pixels))
     a = P.ImageMobject(path, height=2.5)
     assert np.array_equal(a.get_pixel_array(), pixels) and (a.width, a.height) == (3.5, 2.5)
     b = P.ImageMobject(pixels[:, :, :3] / 255., width=7)
@@ -164,6 +167,74 @@ def test_a_picture_file_and_an_array_of_pixels(tmp_path) -> None:
         P.ImageMobject(WALKER)
     with pytest.raises(ValueError, match="shape"):
         P.ImageMobject(np.zeros((2, 2, 2)))
+
+
+def test_a_picture_is_as_large_as_its_file_says(tmp_path) -> None:
+    ffmpeg = shutil.which("ffmpeg") or pytest.skip("no ffmpeg")
+    (tmp_path / "a.png").write_bytes(png(np.arange(37 * 60 * 4, dtype=np.uint32).astype(np.uint8).reshape(37, 60, 4)))
+    for name in ("a.png", "a.gif", "a.jpg"):
+        if name != "a.png":
+            subprocess.run([ffmpeg, "-v", "error", "-i", tmp_path / "a.png", tmp_path / name], check=True)
+        file = _found(tmp_path / name)
+        assert _size(file) == (60, 37) and _read([file])[0].shape == (37, 60, 4)
+    riff = b"RIFF....WEBP"
+    for data in (riff + b"VP8X" + bytes(8) + bytes([59, 0, 0, 36, 0, 0]),
+                 riff + b"VP8L" + bytes(4) + b"\x2f" + (59 | 36 << 14).to_bytes(4, "little") + bytes(9),
+                 riff + b"VP8 " + bytes(7) + b"\x9d\x01\x2a" + struct.pack("<HH", 60, 37 | 1 << 14)):
+        assert _size(_File("a.webp", data, "webp", ("", 0))) == (60, 37)
+        assert _size(_File("a.webp", data[:25], "webp", ("", 0))) is None
+
+
+def test_the_pixels_of_a_file_are_read_when_they_are_asked_for_and_once(tmp_path, monkeypatch) -> None:
+    rng, asked = np.random.default_rng(3), []
+    many = [rng.integers(0, 256, (6, 9, 4), np.uint8) for _ in range(5)]
+    for k, a in enumerate(many):
+        (tmp_path / f"{k}.png").write_bytes(png(a))
+    vector = TypesetToolProvider._vector
+    monkeypatch.setattr(TypesetToolProvider, "_vector", lambda self, name, *a: (asked.append(name), vector(self, name, *a))[1])
+    whole = [P.ImageMobject(tmp_path / f"{k}.png", height=1) for k in range(5)]
+    again = P.ImageMobject(tmp_path / "0.png", height=1)  # the same file, some of it, and its colours turned over
+    part, other = P.ImageMobject(tmp_path / "0.png", crop=(2, 1, 4, 3)), P.ImageMobject(tmp_path / "0.png", invert=True)
+    with pytest.raises(ValueError, match="9 by 6"):
+        P.ImageMobject(tmp_path / "0.png", crop=(6, 1, 4, 3))
+    assert (whole[0].width, part._whole) == (1.5, (2, 1, 4, 3)) and not asked
+    unseen = whole.pop()
+    scene = P.Scene()
+    scene.add(*whole, again, part, other, whole[1].copy())
+    wire = scene.to_wire()
+    assert len(asked) == 4 and scene.to_wire() == wire and len(asked) == 4
+    for a, m in zip(many, whole):
+        assert np.array_equal(m.get_pixel_array(), a) and not m.get_pixel_array().flags.writeable and a.tobytes() in wire
+    assert np.array_equal(part.get_pixel_array(), many[0][1:4, 2:6])
+    strip = P.ImageMobject(tmp_path / "0.png", crop=(0, 1, 9, 2)).get_pixel_array()  # it doesn't hold the whole sheet
+    assert np.array_equal(strip, many[0][1:3]) and strip.flags.owndata and len(asked) == 5
+    assert P.ImageMobject(many[0], crop=(0, 1, 9, 2)).get_pixel_array().flags.owndata
+    assert np.array_equal(other.get_pixel_array(), np.dstack([255 - many[0][:, :, :3], many[0][:, :, 3]]))
+    assert len(asked) == 5 and np.array_equal(unseen.get_pixel_array(), many[4]) and len(asked) == 6
+
+
+def test_several_threads_may_ask_for_the_same_pixels(tmp_path) -> None:
+    pictures = []
+    for k in range(6):
+        (tmp_path / f"{k}.png").write_bytes(png(np.full((40, 40, 4), k, np.uint8)))
+        pictures.append(P.ImageMobject(tmp_path / f"{k}.png"))
+    with ThreadPoolExecutor(12) as pool:
+        got = list(pool.map(lambda k: pictures[k % 6].copy().get_pixel_array(), range(48)))
+    assert all(a is got[k % 6] and a[0, 0, 0] == k % 6 for k, a in enumerate(got))
+
+
+def test_a_picture_that_cannot_be_read_is_refused_at_its_line(tmp_path) -> None:
+    whole = png(np.zeros((6, 9, 4), np.uint8))
+    (tmp_path / "head.png").write_bytes(whole[:14])
+    with pytest.raises(DiagnosticError, match="PICTURE_UNREADABLE.*head.png"):
+        P.ImageMobject(tmp_path / "head.png")
+    (tmp_path / "cut.png").write_bytes(whole[:45])
+    scene = P.Scene()
+    scene.add(P.ImageMobject(tmp_path / "cut.png"))
+    line = sys._getframe().f_lineno - 1
+    with pytest.raises(DiagnosticError, match="PICTURE_UNREADABLE.*cut.png") as e:
+        scene.to_wire()
+    assert (Path(e.value.file).name, e.value.line) == ("test_svg.py", line)
 
 
 def test_a_picture_turns_and_mirrors_with_its_points() -> None:

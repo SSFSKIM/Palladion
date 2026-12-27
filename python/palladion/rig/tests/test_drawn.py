@@ -9,6 +9,7 @@ import pytest
 
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.paint.tests.test_images import packaged
 from palladion.rig.acting import Act
 from palladion.rig.drawn import Drawings
 from palladion.rig.figure import Rig
@@ -413,11 +414,11 @@ def test_drawings_keep_no_pixels_of_an_empty_margin() -> None:
     alone = P.ImageMobject(a, height=8).shift(P.RIGHT)
     one = alone.copy()
     d = Drawings([one, P.Square()])
-    pixels = one.node.fill_paint.node.pixels
+    pixels, m = packaged(d)
     assert pixels.shape[0] < 360 and pixels.shape[1] < 260 and pixels[..., 3].any() and not pixels[0, :, 3].any() and not pixels[:, -1, 3].any()
     assert np.allclose(d.get_center(), alone.get_center()) and d.get_width() == pytest.approx(alone.get_width())
     assert np.allclose(one.at_pixel(700, 300), alone.at_pixel(700, 300))
-    m = np.array(one.node.fill_paint.place)  # the painting lies where it lay
+    # The painting lies where it lay.
     top = 1 - np.flatnonzero(pixels[..., 3].any(1))[0] / pixels.shape[0]
     assert m[5] + m[3] * top == pytest.approx(alone.at_pixel(700, 300)[1])
 

@@ -41,7 +41,7 @@ fix = "Open it in a drawing program and save it again as plain SVG; the message 
 
 [PICTURE_UNREADABLE]
 severity = "error"
-summary = "The picture to trace, or the one of its labels, can't be read or has nothing to trace."
+summary = "A picture's file can't be read; or the one to trace, or that of its labels, has nothing to trace."
 fix = "Give a PNG, JPEG, WebP or GIF file that a picture viewer opens; labels are a picture of the same size."
 
 [SVG_UNSUPPORTED]

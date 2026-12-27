@@ -6,6 +6,7 @@ import collections
 import os
 import subprocess
 import sys
+import time
 import types
 import warnings
 
@@ -736,3 +737,38 @@ def test_a_picture_saved_while_it_is_read_is_kept_as_what_was_read(tmp_path, mon
     file.write_bytes(picture(10))
     assert source.decoded(file, "it")[0, 0, 0] == 10
     assert len(list((tmp_path / "cache" / "pictures").iterdir())) == 1 and not store.root.exists()
+
+
+def test_several_are_made_at_once_and_those_that_do_not_fit_push_none_out(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(results, "_store", lambda f=None: store)
+    monkeypatch.setenv("PALLADION_RESULTS_GB", str(4 * 2.5 * 8000 / 1e9))  # two and a half of them, in a folder that has a quarter
+
+    def make(which):
+        asked.append(list(which))
+        return [np.full(1000, k, np.float64) for k in which]
+
+    def run(keys, **how) -> list:
+        asked.clear()
+        got = dict(results.each_by_content("numbers", list(keys), make, **how))
+        assert [got[k][0] for k in range(len(keys))] == list(range(len(keys)))
+        return asked[:]
+
+    store = Store(tmp_path / "cache" / "results")
+    assert [run("abcd") for _ in range(3)] == [[[0, 1, 2, 3]], [[0, 1]], [[0, 1]]]
+    monkeypatch.setattr(results, "_AT_ONCE", 20)
+    assert run("vwxyz", sizes=[9, 9, 9, 30, 1]) == [[0, 1], [2], [3], [4]]
+    held = [Store(tmp_path / "cache" / "results") for _ in range(3)]  # of three scripts
+    for store in held:
+        time.sleep(.02)  # a file's time goes by the kernel's clock, whose steps are a few ms
+        store.beside("numbers", .25)._held = 0
+        run([f"{id(store)}-{k}" for k in range(2)])
+    assert sum(f.stat().st_size for f in (tmp_path / "cache" / "numbers").iterdir()) <= 2.5 * 8000
+    monkeypatch.setenv("PALLADION_CACHED", "check")
+    last = [f"{id(store)}-{k}" for k in range(2)]
+    assert run(last) == [[0, 1]] and run([*last, "one more"]) == [[0, 1, 2]] and run([*last, "one more"]) == [[0, 1, 2]]
+    with pytest.raises(results.ResultDiffers):
+        list(results.each_by_content("numbers", last[1:], make))
+    monkeypatch.delenv("PALLADION_CACHED")
+    with pytest.raises(ValueError, match="1 numbers were made of 2"):
+        list(results.each_by_content("numbers", ["p", "q"], lambda which: make(which)[:1]))

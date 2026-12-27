@@ -16,6 +16,7 @@ from palladion.mobject.trace import _place
 from palladion.paint import node as on
 from palladion.paint.images import corner, slid
 from palladion.rig.drawn import _pictures
+from palladion.shader.tests.test_effects import Wire
 from palladion.three_d.tests.gltf_maker import png
 
 
@@ -282,23 +283,33 @@ def _in_the_middle() -> np.ndarray:
     return out
 
 
+def packaged(photo) -> tuple[np.ndarray, list[float]]:
+    """The pixels the package has of a picture alone in a scene, and where they lie."""
+    s = P.Scene()
+    s.add(photo)
+    w = Wire(s)
+    i, = (i for i, n in enumerate(w.nodes) if n.KindType() == fb.NodeKind.ImagePaint)
+    image = fb.ImageData.GetRootAs(w.wire.resources[w.table(i, fb.ImagePaint).Data().Index()][1])
+    use = w.table(w.nodes[i].Parent(), fb.Path2D).FillPaint()
+    return image.PixelsAsNumpy().reshape(image.Height(), image.Width(), 4), list(use.Place().M())
+
+
 def test_what_is_empty_about_a_painting_is_not_in_the_package() -> None:
     whole = _in_the_middle()
     photo = P.ImageMobject(whole, height=3)
-    kept = photo.node.fill_paint.node.pixels
+    kept, (a, b, c, d, x, y) = packaged(photo)
     assert kept.size < .25 * whole.size and kept[..., 3].sum() == whole[..., 3].sum()
     assert not any(e.any() for e in (kept[:30, :, 3], kept[-30:, :, 3], kept[:, :30, 3], kept[:, -30:, 3]))  # and empty about it in its small sizes too
     assert np.array_equal(photo.get_pixel_array(), whole) and np.allclose((photo.width, photo.height), 3)
     # Each pixel is where it was: the corners of what is left are the whole picture's own there.
-    a, b, c, d, x, y = photo.node.fill_paint.place
     h, w = kept.shape[:2]
     top, left = 300 - np.argmax(kept[..., 3].any(1)), 350 - np.argmax(kept[..., 3].any(0))
     assert (b, c) == (0, 0) and np.allclose((x, y + d), photo.at_pixel(left, top)[:2]) and np.allclose((x + a, y), photo.at_pixel(left + w, top + h)[:2])
     # One that is painted to its edges and one that has little about it stay as they are; of nothing one pixel is enough.
     for some in (picture(30, 40), np.pad(picture(400, 400, 255), ((9, 9), (9, 9), (0, 0)))):
-        assert P.ImageMobject(some).node.fill_paint.node.pixels.shape[:2] == some.shape[:2]
+        assert packaged(P.ImageMobject(some))[0].shape[:2] == some.shape[:2]
     none = P.ImageMobject(np.zeros((300, 200, 4), np.uint8), height=3)
-    assert none.node.fill_paint.node.pixels.shape == (1, 1, 4) and np.allclose((none.width, none.height), (2, 3))
+    assert packaged(none)[0].shape == (1, 1, 4) and np.allclose((none.width, none.height), (2, 3))
 
 
 def test_a_picture_goes_part_of_the_way_to_a_colour_on_its_own_pixels() -> None:
@@ -316,4 +327,4 @@ def test_a_picture_goes_part_of_the_way_to_a_colour_on_its_own_pixels() -> None:
     s = P.Scene()
     s.add(near, far)
     s.play(P.FadeOut(far))
-    assert len(s.to_wire()) < 1.4 * near.node.fill_paint.node.pixels.size
+    assert len(s.to_wire()) < 1.4 * packaged(near.copy())[0].size
