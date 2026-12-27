@@ -172,6 +172,14 @@ def coat(folder, many=300000, long=LONG, short=SHORT, seed=1, tuft=.2, calm=.045
         least = -most
         np.maximum.at(most, which, one), np.minimum.at(least, which, one)
         wisp = thin & ((most - least).max(1)[which] < .13 * scale)
+        # A bear's ear is as thin and as short; it has more skin than any wisp: .011 to .023 of the length squared on three bears, a wisp .003 and less (from the comparison of mesh makers).
+        size = np.linalg.norm(np.cross(one[whole[:, 1]] - one[whole[:, 0]], one[whole[:, 2]] - one[whole[:, 0]]), axis=1) / 2
+        own, slim = np.bincount(whole.ravel(), np.repeat(size / 3, 3), len(one)) / scale ** 2, body < .034
+        e = np.concatenate([whole[:, [0, 1]], whole[:, [1, 2]]])
+        e = e[slim[e].all(1)]
+        which = connected_components(coo_matrix((np.ones(len(e)), e.T), (len(one), len(one))), directed=False)[1]
+        limb = slim & (np.bincount(which, own)[which] > .0105)
+        melt, wisp = np.where(limb, 0, melt), wisp & ~limb
         one = melted(one, whole, np.where(wisp, kept, melt), calm * scale)
     points, n = one[back], normals_of(one, whole)[back]
     normals = np.where(np.linalg.norm(n, axis=1, keepdims=True) > .5, n, normals)
