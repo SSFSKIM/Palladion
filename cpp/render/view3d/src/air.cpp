@@ -1096,14 +1096,14 @@ AirShutter::AirShutter(const scene::FrameDescription& frame, const AirPicture& p
     const Density& a = *order[i];
     abi::AirNeed& need = needs_[walked + i];
     need = {0, 1e6f};
-    if (!camera && a.pose.size() == 1) continue;
+    const bool still = !camera && a.pose.size() == 1;
     if (a.kind == Density::Kind::Haze) {  // one that thins out upward, as the eye rises and nods
-      if (a.shape[0] > 0) need = {4, 1};
+      if (a.shape[0] > 0 && !still) need = {4, 1};
       continue;
     }
     std::optional<Shape> before;
     double way = 0, soft = INFINITY;
-    for (U k = 0; k <= 4; ++k) {
+    for (U k = 0; k <= (still ? 0u : 4u); ++k) {
       const Sight e = all.at(k / 4.).eye;
       Map m = all.place(a, i, k / 4.);
       const Density drawn = resolved(a, m, e, p).a;
