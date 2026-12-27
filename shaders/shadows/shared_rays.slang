@@ -385,10 +385,10 @@ uint2 knotOf(uint2 tile, bool wide, uint k) {
     const uint2 last = tilesOf() - 1u, step = uint2(k & 1u, k >> 1);
     return wide ? min((tile & ~1u) + 2u * step, last & ~1u) : min(tile + step, last);
 }
-// `far`: of lamps whose edge lies a few tiles off, a second bit each. Returns whether the knots are every other one.
-bool claims(uint2 tile, float3 widths, bool3 far, float3 pixels) {
-    const bool wide = all(pixels >= kWideEdge || widths <= 0.0);
-    const uint3 bits = select(widths > 0.0, select(far, uint3(8u, 16u, 32u), uint3(1u, 2u, 4u)), uint3(0u));
+// `pixels`: how many are as wide as each lamp's edge. Returns whether the knots are every other one.
+bool claims(uint2 tile, float3 pixels) {
+    const bool wide = all(pixels >= kWideEdge || pixels <= 0.0);
+    const uint3 bits = select(pixels > 0.0, uint3(1u, 2u, 4u), uint3(0u));
     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
         const uint2 knot = knotOf(tile, wide, k);
         uint was;
@@ -573,15 +573,13 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
     // Where the last sliver of a lamp shows past what stands before it, no first ray may find it: 256 of them all agree, and the light
     // would end in a step, at the border of the tiles. So a wide edge's outlines draw on for a part of its width past the last tile where
     // rays differ.
-    float3 pixels = 0.0;  // how many are as wide as each lamp's edge
-    bool3 far = false;
+    float3 pixels = 0.0;
     {
         const int2 p = min(int2(id.xy * 8u + 4u), int2(size()) - 1);
         const uint2 key = g.k.Load(int3(p, 0));
         if (key.y >> 28 != 0u) {
             float2 side;
             float3 part[2];
-            bool some = near;
             float3 off = 0.0, offMet = 0.0, least = 1e9;
             const bool3 none = met <= 0.0;
             if (any(none))
@@ -595,11 +593,11 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
                         const float3 is = select(v > 0.0, float3(1.0), float3(0.0));
                         off += v, offMet += is, least = min(least, select(v > 0.0, float3(float(d)), float3(1e9)));
                     }
-            if (some || any(offMet > 0.0)) {
+            if (near || any(offMet > 0.0)) {
                 planeOf(uint2(p), key, side, part);
                 const float3 scale = min(part[0] / side.x, part[1] / side.y);
                 const float3 width = off / max(offMet, 1.0);
-                far = none && offMet > 0.0 && width * scale >= least * kFarWidth;
+                const bool3 far = none && offMet > 0.0 && width * scale >= least * kFarWidth;
                 sum = select(far, off, sum), met = select(far, offMet, met);
                 pixels = sum / max(met, 1.0) * scale;
                 if (any(far)) near = here = true;
@@ -607,7 +605,7 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
         }
     }
     const float3 widths = sum / max(met, 1.0);
-    const bool wide = near && claims(id.xy, widths, far, pixels);
+    const bool wide = near && claims(id.xy, pixels);
     if (here) list(kEdge, id.xy, wide ? 1u : 0u);
     if (near) list(kNear, id.xy, wide ? 1u : 0u);
     g.tiles[nearAt(id.xy)] = (near ? kIsNear : 0u) | packWidth(widths);

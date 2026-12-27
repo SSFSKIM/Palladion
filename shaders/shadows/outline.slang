@@ -198,13 +198,13 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     for (uint j = 0; j < f->lamps; ++j) {
         const CastLamp l = castLamp(f, kMoments / 2u, j);
         Outline o = {};
-        if ((lamps >> j & 9u) == 0u || !some || !(widths[j] > 0.0) || !hasOutline(l) || !everFaces(f, j, middle)) {
+        if ((lamps >> j & 1u) == 0u || !some || !(widths[j] > 0.0) || !hasOutline(l) || !everFaces(f, j, middle)) {
             if (at == 0u) *outlineAt(knot, j) = o;
             continue;
         }
         const float2 wide = widths[j] * float2(part[0][j], part[1][j]) / side;
         const bool both = min(wide.x, wide.y) < 10.0;  // a narrow edge by both rays of the pixels near it
-        const float2 reach = both ? float2(10.0) : clamp(wide * .3, 14.0, (lamps >> j & 1u) != 0u ? 24.0 : 72.0);
+        const float2 reach = both ? float2(10.0) : clamp(wide * .3, 14.0, 72.0);
         const float2 mx = movesBy(l, middle.at, middle.across, widths[j]), my = movesBy(l, middle.at, middle.down, widths[j]);
         const float4 by = float4(mx * reach.x, my * reach.y);
         if (at == 0u) groupCount = 0u, groupLit = 0u, groupWrong = 0u, groupVeiled = 0u;
