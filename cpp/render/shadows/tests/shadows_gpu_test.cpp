@@ -17,7 +17,7 @@ namespace tk = gpu::testkit;
   PLD_GPU_OPEN(dev, dev##Options);                  \
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
   if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
-// What serves the shaders that a package's surfaces wear, which a Mac draws none of, and the second view of a shutter.
+// What serves the shaders that a package's surfaces wear, which a Mac draws none of.
 #define PLD_VULKAN_ALONE(dev) \
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
 
@@ -682,7 +682,6 @@ TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
   const auto d = above({box(kFloor), sheet}, {sun({.1f, 0, 1}, .02f)});
   const auto packages = exprnodes::Package::open(from, exprnodes::surfaces_of({&d, 1}));
   for (const auto first : {std::optional<U>{}, std::optional<U>{6}}) {
-    if (first && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;  // a shutter of two views is Vulkan's alone
     w.ask->from = first;
     ASSERT_NO_FATAL_FAILURE(w.frame(d, from, packages));
     U on = 0, shaded = 0;
@@ -955,7 +954,6 @@ TEST(ShadowsGpu, PanelsThatStandMoveAndCutAreNearWhatManyRaysFind) {
 // surfaces ask for themselves.
 TEST(ShadowsGpu, ASecondViewTakesTheFirstOnesLight) {
   PLD_SHADOWS_OPEN(dev);
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "a frame has one view here";
   World w(*dev);
   w.ask->width = 960, w.ask->height = 540, w.ask->exact = 256, w.ask->whole = true, w.ask->step = 3;
   ASSERT_NO_FATAL_FAILURE(w.open(4));
