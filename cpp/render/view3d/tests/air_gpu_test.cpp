@@ -343,7 +343,9 @@ struct Drawer {
     pl = Pipelines::warm(*reg, d, nullptr, &why);
     EXPECT_TRUE(pl) << why;
   }
-  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const Ask& ask, std::vector<std::uint8_t>& out) {
+  // On a Mac the views over an engine.surfaces alone ask the air.
+  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, Ask ask, std::vector<std::uint8_t>& out) {
+    ask.lit |= d.deviceClass() == gpu::DeviceClass::AppleTile;
     Frame known;
     for (U attempts = 1;; ++attempts) {
       ASSERT_LE(attempts, 4u);
@@ -384,7 +386,6 @@ std::vector<Cube> with_shining() {
 
 TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   const auto glow = [](auto domain, double x, double z) { return density(Kind::Ball, false, domain, {1, .6f, .2f}, .9f, placed({x, .4, z}, {2.2, 1.6, 2.2}, .3)); };
@@ -507,7 +508,6 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
 // One walk through a cloud serves as many steps of the shutter as it may: against the mean of frames that each have their own.
 TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   const std::vector<scene::Cloud::Ball> kHeap{{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}, {{.6f, 1.3f, 0}, 1.1f}, {{-.7f, .9f, .8f}, .9f}, {{2.6f, -.5f, -1}, .8f}};
@@ -613,7 +613,6 @@ TEST(AirBodies, AStepReadsNoWalkThatSeesNothing) {
 // Scene light in the air goes to the composite as light, whatever is behind it: before a black background it is what it is before a black wall, by every look.
 TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   const std::vector<scene::Density> air{density(Kind::Halo, false, kScene, {1, .55f, .2f}, 6, placed({-1.6, .3, 1}, {4, 4, 4}), .1f),
@@ -638,7 +637,6 @@ TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
 // and beside what shines itself.
 TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   Registry with(*registry(false));
@@ -689,7 +687,6 @@ TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
 // holds as much light as the thing sends, and its brightest pixel stays alike.
 TEST(AirGpu, WhatIsThinnerThanAPixelHoldsStill) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   const double px = 2 * std::tan(kFov / 2) * kEye / 90;  // in the plane through the scene's middle, which these stand in
@@ -737,7 +734,6 @@ TEST(AirGpu, WhatIsThinnerThanAPixelHoldsStill) {
 // A star is the same from near and from far, and in its middle as bright as it says.
 TEST(AirGpu, APointOfLightIsTheSameAtEveryDistance) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   const auto star = [&](double away, float size, float strength) {  // beside the middle of a pixel
@@ -838,7 +834,6 @@ void walked(Drawer& draw, CloudShot s, std::vector<std::array<float, 4>>& out) {
 // light in it, once and many times thrown, comes to exactly that.
 TEST(AirGpu, NobodySeesAWhiteCloudInAnEvenSky) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   CloudShot s;
@@ -864,7 +859,6 @@ TEST(AirGpu, NobodySeesAWhiteCloudInAnEvenSky) {
 // with the cloud's own light: under a sky of the light that the look shows as the page's colour nobody sees the cloud either.
 TEST(AirGpu, ThroughACloudsEdgeThePageKeepsItsColour) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   CloudShot s;
@@ -899,7 +893,6 @@ TEST(AirGpu, ThroughACloudsEdgeThePageKeepsItsColour) {
 // Every ball counts, however many are in one place: thousands of thin ones are what one of all their mist is, and the same each time.
 TEST(AirGpu, ACloudHasAllOfItsBalls) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   for (const float billow : {0.f, .45f}) {
@@ -930,7 +923,6 @@ TEST(AirGpu, ACloudHasAllOfItsBalls) {
 // Clouds of which not as much shows are walked apart, each walk with its own alone.
 TEST(AirGpu, ACloudIsTheSameBesideOneThatFades) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   CloudShot s;
@@ -949,7 +941,6 @@ TEST(AirGpu, ACloudIsTheSameBesideOneThatFades) {
 // Lines of sight that go through two clouds' grids look at each past its own: there is nothing, though its heads be higher than room for them.
 TEST(AirGpu, ACloudIsTheSameWhereAnothersGridGoesOn) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   CloudShot s;
@@ -978,7 +969,6 @@ TEST(AirGpu, ACloudIsTheSameWhereAnothersGridGoesOn) {
 // a lamp that is told to leave it out.
 TEST(AirGpu, ACloudHasTheLampsThatAreToldToLightIt) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   CloudShot s;

@@ -25,7 +25,7 @@ Module layered(const Module& images) {
       {view_lit_left_materials_around_images(), view_lit_left_materials_around_layers()},
       {view_lit_around_air_images(), view_lit_around_air_layers()}, {view_opaque_lit_around_air_images(), view_opaque_lit_around_air_layers()},
       {view_lit_materials_around_air_images(), view_lit_materials_around_air_layers()},
-      {view_opaque_lit_materials_around_air_images(), view_opaque_lit_materials_around_air_layers()}, {view_lit_see_air_images(), view_lit_see_air_layers()},
+      {view_opaque_lit_materials_around_air_images(), view_opaque_lit_materials_around_air_layers()}, {view_lit_see_air_images(), view_lit_see_air_layers()}, {view_lit_see_metal_air_images(), view_lit_see_metal_air_layers()},
       {sky::shaders::mirror_images(), sky::shaders::mirror_layers()}, {sky::shaders::mirror_glass_images(), sky::shaders::mirror_glass_layers()},
       {sky::shaders::mirror_materials_images(), sky::shaders::mirror_materials_layers()},
       {sky::shaders::mirror_materials_glass_images(), sky::shaders::mirror_materials_glass_layers()},

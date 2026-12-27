@@ -41,6 +41,7 @@
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/traced/traced.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lines.h"
@@ -799,7 +800,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
-  if (!roots.samples && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
+  // Of a Mac's views only those over an engine.surfaces ask the air (view.cpp's register_variant).
+  const bool airy = preset_->table.device_class == schema::DeviceClass::apple_tile && view3d::asks_air(*description);
+  if (!roots.samples && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies || airy)) {
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;

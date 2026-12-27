@@ -496,8 +496,8 @@ void walk_record(RecordContext& c) {
 void add(Registry& r, NodeKind kind, Implementation i) {
   std::string error;
   const std::string id = kind.id;
-  i.kind = id, i.classes = {gpu::DeviceClass::VulkanCore};
-  if (!r.add_kind(std::move(kind), &error) || !r.add_implementation(i, &error) || !r.prefer(id, gpu::DeviceClass::VulkanCore, {i.id}, &error))
+  i.kind = id, i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  if (!r.add_kind(std::move(kind), &error) || !r.add_implementation(i, &error) || !r.prefer(id, gpu::DeviceClass::VulkanCore, {i.id}, &error) || !r.prefer(id, gpu::DeviceClass::AppleTile, {i.id}, &error))
     throw std::logic_error("register_bodies: " + error);
 }
 ParamDecl param(const char* name, ParamType type, bool shape = false) {
