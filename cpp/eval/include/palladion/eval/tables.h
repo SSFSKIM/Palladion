@@ -26,13 +26,17 @@ namespace palladion::eval {
 /// ColumnRead.component of the row itself, and of the author's number of it.
 inline constexpr std::uint32_t kRowItself = 0xFFFFFFFEu, kRowNumber = 0xFFFFFFFFu;
 
-/// Every Table node by what it says of itself, its columns and its samples (TABLE_INVALID). What the resources hold is
+/// Every Table node by what it says of itself, its columns, their makers, direct readers and samples (TABLE_INVALID).
+/// What the resources hold is
 /// table_data_problem's, and what expressions read of it check_column_reads'.
 bool check_tables(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 /// Composition.column_reads, and the leaves that read them: that each reads a column there is, a Column a Table's and a Field
 /// a SampledField's at as many places as it has axes, that a Column without a row stands in a formula of its own table, and
 /// that no column is worked out from itself. `graph` is a valid one's.
 bool check_column_reads(const schema::ScenePackage& package, const Graph& graph, ir::Diagnostics& diagnostics);
+/// A DataRow cannot depend even indirectly on its own table. After check_tables,
+/// check_column_reads and read_graph have checked the sources and references.
+bool check_row_dependencies(const schema::ScenePackage& package, const Graph& graph, ir::Diagnostics& diagnostics);
 /// What is wrong with the resources of a table, the first thing found; empty for none.
 std::string table_data_problem(const schema::Table& table, const PackageResources& resources);
 
