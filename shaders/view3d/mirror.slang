@@ -1336,12 +1336,15 @@ void harmonics(float3 d, out float y[9]) {
     y[0] = .282094792, y[1] = .488602512 * d.y, y[2] = .488602512 * d.z, y[3] = .488602512 * d.x;
     y[4] = 1.09254843 * d.x * d.y, y[5] = 1.09254843 * d.y * d.z, y[6] = .315391565 * (3.0 * d.z * d.z - 1.0), y[7] = 1.09254843 * d.x * d.z, y[8] = .546274215 * (d.x * d.x - d.y * d.y);
 }
-float3 keptBy(float3 kept[16], uint mode, float3 way, float sharp) {
+static const uint kCellsMost = 36u;
+uint cellsAcross(uint mode) { return mode == 4u ? 6u : 4u; }
+float3 keptBy(float3 kept[kCellsMost], uint mode, float3 way, float sharp) {
     float3 sum = 0.0;
     float all = 0.0;
-    if (mode == 3u) {
-        for (uint k = 0u; k < 16u; ++k) {
-            const float w = exp(sharp * (dot(wayIn(float2(k & 3u, k >> 2) * .25 + .125), way) - 1.0));
+    if (mode >= 3u) {
+        const uint across = cellsAcross(mode);
+        for (uint k = 0u; k < across * across; ++k) {
+            const float w = exp(sharp * (dot(wayIn((float2(k % across, k / across) + .5) / float(across)), way) - 1.0));
             sum += kept[k] * w, all += w;
         }
         return sum / max(all, 1e-12);
@@ -1361,7 +1364,8 @@ float3 nearLight(uint2 p, Surface f, uint n, float reach) {
     Look d;
     bool leans, whole;
     float open;
-    const Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open, whole);
+    Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open, whole);
+    if (g.frame->none[0] >> 24 != 0u) s.width = float(g.frame->none[0] >> 24) / 255.0;
     Lobe lobe = lobeOf(s);
     shapeLobe(lobe, s, lobes());
     const Mirrors m = mirrorsOf(s, f.flat);
@@ -1375,25 +1379,26 @@ float3 nearLight(uint2 p, Surface f, uint n, float reach) {
     const float3x3 axes = openFrame(s.normal);
     const uint turn = spreadBits(p.x & 255u) | spreadBits(p.y & 255u) << 1;
     const GlintLight c = *glints();
-    const uint mode = g.frame->none[0] >> 16;
+    const uint mode = g.frame->none[0] >> 16 & 255u;
     if (mode != 0u) {  // from what is kept by direction, and the sky as the view has it without rays
-        float3 kept[16];
-        float hits[16];
-        for (uint k = 0u; k < 16u; ++k) kept[k] = 0.0, hits[k] = 0.0;
+        float3 kept[kCellsMost];
+        float hits[kCellsMost];
+        const uint across = cellsAcross(mode);
+        for (uint k = 0u; k < kCellsMost; ++k) kept[k] = 0.0, hits[k] = 0.0;
         float3 even = 0.0;
         for (uint i = 0u; i < 2u * n; ++i) {
             Numbers u = { turn * 2u * n + i + g.frame->set * 0x1f35a7u, 0u };
             const float2 a = u.next(), place = u.next() - .5;
             const uint moment = momentOf(u.i * 5u);
-            const float angle = 6.28318531 * a.y, z = mode == 3u ? sqrt(max(1.0 - a.x, 1e-6)) : 1.0 - a.x, r = sqrt(max(1.0 - z * z, 0.0));
+            const float angle = 6.28318531 * a.y, z = mode >= 3u ? sqrt(max(1.0 - a.x, 1e-6)) : 1.0 - a.x, r = sqrt(max(1.0 - z * z, 0.0));
             const float3 local = float3(r * cos(angle), r * sin(angle), z), way = above(normalize(mul(local, axes)), f.flat);
             const float3 from = at + across * place.x + down * place.y + lift;
             const Hit h = hitOf(from, way, moment, .3);
             const float3 light = comesAlong(h, at, from, way, .5, 1.0, reach, moment, u);
-            even += light * (mode == 3u ? 1.0 : 2.0 * z);
-            if (mode == 3u) {
-                const float2 w = whereIs(local) * 4.0;
-                const uint k = min(uint(w.x), 3u) + 4u * min(uint(w.y), 3u);
+            even += light * (mode >= 3u ? 1.0 : 2.0 * z);
+            if (mode >= 3u) {
+                const float2 w = whereIs(local) * float(across);
+                const uint k = min(uint(w.x), across - 1u) + across * min(uint(w.y), across - 1u);
                 kept[k] += light, hits[k] += 1.0;
             } else {
                 float y[9];
@@ -1401,8 +1406,8 @@ float3 nearLight(uint2 p, Surface f, uint n, float reach) {
                 for (uint k = 0u; k < 9u; ++k) kept[k] += light * y[k] * (6.28318531 / float(2u * n));
             }
         }
-        if (mode == 3u)
-            for (uint k = 0u; k < 16u; ++k) kept[k] = hits[k] > 0.0 ? kept[k] / hits[k] : even / float(2u * n);
+        if (mode >= 3u)
+            for (uint k = 0u; k < across * across; ++k) kept[k] = hits[k] > 0.0 ? kept[k] / hits[k] : even / float(2u * n);
         const Along to = alongLobe(float3(0, 0, 1), mul(axes, s.toEye), s.width);
         const Round round = roundIn(around, int2(p), f, false, 0.0);
         const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
