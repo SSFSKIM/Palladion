@@ -580,7 +580,7 @@ class Way:
             rows[n, "y"], rows[n, "z"], rows[n, "nod"] = at[1] * drawn, at[2] * drawn, -(1.0 if n in front else 1.9) * drawn
         size = float(np.mean([long for _, long in self.legs.values()])) if self.legs else .5 * self.tall
         crouch = G_(t / (.7 * ready)) * (1 - G_((t - .8 * ready) / (.3 * ready + .1)))
-        lands = G_((t - down + .1) / .18) * (1 - G_((t - down - .1) / max(.8 * settles, 1e-9)))
+        lands = G_((t - down + .1) / .18) * (1 - G_((t - down - .1) / max(settles - .1, 1e-9)))
         first = next(iter(self.goes["beats"].values()), {}).get("seconds", each)
         rows["hips", "z"] = -size * (.24 * crouch + .16 * lands) - .05 * self.tall * hard * up * np.cos(2 * np.pi * gone / first)  # each stroke lifts it
         return up

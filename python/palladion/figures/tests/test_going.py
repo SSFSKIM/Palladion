@@ -158,8 +158,9 @@ def walks_and_flies():
 
 def test_one_that_walks_flies_where_its_way_goes_up(pld_ir, tmp_path):  # noqa: F811
     f = walks_and_flies()
-    assert ("word", "flaps") not in P.Walk(f, to=(0, -2, 0))._way.rows and ("place", "z") not in P.Walk(f, to=(1, -2))._way.rows
-    for way in (P.Walk(f, to=(1, -2, 1))._way, P.Walk(f, to=(1, -2, 0), through=[(0, -1, 1)])._way, P.Walk(f, to=(1, -2, 0), flies=True)._way):
+    go = lambda to, **more: P.Walk(f.copy(), to=to, **more)._way  # noqa: E731
+    assert ("word", "flaps") not in go((0, -2, 0)).rows and ("word", "flaps") not in go((1, -2)).rows
+    for way in (go((1, -2, 1)), go((1, -2, 0), through=[(0, -1, 1)]), go((1, -2, 0), flies=True)):
         rows, t = way.rows, way.times
         at = np.stack([rows.get(("place", k), 0 * t) for k in "xyz"], 1)
         assert np.allclose(at[-1][:2], (1, -2), atol=1e-6) and rows["word", "opens"].max() > .95
@@ -167,20 +168,24 @@ def test_one_that_walks_flies_where_its_way_goes_up(pld_ir, tmp_path):  # noqa: 
         assert np.ptp(rows["word", "flaps"]) > 1.2 and rows["left foot", "y"].max() > .2  # its legs behind it
         for n in (("word", "opens"), ("word", "flaps"), ("word", "level"), ("left foot", "y"), ("hips", "z")):  # and all is as it was once it has landed
             assert rows[n][0] == pytest.approx(0, abs=1e-6) and rows[n][-1] == pytest.approx(0, abs=1e-6)
-    up = P.Walk(f, to=(0, -4, 3))._way
+    up = go((0, -4, 3))
     mid = len(up.times) // 2
     assert up.rows["hips", "nod"][mid] > .1  # as it climbs its breast goes up
-    past = P.Walk(f, to=(0, -8, 3), lands=False)._way
+    past = go((0, -8, 3), lands=False)
     assert past.rows["word", "opens"][-1] > .7 and past.rows["word", "level"][-1] == pytest.approx(1) and np.diff(past.rows["place", "y"])[-1] * 120 < -2
     with pytest.raises(ValueError, match="lands"):
-        P.Walk(f, to=(0, -8), lands=False)
+        go((0, -8), lands=False)
     post = P.Box(.2, .2, 1.0).move_to((0, -3, .5))
-    assert np.allclose(P.Walk(f, to=post, flies=True).after[1], (0, -3, 1.0), atol=1e-6)  # on it, not before it
+    assert np.allclose(P.Walk(f.copy(), to=post, flies=True).after[1], (0, -3, 1.0), atol=1e-6)  # on it, not before it
     with pytest.raises(ValueError, match="nothing that it flies with"):
         P.Walk(cart(), to=(0, -2), flies=True)
     s = P.Scene(fps=FPS)
     s.add(f := f.copy())
-    s.play(P.Walk(f, to=(0, -2, 1)), P.Act(f, {.2: {"head": {"turn": .3}}}))
+    s.play(P.Walk(f, to=(0, -1)))
+    s.play(P.Walk(f, to=(0, -3, 1)), P.Act(f, {.2: {"head": {"turn": .3}}}))
+    assert np.asarray(f["body"].get_center(), float)[2] == pytest.approx(1.5, abs=1e-3)
+    s.play(P.Walk(f, to=(0, -4, 0)))
+    assert np.asarray(f["body"].get_center(), float)[1:] == pytest.approx((-4, .5), abs=1e-3)
     values(s, tmp_path, pld_ir)
 
 

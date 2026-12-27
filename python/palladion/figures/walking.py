@@ -558,7 +558,9 @@ class Walk(Animation):
         self._figure = f = figure._itself
         if to is not None and by is not None or to is None and by is None and facing is None:
             raise ValueError("a walk goes `to` a place or a thing, or `by` a distance, or turns on the spot to what it is `facing`: say one of them")
-        self._air, self._lands = self._through_air(f, to, through, ground, flies), lands
+        waits = [w for w in f._walks if not w._known]
+        stands = waits[-1].after if waits else f._stands_at()
+        self._air, self._lands = self._through_air(f, stands, to, through, ground, flies), lands
         if not lands and not self._air:
             raise ValueError("lands: only one that walks and flies goes on in the air at the end of its way, and this walk is on the ground")
         self._own = self._air or going.of_its_own(f.plain)
@@ -570,10 +572,9 @@ class Walk(Animation):
             raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes to, by, facing, through, before, mood, push, first, ground, flies, lands, run_time, rate_func and {_list(x.name for x in dataclasses.fields(kind))}")
         self._how = [(h if push == 1 else h.pushed(push)).but(**gait) for h in how]
         self._goes = dict(to=to, by=by, facing=facing, through=tuple(through), before=before, first=first, ground=ground)
-        waits = [w for w in f._walks if not w._known]
         self._lies = f._feet_now()
         self._was = self._left_by(waits[-1] if waits else None)
-        self._begin(waits[-1].after if waits else f._stands_at())
+        self._begin(stands)
         f._walks.append(self)
         for n in self._way.rows:
             if n[0] != "place":
@@ -583,7 +584,7 @@ class Walk(Animation):
         self.__dict__["_made"] = self.length if run_time is None else None
 
     @staticmethod
-    def _through_air(f, to, through, ground, flies) -> bool:
+    def _through_air(f, stands, to, through, ground, flies) -> bool:
         """Whether one that walks and flies takes this way through the air: where it says so, or where a place on it is higher or lower than it stands."""
         F = f.plain
         if not going.takes_off(F):
@@ -592,7 +593,7 @@ class Walk(Animation):
             return False
         if flies is not None:
             return bool(flies)
-        A, b = (np.asarray(v, float) for v in f._stands_at())
+        A, b = (np.asarray(v, float) for v in stands)
         size = float(np.linalg.norm(A[:, 0])) * going.size_of(F)[1]
         points = [tuple(p) for p in (*through, to) if p is not None and not hasattr(p, "get_center") and not hasattr(p, "_looked_at")]
         level = lambda p: float(ground(p[0], p[1])) if ground is not None else float(b[2])  # noqa: E731
@@ -685,7 +686,7 @@ class Walk(Animation):
 
     def _left_by(self, walk) -> dict:
         """How its wheels and what follows it are turned after another walk of it, or at this line of the script."""
-        return {} if not self._own else self._figure._turned_now() if walk is None else walk._way.left
+        return {} if not self._own else self._figure._turned_now() if walk is None else getattr(walk._way, "left", {})
 
     def _as_planned(self, stands, was) -> bool:
         """Whether it begins as it was worked out to."""
