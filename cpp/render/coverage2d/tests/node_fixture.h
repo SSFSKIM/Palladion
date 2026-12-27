@@ -26,6 +26,7 @@
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
+#include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/regions/context.h"
@@ -221,11 +222,16 @@ struct NodeFrame {
   // Whether the front passes drew it (all steps have one pick here or fail), or any run of a step that is cut.
   bool fronted(const graph::Instance& in) const;
 
+  void share_fields() {
+    resolver->policy=[](const auto& ask){return ask.label.starts_with(kFieldForm) ? graph::Answer::Publish : graph::Answer::Keep;};
+    resolver->own_unit=[](const auto&){return false;};
+  }
+
   NodeFrame(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> reg, Frame frame,
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
             graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true,
             LightSteps light = LightSteps::Cpu, loop::ResidentStore* store = nullptr, std::shared_ptr<LayerStore> layer_store = {},
-            bool alone = false)
+            bool alone = false, bool fields = true)
       : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids),
         kept(layer_store ? std::move(layer_store) : std::make_shared<LayerStore>()) {
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
@@ -270,7 +276,9 @@ struct NodeFrame {
         if (const auto& set = producers.layers->residents()) layer_ranges = set->size();
       }
     }
-    data = FrameData::make(d, nullptr, nullptr, nullptr, light, nullptr, keep ? &*keep : nullptr, layers);
+    auto soft = std::make_shared<SoftStore>();
+    auto receivers = fields && preset->group(kKind)==kGroup ? field_inputs(*d,layers.get(),read,int(size.width),int(size.height),paths,*soft) : nullptr;
+    data = FrameData::make(d, nullptr, nullptr, nullptr, light, soft, keep ? &*keep : nullptr, layers, {}, receivers);
     if (preset->group(kKind) == kGroup) producers.coverage = data;
     else producers.overlay = overlay2d::FrameData::make(*d);
     context = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), std::move(producers));
@@ -467,7 +475,21 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
       return at == gpu::kTimestampNotYet ? std::nullopt : at;
     };
     const auto a = stamp(open), b = stamp(q);
-    if (a && b) p.times.push_back({u.labels.passes[open + 1], *b - *a});
+    if (a && b) {
+      if (u.empty_bracket>=0 && open==uint32_t(u.empty_bracket)) {
+        p.times.push_back({"empty",*b-*a});
+        // Program order under timed: a leading run of unbracketed field
+        // producers, then the opening of the overlay bracket.
+        uint32_t end=q+1;
+        while (end<u.passes.size() && u.passes[end].kind==graph::PassSite::Kind::Work &&
+               in.works[u.passes[end].work].implementation=="coverage2d.gather") ++end;
+        if (end>q+1 && end<u.passes.size() && u.passes[end].kind==graph::PassSite::Kind::Timestamp) {
+          const auto last=stamp(end);
+          if (last) p.times.push_back({"coverage2d.field_group",*last-*b});
+          else error="no closing time for the field group";
+        }
+      } else p.times.push_back({u.labels.passes[open + 1], *b - *a});
+    }
     else error = "no time for " + u.labels.passes[open + 1];
     open = UINT32_MAX;
   }

@@ -147,6 +147,72 @@ std::shared_ptr<const WideField> first_field(Room& s) {
   throw std::runtime_error("no receiver");
 }
 
+// A preorder gather consumes a six-row group or skips to a later one.
+// Check all branches, not just those selected by one viewing distance.
+void bounded(const WideField& field) {
+  const auto& room=*field.room;
+  ASSERT_LT(room.size(),1u<<24);
+  const auto sheets=uint32_t(room[0].x);
+  ASSERT_EQ(room[0].y,float(1+6*sheets));
+  ASSERT_LT(room[0].y,room[0].z);
+  ASSERT_LE(room[0].z,float(room.size()));
+  size_t sky=size_t(room[0].y)+1;
+  while (sky<size_t(room[0].z)) {
+    sky+=1+2*size_t(room[sky].x);
+    ASSERT_LE(sky,size_t(room[0].z));
+  }
+  uint32_t bound=0;
+  for (uint32_t i=0;i<sheets;++i) {
+    const auto run=room[6+6*i];
+    const uint32_t begin=uint32_t(run.x),end=uint32_t(run.y);
+    ASSERT_LE(begin,end);
+    ASSERT_LE(end,room.size());
+    ASSERT_EQ((end-begin)%6,0u);
+    bound+=(end-begin)/6;
+    if (run.z!=2.f) {
+      ASSERT_LE(size_t(run.w)+8,room.size());
+      uint32_t previous=begin;
+      for (int stripe=0;stripe<8;++stripe) {
+        const auto part=room[size_t(run.w)+size_t(stripe)];
+        ASSERT_EQ(part.x,float(previous));
+        ASSERT_LE(part.x,part.y);
+        ASSERT_LE(part.y,float(end));
+        for (uint32_t j=previous;j<uint32_t(part.y);j+=6) ASSERT_LE(room[j+2].w,part.y);
+        previous=uint32_t(part.y);
+      }
+      ASSERT_EQ(previous,end);
+    }
+    for(uint32_t j=begin;j<end;j+=6) {
+      const auto jump=uint32_t(room[j+2].w);
+      if (!jump) continue;
+      ASSERT_GT(jump,j);
+      ASSERT_LE(jump,end);
+      ASSERT_EQ((jump-j)%6,0u);
+    }
+  }
+  const auto& grid=field.input;
+  ASSERT_LE(13+field.sites(),uint32_t(grid[1].w));
+  ASSERT_EQ(size_t(grid[1].w)+sheets,grid.size());
+  uint32_t links=0;
+  for (uint32_t k=0;k<field.sites();++k) {
+    const auto tag=grid[13+k].w;
+    if (tag<0) {
+      const auto index=size_t(-tag);
+      ASSERT_GE(index,13+field.sites());
+      ASSERT_LT(index,size_t(grid[1].w));
+      ASSERT_LT(uint32_t(grid[index].x),field.sites());
+      ASSERT_LT(uint32_t(grid[index].y),field.sites());
+      ++links;
+    } else if (tag>0) {
+      const uint32_t side=1+(1u<<(uint32_t(tag)&7u));
+      ASSERT_LE((uint32_t(tag)>>3)+side*side,field.sites());
+    }
+  }
+  std::printf("walk: %u sites + %u joins, <=%u cells per evaluation, %u sheets, %zu sky rows\n",
+              field.sites(),links,bound,sheets,sky-size_t(room[0].y)-1);
+  ASSERT_NE(field.read(),nullptr);
+}
+
 TEST(WideLight, CloseLightAroundAFold) {
   // A sloping lit panel beside the receiver, with only part of its last
   // cell lit. Slide the edge within that cell, sampling just beyond it.
@@ -159,6 +225,7 @@ TEST(WideLight, CloseLightAroundAFold) {
     s.form_light(source,s.form_lamp({0,.8,.6},0,S::FormLampKind::Far),s.stop_list({{0,{.5,0,0}},{1,{.5,0,0}}}));
     s.surface({dark,patch},{0,1},s.plane(tilt,true));
     const auto field=first_field(s);
+    bounded(*field);
     const auto* data=field->read();
     constexpr double y=5.5/270;
     double worst=0;
@@ -202,6 +269,7 @@ TEST(WideLight, CloseLineOnAWall) {
     s.lit(s.card(-8,-4,8,4,{}),s.plane({0,0,1,0},false));
     s.panel(-1.5,-.02,1.5,.02,d,{1,0,0});
     const auto field=first_field(s);
+    bounded(*field);
     const auto* data=field->read();
     double worst=0;
     for (int i=0;i<128;++i) {
@@ -720,6 +788,30 @@ void interior(Room& s, bool wide, double slide = 0, bool rug = true, Placement s
   s.finish_room(wide);
 }
 
+TEST(WideLight, RoomAndFigureWalksStayInBounds) {
+  Room s;
+  interior(s,true);
+  const auto built=build(s);
+  ir::Diagnostics d;
+  auto scene=scene::OpenedScene::open(built->file,d);
+  ASSERT_TRUE(scene);
+  auto frame=scene::Worker(scene).describe(0,{1},d);
+  ASSERT_TRUE(frame);
+  SoftStore store;
+  Placed placed;
+  for(const auto* draw:frame->overlay.at(0)->draws) {
+    const auto& t=draw->transform;
+    paint_draw(*draw,{135*t[0],-135*t[1],135*t[2],-135*t[3],960+135*t[4],540-135*t[5]},1920,1080,
+        [&](const ir::Hash& h) {return scene->evaluator().resource(h).value();},store,placed);
+  }
+  size_t receivers=0;
+  for (const auto& f:placed.forms) if (f.wide) {
+    bounded(*f.wide);
+    ++receivers;
+  }
+  EXPECT_GT(receivers,1u);
+}
+
 TEST(WideLight, TheFloorLightsTheWallAndTheFigure) {
   Room plain, room;
   interior(plain,false);
@@ -885,6 +977,40 @@ TEST(WideLight, DISABLED_RoomIntegral) {
 TEST(WideLight, DISABLED_Frames) {
   const auto* dir=std::getenv("PLD_WIDE_FRAMES");
   ASSERT_NE(dir,nullptr);
+  if (std::getenv("PLD_WIDE_PAIR")) {
+    for (int k=0;k<3;++k) {
+      Room s;
+      const auto q=s.b.constant(0).id;
+      auto receiver=s.card(-.025,-.025,.025,.025,{});
+      const auto shape=k==1 ? s.form({q,q,q,s.b.constant(.025).id},{S::FormPieceT{}}) : s.plane({0,0,1,0},false);
+      s.lit(receiver,shape);
+      if (k==2) s.panel(-.5,-.5,.5,.5,1,{.6,.2,.3},1);
+      else {
+        auto source=s.card(-.5,-.5,.5,.5,{});
+        s.pkg->composition->nodes[source]->part=S::Part::Source;
+        auto paint=s.lit(source,s.plane({0,.8,.6,.15},false));
+        s.users.pop_back();
+        s.form_light(paint,s.form_lamp({0,.8,.6},0,S::FormLampKind::Far),s.stop_list({{0,{.5,0,0}},{1,{.5,0,0}}}));
+        s.surface({source},{1},s.plane({0,.8,.6,.15},true));
+      }
+      const auto field=first_field(s);
+      bounded(*field);
+      const auto wire=s.wire();
+      std::ofstream out(std::string(dir)+"/tiny"+std::to_string(k)+".wire",std::ios::binary);
+      out.write(reinterpret_cast<const char*>(wire.data()),std::streamsize(wire.size()));
+      ASSERT_TRUE(out.good());
+    }
+    for (const bool on:{false,true}) for(const int k:{0,1}) {
+      Room s;
+      interior(s,on,k*.015);
+      const auto wire=s.wire();
+      const auto name=std::string(dir)+"/"+(on ? "room" : "dark")+(k ? "1" : "")+".wire";
+      std::ofstream out(name,std::ios::binary);
+      out.write(reinterpret_cast<const char*>(wire.data()),std::streamsize(wire.size()));
+      ASSERT_TRUE(out.good());
+    }
+    return;
+  }
   for (int i=-1;i<=8;++i) {
     Room s;
     interior(s,i>=0,std::max(i,0)*.015);

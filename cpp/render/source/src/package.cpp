@@ -884,6 +884,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   world2d::WorldReads world;
   std::optional<graph::WorldInputs> in_world;
   std::vector<graph::LayeredStep> read;
+  std::shared_ptr<const coverage2d::FieldInputs> receivers;
   const bool on_planes = description->scene3 && std::ranges::any_of(description->scene3->cards, [](const scene::Card& c) { return c.layer.has_value(); });
   if ((layers_only || !description->world.empty()) && (!layers || preset.group(on_planes ? graph::kWorld2dPlanes : graph::kWorld2d).empty()))
     return refuse("LAYER_UNSUPPORTED: a layer stands in the world, which only the frame loop on Vulkan draws, with layers kept and without entity ids");
@@ -930,6 +931,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return failed(e);
   }
   const std::uint32_t bits = roots.outputs.contains(graph::OutputKind::Surface10) ? 10 : 8;
+  if (outlines_ && soft_ && !preset.group(graph::kField2d).empty()) {
+    try {
+      receivers = coverage2d::field_inputs(*description, kept.layers.get(), read, int(settings.output_width), int(settings.output_height), resources, *soft_);
+    } catch (const std::exception& e) {
+      return failed(e);
+    }
+  }
   graph::FinishBy finish;
   if (roots.measured)
     finish = [](graph::GraphBuilder& b, graph::NodeRef light, const auto&, const std::optional<graph::Seen>& seen, auto) { return view3d::add_meter(b, light, seen); };
@@ -1055,7 +1063,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
           const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources,
                                               room_beside({first.get(), samples ? samples->set().get() : nullptr}, store_->limit() / beside)};
           data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, kept.layers,
-                                                       world.world ? world.world->drawn : nullptr);
+                                                       world.world ? world.world->drawn : nullptr, receivers);
         } else {
           data.overlay = overlay2d::FrameData::make(*description);
         }

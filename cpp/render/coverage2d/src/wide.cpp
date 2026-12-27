@@ -356,6 +356,7 @@ struct Transport {
     auto made = std::make_shared<std::vector<WideRow>>(1+6*sheets.size());
     auto& out = *made;
     out[0].x = float(sheets.size());
+    out[0].w = float(dot(unseen,unseen)>0);
     out[0].y = float(out.size());
     out.push_back(row(unseen));
     for (const auto& sky:skies) if (!sky.empty()) {
@@ -430,11 +431,26 @@ struct Transport {
             self(self,(u-next->left)*step,(v-next->top)*step,step,next);
           } else for(int k=0;k<4;++k) self(self,x+(k&1)*(size/2),y+(k>>1)*(size/2),size/2,fine);
           out[n+2].w=float(out.size());
-          out[n+3].w=float(area*(s.kind==Kind::Picture ? 64 : 24));
+          out[n+3].w=float(area*(s.kind==Kind::Picture ? 64 : fine ? 24 : 16));
         }
       };
-      for(int y=0;y<s.h;y+=4) for(int x=0;x<s.w;x+=4) write(write,x,y,4,nullptr);
+      // Divide a long dependent tree walk among eight workers. Cut only
+      // between complete roots; no skip can cross a stripe boundary.
+      const int count=((s.w+3)/4)*((s.h+3)/4);
+      int index=0;
+      std::array<size_t,9> offsets{};
+      for(int lane=0;lane<8;++lane) {
+        offsets[size_t(lane)]=out.size();
+        for(;index<(lane+1)*count/8;++index)
+          write(write,(index%((s.w+3)/4))*4,(index/((s.w+3)/4))*4,4,nullptr);
+      }
+      offsets.back()=out.size();
       out[at+5]={float(first),float(out.size()),float(s.kind==Kind::Picture ? 2 : s.kind==Kind::Stopper ? 1 : 0),float(width*width)};
+      if (s.kind!=Kind::Picture) {
+        out[at+5].w=float(out.size());
+        for(size_t lane=0;lane<8;++lane)
+          out.push_back({float(offsets[lane]),float(offsets[lane+1]),0,0});
+      }
     }
     if (out.size() >= 1u<<24) throw std::length_error("coverage2d: too many lit sheets");
     return made;
@@ -649,11 +665,17 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
   const uint32_t stride=plane?4:40;
   const auto word=[](double v) { return std::bit_cast<uint32_t>(float(v)); };
   auto field = std::make_shared<WideField>();
+  field->name=keep ? name : ir::Hash{};
   field->room = light.packed;
   field->header = {word(left),word(top),word((w-1)/width),word((h-1)/height),w,h,stride,0};
   auto& input = field->input;
   input.reserve(13+w*h);
   input.resize(13);
+  // A screen-aligned box can extend through a crease even though the
+  // receiver ends there. Interpolate the one-sided limit, not a probe
+  // from underneath the floor. Work in the common room, not pixel rows.
+  struct Fold { const Sheet* other; V along; };
+  std::vector<Fold> folds;
   const auto probe=[&](double i,double j) {
     const double px=left+i*width/(w-1)+.5, py=top+j*height/(h-1)+.5;
     const double x=back[0]*px+back[2]*py+back[4], y=back[1]*px+back[3]*py+back[5];
@@ -674,8 +696,30 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
       for (auto [d,l]:light.sky) open.add(l,plane ? d : V{dot(d,right),dot(d,up),d.z},normal,plane);
       for (uint32_t k=0;k<stride/4;++k) input[3+k]=row(open.terms[k]);
     }
-    return row(place(p));
+    V here=place(p);
+    for (const auto& fold:folds) {
+      const double side=fold.other->side(here);
+      if (side<.0001) here+=fold.along*(.0001-side);
+    }
+    return row(here);
   };
+  if (plane) {
+    probe(0,0);
+    const auto mid=probe(.5*(w-1),.5*(h-1));
+    const V point{mid.x,mid.y,mid.z}, normal{input[0].x,input[0].y,input[0].z};
+    for (const auto& self:light.sheets) {
+      if (self.kind!=Kind::Surface || std::abs(self.side(point))>1.e-4 || dot(self.n,normal)<.99999) continue;
+      for (const auto& other:light.sheets) {
+        const double cos=dot(normal,other.n);
+        if (other.kind!=Kind::Surface || std::abs(cos)>.99999) continue;
+        double least=1.e30;
+        for (const auto& cell:self.cells) if (cell.alpha>0)
+          for (const auto& q:cell.corner) least=std::min(least,other.side(q));
+        if (std::abs(least)<1.e-4) folds.push_back({&other,(other.n-normal*cos)*(1/(1-cos*cos))});
+      }
+      break;
+    }
+  }
   for (uint32_t j=0; j<h; ++j) for (uint32_t i=0; i<w; ++i) input.push_back(probe(i,j));
   const auto world=[&](uint32_t k) {
     const auto& p=input[13+k];
@@ -692,6 +736,21 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
     // A change narrower than a base receiver square is visible only in
     // the neighbourhood of its source. Find that band in room coordinates.
     auto& crop=detail[k];
+    std::vector<uint32_t> wanted(w*h);
+    // The local footprint can span many cells of a small sign. Culling
+    // by a fixed number of its rows cuts steps into oblique halos.
+    struct Hot { V p; double radius; };
+    std::vector<Hot> hot;
+    V bottom{1.e30,1.e30,1.e30}, upper=bottom*(-1);
+    if (sign) for (const auto& cell:s.cells) if (dot(cell.given,cell.given)>0) {
+      double radius=0;
+      for (V p:cell.corner) {
+        bottom={std::min(bottom.x,p.x),std::min(bottom.y,p.y),std::min(bottom.z,p.z)};
+        upper={std::max(upper.x,p.x),std::max(upper.y,p.y),std::max(upper.z,p.z)};
+        radius=std::max(radius,length(p-cell.at));
+      }
+      hot.push_back({cell.at,radius});
+    }
     for (uint32_t j=0;j+1<h;++j) for (uint32_t i=0;i+1<w;++i) {
       const uint32_t id=j*w+i;
       const V a=world(id), b=world(id+1), c=world(id+w), d=world(id+w+1);
@@ -702,6 +761,22 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
       const double span=std::max(length(a-d),length(b-c));
       if (distance>3*span) continue;
       const V centre=(a+b+c+d)*.25;
+      if (sign) {
+        if (centre.x<bottom.x-3.5*span || centre.x>upper.x+3.5*span ||
+            centre.y<bottom.y-3.5*span || centre.y>upper.y+3.5*span ||
+            centre.z<bottom.z-3.5*span || centre.z>upper.z+3.5*span) continue;
+        double near=1.e30;
+        for (const auto& point:hot) {
+          const double away=std::max(distance,length(centre-point.p)-point.radius-.5*span);
+          near=std::min(near,away);
+          if (away<6*point.radius) crop.include(0,0);
+        }
+        if (near<=3*span) {
+          const double target=std::min(step,4*span/std::max(1.e-7,near));
+          while (wanted[id]<4 && double(1u<<wanted[id])<target) ++wanted[id];
+        }
+        continue;
+      }
       const V q=s.project(centre-s.n*s.side(centre));
       if (!(q.z>1.e-7)) continue;
       const double x=(q.x/q.z-s.box[0])/s.dx, y=(s.box[3]-q.y/q.z)/s.dy;
@@ -716,13 +791,13 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
           const double away=std::max(distance,length(cell.at-centre)-radius-.5*span);
           if (away>3*span) continue;
           near=std::min(near,away);
-          if (away<radius*(sign ? 6 : 1.5)) crop.include(cx,cy);
+          if (away<radius*1.5) crop.include(cx,cy);
         }
       if (near>3*span) continue;
-      const double target=std::min(step,(sign ? 4 : 2)*span/std::max(1.e-7,near));
+      const double target=std::min(step,2*span/std::max(1.e-7,near));
       uint32_t depth=0;
       while (depth<4 && double(1u<<depth)<target) ++depth;
-      level[id]=std::max(level[id],depth);
+      wanted[id]=depth;
     }
     if (crop.right>0) {
       if (sign) crop.include(0,0),crop.include(s.w-1,s.h-1);
@@ -730,6 +805,11 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
       crop.draw(s,resources,store,plane ? V{n.x,n.y,n.z} : V{0,0,1},world(0));
       finer=true;
     }
+    // If the finer crop is dark at contact, its variation is at least a
+    // subcell away. Don't fill the crease with near-singular probes.
+    const uint32_t limit=sign || (crop.nested && crop.nested->scale) ? 4u : 1u;
+    for (size_t index=0;index<wanted.size();++index)
+      level[index]=std::max(level[index],std::min(limit,wanted[index]));
   }
   if (finer) field->room=light.pack(detail);
 

@@ -84,8 +84,11 @@ float3 wgIntegral(WG_READ room, uint c, float3 p, float3 v, float side, float ar
 float3 wgSky(WG_READ room, float3 dir) {
   float3 light=float3(0.f,0.f,0.f);
   uint at=uint(room[0].y)+1;
-  while (at<uint(room[0].z)) {
-    const uint stop=at+1+2*uint(room[at].x);
+  // All row offsets are exact float integers. Even a bad count cannot
+  // overflow the cursor or walk it back to a row already visited.
+  const uint end=min(uint(room[0].z),1u<<24);
+  while (at<end) {
+    const uint stop=at+1u+2u*min(uint(room[at].x),(end-at-1u)/2u);
     ++at;
     float weight=0.f;
     float3 sum=float3(0.f,0.f,0.f);
@@ -154,36 +157,38 @@ float wgShoulder(float e,float colour,float albedo,float shade,float gain) {
 }
 
 #ifdef __cplusplus
-void wgSample(WG_READ room, WG_READ field, float4* output, uint site) {
+void wgSample(WG_READ room, WG_READ field, float4* output, uint site, uint terms, bool simple, uint stripe) {
 #else
-void wgSample(WG_READ room, WG_READ field, out float4 output[10], uint site) {
+void wgSample(WG_READ room, WG_READ field, out float4 output[10], uint site, uint terms, bool simple, uint stripe) {
 #endif
-  const uint terms=uint(field[0].w);
   const float3 p=wgXYZ(field[13+site]), n=wgXYZ(field[0]);
   float3 sums[10], picture[10];
   float3 zero=float3(0.f,0.f,0.f), energy=zero, colour=zero;
 #ifndef __cplusplus
   [ForceUnroll]
 #endif
-  for (uint k=0;k<10;++k) {sums[k]=wgXYZ(field[3+k]); picture[k]=zero;}
-  const uint end=1u+6u*uint(room[0].x), omit=uint(field[1].w);
+  for (uint k=0;k<10;++k) {sums[k]=stripe==0u ? wgXYZ(field[3+k]) : zero; picture[k]=zero;}
+  const uint end=1u+6u*min(uint(room[0].x),(1u<<24)/6u), omit=uint(field[1].w);
   for (uint s=1;s<end;s+=6) {
     const float side=wgRow(room[s],p);
     float4 run=room[s+5];
     if (field[omit+(s-1u)/6u].x!=0.f || (abs(side)<1.e-5f && run.z!=2.f) || (side<0.f && run.z==0.f)) continue;
+    if (simple && terms==1u) { float4 piece=room[uint(run.w)+stripe]; run.x=piece.x; run.y=piece.y; }
     uint cursor=uint(run.x);
-    while (cursor<uint(run.y)) {
+    // Six rows consumed per iteration, even when a skip is refused.
+    const uint finish=min(uint(run.y),1u<<24);
+    while (cursor<finish) {
       uint c=cursor;
       cursor+=6;
       float4 cell=room[c];
       float3 delta=wgXYZ(cell)-p;
       if (room[c+2].w>0.f) {
         if (wgDot(delta,delta)<room[c+3].w) continue;
-        cursor=uint(room[c+2].w);
+        cursor=max(cursor,uint(room[c+2].w));
       }
       if (terms==1 && wgDot(n,delta)<=0.f) continue;
       float3 v;
-      if (run.z==2.f) {
+      if (!simple && run.z==2.f) {
         const float inv=WG_ROOT(max(wgDot(delta,delta),run.w));
         v=delta*((cell.w*.31830988618f)*((inv*inv)*inv));
       } else {
@@ -192,15 +197,15 @@ void wgSample(WG_READ room, WG_READ field, out float4 output[10], uint site) {
       }
       float4 lit=room[c+1];
       float3 value=wgXYZ(lit);
-      if (room[0].z>room[0].y+1.f || run.z==2.f) {
+      if (!simple && (room[0].z>room[0].y+1.f || (run.z==2.f && room[0].w>0.f))) {
         float3 sky=run.z==2.f ? wgSky(room,wgUnit(delta)) : wgCoveredSky(room,c,p,n,v);
-        if (run.z==2.f) {
+        if (!simple && run.z==2.f) {
           float loss=wgSmooth(abs(side)*room[s+4].w)*abs(side)*WG_ROOT(max(wgDot(delta,delta),run.w));
           sky=(sky+wgXYZ(room[uint(room[0].y)]))*loss;
         }
         value=value-sky*float3(lit.w,run.z==2.f ? lit.w : room[c+4].w,room[c+5].w);
       }
-      float3 direct=run.z==2.f ? wgXYZ(lit) : zero;
+      float3 direct=!simple && run.z==2.f ? wgXYZ(lit) : zero;
       for (uint o=1;o<end;o+=6) {
         if (o!=s && field[omit+(o-1u)/6u].x==0.f) {
           float3 pass=wgThrough(room,o,p,delta,wgRow(room[o],p));
@@ -208,7 +213,7 @@ void wgSample(WG_READ room, WG_READ field, out float4 output[10], uint site) {
           direct=direct*pass;
         }
       }
-      if (run.z==2.f) {
+      if (!simple && run.z==2.f) {
         float w=terms==1 ? max(0.f,wgDot(n,v)) : wgDot(v,v)*WG_ROOT(wgDot(v,v)+1.e-25f);
         float3 received=direct*w;
         energy=energy+received;
@@ -232,7 +237,7 @@ void wgSample(WG_READ room, WG_READ field, out float4 output[10], uint site) {
         sums[7]=sums[7]+q*((2.f*v.x)*v.y);
         sums[8]=sums[8]+q*((2.f*v.y)*v.z);
         sums[9]=sums[9]+q*((2.f*v.x)*v.z);
-        if (run.z==2.f) {
+        if (!simple && run.z==2.f) {
           direct=direct*(l2*inv);
           picture[0]=picture[0]+direct*(3.f/32.f);
           l=direct*.5f;
@@ -250,7 +255,7 @@ void wgSample(WG_READ room, WG_READ field, out float4 output[10], uint site) {
       }
     }
   }
-  if (field[9].w!=0.f) {
+  if (!simple && field[9].w!=0.f) {
     float3 change=float3(wgShoulder(energy.x,colour.x,field[3].w,field[6].w,field[2].w),
                          wgShoulder(energy.y,colour.y,field[4].w,field[7].w,field[2].w),
                          wgShoulder(energy.z,colour.z,field[5].w,field[8].w,field[2].w))-float3(1.f,1.f,1.f);
@@ -268,21 +273,24 @@ void wgSample(WG_READ room, WG_READ field, out float4 output[10], uint site) {
 
 // A fine node on a coarser neighbour's edge must read the chord between
 // the two common samples. Do it once here, not once for every film sample.
-void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
+#ifdef __cplusplus
+void wgSlice(WG_READ room, WG_READ field, float4* result, uint site, uint terms, bool simple, uint stripe) {
+#else
+void wgSlice(WG_READ room, WG_READ field, out float4 result[10], uint site, uint terms, bool simple, uint stripe) {
+#endif
   float tag=field[13+site].w;
   uint link=uint(max(0.f,-tag));
-  float4 result[10];
 #ifndef __cplusplus
   [loop]
 #endif
   for (uint pass=0;pass<(link==0u ? 1u : 2u);++pass) {
     uint at=link==0u ? site : uint(pass==0u ? field[link].x : field[link].y);
     float4 side[10];
-    wgSample(room,field,side,at);
+    wgSample(room,field,side,at,terms,simple,stripe);
 #ifndef __cplusplus
     [ForceUnroll]
 #endif
-    for (uint k=0;k<10;++k) if (k<uint(field[0].w)) {
+    for (uint k=0;k<10;++k) if (k<terms) {
       if (pass==0u) result[k]=side[k];
       else {
         float3 a=wgXYZ(result[k]), b=wgXYZ(side[k]);
@@ -292,10 +300,30 @@ void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
     }
   }
   result[0].w=max(0.f,tag);
+}
+
+void wgProbe(WG_READ room, WG_READ field, float4* output, uint site, uint terms, bool simple) {
+  float4 result[10];
+  wgSlice(room,field,result,site,terms,simple,0u);
+  if (simple && terms==1u) {
+    float3 sum=wgXYZ(result[0]);
+#ifndef __cplusplus
+    [loop]
+#endif
+    for(uint j=1;j<8;++j) {
+      float4 part[10];
+      wgSlice(room,field,part,site,1u,true,j);
+      sum=sum+wgXYZ(part[0]);
+    }
+    result[0]=float4(sum.x,sum.y,sum.z,result[0].w);
+  }
 #ifndef __cplusplus
   [ForceUnroll]
 #endif
-  for (uint k=0;k<10;++k) if (k<uint(field[0].w)) output[k]=result[k];
+  for (uint k=0;k<10;++k) if (k<terms) output[k]=result[k];
+}
+void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
+  wgProbe(room,field,output,site,uint(field[0].w),room[0].z==room[0].y+1.f && field[9].w==0.f);
 }
 #undef WG_READ
 #undef WG_INV

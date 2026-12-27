@@ -16,6 +16,7 @@
 #include <string>
 
 #include "palladion/ir/hash.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/bin.h"
 #include "palladion/render/coverage2d/drawn_layers.h"
 #include "palladion/render/coverage2d/layer_view.h"
@@ -78,6 +79,16 @@ struct KeepPictures {
   uint64_t room = uint64_t(1) << 30;  // bytes of that memory they may take; the others go with the frame too
 };
 
+// One shared graph product per receiver, not per frame or overlay. Each
+// step's order here is the order of its fields on the paints port.
+inline constexpr char kFieldForm[]="coverage2d.field.v1";
+struct FieldInputs {
+  std::unordered_map<ir::Hash,std::shared_ptr<const WideField>,NameHash> fields;
+  std::unordered_map<ir::Hash,std::vector<ir::Hash>,NameHash> reads;
+};
+std::shared_ptr<const FieldInputs> field_inputs(const scene::FrameDescription&, const FrameLayers*, std::vector<graph::LayeredStep>&,
+                                                int width, int height, const CpuResources&, SoftStore&);
+
 class ProcessorFrame;
 
 class FrameData {
@@ -95,7 +106,10 @@ class FrameData {
                                                LightSteps light = LightSteps::Cpu,
                                                std::shared_ptr<SoftStore> soft = nullptr, const KeepPictures* keep = nullptr,
                                                std::shared_ptr<const FrameLayers> layers = nullptr,
-                                               std::shared_ptr<const DrawnLayers> pictures = nullptr);
+                                               std::shared_ptr<const DrawnLayers> pictures = nullptr,
+                                               std::shared_ptr<const FieldInputs> fields = nullptr);
+  const FieldInputs* fields() const { return fields_.get(); }
+  std::span<const ir::Hash> field_names(const ir::Hash& step) const;
   ~FrameData();
 
   // Draws the step on the first call, with this worker's executor
@@ -161,6 +175,7 @@ class FrameData {
   mutable std::unique_ptr<const CpuFrame> drawn_;  // needs the context's extent
   std::vector<std::unique_ptr<Slot>> slots_;
   std::shared_ptr<const DrawnLayers> pictures_;
+  std::shared_ptr<const FieldInputs> fields_;
   std::vector<std::unique_ptr<Slot>> picture_slots_;
 };
 

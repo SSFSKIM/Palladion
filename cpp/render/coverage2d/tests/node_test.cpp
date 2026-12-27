@@ -6,7 +6,7 @@
 #include <thread>
 
 #include "../../view3d/tests/store.h"
-#include "groups_fixture.h"
+#include "groups_fixture.h"\n#include "palladion/scene/rest.h"
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
 #include "node_fixture.h"
@@ -40,6 +40,65 @@ Frame frame(std::vector<std::vector<scene::Draw2>> steps, float w = 160, float h
 }
 regions::ResourceFn nothing() {
   return [](const ir::Hash&) { return std::span<const uint8_t>{}; };
+}
+
+TEST(CoverageNode, MovingOneReceiverLeavesTheOtherOnTheCard) {
+  auto dev=gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  const auto reg=registry();
+  graph::LocalResolver store(*dev,dev->derivedBudget());
+  store.policy=[](const auto& ask){return ask.label.starts_with("coverage2d.field.") ? graph::Answer::Publish : graph::Answer::Keep;};
+  store.own_unit=[](const auto&){return false;};
+  const auto make=[&](float at, double intensity) {
+    auto room=std::make_shared<scene::WideRoom>();
+    room->skies.push_back({{0,1,0,intensity,.2,.4}});
+    scene::FormPiece plane;
+    plane.shape=scene::FormPiece::Shape::Plane;
+    plane.from={0.,0.,1.,0.};
+    scene::FormUse f;
+    f.form=scene::make_form(0,{plane});
+    f.surface=std::make_shared<const scene::FormSurface>(scene::FormSurface{scene::PaintKind::Solid,{1,1,1,1}});
+    f.wide=std::make_shared<const scene::WideUse>(scene::WideUse{room,{1,0,0,1,0,0},{0,0,0,1},{}});
+    auto a=square(10,{1,0,0,1,-25,0},{1,1,1,1},1);
+    a.paint=scene::PaintKind::Form;
+    a.form=scene::make_form_use(std::move(f));
+    auto b=a;
+    b.transform[4]=at;
+    b.entity=2;
+    return frame({{a,b}});
+  };
+  for (auto [x,power,expected]:std::array<std::tuple<float,double,size_t>,4>{{{25,.1,2},{25,.1,0},{26,.1,1},{26,.2,2}}}) {
+    NodeFrame f(*dev,reg,make(x,power),nothing(),{160,96});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    // Check the bytes consumed by the front passes, not the host table
+    // from which they were copied. Two distinct products require two
+    // live offsets in the places allocation, even on a full cache hit.
+    const auto& upload=f.data->front(f.d->overlay[0]->hash,*f.context)->upload;
+    ASSERT_TRUE(upload) << upload.refusal;
+    const auto& paint=upload.paints;
+    ASSERT_EQ(paint.wide.size(),2u);
+    ASSERT_EQ(paint.forms.size(),2u);
+    for (size_t k=0;k<2;++k) {
+      const auto word=paint.forms[k]+FORM_WIDE-upload.draws.size()*sizeof(bin::Draw)/4;
+      const auto offset=upload.tables.at(word);
+      ASSERT_EQ(offset,1+paint.wide[k].output);
+      ASSERT_LE(size_t(offset-1)+8,paint.places.size()*PICTURE_WORDS+paint.probe_words);
+    }
+    f.ic.resolver=&store;
+    const auto in=graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    ASSERT_EQ(in.instance->units.size(),1u);
+    EXPECT_EQ(node_passes(in.instance->units[0],"coverage2d.gather").size(),expected);
+    auto done=record_unit(f,*in.instance,0);
+    ASSERT_TRUE(done.error.empty()) << done.error;
+    gpu::Serial last=0;
+    for (uint32_t i=0;i<in.instance->units[0].graph.segments.size();++i) {
+      const gpu::SegmentRef segment{done.recording,i};
+      last=dev->submit({&segment,1});
+      ASSERT_NE(last,0u);
+    }
+    ASSERT_EQ(dev->wait(last).outcome,gpu::Outcome::Completed);
+    done.frame->release();
+  }
 }
 
 TEST(CoverageNode, OneMemberOfAGroupNoPresetNames) {

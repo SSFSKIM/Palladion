@@ -989,10 +989,21 @@ std::array<const std::shared_ptr<const PictureWords>, PLACE_ADDRESSES> PlacedPic
   return {kept, narrow, points};
 }
 
+// A table whose probes come from graph products only needs to install
+// their addresses. No room stream is uploaded again by its reader.
+void PaintTable::field_products(std::span<const ir::Hash> names) {
+  if (names.empty() || wide.empty()) return;
+  for (const auto& job:wide) if (std::ranges::find(names,job.field->name)==names.end()) return;
+  for (Source& source:sources) source.own-=wide_words;
+  own_words-=wide_words;
+  wide_words=0;
+  // Keep the output offsets and their extent: the front stream already
+  // holds FORM_WIDE in its draw tables. Only the input upload can shrink.
+}
 void PaintTable::put_pictures(std::byte* to) const {
   if (!places.empty()) std::memcpy(to, places.data(), places.size() * sizeof places[0]);
   to += places.size() * sizeof places[0];
-  for (const auto& job : wide) {
+  if (wide_words) for (const auto& job : wide) {
     const auto& f = *job.field;
     if (job.room + 4 * f.room->size() == job.input) std::memcpy(to + job.room*4, f.room->data(), f.room->size()*16);
     std::memcpy(to + job.input*4, f.header.data(), 32);

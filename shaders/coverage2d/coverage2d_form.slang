@@ -452,6 +452,7 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, uint2 pixel
             const float4 shade = asfloat(((uint4*)w)[FORM_SHADE / 4]);
             [branch] if (w[FORM_WIDE] != 0u) {
                 uint* field = (uint*)places + (w[FORM_WIDE] - 1u);
+                if (field[7]==0u) field=(uint*)(((uint64_t*)field)[2]);
                 const float3 light = wideRead(field, out_, n);
                 const float3 glow = min(shade.xyz * (surface.b + shade.w * surface.s) + surface.b * light, float3(1.0f));
                 sum = float4(float3(codeOf(glow.x), codeOf(glow.y), codeOf(glow.z)) * surface.alpha, surface.alpha);

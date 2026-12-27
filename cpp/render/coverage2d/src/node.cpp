@@ -14,6 +14,7 @@
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/tier0/pattern.h"
 #include "node_parts.h"
+#include "wide.h"
 #include "palladion/shaders/pld_coverage2d_shaders.h"
 
 namespace palladion::render::coverage2d {
@@ -432,7 +433,8 @@ static const std::vector<ShaderPicture>& shaded(const regions::FrameContext& ctx
 std::string parts::shaded_error(const regions::FrameContext& ctx, std::span<const Node* const> nodes) {
   const auto& in = nodes.front()->inputs;
   const size_t port = nodes.front()->kind->id == kLayersKind ? 1 : 2, reads = port < in.size() ? in[port].size() : 0;
-  return reads == shaded(ctx, nodes).size() ? "" : "coverage2d: the node reads other than what shaders of the package paint its draws with";
+  const size_t fields=nodes.front()->kind->id==kKind ? frame_data(ctx).field_names(step_of(nodes)).size() : 0;
+  return reads == shaded(ctx, nodes).size()+fields ? "" : "coverage2d: the node reads other than what shaders of the package paint its draws with";
 }
 PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, uint32_t places, const NodeShape& shape) {
   const uint64_t scale = device_class == gpu::DeviceClass::AppleTile ? 20 : 1;
@@ -511,12 +513,26 @@ void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::
       if (++p.count == 4) send();
     }
     send();
+    if (table.wide.empty()) continue;
+    const auto names=c.nodes.front()->kind->id==kKind
+        ? frame_data(regions::FrameContext::from(c.frame)).field_names(step_of(c.nodes)) : std::span<const ir::Hash>{};
     for (const auto& job : table.wide) {
       PlacesPush field;
-      field.from = own + job.room * 4;
       field.to = p.to + job.output * 4;
-      field.first = uint32_t((job.input - job.room) / 4);
-      e->dispatch(pipeline, &field, sizeof field, (job.sites + PICTURE_WORDS - 1) / PICTURE_WORDS);
+      const auto at=std::ranges::find(names,job.field->name);
+      if (at!=names.end()) {
+        // The product can move between recordings. Install this recording's
+        // address, never a pointer held across frames.
+        const size_t paints=c.nodes.front()->inputs.at(2).size();
+        const size_t index=2+paints-names.size()+size_t(at-names.begin());
+        field.from=e->address(c.uses[index][0]);
+        field.count=UINT32_MAX;
+        e->dispatch(pipeline,&field,sizeof field,1);
+      } else {
+        field.from = own + job.room * 4;
+        field.first = uint32_t((job.input - job.room) / 4);
+        e->dispatch(pipeline, &field, sizeof field, (job.sites + PICTURE_WORDS - 1) / PICTURE_WORDS);
+      }
     }
   }
   e->end();
@@ -561,10 +577,91 @@ Implementation parts::layers2d_records(const Options& o) {
   return i;
 }
 
+namespace {
+template<class Context>
+const WideField& receiver(const Context& c) {
+  const auto* inputs=frame_data(regions::FrameContext::from(c.frame)).fields();
+  if (!inputs) throw std::logic_error("coverage2d: missing light fields");
+  return *inputs->fields.at(c.nodes.front()->params[0].hash);
+}
+
+// Publication, eviction, pinning and waiting for a simultaneous producer
+// are the graph's ordinary shared-product operations.
+void register_field(Registry& r) {
+  std::string error;
+  Component words;
+  words.name="samples",words.kind=gpu::SlotKind::Bytes,words.record_bytes=16;
+  graph::Form form{kFieldForm,{words},""};
+  form.together=true;
+  if (!r.add_form(std::move(form),&error)) throw std::logic_error(error);
+  NodeKind k;
+  k.id=kField2d,k.stage=Stage::Data,k.reuse=Reuse::Shared;
+  ParamDecl key;
+  key.name="receiver",key.type=ParamType::Hash;
+  k.params={key};
+  k.output=fixed(ProductType{Domain::Data,Structure::Records,graph::Coverage::None,{}});
+  if (!r.add_kind(std::move(k),&error)) throw std::logic_error(error);
+  Implementation i;
+  i.kind=kField2d,i.id="coverage2d.gather",i.group=kGroup;
+  i.forms={kFieldForm,"",{}};
+  i.classes={gpu::DeviceClass::AppleTile,gpu::DeviceClass::VulkanCore};
+  i.exec.pipelines.push_back(places_kernel(i.exec.modules));
+  for(const char* kernel:{"gather_plane","gather_figure"})
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules.back(),kernel,"coverage2d."+std::string(kernel)});
+  i.exec.plan=[](auto,const PlanContext&) {
+    Fragment f;
+    f.cpu=true;
+    f.slots.push_back({"room",gpu::SlotKind::Bytes,gpu::Memory::Stream});
+    PassTemplate p;
+    p.name="coverage2d.gather";
+    p.uses={{SlotRef::own(0),gpu::Access::Read,gpu::kStageCompute},{SlotRef::output(Port::Main),gpu::Access::Write,gpu::kStageCompute}};
+    Cost cost;
+    cost.fixed=Cost::Fs::fs(100'000'000);
+    p.cost=cost;
+    f.passes.push_back(std::move(p));
+    return f;
+  };
+  i.exec.outputs=[](const SizeContext& c) {return std::vector<std::vector<uint64_t>>{{4*receiver(c).words()}};};
+  i.exec.sizes=[](const SizeContext& c) {
+    Sizes s;
+    const auto& field=receiver(c);
+    s.slots.push_back(16*(field.room->size()+field.input.size()+2));
+    return s;
+  };
+  i.exec.cpu=[](const CpuContext& c) {
+    const auto& f=receiver(c);
+    auto* to=c.stream[0].data();
+    const size_t offset=f.room->size()*16;
+    std::memcpy(to,f.room->data(),offset);
+    std::memcpy(to+offset,f.header.data(),32);
+    std::memcpy(to+offset+32,f.input.data(),f.input.size()*16);
+    count_stream(c.stream[0].size());
+  };
+  i.exec.record=[](RecordContext& c) {
+    if(auto* e=c.open()) {
+      const auto& f=receiver(c);
+      PlacesPush p;
+      p.from=e->address(c.uses[0][0]),p.to=e->address(c.uses[1][0]),p.first=uint32_t(f.room->size());
+      const auto& header=f.room->front();
+      const bool simple=header.z==header.y+1 && f.input[9].w==0;
+      const bool striped=f.header[6]==4 && f.sites()<=65535u*(PICTURE_WORDS/8);
+      const int kernel=!simple ? 0 : f.header[6]!=4 ? 2 : striped ? 1 : 0;
+      const auto threads=f.sites()*(kernel==1 ? 8u : 1u);
+      e->dispatch(c.pipelines[kernel],&p,sizeof p,(threads+PICTURE_WORDS-1)/PICTURE_WORDS);
+      e->end();
+    }
+  };
+  if (!r.add_implementation(std::move(i),&error)) throw std::logic_error(error);
+  for(auto device:{gpu::DeviceClass::AppleTile,gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(kField2d,device,{kGroup},&error)) throw std::logic_error(error);
+}
+}  // namespace
+
 void register_coverage2d(Registry& r, const Options& o) {
   if (!r.form(regions::kOverlayTiled)) throw std::logic_error("coverage2d: register the composite first, with its overlay forms");
   if (o.found && !o.module) throw std::logic_error("coverage2d: the counts found need the check build");
   ensure_layer_form(r), regions::add_shader_paint(r), regions::add_package_picture(r);
+  register_field(r);
   // First, so that it is the group's choice wherever it fits.
   std::string error;
   if (!r.add_implementation(stack_member(), &error)) throw std::logic_error(error);

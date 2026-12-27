@@ -394,6 +394,7 @@ struct Bench {
     ASSERT_TRUE(pipelines) << error;
     NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped, LightSteps::Cpu, store ? &*store : nullptr, {}, alone);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
+    if (f.data->fields()) f.share_fields();
     auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
     std::string why;
@@ -411,6 +412,15 @@ struct Bench {
       got = run(f, *made.instance, why);
     }
     ASSERT_TRUE(why.empty()) << in.name << ": " << why;
+    if (f.data->fields()) {
+      auto next=graph::instantiate(f.ic);
+      ASSERT_TRUE(next.instance) << next.error;
+      ASSERT_EQ(next.instance->units.size(),1u);
+      EXPECT_TRUE(node_passes(next.instance->units[0],"coverage2d.gather").empty());
+      const auto repeat=run(f,*next.instance,why);
+      ASSERT_TRUE(why.empty()) << why;
+      EXPECT_TRUE(repeat==got) << in.name << ": reading a kept field changed the frame";
+    }
     after(f, *made.instance, got);
   }
 };

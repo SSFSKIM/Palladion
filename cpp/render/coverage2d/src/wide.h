@@ -6,6 +6,7 @@ std::shared_ptr<WideCache> make_wide_cache();
 struct WideRow { float x, y, z, w; };
 static_assert(sizeof(WideRow) == 16);
 struct WideField {
+  ir::Hash name;
   std::shared_ptr<const std::vector<WideRow>> room;
   std::vector<WideRow> input;
   std::array<uint32_t,8> header;

@@ -330,6 +330,7 @@ struct PaintTable {
   size_t place_count() const { return places.size() + 4 * wide.size(); }  // one dispatch per four ordinary places
   size_t picture_words() const { return places.size() * PICTURE_WORDS + own_words; }
   void reside(const ResidentPlaces& resident);  // which of the sources lie there, and so where the others are
+  void field_products(std::span<const ir::Hash> names);
   void put_pictures(std::byte* to) const;  // the places, then the words, which are made here
   // The addresses of a picture's place, that of the words behind the places, the set's and those of what shaders make being given.
   std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t place, uint64_t own, std::span<const uint64_t> resident, std::span<const uint64_t> shaded = {}) const;
