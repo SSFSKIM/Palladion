@@ -284,6 +284,12 @@ struct CardShown {
 #endif
     }
     float hides() { return ink.w; }
+    bool none() {
+#ifdef LIT_CARDS
+        if (any(lit != 0.0)) return false;
+#endif
+        return all(ink == 0.0);
+    }
     // Behind what leaves `left`.
     void under(float left, inout float4 ow, inout float3 s) {
         ow.xyz += left * ink.xyz;

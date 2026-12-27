@@ -896,6 +896,49 @@ class Scene:
                               reference_video=reference_video, tier=tier, resolution=resolution,
                               attempt_cap=attempt_cap, **extra)
 
+    def person(self, asset_id: str, words: str | None = None, **more):
+        """Asks for a person by what they are: `scene.person("clerk", "a tall clerk of thirty in a grey suit", height=1.85)`, who
+        acts as `P.Figure(clerk)`. One who returns in other scenes is declared for the whole film: `P.project.person(...)`.
+        The same one changed is another: `P.project.person("clerk-winter", "in a long grey coat", based_on=clerk)`.
+        The other arguments are `thing`'s."""
+        from palladion.assets import Asset
+
+        return Asset(self, "person", asset_id, words, **more)
+
+    def creature(self, asset_id: str, words: str | None = None, **more):
+        """Asks for an animal, or a being of fancy, by what it is: `scene.creature("heron", "a grey heron", body="bird",
+        height=.95)`, which acts as `P.Figure(heron)`. `body`: "four-legged", "bird" (long neck and legs), "songbird" (short
+        ones: a sparrow, an owl, a bat), "upright", "fish" or "snake", which its stand-in acts with before it is there. `wings=2`:
+        what opens its wings and flies, a bird, a bat or a dragon alike. The other arguments are `thing`'s."""
+        from palladion.assets import Asset
+
+        return Asset(self, "creature", asset_id, words, **more)
+
+    def thing(self, asset_id: str, words: str | None = None, **more):
+        """Asks for a thing by what it is, and gives a `P.Asset`, which goes where a file goes:
+
+            kettle = scene.thing("kettle", "an old cream enamel kettle, chipped at the spout", width=.24)
+            scene.add(P.Model(kettle).shift(...))
+
+        One of `height`, `width` and `depth`, in metres, is met exactly, and the other two sides are a guess until it is there;
+        `size=(width, depth, height)` is the room that it is to fit into, which it never outgrows and touches on one side. It stands on its
+        `origin`, "ground", or "middle", "top" or the name of a part or a place for what hangs, and looks to -y; `front="spout"` says
+        which side that is. `places={"hook": (0, 0, .3)}` are points that something hangs on, and `made_of="enamel"` says what it is of.
+        What is made from words or a picture comes as one piece: what moves by itself is a thing of its own. Of a `mesh` or a piece from
+        a `library`, `parts=("lid", "knob")` are the nodes that are moved or coloured by their names, and `made_of={"kettle": "enamel",
+        "knob": "wood"}` tells them apart.
+
+        `references`: pictures to go by. `picture`: the picture itself, and nothing is drawn; `mesh`: a GLB or glTF file that you have,
+        or `library="polyhaven/ArmChair_01"` a finished piece by its name there, and nothing is made but mended and fitted; `turned=90` says that it looks so many degrees to its left of the front. `based_on`:
+        another one that this is a state of, `"dented on one side", based_on=kettle`: what isn't said is as that one has it.
+        `style`: a sentence on how it looks, in place of a photograph's. `near`: how near a camera comes, in metres, from which
+        follows how fine it is; or `limits={"triangles": 60000, "picture": 2048}`, which one near the camera has when nothing is
+        said. `takes`: how many pictures there are to choose from, 4 (3 at the final tier, which tries no more) and with a `seed` 1;
+        `seed`, `tier` and `attempt_cap` as an image has them."""
+        from palladion.assets import Asset
+
+        return Asset(self, "thing", asset_id, words, **more)
+
     def frame(self, anchor, edge: str = "start", offset: int = 0):
         """A frame of this scene for conditioning a generated request (`first=`, `last=`, or an
         image's `references=`): `offset` whole frames from the `edge` ("start" or "end") of the
@@ -1056,13 +1099,14 @@ class Scene:
     def _handed_over(self, *, for_build: bool, at=None, last: bool = False) -> bytes:
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
 
-        malformed = [d for d in self._declared if d.malformed is not None]
+        shares = assets.project.shown() if (assets := sys.modules.get("palladion.assets")) is not None else []
+        malformed = [d for d in [*self._declared, *shares] if d.malformed is not None]
         if malformed:
             raise MalformedLockEntry(malformed)
         unbound = [n for n in self.narrations if n.entry is None]
         if unbound:
             raise UnboundSpeech(unbound)
-        rejected = [g for g in self.generated if g.rejected]
+        rejected = [g for g in [*self.generated, *shares] if g.rejected]
         if rejected:  # an unbound image or video does not stop the build; an unhonoured entry does
             from palladion.generation.generation import RejectedAssetBlob
 
