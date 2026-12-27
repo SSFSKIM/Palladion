@@ -37,12 +37,12 @@ What turns more than about 30° a step at a large radius (over a turn in 1.5 fra
 | a bar, 60 px a step, on dark | .19 ms, 45 / 47 | **.59 ms, 2.2 / 7.3** | .38 ms, 4.8 / 14 |
 
 - **In `shear` the checkerboard and the dark row are gone,** looked at and in figures: inside the sweep .0 to .1 codes, where today has up to 4; in the leading row 1 code, where today has 5 to 30.
-- The price is the moving tiles' alone. A tile at 16 times the moments costs about 8 times today's.
+- The price is the moving tiles' alone. A tile at 16 times the moments costs about 10 times today's.
 - In the trial the processor finds each tile's count. In the engine a pass on the card does: for each piece how far it moves across itself, the largest by tile. That pass isn't timed; it is of the kind of the bins' counting.
 
 ## At the cap
 
-Past 128 moments an edge goes further than half a pixel between two: over 4 px a step, which is a screen's width in 5 frames. Averaging the cover along the way left between two moments, for the tiles at the cap (rms / largest, light on dark):
+Past 128 moments an edge goes further than half a pixel between two: over 8 px a step, or 64 px a frame. Averaging the cover along the way left between two moments, for the tiles at the cap (rms / largest, light on dark):
 
 | | to 128 | to 128, averaged past the cap |
 |---|---|---|
