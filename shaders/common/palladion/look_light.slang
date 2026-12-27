@@ -10,17 +10,12 @@
 #include "palladion/looks.slang"
 
 static const uint LOOK_FILM = 0u, LOOK_VIVID = 1u, LOOK_SOFT = 2u;  // palladion.schema.Look
+// No light x gives a channel above this times x's largest, which are over other primaries (film the most, 2.63): what is dimmer than a level by it need not be asked.
+static const float LOOK_MOST = 2.7;
 
 // Light before the look in sRGB's primaries, which flat colours have, and back.
 float3 sceneInSrgb(float3 light) { return fromLight(light); }
 float3 srgbInScene(float3 light) { return toLight(light); }
-
-// No light gives a channel above this times its own largest over sRGB's primaries: what is dimmer than a level by it need not be asked. Found by
-// 18 million lights: 2.008, 1.000 and 1.553, and of those that come out above white 1.465, 1.000 and 0.979 (`white`: only they count).
-float lookMost(uint look, bool white) {
-    if (look == LOOK_VIVID) return 1.01;
-    return look == LOOK_SOFT ? (white ? 1.0 : 1.57) : (white ? 1.48 : 2.03);
-}
 
 float3 lookLight(uint look, float3 light) {
     if (look == LOOK_VIVID) return vividLook(light, PEAK_GLOW);
