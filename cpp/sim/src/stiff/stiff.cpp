@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <numeric>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -71,8 +72,9 @@ struct Fixed {
   std::vector<Motion> start;       // of each body
   Bytes constant;
   struct {
-    std::uint64_t body, shapes, parts, grids;
+    std::uint64_t body, shapes, parts, grids, joints, ties, names;
   } at{};
+  std::uint32_t ties = 0, names = 0;  // how many of them, and how long the table of who is joined is
   std::uint32_t periods = 1;       // of a step
   std::uint32_t tries = 0;
   const Solid& solid(std::uint32_t body) const { return solids[stiff.bodies[body].shape]; }
@@ -132,6 +134,65 @@ bool behind(const Stiff& s, std::uint32_t shape) {
     }
   }
   return all < 0;
+}
+
+/// A place of a body's shape's own space, from its middle along its main axes, as large as it is.
+V own_place(const Fixed& f, std::uint32_t body, const std::array<float, 3>& p) {
+  const StiffBody& b = f.stiff.bodies[body];
+  const V m = f.middle(body);
+  return turned(back(f.axes[b.shape]), {double(p[0]) * b.size - m[0], double(p[1]) * b.size - m[1], double(p[2]) * b.size - m[2]});
+}
+std::uint32_t name_of(std::uint32_t a, std::uint32_t b) {  // stiff_scene.slang's nameOf
+  std::uint32_t h = 0x9E3779B9u;
+  for (const std::uint32_t k : {a, b}) h ^= k, h ^= h >> 16, h *= 0x7FEB352Du, h ^= h >> 15, h *= 0x846CA68Bu, h ^= h >> 16;
+  return h;
+}
+/// The joints, as their kernels have them. A tie is as stiff as a touch, but no body's together make it swing faster than kTied: so
+/// the small steps are never shorter for them.
+void joints_of(Fixed& f, const std::vector<Body>& bodies, std::vector<Joint>& joints, std::vector<Tie>& ties, std::vector<std::uint32_t>& names) {
+  constexpr double kBase = 3000. * 3000, kTied = 1.5 * kBase;  // stiff_scene.slang's
+  const std::vector<StiffJoint>& all = f.stiff.joints;
+  if (all.size() > 1u << 20) throw std::runtime_error("there are " + std::to_string(all.size()) + " joints, and " + std::to_string(1u << 20) + " are the most");
+  std::vector<double> swing(bodies.size(), 0);
+  for (std::size_t i = 0; i < all.size(); ++i) {
+    const StiffJoint& q = all[i];
+    const std::string who = "joint " + std::to_string(i);
+    const bool two = q.b != StiffJoint::kNoBody;
+    if (q.a >= bodies.size() || (two && q.b >= bodies.size()) || q.a == q.b) throw std::runtime_error(who + " holds a body that there is not, or one to itself");
+    if (q.ties.empty()) throw std::runtime_error(who + " holds its bodies at no place");
+    if (!(q.slack >= 0) || !(q.most >= 0) || !(q.slows >= 0) || !std::isfinite(q.slack + q.most + q.slows)) throw std::runtime_error(who + " has a slack, a strength or a loss that is less than nothing");
+    const Body &a = bodies[q.a], &b = bodies[two ? q.b : q.a];
+    const double ima = a.im, imb = two ? b.im : 0;
+    Joint r{};
+    r.a = q.a, r.b = q.b, r.from = std::uint32_t(ties.size()), r.n = std::uint32_t(q.ties.size()), r.most = q.most, r.slack = q.slack, r.slows = q.slows, r.low = std::min(q.a, q.b), r.high = std::max(q.a, q.b), r.meets = q.meets;
+    r.way = f3(turned(back(f.axes[f.stiff.bodies[q.a].shape]), {q.way[0], q.way[1], q.way[2]}));
+    joints.push_back(r);
+    const auto yields = [](const Body& body, const V& at) {  // at most, whichever way it is pushed there
+      return body.im > 0 ? body.im + (at[0] * at[0] + at[1] * at[1] + at[2] * at[2]) * std::max({body.ii[0], body.ii[1], body.ii[2]}) : 0.;
+    };
+    for (const StiffTie& t : q.ties) {
+      const V pa = own_place(f, q.a, t.a), pb = two ? own_place(f, q.b, t.b) : V{t.b[0], t.b[1], t.b[2]};
+      for (const double x : {pa[0], pa[1], pa[2], pb[0], pb[1], pb[2]})
+        if (!(std::abs(x) <= kFarthest)) throw std::runtime_error(who + " holds its bodies at a place that is no number");
+      Tie g{};
+      g.a = f3(pa), g.b = f3(pb);
+      const double K = ima + imb > 0 ? kBase / (ima + imb) / double(q.ties.size()) : 0, ya = K * yields(a, pa), yb = two ? K * yields(b, pb) : 0;
+      g.K = float(K), g.Sa = float(ya), g.Sb = float(yb);
+      swing[q.a] += ya;
+      if (two) swing[q.b] += yb;
+      ties.push_back(g);
+    }
+  }
+  for (const Joint& q : joints) {
+    const double by = std::min({1., kTied / std::max(swing[q.a], 1e-30), q.b == StiffJoint::kNoBody ? 1. : kTied / std::max(swing[q.b], 1e-30)});
+    for (std::uint32_t k = q.from; k < q.from + q.n; ++k) ties[k].K *= float(by), ties[k].Sa *= float(by), ties[k].Sb *= float(by);
+  }
+  names.assign(joints.empty() ? 0 : std::bit_ceil(2 * joints.size() + 2), 0);
+  for (std::uint32_t i = 0; i < joints.size(); ++i) {
+    std::uint32_t h = name_of(joints[i].low, joints[i].high) & std::uint32_t(names.size() - 1);
+    while (names[h] && (joints[names[h] - 1].low != joints[i].low || joints[names[h] - 1].high != joints[i].high)) h = (h + 1) & std::uint32_t(names.size() - 1);
+    joints[i].next = names[h], names[h] = i + 1;
+  }
 }
 
 Fixed fixed_of(Stiff s) {
@@ -215,7 +276,13 @@ Fixed fixed_of(Stiff s) {
   out.tries = rests && out.stiff.steps ? out.stiff.tries : 0;
   out.periods = std::uint32_t(std::ceil(out.stiff.step / kPeriod - 1e-6));
   if (grids.empty()) grids.push_back(0);
-  out.at = {put(out.constant, bodies), put(out.constant, shapes), put(out.constant, parts), put(out.constant, grids)};
+  std::vector<Joint> joints;
+  std::vector<Tie> ties;
+  std::vector<std::uint32_t> names;
+  joints_of(out, bodies, joints, ties, names);
+  out.ties = std::uint32_t(ties.size()), out.names = std::uint32_t(names.size());
+  out.at.body = put(out.constant, bodies), out.at.shapes = put(out.constant, shapes), out.at.parts = put(out.constant, parts), out.at.grids = put(out.constant, grids);
+  out.at.joints = put(out.constant, joints), out.at.ties = put(out.constant, ties), out.at.names = put(out.constant, names);
   out.constant.resize((out.constant.size() + 15) / 16 * 16);
   return out;
 }
@@ -247,7 +314,7 @@ StiffGiven given_of(std::span<const std::uint8_t> in) {
 // ---- On the card ----------------------------------------------------------------------------------------------------
 
 struct Kernels {
-  std::shared_ptr<gpu::Pipeline> begin, widen, pairs, args, find, remember, recall, touch, move, end, back, stay;
+  std::shared_ptr<gpu::Pipeline> begin, widen, pairs, args, find, remember, recall, touch, move, end, back, stay, hold, hold_begin, hold_back;
 };
 Kernels kernels_on(gpu::Device& d) {
   const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
@@ -257,7 +324,8 @@ Kernels kernels_on(gpu::Device& d) {
   };
   using namespace shaders;
   return {make(stiff_move(), "stiffBegin"), make(stiff_move(), "stiffWiden"), make(stiff_touch(), "stiffPairs"), make(stiff_touch(), "stiffArgs"), make(stiff_touch(), "stiffFind"), make(stiff_touch(), "stiffRemember"), make(stiff_touch(), "stiffRecall"),
-          make(stiff_touch(), "stiffTouch"), make(stiff_move(), "stiffMove"), make(stiff_move(), "stiffEnd"), make(stiff_move(), "stiffBack"), make(stiff_move(), "stiffStay")};
+          make(stiff_touch(), "stiffTouch"), make(stiff_move(), "stiffMove"), make(stiff_move(), "stiffEnd"), make(stiff_move(), "stiffBack"), make(stiff_move(), "stiffStay"),
+          make(stiff_hold(), "stiffHold"), make(stiff_hold(), "stiffHoldBegin"), make(stiff_hold(), "stiffHoldBack")};
 }
 
 struct Course {
@@ -274,10 +342,10 @@ struct Stood {  // of a body, how the last step had it, and of one that is led w
 static_assert(sizeof(Stood) == 32);
 struct Kept {
   char magic[16];
-  std::uint32_t bodies, touches, at, told;  // told: 1 where the last sample lies behind the rest: whether the next is the same hangs on it
+  std::uint32_t bodies, touches, at, told, joints, ties;  // told: 1 where the last sample lies behind the rest: whether the next is the same hangs on it
   Course course;
 };
-constexpr char kMagic[16] = "pld.stiff/3";
+constexpr char kMagic[16] = "pld.stiff/4";
 
 // Where the counts are (stiff_scene.slang).
 constexpr std::size_t kPairs = 1, kHits = 2, kHard = 3, kStray = 4, kOver = 5, kDone = 6, kNow = 7, kSwing = 8, kAwake = 9, kFast = 10, kTable = 11, kWrong = 12, kDeep = 13, kNear = 14, kBent = 16, kCounts = 20;
@@ -285,7 +353,7 @@ constexpr std::size_t kPairs = 1, kHits = 2, kHard = 3, kStray = 4, kOver = 5, k
 class StiffSolver final : public StiffPartner {
  public:
   /// `straight`: metres that a cloth in the same run lets a body leave its straight way in a period; 0: there is none. `grow`: how that run gets new room.
-  StiffSolver(const Fixed& f, gpu::Device& d, double straight = 0, std::function<void()> grow = {}) : straight_(straight), grow_(std::move(grow)), f_(f), d_(d), k_(kernels_on(d)), n_(std::uint32_t(f.start.size())), groups_((n_ + 63) / 64), h_(f.stiff.step) {
+  StiffSolver(const Fixed& f, gpu::Device& d, double straight = 0, std::function<void()> grow = {}) : straight_(straight), grow_(std::move(grow)), f_(f), d_(d), k_(kernels_on(d)), n_(std::uint32_t(f.start.size())), groups_((n_ + 63) / 64), h_(f.stiff.step), joints_(std::uint32_t(f.stiff.joints.size())), holds_(joints_ + f.ties) {
     if (!grow_) constant_ = resident(d, f.constant, "the bodies' shapes");
     periods_ = f.periods, subs_ = kSmall;
     most_pairs_ = std::max(1024u, 16 * n_), most_hits_ = f.stiff.room ? std::clamp(f.stiff.room, 8u, kAnyHits) : std::max(16384u, 192 * n_);
@@ -299,23 +367,23 @@ class StiffSolver final : public StiffPartner {
   void begin() override {
     course_ = {}, at_ = 0, told_.clear(), stood_.resize(n_);
     for (std::uint32_t i = 0; i < n_; ++i) stood_[i] = {0, f_.stiff.bodies[i].start};
-    bring(f_.start, {});
+    bring(f_.start, {}, std::vector<std::uint32_t>(holds_, 0));
   }
 
   void lay(const Of& of, bool kept) override {
     const std::uint64_t n = n_;
     if (kept) {
-      o_.bodies = of(sizeof(Motion) * n), o_.count = of(4 * kCounts), o_.hits0 = of(sizeof(Touch) * std::uint64_t(most_hits_)), o_.hits1 = of(sizeof(Touch) * std::uint64_t(most_hits_));
+      o_.bodies = of(sizeof(Motion) * n), o_.count = of(4 * kCounts), o_.hits0 = of(sizeof(Touch) * std::uint64_t(most_hits_)), o_.hits1 = of(sizeof(Touch) * std::uint64_t(most_hits_)), o_.holds = of(4ull * std::max(holds_, 1u));
       return;
     }
     table_ = std::bit_ceil(2 * most_hits_);
     o_.placed = of(sizeof(Motion) * n), o_.before = of(sizeof(Motion) * n), o_.poses = of(sizeof(Pose) * n), o_.sums = of(52 * n), o_.stirred = of(4 * n), o_.near = of(4 * n), o_.among = of(4 * n), o_.strayed = of(4 * n);
-    o_.pairs = of(8ull * most_pairs_), o_.table = of(4ull * table_);
+    o_.pairs = of(8ull * most_pairs_), o_.table = of(4ull * table_), o_.held = of(4ull * std::max(holds_, 1u));
   }
   Card::Sizes sizes() const override {
     Card::Sizes s;
     s.record = sizeof(Scene) + (4ull * n_ + 15) / 16 * 16 + sizeof(Led) * n_;
-    s.back = std::max<std::uint64_t>({sizeof(Motion) * n_, kPiece, 256}), s.from = std::max<std::uint64_t>(sizeof(Motion) * n_, kPiece);
+    s.back = std::max<std::uint64_t>({sizeof(Motion) * n_, kPiece, 4ull * holds_, 256}), s.from = std::max<std::uint64_t>({sizeof(Motion) * n_, kPiece, 4ull * holds_});
     s.at_once = std::clamp(12'000'000u / most_hits_, 24u, 240u);
     return s;
   }
@@ -384,6 +452,7 @@ class StiffSolver final : public StiffPartner {
     Push p = of_period(j);
     p.at = (j - first_) * subs_ + 1, p.last = j == 0;
     push(k_.begin, p, {groups_});
+    if (holds_) push(k_.hold_begin, p, {(holds_ + 63) / 64});
     p.last = 0, p.which = 1;
     push(k_.pairs, p, {n_}), push(k_.widen, p, {groups_});
     p.which = 2;
@@ -399,7 +468,10 @@ class StiffSolver final : public StiffPartner {
     push(k_.args, p, {1}, true);
     push(k_.recall, p, {1, 1});
   }
-  void touch(std::uint32_t j, std::uint32_t i) override { push(k_.touch, of_step(j, i), {1, 1}); }
+  void touch(std::uint32_t j, std::uint32_t i) override {
+    push(k_.touch, of_step(j, i), {1, 1});
+    if (joints_) push(k_.hold, of_step(j, i), {(joints_ + 63) / 64});
+  }
   void move(std::uint32_t j, std::uint32_t i) override { push(k_.move, of_step(j, i), {groups_}); }
   void close(std::uint32_t j) override {
     Push p = of_step(j, subs_ - 1);
@@ -438,6 +510,7 @@ class StiffSolver final : public StiffPartner {
         if (done == f_.periods) break;
         if (v.finer) halved();
         card_->run(k_.back, Push{}, {groups_});
+        if (holds_) card_->run(k_.hold_back, Push{}, {(holds_ + 63) / 64});
         ready();
       }
     }
@@ -489,16 +562,23 @@ class StiffSolver final : public StiffPartner {
       const Bytes back = card_->finish();
       std::memcpy(reinterpret_cast<std::uint8_t*>(touches.data()) + from, back.data(), piece);
     }
+    std::vector<std::uint32_t> holds(holds_);
+    if (holds_) {
+      card_->read(o_.holds, 4ull * holds_);
+      const Bytes back = card_->finish();
+      std::memcpy(holds.data(), back.data(), 4ull * holds_);
+    }
     std::erase_if(touches, [](const Touch& t) { return t.held < 0; });  // it would be found again as it was
     std::ranges::sort(touches, [](const Touch& a, const Touch& b) { return std::tie(a.a, a.b, a.part) < std::tie(b.a, b.b, b.part); });
     Kept head{};
     std::memcpy(head.magic, kMagic, sizeof kMagic);
-    head.bodies = n_, head.touches = std::uint32_t(touches.size()), head.at = at_, head.told = !told_.empty(), head.course = course_;
-    const std::size_t each = sizeof(Motion) * n_, stood = sizeof(Stood) * n_, hits = sizeof(Touch) * touches.size();
-    Bytes out(sizeof head + each + stood + hits + 4 * told_.size());
+    head.bodies = n_, head.touches = std::uint32_t(touches.size()), head.at = at_, head.told = !told_.empty(), head.course = course_, head.joints = joints_, head.ties = f_.ties;
+    const std::size_t each = sizeof(Motion) * n_, stood = sizeof(Stood) * n_, hits = sizeof(Touch) * touches.size(), tied = 4ull * holds_;
+    Bytes out(sizeof head + each + stood + hits + tied + 4 * told_.size());
     std::memcpy(out.data(), &head, sizeof head), std::memcpy(out.data() + sizeof head, now.data(), each), std::memcpy(out.data() + sizeof head + each, stood_.data(), stood);
     if (!touches.empty()) std::memcpy(out.data() + sizeof head + each + stood, touches.data(), hits);
-    if (!told_.empty()) std::memcpy(out.data() + sizeof head + each + stood + hits, told_.data(), 4 * told_.size());
+    if (holds_) std::memcpy(out.data() + sizeof head + each + stood + hits, holds.data(), tied);
+    if (!told_.empty()) std::memcpy(out.data() + sizeof head + each + stood + hits + tied, told_.data(), 4 * told_.size());
     return out;
   }
 
@@ -514,17 +594,19 @@ class StiffSolver final : public StiffPartner {
     Kept head{};
     if (kept.size() < sizeof head) throw std::runtime_error("no state of these bodies");
     std::memcpy(&head, kept.data(), sizeof head);
-    if (std::memcmp(head.magic, kMagic, sizeof kMagic) != 0 || head.bodies != n_ || head.touches > kAnyHits || head.course.level > kFinest || head.told > 1 || kept.size() != sizeof head + (sizeof(Motion) + sizeof(Stood)) * n_ + sizeof(Touch) * std::uint64_t(head.touches) + 4ull * kNumbers * n_ * head.told)
+    if (std::memcmp(head.magic, kMagic, sizeof kMagic) != 0 || head.bodies != n_ || head.touches > kAnyHits || head.course.level > kFinest || head.told > 1 || head.joints != joints_ || head.ties != f_.ties || kept.size() != sizeof head + (sizeof(Motion) + sizeof(Stood)) * n_ + sizeof(Touch) * std::uint64_t(head.touches) + 4ull * holds_ + 4ull * kNumbers * n_ * head.told)
       throw std::runtime_error("no state of these bodies");
     std::vector<Motion> now(n_);
     std::vector<Touch> touches(head.touches);
     std::memcpy(now.data(), kept.data() + sizeof head, sizeof(Motion) * n_);
     stood_.resize(n_), std::memcpy(stood_.data(), kept.data() + sizeof head + sizeof(Motion) * n_, sizeof(Stood) * n_);
     if (head.touches) std::memcpy(touches.data(), kept.data() + sizeof head + (sizeof(Motion) + sizeof(Stood)) * n_, sizeof(Touch) * touches.size());
+    std::vector<std::uint32_t> holds(holds_);
+    if (holds_) std::memcpy(holds.data(), kept.data() + sizeof head + (sizeof(Motion) + sizeof(Stood)) * n_ + sizeof(Touch) * touches.size(), 4ull * holds_);
     if (longer_for(kept)) make_room();
     course_ = head.course, at_ = head.at, told_.resize(std::size_t(kNumbers) * n_ * head.told);
     if (head.told) std::memcpy(told_.data(), kept.data() + kept.size() - 4 * told_.size(), 4 * told_.size());
-    bring(now, touches);
+    bring(now, touches, holds);
   }
 
   Measures measures() const override { return measures_; }
@@ -558,10 +640,11 @@ class StiffSolver final : public StiffPartner {
     sit(own_.get());
   }
 
-  void bring(const std::vector<Motion>& bodies, const std::vector<Touch>& touches) {
+  void bring(const std::vector<Motion>& bodies, const std::vector<Touch>& touches, const std::vector<std::uint32_t>& holds) {
     turn_ = 0;
     card_->fill(o_.count, 4 * kCounts, 0), card_->fill(o_.count + 4 * kHard, 12, ~0u), card_->fill(o_.strayed, 4ull * n_, 0);
     card_->write(o_.placed, raw(f_.start)), card_->write(o_.bodies, raw(bodies));
+    if (holds_) card_->write(o_.holds, raw(holds));
     if (!touches.empty()) card_->write(o_.hits0, raw(touches)), card_->fill(o_.count + 4 * kNow, 4, std::uint32_t(touches.size()));
     ready();
     card_->finish();
@@ -576,6 +659,7 @@ class StiffSolver final : public StiffPartner {
   // Everything back to where it was put, what stayed there at rest.
   void stay() {
     push(k_.stay, {}, {groups_});
+    if (holds_) card_->fill(o_.holds, 4ull * holds_, 0);
     card_->fill(o_.count + 4 * kNow, 4, 0);
     ready();
     course_ = {0, 0, 1, 0, course_.gravity}, told_.clear();
@@ -623,8 +707,9 @@ class StiffSolver final : public StiffPartner {
     Scene s{};
     const auto state = [&](std::uint64_t at) { return p.state + at; };
     s.bodies = state(o_.bodies), s.hits0 = state(o_.hits0), s.hits1 = state(o_.hits1), s.count = state(o_.count), s.before = state(o_.before), s.poses = state(o_.poses), s.sums = state(o_.sums);
-    s.stirred = state(o_.stirred), s.near = state(o_.near), s.among = state(o_.among), s.strayed = state(o_.strayed), s.pairs = state(o_.pairs), s.table = state(o_.table), s.placed = state(o_.placed);
-    s.body = p.constant + f_.at.body, s.shapes = p.constant + f_.at.shapes, s.parts = p.constant + f_.at.parts, s.grids = p.constant + f_.at.grids;
+    s.stirred = state(o_.stirred), s.near = state(o_.near), s.among = state(o_.among), s.strayed = state(o_.strayed), s.pairs = state(o_.pairs), s.table = state(o_.table), s.placed = state(o_.placed), s.holds = state(o_.holds), s.held = state(o_.held);
+    s.body = p.constant + f_.at.body, s.shapes = p.constant + f_.at.shapes, s.parts = p.constant + f_.at.parts, s.grids = p.constant + f_.at.grids, s.joints = p.constant + f_.at.joints, s.ties = p.constant + f_.at.ties, s.names = p.constant + f_.at.names;
+    s.jointN = joints_, s.tieN = f_.ties, s.namesN = f_.names;
     s.roles = p.record + sizeof(Scene), s.led = s.roles + (4ull * n_ + 15) / 16 * 16, s.turns = p.turns;
     s.bodyN = n_, s.tableN = table_, s.maxPairs = most_pairs_, s.maxHits = most_hits_;
     s.gravity = given_.gravity, s.T = float(h_ / periods_), s.dt = float(h_ / periods_ / subs_), s.straight = at_ < f_.tries ? 0 : float(straight_), s.allow = kAllow, s.most = course_.level >= kFinest, s.wake = wake_, s.trying = at_ < f_.tries;
@@ -685,11 +770,12 @@ class StiffSolver final : public StiffPartner {
   const Kernels k_;
   const std::uint32_t n_, groups_;
   const double h_;
+  const std::uint32_t joints_, holds_;  // and of what these keep: a number for each, and one for each tie
   std::shared_ptr<gpu::ResidentRange> constant_;
   std::unique_ptr<Card> own_;  // where nobody else is on it
   Card* card_ = nullptr;
   struct {
-    std::uint64_t bodies, hits0, hits1, count, before, poses, sums, stirred, near, among, strayed, pairs, table, placed;
+    std::uint64_t bodies, hits0, hits1, count, before, poses, sums, stirred, near, among, strayed, pairs, table, placed, holds, held;
   } o_{};
   std::uint32_t most_pairs_ = 0, most_hits_ = 0, table_ = 0;
   Course course_, before_;
@@ -720,7 +806,7 @@ class StiffPlan final : public Plan {
     const auto number = [&](double v) { add(&v, sizeof v); };
     const std::string_view text = kStiffText;
     add(text.data(), text.size());
-    for (const auto& m : {shaders::stiff_touch(), shaders::stiff_move()}) {
+    for (const auto& m : {shaders::stiff_touch(), shaders::stiff_move(), shaders::stiff_hold()}) {
       const ir::Hash spirv = ir::blake3(m->spirv), msl = ir::blake3({reinterpret_cast<const std::uint8_t*>(m->msl.data()), m->msl.size()});
       add(spirv.bytes.data(), 32), add(msl.bytes.data(), 32);
     }
@@ -732,6 +818,11 @@ class StiffPlan final : public Plan {
     for (const StiffBody& b : f_.stiff.bodies) {
       number(b.shape), number(b.size), number(b.mass), number(b.friction), number(b.bounce), number(b.roll);
       add(&b.start, sizeof b.start), add(&b.going, sizeof b.going);
+    }
+    number(double(f_.stiff.joints.size()));
+    for (const StiffJoint& q : f_.stiff.joints) {
+      number(q.a), number(q.b), number(q.slack), number(q.most), number(q.slows), number(q.meets), number(double(q.ties.size()));
+      add(q.way.data(), 12), add(q.ties.data(), q.ties.size() * sizeof(StiffTie));
     }
     return ir::blake3(all);
   }
@@ -806,6 +897,9 @@ std::vector<StiffOverlap> overlaps_of(const Fixed& f) {
   const auto reach = [&](std::uint32_t i) { return f.reach(i); };
   const auto low = [&](std::uint32_t i) { return f.start[i].X[0] - reach(i); };
   std::ranges::sort(order, {}, low);
+  std::set<std::pair<std::uint32_t, std::uint32_t>> joined;
+  for (const StiffJoint& q : f.stiff.joints)
+    if (!q.meets) joined.insert(std::minmax(q.a, q.b));
   std::vector<StiffOverlap> out;
   const auto deep_in = [&](std::uint32_t a, std::uint32_t b) {  // a's parts in b
     const Motion &m = f.start[a], &o = f.start[b];
@@ -829,6 +923,7 @@ std::vector<StiffOverlap> overlaps_of(const Fixed& f) {
     std::erase_if(open, [&](std::uint32_t j) { return f.start[j].X[0] + reach(j) < low(i); });
     for (const std::uint32_t j : open) {
       if (!(f.stiff.bodies[i].mass > 0) && !(f.stiff.bodies[j].mass > 0)) continue;
+      if (joined.contains(std::minmax(i, j))) continue;
       if (std::hypot(double(f.start[i].X[1]) - f.start[j].X[1], double(f.start[i].X[2]) - f.start[j].X[2]) > reach(i) + reach(j)) continue;
       const double deep = std::max(deep_in(i, j), deep_in(j, i));
       if (deep > .01 * std::min(reach(i), reach(j))) out.push_back({std::min(i, j), std::max(i, j), deep});
@@ -850,10 +945,32 @@ std::unique_ptr<StiffPartner> stiff_partner(const Plan& plan, gpu::Device& d, do
 Bytes stiff_standing(const Plan& plan) { return dynamic_cast<const StiffPlan&>(plan).standing(false); }
 std::vector<std::array<float, 3>> stiff_places(const Plan& plan, std::uint32_t body, std::vector<std::array<float, 3>> places) {
   const Fixed& f = dynamic_cast<const StiffPlan&>(plan).fixed();
-  const StiffBody& b = f.stiff.bodies[body];
-  const V m = f.middle(body);
-  for (auto& p : places) p = f3(turned(back(f.axes[b.shape]), {double(p[0]) * b.size - m[0], double(p[1]) * b.size - m[1], double(p[2]) * b.size - m[2]}));
+  for (auto& p : places) p = f3(own_place(f, body, p));
   return places;
+}
+void stiff_glue(Stiff& s, const std::vector<StiffGlue>& glue) {
+  std::vector<std::uint32_t> of(s.bodies.size());  // of each body, one that the glue holds it together with: at last the same for all of a whole
+  std::iota(of.begin(), of.end(), 0u);
+  const auto whole = [&](std::uint32_t i) {
+    while (of[i] != i) i = of[i] = of[of[i]];
+    return i;
+  };
+  for (const StiffGlue& g : glue) {
+    const StiffJoint& q = s.joints.at(g.joint);
+    if (q.a >= of.size() || q.b >= of.size()) throw std::runtime_error("joint " + std::to_string(g.joint) + " is glue and holds no two bodies");
+    of[whole(q.a)] = whole(q.b);
+  }
+  std::vector<double> mass(of.size(), 0), area(of.size(), 0), many(of.size(), 0);
+  for (std::uint32_t i = 0; i < of.size(); ++i) mass[whole(i)] += s.bodies[i].mass, many[whole(i)] += 1;
+  for (const StiffGlue& g : glue) area[whole(s.joints[g.joint].a)] += g.area;
+  // A piece that hits something hard is stopped in the time of a touch's swing, and with it the rest of the whole, through the breaks round it.
+  constexpr double kHit = .5;
+  for (const StiffGlue& g : glue) {
+    StiffJoint& q = s.joints[g.joint];
+    const std::uint32_t i = whole(q.a);
+    const double force = kHit * g.speed * 3000 * mass[i] / std::sqrt(many[i]), each = 2 * area[i] / many[i];
+    q.most = each > 0 ? float(std::max(force * g.area / each, 1e-20)) : 0;
+  }
 }
 StiffWeight stiff_weight(const StiffShape& shape) {
   const Solid s = solid_of(shape);

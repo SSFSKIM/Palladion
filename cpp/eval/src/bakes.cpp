@@ -195,6 +195,14 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         if (!over(t.density()) || !not_below(t.friction()) || !(t.bounce() >= 0 && t.bounce() <= 1) || !not_below(t.roll()))
           wrong(which + "is of no stuff there is: its density is above 0, its bounce from 0 to 1, and the rest not below 0");
       }
+      for (std::uint32_t k = 0; stiff->joints() && k < stiff->joints()->size(); ++k) {
+        const S::StiffJoint& q = *stiff->joints()->Get(k);
+        const std::string which = "joint " + std::to_string(k) + " ";
+        if (!stiff->things() || std::ranges::none_of(*stiff->things(), [&](const S::StiffThing* t) { return t->within() == q.a() && t->lead() != kNone; })) wrong(which + "holds " + called(q.a()) + ", which is none of its things that have a row of their own");
+        if (q.b() != kNone && (q.b() >= count || q.b() == q.a())) wrong(which + "holds " + called(q.a()) + " to " + called(q.b()));
+        if (!q.places()) wrong(which + "holds at no place");
+        if (!not_below(q.slack()) || !not_below(q.bears()) || !not_below(q.knock()) || !not_below(q.slows()) || !not_below(q.area()) || (q.knock() > 0 && !(q.area() > 0))) wrong(which + "has a slack, a strength, an area or a loss that is less than nothing");
+      }
       for (std::uint32_t k = 0; k < gives; ++k)
         if (std::ranges::count(had[k], 0)) wrong("gives " + called(b->gives()->Get(k)) + " samples of rows that are none of its things");
     } else {

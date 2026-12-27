@@ -20,6 +20,7 @@ from palladion.mobject.values import is_expr
 
 from .cloth import Cloth, _nodes
 from .copies import Copies, _One
+from .shards import Shard, Shards
 from .solids import _refuse
 
 # Kilograms a cubic metre; how it grips, 0 to 1 and more; how much of its speed a knock gives back; and by how many metres a push
@@ -30,6 +31,12 @@ KINDS = {
     "glass": (2500, .35, .5, 2e-4), "porcelain": (2400, .35, .4, 2e-4), "ice": (917, .06, .3, 1e-4),
     "steel": (7850, .4, .55, 1e-4), "brass": (8500, .38, .45, 1e-4), "gold": (19300, .4, .25, 2e-4), "aluminium": (2700, .42, .45, 1e-4),
     "plastic": (1050, .35, .5, 3e-4), "rubber": (1100, .9, .75, 2e-3), "cork": (240, .55, .5, 1.5e-3), "foam": (60, .7, .3, 3e-3),
+}
+
+# Metres a second at which what is broken into P.Shards begins to break where it hits something hard.
+HOLDS = {
+    "glass": 1.2, "porcelain": 1.5, "clay": 2, "ice": 2.5, "paper": 2, "brick": 4, "foam": 5, "stone": 6, "concrete": 6, "cardboard": 8, "cork": 10,
+    "wood": 12, "oak": 15, "plastic": 15, "gold": 40, "brass": 60, "aluminium": 60, "rubber": 80, "steel": 100,
 }
 
 
@@ -72,6 +79,8 @@ class Loose(Group):
     kind. `velocity=(3, 0, 1)`, metres a second, and `spin=(0, 0, 6)`, radians a second about that direction, are how it goes as it is let go. Each of these
     may be a dict by thing.
 
+    `P.Shards` hold together until something hits them too hard, and then break: `P.Loose(P.Shards(vase, 60), touches=floor, kind="porcelain")`.
+
     `P.Copies` are loose one by one: a heap of thousands is `P.Loose(P.Copies(P.Sphere(radius=.01), P.Rows(place=places)), touches=bowl)`. Columns of
     their rows named `velocity`, `spin` and `mass` say each one's own, `size` how large it is, and `kind={coin: "gold"}` may name what is copied.
 
@@ -92,14 +101,14 @@ class Loose(Group):
             _refuse(f"P.Loose(touches={touches!r}): solids and meshes of the scene, one or a list")
         for m in members:  # and one that is copied, by the group that it was
             named.update({id(c.submobjects[0]): c for c in m.submobjects if isinstance(c, _One)} if isinstance(m, Copies) else {})
-        stuffs = {}
+        stuffs, by_kind = {}, {}
         if isinstance(kind, dict):
             for thing, stuff in kind.items():
                 for t in [thing] if id(thing) in named else _members([thing], whole):
                     t = named.get(id(t), t)
                     if not any(t.node is n for n in (*around, *(m.node for m in members), *(c.node for m in members if isinstance(m, Copies) for c in m.submobjects))):
                         _refuse(f"P.Loose(kind={{{thing!r}: {stuff!r}}}): that is none of its things, and none of what they touch")
-                    stuffs[id(t.node)] = _stuff(stuff)
+                    stuffs[id(t.node)], by_kind[id(t)] = _stuff(stuff), stuff
             kind = "wood"
         plain = _stuff(kind)
         self._run = bakes.Loose(tuple(around), {k: (s[1], s[2]) for k, s in stuffs.items()}, named=self)
@@ -142,6 +151,7 @@ class Loose(Group):
                 m.node.loose = bakes.Thing(self._run, *other((density, grips, springs, rolls)), copied=_copied(m, other((density, grips, springs, rolls)), looks, goes, of("mass", m, _weight)))
                 continue
             m.node.loose = bakes.Thing(self._run, density, grips if said is None else said, springs if back is None else back, rolls, of("mass", m, _weight), goes, _middle(m))
+        self._run.joints += _glued(things, members, {id(m): HOLDS[by_kind.get(id(m), kind)] for m in members if isinstance(m, Shard)})
         state = at_line.script()
         later = state is not None and any(state.holds(m) is not None for m in members)
         for m in members:
@@ -189,6 +199,27 @@ def _members(things, whole: list) -> list:
         else:
             _refuse(f"P.Loose({t!r}): solids, meshes and models of the scene")
     return list({id(m): m for m in out}.values())
+
+
+def _glued(things, members: list, by_kind: dict) -> list:
+    """What holds the pieces of each P.Shards together."""
+    said, here, out = {}, {id(m) for m in members}, []
+    stack = list(things)
+    while stack:
+        t = stack.pop()
+        if isinstance(t, Shards) and t.holds is not None:
+            said.update({id(m): t.holds for m in t.submobjects})
+        if isinstance(t, (list, tuple)):
+            stack.extend(t)
+        elif isinstance(t, Mobject) and t.node is None:
+            stack.extend(t.submobjects)
+    for m in members:
+        if isinstance(m, Shard):
+            holds = said.get(id(m), by_kind[id(m)])
+            for q in m.breaks if holds > 0 else ():
+                if id(q.other) in here:
+                    out.append(bakes.Joint(m.node, q.other.node, np.hstack([q.places, q.places]), knock=0. if math.isinf(holds) else holds, area=q.area, way=q.way))
+    return out
 
 
 def _made_whole(group: Mobject) -> _Whole:

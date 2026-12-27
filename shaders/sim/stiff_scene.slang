@@ -102,3 +102,51 @@ Shape shapeOf(Body b) {
     return s;
 }
 float reachOf(uint i) { const Body b = G.body[i]; return G.shapes[b.shape].reach * b.size; }
+
+// ---- What a push does, of a touch or of a tie ------------------------------------------------------------------------
+
+static const float kBase = 3000 * 3000;  // how fast two bodies swing on the first touch, squared
+static const float kLoss = .7;           // of what brings a swing to rest the fastest
+
+/// How easily a push at r from a body's middle moves that place its own way.
+float yields(Body b, float r[9], float3 d, float3 arm, float3 way) {
+    float3 l = back(r, cross(arm, way));
+    l += turned(-d, l);
+    return b.im + dot(l * l, of(b.ii));
+}
+void give(uint i, float3 speed, float3 spin) {  // metres a second squared; of the spin, at its furthest place
+    const float share = 2.1e9 / max(G.among[i], 1);
+    const float q[6] = { speed.x, speed.y, speed.z, spin.x, spin.y, spin.z };
+    for (uint k = 0; k < 6; k++) {
+        const float v = round(q[k] / kUnit);
+        if (v == 0) continue;
+        if (abs(v) <= share) {
+            InterlockedAdd(G.sums[13 * i + k], int(v));
+        } else {  // in two parts, and so no sum runs over
+            const float high = floor(clamp(v / 65536, -share, share));
+            InterlockedAdd(G.sums[13 * i + k], int(clamp(v - high * 65536, 0, 65535)));
+            InterlockedAdd(G.sums[13 * i + 6 + k], int(high));
+        }
+    }
+}
+
+// ---- What holds bodies together --------------------------------------------------------------------------------------
+
+uint nameOf(uint a, uint b) {
+    uint h = 0x9E3779B9u;
+    h ^= a, h ^= h >> 16, h *= 0x7FEB352Du, h ^= h >> 15, h *= 0x846CA68Bu, h ^= h >> 16;
+    h ^= b, h ^= h >> 16, h *= 0x7FEB352Du, h ^= h >> 15, h *= 0x846CA68Bu, h ^= h >> 16;
+    return h;
+}
+/// Whether a joint holds two bodies, a the smaller number, so that they don't touch each other.
+bool holdTogether(uint a, uint b) {
+    if (G.namesN == 0) return false;
+    for (uint h = nameOf(a, b) & (G.namesN - 1); G.names[h] != 0; h = (h + 1) & (G.namesN - 1)) {
+        uint k = G.names[h];
+        if (G.joints[k - 1].low != a || G.joints[k - 1].high != b) continue;
+        for (; k != 0; k = G.joints[k - 1].next)
+            if (G.joints[k - 1].meets == 0 && G.holds[k - 1] == 0) return true;
+        return false;
+    }
+    return false;
+}

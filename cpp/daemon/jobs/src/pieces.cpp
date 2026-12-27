@@ -296,8 +296,9 @@ Motion motion_of(const std::vector<Point>& first, const std::vector<Point>& now,
              ((xz * yz - xy * zz) * t[0] + (xx * zz - xz * xz) * t[1] + (xy * xz - xx * yz) * t[2]) / det,
              ((xy * yz - xz * yy) * t[0] + (xy * xz - xx * yz) * t[1] + (xx * yy - xy * xy) * t[2]) / det};
         if (const double l = len(w); l > 1) w = add({}, w, 1 / l);
-      } else {
-        w = add({}, t, 1 / (std::abs(sum) + 1e-9));
+      } else {  // about each way as far as it is steep there: a long thin one that is turned about itself is as soon there
+        w = {t[0] / (std::abs(xx) + 1e-9), t[1] / (std::abs(yy) + 1e-9), t[2] / (std::abs(zz) + 1e-9)};
+        if (const double l = len(w); l > 1) w = add({}, w, 1 / l);
         if (len(w) < 1e-9) w = {1e-3, 2e-3, 3e-3};  // turned right about: any way is as good
       }
       if (len(w) < 1e-13) break;

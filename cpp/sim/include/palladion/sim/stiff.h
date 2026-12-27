@@ -44,6 +44,22 @@ struct StiffBody {
   float size = 1;        // how many times as large as its shape it is
 };
 
+/// Two bodies that hold together at some places: at one they turn against each other any way, by two they are a hinge, by several, spread
+/// over a break, they are glued.
+struct StiffTie {
+  std::array<float, 3> a{}, b{};  // the place on each, in its shape's own space, as large as the shape is; of kNoBody in the run's
+};
+struct StiffJoint {
+  static constexpr std::uint32_t kNoBody = 0xFFFFFFFF;
+  std::uint32_t a = 0, b = kNoBody;  // kNoBody: the run's space itself
+  std::vector<StiffTie> ties;
+  float slack = 0;             // metres by which the places may part before they are held: a rope's length
+  float most = 0;              // newtons that it bears; what takes more breaks it, once and for all. 0: nothing does
+  std::array<float, 3> way{};  // in a's shape's space, square to a break: pressed together it bears more than pulled apart. 0 0 0: no matter which way
+  float slows = 0;             // how much of the spin that they have against each other is lost, a second
+  bool meets = false;          // whether the two touch each other all the same
+};
+
 /// Of one body in one step, where that is more than falling and being pushed.
 struct StiffLed {
   std::uint32_t body = 0;
@@ -61,6 +77,7 @@ struct StiffGiven {
 struct Stiff {
   std::vector<StiffShape> shapes;
   std::vector<StiffBody> bodies;
+  std::vector<StiffJoint> joints;
   double step = 1. / 60;  // seconds
   std::uint32_t steps = 1;
   /// Steps before the first sample in which it is tried what stays where it is put: that rests there, to the bit, until something
@@ -78,6 +95,14 @@ struct StiffOverlap {
   std::uint32_t a = 0, b = 0;
   double deep = 0;
 };
+
+/// Says how much joints bear (StiffJoint::most), each by the area of its break, so that what they hold together begins to break where it hits something
+/// hard as fast as `speed`, metres a second.
+struct StiffGlue {
+  std::uint32_t joint = 0;
+  double area = 0, speed = 0;
+};
+void stiff_glue(Stiff& stiff, const std::vector<StiffGlue>& glue);
 
 /// What a shape is by itself: how large, where its middle is, and how it resists being turned, for one kilogram a cubic metre.
 /// Throws std::runtime_error where it has no inside.

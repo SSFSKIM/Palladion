@@ -411,6 +411,97 @@ TEST(Stiff, WhatWasPutIntoAnotherIsParted) {
   EXPECT_NEAR(at.back()[2].at[0] - at.back()[1].at[0], .102, 4e-3);
 }
 
+double far_apart(const std::array<float, 3>& a, const std::array<float, 3>& b) { return std::hypot(double(a[0]) - b[0], double(a[1]) - b[1], double(a[2]) - b[2]); }
+
+// A ball on a tie of its own swings as a pendulum does; on a slack one it falls until that is taut, and no further; and a bar on two ties
+// turns about the line through them alone.
+TEST(Stiff, WhatIsTiedSwings) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  s.bodies[0].start.place[2] = -9;
+  s.shapes.push_back(ball(.05f)), s.shapes.push_back(box(.4f, .02f, .02f));
+  const float tilt = .1f;
+  s.bodies.push_back({1, 2, .5f, 0, 0, {{std::sin(tilt), 0, -std::cos(tilt)}}, {}});
+  s.bodies.push_back({1, 2, .5f, 0, 0, {{3, 0, 0}}, {}});
+  s.bodies.push_back({2, 1, .5f, 0, 0, {{6, 0, 0}}, {}});
+  s.joints.resize(3);
+  s.joints[0].a = 1, s.joints[0].ties = {{{-std::sin(tilt), 0, std::cos(tilt)}, {0, 0, 0}}};
+  s.joints[1].a = 2, s.joints[1].ties = {{{0, 0, 0}, {3, 0, 0}}}, s.joints[1].slack = .5f;
+  s.joints[2].a = 3, s.joints[2].ties = {{{-.4f, -.02f, 0}, {5.6f, -.02f, 0}}, {{-.4f, .02f, 0}, {5.6f, .02f, 0}}};
+  s.steps = 120;
+  const auto plan = stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; });
+  const auto at = all_of(*plan, *d);
+  const double w = std::sqrt(9.81 / (1 + .4 * .05 * .05) * (1 - tilt * tilt / 8));  // of one that turns with its line
+  double lowest = 0, sway = 0;
+  for (std::size_t k = 0; k < at.size(); ++k) {
+    EXPECT_NEAR(far_apart(at[k][1].at, {}), 1, 1e-3) << k;
+    EXPECT_NEAR(at[k][1].at[0], tilt * std::cos(w * double(k) / 60), 2e-3) << k;
+    lowest = std::min(lowest, double(at[k][2].at[2]));
+    sway = std::max(sway, std::abs(double(at[k][3].at[1])));
+    EXPECT_NEAR(far_apart(at[k][3].at, {5.6f, 0, 0}), .4, 2e-3) << k;
+  }
+  EXPECT_NEAR(at[15][2].at[2], -.5 * 9.81 * .25 * .25, 3e-3) << "it falls while its rope is slack";
+  EXPECT_GT(lowest, -.505);
+  EXPECT_LT(lowest, -.499);
+  EXPECT_LT(sway, 1e-3);
+}
+
+/// Twenty-seven blocks that are glued to one cube, which goes down with `speed` onto the floor; they bear a fall of 2 m/s.
+Stiff glued(float speed, std::uint32_t steps) {
+  Stiff s = floor();
+  const float h = .05f, up = .06f;
+  s.shapes.push_back(box(h, h, h));
+  const auto who = [](int x, int y, int z) { return std::uint32_t(1 + x + 3 * (y + 3 * z)); };
+  for (int z = 0; z < 3; ++z)
+    for (int y = 0; y < 3; ++y)
+      for (int x = 0; x < 3; ++x) s.bodies.push_back({1, 1, .5f, .1f, 0, {{2 * h * float(x - 1), 2 * h * float(y - 1), up + 2 * h * float(z)}}, {{0, 0, -speed}, {}}});
+  const auto glue = [&](std::uint32_t a, std::uint32_t b, int axis) {
+    StiffJoint q;
+    q.a = a, q.b = b, q.way[std::size_t(axis)] = -1;  // from the one up the axis down to it
+    for (const float u : {-.7f * h, .7f * h})
+      for (const float v : {-.7f * h, .7f * h}) {
+        StiffTie t;
+        t.a[std::size_t(axis)] = h, t.b[std::size_t(axis)] = -h;
+        t.a[std::size_t(axis + 1) % 3] = t.b[std::size_t(axis + 1) % 3] = u, t.a[std::size_t(axis + 2) % 3] = t.b[std::size_t(axis + 2) % 3] = v;
+        q.ties.push_back(t);
+      }
+    s.joints.push_back(q);
+  };
+  for (int z = 0; z < 3; ++z)
+    for (int y = 0; y < 3; ++y)
+      for (int x = 0; x < 3; ++x) {
+        if (x < 2) glue(who(x, y, z), who(x + 1, y, z), 0);
+        if (y < 2) glue(who(x, y, z), who(x, y + 1, z), 1);
+        if (z < 2) glue(who(x, y, z), who(x, y, z + 1), 2);
+      }
+  std::vector<StiffGlue> all;
+  for (std::uint32_t k = 0; k < s.joints.size(); ++k) all.push_back({k, 4. * h * h, 2});
+  stiff_glue(s, all);
+  s.steps = steps;
+  return s;
+}
+/// How many of the breaks between them are open.
+int broken(const Stiff& s, const std::vector<Pose>& at) {
+  int out = 0;
+  for (const StiffJoint& q : s.joints) out += far_apart(at[q.a].at, at[q.b].at) > .1005;
+  return out;
+}
+TEST(Stiff, GlueBreaksWhereItHitsTooFast) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  int last = 0;
+  for (const float speed : {.5f, 1.2f, 2.f, 3.f, 5.f, 10.f}) {
+    const Stiff s = glued(speed, 40);
+    const auto plan = stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; });
+    const auto at = all_of(*plan, *d);
+    const int now = broken(s, at.back());
+    std::printf("at %g m/s %d of %zu break\n", double(speed), now, s.joints.size());
+    if (speed < 1.5f) EXPECT_EQ(now, 0) << speed;
+    if (speed > 2.5f) EXPECT_GT(now, last) << speed;
+    last = now;
+  }
+  EXPECT_GT(last, 30);
+}
+
 // Every access that a kernel makes, held to what it was given: Vulkan's validation layer, asked for by the environment, as it
 // takes minutes.
 TEST(Stiff, NoKernelReachesPastWhatItWasGiven) {
@@ -419,22 +510,18 @@ TEST(Stiff, NoKernelReachesPastWhatItWasGiven) {
   o.guard = true;
   PLD_GPU_OPEN(d, o);
   EXPECT_EQ(all_of(*stiff_plan(cup(3), [](std::uint32_t) { return StiffGiven{}; }), *d).size(), 4u);
+  EXPECT_EQ(all_of(*stiff_plan(glued(12, 3), [](std::uint32_t) { return StiffGiven{}; }), *d).size(), 4u);
   EXPECT_EQ(d->errorCount(), 0u);
 }
 
-TEST(Stiff, StoppedAndGoneOnWithItIsTheSame) {
-  PLD_GPU_OPEN(d, gpu::testkit::options());
-  Stiff s = floor();
-  s.shapes.push_back(box(.05f, .03f, .02f)), s.shapes.push_back(ball(.03f));
-  for (int i = 0; i < 12; ++i)
-    s.bodies.push_back({1 + std::uint32_t(i % 2), .2, .4f, .3f, 0, {{.03f * float(i % 3), .02f * float(i % 4), .1f + .07f * float(i)}, {.8f, .6f * float(i % 2), .6f * float(1 - i % 2), 0}}, {}});
-  s.steps = 20, s.tries = 4;
+/// The same to the bit in one go, and stopped at every few dispatches and gone on with.
+void stops_and_goes_on(const Stiff& s, gpu::Device& d) {
   const auto plan = stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; });
   const Folder whole, parts;
   const Names names(*plan);
   const auto go = [&](const fs::path& at, const Stop& stop) {
     List list(at, plan->start());
-    return Runner(*plan, names, {at}, "test").run(list, d.get(), stop);
+    return Runner(*plan, names, {at}, "test").run(list, &d, stop);
   };
   EXPECT_TRUE(go(whole.at, {}).whole);
   std::uint32_t turns = 0;
@@ -451,6 +538,20 @@ TEST(Stiff, StoppedAndGoneOnWithItIsTheSame) {
     ASSERT_EQ(x->samples.size(), y->samples.size());
     if (!x->samples.empty()) EXPECT_EQ(x->samples[0].digest, y->samples[0].digest);
   }
+}
+
+TEST(Stiff, StoppedAndGoneOnWithItIsTheSame) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  s.shapes.push_back(box(.05f, .03f, .02f)), s.shapes.push_back(ball(.03f));
+  for (int i = 0; i < 12; ++i)
+    s.bodies.push_back({1 + std::uint32_t(i % 2), .2, .4f, .3f, 0, {{.03f * float(i % 3), .02f * float(i % 4), .1f + .07f * float(i)}, {.8f, .6f * float(i % 2), .6f * float(1 - i % 2), 0}}, {}});
+  s.steps = 20, s.tries = 4;
+  stops_and_goes_on(s, *d);
+}
+TEST(Stiff, StoppedAsItBreaksAndGoneOnWithItIsTheSame) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  stops_and_goes_on(glued(8, 16), *d);
 }
 
 }  // namespace

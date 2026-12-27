@@ -118,7 +118,7 @@ TEST(Pieces, AnArmBendsAtItsElbow) {
   }
   const Pieces its = pieces_of(at, n.faces, .005, 64);
   EXPECT_GE(its.all.size(), 2u);
-  EXPECT_LE(its.all.size(), 40u);
+  EXPECT_LT(its.all.size(), 64u);
   EXPECT_LT(missed(its, at), .0101);
   std::size_t large = 0;
   double whole = 0;

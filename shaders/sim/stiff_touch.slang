@@ -14,7 +14,7 @@ void stiffPairs(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {  // `which` 1:
     const uint n = min(G.bodyN, 1u << 20);
     for (uint j = i + 1 + l; j < n; j += 64) {
         const float3 lo = of(G.poses[j].low), hi = of(G.poses[j].high);
-        if (any(lo > high) || any(low > hi) || (!loose && !free(j))) continue;
+        if (any(lo > high) || any(low > hi) || (!loose && !free(j)) || holdTogether(i, j)) continue;
         if (P.which == 1) {
             InterlockedMax(G.near[i], asuint(G.poses[j].fast)), InterlockedMax(G.near[j], asuint(G.poses[i].fast));
             continue;
@@ -127,34 +127,11 @@ void stiffRecall(uint2 id2 : SV_DispatchThreadID) {
 
 // ---- What a touch does in a small step -------------------------------------------------------------------------------
 
-static const float kBase = 3000 * 3000;  // how fast two bodies swing on the first touch, squared
 static const float kGive = .1;           // of `soft`: the way in which the push grows e times as stiff
 static const float kGrip = .7;           // how stiffly it holds along the skin, of how it does across
-static const float kLoss = .7;           // of what brings a swing to rest the fastest
 static const float kPart = .1;            // metres a second at which two that were put into each other are parted
 static const float kSettle = .01;        // seconds in which a knock, which gives back what the stuff does, becomes a lying on, which loses all it can
 
-/// How easily a push at r from a body's middle moves that place its own way.
-float yields(Body b, float r[9], float3 d, float3 arm, float3 way) {
-    float3 l = back(r, cross(arm, way));
-    l += turned(-d, l);
-    return b.im + dot(l * l, of(b.ii));
-}
-void give(uint i, float3 speed, float3 spin) {  // metres a second squared; of the spin, at its furthest place
-    const float share = 2.1e9 / max(G.among[i], 1);
-    const float q[6] = { speed.x, speed.y, speed.z, spin.x, spin.y, spin.z };
-    for (uint k = 0; k < 6; k++) {
-        const float v = round(q[k] / kUnit);
-        if (v == 0) continue;
-        if (abs(v) <= share) {
-            InterlockedAdd(G.sums[13 * i + k], int(v));
-        } else {  // in two parts, and so no sum runs over
-            const float high = floor(clamp(v / 65536, -share, share));
-            InterlockedAdd(G.sums[13 * i + k], int(clamp(v - high * 65536, 0, 65535)));
-            InterlockedAdd(G.sums[13 * i + 6 + k], int(high));
-        }
-    }
-}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void stiffTouch(uint2 id2 : SV_DispatchThreadID) {

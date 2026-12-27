@@ -31,6 +31,12 @@ struct Pose { float r[9]; float go, fast; V3 low, high; };  // the rows of what 
 struct Touch { uint a, b, part; float s, held, was, over, back; V3 rub; };  // a's part against b's skin. s: where along the part. was: how hard it pushed when both last moved, 0: not at all. held: how long they have touched, 1: kSettle and more, -1: they don't. back: what part of its push a knock gives back once they part; 2 more until then. rub: how far a was dragged along b since it took hold, in b's axes. over: how deep it already was when they were put there, of which less and less is let be
 struct Led { uint how; V3 x0, v0, x1, v1; float q0[4], r0[4], q1[4], r1[4]; V3 push, twist; };  // how: 0 loose, 1 led, 2 away
 
+// Two that hold together at `n` places, a tie each, until that takes more than `most` newtons (0: for good). b: 0xFFFFFFFF where that is a place of the run's
+// own space. slack: metres by which the places may part before it pulls: a rope. way: which way a breaks from b, in a's space; 0 0 0: any way is alike. slows:
+// how much of a turn against each other is lost, a second. low and high: a and b, the smaller first; next: one more than the number of the next joint of these two.
+struct Joint { uint a, b, from, n; float most, slack, slows; V3 way; uint low, high, next, meets; };
+struct Tie { V3 a, b; float K, Sa, Sb; };  // the places, from the bodies' middles along their main axes; how stiff it is; and how fast it makes each swing, squared
+
 struct StiffScene {
     Motion* bodies;
     Touch* hits0;     // the touches, and those of the last period: they take turns
@@ -46,11 +52,16 @@ struct StiffScene {
     uint* pairs;      // two a pair
     uint* table;      // where each touch of the last period lies: a hash of its names gives its number + 1
     Motion* placed;   // as everything was put, for what stays there
+    uint* holds;      // of each joint, whether it broke; and then of each tie, how hard it pulled when both last moved, as Touch.was
+    uint* held;       // that as the period began
     // What never changes.
     Body* body;
     Shape* shapes;
     Part* parts;
     float* grids;
+    Joint* joints;
+    Tie* ties;
+    uint* names;      // where the joints of two bodies are: a hash of these gives one more than the first one's number
     // What a step is given.
     uint* roles;      // of each body, one more than where in `led` it is; 0: nothing leads it and nothing pushes it but others
     Led* led;
@@ -62,6 +73,7 @@ struct StiffScene {
     uint most;        // 1: steps are as short as they get, and are taken as they come
     uint wake;        // 1: what rests is stirred as the step begins
     uint trying;      // 1: before the story, to see what stays where it was put
+    uint jointN, tieN, namesN, none;
     float straight;   // metres: a cloth in the same run looks for what it may meet as if everything went straight on, and no place of a body goes further beside that in a period; 0: there is no cloth
 };
 

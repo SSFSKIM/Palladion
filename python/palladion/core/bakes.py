@@ -151,6 +151,23 @@ class Loose:
     touches: tuple[Node, ...]
     stuffs: dict[int, tuple[float, float]]  # by the id of a node that is touched, its friction and its bounce, where they are said
     named: object = None  # the handle, which keeps those ids
+    joints: list[Joint] = field(default_factory=list)
+
+
+@dataclass(frozen=True, eq=False)
+class Joint:
+    """Two that hold together: package.fbs StiffJoint."""
+
+    a: Node
+    b: Node | None
+    places: np.ndarray  # n x 6, in a's own space and in b's
+    slack: float = 0.
+    bears: float = 0.
+    knock: float = 0.
+    area: float = 0.
+    way: tuple[float, float, float] | None = None
+    slows: float = 0.
+    meets: bool = False
 
 
 @dataclass(eq=False)
@@ -565,8 +582,12 @@ def _stiff(emitter, n: Bake) -> int:
             fb.StiffThingAddMiddle(b, fb.CreateVec3(b, *said.middle))
         things.append(fb.StiffThingEnd(b))
     things = emitter.vector(fb.StiffSolverStartThingsVector, things)
+    joints = [_joint(emitter, n, q) for q in run.joints]
+    joints = emitter.vector(fb.StiffSolverStartJointsVector, joints) if joints else None
     fb.StiffSolverStart(b)
     fb.StiffSolverAddThings(b, things)
+    if joints is not None:
+        fb.StiffSolverAddJoints(b, joints)
     solver = fb.StiffSolverEnd(b)
     reads = emitter.vector(fb.BakeStartReadsVector, reads)
     gives = b.CreateNumpyVector(np.array([at[id(t)] for t in n.gives], np.uint32))
@@ -583,6 +604,29 @@ def _stiff(emitter, n: Bake) -> int:
     fb.BakeAddMoments(b, 1)
     fb.BakeAddGives(b, gives)
     return fb.BakeEnd(b)
+
+
+def _joint(emitter, n: Bake, q: Joint) -> int:
+    from .scene import SceneInvalid
+
+    b, at = emitter.b, emitter.node_index
+    for end in (q.a, q.b):
+        if end is not None and id(end) not in at:
+            raise SceneInvalid(emitter._absent("what holds to another thing of a P.Loose", end), n.site)
+    places = _numbers(emitter, q.places)
+    fb.StiffJointStart(b)
+    fb.StiffJointAddA(b, at[id(q.a)])
+    if q.b is not None:
+        fb.StiffJointAddB(b, at[id(q.b)])
+    fb.StiffJointAddPlaces(b, fb.CreateResourceRef(b, places))
+    for add, v in ((fb.StiffJointAddSlack, q.slack), (fb.StiffJointAddBears, q.bears), (fb.StiffJointAddKnock, q.knock), (fb.StiffJointAddArea, q.area), (fb.StiffJointAddSlows, q.slows)):
+        if v:
+            add(b, v)
+    if q.way is not None:
+        fb.StiffJointAddWay(b, fb.CreateVec3(b, *q.way))
+    if q.meets:
+        fb.StiffJointAddMeets(b, True)
+    return fb.StiffJointEnd(b)
 
 
 def _stiff_copies(emitter, n: Bake, thing: Copies, to: int) -> list[int]:

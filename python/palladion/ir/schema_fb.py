@@ -11024,8 +11024,32 @@ class StiffSolver(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         return o == 0
 
+    # StiffSolver
+    def Joints(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = StiffJoint()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # StiffSolver
+    def JointsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # StiffSolver
+    def JointsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
 def StiffSolverStart(builder):
-    builder.StartObject(1)
+    builder.StartObject(2)
 
 def StiffSolverAddThings(builder, things):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(things), 0)
@@ -11033,7 +11057,151 @@ def StiffSolverAddThings(builder, things):
 def StiffSolverStartThingsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
+def StiffSolverAddJoints(builder, joints):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(joints), 0)
+
+def StiffSolverStartJointsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
 def StiffSolverEnd(builder):
+    return builder.EndObject()
+
+
+
+# Two that hold together at some places: at one they turn against each other any way, by two they are a hinge, by several, spread over a break,
+# they are glued. What breaks it breaks all of it, once and for all.
+class StiffJoint(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = StiffJoint()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsStiffJoint(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def StiffJointBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # StiffJoint
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # StiffJoint
+    def A(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # StiffJoint
+    def B(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # StiffJoint
+    def Places(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # StiffJoint
+    def Slack(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # StiffJoint
+    def Bears(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # StiffJoint
+    def Knock(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # StiffJoint
+    def Area(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # StiffJoint
+    def Way(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # StiffJoint
+    def Slows(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # StiffJoint
+    def Meets(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def StiffJointStart(builder):
+    builder.StartObject(10)
+
+def StiffJointAddA(builder, a):
+    builder.PrependUint32Slot(0, a, 0)
+
+def StiffJointAddB(builder, b):
+    builder.PrependUint32Slot(1, b, 4294967295)
+
+def StiffJointAddPlaces(builder, places):
+    builder.PrependStructSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(places), 0)
+
+def StiffJointAddSlack(builder, slack):
+    builder.PrependFloat64Slot(3, slack, 0.0)
+
+def StiffJointAddBears(builder, bears):
+    builder.PrependFloat64Slot(4, bears, 0.0)
+
+def StiffJointAddKnock(builder, knock):
+    builder.PrependFloat64Slot(5, knock, 0.0)
+
+def StiffJointAddArea(builder, area):
+    builder.PrependFloat64Slot(6, area, 0.0)
+
+def StiffJointAddWay(builder, way):
+    builder.PrependStructSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(way), 0)
+
+def StiffJointAddSlows(builder, slows):
+    builder.PrependFloat64Slot(8, slows, 0.0)
+
+def StiffJointAddMeets(builder, meets):
+    builder.PrependBoolSlot(9, meets, 0)
+
+def StiffJointEnd(builder):
     return builder.EndObject()
 
 

@@ -1546,6 +1546,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
   struct Many { std::vector<std::uint32_t> bodies; std::uint32_t within; bool goes; std::uint32_t until = 0; std::vector<char> there{}; };
   std::vector<Many> many;
   std::map<std::uint32_t, double> weighs;  // of a shape, how much there is of it
+  std::vector<Mat4> own;                   // of each thing, what takes its own space to its body's
   for (std::uint32_t k = 0; k < solver.things()->size(); ++k) {
     const S::StiffThing& t = *solver.things()->Get(k);
     const std::string name = called(u.comp, t.within());
@@ -1554,26 +1555,47 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
     sim::StiffShape shape;
     shape.kind = sim::StiffShape::Kind::Mesh;
     std::string open;
+    const auto sized = [&](const Mat4& what) {  // as its node sizes and skews it, about its middle, in metres
+      const auto &skew = begins.nodes[t.within()][S::PropertyId::Skew], &scale = begins.nodes[t.within()][S::PropertyId::Scale];
+      const S::Vec3* size = t.size();
+      const V3 by = copies ? size ? V3{size->x(), size->y(), size->z()} : V3{1, 1, 1} : V3{scale[0], scale[1], scale[2]};
+      const auto lean = copies ? std::array<double, 4>{} : skew;
+      Mat4 m = times({by[0], 0, 0, 0, lean[0] * by[1], by[1], 0, 0, lean[1] * by[2], lean[2] * by[2], by[2], 0, -middle[0], -middle[1], -middle[2], 1}, what);
+      for (std::size_t j = 0; j < 15; ++j) m[j] *= j % 4 == 3 ? 1 : told.unit;
+      return m;
+    };
+    Skin rest;  // of all looks that have a rim
+    rest.at.emplace_back(), rest.fine = 0;
+    int rims = 0;
+    const auto add = [&](const sim::ClothBody& q) {
+      const std::uint32_t from = std::uint32_t(shape.points.size());
+      shape.points.insert(shape.points.end(), q.points.begin(), q.points.end());
+      for (const auto& f : q.faces) shape.faces.push_back({from + f[0], from + f[1], from + f[2]});
+    };
+    own.push_back(sized({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}));
     if (own_clock(u.comp, t.within()) != own_clock(u.comp, as_of(b))) not_yet("has " + name + " among its things, which has a time of its own");
     for (const std::uint32_t look : *t.of()) {
       if (worked_out(u.comp, look)) not_yet("has " + called(u.comp, look) + " as a stiff thing, and that is worked out itself");
       Mat4 m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
       for (std::int64_t a = look; a != t.within(); a = u.comp.nodes()->Get(std::uint32_t(a))->parent()) m = times(begins.nodes[std::size_t(a)].local, m);
-      const auto &skew = begins.nodes[t.within()][S::PropertyId::Skew], &scale = begins.nodes[t.within()][S::PropertyId::Scale];
-      const S::Vec3* size = t.size();
-      const V3 by = copies ? size ? V3{size->x(), size->y(), size->z()} : V3{1, 1, 1} : V3{scale[0], scale[1], scale[2]};
-      const auto lean = copies ? std::array<double, 4>{} : skew;
-      m = times({by[0], 0, 0, 0, lean[0] * by[1], by[1], 0, 0, lean[1] * by[2], lean[2] * by[2], by[2], 0, -middle[0], -middle[1], -middle[2], 1}, m);
-      for (std::size_t j = 0; j < 15; ++j) m[j] *= j % 4 == 3 ? 1 : told.unit;
+      m = sized(m);
       std::vector<std::uint32_t> picks;
-      sim::ClothBody q = body_of(called(u.comp, look), skin_at_first(look), rows(m, kPlace), false, picks);
-      if (q.open) {
-        open = called(u.comp, look);
+      const Skin skin = skin_at_first(look);
+      const std::array<float, 12> to = rows(m, kPlace);
+      const sim::ClothBody q = body_of(called(u.comp, look), skin, to, false, picks);
+      if (!q.open) {
+        add(q);
         continue;
       }
-      const std::uint32_t from = std::uint32_t(shape.points.size());
-      shape.points.insert(shape.points.end(), q.points.begin(), q.points.end());
-      for (const auto& f : q.faces) shape.faces.push_back({from + f[0], from + f[1], from + f[2]});
+      open = called(u.comp, look), ++rims;
+      const std::uint32_t from = std::uint32_t(rest.at[0].size());
+      for (const V3& p : skin.at[0]) rest.at[0].push_back({to[0] * p[0] + to[1] * p[1] + to[2] * p[2] + to[3], to[4] * p[0] + to[5] * p[1] + to[6] * p[2] + to[7], to[8] * p[0] + to[9] * p[1] + to[10] * p[2] + to[11]});
+      for (const auto& f : skin.faces) rest.faces.push_back({from + f[0], from + f[1], from + f[2]});
+      rest.fine = std::max(rest.fine, skin.fine);
+    }
+    if (rims > 1) {  // sides of one thing, which are closed together
+      std::vector<std::uint32_t> picks;
+      if (const sim::ClothBody q = body_of(name, rest, rows({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, kPlace), false, picks); !q.open) add(q);
     }
     if (shape.faces.empty()) refuse("has " + name + " among its things, whose surface (" + open + ") has a rim and no inside, and so no weight: a sheet is cloth or something that others touch; give it a thickness");
     told_by_numbers(shape);
@@ -1912,6 +1934,61 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
     }
     out.of[node].push_back(me);
   }
+
+  // Who holds together.
+  std::vector<sim::StiffGlue> glue;
+  for (std::uint32_t k = 0; solver.joints() && k < solver.joints()->size(); ++k) {
+    const S::StiffJoint& q = *solver.joints()->Get(k);
+    const auto lead_of = [&](std::uint32_t node) { return std::ranges::find(leads, node, &Lead::within); };
+    const auto a = lead_of(q.a());
+    if (a == leads.end()) refuse("holds " + called(u.comp, q.a()) + " to something, which is none of its things");
+    const std::uint32_t many_places = q.places() ? resource<S::ColumnData>(u.container, q.places())->singles()->size() / 6 : 0;
+    const auto places = singles(u.container, q.places(), 6 * std::size_t(many_places), "where its things hold together");
+    sim::StiffJoint j;
+    j.a = a->body, j.slack = float(q.slack() * told.unit), j.most = float(q.bears()), j.slows = float(q.slows()), j.meets = q.meets();
+    const auto at = [](const Mat4& m, const V3& p) { return V3{m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]}; };
+    if (q.way()) j.way = three(less(at(own[a->thing], {q.way()->x(), q.way()->y(), q.way()->z()}), at(own[a->thing], {})), 1e-9);
+    const auto b_at = lead_of(q.b());
+    for (std::uint32_t i = 0; i < many_places; ++i) {
+      const V3 pa{places[6 * i], places[6 * i + 1], places[6 * i + 2]}, pb{places[6 * i + 3], places[6 * i + 4], places[6 * i + 5]};
+      sim::StiffTie t;
+      t.a = three(at(own[a->thing], pa), 1e-9);
+      if (q.b() == kNone) {
+        t.b = three(times(pb, told.unit), 1e-9);
+      } else if (b_at != leads.end()) {
+        j.b = b_at->body, t.b = three(at(own[b_at->thing], pb), 1e-9);
+      } else {  // of what it touches: the body that is nearest to there
+        const V3 p = at(times(into, in_metres(begins.nodes[q.b()].world)), pb);
+        const auto its_own = [&](const sim::StiffBody& o) {
+          const auto& r = o.start.turn;
+          const V3 v = less(p, {o.start.place[0], o.start.place[1], o.start.place[2]}), w{-r[1], -r[2], -r[3]};
+          const auto over = [](const V3& x, const V3& y) { return V3{x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]}; };
+          const V3 c = times(over(w, v), 2);
+          return times(plus(plus(v, times(c, r[0])), over(w, c)), 1 / double(o.size));
+        };
+        double best = 1e300;
+        for (std::size_t o = loose; o < run.bodies.size() && i == 0; ++o) {
+          std::int64_t n = touched[touches[o - loose]]->node();
+          while (n >= 0 && n != std::int64_t(q.b())) n = u.comp.nodes()->Get(std::uint32_t(n))->parent();
+          if (n < 0) continue;
+          const sim::StiffShape& s = run.shapes[run.bodies[o].shape];
+          const V3 x = its_own(run.bodies[o]);
+          double far = 1e300;
+          for (const auto& v : s.points) far = std::min(far, length(less(x, {v[0], v[1], v[2]})));
+          if (s.kind == sim::StiffShape::Kind::Ball) far = std::max(length(x) - s.size[0], 0.);
+          if (s.kind == sim::StiffShape::Kind::Can) far = std::hypot(std::max(std::hypot(x[0], x[1]) - s.size[0], 0.), std::max(std::abs(x[2]) - s.size[1], 0.));
+          if (s.kind == sim::StiffShape::Kind::Box) far = length({std::max(std::abs(x[0]) - s.size[0], 0.), std::max(std::abs(x[1]) - s.size[1], 0.), std::max(std::abs(x[2]) - s.size[2], 0.)});
+          if (far < best) best = far, j.b = std::uint32_t(o);
+        }
+        if (j.b == sim::StiffJoint::kNoBody) refuse("holds " + called(u.comp, q.a()) + " to " + called(u.comp, q.b()) + ", which is none of its things and nothing that they touch");
+        t.b = three(its_own(run.bodies[j.b]), 1e-9);
+      }
+      j.ties.push_back(t);
+    }
+    if (q.knock() > 0) glue.push_back({std::uint32_t(run.joints.size()), q.area(), q.knock()});
+    run.joints.push_back(std::move(j));
+  }
+  sim::stiff_glue(run, glue);
 
   std::vector<sim::StiffGiven> given(u.last() + 1);
   const S::Vec3* const g = b.gravity();
