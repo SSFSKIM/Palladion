@@ -48,7 +48,7 @@ void ask(Asks* a, uint turn, uint slot, uint look, Hit h, float3 from, SeenBy by
     at.own = t.c.point(t.w);
     at.front = dot(t.n, way) < 0.0;
     const float side = at.front ? 1.0 : -1.0;
-    at.flatNormal = t.n * (side / sqrt(t.area));
+    at.flatNormal = heldNormal(t.n * (side / sqrt(t.area)));
     const float3 n = t.place.normal(t.c.normal(t.w)) * side;
     const float size = max(length(n), 1e-30);
     at.normal = n / size;

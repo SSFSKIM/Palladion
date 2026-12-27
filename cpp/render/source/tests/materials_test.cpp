@@ -71,7 +71,9 @@ struct Anywhere : ISurfaceMaterial {
     static bool near(float3 a, float3 b, float off) { return all(abs(a - b) <= off); }
     static Material eval(Params p, MaterialPoint at) {
         bool good = near(at.position, Told::placed(p, at.own) + p.at, 1e-3) && at.steps == 1024.0;
-        good = good && near(at.positionX * at.steps, Told::placed(p, at.ownX) * at.steps, 2e-3 * (1.0 + at.pixel)) && near(at.positionY * at.steps, Told::placed(p, at.ownY) * at.steps, 2e-3 * (1.0 + at.pixel));
+        // Written in halves of the longest: and where a plane is seen from its edge that is many metres.
+        good = good && near(at.positionX * at.steps, Told::placed(p, at.ownX) * at.steps, 2e-3 * (1.0 + at.pixel) + 1e-3 * length(at.positionX) * at.steps);
+        good = good && near(at.positionY * at.steps, Told::placed(p, at.ownY) * at.steps, 2e-3 * (1.0 + at.pixel) + 1e-3 * length(at.positionY) * at.steps);
         good = good && dot(at.flatNormal, at.toEye) >= -1e-3 && abs(length(at.toEye) - 1.0) < 1e-3 && dot(at.normal, at.flatNormal) > 0.8;
         good = good && abs(dot(at.positionX, at.flatNormal)) <= 1e-3 * length(at.positionX) + 1e-7 && at.pixel > 0.0 && at.frame > 0.0;
         good = good && near(float3(at.uv * 4.0 - 2.0, 0.0), float3(at.own.xy, 0.0), 2e-3);

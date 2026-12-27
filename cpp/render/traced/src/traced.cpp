@@ -455,7 +455,7 @@ void register_traced(Registry& r) {
 
 void add_materials(Registry& r, const std::shared_ptr<const package::Package>& package) {
   const Implementation* plain = r.kind(kLightSumMaterials) ? r.implementation(kLightSum, "traced.paths") : nullptr;
-  if (!plain || !package || std::ranges::none_of(package->shaders(), [](const auto& s) { return s.point == schema::ShaderPoint::SurfaceMaterial; })) return;
+  if (!plain || !package || std::ranges::none_of(package->shaders(), [](const auto& s) { return s.point == schema::ShaderPoint::SurfaceMaterial || s.point == schema::ShaderPoint::Matter; })) return;
   constexpr gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
   Implementation i;
   i.kind = kLightSumMaterials, i.id = "traced.paths", i.classes = plain->classes, i.needs = plain->needs, i.forms = plain->forms;

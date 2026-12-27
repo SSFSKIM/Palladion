@@ -80,7 +80,9 @@ public MaterialRun runOf(MaterialView* view, MaterialRun* runs, uint n) {
     const MaterialRun r = { runs[0].first + n, runs[0].count };  // a list without holes
     return r;
 }
-// As it is read again, but for the changes in the thing's own space, which nobody works with before.
+// As they are read again, but for the changes in the thing's own space, which nobody works with before: along a way that a plane is seen
+// from its edge by, what a normal loses when it is written turns what lies beside the way by much.
+public float3 heldNormal(float3 n) { return fromOctahedral(octahedral(n)); }
 public SeenBy heldSeen(SeenBy by) {
     const float2 a = fromHalves(halves(by.x.x, by.x.y)), b = fromHalves(halves(by.x.z, by.y.x)), c = fromHalves(halves(by.y.y, by.y.z));
     by.way = fromOctahedral(octahedral(by.way)), by.x = float3(a, b.x), by.y = float3(b.y, c);
