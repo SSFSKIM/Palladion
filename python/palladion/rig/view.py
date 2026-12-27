@@ -12,6 +12,7 @@ the head is let go (`View.undo`) and is as it was drawn, whatever head it goes i
 
 from __future__ import annotations
 
+import functools
 import math
 import weakref
 from typing import Callable, Mapping, NamedTuple, Sequence
@@ -28,7 +29,7 @@ from palladion.timeline.presence import _read_targets
 
 from .bend import Bendable, four_of, widths_cut
 from .edge import Edge
-from .ending import ENDS, Ending, ended, ending
+from .ending import CAME, ENDS, Ending, ended, ending
 from .face import LIP, LOWER, OPENING, OPENS, Run
 from .form import Form, Turn, _none
 from .head import MOST, POSES, Does, Face, _line, _ring
@@ -54,6 +55,9 @@ HINGE = .12, .40
 DEEP, FARTHER = .6, 2.0
 #: The line of the skin along open lips, as a piece of the mouth.
 CUT = "along the lips"
+#: How much of what an opening goes on past the edge of the face its line does, for skin that lies farther out there, a nose or a chin.
+PAST = .05
+THERE = " there"
 #: The first of the values by which the skin on the head itself goes that are those of an open mouth (`Own.opening`), after the form's own.
 OPENED = 5
 
@@ -282,28 +286,34 @@ class View:
         # Half of it is cut away, and what is left shows on the skin alone.
         self.cut = h = VMobject(fill_opacity=0, stroke_color=line.colour, stroke_width=2 * line.width / STROKE_WIDTH_UNIT, stroke_opacity=line.opacity)
         rest, on = self.piece_of("mouth", name)[3], self._along_lips(name)
-        each = 2 if name == OPENS else 5
+        rest, each = on @ rest, 2 if name == OPENS else 5
         verbs = np.array([_V.MoveTo, *[_V.CubicTo] * each] * (len(on) // (3 * each + 1)), np.uint8)
         four = four_of(verbs)
-        h._set_points(np.c_[rest[on][four], np.zeros(len(four))], breaks=tuple(range(4 * each, len(four), 4 * each)))
-        h.node.blend, self.face._skin.node.isolate = fb.BlendMode.Atop, True
         self.face._skin.add(h)
-        self.pieces["mouth"].append((h, verbs, None, rest[on], CUT))
+        h._set_points(np.c_[rest[four], np.zeros(len(four))], breaks=tuple(range(4 * each, len(four), 4 * each)))  # once it is there, as the clip's
+        h.node.blend, self.face._skin.node.isolate = fb.BlendMode.Atop, True
+        if name == ENDS:  # as long as the opening is on its way to the face there is nothing to go along
+            h.visible = functools.reduce(X.logical_or, [self._part_of("much", k, 0).node.read("value", 0) >= CAME / 2 for k in self.endings])
+        self.pieces["mouth"].append((h, verbs, None, rest, CUT))
         self.bending.append(h)
 
     def _along_lips(self, name: str) -> np.ndarray:
-        """Which points of the outline that the skin is seen in the line goes along. From the side two cubics for each lip, from the edge of the face to the
-        mouth: between them there is none, for one looks into the mouth. Before that view comes the cheek past the mouth has its edge."""
-        if name == OPENS:
-            return OPENING.start + np.r_[0:7, 9:16]
-        n, whole = len(self.piece_of("mouth", name)[3]), [len(e.rest) for e in self.endings.values()]
-        return np.concatenate([n - sum(whole[k:]) + np.arange(16) for k in range(len(whole))])
+        """The points of the line, by shares of those of the outline that the skin is seen in. From the side two cubics for each lip, from the edge of the face to the
+        mouth: between them there is none, for one looks into the mouth. Before that view comes the cheek past the mouth has its edge. The opening goes on far out
+        past the edge of the face, and the line no farther than there may be skin, for the box of a head has it in it."""
+        all_ = np.identity(len(self.piece_of("mouth", name)[3]))
+        whole = [len(e.rest) for e in self.endings.values()]
+        runs = [all_[OPENING]] if name == OPENS else [all_[len(all_) - sum(whole[k:]):][:16] for k in range(len(whole))]
+        for run in runs:
+            for edge, far in ((3, slice(0, 3)), (12, slice(13, 16))):
+                run[far] = run[edge] + PAST * (run[far] - run[edge])
+        return np.concatenate([run[np.r_[0:7, 9:16]] if name == OPENS else run for run in runs])
 
     def _part_of(self, *key) -> Pair:
         """A value of this view's or of one beside it by so much as it goes there (`go`), worked out once for all that reads it: `("left", what, sides, c)` what
         is left of a value of its own that goes to those `sides`; `("to", side, whether the other's, what, c)`; `("much", side, x or y)`; `("flat", side, what,
         c)`, what of it is aside and goes as it gets narrower, None for a place itself, and `("shut", ...)` all of it as fast; and as `Ending` counts it,
-        `("all", ...)` and `("ahead", ...)` like `"to"`, and `("steps", side, x or y)`."""
+        `("all", ...)` and `("ahead", ...)` like `"to"`, and `("steps", side, x or y)`, each also with `THERE`, nothing of it until the opening is at the face."""
         if key not in self.by_side:
             self.by_side[key] = self._value(Pair())
         return self.by_side[key]
@@ -315,9 +325,11 @@ class View:
     def go(self, near: Sequence, lean=0.0) -> None:
         """`near`: how much of the way it goes to each of the views beside it; `lean`: how far its upright line is tilted."""
         for (kind, *key), v in self.by_side.items():
-            if kind in ("much", "steps"):
+            there = lambda much, side: much if not kind.endswith(THERE) else X.where(X.lift(near[side]) >= CAME / 2, much, 0.0)  # noqa: B023, E731
+            kind_ = kind.removesuffix(THERE)
+            if kind_ in ("much", "steps"):
                 side, k = key
-                much = near[side] if kind == "much" else self.endings[side].steps(near[side]) - sum(self.endings[side].far)
+                much = near[side] if kind == "much" else there(self.endings[side].steps(near[side]), side) - sum(self.endings[side].far)
                 value = (0.0, much) if k else (much, 0.0)
             elif kind == "left":
                 what, sides, c = key
@@ -336,7 +348,7 @@ class View:
                     value = far * u - up * v_, far * v_ + up * u
             else:
                 side, others, what, c = key
-                b, much = self.beside[side], near[side] if kind == "to" else 1.0 if kind == "all" else self.endings[side].steps(near[side])
+                b, much = self.beside[side], near[side] if kind == "to" else there(1.0 if kind_ == "all" else self.endings[side].steps(near[side]), side)
                 x, y = ((self.next(side) if others else self)._raw(what, c).node.read("value", k) for k in (0, 1))
                 (p, q), (r, s) = b.M.tolist() if others else ((1.0, 0.0), (0.0, 1.0))
                 value = much * (p * x + q * y), much * (r * x + s * y)
@@ -377,8 +389,9 @@ class View:
         (_, verbs, matrix, rest, name), live = self.pieces[whose][k], self.live[whose]
         if name == CUT:
             of = ENDS if self.features.opens is None else OPENS
-            columns, values = self.feature_by(whose, next(i for i, p in enumerate(self.pieces[whose]) if p[4] == of))
-            return columns[self._along_lips(of)], values
+            nth = next(i for i, p in enumerate(self.pieces[whose]) if p[4] == of)
+            columns, values = self._ended_by(len(self.pieces[whose][nth][3]), THERE) if of == ENDS else self.feature_by(whose, nth)
+            return self._along_lips(of) @ columns, values
         if name == ENDS:
             return self._ended_by(len(rest))
         columns, values, met = [], [], []
@@ -446,8 +459,9 @@ class View:
         own = [self._part_of("left", whose, tuple(met), c) if met else self.face._pairs[whose, c] for c in live]
         return np.concatenate([matrix[:, live], *columns], axis=1), [*own, *values]
 
-    def _ended_by(self, n: int) -> tuple[np.ndarray, list[Pair]]:
-        """What moves the points of the outline that the skin is seen in, `n` of them, the openings last (`Ending`)."""
+    def _ended_by(self, n: int, when: str = "") -> tuple[np.ndarray, list[Pair]]:
+        """What moves the points of the outline that the skin is seen in, `n` of them, the openings last (`Ending`); `when` `THERE` only from when they are at the
+        face on, and before that nothing brings them far out."""
         columns, values, live = [], [], self.live["mouth"]
         at = n - sum(len(e.rest) for e in self.endings.values())
         for side, e in self.endings.items():
@@ -456,8 +470,8 @@ class View:
             its = e.theirs[:, on], e.to[:, on], np.tile(e.ahead[on], (of, 1)), e.own[:, live], -e.own[:, live], -e.apart, np.tile(e.way, (of, 1))
             there[at:at + of] = np.concatenate(its, 1)
             columns.append(there)
-            values += [*(self._part_of(kind, side, True, "mouth", c) for kind in ("all", "to", "ahead") for c in on), *(self.face._pairs["mouth", c] for c in live),
-                       *(self._part_of("to", side, False, "mouth", c) for c in live), *(self._part_of(kind, side, i) for kind in ("much", "steps") for i in (0, 1))]
+            values += [*(self._part_of(kind, side, True, "mouth", c) for kind in ("all" + when, "to", "ahead" + when) for c in on), *(self.face._pairs["mouth", c] for c in live),
+                       *(self._part_of("to", side, False, "mouth", c) for c in live), *(self._part_of(kind, side, i) for kind in ("much", "steps" + when) for i in (0, 1))]
             at += of
         return np.concatenate(columns, 1), values
 
