@@ -1068,26 +1068,28 @@ def _same(n) -> tuple | None:
 
 
 def _painted(root) -> dict:
-    """Which of the nodes under it is painted when, the first of all 0, by where they begin. What is painted beside another (`Node.beside`) is there."""
+    """Which of the nodes under it is painted when, the first of all 0, by where they begin: in the renderer's order (`cpp/eval/include/palladion/eval/paint_order.h`). What is painted beside
+    another (`Node.beside`) is there, and those on one side of it are among themselves as siblings are."""
     still = lambda v: 0 if isinstance(v, Expr) else float(v)  # noqa: E731
+    in_order = lambda nodes: sorted(nodes, key=lambda n: tuple(still(n.base(k)) for k in ("z_index", "paint_rank")))  # noqa: E731
     beside, stack = {}, [root]
     while stack:
         node = stack.pop()
         if node.order_by and (k := int(still(node.base("paint_order")))):
             by, behind = node.order_by[k - 1]
             beside.setdefault(id(by), ([], []))[not behind].append(node)
-        stack.extend(node.children)
+        stack.extend(reversed(node.children))
     there, out, stack = {id(n) for them in beside.values() for some in them for n in some}, {}, [(root, False)]
     while stack:  # each with whether it is in the place where it is painted
         node, placed = stack.pop()
         if id(node) in there and not placed:
             continue
         if id(node) in beside:
-            before, after = beside.pop(id(node))
+            before, after = map(in_order, beside.pop(id(node)))
             stack += [*((n, True) for n in reversed(after)), (node, True), *((n, True) for n in reversed(before))]
             continue
         out[id(node)] = len(out)
-        stack.extend((c, False) for c in reversed(sorted(node.children, key=lambda c: tuple(still(c.base(k)) for k in ("z_index", "paint_rank")))))
+        stack.extend((c, False) for c in reversed(in_order(node.children)))
     return out
 
 

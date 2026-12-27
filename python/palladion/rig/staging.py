@@ -149,7 +149,8 @@ class Stages:
         if places is None:
             raise ValueError(f"drawn({name!r}): say where the joints are in these drawings, `{{\"hips\": (0, .5), ...}}`, or for which pose they were made, `made_for={{\"right elbow\": 1.8}}`")
         there = {**self.skeleton.rest, **self._marks}
-        places = {a: p for n, p in places.items() for a in ([n] if n in there or f"left {n}" not in there else [f"left {n}", f"right {n}"])}
+        # As they are now: the caller's own lists may go on to say another drawing.
+        places = {a: (float(p[0]), float(p[1])) for n, p in places.items() for a in ([n] if n in there or f"left {n}" not in there else [f"left {n}", f"right {n}"])}
         if turn is not None:
             self._drawn_from(name, places, turn, good)
         self._declared[name] = Declared(places, pose, by, good, turn)
@@ -240,7 +241,7 @@ class Stages:
             self._controls.view = self._views.own
             self._facing = self._own(Pair(self.skeleton.profile, 0.0))
             self._flat = {j: (self._own(Pair(*at)), self._own(ValueTracker(0.0))) for j, at in self.skeleton.rest.items()}
-        self._views.tell(name, turn, {n: (float(p[0]), float(p[1])) for n, p in places.items()}, good)
+        self._views.tell(name, turn, places, good)
 
     def _marks_on(self) -> dict:
         return {n: (m.at, m.by) for n, m in self._marks.items()}
