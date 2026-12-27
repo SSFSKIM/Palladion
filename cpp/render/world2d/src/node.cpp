@@ -28,7 +28,7 @@ struct Push {
   U exact = 0, alone = 0;
   float background[4]{};
   U planes = 0, planes_at = 0;
-  std::uint64_t asked = 0, picture = 0;
+  std::uint64_t asked = 0, picture = 0, pad = 0;
 };
 using Layout = shaders::push::world2d::g;
 static_assert(sizeof(Push) == Layout::size && offsetof(Push, background) == Layout::offset::background && offsetof(Push, columns) == Layout::offset::columns &&
