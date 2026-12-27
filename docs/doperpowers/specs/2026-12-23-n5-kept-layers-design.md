@@ -360,6 +360,17 @@ What it changes in the picture, of 255 against frames drawn without layers, befo
 | `fade8`, in the cross-fade | 0.054, 0.055 | 0.11%, 0.11% | 19, 19 |
 | `push20`, frame 102 | 0.090, 0.092 | 0.06%, 0.06% | 32, 32 |
 
+What it takes, on an L4 (2026-12-27, `pld-source-2d … hardware`, 360 frames, seconds, the mean of three runs within 2% of one another; the clock was asked to hold, and fell in part of them), before and now:
+
+| film | the film | the overlay on the GPU, a frame | making the parts on the GPU, all |
+|---|---|---|---|
+| `pan24` 4K | 5.42, 3.63 | 7.5 ms, 2.1 ms (more of it kept) | 0.28, 0.34 |
+| `fade8` 4K | 2.75, 2.74 | 2.6, 3.5 | 0.09, 0.09 |
+| `painted` 4K | 2.75, 2.76 | 1.5, 2.2 | 0.14, 0.15 |
+| `painted` 1080p | 0.83, 0.84 | 0.43, 0.63 | 0.08, 0.09 |
+
+So a read cell costs about half as much again, which no film shows while the encoder or the processor is what it waits for, and a pan over 24 layers takes a third less. The reader has no branch: which of the 16 raw cells or the two ends it takes is chosen by masks. With a branch `fade8` took 4.4 ms for 3.5. Not done yet: a pixel's window lies in one to nine blocks, and their heads are loaded once for each of its cells.
+
 - **By how much a cell may be off** was chosen on 5,000 tiles of `painted` and `pan24`. At three 255ths one block in twenty keeps its cells. A limit that grows with the block's contrast would leave one in a hundred, 154 words a tile for 180, and pixels up to 9 of 255 off at hard edges.
 - **The places are in 64ths** (`273 k + 32 >> 6`), even to a hundredth. In 16ths one of the fifteen steps is twice as long, and a fifth more blocks keep their cells.
 - **Cards** (`engine.cards2d`) are drawn for one frame and keep `LAYER_FULL`: nothing is saved by packing them.
