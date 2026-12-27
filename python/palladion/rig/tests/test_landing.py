@@ -13,7 +13,7 @@ import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig import landing as L
 from palladion.rig.contact import _off, _ways, beside, capsules
-from palladion.rig.contact import Capsule, nearest
+from palladion.rig.contact import Capsule, at_first, firsts, nearest
 from palladion.rig.reads import as_it_begins
 
 from .test_figure import keys, place, values, watched
@@ -523,6 +523,16 @@ def test_the_capsules_of_an_arm_go_with_it():
     P.Scene().add(r)
     before = capsules([h for h in r.get_family() if getattr(h, "_bent", None) is not None and "arm" in str(h._bent.how)])
     assert before and all(as_it_begins(c.ra) > .05 for c in before)
+
+
+def test_first_values_worked_out_together_are_those_worked_out_one_by_one():
+    r = woman(lands=False)
+    P.Scene().add(r)
+    values = [v for c in capsules(r.get_family()) for v in (*c.a, *c.b, c.ra, c.rb)]
+    alone = [at_first(v) for v in values]
+    with firsts():
+        assert [at_first(v) for v in values] == alone
+    assert len(alone) > 30 and None not in alone
 
 
 # -- a bone kept to one side of a limb ------------------------------------------------------------------------------------
