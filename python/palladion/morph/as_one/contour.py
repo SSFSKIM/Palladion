@@ -5,16 +5,20 @@ and in the middle there is one clean curve. So of each drawing it is told apart
 
 - its **silhouette**, without the gaps it has: one closed line round each of its pieces;
 - the **gaps**: holes, and slits that reach in from outside. A gap closes on its own place, along itself, from its far ends to where it is widest or to its mouth;
-- of the silhouette what is **large**, the line smoothed, and what is **small**, the rest: corners, notches, a flag's points.
+- how its silhouette **melts** (`_melted`): a line that goes inward as fast as it is bent. A limb goes back into the body from its tip, as wide as it is and round at its end; a notch
+  fills from its ground; corners go first, and what is large is the last to change. That is how an animator lets a thing go, and backward how he lets one come.
 
-The two silhouettes are walked along together (`_together`), each place of the one going with one of the other in order and without a jump, so what only one of them has, an arm
-say, runs back along itself into the line. Then a place of the line is, at the share `r` of the way,
+The two silhouettes, melted, are walked along together (`_together`), each place of the one going with one of the other in order and without a jump. Then a place of the line is, at the
+share `r` of the way,
 
-    (1 - r) large1 + r large2 + small1 (1 -> 0 early) + small2 (0 -> 1 late)
+    what is left of the one, bent into what is left of the other + (1 - r) (the first less what is left of it) + r (the second less what is left of it)
 
-a sum of four, for every place, and nothing can open or appear. Between two drawings of **one thing** nothing is small: each stretch of the line turns and grows from
-the one direction and length to the other (`_turning`), told at a few shares, so a limb swings and doesn't shrink on its way. **What lies inside goes along** by mean value coordinates of the line, which say each place as a mean of
-the line's: at both ends that is where it was drawn, and in between it is within the line as it is within its own."""
+where the first has melted before the middle, and the second takes its form after it. What is left of the one bends into what is left of the other as each stretch of the line turns and grows
+from the one direction and length to the other (`_turning`), told at a few shares: so it is nowhere bent more sharply than the two are. All of it is one sum for every place, and nothing
+can open or appear. Between two drawings of **one thing** nothing melts: the drawn line itself turns and grows so, and a limb swings and doesn't shrink on its way.
+
+**What lies inside goes along** by mean value coordinates of the line, which say each place as a mean of the line's: at both ends that is where it was drawn, and in between it is within the
+line as it is within its own."""
 
 from __future__ import annotations
 
@@ -36,6 +40,10 @@ DEEP = .8
 DUST = 4e-4
 #: The places at which it is told how far a gap has closed.
 TOLD = (0.0, .25, .5, .75, 1.0)
+#: How far a line of area 1 melts at the most, as a time of the flow, and the shares of the way there at which it is told: the time goes with their square.
+MELTS, LEVELS = .015, tuple(np.arange(9) / 8)
+#: The shares of the way at which it is told how what is left of the two goes over into one another.
+BENT = (0.0, .25, .5, .75, 1.0)
 
 
 class Gap(NamedTuple):
@@ -350,14 +358,14 @@ def _needed(p: np.ndarray, slack: float, longest: float) -> np.ndarray:
 
 
 class _Round:
-    """A closed line told by how far along it one is, 0 to 1 and round again; and the same line smoothed."""
+    """A closed line told by how far along it one is, 0 to 1 and round again; and the same line smoothed, or melted (`melts`)."""
 
     N = 2048
 
-    def __init__(self, line: np.ndarray, wide: float, colour: Callable | None = None):
+    def __init__(self, line: np.ndarray, wide: float, colour: Callable | None = None, melts: bool = False):
         from scipy import ndimage
 
-        self.line, self.colour = line, colour
+        self.line, self.colour, self.melted = line, colour, None
         s = np.r_[0, np.cumsum(np.linalg.norm(np.roll(line, -1, 0) - line, axis=1))]
         self.long = s[-1]
         self.s = s / s[-1]
@@ -365,6 +373,20 @@ class _Round:
         k = min(wide / self.long, .06) * self.N
         once = ndimage.gaussian_filter1d(even, k, axis=0, mode="wrap")
         self._large = 2 * once - ndimage.gaussian_filter1d(once, k, axis=0, mode="wrap")  # it does not shrink by being smoothed
+        if melts:
+            self.melted = _melted(even, [MELTS * abs(area(line)) * v * v for v in LEVELS[1:]])
+            its = self._large = self.melted[-1]
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.roll(its, -1, 0) - its, axis=1) + 1e-9)]
+            self._along = s / s[-1]
+
+    def own(self, u) -> np.ndarray:
+        """How far along itself the places are that lie evenly told along what is left of it."""
+        u = np.asarray(u, float)
+        return u if self.melted is None else np.floor(u) + np.interp(u - np.floor(u), self._along, np.arange(self.N + 1) / self.N)
+
+    def levels(self, u) -> list[np.ndarray]:
+        """Its places as it was drawn, and as it has melted so far, at each of `LEVELS`."""
+        return [self(u), *(self._of(x, u) for x in self.melted)]
 
     def round(self, u) -> np.ndarray:
         """How much of what it goes round lies within some distances of its places."""
@@ -392,10 +414,48 @@ class _Round:
         return np.stack([np.interp(np.mod(u, 1), self.s, q[:, d]) for d in (0, 1)], 1)
 
     def large(self, u) -> np.ndarray:
+        return self._of(self._large, self.own(u))
+
+    def _of(self, its: np.ndarray, u) -> np.ndarray:
         x = np.mod(u, 1) * self.N
         i = np.floor(x).astype(int)
         f = (x - i)[:, None]
-        return self._large[i % self.N] * (1 - f) + self._large[(i + 1) % self.N] * f
+        return its[i % self.N] * (1 - f) + its[(i + 1) % self.N] * f
+
+
+def _melted(line: np.ndarray, times: Sequence[float]) -> list[np.ndarray]:
+    """A closed line, told by many places, after such times of a flow in which each place goes inward as fast as the line is bent there. A limb goes back into the body from its tip, as wide as it is
+    and round at its end, a notch fills from its ground; a line that didn't cross itself never does, and what is left is ever smoother. What is lost of the area all of it grows."""
+    from scipy.linalg import solve_banded
+
+    n, much = len(line), area(line)
+    out, x, last = [], line.copy(), 0.0
+    for end in times:
+        k = 25
+        for dt in np.diff((math.sqrt(last) + (math.sqrt(end) - math.sqrt(last)) * np.arange(k + 1) / k) ** 2):
+            long = np.linalg.norm(np.roll(x, -1, 0) - x, axis=1) + 1e-7
+            mass, on = (long + np.roll(long, 1)) / 2, dt / long
+            before = np.roll(on, 1)
+            # (mass + dt stiffness) x' = mass x, round and round: one row and column more than a band
+            main, g = mass + on + before, on[-1]
+            c = -main[0]
+            band = np.zeros((3, n))
+            band[0, 1:], band[1], band[2, :-1] = -on[:-1], main, -on[:-1]
+            band[1, 0] -= c
+            band[1, -1] -= g * g / c
+            u, v = np.zeros(n), np.zeros(n)
+            u[0], u[-1], v[0], v[-1] = c, -g, 1.0, -g / c
+            y = solve_banded((1, 1), band, np.column_stack([mass[:, None] * x, u]))
+            f = y[:, 2]
+            x = y[:, :2] - f[:, None] * ((v @ y[:, :2]) / (1 + v @ f))
+            a = area(x)
+            z = np.roll(x, -1, 0)
+            cross = x[:, 0] * z[:, 1] - x[:, 1] * z[:, 0]
+            middle = ((x + z) * cross[:, None]).sum(0) / (3 * cross.sum())
+            x = middle + (x - middle) * math.sqrt(max(much / a, 1.0))
+        last = end
+        out.append(x)
+    return out
 
 
 #: What a pair of places costs, by how far apart they lie and how unlike the ways the lines go there; what it costs that only one of the two goes on; and how unlike the shape is round
@@ -450,7 +510,8 @@ def _together(a: _Round, b: _Round, marks: Sequence[tuple] = (), costs: tuple = 
     on = s - np.arange(m)[:, None] / m
     s = ndimage.gaussian_filter1d(on, soft * m, axis=0, mode="wrap") + np.arange(m)[:, None] / m
     s = (1 - even) * s + even * (np.arange(m)[:, None] / m)
-    return s + (0, starts[k] / n)
+    s = s + (0, starts[k] / n)
+    return np.stack([a.own(s[:, 0]), b.own(s[:, 1])], 1)
 
 
 class Line(NamedTuple):
@@ -465,12 +526,12 @@ class Line(NamedTuple):
 def pair(first: Silhouette, second: Silhouette, marks: Sequence[tuple] = (), told: Sequence[float] | None = None) -> list[Line]:
     """The lines on their way. Of pieces that only one of the two has each comes out of the other's line at the nearest place, or goes in there.
 
-    `told`: the shares at which a line is told, of two drawings of one thing, whose limbs turn on the way; else its parts are the large and the small of each."""
+    `told`: the shares at which a line is told, of two drawings of one thing, whose limbs turn on the way; else its parts are those of `_parts`."""
     from scipy.optimize import linear_sum_assignment
 
     sides = [[(p - s.middle) * s.size for p in s.outer] for s in (first, second)]
     size = math.sqrt(max(sum(map(area, x)) for x in sides))
-    rounds = [[_Round(p / size, SMALL, lambda q, s=s: s.colours(q * size)) for p in x] for x, s in zip(sides, (first, second))]
+    rounds = [[_Round(p / size, SMALL, lambda q, s=s: s.colours(q * size), told is None) for p in x] for x, s in zip(sides, (first, second))]
     middles = [np.array([r(np.arange(64) / 64).mean(0) for r in x]) for x in rounds]
     much = [np.array([area(r.line) for r in x]) for x in rounds]
     far = ((middles[0][:, None] - middles[1][None]) ** 2).sum(2) + (np.sqrt(much[0])[:, None] - np.sqrt(much[1])[None]) ** 2
@@ -497,8 +558,7 @@ def pair(first: Silhouette, second: Silhouette, marks: Sequence[tuple] = (), tol
             root = .9 * main(np.array([_nearest(main, middles[of][k])]))[0] + .1 * middles[1 - of][0]
             point = np.broadcast_to(root + 1e-4 * (p - middles[of][k]), p.shape)
             ends = (p, point) if of == 0 else (point, p)
-            still = np.zeros_like(p)
-            parts = [*ends, still, still] if told is None else [(1 - t) * ends[0] + t * ends[1] for t in told]
+            parts = _parts([ends[0]] * len(LEVELS), [ends[1]] * len(LEVELS), False) if told is None else [(1 - t) * ends[0] + t * ends[1] for t in told]
             out.append(Line(tuple(x * size for x in ends), np.stack(parts, 1) * size, (len(p),)))
     return _with_holes(out, first, second, size, told)
 
@@ -525,7 +585,7 @@ def _with_holes(out: list[Line], first: Silhouette, second: Silhouette, size: fl
             continue
         other = min(near, key=lambda x: np.linalg.norm(x[4] - at))
         its = [x for x in its if x is not other]
-        a, b = (_Round(q / size, SMALL) for q in (p, other[2]))
+        a, b = (_Round(q / size, SMALL, None, told is None) for q in (p, other[2]))
         ring = _line(a, b, _together(a, b), size, told)
         was = out[k]
         out[k] = Line(tuple(np.vstack([x, y]) for x, y in zip(was.ends, ring.ends)), np.concatenate([was.parts, ring.parts]), (*was.counts, *ring.counts))
@@ -545,6 +605,29 @@ def _off(line: np.ndarray, points: np.ndarray) -> np.ndarray:
         u = np.clip(-(s * d[None]).sum(2) / long, 0, 1)
         off = np.sqrt(((s + u[..., None] * d[None]) ** 2).sum(2)).min(1)
         out[at:at + 4096] = np.where(_within(line, x), -off, off)
+    return out
+
+
+def _inside(rings: np.ndarray, points: np.ndarray, counts: Sequence[int]) -> np.ndarray:
+    """Which places lie in a line with its holes, told by how many places each ring of it has."""
+    its = [_within(ring, points) for ring in np.split(rings, np.cumsum(counts)[:-1])]
+    return np.logical_xor.reduce(its)
+
+
+def _onto(rings: np.ndarray, points: np.ndarray, counts: Sequence[int]) -> np.ndarray:
+    """The nearest places of some closed lines."""
+    best, out = np.full(len(points), np.inf), np.empty((len(points), 2))
+    for a in np.split(rings, np.cumsum(counts)[:-1]):
+        d = np.roll(a, -1, 0) - a
+        long = np.maximum((d ** 2).sum(1), 1e-300)
+        for at in range(0, len(points), 4096):
+            x = points[at:at + 4096]
+            u = np.clip(((x[:, None] - a[None]) * d[None]).sum(2) / long, 0, 1)
+            near = a[None] + u[..., None] * d[None]
+            off = ((x[:, None] - near) ** 2).sum(2)
+            k, i = off.argmin(1), np.arange(len(x))
+            new = off[i, k] < best[at:at + 4096]
+            out[at:at + 4096][new], best[at:at + 4096][new] = near[i, k][new], off[i, k][new]
     return out
 
 
@@ -580,8 +663,13 @@ def _line(a: _Round, b: _Round, steps: np.ndarray, size: float, told: Sequence[f
     p, q = a(s), b(t)
     if told is not None:
         return Line((p * size, q * size), np.stack(_turning(p, q, told), 1) * size, (len(p),))
-    large1, large2 = a.large(s), b.large(t)
-    return Line((p * size, q * size), np.stack([large1, large2, p - large1, q - large2], 1) * size, (len(p),))
+    return Line((p * size, q * size), np.stack(_parts(a.levels(s), b.levels(t)), 1) * size, (len(p),))
+
+
+def _parts(first: list, second: list, turns: bool = True) -> list[np.ndarray]:
+    """The parts of a line between two of two things: how each melts, and how what is left of the one bends into what is left of the other between."""
+    p, q = first[-1], second[-1]
+    return [*first, *second, *(_turning(p, q, BENT[1:-1]) if turns else [(1 - t) * p + t * q for t in BENT[1:-1]])]
 
 
 def _turning(p: np.ndarray, q: np.ndarray, told: Sequence[float]) -> list[np.ndarray]:

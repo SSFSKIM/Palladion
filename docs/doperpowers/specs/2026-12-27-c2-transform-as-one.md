@@ -22,9 +22,9 @@ scene.play(P.Transform(fox, owl, same=[((-.4, 1.1), (-.3, 1.4)), "tail"])) # pla
 ## What it promises
 
 1. **As it was drawn at both ends.** The first frame of the change shows the first drawing and the last frame the second, to a rounding of a pixel's colour; after it the object draws the second one's own nodes.
-2. **One outline at every moment.** The edge of what is on its way is one closed curve, a function of the share of the way alone. Both drawings fill that same curve at every share, whatever they have in them. No contour appears or vanishes, the curve is never longer than the longer of its two ends by more than a little, and has no turn sharper than theirs.
+2. **One outline at every moment.** The edge of what is on its way is one closed curve, a function of the share of the way alone. Both drawings fill that same curve at every share, whatever they have in them. No contour appears or vanishes, the curve is never longer than the longer of its two ends by more than a little, and has no turn sharper than theirs: a limb comes out of the body as a swelling with a round tip, and a notch opens as softly, neither ever narrower than it is itself.
 3. **One cover.** The shares of all that is laid over one another add up to one at every moment, and are added, colour with colour: half transparent stays half transparent, an edge as wide as it is.
-4. **No cross-fade of two things.** Between a cloud and a ship no detail of the one is seen together with a detail of the other: the first grows soft, then is what it looks like from far, that goes over into the second's, and that grows clear. Between two drawings of one thing the paint of the two is brought onto one place before it goes over.
+4. **No cross-fade of two things.** Between a cloud and a ship no detail of the one is seen together with a detail of the other: the first grows soft, then is what it looks like from far, that goes over into the second's, and that grows clear. What clearly has a counterpart, an eye for an eye, doesn't fade: it goes to the other's place and takes its form and colour. Between two drawings of one thing the paint of the two is brought onto one place before it goes over.
 5. **A gap closes, and nothing is seen through it that isn't there.** A hole or a slit closes on its own place, in the paint beside it, onto what stands in it; the other drawing's opens in the same way. A limb that both have turns and keeps its length.
 6. **Inside the object.** It moves, turns, grows, fades and is tinted meanwhile, stands in its place in the order, and a second change may begin before the first is over. A frame computed alone is the film's.
 
@@ -33,11 +33,13 @@ scene.play(P.Transform(fox, owl, same=[((-.4, 1.1), (-.3, 1.4)), "tail"])) # pla
 The first plan bent both drawings along `lay`'s flow and hid behind the common outline what only one shows. On two things that have little in common that gave rags: an outline drawn in as a flag, a hole that ran out to the edge, islands. An in-between artist does something else: he keeps the silhouette simple while a thing is on its way. So the outline is built and not found (`morph/as_one/contour.py`):
 
 - **Each drawing's silhouette** without its gaps, closed lines round each of its pieces (one for each pair of pieces; by where they lie and how large they are, and first those in which a mark of `same=` lies; a piece with none facing it grows out of, or into, the largest).
-- **The two are walked along together**, each place of the one with one of the other, in order and without a jump, by where they lie, how the line runs there and what colour is beside it. Places of `same=` are met on the way.
-- **Two things**: a line is what is large of it, the line smoothed, and what is small, the rest. `(1 - r) large1 + r large2 + small1 (1 -> 0, early) + small2 (0 -> 1, late)`: the corners and the flag's points go first, in the middle there is one clean curve, and the other's come last.
+- **Each melts** (`_melted`): a flow in which every place of the line goes inward as fast as the line is bent there. A limb draws back into the body from its tip, as wide as it is and round at its end; a notch fills from its ground; corners go first. A line that doesn't cross itself never comes to do so. The first drawing has melted for the most part before the middle, the second is that backward. This replaced the split into a large and a small part of the line, in which a new limb began as a tiny copy of itself, a nick on the outline.
+- **The two are walked along together**, as they are when melted, each place of the one with one of the other, in order and without a jump, by where they lie, how the line runs there and what colour is beside it. Places of `same=` are met on the way.
+- **Two things**: what is left of the one bends into what is left of the other, each stretch of the line turning and growing from its one direction and length to the other, so its curvature stays between the two's; and to that is added what the first still has (weighed by `1 - r`) and what the second has already (by `r`).
 - **One thing** (`lay` finds the two close and their paint alike, or fairly alike and there are marks): each stretch of the line turns and grows from its one direction and length to the other, told at five shares of the way, with the one curve through these five between.
 - **What lies inside goes along** by mean value coordinates of the line: a constant matrix times functions of one number, the share. At both ends that is where it was drawn.
 - **Gaps**, holes and slits, are closed early for the first drawing and opened late for the second. Where something stands in one (a cat's ear in a ring, an arm before a sky) the edge moves in until it meets that, along the lines of a potential between the two, so it closes as an iris onto it.
+- **Details that both have** (`inside.details`), between any two drawings: an inner piece of plain colour, a filled shape or a line, that is seen whole and has a counterpart near the same place, of about the same size, form and colour, better than any other. It is drawn once, in front, on its way from the one to the other, with what only one has on it (a glint) fading on it. Of two alike, as eyes are, both go or none. All else melts. Pictures have no pieces, so theirs melt.
 - **One thing, inside** (`inside.py`): the two, bent to halfway, are looked at as pictures and what is alike in them is brought together, each going half of the way. What can't be is measured, and is what the warning speaks of.
 
 ## How it is put into the package
@@ -77,17 +79,17 @@ Each with the form that does it: light on a drawing (its form would have to chan
 - It bends what has an outline. A leaf with a light, a text by its own node or a video each need their own answer here. The means that would take all of them at once is a **picture of any node, laid at rest on a net**: `SoftPicture` with the unit `Rest`, which the package refuses today. It would also make a drawing of a thousand shapes cost one picture while it changes. It costs sharpness (a picture is resampled) and a pass; so it belongs beside this and not in its place. Not built.
 - It is a map of the plane. Two poses in which a limb passes before the body are no such map; `same=` says that the hand is the hand, but an arm in front of a chest needs a layer of its own. A figure is for that.
 - Pieces that `same=` sends across each other pass through one another, with the paint of the one over the other up to a straight edge while they overlap.
-- Two curves that nearly touch may touch for a moment on their way (a letter R into a g). Keeping a curve a hair apart from itself is left out.
+- A curve may in principle touch itself for a moment on its way. Nothing in the samples does, a letter R into a g included.
 
 ## Measured
 
-On palladion-eng6, a shared build machine, by the CPU path; not yet on a GPU. The drawings were made for the trials: a cloud, a ship, a ring with a star, a cat, a boy in two poses, of 1 to 10 shapes each.
+On shared build machines, by the CPU path; not yet on a GPU. The drawings were made for the trials: a cloud, a ship, a ring with a star, a cat, a boy in two poses, of 1 to 10 shapes each.
 
 | what | how much |
 | --- | --- |
 | last frame of a change against a still of the target, 1280 wide (cloud to ship, ring to cat, cloud to a painted ship, both ends turned and stretched) | the same bytes |
 | first frame at which the stage draws, against a still of the first drawing | at most 5 to 9 of 255, on pixels of an edge |
-| a frame 1920 wide with the process that draws it, best of five: cloud still, a quarter, half, three quarters of the way, ship still | .20, .39, .30, .23, .13 s |
-| the same of the boy, begun and halfway | .12, .14 s |
-| bending a pair when it is first met, and again | cloud and ship 2.0 and 1.0 s; two poses of the boy 12.3 and 1.2 s |
-| a film's package with one change, as `to_wire` gives it | .6 to 1.0 MB; 3.7 MB with a picture of 900 pixels |
+| the smallest radius of the outline under way, at 17 shares and over a stretch of .02, but for corners the nearer end has there; in sizes of the drawing | .037 to .058 in six pairs of two things; .003 to .016 with the line split into large and small |
+| a frame 1920 wide with the process that draws it, best of six: cloud still, a quarter, half, three quarters of the way, ship still | .27, .59, .52, .49, .19 s; with the line split in two .24, .55, .54, .39, .19 s |
+| bending a pair when it is first met, and again, on that machine | cloud and ship 10.3 and 2.1 s; two poses of the boy 23.5 and 2.6 s. On an idler one the split took 2.0 and 12.3 s where it took 7.1 and 24.3 s there |
+| a film's package with one change, as `to_wire` gives it | 2.5 to 3.5 MB between two things (.8 to 1.0 with the split), .4 MB between two of one; 3 MB more with a picture of 900 pixels |

@@ -5,7 +5,8 @@ curve, whatever they have in them, and their shares, added, are one everywhere.
 
 **Two drawings of two things**, a cloud and a ship. From back to front: 1. the ground, the curve painted with soft pictures of the
 two: the first grows a little soft, then is what it looks like from far, which goes over into the second's, and that grows clear again; 2. the first drawing, bent, whole at the
-beginning and gone by the middle, a gap of it that has closed filled with the paint beside it; 3. the second, the same from the end. No detail of the two is ever seen at once.
+beginning and gone by the middle, a gap of it that has closed filled with the paint beside it; 3. the second, the same from the end. No detail of the two is ever seen at once,
+but for what both have (`inside.details`): an eye goes to where the other's eye is and takes its form.
 
 **Two drawings of one thing**, two poses of a man. A limb turns, and stays as long as it is; what is painted inside goes to its own place in the other drawing (`inside`); and the paint of the one goes
 over into the other's at once, about the middle."""
@@ -31,14 +32,14 @@ from palladion.rig.net import net
 from palladion.morph import laid as L
 from palladion.morph.laid import kept
 
-from .contour import TOLD, Silhouette, _off, _within, means, most, pair
-from .drawn import Drawn, Piece, copied, cover, nothing_seen
-from .inside import Inside
+from .contour import LEVELS, TOLD, Silhouette, _inside, _off, _onto, _within, means, most, pair
+from .drawn import Drawn, Net, Piece, copied, cover, nothing_seen
+from .inside import Inside, details
 
 V = fb.PathVerb
-#: From where to where of the way: what is painted small in the first one goes (in the second it comes as long before the end), what is painted large goes over, what is small
-#: of the first outline goes, its gaps close.
-SMALL, LARGE, CORNERS, CLOSES = (.12, .5), (.2, .68), (0.0, .44), (0.0, .32)
+#: From where to where of the way: what is painted small in the first one goes (in the second it comes as long before the end), what is painted large goes over; until
+#: when the first outline melts (the second takes its form from as long before the end on); and its gaps close.
+SMALL, LARGE, MELTED, CLOSES = (.12, .5), (.2, .68), .56, (0.0, .32)
 #: On so many squares each way what a drawing is from far, which is blurred by so much of its size; and by so much on the way there.
 FAR, BLUR, NEAR = 96, .07, .02
 #: How far apart the places of an outline are at the most, and how far off it the line between two of them, in squares of the contour's.
@@ -99,6 +100,12 @@ class Curve:
             left, *worst = self.kept(np.array([-1.0]), lambda: np.array([self.met.left, *self.met.worst]))
             if left > LEFT:
                 self.weak = "inside", np.array(worst)
+        #: The details that both have, each with how the places of its outline go and with what is painted on it; and the pieces that go so, of each of the two.
+        there = lambda of, x: Way(self, of).weights(x).reshape(len(x), -1, 2).transpose(0, 2, 1) @ np.array(self.parts(1.0 - of, np), float) + self.middles[1 - of]  # noqa: E731
+        found, gone = details(first, second, self.sides, there)
+        self.details = [_Going(d, self, (first, second)) for d in found]
+        self.gone = [{id(d.leaves[k]) for k in its} for d, its in zip((first, second), gone)]
+        self.without = [functools.partial(_without, gone=its) for its in gone]
         #: What each goes with, found once however often a stage is made.
         self.bent = [_Bent(d, self, of) for of, d in enumerate((first, second))]
         self.kept.close()
@@ -123,17 +130,31 @@ class Curve:
                       [lambda p, way=Way(self, of, alone=True): way._means(p)[:, half] for of in (0, 1)])
 
     def parts(self, r, m=X) -> list:
-        """How much each part of a line counts at the share `r`: the line's as it is told at each of `AT`; or what is large of the first, of the second, what is small of the first,
-        of the second."""
+        """How much each part of a line counts at the share `r`: the line's as it is told at each of `AT`; or the first's at each of `LEVELS`, the second's, and what is left of the
+        two between (`contour._parts`)."""
         g = m.exp(r * math.log(self.grows)) if abs(self.grows - 1) > 1e-6 else 1.0
         if self.one:
             return [v * g for v in shares(r)]
-        a, b = CORNERS
-        return [(1.0 - r) * g, r * g, (1.0 - eased(r, a, b, m)) * g, eased(r, 1 - b, 1 - a, m) * g]
+        out = [[share * w for w in levels(1.0 - (1.0 - m.clip(u / MELTED, 0.0, 1.0)) ** 2, m)] for share, u in ((1.0 - r, r), (r, 1.0 - r))]
+        first, *between, last = shares(r)  # what is left of the two turns and bends on its way: that in place of the straight one
+        out[0][-1], out[1][-1] = out[0][-1] + first - (1.0 - r), out[1][-1] + last - r
+        return [v * g for v in (*out[0], *out[1], *between)]
 
     def at(self, k: int, r: float) -> np.ndarray:
         """Line `k` at a share, in numbers."""
         return np.einsum("nkd,k->nd", self.lines[k].parts, np.array(self.parts(r, np), float))
+
+
+def levels(v, m=X) -> list:
+    """How much each of `LEVELS` counts where a line has melted so far, `v` of 0 to 1: a smooth curve through them all, each piece by the four nearest."""
+    last = len(LEVELS) - 1
+    out = []
+    for k in range(-1, last + 2):
+        x = m.abs(v * float(last) - float(k))
+        out.append(m.where(x < 1.0, (1.5 * x - 2.5) * x * x + 1.0, m.where(x < 2.0, ((2.5 - .5 * x) * x - 4.0) * x + 2.0, 0.0)))
+    first, *its, end = out  # those before the first and behind the last go straight on
+    its[0], its[1], its[-1], its[-2] = its[0] + 2.0 * first, its[1] - first, its[-1] + 2.0 * end, its[-2] - end
+    return its
 
 
 def shares(r) -> list:
@@ -203,7 +224,12 @@ class Way:
             else:
                 mine = np.arange(len(p))
             if len(mine):
-                out[mine] = means(its, p[mine], line.counts) @ line.parts.reshape(len(its), -1)
+                x, beside = p[mine], 0.0
+                if not c.one:  # beside the line: with the nearest of its places
+                    near = _onto(its, x, line.counts)
+                    beside = np.tile(np.where(_inside(its, x, line.counts)[:, None], 0.0, x - near), line.parts.shape[1])
+                    x = np.where(beside[:, :2] == 0, x, near)
+                out[mine] = means(its, x, line.counts) @ line.parts.reshape(len(its), -1) + beside
         return out
 
     def weights(self, points) -> np.ndarray:
@@ -228,6 +254,19 @@ class Way:
 def xy(much: Sequence) -> list[tuple]:
     """The value of each column, each of `much` counting in x and in y."""
     return [x for v in much for x in ((v, 0.0), (0.0, v))]
+
+
+def _beyond(edges: Sequence[tuple], far: float) -> np.ndarray:
+    """The places of closed lines moved outward."""
+    out = []
+    for rings, counts in edges:
+        for a in np.split(rings, np.cumsum(counts)[:-1]):
+            d = np.roll(a, -1, 0) - a
+            d /= np.maximum(np.linalg.norm(d, axis=1), 1e-12)[:, None]
+            t = d + np.roll(d, 1, 0)
+            t /= np.maximum((t ** 2).sum(1) / 2, .5)[:, None]  # as far from both sides, but for the sharpest corners
+            out.append(a + far * np.stack([t[:, 1], -t[:, 0]], 1))
+    return np.concatenate(out)
 
 
 def ring_verbs(counts: Sequence[int]) -> np.ndarray:
@@ -261,7 +300,65 @@ def stage(first: Drawn, second: Drawn, curve: Curve, r, at=None) -> N.Group:
         out.add(ground)
     for side, much in zip(sides, own):
         side.draw(out, much)
+    for d in curve.details:
+        out.add(*d.drawn(r, sides))
     return out
+
+
+def _without(drawing: Drawn, low, cell: float, size, gone: set) -> np.ndarray:
+    """What a drawing looks like without some of its pieces."""
+    its = [(drawing.leaves[k], drawing.leaves[k].points) for k in gone]
+    try:
+        for p, _ in its:
+            p.points = p.points[:0]
+        return drawing(low, cell, size)
+    finally:
+        for p, points in its:
+            p.points = points
+
+
+class _Going:
+    """A detail that both drawings have, on its way: seen all the time, in front of all else, and going over from the one's place, form and colour to the other's. What only one of the two has painted on it goes with it."""
+
+    def __init__(self, detail, curve: Curve, drawings: Sequence[Drawn]):
+        self.pieces, self.closed = detail.pieces, detail.closed
+        ways = [Way(curve, of) for of in (0, 1)]
+        both = [w.weights(x) for w, x in zip(ways, detail.ends)]
+        n = len(both[0])
+        self.verbs = ring_verbs([n]) if self.closed else np.r_[V.MoveTo, np.full(n - 1, V.LineTo)].astype(np.uint8)
+        self.weights = np.hstack(both)
+        apart = both[1].mean(0) - both[0].mean(0)
+        self.on = []
+        for of, its in enumerate(detail.on):
+            for p in (drawings[of].leaves[k] for k in sorted(its)):
+                parts = {}
+                for part, (verbs, places, widths) in flat(p, curve.sides[of].cell):
+                    w = ways[of].weights(places)
+                    parts[part] = verbs, np.hstack([w - of * apart, w + (1 - of) * apart]), widths
+                self.on.append((of, p, parts))
+
+    def drawn(self, r, sides: Sequence) -> list:
+        e, over = eased(r, 0.0, 1.0), eased(r, *LARGE)
+        parts = sides[0].parts
+        moves = xy([*((1.0 - e) * v for v in parts), *(e * v for v in parts)])
+        mixed = lambda x, y: tuple(p if p is q else p * (1.0 - over) + q * over for p, q in zip(x, y, strict=True))  # noqa: E731
+        g = N.LinearPath(self.verbs, moving(self.weights.astype(np.float32), moves), type_name="Detail")
+        a, b = self.pieces
+        for k in ("fill_rule", "join", "cap", "miter_limit"):
+            setattr(g, k, getattr(a.node, k))
+        for part in ("fill", "stroke"):
+            setattr(g, f"{part}_color", mixed(a.paint(f"{part}_color"), b.paint(f"{part}_color")))
+            setattr(g, f"{part}_opacity", mixed(a.paint(f"{part}_opacity"), b.paint(f"{part}_opacity"))[0])
+        wide = [(p.paint("stroke_width")[0] * p.thick * side.grows,) for p, side in zip(self.pieces, sides)]
+        g.stroke_width = mixed(*wide)[0]
+        out = [g]
+        for of, p, its in self.on:
+            line = lambda p, clips, its=its: {part: N.LinearPath(verbs, moving(w.astype(np.float32), moves), widths=widths, type_name=p.node.type_name) for part, (verbs, w, widths) in its.items()}  # noqa: E731
+            made = copied(p, line, None, sides[of].grows)
+            much = 1.0 - eased(r, *SMALL) if of == 0 else eased(r, 1 - SMALL[1], 1 - SMALL[0])
+            made.opacity, made.visible = made.opacity * much, X.where(much > 0.0, 1.0, 0.0)
+            out.append(made)
+        return out
 
 
 class _Bent:
@@ -271,12 +368,18 @@ class _Bent:
         way, side = Way(curve, of), curve.sides[of]
         cell = side.cell
         self.net = net([(ring_verbs(line.counts), line.ends[of] / side.size + side.middle) for line in curve.lines], way, moves=way.poses(), margin=2 * cell)
-        #: What it is from far, that on the way there, and what is beside its gaps; and the same as something paints it meanwhile.
-        self.shades = [_shades(side)]
+        #: What it is from far, that on the way there, and what is beside its gaps; and the same as something paints it meanwhile. The first two are told where all of it is halfway: what lies on both
+        #: sides of a notch meets there, and goes over softly from the one to the other.
+        self.half = None
+        if not curve.one:
+            self.half = self.net.weights.reshape(len(self.net.weights), -1, 2).transpose(0, 2, 1) @ np.array(curve.parts(.5, np), float)
+        look = curve.without[of]
+        self.shades = [self._shades(SimpleNamespace(look=look(drawing, side.low, cell, side.look.shape[:2]), most=side.most, low=side.low, cell=cell, gaps=side.gaps, _stand=side._stand) if curve.gone[of] else side)]
         if drawing.after is not None:
-            look = drawing.after[0](side.low, cell, side.look.shape[:2])
-            self.shades.append(_shades(SimpleNamespace(look=look, most=most(look), low=side.low, cell=cell, gaps=side.gaps, _stand=side._stand)))
-        self.counts = range(len(AT)) if curve.one else [k for k in range(4) if k != 3 - of]  # which parts count while its gaps close
+            look = look(drawing.after[0], side.low, cell, side.look.shape[:2])
+            self.shades.append(self._shades(SimpleNamespace(look=look, most=most(look), low=side.low, cell=cell, gaps=side.gaps, _stand=side._stand)))
+        much = [curve.parts(r if of == 0 else 1 - r, np) for r in np.linspace(*CLOSES, 33)]
+        self.counts = np.flatnonzero(np.abs(much).max(0) > 1e-9)  # which parts count while its gaps close
 
         def told(places):
             w = way.weights(places.reshape(-1, 2)).reshape(*places.shape[:2], -1, 2)[:, :, self.counts]
@@ -285,13 +388,47 @@ class _Bent:
         self.gaps = [([told(np.broadcast_to(p, (len(TOLD), *p.shape))) for p in g.whole], told(g.closing), [told(np.broadcast_to(p, (len(TOLD), *p.shape))) for p in g.within]) for g in side.gaps]
         #: The nets that its paints lie on already, bent on.
         self.nets = {key: (n.rest, way.weights(n.at)) for key, n in drawing.nets.items()}
+        self.gone = curve.gone[of]
         #: In how many things that stand in gaps each gap lies.
         self.deep = [sum(bool(_within(p, g.whole[0][:1])[0]) for h in side.gaps if h is not g for p in h.within) for g in side.gaps]
-        its = [((id(p), part), got) for p in drawing.leaves if len(p.points) for part, got in flat(p, cell)]
+        edges = [(line.ends[of], line.counts) for line in curve.lines]
+        edge = _beyond(edges, 2 * cell * side.size) / side.size + side.middle
+        counts = [n for _, c in edges for n in c]
+        faint = side.look[..., 3][cover(ring_verbs(counts), edge, side.low, cell, side.look.shape[:2]) == 0].max(initial=0.0) > .02  # and something of it lies further out
+
+        def outlines(p):
+            """What is bent of a piece. A picture that lies loosely round what is seen of it is cut a little beyond that, or a corner of it that folds up would show."""
+            if not faint and isinstance(getattr(p.node.fill_paint, "node", None), N.ImagePaint) and all((_off(r, (p.points - side.middle) * side.size) > 3 * cell * side.size).all() for r in [(o - side.middle) * side.size for o in side.outer]):
+                return [("fill", (ring_verbs(counts), edge, None))]
+            return flat(p, cell)
+
+        its = [((id(p), part), got) for p in drawing.leaves if len(p.points) for part, got in outlines(p)]
         weights = way.weights(np.concatenate([places for _, (_, places, _) in its]))
         cuts = np.cumsum([0, *(len(places) for _, (_, places, _) in its)])
         #: By the id of a piece and the part of it: its outline, which is what is filled; or that of its stroke, where that is so wide that it is bent as a shape.
         self.lines = {key: (verbs, weights[a:b], widths) for (key, (verbs, _, widths)), a, b in zip(its, cuts, cuts[1:])}
+
+
+    def _shades(self, side) -> tuple:
+        from scipy import ndimage
+
+        beside = _beside(side) if side.gaps else None
+        if self.half is None:
+            return None, None, beside, _lies(side), None
+        filled = _few(side)
+        if beside is not None:  # a gap has the colour of what is painted beside it
+            filled = filled + np.maximum(side.most - filled[..., 3:], 0) * np.concatenate([beside[::-1, :, :3] / 255.0, np.ones((FAR, FAR, 1))], 2)
+        low, high = self.half.min(0), self.half.max(0)
+        size = float((high - low).max()) * 1.04
+        low = (low + high) / 2 - size / 2
+        at = np.stack(np.meshgrid(*[(np.arange(FAR) + .5) / FAR * size] * 2), 2).reshape(-1, 2) + low
+        own = Net(SimpleNamespace(places=self.net.places, triangles=self.net.triangles), self.half).back(at)
+        there = np.isfinite(own).all(1)
+        long = side.look.shape[0] * side.cell
+        x = ((np.nan_to_num(own) - side.low) / long * FAR - .5).T[::-1]
+        seen = np.stack([ndimage.map_coordinates(c, x, order=1) * there for c in np.moveaxis(filled, 2, 0)], 1).reshape(FAR, FAR, 4)
+        far, near = (_spread(seen, seen[..., 3], ((s * FAR, 1.0), (3 * s * FAR, 1e-3), (12 * s * FAR, 1e-6)), side.most) for s in (BLUR, NEAR))
+        return far, near, beside, _lies(side), (size, 0.0, 0.0, size, *map(float, low))
 
 
 class _Side:
@@ -305,7 +442,14 @@ class _Side:
         self.rest = N.RestMesh(n.places, n.triangles, moving(n.weights.astype(np.float32), xy(self.parts)))
         self.paints = [[N.ImagePaint(x) if x is not None else None for x in shades[:3]] for shades in self.bent.shades]
         out.add(self.rest, *(x for its in self.paints for x in its if x is not None))
-        self.place, self.out, self.nets = self.bent.shades[0][3], out, {}
+        *_, own, half = self.bent.shades[0]
+        halfway = self.rest
+        if half is not None:
+            halfway = N.RestMesh(self.bent.half, n.triangles, moving(n.weights.astype(np.float32), xy(self.parts)))
+            out.add(halfway)
+        #: On which net each of the pictures lies, and how.
+        self.lies = [(halfway, half), (halfway, half), (self.rest, own)]
+        self.out, self.nets = out, {}
         #: How far its gaps have closed; and how much each place at which that is told counts, with each of the four that counts then.
         self.closed = t = eased(r, *CLOSES) if of == 0 else 1.0 - eased(r, 1 - CLOSES[1], 1 - CLOSES[0])
         last = len(TOLD) - 1
@@ -322,7 +466,7 @@ class _Side:
         out = []
         for share, its in zip(shares, self.paints, strict=True):
             shape = _polygons(weights, moves, name)
-            shape.rest, shape.fill_paint = self.rest, N.PaintUse(its[which], self.place, "rest")
+            shape.rest, shape.fill_paint = self.lies[which][0], N.PaintUse(its[which], self.lies[which][1], "rest")
             shape.fill_opacity, shape.stroke_opacity, shape.stroke_width, shape.blend = share, 0.0, 0.0, blend
             shape.visible = X.where(share > 0.0, 1.0, 0.0)
             out.append(shape)
@@ -369,7 +513,7 @@ class _Side:
 
     def _line(self, p: Piece, clips: bool) -> dict:
         return {part: N.LinearPath(verbs, moving(weights.astype(np.float32), xy(self.parts)), widths=widths, type_name=p.node.type_name)
-                for part in (("fill",) if clips else ("fill", "stroke")) if (id(p), part) in self.bent.lines for verbs, weights, widths in (self.bent.lines[id(p), part],)}
+                for part in (("fill",) if clips else ("fill", "stroke")) if id(p) not in self.bent.gone and (id(p), part) in self.bent.lines for verbs, weights, widths in (self.bent.lines[id(p), part],)}
 
 
 def flat(p: Piece, cell: float) -> list[tuple]:
@@ -456,21 +600,10 @@ def around(line: np.ndarray, half: np.ndarray, closed: bool, node, slack: float)
     return [np.vstack([right, ends[0], left[::-1], ends[1]])]
 
 
-def _shades(side) -> tuple:
-    beside = _beside(side) if side.gaps else None
-    far, place = _from_far(side, BLUR, beside)
-    return far, _from_far(side, NEAR, beside)[0], beside, place
-
-
-def _from_far(side: Silhouette, much: float, beside: np.ndarray | None) -> tuple[np.ndarray, tuple]:
-    """What a drawing is from far, as a paint, and how it lies in the drawing's coordinates. A gap has the colour of what is painted beside it, and what is outside that of what is nearest."""
-    from scipy import ndimage
-
-    a = _few(side)
-    if beside is not None:
-        a = a + np.maximum(side.most - a[..., 3:], 0) * np.concatenate([beside[::-1, :, :3] / 255.0, np.ones((FAR, FAR, 1))], 2)
-    s = much * FAR
-    return _spread(a, a[..., 3], ((s, 1.0), (3 * s, 1e-3), (12 * s, 1e-6)), side)
+def _lies(side) -> tuple:
+    """How a picture of all that a drawing was looked at on lies in its coordinates."""
+    size = side.look.shape[0] * side.cell
+    return size, 0.0, 0.0, size, *map(float, side.low)
 
 
 def _beside(side: Silhouette) -> np.ndarray:
@@ -481,7 +614,7 @@ def _beside(side: Silhouette) -> np.ndarray:
     n = side.look.shape[0]
     stand = ndimage.map_coordinates(side._stand.astype(float), np.meshgrid(*[(np.arange(FAR) + .5) * n / FAR - .5] * 2, indexing="ij"), order=1)
     stand = ndimage.maximum_filter(stand, 5) > .02
-    return _spread(a, a[..., 3] * ~stand, ((.7, 1.0), (2, 1e-3), (6, 1e-6), (18, 1e-9)), side)[0]
+    return _spread(a, a[..., 3] * ~stand, ((.7, 1.0), (2, 1e-3), (6, 1e-6), (18, 1e-9)), side.most)
 
 
 def _few(side: Silhouette) -> np.ndarray:
@@ -494,7 +627,8 @@ def _few(side: Silhouette) -> np.ndarray:
     return np.stack([ndimage.map_coordinates(ndimage.uniform_filter(c.astype(float), k), at, order=1) for c in np.moveaxis(side.look, 2, 0)], 2)
 
 
-def _spread(a: np.ndarray, much: np.ndarray, wides: Sequence[tuple], side: Silhouette) -> tuple[np.ndarray, tuple]:
+def _spread(a: np.ndarray, much: np.ndarray, wides: Sequence[tuple], most: float) -> np.ndarray:
+    """A picture smoothed, by `much` of each place: by the first of the widths, and where nothing is so near by the next."""
     from scipy import ndimage
 
     total = weight = 0
@@ -503,10 +637,8 @@ def _spread(a: np.ndarray, much: np.ndarray, wides: Sequence[tuple], side: Silho
         total = total + share * np.stack([ndimage.gaussian_filter(c, wide, mode="constant") for c in np.moveaxis(a, 2, 0)], 2)
     weight = np.maximum(total[..., 3:], 1e-300)
     colour = np.where(total[..., 3:] > 1e-200, total[..., :3] / weight, .5)
-    alpha = np.full((*a.shape[:2], 1), 1.0 if side.most > .98 else side.most)
-    pixels = np.rint(np.clip(np.concatenate([colour, alpha], 2), 0, 1) * 255).astype(np.uint8)[::-1]
-    size = side.look.shape[0] * side.cell
-    return pixels, (size, 0.0, 0.0, size, *map(float, side.low))
+    alpha = np.full((*a.shape[:2], 1), 1.0 if most > .98 else most)
+    return np.rint(np.clip(np.concatenate([colour, alpha], 2), 0, 1) * 255).astype(np.uint8)[::-1]
 
 
 def _polygons(weights: list, moves, name: str) -> N.LinearPath:
