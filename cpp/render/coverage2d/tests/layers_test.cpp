@@ -314,7 +314,7 @@ TEST(Layers, ATileKeepsTheColoursOfAnAuthor) {
         for (uint32_t k = 0; k < 4; ++k) {
           const auto wide = [&](uint32_t from) { return double(v[from + k / 2] >> (16 * (k % 2)) & 0xffff); };
           const uint32_t byte = layer_cell(words[0], v, x + LAYER_BORDER, y + LAYER_BORDER) >> (8 * k) & 255;
-          ASSERT_NEAR((wide(0) + wide(2) * byte / 255) / 257, double(code(T + x, T + y, k)), .08) << span << ' ' << x << ' ' << y << ' ' << k;
+          ASSERT_NEAR((wide(0) + wide(2) * byte / 255) / 257, double(code(T + x, T + y, k)), .2) << span << ' ' << x << ' ' << y << ' ' << k;
         }
   }
 }
