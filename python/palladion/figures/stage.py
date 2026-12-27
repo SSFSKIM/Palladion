@@ -836,7 +836,7 @@ class Figure(Hands, Posable, SpaceHandle):
         elif isinstance(tip.at, str):
             raise ValueError(f"what of a thing is put at a place is a point of the scene on it, or a part of it, not {tip.at!r}")
         else:
-            p = holding.moved(holding.back(holding.as_it_lay(of, tip.lay)), goal_now(tip))
+            p = holding.on_it(of, tip.lay, goal_now(tip))
         return np.asarray(p, float) - of.middle()
 
     @staticmethod

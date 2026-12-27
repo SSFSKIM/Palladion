@@ -999,6 +999,7 @@ class ScriptState:
         the build knows a frame, after what is proved to be over by then. `_has_played()`: all of
         the play is over. (The speed that an act leaves a value with is met where the clips are written, `rests`.)"""
         from palladion.mobject.making_order import SEQ
+        from palladion.mobject.membership import CHANGES
 
         from .order import Order
 
@@ -1013,6 +1014,8 @@ class ScriptState:
         self._clock = self._when_of(item) if len(leaves) > 1 or holds or any(hasattr(leaf.item, "_in_play") for leaf in leaves) else None
         order = Order(item, self._scene().core, when=self._clock) if len(leaves) > 1 or holds else None
         self._acting = leaves, order
+        for told in CHANGES:
+            told()
         for leaf in leaves:
             if (comes := getattr(leaf.item, "_in_play", None)) is not None:
                 comes(self.plays, self._times(leaf, order)[0], lambda point: self._about(point, order))

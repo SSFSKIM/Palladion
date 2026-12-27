@@ -54,7 +54,7 @@ from palladion.core.nodes import Morph, _Path2D
 from . import at_line, in_frame
 from . import manim_math as mm
 from .effects import EffectsMixin
-from .membership import linked
+from .membership import CHANGES, linked
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -1056,6 +1056,8 @@ def refuse_read_only(handle, what: str, site=None) -> None:
 def _record_named(handle, membership: bool) -> None:
     """An edit `_guard_edit` lets through, of a handle an item names: kept for the hand-over,
     which refuses it where an item made before it plays (`edits`)."""
+    for told in CHANGES:
+        told()
     if handle.__dict__.get("_named") and "_real" not in handle.__dict__:
         from .edits import record
 

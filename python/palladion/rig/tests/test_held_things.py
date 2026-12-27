@@ -295,6 +295,43 @@ def test_it_is_aimed_in_a_later_act_than_took_it(pld_ir, tmp_path) -> None:  # n
     assert np.allclose(x[-1], (-1.0, 2.65), atol=2e-3) and np.abs(np.diff(np.unwrap(frames(s, tmp_path, pld_ir, "pen")[:, 0, 2]))).sum() < 2
 
 
+#: What becomes of a pen between the line that says a point on it in numbers and the act that uses it by that.
+MOVES = {
+    "shift": lambda s, pen, tray: pen.shift((.3, 0, 0)),
+    "rotate and scale": lambda s, pen, tray: pen.rotate(.7).scale(1.4),
+    "stretch": lambda s, pen, tray: pen.stretch(2, 0),
+    "flip": lambda s, pen, tray: pen.flip(),
+    "part by part": lambda s, pen, tray: [part.shift((.1, .2, 0)) for part in pen],
+    "a part more": lambda s, pen, tray: pen.add(P.Dot(radius=.02).move_to(pen)).shift((.1, .1, 0)),
+    "what it stands on": lambda s, pen, tray: tray.shift((.2, .1, 0)),
+    "a play": lambda s, pen, tray: s.play(pen.animate(run_time=.4).shift((.2, .1, 0)).rotate(.5)),
+}
+
+
+@pytest.mark.parametrize("when", ["both made before it", "the use made before it", "after a play", "in the hand"])
+@pytest.mark.parametrize("does", MOVES)
+def test_a_point_said_of_a_thing_in_numbers_goes_along_with_that(does, when, pld_ir, tmp_path) -> None:  # noqa: F811
+    """It is on the thing as that lies at the line that says it, whatever is done to the thing before it is played and whichever act is made first."""
+    s, g = P.Scene(fps=FPS), girl()
+    tray = P.Rectangle(width=.7, height=.06).move_to((-1.2, 2.4, 0))
+    x, y, z = tray.live.get_center() if does == "what it stands on" else (*LIES, 0)
+    pen = P.VGroup(P.Rectangle(width=.5, height=.05).move_to((x, y, z)), P.Dot(radius=.02).move_to((x + .25, y, z)))
+    s.add(g, tray, pen, P.Dot(key="nib").move_to(pen[1].live.get_center()))
+    take = lambda: P.Act(g, {.8: {R: {"at": pen, "holds": pen}}})  # noqa: E731
+    use = lambda: P.Act(g, {.8: {R: {"at": (-1.1, 2.4), "with": tuple(at(pen[1])), "aims": "down"}}})  # noqa: E731
+    if when in ("after a play", "in the hand"):
+        s.play(P.Act(g, {.3: {"left arm": .2}}) if when == "after a play" else take())
+    first = take() if when == "both made before it" else None
+    then = use()
+    MOVES[does](s, pen, tray)
+    if when != "in the hand":
+        s.play(first or take())
+    s.play(then)
+    s.wait(1)
+    assert np.allclose(at(pen[1]), (-1.1, 2.4), atol=1e-3) and abs(at(pen[0])[0] + 1.1) < 5e-3 and at(pen[0])[1] > 2.6
+    assert np.allclose(seen(s, tmp_path, pld_ir, "nib")[-1, 0], (-1.1, 2.4), atol=2e-3)
+
+
 def test_a_place_on_a_thing_is_told_beside_another_scene() -> None:
     """A script that has made one film with things in hands makes another, in which nothing is known of those."""
     kept = []

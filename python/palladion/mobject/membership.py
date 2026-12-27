@@ -97,6 +97,7 @@ def member_read(handle) -> None:
 
 
 HELD = [False]  # whether anything lies in a hand of a figure at some time of the film (`rig.holding`)
+CHANGES: list = []  # who is told that something is about to be edited, or that a play begins: `[f()]` (`rig.holding.Lay`)
 
 
 def alone(handle) -> bool:

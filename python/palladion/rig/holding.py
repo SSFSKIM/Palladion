@@ -36,6 +36,7 @@ from palladion.core import Group, Tracker
 from palladion.core.nodes import ReadTarget
 from palladion.expr import read
 from palladion.mobject import membership
+from palladion.mobject.edits import _family
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.timeline.animation import _walk
@@ -73,6 +74,7 @@ class Thing:
 
     def __init__(self, of):
         self.of = of.__dict__.get("_real", of)
+        Lay.named.add(self.of)
 
     def __eq__(self, other) -> bool:
         return isinstance(other, Thing) and other.of is self.of
@@ -112,14 +114,56 @@ class Spot:
         """Where on the thing that is, in the thing's own place."""
         if not isinstance(self.at, tuple) and held(self.at) is of:
             return of.own(self.at.get_center)
-        return np.array(moved(back(as_it_lay(of, self.lay)), tuple(now(self.at if isinstance(self.at, tuple) else self.at.get_center(), "a place on a thing").tolist())))
+        return on_it(of, self.lay, now(self.at if isinstance(self.at, tuple) else self.at.get_center(), "a place on a thing"))
 
 
-def lay(point) -> dict | None:
-    """How each thing that hands have or had is moved at the line of the script that says a `point` on one, for who comes to it later; None where that is no
-    place in numbers, and is what it then is."""
-    if not isinstance(point, tuple) or any(isinstance(v, X.Expr) for v in point):
-        return None
+class Lay:
+    """How things stood at the line of the script that says a point on one of them in numbers, for who comes to it later: which one that is nobody knows yet.
+    So of what hands have it is kept here, and before anything is next edited or played all is asked that poses have hands hold, or that is on the stage (`_about_to`)."""
+
+    #: `{a handle: [(how many such points had been said, which time of asking it was, its own points in its own place then)]}`.
+    stood: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+    named: weakref.WeakSet = weakref.WeakSet()  # what poses have hands hold
+    said, asked, times = 0, (0, 0), 0  # how many such points there were; by how many of them, and of how many that were named, all has been asked; and how often
+
+    def __init__(self):
+        from palladion.ir.diagnostics import DiagnosticError
+
+        Lay.said += 1
+        self.nth, self.hands = Lay.said, {}
+        membership.CHANGES[:] = [_about_to]
+        for of in all_held():
+            if of.hands and all(f() is not None for f, _ in of.hands):
+                with contextlib.suppress(DiagnosticError):  # one that is in another scene, or of which nobody knows here where it is
+                    self.hands[of] = of.now()
+
+    def then(self, h) -> tuple:
+        """When a handle was first asked for its points after that line, and those; None if it wasn't."""
+        return next(((time, p) for n, time, p in Lay.stood.get(h, ()) if n >= self.nth), (math.inf, None))
+
+    def on(self, of: "Held", p) -> np.ndarray:
+        """Where a point of that line is on a thing as it is now, in the thing's own place."""
+        p = np.array(moved(back(self.hands.get(of, (_LIES[:3], _LIES[3:]))), tuple(map(float, p))))
+        its = {h: self.then(h) for h in _family([of.thing()])}
+        first = min(time for time, _ in its.values())  # what was added to it later was asked when the rest had been moved
+        went = [(was, b) for h, (time, was) in its.items() if was is not None and time == first and (b := _own_points(h)) is not None]
+        went = [(a, b) for a, b in went if len(a) == len(b) > 0]  # what has been drawn anew since tells nothing
+        return _gone_along(*map(np.concatenate, zip(*went)), p) if went else p
+
+
+def _about_to() -> None:
+    """Something is to be edited, or a play begins (`membership.CHANGES`)."""
+    if Lay.asked == (said := (Lay.said, len(Lay.named))):
+        return
+    Lay.asked, Lay.times = said, Lay.times + 1
+    for h in _family([*Lay.named, *(h for h in staged() if not getattr(h, "_SETS_VALUES", False))]):
+        kept = Lay.stood.setdefault(h, [])
+        if (not kept or kept[-1][0] < Lay.said) and not h.__dict__.get("_lazy") and (p := _own_points(h)) is not None:
+            kept.append((Lay.said, Lay.times, p))
+
+
+def _own_points(h) -> np.ndarray | None:
+    """Where the points of one handle are at this line of the script by themselves, whatever hand has it; None where nobody knows."""
     from palladion.ir.diagnostics import DiagnosticError
 
     of, state = held(h), _script()
@@ -142,9 +186,14 @@ def _gone_along(a, b, p) -> np.ndarray:
     return b.mean(0) + (A + np.linalg.lstsq(x, y - x @ A.T, rcond=1e-6)[0].T) @ (p - a.mean(0))
 
 
+def lay(point) -> Lay | None:
+    """For a point on a thing in numbers, how all lay as that was said; None of any other, which is what it then is."""
+    return Lay() if isinstance(point, tuple) and not any(isinstance(v, X.Expr) for v in point) else None
 
-def as_it_lay(of: "Held", when: dict | None) -> tuple:
-    return of.now() if when is None else when.get(of, (_LIES[:3], _LIES[3:]))
+
+def on_it(of: "Held", lay: Lay | None, p) -> np.ndarray:
+    """Where a point of the scene is on a thing, in the thing's own place: a point of the line that `lay` is of, or of this one."""
+    return np.array(moved(back(of.now()), tuple(map(float, p)))) if lay is None else lay.on(of, p)
 
 
 PLAY = 1000.0  # the takings of a play are numbered from this times its place in the script on, by their seconds
