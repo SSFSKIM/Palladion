@@ -227,7 +227,7 @@ Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scen
 Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, Kept kept, bool two_views) {
   const auto& settings = *preset.table.settings;
   Blur out{eval::Shutter::of(settings), only_3d, kept};
-  out.beside = !preset.group(graph::kRecord).empty();
+  out.beside = !preset.group(graph::kRecord).empty() && !std::getenv("PLD_PARTS");  // trial: the second
   out.cards = !preset.group(coverage2d::kCardsKind).empty();
   if (!two_views || preset.group(view3d::kShutter).empty()) return out;
   out.size = {settings.output_width, settings.output_height};

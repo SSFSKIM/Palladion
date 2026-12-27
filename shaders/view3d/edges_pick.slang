@@ -58,7 +58,8 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
     const uint edge = has(p) ? g.edge.Load(int3(p, 0)) : 0u;
     uint asks = 0u, mine = 0u;
     bool open = false, lit = false;
-    if (edge != 0u) {
+    const bool soft = lens && has(p) && softAt(p) > kEdgeSoft;
+    if (edge != 0u && !soft) {
         float4 ow[2] = {float4(1e9), float4(0.0)}, light[2] = {float4(1e9), float4(0.0)};
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
             const Parts p4 = partsOfWords(recordWords(edge, s));
@@ -78,12 +79,9 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
             if (!has(q)) continue;
             const Parts next = pixelAt(q);
             const float4 ow[2] = {min(own.ow, next.ow), max(own.ow, next.ow)}, light[2] = {min(own.s, next.s), max(own.s, next.s)};
-            if (differ(ow, light, share)) asks |= kPixelAsk | kBesideAsk << k, open = open || dazzles(light);
+            if (differ(ow, light, share) && !(soft && softAt(q) > kEdgeSoft)) asks |= kPixelAsk | kBesideAsk << k, open = open || dazzles(light);
         }
-        if (lens && asks != 0u) {
-            if (softAt(p) > kEdgeSoft) open = false, asks = 0u;
-            if (open && !lit) asks = 0u;
-        }
+        if (lens && open && !lit) asks = 0u;
         if (asks != 0u) InterlockedAdd(groupAsked, countbits(asks), mine);
     }
     GroupMemoryBarrierWithGroupSync();
