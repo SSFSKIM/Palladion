@@ -169,12 +169,13 @@ NodeRef Keyed::light(GraphBuilder& b, std::size_t key) {
   const auto copies = in.copies(at);
   const auto scenes = in.scenes(at);
   auto& sky = keys_[key].sky;
+  const bool some_lamps = !at->casters.empty() && !view3d::many_lamps(*d.scene3);  // very many are found in another way, by each frame itself
   const NodeRef out = in.within(at, [&] {
     std::optional<NodeRef> lamps, round;  // what is kept of either
     if (coarser) {
       const Of& of = *keys_[key].of;
       kept::ReadRules rules;
-      rules.lamps = of.lamps && !at->casters.empty() && !view3d::many_lamps(*d.scene3), rules.round = of.round && sky;
+      rules.lamps = of.lamps && some_lamps, rules.round = of.round && sky;
       if (rules.lamps || rules.round) {
         const NodeRef kept = kept::add_kept(b, d, surfaces, 0, *of.data, coarser->lights, coarser->spans, copies, rules);
         reads_.push_back({kept, at, of.data});
@@ -183,7 +184,7 @@ NodeRef Keyed::light(GraphBuilder& b, std::size_t key) {
       }
     }
     std::vector<NodeRef> shares;
-    if (!at->casters.empty()) shares = shadows::add_shares(b, d, surfaces, scenes, 0, false, 1, lamps);
+    if (some_lamps) shares = shadows::add_shares(b, d, surfaces, scenes, 0, false, 1, lamps);
     std::optional<NodeRef> all_round;
     if (sky && round) all_round = sky->add(b, surfaces, 0, false, 1, false, nullptr, copies, sky::Lit::Goes{*round, lamps ? std::uint32_t(kept::nodes_of(*d.scene3).size()) : 0, true});
     else if (sky) all_round = sky->whole(b, surfaces);
