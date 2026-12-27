@@ -131,6 +131,19 @@ std::optional<std::uint32_t> own_slot_key(std::uint32_t node, std::uint32_t tmpl
 /// that read it in `read_at` (left as it was otherwise), so its refusal names that pass's node and template.
 std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* read_at);
 
+namespace probe {
+static std::mutex now_m;
+static std::shared_ptr<const Probe> now;
+void set(std::shared_ptr<const Probe> p) {
+  const std::lock_guard l(now_m);
+  now = std::move(p);
+}
+static std::shared_ptr<const Probe> get() {
+  const std::lock_guard l(now_m);
+  return now;
+}
+}  // namespace probe
+
 namespace {
 
 constexpr std::uint32_t kNone = ~0u;
@@ -745,8 +758,33 @@ ir::Hash asked_key(const Graph& graph, const Canonical& canonical, const Plan& p
                      stored_layout(pp.form, plan.context.tuning_value("slot_bytes_limit")));
 }
 
+/// THROWAWAY: the pass cut where `ends` says, each chunk charged what its own units hold.
+std::uint64_t cut_at(PassCut& c, std::span<const Count> counts, const Cost& cost, const std::vector<std::uint64_t>& ends) {
+  c.ends = ends, c.held.clear(), c.most = 0;
+  std::uint64_t begin = 0, dearest = 0;
+  std::vector<std::size_t> at(c.terms.size(), 0);
+  for (std::size_t k = 0; k < ends.size(); begin = ends[k++]) {
+    for (std::size_t i = 0; i < c.terms.size(); ++i) {
+      const auto n = std::ranges::find(counts, cost.counts[i].name, &Count::name);
+      const auto* all = n != counts.end() && n->prefix ? n->prefix.get() : nullptr;
+      std::uint64_t held = 0;
+      if (!all) held = std::uint64_t(std::min<unsigned __int128>(c.terms[i].total, (unsigned __int128)(c.terms[i].per_unit) * (ends[k] - begin)));
+      else
+        for (; at[i] < all->size() && (*all)[at[i]].end <= ends[k]; ++at[i]) {
+          const std::uint64_t own = (*all)[at[i]].total - (at[i] ? (*all)[at[i] - 1].total : 0);
+          held = c.terms[i].per_dispatch ? std::max(held, own) : held + own;
+        }
+      c.held.push_back(held);
+    }
+    c.most = std::max(c.most, ends[k] - begin);
+    dearest = std::max(dearest, c.single(ends[k] - begin, std::uint32_t(k)));
+  }
+  return dearest;
+}
+
 class Build {
  public:
+  const std::shared_ptr<const probe::Probe> probe_ = probe::get();  // THROWAWAY
   Build(const InstanceContext& c, const Carry* carry) : ctx_(c), carry_(carry) {}
 
   Instantiated run() {
@@ -781,6 +819,7 @@ class Build {
     };
     ceiling_ps_ = ps(ceiling_ns);
     bound_ps_ = ps(held_dispatch_ns(bound_ns, ceiling_ns));
+    if (probe_ && probe_->limits) std::tie(bound_ps_, ceiling_ps_) = *probe_->limits;
     I_.dispatch_bound_ps = bound_ps_;
     caps_on_ = pc.tuning_value("capacities", 1) != 0;
     if (ctx_.preset->table.settings) {
@@ -1163,6 +1202,7 @@ class Build {
         }
         if (totals) dearest = cut_by_totals(c, counts, step, bound_ps_);
       }
+      if (probe_ && pt.name == probe_->pass && !probe_->ends.empty() && probe_->ends.back() == c.extent) dearest = cut_at(c, w.sizes.counts, *pt.cost, probe_->ends);
       c.over = dearest > bound_ps_;
       if (c.over)
         I_.reports.push_back("over-bound chunk: kind '" + ctx_.plan->nodes[w.node].shape.kind + "', node " +
@@ -3727,6 +3767,10 @@ class Build {
       return prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill;
     };
     const auto bracketed_work = [&](std::uint32_t w) { return !ctx_.bracket_only || ctx_.bracket_only(I_.works[w]); };
+    const auto bracketed = [&](std::size_t i) {
+      const PassSite& at = prog[i].site;
+      return bracketed_work(work_of_pass[i]) && (!probe_ || !probe_->timed || (dispatch_pass(i) && probe_->timed(I_.works[at.work].fragment->passes[at.tmpl], at)));
+    };
     const auto same_template = [&](std::size_t x, std::size_t y) {
       return dispatch_pass(x) && dispatch_pass(y) && work_of_pass[x] == work_of_pass[y] && prog[x].site.tmpl == prog[y].site.tmpl;
     };
@@ -3734,7 +3778,7 @@ class Build {
       std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> last_at;  // (work, template) -> its last position
       for (std::size_t k = 0; k < order.size(); ++k) {
         const std::size_t i = order[k];
-        if (!dispatch_pass(i) || !bracketed_work(work_of_pass[i])) continue;
+        if (!dispatch_pass(i) || !bracketed(i)) continue;
         const std::pair<std::uint32_t, std::uint32_t> key{work_of_pass[i], prog[i].site.tmpl};
         const auto it = last_at.find(key);
         if (it != last_at.end() && it->second + 1 != k) {
@@ -3769,7 +3813,7 @@ class Build {
     bool group_bracketed = false;  // `timed`: whether the group (a node, or a run) now open is bracketed
     for (std::size_t k = 0; k < order.size(); ++k) {
       const std::size_t i = order[k];
-      const bool chosen = bracketed_work(work_of_pass[i]);
+      const bool chosen = bracketed(i);
       const bool first = k == 0 || !together(order[k - 1], i);
       const bool last = k + 1 == order.size() || !together(order[k + 1], i);
       const auto stamp = [&]() {

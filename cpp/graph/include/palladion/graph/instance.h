@@ -890,6 +890,17 @@ struct Instantiated {
 
 Instantiated instantiate(const InstanceContext& ctx);
 
+/// THROWAWAY (the timing of single chunks): how the instances made from here on are cut, held and bracketed. Set with none being made.
+namespace probe {
+struct Probe {
+  std::string pass;                 // the cut pass, by name
+  std::vector<std::uint64_t> ends;  // its chunks' ends, where the last is its extent; else as the rule cuts it
+  std::optional<std::pair<std::uint64_t, std::uint64_t>> limits;  // the bound and the ceiling (0: none), in ps, in place of the device's
+  std::function<bool(const PassTemplate&, const PassSite&)> timed;  // which passes are bracketed; none given: every one
+};
+void set(std::shared_ptr<const Probe> p);
+}  // namespace probe
+
 /// The keys of the products of `shared` storage that some match of the plan elides where it is taken, in the plan's order
 /// of products: each is ProductRequest::key of that product, by the same function. A product outside it is never
 /// `elidable`; one inside it is, in a frame whose fits and answers leave such a match open. The plan's alone: neither

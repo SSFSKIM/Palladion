@@ -28,7 +28,7 @@ std::span<const CostRow> cost_rows() {
     for (const auto& [name, ps] : counts) c.counts.push_back({name, Cost::Fs::fs(ps * 1'000)});
     return c;
   };
-  static const CostRow rows[] = {
+  static CostRow rows[] = {
       {gpu::DeviceClass::AppleTile,
        cost(100'000'000, 20'000,
             {{kEdgedTiles, 1'000'000}, {kEdgedEntries, 200'000}, {kEdgedPayload, 8'000}, {kEdgedDepth, 1'250'000},
@@ -50,6 +50,11 @@ std::span<const CostRow> cost_rows() {
        // blurred one, whose steps count together (2,800).
        1'500}};
   return rows;
+}
+// THROWAWAY: the price of a class from here on, before any registry is made.
+void probe_cost(gpu::DeviceClass c, const graph::Cost& cost) {
+  for (const CostRow& r : cost_rows())
+    if (r.device_class == c) const_cast<CostRow&>(r).compose = cost;
 }
 
 }  // namespace palladion::render::coverage2d
