@@ -152,14 +152,14 @@ def _steady(stack: dict, much: float = .12) -> None:
 class Levels:
     """A figure cut level by level. `S`: its triangles by what hangs together; `other`: which are of another garment, by its
     maker's names, and `unsure` those whose names say nothing of that; `legs`: each a
-    hip, a knee and an ankle at rest; `under`: the points and triangles of the body under the clothes."""
+    hip, a knee and an ankle at rest; `under`: the points and triangles of the body under the clothes; `room`: places that its cells have to reach as well."""
 
-    def __init__(self, P, S, other, unsure, legs, under):
+    def __init__(self, P, S, other, unsure, legs, under, room=np.zeros((0, 3))):
         Q, T = under
         at, S = parted(P, S)  # walls that touch along an edge are two
         P = P[at]
         self.P, self.S, self.legs = P, S, legs
-        self.cells = cells = Cells.about(np.concatenate([P[S].reshape(-1, 3), Q]), CELL)
+        self.cells = cells = Cells.about(np.concatenate([P[S].reshape(-1, 3), Q, room]), CELL)
         self.heights = cells.heights()
         self.hip, self.ankle = min(leg[0, 2] for leg in legs), max(leg[2, 2] for leg in legs)
         self.middle = (legs[0][0, :2] + legs[1][0, :2]) / 2
@@ -338,6 +338,20 @@ def skirted(L: Levels, tall: float) -> Form | None:
     lowest_of = L.P[L.S][..., 2].min(1)
     gone = (wall > 0) & (lowest_of < heights[high]) | within[c[:, 0], c[:, 1], c[:, 2]] & (c[:, 2] < high) & (limbs <= 0)
     return Form(cells, filled, wall > 0, _lumps(body), limbs > 0, gone, float(heights[lowest]), float(heights[high]))
+
+
+def joined(form: Form, P: np.ndarray, F: np.ndarray) -> bool:
+    """Puts a mesh that reaches into the body into one with it, a hand and its arm: in the notch between two solids that are one in the other cloth is caught."""
+    from scipy import ndimage
+
+    cells, of, a = form.cells, edges_of(F, len(P))[1], np.zeros(form.cells.shape, bool)
+    for k, z in enumerate(cells.heights()):
+        if P[:, 2].min() < z < P[:, 2].max():
+            a[:, :, k] = _filled(cells, _level(P, F, of, z)[1], 1)
+    meets = bool((ndimage.binary_dilation(a, ball(2.3)) & form.body).any())
+    if meets:
+        form.body |= ndimage.binary_closing(np.pad(a | form.body, 4), ball(3))[4:-4, 4:-4, 4:-4] & ndimage.binary_dilation(a, ball(4)) & ~ndimage.binary_dilation(form.filled, ball(1.8))
+    return meets
 
 
 def _lumps(a, least: float = 1e-4):

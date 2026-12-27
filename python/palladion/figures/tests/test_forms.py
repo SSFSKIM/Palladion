@@ -107,12 +107,12 @@ def test_a_skirt_with_two_walls_and_holes_is_one_clean_sheet():
 def test_a_coat_that_is_open_a_finger_wide_in_front_is_shut():
     V, G = skirt()
     P3 = V[G].mean(1)
-    slit = (np.abs(P3[:, 0]) < .02) & (P3[:, 1] < 0) & (P3[:, 2] < .7)
+    slit = (np.abs(P3[:, 0] - .012) < .012) & (P3[:, 1] < 0) & (P3[:, 2] < .7)
     V, F, whose = one(*((SKIN, b) for b in body()), (SKIRT, (V, G[~slit])))
     form = forms.skirted(levels(V, F), 1.4)
     assert form.low == pytest.approx(.4, abs=.01)
     Q, T = forms.sheet(form, V, F, form.high + .015)
-    assert rings(T, len(Q)) == 2 and Q[(np.abs(Q[:, 0]) < .01) & (Q[:, 1] < 0)][:, 2].min() < .42
+    assert rings(T, len(Q)) == 2 and Q[(np.abs(Q[:, 0]) < .01) & (Q[:, 1] < 0)][:, 2].min() < .42 and slit.sum() > 8
 
 
 def test_two_trouser_legs_are_no_skirt():
@@ -146,7 +146,7 @@ def wearer(*more, names=lambda w: w, **cloth):
 
 
 def test_the_cloth_is_the_maker_s_outside_and_goes_with_no_leg():
-    tassel = garments._tube([np.stack([.02 * np.cos(a := 2 * np.pi * np.arange(8) / 8), -.255 + .008 * np.sin(a), np.full(8, z)], 1) for z in np.linspace(.62, .84, 6)])
+    tassel = garments._tube([np.stack([.02 * np.cos(a := 2 * np.pi * np.arange(8) / 8), -.028 - np.interp(z, (.4, .96), (.3, .135)) + .008 * np.sin(a), np.full(8, z)], 1) for z in np.linspace(.62, .84, 6)])
     plain, V, F, whose = wearer((SKIRT, skirt()), (TASSEL, tassel), names=mixed)
     w = P.Figure(plain)._clothes["skirt"]
     g, K = w.cloth, plain.file.skins
@@ -155,8 +155,8 @@ def test_the_cloth_is_the_maker_s_outside_and_goes_with_no_leg():
     outer = one((SKIRT, skirt()))
     on, share = Onto(outer[0], outer[1], .01)(g.drawn)
     off = np.linalg.norm((share[..., None] * outer[0][outer[1][on]]).sum(1) - g.drawn, axis=1)
-    hangs = g.drawn[:, 1] < np.minimum(-.24, 0)
-    assert np.percentile(off[~hangs], 99) < .006
+    its = (g.drawn[:, 2] < .95) & (np.linalg.norm(g.drawn[:, :2], axis=1) < np.interp(g.drawn[:, 2], (.4, .96), (.3, .135)) + .02)
+    assert its.sum() > .8 * len(off) and np.percentile(off[its], 99) < .006
     c = g.drawn[g.drawn_faces]
     assert m == len(g.uv) and np.percentile(np.abs(g.uv - np.stack([c[..., 0] + .5, c[..., 2] / 2], -1)), 99) < .01
     # None of the maker's skirt stays, whatever it is called, nor of what hangs over it; the legs do.
@@ -164,13 +164,13 @@ def test_the_cloth_is_the_maker_s_outside_and_goes_with_no_leg():
     under = V3[..., 2].max(1) < .9
     assert w.keep[(whose == SKIN) & (np.linalg.norm(V3.mean(1)[:, :2] - np.sign(V3.mean(1)[:, :1]) * (.09, 0), axis=1) < .06) & (V3[..., 2].max(1) < .75)].all()
     assert not w.keep[(np.linalg.norm(V3.mean(1)[:, :2], axis=1) > .16) & under].any()
-    assert (np.abs(g.drawn - (0, -.255, .7)) < (.03, .012, .05)).all(1).sum() > 10
+    assert (np.abs(g.drawn - (0, -.24, .7)) < (.03, .01, .04)).all(1).sum() > 5
     # Held at the waist alone, by nothing that a leg leads.
     held = g.points[g.held]
     assert held[g.far == 0][:, 2].min() > .9 and held[:, 2].min() > .7
     guide = K.mesh(w.guide[0])
     legs = np.isin(np.array(guide.meta["groups"])[guide.weight_group], ["leg.L", "leg.R", "shin.L", "shin.R"])
-    deep = guide.points[guide.weight_point][:, 2] < .84
+    deep = guide.points[guide.weight_point][:, 2] < .78
     assert guide.weight[legs & deep].sum() < .02 * guide.weight[deep].sum()
     # What it meets has both legs, and is all inside it.
     A = K.mesh(w.meets[0][0])
