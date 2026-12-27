@@ -56,8 +56,10 @@ def place(of: holding.Held, node, core) -> None:
 
 
 def place_round(core) -> None:
-    """And what hands are round that none of them holds."""
-    things, painted, found = {c[1][1] for f in holding._FIGURES for c in getattr(f, "_said", ()) if c[1][0] == "round"}, _painted(core.root), []
+    """And what drawn hands are round that none of them holds."""
+    from .hands import DrawnHands
+
+    things, painted, found = {c[1][1] for f in holding._FIGURES if isinstance(f, DrawnHands) for c in f._said if c[1][0] == "round"}, _painted(core.root), []
     for what in things:
         if what is None or (of := what.of.__dict__.get("_lent")) is not None and of.hands:
             continue

@@ -736,7 +736,7 @@ class Walk(Animation):
     def _starts_here(self, state) -> None:
         """The script has come to where the walk starts (`ScriptState`)."""
         now, f = self._figure._stands_at(), self._figure
-        lies, was = f._feet_now([(x, x._second(float(x.alpha(min(went / (x.length[1] if x.length[0] == "fixed" else x.seconds), 1.0))))) for x, went in state.beside(self) if isinstance(x, acting.Act) and x._rig is f]), self._left_by(None)
+        lies, was = f._feet_now([(x, x._told_at(went / (x.length[1] if x.length[0] == "fixed" else x.seconds))) for x, went in state.beside(self) if isinstance(x, acting.Act) and x._rig is f]), self._left_by(None)
         if not self._as_planned(now, was) or lies != self._lies:
             self.__dict__.update(_lies=lies, _was=was)
             self._again(now)
@@ -800,10 +800,11 @@ class Walk(Animation):
             for act in compiler.writers(value.node, "value"):
                 if isinstance(act, acting.Act) and c in act._ways:
                     a, b = compiler.solved_frame(act, "start"), compiler.solved_frame(act, "end")
-                    if b < begins or a >= stops:
+                    rests = a + (b - a) * (act._whole / act.seconds if act.rate_func is linear else 1)  # what of it goes on after its end
+                    if rests < begins or a >= stops:
                         continue
-                    t = np.linspace(max(a, begins), min(b, stops), 40)
-                    over = max(float(act._ways[c](act._second(float(act.alpha(float(x - a) / max(b - a, 1)))))) - RISES[0] * max(1.0 - (x - begins) / room, 0.0) for x in t) > .05
+                    t = np.linspace(max(a, begins), min(rests, stops), 40)
+                    over = max(float(act._ways[c](act._told_at(float(x - a) / max(b - a, 1)))) - RISES[0] * max(1.0 - (x - begins) / room, 0.0) for x in t) > .05
                     sits = over or sits and a > begins  # one that rises already is up as it goes
             if sits:
                 raise ValueError(SITS.format(f))
@@ -836,7 +837,7 @@ def _where(of):
     from .stage import goal_now
 
     if hasattr(of, "_looked_at"):
-        return np.asarray(now(tuple(of.get_center())[:3], "a place"), float)
+        return np.asarray(of._stands_now() if hasattr(of, "_stands_now") else now(tuple(of.get_center())[:3], "a place"), float)
     if isinstance(of, Mobject) or hasattr(of, "get_center"):
         return np.asarray(goal_now(Goal(of)), float)
     p = tuple(of)

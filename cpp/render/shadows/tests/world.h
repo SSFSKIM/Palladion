@@ -331,7 +331,7 @@ struct World {
     settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
     preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
     ASSERT_TRUE(preset) << why;
-    pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+    pipelines = Pipelines::begin(*registry, d, nullptr, &why, 0);
     ASSERT_TRUE(pipelines) << why;
   }
 

@@ -43,7 +43,7 @@ def copy_node(node: Node, memo: dict) -> Node:
         return got
     new = node.copy()
     memo[id(node)] = new
-    new.__dict__.pop("_palladion_owner", None)  # the copy's owner, if any, registers itself
+    _unowned(new)
     cuts.node_copied(new)
     stack = list(zip(node.children, new.children, strict=True))
     while stack:
@@ -55,18 +55,36 @@ def copy_node(node: Node, memo: dict) -> Node:
             memo[id(b)], memo["dropped", id(b)] = got, b  # what the copy names is that one too (`_name`)
             continue
         memo[id(a)] = b
-        b.__dict__.pop("_palladion_owner", None)
+        _unowned(b)
         cuts.node_copied(b)
         stack.extend(zip(a.children, b.children, strict=True))
     return new
 
 
+class Named:
+    """A thing that an object names and doesn't hold, a table that a scarf lies on: a copy of the object names the copy of it where that was copied too, and else the same one."""
+
+    __slots__ = ("it",)
+
+    def __init__(self, it):
+        self.it = it
+
+
 _PLAIN = frozenset((float, int, str, bool, type(None), Expr))  # what a copy shares, told by its type alone
+
+
+def _unowned(node: Node) -> None:
+    """A copy's owner, if any, registers itself, and no hand has it that has the original."""
+    node.__dict__.pop("_palladion_owner", None)
+    if not SHADOW[0] and (of := node.__dict__.pop("_lent", None)) is not None:
+        of.lets(node)
 
 
 def _copy_value(v, memo: dict):
     if type(v) in _PLAIN:
         return v
+    if isinstance(v, Named):
+        return Named(_copy_handle(v.it, memo)) if id(v.it) in memo or id(v.it) in memo.get(_FAMILY, ()) else v
     if isinstance(v, Mobject):
         return v if id(v) in memo.get(_SHARED, ()) and id(v) not in memo else _copy_handle(v, memo)
     if isinstance(v, Node):
@@ -90,7 +108,7 @@ def _copy_value(v, memo: dict):
         return {k: _copy_value(x, memo) for k, x in v.items()}
     if type(v) in (set, frozenset):
         return type(v)(_copy_value(x, memo) for x in v)
-    if _authors(type(v)) and not SHADOW[0]:  # an object of the author's own that a figure keeps goes with it, as in Manim
+    if getattr(type(v), "_WITH_ITS_HANDLE", False) or _authors(type(v)) and not SHADOW[0]:  # an object of the author's own that a figure keeps goes with it, as in Manim
         new = memo.get(id(v))
         if new is None:
             new = memo[id(v)] = copy.copy(v)
@@ -108,9 +126,9 @@ def _authors(cls) -> bool:
         c is object or c.__module__ in ("typing", "abc") or _author_class(c) for c in cls.__mro__)
 
 
-# In a copy's memo: the ids of what is copied, what the copies share (`_note_shared`), by id, and the script state at the line of
-# an author's copy, or None (`plain_reads.deepcopy_at_line`).
-_FAMILY, _SHARED, LINE = "family", "shared", "line"
+# In a copy's memo: the ids of what is copied, what the copies share (`_note_shared`), by id, the script state at the line of
+# an author's copy, or None (`plain_reads.deepcopy_at_line`), and what was said of several nodes at once (`once`), by id.
+_FAMILY, _SHARED, LINE, _SAID = "family", "shared", "line", "said"
 
 
 @functools.lru_cache(maxsize=None)
@@ -209,12 +227,12 @@ def copy_handle(handle, memo: dict):
 def _name(memo: dict) -> None:
     """The copied nodes that name others (a shadow its object, a path its paint, a lit shape its lamps) name the copies of
     those."""
+    memo[_SAID] = {}
     for n in list(memo.values()):
         if isinstance(n, Node):
-            if (lit := n.__dict__.get("lit")) is not None:
-                n.lit = lit.under(memo)
-            if (edged := n.__dict__.get("edged")) is not None:
-                n.edged = edged.under(memo)
+            for told in ("lit", "edged", "stood", "hung"):
+                if (about := n.__dict__.get(told)) is not None:
+                    setattr(n, told, once(about, memo))
             if (lamp := n.__dict__.get("_palladion_lamp")) is not None:
                 n._palladion_lamp = new = memo.get(id(lamp), lamp)
                 if new is not lamp:
@@ -238,7 +256,15 @@ def _name(memo: dict) -> None:
                 setattr(n, HELD, named.in_copy(memo))
             if (course := n.__dict__.get("course")) is not None:
                 course.copied(n, memo)
+    del memo[_SAID]
     cuts.copied(memo, SHADOW[0] > 0)
+
+
+def once(about, memo: dict):
+    """What was said of some nodes on the copy, one for all that share it."""
+    if (made := memo[_SAID].get(id(about))) is None:
+        made = memo[_SAID][id(about)] = about, about.under(memo)
+    return made[1]
 
 
 def _prepare(handle, memo: dict, family=None):
@@ -342,7 +368,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     state (points, or its node's transform); a copied owner keeps its members, which it
     still maps. `memo` is `copy.deepcopy`'s, shared across one deep copy."""
     from palladion.mobject.frame import affine_vector
-    from palladion.mobject.membership import held, owner_of, scene_affine, scene_edits, undone
+    from palladion.mobject.membership import held, in_hand, owner_of, scene_affine, scene_edits, undone
     from palladion.mobject.owner import LayoutOwner
     from palladion.mobject.layer import line_scale, widen
     from palladion.mobject.slots import copy_slot, shifted
@@ -379,14 +405,15 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
                 if item:  # an item again, in the copy of its container
                     copy_slot(back, orig, shifted(orig))
             continue
-        if o is None or id(o) in memo or id(orig) not in memo:  # not in it: a part of what a Transform replaced
+        held_by_hand = not SHADOW[0] and in_hand(orig.node) is not None  # it leaves the hand too, where that has it or has put it
+        if o is None and not held_by_hand or o is not None and id(o) in memo or id(orig) not in memo:  # not in it: a part of what a Transform replaced
             continue
         edits = scene_edits(orig)
         item, new_item = isinstance(o, LayoutOwner), memo[id(orig)]
         if item and isinstance(orig, Typeset):
             new_item._leave_container(orig)
         _bake(orig, memo, edits, held)
-        if is_expr(wider := line_scale(o)) or wider != 1:
+        if o is not None and (is_expr(wider := line_scale(o)) or wider != 1):
             widen(new_item, wider, [L for L, _ in edits])
         if item:  # a container the copy joins places it anew
             copy_slot(new_item, None, affine_vector(scene_affine(orig)[0], shifted(orig), np.zeros(3)))

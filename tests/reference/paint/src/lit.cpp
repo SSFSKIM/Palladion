@@ -74,6 +74,7 @@ Reader::Reader(const Paint& paint) : paint_(paint), back_(inverse(paint.from_res
   } else {
     const Paint::Form& f = *paint.form;
     share_ = f.stroke_share + f.torn * (1 - f.stroke_share);
+    if (!f.pieces.empty() && f.pieces.front().shape == Piece::Shape::Plane) plane_ = &f.pieces.front();
     for (const auto& l : f.lights) ramp(l.stops, l.space, l.premultiplied);
     for (const auto& c : f.casters) {
       const double scale = std::sqrt(std::fabs(c.place[0] * c.place[3] - c.place[1] * c.place[2]));
@@ -189,8 +190,7 @@ Beside Reader::from(const Rgba& c, std::uint32_t k, P2 p) const {
     return out;
   }
   out.grain = c.b;
-  const Paint::Form& f = *paint_.form;
-  if (share_ == 0) return out;
+  if (share_ == 0 || plane_) return out;  // the same normal at every stroke's middle
   const P2 way = way_of(c);
   const Where middle = where(k, p + (net_ ? net_->way_now(k, way) : way), rest(k, p) + way);
   out.middle = normal(middle);
@@ -290,17 +290,31 @@ void Reader::states(P2 p, const Beside& beside, States& all) const {
   const Paint::Form& f = *paint_.form;
   const std::uint32_t k = triangle(p);
   const Where w = where(k, p, rest(k, p));
-  const Height h = height(w);
-  const double own = (paint_.image ? 1 - share_ : 1) / std::sqrt(1 + dot(h.slope, h.slope));
-  const std::array<double, 3> n{beside.middle[0] - own * h.slope.x, beside.middle[1] - own * h.slope.y, beside.middle[2] + own};
+  P2 here = w.now;
+  double z;
+  std::array<double, 3> n;
+  if (plane_) {
+    // From the drawing towards the eye, per unit of height. Do not go through infinity and back past the horizon.
+    const auto& a = plane_->from;
+    const auto& eye = plane_->to;
+    const P2 up = eye[2] * (P2{eye[0], eye[1]} - here), xy{a[0], a[1]};
+    z = -(dot(xy, here) + a[3]) / std::max(a[2] + dot(xy, up), 1e-6);
+    here = here + z * up;
+    n = {a[0], a[1], a[2]};
+  } else {
+    const Height h = height(w);
+    z = h.h;
+    const double own = (paint_.image ? 1 - share_ : 1) / std::sqrt(1 + dot(h.slope, h.slope));
+    n = {beside.middle[0] - own * h.slope.x, beside.middle[1] - own * h.slope.y, beside.middle[2] + own};
+  }
   struct Taken {
     double all, there;  // what the casters take together, and how much of them there is, by what each takes
   };
   std::vector<Taken> shadows;
   if (!shaded_.empty()) {
-    std::array<double, 3> from{w.now.x, w.now.y, h.h};
-    if (paint_.image && share_ > 0) {
-      const auto part = [&](double here, double there) { return here + share_ * (there - here); };
+    std::array<double, 3> from{here.x, here.y, z};
+    if (paint_.image && share_ > 0 && !plane_) {
+      const auto part = [&](double own, double there) { return own + share_ * (there - own); };
       from = {part(from[0], beside.stroke.x), part(from[1], beside.stroke.y), part(from[2], beside.stroke_height)};
     }
     from[2] += f.shadow_lift;
@@ -321,7 +335,7 @@ void Reader::states(P2 p, const Beside& beside, States& all) const {
     std::array<double, 3> to = l.lamp;
     double fall = 1;
     if (!l.far) {
-      to = {to[0] - w.now.x, to[1] - w.now.y, to[2] - h.h};
+      to = {to[0] - here.x, to[1] - here.y, to[2] - z};
       const double far = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
       if (l.reach > 0) fall = 1 / (1 + (far / l.reach) * (far / l.reach));
       for (double& v : to) v = far > 0 ? v / far : 0;
@@ -392,6 +406,7 @@ Rgba Reader::at(P2 p, const Beside& beside, const Rgba* under) const {
 
 // The outlines and axes of what is thin against the box and in it: none of a few points need fall on it.
 void Reader::outline_small(P2 low, P2 high, const Affine& m, int level, std::vector<std::pair<P2, P2>>& chords, double& many) const {
+  if (plane_) return;
   const Affine to = after(paint_.from_rest, m), back = inverse(to);
   const P2 centre = on(to, 0.5 * (low + high));
   const double wide = high.x - low.x, high_ = high.y - low.y;

@@ -62,6 +62,52 @@ Seen imageRead(uint* copy, uint pitch, int64_t2 at, uint bits, int64_t2 far_, bo
     return sum;
 }
 
+// An image with IMAGE_ROWS, along one axis: 0 along x and u, 1 along y and v. The operations are `imageMean`'s and `imageRead`'s.
+struct ImageAxis {
+    int cell;       // the first of the four, in the copy with its border
+    bool back;      // it is mirrored there
+    int64_t moved;  // from where the pixel lies along the image, which repeats, into it
+    float4 weights;
+};
+struct ImageLine {
+    int64_t from, side;
+    int turn;
+    uint bits, wrap;
+    bool square;
+    float sharp;
+    __init(uint4* place, uint axis) {
+        const uint4 from_ = place[IMAGE_FROM / 4], end = place[IMAGE_END / 4];
+        const uint flags = place[0][IMAGE_FLAGS];
+        const bool down = axis != 0u;
+        from = word64(down ? from_.zw : from_.xy);
+        side = word64(down ? end.zw : end.xy);
+        turn = int(down ? place[IMAGE_TURN / 4].w : place[IMAGE_TURN / 4].x);
+        bits = IMAGE_BITS(flags);
+        wrap = down ? IMAGE_WRAP_V(flags) : IMAGE_WRAP_U(flags);
+        square = (flags & IMAGE_SQUARE) != 0u;
+        sharp = 1.0f;
+        if (square) sharp = asfloat(down ? place[IMAGE_SHARP / 4].y : place[IMAGE_SHARP / 4].x);
+    }
+    ImageAxis at(int pixel) {
+        const int64_t half_ = int64_t(1) << (bits - 1u), to = ((int64_t(turn) * int64_t(pixel)) >> 8) + from;
+        ImageAxis r;
+        int64_t inside = to;
+        r.back = false;
+        if (wrap != 0u) {
+            inside = imageWrapped(to, side, wrap);
+            r.back = wrap == IMAGE_REFLECT && imageWrapped(to + int64_t(1), side, wrap) < inside;
+        }
+        r.moved = r.back ? inside + to : inside - to;
+        const int64_t x = clamp(inside, -half_, side + half_) - half_;
+        r.cell = int(x >> bits) - 1 + IMAGE_BEFORE;
+        r.weights = imageWeights(partOf((uint(x) << (32u - bits)) >> 9), square, sharp, false);
+        return r;
+    }
+};
+float4 imageAlong(uint* row, float4 p) {
+    return ((p.x * imagePixel(row[0], false).c + p.y * imagePixel(row[1], false).c) + p.z * imagePixel(row[2], false).c) + p.w * imagePixel(row[3], false).c;
+}
+
 // `pixel` in 256ths, as a place at rest has parts.
 Seen imageMean(uint4* place, int2 pixel, bool spread) {
     const uint4 finer = place[0], coarser = place[IMAGE_COARSER / 4], from = place[IMAGE_FROM / 4], end = place[IMAGE_END / 4], step = place[IMAGE_STEP / 4];
