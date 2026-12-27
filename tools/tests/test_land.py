@@ -140,6 +140,23 @@ def test_a_status_cannot_stand_in_for_the_hosted_check(world):
     assert r.returncode != 0 and "premerge (linux) (check run absent)" in r.stderr
 
 
+@pytest.mark.parametrize("runs, lands", [
+    (["success", "skipped"], True),  # started by hand on the commit, before another pull request at it skipped its own
+    (["skipped", "success"], True),
+    (["failure", "skipped"], False),
+    (["success", "failure", "skipped"], False),  # of those that ran, the latest
+    (["skipped"], False),
+])
+def test_a_skipped_hosted_check_says_nothing_of_the_commit(world, runs, lands):
+    wt, head = world.branch("a")
+    world.green(head, checks={"premerge (linux)": runs})
+    r = world.land(wt, "a", "--dry-run")
+    assert (r.returncode == 0) is lands, r.stderr
+    if not lands:
+        assert f"premerge (linux) (check run {runs[-2] if len(runs) > 1 else 'skipped'})" in r.stderr
+        assert ("gh workflow run gate --ref a" in r.stderr) is (runs == ["skipped"])
+
+
 def test_a_candidate_cannot_drop_a_context_trunk_requires(world):
     weaker = "\n".join(l for l in HOSTS.splitlines() if not l.startswith("status"))
     wt, head = world.branch("a", "ci/hosts.toml", weaker)

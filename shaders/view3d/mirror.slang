@@ -204,7 +204,7 @@ uint rayAt(uint2 p) { return (p.y * places().x + p.x) * g.frame->first; }
 // What a matte surface of `s`'s colour gets from all round, where `round` says what arrives.
 float3 evenAt(Round round, Scattering s) {
     const GlintLight c = *(GlintLight*)sky();
-    return c.overhead.rgb * round.part.x + c.horizon.rgb * round.part.y + c.ground.rgb * round.part.z + filled(sky(), round, s.position, s.normal, s.diffuse);
+    return max(c.overhead.rgb * round.part.x + c.horizon.rgb * round.part.y + c.ground.rgb * round.part.z, 0.0) + filled(sky(), round, s.position, s.normal, s.diffuse);
 }
 
 // ---- who asks -----------------------------------------------------------------------------------------------------
@@ -1070,7 +1070,16 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
     const GlintLight c = *glints();
     Heard h = (Heard)0;
     for (uint i = id.x * g.frame->own; i < (id.x + times) * g.frame->own; ++i) take(h, v, m, c, g.more[i], v.s.position, 1.0);
-    if (h.weight <= 0.0) return;
+    const bool mirror = g.frame->records != 0u && f.index == kFirstSurface && alone(v.s.width);  // what those about it have heard serves it too
+    if (h.weight <= 0.0 && !mirror) {
+        // None of its rays went where its lobe goes. csSpread left it to this pass, so it is said here that the closed form stands, or
+        // the pixel would show what lay in that memory.
+        if (g.frame->records != 0u) {
+            keep(p, f.index, 0.0);
+            if (f.index == kFirstSurface) table()->near.Store(int2(p), 0.0);
+        }
+        return;
+    }
     if (g.frame->records != 0u) {  // a view's: a pixel for which no place stands
         keep(p, f.index, float4(otherOf(!alone(v.s.width) ? amidst(p, f, brightOf(h)) : f.index == kFirstSurface ? evened(p, id.x) : brightOf(h), closedSky(v)), v.weight));
         if (f.index == kFirstSurface) table()->near.Store(int2(p), h.sendsClose / max(h.sends, 1e-9));

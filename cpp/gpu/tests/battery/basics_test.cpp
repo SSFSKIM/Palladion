@@ -4,6 +4,7 @@
 #include "battery.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -96,6 +97,35 @@ TEST(Memory, StreamScratchReadback) {
     for (uint32_t i = 0; i < kN; ++i) {
         ASSERT_EQ(r[i], (i * 7 + 1) * 3 + 11) << "word " << i;
         ASSERT_EQ(r2[i], mix(i, 0, 5, i)) << "word " << i;
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A module's constants: as the module has them, and as a pipeline fixes them, of every type.
+TEST(Pipelines, AModulesConstantsAreWhatThePipelineSays) {
+    PLD_GPU_OPEN(d, testkit::options());
+    const Constants given[] = {{}, {{"kDoubles", 1}}, {{"kAdds", 7}, {"kScales", std::bit_cast<uint32_t>(3.f)}, {"kTakes", uint32_t(-4)}}};
+    const uint32_t times[] = {1, 2, 1}, adds[] = {5 + 1 + 1, 5 + 1 + 1, 7 + 3 + 4};
+    for (int k = 0; k < 3; ++k) {
+        auto pipe = d->computePipeline({.module = shaders::basics(), .entry = "csConstants", .label = "constants", .constants = given[k]});
+        ASSERT_TRUE(pipe);
+        Builder b;
+        const uint32_t out = b.readback(kN * 4);
+        b.compute({{out, W, kStageCompute}});
+        const PassGraph g = b.build();
+        const auto got = runGraph(*d, g, [&](List& l, uint32_t p, Frame&) {
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            WritePush w;
+            w.n = kN, w.dst = e->address(0);
+            e->dispatch(pipe.get(), &w, sizeof w, kN / 64);
+            e->end();
+            return true;
+        }, {out}, {}, [](Frame&) {});
+        ASSERT_EQ(got.size(), 1u);
+        const auto r = words(got[0]);
+        ASSERT_EQ(r.size(), kN);
+        for (uint32_t i = 0; i < kN; ++i) ASSERT_EQ(r[i], times[k] * i + adds[k]) << "form " << k << ", word " << i;
     }
     EXPECT_TRUE(testkit::noErrors(*d));
 }
@@ -349,11 +379,14 @@ TEST(Copies, BuffersTexturesAndFills) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// A frame's textures, all alive at once and moved clear of a small border (DeviceLimits::textureBorder; on Vulkan their
-// chunk is then several memories), hold what was copied into each: the same bytes as where there is no border.
+// A frame's textures, all alive at once and moved clear of a small border (DeviceLimits::textureBorder), hold what was
+// copied into each: the same bytes as where there is no border. On Vulkan their chunk is then several memories, each as
+// large as the border, and it refuses a texture that would end past its memory: so one that lay across the border, in a
+// frame's own memory or the queue's, ends the case. No two of the three large ones fit in one memory, so the border costs
+// room in whatever order they are placed, and the case is of textures that had to be moved.
 TEST(Copies, TexturesClearOfABorder) {
     constexpr uint32_t w = 512;
-    const std::vector<uint32_t> rows{300, 300, 100, 512, 200, 60, 400, 290, 512, 7, 333};  // 2 KiB each
+    const std::vector<uint32_t> rows{700, 60, 650, 100, 600, 7};  // 2 KiB each
     Builder b;
     std::vector<uint32_t> stream, tex, back;
     for (uint32_t h : rows) {
@@ -365,9 +398,10 @@ TEST(Copies, TexturesClearOfABorder) {
     const PassGraph g = b.build();
     std::vector<Captures> got;
     uint64_t need[2] = {};
-    for (uint64_t border : {uint64_t(0), uint64_t(2) << 20}) {
+    const auto draw = [&](uint64_t border, bool queue) {
+        SCOPED_TRACE((queue ? "the queue's memory, border " : "the frame's memory, border ") + std::to_string(border));
         DeviceOptions o = testkit::options();
-        o.textureBorder = border;
+        o.textureBorder = border, o.queueMemory = queue;
         PLD_GPU_OPEN(d, o);
         ASSERT_EQ(d->facts().limits.textureBorder, border);
         const Reservation r = d->need(g);
@@ -389,9 +423,11 @@ TEST(Copies, TexturesClearOfABorder) {
             for (uint32_t k = 0; k < r.size(); ++k)
                 ASSERT_EQ(r[k], mix(k, uint32_t(i), 3, k)) << "border " << border << ", texture " << i << ", word " << k;
         }
-    }
+    };
+    for (bool queue : {true, false})
+        for (uint64_t border : {uint64_t(0), uint64_t(2) << 20}) draw(border, queue);
     EXPECT_GT(need[1], need[0]) << "no texture met the border: the case shows nothing";
-    EXPECT_EQ(testkit::difference(got[0], got[1]), "");
+    for (const Captures& c : got) EXPECT_EQ(testkit::difference(got[0], c), "");
 }
 
 // Draws and dispatches, direct and indirect, with indirect arguments the CPU wrote (a Stream slot) and the GPU wrote

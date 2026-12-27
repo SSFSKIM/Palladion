@@ -52,6 +52,20 @@ from . import in_frame
 _OWNER = "_palladion_owner"
 
 
+def everything(handles):
+    """`handles` and all that stands in them, each once. Of an equation's part that nobody has looked into yet, it alone: which glyphs it has
+    may take the page that the build has still to bind (`tex/external.py`), and nothing else stands there."""
+    stack, seen = [*handles][::-1], set()
+    while stack:
+        m = stack.pop()
+        if id(m) in seen:
+            continue
+        seen.add(id(m))
+        yield m
+        if not vars(m).get("_lazy"):
+            stack.extend(m._placed_members()[::-1])
+
+
 def register_owner(owner) -> None:
     setattr(owner.node, _OWNER, owner)
 
