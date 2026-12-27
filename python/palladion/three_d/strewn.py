@@ -420,6 +420,22 @@ def _stated(thing, parts: list[_Part], count: int | None, at, uv, seed: int) -> 
     return deal.laid(t, shares, deal.random.random((len(t), 5))[:, 3:])
 
 
+def _below(skin: np.ndarray, at: np.ndarray, asked: str = "r.inside_by") -> np.ndarray:
+    """How far each place is from a skin, whichever way its triangles run."""
+    make, ask = (builder.compiled(name) for name in ("body_depth", "depths"))
+    if make is None:
+        raise RuntimeError(f"{asked} is worked out by the SDK's compiled part, and this tree has none that fits: build the release preset")
+    q = skin - skin.mean((0, 1))
+    if np.einsum("ni,ni->", q[:, 0], np.cross(q[:, 1], q[:, 2])) < 0:
+        skin = skin[:, ::-1]
+    far = np.abs(np.frombuffer(ask(make(np.ascontiguousarray(skin)), np.ascontiguousarray(at))))
+    lost = ~np.isfinite(far)  # it shuts in nothing, so none of it is a skin for that
+    if lost.any():
+        far = np.where(lost, 0, far)
+        far[lost] = nearest(at[lost], skin)[2]
+    return far
+
+
 def _inside(parts: list[_Part], d: _Dealt, far: bool = False) -> np.ndarray:
     """Whether each place lies within another of the thing's own: how often a line from there goes through its skin. `far`: how
     far below that it lies, below the furthest of several, and 0 outside."""
@@ -457,10 +473,7 @@ def _inside(parts: list[_Part], d: _Dealt, far: bool = False) -> np.ndarray:
         if not far:
             through[mine] |= within
         elif len(mine := mine[within]):
-            make, ask = (builder.compiled(name) for name in ("body_depth", "depths"))
-            if make is None:
-                raise RuntimeError("r.inside_by is worked out by the SDK's compiled part, and this tree has none that fits: build the release preset")
-            through[mine] = np.maximum(through[mine], np.abs(np.frombuffer(ask(make(np.ascontiguousarray(q)), np.ascontiguousarray(at[mine])))))
+            through[mine] = np.maximum(through[mine], _below(q, at[mine]))
     return through
 
 
