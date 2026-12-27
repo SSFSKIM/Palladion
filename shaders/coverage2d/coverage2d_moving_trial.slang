@@ -445,10 +445,17 @@ float areaAt(float4 p, float4 m) {
   }
   return a;
 }
+// What each pixel asks for, and then the tile's lanes share: its pieces, its light at how many times (0 to 9 bits), its drawings (from 16)
+// and, where they aren't even, the times between which it changes evenly, in 2^-12 of the step.
+groupshared uint2 sNear[256];
+groupshared uint sAsks[256], sLight[768];
+groupshared int sWhen[256u*(EVENTS/2u)];
+#define ASKS_EVEN 0x8000u
+float whenOf(uint pixel, uint k) { const int v = sWhen[pixel*(EVENTS/2u)+(k>>1)]; return float((k&1u) != 0u ? v>>16 : (v<<16)>>16)/4096.0f; }
 struct Pixel {
   uint2 near;      // the pieces that sweep it
-  int base[EDGED]; // by drawing its winding at the corner in the middle, less what those pieces have in it
-  uint edged;
+  uint edged, at;   // its drawings down to one that hides the rest, and its place in the tile
+  int base(uint q) { return digit(uint(sWind[64u*q+(at>>2)]),at&3u); }  // the winding at the corner in the middle, less what those pieces have in it
   // Its light at a time of the step, as it is drawn at a moment (`crossed`: an edge lies in it).
   float3 light(float t, int2 corner, out bool crossed) {
     float3 sum = float3(0.0f);
@@ -456,7 +463,7 @@ struct Pixel {
     uint touching = 0u;
     bool open = true;
     [loop] for (uint q=0u; q<edged && open; ++q) {
-      float a = float(base[q]);
+      float a = float(base(q));
       for (uint2 of = near&between(sFirst[q],sFirst[q+1u]); any(of != uint2(0u)); of = rest(of)) {
         const Piece s = sSeg[lowest(of)];
         a += areaAt(atTime(s,t,corner),float4(s.m-corner.xyxy)/G);
@@ -485,14 +492,14 @@ struct Pixel {
       if (q < edged) {
         Winding w;
         w.start();
-        int at = base[q];
+        int n = base(q);
         for (uint2 of = near&between(sFirst[q],sFirst[q+1u]); any(of != uint2(0u)); of = rest(of)) {
           const Piece s = sSeg[lowest(of)];
           const float4 p = atTime(s,t,corner), m = float4(s.m-corner.xyxy)/G;
-          at += int(passed(p.zw,m.zw)-passed(p.xy,m.xy));
+          n += int(passed(p.zw,m.zw)-passed(p.xy,m.xy));
           addStill(w,int4(round(p*G)));
         }
-        mask = w.covered(at,sEntry[q]>>31);
+        mask = w.covered(n,sEntry[q]>>31);
       }
       mask &= left;
       left &= ~mask;
@@ -605,36 +612,34 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   GroupMemoryBarrierWithGroupSync();
 #if TIMES
-  if (!shown) return;
   const uint r = lid>>4, c = lid&15u;
   const int2 corner = int2(int(c),int(r))<<10;
-  Pixel p;
-  p.edged = edged;
-  p.near = uint2(0u);
-  for (uint j=0u; j<total; ++j) {
+  uint2 near = uint2(0u);
+  uint hides = edged;
+  if (shown) for (uint j=0u; j<total; ++j) {
     const uint span = sSpan[16u*j+r];
-    if (c >= ((span>>16)&255u) && c < (span>>24)) p.near[j>>5] |= 1u<<(j&31u);
+    if (c >= ((span>>16)&255u) && c < (span>>24)) near[j>>5] |= 1u<<(j&31u);
   }
-  [ForceUnroll] for (uint q=0u; q<EDGED; ++q) p.base[q] = 0;
-  float most = 0.0f, when[EVENTS];
-  [ForceUnroll] for (uint k=0u; k<EVENTS; ++k) when[k] = 0.0f;
+  float most = 0.0f;
+  int when[EVENTS];
+  [ForceUnroll] for (uint k=0u; k<EVENTS; ++k) when[k] = 0;
   uint many = 0u;
   for (uint q=0u; q<edged; ++q) {
-    int base = digit(uint(sWind[64u*q+4u*r+(c>>2)]),c&3u);
-    uint2 of = p.near&between(sFirst[q],sFirst[q+1u]);
+    uint2 of = near&between(sFirst[q],sFirst[q+1u]);
     if (all(of == uint2(0u))) {
-      p.base[q] = base;
+      const int base = digit(uint(sWind[64u*q+(lid>>2)]),lid&3u);
       if ((sEntry[q]>>31) != 0u ? (base&1) != 0 : base != 0) {  // what it hides doesn't count
-        p.edged = q+1u;
+        hides = q+1u;
         break;
       }
       continue;
     }
+    int less = 0;
     for (; any(of != uint2(0u)); of = rest(of)) {
       const uint j = lowest(of);
       int by;
       crossesCorner(sSeg[j].m-corner.xyxy,by);
-      base -= by;
+      less += by;
       // How far the pixel's middle is from the line, at the step's begin, its middle and its end.
       const float4 m = float4(sSeg[j].m-corner.xyxy)/G, w = float4(sSeg[j].w)/G, b = float4(sSeg[j].b)/G;
       const float2 d = m.zw-m.xy;
@@ -647,39 +652,56 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
         const float to = float(side)*half-d0, under = d1*d1+4.0f*d2*to;
         if (under < 0.0f) continue;
         const float time = 2.0f*to/(d1+(d1 < 0.0f ? -sqrt(under) : sqrt(under)));
-        if (!(abs(time) < 0.5f)) continue;
+        if (!(abs(time) < 0.4995f)) continue;
+        const int at = int(round(time*4096.0f));
         if (many < EVENTS) {
           uint k = many;
-          for (; k>0u && when[k-1u] > time; --k) when[k] = when[k-1u];
-          when[k] = time;
+          for (; k>0u && when[k-1u] > at; --k) when[k] = when[k-1u];
+          if (k > 0u && when[k-1u] >= at-2) {  // one with the last: those after it go back
+            for (; k<many; ++k) when[k] = when[k+1u < EVENTS ? k+1u : k];
+            continue;
+          }
+          when[k] = at;
         }
         ++many;
       }
     }
-    p.base[q] = base;
+    if (less != 0) InterlockedAdd(sWind[64u*q+(lid>>2)],-less*(1<<(8u*(lid&3u))));
   }
-  uint even = 1u;
-  while (even < 512u/gParts && most > 0.5f*float(even)) even *= 2u;
-  float3 light = float3(0.0f);
-  if (even == 1u || many >= EVENTS || 2u*(many+1u) > even) {
-    [loop] for (uint k=0u; k<even; ++k) {
-      bool crossed;
-      light += p.light((float(k)+0.5f)/float(even)-0.5f,corner,crossed);
+  // Even times lie .55 px of its way apart at most, and an edge that is slower than that gets two or three.
+  const uint even = most <= 0.125f ? 1u : min(uint(ceil(1.0f+1.8f*most)),512u/gParts);
+  const bool evenly = even == 1u || many >= EVENTS || 2u*(many+1u) > even;
+  const uint asks = !shown ? 0u : evenly ? even : 2u*(many+1u);
+  sNear[lid] = near;
+  sAsks[lid] = asks|(evenly ? ASKS_EVEN : 0u)|(hides<<16);
+  if (!evenly) for (uint k=0u; k<many; k+=2u) sWhen[lid*(EVENTS/2u)+(k>>1)] = (when[k]&0xffff)|((k+1u < many ? when[k+1u] : 0)<<16);
+  [ForceUnroll] for (uint k=0u; k<3u; ++k) sLight[3u*lid+k] = 0u;
+  sSum[lid] = asks;
+  prefix(lid);
+  const uint all_ = sSum[255];
+  [loop] for (uint i_=lid; i_<all_; i_+=256u) {
+    uint pixel = 0u;
+    [ForceUnroll] for (uint step=128u; step!=0u; step>>=1u) if (sSum[pixel+step-1u] <= i_) pixel += step;
+    const uint ask = sAsks[pixel], n = ask&0x7fffu, k = i_-(sSum[pixel]-n);
+    float time = (float(k)+0.5f)/float(n)-0.5f, share = 1.0f/float(n);
+    if ((ask&ASKS_EVEN) == 0u) {
+      const uint part = k>>1, last = (n>>1)-1u;
+      const float from = part == 0u ? -0.5f : whenOf(pixel,part-1u), to = part == last ? 0.5f : whenOf(pixel,part);
+      time = from+((k&1u) == 0u ? 0.2113249f : 0.7886751f)*(to-from);
+      share = 0.5f*(to-from);
     }
-    light /= float(even);
-  } else {
-    float from = -0.5f;
-    [loop] for (uint k=0u; k<=many; ++k) {
-      const float to = k < many ? when[k] : 0.5f, wide = to-from;
-      if (wide > 1.0f/4096.0f) {
-        bool crossed;
-        const float3 a = p.light(from+0.2113249f*wide,corner,crossed);
-        light += wide*(crossed ? 0.5f*(a+p.light(to-0.2113249f*wide,corner,crossed)) : a);
-      }
-      from = to;
-    }
+    Pixel p;
+    p.near = sNear[pixel];
+    p.edged = ask>>16;
+    p.at = pixel;
+    bool crossed;
+    const uint3 light = uint3(p.light(time,int2(int(pixel&15u),int(pixel>>4))<<10,crossed)*(share*16777216.0f)+0.5f);
+    InterlockedAdd(sLight[3u*pixel],light.x);
+    InterlockedAdd(sLight[3u*pixel+1u],light.y);
+    InterlockedAdd(sLight[3u*pixel+2u],light.z);
   }
-  add(mine,uint3(light*16777216.0f+0.5f));
+  GroupMemoryBarrierWithGroupSync();
+  if (shown) add(mine,uint3(sLight[3u*lid],sLight[3u*lid+1u],sLight[3u*lid+2u]));
 }
 #else
   // A lane a pixel, from the front: those that no edge meets are done. What a drawing covers all the time hides what is behind.
