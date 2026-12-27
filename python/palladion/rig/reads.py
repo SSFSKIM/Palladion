@@ -25,11 +25,13 @@ _begins = contextvars.ContextVar("palladion_rig_reads_as_it_begins", default=Fal
 
 
 def _script():
-    """The script's account of the film so far, or None: before a play, and where its scene is gone."""
+    """The script's account of the film so far, or None, where what is read is read as the film begins: before a play, while its package is written, when the script is
+    over and the plays are clips, and where its scene is gone."""
     from palladion.timeline.script_state import current
 
     state = None if _begins.get() else current()
-    return None if state is None or state._scene() is None else state
+    scene = None if state is None else state._scene()
+    return None if scene is None or scene.core.is_compiling else state
 
 
 def on_stage(node=None) -> list:
@@ -104,10 +106,12 @@ def is_scene(node) -> bool:
     return _is_root(node) or isinstance(node, _View) and node.parent is not None and _is_root(node.parent)
 
 
-def as_it_begins(value, instead: Mapping | None = None, of_all: bool = False) -> float:
+def as_it_begins(value, instead: Mapping | None = None, of_all: bool = False, before=None) -> float:
     """What an expression is as the film begins, or would be with other numbers `instead` of what some of its reads give, or of the
-    "time". `of_all`: also where it asks after the last play for a joint that these moved, or for a drawing by itself, of which its node alone says where it is."""
-    ev = _reader()("a place", None)
+    "time". `of_all`: also where it asks after the last play for a joint that these moved, or for a drawing by itself, of which its node alone says where it is.
+    `before`: a reader that has worked out others so (`a_reader`), whose parts it then has no need to work out again."""
+    ev = before or _reader()("a place", None)
+    ev.held.append(value)  # what was worked out is kept by the ids of what it is made of
     ev.instead, ev.of_all = instead or {}, of_all
     token = _begins.set(of_all or _begins.get())
     try:
@@ -115,6 +119,11 @@ def as_it_begins(value, instead: Mapping | None = None, of_all: bool = False) ->
             return float(ev.value(value, None))
     finally:
         _begins.reset(token)
+
+
+def a_reader():
+    """What keeps what `as_it_begins` works out, for many values of one moment at which nothing is changed."""
+    return _reader()("a place", None)
 
 
 @contextlib.contextmanager
@@ -181,6 +190,7 @@ def _reader():
                 if (of := (id(target.node), target.component // 13)) not in said:
                     said[of] = target.node._figure()._numbers_now(of[1])
                 return np.float64(said[of][target.component % 13])
+            from palladion.mobject.embed import _card_above
             from palladion.mobject.plain_reads import _box_component
             from palladion.timeline.settled import _world
 
@@ -189,6 +199,8 @@ def _reader():
             h = _whose(target)
             if h is None and self.of_all and target.channel == "world":
                 h = SimpleNamespace(node=target.node)
+            if h is not None and target.frame is not None and target.frame is _card_above(target.node):
+                return self._on_card(target, h, frame)
             if h is None or not (target.frame is None or is_scene(target.frame)) or target.channel not in ("world", "anchor_box", "points_box"):
                 return super()._read(target, frame)
             if self.state is not None:
@@ -198,6 +210,26 @@ def _reader():
                 self.held.append(v)
                 return self.value(v, frame)
             return np.float64(v)
+
+        def _on_card(self, target, h, frame):
+            """What is read of where something lies on its card in the world (`embed.on_its_card`), by where both are in the scene."""
+            def number(v) -> float:
+                if isinstance(v, X.Expr):
+                    self.held.append(v)
+                    return float(self.value(v, frame))
+                return float(v)
+
+            def world(node) -> np.ndarray:
+                return np.reshape([number(node.read_world(k)) for k in range(16)], (4, 4))
+
+            card = world(target.frame)
+            if abs(np.linalg.det(card)) < 1e-18:
+                raise ValueError(f"{target!r}: its card has no size yet")
+            if target.channel == "world":
+                return np.float64((world(target.node) @ np.linalg.inv(card)).reshape(-1)[target.component])
+            p = h.get_points_defining_boundary() if target.channel == "anchor_box" else h.get_all_points()
+            p = np.array([[number(v) for v in q] + [1.0] for q in p]).reshape(-1, 4) @ np.linalg.inv(card)
+            return np.float64((p.min(0) if target.component < 3 else p.max(0))[target.component % 3] if len(p) else 0.0)
 
     return Now
 

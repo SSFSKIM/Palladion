@@ -286,11 +286,16 @@ def main() -> int:
         # present renderer, and its chunks join with the loop's, in the 10 bits of a finished video too. On a Mac, where that
         # renderer's streams have 8, the whole film is made again with 8.
         if whole_by == "loop" and "PALLADION_FRAME_PATH" not in os.environ:
-            # Lit by a lamp that casts nothing: what has shadows is the loop's alone where the device traces rays.
+            # Lit by a lamp that casts nothing, and without what the scene would add of itself, the light from all round and a
+            # film's finish: shadows are the loop's alone where the device traces rays, and a finish is everywhere.
             (scratch / "curved").mkdir()
             script = (ROOT / "examples/expr_surface/scene.py").read_text()
-            alone = script.replace(", Mobject(sky))", ")")
-            hold(alone != script and "casts_shadows=False" in alone, "the lit shot has no light that casts")
+            alone = script
+            for said, instead in ((", Mobject(sky))", ")"), ("Scene(fps=60)", "Scene(fps=60, fill_light=0)"),
+                                  ("\nscene.timeline = ", "\nscene.camera.set(finish=None)\nscene.timeline = ")):
+                hold(alone.count(said) == 1, f"the lit shot says {said.strip()!r} once")
+                alone = alone.replace(said, instead)
+            hold("casts_shadows=False" in alone, "the lit shot has no light that casts")
             (scratch / "curved/scene.py").write_text(alone)
             out_of([sys.executable, scratch / "curved/scene.py", "--build", "--out", scratch / "curved"], env={**env, "PYTHONPATH": str(ROOT / "python")})
             curved = shot("curved", scratch / "curved/scene.pldn", 0, 60)

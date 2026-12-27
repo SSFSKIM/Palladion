@@ -226,6 +226,9 @@ class Properties:
         self.twice = []  # (an animation that changes a property twice at once, that property, the node)
         self.goes_on = set()  # (id(an animation), id(node), property) of what starts from what it finds, or never shows
         self.made = False  # whether the clips that overlap have been made one
+        # Of a clip that is a change and the accents on it: id(the clip) -> ((it, its node), whose, the frame at which the change is over, what it
+        # leaves, what the accents alone make of what they play on).
+        self.over = {}
         self.known = {}  # what `as_one` gave: (id(node), property) -> (how many records there were, them)
         self.rests = {}  # id(the record of a clip) -> [(clip, record)] of what goes on after it (`rests`)
 
@@ -480,8 +483,14 @@ class _Run:
                 out = self._value(x, x.progress(q, r.a, r.b), out, r)
             return tuple(out)
 
-        c._exprs(self.node.progress(self.prop, fn, during=during, release=p.release, site=p.item.site)).expr  # traced at once,
-        # for a single frame too: what it reads of another moment is written after it (`held`)
+        clip = c._exprs(self.node.progress(self.prop, fn, during=during, release=p.release, site=p.item.site))
+        clip.expr  # traced at once, for a single frame too: what it reads of another moment is written after it (`held`)
+        if r.over and not p.accent and not p.release and p.back is None and not p.until and all(x.accent for x in r.over):
+            alone = [X.param(i + 1) for i in range(self.n)]
+            for x in r.over:
+                alone = self._value(x, x.progress(X.param(), r.a, r.b), alone, r)
+            c.properties.over[id(clip)] = (clip, self.node), p.item, p.last, self._numbers_at(k + 1), lambda q, cur, its=tuple(map(X.lift, alone)): (
+                X.substitute(its, {0: q, **{i + 1: b for i, b in enumerate(cur)}}))
         if p.release and self._cut(k):  # nothing holds what it has come to but this
             self.left[k + 1] = self._numbers_at(k + 1) or self._kept(fn, during, p.item.site)
         return during

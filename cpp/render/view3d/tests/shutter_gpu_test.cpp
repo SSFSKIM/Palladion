@@ -21,7 +21,7 @@ struct Drawer {
   Drawer(gpu::Device& device, const Meshes& m, const ShutterOptions& with = {}, bool tiled = false)
       : d(device), reg(registry(false, true, tiled, with)), meshes(m), store(device) {
     std::string why;
-    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
   }
   bool wide = false;  // two views by engine.shutter.lookup, and those of a step by engine.lit3d, which shades as theirs do
@@ -520,7 +520,7 @@ TEST_P(ShutterCodesGpu, AreTheSamplesOfThePassesTheyReplace) {
   for (const bool tiled : {false, true}) {
     const auto reg = registry(true, false, tiled, {}, false, {}, true);
     std::string why;
-    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+    const auto pl = Pipelines::begin(*reg, *dev, nullptr, &why, 0);
     ASSERT_TRUE(pl) << why;
     for (const auto& [s, width, height] : {std::tuple{Shutter{}, 640u, 360u}, {Shutter{.display = true, .overlay = true}, 638u, 359u}, {Shutter{.pan = true}, 326u, 182u},
                                            {Shutter{.pan = true, .overlay = true, .ortho = true}, 640u, 360u}, {Shutter{.pan = true, .moving_overlay = true}, 640u, 360u},

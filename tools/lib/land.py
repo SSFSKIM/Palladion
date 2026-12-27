@@ -16,7 +16,7 @@ Under the land lock (<git common dir>/palladion-land.lock, which every writer to
      the debt is printed and written on the pull request;
   4. requires the head to contain every commit of `origin/main` that touches
      anything outside `docs/` and the root's `CLAUDE.md`, which no build, test or
-     job reads, so two candidates tested on one tip never both land untested
+     job reads (gate.DOCUMENTS), so two candidates tested on one tip never both land untested
      against each other (the second merges `main` and passes again);
   5. merges with a merge commit pinned to that head (`gh pr merge --merge
      --match-head-commit`), never squash or rebase, then fast-forwards local `main`.
@@ -80,14 +80,17 @@ def relock(argv: list[str]) -> None:
 
 def commit_states(sha: str, cwd: Path) -> tuple[dict[str, str], dict[str, str]]:
     """(statuses, check runs) on `sha`: name -> state of the latest of each, kept apart so
-    a status can never stand in for the hosted check, nor a check run for a status."""
+    a status can never stand in for the hosted check, nor a check run for a status. A check run
+    that was skipped (a pull request whose hosted jobs don't run, gate.HOSTED) says nothing of the
+    commit, so it counts only where no run of that name did more."""
     statuses: dict[str, str] = {}
     st = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/commits/{sha}/status", cwd=cwd))
     for s in st.get("statuses", []):  # newest first
         statuses.setdefault(s["context"], s["state"])
     checks: dict[str, str] = {}
     runs = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs?per_page=100", cwd=cwd))
-    for c in sorted(runs.get("check_runs", []), key=lambda c: c.get("started_at") or "", reverse=True):
+    for c in sorted(runs.get("check_runs", []), reverse=True,
+                    key=lambda c: (c.get("conclusion") != "skipped", c.get("started_at") or "")):
         if c["name"] not in checks:
             checks[c["name"]] = c["conclusion"] if c["status"] == "completed" else c["status"]
     return statuses, checks
@@ -170,14 +173,17 @@ def land(a) -> int:
     missing += [f"{c} (status {statuses.get(c, 'absent')})" for c in want_statuses
                 if c not in owed and statuses.get(c) != "success"]
     if missing:
+        by_hand = any(checks.get(c) == "skipped" for c in want_checks)
         raise Refused(f"not green on {head[:12]}: {', '.join(missing)}. Run `tools/gate run premerge --post` "
-                      f"on that commit and wait for the hosted check")
+                      f"on that commit and wait for the hosted check"
+                      + (f", which runs by itself on a landing's branch ({gate.LANDING_HEADS}) alone; on this one: "
+                         f"`gh workflow run gate --ref {pr['headRefName']}`" if by_hand else ""))
 
     # Every commit of origin/main the head lacks, one by one, renames as delete + add,
     # so a revert or a move into docs/ cannot hide a change to code.
     moved = sorted({p for p in git("log", "--diff-merges=first-parent", "--format=", "--name-only", "--no-renames",
                                    f"{head}..origin/main", cwd=main_co).splitlines()
-                    if p and not p.startswith("docs/") and p != "CLAUDE.md"})
+                    if p and not gate.is_document(p)})
     if moved:
         raise Refused(f"origin/main has changes outside docs/ that {head[:12]} lacks ({', '.join(moved[:5])}"
                       f"{' ...' if len(moved) > 5 else ''}): merge main into the branch, push, and pass premerge again")

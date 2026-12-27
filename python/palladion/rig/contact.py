@@ -8,6 +8,7 @@ bends or by itself."""
 
 from __future__ import annotations
 
+import contextlib
 import math
 from typing import Iterable, NamedTuple, Sequence
 
@@ -19,7 +20,7 @@ from palladion.light import form as F
 from palladion.mobject.membership import owner_of
 from palladion.mobject.values import fold
 
-from .reads import as_it_begins
+from .reads import a_reader, as_it_begins
 
 #: The most capsules that stand for one drawing on which something lies.
 MOST = 4
@@ -94,11 +95,26 @@ def beside(at, angle, long, body: Capsule, side: int, thick=0.0, m=X):
     return out
 
 
+_FIRSTS: list = [None]
+
+
+@contextlib.contextmanager
+def firsts():
+    """While held, what values are made of is worked out once for `at_first`, however many share it: nothing they read is changed meanwhile."""
+    before, _FIRSTS[0] = _FIRSTS[0], _FIRSTS[0] or a_reader()
+    try:
+        yield
+    finally:
+        _FIRSTS[0] = before
+
+
 def at_first(value, instead=None):
     """What a value is as the film begins, `instead` where that isn't known as it is written."""
     try:
-        return as_it_begins(X.lift(value), of_all=True)
+        return as_it_begins(X.lift(value), of_all=True, before=_FIRSTS[0])
     except (DiagnosticError, NotImplementedError, ValueError, TypeError):
+        if _FIRSTS[0] is not None:
+            _FIRSTS[0] = a_reader()  # it was left in the middle of something
         return instead
 
 

@@ -40,6 +40,28 @@ scene::Draw2 lit(scene::FieldUse f) {  // its first row at the frame's top
 }
 double red(const auto& shot, int x, int y) { return shot[size_t(y * W + x)][0]; }
 
+TEST(Rest, ALongGroundTakesABoundedGrid) {
+  constexpr int side = 1 << 20;
+  const auto rest = grid(1, side / 2, [](Point p) { return Point{p[0] + side / 2, p[1] + side / 2}; });
+  Nets nets;
+  ASSERT_EQ(nets.add(*rest, {1, 0, 0, 1, 0, 0}, side, side, false, nullptr, 1920 * 1080), 1u);
+  const auto& w = nets.placed[0].words;
+  EXPECT_LT(w.size(), 1u << 20);
+  EXPECT_NEAR(rest_at(w, side - 2, 1).x, side / 2 - 2, .01);
+}
+
+TEST(Rest, ANarrowDrawDoesNotShortenTheNextDrawsNet) {
+  const auto rest = grid(2, 64, [](Point p) { return Point{p[0] * (p[0] > 0 ? .5 : 1) + 64, p[1] + 64}; });
+  const scene::Affine2d map{1, 0, 0, 1, 0, 0};
+  Nets with, alone;
+  ASSERT_NE(with.add(*rest, map, 32, 128), 0u);
+  const auto wide = [&](Nets& nets) {
+    const auto n = nets.add(*rest, map, 128, 128);
+    return rest_at(nets.placed.at(n - 1).words, 88, 24).x;
+  };
+  EXPECT_EQ(wide(with), wide(alone));
+}
+
 TEST(Rest, AnUnbentNetShowsWhatThePaintShowsWithoutOne) {
   Resources r;
   SoftStore store;

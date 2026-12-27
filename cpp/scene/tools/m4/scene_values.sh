@@ -1,10 +1,13 @@
 #!/bin/bash
 # N1's scene-values gate job (the plan's D14; ci/jobs.d/n1.toml), from the checkout root inside tools/env:
-#   scene_values.sh [--workload-frames full|first] [--no-tripwire] <out dir> <package root>...
-# --workload-frames first verifies each D9 workload over its first frames only (the frame lists below), and
-# --no-tripwire leaves the tripwire to `unit`: the mac job's share (ci/jobs.d/n1.toml says why); the defaults run all.
+#   scene_values.sh [--workload-frames full|some|first|auto] [--no-tripwire] <out dir> <package root>...
+# --workload-frames says how much of each D9 workload is verified (the frame lists below): all of it; `some`, as many
+# frames as show each kind of step it takes; `first`, fewer still, the mac job's share; or `auto`, all of it where the
+# change under test touches what these values come from (the area frame-values of ci/areas.toml, by $PALLADION_GATE_CHANGED)
+# or that can't be told, and else `some`. --no-tripwire leaves the tripwire to `unit` (ci/jobs.d/n1.toml says why). The
+# defaults run all.
 # Each package root holds the scenes of examples/SUPPORTED as `replay` keeps them (<root>/<scene>/run/scene.pldn) or
-# as files (<root>/<scene>.pldn). With the self-check on (PALLADION_SELF_CHECK=1): for each root and scene,
+# as files (<root>/<scene>.pldn); one that an earlier root has byte for byte is verified there. With the self-check on (PALLADION_SELF_CHECK=1): for each root and scene,
 # `pld-scene verify --all-modes` and `pld-scene sheet`; the workloads of D9 built here (static_paths at 10^4, the
 # W-math-sized scene, glyph tiling at 715 and 7,143 copies, read_leaf's two packages; pld-ir and a test binary, no
 # daemon) and verified the same way, the long ones over their first frames; and D2's tripwire with D19's census
@@ -20,7 +23,10 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-case $WFRAMES in full|first) ;; *) echo "scene_values: --workload-frames full|first"; exit 2 ;; esac
+if [ "$WFRAMES" = auto ]; then
+  case " ${PALLADION_GATE_CHANGED-frame-values} " in *" frame-values "*) WFRAMES=full ;; *) WFRAMES=some ;; esac
+fi
+case $WFRAMES in full|some|first) ;; *) echo "scene_values: --workload-frames full|some|first|auto"; exit 2 ;; esac
 OUT=$1; shift; mkdir -p "$OUT/logs"
 [ $# -gt 0 ] || { echo "scene_values: no package root"; exit 2; }
 B=build/release
@@ -42,16 +48,22 @@ export PALLADION_SELF_CHECK=1
 
 [ $TRIPWIRE = 1 ] && check tripwire $B/cpp/scene/pld_scene_test --gtest_filter='Mirrors.*:ReadersCensus.*'
 
-n=0
+package() { local p=$1/$2/run/scene.pldn; [ -f "$p" ] || p=$1/$2.pldn; echo "$p"; }  # package <root> <scene>
+n=0; ROOTS=()
 for root in "$@"; do
   n=$((n + 1))
   while read -r d _; do
     [ -n "$d" ] || continue
-    p=$root/$d/run/scene.pldn; [ -f "$p" ] || p=$root/$d.pldn
+    p=$(package "$root" "$d")
+    k=0
+    for r in ${ROOTS[@]+"${ROOTS[@]}"}; do
+      k=$((k + 1)); cmp -s "$p" "$(package "$r" "$d")" && { note "same root$n-$d: root$k's package, byte for byte"; continue 2; }
+    done
     if [ ! -f "$p" ]; then note "FAIL root$n-$d: no package under $root"; FAILED=1; continue; fi
     check "root$n-$d-verify" $B/bin/pld-scene verify "$p" --all-modes
     check "root$n-$d-sheet" $B/bin/pld-scene sheet "$p"
   done < <(grep -v '^#' examples/SUPPORTED)
+  ROOTS+=("$root")
 done
 
 # The workloads of D9, built here (their builders start Python: the SDK's bytecode first, issue #293).
@@ -70,6 +82,9 @@ env -u PYTHONDONTWRITEBYTECODE python3 -m compileall -q python/palladion > /dev/
   { note "FAIL workloads-build"; FAILED=1; }
 if [ $WFRAMES = full ]; then
   WL=("static_paths 0:60" "w_math 0:240" "glyph_tiling_715_glyph 0:24" "glyph_tiling_7143_glyph 0:4" "leaf-time" "leaf-read")
+elif [ $WFRAMES = some ]; then  # static_paths and the tilings stand still from their second frame on; one of w_math's beats ends at 60
+  WL=("static_paths 0:6" "w_math 48:72" "glyph_tiling_715_glyph 0:4" "glyph_tiling_7143_glyph 0:2" "leaf-time 0:60"
+      "leaf-read 0:60")
 else
   WL=("static_paths 0:6" "w_math 0:24" "glyph_tiling_715_glyph 0:4" "glyph_tiling_7143_glyph 0:1" "leaf-time 0:12"
       "leaf-read 0:12")

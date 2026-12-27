@@ -1,5 +1,6 @@
 // The form paint's halves (form.cpp).
 #pragma once
+#include <functional>
 #include "palladion/render/coverage2d/paint.h"
 #include "palladion/render/coverage2d/soft.h"
 
@@ -7,9 +8,9 @@ namespace palladion::render::coverage2d {
 
 // A draw painted by a form. One that no pixel of the frame sees reads none of its pictures.
 Paint paint_form(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
-                 SoftStore& store, Placed& to, const PlacedNet* net);
-C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint32_t what, const std::array<float, 4>& times, int x, int y, const RestPlace& at_rest,
-           const C4* under = nullptr);  // the colour of PlacedForm::under there
+                 SoftStore& store, Placed& to, const PlacedNet* net, const std::function<Paint(scene::Draw2)>& lay);  // `lay`: what lies under its lights
+C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint32_t what, const std::array<float, 4>& times, const PixelPlace& place,
+            const C4* under = nullptr);  // the colour of PlacedForm::under there
 
 // The cells of a blurred picture's alpha, or of its colours too where it isn't tinted, to be read at places that `into` takes to the coordinates it is used in, whatever part of the
 // frame shows them, and what takes such a place to its cells as FLAT_TURN and FLAT_FROM. Nullopt: it shows nothing, unless `nothing` is

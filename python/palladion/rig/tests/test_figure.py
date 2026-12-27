@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import ast
+import importlib
+import inspect
 import json
 import math
 import subprocess
+import textwrap
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -63,6 +68,62 @@ def keys(scene, tmp, pld_ir, *extra, at=None) -> list[str]:  # noqa: F811
     subprocess.run([pld_ir, "build", str(tmp / "k.wire"), "-o", str(tmp / "k.pldn")], check=True, capture_output=True)
     out = subprocess.run([pld_ir, "keys", str(tmp / "k.pldn"), *extra], check=True, capture_output=True, text=True).stdout
     return [json.loads(line)["frame_key"] for line in out.splitlines()]
+
+
+@pytest.mark.parametrize("kind", (P.Rig, P.Face, P.Head, P.Drawings), ids=lambda c: c.__name__)
+def test_no_private_method_of_a_figure_has_the_name_of_one_of_every_object(kind) -> None:
+    """It would be called in that one's place, with what that takes."""
+    plain = lambda f: f.__func__ if isinstance(f, (classmethod, staticmethod)) else f  # noqa: E731
+    takes = lambda f: list(inspect.signature(f).parameters)  # noqa: E731
+    first = lambda name, of: next((c for c in of.__mro__ if name in vars(c)), None)  # noqa: E731
+    names = [n for n in dir(kind) if n.startswith("_") and not n.startswith("__") and n != "_original__init__"]
+    pairs = [(n, a, b) for n in names if (a := first(n, kind)) is not (b := first(n, P.Mobject)) and b is not None]
+    methods = [(n, a, *f) for n, a, b in pairs if all(map(inspect.isfunction, f := (plain(vars(a)[n]), plain(vars(b)[n]))))]
+    assert methods and not [f"{a.__name__}.{n}" for n, a, ours, theirs in methods if takes(ours) != takes(theirs)]
+
+
+def test_no_field_of_a_figure_has_the_name_of_one_that_the_core_keeps_on_any_object() -> None:
+    """It would be read in that one's place, without a word: what a head stands on as how it stands before the camera. The core puts its own on an object from outside,
+    or by the object's `__dict__`."""
+    here = Path(P.__file__).parent
+    for f in (here / "rig").glob("*.py"):
+        importlib.import_module(f"palladion.rig.{f.stem}")
+    kinds, todo = {}, [P.Mobject]
+    while todo:
+        todo += todo.pop().__subclasses__()
+        kinds |= {(c.__module__, c.__name__): c for k in todo for c in k.__mro__ if c.__module__.startswith("palladion.rig.") and ".tests." not in c.__module__}
+
+    def of(node) -> str:
+        return getattr(getattr(node, "value", None), "id", "")
+
+    def targets(tree) -> list:
+        return [t for n in ast.walk(tree) for t in (n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else ())]
+
+    def whose(node) -> bool:
+        held = node if isinstance(node, ast.Attribute) and node.attr == "__dict__" else node.args[0] if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "vars" and node.args else None
+        return held is not None and (of(held) or getattr(held, "id", "")) not in ("c", "compiler")
+
+    ours, core = {}, {}
+    for c in kinds.values():
+        for t in targets(ast.parse(textwrap.dedent(inspect.getsource(c)))):
+            for x in t.elts if isinstance(t, ast.Tuple) else [t]:
+                if of(x) == "self":
+                    ours.setdefault(x.attr, c.__name__)
+    for f in (*(here / "mobject").glob("*.py"), here / "timeline" / "shapes.py"):  # and what an object becomes keeps
+        if f.name == "animate.py":  # which asks what is said in a chain, and not an object
+            continue
+        tree = ast.parse(f.read_text())
+        found = [x.attr for t in targets(tree) for x in (t.elts if isinstance(t, ast.Tuple) else [t]) if isinstance(x, ast.Attribute) and of(x) not in ("self", "")]
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Subscript) and whose(n.value):
+                found.append(getattr(n.slice, "value", None))
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("get", "pop", "setdefault") and whose(n.func.value):
+                found.append(getattr(n.args[0], "value", None))
+            elif isinstance(n, ast.Compare) and getattr(n.left, "id", "") == "name":  # what a copy asks of each of its fields
+                found += [getattr(c, "value", None) for c in n.comparators]
+        core |= {n: f.name for n in found if isinstance(n, str) and n.startswith("_") and not n.startswith("__")}
+    assert {"_stands", "_distance", "_was", "_copy_of", "_restood", "_edge", "_goes_with", "_shows"} <= core.keys() and "_carried_by" in ours
+    assert not [f"{ours[n]}.{n}, as in {core[n]}" for n in sorted(core.keys() & ours.keys())]
 
 
 def test_the_figure_stands_as_it_was_drawn() -> None:

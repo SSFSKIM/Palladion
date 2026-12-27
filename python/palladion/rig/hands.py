@@ -106,7 +106,7 @@ class DrawnHands(Hands):
     def _owns_none(self) -> None:
         """A copy has nothing in its hands, for what the original holds is one thing, and stands as that does all the same: what the thing told each of the
         hands about how it is there and turned is in numbers from here on."""
-        of, self._copy_of = self._copy_of(), weakref.ref(self)
+        of, self._copied_from = self._copied_from(), weakref.ref(self)
         self._said = {c: v for c, v in self._said.items() if c[0] != "holds"}
         self._on_held, self._aims = {}, {}
         holding._FIGURES.add(self)
@@ -247,7 +247,7 @@ class DrawnHands(Hands):
         return self.skeleton.side[name] * self._turns.get(name, 0.0)
 
     def _placed_at(self, name: str, on, by: tuple, read) -> tuple:
-        there = self._put_beside(name, on, by) if isinstance(on, Follow) else super()._placed_at(name, on, by, read)
+        there = self._at_what_goes(name, on, by) if isinstance(on, Follow) else super()._placed_at(name, on, by, read)
         if name not in self.skeleton.rest:
             return there
         part, level = self._part_of(name), self._level_of(name)
@@ -281,7 +281,7 @@ class DrawnHands(Hands):
         det = a * n - b * m
         return (n * x - m * y) / det, (a * y - b * x) / det
 
-    def _put_beside(self, name: str, on: Follow, by: tuple) -> tuple:
+    def _at_what_goes(self, name: str, on: Follow, by: tuple) -> tuple:
         """A place on what moves. A thing that a hand holds is, for one that is put on it, where it lies but for what that hand does with it; and
         `by` goes round with it."""
         of = holding.of_point(on.point)

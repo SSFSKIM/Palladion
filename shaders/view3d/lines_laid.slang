@@ -5,8 +5,10 @@
 #include "its_own.slang"
 struct LinesSeen {      // cpp's abi.h
     DescriptorHandle<Texture2D<float4>> light[2], more[2];  // of the lines that are light, and of those that are shown as they are
-    uint pictures, pad;  // a bit for each that there is
+    uint pictures, pad;  // a bit for each that there is; and kLinesLater
 };
+// The resolve leaves them, of the pixels without a list, to the pass that lays the cards over what it has stored (pixels.slang's csCardsOver).
+static const uint kLinesLater = 4u;
 struct LineSpot {
     float3 light;  // of all that the pixel gets in this step: light, or what is shown
     float cover;   // how much it hides of what lies behind, of the pixel and the time

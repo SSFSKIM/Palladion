@@ -250,9 +250,9 @@ void solvePixel(uint s,uint pp,uint ntq,int64_t Kq,gc x,gc y,uint rule) {
 [shader("compute")]
 [numthreads(256,1,1)]
 void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  if (failed()) return;
-  const uint t = g.hard != 0u ? g.report[K_HARD+3u+group.x]&0xffffffu : gWork[at(R_TLIST,1u,group.x,0u)];
-  if (g.hard == 0u && folded(t)) return;
+  if (elsewhere(group.x) || failed()) return;
+  const uint t = (g.hard & 1u) != 0u ? g.report[K_HARD+3u+group.x]&0xffffffu : gWork[at(R_TLIST,1u,group.x,0u)];
+  if ((g.hard & 1u) == 0u && folded(t)) return;
   const Entries of = entriesOf(t);
   const uint base = of.first, n = of.n;
   const uint2 p = pixelOf(t,lid);

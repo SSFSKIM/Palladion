@@ -99,11 +99,14 @@ _PLACED = ("gradient placed in the scene (start and end, at, across)",
            "give it one that lies in its own box (direction, center)")
 
 
-def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], placed: bool = True, number: Callable | None = None) -> tuple:
+def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], placed: bool = True, number: Callable | None = None,
+                      sheet: bool = False) -> tuple:
     """The map from the coordinates `node` is drawn in to the scene's (or to those of the card it lies on), as six
     numbers, where its owners stand before the timeline: what follows a value, as that begins. Not `placed`: only how they turn
-    and scale it, and what follows a value does neither. `number`: how that is read, if not as it begins."""
+    and scale it, and what follows a value does neither. `number`: how that is read, if not as it begins. `sheet`: to those
+    of its card in the world also where that lies in the plane of the scene."""
     from palladion.ir import schema_fb as fb
+    from palladion.mobject.embed import _card_above
     from palladion.mobject.frame import linear_of
     from palladion.rig.reads import as_it_begins, is_scene
 
@@ -118,8 +121,8 @@ def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], p
             raise NotImplementedError(f"a {what} on {_named(node)}, whose place follows what is not known before the film ({e}): "
                                       f"{instead}") from None
 
-    m, n = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), node
-    while n is not None and not is_scene(n):
+    m, n, card = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), node, _card_above(node) if sheet else None
+    while n is not None and n is not card and not is_scene(n):
         if placed and n.parent is not None and n.parent.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer):
             raise NotImplementedError(f"a {what} on {_named(node)}, which a layout places: {instead}")
         if not placed and any(isinstance(v, Expr) for p in LINEAR for v in _base(n, p)):
@@ -203,9 +206,12 @@ class InScene:
 
 
 def _seen(node, at) -> tuple:
-    """Where the object `at` now is, seen from `node` as that now lies: x and y in the node's own coordinates."""
-    x, y = (fold(v) for v in tuple(at.live.get_center())[:2])
-    a, b, c, d, u, v = (node.read_world(k) for k in (0, 1, 4, 5, 12, 13))
+    """Where the object `at` now is, seen from `node` as that now lies: x and y in the node's own coordinates, as the package is
+    written. On a card in the world each counts by its place on the card that it lies on, however that stands."""
+    from palladion.mobject.embed import on_its_card
+
+    x, y, a, b, c, d, u, v = X.replace_leaves([*tuple(at.live.get_center())[:2], *(node.read_world(k) for k in (0, 1, 4, 5, 12, 13))], on_its_card)
+    x, y = fold(x), fold(y)
     x, y, area = x - u, y - v, a * d - b * c
     return (d * x - c * y) / area, (a * y - b * x) / area
 
@@ -811,11 +817,6 @@ def room(node, part: str, ends, who: str, line: int) -> None:
                                   "across), and a shape that turns into another carries only one that lies in its own box "
                                   "(direction, center)")
     own, use = read(node, part), paint_of(node, part)
-    if isinstance(own, Gradient):  # one that shows one colour now has its stops all the same
-        most = max((len(g.stops) for n in others if isinstance(g := read(n, part), Gradient)), default=0)
-        if most > len(own.stops):
-            lay(node, part, own, most, use)
-            own, use = read(node, part), paint_of(node, part)
     if not found:
         return
     for g in found:
@@ -825,6 +826,11 @@ def room(node, part: str, ends, who: str, line: int) -> None:
         lay(node, part, as_gradient(_computed(_base(node, f"{part}_color")), found[0]), count)
     elif len(own.stops) < count:
         lay(node, part, own, count, use)
+
+
+def grow(node, part: str, count: int) -> None:
+    """Writes the gradient of `node`'s `part`, which no animation has a clip on yet, as `count` colours that paint the same."""
+    lay(node, part, read(node, part), count, paint_of(node, part))
 
 
 def now(n, prop: str) -> tuple:

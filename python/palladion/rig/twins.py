@@ -21,24 +21,33 @@ CORNER, STEPS = .6, 12
 
 
 def pairs(mine: Sequence, theirs: Sequence, near: float) -> dict[int, tuple]:
-    """The parts that two views both draw by themselves: about as large, in about one colour, and the nearest to each other where the views change, no farther
-    than `near`. `mine`, `theirs`: the paths of the two that go together, each its `Lies`, the path and its shape. For the nth of mine the two as they lie."""
+    """The parts that two views both draw by themselves: about as large, in about one colour, and no farther from each other than `near` where the views change. Of
+    several that are alike all are as near to theirs together as they can be, so that the petals of a flower keep their order. `mine`, `theirs`: the paths of the two
+    that go together, each its `Lies`, the path and its shape. For the nth of mine the two as they lie."""
+    from scipy.optimize import linear_sum_assignment
+
     a, b = ({k: Part.of(*them[k]) for k in small(them)} for them in (mine, theirs))
-    far = {(i, j): float(np.linalg.norm(p.middle - q.middle)) for i, p in a.items() for j, q in b.items()
-           if p.looks[3] == q.looks[3] and p.closed == q.closed and np.abs(np.subtract(p.looks, q.looks)).max() < .3 and .3 < q.size / max(p.size, 1e-9) < 3.4}
-    out, taken = {}, set()
-    for (i, j), d in sorted(far.items(), key=lambda v: v[1]):
-        if d < near and i not in out and j not in taken:
-            out[i] = a[i], b[j]
-            taken.add(j)
-    return out
+    alike = lambda p, q: (p.looks[3] == q.looks[3] and p.closed == q.closed and np.abs(np.subtract(p.looks, q.looks)).max() < .3  # noqa: E731
+                          and .3 < q.size / max(p.size, 1e-9) < 3.4)
+    far = np.array([[min(float(((p.middle - q.middle) ** 2).sum()), near ** 2) if alike(p, q) else near ** 2 for q in b.values()] for p in a.values()]).reshape(len(a), len(b))
+    i, j = list(a), list(b)
+    return {i[k]: (a[i[k]], b[j[m]]) for k, m in zip(*linear_sum_assignment(far)) if far[k, m] < near ** 2}
+
+
+def _walked(curves: np.ndarray) -> np.ndarray:
+    """Places along cubics, `STEPS` on each."""
+    t = np.linspace(0, 1, STEPS, endpoint=False)[:, None]
+    a, b, c, d = (curves[:, k, None] for k in range(4))
+    return np.r_[((1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * c + t ** 3 * d).reshape(-1, 2), curves[-1:, 3]]
 
 
 class Part(NamedTuple):
-    """A path where it lies. `line`: places along it, `far`: how far along each is, `corners`: which of them are corners, or the ends of an open one."""
+    """A path where it lies. `line`: places along it, and `drawn` the same as it is drawn; `far`: how far along each is, `corners`: which of them are corners, or the
+    ends of an open one."""
 
     points: np.ndarray
     line: np.ndarray
+    drawn: np.ndarray
     far: np.ndarray
     corners: np.ndarray
     closed: bool
@@ -49,16 +58,14 @@ class Part(NamedTuple):
         p = lies.there(shape.points)
         (curves, _), *more = cubics(shape.verbs, p)
         closed = len(more) == 0 and np.linalg.norm(curves[0, 0] - curves[-1, 3]) < 1e-3 * float(np.ptp(p, axis=0).max())
-        t = np.linspace(0, 1, STEPS, endpoint=False)[:, None]
-        a, b, c, d = (curves[:, k, None] for k in range(4))
-        line = np.r_[((1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * c + t ** 3 * d).reshape(-1, 2), curves[-1:, 3]]
+        line, drawn = _walked(curves), _walked(cubics(shape.verbs, shape.points)[0][0])
         on = np.arange(0, len(line), STEPS)
         way = np.diff(line, axis=0)
         first, last = way[on[:-1]], way[on[1:] - 1]
         before = np.roll(last, 1, axis=0)
         turn = np.abs(np.arctan2(before[:, 0] * first[:, 1] - before[:, 1] * first[:, 0], (before * first).sum(1)))
         corners = on[:-1][turn > CORNER] if closed else np.array([0, len(line) - 1])
-        return Part(p, line, np.r_[0, np.cumsum(np.linalg.norm(way, axis=1))], corners, bool(closed), looks(h))
+        return Part(p, line, drawn, np.r_[0, np.cumsum(np.linalg.norm(way, axis=1))], corners, bool(closed), looks(h))
 
     @property
     def middle(self) -> np.ndarray:
@@ -69,8 +76,8 @@ class Part(NamedTuple):
         return float(np.ptp(self.line, axis=0).max())
 
     def _walk(self, start: int, back: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Its places from one of them on, all round if it is closed: how far each is along, where it is, and how far along the corners are."""
-        long, far, line = self.far[-1], self.far, self.line
+        """Its places from one of them on, all round if it is closed: how far each is along, where it is and as it is drawn, and how far along the corners are."""
+        long, far, line = self.far[-1], self.far, np.c_[self.line, self.drawn]
         if self.closed:
             k = np.r_[np.arange(start, len(line) - 1), np.arange(0, start + 1)]
             far, line = np.where(k < start, far[k] + long, far[k]) - far[start], line[k]
@@ -78,8 +85,9 @@ class Part(NamedTuple):
         turned = np.sort((self.far[self.corners] - self.far[start]) % long) if self.closed else np.array([0.0])
         return (long - far[::-1], line[::-1], np.sort((long - turned) % long)) if back else (far, line, turned)
 
-    def onto(self, other: "Part") -> np.ndarray:
-        """Where its points are when it has the other's outline: as far along between the same corners, the way round and from where on the two are nearest."""
+    def onto(self, other: "Part") -> tuple[np.ndarray, np.ndarray]:
+        """Where its points are when it has the other's outline, and where that is in the other's drawing: as far along between the same corners, the way round and
+        from where on the two are nearest."""
         area = lambda q: float(q[:, 0] @ np.roll(q[:, 1], -1) - q[:, 1] @ np.roll(q[:, 0], -1))  # noqa: E731
         if self.closed:
             backs = (area(self.line) * area(other.line) < 0,)
@@ -96,7 +104,7 @@ class Part(NamedTuple):
                 a, b = (np.r_[c, w[-1]] if by_corners else np.array([0, w[-1]]) for c, w in ((corners, far), (its_corners, its_far)))
                 at = np.interp(far, a, b)
                 to = np.stack([np.interp(at, its_far, its[:, k]) for k in (0, 1)], 1)
-                off = float((((to - to.mean(0)) - (line - line.mean(0))) ** 2).sum())
+                off = float((((to - to.mean(0)) - (line[:, :2] - line[:, :2].mean(0))) ** 2).sum())
                 if best is None or off < best[0]:
                     best = off, a, b, its_far, its
         _, a, b, its_far, its = best
@@ -107,7 +115,7 @@ class Part(NamedTuple):
             begin, ends = begin[:-1], np.where(ends[:len(on) - 1] < begin[:-1], self.far[-1], ends[:len(on) - 1])
         else:
             begin, ends = on[:-1], on[1:]
-        put = lambda s: np.stack([np.interp(np.interp(s, a, b), its_far, its[:, k]) for k in (0, 1)], 1)  # noqa: E731
+        put = lambda s: np.stack([np.interp(np.interp(s, a, b), its_far, v) for v in its.T], 1)  # noqa: E731
         p, q = put(begin), put(ends)
         u, v = put(begin + .32 * (ends - begin)), put(begin + .68 * (ends - begin))
         # The cubic that goes through these two as well.
@@ -115,7 +123,8 @@ class Part(NamedTuple):
         m = np.array([[3 * s * (1 - s) ** 2, 3 * s * s * (1 - s)], [3 * t * (1 - t) ** 2, 3 * t * t * (1 - t)]])
         left = np.stack([w - (1 - x) ** 3 * p - x ** 3 * q for w, x in ((u, s), (v, t))], 1)
         inner = np.einsum("ij,njd->nid", np.linalg.inv(m), left)
-        return np.r_[p[:1], np.concatenate([inner, q[:, None]], 1).reshape(-1, 2)][:len(self.points)]
+        out = np.r_[p[:1], np.concatenate([inner, q[:, None]], 1).reshape(-1, 4)][:len(self.points)]
+        return out[:, :2], out[:, 2:]
 
 
 def large(them: Sequence) -> int:

@@ -41,11 +41,11 @@ TEST(KeptPipelines, WhatWasLongestNotUsedGoesFirst) {
       if (fs::exists(files[std::size_t(i)])) out.insert(i);
     return out;
   };
-  let_go_of_old(dir.at, 1000);
+  EXPECT_EQ(let_go_of_old(dir.at, 1000), 0u);
   EXPECT_EQ(there().size(), 10u) << "no more than it may be";
-  let_go_of_old(dir.at, 800);
+  EXPECT_EQ(let_go_of_old(dir.at, 800), 4u);
   EXPECT_EQ(there(), (std::set<int>{0, 1, 2, 3, 4, 5}));
-  let_go_of_old(dir.at / "nowhere", 0);
+  EXPECT_EQ(let_go_of_old(dir.at / "nowhere", 0), 0u);
 }
 
 #ifndef __APPLE__

@@ -562,6 +562,21 @@ void csBack(uint i : SV_GroupIndex) { uint* p = g.p; %s = g.n; }
         gpu_compile(tmp_path, kernel % target)
 
 
+@pytest.mark.parametrize("target", ["*(p + int64_t(int(g.n)))", "p[16 * int64_t(int(g.n))]", "*(p + (4 + int64_t(int(g.n)) * 64))",
+                                    "*(p + (int64_t(int(g.n)) << 6))"])
+def test_a_step_by_a_signed_64_bit_value_is_refused(tmp_path, target):
+    # Whoever widens a signed number to step by it means it to go both ways.
+    kernel = """
+struct Push { uint* p; uint n; };
+[[vk::push_constant]] ConstantBuffer<Push> g;
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csEither() { uint* p = g.p; %s = g.n; }
+"""
+    with pytest.raises(shaderc.ShaderError, match=r"mod: csEither steps a pointer by a signed value.*uint64_t\(p\)"):
+        gpu_compile(tmp_path, kernel % target)
+
+
 def test_steps_forward_and_by_a_64_bit_address_are_kept(tmp_path):
     gpu_compile(tmp_path, """
 struct Push { uint* p; uint n; };
@@ -574,6 +589,9 @@ void csFine() {
     p[g.n] = g.n;
     p[g.n - 2u * (g.n - p[1])] = g.n;
     *(uint*)(uint64_t(p) - 16ull) = g.n;
+    *(uint*)(uint64_t(p) + uint64_t(int64_t(int(g.n)) * 256)) = g.n;
+    p[int(g.n)] = g.n;
+    p[uint64_t(g.n)] = g.n;
 }
 """)
 
