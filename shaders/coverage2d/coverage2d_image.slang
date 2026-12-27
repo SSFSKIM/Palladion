@@ -167,19 +167,32 @@ struct TwoStrokes {
     float3 first, second;
     float share;
 };
-uint imageFarthest(float3 each[16], float counts[16], float2 from) {
-    uint best = 0u;
-    float most = -1.0f;
-    [loop] for (uint k = 0u; k < 16u; ++k) {
-        const float2 d = each[k].xy - from;
-        const float far_ = (d.x * d.x + d.y * d.y) * counts[k];
-        if (far_ > most) {
-            most = far_;
-            best = k;
-        }
+// The 16 strokes under a pixel, read from the picture whenever they are asked for: kept as an array they stood in the group's shared
+// memory, 188 bytes a lane, and one group had a whole shader module to itself.
+struct Strokes {
+    uint* first;
+    uint row;
+    float4 a, b;
+    float3 at(uint k) {
+        const uint v = first[(k >> 2) * row + (k & 3u)];
+        return float3(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u)) * 0.0039215688593685627f;
     }
-    return best;
-}
+    float weight(uint k) { return a[k & 3u] * b[k >> 2]; }
+    float3 farthest(float2 from) {
+        float3 best = at(0u);
+        float most = -1.0f;
+        [loop] for (uint k = 0u; k < 16u; ++k) {
+            const float3 one = at(k);
+            const float2 d = one.xy - from;
+            const float far_ = (d.x * d.x + d.y * d.y) * min(weight(k) * 40.0f, 1.0f);
+            if (far_ > most) {
+                most = far_;
+                best = one;
+            }
+        }
+        return best;
+    }
+};
 TwoStrokes imageTwo(uint4* place, int2 pixel) {
     const uint4 finer = place[0], from = place[IMAGE_FROM / 4], end = place[IMAGE_END / 4], step = place[IMAGE_STEP / 4];
     const int4 turn = int4(place[IMAGE_TURN / 4]);
@@ -190,22 +203,16 @@ TwoStrokes imageTwo(uint4* place, int2 pixel) {
     const int64_t2 far_ = int64_t2(word64(end.xy), word64(end.zw));
     const int64_t x = clamp(imageWrapped(at.x, far_.x, IMAGE_WRAP_U(flags)), -half_, far_.x + half_) - half_;
     const int64_t y = clamp(imageWrapped(at.y, far_.y, IMAGE_WRAP_V(flags)), -half_, far_.y + half_) - half_;
-    const float4 a = imageWeights(partOf((uint(x) << (32u - bits)) >> 9), false, 1.0f, true), b = imageWeights(partOf((uint(y) << (32u - bits)) >> 9), false, 1.0f, true);
-    uint* copy = addressOf(finer.xy);
-    const uint word = uint(int(y >> bits) - 1 + IMAGE_BEFORE) * finer.z + uint(int(x >> bits) - 1 + IMAGE_BEFORE);
-    float3 each[16];
-    float counts[16];
+    Strokes strokes;
+    strokes.a = imageWeights(partOf((uint(x) << (32u - bits)) >> 9), false, 1.0f, true);
+    strokes.b = imageWeights(partOf((uint(y) << (32u - bits)) >> 9), false, 1.0f, true);
+    strokes.row = finer.z;
+    strokes.first = addressOf(finer.xy) + (uint(int(y >> bits) - 1 + IMAGE_BEFORE) * finer.z + uint(int(x >> bits) - 1 + IMAGE_BEFORE));
     float2 mean = float2(0.0f);
-    [loop] for (uint k = 0u; k < 16u; ++k) {
-        const uint v = copy[word + (k >> 2) * finer.z + (k & 3u)];
-        each[k] = float3(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u)) * 0.0039215688593685627f;
-        const float q = a[k & 3u] * b[k >> 2];
-        counts[k] = min(q * 40.0f, 1.0f);
-        mean = mean + q * each[k].xy;
-    }
+    [loop] for (uint k = 0u; k < 16u; ++k) mean = mean + strokes.weight(k) * strokes.at(k).xy;
     TwoStrokes o;
-    o.first = each[imageFarthest(each, counts, mean)];
-    o.second = each[imageFarthest(each, counts, o.first.xy)];
+    o.first = strokes.farthest(mean);
+    o.second = strokes.farthest(o.first.xy);
     const float2 d = o.first.xy - o.second.xy, to = mean - o.second.xy;
     o.share = clamp((to.x * d.x + to.y * d.y) * inverse((d.x * d.x + d.y * d.y) + asfloat(0x21800000u)), 0.0f, 1.0f);
     return o;
