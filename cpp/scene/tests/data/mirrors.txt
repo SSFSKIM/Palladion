@@ -157,7 +157,11 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # The cards' sheets and far lamps (a far one's Translation is waited for wherever it stands) and the insides' values, joined and read
 # together: presence.cpp takes the graph's own waits, varies.cpp and still.cpp have the lights' and lamps' through PictureWaits, which
 # holds each wait of the graph, and a surface's inner values through gradient_follows, since NodePrep::shader_values has them.
-read_graph	59835390a66ee939b5dd923183311e07
+# C2's figures with the 53rd (schema 86): the waits for a node's paints are one routine, takes_paints. A picture that shades a form waits
+# for what the forms in it cover and not for their lights, and has its own Content step for that; a caster waits for each blur of its
+# picture, for its own size, and for the marks of the sheet it stands in. All of them are waits of a Gradient or a Content step, which
+# PictureWaits carries to varies.cpp and still.cpp as it does the rest.
+read_graph	cb23e04dee0a7b30d096addf981bbab8
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
