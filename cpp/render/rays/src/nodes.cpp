@@ -523,7 +523,9 @@ AtRest at_rest(const gpu::Device* device, const Casters::Rest& rest, bool opaque
   AtRest out;
   for (const std::vector<Posed>& of : rest.sets) {
     AtRest::Set& set = out.sets.emplace_back(described(of, opaque), out.bytes, 0, out.scratch);
-    set.desc.refit = true;
+    // Built as each frame's own would be: on an L4 a refit of that takes half the time of one built for tracing, and rays go
+    // through either as fast (docs/doperpowers/ledgers/2026-12-27-c12-places-from-cells.md).
+    set.desc.fastBuild = set.desc.refit = true;
     const gpu::StructureSizes z = measured(device, set.desc);
     out.bytes += set.bytes = up(z.structure, 256), out.scratch += up(z.build, 256);
   }
