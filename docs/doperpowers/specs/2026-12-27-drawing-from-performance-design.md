@@ -26,3 +26,26 @@ Make drawing a way of directing what a moving form shows. The artist may depart 
 A drawing reads the actual pose, a control that changes the acting and the view making the picture. Edit each independently and together. Show what follows and what stays put. Check a different view of the same motion, including two views together when available; a drawing that follows only the primary camera doesn't pass for the current view. Check attachment under inherited motion, lighting and foreground crossings, nearby shutter times and a frame rendered on its own. Show how an author requests it, what is unsupported, and what an edit costs. Avoid an obligatory extra pass for scenes without this drawing.
 
 Judge rendered motion against strong controls on a character and a different procedural subject. Look for a change in what the film can express, not only for correct coordinates. Include a separate visual read. Verify the code on the branches that will actually meet. One focused architectural read once a shared design is settled; high whole-branch correctness review for the implementation. Record the evidence, surprises and remaining limits here or in linked ledgers.
+
+## Design
+
+Use two scales of the same idea. For a small set of named controls and places, let ordinary evaluated expressions drive an existing drawing, including a painted surface on a moving receiver. For many points, make the shape of the drawing itself from the posed surface and the projection; let existing readers draw it. A shader on one material alone cannot make a line leave the skin, and a bone frame cannot tell where a fold in the skin lies. Conversely a film that needs one number or an axis should not have to extract a mesh.
+
+### Cross-child contracts
+
+- **A. Same performance (S).** The author reads a named scalar drive of the figure or a weight of a named pose drawing as a live expression. It follows later action. The common blink includes automatic, spoken and gaze-driven closure when they contribute; it is not an individual lid's final deformation. A named part's frame is its evaluated affine transform, including inherited motion, not a box or a fitted approximation. Offsets transform as vectors, positions as points. No new rig solve. These values can go anywhere the SDK accepts expressions.
+- **B. Same picture (T, R).** A named directing camera is an input to the scene. The view making the picture is a different input, supplied at the reader. A painted surface has the ray to the eye and the light arriving at each hit. A maker that reads the projection must see the actual view. Time, overrides, nested motion and relevant view changes must reach readers and their keys. Keep view-independent work shareable. Frame-held values must be distinguished from step-varying values; never imply a frame-held attachment is exact in the shutter.
+- **C. Drawing as data (R).** For dense readings use the existing [data made from data](2026-12-25-data-from-data.md) family. Follow the original point numbering, not transient storage order. Keep small lengths accurate under large displacements by working in a local frame. Missing points, unsupported sources or readers and cycles must not silently become plausible drawings. No GPU to host trip for the points of a line. The record belongs on the shared format page, not in two specifications.
+
+### Children and tracking
+
+Approved baseline `c7a641abe9` (owner assigned engineering and coordination, 2026-12-27). All inherit Purpose and Design. Default direct review: high. No additional gate on any phase.
+
+| ID | Required | Grain | Base SHA | Edges | Purpose and evidence |
+|---|---|---|---|---|---|
+| S | yes | direct | — | unblocked | Sparse frames and controls (A). Test actual evaluated values in the package, with later acts, transformed parents, separate sides, a blink and a copy. Show them on a moving surface using the eye that sees it. |
+| T | yes | spike | — | uses S | Temporal registration and light (A, B). Compare fast movement during exposure with separately posed samples and inspect a foreground shadow on drawn receivers. If paint slips, identify the first disagreeing input and the smallest correction. |
+| R | yes | spec | — | external: agreed row record, shader compiler and graph bindings | Dense derived drawing (B, C). Establish a first vertical from a posed surface into ordered lines, with gaps and two eyes. Demonstrate that moving one camera changes its drawing, not its neighbour's, and that an edit to paint alone needn't pose the surface again. |
+| V | yes | spike | — | progresses alongside S, T and R | Author and compare new character and procedural shots (A–C) in motion, including material and drawing controls. Report the opportunity gained and what still limits it, independently of acceptance of the engine paths. |
+
+The acceptance above applies across these children: working inputs alone are not a successful picture. Review the integrated paths together on the head that will ship. Later generalization to other consumers and topology-changing producers follows evidence, not an up-front catalogue.
