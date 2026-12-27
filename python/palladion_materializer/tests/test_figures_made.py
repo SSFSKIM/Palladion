@@ -25,11 +25,11 @@ def form(body, **more):
     return {"extent": list(SIZE[body]), "exact": "z", "origin": "ground", "front": "-y", "card": body, "parts": [{"name": "it"}], "limits": {"triangles": 60000, "picture": 1024}, **more}
 
 
-def rig(body, seed=0, *, root=None, doubles=3, stray=True, spoil=None) -> bytes:
+def rig(body, seed=0, *, root=None, doubles=3, stray=True, spoil=None, of=None) -> bytes:
     """A stand-in as an automatic rigger would give it: bones without names in any order, some there twice, some that move nothing, another one at
     the root, weights on the wrong bone, no shapes and nothing that says it is a person."""
     rng = np.random.default_rng(seed)
-    b = standin_figures.standing(form(body))
+    b = of or standin_figures.standing(form(body))
     names = [n for n in b.bones if n not in ("leftEye", "rightEye")]
     parents = {n: b.bones[n][0] for n in names}
     at = {n: np.array(b.bones[n][1]) for n in names}
@@ -374,3 +374,92 @@ def test_a_card_as_large_as_its_figure():
     much = lambda c, k: float(c["own"]["sits"][k].rsplit(" ", 1)[1])  # noqa: E731
     assert much(twice, 0) == much(card, 0) and much(twice, 1) == pytest.approx(2 * much(card, 1), abs=1e-3)  # a turn stays, a way grows
     assert bodies.scaled(card, 1) == card and tomllib.loads(bodies.toml(card)) == json.loads(json.dumps(card))
+
+
+# -- wings ----------------------------------------------------------------------------------------------------
+WINGED = {"bird": ("1.8", "0.8", "0.95"), "four-legged": ("3", "1.4", "1")}
+
+
+def held_out(body, lifted=0.6, hangs=0.7):
+    """A stand-in with wings as a picture shows them: lifted, their blades hanging, and with no bone that only says how they lie."""
+    b = standin_figures.standing(form(body, extent=list(WINGED[body]), wings=2))
+    for sign, side in ((1.0, "left"), (-1.0, "right")):
+        root, (a, c) = np.array(b.bones[f"{side} wing 2"][1]), (sign * -lifted, -hangs)
+        about_y = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+        go = about_y @ np.array([[1, 0, 0], [0, np.cos(c), -np.sin(c)], [0, np.sin(c), np.cos(c)]])
+        for n in [n for n in b.bones if n.startswith(f"{side} wing")]:
+            b.bones[n] = b.bones[n][0], tuple(root + go @ (np.array(b.bones[n][1]) - root))
+        for s in b.skins.values():
+            for i, w in enumerate(s.weights):
+                if much := sum(v for n, v in w.items() if n.startswith(f"{side} wing")):
+                    p = np.array(s.points[i])
+                    s.points[i] = tuple(p + much * (root + go @ (p - root) - p))
+        b.bones[f"{side} wing 2"] = b.bones.pop(f"{side} wing 1")[0], tuple(root)
+    return b
+
+
+def posed(path, card, said):
+    """The points of a file by the lines of its card, as `palladion.figures` moves them."""
+    g = Glb.read(path)
+    at = places(path)
+    above = {g.doc["nodes"][c]["name"]: n["name"] for n in g.doc["nodes"] for c in n.get("children", ()) if n["name"] in at}
+    moves = {n: [np.zeros(3), np.ones(3), np.zeros(3)] for n in at}
+    for lines, much in [(card["always"], 1.0), *((card["own"][w], v) for w, v in said.items())]:
+        for line in lines:
+            bone, channel, by = line.rsplit(" ", 2)
+            what, axis = channel.lstrip("~").split(".")
+            for side in ("left", "right") if "*" in bone else ("",):
+                sign = -1 if side == "right" and channel[0] == "~" else 1
+                moves[bone.replace("*", side)][("turn", "scale", "move").index(what)]["xyz".index(axis)] += sign * float(by) * much
+
+    def whole(n):
+        (x, y, z), size, shift = moves[n]
+        turn = np.eye(3)
+        for k, a in ((2, z), (1, y), (0, x)):
+            i, j = (k + 1) % 3, (k + 2) % 3
+            r = np.eye(3)
+            r[i, i], r[i, j], r[j, i], r[j, j] = np.cos(a), -np.sin(a), np.sin(a), np.cos(a)
+            turn = turn @ r
+        m = np.eye(4)
+        m[:3, :3] = turn * size
+        m[:3, 3] = at[n] + shift - m[:3, :3] @ at[n]
+        return whole(above[n]) @ m if n in above else m
+
+    names = [g.doc["nodes"][j]["name"] for j in g.doc["skins"][0]["joints"]]
+    all_ = np.array([whole(n) for n in names])
+    out, held = [], []
+    for d in g.drawn():
+        a = d.primitive["attributes"]
+        p, j, w = g.table(a["POSITION"]) @ made.OURS.T, g.table(a["JOINTS_0"]).astype(int), g.table(a["WEIGHTS_0"])
+        out.append(np.einsum("nk,nkij,nj->ni", w, all_[j][:, :, :3, :3], p) + np.einsum("nk,nki->ni", w, all_[j][:, :, :3, 3]))
+        held.append((w * np.array([" wing " in n for n in names])[j]).sum(1))
+    return np.concatenate(out), np.concatenate(held)
+
+
+@pytest.mark.parametrize("body", WINGED)
+@pytest.mark.parametrize("seed, turned", [(0, 0), (1, -40)])
+def test_wings_that_were_drawn_half_open_lie_on_the_body_and_open_to_their_span(tmp_path, body, seed, turned):
+    b = held_out(body)
+    c, s = np.cos(np.radians(turned)), np.sin(np.radians(turned))
+    b.moved(lambda p: (c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]))
+    done = run(tmp_path, rig(body, seed, stray=False, of=b), body, extent=list(WINGED[body]), wings=2, parameters={"wings": 2, "faced": True, "level": "none", "turned": str(turned)})
+    path, card = tmp_path / "out" / done["main"], tomllib.loads((tmp_path / "out" / "card.toml").read_text())
+    at = places(path)
+    assert {f"{s} wing {k}" for s in ("left", "right") for k in range(1, 6)} <= set(at) and at["left wing 5"][0] > at["left wing 2"][0] > 0
+    span, _, high = map(float, WINGED[body])
+    points, wing = posed(path, card, {})
+    trunk = np.abs(points[wing < 0.1][:, 0]).max()
+    assert np.ptp(points[:, 2]) == pytest.approx(high, rel=0.03)  # it is as high as was said with its wings shut
+    assert np.abs(points[:, 0]).max() < 1.5 * trunk < 0.35 * span
+    points, wing = posed(path, card, {"wings open": 1})
+    assert np.ptp(points[:, 0]) > 0.8 * span and np.ptp(points[wing > 0.9][:, 2]) < 0.12 * span
+    up, down = (posed(path, card, {"wings open": 1, "flaps": v})[0][wing > 0.9][:, 2] for v in (1, -1))
+    assert up.max() > points[wing > 0.9][:, 2].max() + 0.1 * span and down.min() < points[wing > 0.9][:, 2].min() - 0.1 * span
+    assert set(card["goes"]["flies"]) == {"opens", "with", "beats", "pace"} and card["places"]["left wing's tip"][1] == pytest.approx(span / 2, rel=0.25)
+
+
+def test_wings_on_a_body_that_has_none_are_refused(tmp_path):
+    with pytest.raises(recipes.NotMade, match="wings on a body"):
+        run(tmp_path, rig("fish"), "fish", parameters={"wings": 2})
+    with pytest.raises(recipes.NotMade, match="no left wing"):
+        run(tmp_path, rig("bird"), "bird", parameters={"wings": 2})

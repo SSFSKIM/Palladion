@@ -213,8 +213,7 @@ class Figure:
         c, out = self.card, {}
         values = {**self.stands._says, **values}
         full = lambda v: np.broadcast_to(np.asarray(v, float), (n,))  # noqa: E731
-        for at, v in c.always.items():
-            out[at] = full(v)
+        add(out, c.always, full(1.0), n)
         get = lambda part, k: full(values.get((part, k), 0.0))  # noqa: E731
         add(out, c.breath, full(values.get(("face", ("number", "breath")), 0.0)), n)
         for (name, what), v in values.items():  # the rig's own controls, by their own names

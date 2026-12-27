@@ -44,7 +44,7 @@ def _triple(ck: Checker, value: Any, where: str, *, above: bool = False) -> list
 
 
 def check_form(ck: Checker, form: Any, where: str) -> dict:
-    ck.obj(form, where, required=("extent", "exact", "origin", "front", "parts", "limits"), optional=("card", "of"))
+    ck.obj(form, where, required=("extent", "exact", "origin", "front", "parts", "limits"), optional=("card", "of", "wings"))
     if "of" in form:  # what the whole of it is of, where a part doesn't say otherwise
         ck.string(form["of"], f"{where}.of")
     _triple(ck, form["extent"], f"{where}.extent", above=True)
@@ -77,6 +77,10 @@ def check_form(ck: Checker, form: Any, where: str) -> dict:
         ck.integer(form["limits"][k], f"{where}.limits.{k}", lo=1)
     if "card" in form:
         ck.segment(form["card"], f"{where}.card")
+    if "wings" in form:  # which a creature opens: the width of its extent is from tip to tip then
+        ck.integer(form["wings"], f"{where}.wings", lo=2)
+        if "card" not in form:
+            raise ck.fail(f"{where}.wings", "what has wings is a figure, whose kind of body `card` says")
     return form
 
 

@@ -21,13 +21,16 @@ from palladion_materializer.formats.files import dump_files
 
 from .test_assets import bound, home, scene  # noqa: F401  (fixtures)
 
-BODY = {"four-legged": dict(size=(.33, 1.4, 1.0)), "bird": dict(height=.95), "fish": dict(depth=1.0), "snake": dict(depth=1.2)}
+BODY = {"four-legged": dict(size=(.33, 1.4, 1.0)), "bird": dict(height=.95), "fish": dict(depth=1.0), "snake": dict(depth=1.2),
+        "bird with wings": dict(height=.95, wings=2), "four-legged with wings": dict(height=1.4, wings=2)}
 #: An act for each kind of body, in its own words and the common ones.
 ACTS = {
     "person": {0: {"gaze": (.5, -2, 1.5)}, 1: {"right hand": {"at": (-.2, -.45, 1.1), "hold": 1}, "mouth": {"smile": .5}}, 2: {"left hand": {"at": "chin", "with": "fingers"}, "face": "worried"}, 3: {"hips": {"at": (0, .3, .45)}}},
     "four-legged": {0: {"gaze": (.5, -2, .5)}, 1: {"left front paw": {"at": (.12, -.5, .3)}, "wag": 1, "ears back": 1}, 2: {"left front paw": {"at": "left front foothold"}, "sits": 1}, 3: {"sits": 0, "lies": 1, "neck": {"nod": .1}}},
     "bird": {0: {"gaze": (.5, -2, .5)}, 1: {"left foot": {"at": (.07, -.1, .2)}, "neck out": .5}, 2: {"left foot": {"at": "left foothold"}, "sits": 1, "tail up": 1}},
     "fish": {0: {"swims": 1}, .5: {"swims": 0, "swims on": 1}, 1: {"fins out": 1, "gaze": (.5, -2, .2)}},
+    "bird with wings": {0: {"wings open": 1}, 1: {"flaps": 1, "in flight": 1}, 2: {"flaps": -1, "wings bent": 1}, 3: {"wings open": 0, "flaps": 0, "sits": 1}},
+    "four-legged with wings": {0: {"wings open": 1}, 1: {"flaps": 1, "in flight": 1}, 2: {"flaps": -1, "wings bent": 1, "wag": 1}},
     "snake": {0: {"winds": 1}, 1: {"winds on": 1, "rears": .8}, 2: {"coils": 1, "winds": 0, "gaze": (.5, -2, .2)}},
 }
 
@@ -35,7 +38,7 @@ ACTS = {
 def asked(scene, body, name="it", **more):  # noqa: F811
     if body == "person":
         return scene.person(name, "somebody", **{"height": 1.68, **more})
-    return scene.creature(name, "an animal", body=body, **{**BODY[body], **more})
+    return scene.creature(name, "an animal", body=body.removesuffix(" with wings"), **{**BODY[body], **more})
 
 
 def made(home, scene, body, lacks=(), grown=1.0, still=()):  # noqa: F811
@@ -64,7 +67,8 @@ def made(home, scene, body, lacks=(), grown=1.0, still=()):  # noqa: F811
     if body == "person":
         blob = store.put_bytes(data)
     else:
-        text = bodies.toml(bodies.card(body, b.bones, b.spots)).encode()
+        kind = form["card"]
+        text = bodies.toml(bodies.card(kind, b.bones, b.spots, standin_figures.SHUT[kind] if "wings" in form else None)).encode()
         rows = [{"path": p, "role": r, "media_type": m, "blob": store.put_bytes(d), "size": len(d)}
                 for p, r, m, d in (("figure.glb", "model", "model/gltf-binary", data), ("card.toml", "card", "application/toml", text))]
         blob = store.put_bytes(dump_files(rows, "figure.glb"))

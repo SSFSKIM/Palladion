@@ -78,7 +78,27 @@ def _wave(names: Sequence[str], much: Sequence[float], behind: Sequence[float]) 
     return rows[0], rows[1]
 
 
-def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]]) -> dict[str, Any]:
+#: The bones of a wing: how it lies along the body, the upper arm, the forearm, and two for the fan at its wrist.
+WING = 5
+
+
+def _wings(bones: Bones, how: Mapping[str, float], neck: Sequence[str]) -> tuple[list[str], dict[str, list[str]]]:
+    """How it holds its wings when nothing is said, shut, and its words for them. ``how``, in radians and shares: how far its back falls to its tail
+    (``slope``), how a shut wing is rolled down onto the flank and turned in to the tail (``roll``, ``yaw``), what is left of its length along the arm and
+    across it (``squeeze``, ``short``), and by how much its fan is laid back (``sweep``)."""
+    row = lambda bone, what, much, both="": f"* wing {bone} {both}{what} {_short(much, 3)}"  # noqa: E731
+    shut = [("1", "turn.x", -how["slope"], ""), ("2", "turn.y", how["roll"], "~"), ("2", "turn.z", how["yaw"], "~"), ("2", "scale.x", how["squeeze"] - 1, ""),
+            ("2", "scale.y", how["short"] - 1, ""), ("4", "turn.z", how["sweep"] / 2, "~"), ("5", "turn.z", how["sweep"] / 2, "~")]
+    levels = max(how["slope"] - 0.10, 0.0)
+    over = [*neck, "head"]
+    own = {"wings open": [row(b, w, -v, f) for b, w, v, f in shut],
+           "flaps": [row(2, "turn.y", -0.62, "~"), row(3, "turn.y", -0.10, "~"), row(4, "turn.y", -0.06, "~")],
+           "wings bent": [row(3, "turn.y", 0.22, "~"), row(4, "turn.y", 0.20, "~"), row(5, "turn.y", 0.16, "~")],
+           "in flight": [f"hips turn.x {_short(levels, 3)}", row(1, "turn.x", -levels - 0.07), *(f"{b} turn.x {_short(-levels / len(over), 3)}" for b in over)]}
+    return [row(b, w, v, f) for b, w, v, f in shut], own
+
+
+def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: Mapping[str, float] | None = None) -> dict[str, Any]:
     """The card of a creature. ``spots``: places of its skin by name: ``left eye`` and ``right eye``, those of ``PLACES``, ``left ear's end``, and
     ``ground``, a point as high as what it stands on.
     A word that this kind of body has is there even where nothing of it shows, as of one without ears: an act that says it plays on."""
@@ -115,6 +135,16 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]]) -> dict[
     for name, limb in limbs.items():  # where each foot stands, to put it back
         places[name.rsplit(" ", 1)[0] + " foothold"] = put("", at(limb["bones"][-1]))
     own = out["own"] = {}
+    if wings:
+        out["always"], more = _wings(bones, wings, neck)
+        own |= more
+        span = 2 * max(abs(spots.get(f"{s} wing's tip", at(f"{s} wing 5"))[0] - at("hips")[0]) for s in _SIDES)
+        beat = max(_short(0.30 * span ** 0.8, 3), 0.11)  # a large one is slow about it
+        out["goes"] = {"flies": {"opens": "wings open", "with": "in flight", "pace": _short(3.4 * math.sqrt(span), 3),
+                                 "beats": {"flaps": {"seconds": beat}, "wings bent": {"seconds": beat, "after": 0.25, "much": 0.6}}}}
+        for s in _SIDES:
+            if f"{s} wing's tip" in spots:
+                places[f"{s} wing's tip"] = put(f"{s} wing 5", spots[f"{s} wing's tip"])
     ears = {s: row(bones, f"{s} ear") for s in _SIDES}
     if body == "four-legged":
         own |= {"ears back": ["* ear 1 turn.x -0.7"], "ears out": ["* ear 1 ~turn.y 0.8"]} if all(ears.values()) else {"ears back": [], "ears out": []}
@@ -251,4 +281,7 @@ def scaled(card: Mapping[str, Any], by: float) -> dict[str, Any]:
             out[table] = {n: [line(x) for x in rows] for n, rows in out[table].items()}
     if "breath" in out:
         out["breath"] = [line(x) for x in out["breath"]]
+    if flies := out.get("goes", {}).get("flies"):  # as fast as one of that size
+        slower = math.sqrt(by)
+        out["goes"] = {"flies": {**flies, "pace": _short(flies["pace"] * slower, 3), "beats": {w: {**b, "seconds": _short(b["seconds"] * slower, 3)} for w, b in flies["beats"].items()}}}
     return out
