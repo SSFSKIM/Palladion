@@ -1,0 +1,151 @@
+// A liquid on the card: the same bits in one go, stopped and gone on with, and whatever the memory held before; what is drawn of it is closed
+// and holds what was poured; and it stands still.
+#include <gtest/gtest.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+
+#include "palladion/gpu/testkit.h"
+#include "palladion/sim/run.h"
+#include "vessel.h"
+
+namespace palladion::sim {
+namespace {
+
+namespace fs = std::filesystem;
+using namespace testing;
+constexpr std::uint32_t kSteps = 12;
+
+struct Folder {
+  static inline int count = 0;
+  fs::path at = fs::temp_directory_path() / ("pld-liquid-" + std::to_string(::getpid()) + "-" + std::to_string(count++));
+  Folder() { fs::remove_all(at), fs::create_directories(at); }
+  ~Folder() { fs::remove_all(at); }
+};
+/// Half a litre in a cup that is turned by `tip` within half a second, over a floor.
+std::unique_ptr<Plan> plan_of(double tip, std::uint32_t steps = kSteps) {
+  Liquid l;
+  l.cell = .01, l.steps = steps;
+  l.shapes = {cup(.05, .1, .003), {}}, l.bodies = {0, 1};
+  l.shapes[1].kind = GasShape::Kind::Box, l.shapes[1].size = {5, 5, .1f};
+  l.fills = {{.shape = -1, .from = {0, 0, .23f}, .litres = .5}};
+  const auto way = [tip](double t) { return tipped(tip * std::clamp(2 * t, 0., 1.), 0, 0, .2); };
+  return liquid_plan(l, [way](std::uint32_t n) {
+    LiquidGiven g;
+    GasPose p;
+    p.at0 = way((n - 1) / 24.), p.at1 = way(n / 24.);
+    for (std::size_t i = 0; i < 12; ++i) p.rate0[i] = p.rate1[i] = (p.at1[i] - p.at0[i]) * 24;
+    g.poses = {p, {}};
+    g.poses[1].at0 = g.poses[1].at1 = tipped(0, 0, 0, -.1);
+    return g;
+  });
+}
+std::vector<LiquidMesh> drawn(const fs::path& at, const Plan& plan, std::vector<Digest>& digests) {
+  const Names names(plan);
+  const List list(at, plan.start());
+  std::vector<LiquidMesh> out;
+  digests.clear();
+  for (const ir::Hash& n : names.names)
+    if (const Entry* e = list.find(n)) {
+      digests.push_back(e->samples.at(0).digest);
+      Block b;
+      b.bytes = *Store{at}.get(digests.back(), fs::file_size(Store{at}.path(digests.back())));
+      out.push_back(liquid_mesh(b));
+    }
+  return out;
+}
+Progress go(const fs::path& at, const Plan& plan, gpu::Device& d, const Stop& stop = {}) {
+  const Names names(plan);
+  List list(at, plan.start());
+  return Runner(plan, names, {at}, "test").run(list, &d, stop);
+}
+/// Whether each side of a face is met by one that goes the other way, and how many litres it holds.
+double held(const LiquidMesh& m) {
+  std::map<std::pair<std::uint32_t, std::uint32_t>, int> sides;
+  double v = 0;
+  for (const auto& f : m.faces) {
+    for (std::size_t i = 0; i < 3; ++i) {
+      const std::uint32_t a = f[i], b = f[(i + 1) % 3];
+      EXPECT_LT(a, m.points.size());
+      if (a >= m.points.size() || b >= m.points.size()) return 0;
+      sides[{std::min(a, b), std::max(a, b)}] += a < b ? 1 : -1;
+    }
+    const auto &a = m.points[f[0]].x, &b = m.points[f[1]].x, &c = m.points[f[2]].x;
+    v += (double(a[0]) * (double(b[1]) * c[2] - double(b[2]) * c[1]) + double(a[1]) * (double(b[2]) * c[0] - double(b[0]) * c[2]) + double(a[2]) * (double(b[0]) * c[1] - double(b[1]) * c[0])) / 6;
+  }
+  EXPECT_EQ(std::count_if(sides.begin(), sides.end(), [](const auto& s) { return s.second != 0; }), 0);
+  for (const auto& p : m.points) {
+    const double n = std::hypot(p.n[0], p.n[1], p.n[2]);
+    EXPECT_NEAR(n, 1, 1e-3);
+    if (std::abs(n - 1) > 1e-3) break;
+  }
+  return v * 1e3;
+}
+
+TEST(Liquid, WhatIsSpiltIsTheSameInOneGoStoppedAndGoneOnWith) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const Folder whole, parts;
+  const auto plan = plan_of(1.9);
+  EXPECT_TRUE(go(whole.at, *plan, *d).whole);
+  EXPECT_EQ(d->errorCount(), 0u) << gpu::testkit::options().adapter;
+  std::uint32_t turns = 0;
+  for (Progress q; !q.whole && turns < 60; ++turns) {
+    int asked = 0;
+    q = go(parts.at, *plan, *d, [&] { return ++asked > 3; });
+    EXPECT_EQ(q.differed, 0u);
+  }
+  EXPECT_GT(turns, 2u);
+  std::vector<Digest> a, b;
+  const auto meshes = drawn(whole.at, *plan, a);
+  drawn(parts.at, *plan, b);
+  EXPECT_EQ(a, b);
+  ASSERT_EQ(a.size(), kSteps + 1u);
+  for (const LiquidMesh& m : meshes) EXPECT_NEAR(held(m), .5, .06);
+  // Some of it falls, and none of it is below the floor.
+  float low = 1, fast = 0;
+  for (const auto& p : meshes.back().points) low = std::min(low, p.x[2]), fast = std::max(fast, -p.v[2]);
+  EXPECT_LT(low, .15);
+  EXPECT_GT(low, -.01);
+  EXPECT_GT(fast, .5);
+}
+
+TEST(Liquid, ItStandsStillAndLevel) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const Folder f;
+  const auto plan = plan_of(0, 8);
+  go(f.at, *plan, *d);
+  std::vector<Digest> digests;
+  const LiquidMesh m = drawn(f.at, *plan, digests).back();
+  EXPECT_NEAR(held(m), .5, .015);
+  double lo = 1e9, hi = -1e9, fast = 0;
+  for (const auto& p : m.points) {
+    fast = std::max(fast, double(std::hypot(p.v[0], p.v[1], p.v[2])));
+    if (p.n[2] > .7) lo = std::min(lo, double(p.x[2])), hi = std::max(hi, double(p.x[2]));
+  }
+  EXPECT_NEAR(lo, .2 + .5e-3 / (M_PI * .05 * .05), 1e-3);
+  EXPECT_LT(hi - lo, 1e-4);
+  EXPECT_LT(fast, 5e-3);
+}
+
+TEST(Liquid, NothingHangsOnWhatTheMemoryHeld) {
+  std::vector<Digest> digests[2];
+  int i = 0;
+  const auto plan = plan_of(1.9, 6);
+  for (const std::uint32_t pattern : {0x7FC0DEADu, 0x3F9A1234u}) {
+    const Folder f;
+    gpu::DeviceOptions o = gpu::testkit::options();
+    o.poison = true, o.poisonPattern = pattern;
+    PLD_GPU_OPEN(d, o);
+    go(f.at, *plan, *d);
+    EXPECT_EQ(d->errorCount(), 0u);
+    drawn(f.at, *plan, digests[i++]);
+  }
+  EXPECT_EQ(digests[0], digests[1]);
+}
+
+}  // namespace
+}  // namespace palladion::sim

@@ -132,7 +132,7 @@ void picture(const std::string& name, const Grid& g, const std::vector<Cup>& cup
 int main(int argc, char** argv) try {
   if (argc < 5) return std::fprintf(stderr, "pld_sim_liquid SCENE CELL SECONDS DIR [key=value ...]\n"), 2;
   const std::string scene = argv[1], dir = argv[4];
-  std::map<std::string, double> o{{"tip", 20}, {"tipping", 1}, {"back", 1}, {"litres", 1}, {"wall", .003}, {"tension", 0}, {"each", 4}, {"W", 480}, {"block", .25}, {"slow", 1}};
+  std::map<std::string, double> o{{"tip", 20}, {"tipping", 1}, {"back", 1}, {"litres", 1}, {"wall", .003}, {"tension", 0}, {"each", 4}, {"W", 480}, {"block", .25}, {"slow", 1}, {"mesh", 0}};
   if (scene == "jug") o["tip"] = 105, o["tipping"] = 3;
   for (int i = 5; i < argc; ++i) {
     const std::string a = argv[i];
@@ -199,6 +199,15 @@ int main(int argc, char** argv) try {
     solver->step(plan->given(k), {});
     const double took = std::chrono::duration<double>(Clock::now() - a).count();
     stepped += took;
+    if (o["mesh"] > 0 && k % std::uint32_t(o["mesh"]) == 0) {
+      const auto b = Clock::now();
+      const sim::Block m = std::move(solver->samples().at(0));
+      const sim::LiquidMesh got = sim::liquid_mesh(m);
+      std::printf("mesh %05u: %zu points, %zu faces, %.0f ms\n", k, got.points.size(), got.faces.size(), std::chrono::duration<double>(Clock::now() - b).count() * 1e3);
+      char name[32];
+      std::snprintf(name, sizeof name, "/%05u.mesh", k);
+      std::ofstream(dir + name, std::ios::binary).write(reinterpret_cast<const char*>(m.bytes.data()), std::streamsize(m.bytes.size()));
+    }
     const bool shown = o["each"] > 0 && k % std::uint32_t(o["each"]) == 0;
     if (!shown && k > 2 && k % 6 != 0) continue;
     const sim::LiquidSeen s = dynamic_cast<sim::LiquidState&>(*solver).seen();

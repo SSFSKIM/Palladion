@@ -19,6 +19,8 @@ struct Brick { int at[3]; uint near, up, nb[27]; };           // near: a bit for
 struct Particle { V3 x; float free; V3 v; float c[9]; };      // free: 1 where it flies by itself, out of the surface that is kept; c: how its speed changes, a row for each component
 struct Said { int full, parts, rim; uint tied[3], none[2]; };  // of a brick: how much is in it by the surface, 1/4096 cells, and by its particles, 1/256 of one; places at the surface; the slots below it along each axis, where they hang together with it
 
+struct Point { V3 x, n, v; };
+
 struct Scene {
     // The state, in two halves: what was before the last move, and what is.
     Particle* p0; Particle* p1;
@@ -50,6 +52,7 @@ struct Scene {
     Said* said;
     float* give;                     // of each brick how far its surface is to go outwards
     uint* shut;                      // and whether it belongs to a pool that has no surface
+    Point* point; uint* face;        // what is drawn: its points, and three numbers a face
     // What each step is given.
     Pose* poses;
     // What never changes.
@@ -155,17 +158,17 @@ float3 outside(uint mask, uint when, float3 x) {
     return d < least ? x + wayOut(mask, when, x) * (least - d) : x;
 }
 
-// ---- Grids: 0, 1, 2 the faces across x, y, z; 3 the surface's places; 4 the cells -------------------------------------------
+// ---- Grids: 0, 1, 2 the faces across x, y, z; 3 the surface's places; 4 the cells; 5 the surface's places once more, for `work` -------------------------------------------
 // Of `links`: bits 0 to 2, that no wall is between this place and the next along x, y, z; 3, that it lies in a wall and stands outside of it;
 // 4, that there is nothing but wall; 5, that a wall is near.
 static const uint IN_WALL = 8, ALL_WALL = 16, NEAR = 32;
-float sizeOf(uint g) { return g == 3 ? .5 * G.h : G.h; }
+float sizeOf(uint g) { return g == 3 || g == 5 ? .5 * G.h : G.h; }
 float3 shiftOf(uint g) { return float3(g == 0 ? 0 : .5, g == 1 ? 0 : .5, g == 2 ? 0 : .5); }
 float3 placeOf(uint g, int3 n) { return (float3(n) + shiftOf(g)) * sizeOf(g); }
 /// Of a place of a grid, known by its number along each axis, where it lies in memory.
-uint indexOf(uint g, uint slot, int3 n) { return g < 3 ? slot * 192 + 64 * g + in4(n) : g == 3 ? slot * 512 + in8(n) : slot * 64 + in4(n); }
-uint linksOf(uint o, uint g, uint i) { return g < 3 ? G.faces[i] : g == 3 ? fars(o)[i] : G.cells[i]; }
-float valueOf(uint o, uint g, uint i) { return g < 3 ? G.u0[i] : g == 3 ? phi(o)[i] : G.own[i]; }
+uint indexOf(uint g, uint slot, int3 n) { return g < 3 ? slot * 192 + 64 * g + in4(n) : g == 3 || g == 5 ? slot * 512 + in8(n) : slot * 64 + in4(n); }
+uint linksOf(uint o, uint g, uint i) { return g < 3 ? G.faces[i] : g == 3 || g == 5 ? fars(o)[i] : G.cells[i]; }
+float valueOf(uint o, uint g, uint i) { return g < 3 ? G.u0[i] : g == 3 ? phi(o)[i] : g == 5 ? G.work[i] : G.own[i]; }
 
 /// The eight places round x: which are there and no wall parts from it, with their values and shares.
 struct Eight { float w[8], v[8]; int3 n0; float3 f; uint seen; };
@@ -174,7 +177,7 @@ Eight about(uint o, uint g, float3 x, uint mask, uint when) {
     const float s = sizeOf(g);
     const float3 q = x / s - shiftOf(g);
     e.n0 = int3(floor(q)), e.f = q - floor(q), e.seen = 0;
-    const int by = g == 3 ? 3 : 2;
+    const int by = g == 3 || g == 5 ? 3 : 2;
     const int3 b0 = e.n0 >> by;
     uint how[8];
     uint last = NONE;
@@ -183,7 +186,7 @@ Eight about(uint o, uint g, float3 x, uint mask, uint when) {
     for (int i = 0; i < 8; i++) {
         const int3 n = e.n0 + corner(i), b = n >> by;
         if (any(b != lastAt)) last = slotAt(o, 0, b), lastAt = b;
-        e.w[i] = share(corner(i), e.f), e.v[i] = g == 3 ? 3 * G.h : 0, how[i] = 0;
+        e.w[i] = share(corner(i), e.f), e.v[i] = g == 3 || g == 5 ? 3 * G.h : 0, how[i] = 0;
         if (last >= slots(o)) continue;
         const uint k = indexOf(g, last, n);
         how[i] = linksOf(o, g, k), e.v[i] = valueOf(o, g, k);

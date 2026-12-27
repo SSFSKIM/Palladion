@@ -100,6 +100,7 @@ struct Kernels {
   Pipe to_faces, faces, own, rows, project, spread, along, move, apart;                              // flow
   Pipe coarse, smooth, down, up, bottom, vectors, all;                                               // solve
   Pipe carry, free, mend, take, said, give, into, distance;                                          // skin
+  Pipe lone, shape, count, points, sides, drops;                                                     // mesh
 };
 Kernels kernels_on(gpu::Device& d) {
   const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
@@ -118,14 +119,17 @@ Kernels kernels_on(gpu::Device& d) {
   k.vectors = make(liquid_solve(), "lqVectors"), k.all = make(liquid_solve(), "lqAll");
   k.carry = make(liquid_skin(), "lqCarry"), k.free = make(liquid_skin(), "lqFree"), k.mend = make(liquid_skin(), "lqMend"), k.take = make(liquid_skin(), "lqTake"), k.said = make(liquid_skin(), "lqSaid");
   k.give = make(liquid_skin(), "lqGive"), k.into = make(liquid_skin(), "lqInto"), k.distance = make(liquid_skin(), "lqDistance");
+  k.lone = make(liquid_mesh(), "lqLone"), k.shape = make(liquid_mesh(), "lqShape"), k.count = make(liquid_mesh(), "lqCount"), k.points = make(liquid_mesh(), "lqPoints");
+  k.sides = make(liquid_mesh(), "lqSides"), k.drops = make(liquid_mesh(), "lqDrops");
   return k;
 }
 
 // The record's first pointers, in its order, and how large what they point at is.
 enum Array : std::uint32_t { P0, P1, Phi0, Phi1, Bricks0, Bricks1, Table0, Table1, Far0, Far1, U0, U1, Known0, Known1, Pushes, Mass, Faces, Cells, Open, Wall, Solid, Own, D, A0, A1, A2, Z, R, X, S, Q, Work,
-                             First, Tally, Key, Sums, Tops, Dots, Num, Count, SaidOf, Give, Shut, Poses, kArrays };
+                             First, Tally, Key, Sums, Tops, Dots, Num, Count, SaidOf, Give, Shut, Points, Sides, Poses, kArrays };
 struct Room {
   std::uint32_t particles = 0, flows = 0, pool = 0, table = 0;  // the first level's slots; those of all; places of all levels
+  std::uint32_t points = 1000, sides = 1000;                    // of what is drawn; sides by twos
 };
 std::uint64_t words_of(std::uint32_t a, const Room& r) {
   const std::uint64_t f = r.flows, p = r.pool, n = r.particles, t = r.table;
@@ -146,6 +150,8 @@ std::uint64_t words_of(std::uint32_t a, const Room& r) {
     case Count: return 32;
     case SaidOf: return f * 8;
     case Give: case Shut: return f;
+    case Points: return std::uint64_t(r.points) * 9;
+    case Sides: return std::uint64_t(r.sides) * 6;
     default: return std::uint64_t(kMostParts + 1) * 32 * sizeof(gas::Pose) / 4;
   }
 }
@@ -174,21 +180,20 @@ std::span<const std::uint8_t> raw(const std::vector<T>& v) { return {reinterpret
 
 class LiquidSolver final : public Solver, public LiquidState {
  public:
-  LiquidSolver(const Fixed& f, gpu::Device& d) : f_(f), d_(d), k_(kernels_on(d)), constant_(resident(d, f.constant, "a liquid's shapes")) {}
+  LiquidSolver(const Fixed& f, gpu::Device& d, LiquidGiven first) : f_(f), first_(std::move(first)), d_(d), k_(kernels_on(d)), constant_(resident(d, f.constant, "a liquid's shapes")) {}
   ~LiquidSolver() override {
     card_.reset();
     constant_->retire();
   }
 
-  void begin() override { ready_ = begun_ = false, half_ = turn_ = 0, n_ = 0, fastest_ = bias_ = 0; }
+  void begin() override { given_ = {}, ready_ = begun_ = false, half_ = turn_ = 0, n_ = 0, fastest_ = bias_ = 0; }
 
   bool step(std::span<const std::uint8_t> bytes, const Stop&) override {
     given_ = given_of(bytes);
     if (given_.poses.size() != f_.l.shapes.size()) throw std::runtime_error("a liquid's step was given not a pose for each shape");
     measures_ = {}, measures_.shortest = 1e9;
     const double T = f_.l.step;
-    if (!begun_) start();
-    if (!ready_) again();
+    stand();
     double t = 0, most = 0;
     while (t < T * (1 - 1e-9)) {
       const double left = T - t, wall = fastest_wall(t);
@@ -208,12 +213,46 @@ class LiquidSolver final : public Solver, public LiquidState {
   }
 
   std::vector<Block> samples() override {
+    stand();
+    const std::uint32_t f = lay_.flows;
+    use();
+    drawn();
+    run(k_.shape, {}, f);
+    run(k_.count, {}, f);
+    std::vector<std::array<std::uint32_t, 4>> of(f);
+    back(Known0, 0, std::uint64_t(f) * 16, reinterpret_cast<std::uint8_t*>(of.data()));
+    std::uint32_t points = 0, sides = 0, drops = 0;
+    for (auto& b : of) points += std::exchange(b[0], points), sides += std::exchange(b[1], sides), drops += std::exchange(b[2], drops);
+    // A drop is a ball of 18 points and 32 faces.
+    const std::uint32_t all = points + 18 * drops, twos = sides + 16 * drops;
+    if (all > room_.points || twos > room_.sides) {
+      Room r = room_;
+      r.points = std::max(r.points, all * 5 / 4), r.sides = std::max(r.sides, twos * 5 / 4);
+      grow(r);
+    }
+    send(Known0, 0, raw(of));
+    run(k_.points, {}, f);
+    run(k_.sides, {}, f);
+    if (drops) run(k_.drops, {.a = points, .b = 2 * sides}, f);
     Block b;
-    b.bytes = {0};
-    return {std::move(b)};
+    const std::uint64_t head[2] = {all, std::uint64_t(twos) * 2}, dots = std::uint64_t(all) * sizeof(Point);
+    b.bytes.resize(16 + dots + std::uint64_t(twos) * 24);
+    std::memcpy(b.bytes.data(), head, 16);
+    back(Points, 0, dots, b.bytes.data() + 16);
+    back(Sides, 0, std::uint64_t(twos) * 24, b.bytes.data() + 16 + dots);
+    if (all) b.low = {1e30f, 1e30f, 1e30f}, b.high = {-1e30f, -1e30f, -1e30f};
+    for (std::uint64_t i = 0; i < all; ++i) {
+      Point p;
+      std::memcpy(&p, b.bytes.data() + 16 + i * sizeof(Point), sizeof p);
+      for (std::size_t a = 0; a < 3; ++a) b.low[a] = std::min(b.low[a], p.x[a]), b.high[a] = std::max(b.high[a], p.x[a]), b.fastest[a] = std::max(b.fastest[a], std::abs(p.v[a]));
+    }
+    std::vector<Block> out;
+    out.push_back(std::move(b));
+    return out;
   }
 
   Bytes keep() override {
+    stand();
     Kept head{};
     std::memcpy(head.magic, kMagic, sizeof kMagic);
     const std::uint32_t flows = lay_.flows;
@@ -245,7 +284,7 @@ class LiquidSolver final : public Solver, public LiquidState {
       if (i >= marks.size()) throw std::runtime_error("no state of this liquid");
       marks[i] = 1;
     }
-    make_room({n_, std::max(head.flows * 5 / 4, 2048u), std::max(head.flows * 3 / 2, 3072u), lay_.table() * 5 / 4});
+    make_room({n_, std::max(head.flows * 5 / 4, 2048u), std::max(head.flows * 3 / 2, 3072u), lay_.table() * 5 / 4, room_.points, room_.sides});
     send(P0, 0, {at, std::uint64_t(n_) * 64});
     send(Table0, 0, raw(marks));
     use();
@@ -256,9 +295,10 @@ class LiquidSolver final : public Solver, public LiquidState {
 
   LiquidSeen seen() override {
     LiquidSeen o;
+    stand();
     const std::uint32_t f = lay_.flows;
     use();
-    run(k_.mend, {.b = 1}, f);
+    drawn();
     std::vector<Brick> bricks(f);
     back(Bricks0 + half_, 0, std::uint64_t(f) * sizeof(Brick), reinterpret_cast<std::uint8_t*>(bricks.data()));
     for (const Brick& b : bricks) o.bricks.push_back({b.at[0], b.at[1], b.at[2]});
@@ -272,6 +312,17 @@ class LiquidSolver final : public Solver, public LiquidState {
   }
 
  private:
+  // So that there is a state on the card: as it begins, or as it was kept.
+  void stand() {
+    if (given_.poses.empty()) given_ = first_;
+    if (!begun_) start();
+    if (!ready_) again();
+  }
+  // The surface as it is drawn, into `work`.
+  void drawn() {
+    run(k_.lone, {}, by64(n_));
+    run(k_.mend, {.b = 1}, lay_.flows);
+  }
   double h() const { return f_.l.cell; }
   double sheet() const { return .3 * h(); }
 
@@ -447,7 +498,11 @@ class LiquidSolver final : public Solver, public LiquidState {
   template <class F>
   void slots(F mark) {
     for (;;) {
-      if (lay_.table() > room_.table) grow({room_.particles, room_.flows, room_.pool, lay_.table() * 3 / 2});
+      if (lay_.table() > room_.table) {
+        Room r = room_;
+        r.table = lay_.table() * 3 / 2;
+        grow(r);
+      }
       use();
       mark();
       const auto places = [&](std::uint32_t l) { return lay_.level[l + 1] - lay_.level[l]; };
@@ -463,7 +518,9 @@ class LiquidSolver final : public Solver, public LiquidState {
       lay_.flows = lay_.start[1];
       const std::uint32_t all = lay_.start[lay_.levels];
       if (lay_.flows <= room_.flows && all <= room_.pool) break;
-      grow({room_.particles, std::max(room_.flows, lay_.flows * 3 / 2), std::max(room_.pool, all * 3 / 2), room_.table});
+      Room r = room_;
+      r.flows = std::max(r.flows, lay_.flows * 3 / 2), r.pool = std::max(r.pool, all * 3 / 2);
+      grow(r);
     }
     use();
     for (std::uint32_t l = 0; l < lay_.levels; ++l) run(k_.beside, {.a = l, .b = parts_}, by64(lay_.start[l + 1] - lay_.start[l]));
@@ -665,7 +722,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     }
     lay_ = about(low_, high_, 2 * kCfl), was_ = {};
     const std::uint32_t flows = std::max(n_ / 512 * 4, 2048u);
-    make_room({n_, flows, flows * 3 / 2, lay_.table() * 3 / 2});
+    make_room({n_, flows, flows * 3 / 2, lay_.table() * 3 / 2, room_.points, room_.sides});
     send(P0, 0, raw(p));
     parts_ = 0;
     slots([&] { mark(); });
@@ -692,6 +749,7 @@ class LiquidSolver final : public Solver, public LiquidState {
   static constexpr std::size_t kScenes = 8, kStride = (sizeof(Scene) + 255) / 256 * 256;
 
   const Fixed& f_;
+  const LiquidGiven first_;  // step 1's, in which is where things stand as it begins
   gpu::Device& d_;
   const Kernels k_;
   std::shared_ptr<gpu::ResidentRange> constant_;
@@ -729,7 +787,7 @@ class LiquidPlan final : public Plan {
     const auto add = [&](const void* p, std::size_t n) { all.insert(all.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };
     const std::string_view text = kLiquidText;
     add(text.data(), text.size());
-    for (const auto& m : {shaders::liquid_bricks(), shaders::liquid_flow(), shaders::liquid_solve(), shaders::liquid_skin()}) {
+    for (const auto& m : {shaders::liquid_bricks(), shaders::liquid_flow(), shaders::liquid_solve(), shaders::liquid_skin(), shaders::liquid_mesh()}) {
       const ir::Hash spirv = ir::blake3(m->spirv), msl = ir::blake3({reinterpret_cast<const std::uint8_t*>(m->msl.data()), m->msl.size()});
       add(spirv.bytes.data(), 32), add(msl.bytes.data(), 32);
     }
@@ -738,12 +796,14 @@ class LiquidPlan final : public Plan {
     for (const LiquidFill& f : l.fills)
       for (const double v : {double(f.shape), double(f.from[0]), double(f.from[1]), double(f.from[2]), f.litres, f.level}) add(&v, sizeof v);
     add(f_.constant.data(), f_.constant.size());
+    const Bytes first = bytes_of(given_(1));
+    add(first.data(), first.size());
     return ir::blake3(all);
   }
   Bytes given(std::uint32_t n) const override { return bytes_of(given_(n)); }
   std::unique_ptr<Solver> solver(gpu::Device* card) const override {
     if (!card) throw std::runtime_error("a liquid is worked out on a card, and there is none");
-    return std::make_unique<LiquidSolver>(f_, *card);
+    return std::make_unique<LiquidSolver>(f_, *card, given_(1));
   }
 
  private:
@@ -752,6 +812,18 @@ class LiquidPlan final : public Plan {
 };
 
 }  // namespace
+
+LiquidMesh liquid_mesh(const Block& block) {
+  LiquidMesh m;
+  std::uint64_t head[2];
+  if (block.bytes.size() < 16) throw std::runtime_error("no mesh of a liquid");
+  std::memcpy(head, block.bytes.data(), 16);
+  if (block.bytes.size() != 16 + head[0] * sizeof(LiquidPoint) + head[1] * 12) throw std::runtime_error("no mesh of a liquid");
+  m.points.resize(head[0]), m.faces.resize(head[1]);
+  if (head[0]) std::memcpy(m.points.data(), block.bytes.data() + 16, head[0] * sizeof(LiquidPoint));
+  if (head[1]) std::memcpy(m.faces.data(), block.bytes.data() + 16 + head[0] * sizeof(LiquidPoint), head[1] * 12);
+  return m;
+}
 
 std::unique_ptr<Plan> liquid_plan(Liquid liquid, std::function<LiquidGiven(std::uint32_t)> given) { return std::make_unique<LiquidPlan>(std::move(liquid), std::move(given)); }
 

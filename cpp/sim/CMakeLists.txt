@@ -37,11 +37,12 @@ pld_test(pld_sim_cloth_gpu_test SOURCES tests/cloth_gpu_test.cpp DEPS pld_sim pl
 pld_test(pld_sim_cloth_test SOURCES tests/cloth_test.cpp DEPS pld_sim)
 pld_test(pld_sim_gas_test SOURCES tests/gas_test.cpp DEPS pld_sim)
 pld_test(pld_sim_gas_gpu_test SOURCES tests/gas_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
+pld_test(pld_sim_liquid_gpu_test SOURCES tests/liquid_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 pld_test(pld_sim_stiff_test SOURCES tests/stiff_test.cpp DEPS pld_sim)
 pld_test(pld_sim_stiff_gpu_test SOURCES tests/stiff_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 pld_test(pld_sim_together_gpu_test SOURCES tests/together_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_sim_cloth_gpu_test pld_sim_gas_gpu_test pld_sim_stiff_gpu_test pld_sim_together_gpu_test PROPERTIES ENVIRONMENT
+  set_tests_properties(pld_sim_cloth_gpu_test pld_sim_gas_gpu_test pld_sim_liquid_gpu_test pld_sim_stiff_gpu_test pld_sim_together_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 # A cloth from a file of numbers, for measuring and for looking at it beside the study's (docs/doperpowers/ledgers/2026-12-25-cloth-study).
@@ -50,9 +51,9 @@ target_link_libraries(pld_sim_cloth PRIVATE pld_sim)
 # A smoke by a scene's name, for the same (docs/doperpowers/ledgers/2026-12-26-smoke-study).
 add_executable(pld_sim_gas EXCLUDE_FROM_ALL tools/pld_sim_gas.cpp)
 target_link_libraries(pld_sim_gas PRIVATE pld_sim)
-# Stiff bodies from a file that the study's program writes, for looking at them beside its own (docs/doperpowers/ledgers/2026-12-27-stiff-study).
+# A liquid by a scene's name (docs/doperpowers/ledgers/2026-12-27-liquid-study.md).
 add_executable(pld_sim_liquid EXCLUDE_FROM_ALL tools/pld_sim_liquid.cpp)
 target_link_libraries(pld_sim_liquid PRIVATE pld_sim)
-
+# Stiff bodies from a file that the study's program writes, for looking at them beside its own (docs/doperpowers/ledgers/2026-12-27-stiff-study).
 add_executable(pld_sim_stiff EXCLUDE_FROM_ALL tools/pld_sim_stiff.cpp)
 target_link_libraries(pld_sim_stiff PRIVATE pld_sim)

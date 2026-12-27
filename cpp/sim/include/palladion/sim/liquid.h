@@ -37,6 +37,17 @@ struct LiquidGiven {
   std::vector<GasPose> poses;   // of each shape
 };
 
+/// What is drawn of it at a moment: a closed mesh, whose block is so many points and faces as two numbers of 64 bits, then of each point its place,
+/// its normal and its speed, three floats each, and of each face its three points.
+struct LiquidPoint {
+  std::array<float, 3> x, n, v;
+};
+struct LiquidMesh {
+  std::vector<LiquidPoint> points;
+  std::vector<std::array<std::uint32_t, 3>> faces;
+};
+LiquidMesh liquid_mesh(const Block& block);
+
 /// What the tests and whoever looks at a run read of its state.
 struct LiquidSeen {
   double litres = 0;     // by its surface

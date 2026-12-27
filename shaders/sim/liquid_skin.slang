@@ -49,8 +49,8 @@ void lqFree(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     parts(0)[i].free = fr;
     if (fr > .01) InterlockedAdd(G.tally[min(slotAt(0, 0, int3(floor(x / (4 * G.h)))), G.flows - 1)], 1);  // of a brick: how many
 }
-/// Where free ones are dense they are liquid again, and where no particle is left there is none. P.b 1: a skin about every free one, as it is
-/// drawn, into `work`.
+/// Where free ones are dense they are liquid again, and where no particle is left there is none. P.b 1: as it is drawn, into `work`: a skin
+/// about all that fly together.
 [shader("compute")]
 [numthreads(8, 8, 8)]
 void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
@@ -78,7 +78,7 @@ void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
                     const uint e = q * 64 + in4(c);
                     for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
                         const Particle p = parts(0)[j];
-                        if (p.free < .01) continue;
+                        if (p.free < .01 || (P.b != 0 && G.key[j] != 0)) continue;  // one that flies alone is drawn as a ball
                         const float3 d = of(p.x) - x;
                         const float g = dot(d, d) / (R * R);
                         if (g >= 1 || (b.near != 0 && parted(b.near, G.steps, from, of(p.x)))) continue;

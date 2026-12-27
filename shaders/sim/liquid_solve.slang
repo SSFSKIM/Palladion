@@ -160,5 +160,5 @@ void lqAll(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     if (P.a == 0) n[4] = s, n[5] = max(s * 1e-5, 1e-9), n[6] = s <= 1e-9 ? 1 : 0, n[7] = 0, n[1] = 0;
     else if (P.a == 1) n[3] = n[1] != 0 ? s / n[1] : 0, n[0] = s, n[6] = s > 0 ? 0 : 1;
     else if (P.a == 2) n[2] = s > 0 ? n[0] / s : 0, n[1] = n[0], n[6] = s > 0 ? 0 : 1;
-    else n[4] = s, n[7] += 1, n[6] = s <= n[5] ? 1 : 0;
+    else n[4] = s, n[7] += 1, n[6] = s <= n[5] || n[7] >= 200 ? 1 : 0;
 }
