@@ -123,6 +123,7 @@ class CountingDevice : public gpu::Device {
   gpu::Reclaimed reclaim() override { return d_->reclaim(); }
   gpu::Outstanding outstanding() const override { return d_->outstanding(); }
   std::uint64_t errorCount() const override { return d_->errorCount(); }
+  PipelineCounts pipelineCounts() const override { return d_->pipelineCounts(); }
   gpu::IncidentRead errors(std::uint64_t sinceId) const override { return d_->errors(sinceId); }
   std::uint64_t tableAddress() const override { return d_->tableAddress(); }
   gpu::ValidationState validationState() const override { return d_->validationState(); }

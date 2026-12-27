@@ -14,19 +14,48 @@
 //
 // For Vulkan alone, as engine.surfaces is.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "palladion/graph/registry.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::materials {
 
+/// One flat parallelogram in its mesh's coordinates: a corner and the two vectors
+/// along its sides, in the same order as its CrowdTile. The two UV maps are affine.
+struct TileShape {
+  std::array<scene::Vec3, 3> place{};
+  std::array<std::array<scene::Vec2, 3>, 2> uv{};
+};
+inline constexpr char kTiles[] = "engine.materials.tiles", kAnswersForm[] = "tile_answers.v1";
+/// A frame's flat painted copies at the middle of its shutter. Input crowd_tiles.v1
+/// (view3d/crowd_tiles.h), rows in rows::works_of order and the textures made for
+/// the frame's surface shaders. One uint4 Answer::packed per texel, in CrowdTile::first
+/// order, including opacity. Only affine UVs, no per-vertex colours or values.
+graph::NodeRef add_tiles(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef tiles,
+                         std::span<const graph::Input> rows, std::span<const graph::Input> made,
+                         const graph::TodayRoots::Placed&, std::uint32_t texel_room);
+
 /// The most shaders that the surfaces of one frame wear.
 inline constexpr std::uint32_t kMostCodes = 64;
+
+/// How the pixels of a view are asked again whose shaders draw an edge (shaders/view3d/bends.slang): a group each of the kinds for which
+/// asks(). Every place asked costs what the author's code does.
+///   Every: each pixel at a second place as well, for lines thinner than it, and one where the answers part at 16. Stills take it.
+///   Film: every other pixel at a second place, and one where they part at 16. What a preset has that says nothing.
+///   Quick: only where neighbours part, and at 8. For looks at a film while working.
+enum class Often : std::uint8_t { Every, Film, Quick };
+std::string group_of(Often);
+bool asks(std::string_view kind);
 
 /// The implementations of the two kinds, with the package's shaders of that point, and of the lit views that read them
 /// (view3d::register_material_lit, and what `cards` is there). Nothing where the package has none, or the registry has no lit view.
@@ -63,7 +92,8 @@ class FrameData {
   };
   /// `skins_at`: how many contents of the view's `also` come before skins_request's. Throws std::invalid_argument for more shaders
   /// than kMostCodes.
-  FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders, std::size_t skins_at = 0);
+  FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders, std::size_t skins_at = 0, std::vector<TileShape> tiles = {});
+  const std::vector<TileShape>& tiles() const { return tiles_; }  // by scene draw
 
   const std::vector<std::uint32_t>& codes() const { return codes_; }  // places in the frame's package
   const std::vector<Call>& calls() const { return calls_; }           // scene::material_calls, in order
@@ -85,6 +115,7 @@ class FrameData {
   std::shared_ptr<const view3d::FrameData> view_;
   std::shared_ptr<const package::FrameData> shaders_;
   std::vector<std::uint32_t> codes_;
+  std::vector<TileShape> tiles_;
   std::vector<Call> calls_;
   std::vector<Look> looks_;
   std::vector<std::optional<std::uint32_t>> skins_;

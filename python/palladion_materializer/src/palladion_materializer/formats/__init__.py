@@ -25,7 +25,9 @@ from .lockfile import (
     write_tex,
 )
 from .tex import tex_key, validate_tex
-from .project import PROJECT_FILE, PROJECT_FORMAT, Project, find_project, project_of_directory
+from .project import PROJECT_FILE, PROJECT_FORMAT, Project, assets_script, find_project, project_of_directory, refuse_shadowed
+from .files import dump_files, lay_out, main_file, read_files, validate_files, whole
+from .made import made_key
 from .status import BindingStatus, binding_status
 from .manifest import (
     dump_manifest,
@@ -47,6 +49,7 @@ SCHEMAS = {
     "asset": "palladion.lock-1.asset.schema.json",
     "import": "palladion.lock-1.import.schema.json",
     "tex": "palladion.lock-1.tex.schema.json",
+    "files": "palladion.files-1.schema.json",
 }
 
 
@@ -62,6 +65,15 @@ __all__ = [
     "PROJECT_FILE",
     "PROJECT_FORMAT",
     "Project",
+    "assets_script",
+    "dump_files",
+    "lay_out",
+    "made_key",
+    "main_file",
+    "read_files",
+    "refuse_shadowed",
+    "validate_files",
+    "whole",
     "SCHEMAS",
     "binding_status",
     "canonical_bytes",

@@ -798,20 +798,17 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
     return out;
   };
   EXPECT_EQ(read(kMostLayerBytes, store).size(), 2u);
-  uint64_t bytes = 0;
-  std::array<uint64_t, 2> own{};
+  std::array<std::array<uint64_t, 2>, 3> takes{};  // of each, and of both: what they are taken to need, and the most
   const auto all = read_layers(*f, 160, 96, coverage2d::testing::scene_images, store);
   for (const LayerName& n : all.layers->steps.at(0).laid.names)
     if (const auto facts = all.data->facts(n, coverage2d::testing::scene_images)) {
-      const uint64_t takes = 4 * (uint64_t(facts->place.first()) + std::max(facts->words, facts->most_words));
-      bytes += takes, own[n.content == contents[1]->hash] += takes;
+      for (const size_t of : {size_t(n.content == contents[1]->hash), size_t(2)})
+        takes[of][0] += 4 * (uint64_t(facts->place.first()) + facts->words), takes[of][1] += 4 * (uint64_t(facts->place.first()) + facts->most_words);
     }
+  // The least limit that they are within: the most that they take stays under 15/8 of it.
+  const auto least = [&](size_t of) { return std::max(takes[of][0], (takes[of][1] + 14) / 15 * 8); };
+  const uint64_t bytes = least(2), own[2] = {least(0), least(1)};
   ASSERT_LT(own[1], own[0]);
-  // They have that room from the start, also where they are joined with a frame's others, whose parts begin with less.
-  const auto other = make.content(30, 3, true, false);
-  const auto joined = LayerData::make({contents[0], contents[1], other}, store, nullptr, nullptr, {&all.data, 1});
-  for (const auto& c : contents) EXPECT_TRUE(all.data->whole(c->hash) && joined->whole(c->hash));
-  EXPECT_FALSE(joined->whole(other->hash));
   EXPECT_EQ(read(bytes, store).size(), 2u);
   EXPECT_EQ(read(bytes - 1, store), std::vector{contents[1]->hash});
   EXPECT_EQ(read(bytes - 1, std::make_shared<LayerStore>()), std::vector{contents[1]->hash});
@@ -827,6 +824,48 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
   EXPECT_EQ(over(1, bytes - 1), std::vector{contents[1]->hash});
   EXPECT_EQ(over(1, own[0] - 1), std::vector{contents[0]->hash});
   EXPECT_TRUE(over(0, bytes).empty());
+
+  // One of gradients may need far more than it is taken to. It is read only where all its tiles would find room if full.
+  for (int k = 0; k < 20; ++k) {
+    const auto ground = make.content(900, 0, true, false);
+    const auto g = coverage2d::testing::KeptScenes::frame({coverage2d::testing::KeptScenes::layer(ground, coverage2d::testing::KeptScenes::even(1, 0, false, 3, 0), 1, 1, 1)}, 160, 96);
+    const auto reads = read_layers(*g, 160, 96, coverage2d::testing::scene_images, store);
+    uint64_t need = 0, full = 0;
+    for (const LayerName& n : reads.layers->steps.empty() ? reads.layers->read.at(0).names : reads.layers->steps.at(0).laid.names) {
+      const auto facts = reads.data->facts(n, coverage2d::testing::scene_images);
+      need += 4 * (uint64_t(facts->place.first()) + facts->words), full += 4 * (uint64_t(facts->place.first()) + facts->most_words);
+    }
+    if (full < 3 * need) continue;  // of one colour
+    const auto drawn = [&](uint64_t most) { return read_layers(*g, 160, 96, coverage2d::testing::scene_images, store, nullptr, nullptr, most).drawn; };
+    EXPECT_EQ(drawn(need), std::vector{ground->hash});
+    EXPECT_EQ(drawn(full / 2), std::vector{ground->hash});
+    EXPECT_TRUE(drawn(full / 15 * 8 + 16).empty());
+    return;
+  }
+  FAIL() << "no ground of a gradient";
+}
+
+// A part is given half as much room again as it is taken to need. Where one took more, the others of its content are given as
+// much for their size, but not in a frame that had asked, whose sizes must agree. None is given more than it can take.
+TEST(CoverageNode, APartsRoomFollowsWhatOthersOfItsContentTook) {
+  coverage2d::testing::KeptScenes make(7);
+  const auto content = make.content(60, 3, true, false);
+  const LayerName one{content->hash, {1, 1}, 0, 0}, other{content->hash, {2, 2}, 0, 0}, foreign{make.content(30, 3, true, false)->hash, {1, 1}, 0, 0};
+  LayerFacts facts;
+  facts.words = 1000, facts.most_words = 4000;
+  const auto store = std::make_shared<LayerStore>();
+  const auto began = LayerData::make({content}, store);
+  EXPECT_EQ(began->room(one, facts, std::nullopt), 1500u);
+  EXPECT_EQ(began->room(one, facts, 2000), 2000u);  // it is made again with what it took
+  EXPECT_EQ(began->room(one, facts, std::nullopt), 1500u);
+  const auto next = LayerData::make({content}, store);
+  EXPECT_EQ(next->room(other, facts, std::nullopt), 2200u);
+  EXPECT_EQ(next->room(foreign, facts, std::nullopt), 1500u);
+  store->found(one, facts, 3990);
+  EXPECT_EQ(LayerData::make({content}, store)->room(other, facts, std::nullopt), 4000u);
+  EXPECT_EQ(next->room(other, facts, std::nullopt), 2200u);
+  facts.packed = true;
+  EXPECT_EQ(store->room(foreign, facts), 1000u);  // as it was counted
 }
 
 // The pictures of the layers that change go through one node: by the front passes, or all by the CPU's records where they

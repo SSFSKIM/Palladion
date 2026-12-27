@@ -158,7 +158,9 @@ class Ground(Surface):
     same drawing. `tilt=35*P.DEGREES` in place of a horizon: seen from above at that angle from infinitely far, as a map or an
     isometric town is.
 
-    `P.Ground(below=1.6)`: in the world, so far under the scene's camera where it first stands; `above=3` is a ceiling.
+    `P.Ground(below=1.6)`: in the world, so far under the scene's camera where it first stands; `above=3` is a ceiling. It is for
+    drawings that have a distance: `boy.stand_on(ground, at=(3, 12))` stands 3 to the right of the camera and 12 ahead, `x.lay_on(ground)`
+    lies there in the same numbers. It needs no `scene.add`.
 
     `ground.wall(y)` is a wall whose foot is drawn at that height, `ground.level(h)` a table so high. Each is where a drawing may stand
     (`girl.stand_on(ground)`), and the form for the light on what is drawn there (`floor.set_light(sun, form=ground, casts=girl)`).
@@ -205,8 +207,13 @@ class Ground(Surface):
             self._space = Space(Eye(float(x), float(high), 1 / float(eye)), np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0]), foot)
         super().__init__(self, Space.ground, True)
 
-    def space(self) -> Space:
-        """Who sees it, and how it lies there."""
+    def space(self, scene=None) -> Space:
+        """Who sees it, and how it lies there. One in the world is seen by the camera of `scene`, as that first stands:
+        this is asked in the compile, for how a camera looks that nobody has told is settled there."""
+        if self.below is not None and scene is not None:
+            from palladion.mobject.planes import space_of
+
+            return space_of(self, scene)
         if self.below is not None:
             raise NotImplementedError("P.Ground(below=...) lies in the world, before the scene's camera: light doesn't fall on it yet, and it has no place in a flat "
                                       "picture. `P.Ground(-2.6, horizon=.9)` is a ground as it is painted")
@@ -246,6 +253,13 @@ class Ground(Surface):
                 raise ValueError("this is as high as the camera's eye, and seen from its edge")
             return Ground(below=down) if down > 0 else Ground(above=-down)
         return Surface(self, lambda space: space.through(space.up, space.foot + space.up * height), True)
+
+    def point_at(self, place) -> np.ndarray:
+        """Where a place of a ground in the world is seen in the frame, at each moment, for a label, an arrow or the camera's focus:
+        `ground.point_at((3, 12))`, 3 to the right of where the camera first stands and 12 ahead."""
+        from palladion.mobject.planes import level, point_at
+
+        return point_at(level(self, "point_at(...)"), place)
 
     def under(self, foot) -> Under:
         """`front=` of a lamp that hangs or stands straight above a place of the ground, which is a place of the picture or an object."""

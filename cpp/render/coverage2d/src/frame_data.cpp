@@ -181,6 +181,7 @@ std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDes
         std::erase_if(out->standing_, [&](const auto& p) { return drawn.contains(p.words->name); });
       }
     }
+    out->going_ = std::move(words);
   }
   out->outlines_ = std::move(outlines);
   out->reuse_ = std::move(reuse);
@@ -196,6 +197,15 @@ void FrameData::settle(LightSteps light, const KeepPictures* keep) {
   }
   standing_.clear();
   if (drawn_soft_) drawn_soft_->places(residents_ ? uint32_t(residents_->size()) : 0, resident_);
+  // The others go with the frame. Blurred ones are drawn here, and the store has them for the one thread that writes all
+  // frames, which would draw them else; where the frames under way together take little of what it holds (soft.h).
+  std::map<ir::Hash, const PictureWords*> blurred;
+  size_t bytes = 0;
+  for (const PaintsWith& w : going_)
+    if (!resident_.contains(w.words->name) && dynamic_cast<const Later<Cells>*>(w.words.get()) && blurred.try_emplace(w.words->name, w.words.get()).second) bytes += w.words->words * 4;
+  if (bytes <= size_t(8) << 20)
+    for (const auto& [name, of] : blurred) of->make();
+  going_.clear();
 }
 
 FrameData::Slot* FrameData::slot(const ir::Hash& step) const {

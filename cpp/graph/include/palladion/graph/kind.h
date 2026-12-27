@@ -92,6 +92,9 @@ struct PortDecl {
   bool optional = false;
   /// A Data port that reads a rendered image at another raster; T6 then wants a render-to-texture kind on the edge.
   bool resampled = false;
+  /// Of a Data port whose kernel reads whole textures, at places that it chooses: it takes a table as well (Records), which a
+  /// texture of an extent of its own is that comes with smaller copies of itself, as a shown view's (render/pictures/map.h).
+  bool tables = false;
   /// Reads products of other frames, each element at a stated offset in frames (never zero, B19). A frame outside the
   /// scene's own frame range has no product: the element is then absent, whatever range a job asks for.
   bool other_frames = false;

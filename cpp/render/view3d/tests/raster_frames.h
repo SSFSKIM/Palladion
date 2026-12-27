@@ -144,10 +144,9 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     };
     FusedForm two = loop::fused_output(o);
-    two.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-    form(std::move(two), 1);
+    form(two, 1);
     for (auto cls : kClasses)
-      if (raster) form(raster_output(o, cls), 2);
+      if (raster && two.runs_on(cls)) form(raster_output(o, cls), 2);
   }
   if (codes)
     for (FusedForm& f : shutter_codes(r, with)) {
@@ -386,6 +385,7 @@ struct Frame {
   std::shared_ptr<const regions::FrameContext> data;
   std::unique_ptr<LocalResolver> resolver;
   LocalCapacityTable capacities;
+  std::map<CapacityId, std::uint64_t> demands;  // of this frame, by the attempts before
   InstanceContext ctx;
   tail_control::Pick pick;
   Instantiated inst;
@@ -438,21 +438,23 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
   if (settings) *settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
 }
 
-/// Every pixel may be an edge: the stored view needs no second attempt under that preset.
+/// Every pixel may be an edge: the stored view needs no second attempt under that preset. Its records come after the
+/// tiles' light.
 inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPreset& preset, LocalCapacityTable& capacities) {
   const std::string view = ask.view.empty() ? view_implementation(d.deviceClass(), CountLinks::Granted) : ask.view;
+  const auto all = [](A width, A height) { return graph::light_records(width, height) + width * height; };
   for (const std::string& member : {view, view + ".opaque", view + ".tile", view + ".pictures"})
-    capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
+    capacities.learn({"engine.view3d", member, "edges", preset.key}, all(ask.width, ask.height));
   if (ask.lit) {
     const A pixels = A(ask.width) * ask.height;
-    for (const std::string& member : {lit_implementation(d.deviceClass()), lit_implementation(d.deviceClass()) + ".opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
+    for (const std::string& member : {lit_implementation(d.deviceClass()), lit_implementation(d.deviceClass()) + ".opaque"}) capacities.learn({kLit, member, "edges", preset.key}, all(ask.width, ask.height));
     for (const char* kind : {kSurfaces, kDrawnSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
   }
   if (ask.wide) {
     const A pixels = A(ask.width + 256) * (ask.height + 256);
-    capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, pixels);
+    capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, all(ask.width + 256, ask.height + 256));
     for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
-    capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, pixels);
+    capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, all(ask.width + 256, ask.height + 256));
   }
   for (const auto& [name, records] : ask.pools) {
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);
@@ -517,6 +519,7 @@ inline void try_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapsh
   f.ctx.preset = &*f.preset;
   f.ctx.resolver = f.resolver.get();
   f.ctx.capacities = &f.capacities;
+  f.ctx.demands = f.demands;
   f.ctx.pipelines = pl;
   f.ctx.device = &d;
   f.ctx.frame = f.data->context();
@@ -535,7 +538,7 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
 /// The pools must hold what they are asked for, or `demands` gets those that did not, and nothing after them is run.
 inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::vector<std::uint8_t>& out,
                 regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr,
-                loop::RowHashes* rows = nullptr) {  // what the frame's linear plane told of its rows
+                loop::FoldedRows* rows = nullptr) {  // what the frame's linear plane told of its rows
   const regions::CounterScope scope(counts);
   std::string why;
   for (U n = 0; n < f.inst.instance->units.size(); ++n) {
@@ -555,7 +558,11 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
           for (const auto& [i, demand] : verdict.demands)
-            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand), f.capacities.learn(f.inst.instance->capacities.at(i), demand);
+            if (demands) {
+              const CapacityId& of = f.inst.instance->capacities.at(i);
+              demands->emplace_back(of.role, demand), f.capacities.learn(of, demand);
+              f.demands[of] = std::max(f.demands[of], demand);
+            }
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)
             if (rows && w.fragment->judged[j.point].name == of.point)
