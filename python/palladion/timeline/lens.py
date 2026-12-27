@@ -137,11 +137,13 @@ class Lens:
         # What a `set(placement=...)` puts back, and what goes beside a layout of those once one of its items stands apart.
         self._put_back = {id(h) for it in compiler.items for targets in vars(it).get("_placements", ()) for h, _ in targets}
         self._besides: dict[int, Mobject] = {}
+        self._followers = None
 
     def moved(self) -> None:
         """Some objects have another node above them now (`Seats.take`)."""
         self._moments.clear()
         self._rows.clear()
+        self._followers = None
 
     # -- the moments ------------------------------------------------------------------------------
     def begun(self, play, item) -> bool | None:
@@ -192,20 +194,14 @@ class Lens:
             got = self._moments[id(item)] = _When(self, item)
         return got
 
-    @cached_property
-    def went(self) -> dict[int, tuple]:
-        """Of each that something takes the place of, by the id of its node: that, and the changes that do so."""
-        out: dict[int, tuple] = {}
-        for change in (c for moment in self.members.moments for c in moment.changes):
-            for m in {id(m): m for s, _ in change.went for m in s.get_family() if m.node is not None}.values():
-                out.setdefault(id(m.node), (m, []))[1].append(change)
-        return out
+    @property
+    def followers(self):
+        """What goes over to what takes a place, asked before it is written (`followers`)."""
+        from .followers import Followers
 
-    def stands(self, node, item) -> list:
-        """What draws in the place of `node` as `item` begins, for what follows it (`followers`)."""
-        if (got := self.went.get(id(node))) is None:
-            return [node]
-        return [x.node for x in self.members.name(got[0], self.moment(item)).get_family() if x.node is not None] or [node]
+        if self._followers is None:
+            self._followers = Followers(self.compiler)
+        return self._followers
 
     def swaps(self, item) -> list:
         """`(what goes, what takes its place)` of each replacement that `item` is."""

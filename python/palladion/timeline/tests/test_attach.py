@@ -332,18 +332,21 @@ def beside():
 
 
 def test_a_move_takes_what_goes_along_with_what_follows_once(beside, pld_ir, tmp_path) -> None:
-    s, hand, cup, _, layer = beside
-    s.play(P.VGroup(layer, cup).animate.shift(RIGHT), run_time=.2)
-    P.VGroup(hand, cup).shift(RIGHT)
+    s, hand, cup, label, layer = beside
+    s.play(P.VGroup(layer, label, cup).animate.shift(RIGHT), run_time=.2)
+    P.VGroup(hand, label, cup).shift(RIGHT)
     s.wait(.1)
     its, those = middles(pld_ir, s, tmp_path, "cup", "hand")
     assert np.allclose(its[:, 0], [-.5, -.5, 0, 1.5, 1.5]) and np.allclose(its - those, its[0] - those[0])
 
 
-def test_a_turn_that_takes_it_two_ways_is_refused(beside) -> None:
+@pytest.mark.parametrize("move", [lambda m: m.shift(RIGHT), lambda m: m.rotate(1.)])
+def test_a_move_that_reaches_the_hand_only_by_what_that_follows_is_refused(move, beside) -> None:
+    """How much of it comes to the hand is not said by who is named."""
     s, hand, cup, _, layer = beside
-    s.play(P.VGroup(layer, cup).animate.rotate(1.), run_time=.2)
-    with pytest.raises(AttachRefused, match="and what .*'label'.*, with which it goes along, goes by, each by a way of its own"):
+    s.play(move(P.VGroup(layer, cup).animate), run_time=.2)
+    with pytest.raises(AttachRefused, match="moves .*'cup'.*, and .*'label'.*, with which it goes along, only through what that follows. "
+                                            "Move <Layer>.* alone, or name .*'label'.* in the group too"):
         s.to_wire()
 
 
