@@ -206,7 +206,7 @@ class MoveAlongPath(ManimAnimation):
                 return tuple(_add(cur[d], step[d]) for d in range(3))
 
             out.append(Change(node, "translation", value))
-        self._moved = moved(out)
+        self._moved = moved(out, self)
         return out
 
 

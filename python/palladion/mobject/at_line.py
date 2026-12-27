@@ -495,6 +495,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion.animation.follows import Follows, From
     from palladion.core.nodes import ReadTarget
     from palladion.core.properties import PLACING
+    from palladion.mobject import membership
     from palladion.paint.node import Part, alike, parts_below
     from palladion.tex.changing import ChangeDecimalToValue
     from palladion.tex.numbers import DecimalNumber
@@ -595,6 +596,8 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     name = f"{'always.' if always else ''}{name}"
     item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
     item._unknown, item._unplaced = unknown, kept
+    if membership.HELD[0]:
+        item._held = {id(m.node): so for m in families[0] if m.node is not None and (so := membership.lies_in_hand(m)) is not None}
     item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT or isinstance(n, Part) else "place" for _, n, prop, *_ in sets))
     return item if joins is None else Regrouped(item if sets else None, h, joins, _named(now, names, of, joins))
 

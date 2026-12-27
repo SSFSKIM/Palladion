@@ -74,7 +74,7 @@ class Form:
         from .spin import on_card
 
         self.node, self.at, self.own, self.above = node, at, frozenset(own), frozenset(above)
-        self.captured, self.chain = captured, chain
+        self.plane, self.captured, self.chain = plane, captured, chain
         self.short = {c.prop: c for c in simple}
         inside = _chain(node)
         self.general = not simple or bool(self.own & stands(node)) or any(self.above & stands(n) for n in inside) or (

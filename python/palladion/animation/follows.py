@@ -36,12 +36,13 @@ class Follows(ManimAnimation):
         self._sets, self.target_mobject, self._comes_out_as, self._method = sets, now, pairs, method
 
     _unplaced = ()  # the axes on which it goes by where it stands, which the script does not know
+    _held: dict = {}  # by a node's id how a hand has it or has put it, `(R, p)`: what the copy goes by is of the scene, and it goes in that
 
     def _plan(self, compiler):
         self._sets_of = []
         redrawn = {}
         for h, node, prop, value, had in self._sets:
-            if prop in PLACING and compiler.shapes.changed(node, self):
+            if prop in PLACING and (id(node) in self._held or compiler.shapes.changed(node, self)):
                 redrawn.setdefault(id(node), (node, dict(had), had))[1][prop] = value
                 continue
             letters = [g.node for g in vars(h).get("_glyphs") or ()] if node is h.node and prop in _PAINT else ()
@@ -65,9 +66,11 @@ class Follows(ManimAnimation):
         k = tuple(v / w for v, w in zip(value["scale"], had["scale"]))
         out, turned, sized = {}, not _one(value["angle"], had["angle"]), not _one(k, (1.0, 1.0, 1.0))
         a = value["angle"][0] - had["angle"][0] if turned else 0.0
+        R, by = self._held.get(id(node), (None, None))
         if not all(_one(value[p], had[p]) for p in ("rotation", "skew")) or sized and not _one(k[:1], k[1:2]):
             A = self._map(compiler, node, value, had)
-            out = {p: self._under(node, p, A, a) for p in LINEAR}
+            within = A if R is None else matmul3(matmul3(R.T, A), R)
+            out = {p: self._under(node, p, within, a) for p in LINEAR}
         else:
             c, s = (cos(a), sin(a)) if turned else (1.0, 0.0)
             A = ((k[0] * c, -k[1] * s, 0.0), (k[0] * s, k[1] * c, 0.0), (0.0, 0.0, k[2]))
@@ -77,6 +80,11 @@ class Follows(ManimAnimation):
                 out["scale"] = lambda p, cur: tuple(c * x for c, x in zip(cur, k))
 
         def place(p, cur):
+            if R is not None:
+                there = [add(x, d) for x, d in zip(affine_vector(R, list(cur), (0.0, 0.0, 0.0)), by)]
+                goes = [v.by + x if isinstance(v, From) else add(v, y) for v, x, y in zip(value["translation"], there, affine_vector(
+                    np.array(A, dtype=object), [x - w for x, w in zip(there, had["translation"])], (0.0, 0.0, 0.0)))]
+                return tuple(affine_vector(R.T, [x - d for x, d in zip(goes, by)], (0.0, 0.0, 0.0)))
             if any(isinstance(v, From) for v in value["translation"]):
                 return tuple(c + v.by if isinstance(v, From) else v + c - w
                              for v, c, w in zip(value["translation"], cur, had["translation"]))

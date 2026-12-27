@@ -734,7 +734,7 @@ class Held:
         lies = lies[:3], lies[3:]
         if carried:
             figure, hand = self.hands[n - 1][0](), self.hands[n - 1][1]
-            lies = on(figure._limb_now(hand, still) if figure in self.carriers else figure._limb_at(hand, still), lies)
+            lies = on(figure._limb_now(hand, still) if figure in self.carriers else limb_at(figure, hand, still), lies)
         got = now([*lies[0], *lies[1]], "what is held")
         return tuple(got[:3]), tuple(got[3:])
 
@@ -1209,6 +1209,13 @@ def _supports(place, thing) -> list:
         if (h := getattr(t, "group", None) or getattr(t.node, "_palladion_owner", None)) is not None:
             out[id(h)] = h
     return list(out.values())
+
+
+def limb_at(figure, hand: str, still=False) -> tuple:
+    """Where a part of a figure is and how it is turned, to be read at this line of the script: a drawn joint goes by what was last said of it once that is settled."""
+    if hasattr(figure, "_places"):
+        figure._settle()
+    return figure._limb_at(hand, still)
 
 
 def _corners(thing) -> np.ndarray:

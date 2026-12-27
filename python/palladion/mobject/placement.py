@@ -639,7 +639,7 @@ class Placement:
         # Mapped before any moves: in a layout, where a part stands changes as the ones before it do.
         edits = None
         if call is None and not _handle.is_view(self):
-            along = Followers(carriers, L=np.identity(3) if L is None else L)
+            along = Followers(carriers, L=np.identity(3) if L is None else L, about=about)
             edits = []
             for m in carriers:
                 func_, L_, about_, v = along.edit(m, func, about)

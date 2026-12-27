@@ -90,7 +90,7 @@ class _Turn(Recorded):
                 return self._shape(p * ((n - 1) * lag + 1) - i * lag if lag and n > 1 else p) * theta
 
             out += spin.changes(node, frame.read, u, centre, phi)
-        self._moved = moved(out)
+        self._moved = moved(out, self)
         return out
 
 

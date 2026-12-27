@@ -19,6 +19,7 @@ from palladion import expr as X
 from palladion.core import PLACING
 
 from .frame import Turned, _is, add, along_axes, is_live, less, mul
+from .membership import HELD
 from .values import fold, is_expr, pack
 
 
@@ -64,8 +65,13 @@ class Followers:
     """What of `carriers`, the parts of one object that an edit reaches, follows others of them, `moved` with them:
     a shift by `v`, or by the matrix `L`."""
 
-    def __init__(self, carriers: list, moved=(), L=None, v=None):
+    def __init__(self, carriers: list, moved=(), L=None, v=None, about=None):
         self.L, self.found, self.drawn = L, {}, {}  # (`drawn`: whose outline is drawn from the others)
+        self.held = {}  # what is left of the edit for what goes along with another as a thing in a hand does (`rig.together`)
+        if HELD[0] and len(carriers) + len(moved) > 1:
+            from palladion.rig.together import edited
+
+            self.held = edited([*carriers, *moved], np.identity(3) if L is None else L, (0.0, 0.0, 0.0) if about is None else about)
         if len(carriers) + len(moved) < 2 or not any(_reads_another(m) or _drawn_from_another(m.node) for m in carriers):
             return
         from palladion.timeline.mapped import Along, _Moved
@@ -114,6 +120,8 @@ class Followers:
         """What of the shift by `v`, in the coordinates `m` stands in, is left for `m`."""
         from palladion.timeline.mapped import ITS_PLACE
 
+        if id(m) in self.held:
+            return np.zeros(3)
         goes = self.drawn.get(id(m))
         if (goes is None or goes is ITS_PLACE) and (found := self.found.get(id(m))) is not None:
             goes = found["translation"]
@@ -124,6 +132,9 @@ class Followers:
         """`(func, L, about, shift)`: the edit of `m`, in the scene's coordinates, or a shift instead."""
         from palladion.timeline.mapped import ITS_PLACE
 
+        if (left := self.held.get(id(m))) is not None:
+            A, at = left
+            return lambda points: points @ np.asarray(A, float).T, np.asarray(A), pack(np.array(at, dtype=object)), None
         goes, L = self.found.get(id(m)), self.L
         if (drawn := self.drawn.get(id(m))) is ITS_PLACE:
             return None, None, None, self._middle_moves(m, about, goes and goes["translation"])

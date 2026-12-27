@@ -162,6 +162,16 @@ def _in_hand(h, groups: list) -> list:
     return groups if got is None else got.groups(groups)
 
 
+def lies_in_hand(h) -> tuple | None:
+    """`(R, p)`, how `h` is moved by this line of the script by a hand that has it at some time, from where its node has it: a copy leaves that, and its
+    points have what the node said (`copying.copy_placed`). None where no hand ever has it."""
+    got = h.__dict__.get("_lent") if in_hand(h.node) is not None else None
+    if got is None or not got.hands:
+        return None
+    M = np.reshape(got.matrix_now(), (4, 4)).T
+    return M[:3, :3], M[:3, 3]
+
+
 def to_scene(handle, groups: list) -> list:
     """`handle`'s own point groups, in its owner's coordinates, mapped up the chain of
     owners above it to the scene's."""

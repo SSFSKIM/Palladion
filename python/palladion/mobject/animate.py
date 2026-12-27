@@ -745,7 +745,7 @@ class AnimationBuilder(Animation):
                                     else c.prop) in v._drawn_whole)
         if (own := getattr(self.mobjects[0], "_recorded", None)) is not None:  # one that knows better how its values go
             out = own(self, out)
-        self._moved = moved(out)
+        self._moved = moved(out, self)
         return out
 
     def _chain_order(self) -> list:

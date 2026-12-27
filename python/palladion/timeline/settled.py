@@ -29,7 +29,7 @@ from palladion.core.properties import LINEAR, UNPLACED
 from palladion.mobject.form import DEEP, TILTED, by_hand, stands
 from palladion.mobject.frame import Frame, add, affine_vector, inverse, leans, linear_of, matmul3, mul, numbers
 from palladion.mobject.lowering import _chain, _owner_attr, hand_of
-from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
+from palladion.mobject.membership import HELD, owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
@@ -529,6 +529,11 @@ class Cut:
         from .compile import resumes_binding
         from .script_state import _contributors
 
+        if HELD[0]:
+            from palladion.rig.together import told
+
+            with self.state.as_it_begins(self):
+                vars(self.item)["_goes_with"] = told(getattr(self.item, "mobjects", ()))  # for the compile too
         # Lower a private recording, never installing it on the score.
         item = copy.copy(self.item)
         if self.rate is not None:

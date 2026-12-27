@@ -154,7 +154,7 @@ class Carrier:
         if (got := self.part()) is not None:
             (figure, name), so = got, self.foreseen
             if so is None:
-                p, q = figure._limb_at(name, still)
+                p, q = holding.limb_at(figure, name, still)
                 so = holding.pose(now([*p, *q], "where a thing is attached").tolist())
             return *so, 3 * (float(np.linalg.norm(_lies_so(figure)[0][:, 0])),)
         of = self._in()

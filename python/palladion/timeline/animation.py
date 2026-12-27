@@ -543,12 +543,17 @@ class Change:
 TRANSFORM = frozenset(PLACING)
 
 
-def moved(changes) -> dict:
-    """The nodes that `changes` place: `id(node) -> (node, {property: change})`."""
+def moved(changes, item=None) -> dict:
+    """The nodes that `changes` place: `id(node) -> (node, {property: change})`. Of the changes of `item`, a thing that goes along
+    with something else that these move has left in `changes` what that doesn't do already (`rig.together.leave`)."""
     out = {}
     for c in changes:
         if c.prop in TRANSFORM:
             out.setdefault(id(c.node), (c.node, {}))[1][c.prop] = c
+    if item is not None and (goes := vars(item).get("_goes_with")):
+        from palladion.rig.together import leave
+
+        leave(changes, out, goes)
     return out
 
 
