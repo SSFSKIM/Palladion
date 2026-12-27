@@ -136,6 +136,11 @@ A character nobody here has drawn, acting for 12 to 20 seconds in a place that r
 
 It is also the 2D animation row of the spec's set of works not seen before. The scholar, the boy and the market are development scenes and count for nothing here.
 
+**What the owner said of it.**
+- 2026-12-26, "The shutter" (Hedda, made by `cinematic-2d`): "nearly. charector acting and cloth is still what's awkward, but I'm not sure whether this is what has to be worked today or planeed to be enhanced later."
+- 2026-12-27, 12:03Z, the same shot made again from first to last frame on the rigs of the 54th (`the-shutter-again.mp4`, 18 s, shown with the judged film beside it). Asked "Do the acting and the cloth hold for you now?", of the answers "Both hold", "The acting holds, the cloth does not" and "The acting is still awkward" they chose **"Both hold"** and wrote nothing beside it. They had been told what still looks weak: the scarf flies over her face as a stiff hoop, her glasses are thin spikes in profile, a loose piece of the far sleeve shows. These get mended.
+- This was the same shot by one who works on the rigs, so it doesn't close the row by itself. Another character in another look follows, made by `cinematic-2d`, who built none of the rigs but may read their code (the owner, 2026-12-27: no new trial by a maker who knows only the guide before a major milestone).
+
 ## Later, behind what is built
 
 | What | Expected | Why later |
@@ -159,6 +164,7 @@ An audit against the root spec's general goals found where this layer knows a sa
 | A face is two eyes, two brows and a mouth | **Features on a form**: any number of eyes, a mouth on a snout or a beak, ears that act, none of what a face doesn't have; an expression is a pose of roles, and a feature says which role it plays and how far it goes along | Animals, robots, monsters, a teapot with a face | Features that are lines and fills on a form; a jaw that is a volume of its own is a part with a joint |
 | A body goes with its limbs only when it is upright (`Trunk`) | The same rule for a body that lies along the ground: the shoulder blade slides under the coat as the paw takes the weight, the rump goes with the hips | Cats, horses, creatures close to the camera | What the outline and marks of one drawing can show |
 | A token doesn't reach a solid (`P.Sphere(color="coat")`) | Tokens for the colours, roughness and light of a solid's material, and for lamps | One theme over drawn figures in a room with depth, day to night in both | Textures that go over into others are a matter of their own |
+| What touches a thing is a hand, a foot or a mark on a point, or a loose chain | Contact of any part of a body with the face of a thing: its outline lies along it, doesn't go into it, gives a little where it is soft, may slide along it, and goes with it when it moves. `contact`, `landing`, a hand on a cup and a strip that hangs over a rail become cases of one | A shoulder against a door, a back that slides down a wall, a cheek on a window, one asleep against another (found by `cinematic-2d`, 2026-12-27) | A drawing shows no side that wasn't drawn; how cloth wrinkles where it is pressed is wide cloth's |
 
 What `look` said beside a gaze does is settled with the solid figures: it is forgotten at the next gaze, on both.
 
