@@ -96,8 +96,15 @@ int2 quarter() { return (int2(size()) + 3) / 4; }
 bool isPair(uint n) { return n < g.view->room; }
 bool isLeaf(uint n) { return n >= 2 * g.view->room; }
 float turned(uint i) { return float(hashOf(i) >> 8) * (1.0 / 16777216.0); }
-float second(uint i) { uint o = 0; for (uint v = 0x80000000u; i != 0; i >>= 1, v ^= v >> 1) if ((i & 1) != 0) o ^= v; return float(o) * (1.0 / 4294967296.0); }
-uint shareOf(uint2 p) { uint o = 0; for (uint k = 0; k < 6; ++k) o |= (p.x >> k & 1) << (2 * k) | (p.y >> k & 1) << (2 * k + 1); return o; }
+// A place's two numbers, from 0 to 1. The first ones of its 2 x 2, 4 x 4 and so on are spread evenly over both, and any other block's too, each by a turn
+// of its own: so what few of them bring, in a narrow strip as well, errs to no side.
+uint mixing(uint x, uint by) { x += by, x ^= x * 0x6c50b47cu, x ^= x * 0xb82f1e52u, x ^= x * 0xc7afe638u, x ^= x * 0x8d22f6e6u; return x; }
+float2 lotsOf(uint2 p) {
+    uint i = 0, o = 0;
+    for (uint k = 0; k < 13; ++k) i |= (p.x >> k & 1) << (2 * k) | (p.y >> k & 1) << (2 * k + 1);
+    for (uint v = 0x80000000u, j = i; j != 0; j >>= 1, v ^= v >> 1) if ((j & 1) != 0) o ^= v;
+    return float2(reversebits(mixing(i, 0x51633e2du)) >> 8, reversebits(mixing(reversebits(o), 0x68bc21ebu)) >> 8) * (1.0 / 16777216.0);
+}
 
 struct Box { float3 off, half_; };
 Box boxOf(uint b[3], float size) { const float2 x = wholes(b[0]), y = wholes(b[1]), z = wholes(b[2]); Box o; o.half_ = float3(x, y.x) * size, o.off = float3(y.y, z) * size; return o; }
@@ -613,7 +620,7 @@ uint listOf(uint2 px, float depth) {
 }
 // A place's light with nothing else in the way, and of its cells about `many` asked by rays: those whose part lies over a number
 // that belongs to the place and the cell.
-Heard look(uint2 px, Spot s, uint sh, uint many, uint salt, bool first) {
+Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first) {
     Heard o = {};
     const View v = *g.view;
     const uint list_ = listOf(px, s.depth);
@@ -647,7 +654,7 @@ Heard look(uint2 px, Spot s, uint sh, uint many, uint salt, bool first) {
         const float3 x = s.across / lx, y = s.down / ly;
         o.wide = float2(3.46 * sqrt(max(dot(w0, x * x) + 2 * dot(w1, x.xxy * x.yzz), 1e-10)) / lx, 3.46 * sqrt(max(dot(w0, y * y) + 2 * dot(w1, y.xxy * y.yzz), 1e-10)) / ly);
     }
-    const float r0 = radical(sh), r1 = second(sh), by = many / all;
+    const float r0 = lots.x, r1 = lots.y, by = many / all;
     Pick pick[16];
     uint picks = 0;
     for (uint k = 0; k < l.y && picks < 16; ++k) {
@@ -686,7 +693,7 @@ void csPlaces(uint3 id: SV_DispatchThreadID) {
     Heard h = {};
     if (which > 0) {
         const uint2 p = pixelOf(id.xy, which);
-        h = look(p, spotOf(int2(p), surfaceOf(int2(p), 0), true), shareOf(id.xy), g.view->rays, 0, true);
+        h = look(p, spotOf(int2(p), surfaceOf(int2(p), 0), true), lotsOf(id.xy), g.view->rays, 0, true);
     }
     const int2 q = int2(id.xy);
     write4(Whole, q, float4(h.m * g.view->scale, which)), write4(Way, q, float4(h.way, h.count));
@@ -942,7 +949,7 @@ void csOwn(uint3 id: SV_DispatchThreadID) {
     uint k;
     if (!listedAt(id.x, p, k)) return;
     const Surface f = surfaceOf(p, k);
-    const Heard h = look(uint2(p), spotOf(p, f, true), shareOf(uint2(p)), g.view->raysOwn, 0x9e37u + k, false);
+    const Heard h = look(uint2(p), spotOf(p, f, true), lotsOf(uint2(p)), g.view->raysOwn, 0x9e37u + k, false);
     Own o;
     o.whole = h.m * g.view->scale;
     o.asked[0] = halves(h.asked.x, h.asked.y), o.asked[1] = halves(h.asked.z, h.count), o.seen[0] = halves(h.seen.x, h.seen.y), o.seen[1] = halves(h.seen.z, h.stopped);
