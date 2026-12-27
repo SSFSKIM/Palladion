@@ -171,7 +171,9 @@ def sends_on(order: list[tuple[N.Node, int]], fill: float | None = None, named: 
     if any(n.automatic or n.light_kind in around and n.casts_shadows for n in lights):
         return True
     glow = N.Surface.emission.pid
-    if any(isinstance(n, N.Surface) and n.lights_others > 0 and (glow in n._props or any(c.prop.pid == glow for c in n._clips)) for n, _ in order):
+    if any(isinstance(n, N.Surface) and n.lights_others > 0 and (  # of what it is made of inside, or of a Matter, only the build knows
+            glow in n._props or n.inside is not None or n.shader is not None and n.shader.matter or any(c.prop.pid == glow for c in n._clips))
+           for n, _ in order):
         return True
     if not defaults:
         return False

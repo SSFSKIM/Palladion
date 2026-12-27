@@ -225,8 +225,8 @@ class Reached:
                 lighting.sends_on(room, core.fill_light, core.light, core.film_light, core.clean, core.default_lights) for _, room in lighting.rooms(order)):
             return
         for n, _ in order:
-            if isinstance(n, (N.Surface, N.Light, N.Camera)):
-                self.need(n, ALL)
+            if isinstance(n, (N.Surface, N.Light, N.Camera, N.Cutter)):
+                self._need_seen(None, n, ALL)
 
     def _mixing(self, off: list) -> None:
         """Needs, of what blends and is `off`, one for each group that isolates for it alone: a group does so only where

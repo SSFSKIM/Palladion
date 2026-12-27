@@ -208,6 +208,18 @@ def _glows_for_a_while(s):
     _in_a_lit_room(s, None, lambda _: heat.animate(run_time=.4).set_value(3), None)
 
 
+def _cut_later(s):
+    whole, knife = P.Sphere(radius=.6).shift(P.UP + P.OUT), P.Box(1, 1, 1).shift(2 * P.UP + P.OUT)
+    s.add(whole.cut_by(knife))
+    _in_a_lit_room(s, None, None, lambda _: knife.animate(run_time=.4).shift(.6 * P.DOWN))
+
+
+def _glows_inside(s):
+    """With no lamp at all: its light is what a shader says."""
+    s.add(P.Sphere(radius=.4, color=P.BLUE, material=P.ShaderMatter(STONE.with_name("inside.slang"), "Pulse", glow=P.RED)).shift(P.UP + P.OUT))
+    _in_a_lit_room(s, None, None, lambda b: b.animate(run_time=.4).shift(P.RIGHT))
+
+
 def _shaded_by_a_value(s):
     grain = P.ValueTracker(.2)
     stone = P.ShaderMaterial(STONE, "Marble", grain=grain.value, stone=P.WHITE, vein=P.BLUE, polish=.5)
@@ -237,7 +249,7 @@ def _plot_that_values_move(s, lead=.5):
                                   _camera, _warp_of_a_moved_shape, _starts_from_anothers,
                                   _morph_into_what_a_spring_moves, _reads_a_moment_ago, _coloured_by_height,
                                   _plot_that_values_move, _under_lamps, _at_rest_by_then, _moved_later, _coloured_later,
-                                  _glows_for_a_while])
+                                  _glows_for_a_while, _cut_later])
 def test_one_frame_alone_is_the_whole_scenes(tmp_path, make) -> None:
     s = P.Scene(fps=10)
     builder = Builder(tmp_path.resolve())
@@ -248,10 +260,11 @@ def test_one_frame_alone_is_the_whole_scenes(tmp_path, make) -> None:
 
 
 @pytest.mark.usefixtures("needs_solver", "daemon")
-def test_one_frame_alone_has_the_light_of_all_that_a_shader_is_given(tmp_path) -> None:
+@pytest.mark.parametrize("make, lamps", [(_shaded_by_a_value, True), (_glows_inside, False)])
+def test_one_frame_alone_has_the_light_of_all_that_a_shader_is_given(tmp_path, make, lamps) -> None:
     """`pld-ir keys` asks no shader, so the measured light itself is compared."""
-    s, builder = P.Scene(fps=10), Builder(tmp_path.resolve())
-    _shaded_by_a_value(s)
+    s, builder = P.Scene(fps=10, default_lights=lamps), Builder(tmp_path.resolve())
+    make(s)
 
     def sent(wire) -> tuple:
         file = builder.folder / "lit.pldn"
