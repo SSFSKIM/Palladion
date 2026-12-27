@@ -212,7 +212,7 @@ TEST(ClearGpu, DISABLED_Probe) {
   for (const auto& [ior, d] : {std::pair{1.0, .5}, {1.333, 0.}, {1.333, .5}, {1.333, .8}, {1.333, 1.}, {2.42, .8}, {4., .5}}) {
     const auto scene = [&](bool wet) { Still s; s.sky({.6, .6, .6}, {.6, .6, .6}, {.6, .6, .6}, 0); s.block({0, .4, -1.2}, {8, 8, 1}, {{d, d, d}, 0, 1, {}, {}}); if (wet) s.block({0, .4, -.2}, {8, 8, .4}, clear(ior)); return s; };
     const double t = ior < 1.01 ? 1 : 0; (void)t;
-    std::printf("[probe] ior %.3f d %.1f: dry %.4f, form %.4f, exact of 24 %.4f, of 256 %.4f\n", ior, d, light(at(picture(*dev, scene(false)))), light(at(picture(*dev, scene(true)))), light(at(picture(*dev, scene(true), "24"))), light(at(picture(*dev, scene(true), "256"))));
+    std::printf("[probe] ior %.3f d %.1f: dry %.4f, form %.4f, exact of 16 %.4f, of 64 %.4f\n", ior, d, light(at(picture(*dev, scene(false)))), light(at(picture(*dev, scene(true)))), light(at(picture(*dev, scene(true), "16"))), light(at(picture(*dev, scene(true), "64"))));
     std::fflush(stdout);
   }
 }

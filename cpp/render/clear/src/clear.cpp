@@ -289,7 +289,7 @@ NodeRef Solids::add(GraphBuilder& b, const scene::FrameDescription& d, const std
                {formulas, {Input::of(front)}, {Input::of(drawn)}, shares, around, mirrored, thrown, {Input::of(rays::add_scene(b, *seen))}, rays::met::add_looks(b, *d.scene3)});
 }
 
-void register_clear(Registry& r) {
+void register_clear(Registry& r, bool quick) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_clear: " + error); };
   const NodeKind* view = r.kind("engine.view3d");
@@ -316,8 +316,8 @@ void register_clear(Registry& r) {
 
   view3d::ensure_surface_forms(r);
   for (const ClearQuality& quality : kClearQualities) require(r.add_implementation(clear_implementation(quality), &error));
-  require(r.prefer(kClear, gpu::DeviceClass::VulkanCore, {clear_group(kClearQualities[0])}, &error));
-  register_thrown(r), register_hidden(r);
+  require(r.prefer(kClear, gpu::DeviceClass::VulkanCore, {clear_group(kClearQualities[quick])}, &error));
+  register_thrown(r, quick), register_hidden(r);
 }
 
 Implementation clear_implementation(const ClearQuality& quality, const ExactKernels& exact) {

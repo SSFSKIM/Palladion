@@ -67,7 +67,7 @@ struct ExactKernels {
 };
 graph::Implementation clear_implementation(const ClearQuality&, const ExactKernels& = {});
 /// After register_clear's own kind (thrown.cpp).
-void register_thrown(graph::Registry&);
+void register_thrown(graph::Registry&, bool quick);
 void register_hidden(graph::Registry&);  // view3d::kHidden
 
 }  // namespace palladion::render::clear

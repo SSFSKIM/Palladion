@@ -79,7 +79,7 @@ struct Solids final {
   graph::NodeRef add_thrown(graph::GraphBuilder&, const scene::FrameDescription&, const std::vector<graph::Input>& formulas, graph::NodeRef drawn, std::uint32_t step, std::uint32_t light) const;
 };
 
-/// After register_lit_kind, register_rays and register_sky.
-void register_clear(graph::Registry&);
+/// After register_lit_kind, register_rays and register_sky. `quick`: what is chosen where nothing else is said is the quicker one of each.
+void register_clear(graph::Registry&, bool quick = false);
 
 }  // namespace palladion::render::clear

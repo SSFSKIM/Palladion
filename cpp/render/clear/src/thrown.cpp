@@ -190,7 +190,7 @@ NodeRef Solids::add_thrown(GraphBuilder& b, const scene::FrameDescription& d, co
   return b.add(kThrown, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(step), Value::u32(light), Value::of(seen->key)}, {formulas, {Input::of(drawn)}, {Input::of(rays::add_scene(b, *seen))}});
 }
 
-void register_thrown(Registry& r) {
+void register_thrown(Registry& r, bool quick) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_thrown: " + error); };
   const NodeKind* view = r.kind("engine.view3d");
@@ -231,7 +231,7 @@ void register_thrown(Registry& r) {
     x.cpu = [quality](const CpuContext& c) { put(c, quality); };
     require(r.add_implementation(std::move(i), &error));
   }
-  require(r.prefer(kThrown, gpu::DeviceClass::VulkanCore, {thrown_group(kThrownQualities[0])}, &error));
+  require(r.prefer(kThrown, gpu::DeviceClass::VulkanCore, {thrown_group(kThrownQualities[quick])}, &error));
 }
 
 }  // namespace palladion::render::clear
