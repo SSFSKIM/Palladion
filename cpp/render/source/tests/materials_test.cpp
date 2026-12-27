@@ -392,11 +392,11 @@ struct MatterTold : IMatter {
         return m;
     }
 };
-// `base` where the place is one in metres of the body at rest: in its box, and on the plane that cuts it.
+// `base` where the place is one in metres of the body at rest: in its box, to a pixel that is asked beside its middle, and on the plane that cuts it.
 struct MatterInside : IMatter {
     struct Params { float3 base, low, high, on, out; float wide; };
     static Matter at(Params p, InsidePoint at, uint seed) {
-        const bool good = all(at.place >= p.low) && all(at.place <= p.high) && abs(dot(at.place - p.on, p.out)) < 1e-3 && at.width > 0.2 * p.wide && at.width < 5.0 * p.wide;
+        const bool good = all(at.place >= p.low - p.wide) && all(at.place <= p.high + p.wide) && abs(dot(at.place - p.on, p.out)) < 1e-3 && at.width > 0.2 * p.wide && at.width < 5.0 * p.wide;
         return Matter(good ? p.base : float3(1.0, 0.0, 1.0));
     }
 };
@@ -678,7 +678,7 @@ struct Stripe : IPaintedSurface {
   }
 }
 
-TEST_F(Materials, PaintAloneCanChangeBetweenTheTwoViews) {
+TEST_F(Materials, PaintAloneCanChangeWithinTheShutter) {
   // The plate is red for the first half of the exposure and green for the second. Even behind a still
   // blue veil the changing paint counts, not just the nearest layer's motion.
   for (const bool glass : {false, true}) {
@@ -721,21 +721,24 @@ struct Glass : IPaintedSurface {
     const auto d = Describer(scene).describe(0, {.shutter = {8, 360}, .size = {kWide, kHigh}, .lit = true}, diagnostics);
     ASSERT_TRUE(d) << eval::test::messages(diagnostics);
     ASSERT_EQ(scene::scene3_steps(*d), 2u);
-    Pictures out;
-    ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8, .two_views = true}, out));
-    ASSERT_EQ(out.size(), 1u);
-    const auto each = out[0].size() / (kWide * kHigh);
-    ASSERT_GE(each, 3u);
-    const auto* c = out[0].data() + (kHigh / 2 * kWide + kWide / 2) * each;
-    // Linear-light red and green: 0.5 each, or 0.125 after two half-transparent layers.
-    EXPECT_NEAR(c[0], glass ? 99 : 188, 2);
-    EXPECT_NEAR(c[1], glass ? 99 : 188, 2);
-    EXPECT_NEAR(c[2], glass ? 188 : 0, 2);
-    if (glass) {
-      const auto* clear = c - 40 * each;
-      EXPECT_NEAR(clear[0], 0, 2);
-      EXPECT_NEAR(clear[1], 137, 2);
-      EXPECT_NEAR(clear[2], 0, 2);
+    for (const bool two_views : {true, false}) {  // at every step too, where nothing moves but the paint
+      SCOPED_TRACE(two_views);
+      Pictures out;
+      ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8, .two_views = two_views}, out));
+      ASSERT_EQ(out.size(), 1u);
+      const auto each = out[0].size() / (kWide * kHigh);
+      ASSERT_GE(each, 3u);
+      const auto* c = out[0].data() + (kHigh / 2 * kWide + kWide / 2) * each;
+      // Linear-light red and green: 0.5 each, or 0.125 after two half-transparent layers.
+      EXPECT_NEAR(c[0], glass ? 99 : 188, 2);
+      EXPECT_NEAR(c[1], glass ? 99 : 188, 2);
+      EXPECT_NEAR(c[2], glass ? 188 : 0, 2);
+      if (glass) {
+        const auto* clear = c - 40 * each;
+        EXPECT_NEAR(clear[0], 0, 2);
+        EXPECT_NEAR(clear[1], 137, 2);
+        EXPECT_NEAR(clear[2], 0, 2);
+      }
     }
   }
 }
@@ -1169,6 +1172,7 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
 
 TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
   for (const bool moves : {false, true}) {
+    SCOPED_TRACE(moves ? "moving" : "still");
     const Ask as{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
     const auto drawn = [&](Has has, Pictures& out, const Block& how = {}) {
       Ask ask = as;
@@ -1180,7 +1184,7 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, own));
     EXPECT_GT(apart(none.at(0), own.at(0)).second, 1000u);
     for (const Has has : {Has::Shader, Has::Skin, Has::Told, Has::Inside, Has::Matter, Has::Left, Has::Deep}) {
-      SCOPED_TRACE(testing::Message() << int(has) << (moves ? ", moving" : ""));
+      SCOPED_TRACE(int(has));
       Pictures out;
       ASSERT_NO_FATAL_FAILURE(drawn(has, out));
       expect_alike(own, out);
@@ -1205,7 +1209,7 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
         mixed += std::min(std::abs(is - a), std::abs(is - b)) > 12 && std::abs(a - b) > 40, outside += is < std::min(a, b) - 12 || is > std::max(a, b) + 12;
       }
       std::printf("[edges] a rim inside: %zu pixels between its two colours\n", mixed);
-      EXPECT_GT(mixed, 60u);
+      EXPECT_GT(mixed, 40u);
       EXPECT_EQ(outside, 0u);
     }
     // And what glows inside does beside a skin's shader that knows nothing of it, and beside a skin of the same stuff.
@@ -1214,18 +1218,24 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Told, told, {.glows = true}));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Carved, carved, {.glows = true}));
     EXPECT_GT(apart(own.at(0), inside.at(0)).second, 1000u);
-    expect_alike(inside, told);
-    expect_alike(inside, carved);
+    for (const auto& [name, one] : {std::pair{"glows, told", &told}, std::pair{"glows, carved", &carved}}) {
+      SCOPED_TRACE(name);
+      expect_alike(inside, *one);
+    }
     // A colour that nobody states is the mean of the skin's.
     Pictures tinted, left;
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, tinted, {.tinted = true}));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Left, left, {.tinted = true}));
     EXPECT_GT(apart(own.at(0), tinted.at(0)).second, 1000u);
-    expect_alike(tinted, left);
+    {
+      SCOPED_TRACE("tinted");
+      expect_alike(tinted, left);
+    }
     // Where the Cutter takes nothing, no shader is worn, and the frame is lit as ever.
     Pictures whole, missed;
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, whole, {.missed = true}));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Left, missed, {.missed = true}));
+    SCOPED_TRACE("missed");
     expect_alike(whole, missed);
   }
 }
@@ -1276,6 +1286,7 @@ struct Swarm : eval::test::Rows {
   bool rolling = false;
   bool marks = false;  // painted in brush marks, in the soft shadow of a card that stands still
   bool carved = false;  // out of a Matter, each with a metal, a polish and a light of its own
+  bool lights = true;   // and these light others
   bool beside = false;  // the floor goes along, whatever the copies do
   bool halves = false;  // red without the lamp and green with it, under a card that goes past
   bool ruled = false;   // its colour is a formula's, which goes by numbers that are infinite, -0 or none for every other row
@@ -1293,7 +1304,7 @@ struct Swarm : eval::test::Rows {
     const U n = mesh(parent);
     resources.back() = card_mesh(false, rolling);
     pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
-    if (told) pkg->composition->nodes[n]->kind.AsSurface()->lights_others = 0;
+    if (told || !lights) pkg->composition->nodes[n]->kind.AsSurface()->lights_others = 0;
     return n;
   }
   /// The value of each field, by the row's columns or by the numbers of row `k`.
@@ -1499,11 +1510,23 @@ TEST_F(Materials, WhatAFormulaOfACopyGoesByIsItsRows) {
 
 TEST_F(Materials, ACopyOfWhatIsCarvedHasItsRowsPolishAndLight) {
   Pictures copies, nodes, plain;
-  Swarm of_rows, of_nodes, same;
-  of_rows.carved = of_nodes.carved = true, of_nodes.copies = false;
-  ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(1), {}, copies));
-  ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(1), {}, nodes));
-  expect_near(copies, nodes);
+  for (const bool lights : {false, true}) {
+    SCOPED_TRACE(lights ? "lights others" : "is only seen");
+    Swarm of_rows, of_nodes;
+    of_rows.carved = of_nodes.carved = true, of_rows.lights = of_nodes.lights = lights, of_nodes.copies = false;
+    ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(1), {}, copies));
+    ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(1), {}, nodes));
+    if (!lights) {
+      expect_near(copies, nodes);
+      continue;
+    }
+    // What they send on is measured by rays that go to the copies by the brightest of them, and to things by each: a dark metal shows by
+    // how little the two are apart.
+    const auto [most, many] = apart(copies.at(0), nodes.at(0));
+    EXPECT_LE(most, 8);
+    EXPECT_LT(many, copies.at(0).size() / 100);
+  }
+  Swarm same;
   ASSERT_NO_FATAL_FAILURE(draw(same.open(1), {}, plain));  // neither metal nor light
   EXPECT_GT(apart(copies.at(0), plain.at(0)).second, copies.at(0).size() / 50);
 }

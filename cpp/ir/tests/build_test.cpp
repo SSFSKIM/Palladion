@@ -85,6 +85,10 @@ TEST(BuildStages, AWireCarryingBakedResultsIsRefused) {
     p.baked = std::make_unique<S::BakedT>();
     p.baked->layout_travel.push_back(std::make_unique<S::LayoutTravelT>());
   }));
+  EXPECT_TRUE(with([](S::ScenePackageT& p) {
+    p.baked = std::make_unique<S::BakedT>();
+    p.baked->jumps = {4};
+  }));
   // A built package's own IR, rewrapped.
   auto pkg = test::minimal_package();
   pkg->composition->nodes.push_back(test::node(-1, "Scene"));

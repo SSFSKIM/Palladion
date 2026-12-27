@@ -16,6 +16,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/shadows/placed.h"
@@ -429,9 +430,9 @@ Layout layout(const FrameData& d, Bytes pixels, U places, Bytes blocks, Bytes ru
   l.heads_at = U(align(l.codes_at + 2 * looks, 4));  // after the looks' materials the lamps that they name; a head has an address in it
   l.insides_at = U(l.heads_at + looks * (sizeof(view3d::abi::ImageHead) / sizeof(U)));  // and of cut faces their Insides
   l.wears_at = U(l.insides_at + looks * sizeof(Inside) / sizeof(U));
-  l.deeps = align(l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear) + d.fields().size() * sizeof(FrameData::Field), 16);
-  l.looks = l.deeps + (d.deep() ? looks * sizeof(Deep) : 0);
-  l.values = l.looks + looks * sizeof(Look);
+  l.looks = align(l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear) + d.fields().size() * sizeof(FrameData::Field), 16);
+  l.deeps = l.looks + looks * sizeof(Look);
+  l.values = l.deeps + (d.deep() ? looks * sizeof(Deep) : 0);
   l.twice_at = align(l.values + d.value_words() * sizeof(U), 16);
   l.runs = l.twice_at + l.twice.size() * sizeof(Layout::Twice);
   l.places = places, l.stride = (d.own_words() + 3) & ~3u;  // a handle lies on 8 bytes
@@ -902,7 +903,7 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   v.heads = l.heads_at - U(kTables + 4 * l.codes.size()), v.copies = l.copy_first(), v.through = through(*c.nodes.front());
   v.lists = U((l.lists - l.points) / sizeof(U)), v.room = l.list_room, v.listed = U((kHead - l.view) / sizeof(U) + l.codes.size() + kTold);
   v.again = U((l.again - l.points) / sizeof(U)), v.again_room = l.again_room, v.pairs = l.rest_room, v.again_listed = v.listed + U(l.codes.size());
-  v.deeps = d.deep() ? U((l.deeps - l.view) / sizeof(U)) : 0;
+  v.deeps = d.deep() ? U((l.deeps - l.looks) / sizeof(U)) : 0;
   put(l.view, v);
   const auto word = [&](U at, U value) { put(l.tables + at * sizeof(U), value); };
   word(0, U(l.codes.size())), word(1, l.codes_at), word(2, l.heads_at), word(3, l.run_room), word(4, l.copy_first()), word(5, l.list_room), word(6, U((l.lists - l.points) / sizeof(U)));
@@ -1485,7 +1486,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package,
     Implementation i;
     i.kind = kind;
     i.classes = {cls};
-    std::vector<std::string> texels;
+    std::vector<std::string> texels{pictures::kMapForm};
     for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
     const std::vector<std::string> surfaces = {view3d::kSurfacesForm, view3d::kDrawnForm}, shares = {view3d::kLampSharesForm, view3d::kManySharesForm}, around = {view3d::kAroundForm, view3d::kKnottedForm, view3d::kGlowLightForm};
     i.forms = {listed ? view3d::kThroughForm : view3d::kMaterialsForm, "", {r.implementation(view3d::kSurfaces, "surfaces.ids")->forms.inputs.at(0), surfaces}};

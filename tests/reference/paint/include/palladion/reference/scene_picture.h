@@ -4,8 +4,11 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <vector>
 
+#include "palladion/eval/opened_package.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/reference/picture.h"
@@ -18,9 +21,31 @@ void refuse_finish(const ir::Container& package, const eval::EvaluatedScene& at)
 /// Refuses a package's own effects on the whole frame that show at `at`: none of the functions below looks at them.
 void refuse_effects(const ir::Container& package, const eval::EvaluatedScene& at);
 
+/// What a paint by a shader of the package paints: `shader`, its node, as `user` has it in the frame of which `scene` is an instant.
+/// The library that runs such code lies above this one, so a program that has it says so here, once, before it asks for a picture;
+/// without it, or where it gives nothing, such a paint is refused.
+using CodeOfPaints = std::function<std::shared_ptr<const PaintCode>(const ir::Container& package, const eval::SceneEvaluator& evaluator,
+                                                                    const eval::EvaluatedScene& scene, std::uint32_t shader, std::uint32_t user)>;
+void code_of_paints(CodeOfPaints gives);
+/// In the same way the picture `name` (EvaluatedPaint::image) of Footage `footage`, a file's or a clip's.
+using PicturesOfFootage = std::function<std::shared_ptr<const Pixels>(const ir::Container& package, std::uint32_t footage, const ir::Hash& name)>;
+void pictures_of_footage(PicturesOfFootage gives);
+
+/// While there is one, the views of `package`, and those that they show, can be opened: a picture that shows one is refused else.
+class Views {
+ public:
+  explicit Views(std::shared_ptr<const eval::OpenedPackage> package);
+  ~Views();
+  Views(const Views&) = delete;
+  Views& operator=(const Views&) = delete;
+};
+
+/// How a view's scene is laid down on another picture (picture.h View::laid); null: it is a frame of its own.
+using LaidDown = const std::array<double, 6>*;
+
 /// A frame without 3D. `scene` is `evaluator`'s of `package` at the instant. Refuses 3D. A finish isn't looked at.
 Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
-                   int width, int height);
+                   int width, int height, LaidDown laid = nullptr);
 
 /// A frame without 3D over its shutter, with the layers that stand before its camera in ways of their own.
 struct Before {
@@ -33,7 +58,7 @@ struct Before {
 /// `under_finish`: the picture is for a finish to be laid on (docs/doperpowers/specs/2026-12-26-c4-finish.md), and no sum in it is held
 /// at white; else a finish is refused.
 Before before_the_camera(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame,
-                         const eval::Shutter& shutter, int width, int height, bool under_finish = false);
+                         const eval::Shutter& shutter, int width, int height, bool under_finish = false, LaidDown laid = nullptr);
 /// A frame without 3D under a finish, and what lies over that: the drawings fixed to the frame, but for those painted before one that isn't.
 struct Parted {
   Picture under, over;
@@ -44,7 +69,7 @@ Parted parted_picture(const ir::Container& package, const eval::SceneEvaluator& 
 /// is refused; so is Screen content in scene light. Its background is the scene's, for whoever wants it. `above_white`: under a
 /// finish (docs/doperpowers/specs/2026-12-26-c4-finish.md), where a brightness counts whole and light that is added is not held at white.
 Picture screen_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
-                       int width, int height, bool above_white = false);
+                       int width, int height, bool above_white = false, LaidDown laid = nullptr);
 
 /// An in-world card and what is drawn on it, down to the cards that lie on it (each its own). `picture` is in the
 /// card's plane: x to the right, y down, `pixels_per_unit` pixels to a unit of the card's own coordinates, and local

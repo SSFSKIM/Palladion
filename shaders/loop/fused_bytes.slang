@@ -18,9 +18,14 @@ struct FusedBytesPush {
 #endif
     uint4* samples;  // HAS_VIEW
     [MayBeNull] uint4* overlay;  // HAS_OVERLAY
+#ifdef FUSED_FINISHED
+    uint64_t finish;  // of a Finish, in the place of the three rows; an integer, since Metal allows no pointer to textures here
+    uint pads[8];
+#else
     float4 yRow;
     float4 cbRow;
     float2 crRest;
+#endif
     [MayBeNull] uint4* overlayTiles;  // of a tiled one
     uint extent;
     uint chunk;
@@ -113,6 +118,7 @@ void csFusedBlocks10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
     fusedBlocks10(picture, video, t.xy, group.xy, place.xy, thread);
 }
 
+#ifndef FUSED_FINISHED
 [shader("compute")]
 [numthreads(32, 8, 1)]
 void csFusedBlocksWide(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 place : SV_GroupThreadID, uint thread : SV_GroupIndex) {
@@ -120,6 +126,7 @@ void csFusedBlocksWide(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, 
     const VideoOutput video = { picture.output };
     fusedBlocks10(picture, video, t.xy, group.xy, place.xy, thread);
 }
+#endif
 #endif
 
 [shader("compute")]
