@@ -21,7 +21,20 @@ namespace palladion::scene {
 /// already what the scene does with a shader. SHADER_FIELD, and nothing, where one of those frames gives a shader what is no
 /// finite number.
 inline constexpr std::size_t kMostMoments = 48;  // of one shader; more where more than 16 nodes share its code
-std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics);
+struct MetCall {
+  std::shared_ptr<const ShaderCall> call;
+  /// Of a Matter's: what is asked with it, and in which of the frames that were looked at, ascending.
+  struct Body {
+    std::uint32_t node;  // a Surface: its skin, or with `inside` what it bounds, itself or as the first of several
+    bool inside;
+  };
+  struct From {
+    std::shared_ptr<const std::vector<Body>> bodies;
+    std::vector<std::int64_t> frames;
+  };
+  std::vector<From> from;
+};
+std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics);
 
 /// How far a filter may read in a frame of `height` pixels, in pixels: its reach there, a part of one counted whole.
 std::uint32_t reach_pixels(const ShaderCall& call, std::uint32_t height, double frame_height);

@@ -30,7 +30,7 @@
 | `color`, `value` | the mesh's per corner, mixed in linear light; opaque white and 0 where it has none *(in work by `C5-3d-content`; the engine gives zeros until then)* |
 | `base` | the surface's own `BaseColor` at that instant, linear, as stated |
 | `frame` | the metres that the picture's height covers at `x`'s depth along the camera's axis; in a mirror, at the length of the whole path |
-| `tangent` | the mesh's in the scene and its hand, turned over by a matrix that mirrors; four zeros where it has none |
+| `tangent` | the mesh's in the scene and its hand, turned over by a matrix that mirrors; its triangle's own where the mesh has none, and four zeros where its `u, v` say no way |
 | `pixel` | `steps · max(‖positionX‖, ‖positionY‖)` |
 
 ## What it answers: a material (`ISurfaceMaterial`)

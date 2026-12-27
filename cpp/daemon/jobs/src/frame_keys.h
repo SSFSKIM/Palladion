@@ -104,7 +104,7 @@ std::string loop_only(const schema::ScenePackage&);
 // elsewhere; or a fill, or a sky or an environment that casts or stands beside one, which arrive whole where nothing can be
 // asked what it blocks.
 std::string lamp_that_casts(const schema::ScenePackage&);
-// The first surface whose look a shader of the package gives, as "node 3 ('vase') wears a shader": it has a plain look where
+// The first surface whose look a shader of the package gives, or that of its inside, as "node 3 ('vase') wears a shader": it has a plain look where
 // the loop's device runs none on a surface (tell_looks).
 std::string wears_a_shader(const schema::ScenePackage&);
 // Of what a package is the loop's alone here, "" where it is not. The one place that decides it for shadows, which the loop

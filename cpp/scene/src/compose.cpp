@@ -114,14 +114,14 @@ namespace {
 
 bool shaded(const Scene3::Placed& p) { return p.run->shaded; }
 
-/// Each surface that wears a shader gets its one material instead.
+/// Each surface that wears a shader, and each body and cut face that is made of one inside, gets its one material instead.
 void make_plain(Scene3& scene) {
   for (Scene3::Placed& p : scene.runs)
     if (shaded(p)) {
       BlockArray<Draw3> plain = p.run->draws;
       for (Draw3& draw : plain) {
-        if (!draw.shader) continue;
-        draw.shader = nullptr, draw.inside_of.reset();
+        if (!draw.shader && !draw.cut_shader) continue;
+        draw.shader = draw.cut_shader = nullptr, draw.inside_of.reset(), draw.skin = {};
         if (!draw.copied || draw.copied->params.empty()) continue;
         auto copied = std::make_shared<Copied>(*draw.copied);
         copied->params.clear();

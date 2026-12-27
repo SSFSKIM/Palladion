@@ -15,6 +15,10 @@ LineSpot lineAt(uint which, int2 p) {
     o.z = air->depth.x + (air->perspective != 0u ? air->depth.y / o.away : air->depth.y * o.away);
     return o;
 }
+bool linesLater() {
+    LinesSeen* seen = (LinesSeen*)gRes.lines;
+    return seen != nullptr && (seen->pictures & kLinesLater) != 0u;
+}
 // The samples that see it: those whose solid surface doesn't lie before it. They have between them all that the pixel has.
 uint lineSamples(inout LineSpot l, int2 p) {
     uint those = 0u;
@@ -42,7 +46,8 @@ void lineOn(uint which, LineSpot l, inout uint4 w) {
     lineLaid(which, l, l.much, its, O, W, S, C);
     w = uint4(packHalf2(O.r, O.g), packHalf2(O.b, W), packHalf2(S.r, S.g), packHalf2(S.b, C));
 }
-void lineOver(uint which, LineSpot l, int2 p, inout uint4 words[4]) {
+// Over the four's, and what it leaves of each.
+void lineOver(uint which, LineSpot l, int2 p, inout uint4 words[4], inout float4 left) {
     if (l.area <= 0.0) return;
     const uint those = lineSamples(l, p);
     uint4 before = uint4(0), after = uint4(0);
@@ -50,7 +55,7 @@ void lineOver(uint which, LineSpot l, int2 p, inout uint4 words[4]) {
     [ForceUnroll] for (uint i = 0; i < 4; ++i) {
         if ((those >> i & 1u) == 0u) continue;
         if (!done || any(before != words[i])) before = after = words[i], done = true, lineOn(which, l, after);  // most often all four are one
-        words[i] = after;
+        words[i] = after, left[i] *= 1.0 - l.cover;
     }
 }
 
