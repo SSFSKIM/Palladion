@@ -275,6 +275,7 @@ struct World {
             bool output = false) const {
     Casters::Choice choice;
     choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+    choice.between = desc->scene3->middle;
     const auto casters = Casters::of(desc, steps, moments, choice);
     ASSERT_TRUE(casters);
     m.casters = casters;

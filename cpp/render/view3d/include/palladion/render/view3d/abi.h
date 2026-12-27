@@ -94,7 +94,8 @@ inline constexpr std::uint32_t kCopiesShown = 16;  // the word of the product th
 struct CopiedPlaces {
   std::uint32_t first, bits, chunks, now, then[8];
   float origin_high[3], origin_low[3];
-  std::uint32_t pad[2];
+  std::uint32_t between;  // 1: the first three of `then` are the steps of a frame that has its middle, and it is asked by moments
+  std::uint32_t pad;
 };
 static_assert(sizeof(CopiedPlaces) == 80);
 struct CopiesPush {

@@ -134,8 +134,9 @@ const Copies& Copies::of_frame(const void* frame, const FrameData& view) {
   return c;
 }
 
-abi::CopiedPlaces Copies::seen_at(U now, std::span<const U> then) const {
-  abi::CopiedPlaces out{view->chunk_count(), head.bits, head.chunks_at, U(places_of(now) / 4), {}, {}, {}, {}};
+abi::CopiedPlaces Copies::seen_at(U now, std::span<const U> then, bool between) const {
+  abi::CopiedPlaces out{view->chunk_count(), head.bits, head.chunks_at, U(places_of(now) / 4), {}, {}, {}, U(between), {}};
+  if (between && (then.size() != 3 || steps != 3)) throw std::invalid_argument("copies: only three steps have places between them");
   if (then.size() > std::size(out.then)) throw std::invalid_argument("copies: more steps than are told apart");
   for (std::size_t k = 0; k < then.size(); ++k) out.then[k] = U(places_of(then[k]) / 4);
   const scene::Vec3d& origin = view->source->scene3->origin;

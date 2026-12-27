@@ -46,7 +46,8 @@ struct Copies {
   }
 
   /// What copied.slang reads the places by: those of a view at step `now`, and at up to eight others.
-  abi::CopiedPlaces seen_at(std::uint32_t now, std::span<const std::uint32_t> then) const;
+  /// `between`: `then` are the three steps of a frame that has its middle, and the kernel asks for moments of the shutter (rays.h's share_between).
+  abi::CopiedPlaces seen_at(std::uint32_t now, std::span<const std::uint32_t> then, bool between = false) const;
 
   std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0, steps = 1;
