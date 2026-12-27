@@ -84,6 +84,17 @@ The first has since been turned round: each particle writes to the places about 
 - *Glass and water with the same place for a skin* give no clean picture whatever the mesh. The water goes a little into the glass and gives way to it: the glass's own skin is the one between the two (in both renderers, `docs/doperpowers/specs/2026-12-24-3d-light-definition.md`).
 - *A hollow narrower than some cells* had no seed of the grid inside. The seed is the nearest grid place that is seen from the hollow.
 
+**Why the pour broke down at 2.6 to 3.2 s,** found by printing the grid about the fastest particle whenever that got 1.4 times as fast: under the foot of the glass, where the gap to the table goes to nothing, two particles got 1.45 times as fast in every step, whatever the step's length. Two loops fed them, each through what particles and faces give each other:
+
+- *Asked beyond the places that are seen,* a plane fitted through them may say half as much again as any of them. Right for a distance; for a speed, which goes back to the same places in the next step, it is growth. So no speed that is asked is faster than the fastest it is made of, nor by its slopes at any place it is given back to.
+- *Through a slit* the pressure rightly sends the liquid many times as fast as beside it. Particles there took that speed and brought it to the wide faces, and the next solve sent more through the slit. Now a face that a wall takes a part of says how fast its liquid goes times the part that is open, and for the rest what is about it, along the wall; and in both it counts for as much as it is open.
+
+`AGapThatGoesToNothingMakesNoJets` holds it: a block of water that falls apart round such a foot, 1.0 m/s at most.
+
+The whole pour, 5.2 s of film with its pictures at 1280x720, takes 54 s on an L4 at 4 mm, which it shared with other work: steps are no longer cut short by what isn't there.
+
+**Drops that fly together** were drawn as rubble: each now is drawn nearer to the middle of those about it, so a sheet of them is a sheet (after Yu and Turk, 2013, the part of it that moves the places).
+
 ## Next
 
 1. Cells of 2.5 and 1.25 mm on a card.
