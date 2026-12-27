@@ -461,6 +461,7 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
     for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
     for (const char* member : {"shutter.glass", "shutter.glass.air"}) capacities.learn({kShutterGlass, member, "edges", preset.key}, all(ask.width + 256, ask.height + 256));
     capacities.learn({kAirOver, kAirOver, "records", preset.key}, pixels / 16);
+    capacities.learn({kSolids, kSolids, "tiles", preset.key}, pixels / 256 + 1024);
   }
   for (const auto& [name, records] : ask.pools) {
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);

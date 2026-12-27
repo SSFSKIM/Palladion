@@ -7,7 +7,7 @@
 // Of a tile of 16 px: 0, nothing is in its air while the shutter is open. Else AIR_THERE and these.
 static const uint AIR_THERE = 1u;
 static const uint AIR_EACH = 2u;       // what is read of the views there is laid one by one, before it is summed; else the sum of all that a pixel shows
-static const uint AIR_PARTS_AT = 2u;   // from this bit on two: into how many parts of the shutter its knots are told apart, 1 or 4, as a power of two
+static const uint AIR_PARTS_AT = 2u;   // from this bit on two: into how many parts of the shutter its knots are told apart, 1, 4 or 8, as a power of two
 static const uint AIR_FARS_AT = 4u;    // two more: and how many distances each has, 1 or 4
 static const uint AIR_WIDE = 64u;      // a knot has two records: something in the air is shown as it is
 static const uint AIR_PLACE_AT = 7u;   // and from here on where its records begin, by 256 of them
@@ -22,16 +22,16 @@ uint airPlace(uint word, uint2 pixel, uint part) {
 
 // The mean over a part of the shutter of what the air makes of light from one distance: the scene light that it sends, how much of the pixel that has, and the
 // cover at which it was sent, times its luminance; what is left of what lies behind; how near that is, one over the distance along the view, 0 for the background.
-// And the light that the air shows as it is, and one less that of what lies over all as light over a picture; and by which look scene light is developed that such
-// light meets (developed.slang), 0: it isn't.
+// And the light that the air shows as it is, and one less that of what lies over all as light over a picture; and in how much of that part light of both kinds lies
+// before scene light, or shown light that takes more of one colour than of another (airMixes), and by which look scene light is developed then (developed.slang).
 struct AirKnot {
     float3 sent; float left;
     float weight, open, near;
     float3 plain, hides;
-    uint look;
-    __init() { sent = float3(0), left = 1.0, weight = 0.0, open = 0.0, near = 0.0, plain = float3(0), hides = float3(1), look = 0u; }
+    float mixed; uint look;
+    __init() { sent = float3(0), left = 1.0, weight = 0.0, open = 0.0, near = 0.0, plain = float3(0), hides = float3(1), mixed = 0.0, look = 0u; }
     uint4 first() { return uint4(packHalf2(sent.r, sent.g), packHalf2(sent.b, left), packHalf2(weight, open), asuint(near)); }
-    uint4 second() { return uint4(packHalf2(plain.r, plain.g), packHalf2(plain.b, hides.r), packHalf2(hides.g, hides.b), look); }
+    uint4 second() { return uint4(packHalf2(plain.r, plain.g), packHalf2(plain.b, hides.r), packHalf2(hides.g, hides.b), packHalf2(mixed, float(look))); }
 };
 
 // The knots of one part of the shutter at a pixel, and what lies between two of them: evenly by one over the distance. So a texel on an edge, whose nearness is
@@ -40,15 +40,15 @@ struct AirHere {
     float4 near, red, green, blue, left, weight, open;
     bool wide;
     uint look;
-    float4 plain[3], hides[3];
+    float4 plain[3], hides[3], mixed;
     __init() {
-        near = red = green = blue = weight = open = float4(0), left = float4(1), wide = false, look = 0u;
+        near = red = green = blue = weight = open = mixed = float4(0), left = float4(1), wide = false, look = 0u;
         [ForceUnroll] for (uint c = 0; c < 3u; ++c) plain[c] = float4(0), hides[c] = float4(1);
     }
     __init(uint4* knots, uint word, uint2 pixel, float at) {
         const uint parts = airParts(word), fars = airFars(word), records = airRecords(word);
         uint4* k = knots + airPlace(word, pixel, min(uint(max(at, 0.0) * float(parts)), parts - 1u));
-        wide = records == 2u, look = 0u;
+        wide = records == 2u, look = 0u, mixed = float4(0);
         [ForceUnroll] for (uint c = 0; c < 3u; ++c) plain[c] = float4(0), hides[c] = float4(1);
         [ForceUnroll] for (uint i = 0; i < 4u; ++i) {
             const uint j = fars == 1u ? 0u : i;
@@ -57,8 +57,9 @@ struct AirHere {
             red[i] = x.x, green[i] = x.y, blue[i] = y.x, left[i] = y.y, weight[i] = z.x, open[i] = z.y, near[i] = asfloat(a.w);
             if (!wide) continue;
             const uint4 b = k[j * records + 1u];
-            const float2 u = unpackHalf2(b.x), v = unpackHalf2(b.y), w = unpackHalf2(b.z);
-            plain[0][i] = u.x, plain[1][i] = u.y, plain[2][i] = v.x, hides[0][i] = v.y, hides[1][i] = w.x, hides[2][i] = w.y, look = b.w;
+            const float2 u = unpackHalf2(b.x), v = unpackHalf2(b.y), w = unpackHalf2(b.z), y1 = unpackHalf2(b.w);
+            mixed[i] = y1.x, look = uint(y1.y + 0.5);
+            plain[0][i] = u.x, plain[1][i] = u.y, plain[2][i] = v.x, hides[0][i] = v.y, hides[1][i] = w.x, hides[2][i] = w.y;
         }
     }
     AirKnot at(float n) {
@@ -67,9 +68,9 @@ struct AirHere {
         AirKnot o;
         o.sent = float3(dot(share, red), dot(share, green), dot(share, blue)), o.left = dot(share, left);
         o.weight = dot(share, weight), o.open = dot(share, open), o.near = n;
-        o.look = 0u;
+        o.look = 0u, o.mixed = 0.0;
         if (wide) {
-            o.look = look;
+            o.look = look, o.mixed = dot(share, mixed);
             o.plain = float3(dot(share, plain[0]), dot(share, plain[1]), dot(share, plain[2]));
             o.hides = float3(dot(share, hides[0]), dot(share, hides[1]), dot(share, hides[2]));
         }
@@ -80,16 +81,18 @@ struct AirHere {
 // that where light of both kinds meets each keeps to itself.
 void airOverSum(AirKnot k, bool wide, float m, inout float4 ow, inout float4 s) {
     const float own = lightLuminance(s.xyz);
-    ow = k.left * ow + m * float4(k.plain, k.weight);
+    ow = k.left * ow + m * float4(0.0, 0.0, 0.0, k.weight);
     s = float4(k.left * s.xyz + m * k.sent, k.left * (k.weight * own + k.left * s.w) + m * k.open);
     if (!wide) return;
-    // Light of both kinds before scene light, or shown light that takes more of one colour than of another: neither can be said by one share of the pixel, whose light
-    // is then a colour as it is shown (airMixes).
-    if (k.look != 0u && (1.0 - k.left - k.weight > 1e-3 && any(k.sent > 0.0) || max(k.hides.x, max(k.hides.y, k.hides.z)) - min(k.hides.x, min(k.hides.y, k.hides.z)) > 1e-3)) {
+    if (k.look != 0u && k.mixed > 0.0) {
+        // One share of the pixel can't say what is there then: it is a colour as it is shown. In the rest of the time no shown light is there.
+        const float q = k.mixed;
         const AirMeets meets = airMeets(k.look, s.xyz / m, ow.w / m, saturate(s.w / max(lightLuminance(s.xyz), 1e-20)));
-        ow = float4(m * (1.0 - k.hides * (1.0 - meets.over(ow.xyz / m))), 0.0), s = float4(0);
+        const float3 shown = 1.0 - saturate(1.0 - (1.0 - k.hides) / q) * (1.0 - meets.over(ow.xyz / m + k.plain / q));
+        ow = float4((1.0 - q) * ow.xyz + q * m * shown, (1.0 - q) * ow.w), s *= 1.0 - q;
         return;
     }
+    ow.xyz += m * k.plain;
     const float rest = dot(k.hides, float3(0.2126, 0.7152, 0.0722));
     ow = float4(m - k.hides * (m - ow.xyz), rest * ow.w), s = float4(k.hides * s.xyz, rest * rest * s.w);
 }

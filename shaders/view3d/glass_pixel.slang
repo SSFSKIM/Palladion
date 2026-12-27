@@ -26,7 +26,7 @@ struct SolidInAir : AirSamples {
     float4 ow[4], s[4];
     [mutating] void seen(uint those, AirSum a) {
         AirKnot k = AirKnot();
-        k.sent = a.light + a.adds, k.left = a.left, k.weight = a.weight, k.open = a.open * lightLuminance(k.sent), k.plain = a.plain, k.hides = a.hides, k.look = viewAir()->look;
+        k.sent = a.light + a.adds, k.left = a.left, k.weight = a.weight, k.open = a.open * lightLuminance(k.sent), k.plain = a.plain, k.hides = a.hides, k.look = viewAir()->look, k.mixed = airMixes(a) ? 1.0 : 0.0;
         [ForceUnroll] for (uint i = 0; i < 4; ++i) {
             if ((those >> i & 1u) == 0u) continue;
             s[i].w = ow[i].w * lightLuminance(s[i].xyz);

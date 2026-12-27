@@ -244,7 +244,7 @@ TEST(GlowGpu, TheAirDimsWhatGlowsAndGlowsItself) {
   as_its_moments(draw, bloom, {
       {"a lamp crosses behind a post in dark smoke", {{lamp, post}, false, {}, {{Kind::Haze, {0, 0, 0}, .12f}}}},
       {"it crosses in bright haze", {{lamp, post, wall}, false, {}, {{Kind::Haze, {.3f, .28f, .25f}, .08f}}}},
-      {"a halo goes by behind a post", {{post, wall}, false, {}, {{Kind::Halo, {1, .8f, .6f}, .5f, 1.5f, {-1.5f, .5f, 0}, {1.5f, 0, 0}}}}},
+      {"a halo goes by behind a post", {{post, wall}, false, {}, {{Kind::Halo, {1, .8f, .6f}, .5f, 1.5f, {-1.5f, .5f, 0}, {.2f, 0, 0}}}}},
       {"it crosses behind a pane, in haze", {{lamp, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}, false, {}, {{Kind::Haze, {.1f, .1f, .1f}, .08f}}}},
   }, kMoments, .15);
   EXPECT_TRUE(tk::noErrors(*dev));

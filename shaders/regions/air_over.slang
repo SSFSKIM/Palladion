@@ -85,7 +85,8 @@ void csAirTiles(uint3 id : SV_DispatchThreadID) {
             else apart = any(abs(seen - first) > 0.004);
         }
     }
-    const uint parts = !still && (hides || (apart && shines)) ? 2u : 0u, fars = apart ? 2u : 0u;
+    // Where the air changes within a few px of what goes by it with whatever stands before it, a quarter of the shutter has several states of both.
+    const uint parts = !still && (hides || (apart && shines)) ? (apart && most > 8.0 ? 3u : 2u) : 0u, fars = apart ? 2u : 0u;
     const bool each = parts != 0u || fars != 0u || (word & kSees) != 0u;
     uint often = most <= 1.0 ? 0u : firstbithigh(uint(ceil(min(most, 4096.0))) - 1u) + 1u;  // as a power of two
     often = clamp(often, parts, firstbithigh(g.air->moments));
@@ -158,7 +159,8 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
         const uint part = k / fars, far = k % fars;
         if (several && far == 0u) {
             float2 its = float2(0.0, 1e30);
-            [loop] for (uint m = parts == 1u ? 0u : max(2u * part, 1u) - 1u; m < (parts == 1u ? 8u : min(2u * part + 3u, 8u)); ++m) its = float2(max(its.x, moments[m]), min(its.y, moments[m]));
+            const uint lasts = 8u / parts;
+            [loop] for (uint m = max(part * lasts, 1u) - 1u; m < min((part + 1u) * lasts + 1u, 8u); ++m) its = float2(max(its.x, moments[m]), min(its.y, moments[m]));
             near = float4(stands.most, clamp(its, stands.least, stands.most), stands.least);
         }
         const float n = near[far];
@@ -172,7 +174,7 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
                 const AirSum a = airSum(air, float2(out) + 0.5, airFar(air, n));
                 const float3 sent = a.light + a.adds;
                 to.sent += share * sent, to.left += share * a.left, to.weight += share * a.weight, to.open += share * a.open * lightLuminance(sent);
-                to.plain += share * a.plain, to.hides += share * a.hides;
+                to.plain += share * a.plain, to.hides += share * a.hides, to.mixed += airMixes(a) ? share : 0.0;
             }
         }
         to.near = n, last = to;
