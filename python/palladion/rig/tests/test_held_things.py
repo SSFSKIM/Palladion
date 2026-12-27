@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.animation.tests.golden import Evaluated
 from palladion.core.tests.test_order_and_skew import film, pld_ir  # noqa: F401  (fixtures)
 
 from ..reads import now
@@ -377,7 +378,8 @@ def test_what_took_the_place_of_a_part_goes_on_with_the_figure(pld_ir, tmp_path)
         s.play(P.Act(g, {.4: {"head": -.3, "body": .2}}))
         s.play(g.animate.shift((.7, 0, 0)), run_time=.2)
         s.wait(.1)
-        m = np.array([[float.fromhex(v) for v in r["star" if replaced else "face"]["world"]] for r in values(s, tmp_path, pld_ir)][-1]).reshape(4, 4)
-        return (np.array([0, 3.9, 0, 1]) @ m)[:2]
+        ev = Evaluated(pld_ir, s, tmp_path)
+        q = np.asarray(ev.points("star" if replaced else "face", len(ev.frames) - 1))[:, :2]
+        return (q.min(0) + q.max(0)) / 2
 
     assert np.allclose(shown(True), shown(False), atol=2e-3)

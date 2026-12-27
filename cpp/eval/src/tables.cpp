@@ -996,7 +996,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
   return out;
 }
 
-RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t user) {
+RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t user, bool worn) {
   const auto& nodes = *comp.nodes();
   RowSources out;
   std::set<std::pair<std::uint32_t, std::uint32_t>> met;
@@ -1029,7 +1029,7 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     if (lines) named(line_columns(*lines));
     else named(cloud_columns(*nodes[user]->kind_as_Density()->cloud()));
   }
-  std::vector<char> below(copies ? nodes.size() : 0, 0);
+  std::vector<char> below(copies && worn ? nodes.size() : 0, 0);
   for (std::uint32_t i = user + 1; i < below.size(); ++i) {  // parents precede children
     const std::int32_t up = nodes[i]->parent();
     below[i] = up >= std::int32_t(user) && (std::uint32_t(up) == user || below[std::size_t(up)]);
@@ -1070,6 +1070,12 @@ RowTable::Moment RowTables::moment(std::uint32_t node, const Instant& at) const 
 bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const {
   Working w{at, {}, {}, {}};
   return value(node, column, row, w, out);
+}
+
+void RowTables::evaluate(const Program& program, const Instant& at, std::span<double> out) const {
+  Working w{at, {}, {}, {}};
+  const Values values(*this, w, 0);  // each of its leaves names its row (validate.cpp)
+  program.evaluate(Point{.time = FrameGrid::seconds(at.flicks), .params = {}, .reads = at.reads, .columns = &values}, out);
 }
 
 bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t row, Working& w, std::span<double> out) const {
