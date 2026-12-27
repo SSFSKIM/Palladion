@@ -37,7 +37,7 @@ struct Finish {
     float top;               // the code of the brightest that the screen shows; of a `contrast` above 1 `pivot` is what its curve is moved by
     float* shoulder;         // FINISH_SHOULDER (shoulderUp, shoulderDown)
     float shows;             // the brightest that the output shows, in either half
-    float yRow[4], cbRow[4], crRest[2];  // for a kernel that composes the picture too and codes it: the conversion's rows (fused_picture.slang)
+    float yRow[4], chromaRows[4];  // for a kernel that composes the picture too and codes it: the conversion's rows (fused_picture.slang)
 };
 
 float encodeOne(float x) {
