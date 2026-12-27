@@ -4,10 +4,15 @@
 #include "lines.h.slang"
 #include "lines_laid.slang"
 
-struct LinedRef {  // cpp's shutter_lookup.cpp and glow.cpp
-    DescriptorHandle<Texture2D<float4>> light[2 * LINE_PARTS], more[2];  // of the lines that are light, and of those that are shown as they are
+// The pictures that there may be: of the lines that are light, of those that are shown as they are, and of strands, which are light.
+static const uint kLined = 3u;
+bool linedShown(uint which) { return which == 1u; }
+struct LinedRef {  // cpp's lines_tiles.h
+    DescriptorHandle<Texture2D<float4>> light[kLined * LINE_PARTS], more[kLined];
     uint pictures, pad;  // a bit for each that there is
 };
+// What a pixel has of each of them; and how much of it lies behind what is transparent there.
+struct LinedHere { LineSpot of[kLined]; float behind[kLined]; bool any; };
 // What pixel `p` of the picture has of one of them in the part of the shutter from during.x to during.y, 0 to 1; false, and of no area, where that
 // is nothing. What lies over the picture may be there for that part alone. `behind`: how much of it lies behind what is transparent there.
 bool lineSpot(LinedRef* seen, uint which, int2 p, float2 during, out LineSpot o, out float behind) {
@@ -33,17 +38,25 @@ bool lineSpot(LinedRef* seen, uint which, int2 p, float2 during, out LineSpot o,
     o.high = clamp(m.x / m.a * all_ / own, 1.0, 2.0);
     return true;
 }
-// Both over an O, W, S and C, the farther first; returns how much of what is behind them they leave.
-float linesLaid(LineSpot light, LineSpot drawn, inout float3 O, inout float W, inout float3 S, inout float C) {
-    const uint far = light.area > 0.0 && (drawn.area <= 0.0 || light.away >= drawn.away) ? 0u : 1u;
+LinedHere linedAt(LinedRef* seen, int2 p, float2 during) {
+    LinedHere to;
+    to.any = false;
+    [ForceUnroll] for (uint which = 0; which < kLined; ++which) to.any = lineSpot(seen, which, p, during, to.of[which], to.behind[which]) || to.any;
+    return to;
+}
+// All over an O, W, S and C, the farthest first; returns how much of what is behind them they leave.
+float linesLaid(LinedHere all_, inout float3 O, inout float W, inout float3 S, inout float C) {
     float left = 1.0;
-    [ForceUnroll] for (uint k = 0; k < 2u; ++k) {
-        const uint which = k ^ far;
-        LineSpot l = light;
-        if (which == 1u) l = drawn;
-        if (l.area <= 0.0) continue;
+    [loop] for (uint k = 0; k < kLined; ++k) {
+        uint far = 0u;
+        float most = 0.0;
+        LineSpot l = (LineSpot)0;
+        [ForceUnroll] for (uint which = 0; which < kLined; ++which)
+            if (all_.of[which].area > 0.0 && all_.of[which].away > most) far = which, most = all_.of[which].away, l = all_.of[which];
+        if (most <= 0.0) break;
+        [ForceUnroll] for (uint which = 0; which < kLined; ++which) all_.of[which].area = which == far ? 0.0 : all_.of[which].area;
         left *= 1.0 - l.cover;
-        lineLaid(which, l, 1.0, { float3(0), 0.0, 0.0, l.light }, O, W, S, C);
+        lineLaid(linedShown(far) ? 1u : 0u, l, 1.0, { float3(0), 0.0, 0.0, l.light }, O, W, S, C);
     }
     return left;
 }

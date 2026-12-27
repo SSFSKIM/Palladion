@@ -34,7 +34,7 @@ static const uint QUICK_CAP = 11u, QUICK_CAP2 = 13u;  // the bits from here on: 
 
 // An entry of a tile's list: the piece, by its place in the order in which they are laid; which of its times (2 bits); whether something solid may
 // hide it there; and a bit for each 8 by 4 pixels of the tile that it can touch.
-static const uint ENTRY_PIECE = (1u << 20u) - 1u, ENTRY_TIME = 20u, ENTRY_HIDDEN = 1u << 22u, ENTRY_BLOCKS = 24u;
+static const uint ENTRY_PIECE = (1u << 21u) - 1u, ENTRY_TIME = 21u, ENTRY_HIDDEN = 1u << 23u, ENTRY_BLOCKS = 24u;
 struct LineLists { uint entries, times, entriesRoom, timesRoom; };  // how many there are, and how many have room
 
 uint2 tilesOf(uint2 size) { return (size + kSide - 1u) / kSide; }

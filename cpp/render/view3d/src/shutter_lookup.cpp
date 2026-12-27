@@ -70,12 +70,9 @@ SlotRef layer(U view, U component) { return SlotRef::input(Layer, std::int32_t(v
 const tile_sort::Where kTiles = {.values = SlotRef::own(Values), .own = {}, .lists = {}, .counts = {}, .given = {}, .over = {}, .kinds = motion(ViewKinds),
                                  .queue = SlotRef::own(Queue), .second = {}, .finished = {}, .overlays = SlotRef::own(Refs)};
 
-// lined.slang's LinedRef, behind the room of the cards' records in Refs: for the lines that are light and for those that are shown as they are a picture for each quarter of
-// the shutter, then for each what else is known of them (lines_tiles.h), and a bit for each that there is.
-struct LinedRef { Address light[2 * kLineParts]{}, more[2]{}; U pictures = 0, pad = 0; Address none = 0; };
-static_assert(sizeof(LinedRef) == 96 && sizeof(LinedRef) % kOverlayRef == 0);
+// The lines' pictures (LinedRef), behind the room of the cards' records in Refs.
 constexpr Address kLinedAt = (kViews + 1) * kGivenRef + kRefsEnd + (1 + 2 * (kViews + 1)) * kOverlayRef;
-const ViewLines& lines_of(const void* frame) { return *regions::FrameContext::from(frame).producers.lines; }
+static_assert(sizeof(LinedRef) % kOverlayRef == 0);
 
 Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy, indirect = cs | gpu::kStageIndirect;
@@ -204,8 +201,7 @@ std::string mismatch(const SizeContext& c) {
   if (n.inputs[Below].size() > 1 || n.inputs[Lit].size() != kViews + n.inputs[Below].size()) return "the shutter takes two lit views, and one of the layer under the first with its surfaces";
   if (n.inputs[Layer].size() != (has_layer(*f.description->scene3) ? kViews : 0)) return "the shutter takes a transparent layer for each of its views where the frame has any";
   if (n.inputs[Formulas].size() != view->view3d.list->products()) return "the shutter's surfaces do not match the prepared description";
-  const ViewLines* lines = f.producers.lines.get();
-  if (n.inputs[Lines].size() != (has_lines(*f.description) && lines ? U(lines->light) + U(lines->shown) : 0) || (has_lines(*f.description) && !lines)) return "the shutter takes a picture of each kind of lines that the frame has";
+  if (n.inputs[Lines].size() != std::size_t(std::popcount(lined_of(*f.description)))) return "the shutter takes a picture of each kind of lines that the frame has";
   return "";
 }
 
@@ -332,13 +328,7 @@ void record(RecordContext& c, const Member& member) {
     const OverlayPush between{refs + (kViews + 1) * kGivenRef + kOverlays * kOverlayRef, c.device.samplerHandle({})};
     e->dispatch(c.pipelines[CsOverlays], &between, sizeof between, 1);
     if (asked.lines) {
-      LinedRef lined;
-      lined.pictures = U(lines_of(c.frame).light) | U(lines_of(c.frame).shown) << 1;
-      for (U which = 0, k = 0; which < 2; ++which) {
-        if (!(lined.pictures >> which & 1)) continue;
-        for (U q = 0; q < kLineParts; ++q) lined.light[kLineParts * which + q] = by.handle(SlotRef::input(Lines, std::int32_t(k), q));
-        lined.more[which] = by.handle(SlotRef::input(Lines, std::int32_t(k++), kLineParts));
-      }
+      const LinedRef lined = lined_ref(lined_of(*f.description), [&](U k, U component) { return by.handle(SlotRef::input(Lines, std::int32_t(k), component)); });
       for (std::size_t at = 0; at < sizeof lined; at += kOverlayRef) {
         OverlayPush p{refs + kLinedAt + at};
         std::memcpy(&p.pixels, reinterpret_cast<const std::byte*>(&lined) + at, kOverlayRef);
