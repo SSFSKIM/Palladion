@@ -227,6 +227,19 @@ def test_a_picture_is_worn_by_what_it_shows_alone():
     assert shown(cheek, n)[1] > .9 and shown(its.at[[152]], n)[1] == 0
 
 
+def test_a_bought_head_keeps_its_own_colours():
+    s, its = other(turn=0)
+    view = S.View([s], its.at[1], 3 * its.wide, 300)
+    its = replace(its, view=view, pixels=view.pixels(its.at)[:, :2])
+    im = np.full((300, 300, 3), 90, "u1")
+    im[view.face.reshape(300, 300) >= 0] = np.array(SKIN) - (40, 10, 0)
+    of = {}
+    for keeps in (True, False):
+        h, *_ = make.faced(s, its, (im, np.c_[its.pixels, np.zeros(478)], im), lambda *_: None, False, keeps)
+        of[keeps] = np.abs(np.median(h.face.colours, 0) * 255 - SKIN).max()
+    assert of[True] < 2 and of[False] > 15
+
+
 def test_what_is_painted_anew_goes_a_little_over_its_edge_and_not_onto_its_neighbour():
     uv = np.array([[(0, 0), (.5, 0), (.5, 1)], [(.5, 1), (0, 1), (0, 0)], [(.55, 0), (1, 0), (1, 1)], [(1, 1), (.55, 1), (.55, 0)]])
     s = S.Surface(np.array([(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1), (2, 0, 0), (3, 0, 0), (3, 0, 1), (2, 0, 1)], float), np.array([(0, 1, 2), (2, 3, 0), (4, 5, 6), (6, 7, 4)]), uv,
