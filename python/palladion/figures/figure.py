@@ -19,7 +19,7 @@ from palladion.rig import breath, feels, looks
 from palladion.rig.pose import Pose, Way, _slopes, act
 from palladion.rig.spring import Spring
 
-from . import draft, files, limbs, riding, sheet, standing, walking
+from . import draft, files, leaning, limbs, riding, sheet, standing, walking
 from . import turns as T
 from .card import Card, add
 from .tape import np
@@ -41,6 +41,8 @@ SINKS, COMES_UP, BOWS_FIRST = .11, .5, .22
 #: How one gets ready to stand up: it breathes in and its shoulders come up as its hands press on its legs, and a foot is drawn back under it. When that begins and is there, in seconds before
 #: it leans; how high the shoulders and the chest come, in radians, and how far back and up the foot goes, in legs; and when that one stands beside the other again, after it has risen.
 READIES, PRESSES, DRAWN, HOME = (.50, .10), (.15, .045), (.13, .028), (.04, .42)
+#: How far off what the body leans on a hand hangs, its wrist, in legs.
+HAND_THICK = .065
 #: How far before its joint a hand has a wrist that it goes round, as a share of the forearm.
 ABOVE_A_WRIST = .14
 #: How far a head turns on its neck, in radians, and how much of the tilt it takes back that it would have by turning on a body that leans.
@@ -181,6 +183,7 @@ class Figure:
             limbs={n: limb.ends for n, limb in c.limbs.items()}, places=self.own_places, own=self.rig.bones,
             words=c.own, has=c.face, sees=self.sees, key_sides=tuple(c.key_sides.values()))
         self.chains = {n: limbs.Chain(limb, self.rig.bones) for n, limb in limbs.in_turn(c.limbs, self.rig.bones)}
+        self._controls.rests = leaning.names(self)
         self.wants: dict = {}  # where each limb was last told to have its end, which may be further than it reaches
         self.stands = self._controls.pose(c.data.get("stands", {}))
         self.keeps_off = ()  # boxes of the scene that its hands go round (`round_box`)
@@ -341,6 +344,10 @@ class Figure:
             leans = self._reaches(out, values, n)
             if lent is not None:
                 leans = lent if leans is None else leans + lent
+        if goes and self._controls.rests:
+            lent, steps = leaning.rests(self, out, values, n, sits, steps, False)
+            if lent is not None:
+                leans = lent if leans is None else leans + lent
         head = np.stack([get("head", k) + step("head", k) + (.6 * sum(BOWS) * bows - .4 * SINKS * sinks if k == "nod" else 0.0) for k in ("turn", "nod", "tilt")], 1)
         if at_face is not None:
             head = head - np.stack([0.0 * at_face[0], LEANS_TO[0] * at_face[0], LEANS_TO[1] * at_face[1]], 1)
@@ -354,13 +361,15 @@ class Figure:
         self._head(out, head, n)
         if goes and any(name == "head" and isinstance(w, tuple) and w[0] == "on" for name, w in values):
             steps = self._touches(out, values, n, sits, steps)
+        if goes and self._controls.rests:
+            _, steps = leaning.rests(self, out, values, n, sits, steps, True)
         if looks:
             for k, v in self._look(out, values, n).items():
                 values["face", ("number", k)] = values.get(("face", ("number", k)), 0.0) + v
         for name, v in face_of(values, self._controls).items():
             add(out, c.face.get(name, ()), v if np.ndim(v) else full(v), n)
         self._as_turns(out)  # what hangs and where a limb begins go by how the bones above them are turned
-        self._hangs(out, values, n, settled)
+        self._hangs(out, values, n, settled, goes)
         ended = self._limbs(out, values, n, sits, steps, hung) if "hand" in c.body or "foot" in c.body else {}
         if self.chains:
             self._others(out, values, n, steps, hung)
@@ -384,7 +393,8 @@ class Figure:
         """Adds to `values` what the body does for the force that its hands put on something, `("chest", ("works", hand, i))` to its left, forward and up (`WORK`): it goes that way itself, hips first and the trunk after; who pulls
         sits back into it, who presses comes over his hands, who lifts goes into the knees."""
         over = lambda v: (v + np.sqrt(v * v + .01) - .1) / 2  # noqa: E731
-        force = {h: [values.get(("chest", ("works", h, i)), 0.0) for i in range(3)] for h in self._controls.hands}
+        at_work = dict.fromkeys([*self._controls.hands, *(w[1] for name, w in values if name == "chest" and isinstance(w, tuple) and w[0] == "works")])
+        force = {h: [values.get(("chest", ("works", h, i)), 0.0) for i in range(3)] for h in at_work}
         left, ahead, up = (sum(f[i] for f in force.values()) for i in range(3))
         push, pull, lift, down = over(ahead), over(-ahead), over(up), over(-up)
         by = lambda k: sum(w * v for w, v in zip(WORK[k], (push, pull, lift, down)))  # noqa: E731
@@ -392,6 +402,8 @@ class Figure:
         if self.legs:
             more |= {("hips", "x"): stands * self._leg * WORK["aside"] * left, ("hips", "y"): stands * self._leg * by("ahead"), ("hips", "z"): stands * self._leg * by("up")}
         for h, (_, f, u) in force.items():
+            if h not in self._controls.hands:
+                continue
             side = h.split(" ")[0]
             x = 1.0 if side == "left" else -1.0
             more |= {(f"{side} shoulder", "up"): WORK["shoulder"][1] * u, (f"{side} shoulder", "forward"): WORK["shoulder"][0] * f}
@@ -451,14 +463,16 @@ class Figure:
                 R = T.from_euler(out.pop(at), "XYZ")
                 out[f"{bone}|rotation_quaternion"] = T.to_quat(R if q is None else T.from_quat(q) @ R)
 
-    def _hangs(self, out, values, n, settled):
+    def _hangs(self, out, values, n, settled, goes=True):
         """How what hangs from it lies, a ponytail, a scarf's end. Bone after bone gives way toward the ground by a share of what it is short of that,
         and keeps out of what it hangs before, the head, the back. As far as `("hangs", (its name, i, axis))` says, bone i is thrown aside from there
         (`stage.Figure._swung`). `settled` is given where each bone begins and its way before it is thrown."""
         B, S = self.rig.bones, None
         down = np.array([[0.0, 0.0, -1.0]])
         for name, of in self.card.hangs.items():
-            S = self._so_far(out, n) if S is None else S
+            if S is None:
+                S = self._so_far(out, n)
+                leant = leaning.keeps_off(self, values, S, n) if goes and self._controls.rests else []
             above = B[of["bones"][0]]["parent"]
             starts, last = [B[b]["rest"][:3, 3] for b in of["bones"]], B[of["bones"][-1]]
             spans = np.diff(np.array([*starts, of.get("to", starts[-1] + last["rest"][:3, 1] * last["length"])], float), axis=0)  # each goes to where the next begins
@@ -496,13 +510,15 @@ class Figure:
                         deep = r[i] - far
                         deep = .5 * (deep + np.sqrt(deep * deep + 1e-4))
                         now = T.unit(longs[i] * now + (deep / far)[:, None] * off)
+                    for by_ in leant:  # what it leans on is behind it too
+                        now = T.unit(longs[i] * now + by_(at + longs[i] * now, .02 * self._leg))
                     if rests:
                         p, out_ = rests[i]
                         deep = ((p - at - longs[i] * now) * out_).sum(-1)
                         deep = .5 * (deep + np.sqrt(deep * deep + 2e-7))
                         more = 3 * deep / (1 + 3 * deep / (.10 * longs[i]))  # what it is on bends too, and comes out where it is pressed
                         now = T.unit(longs[i] * now + (deep + more)[:, None] * out_)
-                    if rests or i and keeps:
+                    if rests or leant or i and keeps:
                         by = _rolled(_turn_to(way, now))
                     O = by @ O
                     rows.append((at, O, now))
@@ -1044,6 +1060,11 @@ class Figure:
                 if walks and kind == "hand" and g.at == f"{side} side":
                     way, lower, much = walking.swung(self, side, *(walks.get(k, 0.0) + 0.0 * by[:, 0] for k in ("arm", "elbow")), n)
                     p, swings = p + way, (share * much, lower)
+                if kind == "hand" and g.at == f"{side} side":
+                    if leant := leaning.keeps_off(self, values, S, n):  # beside a body that leans, and beside what that leans on, and in neither
+                        p = p + leaning.beside(self, values, S, p, HAND_THICK * self._leg, n)
+                        for off in leant:
+                            p = p + off(p, HAND_THICK * self._leg)
                 if kind == "hand" and g.at == f"{side} side" and self._thigh(side):
                     on, fore, down, lies = self._knee(side, S, sits, steps)
                     if sits is not None:
@@ -2128,7 +2149,7 @@ class Figure:
     def _puts_its_weight(self, keys, start) -> dict:
         """The poses with what the body does for its hands' work, `("works", i)` of each as a pose says it: until that hand goes elsewhere and nothing is said of it. And its feet, `BRACES`, unless they have been put
         somewhere."""
-        hands, c = self._controls.hands, self.card.body
+        hands, c = (*self._controls.hands, *self._controls.rests), self.card.body
         some = any(isinstance(w, tuple) and w[0] == "works" for p in keys.values() for h, w in p if h in hands)
         its = {(h, i): start.get(("chest", ("works", h, i)), 0.0) for h in hands for i in range(3)}
         if "chest" not in c or not some and not any(its.values()):

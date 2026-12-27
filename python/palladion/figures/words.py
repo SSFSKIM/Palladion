@@ -222,6 +222,7 @@ class SolidControls(Controls):
         self.sees = sees  # whether it has eyes and a head to look with
         self.heads = tuple(heads)  # the places that go with its head, which that puts on things
         #: Limbs that are put somewhere.
+        self.rests: tuple = ()  # what of its body can rest on a thing (`leaning.names`)
         self.more = dict(limbs or {})  # those that this figure alone has, and what the end of each does (`limbs.Limb.ends`)
         if both := self.more.keys() & {*self.hands, *self.feet, *BODY, *self.places, *self.drawings, "gaze", "face", "hands"}:
             raise ValueError(f"the card calls a limb {sorted(both)[0]!r}, which poses have as something else")
@@ -240,7 +241,7 @@ class SolidControls(Controls):
             return name + "Left", name + "Right"
         if name in self.words or name in _FACE:
             return (name,)
-        return (name,) if name in BODY or name in self.limbs or name.split(" ")[-1] in ("shoulder", "elbow", "knee") or name in self.own else self._none(name)
+        return (name,) if name in BODY or name in self.limbs or name in self.rests or name.split(" ")[-1] in ("shoulder", "elbow", "knee") or name in self.own else self._none(name)
 
     def _none(self, name):
         raise KeyError(f"a pose of this figure can't speak of {name!r}: {_near(name, (*self.names(), *self.own))}")
@@ -269,6 +270,11 @@ class SolidControls(Controls):
         face, out = {}, {}
         known = {*self.whole["face"], *self.parts["face"], "eyes", "brows", *(n for n in self.numbers["face"] if " " not in n), *self.words, "look"}
         for name, v in says.items():
+            if isinstance(v, Mapping) and any(k in v for k in ("against", "press")):  # on the face of a thing (`leaning`)
+                v, its = self._against(name, v, number)
+                out |= its
+                if not v:
+                    continue
             if name == "blink" and isinstance(v, bool):
                 if "gaze" not in says:
                     raise ValueError(f"blink: {v} says whether it blinks as it looks elsewhere, and this pose has no \"gaze\"; an act's `blinks=(...)` places blinks")
@@ -348,6 +354,30 @@ class SolidControls(Controls):
         if thing is not None and not hasattr(thing, "live"):
             raise ValueError(f"{name}: what it wears is a thing of the scene, one with where its middle is from there, (hat, (0, 0, .2)), or None for nothing any longer, not {thing!r}")
         return {k: x for k, x in v.items() if k != "wears"}, {(name, ("holds", None if thing is None else Follows(Thing(thing).of, tuple(float(x) for x in at)))): 1.0}
+
+    def _against(self, name, v, number) -> tuple:
+        """What is said of a part that rests on a thing, `against`, where on that, `at`, how softly, `press`, and how hard it works at it, `pushes`; and what else is said of the part."""
+        v = dict(v)
+        if name in self.hands and "press" not in v and v["against"] is not None and "at" not in v:  # a hand laid on a thing is on that side of it that it comes from
+            return {**{k: x for k, x in v.items() if k != "against"}, "at": v["against"]}, {}
+        if name not in self.rests:
+            raise ValueError(f"{name}: what rests `against` a thing is one of {', '.join(self.rests) or 'none: this card names no body'}{', or a hand' if self.hands else ''}; " + ("an arm or a leg goes where its hand or foot is put, `at`, and its knee as that is told to go out" if name.split(" ")[-1] in ("elbow", "knee", "foot") else f"not {name!r}"))
+        if "against" not in v:
+            raise ValueError(f"{name}: `press` is how softly it rests against something, so say `against` what")
+        thing, at, out = v.pop("against"), v.pop("at", None), {}
+        if thing is None:
+            out[name, ("leaves",)] = 1.0
+        elif not hasattr(thing, "get_center"):
+            raise ValueError(f"{name}: it rests against a thing of the scene or a part of another figure, or against None, by itself again, not {thing!r}")
+        else:
+            out[name, ("against", goal := Goal(thing, on=name))] = 1.0
+            out[name, ("press",)] = number(name, v.pop("press", None) if v.get("press") is not None else .3)
+            if at is not None:
+                out[name, ("where", goal, at if hasattr(at, "get_center") else tuple(float(x) for x in at))] = 1.0
+        v.pop("press", None)
+        if "pushes" in v:
+            out[name, ("pushes",)] = number(name, v.pop("pushes") or 0.0)
+        return v, out
 
     def _touches(self, v, number) -> dict:
         """A place of the head on something of the scene."""
