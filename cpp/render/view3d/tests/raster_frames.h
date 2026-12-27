@@ -34,6 +34,7 @@
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/shutter.h"
+#include "palladion/render/view3d/solids.h"
 #include "scratch.h"
 #include "store.h"
 #include "tail_control.h"
