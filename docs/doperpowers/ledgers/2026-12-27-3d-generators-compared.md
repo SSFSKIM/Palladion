@@ -32,7 +32,7 @@ What a lock must keep is **the delivered file itself**, with its hash, beside th
 - **A second texture** for a mesh that was bought with one.
 - **Parts**, except when a film takes a thing apart (then Tripo, $0.40).
 
-**How sure this is.** One mesh for each maker and subject, eight subjects, judged by eight fresh agents (two a round) and me, not by people. The two judges of a pair chose the same one in 182 of 211 pairs. Certain: faces are bought, and a coat gains more than any maker. Not certain: which service is first for a face. Hi3D has the best mean over the five (+1.6; Meshy +1.3; Tripo +0.1, or +0.7 with its rabbit without whiskers), but Meshy made the best astronaut and Tripo the best bear. Not tried: Hi3D's `2048master` ($2.90), a second mesh of the same subject from the same maker, several views as input.
+**How sure this is.** The row of made things rests on the earlier blind comparison, which code won in all seven, and on the diver's metal here; no made thing by itself was compared. One mesh for each maker and subject, eight subjects, judged by eight fresh agents (two a round) and me, not by people. The two judges of a pair chose the same one in 182 of 211 pairs. Certain: faces are bought, and a coat gains more than any maker. Not certain: which service is first for a face. Hi3D has the best mean over the five (+1.6; Meshy +1.3; Tripo +0.1, or +0.7 with its rabbit without whiskers), but Meshy made the best astronaut and Tripo the best bear. Not tried: Hi3D's `2048master` ($2.90), a second mesh of the same subject from the same maker, several views as input.
 
 ## The blind scores
 
