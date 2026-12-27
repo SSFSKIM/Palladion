@@ -241,6 +241,22 @@ TEST(MirrorGpu, NoPixelStandsOutFromAllAboutIt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Every pixel shows something polished, and those at an edge two or more of them, each with rays of its own: more than one surface a
+// pixel. A metal; and what has nothing matte, as water has not.
+TEST(MirrorGpu, AFrameFullOfPolishedThingsIsDrawn) {
+  PLD_MIRROR_OPEN(dev);
+  for (const bool metal : {true, false}) {
+    const V colour = metal ? V{.9, .8, .6} : V{0, 0, 0};
+    Room room;
+    room.block({0, 0, 0}, {40, 40, .1}, colour, metal, .03);
+    for (int k = 0; k < 15; ++k) room.block({-2. + k % 5, -1. + k / 5, .5 + .1 * (k % 3)}, {.3, .3, .3}, colour, metal, .03);
+    const auto scene = room.open();
+    ASSERT_TRUE(scene);
+    EXPECT_EQ(picture(*dev, scene).size(), std::size_t(kWide) * kHigh * 4) << (metal ? "metal" : "nothing matte");
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(MirrorGpu, TheSameBytesWhoeverDraws) {
   PLD_MIRROR_OPEN(dev);
   Room room;

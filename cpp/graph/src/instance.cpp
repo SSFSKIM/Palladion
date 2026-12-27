@@ -5173,6 +5173,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
   std::optional<detail::CheckedList> checked;
   if (!u.no_header.empty() || ctx.lifetime_fill) checked.emplace(*list, u, ctx.lifetime_fill);
   gpu::List& handed = checked ? static_cast<gpu::List&>(*checked) : *list;
+  bool asked = false;  // for the instance's pipelines
   for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
     const PassSite& site = u.passes[p];
     if (site.kind == PassSite::Kind::HandOff) {
@@ -5217,8 +5218,12 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         if (!Pipelines::fill(now)) {
           std::vector<gpu::Pipeline*> used;
           (void)see_pass(u, p, work, now, device, used);
-          if (!used.empty())
+          // Whoever draws has asked for all of an instance's before it records (unmade). Where nobody has, they are asked
+          // for with the first that is missing, and made side by side.
+          if (!used.empty()) {
+            if (!std::exchange(asked, true)) inst.pipelines->first(unmade(inst, device), [](const std::string&) {});
             if (const std::string refused = inst.pipelines->await(used); !refused.empty()) return fail(pass_name(u, p) + ": " + refused);
+          }
           Pipelines::fill(now);
           for (gpu::Pipeline*& x : now)
             if (Pipelines::stands_in(x)) x = nullptr;  // none that the pass uses; the layer refuses a null one by name

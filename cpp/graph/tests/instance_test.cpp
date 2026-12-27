@@ -4115,6 +4115,44 @@ TEST(Beside, APassThatNobodyAskedForWaitsForItsOwnAsItRecords) {
   device.let_all();
 }
 
+// With no thread for the rest: an instance that records unasked has all of its own made side by side, and nobody else's are.
+TEST(Beside, WithoutThreadsOnlyWhatFramesAskForIsMade) {
+  World w;
+  const auto registry = with_unused(*w.snapshot());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  HoldingDevice device(w.td->device());
+  std::string e;
+  auto set = Pipelines::begin(*registry, device, nullptr, &e, 0);
+  ASSERT_TRUE(set) << e;
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.pipelines = set, ctx.device = &device;
+  Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  std::set<std::string> labels;
+  for (const gpu::Pipeline* x : unmade(*in.instance, device)) labels.insert(x->label());
+  ASSERT_GT(labels.size(), 1u);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  EXPECT_TRUE(device.await_held(0).empty()) << "one is begun, and nobody asked";
+  std::vector<std::shared_ptr<gpu::Frame>> frames;
+  std::vector<std::shared_ptr<gpu::Recording>> recordings;
+  auto recorded = std::async(std::launch::async, [&] { return submit_all(*w.td, device, *in.instance, ctx, frames, recordings); });
+  const auto held = device.await_held(std::min<std::size_t>(labels.size(), std::max(2u, std::thread::hardware_concurrency())));
+  EXPECT_TRUE(std::ranges::all_of(held, [&](const std::string& l) { return labels.contains(l); }));
+  device.let_all();
+  EXPECT_EQ(recorded.get(), "");
+  w.td->completeAll();
+  for (auto& f : frames) f->release();
+  EXPECT_EQ(device.made(), labels);
+  EXPECT_FALSE(set->complete());
+  // It goes without making the rest.
+  recordings.clear(), in = {}, ctx.pipelines = nullptr, set.reset();
+  EXPECT_EQ(device.made(), labels);
+}
+
 TEST(Beside, TheRestAreMadeByFewAndNoneIsBegunWhileAFrameWaits) {
   World w;
   HoldingDevice device(w.td->device());

@@ -117,7 +117,7 @@ struct Engine::Inbox {
   std::mutex m;
   std::condition_variable cv;
   std::deque<Event> q;
-  // A Device judgement can register the same ticket again. Its first callback wins, and even a
+  // A judgement after a reclaim can register the same ticket again. Its first callback wins, and even a
   // synchronous callback waits for Recorded, Instantiated or Admitted. Erasing and queuing are one FIFO operation: a second
   // callback cannot see a delivery claimed but not yet posted and let Reclaimed overtake it.
   struct Placement {
@@ -154,7 +154,7 @@ struct Engine::Inbox {
   std::atomic<std::int64_t> callbacks{0};  // layer callbacks registered that run exactly once, not yet run
   std::uint32_t lettingGo = 0;             // under m: LettingGo's now
   std::condition_variable letGo;
-  std::atomic<std::int64_t> postTakesUs{0}, letGoTakesUs{0};  // testing (Engine::slowThreads)
+  std::atomic<std::int64_t> postTakesUs{0}, letGoTakesUs{0}, roomTakesUs{0};  // testing (Engine::slowThreads)
   std::uint32_t stepping = 0;              // under m: an event taken and its step's effects not yet dispatched
   std::chrono::steady_clock::time_point start;
 
@@ -179,8 +179,8 @@ struct Engine::Inbox {
       const auto& answer = q.back();
       if ((answer.kind == Event::Kind::Recorded && answer.flag) ||
           (answer.kind == Event::Kind::Instantiated && answer.answer == Answer::Wait) ||
-          ((answer.kind == Event::Kind::Admitted || answer.kind == Event::Kind::Loaded) &&
-           answer.obstacle == Obstacle::Device)) {
+          (answer.kind == Event::Kind::Admitted && answer.answer == Answer::Wait) ||
+          (answer.kind == Event::Kind::Loaded && answer.obstacle == Obstacle::Device)) {
         auto& placement = placements.at(answer.req);
         placement.recorded = true;
         if (placement.due) queueRoom(answer.req);
@@ -1514,7 +1514,8 @@ void Engine::failJob(JobId job, Failure f, const std::string& text, const Effect
 std::uint64_t Engine::now() const { return inbox_->now(); }
 
 void Engine::post(Event e) { inbox_->post(std::move(e)); }
-void Engine::slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo) {
+void Engine::slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo, std::chrono::microseconds room) {
+  inbox_->roomTakesUs = room.count();
   inbox_->postTakesUs = post.count(), inbox_->letGoTakesUs = letGo.count();
 }
 
@@ -2437,14 +2438,8 @@ void Engine::execSched(const Effect& e) {
         a.obstacle = Obstacle::Device;
         a.value = adm.refused.bytes();
         post(a);
-      } else if (adm.refused.waits() && budget.whenRoom(adm.refused.ticket(), [in = inbox_, req = e.req] {
-                   Event r;
-                   r.kind = Event::Kind::Room;
-                   r.req = req;
-                   in->post(r);
-                 })) {
-        // Registered before the answer is posted: a ticket already due posts its Room first, which the core keeps for
-        // the answer (the waiter ran before the answer was processed).
+      } else if (adm.refused.waits()) {
+        registerPlacement(e.req, adm.refused.ticket());  // checked again after a reclaim that freed nothing
         a.answer = Answer::Wait;
         a.obstacle = obstacle(adm.refused.obstacle());
         if (a.obstacle == Obstacle::Root) a.value = adm.refused.bytes();
@@ -2666,6 +2661,8 @@ void Engine::execSched(const Effect& e) {
         // back here before returning if its marks moved (gpu.h). One check per possible judgement,
         // never a poll: no check schedules another, and the first wake consumes this request.
         if (!r.flag && !r.room->outstanding()) registerPlacement(e.probe);
+      } else if (!r.flag && e.probe) {
+        registerPlacement(e.probe);  // the same check: the device's own thread may have made the room, and not yet called
       }
       post(r);
       return;
@@ -3773,7 +3770,7 @@ void Engine::registerPlacement(Req req, gpu::RoomTicket ticket, bool product) {
   std::weak_ptr<Inbox> weak = inbox_;
   auto hold = options_.core.mutation == Mutation::StrongProductCallback ? inbox_ : nullptr;
   if (!dev_.frameBudget().whenRoom(ticket, [weak, hold, req] {
-        if (auto in = hold ? hold : weak.lock()) in->placementDue(req);
+        if (auto in = hold ? hold : weak.lock()) Inbox::holdUp(in->roomTakesUs), in->placementDue(req);
       }))
     inbox_->placementDue(req);  // frame gone: nothing can call the ticket
 }
