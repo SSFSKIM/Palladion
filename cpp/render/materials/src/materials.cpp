@@ -169,20 +169,20 @@ constexpr Bytes places_bytes(Bytes places) { return sizeof(shadows::LightPlacesH
 // bends.slang's.
 struct BendPush {
   Bytes shaded, points, view, looks, rest, others, asked, twice, slabs, runs;
-  U origin[2];
-  Bytes k, s, more, first;
+  U origin[2], looks, unused = 0;
+  Bytes k, s, more;
 };
 static_assert(sizeof(BendPush) == view3d::shaders::push::bends::g::size && sizeof(BendPush) <= gpu::kPushBytes);
-constexpr U kAgainPlaces = 16, kAgainWords = 3, kAgainRun = 16;  // material_points.slang's
+constexpr U kAgainPlaces = 16, kAgainWords = 3, kAgainRun = 16, kLooksTwice = 1, kLooksAll = 2, kFewPlaces = 4;  // material_points.slang's
 // cpp/shaderc/src/wrapper.cpp's, for painted_kernel() and surface_kernel().
 struct ShadePush {
   Bytes points, runs, looks, view, rest, slab, asked = 0;
-  U width = 0, pixels = 0;
+  U size = 0, looks = 0;
   Bytes first = 0;
 };
 struct FoundPush {
   Bytes points, runs, looks, view, rest, slab, shaded, draws, surfaces, moved, asked = 0;
-  U width = 0, pixels = 0;
+  U size = 0, looks = 0;
   Bytes k, s, more, first;
 };
 static_assert(sizeof(FoundPush) <= gpu::kPushBytes);
@@ -466,6 +466,10 @@ Bytes stated_room(const SizeContext& c) {
   return std::min<Bytes>((std::max<Bytes>(c.learned[4].value_or(std::max<Bytes>(pixels / 64, 4096)), 1) + 63) / 64 * 64, kMostStated);
 }
 
+// What askedPlace of material_points.slang finds, and the first of it that is clear before anybody writes.
+constexpr Bytes asked_cleared(Bytes width, Bytes height) { return 2 * width * height * sizeof(U); }
+constexpr Bytes asked_bytes(Bytes width, Bytes height, Bytes rest) { return (3 * width * height + (width + 7) / 8 * ((height + 7) / 8) + rest) * sizeof(U); }
+
 // Points of one shader that are asked again, of any: along the edges in a material, at a guess at first. 0 where none is.
 Bytes again_points(const SizeContext& c, const FrameData& d) {
   const Node& node = *c.nodes.front();
@@ -556,7 +560,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   s.slots[Changes] = further ? sizeof(ShareChanges) : 2 * sizeof(Bytes) * earlier(node);
   if (middle(node)) s.slots[Middle] = lit_step::camera_lamps_bytes(d.view()) + sizeof(view3d::abi::Place) * d.view().source->scene3->draw_count;
   s.slots[Again] = asks_again(node) ? std::max(l.again_slab_count, 1u) * sizeof(Slab) : 0;
-  s.slots[Asked] = !asks_again(node) ? 0 : l.again_slab_count ? (2 * pixels + rest) * sizeof(U) : sizeof(U);
+  s.slots[Asked] = !asks_again(node) ? 0 : l.again_slab_count ? asked_bytes(c.width, c.height, rest) : sizeof(U);
   if (!lit) s.absent = {Fit};
   if (!asks_again(node)) s.absent.insert(s.absent.end(), {Again, Asked});
   if (!s.slots[Changes]) s.absent.push_back(Changes);
@@ -998,6 +1002,7 @@ struct Impl {
   U rays = 0;                          // the first of shadows/placed.h's
   gpu::DeviceClass cls;
 };
+U looks_of(const Impl&) { return (edge_mode(16) ? 0 : kLooksTwice) | (edge_mode(32) ? kLooksAll : 0) | (edge_mode(64) ? kFewPlaces : 0); }
 // The words of where the view's hits were moved to (moved_place.slang), or 0: what is seen through keeps its triangles' places, and
 // a view that moved none has a word alone.
 Bytes moved_of(gpu::PassEncoder& e, const RecordContext& c) {
@@ -1043,7 +1048,8 @@ void record(RecordContext& c, const Impl& im) {
     return;
   }
   if (at == ClearAsked) {
-    c.list.fill(c.pass, 0, c.sizes.slots[Asked], 0);
+    const Bytes all = c.sizes.slots[Asked], kept = std::min(asked_cleared(c.width, c.height), all - sizeof(U));
+    c.list.fill(c.pass, 0, all - kept, kept);
     return;
   }
 
@@ -1234,8 +1240,8 @@ void record(RecordContext& c, const Impl& im) {
     const auto of_slot = [&](const SlotRef& slot) { return c.uses[std::size_t(std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot) - c.tmpl.uses.begin())][0]; };
     const auto seen = [&](U component) { return of_slot(SlotRef::input(Seen, 0, component)); };
     const BendPush push{e->address(of_slot(SlotRef::own(Addresses))) + (lit(node) ? lit_step::head_words(node) * sizeof(Bytes) : 0), work + l.points, reported() + l.view, work + l.looks, e->address(seen(view3d::SurfacesRest)),
-                        e->address(c.uses[2][view3d::MaterialsRest]), e->address(of_slot(SlotRef::own(Asked))), work + l.twice_at, e->address(c.uses[1][0]), work + l.again_runs, {c.width << 16, U(c.chunk.begin) | c.height << 16},
-                        e->handle(seen(view3d::SurfacesK)), e->handle(seen(view3d::SurfacesS)), e->handle(seen(view3d::SurfacesMore)), e->handle(c.uses[2][view3d::MaterialsFirst])};
+                        e->address(c.uses[2][view3d::MaterialsRest]), e->address(of_slot(SlotRef::own(Asked))), work + l.twice_at, e->address(c.uses[1][0]), work + l.again_runs, {c.width << 16, U(c.chunk.begin) | c.height << 16}, looks_of(im), U(edge_mode(128)),
+                        e->handle(seen(view3d::SurfacesK)), e->handle(seen(view3d::SurfacesS)), e->handle(seen(view3d::SurfacesMore))};
     e->dispatch(c.pipelines[CsBends], &push, sizeof push, (c.width + 7) / 8, U(c.chunk.end - c.chunk.begin + 7) / 8);
   } else {
     // Of the points of each slab, or where they are asked again of each slab of those.
@@ -1265,10 +1271,10 @@ void record(RecordContext& c, const Impl& im) {
       const Bytes asked = repeats || l.twice.empty() || !l.twice[code].count ? 0 : address_of(SlotRef::own(Asked));
       gpu::Pipeline* const pipeline = c.pipelines[std::size_t(im.pipeline[std::size_t(place)])];
       if (of.reads & kPainted) {
-        const ShadePush push{work + l.points, runs, work + l.looks, reported() + l.view, target, slabs + record, asked, c.width, c.width * c.height, first};
+        const ShadePush push{work + l.points, runs, work + l.looks, reported() + l.view, target, slabs + record, asked, c.width | c.height << 16, looks_of(im), first};
         e->dispatchIndirect(pipeline, &push, sizeof push, c.uses[2][0], record);
       } else {
-        found.runs = runs, found.slab = slabs + record, found.asked = asked, found.width = c.width, found.pixels = c.width * c.height;
+        found.runs = runs, found.slab = slabs + record, found.asked = asked, found.size = c.width | c.height << 16, found.looks = looks_of(im);
         e->dispatchIndirect(pipeline, &found, sizeof found, c.uses[2][0], record);
       }
     }

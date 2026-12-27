@@ -13,7 +13,7 @@ import palladion.graph.material_points;
 // How many points a run has.
 public uint pointsIn(MaterialView* view, MaterialRun run) {
     if ((run.count & kPacked) != 0u) return view->packed((uint*)view + (view->listed + (run.count & ~kPacked)), run.first);
-    return run.count & ~kWholeTile;
+    return run.count & ~(kWholeTile | kFills);
 }
 
 public struct FoundPoint {
