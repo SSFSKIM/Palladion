@@ -109,7 +109,9 @@
 # 82: what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
 #     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize,
 #     and InsideShare with its image, SurfaceMapKind.Inside.
-# 83: a surface whose points go on from where its source puts them: Surface.bend.
-# 84: what is painted onto surfaces: SurfaceMark, MarkLay, MarkSides, MarkSource (Thrown, Along, Everywhere), LaidOn and TakenAlong.
-version = 84
-fingerprint = "25275c0175c8a996a2ec808bbc8b864ccc056f3ba4ba9d1b799fb2f9abd3c295"
+# 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
+#     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
+# 84: a surface whose points go on from where its source puts them: Surface.bend.
+# 85: what is painted onto surfaces: SurfaceMark, MarkLay, MarkSides, MarkSource (Thrown, Along, Everywhere), LaidOn and TakenAlong.
+version = 85
+fingerprint = "2d60a8a5487477efd3141f3b9c0c006e82d4dabe0e2517da1b9e2b193da54f13"

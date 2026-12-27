@@ -796,11 +796,19 @@ def _within(skin: np.ndarray, at: np.ndarray) -> np.ndarray:
 
 
 def _below(skin: np.ndarray, at: np.ndarray, asked: str = "r.inside_by") -> np.ndarray:
-    """How far each place is from a skin."""
+    """How far each place is from a skin, whichever way its triangles run."""
     make, ask = (builder.compiled(name) for name in ("body_depth", "depths"))
     if make is None:
         raise RuntimeError(f"{asked} is worked out by the SDK's compiled part, and this tree has none that fits: build the release preset")
-    return np.abs(np.frombuffer(ask(make(np.ascontiguousarray(skin)), np.ascontiguousarray(at))))
+    q = skin - skin.mean((0, 1))
+    if np.einsum("ni,ni->", q[:, 0], np.cross(q[:, 1], q[:, 2])) < 0:
+        skin = skin[:, ::-1]
+    far = np.abs(np.frombuffer(ask(make(np.ascontiguousarray(skin)), np.ascontiguousarray(at))))
+    lost = ~np.isfinite(far)  # it shuts in nothing, so none of it is a skin for that
+    if lost.any():
+        far = np.where(lost, 0, far)
+        far[lost] = nearest(at[lost], skin)[2]
+    return far
 
 
 def _inside(parts: list[_Part], d: _Dealt, far: bool = False) -> np.ndarray:

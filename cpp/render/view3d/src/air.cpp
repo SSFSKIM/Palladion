@@ -760,10 +760,10 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
 
 AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step, std::span<const U> among) {
   const U across = tiles(p.width), columns = (p.width + 7) / 8, rows = (p.height + 7) / 8;
-  std::vector<bool> has(std::size_t(across) * tiles(p.height));
+  std::vector<bool> has(std::size_t(across) * tiles(p.height)), walked(has.size());
   const Sight e = sight(at_step(d.view->steps, step), p);
   for (const BodyArea& a : body_areas(d, p, step))
-    for (std::size_t t = 0; t < has.size(); ++t) has[t] = has[t] || a.shows[t];
+    for (std::size_t t = 0; t < walked.size(); ++t) walked[t] = walked[t] || a.shows[t];
   for (const Density& a : d.scene3->densities) {
     if (is_walked(a)) continue;
     Map m = placed(a, d.scene3->origin, step);
@@ -772,7 +772,10 @@ AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step
     for (U y = t.y0; y < t.y1; ++y) std::fill_n(has.begin() + std::ptrdiff_t(y * across + t.x0), t.x1 - t.x0, true);
   }
   AirTiles out;
-  const auto put = [&](U x, U y) { (has[y / 2 * across + x / 2] ? out.some : out.none).push_back(y * columns + x); };
+  const auto put = [&](U x, U y) {
+    const std::size_t t = y / 2 * across + x / 2;
+    (walked[t] ? out.bodies : has[t] ? out.some : out.none).push_back(y * columns + x);
+  };
   if (!d.scene3->lines.empty()) has.assign(has.size(), true);  // where they are is known on the GPU alone
   if (among.empty())
     for (U y = 0; y < rows; ++y)
