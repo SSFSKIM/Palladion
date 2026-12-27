@@ -1691,7 +1691,7 @@ void join_cards(RecordContext& c, bool lit) {
   abi::Resolve push{};
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.nodes = addr(3), push.report = addr(4) + offsetof(Report, samples);
   push.opaque_color = addr(5) + shaded_at(c, lit), push.opaque_draw = e->handle(c.uses[6][0]), push.opaque_depth = e->handle(c.uses[7][0]);
-  card_rows(c, *e, !f.sheets() ? in_air(f, c.pipelines).all + JoinLists : U(JoinSheets), push);
+  card_rows(c, *e, in_air(f, c.pipelines).all + (f.sheets() ? JoinSheets : JoinLists), push);
   e->end();
 }
 
@@ -1741,7 +1741,7 @@ void cards_over(RecordContext& c, bool lines) {
   push.opaque_color = addr(4) + shaded_at(c, true), push.opaque_draw = tex(5, 0), push.opaque_depth = tex(6, 0);
   push.ow = tex(8, 0), push.s = tex(8, 1), push.edge = tex(8, 2), push.store = e->address(c.uses[8][3]), push.entity = ~Bytes{0};
   if (lines && !(push.lines = put_lines(c, *e, false, true))) return;
-  card_rows(c, *e, !f.sheets() ? in_air(f, c.pipelines).all + CardResolve : U(SheetsOver), push);
+  card_rows(c, *e, in_air(f, c.pipelines).all + (f.sheets() ? SheetsOver : CardResolve), push);
   e->end();
 }
 
