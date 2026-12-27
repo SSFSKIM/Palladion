@@ -5246,7 +5246,9 @@ TEST(TraceLoop, AFrameKeepsForARetryWhereItsShotIsNotSettled) {
     SCOPED_TRACE(tight ? "tight" : "roomy");
     gpu::DeviceOptions device;
     device.budgets.frame = limit;
-    device.shareMemory = true;  // what is kept matters where the rest shares memory
+    // Lifetimes matter only where memory is shared by them and the queue's memory, which each frame keeps to itself, is off.
+    device.shareMemory = true;
+    device.queueMemory = false;
     ShotRig w(false, device);
     std::atomic<bool> forced{false};
     w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
