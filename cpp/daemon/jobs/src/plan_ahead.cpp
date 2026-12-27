@@ -47,7 +47,7 @@ class PlanAhead::Describing {
  public:
   Describing(std::uint32_t of, std::shared_ptr<const scene::OpenedScene> opened, const source::Blur& blur)
       : package(of), scene(std::move(opened)), worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20}),
-        proves(blur.only_3d && !scene->draws_3d() && !scene->has_world() ? eval::Shutter{} : blur.shutter) {}
+        proves(blur.only_3d && !scene->shows_3d() && !scene->has_world() ? eval::Shutter{} : blur.shutter) {}
   const std::uint32_t package;
   const std::shared_ptr<const scene::OpenedScene> scene;
   source::Describer worker;
