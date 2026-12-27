@@ -1,12 +1,12 @@
 """A coat of hair, wool or down for a painted thing: which hairs stand where, which way, how long and in what colours.
 
-    python3 coat.py made/rabbit [--many 200000] [--long .04] [--short .01]      by a Python with numpy, numba, scipy, PIL
+    python3 coat.py made/rabbit [--many 300000] [--long .06] [--short .02]      by a Python with numpy, numba, scipy, PIL
 
 Lengths are shares of the thing's height. Nothing is said of the subject: the way of the hair comes from the lines in its photographs (which know no
 forwards) and from the way over the skin away from its nose (which does); it is shorter where the body is thin, an ear or a leg, and near the
 nose; there is none on the parts that `repaint.py` found bare; its colours come from the painted skin that each part of a strand lies over, so
 that the coat keeps the pattern.
-Writes made/<name>/coat.npz: place, turn, size, root and tip colours (linear), skin (the normal it stands on).
+Writes made/<name>/coat.npz: place, turn, size, root and tip colours (linear), skin (the normal it stands on), and strands.npz, the same as the engine's body of strands takes it.
 """
 import argparse
 import json
@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 import onto
-from glbs import normals_of, smoothed
+from glbs import normals_of
 
 LONG, SHORT = .06, .02
 BARE = "eye", " ear", "long feathers", "beak", "claw", "hoof", "hoove", "horn", "bare"  # parts whose words say so carry no hair
@@ -123,7 +123,17 @@ def turned(x, z):
     return Rotation.from_matrix(R).as_quat()
 
 
-def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=.022, beard=False, leaf=False):
+def strands(out, bend=.55, steps=7, fine=5e-5):
+    """The coat as the engine's body of strands takes it: points (n, k, 3) root first, radius (n, k), the colours of root and tip as sRGB, the way out of the skin."""
+    from scipy.spatial.transform import Rotation
+    t, turn = np.linspace(0, 1, steps), Rotation.from_quat(out["turn"]).as_matrix()
+    line = turn[:, None, :, 0] * (bend * t ** 2)[None, :, None] + turn[:, None, :, 2] * (t * (1 - .18 * bend * t))[None, :, None]
+    srgb = lambda c: np.where(c <= .0031308, 12.92 * c, 1.055 * np.maximum(c, 1e-9) ** (1 / 2.4) - .055)  # noqa: E731
+    wide = np.where(out["size"] > .08, 6 * fine, fine)[:, None] * np.maximum(1 - t ** 3, .15)
+    return dict(points=out["place"][:, None] + line * out["size"][:, None, None], radius=wide, color=srgb(out["root"]), tip_color=srgb(out["tip"]), ground=out["skin"])
+
+
+def coat(folder, many=300000, long=LONG, short=SHORT, seed=1, tuft=.2, calm=.045, beard=False, leaf=False):
     from PIL import Image
     from scipy.spatial import cKDTree
     folder, rng = Path(folder), np.random.default_rng(seed)
@@ -140,10 +150,11 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=.02
     whole = back[faces]
     whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
     scale, one = np.ptp(points, axis=0).max(), points[first]
-    round_ = smoothed(one, whole, 60, .505)
+    # How thick the body is, told from a form without tufts, since between two of them it would be thin; at an ear it stays so.
+    ball = melted(one, whole, np.ones(len(one)), .03 * scale)
+    body = thickness(ball, ball, normals_of(ball, whole), .3 * scale) / scale
     if not leaf and many >= 20000:
-        body = thickness(round_, one, normals_of(round_, whole), .3 * scale)
-        melt = np.clip(body / (.45 * scale / 2) - .1, 0, 1) * np.clip(1.5 - 3 * onto.sampled(bare, *uv[first].T)[:, 0], 0, 1)
+        melt = np.clip((body - .022) / .04, 0, 1) * np.clip(1.5 - 3 * onto.sampled(bare, *uv[first].T)[:, 0], 0, 1)
         for p in parts.values():
             if p:  # the parts named are few, and small: the eyes, the nose
                 melt *= np.clip(np.linalg.norm(one - p, axis=1) / (.12 * scale) - .35, 0, 1)
@@ -151,7 +162,6 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=.02
         if eyes.any():
             melt *= np.clip(cKDTree(one[eyes]).query(one, workers=4)[0] / (.05 * scale) - .3, 0, 1)
         one = melted(one, whole, melt, calm * scale)
-        round_ = smoothed(one, whole, 20, .505)
     points, n = one[back], normals_of(one, whole)[back]
     normals = np.where(np.linalg.norm(n, axis=1, keepdims=True) > .5, n, normals)
     a, b, c = (faces[:, k] for k in range(3))
@@ -164,8 +174,8 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=.02
     w = np.stack([1 - u - v, u, v], 1)
     on = lambda x: np.einsum("ij,ijk->ik", w, x[faces[f]])  # noqa: E731
     away, far = outwards(points, faces, front)
-    body = np.clip(thickness(round_, on(points), on(normals), .3 * scale) / (.2 * scale), 0, 1) ** .6
-    size = (short + (long - short) * np.clip(on(far[:, None])[:, 0] / .5, 0, 1)) * np.clip(body, .5, 1)
+    body = np.clip(on(body[back][:, None])[:, 0] / .15, 0, 1) ** .6
+    size = (short + (long - short) * np.clip(on(far[:, None])[:, 0] / .5, 0, 1)) * np.clip(1.25 * body, .3, 1)
     keep = rng.choice(tries, many, replace=False, p=(1 / size) / (1 / size).sum())  # as thick as others where it is short: so there are more of them
     f, w, size = f[keep], w[keep], size[keep] * rng.uniform(.6, 1.25, many)
     place, n, at, away = on(points), on(normals), on(uv), on(away)
@@ -189,6 +199,20 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=.02
         much = np.where(q[:, 2] < z[y, x] + .006 * scale, np.clip((face - .15) / .85, 0, 1) ** 2, 0) * sure[y, x]
         line = flat(np.cos(angle[y, x])[:, None] * cam[1] - np.sin(angle[y, x])[:, None] * cam[2], n)
         T += (much[:, None] * line)[:, :, None] * line[:, None, :]
+    tree = cKDTree(place)
+    few = min(many, 40000)
+    crowd = cKDTree(place[:few])
+    nearest, beside = crowd.query(place, 4, workers=8)[1], crowd.query(place[:few], 12, workers=8)[1]
+
+    def shared(x, times):  # as neighbours share it, over about a fiftieth of the height
+        x = x.reshape(many, -1)
+        x = np.stack([np.bincount(nearest[:, 0], c, few) for c in x.T], 1) / np.bincount(nearest[:, 0], minlength=few)[:, None]
+        for _ in range(times):
+            x = x[beside].mean(1)
+        return x[nearest].mean(1)
+
+    if not leaf:  # the photographs' locks each have a way of their own; the coat has the way that neighbours share
+        T = .1 * T + .9 * shared(T, 4).reshape(T.shape)
     value, vector = np.linalg.eigh(T)
     line, known = vector[:, :, 2], (value[:, 2] - value[:, 1]) / np.maximum(value[:, 2] + value[:, 1], 1e-9) * np.clip(value[:, 2] / .1, 0, 1)
     line *= np.sign((line * away).sum(1, keepdims=True) + 1e-9)
@@ -214,9 +238,14 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=.02
     x -= (x * way).sum(1, keepdims=True) * way
     x /= np.linalg.norm(x, axis=1, keepdims=True)
 
-    # Each part of a strand wears the colour of the skin it lies over.
-    tree = cKDTree(place)
+    # Each part of a strand wears the colour of the skin it lies over. Between the photographs' locks is shade, which is no colour of the coat: most of it goes.
     colour = onto.sampled(texture, *at.T)
+    if not leaf:
+        round_about = shared(colour, 3)
+        light = np.maximum(colour - round_about, 0)
+        round_about += .6 * shared(light, 3)
+        off = colour - round_about
+        colour = round_about + np.where(off.mean(1, keepdims=True) < 0, .4, .8) * off
     _, under = tree.query(place + way * size[:, None] * .45)
     _, over = tree.query(place + way * size[:, None] * .95)
     own = rng.uniform(.82, 1.14, (many, 1))
@@ -241,6 +270,8 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=.02
             off = np.linalg.norm(at + along * u - across * v - there, axis=1)
             whole_leaf &= off < .35 * np.linalg.norm(along, axis=1) + .004
         out |= dict(uv=at, along=along * whole_leaf[:, None], across=across * whole_leaf[:, None])
+    if not leaf:
+        np.savez(folder / "strands.npz", **{k: v.astype(np.float32) for k, v in strands(out).items()})
     out |= dict(points=points, normals=normals)
     np.savez(folder / "coat.npz", **{k: v.astype(np.float32) for k, v in out.items()})
     print(f"{folder.name}: {many} strands, {size.min():.4f} to {size.max():.4f} of its height, lines known for {(known > .3).mean() * 100:.0f}%")
@@ -248,7 +279,7 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=.02
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("folders", nargs="+"), a.add_argument("--many", type=int, default=200000), a.add_argument("--long", type=float, default=LONG), a.add_argument("--short", type=float, default=SHORT)
+    a.add_argument("folders", nargs="+"), a.add_argument("--many", type=int, default=300000), a.add_argument("--long", type=float, default=LONG), a.add_argument("--short", type=float, default=SHORT)
     a.add_argument("--whiskers", action="store_true"), a.add_argument("--leaf", action="store_true", help="feathers or scales in place of hairs")
     a = a.parse_args()
     for folder in a.folders:

@@ -87,3 +87,41 @@ struct Leaf : ISurfaceMaterial {
         return metalRough(c, 0.0, p.rough).withNormal(normalize(lerp(p.skin, at.normal, p.own)));
     }
 };
+
+// The ground of a close shot, as a lens draws it: a wood or a stone that goes out of focus before and behind the thing, and behind it over into the
+// picture of the room, whose foot it wears upside down, so that no edge shows. `focus`: how far from the eye it is sharp; `soft`: the lens's opening.
+struct Ground : IPaintedSurface {
+    struct Params {
+        [Color] Tex2D wood; [Color] Tex2D room; Sampler s;
+        float size, gain, dye, focus, soft, ends, wall, wide, rough; float2 way; float3 plain;
+    };
+    static const uint reads = 0u;
+    static const uint lamps = 3;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const float2x2 turn = float2x2(p.way.x, p.way.y, -p.way.y, p.way.x);  // the room stands square to the camera
+        const float2 q = mul(turn, at.position.xy), qx = mul(turn, at.positionX.xy), qy = mul(turn, at.positionY.xy);
+        const float away = at.frame * 2.8356;  // the picture is 20 degrees high
+        const float blur = p.soft * abs(away - p.focus) / max(p.focus, 1e-3);
+        MaterialPoint w = at;
+        w.uv = 1.0 - abs(1.0 - 2.0 * frac(q / (2.0 * p.size)));  // laid mirrored beside itself, so no seam shows
+        const float lx = max(length(qx), 1e-6), ly = max(length(qy), 1e-6);
+        w.uvX = qx * sqrt(1.0 + (blur / lx) * (blur / lx)) / p.size;
+        w.uvY = qy * sqrt(1.0 + (blur / ly) * (blur / ly)) / p.size;
+        float3 c = w.sample(p.wood, p.s).xyz;
+        c = p.plain.x > 0.0 ? p.plain : p.gain * lerp(float3(dot(c, float3(0.21, 0.72, 0.07))), c, p.dye);
+        MaterialPoint r = at;
+        r.uv = float2(0.5 + q.x / p.wide, 0.02 + max(p.wall - q.y, 0.0) / (p.wide * 0.5625));
+        r.uvX = qx / p.wide; r.uvY = qy / p.wide;
+        const float3 beyond = p.plain.x > 0.0 ? p.plain * 0.25 : 0.8 * r.sample(p.room, p.s).xyz;
+        const float t = smoothstep(p.ends, p.wall * 0.92, q.y);
+        float3 sum = c * (light.around + light.rest);
+        [ForceUnroll] for (int k = 0; k < 3; ++k) {
+            const ArrivingLamp l = light.lamps[k];
+            const float3 both = l.toLamp + at.toEye, h = both / max(length(both), 1e-6);
+            const float face = saturate(dot(at.normal, l.toLamp)), nh = saturate(dot(at.normal, h)), a = p.rough * p.rough, d = nh * nh * (a * a - 1.0) + 1.0;
+            const float g = 1.0 - saturate(dot(h, at.toEye)), g2 = g * g, f = 0.04 + 0.96 * g2 * g2 * g;
+            sum += l.light * l.arrives.value * face * (c + a * a / (d * d) * f * 0.25 / max(face * 0.5 + 0.5 * saturate(dot(at.normal, at.toEye)), 0.05));
+        }
+        return asLight(lerp(sum, beyond, t));
+    }
+};

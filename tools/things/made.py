@@ -1,6 +1,6 @@
 """What `repaint.py` and `coat.py` made of a subject, as an object of a scene: `thing("made/rabbit", height=.4)`, its skin and its coat.
 
-`rough`: its roughness, and `shine={"eyes": .05}` that of a part named there. `deep`: above 1 its colours are darker and further apart. `thick`: a hair's radius at its root, a share of the height. `seen`: how large it is in the picture, its height over the picture's; a strand is never thinner than .7 of a pixel, and there are fewer by as much."""
+`rough`: its roughness, and `shine={"eyes": .05}` that of a part named there. `deep`: above 1 its colours are darker and further apart. `relief`: how strongly the paint's fine relief takes the light. `thick`: a hair's radius at its root, a share of the height. `seen`: how large it is in the picture, its height over the picture's; a strand is never thinner than .7 of a pixel, and there are fewer by as much."""
 import json
 from pathlib import Path
 
@@ -42,7 +42,12 @@ def pixels(path):
     return np.asarray(ImagePaint(str(path)).pixels)[..., :3]
 
 
-def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0005, deep=1.0, rough=.62, shine=None, inside=None, lamps=(), gloss=1.0, colour="texture.png", high=1080, **surface):
+def steeper(n, much):
+    n = n * [much, much, 1]
+    return n / np.linalg.norm(n, axis=-1, keepdims=True) * .5 + .5
+
+
+def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=.62, shine=None, relief=1.0, inside=None, lamps=(), gloss=1.0, colour="texture.png", high=1080, **surface):
     name, folder = folder, Path(__file__).parent / folder
     d = np.load(folder / "thing.npz")
     uv = np.stack([d["uv"][:, 0], 1 - d["uv"][:, 1]], 1)
@@ -58,6 +63,8 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0005, deep=1.0, rough=
     else:
         look["color"] = P.ImagePaint(f"{name}/{colour}" if deep == 1 else (255 * (pixels(f"{name}/{colour}") / 255.) ** deep).astype(np.uint8))
     c = np.load(folder / "coat.npz") if coat and (folder / "coat.npz").exists() else None
+    if c is None and relief and (folder / "relief.png").exists():
+        look["normal"] = P.ImagePaint(pixels(f"{name}/relief.png") if relief == 1 else (255 * steeper(pixels(f"{name}/relief.png") / 127.5 - 1, relief) + .5).astype(np.uint8))
     form = d if c is None else c  # the form under a coat is calmer
     skin = P.Mesh(form["points"] * height, d["faces"], normals=form["normals"], uvs=uv, **look | surface)
     if c is None:

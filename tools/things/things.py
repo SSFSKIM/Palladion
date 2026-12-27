@@ -15,6 +15,7 @@ Its steps: a picture (seconds), a mesh from it (two minutes), the mesh painted a
 """
 import argparse
 import contextlib
+import json
 import shutil
 import sys
 import time
@@ -58,21 +59,31 @@ def main():
     who = {k: {"kind": "thing"} | v for k, v in tomllib.loads(a.words.read_text()).items() if "is" in v}
     names = a.names or list(who)
     from repaint import OF_KIND, SHEET_OF, SIDES_OF, Painter, Thing, bare
-    todo = [n for n in names if a.again or not (HERE / "made" / n / "pictures.json").exists()]
+    made = lambda n: HERE / "made" / n  # noqa: E731
+    asked = lambda n: who[n].get("parts", OF_KIND.get(who[n]["kind"]))  # noqa: E731
+    painted = lambda n: not a.again and (made(n) / "pictures.json").exists()  # noqa: E731
+    sides = lambda n: len(json.loads((made(n) / "pictures.json").read_text()))  # noqa: E731
+    todo = [n for n in names if not painted(n) or sides(n) < len(SIDES_OF) or (asked(n) and (made(n) / "parts.json").read_text() == "{}")]  # each step keeps what it made, should the machine stop it
     import comfy as C
     with C.Comfy(card_gb=a.card_gb) if todo else contextlib.nullcontext() as card:
         for n in todo:
-            t, w, folder = time.time(), who[n], HERE / "made" / n
+            t, w, folder = time.time(), who[n], made(n)
             shaped(card, n, w, a.again)
             print(f"{n} {time.time() - t:4.0f} s  picture and mesh", flush=True)
             folder.mkdir(parents=True, exist_ok=True)
             shutil.copy(C.ROOT / f"tmp/th/{n}.png", C.ROOT / "in" / f"{n}-first.png")
             fur = "fur" in w.get("coat", "")
             p = Painter(card, n, w["is"], Thing(HERE / "glb" / f"{n}.glb", 40 if fur else 0), folder, 4096, 1024, 4.0 if fur else 1.0)
-            p.sheet(SHEET_OF, f"{n}-first.png")
+            if painted(n):
+                p.again(near=True)
+            else:
+                p.sheet(SHEET_OF, f"{n}-first.png")
+                p.done()
             for k, side in enumerate(SIDES_OF):
-                p.side(k, side)
-            if parts := w.get("parts", OF_KIND.get(w["kind"])):
+                if all(q["file"] != f"{k}.png" for q in p.pictures):
+                    p.side(k, side)
+                    p.noted()
+            if parts := asked(n):
                 p.parts(SHEET_OF, parts)
             if w["kind"] == "animal":
                 p.nose(SHEET_OF)

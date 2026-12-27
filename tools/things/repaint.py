@@ -261,6 +261,7 @@ class Painter:
         self.now = self.under
         if self.model:
             picture(np.concatenate([np.asarray(m) for _, m in self.model], 1)).save(self.folder / "sheet-moved.png")
+        (self.folder / "sheet.json").write_text(json.dumps([s for s, _ in self.model]))
         self.photo = onto.Layers(self.thing.points, self.thing.faces, self.thing.normals, self.thing.uv, self.under.shape[0])
         self.say(f"sheet, outlines {same:.3f}, brought back:", *(f"{h:.2f}" for h in held))
 
@@ -362,14 +363,19 @@ class Painter:
                 self.photo.add(camera, np.asarray(new), there, light=.22, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there), over=p["over"])
                 self.pictures.append(p)
         self.now, self.sure = self.photo.texture(self.under)
-        self.places = json.loads((self.folder / "parts.json").read_text())
+        self.places, self.model = json.loads((self.folder / "parts.json").read_text()), []
+        if (f := self.folder / "sheet.json").exists() and (sides := json.loads(f.read_text())):
+            whole = np.asarray(Image.open(self.folder / "sheet-moved.png").convert("RGB"))
+            self.model = [(tuple(s), Image.fromarray(m)) for s, m in zip(sides, np.split(whole, len(sides), 1))]
         self.say("as it was painted")
+
+    def noted(self):
+        (self.folder / "parts.json").write_text(json.dumps(self.places))  # {words: the middle of it or null}, in the order of part-0.png ...
+        (self.folder / "pictures.json").write_text(json.dumps(self.pictures))
 
     def done(self):
         t, f = self.thing, self.folder
-        np.savez(f / "thing.npz", points=t.points, faces=t.faces, normals=t.normals, uv=t.uv)
-        (f / "parts.json").write_text(json.dumps(self.places))  # {words: the middle of it or null}, in the order of part-0.png ...
-        (f / "pictures.json").write_text(json.dumps(self.pictures))
+        np.savez(f / "thing.npz", points=t.points, faces=t.faces, normals=t.normals, uv=t.uv), self.noted()
         picture(self.under).save(f / "first.png"), picture(self.now).save(f / "photo.png")
 
 
@@ -435,6 +441,24 @@ def unslipped(all_, step=12, some=4000, most=16):
     return out
 
 
+def relief(texture, points, faces, uv, deep=.0022, broad=.006):
+    """The fine relief that the paint tells of, as a normal map: what is darker than round about lies deeper, a pit, the gap between two barbs. Lengths are shares of the height."""
+    from scipy.ndimage import binary_erosion
+    from scipy.ndimage import gaussian_filter as g
+    size = len(texture)
+    on = onto.texels(uv, faces, size)[0] >= 0
+    a, b, c = (faces[:, k] for k in range(3))
+    area = np.linalg.norm(np.cross(points[b] - points[a], points[c] - points[a]), axis=1).sum()
+    texel = np.sqrt(area / on.sum())  # how long one is on the thing
+    luma, w = texture.astype(np.float32) @ np.array([.3, .59, .11], np.float32) / 255, on.astype(np.float32)
+    soft = lambda x, s: g(x * w, s) / (g(w, s) + 1e-3)  # noqa: E731
+    fine = np.clip(soft(luma, .8) - soft(luma, broad / texel), -.15, .15) * deep / texel
+    inner = binary_erosion(on, iterations=2)
+    x, y = (np.where(inner & np.roll(on, 1, k) & np.roll(on, -1, k), (np.roll(fine, -1, k) - np.roll(fine, 1, k)) / 2, 0) for k in (1, 0))
+    n = np.stack([-x, y, np.ones_like(x)], -1)  # y upwards in the picture
+    return picture((n / np.linalg.norm(n, axis=-1, keepdims=True) * .5 + .5) * 255 + .5)
+
+
 def bare(folder, apart, size=4096):
     """The light taken out of every picture, and the colours alone laid on the mesh as the pictures were: texture.png."""
     t0, d = time.time(), np.load(folder / "thing.npz")
@@ -455,7 +479,7 @@ def bare(folder, apart, size=4096):
         picture(colours).save(folder / p["file"].replace(".png", "-skin.png"))
         layers.add(camera, colours.clip(0, 255), there, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there), over=p["over"])
     texture, sure = layers.texture(np.asarray(Image.open(folder / "first.png")).astype(np.float32))
-    picture(texture).save(folder / "texture.png"), picture(sure * 255).save(folder / "sure.png")
+    picture(texture).save(folder / "texture.png"), picture(sure * 255).save(folder / "sure.png"), relief(texture, points, faces, uv).save(folder / "relief.png")
     print(f"{folder.name} {time.time() - t0:4.0f} s  the light taken out", flush=True)
 
 
