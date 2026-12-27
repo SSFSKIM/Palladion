@@ -120,5 +120,8 @@
 #     Copies whose rows place it on other things, once a row.
 # 86: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
 #     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
+#     And light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
+#     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
+#     softer and shadow.
 version = 86
-fingerprint = "9ef5c289f162679fb78838cc6135470d413f0925c2f1a480851eb2d9adf0047a"
+fingerprint = "26b31c8209f780fd31e463defcad2db9506a647349ae361b399c814bb8e09b4e"
