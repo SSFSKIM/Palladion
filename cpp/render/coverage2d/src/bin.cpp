@@ -603,11 +603,11 @@ struct Summary {
       if (painted && seen) each_run(d,[&](const Seen::Run& run) { std::fill_n(shown.begin()+ptrdiff_t(run.y*U(frame.r)+run.x),run.end-run.x,uint8_t(1)); });
       if (!seen) steps_of.insert(of[d].box,weight);
       else each_run(d,[&](const Seen::Run& run) { for (U x=run.x; x<run.end; ++x) seen_weight[size_t(run.y)*size_t(frame.r)+x] += weight; });
-      if (!paints[d].net || !nets[paints[d].net-1].creases) continue;
-      const auto creased = [&](int x, int y) { return nets[paints[d].net-1].creased_in(U(x),U(y),U(x),U(y)); };
+      if (!paints[d].net) continue;
+      const PlacedNet& net = nets[paints[d].net-1];
       const Rect& r = of[d].box;
-      if (seen) each_run(d,[&](const Seen::Run& run) { for (U x=run.x; x<run.end; ++x) seen_weight[size_t(run.y)*size_t(frame.r)+x] += creased(int(x),int(run.y)) ? kCreasedWeight : 0; });
-      else for (int y=r.y; y<r.b; ++y) for (int x=r.x; x<r.r; ++x) if (creased(x,y)) steps_of.insert({x,y,x+1,y+1},kCreasedWeight);
+      if (!seen) net.each_crease([&](U x, U y) { if (int(x) >= r.x && int(x) < r.r && int(y) >= r.y && int(y) < r.b) steps_of.insert({int(x),int(y),int(x)+1,int(y)+1},kCreasedWeight); });
+      else if (net.creases) each_run(d,[&](const Seen::Run& run) { for (U x=run.x; x<run.end; ++x) if (net.creased_in(x,run.y,x,run.y)) seen_weight[size_t(run.y)*size_t(frame.r)+x] += kCreasedWeight; });
     }
     for (Difference* d : {&borders,&levels,&clips,&steps_of}) d->sum();
     // The tiles that can be held, summed from the frame's corner.

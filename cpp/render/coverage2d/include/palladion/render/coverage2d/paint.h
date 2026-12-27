@@ -182,7 +182,15 @@ struct PlacedNet {
   double fine = 1, covers = 1;  // of a plane: scene::OnPlane's, the latter of the output's pixels
   uint32_t creases = 0;         // the word of its map of the tiles whose pixels may show more than one place (CREASES_*); 0: none do
   uint32_t tile = 16;           // how wide those are: of a net in a plane no narrower than its cells, for that frame can be very large
-  // Whether pixels may in any tile from x0, y0 to x1, y1, both included.
+  // `f(x, y)` of each that the map names itself; and whether pixels may in any from x0, y0 to x1, y1, both included.
+  void each_crease(auto&& f) const {
+    if (!creases) return;
+    const uint32_t* w = words.begin() + creases;
+    const uint32_t pitch = ((w[CREASES_SIZE] & 0xffff) + 31) / 32;
+    for (uint32_t k = 0; k < pitch * (w[CREASES_SIZE] >> 16); ++k)
+      for (uint32_t left = w[CREASES_BITS + k]; left; left &= left - 1)
+        f((w[CREASES_FROM] & 0xffff) + 32 * (k % pitch) + uint32_t(std::countr_zero(left)), (w[CREASES_FROM] >> 16) + k / pitch);
+  }
   bool creased_in(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) const {
     if (!creases) return false;
     const uint32_t* w = words.begin() + creases;

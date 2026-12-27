@@ -231,14 +231,14 @@ uint64_t compose(gpu::PassEncoder& e, const RecordContext& c, const Options& o, 
     dispatch(name, pipeline, list.first, at, list.count, 1, deep);
     at += list.count;
   };
+  // First those of which one takes as long as many of the others, which then run beside it.
+  drawn_list("creased complex", levels + 8, l.creased_complex, l.complex_work.worst.batches), drawn_list("creased", levels + 7, l.creased);
   drawn_list("edged", l.plain ? 2 + ids : kPipelines + 2, l.edged);
   drawn_list("few", levels, l.few), drawn_list("many", levels + 1, l.many), drawn_list("drawn", levels + 3, l.drawn);
   drawn_list("lit", levels + 5, l.lit), drawn_list("brush", levels + 6, l.brush);
-  drawn_list("creased", levels + 7, l.creased);
   drawn_list("complex", l.plain ? 4 + ids : kPipelines + 3, l.complex, l.complex_work.worst.batches);
   drawn_list("few complex", levels + 2, l.few_complex, l.complex_work.worst.batches), drawn_list("many complex", levels + 2, l.many_complex, l.complex_work.worst.batches),
-      drawn_list("drawn complex", levels + 4, l.drawn_complex, l.complex_work.worst.batches),
-      drawn_list("creased complex", levels + 8, l.creased_complex, l.complex_work.worst.batches);
+      drawn_list("drawn complex", levels + 4, l.drawn_complex, l.complex_work.worst.batches);
   return at;
 }
 

@@ -783,10 +783,11 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   const auto from_the_end = [&](U k, U args, U list) { p.list = u.constants[C_COVER + V_LISTS] + 2 * ((list + 1) * tiles - 1), dispatch(k, args); };
   constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, DrawnPaint, EdgedComplex, ManyComplex, ManyComplex, DrawnComplex};
   const auto of = [&](Kernel k) { return d.light ? card_kernel(CardLevels + (k - Edged), true) : U(k); };
+  // First those of which one takes as long as many of the others, which then run beside it.
+  if (u.creased) from_the_end(of(CreasedComplex), V_CREASED + 1, V_MANY + V_KINDS), from_the_end(of(Creased), V_CREASED, V_MANY);
   for (U k = 0; k < 2 * V_KINDS; ++k) draw(of(kinds[k]), k, k);
   if (u.lit & FORM_SIMPLE) from_the_end(of(Lit), V_LIT, V_DRAWN);
   if (u.lit & FORM_BRUSH) from_the_end(of(Brush), V_BRUSH, V_DRAWN + V_KINDS);
-  if (u.creased) from_the_end(of(Creased), V_CREASED, V_MANY), from_the_end(of(CreasedComplex), V_CREASED + 1, V_MANY + V_KINDS);
   if (ids) draw(of(u.constants[C_ABOVE] || u.further || (u.lit & FORM_EVEN) ? DrawnPaint : Many), V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
   p.one = V_FIRST - 1;
   draw(of(Values), V_VALUES, V_VALUES);
