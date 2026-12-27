@@ -72,9 +72,12 @@ def sky():
 
 
 def stage():
-    """A set beside the scene with a card and a cut body on it, which a view in the corner shows."""
+    """A set beside the scene, which a view in the corner shows, with one of each sort of thing that a frame prepares in a way of its own:
+    the scene may have none of them."""
     log = P.Sphere(radius=.9, color="#4b3626", inside=wood()).cut_by(P.HalfSpace(P.DOWN))
-    beside = P.Stage(log, words("set", (0, 1.2, 1.4)), camera=P.Camera(look_at=(0, 0, .3), distance=6))
+    bent = P.ParametricSurface(lambda a, b: (2*a - 1, 2*b - 2.4, .2*X.sin(5*a + T()) + 1.4), color="#aa66cc")
+    many = P.Copies(P.Sphere(radius=.12, color="#77cc88"), P.Rows(place=[(.5*x - 1, -1.6, .2) for x in range(5)]))
+    beside = P.Stage(log, cloth().move_to((1.6, 0, .9)), bent, many, words("set", (0, 1.2, 1.4)), camera=P.Camera(look_at=(0, 0, .3), distance=6))
     return P.View(beside, width=3, height=1.8).to_corner(P.UL)
 
 
@@ -93,6 +96,7 @@ THINGS = {
     "cut body": Thing(lambda: P.Sphere(radius=.8, color="#dd8855").move_to((2.6, -1, 1)).cut_by(P.HalfSpace(P.RIGHT, at=(2.6, -1, 1))), "cut|images"),
     "body with an inside": Thing(lambda: P.Sphere(radius=.7, color="#4b3626", inside=wood()).move_to((-2.6, -1.4, .8)).cut_by(P.HalfSpace(P.DOWN, at=(-2.6, -1.4, .8))), "materials.Rings",
                                  plain="cut|images"),
+    "body whose paint moves": Thing(lambda: P.Box(.9, .9, .9, material=wood(.2 + .1*X.sin(3*T()))).move_to((-3, 1.2, .5)), "materials.Rings", plain=SOLID),
     "carved copies": Thing(lambda: P.Copies(P.Box(.3, .3, .3, material=wood(.1), roughness=.4), P.Rows(place=[(.6*x - 1, 2.2 + .5*y, .2) for x in range(5) for y in range(2)])), "materials.copies",
                            plain="copiesWrite"),
     "pictured body": Thing(lambda: P.Box(1, 1, 1, color=P.ImagePaint(np.random.default_rng(1).integers(0, 255, (16, 16, 3), np.uint8))).move_to((2.2, 1.6, .5)), "images"),
@@ -110,6 +114,8 @@ THINGS = {
     "cone": Thing(lambda: P.LightCone((0, 0, 5), (0, 0, 0), radius=1.6, color="#ffe2b0"), ".air"),
     "halo": Thing(lambda: P.Halo((0, 1, 2), radius=1.2, color="#ffb84e"), ".air"),
     "cloud": Thing(lambda: P.Cloud(at=(0, 3, 3), width=5), "clouds.walk"),
+    "mist by a shader": Thing(lambda: P.ShaderVolume(Path(__file__).with_name("mist.slang"), "Mist", size=1.7, color="#9fc7ff", thick=1 + .5*X.sin(3*T())).move_to((.4, -2.6, 1.2)), "Mist",
+                              refused={"metal": "draws in space (ShaderVolume), which this engine draws on Vulkan alone"}),
     "drawing": Thing(lambda: P.Circle(radius=.8, color="#ffffff").set_fill("#3355aa", .7).shift((2 + X.sin(2*T()), 1, 0)), "coverage2d"),
     "figure": Thing(figure, "coverage2d"),
     "still drawings": Thing(lambda: P.Group(*(P.Circle(radius=2.5, color="#ffffff").set_fill("#aa3377", .3).shift((.02*k - 1, 0, 0)) for k in range(60))), "packLayer"),
