@@ -40,7 +40,7 @@ def test_an_act_in_a_scene_is_the_plain_one(file, pld_ir, tmp_path):  # noqa: F8
     s.wait(.3)
     rows = values(s, tmp_path, pld_ir)
     act = girl.act(POSES, alive=0, blinks=(.5,))
-    S = act.state(np.minimum(np.arange(len(rows)) / round(play.seconds * FPS), 1) * play.seconds)  # a play lasts whole frames
+    S = act.state(np.arange(len(rows)) / round(play.seconds * FPS) * play.seconds)  # a play lasts whole frames, and it comes to rest after it
     for name in girl._parts:
         bone, M = girl._goes_with(name)
         off = np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max(1)
@@ -52,16 +52,16 @@ def test_what_startles_it_in_a_scene_does_so_as_plainly(file, pld_ir, tmp_path):
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, loose=False)
     s.add(girl)
     girl["head"], girl["hips"], girl["right hand"]
-    poses = {.3: {"startled": .9}, .7: {"gaze": (-1.5, -1, 1.2)}}
+    poses = {.3: {"startled": .9}, .75: {"gaze": (-1.5, -1, 1.2)}}
     play = P.Act(girl, poses)
     s.play(play)
-    s.wait(.2)
+    s.wait(play._whole - play.seconds + .2)  # it comes to rest after its last pose
     rows, act = values(s, tmp_path, pld_ir), girl.act(poses, alive=0)
-    S = act.state(np.minimum(np.arange(len(rows)) / round(play.seconds * FPS), 1) * play.seconds)
+    S = act.state(np.minimum(np.arange(len(rows)) / round(play.seconds * FPS) * play.seconds, play._whole))
     for name in ("head", "hips", "right hand"):
         bone, M = girl._goes_with(name)
-        assert np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max() < 2e-6
-    assert play.seconds > 1.6  # until it has passed; and meanwhile the head goes on coming round to what it looks at
+        assert np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max() < 3e-4  # its table is read between its rows
+    assert play._whole > 1.6  # until it has passed; and meanwhile the head goes on coming round to what it looks at
 
 
 def test_a_lantern_with_a_lamp_in_it_is_a_thing_like_any_other(file, pld_ir, tmp_path):  # noqa: F811
@@ -101,7 +101,7 @@ def test_it_goes_on_from_where_it_is_wherever_it_stands(file, pld_ir, tmp_path):
     assert not any(v for (n, w), v in girl.get_pose().items() if n == "gaze" and w[0] == "eyes")
     s.wait(.2)
     at = [scene(p) for p in spots(values(s, tmp_path, pld_ir), girl, "right hand")]
-    assert np.allclose(at[12], scene((-.2, -.3, 1.3)), atol=1e-4)
+    assert np.allclose(at[12], scene((-.2, -.3, 1.3)) + P.smooth(.1) * np.array((-.05, .05, -.1)), atol=1e-4)  # the thing has set out by then
     assert np.allclose(at[-1], scene((-.2, -.3, 1.3)) + (-.05, .05, -.1), atol=1e-4)
     assert hand is girl["right hand"]
 
@@ -141,6 +141,45 @@ def test_a_thing_in_its_hand_goes_with_it(file):
     assert cup.node.parent is girl["right hand"].node
     with pytest.raises(KeyError, match="'right hoof' is no part of"):
         girl["right hoof"]
+
+
+def test_a_foothold_is_a_part_and_bears_a_hand(file):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    at = tuple(girl.plain.card.places["left foothold"][1:])
+    assert np.allclose(girl["left foothold"].get_center(), at, atol=1e-6)
+    s.play(P.Act(girl, {.5: {"chest": {"turn": .4}, "right hand": {"at": "left foothold"}}}))
+    s.to_wire()
+    assert np.allclose(girl["left foothold"].get_center(), at, atol=1e-6)
+
+
+def test_a_figure_looks_into_the_camera_wherever_that_goes(file, pld_ir, tmp_path):  # noqa: F811
+    """As it looks at the place where the camera is in the end, and not to where it stood; and after a play in which that moved."""
+    heads = []
+    for said in ("camera", "place", "first"):
+        s = P.Scene(fps=FPS, camera=P.Camera(look_at=(0, 0, 1.4), distance=4, azimuth=-np.pi / 2, elevation=0))
+        girl, goes, first = P.Figure(file, alive=0), lambda: s.camera.animate(run_time=1.4).orbit(.7, .2), s.camera._stands_now()  # noqa: B023
+        s.add(girl)
+        girl["head"]
+        if said != "camera":
+            s.play(goes())
+            assert np.allclose(s.camera._stands_now(), 4 * np.array((np.cos(.2) * np.sin(.7), -np.cos(.2) * np.cos(.7), np.sin(.2))) + (0, 0, 1.4), atol=1e-4)
+        at = {"camera": s.camera, "place": s.camera, "first": tuple(first.tolist())}[said]
+        look = {"at": at, "head": 1, "body": "still"}
+        s.play(P.Act(girl, {.3: {"gaze": look}, 1.5: {"gaze": look, "brows": "up"}}), *([goes()] if said == "camera" else []))
+        s.wait(1)
+        (tmp_path / said).mkdir()
+        heads.append(np.array([float.fromhex(v) for v in values(s, tmp_path / said, pld_ir)[-1]["at head"]["world"]]))
+    assert np.allclose(heads[0], heads[1], atol=.03) and np.abs(heads[0] - heads[2]).max() > .3
+    assert stage.Goal(s.camera) == stage.Goal(s.camera)
+
+
+def test_a_way_is_said_by_words_that_are_known():
+    from palladion.figures.words import _way
+
+    assert np.allclose(_way("", {"right": 1, "up": 1}, "big"), np.array((-1, 0, 1)) / 2 ** .5) and np.allclose(_way("", "in", "left"), (-1, 0, 0))
+    with pytest.raises(ValueError, match="a way is one of forward, back, up, down, left, right, .*not 'in'"):  # of what is on neither side
+        _way("trunk: bends", {"in": 1}, "trunk")
 
 
 def test_hands_take_carry_put_down_and_hand_over(file, pld_ir, tmp_path):  # noqa: F811
@@ -432,10 +471,9 @@ def test_a_hand_closes_on_what_comes_to_it(file):
 def test_a_look_behind_goes_on_by_its_way_in_the_next_play(file, pld_ir, tmp_path):  # noqa: F811
     s, girl, ball = P.Scene(fps=60), P.Figure(file, alive=0), P.Sphere(radius=.03).move_to((-1, 2.5, 1.5))
     s.add(girl, ball)
-    for at in ({"at": (.1, 3, 1.5), "head": .9}, {"at": (0, -3, 1.5), "head": .9}, {"at": ball, "head": .9}):
-        s.play(P.Act(girl, {.5: {"gaze": at}}))
-        s.wait(.4)
-    s.play(P.Act(girl, {.5: {"gaze": (0, -3, 1.5)}}))
+    for at in ({"at": (.1, 3, 1.5), "head": .9}, {"at": (0, -3, 1.5), "head": .9}, {"at": ball, "head": .9}, (0, -3, 1.5)):
+        s.play(act := P.Act(girl, {.5: {"gaze": at}}))
+        s.wait(act._whole - act.seconds)  # until it has come round
     ball.move_to((1, 2.5, 1.5))
     s.play(P.Act(girl, {.5: {"gaze": {"at": ball, "head": .9}}}))
     s.wait(1)
@@ -448,6 +486,23 @@ def test_a_look_behind_goes_on_by_its_way_in_the_next_play(file, pld_ir, tmp_pat
     q = np.array([[float.fromhex(v) for v in r["at chest"]["properties"]["rotation"]] for r in rows])[:-15]
     yaw = np.unwrap(2 * np.arctan2(q[:, 2], q[:, 3]))
     assert np.abs(np.diff(yaw)).max() < .12 and yaw.max() > .5 and yaw.min() < -.5
+
+
+def test_who_looks_behind_again_before_it_has_come_round_keeps_to_that_side(file, pld_ir, tmp_path):  # noqa: F811
+    """An act is over with its last pose, and the head comes round after that: the next act has it look back at what it is still half turned to, which has gone over to its other side by then."""
+    s, girl, ball = P.Scene(fps=60), P.Figure(file, alive=0), P.Sphere(radius=.03).move_to((-.15, 3, 1.5))
+    s.add(girl, ball)
+    s.play(P.Act(girl, {.5: {"gaze": {"at": ball, "head": .9}}}))
+    s.wait(2)
+    s.play(P.Act(girl, {.5: {"gaze": (0, -3, 1.5)}}))
+    ball.move_to((.15, 3, 1.5))
+    s.play(P.Act(girl, {.5: {"gaze": {"at": ball, "head": .9}}}))
+    s.wait(2)
+    girl["chest"], girl["head"]
+    q = np.array([[float.fromhex(v) for v in r["at chest"]["properties"]["rotation"]] for r in values(s, tmp_path, pld_ir)])
+    yaw = np.unwrap(2 * np.arctan2(q[:, 2], q[:, 3]))
+    assert np.abs(yaw).max() > 1 and yaw.min() * yaw.max() > -.05, "to one side and back to it"
+    assert np.abs(np.diff(yaw)).max() < .25, "and nowhere at once"  # as fast as it turns; round by the other side it would be .6
 
 
 def test_who_looks_at_one_that_squats_and_looks_back_looks_down_with_it(file):

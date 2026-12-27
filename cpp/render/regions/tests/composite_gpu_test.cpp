@@ -407,7 +407,7 @@ void setup(Runner& runner, bool full_table = false, bool tiled = false) {
   World& world = runner.worlds[tiled];
   world.registry = r.freeze();
   std::string why;
-  world.pipelines = Pipelines::warm(*world.registry, runner.device, nullptr, &why);
+  world.pipelines = Pipelines::begin(*world.registry, runner.device, nullptr, &why, 0);
   ASSERT_TRUE(world.pipelines) << why;
   if (!full_table && !tiled) setup(runner, false, true);
 }

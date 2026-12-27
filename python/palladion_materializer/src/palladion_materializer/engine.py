@@ -5,7 +5,7 @@
   (none for a scene with nothing a project scopes) and ``<out>/report.json``; exit status 0
   built, 4 speech not bound, 1 the build or the script failed, 2 usage or a project the run
   cannot decide, 3 the daemon could not be reached. The manifest is read only on 0 and 4, and on 1 where a blob that the lock
-  names isn't in the store (a fresh clone), since it says which ones to fetch.
+  names isn't in the store (a fresh clone), since it says which ones to fetch; of a film that fails, those of its scenes.
 - **Frame source** (``PackageFrames``): ``palladion keys`` gives render keys without rendering
   (C6-D10's fast path); ``palladion render --frames N`` gives the raw frame, encoded here as the
   PNG that is frozen. A frame descriptor is ``{"v": 1, "frame": <index>}``.
@@ -30,6 +30,7 @@ from typing import Any, Mapping
 from .codes import LOCK_BLOB_MISSING
 from .core import UsageError
 from .formats.jsonio import loads
+from .formats.lockfile import lock_dir_for
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4  # the runner's statuses
 
@@ -107,6 +108,7 @@ class Build:
     output: str = ""  # the end of the script's standard error
     project_manifest: dict | None = None  # project-requests.json: all that the project's own script declares
     manifest_id: str | None = None  # sha256_id of requests.json's bytes as read (``manifest``'s)
+    scenes: list[tuple[Path, "Build"]] = field(default_factory=list)  # of a film that failed: what each scene's own run left, by its lock directory
 
     @property
     def generated(self) -> list[str] | None:
@@ -161,29 +163,38 @@ class ScriptBuilder:
         proc = subprocess.run([self.python, str(self.script), "--build", "--out", str(self.out), *one, *self.args],
                               env=dict(self.env) if self.env is not None else None, cwd=self.script.parent,
                               capture_output=True, text=True)
-        try:  # the runner's report (its timings are JSON floats), not a C6 format
-            report = json.loads((self.out / "report.json").read_text())
-        except FileNotFoundError:
-            report = {}
-        manifest = manifest_id = project = None
-        missing = (report.get("diagnostic") or {}).get("code") == LOCK_BLOB_MISSING  # then they say what has to be fetched
-        if proc.returncode in (EXIT_OK, EXIT_UNBOUND) or missing:
-            manifest, manifest_id = _read_manifest(self.out / "requests.json")
-            project, _ = _read_manifest(self.out / "project-requests.json")
-            if self.scene is not None and manifest:
-                mine = self.script.with_name(f"{self.script.stem}.{self.scene}.lock")
-                its = (report.get("requests") or {}).get("lock_dir")
-                if manifest.get("scene") != mine.stem or its is not None and its != os.path.realpath(mine):
-                    # a shot that is a file: its lock directory is that file's, not the film's
-                    raise EngineError(f"--scene {self.scene} of {self.script.name} reads its speech from "
-                                      f"{its or manifest.get('scene') + '.lock'}: it is a script of its own, so run this "
-                                      "command on that script")
+        b = _left(self.out, proc.returncode)
+        report, manifest = b.report, b.manifest
+        if self.scene is not None and manifest:
+            mine = self.script.with_name(f"{self.script.stem}.{self.scene}.lock")
+            its = (report.get("requests") or {}).get("lock_dir")
+            if manifest.get("scene") != mine.stem or its is not None and its != os.path.realpath(mine):
+                # a shot that is a file: its lock directory is that file's, not the film's
+                raise EngineError(f"--scene {self.scene} of {self.script.name} reads its speech from "
+                                  f"{its or manifest.get('scene') + '.lock'}: it is a script of its own, so run this "
+                                  "command on that script")
         # The package this build's report names (a file left by an earlier build is not this one's).
         built = [j for j in report.get("jobs", []) if j.get("job") == "build" and j.get("ok") and j.get("package")]
         package = Path(built[-1]["package"]) if proc.returncode == EXIT_OK and built else None
         if package is not None and not package.is_file():  # reported, then moved or removed: not a package
             package = None
-        return Build(proc.returncode, manifest, report, package, _tail(proc.stderr), project, manifest_id)
+        b.package, b.output = package, _tail(proc.stderr)
+        if proc.returncode == EXIT_ERROR:
+            b.scenes = [(lock_dir_for(s.named), _left(self.out / s.name, EXIT_ERROR)) for s in film_scenes(self.script, self.out)]
+        return b
+
+
+def _left(out: Path, status: int) -> Build:
+    """What a run of a script left in its output directory: its report and, where they are read, its manifests."""
+    try:  # the runner's report (its timings are JSON floats), not a C6 format
+        report = json.loads((out / "report.json").read_text())
+    except FileNotFoundError:
+        report = {}
+    b = Build(status, None, report)
+    if status in (EXIT_OK, EXIT_UNBOUND) or b.code == LOCK_BLOB_MISSING:  # then they say what has to be fetched
+        b.manifest, b.manifest_id = _read_manifest(out / "requests.json")
+        b.project_manifest, _ = _read_manifest(out / "project-requests.json")
+    return b
 
 
 def declared_assets(script: Path, out: Path, python: str, env: Mapping[str, str] | None = None) -> dict:

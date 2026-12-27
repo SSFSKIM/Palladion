@@ -298,6 +298,37 @@ class PaintScenes {
       if (pick(2)) f.lights.back().shadowed = 1, f.lights.back().lamp = f.lights.front().lamp, f.lights.back().far = f.lights.front().far;
     }
     if (!f.strokes.is_zero() && pick(2)) f.torn = pick(3) ? unit() : 1;
+    if (!f.lights.empty() && !pick(3)) {  // what is flat
+      if (f.casters.empty()) f.shadow_reach = pick(3) ? 3 * unit_ * unit() : 0, f.shadow_softness = .1 * unit_ * unit(), f.lights.front().shadowed = 1;
+      for (uint32_t k = 1 + pick(3); k; --k) {
+        const uint32_t entities = entity_;
+        scene::Draw2 by = d;
+        soften(by, half_width, 1);
+        entity_ = entities;
+        auto shown = std::make_shared<scene::PictureUse>(*by.picture);
+        if (!shown->tinted || shown->inverse) shown->soft = scene::make_soft_picture(shown->soft->content, shown->soft->sigma, schema::Interpolation::Encoded, true).picture, shown->tinted = true, shown->inverse = false;
+        const auto own = by.picture->soft;
+        const double a = unit() * 6, g = std::exp2(signed_(1));
+        const bool lies = pick(2), inverse = !pick(3);
+        if (inverse && !pick(4)) shown->soft = scene::make_soft_picture(scene::make_picture_content({}), shown->soft->sigma, schema::Interpolation::Encoded, true).picture;  // of nothing
+        f.casters.push_back({nullptr, {g * std::cos(a), g * std::sin(a), -g * std::sin(a), g * std::cos(a), signed_(.5 * unit_), signed_(.5 * unit_)}, lies ? .4 * unit_ * unit() : unit_ * unit(), pick(3) ? 1 : .1 + .9 * unit(), std::move(shown), lies, pick(2) ? .5 * unit_ * unit() : 0, inverse, pick(3) ? -1 : int32_t(pick(uint32_t(f.lights.size())))});
+        scene::FormCaster& made = f.casters.back();
+        if (made.lamp < 0 && pick(2)) made.lamp = int32_t(pick(uint32_t(f.lights.size()))), made.inverse = true;
+        if (made.lamp < 0) continue;
+        made.over_all = !lies && pick(2);
+        if (!made.inverse || !pick(4)) continue;
+        auto glass = std::make_shared<scene::PictureUse>(*made.picture);  // by its colours, one or many, blurred in either light
+        glass->tinted = false, glass->soft = scene::make_soft_picture(own->content, own->sigma, pick(2) ? schema::Interpolation::Linear : schema::Interpolation::Encoded, false, false, true).picture;
+        made.picture = std::move(glass);
+      }
+      // Each lamp by the first light that it gives, which those that take it alone name.
+      for (size_t k = 0; k < f.lights.size(); ++k)
+        f.lights[k].which = uint32_t(std::ranges::find_if(f.lights, [&](const auto& l) { return l.far == f.lights[k].far && l.lamp == f.lights[k].lamp; }) - f.lights.begin());
+      for (auto& c : f.casters)
+        if (c.lamp >= 0) c.lamp = int32_t(f.lights[size_t(c.lamp)].which);
+      if (std::ranges::all_of(f.casters, [](const auto& c) { return c.lamp >= 0; }))
+        for (auto& l : f.lights) l.shadowed = 0;
+    }
     rng_ = kept;
     d.gradient = nullptr, d.picture = nullptr, d.field = nullptr, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
   }
@@ -458,6 +489,50 @@ class PaintScenes {
       out.push_back(PaintScenes(600 + i).scene("forms " + std::to_string(i), 100 + 7 * int(i), 80 + 4 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 8 == 5, false, false, i % 2, true));
     for (uint32_t i = 0; i < 12; ++i)
       out.push_back(PaintScenes(700 + i).scene("edges " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 6 == 5, i % 4 == 2, false, i % 2, i % 5 == 4, true));
+    // A screen seen from either side, over a receding floor or turned wall. One light
+    // comes from behind, one is near. A shadow shares its lamp with the round limb.
+    for (int i = 0; i < 4; ++i) {
+      scene::Draw2 d;
+      d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-105, -65}, {105, -65}, {105, 65}, {-105, 65}}));
+      d.transform = {1, 0, 0, 1, 0, 0};
+      d.color = {.8f, .2f, .1f, 1}, d.opacity = 1, d.entity = 1;
+      auto pane = d;
+      pane.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-36, -38}, {42, -26}, {38, 45}, {-45, 38}}));
+      const auto content = scene::make_picture_content({pane});
+      const bool tinted = i % 2 == 0;
+      const auto blurred = [&](double width) {
+        auto p = std::make_shared<scene::PictureUse>();
+        p->tinted = tinted;
+        p->soft = scene::make_soft_picture(content, {width, width}, schema::Interpolation::Encoded, tinted, false, !tinted).picture;
+        return p;
+      };
+      scene::FormCaster c;
+      c.picture = blurred(.5), c.softer = {blurred(1), blurred(2), blurred(4), blurred(8)};
+      c.stands = std::make_shared<const std::array<double, 20>>(std::array<double, 20>{
+          .6, 0, .8, -5, 1, 0, 0, 0, 0, 1, -.2, 0, 0, 0, -.005, 1, .9, .5, .04, .7});
+      c.lamp = 0, c.shadow = tinted, c.inverse = i == 3, c.over_all = i == 3;
+      scene::FormUse f;
+      scene::FormPiece surface, ball;
+      surface.shape = scene::FormPiece::Shape::Plane;
+      surface.from = i < 2 ? std::array{0., 1., 0., 33.} : std::array{.6, 0., .8, 25.};
+      surface.to = {0, 40, .005, 0};
+      f.form = scene::make_form(0, {surface}), f.base = {.1f, .2f, .3f, 1};
+      ball.from = {30, 0, 10, 10}, ball.to = {-5, 5, 15, 4};
+      f.casters = {c, {scene::make_form(0, {ball})}};
+      f.shadow_softness = 2, f.shadow_spread = .08;
+      scene::FormLight l;
+      l.stops = scene::make_stop_list({{0, {1, .8f, .5f, 1}}, {1, {.4f, .2f, .1f, .2f}}}, schema::Interpolation::Encoded, false);
+      l.far = i % 2, l.lamp = l.far ? std::array{.1, .8, i == 1 ? -.6 : .6} : std::array{38., 80., 44.};
+      l.shadowed = .7, l.at = .4, l.softness = 1.2;
+      f.lights = {l};
+      d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
+      scene::DescriptionBuilder db;
+      scene::View view;
+      view.frame_size = {200, 120};
+      db.view(view);
+      db.overlay_step({d});
+      out.push_back({"forms ground " + std::to_string(i), db.finish(), 200, 120});
+    }
     // Alone over the whole frame, and nothing but a blend above an empty rest.
     for (const auto kind : {scene::PaintKind::Linear, scene::PaintKind::Radial}) {
       scene::Draw2 d;
@@ -474,6 +549,71 @@ class PaintScenes {
       db.view(view);
       db.overlay_step({d});
       out.push_back({kind == scene::PaintKind::Linear ? "a sky" : "a sun", db.finish(), 200, 120});
+    }
+    {  // light in pools and soft shadows, wide enough for a tile's points to say what it is
+      const auto box = [](float x, float y, float half) { return scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{x - half, y - half}, {x + half, y - half}, {x + half, y + half}, {x - half, y + half}})); };
+      std::vector<scene::Draw2> all;
+      const auto add = [&]() -> scene::Draw2& {
+        scene::Draw2& d = all.emplace_back();
+        d.geometry = box(0, 0, 900), d.transform = {1, 0, 0, 1, 0, 0}, d.color = {0, 0, 0, 1}, d.opacity = 1, d.entity = uint32_t(all.size());
+        return d;
+      };
+      const auto light = [&](bool radial, std::array<double, 2> from, std::array<double, 2> to, double reach, scene::Vec4 first, scene::Vec4 last, schema::BlendMode blend) {
+        scene::Draw2& d = add();
+        scene::Gradient g;
+        g.stops = scene::make_stop_list({{0, first}, {.45f, {.5f * (first[0] + last[0]), .5f * (first[1] + last[1]), .5f * (first[2] + last[2]), .4f * first[3] + .6f * last[3]}}, {1, last}}, schema::Interpolation::OkLab, true);
+        g.from = {from[0], from[1]}, g.to = {to[0], to[1]}, g.to_radius = reach;
+        d.paint = radial ? scene::PaintKind::Radial : scene::PaintKind::Linear, d.blend = blend, d.gradient = std::make_shared<scene::Gradient>(g);
+      };
+      light(false, {-90, 300}, {40, -280}, 0, {.1f, .15f, .4f, 1}, {.9f, .5f, .3f, 1}, schema::BlendMode::Normal);
+      for (const float at : {-1.f, 0.f, 1.f}) light(true, {170. * at, 40}, {170. * at, 40}, 430 + 50 * at, {1, .8f, .5f, .5f}, {1, .5f, .2f, 0}, at ? schema::BlendMode::Screen : schema::BlendMode::Normal);
+      for (const double at : {-210., -70., 60., 190.}) {  // veils that begin so slightly that a tile's points may miss by how much
+        light(false, {at - 260, 0}, {at + 260, 40 + .3 * at}, 0, {1, .9f, .8f, 0}, {1, .9f, .8f, .1f}, schema::BlendMode::Normal);
+        auto g = std::make_shared<scene::Gradient>(*all.back().gradient);
+        g->stops = scene::make_stop_list({{0, {1, .9f, .8f, 0}}, {.5f, {1, .9f, .8f, 0}}, {1, {1, .9f, .8f, .08f}}}, schema::Interpolation::Encoded, true);
+        all.back().gradient = std::move(g);
+      }
+      for (const bool tinted : {false, true}) {
+        scene::Draw2 inner;
+        inner.geometry = box(tinted ? 90.f : -60.f, 10, 120), inner.transform = {1, 0, 0, 1, 0, 0}, inner.color = {.8f, .3f, .2f, 1}, inner.opacity = 1;
+        scene::Draw2& d = add();
+        d.geometry = scene::GeometryRef::whole();
+        scene::paint_with(d, scene::make_soft_picture(scene::make_picture_content({inner}), {tinted ? 50. : 34., tinted ? 50. : 34.}, schema::Interpolation::Encoded, tinted), {1, 0, 0, 1, 0, 0},
+                          tinted ? std::optional(scene::Vec4{.05f, 0, .1f, .6f}) : std::nullopt, 1.f, false);
+        if (tinted) d.blend = schema::BlendMode::Multiply;
+      }
+      scene::DescriptionBuilder db;
+      scene::View view;
+      view.frame_size = {640, 400};
+      db.view(view);
+      db.overlay_step(std::move(all));
+      out.push_back({"pools of light", db.finish(), 640, 400});
+    }
+    // What pixels 0, 4, 8, 12 and 16 of a tile do not show: stripes of as many pixels, and what ramps come to on one another.
+    for (const bool ramps : {false, true}) {
+      std::vector<scene::Draw2> all;
+      for (uint32_t i = 0; i < (ramps ? 8u : 3u); ++i) {
+        scene::Draw2 d;
+        d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-90, -90}, {90, -90}, {90, 90}, {-90, 90}}));
+        d.transform = {1, 0, 0, 1, 0, 0};
+        d.color = {0, 0, 0, 1}, d.opacity = 1, d.entity = i + 1, d.paint = scene::PaintKind::Linear;
+        std::vector<scene::GradientStop> stops{{0, {1, 1, 1, 0}}, {1, {1, 1, 1, .9f}}};
+        if (!ramps) stops.clear();
+        for (uint32_t k = 0; !ramps && k <= 8; ++k) stops.push_back({float(k) / 8, {1, 1, 1, k % 2 ? 0 : i ? .02f : .4f}});
+        scene::Gradient g;
+        g.stops = scene::make_stop_list(std::move(stops), schema::Interpolation::Encoded, true);
+        g.spread = ramps ? schema::Spread::Pad : schema::Spread::Repeat;
+        const double x = ramps ? -40 : -49.5 + i, y = i == 2 ? 32 : 0;  // the first two of its pixels are two before a tile
+        g.from = {x, 0}, g.to = {x + (ramps ? 64 : 32), y};
+        d.gradient = std::make_shared<scene::Gradient>(g);
+        all.push_back(std::move(d));
+      }
+      scene::DescriptionBuilder db;
+      scene::View view;
+      view.frame_size = {96, 64};
+      db.view(view);
+      db.overlay_step(std::move(all));
+      out.push_back({ramps ? "ramps on one another" : "stripes of four pixels", db.finish(), 96, 64});
     }
     {  // forms and solids, and no paint but these; whole tiles lie in a form
       std::vector<scene::Draw2> all;
@@ -501,8 +641,30 @@ class PaintScenes {
       scene::View view;
       view.frame_size = {200, 120};
       db.view(view);
-      db.overlay_step(std::move(all));
+      db.overlay_step(all);
       out.push_back({"forms alone", db.finish(), 200, 120});
+      // The same frame with a net and torn strokes, and a plane of one colour beneath the other draws.
+      // Tiles crossed by a solid or the edge of the form still take the general path.
+      auto brushed = *all[0].form, level = *all[2].form;
+      brushed.strokes = scene_image(2), brushed.stroke_reach = 7, brushed.torn = .7;
+      brushed.strokes_place = {1.7, 0, .2, -1.5, -100, 45};
+      brushed.lights[0].grain = .7;
+      all[0].form = scene::make_form_use(std::move(brushed));
+      PaintScenes(84).bend(all[0], 100);
+      scene::FormPiece plane;
+      plane.shape = scene::FormPiece::Shape::Plane, plane.from = {0, 1, 0, 33}, plane.to = {0, 40, .005, 0};
+      level.form = scene::make_form(0, {plane});
+      level.lights[0].far = true, level.lights[0].lamp = {.5, .3, -.4};
+      all[2].form = scene::make_form_use(std::move(level));
+      scene::DescriptionBuilder mixed;
+      mixed.view(view);
+      mixed.overlay_step(all);
+      out.push_back({"forms brush and plane", mixed.finish(), 200, 120});
+      // And the plane in a group that hands itself to it: still of one colour, and no longer opaque.
+      scene::DescriptionBuilder faded;
+      faded.view(view);
+      faded.overlay_step(std::move(all), std::nullopt, std::nullopt, {{.first = 2, .last = 3, .opacity = .6f}});
+      out.push_back({"forms brush and plane in a group", faded.finish(), 200, 120});
     }
     scene::Draw2 d;
     d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 4}, {{-20, -20}, {20, -20}, {0, 25}}));

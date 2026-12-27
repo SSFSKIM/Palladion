@@ -13,6 +13,7 @@ from palladion.rig.face import EXPRESSIONS
 from palladion.rig.grips import CURLS, GRIPS
 from palladion.rig.grips import HANDS as DRAWN
 from palladion.expr import call_site
+from palladion.rig.holding import Thing, lay
 from palladion.rig.pose import Controls, Pose, _number, _told
 from palladion.rig.skeleton import SIDES, _near
 
@@ -77,8 +78,6 @@ MOUTHS: dict[str, dict] = {
 #: The numbers of a joint of the body: turned to its left, raised, tilted to its right, and out of its place to its left, forward and up.
 JOINT = ("turn", "nod", "tilt", "x", "y", "z")
 BODY = ("hips", "chest", "neck", "head")
-#: Ways that a hand's fingers and palm may point, in the body's own directions; "in" is to the middle, "out" away from it.
-WAYS = ("forward", "back", "up", "down", "in", "out")
 DOWN_FOR = {"blink": 0.0, "look x": 0.0, "look y": 0.0, "breath": 0.0}
 
 
@@ -91,6 +90,7 @@ class Follows:
 
     def __init__(self, of, by=(0.0, 0.0, 0.0)):
         self.of, self.by = getattr(of, "_real", of) if hasattr(of, "get_center") else tuple(of), by
+        self.eye = self.of if hasattr(self.of, "_stands_now") else None  # a camera
         if hasattr(self.of, "_looked_at"):  # a whole figure is met by its head, and goes on being so wherever that goes
             self.of = self.of._looked_at()
         if hasattr(self.of, "_stays"):
@@ -114,6 +114,8 @@ class Follows:
         """Where it is at this line of the script."""
         from palladion.rig.reads import now
 
+        if self.eye is not None:
+            return self.beside(tuple(self.eye._stands_now()))
         return now(self.beside(tuple(self.of.get_center())[:3] if hasattr(self.of, "get_center") else self.of), "a place")
 
     def __eq__(self, other):
@@ -128,6 +130,7 @@ class Goal:
     being on wherever that goes, or what gives a point for seconds. `on`: the limb that is put there, if it isn't looked at."""
 
     passes = False  # whether a hand only comes by it, on its way round a thing
+    lay = None  # of a place on a thing in a hand, how that lay when it was said (`rig.holding.lay`)
     wide = 0.0  # of something looked at, how far from its middle the eyes wander on it, in the scene's units
 
     def __init__(self, at, on: str | None = None):
@@ -171,13 +174,15 @@ class Goal:
 
 def _way(name: str, v, side: str | None):
     """A direction as three numbers in the body's own ways: to its left, forward, up."""
-    out = 1.0 if side == "left" else -1.0
-    named = {"forward": (0, 1, 0), "back": (0, -1, 0), "up": (0, 0, 1), "down": (0, 0, -1), "in": (-out, 0, 0), "out": (out, 0, 0)}
-    if isinstance(v, str):
-        if v not in named:
-            raise ValueError(f"{name}: a way is one of {', '.join(WAYS)}, several with how much of each, or (left, forward, up), not {v!r}")
-        return np.array(named[v], float)
-    v = sum(float(m) * np.array(named[k], float) for k, m in v.items()) if isinstance(v, Mapping) else np.array(v, float)
+    named = {"forward": (0, 1, 0), "back": (0, -1, 0), "up": (0, 0, 1), "down": (0, 0, -1), "left": (1, 0, 0), "right": (-1, 0, 0)}
+    if side in ("left", "right"):
+        named |= {"in": named["right" if side == "left" else "left"], "out": named[side]}
+    if isinstance(v, (str, Mapping)):
+        some = {v: 1.0} if isinstance(v, str) else v
+        if wrong := [k for k in some if k not in named]:
+            raise ValueError(f"{name}: a way is one of {', '.join(named)}, several with how much of each, or (left, forward, up), not {wrong[0]!r}")
+        v = sum(float(m) * np.array(named[k], float) for k, m in some.items())
+    v = np.array(v, float)
     if v.shape != (3,) or not np.linalg.norm(v) > 1e-9:
         raise ValueError(f"{name}: a way is (left, forward, up), not all of them 0")
     return v / np.linalg.norm(v)
@@ -188,7 +193,7 @@ class SolidControls(Controls):
     the face that this figure alone has. `has`: the face controls that its card gives a meaning, if not all: a pose that says another of them, or
     a shape made of others alone, shows nothing, and a warning says so. So it does where a pose speaks of a finger that isn't among `fingers`."""
 
-    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, fingers=CURLS, key_sides=("L", "R"), sees: bool = True, limbs: Mapping[str, bool] | None = None):
+    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, fingers=CURLS, key_sides=("L", "R"), sees: bool = True, limbs: Mapping[str, bool] | None = None, heads=()):
         shapes = shapes or {}
         self.shapes = {"eyes": {**EYES, **shapes.get("eyes", {})}, "brows": {**BROWS, **shapes.get("brows", {})}, "mouth": {**MOUTHS, **shapes.get("mouth", {})}}
         eyes, brows = ({f"{s} {p}": tuple(self.shapes[p + "s"]) for s in SIDES} for p in ("eye", "brow"))
@@ -203,6 +208,7 @@ class SolidControls(Controls):
         if held:
             self.pairs["hands"] = self.hands
         self.sees = sees  # whether it has eyes and a head to look with
+        self.heads = tuple(heads)  # the places that go with its head, which that puts on things
         #: Limbs that are put somewhere.
         self.more = dict(limbs or {})  # those that this figure alone has, and what the end of each does (`limbs.Limb.ends`)
         if both := self.more.keys() & {*self.hands, *self.feet, *BODY, *self.places, *self.drawings, "gaze", "face", "hands"}:
@@ -256,7 +262,7 @@ class SolidControls(Controls):
                 warnings.warn_explicit(f"this figure has no face that acts, and nothing shows of {name!r}: it speaks by its head, its body and its own words", UserWarning, *call_site(), registry=_SAID)
         elif name in _FACE or name in SIDED:
             if self.lacks(name):
-                warnings.warn(f"this figure's face has no {name!r}, and nothing shows of it. It has {', '.join(sorted({n.removesuffix('Left').removesuffix('Right') for n in self.has if ':' not in n}))}", stacklevel=5)
+                warnings.warn(f"this figure's own face has no {name!r}: it shows in a drawing of yours that reads `.control({name!r})`, and in nothing else. It has {', '.join(sorted({n.removesuffix('Left').removesuffix('Right') for n in self.has if ':' not in n}))}", stacklevel=5)
         elif name.split(" ")[-1].rstrip("s") in ("eye", "brow") or name == "mouth":
             part = "mouth" if name == "mouth" else name.split(" ")[-1].rstrip("s") + "s"
             for shape in [v] if isinstance(v, str) else v if isinstance(v, Mapping) else ():
@@ -307,15 +313,29 @@ class SolidControls(Controls):
             raise ValueError(f"{name!r}: a pose says {', '.join(among)} of it, {{{among[0]!r}: ...}}, not {odd[0] if isinstance(v, Mapping) else v!r}")
 
     def _joint(self, name, v, number):
-        self._parts(name, v, ("turn", "nod", "tilt", "shift", *(("at", "by") if name == "hips" else ())))
+        v = {"at": None} if v is None and name in ("hips", "head") else v
+        self._parts(name, v, ("turn", "nod", "tilt", "shift", *(("at", "by") if name == "hips" else ("at", "with", "by") if name == "head" else ())))
         out = {(name, k): number(name, x) for k, x in v.items() if k in ("turn", "nod", "tilt")}
-        if "at" in v and v["at"] is None:  # it stands up (`Figure.on_goals`)
+        if "at" in v and v["at"] is None:  # it stands up, or the head is let go (`Figure.on_goals`)
             out[name, ("off",)] = 1.0
+        elif name == "head" and any(k in v for k in ("at", "with", "by")):
+            out |= self._touches(v, number)
         elif "at" in v:
             if isinstance(v["at"], str):
                 raise ValueError(f"hips: it sits on a thing of the scene or at a point, not at {v['at']!r}")
             out |= self._put(name, v["at"], v.get("by"), number)
         return out | ({(name, k): number(name, x) for k, x in zip("xyz", v["shift"], strict=True)} if "shift" in v else {})
+
+    def _touches(self, v, number) -> dict:
+        """A place of the head on something of the scene."""
+        if "at" not in v:
+            raise ValueError(f"head: `{'with' if 'with' in v else 'by'}` goes with what a place of it is put on, `at`: {{\"head\": {{\"at\": flower, \"with\": \"mouth\"}}}}")
+        part = v.get("with", "mouth" if "mouth" in self.heads or not self.heads else self.heads[0] if len(self.heads) == 1 else None)
+        if part not in self.heads:
+            raise ValueError(f"head: what of it is put there is said `with` one of its places, {', '.join(self.heads) or 'and the card of this figure has none on its head ([places])'}" + (f", not {part!r}" if part else ""))
+        if isinstance(v["at"], str):
+            raise ValueError(f"head: it goes to a thing of the scene or to a point, not to {v['at']!r}, a place of its own; have the hand come to the head: {{\"right hand\": {{\"at\": {part!r}}}}}")
+        return {(n, (*w, part) if w[0] == "on" else w): x for (n, w), x in self._put("head", v["at"], v.get("by"), number).items()}
 
     def _control(self, name, v, number):
         self._parts(name, v, ("shift", "turn", "scale"))
@@ -382,7 +402,8 @@ class SolidControls(Controls):
         by = v.pop("by", None)
         if (part := v.pop("with", None)) is not None:
             if not isinstance(part, str):  # a place on what the hand has
-                out[name, ("tip", Goal(part))] = 1.0
+                out[name, ("tip", tip := Goal(part))] = 1.0
+                tip.lay = lay(tip.at)
             elif part not in GRIPS:
                 raise ValueError(f"{name}: what is put there is one of {', '.join(GRIPS)}, or of what the hand has a place on that, a point of the scene where it is now or a part of it, not {part!r}")
             else:
@@ -399,9 +420,9 @@ class SolidControls(Controls):
             thing = v.pop("holds")
             if thing is not None and not hasattr(thing, "live"):
                 raise ValueError(f"{name}: what it holds is a thing of the scene, or None for nothing any longer, not {thing!r}")
-            out[name, ("holds", None if thing is None else Follows(thing))] = 1.0
-        if v.pop("hits", None):
-            out[name, ("hits",)] = 1.0
+            out[name, ("holds", None if thing is None else Follows(Thing(thing).of))] = 1.0
+        if (hard := v.pop("hits", None)):
+            out[name, ("hits",)] = number(name, hard)
         for k in ("turn", "nod", "tilt"):
             if k in v:
                 out[name, k] = number(name, v.pop(k))
@@ -435,7 +456,7 @@ class SolidControls(Controls):
                 elif what[0] in ("on", "by", "half", "held"):
                     goal = Goal(other(what[1].at) if isinstance(what[1].at, str) else what[1].at)
                     goal.on = what[1].on and other(what[1].on)
-                    what = what[0], goal, *what[2:]
+                    what = what[0], goal, *(other(w) if isinstance(w, str) else w for w in what[2:])
                 back = back or what[0] in ("by", "fingers", "palm", "bends", "aims") and what[-1] == 0
             out[other(name), what] = -v if back else v
         return out
@@ -446,7 +467,9 @@ class SolidControls(Controls):
             return super().value_at_rest(control)
         return 1.0 if isinstance(what, tuple) and what[0] == "scale" else 0.0
 
-    def pose(self, says=None, figure=None, /, **more):
+    def pose(self, says=None, figure=None, beside=None, /, **more):
+        if beside is not None:
+            raise TypeError(f"a pose is said as one thing; what goes beside it is for a stance that a figure is drawn in, and {says!r} is none")
         return Pose(self.told({**(says or {}), **more}), self, figure)
 
 

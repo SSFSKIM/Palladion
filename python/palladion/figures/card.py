@@ -44,7 +44,7 @@ class Card:
                 for s in ("left", "right"):
                     self.face[name.replace("*", self.key_sides[s])] = [self._line(name + " 1", s)]
         self.breath = [r for x in data.get("breath", ()) for r in self._both(x)]
-        self.always = {self._line(x, "left")[0]: self._line(x, "left")[2] for x in data.get("always", ())}
+        self.always = [r for x in data.get("always", ()) for r in self._both(x)]  # how it is when nothing is said, which its other words are added to
         self.body, self.eyes = dict(data.get("body", {})), dict(data.get("eyes", {}))
         #: What turns as each part of the trunk does, `[(bone, its share)]`; `body` has the last of them, which the part is.
         self.shares = {}

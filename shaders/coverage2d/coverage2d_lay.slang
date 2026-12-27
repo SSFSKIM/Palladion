@@ -65,6 +65,20 @@ void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   if (refused(lid,B_CHUNK_WORDS)) return;
   const uint h = at(R_HELD,G2_HELD_WORDS,group.x,0u), tile = gWork[h], what = gWork[h+2u], n = what&0xffffu, layers = gWork[h+3u]&0xffffu;
   const uint steps = regOff(R_STEPS)+gWork[h+1u];
+  if ((what&(H_LIT|H_BRUSH)) != 0u) {
+    if (lid == 0u) {
+      // No edge payload, clips, levels or complex pixels. The list shares space with one this tile
+      // cannot be in, so their ends cannot cross, even when every tile needs one or the other.
+      const bool brush = (what&H_BRUSH) != 0u;
+      const uint nt = cU(C_TX)*cU(C_TY), list = V_DRAWN+(brush ? V_KINDS : 0u);
+      uint slot;
+      InterlockedAdd(g.cover[3u*(brush ? V_BRUSH : V_LIT)],1u,slot);
+      const uint w = cover_at(V_LISTS)+2u*((list+1u)*nt-1u-slot);
+      g.cover[w] = tile;
+      g.cover[w+1u] = gWork[steps];
+    }
+    return;
+  }
   const bool sampled = (what&H_SAMPLED) != 0u, block = layers >= (sampled ? 1u : 2u);
   Layers of;
   of.layers = steps+n;
@@ -134,8 +148,8 @@ void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     }
   }
   if (lid != 0u) return;
-  uint any_ = 0u;
-  [ForceUnroll] for (uint k=0u; k<8u; ++k) any_ |= sComplex[k];
+  uint pixels = 0u;
+  [ForceUnroll] for (uint k=0u; k<8u; ++k) pixels += countbits(sComplex[k]);
   const uint nt = cU(C_TX)*cU(C_TY), kind = H_KIND(what);
   if ((what&H_VALUE) != 0u) {
     uint slot;
@@ -148,10 +162,11 @@ void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     return;
   }
   [unroll] for (uint k=0u; k<2u; ++k) {
-    if (k == 1u && any_ == 0u) break;
+    if (k == 1u && pixels == 0u) break;
     const uint list = kind+k*V_KINDS;
     uint slot;
     InterlockedAdd(g.cover[3u*list],1u,slot);
+    if (k == 1u) InterlockedMax(g.cover[3u*list+2u],(pixels+31u)/32u);  // a group for each 32 of its complex pixels
     const uint w = cover_at(V_LISTS)+2u*(list*nt+slot);
     g.cover[w] = tile;
     g.cover[w+1u] = sHead;

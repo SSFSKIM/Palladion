@@ -319,13 +319,17 @@ def honour_entry(entry: dict, store: _Store, *, digest: bool = False) -> Path:
     return path
 
 
+def read_blobs(entry: Mapping[str, Any]) -> list[str]:
+    """The blobs that a build reads of an asset entry: its own, first, and when each letter of a narration is said, which lips go by.
+    The files of a list are ``files.whole``'s."""
+    return [entry["blob"], *([entry["speech"]["alignment_blob"]] if entry.get("speech") else [])]
+
+
 def named_blobs(entry: Mapping[str, Any]) -> set[str]:
     """Every blob an asset entry names itself: its own, and what it was made from, so that it can be made again
     (alignment, inputs, sheet). The files of a list are ``files.whole``'s."""
-    ids = {entry["blob"]}
-    if entry["kind"] == "speech":
-        ids.add(entry["speech"]["alignment_blob"])
-    elif entry.get("sheet") is not None:
+    ids = set(read_blobs(entry))
+    if entry.get("sheet") is not None:
         ids.add(entry["sheet"])
     return ids | {pin["blob"] for pin in pins_of(entry)}
 

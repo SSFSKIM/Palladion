@@ -132,8 +132,9 @@ struct Paint {
   /// on what is there as far as that covers. After the last light each colour is held to the alpha.
   struct Form {
     struct Piece {
-      enum class Shape : std::uint8_t { Capsule, Swell, Picture };
+      enum class Shape : std::uint8_t { Capsule, Swell, Picture, Plane };
       Shape shape = Shape::Capsule;
+      // A Plane stands alone: from = (n, r) of n . P + r = 0, to = (eye x, eye y, inverse eye distance, 0).
       std::array<double, 4> from{}, to{};  // the marks: x, y, z, r. A Swell and a Picture have `from` alone, a Picture its z
       double flat = 1;
       std::shared_ptr<const Numbers> picture;  // and its channel, and the heights of 0 and 1

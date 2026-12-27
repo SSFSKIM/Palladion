@@ -6,7 +6,8 @@
     weaves = [.12, .7]                          # the way winds to both sides by the first, once in every so many metres
     hops = { each = .3, high = .1, with = "crouches" }     # what it is before a leap and after it, a word of [own]
     flies = true                                # its way goes through the air, and it leans into its bends
-    beats = { flaps = .4 }                      # a word of [own] that goes to and fro, once in so many seconds; { metres = .2 } by the way
+    flies = { opens = "wings open", with = "in flight", beats = { flaps = .4 }, pace = 4 }    # one that walks as well: it readies itself, takes off, lands and shuts its wings
+    beats = { flaps = .4 }                      # a word of [own] that goes to and fro, once in so many seconds; { metres = .2 } by the way; { seconds = .4, after = .25, much = .5 } by half and a quarter of a beat sooner
     waves = { tail = { bones = ["t1", "t2"], turn = "z", much = .4, each = .8, long = 1.0 } }    # goes along a chain
     pace = 1.5                                  # metres a second
 
@@ -31,6 +32,7 @@ RATE, GRAVITY = 120, 9.81
 EASES, CROUCHES, LANDS = .7, .22, .16
 #: How far a word of a hop goes beyond none as it leaves the ground, and how much of it is there as it lands.
 STRETCH, GIVES = .45, .8
+FLIES = ("opens", "with", "beats", "pace", "bend")
 KINDS = ("rolls", "steers", "follows", "weaves", "hops", "flies", "beats", "waves", "pace", "bend")
 
 
@@ -55,9 +57,21 @@ TRAVELS = {"usual": Travel(), "slow": Travel(pace=.55, high=.7, eases=1.4), "hur
            "happy": Travel(pace=1.15, high=1.5, much=1.3, eases=.8), "sneaky": Travel(pace=.45, high=.35, each=.6, much=.5, eases=1.3), "heavy": Travel(pace=.7, high=.55, each=.8, eases=1.8)}
 
 
-def says(F) -> dict:
-    """Its card's `[goes]`, looked through."""
+#: Of one that walks and flies: how steeply its flight may lean into a bend, how long it readies itself and shuts its wings again, in beats and at least in
+#: seconds, and how far down and how long its legs are held behind it, a front one and another.
+BANKS, READIES, SETTLES, TRAILS = 1.0, (1.1, .30), (1.0, .35), ((.95, .55), (.16, .93))
+
+
+def says(F, air: bool = False) -> dict:
+    """Its card's `[goes]`, looked through. Of one that walks and flies, how it does the one, or in the `air` the other."""
     goes, bones = dict(F.card.data.get("goes", {})), F.rig.bones
+    if isinstance(flies := goes.get("flies"), Mapping):
+        if odd := sorted(set(flies) - set(FLIES)):
+            raise KeyError(f"the card's [goes] says {odd[0]!r} of how it flies: it has {', '.join(FLIES)}")
+        for w in (flies.get("opens"), flies.get("with")):
+            if w is not None and w not in F.card.own:
+                raise KeyError(f"the card's [goes] speaks of {w!r}, which is no word of its [own]: there are {', '.join(F.card.own) or 'none'}")
+        goes = {"flies": dict(flies), **{k: v for k, v in flies.items() if k in ("beats", "pace", "bend")}} if air else {k: v for k, v in goes.items() if k != "flies"}
     if odd := sorted(set(goes) - set(KINDS)):
         raise KeyError(f"the card's [goes] says {odd[0]!r}: it has {', '.join(KINDS)}")
     rolls = goes.get("rolls", ())
@@ -77,7 +91,7 @@ def says(F) -> dict:
         if w not in F.card.own:
             raise KeyError(f"the card's [goes] speaks of {w!r}, which is no word of its [own]: there are {', '.join(F.card.own) or 'none'}")
     for name, b in goes["beats"].items():
-        if set(b) not in ({"seconds"}, {"metres"}):
+        if set(b) - {"after", "much"} not in ({"seconds"}, {"metres"}):
             raise ValueError(f"the card's [goes]: {name!r} beats once in so many `seconds`, or `metres`")
     return goes
 
@@ -92,6 +106,11 @@ def of_its_own(F) -> bool:
     for name in legs:
         by.setdefault(name.removeprefix("left").removeprefix("right"), []).append(name)
     return bool(legs) and any(len(two) != 2 for two in by.values())
+
+
+def takes_off(F) -> bool:
+    """Whether it walks, and flies as well."""
+    return isinstance(F.card.data.get("goes", {}).get("flies"), Mapping)
 
 
 def _legs(F) -> dict:
@@ -127,10 +146,11 @@ class Way:
     (`guide`) goes through, in its own space as it stands at the start, from where it is on. `how`: its ways of going, one after the other. `was`: how its wheels and chains
     are turned by then."""
 
-    def __init__(self, F, points, by: float | None, how: list, *, ends=None, ground=None, was: dict | None = None):
+    def __init__(self, F, points, by: float | None, how: list, *, ends=None, ground=None, was: dict | None = None, air: bool = False, lands: bool = True):
         from .walking import NARROWS, Path, _blurred, _wrapped, driven
 
-        self.F, self.goes, self.was, self.rows = F, says(F), was or {}, {}
+        self.F, self.goes, self.was, self.rows = F, says(F, air), was or {}, {}
+        self.takes, self.lands = self.goes["flies"] if air and takes_off(F) else None, lands
         #: How it goes at so much of its way, from 0 to 1, and the mean of that.
         self.manner, self.how = lambda x: over(how, np.asarray(x, float)), blend([(h, 1 / len(how)) for h in how])
         self.low, self.tall, self.front = size_of(F)
@@ -153,7 +173,7 @@ class Way:
         elif len(on) < 2:
             path, long = Path([(0, 0), (0, -1.0)]), 0.0
         else:
-            bend = float(goes.get("bend", max(self._wheelbase() * 1.6, 1.2 * size, sum(self._long(c) for c in goes["follows"]) * .25)))
+            bend = float(goes.get("bend", self.pace ** 2 / GRAVITY / BANKS if self.takes else max(self._wheelbase() * 1.6, 1.2 * size, sum(self._long(c) for c in goes["follows"]) * .25)))
 
             def path_to(ends, by=None):
                 path = driven(P[on, :2], bend, ends, NARROWS, by) if rolls else Path(P[on, :2])
@@ -170,8 +190,12 @@ class Way:
         if hops is not None:
             t, s, up, turn, closed = self._hops(hops, long, begins, last, ends, path)
         else:
-            t, s, closed = self._rolls(long, 0.0 if rolls else abs(begins), 0.0 if rolls else abs(ends - last))
+            if self.takes:
+                each = max((b["seconds"] for b in goes["beats"].values() if "seconds" in b), default=.4) / math.sqrt(self.how.pace)
+                self.on = max(READIES[0] * each, READIES[1]), max(SETTLES[0] * each, SETTLES[1]) if lands else 0.0, each
+            t, s, closed = self._rolls(long, 0.0 if rolls else abs(begins), 0.0 if rolls else abs(ends - last), self.on[:2] if self.takes else None)
             up = 0 * t
+        self.there_ = float(closed) if not self.takes or self.lands else math.inf
         self.now, over_ground = self._at_times(t, s), s if along is None else along(s)[0]
         if hops is None:
             turn = path.turn(np.clip(over_ground, 0, None)) if len(on) > 1 else 0 * t
@@ -205,31 +229,35 @@ class Way:
             high = high + along(s)[1]
         self.t, self.s, self.turn, self.place = t, s, turn, place
         self.times, self.seconds, self.there = t, float(t[-1]), float(closed)
-        self.steps, going = 1, G._smooth(t / .4) * G._smooth((t[-1] - t) / .4)
+        self.steps, going = 1, G._smooth(t / .4) * (G._smooth((t[-1] - t) / .4) if lands else 1)
         rows = self.rows
         rows |= {("place", "x"): place[:, 0], ("place", "y"): place[:, 1], ("place", "z"): high + up, ("place", "turn"): turn}
-        if self.legs:
+        if self.takes:
+            going = self._takes_off(t, s, high)
+        elif self.legs:
             self._steps(hops, going, high)
         self._wheels()
         for k, chain in enumerate(goes["follows"]):
             self._follow(chain, high)
         self._leans(going, high)
-        rows |= cycles(F, goes, self.now, t, s)
+        rows |= cycles(F, goes, self.now, t, s) if not self.takes else {}
         rows["held", ""] = going
         self.rows = {n: np.broadcast_to(np.asarray(v, float), t.shape) for n, v in rows.items() if n[0] in ("place", "bone") or np.ptp(v) > 1e-9 or abs(v[0]) > 1e-9}
         self.left = {n: float(v[-1]) for n, v in self.rows.items() if n[0] == "bone"}
         self.far = np.array([place[-1, 0], place[-1, 1], (high + up)[-1]]), float(turn[-1])
 
     # -- how far it has come by when ---------------------------------------------------------------
-    def _rolls(self, long, begins, ends):
-        """An even pace between a start and a stop, with the turns before and after where it makes them on the spot."""
-        a, b = (0.0 if x < .02 else .35 + .45 * x for x in (begins, ends))
+    def _rolls(self, long, begins, ends, waits=None):
+        """An even pace between a start and a stop, with the turns before and after where it makes them on the spot, or what it `waits` there."""
+        a, b = waits or (0.0 if x < .02 else .35 + .45 * x for x in (begins, ends))
         self._turns = a, b
         # `gone`: the seconds that its ways of going would take to there without a start and a stop; it goes through these at one a second.
         far, x = abs(long), np.linspace(0, 1, 2001)
         slow = np.broadcast_to(1 / (self.fast * self.manner(x).pace), x.shape)
         gone = far * np.r_[0.0, np.cumsum((slow[1:] + slow[:-1]) / 2 * np.diff(x))]
         starts, stops = (EASES * float(self.manner(v).eases) for v in (0.0, 1.0))
+        if waits and not self.lands:
+            stops = 0.0
         top = min(1.0, math.sqrt(2 * gone[-1] / (starts + stops)))
         starts, stops = max(top * starts, 1e-9), max(top * stops, 1e-9)
         whole = gone[-1] / top + (starts + stops) / 2 if far else 0.0
@@ -237,7 +265,7 @@ class Way:
         u = t - a
         ramp = lambda x: (lambda y: y ** 3 - y ** 4 / 2)(np.clip(x, 0, 1))  # what a smoothstep comes to  # noqa: E731
         q = top * (starts * ramp(u / starts) + np.clip(u - starts, 0, None) - stops * ramp((u - whole + stops) / stops) - np.clip(u - whole, 0, None))
-        return t, long * np.interp(q, gone, x) if far else 0 * t, a + whole + b if b else a + whole
+        return t, long * np.interp(q, gone, x) if far else 0 * t, a + whole + b if b and not waits else a + whole
 
     def _at_times(self, t, s) -> Travel:
         """How it goes at each of these moments."""
@@ -517,15 +545,61 @@ class Way:
         else:
             self.rows["hips", "z"] = -.05 * float(np.mean([long for _, long in legs.values()])) * going - sinks
 
+    # -- up into the air and down again ---------------------------------------------------------------------
+    def _takes_off(self, t, s, high):
+        """Of one that walks and flies: it crouches and lifts its wings, goes up on the first stroke with its legs drawn after it, beats as hard as it has to climb and to
+        gather speed, glides where it goes down, and rears up and puts its feet down as it lands. Gives how far it is in the air at each moment."""
+        F, rows, G_ = self.F, self.rows, G._smooth
+        ready, settles, each = self.on
+        down = self.there_
+        whole = down + settles
+        up, on = G_((t - ready) / .45) * G_((down - t) / .5), G_(t / (.7 * ready)) * G_((whole - t) / max(.85 * settles, 1e-9))
+        v = np.gradient(high, t) / np.maximum(np.hypot(np.gradient(s, t), .15 * self.pace), 1e-9)
+        hard = np.clip(.5 + 1.2 * v + .8 * (1 - G_((t - ready) / (2.2 * each))) + .7 * (1 - G_((down - t) / (2 * each))), .1, 1.1) * self.now.much
+        rate = np.broadcast_to(np.asarray(self.now.pace, float) ** .5 * (.8 + .25 * hard), t.shape)
+        gone = np.r_[0.0, np.cumsum((rate[1:] + rate[:-1]) / 2 * np.diff(t))]
+        gone = np.maximum(gone - np.interp(ready, t, gone), 0.0)
+        opened = 0 * t
+        for word, of in self.goes["beats"].items():
+            turns = gone / of["seconds"] if "seconds" in of else np.abs(s) / of["metres"]
+            rows["word", word] = float(of.get("much", 1.0)) * hard * np.cos(2 * np.pi * (turns + float(of.get("after", 0.0)))) * G_((t - .25 * ready) / (.75 * ready)) * G_((down + .4 * settles - t) / max(.4 * settles, 1e-9))
+        if word := self.takes.get("opens"):  # at once, and a little less on every upstroke
+            first = next(iter(self.goes["beats"].values()), {})
+            opened = -.12 * hard * (1 - np.cos(2 * np.pi * (gone / first.get("seconds", each) + .25))) * up
+            rows["word", word] = on + opened
+        if word := self.takes.get("with"):
+            rows["word", word] = up
+        tops = {n: F.rig.bones[F.chains[n].limb.bones[0]]["rest"][:3, 3] for n in F.chains if F.chains[n].limb.stands}
+        middle = np.mean([p[1] for p in tops.values()]) if tops else 0.0
+        front = {n for n, p in tops.items() if p[1] < middle - .05 * self.tall}
+        drawn = G_((t - ready - .05) / .55) * G_((down - t) / .45)
+        for n, top in tops.items():
+            chain = F.chains[n]
+            falls, reach = TRAILS[0 if n in front else 1]
+            at = top + chain.long * reach * np.array([0.0, math.cos(falls), -math.sin(falls)]) - chain.end
+            rows[n, "y"], rows[n, "z"], rows[n, "nod"] = at[1] * drawn, at[2] * drawn, -(1.0 if n in front else 1.9) * drawn
+        size = float(np.mean([long for _, long in self.legs.values()])) if self.legs else .5 * self.tall
+        crouch = G_(t / (.7 * ready)) * (1 - G_((t - .8 * ready) / (.3 * ready + .1)))
+        lands = G_((t - down + .1) / .18) * (1 - G_((t - down - .1) / max(settles - .1, 1e-9)))
+        first = next(iter(self.goes["beats"].values()), {}).get("seconds", each)
+        rows["hips", "z"] = -size * (.24 * crouch + .16 * lands) - .05 * self.tall * hard * up * np.cos(2 * np.pi * gone / first)  # each stroke lifts it
+        return up
+
     # -- what its body does with it ----------------------------------------------------------------------
     def _leans(self, going, high):
         v = _slope(self.place, self.t)
         fast, w = np.hypot(*v.T), _slope(self.turn, self.t)
         if self.goes.get("flies"):  # into the bend, and up and down with the way
             self.rows["hips", "tilt"] = -np.arctan2(w * fast, GRAVITY) * going
+            if self.takes:  # its bend is so wide that it needn't lean further, but where it has no room
+                self.rows["hips", "tilt"] = .8 * np.tanh(self.rows["hips", "tilt"] / .8)
             climbs, slow = _slope(high, self.t), .2 * self.pace
             level = G._smooth(2 * fast / np.maximum(np.hypot(fast, climbs), slow))  # and stays level where it goes straight up
-            self.rows["hips", "nod"] = -np.arctan2(climbs, np.maximum(fast, slow)) * level * going
+            self.rows["hips", "nod"] = np.arctan2(climbs, np.maximum(fast, slow)) * level * going * (.6 if self.takes else 1)
+            if self.takes:  # it rears up against the way as it comes down, and its head stays level whatever its body does
+                self.rows["hips", "nod"] += .4 * G._smooth((self.t - self.there_ + .6) / .35) * G._smooth((self.there_ + .05 - self.t) / .25)
+                if "head" in self.F.card.body:
+                    self.rows |= {("head", k): -.7 * self.rows["hips", k] for k in ("nod", "tilt")}
         elif self.goes["rolls"] and "chest" in self.F.card.body:  # what stands on springs over its wheels
             from .walking import _blurred
 
@@ -547,7 +621,7 @@ def cycles(F, goes, how, t, s) -> dict:
     for word, of in goes["beats"].items():
         long = of.get("seconds")
         q = beaten / long if long else np.abs(s) / of["metres"]
-        out["word", word] = np.sin(2 * np.pi * q) * how.much * there(long or .5)
+        out["word", word] = float(of.get("much", 1.0)) * np.sin(2 * np.pi * (q + float(of.get("after", 0.0)))) * how.much * there(long or .5)
     for of in goes["waves"].values():
         each, much, chain = float(of.get("each", 1.0)), float(of.get("much", .3)), of["bones"]
         for k, b in enumerate(chain):  # more of it at its end
@@ -557,4 +631,4 @@ def cycles(F, goes, how, t, s) -> dict:
     return out
 
 
-__all__ = ["TRAVELS", "Travel", "Way", "cycles", "of_its_own", "says"]
+__all__ = ["TRAVELS", "Travel", "Way", "cycles", "of_its_own", "says", "takes_off"]

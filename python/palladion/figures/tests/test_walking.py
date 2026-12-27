@@ -131,6 +131,20 @@ def test_a_walk_begins_where_the_figure_is_then(way, file, pld_ir, tmp_path):  #
     assert np.allclose(at, (0, -2), atol=1e-5)
 
 
+def test_what_comes_after_a_walk_waits_for_the_steps_it_turns_out_to_take(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    jaw = "face", ("number", "jawOpen")
+    s.add(girl, P.Dot(key="jaw").shift(girl._value(jaw).value * P.RIGHT))
+    walk = P.Walk(girl, to=(0, -1))
+    short = walk.seconds
+    girl.shift((9, 0, 0))
+    s.play(walk, P.Act(girl, {.2: {"jawOpen": .3}}).at(walk.end), P.Sequential(P.Wait(short + 1), P.Act(girl, {.2: {"jawOpen": 1}})))
+    assert walk.seconds > short + 1.5
+    s.wait(1)
+    assert girl.get_pose()[jaw] == pytest.approx(.3)
+    assert float.fromhex(values(s, tmp_path, pld_ir)[-1]["jaw"]["properties"]["translation"][0]) == pytest.approx(.3, abs=1e-6)
+
+
 def test_a_timeline_written_as_one(file, pld_ir, tmp_path):  # noqa: F811
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, key="girl")
     s.add(girl)
@@ -138,11 +152,11 @@ def test_a_timeline_written_as_one(file, pld_ir, tmp_path):  # noqa: F811
     s.timeline = P.Sequential(first, second)
     at, turn = ends(s, girl, tmp_path, pld_ir)
     assert np.allclose(at, (-1, -2), atol=1e-5) and turn == pytest.approx(0, abs=1e-5)
-    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, key="girl")
     s.add(girl)
     s.timeline = P.Sequential(girl.animate.shift((3, 0, 0)), P.Walk(girl, to=(0, -2)))
-    with pytest.raises(NotImplementedError, match="play the two one after the other"):
-        s.to_wire()
+    (after := tmp_path / "after").mkdir()
+    assert np.allclose(ends(s, girl, after, pld_ir)[0], (0, -2), atol=1e-5)  # from where the change before it left the girl
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     s.add(girl)
     s.timeline = P.Sequential(P.Act(girl, {1: {"hips": {"at": (0, .05, .45)}}}), P.Walk(girl, by=1))
@@ -202,6 +216,8 @@ def test_a_walk_later_in_the_film_changes_no_pose_before_it(file, pld_ir, tmp_pa
         s.play(P.Act(girl, {.5: {"right hand": {"at": "right side", "by": (-.15, -.1, .1)}}}))
         if walks:
             s.play(P.Walk(girl, by=1))
+        else:
+            s.wait(1)
         (to := tmp_path / str(walks)).mkdir()
         rows = [[float.fromhex(v) for v in r["at right hand"]["properties"]["translation"]] for r in values(s, to, pld_ir)]
         got += [rows[FPS // 2], rows[-1]]

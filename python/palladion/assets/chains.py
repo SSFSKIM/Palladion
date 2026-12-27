@@ -31,25 +31,36 @@ NEAR = ("The same person as in the picture, with exactly the same face, hair and
         "visible, both eyes wide open with the whole iris showing, looking straight into the camera, no hair over the eyes, both ears visible.")
 FRAME["upright"] = FRAME["person"].replace("soles of the shoes", "soles of the feet")
 FRAME["side"] = "The whole animal is in the picture, centred, with empty space around it, stretched out straight, seen exactly from its left side."
+#: Wings are drawn open, where they can be told apart and get bones; its own words shut them.
+FRAME["wings"] = ("Three-quarter view. The whole animal is in the picture, centred, with empty space around it, standing as it stands on the ground. Its body is turned forty degrees to our left, so that we "
+                  "see its chest and its left flank, every leg apart from the others and the whole length of its body behind; its head level and looking the way that its body points, mouth closed. Both "
+                  "wings are open, held out to its two sides, well away from the body and a little raised, so that the shoulder, the elbow and the wrist of each wing can be read and all of its feathers or "
+                  "skin shows; both wings are whole and inside the picture, and neither covers the body or the other wing.")
 SAME = {"person": "face, hair and build", "creature": "body, face and markings", "thing": "form and materials"}
 STYLE = {
     "person": "Realistic colour photograph with natural skin and fabric detail.",
     "creature": "Realistic wildlife photograph with fine detail of fur, feather and skin.",
     "thing": "Realistic colour photograph with fine detail of material and wear.",
 }
-ASPECT = {"person": [7, 12], "creature": [5, 4], "thing": [5, 4]}
+ASPECT = {"person": [7, 12], "creature": [5, 4], "wings": [4, 3], "thing": [5, 4]}
 #: How wide, deep and high each kind of body is, until somebody says.
-BODIES = {"four-legged": (.35, 1.4, 1.0), "bird": (.4, .8, 1.0), "upright": (.6, .4, 1.0), "fish": (.25, 1.0, .4), "snake": (.15, 1.0, .1)}
+BODIES = {"four-legged": (.35, 1.4, 1.0), "bird": (.4, .8, 1.0), "songbird": (.5, 1.2, 1.0), "upright": (.6, .4, 1.0), "fish": (.25, 1.0, .4), "snake": (.15, 1.0, .1)}
 
 
-def room(kind: str, body: str | None) -> tuple:
-    return {"person": (.55, .22, 1.0), "thing": (1.0, 1.0, 1.0)}.get(kind) or BODIES[body]
+#: The same of those with wings, open, from tip to tip.
+WINGED = {"bird": (1.9, .8, 1.0), "songbird": (1.8, 1.2, 1.0), "four-legged": (2.6, 1.4, 1.0)}
 
 
-def stands(kind: str, body: str | None) -> dict:
+def room(kind: str, body: str | None, wings: int = 0) -> tuple:
+    return {"person": (.55, .22, 1.0)}.get(kind) or (WINGED if wings else BODIES)[body]
+
+
+def stands(kind: str, body: str | None, wings: int = 0) -> dict:
     """How it stands in its picture, for the recipe that stands it up: by its rest, and turned to its left from its front by so many degrees (one seen from its left looks to our left: below 0)."""
     if kind == "person" or body == "upright":
         return {}
+    if wings:
+        return {"level": "rest", "turned": "-40", "faced": True}
     if body in ("fish", "snake"):
         return {"turned": "-90", "faced": True}
     return {"level": "rest", "turned": "-65" if kind == "creature" else "40", "faced": True}
@@ -78,16 +89,16 @@ def number(value) -> str:
     return (text.rstrip("0").rstrip(".") if "." in text else text).replace("-0", "0" if float(value) == 0 else "-0") or "0"
 
 
-def prompt(kind: str, words: str, *, body=None, style=None, front=None, same=False) -> str:
+def prompt(kind: str, words: str, *, body=None, wings=0, style=None, front=None, same=False) -> str:
     said = words.strip().rstrip(".")
     if same:
         said = f"The same {'person' if kind == 'person' else 'one'} as in the picture, with exactly the same {SAME[kind]}, now {said}"
-    frame = FRAME["upright" if body == "upright" else "side" if body in ("fish", "snake") else kind]
+    frame = FRAME["wings" if wings else "upright" if body == "upright" else "side" if body in ("fish", "snake") else kind]
     frame = frame.replace("{front}", f", the side with the {front} turned to us" if front else "")
     return f"{style or STYLE[kind]} {said[:1].upper()}{said[1:]}. {frame} {GROUND}"
 
 
-def steps(kind: str, rid: str, *, words, body, style, front, references, base, picture, mesh, form, tier, takes, seed, attempt_cap, stands,
+def steps(kind: str, rid: str, *, words, body, wings, style, front, references, base, picture, mesh, form, tier, takes, seed, attempt_cap, stands,
           library, asked) -> list[dict]:
     """The requests of a thing and its steps, the thing last. `references`, `base`, `picture` and `mesh` are sources that the
     author has: what the picture goes by, the picture of the one that this is another state of, the picture itself, the
@@ -109,8 +120,8 @@ def steps(kind: str, rid: str, *, words, body, style, front, references, base, p
                     asked=asked("mesh", resolution=size))
     if mesh is None:
         if picture is None:
-            spec = {"provider": "open", "model": "flux-2-klein-4b", "aspect": ASPECT["person" if body == "upright" else kind],
-                    "prompt": prompt(kind, words, body=body, style=style, front=front, same=base is not None)}
+            spec = {"provider": "open", "model": "flux-2-klein-4b", "aspect": ASPECT["wings" if wings else "person" if body == "upright" else kind],
+                    "prompt": prompt(kind, words, body=body, wings=wings, style=style, front=front, same=base is not None)}
             if seed is not None:
                 spec["seed"] = seed
             conditioning = [*([{"role": "base", "source": base}] if base else []), *({"role": "reference", "source": s} for s in references)]
@@ -132,7 +143,8 @@ def steps(kind: str, rid: str, *, words, body, style, front, references, base, p
         mesh = step("skeleton", {"kind": "skeleton", "spec": {"provider": "open", "model": "skintokens", "body": rigged, **({"fingers": True} if rigged == "person" else {})},
                                  "conditioning": [{"role": "mesh", "source": mesh}]}, approve="on-delivery")
     recipe = {"creature": "figure"}.get(kind, kind)
-    parameters = {**stands, "body": body} if kind == "creature" else stands
+    # To its recipe a bird is a bird: only the stand-in is told one by its build.
+    parameters = {**stands, "body": "bird" if body == "songbird" else body, **({"wings": wings} if wings else {})} if kind == "creature" else stands
     out.append({"id": rid, "kind": "made", "recipe": {"name": recipe, "version": DEFAULT[recipe].version, "parameters": parameters},
                 "form": form, "inputs": [{"role": "mesh", "source": mesh}, *more], "asked": asked("")})
     return out

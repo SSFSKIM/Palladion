@@ -902,8 +902,9 @@ class Scene:
 
     def creature(self, asset_id: str, words: str | None = None, **more):
         """Asks for an animal, or a being of fancy, by what it is: `scene.creature("heron", "a grey heron", body="bird",
-        height=.95)`, which acts as `P.Figure(heron)`. `body`: "four-legged", "bird", "upright", "fish" or "snake", which its
-        stand-in acts with before it is there. The other arguments are `thing`'s."""
+        height=.95)`, which acts as `P.Figure(heron)`. `body`: "four-legged", "bird" (long neck and legs), "songbird" (short
+        ones: a sparrow, an owl, a bat), "upright", "fish" or "snake", which its stand-in acts with before it is there. `wings=2`:
+        what opens its wings and flies, a bird, a bat or a dragon alike. The other arguments are `thing`'s."""
         from palladion.assets import Asset
 
         return Asset(self, "creature", asset_id, words, **more)
@@ -1061,12 +1062,14 @@ class Scene:
         self._run_construct()
         from palladion.layout.fitting import refuse_misfits
         from palladion.layout.moving_in import check_timeline
+        from .script_state import follow_timeline
         try:
             # the hand-over and the compile read bases, never the script's state
             with self._held_still(), plain_reads.Off(), delays.settled(self.timeline, self.core.frame):
                 refuse_misfits(lambda: [*self._handles, *self._timeline_handles()])
                 if self._timeline is not None:
                     check_timeline(self)
+                    follow_timeline(self)
                 return self._handed_over(for_build=for_build, at=at, last=last)
         finally:  # the script is over: another scene's reads are its own
             self._let_script_go()

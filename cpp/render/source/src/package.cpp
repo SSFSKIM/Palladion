@@ -15,6 +15,7 @@
 #include "palladion/graph/preset.h"
 #include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
+#include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/layer.h"
@@ -88,7 +89,7 @@ static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene
 // white, in any frame of the scene.
 static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescription& d, ir::OutputTransform output, std::uint32_t bits,
                                graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
-                               const std::optional<graph::Seen>& seen, bool past, std::span<const graph::NodeRef> pictures) {
+                               const std::optional<graph::Seen>& seen, bool past, std::span<const graph::NodeRef> pictures, std::span<const graph::BlurredNode> soft) {
   loop::Finish f;
   std::optional<graph::NodeRef> fixed, source;
   const bool solid = has_3d(d) && !world2d::world_alone(d);  // not layers in the world alone, which are pictures
@@ -100,7 +101,8 @@ static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescrip
     if (s.fixed && !s.fixed->draws.empty()) {
       std::vector<graph::Input> views;
       if (graph::shows_views(*s.fixed)) std::ranges::transform(pictures, std::back_inserter(views), graph::Input::of);
-      fixed = b.add("engine.overlay2d", {graph::Value::of(s.fixed->hash), graph::Value::f32s(d.view->frame_size), graph::Value::f32s(d.view->middle)}, {{}, {}, {}, std::move(views)});
+      fixed = b.add("engine.overlay2d", {graph::Value::of(s.fixed->hash), graph::Value::f32s(d.view->frame_size), graph::Value::f32s(d.view->middle)},
+                    {{}, {}, {}, std::move(views), graph::blurred_nodes(b, soft)});
     }
     if (f.spreads() || f.veils()) {
       if (solid && !seen) throw std::invalid_argument("FINISH_UNSUPPORTED: the glow of 3D that moves is drawn where engine.shutter.lookup is");
@@ -895,6 +897,18 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::shared_ptr<const view3d::CardPictures> pictures;
   std::vector<graph::Params> card_parts;
   std::optional<graph::Params> drawn;
+  // The frame's 2D before its graph, where some of its blurred pictures are drawn by nodes of their own.
+  std::shared_ptr<coverage2d::FrameData> coverage;
+  std::vector<graph::BlurredNode> soft;
+  const auto keep_with = [&](std::uint64_t room) {
+    return coverage2d::KeepPictures{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources, room};
+  };
+  const auto open_coverage = [&](bool device) {
+    const auto keep = keep_with(0);
+    const std::uint64_t slot = preset.tuning("slot_bytes_limit").value_or(0);  // 0: no limit
+    coverage = coverage2d::FrameData::open(description, outlines_, reuse_, paths_, soft_, &keep, kept.layers, world.world ? world.world->drawn : nullptr, device,
+                                             slot ? slot : UINT64_MAX);
+  };
   try {
     if (layers_only || !description->world.empty()) {
       world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_, most);
@@ -926,6 +940,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                                        [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; });
     if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
     if (pictures && pictures->drawn) drawn = pictures->drawn->params();
+    if (outlines_ && !preset.group(coverage2d::kSoftKind).empty() && (!description->overlay.empty() || world.world)) {
+      open_coverage(true);
+      if (coverage->soft()) soft = coverage2d::soft2d_nodes(*coverage->soft());
+    }
   } catch (const std::exception& e) {
     return failed(e);
   }
@@ -937,7 +955,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   else if (const bool past = description->above_white || (brought.finish && *output == ir::OutputTransform::Pq && has_3d(*description) && !layers_only); description->finish || past)
     finish = [&, past](graph::GraphBuilder& b, graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
                  const std::optional<graph::Seen>& seen, std::span<const graph::NodeRef> pictures) {
-      return finished(b, *description, *output, bits, light, effects, seen, past, pictures);
+      return finished(b, *description, *output, bits, light, effects, seen, past, pictures, soft);
     };
   // Its shaders' pictures are asked for with its meshes, and after them what the tables of its copies hold.
   const auto reads_fields = [](const scene::FrameDescription& of) {
@@ -1020,7 +1038,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return view3d::walk_of(*description, body, step); };
   try {
-    auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes, in_world ? &*in_world : nullptr, finish);
+    auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes, in_world ? &*in_world : nullptr, finish, soft);
     if (!wrong.empty()) return refuse(wrong);
     if (const std::string why = plan_into(*result, std::move(built), *plans_, preset, *registry_); !why.empty()) return refuse(why);
     if (graph::has_record(*result->graph) && !reads_beside(*description, blur()))
@@ -1052,10 +1070,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
       if ((node.kind->id == "engine.overlay2d" || node.kind->id == coverage2d::kLayersKind) && !data.overlay && !data.coverage) {
         if (outlines_) {
-          const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources,
-                                              room_beside({first.get(), samples ? samples->set().get() : nullptr}, store_->limit() / beside)};
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, kept.layers,
-                                                       world.world ? world.world->drawn : nullptr);
+          if (!coverage) open_coverage(false);
+          const auto keep = keep_with(room_beside({first.get(), samples ? samples->set().get() : nullptr}, store_->limit() / beside));
+          coverage->settle(light, &keep);
+          data.coverage = std::move(coverage);
         } else {
           data.overlay = overlay2d::FrameData::make(*description);
         }

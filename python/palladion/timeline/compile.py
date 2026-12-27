@@ -62,7 +62,7 @@ from . import late_cues
 from . import mapped
 from . import owners
 from . import solve, stale
-from . import footage, moments, moves, stepped, takeover, trails
+from . import footage, moments, moves, rests, stepped, takeover, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from .stands import Stands, _about_out
@@ -801,6 +801,9 @@ class Compiler(PresenceMixin):
             from palladion.sound import write_sounds
 
             write_sounds(self)
+        from palladion import light
+
+        light.finer(self)  # by every clip of the film, those that one frame leaves out as well
         if self.only is not None:
             self.only.leave_the_rest()
         elif "lens" in self.__dict__ or self.owners:
@@ -1002,24 +1005,7 @@ class Compiler(PresenceMixin):
                 _, bounds = g.clock(f, frames=n)
                 return list(zip(g._played(), bounds[:-1], bounds[1:], strict=True))
 
-            total = T.to_flicks(g.max_end_time)
-
-            def at(t):
-                return (2 * T.to_flicks(t) * n + total) // (2 * total) if total else 0
-
-            spans = []
-            for a, s, e in branches:
-                if isinstance(a, Succession):
-                    # An independent sequence owns its rounded duration. Only
-                    # branches reaching the enclosing end follow its pin;
-                    # rounding a longer sibling must not retime shorter ones.
-                    start = min(n, self.core.frame_offset(T.to_flicks(s)) // f)
-                    length = self.core.frame_offset(T.to_flicks(a.run_time)) // f
-                    end = n if total and T.to_flicks(e) == total else min(n, start + length)
-                    spans.append((a, start, end))
-                else:
-                    spans.append((a, at(s), at(e)))  # a clip on the shared clock
-            return spans
+            return g.branch_frames(f, branches, frames=n)[1]
 
         short = windows(lo)
         long = short if lo == hi else windows(hi)
@@ -1176,28 +1162,20 @@ class Compiler(PresenceMixin):
         clock (`clock`) is the group's, its window its exact start and end there."""
         found = self._checked_branches(g)
         f = self.core.frame
-        M = Fraction(g.max_end_time)
-        R = Fraction(g.run_time)
-        N = (2 * T.to_flicks(R) + f) // (2 * f)  # the group's clock: its run time in whole frames
+        N, spans = g.branch_frames(f, found)  # the group's clock: its run time in whole frames
         # `Clock.frames`: N only where the group's length is fixed and whole frames (an
         # elastic group's run time is its lower bound)
-        whole = N if g.length[0] == "fixed" and T.to_flicks(R) == N * f else None
-
-        def frame_at(x) -> int:  # a time of the group's own, as a frame of its clock
-            return min(N, (2 * T.to_flicks(Fraction(x) / M * R) + f) // (2 * f)) if M else 0
+        whole = N if g.length[0] == "fixed" and T.to_flicks(g.run_time) == N * f else None
 
         clocked = any(not isinstance(a, Succession) for a, _, _ in found)
         iv = self.beat(g, length=("fixed", T.Flicks(N * f))) if clocked else self.beat(g)
         self.leaves.append((g, iv))
         branches = [iv]
-        for a, start, end in found:
+        for (a, start, end), (_, b0, b1) in zip(found, spans, strict=True):
             if isinstance(a, Succession):
-                offset = float(start) / float(M) * float(R) if M else 0.0
-                flicks = T.to_flicks(offset)
-                wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
+                wait = self.core.beat(T.Flicks(b0 * f), label="lag", site=a.site)
                 branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
                 continue
-            b0, b1 = frame_at(start), frame_at(end)
             wait = self.core.beat(T.Flicks(b0 * f), label="lag", site=a.site)
             ivm = self.beat(a, length=("fixed", T.Flicks((b1 - b0) * f)))
             self.intervals[id(a)] = ivm
@@ -2031,10 +2009,14 @@ class Compiler(PresenceMixin):
         live = {self._write_mode(c.node, p, interval, by=c.by) for p in LINEAR if resumes_binding(c.node, p)}
         return mode if not live or c.prop not in LINEAR else _Write.MAP if _Write.MAP in live else live.pop()
 
-    def change(self, c: Change, interval) -> None:
+    def change(self, c: Change, interval, *, known: bool = False):
         """Writes `c` over `interval`: a tween where it is one, else a clip of progress and
         of the value at the start (AD7), at the author's line of the animation; released
-        where it suspends a followed property."""
+        where it suspends a followed property. One that goes on after it, or takes over what does, waits
+        until who else writes the property is `known` (`rests.write`), which is given its clip."""
+        if not known and (c.goes_on is not None or c.takes):
+            self._go_on.append((self.current, c, interval))
+            return
         node = c.node
         if _draws_nothing(node):
             return
@@ -2101,6 +2083,8 @@ class Compiler(PresenceMixin):
             return
         prop = getattr(type(node), c.prop)
         n = prop.components
+        if c.goes_on is not None and mode is _Write.PERSIST:
+            c = replace(c, value=c.goes_on.value)
 
         finish = c.finish
 
@@ -2122,6 +2106,7 @@ class Compiler(PresenceMixin):
                                  f"{len(out)}")
             return out
 
+        clip = None
         if inside:
             self.maps.record(self, c, interval, fn, mode.name)
             self.bound[id(node), c.prop] = self.bound.get((id(node), c.prop), 0) + 1
@@ -2138,6 +2123,7 @@ class Compiler(PresenceMixin):
             self.moves.record(self, c, interval, None if inside else clip, edit, None if mode is _Write.PERSIST else mode.name)
         elif not inside:
             self.properties.record(self, c, interval, clip, release, record)
+        return clip
 
     def _note(self, node: Node, prop: str, again) -> None:
         """What is written on a leaf a `Transform` gave a part with no partner is written on that too (`shapes.py`)."""
@@ -2993,6 +2979,7 @@ class Compiler(PresenceMixin):
         self.__dict__["_leaves_emitting"] = True  # `live` is declared before this
         self.suspending = [pair for _, pair in self._suspending()]
         self._covered_holds: set[tuple] = set()  # (node id, property, holding item id) supplied by a writer
+        self._go_on: list = []  # (animation, change, interval): what goes on after its animation, or takes over what does
         for a, iv in self.leaves:
             self.current = a
             a.emit(self, iv)
@@ -3009,12 +2996,13 @@ class Compiler(PresenceMixin):
             for c in changes[id(a)]:
                 # it ends on its finish, not on the last sample of the group's clock
                 self.change(replace(c, value=g.member_value(k, span, c), finish=_finish_of(c), tween=None,
-                                    destination=None), iv)
+                                    destination=None, goes_on=g.member_goes_on(k, span, c)), iv)
         for group, run in runs.values():
             self._emit_folded(group, run, changes)
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval
             self.current = a
             a._write_clips(self, iv)
+        rests.write(self, self._go_on)
         self.current = None
 
 

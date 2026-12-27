@@ -144,6 +144,51 @@ def test_one_flies_through_the_places_and_beats_its_wings(pld_ir, tmp_path):  # 
     values(s, tmp_path, pld_ir)
 
 
+def walks_and_flies():
+    bones = {"body": (0, 0, .5), "left wing": ("body", (.1, 0, .6)), "right wing": ("body", (-.1, 0, .6)), "head": ("body", (0, -.2, .8))}
+    parts, limbs = {"body": P.Sphere((0, 0, .5), .15), "head": P.Sphere((0, -.2, .8), .08)}, {}
+    for s, x in (("left", 1), ("right", -1)):
+        bones |= {f"{s} thigh": ("body", (.08 * x, 0, .45)), f"{s} shin": (f"{s} thigh", (.08 * x, .06, .24)), f"{s} toe": (f"{s} shin", (.08 * x, 0, .02))}
+        parts |= {f"{s} wing": P.Box(.8, .3, .02).move_to((.5 * x, .05, .6)), f"{s} toe": P.Box(.06, .1, .03).move_to((.08 * x, -.03, .015))}
+        limbs[f"{s} foot"] = {"bones": (f"{s} thigh", f"{s} shin", f"{s} toe"), "stands": True, "bends": "back"}
+    return P.Figure.made("stork", bones, parts=parts, limbs=limbs, sides=["left", "right"], body={"hips": "body", "head": "head"}, always=["* wing ~turn.y 1.4"],
+                         own={"opens": ["* wing ~turn.y -1.4"], "flaps": ["* wing ~turn.y -.6"], "level": ["body turn.x .3"]},
+                         goes={"flies": {"opens": "opens", "with": "level", "pace": 3, "beats": {"flaps": {"seconds": .4}}}})
+
+
+def test_one_that_walks_flies_where_its_way_goes_up(pld_ir, tmp_path):  # noqa: F811
+    f = walks_and_flies()
+    go = lambda to, **more: P.Walk(f.copy(), to=to, **more)._way  # noqa: E731
+    assert ("word", "flaps") not in go((0, -2, 0)).rows and ("word", "flaps") not in go((1, -2)).rows
+    for way in (go((1, -2, 1)), go((1, -2, 0), through=[(0, -1, 1)]), go((1, -2, 0), flies=True)):
+        rows, t = way.rows, way.times
+        at = np.stack([rows.get(("place", k), 0 * t) for k in "xyz"], 1)
+        assert np.allclose(at[-1][:2], (1, -2), atol=1e-6) and rows["word", "opens"].max() > .95
+        assert np.linalg.norm(at[t < .2] - at[0], axis=1).max() < 1e-9 and rows["word", "flaps"][np.searchsorted(t, way.on[0])] > .9  # on the ground, its wings up
+        assert np.ptp(rows["word", "flaps"]) > 1.2 and rows["left foot", "y"].max() > .2  # its legs behind it
+        for n in (("word", "opens"), ("word", "flaps"), ("word", "level"), ("left foot", "y"), ("hips", "z")):  # and all is as it was once it has landed
+            assert rows[n][0] == pytest.approx(0, abs=1e-6) and rows[n][-1] == pytest.approx(0, abs=1e-6)
+    up = go((0, -4, 3))
+    mid = len(up.times) // 2
+    assert up.rows["hips", "nod"][mid] > .1  # as it climbs its breast goes up
+    past = go((0, -8, 3), lands=False)
+    assert past.rows["word", "opens"][-1] > .7 and past.rows["word", "level"][-1] == pytest.approx(1) and np.diff(past.rows["place", "y"])[-1] * 120 < -2
+    with pytest.raises(ValueError, match="lands"):
+        go((0, -8), lands=False)
+    post = P.Box(.2, .2, 1.0).move_to((0, -3, .5))
+    assert np.allclose(P.Walk(f.copy(), to=post, flies=True).after[1], (0, -3, 1.0), atol=1e-6)  # on it, not before it
+    with pytest.raises(ValueError, match="nothing that it flies with"):
+        P.Walk(cart(), to=(0, -2), flies=True)
+    s = P.Scene(fps=FPS)
+    s.add(f := f.copy())
+    s.play(P.Walk(f, to=(0, -1)))
+    s.play(P.Walk(f, to=(0, -3, 1)), P.Act(f, {.2: {"head": {"turn": .3}}}))
+    assert np.asarray(f["body"].get_center(), float)[2] == pytest.approx(1.5, abs=1e-3)
+    s.play(P.Walk(f, to=(0, -4, 0)))
+    assert np.asarray(f["body"].get_center(), float)[1:] == pytest.approx((-4, .5), abs=1e-3)
+    values(s, tmp_path, pld_ir)
+
+
 def test_a_card_that_says_what_is_not_there():
     for goes, says in ({"rolls": ["x"]}, "no bone 'x'"), ({"swims": 1}, "swims"), ({"beats": {"flaps": .3}}, "flaps"):
         f = P.Figure.made("one", {"a": (0, 0, 0)}, parts={"a": P.Box()}, goes=goes)

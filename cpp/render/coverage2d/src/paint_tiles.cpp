@@ -28,6 +28,21 @@ void AlphaMap::finish() {
     levels_.push_back(std::move(to));
   }
 }
+AlphaMap::AlphaMap(uint32_t width, uint32_t height, std::span<const std::array<double, 4>> boxes) : width_(width), height_(height) {
+  start();
+  Level& to = levels_[0];
+  std::ranges::fill(to.blocks, uint8_t(kClear));
+  for (const auto& b : boxes) {
+    if (!(b[0] < width && b[1] < height && b[2] > 0 && b[3] > 0)) continue;
+    const auto block = [](double v, uint32_t side) { return uint32_t(std::clamp(std::floor(v / 8), 0., double(side - 1))); };
+    for (uint32_t y = block(b[1], to.rows); y <= block(b[3], to.rows); ++y)
+      for (uint32_t x = block(b[0], to.columns); x <= block(b[2], to.columns); ++x) to.blocks[size_t(y) * to.columns + x] = kSeen | kClear;
+  }
+  finish();
+  // Nor is it known that a block holds something.
+  for (Level& l : levels_)
+    for (uint8_t& b : l.blocks) b &= uint8_t(~kAllSeen);
+}
 uint8_t AlphaMap::in(double x0, double y0, double x1, double y1) const {
   const auto within = [](double v, uint32_t side) { return uint32_t(std::clamp(std::floor(v), 0., double(side - 1))); };
   const uint32_t a = within(x0, width_), b = within(y0, height_), c = within(x1, width_), d = within(y1, height_);
