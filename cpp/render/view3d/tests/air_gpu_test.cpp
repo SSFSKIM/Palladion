@@ -56,6 +56,8 @@ struct AirShot {
   double spin = 0;
   int instant = -1;  // of the steps, this alone
   std::array<float, 2> shift{};  // of the lens, in heights of the picture
+  std::vector<float> sun;        // how bright it is at each step, for clouds that are as they are shown; and how far it goes down
+  double sinks = 0;
 };
 constexpr double kEye = 9, kFov = .9, kFar = 100, kOrtho = 8.1;  // so that no cube ends right at a sample
 
@@ -143,7 +145,16 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     }
     b.density(a);
   }
-  if (std::ranges::any_of(s.air, &scene::Density::lit)) {
+  if (!s.sun.empty()) {
+    std::vector<ir::LampValue> at;
+    for (U k = first; k < end; ++k) {
+      const double up = .7 - when(k) * s.sinks;
+      at.push_back({.direction = {float(-.8 * std::cos(up)), float(std::sin(up)), float(.6 * std::cos(up))}, .color = {1, 1, 1}, .strength = s.sun[k]});
+    }
+    scene::Lamp sun;
+    sun.value = sun.value.of(at);
+    b.lamp(sun);
+  } else if (std::ranges::any_of(s.air, &scene::Density::lit)) {
     b.light({{-.5f, .7f, .5f}, {3, 2.8f, 2.6f}, 1});
     scene::Within<scene::SkyValue> sky;
     sky.values = {{{.2f, .3f, .6f}, {.5f, .6f, .7f}, {.1f, .1f, .1f}}};
@@ -519,6 +530,8 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
     U walks;  // at the most
   };
   const auto even = density(Kind::Haze, true, kShown, {.6f, .62f, .7f}, .05f, {});
+  auto lit = cloud(kShown, {1, 1, 1}, 4, kHeap);
+  lit.lit = true;
   for (auto [name, s, walks] : std::vector<Case>{{"at rest", {.cubes = kSolids, .air = {heap()}}, 1},
                                                  {"it goes by", {.cubes = kSolids, .air = {heap()}, .drift = {1.2, .3, 0}}, 1},
                                                  {"dense, and turning", {.cubes = with_glass(), .air = {heap(4)}, .spin = .15}, 2},
@@ -529,7 +542,10 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
                                                  {"the camera turns, glass and haze", {.cubes = with_glass(), .air = {heap(), even}, .pan = .12}, 1},
                                                  {"the camera goes past it", {.cubes = kSolids, .air = {heap()}, .dolly = {.8, 0, 0}}, 1},
                                                  {"the camera goes into it", {.cubes = kSolids, .air = {heap(.3f)}, .dolly = {0, 0, -14}}, 5},
-                                                 {"it leaves the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, {{{0, 0, 0}, 1.5f}}, 4, placed({9.72, 0, 0}, {1, 1, 1}))}, .drift = {.1, 0, 0}}, 1}}) {
+                                                 {"it leaves the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, {{{0, 0, 0}, 1.5f}}, 4, placed({9.72, 0, 0}, {1, 1, 1}))}, .drift = {.1, 0, 0}}, 1},
+                                                 {"in the sun, and it goes by", {.cubes = kSolids, .air = {lit}, .drift = {1.2, .3, 0}, .sun = std::vector<float>(kSteps, 2)}, 1},
+                                                 {"the sun goes down and fades", {.cubes = kSolids, .air = {lit}, .sun = {2.1f, 2.07f, 2.04f, 2.01f, 1.98f, 1.95f, 1.92f, 1.89f}, .sinks = .06}, 1},
+                                                 {"a flash", {.cubes = kSolids, .air = {lit}, .sun = {.2f, .2f, 4, .2f, .2f, .2f, .2f, .2f}}, 4}}) {
     SCOPED_TRACE(name);
     s.width = 320, s.height = 180, s.steps = kSteps;
     const auto desc = describe(meshes, s);

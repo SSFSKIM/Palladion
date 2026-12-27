@@ -381,10 +381,63 @@ struct Slabs {
 double least_of(std::span<const Density* const> of) {
   return std::ranges::any_of(of, [](const Density* c) { return c->shader && !c->boxed; }) ? kEverywhere : kInside;
 }
+// Whether the light that these clouds are lit by is, at the step `to`, what it comes to over all of these: a walk has the light of
+// its own step. So a sun that sets, or a lamp that is turned up, is seen as at the middle of the time, which is the mean of it but for
+// a fraction of a percent; and a flash that falls into one step of eight is not left out, nor held for the others.
+constexpr double kUneven = .01;  // of all the light there is
+bool lit_evenly(const scene::Scene3& s, std::span<const Density* const> of, U first, U last, U to) {
+  std::uint64_t lamps = 0;
+  bool lit = false;
+  for (const Density* c : of)
+    if (c->lit) lamps |= c->lamps, lit = true;
+  if (!lit) return true;
+  const auto& pose = of.front()->pose;
+  const auto& stands = (pose.size() == 1 ? pose.front() : pose.at(to)).at;
+  // What light there is at a step, of each kind, and how far to the side it stands for the first of them.
+  const auto at = [&](U k) {
+    std::vector<V3> out;
+    const auto take = [&](const auto& v, double by = 1) { out.push_back({v[0] * by, v[1] * by, v[2] * by}); };
+    take(s.sky.at(k).overhead), take(s.sky.at(k).horizon), take(s.sky.at(k).ground), take(s.fill.at(k).color);
+    for (std::size_t n = 0; n < s.lamps.size(); ++n) {
+      if (!(lamps >> n & 1)) continue;
+      const auto& l = s.lamps[n];
+      const auto& v = l.value.at(k);
+      const double much = double(v.strength) * std::max({v.color[0], v.color[1], v.color[2]});
+      V3 way{v.direction[0], v.direction[1], v.direction[2]};
+      double by = 1;
+      if (l.kind != schema::LightKind::Directional) {
+        const auto place = scene::lamp_place(s, l.kind == schema::LightKind::Ball ? v.at.data() : v.place.data() + 12);
+        const V3 off{place[0] - stands[0], place[1] - stands[1], place[2] - stands[2]};
+        const double r = std::max(std::sqrt(dot(off, off)), 1e-3);
+        const double size = l.kind == schema::LightKind::Ball ? v.radius : std::hypot(l.width, l.height);
+        way = 1 / r * off, by = 1 / (r * r + size * size);
+      }
+      take(v.color, v.strength * by), take(way, much * by);
+    }
+    return out;
+  };
+  const auto middle = at(to);
+  std::vector<V3> mean(middle.size());
+  double most = 0;
+  for (U k = first; k <= last; ++k) {
+    const auto now = at(k);
+    double all = 0;
+    for (std::size_t n = 0; n < now.size(); ++n) {
+      mean[n] = mean[n] + 1. / (last - first + 1) * now[n];
+      if (n < 4 || n % 2 == 0) all += std::max({now[n][0], now[n][1], now[n][2]});  // from the fifth on, each other one is a way
+    }
+    most = std::max(most, all);
+  }
+  for (std::size_t n = 0; n < mean.size(); ++n)
+    for (std::size_t j = 0; j < 3; ++j)
+      if (std::fabs(mean[n][j] - middle[n][j]) > kUneven * most) return false;
+  return true;
+}
 std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<const Density* const> of, U first, U last) {
   // Whatever the picture's size, since the graph asks before that is known.
   const AirPicture p{U(std::lround(4096. * d.view->frame_size[0] / d.view->frame_size[1])), 4096};
   const U to = (first + last + 1) / 2;
+  if (!lit_evenly(*d.scene3, of, first, last, to)) return {};
   const Sight b = sight(at_step(d.view->steps, to), p);
   const auto [marks, size] = marks_of(d, of, b, to);
   if (marks.empty()) return Served{to};
