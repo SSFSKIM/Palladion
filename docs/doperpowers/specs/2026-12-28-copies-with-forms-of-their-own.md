@@ -36,13 +36,24 @@ For the fourth, the way a row of `P.Rows.on` gives what lies `x`, `y` along the 
 
 **The schema has it already.** `Surface.bend`, a formula's outputs and `SampleTime` are expressions. `validate.cpp` allows a row's column in a copy's look (`own_of_each_copy`) and refuses it in its form; that list grows by the three. Nothing is added to the format.
 
-**One product: the posed points of every copy.** Today a bent or sampled mesh is posed by a kernel into `posed.points.v1`, 24 bytes a vertex a step, and a copied one is refused. The new node runs the same kernel over copies × vertices, reads the row's columns as the rows' own kernels do, and writes the same layout, copy after copy. Its points are in the space of the thing, before the copy's place, turn and size, so that the rest of the copies' path (the row's matrix, the test against the view, the look) stays. It also writes each copy's own box, which the culling asks instead of the one box of the mesh.
+**One product: the posed points of every form, and each copy names its form.** Copies whose rows say the same in the columns that the form reads share one form (`Palladion-advisor`'s change to this page). The build counts the distinct values; a column that changes with the time gives each copy a form of its own. So one mechanism covers one form for all (today), one for each, and what will be used most, the case between: twelve kinds of crystal, a flock on 32 moments of the beat, reeds told by 256 phases. The author sees nothing of it.
 
-**The raster** finds a corner by the mesh's own index. For such a draw it adds the copy's number times the mesh's vertices. The one function that reads a vertex takes that; uv, vertex colours, the values and the place at rest go on by the mesh's own index, which they share.
+Today a bent or sampled mesh is posed by a kernel into `posed.points.v1`, 24 bytes a vertex a step, and a copied one is refused. The new node runs the same kernel over forms × vertices, reads the row's columns as the rows' own kernels do, and writes the same layout, form after form. Its points are in the space of the thing, before the copy's place, turn and size, so that the rest of the copies' path (the row's matrix, the test against the view, the look) stays. It also writes each form's own box, which the culling asks through the copy's matrix instead of the one box of the mesh. A form is posed if the view or the rays may ask for a copy of it: shadows, mirrors and arriving light ask for copies outside the picture. A mesh that a rig bends will be the same product with the skin's kernel, which `Palladion-advisor`'s study of acting crowds owns.
+
+**The raster** finds a corner by the mesh's own index. For such a draw it adds the number of the copy's form times the mesh's vertices. The one function that reads a vertex takes that; uv, vertex colours, the values and the place at rest go on by the mesh's own index, which they share.
 
 **Motion.** The path of copies takes one rest point through the row's matrices of two moments. Here the point is another at each moment too, as with a posed mesh alone. What takes the copies' motion for rigid (`copyCarried`, and what a still tile is told by) asks for the points.
 
-**Rays.** One structure for a mesh and an instance a copy serves only what all share. A structure for each copy would be tens of thousands a frame. So the copies of one draw that are there become *one* structure: the posed points taken through the copies' matrices, and the mesh's triangles written out copy after copy once. The hit's triangle number gives the copy and the triangle. It is refitted from step to step as posed meshes are.
+**Rays.** One structure for a mesh and an instance a copy serves only what all share. There are two forms, chosen by how many triangles the copies have together by how many copies share a form, and by whether they travel against one another (`gpu-driven-rendering`'s reading of this page; the border is to be measured):
+
+- *Many, small, staying where they stand* (blades, scales): about as many forms as copies: one structure for all copies of a draw. The posed points are taken through the copies' matrices, and the mesh's triangles written out copy after copy once. The hit's triangle number gives the copy and the triangle. It is refitted from the field at rest.
+- *Forms that several copies share, or copies that go their own ways* (a flock): a structure for each form and an instance for each copy, in the thing's own space, all refitted from the one structure at rest that they share, in one pass (`kRestRays`, `cpp/render/rays`). One structure over a flock that travels would be stretched until rays go through half of it.
+
+The structures at rest are built quickly (`fastBuild` with `refit`): their refit takes half the time, and rays go through them as fast.
+
+**Who reads the posed points says so.** The raster, the lit pass, the shutter and the rays each declare the product, also where they reach it through an address in a table: a frame's memory goes to the next user after the last reader that was declared.
+
+**The function that reads a corner takes the moment as a number,** and nothing new asks for two views: motion will come from the triangle's number and one view in the middle of the shutter.
 
 **Cost, to be measured first.** 60,000 blades of 14 vertices and 12 triangles: 840,000 points, 20 MB a step and 10 MB more for the rays; 720,000 triangles to refit. Working out the points is a compute pass over simple formulas. What far copies save by thinning they save here too, and more: a copy that isn't drawn isn't posed.
 
@@ -57,9 +68,8 @@ For the fourth, the way a row of `P.Rows.on` gives what lies `x`, `y` along the 
 ## Where it caps
 
 - The number of points is copies × vertices. Dense things in large numbers want levels of detail, which belongs to the dense shapes ([gpu-driven rendering](2026-12-24-c12-3d-picture-design.md)).
-- A figure on a rig, copied with a pose of its own, is the same product with the skin's kernel. It waits for `PC-characters-3d` and the study of crowds; nothing here stands in its way.
 - A cut, a mark and a body of water take a copied thing by the form that all share, and refuse one with a form of its own until somebody needs it.
 
 ## Judged by
 
-A field of 60,000 reeds in gusts, each swaying by its own numbers, with shadows and a shutter; a flock of 2,000 by samples, none in step with its neighbour; scales on a bent back beside the same scales laid by hand as one mesh. The first of them within 3 ms a frame of the same field with one form on an L4 at 1080p.
+A field of 60,000 reeds in gusts, each swaying by its own numbers, with shadows and a shutter; a flock of 2,000 by samples, none in step with its neighbour; scales on a bent back beside the same scales laid by hand as one mesh. The first of them within 3 ms a frame of the same field with one form on an L4 at 1080p, the posing, the raster and the structures told apart; with 256 forms within 1 ms of it. The reeds are 3 to 30 pixels wide: what is thinner and shows no face is a strand's.
