@@ -357,7 +357,7 @@ AroundLight* aroundOf(Lit* lit) { return (AroundLight*)((Lamp*)(lit->camera + 1)
 bool hasRound(Lit* lit) { return (lit->kinds & 1u << kLampSky) != 0u; }
 // `at`: where. It is taken to be a middling grey, as what it wears is not asked here: that says how much a hollow's sides send it.
 float3 roundLight(AroundLight* c, Round r, float3 at, float3 normal) {
-    const float3 even = c->overhead.rgb * r.part.x + c->horizon.rgb * r.part.y + c->ground.rgb * r.part.z;
+    const float3 even = max(c->overhead.rgb * r.part.x + c->horizon.rgb * r.part.y + c->ground.rgb * r.part.z, 0.0);
     return even + filled(c, r, at, normal, .5);
 }
 struct KeptRound : IQuick {
@@ -387,7 +387,7 @@ Amount openness<let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near,
     if (!(whole > 0.0) || !s.lit) return Amount(1.0);
     AroundLight* c = aroundOf(lit);
     const float fill = lightLuminance(filled(c, allArrives(s.normal.z), place, s.normal, .5));  // and of what surfaces send on, by as much as is open
-    const KeptRound kept = { lit->around, float4(lightLuminance(c->overhead.rgb), lightLuminance(c->horizon.rgb), lightLuminance(c->ground.rgb), fill) / whole };
+    const KeptRound kept = { lit->around, float4(max(lightLuminance(c->overhead.rgb), 0.0), lightLuminance(c->horizon.rgb), lightLuminance(c->ground.rgb), fill) / whole };
     if (s.index == kFirstSurface && kept.between(p)) {  // which has no grain, and says itself how it changes
         const float3 v = kept.knots().between(p, kept.weight);
         return Amount(v.x, v.yz).held(0.0, 1.0);

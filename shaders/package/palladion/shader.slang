@@ -13,7 +13,7 @@
 //  - A loop counts to a limit with a greatest value, or the shader is refused: a pixel that never ends stops the GPU for all
 //    programs. for (int i = 0; i < 200 && more; ++i), with clamp(p.count, 0, 64) or a [Range] on the field where it is given.
 //  - `seed` is a random number's only source. One shader has one seed, in every frame and at every size, whatever its values
-//    are: so a pattern made from it holds still while a colour fades. What should flicker takes a value that moves, and two
+//    are, and it is its type's name alone: so a pattern made from it holds still while a colour fades, and while its author edits it. What should flicker takes a value that moves, and two
 //    uses that should differ take a number each from the scene: see random().
 //  - A pattern finer than a pixel has to fade to its mean, or it shimmers when it moves:
 //        lerp(mean, pattern, resolved(period, max(length(at.positionX), length(at.positionY))))
@@ -36,6 +36,24 @@ public typealias Sampler = DescriptorHandle<SamplerState>;
 
 // 1 where a pattern that repeats every `period` can be drawn by pixels `step` apart, 0 where it is as fine as they are.
 public float resolved(float period, float step) { return saturate(0.5 * period / max(step, 1e-30) - 1.0); }
+
+// Steps and what repeats, as a pixel sees them that covers `width` of `x`: the exact mean over it, so that an edge is a pixel wide, and what is
+// finer than pixels its mean. By x = length(at.place.xy) / year, a log's rings, `width` is at.width / year.
+//   past(edge, x, width): how much of it lies past the edge, step(edge, x).
+//   striped(x, share, width): the first `share` of each unit, frac(x) < share: stripes, contour lines, joints between tiles.
+//   rising(x, width): frac(x), which rises through each unit and falls back at once: what a ring's or a wave's own shape is made of,
+//       as smoothstep(0.3, 1.0, rising(x, width)).
+public float past(float edge, float x, float width) { return width > 0.0 ? saturate((x - edge) / width + 0.5) : step(edge, x); }
+public float striped(float x, float share, float width) {
+    if (width <= 0.0) return frac(x) < share ? 1.0 : 0.0;
+    const float wide = max(width, 1e-5), from = x - 0.5 * wide, a = from - floor(from), b = a + wide, held = saturate(share);
+    return saturate((floor(b) * held + min(b - floor(b), held) - min(a, held)) / wide);
+}
+public float rising(float x, float width) {
+    if (width <= 0.0) return frac(x);
+    const float wide = max(width, 1e-5), from = x - 0.5 * wide, a = from - floor(from), b = a + wide, n = floor(b), left = b - n;
+    return n == 0.0 ? a + 0.5 * wide : saturate(0.5 * (n + left * left - a * a) / wide);
+}
 
 // A random number in [0, 1) for each cell of a grid, the same bits on every machine. `number` tells apart what draws from
 // one seed: let it be a value of Params, or two shapes with one paint have the same grain. A grain that looks alike at
@@ -754,6 +772,12 @@ public struct Material {
         return m;
     }
 
+    // For the engine: with what a body sends inside, where it is cut open, on top.
+    public Material shiningBy(float3 more) {
+        Material m = this;
+        m.radiance += more;
+        return m;
+    }
     // For the engine: the 16 bytes a surface's material is handed on in, as light: turned to its primaries, and only then held
     // to what each can be; `exposure` times its radiance.
     public uint4 packed(float exposure) {
@@ -977,19 +1001,21 @@ public float4 seenAnswer(float3 colour, bool light, float share) {
 }
 public float4 seenAnswer(Answer a, float exposure) { return seenAnswer(a.light ? a.colour * exposure : a.colour, a.light, a.share); }
 // And a surface that lamps light, as far as its look can be told before they have: in a light from one side, which a normal of the
-// author's meets otherwise. `light`: its own, as exposed.
-float4 seenSurface(float3 base, float metal, float roughness, bool bent, float3 normal, float3 light) {
+// author's meets otherwise, and in some from all round, as open as it is; its highlight is as wide as the spread of such normals makes it.
+// `light`: its own, as exposed.
+float4 seenSurface(float3 base, float metal, float roughness, float open, bool bent, float3 normal, float spread, float3 light) {
     const float2 way = bent ? float2(dot(normal, float3(0.36, 0.48, 0.8)), dot(normal, float3(0.8, -0.6, 0.0))) * 0.5 + 0.5 : 0.5;
-    const float3 own = max(light, 0.0), sent = (base * (1.0 - metal) + mirroredOf(base, metal)) * (0.35 + 0.65 * way.x);
-    return float4(sqrt(saturate(sent + own / (1.0 + max(own.x, max(own.y, own.z))))), 0.4 * roughness + 0.3 * metal + 0.3 * way.y);
+    const float3 own = max(light, 0.0), sent = (base * (1.0 - metal) + mirroredOf(base, metal)) * (0.35 * open + 0.65 * way.x);
+    const float width = roughness * roughness, dull = bent && spread > 0.0 ? sqrt(sqrt(min(width * width + spread, 1.0))) : roughness;
+    return float4(sqrt(saturate(sent + own / (1.0 + max(own.x, max(own.y, own.z))))), 0.4 * dull + 0.3 * metal + 0.3 * way.y);
 }
 public float4 seenAnswer(Material m, float exposure) {
     const float3 light = toLight(m.radiance) * exposure;
     if (m.alone) return seenAnswer(light, true, m.share);
-    return seenSurface(saturate(toLight(m.base)), m.metal, m.roughness, m.bends, m.bends ? normalize(m.bent.direction) : float3(0.0), light);
+    return seenSurface(saturate(toLight(m.base)), m.metal, m.roughness, m.open, m.bends, m.bends ? normalize(m.bent.direction) : float3(0.0), m.bent.spread, light);
 }
 public float4 seenAnswer(MaterialRecord r) {
-    return r.alone ? seenAnswer(r.emitted, !r.shown, r.opacity) : seenSurface(r.base, r.metal, r.roughness, r.bent, r.normal, r.emitted);
+    return r.alone ? seenAnswer(r.emitted, !r.shown, r.opacity) : seenSurface(r.base, r.metal, r.roughness, r.open, r.bent, r.normal, r.spread, r.emitted);
 }
 public float answersApart(float4 seen, float4 other) {
     const float4 off = abs(seen - other);
@@ -1070,7 +1096,7 @@ public struct InsidePoint {
     public float width;    // how wide what is asked for is there, a pixel or a step on the way, in metres: detail finer than that should
                            // fade, as noise(seed, k * at.place, k * at.width, octaves) does. 0 where the exact line is asked for
     public float seconds;  // the body's time, which is the film's for one that has none of its own
-    public float depth;    // metres to its skin, at rest; below 0 outside. Worked out only for a type that reads it
+    public float depth;    // how far below its skin, in metres at rest; 0 on it. Worked out only for a type that reads it
 }
 
 // What it is made of there. What a type never says stays as it is stated for the whole body: a type that says a colour alone is
@@ -1117,7 +1143,7 @@ public struct Matter {
 
     // For the engine: with what is stated for the whole body where the type says nothing, and all of it held to what it can be.
     public Matter over(float3 color, float3 way, float3 light) {
-        return Matter(saturate(colorSaid ? ofColor : color), min(waySaid ? ofWay : way, kNoEnd), lightSaid ? ofLight : light);
+        return Matter(saturate(colorSaid ? ofColor : color), min(waySaid ? ofWay : way, kNoEnd), lightSaid ? ofLight : max(light, 0.0));
     }
     public property bool saysWay { get { return waySaid; } }
 }

@@ -39,36 +39,30 @@ float depth_of(float share) {
 }
 }  // namespace
 
-C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, int px, int py, const RestPlace& at_rest) {
-  const uint32_t* w = edge.words.data();
-  const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
-  const float x = float(px) + EDGE_AT_X, y = float(py) + EDGE_AT_Y;
+namespace {
+struct Cell {
+  int x, y;
+  const uint32_t* list;
+  uint32_t count;
+  int turns;
+};
+// That of the pixel of the number (px, py).
+Cell cell_of(const uint32_t* w, int px, int py) {
   const int cx = std::clamp((px - int(w[EDGE_CORNER])) >> w[EDGE_SHIFT], 0, int(w[EDGE_COLUMNS]) - 1);
   const int cy = std::clamp((py - int(w[EDGE_CORNER + 1])) >> w[EDGE_SHIFT], 0, int(w[EDGE_ROWS]) - 1);
   const uint32_t* c = w + EDGE_HEADER + 2 * (size_t(cy) * w[EDGE_COLUMNS] + size_t(cx));
-  const uint32_t* list = w + w[EDGE_LIST] + c[0];
-  const uint32_t count = c[1] >> 8;
-  int turns = int(c[1] & 255u) - 128;
-
-  float half = real(EDGE_HALF);
-  if (w[EDGE_COUNT] && count) {
-    float sum = 0, all = 0;
-    for (uint32_t i = 0; i < w[EDGE_COUNT]; ++i) {
-      const uint32_t* p = w + w[EDGE_PLACES] + size_t(EDGE_PLACE_WORDS) * i;
-      const float dx = x - std::bit_cast<float>(p[0]), dy = y - std::bit_cast<float>(p[1]);
-      const float k = inverse((dx * dx + dy * dy) + 0x1p-20f);
-      sum = sum + k * std::bit_cast<float>(p[2]), all = all + k;
-    }
-    half = sum * inverse(all);
-  }
-  half = std::max(half, EDGE_LEAST);
+  return {cx, cy, w + w[EDGE_LIST] + c[0], c[1] >> 8, int(c[1] & 255u) - 128};
+}
+// The share of the outline that a kernel of the radius `half` about (x, y) has.
+float inside(const uint32_t* w, const Cell& c, float x, float y, float half) {
+  int turns = c.turns;
   const float per = inverse(half), p = per * per, square = half * half;
   // The winding here is the cell's middle's, changed by each piece between the two.
-  const float mx = float(int(w[EDGE_CORNER]) + (((2 * cx + 1) << w[EDGE_SHIFT]) >> 1)) + EDGE_MIDDLE_X, my = float(int(w[EDGE_CORNER + 1]) + (((2 * cy + 1) << w[EDGE_SHIFT]) >> 1)) + EDGE_MIDDLE_Y;
+  const float mx = float(int(w[EDGE_CORNER]) + (((2 * c.x + 1) << w[EDGE_SHIFT]) >> 1)) + EDGE_MIDDLE_X, my = float(int(w[EDGE_CORNER + 1]) + (((2 * c.y + 1) << w[EDGE_SHIFT]) >> 1)) + EDGE_MIDDLE_Y;
   const float ox = mx - x, oy = my - y;
   float terms = 0;
-  for (uint32_t i = 0; i < count; ++i) {
-    const uint32_t* s = w + w[EDGE_PIECES] + size_t(4) * list[i];
+  for (uint32_t i = 0; i < c.count; ++i) {
+    const uint32_t* s = w + w[EDGE_PIECES] + size_t(4) * c.list[i];
     const float ax = std::bit_cast<float>(s[0]), ay = std::bit_cast<float>(s[1]), bx = std::bit_cast<float>(s[2]), by = std::bit_cast<float>(s[3]);
     const float ex = bx - ax, ey = by - ay, vx = ax - x, vy = ay - y;
     const float side = ey * vx - ex * vy;  // over 0 left of it
@@ -91,18 +85,58 @@ C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, int 
     share = share - 2.f * std::floor(.5f * share);
     share = share > 1.f ? 2.f - share : share;
   }
-  share = std::clamp(share, 0.f, 1.f);
+  return std::clamp(share, 0.f, 1.f);
+}
+}  // namespace
+
+C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, float fine, const PixelPlace& place) {
+  const uint32_t* w = edge.words.data();
+  const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
+  const float x = place.on.x + EDGE_AT_X, y = place.on.y + EDGE_AT_Y;
+  const Cell c = cell_of(w, int(std::floor(place.on.x)), int(std::floor(place.on.y)));
+
+  float half = real(EDGE_HALF);
+  if (w[EDGE_COUNT] && (c.count || place.leans)) {
+    float sum = 0, all = 0;
+    for (uint32_t i = 0; i < w[EDGE_COUNT]; ++i) {
+      const uint32_t* p = w + w[EDGE_PLACES] + size_t(EDGE_PLACE_WORDS) * i;
+      const float dx = x - std::bit_cast<float>(p[0]), dy = y - std::bit_cast<float>(p[1]);
+      const float k = inverse((dx * dx + dy * dy) + 0x1p-20f);
+      sum = sum + k * std::bit_cast<float>(p[2]), all = all + k;
+    }
+    half = sum * inverse(all);
+  }
+  float hard = EDGE_LEAST, along = 1, share = 0;  // of a pixel: half its softness, and the stretch of a read
+  if (!place.leans) {
+    half = std::max(half, hard);
+    share = inside(w, c, x, y, half);
+  } else {
+    // As soft as the pixel's shorter side, and read along the longer.
+    const Ellipse e = ellipse_of(place.on.turn);
+    hard = EDGE_LEAST * std::clamp(e.least, 1.f, fine), half = std::max(half, hard);
+    const float n = std::clamp(std::ceil((e.most * .666666687f) * inverse(half)), 1.f, EDGE_ALONG);
+    along = e.most * inverse(n);
+    for (uint32_t k = 0; k < uint32_t(n); ++k) {
+      const float to = (float(k) - .5f * (n - 1.f)) * along, u = place.on.x + to * e.x, v = place.on.y + to * e.y;
+      const float cu = std::floor(u) - float(int(w[EDGE_CORNER])), cv = std::floor(v) - float(int(w[EDGE_CORNER + 1]));
+      // Its cells hold all that the edge reaches.
+      if (!(cu >= 0.f && cv >= 0.f && cu < float(w[EDGE_COLUMNS] << w[EDGE_SHIFT]) && cv < float(w[EDGE_ROWS] << w[EDGE_SHIFT]))) continue;
+      share = share + inside(w, cell_of(w, int(std::floor(u)), int(std::floor(v))), u + EDGE_AT_X, v + EDGE_AT_Y, half);
+    }
+    share = std::clamp(share * inverse(n), 0.f, 1.f);
+  }
+  const float per = inverse(half);
   if (!(w[EDGE_FLAGS] & EDGE_STOPS) && !w[EDGE_GRAIN]) {
     const uint32_t v = fixed(share);
     return {v, v, v, v};
   }
 
   float t = .5f * depth_of(share), stretch = .5f * per;  // of t, over the pixel
+  if (place.leans) stretch = stretch * std::max(along, hard);
   if (w[EDGE_GRAIN]) {
-    const C4 g = image_at(pictures[(w[EDGE_GRAIN] - 1) / (PICTURE_WORDS / 4)], {1, 1, 1, 1}, at_rest.x, at_rest.y);
-    const float light = float(((g[0] + g[1]) + g[2]) >> 4) * (1.f / 3145728);
+    const auto [light, left] = grain_at(pictures[(w[EDGE_GRAIN] - 1) / (PICTURE_WORDS / 4)], place);
     // The more grain, the harder the edge that it moves about. An edge that is hard already has none.
-    const float much = real(EDGE_STRENGTH) * (1.f - EDGE_LEAST * per), over = inverse(std::max(1.f - much, stretch));
+    const float much = (real(EDGE_STRENGTH) * left) * (1.f - hard * per), over = inverse(std::max(1.f - much, stretch));
     if (t > -.5f && t < .5f) t = std::clamp((t + much * (light - .5f)) * over, -.5f, .5f);
     stretch = stretch * over;
   }

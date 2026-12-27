@@ -16,8 +16,11 @@
 #pragma once
 #include <array>
 #include <cstdint>
-#include <span>
 #include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "palladion/graph/registry.h"
@@ -45,9 +48,23 @@ graph::NodeRef add_tiles(graph::GraphBuilder&, const scene::FrameDescription&, g
 /// The most shaders that the surfaces of one frame wear.
 inline constexpr std::uint32_t kMostCodes = 64;
 
+/// How the pixels of a view are asked again whose shaders draw an edge (shaders/view3d/bends.slang): a group each of the kinds for which
+/// asks(). Every place asked costs what the author's code does.
+///   Every: each pixel at a second place as well, for lines thinner than it, and one where the answers part at 16. Stills take it.
+///   Film: every other pixel at a second place, and one where they part at 16. What a preset has that says nothing.
+///   Quick: only where neighbours part, and at 8. For looks at a film while working.
+enum class Often : std::uint8_t { Every, Film, Quick };
+std::string group_of(Often);
+bool asks(std::string_view kind);
+
 /// The implementations of the two kinds, with the package's shaders of that point, and of the lit views that read them
-/// (view3d::register_material_lit). Nothing where the package has none, or the registry has no lit view.
-void add_materials(graph::Registry& r, std::shared_ptr<const package::Package> package);
+/// (view3d::register_material_lit, and what `cards` is there). Nothing where the package has none, or the registry has no lit view.
+void add_materials(graph::Registry& r, std::shared_ptr<const package::Package> package, bool cards = false);
+
+/// The skins of bodies in which the shaders of a frame's cut faces ask how deep a place lies (scene::Draw3::skin), each once, and what
+/// asks for them on the device: with the meshes, in view3d::FrameData's `also`.
+std::vector<ir::Hash> skins_of(const scene::FrameDescription&);
+loop::ResidentRequest skins_request(std::vector<ir::Hash> skins, const view3d::ResourceFn& resources);
 
 /// The prepared state of one frame whose surfaces wear shaders (regions::Producers::materials).
 class FrameData {
@@ -73,14 +90,17 @@ class FrameData {
     std::uint32_t at;     // a handle's place, in words from the first call's values
     std::uint32_t input;  // of the node's textures
   };
-  /// Throws std::invalid_argument for more shaders than kMostCodes.
-  FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders, std::vector<TileShape> tiles = {});
+  /// `skins_at`: how many contents of the view's `also` come before skins_request's. Throws std::invalid_argument for more shaders
+  /// than kMostCodes.
+  FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders, std::size_t skins_at = 0, std::vector<TileShape> tiles = {});
   const std::vector<TileShape>& tiles() const { return tiles_; }  // by scene draw
 
   const std::vector<std::uint32_t>& codes() const { return codes_; }  // places in the frame's package
   const std::vector<Call>& calls() const { return calls_; }           // scene::material_calls, in order
   const std::vector<Look>& looks() const { return looks_; }           // a surface each
   const std::vector<Made>& made() const { return made_; }
+  const std::vector<std::optional<std::uint32_t>>& skins() const { return skins_; }  // of looks(): the skin's place in the view's residents()
+  bool deep() const { return deep_; }                                               // there is one
   std::uint32_t made_inputs() const { return inputs_; }  // the textures those are of
   std::uint32_t value_words() const { return value_words_; }
   const std::vector<Wear>& wears() const { return wears_; }    // of looks(); nothing for one that is drawn once
@@ -98,6 +118,8 @@ class FrameData {
   std::vector<TileShape> tiles_;
   std::vector<Call> calls_;
   std::vector<Look> looks_;
+  std::vector<std::optional<std::uint32_t>> skins_;
+  bool deep_ = false;
   std::vector<Made> made_;
   std::uint32_t inputs_ = 0;
   std::uint32_t value_words_ = 0;

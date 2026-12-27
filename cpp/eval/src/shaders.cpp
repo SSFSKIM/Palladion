@@ -87,11 +87,13 @@ class Check {
         if (nodes_.Get(i)->kind_as_ShaderValue()) values_[std::uint32_t(up)].push_back(i);
         else if (nodes_.Get(std::uint32_t(up))->kind_as_ShaderValue()) wrong(i, "lies under a ShaderValue, which holds nothing");
       }
-      if (nodes_.Get(i)->kind_as_ShaderValue() && (up < 0 || up >= std::int32_t(i) || !nodes_.Get(std::uint32_t(up))->kind_as_Shader()))
+      if (nodes_.Get(i)->kind_as_ShaderValue() && (up < 0 || up >= std::int32_t(i) || !(nodes_.Get(std::uint32_t(up))->kind_as_Shader() || nodes_.Get(std::uint32_t(up))->kind_as_Inside())))
         wrong(i, "lies under no Shader, whose field it would give");
     }
     for (std::uint32_t i = 0; i < nodes_.size(); ++i)
       if (const S::Shader* s = nodes_.Get(i)->kind_as_Shader()) shader(i, *s);
+      else if (const S::Inside* s = nodes_.Get(i)->kind_as_Inside()) made_of(i, *s);
+      else if (const S::Surface* s = nodes_.Get(i)->kind_as_Surface(); s && (s->inside() != kNoNode || s->at_rest())) body(i, *s);
     if (const auto* effects = comp_.effects())
       for (std::uint32_t k = 0; k < effects->size(); ++k) {
         const std::uint32_t of = effects->Get(k);
@@ -246,6 +248,59 @@ class Check {
       add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, i) + " is carved out of " + name_of(comp_, s.shader()) + ", which says how far light goes in it (`way`): a surface is drawn of what is opaque alone yet, so leave `way` out");
     const char* beside = s.color_by() ? "a colour by value" : s.maps() && s.maps()->size() ? "images" : s.lines() ? "lines of u and v" : nullptr;
     if (beside) wrong(i, std::string("has a shader's material and ") + beside + "; the shader alone gives a surface its colours: read a texture in it, or work the pattern out there");
+  }
+
+  void inside(std::uint32_t node, const std::string& what) { add(ir::code("INSIDE_INVALID"), node, name_of(comp_, node) + " " + what); }
+
+  bool is_cut(std::uint32_t i) const {
+    const S::Node& n = *nodes_.Get(i);
+    if (n.cut_by() && n.cut_by()->size()) return true;
+    return n.parent() >= 0 && std::uint32_t(n.parent()) < i && is_cut(std::uint32_t(n.parent()));
+  }
+  void body(std::uint32_t i, const S::Surface& s) {
+    if (s.inside() != kNoNode) {
+      if (s.inside() >= nodes_.size() || !nodes_.Get(s.inside())->kind_as_Inside()) inside(i, "is made inside of " + name_of(comp_, s.inside()) + ", which is no Inside");
+      else if (s.body_with() != kNoNode) inside(i, "is made inside of " + name_of(comp_, s.inside()) + " beside others that bound its body: the first of them says it for all");
+      else if (!s.body() && is_cut(i)) inside(i, "is made inside of " + name_of(comp_, s.inside()) + " and is cut, and bounds no body: with a hole in it nothing says how far its inside goes");
+      else if (is_cut(i)) {
+        // A cut face goes on in the skin's own shader where nothing gives it another look.
+        const S::Shader* skin = s.shader() < nodes_.size() ? nodes_.Get(s.shader())->kind_as_Shader() : nullptr;
+        const std::int64_t row = skin && skin->point() == P::PaintedSurface ? baked_shader(pkg_, s.shader()) : -1;
+        const auto gives = [&](std::string_view f) { return std::ranges::any_of(values_[s.inside()], [&](std::uint32_t v) { return text(nodes_.Get(v)->kind_as_ShaderValue()->field()) == f; }); };
+        if (row >= 0 && nodes_.Get(s.inside())->kind_as_Inside()->shader() == kNoNode && gives("light") &&
+            ((!gives("color") && !states(i, S::PropertyId::CutColor)) || (pkg_.baked()->shaders()->Get(std::uint32_t(row))->reads() & kUsesBase)))
+          add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, i) + " sends light inside, and its cut faces are painted by " + name_of(comp_, s.shader()) + ", which answers for all that shows there: give its inside a " + (gives("color") || states(i, S::PropertyId::CutColor) ? "shader" : "colour or a shader") + " of its own");
+      }
+    }
+    if (const auto* m = s.at_rest()) {
+      const auto at = [&](std::uint32_t k) { return m->Get(k); };
+      const double det = m->size() != 12 ? 0 : at(0) * (at(4) * at(8) - at(5) * at(7)) - at(3) * (at(1) * at(8) - at(2) * at(7)) + at(6) * (at(1) * at(5) - at(2) * at(4));
+      if (m->size() != 12 || !std::ranges::all_of(*m, [](double x) { return std::isfinite(x); }) || !std::isfinite(det) || det == 0)
+        inside(i, m->size() != 12 ? "says how it lies in its body at rest in " + std::to_string(m->size()) + " numbers, not 12" : "lies flat in its body at rest, or nowhere");
+    }
+  }
+
+  void made_of(std::uint32_t i, const S::Inside& s) {
+    const S::Shader* of = s.shader() < nodes_.size() ? nodes_.Get(s.shader())->kind_as_Shader() : nullptr;
+    const char* deep = ", how far light goes in it: only what is opaque is drawn yet, so leave it out";
+    if (s.shader() != kNoNode) {
+      if (!of || of->point() != P::Matter) inside(i, "is made of " + name_of(comp_, s.shader()) + (of ? ", whose type is no IMatter" : ", which is no Shader"));
+      else if (const std::int64_t row = baked_shader(pkg_, s.shader()); row >= 0) {
+        const std::uint32_t reads = pkg_.baked()->shaders()->Get(std::uint32_t(row))->reads();
+        if (reads & kGivesWay) add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, s.shader()) + " says a `way`" + deep);
+      }
+    }
+    if (!(s.forward() > -1 && s.forward() < 1)) inside(i, "throws light forward by " + std::to_string(s.forward()) + "; that is between -1 and 1");
+    if (!(s.finest() >= 0 && std::isfinite(s.finest()))) inside(i, "changes on ways of " + std::to_string(s.finest()) + "; that is a length in metres, or 0");
+    std::set<std::string_view> had;
+    for (const std::uint32_t v : values_[i]) {
+      const S::ShaderValue& x = *nodes_.Get(v)->kind_as_ShaderValue();
+      const std::string_view f = text(x.field());
+      if (f != "color" && f != "way" && f != "light") inside(v, "gives a body's inside " + in_quotes(f) + "; it has a color, a way and a light");
+      else if (x.size() != 3 || x.element()) inside(v, "gives " + in_quotes(f) + " otherwise than in three numbers");
+      else if (!had.insert(f).second) inside(v, "gives " + in_quotes(f) + " a second time");
+      else if (f == "way") add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, i) + " states a `way`" + deep);
+    }
   }
 
   bool states(std::uint32_t i, S::PropertyId id) const {
@@ -437,7 +492,8 @@ bool check_shaders(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   bool any = comp->effects() && comp->effects()->size();
   for (std::uint32_t i = 0; !any && i < comp->nodes()->size(); ++i) {
     const S::NodeKind k = comp->nodes()->Get(i)->kind_type();
-    any = k == S::NodeKind::Shader || k == S::NodeKind::ShaderValue || material_of(*comp->nodes()->Get(i)) != kNoNode;
+    const S::Surface* s = comp->nodes()->Get(i)->kind_as_Surface();
+    any = k == S::NodeKind::Shader || k == S::NodeKind::ShaderValue || k == S::NodeKind::Inside || material_of(*comp->nodes()->Get(i)) != kNoNode || (s && (s->at_rest() || s->inside() != kNoNode));
   }
   return !any || Check(pkg, d).run();
 }

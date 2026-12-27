@@ -1,6 +1,7 @@
 #include "palladion/eval/depth.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <iterator>
 #include <limits>
@@ -344,6 +345,28 @@ BodyDepth::BodyDepth(std::vector<Triangle> triangles) : tree_(std::make_unique<c
 BodyDepth::~BodyDepth() = default;
 
 double BodyDepth::winding(const Point& p) const { return tree_->winding(p); }
+
+std::vector<std::uint32_t> BodyDepth::words() const {
+  std::vector<std::uint32_t> out{0, 0, 0, 0};
+  if (!skin_) return out;
+  const auto put = [&](float v) { out.push_back(std::bit_cast<std::uint32_t>(v)); };
+  const auto past = [](double v, float end) {  // a box still holds what it held
+    const float f = float(v);
+    return (end > 0 ? f < v : f > v) ? std::nextafter(f, end) : f;
+  };
+  out[0] = std::uint32_t(skin_->nodes.size()), out[1] = std::uint32_t(skin_->triangles.size());
+  out.reserve(4 + 8 * skin_->nodes.size() + 9 * skin_->triangles.size());
+  for (const Tree::Node& n : skin_->nodes) {
+    for (const double v : n.lo) put(past(v, -HUGE_VALF));
+    out.push_back(n.first);
+    for (const double v : n.hi) put(past(v, HUGE_VALF));
+    out.push_back(n.count);
+  }
+  for (const Triangle& t : skin_->triangles)
+    for (const Point& p : t)
+      for (const double v : p) put(float(v));
+  return out;
+}
 
 double BodyDepth::at(const Point& p, Point* slope) const {
   if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) {

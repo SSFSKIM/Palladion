@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "palladion/eval/surface_answers.h"
+#include "palladion/ir/blobs.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/schema.h"
@@ -61,10 +62,14 @@ struct SentLight {
   const Place& at(std::size_t moment, std::size_t light, std::size_t place) const { return numbers[(moment * lights.size() + light) * places.size() + place]; }
 };
 
+class KeptSentLight;  // sent_light_kept.h
+
 struct SentLightOptions {
+  KeptSentLight* kept = nullptr;  // asked first, and told: the result is the same one
   unsigned threads = 0;
   /// Who answers for the surfaces that wear a shader. Without one, and where it has no answer, each is its BaseColor, all over and matte.
   OpenSurfaceAnswers answers = {};
+  const ir::Blobs* blobs = nullptr;  // where the points of a SampledMesh are; without them, or where one is missing, such a body is left out
   std::uint32_t most_places = 64;
   std::uint32_t most_moments = 24;
   std::uint32_t still = 16384, moving = 2048, rays = 16;  // the points of a scene that keeps still, those of each moment of another, and the rays of a point
@@ -72,6 +77,7 @@ struct SentLightOptions {
   /// Seconds that each part took, for who times a build.
   struct Times {
     double gathered = 0, asked = 0, traced = 0, fitted = 0;
+    bool kept = false;  // it was found, and nothing measured
     std::uint32_t triangles = 0, points = 0, moments = 0;
     std::uint32_t answers = 0;    // points that shaders were asked at,
     std::uint64_t steps = 0;      // and the steps it took (SurfaceAnswer)
@@ -82,10 +88,15 @@ struct SentLightOptions {
   }* times = nullptr;
 };
 
-/// Whether a package's lights ask for it: one with an automatic fill, or a sky or an environment that casts shadows.
+/// Whether a package asks for it: one with an automatic fill, or a sky or an environment that casts shadows; or with a surface that
+/// shines, where some lamp casts shadows too or no light is stated at all. Where every light stated throws no shadow, what shines is
+/// only seen: what is measured is kept off by things, and a little glow would darken the light from all round of the whole scene, and
+/// have it drawn for the price of that.
 bool wants_sent_light(const schema::ScenePackage& package);
 /// Or may, by a surface whose shader gives light of its own: what that says is asked for then, and none is measured where it gives none.
 bool may_want_sent_light(const schema::ScenePackage& package);
+/// The first surface that shines and would light others, in a package that isn't measured for its lights throw no shadows.
+std::optional<std::uint32_t> glow_that_lights_nothing(const schema::ScenePackage& package);
 /// Of a package with its other bakes. No places where the camera sees nothing that is lit.
 std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagnostics& diagnostics, const SentLightOptions& options = {});
 

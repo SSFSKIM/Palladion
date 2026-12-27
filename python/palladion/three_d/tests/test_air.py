@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion.core import Density
+from palladion.core import Density, Group
 from palladion.core.nodes import CloudLook
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -162,6 +162,26 @@ def test_a_cloud_is_a_kind_a_place_and_a_width():
     same, other = P.Cloud("towering").node, P.Cloud("towering", seed=2).node
     assert same.cloud == tower.node.cloud and (same.table.columns[0].values == tower.node.table.columns[0].values).all()
     assert other.cloud.seed != same.cloud.seed
+
+
+def test_a_cloud_alone_is_lit_and_finished_as_a_solid_is():
+    from palladion.core.tests.test_default_lights import lamps
+
+    def of(*things) -> tuple:
+        s = P.Scene()
+        s.add(*things)
+        s.wait(.1)
+        s.to_wire()
+        return [n.Key() for n in lamps(s)], s.core.finish is not None
+
+    assert of(P.Cloud()) == of(P.Sphere()) and of(P.Cloud())[0]
+    assert of(P.Haze(half_at=9)) == of() == ([], False)
+    # Nor does one in a group that shows its own colours.
+    s = P.Scene()
+    s.core.add(Group(P.Cloud().node, domain="display"))
+    s.wait(.1)
+    s.to_wire()
+    assert not lamps(s) and s.core.finish is None
 
 
 def test_a_heap_stands_on_its_base_and_a_tower_is_as_high_as_it_says():

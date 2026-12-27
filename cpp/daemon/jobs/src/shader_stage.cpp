@@ -14,7 +14,8 @@
 #include <tuple>
 
 #include "palladion/curve/shape_key.h"
-#include "palladion/eval/color_range.h"
+#include "palladion/eval/body_places.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
@@ -285,7 +286,7 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
     q->compile->space = x.space;
     q->compile->matter = x.matter;
     q->compile->rows = x.rows;
-    if (matter) q->compile->seed = scene::shader_seed(hash, x.type);
+    if (matter) q->compile->seed = scene::shader_seed(x.type);
     q->compile->frame_height = comp.frame_size() ? comp.frame_size()->y() : 8;
     q->compile->metal = true;
     std::uint32_t given = 0;
@@ -460,28 +461,10 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     if (fresh) at->second = scene::bounds(s, resource);
     return at->second;
   };
-  // Of a shader that draws in space, the box round those of all things that it draws; none where one of them is everywhere. Of what
-  // bodies are made of the box round those whose reach is known, at rest and in metres (eval::WayToRest); `known` is false where one's is not.
-  const auto box_of = [&](std::uint32_t row, bool& known) {
+  // Of a shader that draws in space, the box round those of all things that it draws; none where one of them is everywhere.
+  const auto box_of = [&](std::uint32_t row) {
     std::vector<float> box;
-    for (std::uint32_t node = 0; node < comp.nodes()->size(); ++node) {
-      const S::Node* n = comp.nodes()->Get(node);
-      if (const S::Surface* s = n->kind_as_Surface(); s && s->shader() != 0xFFFFFFFFu && eval::baked_shader(pkg, s->shader()) == std::int64_t(row)) {
-        const auto own = eval::surface_extent(*container, *scene, node);
-        if (!own) {
-          known = false;
-          continue;
-        }
-        if (box.empty()) box = {INFINITY, INFINITY, INFINITY, -INFINITY, -INFINITY, -INFINITY};
-        const eval::WayToRest rest = eval::kAtRest;
-        for (int corner = 0; corner < 8; ++corner)
-          for (int r = 0; r < 3; ++r) {
-            double at = rest[std::size_t(4 * r + 3)];
-            for (int a = 0; a < 3; ++a) at += rest[std::size_t(4 * r + a)] * (*own)[std::size_t(a + (corner >> a & 1) * 3)];
-            box[std::size_t(r)] = std::min(box[std::size_t(r)], float(at)), box[std::size_t(3 + r)] = std::max(box[std::size_t(3 + r)], float(at));
-          }
-        continue;
-      }
+    for (const S::Node* n : *comp.nodes()) {
       const S::Density* a = n->kind_as_Density();
       if (!a || a->shader() == 0xFFFFFFFFu || eval::baked_shader(pkg, a->shader()) != std::int64_t(row)) continue;
       if (!a->low()) return std::vector<float>();
@@ -490,6 +473,51 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       for (std::size_t k = 0; k < 6; ++k) box[k] = k < 3 ? std::min(box[k], own[k]) : std::max(box[k], own[k]);
     }
     return box;
+  };
+  // Of what bodies are made of: places in some of those that a call is about, in some of the frames that make it. A question tries some
+  // forty places in all, so there are as many bodies: of each call a few, spread over its bodies and its frames together.
+  using Probe = std::tuple<std::int64_t, std::uint32_t, bool>;  // the frame, 0 for what is the same in all, the Surface, inside
+  std::map<Probe, std::vector<eval::BodyPlace>> bodies;
+  std::map<std::uint32_t, std::size_t> matters;  // the calls of a Matter's code
+  for (const scene::MetCall& c : *calls)
+    if (c.call->point == S::ShaderPoint::Matter) ++matters[c.call->shader];
+  std::vector<std::vector<Probe>> probes(calls->size());
+  std::map<std::uint32_t, bool> varies;
+  for (std::size_t c = 0, turn = 0; c < calls->size(); ++c) {
+    const scene::MetCall& met = (*calls)[c];
+    if (met.call->point != S::ShaderPoint::Matter) continue;
+    std::size_t all = 0;
+    for (const auto& f : met.from) all += f.bodies->size() * f.frames.size();
+    for (std::size_t want = std::min(std::clamp<std::size_t>(48 / matters[met.call->shader], 3, 12), all), k = 0; k < want; ++k, ++turn) {
+      const double part = double(turn) * 0.6180339887498949;
+      std::size_t at = all <= want ? k : std::min(std::size_t((part - std::floor(part)) * double(all)), all - 1);
+      auto of = met.from.begin();
+      while (at >= of->bodies->size() * of->frames.size()) at -= of->bodies->size() * of->frames.size(), ++of;
+      const auto [node, inside] = (*of->bodies)[at / of->frames.size()];
+      const auto [same, fresh] = varies.try_emplace(node);
+      if (fresh) same->second = eval::body_varies(*scene, node);
+      const Probe probe{same->second ? of->frames[at % of->frames.size()] : 0, node, inside};
+      if (std::ranges::find(probes[c], probe) == probes[c].end()) probes[c].push_back(probe), bodies.try_emplace(probe);
+    }
+  }
+  std::optional<std::pair<std::int64_t, eval::EvaluatedScene>> now;  // one at a time: a scene is large
+  for (auto& [probe, places] : bodies) {
+    const auto [frame, node, inside] = probe;
+    if (!now || now->first != frame) now.reset(), now.emplace(frame, scene->evaluate(scene->grid().frame_start(frame)));
+    places = eval::body_places(*container, *scene, now->second, node, inside, 40, varies[node] ? 1 << 14 : 1 << 20);  // a million triangles take seconds
+  }
+  now.reset();
+  const auto places_of = [&](std::size_t call) {
+    std::vector<const std::vector<eval::BodyPlace>*> of;
+    for (const Probe& p : probes[call])
+      if (const auto& places = bodies[p]; !places.empty()) of.push_back(&places);
+    std::vector<float> out;
+    for (std::size_t k = 0; !of.empty() && k < 64 / of.size() + 1; ++k)
+      for (const auto* body : of) {
+        const eval::BodyPlace& p = (*body)[k % body->size()];
+        out.insert(out.end(), {p.at[0], p.at[1], p.at[2], p.depth});
+      }
+    return out;
   };
   // The tables of a question, each once, whatever in it reads them and at however many moments. Of a longer one than kLongest
   // numbers the first rows, the last and some between.
@@ -621,7 +649,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     q->frame_height = frame_height;
     q->run = code.run, q->says_there = code.says_there;
     for (const auto& f : code.outputs) q->outputs.push_back(std::make_unique<W::FieldT>(*f));
-    if (c.point == S::ShaderPoint::AlongRay || c.point == S::ShaderPoint::Matter) q->box = box_of(c.shader, q->extent_known);
+    if (c.point == S::ShaderPoint::AlongRay) q->box = box_of(c.shader);
     std::tie(q->width, q->height) = texel ? std::pair(c.width, c.height) : tried(code.passes.empty() ? 360 : 36);
     q->seed = c.seed;
     q->format = std::uint8_t(c.format);
@@ -677,9 +705,11 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     Tables tables;
   };
   std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, S::TexelFormat>, Question> questions;
-  for (const auto& c : *calls) {
+  for (std::size_t n = 0; n < calls->size(); ++n) {
+    const auto& c = (*calls)[n].call;
     auto& [source, whole, tables] = questions[{c->shader, c->width, c->height, c->format}];
     auto q = question(question, *c, tables);
+    if (c->point == S::ShaderPoint::Matter) q->scene[0]->places = places_of(n);
     if (!whole) {
       whole = std::make_shared<W::RequestT>();
       source = std::size_t(source_of(*container, *c) - sources_.data());

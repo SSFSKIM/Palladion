@@ -420,7 +420,7 @@ TEST(SceneShaders, AClipIsMetWhereALayerOfItsOwnTimeShowsIt) {
     const auto calls = shader_calls(*scene, d);
     ASSERT_TRUE(calls) << messages(d);
     std::set<float> between;
-    for (const auto& c : *calls)
+    for (const auto& [c, _] : *calls)
       if (const float x = number(c->values.at(4)); 0.05f < x && x < 0.95f) between.insert(x);
     EXPECT_GE(between.size(), 5u) << how;
   }
@@ -461,7 +461,7 @@ TEST(SceneShaders, WhatAShaderIsGivenAsItsNumbersMoveIsAmongItsCalls) {
   const auto calls = shader_calls(*scene, d);
   ASSERT_TRUE(calls) << messages(d);
   std::vector<float> amounts, melts, radii;
-  for (const auto& c : *calls) {
+  for (const auto& [c, _] : *calls) {
     if (c->point == At::FrameFilter) radii.push_back(number(c->values.at(0)));
     if (c->point == At::FrameEffect) amounts.push_back(number(c->values.at(4))), melts.push_back(number(c->values.at(6)));
   }
@@ -481,7 +481,7 @@ TEST(SceneShaders, WhatAShaderIsGivenAsItsNumbersMoveIsAmongItsCalls) {
   for (std::int64_t k = 0; k < 3000; ++k)
     if (k == 0 || (k >= 1716 && k < 1748) || (k >= 2110 && k < 2142))
       for (const auto& c : w.describe(k, {1}, d)->effects) drawn.insert(c->hash);
-  for (const auto& c : *calls)
+  for (const auto& [c, _] : *calls)
     if (c->point != At::DataTexel) EXPECT_TRUE(drawn.contains(c->hash)) << number(c->values.back());
 }
 
@@ -517,14 +517,15 @@ TEST(SceneShaders, FramesDifferWhereWhatTheyCallDoes) {
   for (std::size_t k = 0; k < at.size(); ++k) EXPECT_EQ(shut[k]->effects[0]->hash, at[k]->effects[0]->hash) << k;
 }
 
-TEST(SceneShaders, TheKeyTakesTheSourceTheModuleAndTheCompilerAndTheSeedTheSourceAlone) {
+TEST(SceneShaders, TheKeyTakesTheSourceTheModuleAndTheCompilerAndTheSeedTheTypesNameAlone) {
   Film a = film(), b = film("tint, edited"), c = film(), d = film();
   const auto pa = built(a), pb = built(b), pc = built(c, "module shader; // a point more"), pd = built(d, "module shader;", "2");
   ASSERT_TRUE(pa && pb && pc && pd);
   const auto call = [](const eval::test::Built& p) { return *frames(p, 1).at(0)->effects.at(0); };
   const ShaderCall x = call(*pa), edited = call(*pb), module_ = call(*pc), compiler = call(*pd);
   EXPECT_NE(x.hash, edited.hash);
-  EXPECT_NE(x.seed, edited.seed);
+  EXPECT_EQ(x.seed, edited.seed);  // an edit keeps the pattern
+  EXPECT_NE(shader_seed("Blur"), shader_seed("Blurs"));
   EXPECT_NE(x.hash, module_.hash);
   EXPECT_EQ(x.seed, module_.seed);
   EXPECT_NE(x.hash, compiler.hash);

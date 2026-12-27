@@ -5,6 +5,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <exception>
 #include <functional>
@@ -35,6 +36,12 @@ struct Asker {
   std::function<void(const std::string&)> then;
   std::shared_ptr<const void> edit;  // held where somebody sits before the frame (Maker::State::edits)
 };
+
+// What PALLADION_WARM_THREADS says; 0 where it says nothing.
+std::uint32_t said_threads() {
+  const char* const v = std::getenv("PALLADION_WARM_THREADS");
+  return v ? std::uint32_t(std::clamp(std::atoi(v), 1, 64)) : 0;
+}
 
 }  // namespace
 
@@ -90,8 +97,11 @@ struct Pipelines::Maker {
     bool stop = false;
   };
   const std::shared_ptr<State> s;
+  // On how many threads what a frame waits for is made: as many as the host has processors, where nobody says fewer.
+  const std::uint32_t every;
 
-  Maker(gpu::Device& d, std::function<bool()> idle) : s(std::make_shared<State>(d, std::move(idle))) {}
+  Maker(gpu::Device& d, std::function<bool()> idle, std::uint32_t most)
+      : s(std::make_shared<State>(d, std::move(idle))), every(most ? most : std::max(2u, std::thread::hardware_concurrency())) {}
   Maker(const Maker&) = delete;
   Maker& operator=(const Maker&) = delete;
   ~Maker() {
@@ -193,9 +203,6 @@ struct Pipelines::Maker {
     }
     return count || !s->size(whom);
   }
-  // As many as the host has processors.
-  static std::uint32_t every() { return std::max(2u, std::thread::hardware_concurrency()); }
-
   std::shared_ptr<Slot> begun(const std::shared_ptr<const void>& item, std::size_t k) {
     const std::lock_guard l(s->m);
     const auto it = s->begun.find(item.get());
@@ -206,10 +213,11 @@ struct Pipelines::Maker {
     std::unique_lock l(s->m);
     std::erase_if(s->begun, [](const auto& x) { return x.second.item.expired(); });
     for (const auto& [_, e] : set.entries) s->begun[e.item.get()] = {e.item, {e.slots.begin(), e.slots.end()}};
+    if (!threads) return;
     sweep(*s);
     s->rest.insert(s->rest.begin(), slots.begin(), slots.end());
     // This thread may be one that draws, for which `idle` would wait: then they are made as frames ask for them.
-    if (!start(For::Nobody, std::max(threads, 1u)) && !s->idle) run(*s, For::Nobody, l);
+    if (!start(For::Nobody, threads) && !s->idle) run(*s, For::Nobody, l);
   }
 
   // Before a frame waits for them. Where the host gives no thread they are made when one does. On a quarter of the
@@ -221,7 +229,7 @@ struct Pipelines::Maker {
     for (const std::shared_ptr<Slot>& slot : slots)
       if (slot->state == Slot::State::Waiting && std::ranges::find(queue, slot) == queue.end()) queue.push_back(slot);
     longest_first(queue);
-    start(For::Later, std::max(2u, every() / 4));
+    start(For::Later, std::max(2u, every / 4));
   }
 
   void wait(std::span<const std::shared_ptr<Slot>> slots, bool hurry, bool edit, std::function<void(const std::string&)> then) {
@@ -248,7 +256,7 @@ struct Pipelines::Maker {
       auto& queue = s->of(For::Waiting);
       queue.insert(edit ? queue.begin() : queue.end(), more.begin(), more.end());
       if (edit && w->left && !(w->edit = s->edits.lock())) s->edits = w->edit = std::make_shared<int>();
-      alone = !more.empty() && !start(For::Waiting, every());
+      alone = !more.empty() && !start(For::Waiting, every);
       if (w->left && !alone) return;
     }
     if (!alone) return w->then(w->refused);
@@ -330,6 +338,7 @@ std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registr
   std::vector<std::shared_ptr<Slot>> todo;
   const auto out = collect(registry, device, base, error, preset, false, todo);
   if (!out) return nullptr;
+  if (!threads) threads = said_threads();
   // Threads take the next one in order, so when one is refused every earlier one has been taken, and is finished.
   std::vector<std::exception_ptr> threw(todo.size());
   std::atomic<std::size_t> next{0};
@@ -372,7 +381,7 @@ std::shared_ptr<const Pipelines> Pipelines::begin(const RegistrySnapshot& regist
   std::vector<std::shared_ptr<Slot>> todo;
   const auto out = collect(registry, device, base, error, preset, true, todo);
   if (!out) return nullptr;
-  out->maker_ = base && base->maker_ ? base->maker_ : std::make_shared<Maker>(device, std::move(idle));
+  out->maker_ = base && base->maker_ ? base->maker_ : std::make_shared<Maker>(device, std::move(idle), threads ? 0 : said_threads());
   // Not the set, whose end a thread of the maker's could not wait for.
   out->settled([body = std::weak_ptr(out->body_)](const std::string& refused) {
     if (const auto b = body.lock(); b && refused.empty()) b->finish();

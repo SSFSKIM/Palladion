@@ -72,7 +72,7 @@ struct ShaderPrep {
     bool held = false;  // to [low, high]
     bool bare = false;  // of what a formula goes by (eval::kGivenField): any 32-bit number as it is, no number and -0 included
     double low = 0, high = 0;
-    enum From : std::uint8_t { Scene, Way, Light, Rest } from = Scene;  // or what whoever asks a Matter states of the body (Stated)
+    enum Whose : std::uint8_t { Scene, Way, Light, Rest } whose = Scene;  // or what whoever asks a Matter states of the body (Stated)
     std::uint8_t row = 0;  // of Rest that row of its matrix
   };
   std::vector<Value> values;
@@ -118,11 +118,11 @@ using PropertyAt = std::function<double(std::uint32_t node, S::PropertyId proper
 /// no finite number: a frame with one has no picture.
 std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite);
 /// What holds for a whole body, for a Matter that leaves it unsaid (package.fbs, `inside.way`, `inside.light` and `inside.rest`): how far light goes in
-/// it, in metres of the body at rest, and the light it sends; and where the surface lies in the body at rest (eval::WayToRest). A Matter that never leaves it unsaid is given none of it, so that its call
+/// it, in metres of the body at rest, and the light it sends; and where the surface lies in the body at rest (eval::RestPlace). A Matter that never leaves it unsaid is given none of it, so that its call
 /// is the same whatever a body states. Its colour is not here: a surface's is its own BaseColor (Draw3::material).
 struct Stated {
   std::array<double, 3> way{}, light{};
-  eval::WayToRest rest = eval::kAtRest;
+  eval::RestPlace rest = eval::kRestPlace;
 };
 /// The call that gives a surface its material then: that of Shader node `node`, which the plan holds. A value that is no finite
 /// number is said in the call (ShaderCall::finite).

@@ -187,11 +187,12 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
     gLeast.min(count > 1u ? 0u : code[0]), gMost.max(count > 1u ? kNone : code[0]);
     GroupMemoryBarrierWithGroupSync();
     const uint one = gLeast.load();
-    if (one == gMost.load()) {
+    const bool alone = one == gMost.load();
+    if (alone) {
         if (one == kNone) return;
         const Code c = codeOf(one);
         if ((c.reads & kPainted) == 0u) {
-            const MaterialRun r = { materialPlace(p, 0u), kRunPoints | kWholeTile };
+            const MaterialRun r = { materialPlace(p, 0u), kRunPoints | kWholeTile | kFills };
             if (i == 0u) addRun(c, one, r);
             return;
         }
@@ -249,6 +250,11 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
                 }
             }
 #endif
+#if defined(VIEW_THROUGH) || defined(VIEW_TILES)
+            const bool fills = false;
+#else
+            const bool fills = alone && total == kRunPoints;  // the tile, in its order
+#endif
             const uint rest = gFirst + total - min(gFirst + total, max(gFirst, room));
             if (rest != 0u) {
                 const uint block = bumpTakeGuarded(g.pool, (rest * words + kBlockWords - 1u) / kBlockWords);
@@ -256,7 +262,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
                     const uint first = block * kBlockWords;
                     gPool = first;
                     for (uint done = 0u; done < rest; done += kRunPoints) {
-                        const MaterialRun r = { first + done * words, min(rest - done, kRunPoints) };
+                        const MaterialRun r = { first + done * words, min(rest - done, kRunPoints) | (fills ? kFills : 0u) };
                         addRun(c, mine, r);
                     }
                 }
