@@ -47,7 +47,7 @@ OVER_CUP = .8
 #: And one that has it from above its rim, as much of the hand as is higher.
 LID = 1.5
 #: And a finger or a thumb that stands up beside a cup, past its rim: it is in the face of who drinks from it.
-OVER_RIM = 1.5
+OVER_RIM = .8
 #: How much the lower arm rolling counts of the hand's own turn: that is easy to it, as far as palm up or palm down.
 ROLLS = np.array([.3, 1.0, 1.0])
 #: How much of a wrist's way a hand turns by itself to have a thing better, where a pose says how it is held.
@@ -592,8 +592,9 @@ def _dear(task, one, hand, angles: dict, idle: bool = True, rim: tuple = (0.0, 0
         off = task.field(spots)
         far = float((off if idle else off[:, -len(ALONG[1]):]).min()) - thick  # of a usual hold its last bone, that one sees run on beside the thing
         cost += (IDLE if idle else HANGS_BY)[f == "thumb"] * min(max(far, 0.0) / (.3 * thick), 1.0)
-        if not task.told and not (hangs and f != "thumb"):
+        if not task.told and rim[0]:
             cost += OVER_RIM * rim[0] * min(max(float((spots[0] @ -task.down).max()) + thick - rim[1], 0.0) / (.2 * _long(hand)), 1.0)
+        if not task.told and not (hangs and f != "thumb"):
             within = np.where(off > 0, task.field.within(spots), -np.inf)[0] / thick
             cost += IN_IT[f == "thumb"] * float(np.clip(within, 0.0, 1.0).max())
             deep = np.clip(within + LOWER, 0.0, 1.0)

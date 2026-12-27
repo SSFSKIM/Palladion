@@ -1405,11 +1405,11 @@ class Figure:
             skin = P[(abs(P[:, 2] - z) < .15 * (high - low)) & (abs(P[:, 0] - middle[0]) < .9 * half) & (abs(P[:, 1] - middle[1]) < 1.5 * half)]
             if len(skin) < 12:
                 continue
-            front, back = numpy.quantile(skin[:, 1], (.04, .96))
-            wide = min(float(numpy.quantile(abs(skin[:, 0] - middle[0]), .92)), .8 * half)
-            r = min(float(back - front) / 2, wide)
-            for x in (0.0,) if wide - r < .3 * r else (r - wide, wide - r):
-                out.append((c.body["chest" if k else "hips"], numpy.array([middle[0] + x, (front + back) / 2, z]), r))
+            front, back = numpy.quantile(skin[:, 1], (.02, .98))
+            wide, deep = min(float(numpy.quantile(abs(skin[:, 0] - middle[0]), .92)), .85 * half), float(back - front) / 2
+            r = min(deep, wide)  # one, or two beside each other or one before the other
+            for by in (0.0,) if max(deep, wide) < 1.1 * r else (r - max(deep, wide), max(deep, wide) - r):
+                out.append((c.body["chest" if k else "hips"], numpy.array([middle[0] + by * (wide > deep), (front + back) / 2 + by * (deep >= wide), z]), r))
         # From shoulder to shoulder, under the neck: an arm would go through there to what is on the other side.
         skin = P[(abs(P[:, 2] - high) < .15 * half) & (abs(P[:, 0] - middle[0]) < .3 * half) & (abs(P[:, 1] - middle[1]) < 1.5 * half)]
         front, back = numpy.quantile(skin[:, 1], (.04, .96)) if len(skin) >= 12 else middle[1] + numpy.array([-.5, .5]) * half

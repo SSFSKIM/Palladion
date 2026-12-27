@@ -215,6 +215,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self._when = self._then = None  # when the act that is being worked out is played, and where the figure stands at the second that is asked for (`_as_at`)
         self._out_to = {}
         self._taken_at = {}  # where the act that is being worked out takes things (`_through_hands`)
+        self._poses, self._all_takes = {}, []  # and what its poses say and its hands take (`_brought`)
         self._goes_up = {}  # of the fingers of a hand that came on a thing from above (`grasp.comes_on`), how they are then, how they have it, and how far that goes in the hand between: by the hand and its joints in either
         self._in_air = {}  # of the fingers of a hand that has a thing as it lies on something, how they are in the air (`_clears`): by the hand and its joints there
         self.rig = rigs.Rig(b"", {}, (), key="rig")
@@ -629,11 +630,13 @@ class Figure(Hands, Posable, SpaceHandle):
             said = [w[1] for u in sorted(keys) if u <= t for h, w in keys[u] if h == hand and isinstance(w, tuple) and w[0] == "holds"]
             return said[-1] is not None if said else self._in_hands(start, when).get(hand) is not None
 
+        self._poses, self._all_takes, self._began = {}, [], start
         keys = F._past_shoulder(F._raised_for(keys, start, self._place_here, self._there_here, laden), start, self._place_here, self._there_here)
         plain, takes = self._takes_apart(keys)
         self._holds_out(plain, takes, start, when)
         self._uses(plain, takes)
-        takes = self._together(plain, takes, start, when)
+        takes = self._all_takes = self._together(plain, takes, start, when)
+        self._poses = plain
         self._comes_along(plain, takes, start, when, self._late(overlap))
         look_anew(plain, start)
         for t, says in plain.items():
@@ -1326,10 +1329,10 @@ class Figure(Hands, Posable, SpaceHandle):
         """Which other hand of its own has at a pose what this one takes hold of, and until when both have it so; `(None, t)` if none has."""
         of = holding.held(thing) if hasattr(thing, "get_center") else None
         of = of or next((holding.holding(what.of) for _, _, what in self._all_takes if what is not None and what.of is thing), None)
-        takes = [(-1.0, h, o) for h, o in self._in_hands(self._began, self._when).items()] + [(u, h, None if what is None else holding.holding(what.of)) for u, h, what in self._all_takes]
+        takes = [(-1.0, h, o) for h, o in self._in_hands(self._began, self._when).items()] + [(u, h, None if what is None else holding.holding(what.of)) for u, h, what in self._all_takes] + [(u, "", of) for u in (self._by_others(of, self._when) if of is not None else ())]
         last = {h: (u, o) for u, h, o in sorted(takes, key=lambda e: e[0]) if u <= t}
         who = max((h for h, (u, o) in last.items() if of is not None and o is of and h != hand), key=lambda h: last[h][0], default=None)
-        if who is None:
+        if not who:  # or somebody else's
             return None, t
         goes = [u for u, says in plain.items() if u > t and any(c[0] == hand and (c[1] == ("off",) or isinstance(c[1], tuple) and c[1][0] == "on" and v) for c, v in says.items())]
         return who, min([*goes, *(u for u, h, o in takes if u > t and (h == who or o is of))], default=math.inf)
@@ -1819,10 +1822,19 @@ class Figure(Hands, Posable, SpaceHandle):
         """Where a goal is at this line of the script, in the figure's own space, that by a second of the act."""
         if isinstance(goal.at, str):
             return self.plain._place_now(goal)
+        goal = self._brought(goal, second) or goal
         with self._as_at(second):
             A, b = self._stands_at()
         lies = {(of, hand): there for (hand, _), (of, there) in reversed(self._taken_at.items())} if goal.on else {}  # as it first takes it, wherever that then is
         return np.linalg.solve(A, np.asarray(self._goal_now(goal, lies), float) - b)
+
+    def _brought(self, goal: Goal, second: float | None) -> Goal | None:
+        """Where another hand of its own has brought the thing that a goal is by a second of the act, as the poses say it; None if none has."""
+        if second is None or not goal.on or not self._poses or not isinstance(goal.at, Follows) or not hasattr(goal.at.of, "get_center"):
+            return None
+        who, _ = self._carried_by(goal.on, goal.at.of, second, {})
+        to = who and next((c[1][1] for t in sorted((t for t in self._poses if t <= second), reverse=True) for c, v in self._poses[t].items() if c[0] == who and isinstance(c[1], tuple) and c[1][0] == "on" and v > .5 and c[1][1] != goal and not c[1][1].passes), None)
+        return to if to is not None and not isinstance(to.at, str) else None
 
     def _there_here(self, p, second: float | None = None):
         """Where a point of the figure's own space is in the scene, at this line of the script or by a second of the act."""
