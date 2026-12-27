@@ -131,6 +131,8 @@ SPRINGS = .11, .17
 #: What the rest of the body gives to a blow, back as the hand is drawn back and on as it hits: how far the chest nods, and turns with that shoulder; how far that is raised; how far the hips nod, come up and go down over their feet, the last two in legs; and how long before the blow and after it.
 THROWS = {("chest", "nod"): (.08, -.15), ("chest", "turn"): (.15, -.10), ("shoulder", "up"): (.2, -.05), ("hips", "nod"): (.03, -.06), ("hips", "z"): (.004, -.035)}
 THROWN = .70, .24, .50
+#: No two blows of a row alike: how hard each of three is before they go round again, the last of all, and how far a hand is drawn back for them by that, with how much further out, in arms.
+BLOWS, LAST_BLOW, BLOWS_FROM = (.9, .75, 1.0), 1.3, (.5, (-.03, .04, .0))
 #: How much further the small jumps of resting eyes go for each radian that half of what is looked at is wide.
 ROAMS = 50.0
 
@@ -936,6 +938,8 @@ class Figure:
                 if limb in waits and (its := self._in_other(g, values, n, ended)) is not None:
                     p = p + its[0] * (its[1] - p)
                 p = p + by
+                if (limb, ("sinks",)) in values and limb in self.swinging:  # under what it takes over
+                    p = p + np.array([0.0, 0.0, self.swinging[limb][1]]) * (np.asarray(values[limb, ("sinks",)], float) * np.ones(n))[:, None]
                 if walks and kind == "foot" and (g is goals[-1][0] or self._stands_on(g)):
                     p = p + np.stack([walks.get(k, 0.0) + 0.0 * by[:, 0] for k in "xyz"], 1)
                 if kind == "hand" and g.at == f"{side} side":
@@ -1952,7 +1956,10 @@ class Figure:
             way, (aside, front, back) = way / numpy.linalg.norm(way), DRAWN_BACK
             to = shoulder + long * (numpy.array([aside * x, -front, 0.0]) - back * way)
             to[0] += .25 * (p[0] - to[0])
-            to = p + min(hard, 1.0) * (to - p)
+            row = [u for h, u in sorted(hits) if h == hand]
+            nth = 1.0 + BLOWS_FROM[0] * (_nth_blow(row.index(t), len(row)) - 1.0) if len(row) > 1 else 1.0
+            to[0] += (nth != 1.0) * BLOWS_FROM[1][row.index(t) % 3] * long * x
+            to = p + min(hard, 1.0) * nth * (to - p)
             after = min((u for u in keys if u > t and any(c[0] == hand and (c[1] == ("off",) or isinstance(c[1], tuple) and c[1][0] in ("on", "holds")) for c in keys[u])), default=math.inf)
             if laden is not None and laden(hand, t) and after - t > SPRINGS[1] + .1:
                 off = Goal(tuple(float(v) for v in there(p - SPRINGS[0] * long * min(hard, 1.0) * way, t)), hand)
@@ -1963,7 +1970,7 @@ class Figure:
             if gap < .16 or was is not None and was is not False and not (hand, before[-1] if before else None) in hits and (was - p) @ -way > IS_BACK * long:
                 continue
             goal = Goal(tuple(float(v) for v in there(to, t)), hand)
-            at = t - min(DRAWN_FOR * (.5 + .5 * min(hard, 1.0)), .42 * gap)
+            at = t - min(DRAWN_FOR * nth * (.5 + .5 * min(hard, 1.0)), .42 * gap)
             out[at] = Pose({**(out[at]._says if at in out else {}), (hand, ("on", goal)): 1.0}, keys[t].of)
             since = (before[-1] if before else 0.0) + (SPRINGS[1] if (hand, before[-1] if before else None) in hits else 0.0)
             if hard > OUT_FIRST[0] and at - since > OUT_FIRST[1] and not any(since < u < at for u in out if any(c[0] == hand for c in out[u])):  # out to its side first, and up there: not past the face
@@ -2974,6 +2981,11 @@ def round_box(p, q, middle, turn, half, clear=.085):
     return best @ np.asarray(turn, float).T + middle
 
 
+def _nth_blow(k: int, of: int) -> float:
+    """How hard one of several blows is by itself."""
+    return BLOWS[k % len(BLOWS)] if k < of - 1 or k == 0 else LAST_BLOW
+
+
 def _thrown(ways: dict, hits, has, leg: float) -> dict:
     """The ways of an act in which hands hit something, `(a hand, a second)`, with what the body gives to that besides what the poses say of it: no two blows alike, and the last of several the hardest."""
     out, (sets_out, back, rests) = dict(ways), THROWN
@@ -2985,7 +2997,7 @@ def _thrown(ways: dict, hits, has, leg: float) -> dict:
                 continue
             up, on = (v * leg if way == "z" else v for v in (up, on))
             x = numpy.array([at[0] - sets_out, *(v for t in at for v in (t - back, t)), at[-1] + rests])
-            much = numpy.array([(.9, .75, 1.0)[k % 3] if k < len(at) - 1 or k == 0 else 1.3 for k in range(len(at))]) * [min(hits[hand, t], 1.5) for t in at] * (-1.0 if way == "turn" and side == "right" else 1.0)
+            much = numpy.array([_nth_blow(k, len(at)) for k in range(len(at))]) * [min(hits[hand, t], 1.5) for t in at] * (-1.0 if way == "turn" and side == "right" else 1.0)
             y = numpy.array([0.0, *(v * m for m in much for v in (up, on)), 0.0])
             keep = numpy.r_[True, numpy.diff(x) > .02]
             blow, was = Way(x[keep], y[keep], numpy.zeros(int(keep.sum()))), out.get(c, Way(numpy.zeros(1), numpy.zeros(1), numpy.zeros(1)))

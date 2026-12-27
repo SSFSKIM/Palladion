@@ -1037,7 +1037,7 @@ def test_what_only_seems_near_is_not_in_a_hands_way(file):
 
 
 def test_what_another_brings_is_taken_where_it_then_is_and_not_from_the_table(file, pld_ir, tmp_path):  # noqa: F811
-    """In one play: he takes a ring from a table and holds it up on its edge, and she has it on a hand that is told to be flat."""
+    """In one play: he takes a ring from a table and holds it up on its edge, and she has it on a hand that is told to be flat and gives way a little under it."""
     s, girl, boy, top = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0), .95
     boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((0, -.95, 0))
     ring = P.Torus(.04, .015, key="ring").rotate(P.PI / 2, axis=P.RIGHT).move_to((0, -.5, top + .055))
@@ -1049,7 +1049,7 @@ def test_what_another_brings_is_taken_where_it_then_is_and_not_from_the_table(fi
     rows = values(s, tmp_path, pld_ir)
     p = np.array([[float.fromhex(v) for v in r["ring"]["world"]] for r in rows]).reshape(-1, 4, 4)[:, 3, :3]
     hand = spots(rows, girl, "right hand")
-    assert p[round(1.8 * FPS):, 2].min() > 1.33 and np.allclose(p[-1], (-.15, -.35, 1.35), atol=1e-2)
+    assert p[round(1.8 * FPS):, 2].min() > 1.32 and np.allclose(p[-1], (-.15, -.35, 1.35), atol=1e-2)
     assert hand[round(2.2 * FPS):, 2].min() > 1.1  # she goes to where it is, and not by the table
     assert np.linalg.norm(hand[round(2.6 * FPS):] - p[round(2.6 * FPS):], axis=1).max() < .16
 
