@@ -4,6 +4,9 @@
 # neither takes no number (the schema owner rules). Set `fingerprint` to what the
 # failing test `SchemaVersion.Fingerprint` prints: the BLAKE3-256 of the binary
 # schema flatc builds from the schema files.
+# A landing takes one number, the next after main's. Its heads share it: each adds its lines under it, takes ids that no
+# other head has (a table's follow one another without a gap, or flatc refuses it), and the fingerprint is made again at
+# every join.
 # 36: ExprOp.RuntimeInput, RuntimeInputSlot and ScenePackage.runtime_inputs are gone
 #     (the ids after each close up); StepClip.step is no baked_sink.
 # 37: NarrationClip holds the spoken text, its words with their times, and whether those
@@ -112,5 +115,6 @@
 # 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
-version = 85
-fingerprint = "2d60a8a5487477efd3141f3b9c0c006e82d4dabe0e2517da1b9e2b193da54f13"
+# 86: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
+version = 86
+fingerprint = "bd53927a33482ae6de5fa02c4bbcc96c620675e691d512496f1767aa3e78bd21"

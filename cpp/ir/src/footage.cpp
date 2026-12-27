@@ -55,11 +55,12 @@ std::optional<std::int64_t> FootageClip::frame_of(const Hash& picture) const {
   return n < std::uint64_t(cadence.frames) ? std::optional(std::int64_t(n)) : std::nullopt;
 }
 
-Hash clip_name(const Hash& blob, const schema::ClipFile& f, const Hash& opening, const Hash& ending) {
+Hash clip_name(const Hash& blob, const schema::ClipFile& f, const Hash& opening, const Hash& ending, const Hash& matte) {
   const auto n = [](auto v) { return std::to_string(v); };
   const std::string s = "palladion.footage.v3 " + blob.hex() + " " + n(f.primaries()) + " " + n(f.transfer()) + " " + n(f.matrix()) +
                         (f.full_range() ? " full " : " limited ") + n(f.chroma_location()) + " bilinear " +
                         (f.turned() ? "turned " + n(f.turned()) + " " : "") + (f.uneven() ? "uneven " + n(f.rate()->num()) + "/" + n(f.rate()->den()) + " " : "") +
+                        (f.alpha() == schema::ClipAlpha::Straight ? "alpha " : f.alpha() == schema::ClipAlpha::Premultiplied ? "premultiplied " : "") + (matte.is_zero() ? "" : "matte " + matte.hex() + " ") +
                         (opening.is_zero() ? "-" : opening.hex()) + " " + (ending.is_zero() ? "-" : ending.hex());
   return blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
 }
@@ -89,7 +90,8 @@ static std::optional<FootageClip> footage_of(const schema::ScenePackage& p, std:
   if (p.frame_rate()) out.cadence.master_num = std::uint32_t(p.frame_rate()->num()), out.cadence.master_den = std::uint32_t(p.frame_rate()->den());
   out.cadence.frames = out.file->frames();
   out.cadence.num = std::uint32_t(out.file->rate()->num()), out.cadence.den = std::uint32_t(out.file->rate()->den());
-  out.name = clip_name(digest(out.file->blob()), *out.file, out.clip ? digest(out.clip->first()) : Hash{}, out.clip ? digest(out.clip->last()) : Hash{});
+  out.name = clip_name(digest(out.file->blob()), *out.file, out.clip ? digest(out.clip->first()) : Hash{}, out.clip ? digest(out.clip->last()) : Hash{},
+                       out.file->matte() ? clip_name(digest(out.file->matte()->blob()), *out.file->matte(), {}, {}) : Hash{});
   return out;
 }
 std::optional<FootageClip> footage_of(const schema::ScenePackage& p, const schema::Footage& f) { return footage_of(p, f.clip(), f.file()); }

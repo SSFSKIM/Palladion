@@ -219,6 +219,15 @@ TEST(Validate, Rule8StagesByKind) {
         expectRule(b.build(), 8);
     }
     {
+        Builder b;  // which keeps nothing of bytes; of a texture the levels it doesn't write
+        const uint32_t s = b.scratch(), t = b.scratch(), x = b.texture(kTexCopyDst | kTexStorage);
+        b.compute({{s, W, kStageCompute}, {t, W, kStageCompute}, {x, W, kStageCompute}});
+        b.pass(PassKind::Copy, {{s, R, kStageCopy}, {x, RW, kStageCopy}});
+        expectValid(b.build());
+        b.pass(PassKind::Copy, {{s, R, kStageCopy}, {t, RW, kStageCopy}});
+        expectRule(b.build(), 8);
+    }
+    {
         Builder b;  // not between two textures
         const uint32_t s = b.texture(kTexCopySrc | kTexStorage), t = b.texture(kTexCopyDst | kTexStorage);
         b.compute({{s, W, kStageCompute}, {t, W, kStageCompute}});

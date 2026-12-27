@@ -270,8 +270,11 @@ private:
                 (d.useCount != 1 || u[0].access != Access::Write || g_.slots[u[0].slot].kind != SlotKind::Bytes))
                 return void(fail(8, pass(p) + ": a fill is one Write of a byte slot"));
             if (d.kind == PassKind::Copy) {
-                bool ok = d.useCount == 2 && u[0].access != u[1].access && u[0].access != Access::ReadWrite &&
-                          u[1].access != Access::ReadWrite;
+                // A ReadWrite of a texture keeps the levels that the copy doesn't write.
+                const auto writes = [&](const UseDecl& x) {
+                    return x.access == Access::Write || (x.access == Access::ReadWrite && g_.slots[x.slot].kind == SlotKind::Texture);
+                };
+                bool ok = d.useCount == 2 && ((u[0].access == Access::Read && writes(u[1])) || (u[1].access == Access::Read && writes(u[0])));
                 if (ok)
                     ok = g_.slots[u[0].slot].kind == SlotKind::Bytes || g_.slots[u[1].slot].kind == SlotKind::Bytes;
                 if (!ok)

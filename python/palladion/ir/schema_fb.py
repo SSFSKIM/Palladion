@@ -826,6 +826,13 @@ class ClipContent(object):
     StepClip = 6
 
 
+# How a file's colours stand to its alpha.
+class ClipAlpha(object):
+    None_ = 0
+    Straight = 1
+    Premultiplied = 2
+
+
 class LayoutState(object):
     NONE = 0
     FlexContainer = 1
@@ -13284,7 +13291,8 @@ def NarrationClipEnd(builder):
 # node, which has the package and its blobs alone, reads its pixels rightly. The colour is H.273 code
 # points, resolved before the package: a file without tags has what was measured in their place, so 2
 # (unspecified) is refused. A generated clip's frames are evenly spaced, upright and of square pixels; a file that is
-# not is refused where it is bound. An author's own file (Footage.file) may be `turned` and `uneven`, as a phone's is.
+# not is refused where it is bound. An author's own file (Footage.file) may be `turned` and `uneven`, as a phone's is, and
+# have an alpha: in itself, or in a `matte`. A matrix of 0 is of a file that holds red, green and blue as they are.
 class ClipFile(object):
     __slots__ = ['_tab']
 
@@ -13401,8 +13409,25 @@ class ClipFile(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # ClipFile
+    def Alpha(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Matte(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ClipFile()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def ClipFileStart(builder):
-    builder.StartObject(13)
+    builder.StartObject(15)
 
 def ClipFileAddBlob(builder, blob):
     builder.PrependUint32Slot(0, blob, 0)
@@ -13442,6 +13467,12 @@ def ClipFileAddTurned(builder, turned):
 
 def ClipFileAddUneven(builder, uneven):
     builder.PrependBoolSlot(12, uneven, 0)
+
+def ClipFileAddAlpha(builder, alpha):
+    builder.PrependUint8Slot(13, alpha, 0)
+
+def ClipFileAddMatte(builder, matte):
+    builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(matte), 0)
 
 def ClipFileEnd(builder):
     return builder.EndObject()

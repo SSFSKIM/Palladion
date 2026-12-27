@@ -174,13 +174,14 @@ struct SoftPicture {
 /// picture's space, x to the right and y down from its first corner.
 ///
 /// Who draws the frame sets the rest (render/source/views.h), for one size of the output and in no hash: which of the
-/// frame's views it is, `turn` and `from`, which take a pixel's number to one of the view's picture, and that one's size.
+/// frame's views it is, how many pixels of its picture a unit of its space takes, and which part of that is drawn, from where
+/// and how large. Whoever paints with it knows where it stands on the pixels that it paints, the frame's or a layer's own.
 struct ViewUse {
   std::shared_ptr<const FrameDescription> frame;
   Vec2 size{};
   std::uint32_t index = 0, width = 0, height = 0;  // width 0: nothing of it shows
-  std::array<float, 4> turn{1, 0, 0, 1};           // what x, then y, gain by a pixel along x, then along y
-  std::array<float, 2> from{};
+  std::array<double, 2> scale{};
+  std::array<double, 2> corner{};
 };
 
 /// A picture as a draw is painted with it: a blurred one, or an image of the package by its resource's hash, whose space
@@ -459,12 +460,14 @@ enum FieldForm : std::uint32_t { kFieldStill = 0, kFieldMixed = 1, kFieldCubic =
 constexpr std::uint32_t field_words(std::uint32_t axes) { return 3 * axes + 4; }
 
 /// A texture that a frame's shaders and formula surfaces read: an image of the package by its resource's hash, or what one of
-/// the frame's shaders makes.
+/// the frame's shaders makes, or a view.
 struct FrameTexture {
   Hash image;  // zero where one of the others is there
   std::shared_ptr<const ShaderCall> made;
   std::shared_ptr<const FieldSample> sample;  // kFieldTextures of them for a field that is numbers on a grid
   std::shared_ptr<const MadeField> field;     // likewise: one, as often
+  std::shared_ptr<const ViewUse> view;        // `image` is then its name. How it is drawn, FrameDescription::maps says; in no hash,
+  bool numbers = false;                       // as is whether the field takes it by the numbers that its colours are encoded to
   /// What the frame makes for it, and no resource holds.
   const ShaderCall* maker() const { return made ? made.get() : field ? field->maker.get() : nullptr; }
 };
@@ -548,12 +551,23 @@ struct ValueColor {
 /// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
 struct SurfaceMap {
   schema::SurfaceMapKind kind = schema::SurfaceMapKind::Color;
-  Hash image;
+  Hash image;                           // of a view its frame's digest, as PictureUse::image
   Affine2 to_image{};  // u, v to the image's unit square, its first row along y = 0; at the shutter's opening, as a material
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;
   bool pixelated = false, alpha = false;
   std::uint8_t uv_set = 0;
   float strength = 1;
+  std::shared_ptr<const ViewUse> view;  // null: an image of the package. How it is drawn, FrameDescription::maps says
+};
+
+/// Whether what the image says is a number, and not a colour.
+bool says_numbers(schema::SurfaceMapKind);
+/// The picture of a view (ViewUse) as surfaces show it: a texture with its smaller copies, once for all that show the same.
+struct ViewMap {
+  Hash image;            // SurfaceMap::image
+  bool numbers = false;  // as says_numbers has it: by the numbers from 0 to 1 that sRGB encodes the colours to
+  std::uint32_t width = 0, height = 0;
+  std::shared_ptr<const ViewUse> view;
 };
 
 /// Thin lines on a kernel surface (package.fbs SurfaceLines).
@@ -1270,7 +1284,18 @@ struct FrameDescription {
   /// The curves it draws unresolved, a node once, at the step where it is farthest off
   /// (eval/loose_curves.h). Beside the sections, and in no hash.
   std::vector<eval::IncompleteDraw> loose;
+  /// Of the views that its surfaces show, each once: set by who draws the frame, for one size of the output (render/source/views.h).
+  /// Beside the sections, and in no hash.
+  std::vector<ViewMap> maps;
 };
+/// Which of them a surface's image is. Throws std::invalid_argument where nobody has set it.
+std::uint32_t map_of(const FrameDescription&, const SurfaceMap&);
+/// And a shader's texture (ShaderCall::Texture), by its name and whether it is taken as numbers.
+std::uint32_t map_of(const FrameDescription&, const Hash& image, bool numbers);
+/// Calls `take` with every texture that a shader of the frame reads, and those that others make for it, some more than once.
+void each_texture(const FrameDescription&, const std::function<void(const ShaderCall::Texture&)>& take);
+/// Whether a surface of it shows a view, as an image or by what its shader or its shape reads.
+bool shows_views(const Scene3&);
 
 enum class SectionKind : std::uint8_t { View, Scene3, CardContent, World, Overlay };
 

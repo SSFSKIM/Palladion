@@ -268,6 +268,7 @@ struct Clips::Store {
     const auto n = clip ? clip->frame_of(name) : std::nullopt;
     if (!n) throw Refused("footage without a file, or without a time");
     const schema::ClipFile& f = *clip->file;
+    if (f.alpha() != schema::ClipAlpha::None || f.matte()) throw Refused("footage with an alpha");
     const std::string which = digest(package, f.blob());
     File& file = files.try_emplace(which, path(which)).first->second;
     const ClipColour colour{f.primaries(), f.transfer(), f.matrix(), f.full_range(), f.chroma_location()};

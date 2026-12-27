@@ -268,5 +268,32 @@ TEST(Contexts, ANeighbourIsOfItsContext) {
   EXPECT_EQ(made, 1);
 }
 
+// The frame before may show a picture that this one doesn't, of a size of its own.
+TEST(Contexts, ANeighbourMayHaveOneMore) {
+  const Pictures w;
+  GraphBuilder b(*w.snapshot());
+  const NodeRef now = b.add("t.blur", amount(3), {{Input::of(b.add("t.fill", den1()))}}, "src");
+  const NodeRef before = b.add("t.blur", amount(2), {{Input::of(b.add("t.fill", den1(), {}, {}, -1, 1))}}, "other", -1, 1);
+  const NodeRef own = b.add("t.pictures", {}, {{Input::of(before)}, {Input::of(before)}}, "src", -1);
+  const NodeRef top = b.add("t.temporal", amount(1), {{Input::of(now)}, {Input::frame(-1, "src", own)}, {Input::absent()}});
+  b.picture(top);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(top)}}));
+  const BuildResult made = b.build();
+  ASSERT_TRUE(made.graph) << (made.errors.empty() ? "" : made.errors[0].to_string());
+  const ResolvedPreset pr = w.preset();
+  const Planned p = plan_of(*made.graph, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(*made.graph, p.canonical, *p.plan, pr, res);
+  std::array<int, 3> data{};
+  ctx.frame = &data[0], ctx.frame_at = [&](std::int32_t) { return &data[1]; };
+  ctx.contexts = {{.frame_at = [&](std::int32_t) { return &data[2]; }, .width = 7, .height = 5}};
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  std::set<const void*> read;
+  for (const Work& wk : in.instance->works) read.insert(wk.frame);
+  EXPECT_TRUE(read.contains(&data[2])) << "the other picture, by the data of its own frame";
+}
+
 }  // namespace
 }  // namespace palladion::graph::test

@@ -618,6 +618,39 @@ TEST(Kinds, ADeclarationThatIsNotWellFormedIsNotRegistered) {
   EXPECT_FALSE(r.add_kind(k, &error)) << "a scene form outside stage 3";
 }
 
+// What a shader reads as a texture: another's texels, at the node's own raster, and a table that is a texture of its own extent.
+TEST(Kinds, APortThatTakesTablesTakesThemBesideTextures) {
+  Registry r;
+  register_test_kinds(r);
+  std::string error;
+  NodeKind table, texels, reads;
+  table.id = "t.map", table.stage = texels.stage = reads.stage = Stage::Data;
+  table.conversion = Conversion::RenderToTexture;
+  table.inputs = {port("picture", display())};
+  table.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
+  texels.id = "t.texels";
+  texels.output = reads.output = fixed(ProductType{Domain::Data, Structure::PerPixel, Coverage::None, {}});
+  PortDecl textures;
+  textures.name = "textures", textures.list = true;
+  reads.id = "t.reads", reads.inputs = {textures};
+  ASSERT_TRUE(r.add_kind(table, &error)) << error;
+  ASSERT_TRUE(r.add_kind(texels, &error)) << error;
+  ASSERT_TRUE(r.add_kind(reads, &error)) << error;
+  reads.id = "t.reads_both", reads.inputs[0].tables = true;
+  ASSERT_TRUE(r.add_kind(reads, &error)) << error;
+  const auto snapshot = r.freeze();
+  for (const bool both : {false, true}) {
+    GraphBuilder b(*snapshot);
+    const NodeRef picture = b.add("t.fill", {Value::u32(1)});
+    const Input map = Input::of(b.add("t.map", {}, {{Input::of(picture)}}));
+    b.add(both ? "t.reads_both" : "t.reads", {}, {{Input::of(b.add("t.texels", {})), map}});
+    b.picture(picture);
+    EXPECT_EQ(b.build().rules(), both ? std::vector<std::string>{} : std::vector<std::string>{"T1"});
+  }
+  reads.id = "t.bad_tables", reads.inputs[0].domain = Domain::DisplayLinear;
+  EXPECT_FALSE(r.add_kind(reads, &error)) << "tables on a port of pictures";
+}
+
 // Which elements' ids a port reads (PortDecl::ids_reads): a closed set of forms over the element's index, reading no
 // parameter, so there is nothing to call before T12 and nothing to probe.
 TEST(Kinds, EachIdsFormReadsItsElementsAndASinglePortsOne) {
