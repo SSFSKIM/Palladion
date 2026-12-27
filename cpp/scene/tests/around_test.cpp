@@ -7,6 +7,7 @@
 
 #include "around.h"
 #include "corpus.h"
+#include "palladion/ir/self_check.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/cutting.h"
 
@@ -131,6 +132,24 @@ TEST(SceneAround, ALightsPartsAreItsLightTimesEach) {
       }
     }
   }
+}
+
+// A surface's gloss is what no snapshot holds: under the self-check such a frame is compared with the description's oracle alone.
+TEST(SceneAround, AFrameWithAGlossOfItsOwnIsDescribedUnderTheSelfCheck) {
+  ASSERT_TRUE(ir::self_check()) << "ctest sets it";
+  for (const P id : {P::Specular, P::Coat, P::Sheen})
+    for (const bool moves : {false, true}) {
+      Room r;
+      const auto as = [&](double v) { return id == P::Sheen ? constant({v, v, v}) : constant({v}); };
+      if (moves) r.tween(r.floor, id, r.span(0, 2), as(1), as(.25));
+      else r.base(r.floor, id, as(.25));
+      const auto o = r.open(3);
+      ASSERT_TRUE(o);
+      for (std::int64_t f = 0; f < 3; ++f) {
+        ir::Diagnostics d;
+        EXPECT_TRUE(Worker(o).describe(f, {}, d)) << messages(d);
+      }
+    }
 }
 
 // Of a scene that rests, one key view, whatever else its frames show.

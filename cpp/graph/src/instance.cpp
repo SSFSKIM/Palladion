@@ -5218,10 +5218,10 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         if (!Pipelines::fill(now)) {
           std::vector<gpu::Pipeline*> used;
           (void)see_pass(u, p, work, now, device, used);
-          // Whoever draws has asked for all of an instance's before it records (unmade). Where nobody has, they are asked
-          // for with the first that is missing, and made side by side.
+          // Whoever draws has asked for all of an instance's before it records (unmade). Where nobody has, they are made here,
+          // side by side, with the first that is missing. What another pass is refused, that pass tells.
           if (!used.empty()) {
-            if (!std::exchange(asked, true)) inst.pipelines->first(unmade(inst, device), [](const std::string&) {});
+            if (!std::exchange(asked, true)) (void)inst.pipelines->await(unmade(inst, device));
             if (const std::string refused = inst.pipelines->await(used); !refused.empty()) return fail(pass_name(u, p) + ": " + refused);
           }
           Pipelines::fill(now);
