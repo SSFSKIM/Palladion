@@ -23,10 +23,13 @@ import weakref
 from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.cuts import counted, is_cutter, without_along
+from palladion.rate import linear
 
+from .animation import TRANSFORM
 from .facts import WHOLE, Facts, own_z
 
 CODE = "PLAY_READ_UNKNOWN"
+_WHERE = {*TRANSFORM, "value"}  # by which something stands where it does
 _TOL = 1e-12
 
 
@@ -744,6 +747,7 @@ class ScriptState:
         self.poses_unknown: dict[int, _Unknown] = {}  # id(a figure) -> what left its pose not known, whatever else is not known of it
         self._acting: tuple = (), None  # the leaves of the play that is taken, and their order
         self._carried: set = set()  # the ids of those that are over by now
+        self.ahead: float | None = None  # the second of the play as of which it answers for now (`meanwhile`)
         self.cut = None  # the edit being taken (`settled.Cut`): a box is then read where it starts
         self._over: tuple = ({}, 0)  # the pinned objects by the ids of their nodes, and how many of them are in it
         self._lengths: list = []  # how many flicks each play lasts, or None (`_time`)
@@ -1122,6 +1126,7 @@ class ScriptState:
         the build knows a frame, after what is proved to be over by then. `_has_played()`: all of
         the play is over. (The speed that an act leaves a value with is met where the clips are written, `rests`.)"""
         from palladion.mobject.making_order import SEQ
+        from palladion.mobject.membership import CHANGES
 
         from .order import Order
 
@@ -1139,6 +1144,8 @@ class ScriptState:
         self._clock = self._when_of(item) if len(leaves) > 1 or holds or any(hasattr(leaf.item, "_in_play") for leaf in leaves) else None
         order = Order(item, self._scene().core, self.assumed, when=self._clock) if len(leaves) > 1 or holds else None
         self._acting = leaves, order
+        for told in CHANGES:
+            told()
         self._comes_to(leaves, order)
         self.facts.play(leaves, order)
         for leaf in leaves:
@@ -1280,6 +1287,45 @@ class ScriptState:
             return []
         begins = self._seconds(this, order)[0]
         return [(leaf.item, begins - at) for leaf in acting if leaf is not this and not self._ended(leaf, this, order) and (at := self._seconds(leaf, order)[0]) < begins]
+
+    @contextlib.contextmanager
+    def meanwhile(self, seconds: float, nodes: set):
+        """While it is asked how things are so many seconds after the play begins, by the frame that then comes, as far as they go by what `nodes` (their ids) hold:
+        the edits beside the animation that asks have come so far. Gives a list that comes to say whether any have (`"moved"`), and of any that nobody can say here (`"unknown"`)."""
+        from palladion.mobject.membership import reachable
+
+        from .settled import Cut
+
+        acting, order = self._acting
+        rate, was, out = self._scene().frame_rate, [], []
+        at = math.ceil(seconds * rate - 1e-6) / rate
+        late = [(*self._seconds(leaf, order), k, leaf) for k, leaf in enumerate(acting) if id(leaf) not in self._carried and not hasattr(leaf.item, "_starts_here")]
+        try:
+            for begins, ends, _, leaf in sorted(late, key=lambda e: e[:3]):
+                over = at >= ends - 1e-6
+                if begins >= at or over and leaf.decision.kind == _NOOP or not any(h.node is not None and id(h.node) in nodes for h in reachable(_touched(leaf.item))):
+                    continue
+                try:  # one on its way inside what has a pace of its own is where that has it
+                    paced = not over and (leaf.end is not None or any(g.rate_func is not linear for g in leaf.groups))
+                    writes = Cut(self, leaf, set(), 1. if over else (at - begins) / (ends - begins)).writes if leaf.decision.kind == _EDIT and leaf.tangle is None and not paced else None
+                except Exception:  # noqa: BLE001 - one that needs the solve
+                    writes = None
+                if writes is None or any(None in result for _, prop, result, _ in writes if prop in _WHERE):
+                    out.append("unknown")
+                for h, prop, result, _ in writes or ():
+                    if prop in _WHERE and None not in result:
+                        node = self.touch(h).node
+                        was.append((node, prop, node.base(prop)))
+                        setattr(node, prop, tuple(result) if len(result) > 1 else result[0])
+                        out.append("moved")
+                self._answers.clear()
+            self.ahead = at if was else None
+            yield out
+        finally:
+            self.ahead = None
+            for node, prop, v in reversed(was):
+                setattr(node, prop, v)
+            self._answers.clear()
 
     def times(self, item) -> tuple[float, float]:
         """How many seconds after its play an animation of the one that the script has come to begins, and is over, at the least."""

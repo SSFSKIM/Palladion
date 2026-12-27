@@ -12,7 +12,7 @@ from typing import Callable, Mapping
 from palladion.rig.face import EXPRESSIONS
 from palladion.rig.grips import CURLS, GRIPS
 from palladion.rig.grips import HANDS as DRAWN
-from palladion.rig.holding import lay
+from palladion.rig.holding import Thing, lay
 from palladion.rig.pose import Controls, Pose, _number, _told
 from palladion.rig.skeleton import SIDES, _near
 
@@ -398,7 +398,7 @@ class SolidControls(Controls):
             thing = v.pop("holds")
             if thing is not None and not hasattr(thing, "live"):
                 raise ValueError(f"{name}: what it holds is a thing of the scene, or None for nothing any longer, not {thing!r}")
-            out[name, ("holds", None if thing is None else Follows(thing))] = 1.0
+            out[name, ("holds", None if thing is None else Follows(Thing(thing).of))] = 1.0
         if (hard := v.pop("hits", None)):
             out[name, ("hits",)] = number(name, hard)
         for k in ("turn", "nod", "tilt"):

@@ -152,6 +152,16 @@ def test_a_view_that_comes_out_of_a_head_is_as_it_was_drawn(kind, way) -> None:
     s.to_wire()
 
 
+def test_what_a_head_does_not_show_of_a_view_is_painted_with_the_rest() -> None:
+    """A face seen from the side alone has a line along its upper lip, which in a head that of the skin is there for."""
+    h = P.Head(view(0), view(1.57)).set_color("#3060c0")
+    assert h.views[1]["upper lip's edge"].visible is False
+    alone = h.views[1].copy()
+    assert alone["upper lip's edge"].visible is True
+    for of in ("fill_color", "fill_opacity"):
+        assert alone["upper lip's edge"].node.base(of) == alone["upper lip"].node.base(of)
+
+
 @pytest.mark.parametrize("mirrored", [True, False])
 @pytest.mark.parametrize("way", WAYS)
 @pytest.mark.parametrize("kind", ["plain", "locks and dots"])
@@ -285,28 +295,61 @@ def test_a_slow_turn_that_begins_in_a_change_goes_as_one_that_comes_to_it(pld_ir
     assert set(at_once) == set(later) == {(1, 0)}
 
 
+@pytest.mark.parametrize("pose", [{}, {"nod": .3}, {"nod": -.3, "tilt": .25}])
+def test_what_both_views_draw_by_itself_is_one_where_they_change_however_the_head_is_held(pose) -> None:
+    made = lambda turn, at, locks: view(turn, dots(*at)).add(HAIR["cap"](), *map(tuft, locks), over=1.3, loose=SWAY)  # noqa: E731
+    h = P.Head(made(0, ((-.5, -.3), (.5, -.3)), (-.5, .4)), made(.6, ((-.1, -.35), (.72, -.35)), (-.2, .6)), mirrored=False)
+    h.set(turn=h._met[0][0], **pose)._settle()
+    for of in (lambda v: v._skin[1], lambda v: v._front[1:]):
+        for one, other in zip(*(of(v) for v in h.views), strict=True):
+            assert max(off(lies(one), lies(other)), off(lies(other), lies(one))) < .01
+
+
+@pytest.mark.parametrize("pose", [{}, {"face": "laughing"}, {"face": "laughing", "nod": .25, "tilt": .2}])
+@pytest.mark.parametrize("turns", [(.4, 1.0), (.8, 1.57), (1.57, 2.36), (2.36, math.pi)])
+def test_what_is_small_and_lies_far_from_where_it_is_drawn_is_one_where_two_views_change(turns, pose) -> None:
+    """A ring under an ear, the petals of a flower behind it, each of which stays that petal, and a dot on the cheek, where the skin goes far and the jaw turns."""
+    def made(turn: float) -> P.Face:
+        ear, cheek = -.95 * math.cos(turn), .95 * math.sin(turn - .6)
+        ball = lambda x, y, r, colour: P.Circle(r, fill_color=colour, fill_opacity=1, stroke_width=0).move_to((x, y, 0))  # noqa: E731
+        petals = [ball(ear + .09 * math.cos(a), .42 + .09 * math.sin(a), .05, "#e8e0f0") for a in (0, 2.1, 4.2)]
+        ear_ = P.Ellipse(width=.3, height=.5, fill_color="#eab38a", fill_opacity=1, stroke_width=0).move_to((ear, 0, 0))
+        return view(turn, ear_, ball(ear, -.36, .05, "#f2b63c"), *petals, *([ball(cheek, -.3, .06, "#c04040")] if max(turns) < 1.6 else []))
+
+    h = P.Head(*map(made, turns), mirrored=False)
+    face = pose.get("face", "calm")
+    h.set(face, turn=h._met[0][0], **{k: v for k, v in pose.items() if k != "face"})._settle()
+    a, b = ([p for p in v._skin[1:] if np.ptp(outline(p), axis=0).max() < .3] for v in h.views)
+    assert len(a) >= 4 and len(a) == len(b)
+    for one, other in zip(a, b, strict=True):
+        assert max(off(lies(one), lies(other)), off(lies(other), lies(one))) < .01
+
+
 #: A lock that hangs before a head drawn from one side alone, by what it is drawn as and whether other hair is there.
 LOCKS = {"drawn": lambda: [tuft(.55)], "drawn, of a line": lambda: [tuft(.55, fill_opacity=0, stroke_width=4, stroke_color="#5a3020")],
-         "painted": lambda: [painted(tuft(.55), size=(1.2, 1.2), at=(.6, 1.4))], "two": lambda: [tuft(-.5), tuft(.55)], "beside the head": lambda: [flat([(1.0, .2), (1.35, .3), (1.3, -.9), (1.05, -.5)], "#5a3020")]}
+         "painted": lambda: [painted(tuft(.55), size=(1.2, 1.2), at=(.6, 1.4))],
+         "painted thin": lambda: [P.ImageMobject(np.full((12, 20, 4), (90, 48, 32, 95), np.uint8), height=.6).move_to((.55, 1.5, 0))], "a strand": lambda: [flat([(.5, 1.1), (.503, 1.1), (.703, 1.9), (.7, 1.9)], "#5a3020")],
+         "two": lambda: [tuft(-.5), tuft(.55)], "beside the head": lambda: [flat([(1.0, .2), (1.35, .3), (1.3, -.9), (1.05, -.5)], "#5a3020")]}
 
 
 def hair(v) -> list:
     return [p for p in v._front.get_family() if getattr(p, "_bent", None) is not None]
 
 
+@pytest.mark.parametrize("pose", [{}, {"nod": .3}, {"nod": -.3, "tilt": .25}])
 @pytest.mark.parametrize("on", [0, 1])
 @pytest.mark.parametrize("lock", LOCKS)
-def test_a_lock_that_one_view_alone_has_is_within_the_head_where_the_next_comes(lock, on) -> None:
-    """The next has no hair at all, so what stood out would be off the head at once."""
+def test_a_lock_that_one_view_alone_has_is_within_the_head_where_the_next_comes(lock, on, pose) -> None:
+    """The next has no hair at all, so what stood out would be off the head at once, however that is held."""
     made = lambda k, *hair: view((0, .6)[k]).add(*hair, over=1.25, loose=SWAY) if hair else view((0, .6)[k])  # noqa: E731
     h = P.Head(*(made(k, *LOCKS[lock]()) if k == on else made(k) for k in (0, 1)), mirrored=False)
     (at, *_), = h._met
     v, other = h.views[on], h.views[1 - on]
     for turn in (at, at + .02 * (1, -1)[on]):
-        h.set(turn=turn)._settle()
+        h.set(turn=turn, **pose)._settle()
         for path in hair(v):
             if now([path.node.base("visible")], "a lock")[0]:
                 assert np.mean(within(lies(path), lies(other._skin[0]))) > .9, turn
-    h.set(turn=(0, .6)[on])._settle()
+    h.set(turn=(0, .6)[on], nod=0, tilt=0)._settle()
     for path, drawn in zip(hair(v), hair(made(on, *LOCKS[lock]())), strict=True):
         assert np.allclose(lies(path).max(0), lies(drawn).max(0), atol=1e-6) and now([path.node.base("visible")], "a lock")[0]

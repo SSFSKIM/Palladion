@@ -48,6 +48,7 @@ def act(of, *poses):
 HAPPENS = {
     "carries it": lambda c: [[act(c.g, (.8, {"at": c.cup, "by": (.05, 0), "holds": c.cup}))], [act(c.g, (.8, {"at": HAND, "turn": .3}))]],
     "puts it down": lambda c: [[act(c.g, (.8, {"at": c.cup, "by": (.05, 0), "holds": c.cup}))], [act(c.g, (.8, {"at": DOWN, "holds": None}))], [act(c.g, (.8, {"at": None}))]],
+    "takes it twice": lambda c: [[take := act(c.g, (.8, {"at": c.cup, "holds": c.cup}))], [act(c.g, (.8, {"at": DOWN, "holds": None}))], [take], [act(c.g, (.8, {"at": HAND, "turn": .3}))]],
     "hands it on": lambda c: [[act(c.g, (.8, {"at": c.cup, "holds": c.cup}))],
                               [act(c.g, (.8, {"at": HAND}), (2.0, {"at": HAND})), act(c.h, (1.4, {"at": c.cup, "holds": c.cup}), (2.0, {"at": (-1.5, 2.7)}))],
                               [act(c.g, (.8, {"at": None})), act(c.h, (.8, {"at": (-1.6, 2.5), "holds": None}))]],
@@ -79,6 +80,17 @@ def made_first(s, c, steps):
         s.play(*step)
 
 
+def each_made_once(s, c, steps):
+    once = {}
+    for step in steps:  # the one that is done twice is played again
+        s.play(*(once[make] if make in once else once.setdefault(make, make()) for make in step))
+
+
+def of_copies(s, c, steps):
+    once = {make: make() for step in steps for make in step}
+    s.play(P.Sequential(*(P.Parallel(*(once[make].copy() for make in step)) for step in steps)).copy())
+
+
 def the_other_first(s, c, steps):
     for step in steps:
         s.play(*(make() for make in reversed(step)))
@@ -104,6 +116,7 @@ def declared(s, c, steps):
 #: And how it is written.
 WRITTEN = {
     "the other first": the_other_first, "all made before the first is played": made_first, "with some that nobody plays": made_and_never_played, "after an edit": after_an_edit,
+    "each act made once": each_made_once, "a sequence of copies": of_copies,
     "a sequence": lambda s, c, steps: s.play(of_one(P.Sequential)(s, c, steps)), "a succession": lambda s, c, steps: s.play(of_one(P.Succession)(s, c, steps)),
     "a group": lambda s, c, steps: s.play(of_one(P.AnimationGroup, lag_ratio=1)(s, c, steps)), "a timeline": declared, "copies": played, "one": played,
 }
@@ -212,6 +225,24 @@ def test_an_act_that_nobody_plays_has_done_nothing(pld_ir, tmp_path) -> None:  #
     s.play(P.Act(c.g, {.8: {R: {"at": c.cup, "holds": c.cup}}, 1.4: {R: {"at": HAND}}}))
     assert np.allclose(c.cup.get_center()[:2], HAND, atol=1e-3) and np.allclose(middles(frames(s, tmp_path, pld_ir, "cup"), LIES)[-1, 0, :2], HAND, atol=5e-3)
     assert [f() for f, _ in c.cup.__dict__["_lent"].hands] == [c.g]
+
+
+@pytest.mark.parametrize("again", ["played twice", "with its copy"])
+def test_a_timeline_used_twice_does_it_all_twice(again, pld_ir, tmp_path) -> None:  # noqa: F811
+    """Each time the cup is taken from where it lies then, by an act that knows when that is."""
+    c, s = Stage(), P.Scene(fps=FPS)
+    s.add(*c.all())
+    there = P.Sequential(act(c.g, (.8, {"at": c.cup, "holds": c.cup}), (1.6, {"at": HAND}))(), act(c.g, (.8, {"at": DOWN, "holds": None}))())
+    if again == "played twice":
+        s.play(there)
+        s.play(there)
+    else:
+        s.play(P.Sequential(there, there.copy()))
+    assert np.allclose(c.cup.get_center()[:2], DOWN, atol=1e-3)
+    s.wait(.6)
+    x = middles(frames(s, tmp_path, pld_ir, "cup"), LIES)[:, 0, :2]
+    for t, p in ((.8, LIES), (1.6, HAND), (2.4, DOWN), (3.2, DOWN), (4.0, HAND), (4.8, DOWN), (5.4, DOWN)):
+        assert np.allclose(x[min(round(t * FPS), len(x) - 1)], p, atol=.02), (t, x[min(round(t * FPS), len(x) - 1)].tolist(), p)
 
 
 def test_what_is_done_with_a_thing_is_judged_when_the_act_begins() -> None:

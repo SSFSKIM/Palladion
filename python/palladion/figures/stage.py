@@ -1072,7 +1072,7 @@ class Figure(Hands, Posable, SpaceHandle):
         elif isinstance(tip.at, str):
             raise ValueError(f"what of a thing is put at a place is a point of the scene on it, or a part of it, not {tip.at!r}")
         else:
-            p = holding.moved(holding.back(holding.as_it_lay(of, tip.lay)), goal_now(tip))
+            p = holding.on_it(of, tip.lay, goal_now(tip))
         return np.asarray(p, float) - of.middle()
 
     def _tips_at(self, hand: str, t: float, of, tip) -> np.ndarray:
@@ -1565,6 +1565,7 @@ class Figure(Hands, Posable, SpaceHandle):
         on_ = [c[1][1] for c, v in start.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > .5]
         ways = tuple((hand, (w, i)) for w in ("fingers", "palm") for i in range(3))
         aimed = its is not None and use[0] > .9  # and not only carried another way round
+        since = of.middle() - self._middle  # the hand goes by where its middle was as it took it, and the script may have moved it in the hand
         came, gone, goes_, lay = grip, np.zeros(3), None, None
         if slid is not None:
             gone, goes_, lay = (np.asarray(v, float) for v in slid)
@@ -1596,15 +1597,15 @@ class Figure(Hands, Posable, SpaceHandle):
             if whole or (hand, t) in self._rid:
                 by = np.array(grip[:3], float)  # its middle again
             turn = np.array(grip[3:9], float) if its is None or (hand, t) in self._rid else its[3:]
-            has, there = lambda own: np.array(grip[:3], float) + np.array(holding.turned(lies[3:], tuple(own)), float) / size, None if stands is None or way is None else stands(t)  # noqa: E731
-            some = np.array(holding.turned((lies[3], *(-v for v in lies[4:])), tuple(size * (by - grip[:3]))), float)[None] if looks_by is None else self._tips_at(hand, t, of, looks_by)
+            has, there = lambda own: np.array(grip[:3], float) + np.array(holding.turned(lies[3:], tuple(own + since)), float) / size, None if stands is None or way is None else stands(t)  # noqa: E731
+            some = np.array(holding.turned((lies[3], *(-v for v in lies[4:])), tuple(size * (by - grip[:3]))), float)[None] - since if looks_by is None else self._tips_at(hand, t, of, looks_by)
             if len(some) > 1 and (hand, t) not in self._round_rim and there is not None:  # it had the thing before, or was told how: that of them which is best as it has it
-                costs = [self._way_to_look(hand, shape, turn, has(own), own, way, there, (of, grip, lies, size), was is not None, winds, True)[1] + .1 * (k > 0) for k, own in enumerate(some)]
+                costs = [self._way_to_look(hand, shape, turn, has(own), own, way, there, (of, has(np.zeros(3)), lies, size), was is not None, winds, True)[1] + .1 * (k > 0) for k, own in enumerate(some)]
                 self._round_rim |= {(h, u): int(np.argmin(costs)) for h, u in self._at_mouth if h == hand and t <= u <= until}
             own = some[self._round_rim.get((hand, t), 0) % len(some)]
             by = by if tip is None else has(own)
             if way is not None:
-                turn, _ = self._way_to_look(hand, shape, turn, by, own, way, there, (of, grip, lies, size), was is not None, winds, looks_by is not None)
+                turn, _ = self._way_to_look(hand, shape, turn, by, own, way, there, (of, has(np.zeros(3)), lies, size), was is not None, winds, looks_by is not None)
             turn = np.array([says.get(c, v) for c, v in zip(ways, turn)], float)
             rid = (hand, t) in self._rid
             aimed = not rid and (aimed or way is not None or tip is not None)
@@ -2034,7 +2035,7 @@ class Figure(Hands, Posable, SpaceHandle):
         at = self._itself.node
         for n, w in {(n, w[:2]): None for n, w in inputs if isinstance(w, tuple) and w[0] == "half" and at is not None}:  # a thing's size along the figure's own ways
             R = np.array([[at.read_world(4 * j + i) for i in range(3)] for j in range(3)], object)
-            told_ = [inputs[n, (*w, i)] for i in range(3)]
+            told_ = [inputs.get((n, (*w, i)), X.lift(0.0)) for i in range(3)]  # nothing is said of the depth of a flat one
             inputs |= {(n, (*w, i)): X.lift(x) for i, x in enumerate(_along(R, told_))}
         called = {c: _called(c, names) for c in inputs}
         order = sorted(inputs, key=called.get)

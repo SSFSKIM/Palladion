@@ -11,8 +11,9 @@ from dataclasses import dataclass, field
 
 from palladion.core.nodes import DeferredClip
 from palladion.core.properties import LINEAR
-from palladion.mobject.form import DEEP, LEANED, STRETCHED, TILTED, TURNED, UNEVEN
+from palladion.mobject.form import DEEP, LEANED, STRETCHED, TILTED, TURNED, UNEVEN, by_hand
 from palladion.mobject.frame import numbers
+from palladion.mobject.membership import HELD
 
 from .animation import Sequential
 from .composition import Succession, _called
@@ -122,13 +123,21 @@ class Stands:
 
     def _breaks(self, item, by, chain, node, own, above) -> tuple | None:
         """`(node, write)` of the first that may break what an animation of `node` needs of it (`own`) and of what it is
-        drawn inside (`above`)."""
-        from palladion.mobject.lowering import _chain
+        drawn inside (`above`), a hand that has it among that."""
+        from palladion.mobject.lowering import _chain, hand_of
 
         for n, how in ((node, own), *((n, above) for n in (_chain(node) if above else ()))):
             if how and (w := self._found(item, by, chain, n, how)) is not None:
                 return n, w
+        if above and (hand := hand_of(node)) is not None and (how := above & self._turned_by(hand, item, by)):
+            return hand, _Write(None, (), None, how)
         return None
+
+    @staticmethod
+    def _turned_by(hand, item, by) -> frozenset:
+        """How a hand has turned what it has in its group `hand` as `item` starts, where the script knew that (`Cut._lies`)."""
+        lies = next((at for x in (item, *by) if (at := vars(x).get("_held_at", {}).get(id(hand))) is not None), None)
+        return frozenset() if lies is None else by_hand(lies)
 
     def unwritten(self, node) -> set:
         """The properties of `node` that changes so far are yet to write, at length: its clips don't say what they leave."""
@@ -136,14 +145,14 @@ class Stands:
         for m in self.forms.values():
             f = m.form
             if f.node is node and not f.general and self._breaks(m.item, m.by, f.chain, node, f.own, f.above):
-                out |= {"angle", "skew", "scale", *(() if f.flat and not self._leaves_the_plane(f) else ("rotation",))}
+                out |= {"angle", "skew", "scale", *(() if f.flat and not self._leaves_the_plane(m) else ("rotation",))}
         return out
 
     # -- the changes that are written at length
     def settle(self) -> None:
         short = [m for m in self.forms.values() if not m.form.general]
         long = [m for m in self.forms.values() if m.form.general]
-        if not long and not self.writes and not self.compiler.__dict__.get("_stepped"):
+        if not long and not self.writes and not self.compiler.__dict__.get("_stepped") and not HELD[0]:
             return
         told = {id(m): m.form.flat for m in long}  # how its clips were written
         more = True
@@ -158,7 +167,7 @@ class Stands:
                     long.append(m)
                     self._leaves(m)
             for m in long:
-                if m.form.flat and self._leaves_the_plane(m.form):
+                if m.form.flat and self._leaves_the_plane(m):
                     m.form.flat, more = False, True
                     self._leaves(m)
         self.settling = True
@@ -175,13 +184,15 @@ class Stands:
         how = {TURNED, LEANED, UNEVEN, STRETCHED} | (set() if m.form.flat else {TILTED, DEEP})
         self.writes.setdefault(id(m.form.node), []).append(_Write(m.item, m.by, m.form.chain, frozenset(how)))
 
-    def _leaves_the_plane(self, form) -> bool:
-        from palladion.mobject.lowering import _chain
+    def _leaves_the_plane(self, m) -> bool:
+        from palladion.mobject.lowering import _chain, hand_of
 
         def deep(node) -> bool:
             return any(w.how & {TILTED, DEEP} for w in self.writes.get(id(node), ()))
 
-        return id(form.node) in self.rotated or deep(form.node) or not form.card and any(map(deep, _chain(form.node)))
+        form, hand = m.form, hand_of(m.form.node)
+        return id(form.node) in self.rotated or deep(form.node) or not form.card and any(map(deep, _chain(form.node))) or (
+            hand is not None and TILTED in self._turned_by(hand, m.item, m.by))
 
     def _write_at_length(self, m) -> None:
         c = self.compiler
@@ -225,8 +236,10 @@ class Stands:
                 where = "it" if node is c.node else f"{_name(node)}, which draws it"
                 leaves = next(h for h in (TILTED, TURNED, LEANED, UNEVEN, DEEP, STRETCHED) if h in w.how & (
                     own if node is c.node else above))
+                by = _called(w.item) if w.item is not None else "a hand that has it" if "_moves_with" in vars(node) else "an updater"
+                where = "it" if by == "a hand that has it" else where
                 raise NotImplementedError(
-                    f"{_called(item)} {does.format(_name(c.node))}, and {'an updater' if w.item is None else _called(w.item)} "
+                    f"{_called(item)} {does.format(_name(c.node))}, and {by} "
                     f"may leave {where} {leaves}, before it or beside it: the change is not made for that. Put it first, in a "
                     "Sequential, or write it with `.animate`")
 

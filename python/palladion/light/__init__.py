@@ -1161,7 +1161,9 @@ def _turn_lamps(core, node, paint: FormPaint, made: dict) -> None:
             by.node.add(own := FormLamp(far=lamp.far))
             (own.translation, farther), own.gain, own.fill_color = turns(place, lamp.far), lamp.read("gain"), lamp.fill_color
             if not lamp.far:
-                own.reach = lamp.read("reach") * unit * farther
+                reach = lamp.read("reach")
+                own.reach = reach * unit * farther
+                own.gain = own.gain * X.where((reach > 0) & (unit <= 0), 0.0, 1.0)  # grown from nothing it reaches nowhere, and a reach of 0 is everywhere
             bring(core.root, by.node, own)
             made[key] = own
         light.lamp = made[key]
@@ -1184,14 +1186,18 @@ def _lamp_in(lamp: FormLamp, node, made: dict) -> tuple[tuple, object]:
     """Where a lamp is in a node's space, or its direction there, turned and as long as it was; and what a length of the lamp's own space is in that. It is what
     the engine finds for a lamp and what it shines on (`SceneEvaluator::lamp_in`), whatever they lie under and if they are in layers of the scene that stand apart."""
     if (key := ("beside", id(lamp))) not in made:
-        # A lamp has no place that can be read, so one stands beside it; and where nothing of its own is, and before that by a unit.
-        made[key] = at, zero, one = Group(), Group(), Group()
-        lamp.parent.add(at, zero, one)
-        at.translation, one.translation = tuple(lamp.read("translation", k) for k in range(3)), (0.0, 0.0, 1.0)
-    at, zero, one = made[key]
-    unit = one.read_place(2, node) - zero.read_place(2, node)
-    there = tuple(at.read_place(k, node) for k in range(3))
-    return (tuple((v - zero.read_place(k, node)) / unit for k, v in enumerate(there)) if lamp.far else there), unit
+        # A lamp has no place that can be read, so one stands beside it; and where nothing of its own is, and a unit from there to both sides.
+        made[key] = at, zero, right, up = Group(), Group(), Group(), Group()
+        lamp.parent.add(*made[key])
+        at.translation, right.translation, up.translation = tuple(lamp.read("translation", k) for k in range(3)), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)
+    at, zero, right, up = ([p.read_place(k, node) for k in range(3)] for p in made[key])
+    # As large as the unit's square is of the node's, whichever way the two are turned; a node that is stretched is so in what it reads across.
+    a, b, c, d = (node.read_world(i) for i in (0, 1, 4, 5))
+    size = X.sqrt(abs(a * d - b * c))
+    (ux, uy, uz), (vx, vy, vz) = (((a * x + c * y) / size, (b * x + d * y) / size, z) for x, y, z in ([v - o for v, o in zip(to, zero)] for to in (right, up)))
+    square = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+    unit = X.sqrt(X.sqrt(sum(v * v for v in square)))
+    return (tuple((v - o) / unit for v, o in zip(at, zero)) if lamp.far else tuple(at)), unit
 
 
 def _share(nodes: list) -> None:
