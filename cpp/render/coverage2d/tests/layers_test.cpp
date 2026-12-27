@@ -224,16 +224,16 @@ TEST(Layers, WhatNoLayerHoldsIsDrawnAsItIs) {
 // Laid about the runs of the other draws they show as one draw after another does, but for the rounding to halves between,
 // whether draws lie on them, add light, or multiply what is below.
 TEST(Layers, OnesAboutTheRunsOfOtherDrawsShowAsInTheirPlaces) {
-  size_t laid = 0, between = 0, about = 0, groups = 0;
+  size_t laid = 0, between = 0, about = 0, groups = 0, shades = 0;
   for (const auto& scene : KeptScenes::all()) {
     const auto cells = std::make_shared<LayerCells>();
     const auto layers = frame_layers(*scene.frame, scene.width, scene.height, testing::scene_images, cells);
     ASSERT_TRUE(layers) << scene.name;
-    if (const auto& s = layers->steps.at(0).stack) laid += s->paints.size(), about += !s->pieces.empty(), between += s->pieces.size() > 1, groups += s->groups;
+    if (const auto& s = layers->steps.at(0).stack) laid += s->paints.size(), about += !s->pieces.empty(), between += s->pieces.size() > 1, groups += s->groups, shades += s->shades;
     const Overlay a = draw(scene.frame, scene.width, scene.height, cells).overlay, b = draw(scene.frame, scene.width, scene.height, cells, false).overlay;
     // Where more than six fragments meet in a pixel some are taken together, by their colours, which differ here.
     const Off off = apart(a, b);
-    if (scene.name == "kept, about others 4") continue;  // light past white, which is cut off later here
+    if (scene.name == "kept, about others 4" || scene.name == "kept, in shade 6") continue;  // light past white, which is cut off later here
     EXPECT_LT(off.rms, .1) << scene.name;
     EXPECT_LT(off.most, layers->steps[0].runs ? 6 : .2) << scene.name;
   }
@@ -241,6 +241,35 @@ TEST(Layers, OnesAboutTheRunsOfOtherDrawsShowAsInTheirPlaces) {
   EXPECT_GT(about, 5u);
   EXPECT_GT(between, 5u);
   EXPECT_GT(groups, 5u);
+  EXPECT_EQ(shades, 14u);
+}
+
+// On a colour a run that multiplies is drawn once, over white, and one that screens once, over black; what is more mixed is
+// drawn over both. And on nothing they take the layers below among their draws.
+TEST(Layers, ShadesAreLaidOnTheLayersBelow) {
+  using enum schema::BlendMode;
+  KeptScenes make(14);
+  const auto ground = KeptScenes::layer(make.content(200, 2, true, false), KeptScenes::even(1, 0, false, 3, 0), 1, 1);
+  const auto cut = [&](std::initializer_list<schema::BlendMode> blends, std::optional<scene::Vec3> base = scene::Vec3{1, 1, 1}) {
+    std::vector<scene::Draw2> all{ground};
+    for (const schema::BlendMode b : blends) {
+      scene::Draw2 d;
+      d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 4}, {{-9, -9}, {9, -9}, {0, 9}}));
+      d.color = {.2f, .4f, .6f, 1}, d.opacity = 1, d.transform = {1, 0, 0, 1, 5, 5}, d.blend = b;
+      all.push_back(d);
+    }
+    const auto layers = frame_layers(*KeptScenes::frame(std::move(all), 160, 96, {}, base), 160, 96, testing::scene_images, std::make_shared<LayerCells>());
+    return std::pair(layers->steps.at(0).runs, layers->steps[0].stack ? layers->steps[0].stack->pieces.size() : 0);
+  };
+  const std::pair<uint32_t, size_t> once{1, 1}, twice{2, 2}, both{2, 1}, none{1, 0};
+  EXPECT_EQ(cut({Multiply, Multiply}), once);
+  EXPECT_EQ(cut({Screen}), once);
+  EXPECT_EQ(cut({Normal, Multiply}), twice);
+  EXPECT_EQ(cut({Multiply, Plus}), twice);
+  EXPECT_EQ(cut({Exclusion}), both);
+  EXPECT_EQ(cut({Multiply, Normal, Multiply}), both);
+  EXPECT_EQ(cut({Darken}), none);
+  EXPECT_EQ(cut({Multiply}, std::nullopt), none);
 }
 
 // A run's name is of its own draws: not of the layers about it, nor, where none of its draws is in the camera's view, of

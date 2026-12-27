@@ -23,7 +23,8 @@ struct Stack {
     uint base;           // 1 + the row that the first of them lies on; 0: on nothing
     uint pieces;         // the word of `paints` from which on the pieces between the layers are, four words each: how many of
                          // the layers lie under it; its kind, whether a mask's light counts << 2, a group's first piece << 8;
-                         // a run's place, or the clip's and the mask's << 16, one more each, or 0; the group's fade
+                         // a run's place, or the clip's and the mask's << 16, or a shade's over black and over white << 16,
+                         // one more each, or 0; the group's fade
     uint count_of;       // and how many
 };
 [[vk::push_constant]] ConstantBuffer<Stack> g;
@@ -76,20 +77,21 @@ struct Shown {
 };
 // The layers' own light, laid so far from the front, and what a group lets through.
 struct Level {
-    float3 color;
-    float left, open;  // of what is below all so far; of the layers alone
+    float3 color, left;  // `left`: of what is below all so far, by channel, which differ under shades alone
+    float open;        // of the layers alone
     float4 points;     // what the runs let through there
     float seen;        // of a group: how much of it shows, and there
     float4 let_;
     __init(float seen_, float4 there) {
-        color = float3(0.0f), left = 1.0f, open = 1.0f, points = float4(1.0f), seen = seen_, let_ = there;
+        color = float3(0.0f), left = float3(1.0f), open = 1.0f, points = float4(1.0f), seen = seen_, let_ = there;
     }
-    [mutating] void close() { if (left == 0.0f && all(points == 0.0f)) open = 0.0f; }
+    [mutating] void close() { if (all(left == 0.0f) && all(points == 0.0f)) open = 0.0f; }
 };
 
 // SIDE: how many of a layer's tiles lie under one of the frame along an axis at most: a pixel is up to 2.83 cells, the
 // sixteen's middles 43 apart, and 60 along an axis that lies askew. RUNS: the step has any. GROUPS: it has groups that are laid.
-void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool, let GROUPS : bool>(uint3 group, uint lane) {
+// SHADES: runs or layers that take a factor by channel of what is below.
+void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool, let GROUPS : bool, let SHADES : bool>(uint3 group, uint lane) {
     static const uint each = SIDE * SIDE, most = min(kLanes / each, 16u);
     const uint slot = group.y * g.columns + group.x;
     if (slot >= g.count) return;
@@ -108,6 +110,22 @@ void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool, let GROUPS : 
             const uint4 piece = pieceOf(next - 1u);
             if (piece.x != end) break;
             --next;
+            if (SHADES && (piece.y & 3u) == 3u) {
+                float3 black = float3(0.0f), white = float3(1.0f);
+                if ((piece.z & 0xFFFFu) != 0u) {
+                    const Shown run = Shown((piece.z & 0xFFFFu) - 1u, tile, lane);
+                    stored = stored || run.pixels, black = halves(run.y5.xy).xyz;
+                }
+                if ((piece.z >> 16) != 0u) {
+                    const Shown run = Shown((piece.z >> 16) - 1u, tile, lane);
+                    stored = stored || run.pixels, white = halves(run.y5.xy).xyz;
+                }
+                if (l.open > 0.0f) {
+                    l.color += l.left * black;
+                    l.left *= white - black;
+                }
+                continue;
+            }
             if (!GROUPS || (piece.y & 3u) == 0u) {
                 const Shown run = Shown(piece.z, tile, lane);
                 stored = stored || run.pixels;
@@ -183,7 +201,7 @@ void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool, let GROUPS : 
             if (all(at <= to)) {
                 found = look(place, at);
                 if (any(found != 0u)) InterlockedOr(sLive, 1u << k);
-                if ((found.x & LAYER_OPAQUE) == 0u || asfloat(row.color.w) != 1.0f) InterlockedOr(sOpen, 1u << k);
+                if ((found.x & LAYER_OPAQUE) == 0u || asfloat(row.color.w) != 1.0f || (SHADES && PAINT_BLEND(row.what()) != BLEND_NORMAL)) InterlockedOr(sOpen, 1u << k);
             }
             sTiles[lane] = found;
         }
@@ -202,7 +220,16 @@ void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool, let GROUPS : 
             if (all(found == 0u)) continue;
             uint* w = (uint*)(uint64_t(found.x & ~15u) | (uint64_t(found.y) << 32));
             const float4 v = layerPainted(row, layerIn<TURNS>(place, found.x & 15u, w, p - float2(LAYER_TILE * at)));
+            const uint mode = SHADES ? PAINT_BLEND(row.what()) : BLEND_NORMAL;
+            if (mode == BLEND_MULTIPLY) {
+                l.left *= 1.0f - v.w + v.xyz;
+                continue;
+            }
             l.color += l.left * v.xyz;
+            if (mode == BLEND_SCREEN) {
+                l.left *= 1.0f - v.xyz;
+                continue;
+            }
             l.left *= 1.0f - v.w;
             l.open *= 1.0f - v.w;
         }
@@ -217,23 +244,25 @@ void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool, let GROUPS : 
         GroupMemoryBarrierWithGroupSync();  // the next round's words are over these
     }
     if (!opaque && g.base != 0u) {
-        if (l.open > 0.0f) l.color += l.left * (float3(rowOf(g.base - 1u).color.xyz) * asfloat(0x33800000u)), l.left = l.open = 0.0f;
+        if (l.open > 0.0f) l.color += l.left * (float3(rowOf(g.base - 1u).color.xyz) * asfloat(0x33800000u)), l.left = float3(0.0f), l.open = 0.0f;
         opaque = true;
     }
-    const uint4 y5 = packUnits(float4(clamp(l.color, float3(0.0f), float3(1.0f)), 1.0f - l.left), l.points * l.open);
+    const uint4 y5 = packUnits(float4(clamp(l.color, float3(0.0f), float3(1.0f)), 1.0f - l.left.x), l.points * l.open);
     if (lane == 0u) g.records[tile] = stored ? uint4(opaque ? OVERLAY_OPAQUE : OVERLAY_STORED, first, 0u, 0u) : y5;
     if (!stored || any(own_ != pixel)) return;
     if (opaque) ((uint2*)(g.pixels + first))[lane] = y5.xy;
     else g.pixels[first + lane] = y5;
 }
 
-#define STACK(NAME, SIDE, TURNS, RUNS, GROUPS)      \
+#define STACK(NAME, SIDE, TURNS, RUNS, GROUPS, SHADES) \
     [shader("compute")] [numthreads(256, 1, 1)] \
-    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { stackTile<SIDE, TURNS, RUNS, GROUPS>(group, lane); }
+    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { stackTile<SIDE, TURNS, RUNS, GROUPS, SHADES>(group, lane); }
 
-STACK(stack, 4u, false, false, false)
-STACK(stackTurned, 5u, true, false, false)
-STACK(stackRuns, 4u, false, true, false)
-STACK(stackRunsTurned, 5u, true, true, false)
-STACK(stackGroups, 4u, false, true, true)
-STACK(stackGroupsTurned, 5u, true, true, true)
+STACK(stack, 4u, false, false, false, false)
+STACK(stackTurned, 5u, true, false, false, false)
+STACK(stackRuns, 4u, false, true, false, false)
+STACK(stackRunsTurned, 5u, true, true, false, false)
+STACK(stackGroups, 4u, false, true, true, false)
+STACK(stackGroupsTurned, 5u, true, true, true, false)
+STACK(stackShades, 4u, false, true, true, true)
+STACK(stackShadesTurned, 5u, true, true, true, true)
