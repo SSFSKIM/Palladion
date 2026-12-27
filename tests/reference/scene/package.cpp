@@ -1,4 +1,5 @@
 #include "package.h"
+#include "clips.h"
 #include "formulas.h"
 #include "moving.h"
 #include "shaders.h"
@@ -393,7 +394,7 @@ std::shared_ptr<Shape> shape_of(const schema::MeshData& mesh) {
 }
 
 template <class Kept>
-SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint& paint, Kept&& kept, const eval::SceneEvaluator& evaluator) {
+SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint& paint, Kept&& kept, const eval::SceneEvaluator& evaluator, const schema::ScenePackage& package, const Clips* clips) {
   if (paint.kind != eval::EvaluatedPaint::Kind::Image) throw Refused("an image pressed to a line on a surface");
   SurfaceImage out{.place = paint.place, .set = map.uv_set(), .nearest = paint.pixelated, .alpha = map.alpha(), .strength = map.strength()};
   using Kind = SurfaceImage::Kind;
@@ -417,6 +418,12 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
   };
   out.wrap_u = wrap(paint.wrap_u), out.wrap_v = wrap(paint.wrap_v);
   std::shared_ptr<const Image>& image = kept(paint.image);
+  if (!image && paint.footage != 0xFFFFFFFFu) {
+    if (package.composition()->nodes()->Get(paint.footage)->kind_as_Footage()->view()) throw Refused("a view of a scene on a surface");
+    if (!clips) throw Refused("footage on a surface");
+    const auto shown = clips->picture(package, paint.footage, paint.image);
+    image = std::make_shared<const Image>(Image{std::uint32_t(shown->width), std::uint32_t(shown->height), shown->rgba});
+  }
   if (!image) {
     const auto bytes = evaluator.resource(paint.image);
     if (!bytes) throw std::runtime_error("an image the package does not hold");
@@ -894,7 +901,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     case schema::Look::Soft: world.look = "soft"; break;
     default: throw std::runtime_error("a look this renderer does not know");
   }
-  if (scene.generated() && scene.generated()->size()) out.undrawn["generated-video"].push_back("the composition's generated clips");
 
   std::vector<std::pair<std::uint32_t, std::size_t>> formulas;  // the node, and which body
   std::vector<std::size_t> deep;                                // bodies on whose faces it is asked how deep they lie
@@ -1205,7 +1211,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         body.sheen = vec(m[PropertyId::Sheen]), body.sheen_roughness = m[PropertyId::SheenRoughness][0];
         body.strand = surface.strand(), body.scale_tilt = surface.scale_tilt();
         for (std::uint32_t k = 0; surface.maps() && k < surface.maps()->size(); ++k)
-          body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));
+          body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator, *package.package(), choices.clips));
         body.rest = at_rest(surface, m);
         bool asks_depth = false;
         std::uint32_t reads = 0;

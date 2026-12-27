@@ -397,6 +397,7 @@ int run(int argc, char** argv) {
   const scene::ShaderPaints paints(ask.threads);
   const reference::Views views(package);
   const scene::Clips clips(choices.blobs);
+  choices.clips = &clips;
   // A view with 3D in it is drawn by this program itself, called for it alone, in the pixels in which it shows.
   std::vector<std::string> as_asked;
   for (int i = 0; i < argc; ++i) {

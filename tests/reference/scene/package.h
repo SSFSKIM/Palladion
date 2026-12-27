@@ -48,7 +48,11 @@ struct Reading {
 /// Has the surfaces of `around` seen from both sides, but for copies.
 void seen_within(World& world, const std::set<std::uint32_t>& around);
 
+class Clips;
+
 struct Choices {
+  /// Where the pictures of footage on surfaces come from; without it they are refused.
+  const Clips* clips = nullptr;
   std::optional<double> fill_reach;  // metres; without it the package's, or 1.2
   bool fill_whole = false;  // Fill::whole
   Fill::Rule fill_rule = Fill::Rule::Second;
