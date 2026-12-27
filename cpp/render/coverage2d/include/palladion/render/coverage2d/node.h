@@ -104,6 +104,10 @@ struct Options {
   // Test-only: in place of the row's; 0: whatever they can prove. A Front
   // alone has no other to leave a step to.
   std::optional<uint64_t> front_from;
+  // Test-only: the front passes draw steps on apple_tile too, where the records member has them all.
+  bool steps_everywhere = false;
+  // Test-only: in how many dispatches each of their lists is drawn, on any class (front_cost.h).
+  std::optional<uint32_t> front_parts;
   uint32_t front_fault = 0;  // test-only: P6's bounded faults (coverage2d_fine_common.slang)
   std::vector<CostRow> costs;  // test-only: in place of cost_rows(), and of every front pass's price
 

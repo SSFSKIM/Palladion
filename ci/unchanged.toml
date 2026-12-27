@@ -1,0 +1,13 @@
+# The programs whose tests a gate job may leave out on a machine where they passed within 14 days, when nothing they
+# read has changed since: their sources and headers, the commands that make them, the compiler, the system
+# (tools/lib/unchanged.py, which says what counts and when it runs everything instead). Read by ctest name through
+# tools/lib/shard.py. The hosted checks run every test on every landing, on Linux, in both builds.
+#
+# A program belongs here only if its tests open no file and ask no other process: what those read, the build graph does
+# not know. Give the reason. A program that starts to read something comes out in the same change.
+[programs]
+# Pictures made at random from seeds in the source, drawn by exact area and point by point. It links nothing of the
+# engine. 60 of the mini's 156 test-minutes of `unit`, 37 of 179 of `unit-sanitize` (the 51st).
+pld_reference_paint_test = "random pictures against themselves"
+# Not pld_reference_scene_test: it reads the looks' film and the shaders' interface, and has slangc make code of a scene's shaders.
+pld_reference_paint_layer_test = "layers built in its source"

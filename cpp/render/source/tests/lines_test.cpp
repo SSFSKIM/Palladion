@@ -90,6 +90,7 @@ struct Panel {
   double alpha = 1;
   D3 goes{};  // over the shutter
   bool lit = false;  // it shows light of its own, as much as `colour` says, and no other
+  bool card = false;  // a drawing that lies in the scene and faces the eye: `u` goes along x and `v` along y
 };
 struct Shot {
   std::vector<Strand> strands;
@@ -120,6 +121,15 @@ struct Drawing : eval::test::Rows {
     base(cam, P::VerticalFov, constant({kFov}));
     if (s.lens != D2{}) base(cam, P::LensShift, constant({8 * s.lens[0] / s.shape.height, -8 * s.lens[1] / s.shape.height}));
     for (const Panel& p : s.panels) {
+      if (p.card) {
+        const U on = group(0, S::Embedding::PlanarInWorld), n = path(on, eval::test::unit_square());
+        const D3 middle = p.at + .5 * (p.u + p.v);
+        base(n, P::FillColor, constant({srgb(p.colour[0]), srgb(p.colour[1]), srgb(p.colour[2])})), base(n, P::StrokeOpacity, constant({0}));
+        base(n, P::Scale, constant({p.u[0] / 2, p.v[1] / 2, 1})), base(n, P::FillOpacity, constant({p.alpha}));
+        if (p.goes == D3{}) base(on, P::Translation, constant({middle[0], middle[1], middle[2]}));
+        else tween(on, P::Translation, frames(1), constant({middle[0], middle[1], middle[2]}), constant({middle[0] + p.goes[0], middle[1] + p.goes[1], middle[2] + p.goes[2]}));
+        continue;
+      }
       const U n = mesh(0);
       const D3 b = p.at + p.u, c = b + p.v, d = p.at + p.v;
       resources.back() = eval::test::mesh_data({p.at[0], p.at[1], p.at[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]}, {0, 1, 2, 0, 2, 3});
@@ -621,6 +631,7 @@ class LinesOnTheGpu : public ::testing::Test {
     const auto workers = std::make_shared<SceneWorkers>(scene);
     Parts parts;
     parts.rays = device->facts().rays.enabled, parts.two_views = views, parts.lit = parts.lit || views;
+    if (std::ranges::any_of(s.panels, &Panel::card)) parts.overlay = "coverage2d";  // who reads cards as pictures
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
     if (workers->brought.finish) registry = add_finish(*registry);
@@ -894,6 +905,51 @@ TEST_F(LinesOnTheGpu, BeforeWhatIsLit) {
     }
     EXPECT_LT(against(s, steps == 1 ? "lit" : "lit-motion").mean, 6);
   }
+}
+
+/// Drawings on cards: a closed one among them, and half open ones before most and behind most of them.
+Shot among_cards(bool light, U steps) {
+  Shot s = crossing(light, steps);
+  s.panels.clear();
+  const auto put = [&](double x0, double y0, double x1, double y1, double z, D3 c, double alpha, D3 goes) {
+    const D3 a = seen_at(s.shape, x0, y1, z), b = seen_at(s.shape, x1, y1, z), d = seen_at(s.shape, x0, y0, z);
+    s.panels.push_back({.at = a, .u = b - a, .v = d - a, .colour = c, .alpha = alpha, .goes = steps > 1 ? goes : D3{}, .card = true});
+  };
+  put(12.3, 10.2, 62.4, 52.7, 8.6, {.35, .12, .08}, 1, {.5, 0, 0});
+  put(48.2, 34.4, 112.3, 80.6, 7.6, {.1, .35, .5}, .55, {0, .35, 0});
+  put(96.6, 8.1, 151.2, 48.3, 9.4, {.3, .5, .2}, .7, {-.3, .2, 0});
+  if (light) {  // a scene that is lit: a solid behind them all, and one among them, which send light of their own
+    const auto lamp = [&](double x0, double y0, double x1, double y1, double z, D3 c) {
+      const D3 a = seen_at(s.shape, x0, y1, z), b = seen_at(s.shape, x1, y1, z), d = seen_at(s.shape, x0, y0, z);
+      s.panels.push_back({.at = a, .u = b - a, .v = d - a, .colour = c, .goes = steps > 1 ? D3{.2, .1, 0} : D3{}, .lit = true});
+    };
+    lamp(30.4, 44.3, 140.6, 84.2, 10.8, {1.2, .9, .5}), lamp(118.3, 30.6, 148.1, 72.2, 8.5, {.4, .9, 1.4});
+    for (U k = 0; k < s.strands.size(); ++k)
+      if (k % 3 == 1) s.strands[k].light = false, s.strands[k].colour = {.9, .85, .7};
+  }
+  return s;
+}
+TEST_F(LinesOnTheGpu, AmongCards) {
+  for (const bool light : {false, true})
+    for (const U steps : {1u, 8u}) {
+      const Off o = against(among_cards(light, steps), std::string(light ? "light-" : "") + (steps > 1 ? "cards-motion" : "cards"));
+      EXPECT_LT(o.mean, 6);
+      EXPECT_NEAR(o.light, 0, .05);
+    }
+}
+/// The light of lines goes round the lens as it comes through the cards before them: two views and eight say the same.
+TEST_F(LinesOnTheGpu, AmongCardsWithAGlow) {
+  Shot s = among_cards(true, 8);
+  s.bloom = .3;
+  std::vector<std::uint8_t> two, eight;
+  ASSERT_NO_FATAL_FAILURE(draw(s, two, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(s, eight));
+  double sum = 0, light = 0, off = 0;
+  ASSERT_EQ(two.size(), eight.size());
+  for (std::size_t i = 0; i < two.size(); ++i) sum += std::fabs(double(two[i]) - eight[i]), light += linear(eight[i] / 255.), off += linear(two[i] / 255.) - linear(eight[i] / 255.);
+  std::printf("light-cards-motion with a glow: two views and eight differ by %.2f of 255, and by %+.3f of the light\n", sum / double(two.size()), off / light);
+  EXPECT_LT(sum / double(two.size()), 3);
+  EXPECT_NEAR(off / light, 0, .03);
 }
 
 TEST_F(LinesOnTheGpu, PartsOfThemAndTheirRows) {
