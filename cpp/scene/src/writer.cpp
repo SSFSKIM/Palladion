@@ -1398,6 +1398,16 @@ void Writer::blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, c
   paint_with(d, it->paint, place, tint, fade, g.inverse);
 }
 
+void Writer::filled(Draw2&& d, const EvaluatedNode& n, std::vector<Draw2>& out) const {
+  if (d.blend == S::BlendMode::Atop && d.picture && d.geometry.kind == GeometryRef::Kind::Whole) {
+    KeptPicture* const kept = kept_picture(*n.paints->fill);
+    std::optional<bool> once;
+    const auto resource = [&](const ir::Hash& h) { return o_.evaluator->resource(h).value_or(std::span<const std::uint8_t>{}); };
+    if (as_draws(d, resource, kept ? kept->apart : once, out)) return;
+  }
+  out.push_back(std::move(d));
+}
+
 void Writer::describe_view(Shown& s) const {
   auto frame = ctx_.view ? ctx_.view(s.node, s.frame) : nullptr;
   if (!frame) return;
@@ -1465,6 +1475,7 @@ std::shared_ptr<const PictureContent> Writer::content_of(const eval::EvaluatedPa
   if (kept->content && kept->content->hash == made->hash && kept->content->loose == made->loose)
     return kept->content;  // a step ran and changed nothing
   kept->blurred.clear();
+  kept->apart.reset();
   kept->content = made;
   return made;
 }
@@ -1657,7 +1668,8 @@ void Writer::content_draws(std::uint32_t i, const Content& in, const Passed& fro
     d.fill_rule = stroke ? S::FillRule::NonZero : p.drawn(n).fill_rule;
     d.stroke = stroke;
     d.opacity = clip ? 1.0f : f32(clamp01(from.opacity));
-    out.push_back(std::move(d));
+    if (in.copies) out.push_back(std::move(d));  // whose places and widths are said by the shape
+    else filled(std::move(d), n, out);
   };
   if (fills) add(P::FillColor, clip ? 1.0f : f32(clamp01(fill_alpha)), std::nullopt);
   if (strokes) add(P::StrokeColor, f32(clamp01(stroke_alpha)), stroke_of(f32(width), p.drawn(n)));
@@ -2185,7 +2197,7 @@ void Writer::drawn_by(const R& r, std::int64_t time, std::vector<Draw2>& out, co
   };
   if (auto d = fills ? make(P::FillColor, fill) : std::nullopt) {
     d->fill_rule = prep(i).drawn(n).fill_rule;
-    out.push_back(std::move(*d));
+    filled(std::move(*d), n, out);
   }
   if (auto made = strokes ? make(P::StrokeColor, stroke) : std::nullopt) {
     Draw2& d = *made;

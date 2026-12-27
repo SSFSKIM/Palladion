@@ -140,6 +140,55 @@ TEST(PackageGroups, WhatLiesAtopAShapeAddsNoEdge) {
   EXPECT_EQ(edges, 1);
 }
 
+// A thing's own shape in white over it, laid Atop as a picture without a blur of it, as P.Glow(white=...) does: what covers a
+// part of a pixel is as white as what covers all of one, at the edge of a line, of a square, and of several beside one another
+// whose boxes meet.
+TEST(PackageGroups, APictureOfAThingLaidAtopItAddsNoEdge) {
+  using V = S::PathVerb;
+  Art s;
+  const auto whitened = [&](std::uint32_t alone, double white, std::uint32_t source) {
+    s.node(alone).isolate = true;
+    const auto over = s.whole_picture(alone, s.soft_picture(source, {0, 0}, true), white);
+    s.base(over, P::FillColor, constant({1, 1, 1}));
+    s.base(over, P::StrokeOpacity, constant({0}));  // one draw, that has the mode itself
+    s.node(over).blend = S::BlendMode::Atop;
+  };
+  const auto line = [&](std::uint32_t parent, std::vector<double> points, double width) {
+    std::vector<V> verbs(points.size() / 2, V::LineTo);
+    verbs[0] = V::MoveTo;
+    const auto n = s.path(parent, eval::test::path_data(verbs, points));
+    s.base(n, P::FillOpacity, constant({0}));
+    s.base(n, P::StrokeOpacity, constant({1}));
+    s.base(n, P::StrokeColor, constant({1, 0, 0}));
+    s.base(n, P::StrokeWidth, constant({width}));
+    return n;
+  };
+  const auto first = s.group_at(0, -5);
+  whitened(first, .6, line(first, {-1, -2, 1, 2.3}, .05));
+  const auto second = s.group_at(0, -2);
+  s.base(second, P::Angle, constant({.3}));
+  whitened(second, .6, s.square(second, {1, 0, 0}, 0, 1, .7));
+  const auto third = s.group_at(0, 2), several = s.group(third);
+  for (const double x : {-.8, 0., .8}) line(several, {x - .5, -2, x + .5, 2}, .1);
+  whitened(third, .6, several);
+  const auto fourth = s.group_at(0, 5), crossed = s.group(fourth);
+  for (const double x : {-.5, .5}) line(crossed, {x, -2, -x, 2}, .1);
+  whitened(fourth, 1, crossed);
+  const auto frames = drawn(s);
+  ASSERT_EQ(frames.size(), 1u);
+  std::array<int, 4> edges{}, inside{};
+  for (double y = -3.9; y < 3.9; y += 1 / 22.5)
+    for (double x = -7; x < 7; x += 1 / 22.5) {
+      const Color c = frames[0].at(x, y);
+      const std::size_t of = x < -3.6 ? 0 : x < -.2 ? 1 : x < 4 ? 2 : 3;
+      EXPECT_NEAR(c[0], c[3], .004) << x << ", " << y;
+      ASSERT_NEAR(c[1], c[3] * (of == 3 ? 1 : .6), .004) << x << ", " << y;
+      edges[of] += c[3] > .1 && c[3] < .9, inside[of] += c[3] > .99;
+    }
+  for (std::size_t k = 0; k < 4; ++k) EXPECT_GT(edges[k], 40) << k;
+  for (std::size_t k = 1; k < 4; ++k) EXPECT_GT(inside[k], 40) << k;
+}
+
 // A lamp goes from one place to another in ten frames: one border, that moves, as sharp all the way.
 TEST(PackagePaints, ALightTravelsBetweenThePlacesOfALamp) {
   Art s;

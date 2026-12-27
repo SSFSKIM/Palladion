@@ -1,7 +1,9 @@
 // Blurred pictures (description.h SoftPicture) in their normal form: contents that show the same are one picture.
 #pragma once
+#include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "palladion/scene/description.h"
@@ -31,6 +33,14 @@ std::shared_ptr<const SoftPicture> with_blur(SoftPicture picture, std::array<dou
 /// `alpha`. `inverse` needs a tint. `place` takes the content's space to d's geometry. `kept`: PictureUse's.
 void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const std::optional<Vec4>& tint, float alpha = 1,
                 bool inverse = false, float kept = 0);
+
+/// `d`, the whole of a picture without a blur laid Atop, as the draws that the picture is of, put after `out` in d's place and
+/// paint; false, and none, where they would not show the same. As a picture the content's cover counts once in its alpha and
+/// once more in what it lies on, so that at the edge of a thing that it is a picture of it falls short: a white-hot line got a
+/// dark seam. A draw is laid on what it covers of a pixel. They are the picture where each lies apart from the others, or
+/// where nothing fades it. `resource`: a PathData's bytes. `apart`: what is known of the content so far, that first.
+bool as_draws(const Draw2& d, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource, std::optional<bool>& apart,
+              std::vector<Draw2>& out);
 
 /// Whether a kept picture can be read where `to_frame` lays it: a map that slides, mirrors, scales, turns by a right angle,
 /// or turns by any and scales evenly. A draw of any other is drawn on the frame's own pixels.

@@ -1,12 +1,14 @@
 #include "palladion/scene/pictures.h"
 
-#include "palladion/scene/rest.h"
-
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
+#include "palladion/ir/schema.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/rest.h"
 
 namespace palladion::scene {
 namespace {
@@ -253,6 +255,179 @@ void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const s
   }
   d.gradient = nullptr, d.field = nullptr, d.form = nullptr, d.shader = nullptr, d.rest = nullptr;
   d.picture = std::move(u);
+}
+
+namespace {
+/// How far a draw reaches along x at each height: kBands bands of the content's box, each with the hull of what lies in it.
+struct Reach {
+  static constexpr std::size_t kBands = 24;
+  struct Segment {
+    std::array<double, 4> box;                             // of its control points
+    std::optional<std::array<std::array<double, 2>, 2>> line;  // from and to, where it is one
+    /// Its hull along x between two heights, `more` wider all round.
+    std::array<double, 2> across(double from, double to, double more) const {
+      if (!line || box[1] == box[3]) return {box[0] - more, box[2] + more};
+      const auto& [a, b] = *line;
+      const auto at = [&](double y) { return a[0] + (b[0] - a[0]) * std::clamp((y - a[1]) / (b[1] - a[1]), 0., 1.); };
+      const double x = at(from - more), y = at(to + more);
+      return {std::min(x, y) - more, std::max(x, y) + more};
+    }
+  };
+  double low = INFINITY, high = -INFINITY;  // along y
+  double more = 0;                          // half its stroke, its corners included
+  std::vector<Segment> segments{};
+  std::array<std::array<double, 2>, kBands> bands{};
+};
+
+/// The segments of a path under `m` into `out`, whose `more` is there. False where it is no path.
+template <class Points>
+bool segments_of(std::span<const std::uint8_t> verbs, const Points& point, std::size_t count, const Affine2& m, Reach& out) {
+  const auto at = [&](std::size_t i) {
+    const std::array<double, 2> p = point(i);
+    return std::array<double, 2>{m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]};
+  };
+  std::size_t next = 0;
+  std::array<double, 2> start{}, here{};
+  bool begun = false;
+  const auto segment = [&](std::size_t points, const std::array<double, 2>* to) {
+    const std::array<double, 2> from = here;
+    std::array<double, 4> box{here[0], here[1], here[0], here[1]};
+    for (std::size_t k = 0; k < points; ++k) {
+      here = to ? *to : at(next++);
+      box = {std::min(box[0], here[0]), std::min(box[1], here[1]), std::max(box[2], here[0]), std::max(box[3], here[1])};
+    }
+    out.low = std::min(out.low, box[1] - out.more), out.high = std::max(out.high, box[3] + out.more);
+    out.segments.push_back({box, points == 1 ? std::optional(std::array{from, here}) : std::nullopt});
+  };
+  for (const std::uint8_t v : verbs) {
+    const std::size_t points = v == 3 ? 3 : v == 2 ? 2 : v == 4 ? 0 : 1;
+    if (next + points > count) return false;
+    if (v != 0 && !begun) return false;
+    if (v == 0) {
+      if (begun) segment(1, &start);  // a fill closes what is open
+      begun = true, here = start = at(next++);
+    } else if (v == 4) segment(1, &start);
+    else segment(points, nullptr);
+  }
+  if (begun) segment(1, &start);
+  return std::isfinite(out.low) && std::isfinite(out.high);
+}
+
+/// Whether no two draws of a content cover one place, by their paths' control points: it may say no of two that do not.
+bool lie_apart(const PictureContent& c, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource) {
+  constexpr std::size_t kMost = 512;
+  if (c.draws.size() < 2) return true;
+  if (c.draws.size() > kMost) return false;
+  std::vector<Reach> all(c.draws.size());
+  double low = INFINITY, high = -INFINITY;
+  for (std::size_t i = 0; i < all.size(); ++i) {
+    const Draw2& d = c.draws[i];
+    double& more = all[i].more;
+    if (d.edge) return false;
+    if (d.stroke) {  // a miter's corner goes out by its limit, a square end by the diagonal
+      more = .5 * d.stroke->width * (d.stroke->join == schema::LineJoin::Miter ? std::max(1.5, double(d.stroke->miter_limit)) : 1.5);
+    }
+    bool read = false;
+    if (d.geometry.kind == GeometryRef::Kind::Generated) {
+      const Path32& p = *d.geometry.path;
+      more *= std::ranges::fold_left(p.widths, 1.f, [](float a, float b) { return std::max(a, b); });
+      read = segments_of({p.verbs.data(), p.verbs.size()}, [&](std::size_t k) { return std::array<double, 2>{p.points[k][0], p.points[k][1]}; }, p.points.size(), d.transform, all[i]);
+    } else if (d.geometry.kind == GeometryRef::Kind::Resource) {
+      const std::span<const std::uint8_t> bytes = resource(d.geometry.hash);
+      if (bytes.empty()) return false;
+      const auto* p = flatbuffers::GetRoot<schema::PathData>(bytes.data());
+      if (!p->verbs() || !p->points()) return false;
+      if (p->widths() && d.stroke) return false;
+      read = segments_of({reinterpret_cast<const std::uint8_t*>(p->verbs()->data()), p->verbs()->size()}, [&](std::size_t k) { return std::array<double, 2>{double(p->points()->Get(std::uint32_t(2 * k))), double(p->points()->Get(std::uint32_t(2 * k + 1)))}; }, p->points()->size() / 2, d.transform, all[i]);
+    }
+    if (!read) return false;
+    low = std::min(low, all[i].low), high = std::max(high, all[i].high);
+  }
+  if (!(high > low)) return false;
+  const double by = double(Reach::kBands) / (high - low);
+  const auto band = [&](double y) { return std::size_t(std::clamp((y - low) * by, 0., double(Reach::kBands - 1))); };
+  for (Reach& r : all) {
+    r.bands.fill({INFINITY, -INFINITY});
+    for (const Reach::Segment& s : r.segments)
+      for (std::size_t b = band(s.box[1] - r.more); b <= band(s.box[3] + r.more); ++b) {
+        const auto [from, to] = s.across(low + double(b) / by, low + double(b + 1) / by, r.more);
+        r.bands[b] = {std::min(r.bands[b][0], from), std::max(r.bands[b][1], to)};
+      }
+  }
+  for (std::size_t i = 1; i < all.size(); ++i)
+    for (std::size_t j = 0; j < i; ++j) {
+      if (all[i].high < all[j].low || all[j].high < all[i].low) continue;
+      for (std::size_t b = 0; b < Reach::kBands; ++b)
+        if (all[i].bands[b][0] <= all[j].bands[b][1] && all[j].bands[b][0] <= all[i].bands[b][1]) return false;
+    }
+  return true;
+}
+
+/// `list` in one colour, each stop as clear as it is.
+std::shared_ptr<const StopList> in_colour(const StopList& list, const Vec4& c) {
+  std::vector<GradientStop> stops = list.stops;
+  for (GradientStop& s : stops) s.color = {c[0], c[1], c[2], s.color[3]};
+  return make_stop_list(std::move(stops), schema::Interpolation::Encoded, false);
+}
+}  // namespace
+
+bool as_draws(const Draw2& d, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource, std::optional<bool>& apart,
+              std::vector<Draw2>& out) {
+  if (d.blend != schema::BlendMode::Atop || d.geometry.kind != GeometryRef::Kind::Whole || d.place == Place::Own || !d.picture || !d.picture->soft) return false;
+  const PictureUse& u = *d.picture;
+  if (u.inverse || u.kept > 0 || u.soft->sigma != std::array<double, 2>{} || !u.soft->content) return false;
+  const PictureContent& c = *u.soft->content;
+  if (c.draws.empty() || !c.groups.empty()) return false;
+  Affine2d to{};  // from the content's space to what d's place goes to
+  if (d.place == Place::InView) to = d.placement;
+  else std::ranges::copy(d.transform, to.begin());
+  to = composed_affine(to, u.place);
+  // A stroke's width is one number, which grows with its line where the map is even.
+  const double size = std::hypot(to[0], to[1]), other = std::hypot(to[2], to[3]);
+  const bool even = size > 0 && std::isfinite(size) && std::fabs(size - other) <= 1e-6 * size && std::fabs(to[0] * to[2] + to[1] * to[3]) <= 1e-6 * size * other;
+  for (const Draw2& x : c.draws) {
+    if (x.blend != schema::BlendMode::Normal || x.place != Place::Direct || (x.stroke && !even)) return false;
+    if (u.tinted && (x.form || x.shader)) return false;  // whose colours are no list
+  }
+  if (d.color[3] * d.opacity != 1) {
+    if (!apart) apart = lie_apart(c, resource);
+    if (!*apart) return false;
+  }
+  for (const Draw2& x : c.draws) {
+    Draw2& o = out.emplace_back(x);
+    o.entity = d.entity, o.blend = d.blend, o.place = d.place;
+    o.opacity = d.opacity * x.opacity, o.brightness = d.brightness * x.brightness;
+    o.color[3] = d.color[3] * x.color[3];
+    Affine2d own;
+    std::ranges::copy(x.transform, own.begin());
+    own = composed_affine(to, own);
+    o.transform = {};
+    if (d.place == Place::InView) {
+      o.placement = own;
+      if (o.stroke) o.width_in_view = size * double(x.stroke->width), o.stroke->width = 0;
+    } else {
+      for (std::size_t k = 0; k < 6; ++k) o.transform[k] = float(own[k]);
+      if (o.stroke) o.stroke->width = float(size * double(x.stroke->width));
+    }
+    if (!u.tinted) continue;
+    if (o.gradient) {
+      auto g = std::make_shared<Gradient>(*o.gradient);
+      g->stops = in_colour(*g->stops, d.color);
+      o.gradient = std::move(g);
+    } else if (o.field) {
+      FieldUse f = *o.field;
+      f.stops = in_colour(*f.stops, d.color);
+      o.field = make_field(std::move(f));
+    } else {
+      o.color = {d.color[0], d.color[1], d.color[2], o.color[3]};
+    }
+    if (o.edge && o.edge->stops) {  // which multiply the paint
+      EdgeUse e = *o.edge;
+      e.stops = in_colour(*e.stops, {1, 1, 1, 1});
+      o.edge = make_edge(std::move(e));
+    }
+  }
+  return true;
 }
 
 bool reads_kept(const Affine2d& m) {

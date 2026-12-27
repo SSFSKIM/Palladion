@@ -84,6 +84,7 @@ struct KeptPicture {
     SoftPaint paint;
   };
   std::vector<Blurred> blurred;  // of `content`, the oldest dropped past kBlurred
+  std::optional<bool> apart;     // whether its draws lie so (pictures.h as_draws), once it was asked
   static constexpr std::size_t kBlurred = 8;
   /// The narrowed form of each evaluated path in it, by node: a content made again narrows only those that changed.
   struct Narrowed {
@@ -743,6 +744,9 @@ class Writer {
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
                float alpha, const Scene& sc);
+  /// `d`, the fill of a node of values `n`, into `out`: where it is a picture without a blur that its content's draws can stand
+  /// for, those (pictures.h as_draws).
+  void filled(Draw2&& d, const EvaluatedNode& n, std::vector<Draw2>& out) const;
   /// What the picture `g` is of, shows in `sc` (package.fbs SoftPicture, FormCaster), kept by the worker.
   std::shared_ptr<const PictureContent> content_of(const eval::EvaluatedPaint& g, const Scene& sc, KeptPicture* kept);
   KeptPicture* kept_picture(const eval::EvaluatedPaint& g) const;  // null: none is kept
