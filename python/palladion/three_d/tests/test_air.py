@@ -152,16 +152,34 @@ def test_a_cloud_is_a_kind_a_place_and_a_width():
     assert (got["kind"], got["covers"]) == (fb.DensityKind.Cloud, True)
     assert got[fb.PropertyId.Scale] == [16, 16, 16] and got[fb.PropertyId.Translation] == [1, 2, 4] and (got[fb.PropertyId.Strength], got[fb.PropertyId.Age]) == ([.5], [.75])
     storm, heap = got["cloud"], fair["cloud"]
-    assert (storm["base"], storm["thick"], storm["wind"], storm["detail"], storm["box"]) == (True, 1400, pytest.approx(math.pi / 2), .5, None)
+    assert (storm["base"], storm["thick"], storm["wind"], storm["detail"], storm["box"]) == (True, 1000, pytest.approx(math.pi / 2), .5, None)
     assert set(CloudLook.COLUMNS) - set(storm["columns"]) == {"came"} and "streaks" not in heap["columns"], "a column that says nothing is left out"
-    assert (heap["thick"], heap["heads"], heap["edge"], heap["detail"]) == (400, .16, pytest.approx(.0112), 1) and fair[fb.PropertyId.Scale] == [6, 6, 6]
+    assert (heap["thick"], heap["heads"], heap["edge"], heap["detail"]) == (280, .15, pytest.approx(.009), 1) and fair[fb.PropertyId.Scale] == [6, 6, 6]
     box = P.Cloud(at=(0, 0, 2), width=4, height=2)
     assert tuple(box.get_center()) == pytest.approx((0, 0, 3)) and box.width == pytest.approx(4)
     (grows,) = packed(tower := P.Cloud("congestus", age=0), play=(tower.animate.set(age=1.5),))
-    assert grows["cloud"]["thick"] == 1000
+    assert grows["cloud"]["thick"] == 600
     same, other = P.Cloud("towering").node, P.Cloud("towering", seed=2).node
     assert same.cloud == tower.node.cloud and (same.table.columns[0].values == tower.node.table.columns[0].values).all()
     assert other.cloud.seed != same.cloud.seed
+
+
+def test_a_sky_of_clouds_hides_as_much_as_it_says_and_leaves_blue_between():
+    for cover in (.08, .3):
+        for seed in (1, 5):
+            sky = P.Clouds(cover, at=(500, 0, 900), width=1200, seed=seed)
+            at, wide = np.array([c.node.translation for c in sky]), np.array([c.node.scale[0] for c in sky])
+            assert wide[0] == 1200 == wide.max() and np.median(wide) < 600, "few are large"
+            assert (at[:, 2] == 900).all() and np.hypot(at[:, 0] - 500, at[:, 1]).max() <= 7 * 1200 + 1e-6
+            g = np.stack(np.meshgrid(*[np.linspace(-1, 1, 160)] * 2), -1).reshape(-1, 2)
+            g = g[np.hypot(*g.T) < 1] * 8400 + (500, 0)
+            hidden = (np.hypot(*(g[:, None] - at[None, :, :2]).transpose(2, 0, 1)) < .387 * wide).any(1).mean()  # a heap hides about .47 of its square
+            assert hidden == pytest.approx(cover, rel=.3), (cover, seed)
+    made = [c.node.table for c in P.Clouds(.3)]
+    assert len({t.columns[0].values.tobytes() for t in made}) <= 20 < len(made), "so many shapes, each used again"
+    assert [c.node.translation for c in P.Clouds(seed=3)] != [c.node.translation for c in P.Clouds(seed=4)]
+    with pytest.raises(DiagnosticError, match="share of the sky"):
+        P.Clouds(cover=2)
 
 
 def test_a_cloud_alone_is_lit_and_finished_as_a_solid_is():
