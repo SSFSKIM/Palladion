@@ -435,6 +435,7 @@ P.run(scene)
 - **What is painted in perspective already stays as it is painted**: say how far away its edges are, and it moves rightly with the camera: `houses.at_distance(left=6, right=60)` is a wall, `road.at_distance(bottom=3, top=80)` a road, `water.at_distance(below=2)` a level floor whose horizon is the camera's, `shadow.at_distance(on=water)` lies on it, and `girl.stand_on(water)` stands where she is painted. Say these before the camera first moves.
 - **A card turns in the world**: `door.at_distance(12)`, then `door.animate.rotate(-80*P.DEGREES, axis=P.UP, about_edge=P.LEFT)` opens it towards us. Without a distance the same words squash the drawing, as they always did.
 - **`floor.point_at((3, 12))`** is where a place of a plan is seen, for a label, an arrow or `camera.focus`.
+- **Light goes by where things stand here**: a lamp between two people, and their shadows over the floor and up the wall, are said [below](#light-among-things-that-stand-in-the-world).
 - A floor, a wall or a turned card takes every paint but a shader's: a picture, a gradient, a soft edge, a shadow, a glow. `P.ImageMobject("paving.png", height=30).lay_flat(below=1.6)` is a painted floor; it needs about as many pixels as it is wide on the screen where it is nearest.
 
 ## A shot of a few seconds
@@ -1212,7 +1213,7 @@ scene.play(sun.direction.animate.set_value((.7, .5, .6)), run_time=4)    # his s
 P.run(scene)
 ```
 
-- **Does the camera only look at the picture? Say where its horizon is, `P.Ground(-2.6, horizon=.9)`.** That is the ground as you drew it: first where the feet are of what stands at the picture's own distance, and `horizon` is how high the eye looks from, where the ground would end if nothing stood on it. Where your floorboards run together aside of the middle, give that place, `horizon=(1.5, .9)`. `eye=` is how far before the picture the eye is: 10 unless you say, and more makes the floor deeper for the same drawing. A map or an isometric town has no horizon: `P.Ground(-2, tilt=35*P.DEGREES)`, seen from above at that angle. Light on such a ground doesn't reach what has a distance from the camera, `at_distance(...)`, so far, and says so.
+- **Does the camera only look at the picture? Say where its horizon is, `P.Ground(-2.6, horizon=.9)`.** That is the ground as you drew it: first where the feet are of what stands at the picture's own distance, and `horizon` is how high the eye looks from, where the ground would end if nothing stood on it. Where your floorboards run together aside of the middle, give that place, `horizon=(1.5, .9)`. `eye=` is how far before the picture the eye is: 10 unless you say, and more makes the floor deeper for the same drawing. A map or an isometric town has no horizon: `P.Ground(-2, tilt=35*P.DEGREES)`, seen from above at that angle. Put all that shares its light into one group and give that the distance, `P.VGroup(wall, floor, boy).at_distance(12)`. Does the camera travel in between them, each at its own distance? Then it is [the next section](#light-among-things-that-stand-in-the-world).
 - **It is the form of what is drawn on it**, `form=ground`, and it knows the rest by where that is drawn: `ground.wall(-1.1)` the wall that faces us with its foot at that height, `ground.wall((3, -1.6), turn=90*P.DEGREES)` one that goes away from us through that place, `ground.level(1.1)` a table so high over the ground.
 - **`casts=`** names what throws its shadow there, on every side of it and by lamps of either kind. It stands where its lowest places are drawn as the film begins, on the table if that is under them, and its shadow begins there. In a jump it leaves the ground. Who isn't on the scene yet throws none, and who fades takes it along.
 - **`girl.stand_on(ground)`** says that she stands on that ground and on no other, or on a level of it, `ground.level(1.1)`. Who walks up or down the picture takes along where that is: `girl.stand_on(ground, foot=girl["shoe"])`, or `foot=(left, right)`, as places or objects of the drawing.
@@ -1223,6 +1224,47 @@ P.run(scene)
 - **A window's light** (`through=panes`) is drawn where it falls, on the wall or the floor that is there, and goes on over the next. A window that is in the picture lets light in from behind, towards us: `P.Lamp(direction=(.3, 1, -.8), through=window.copy(), away=ground.wall(-1.1))`.
 - **A street lamp** stands over a place of the ground, and its pool of light lies round that: `P.Lamp(bulb, front=ground.under(foot), reach=3)`.
 - A surface is a plane; what is round, a dune or a pillar, is lit by its outline as any shape. A shadow without light, drawn where you want it, is [`P.CastShadow`](#shadows-glows-focus).
+
+### Light among things that stand in the world
+
+A floor lies [under the camera](#grounds-to-stand-on-walls-a-door-that-opens), people stand on it at their distances, and the camera travels through. The words are the same, and light goes by where each of them is:
+
+```python
+import palladion as P
+
+def cut(shape, color):
+    return shape.set_fill(color, 1).set_stroke(width=0)
+
+def person(coat):
+    return P.VGroup(cut(P.Rectangle(width=.4, height=.8), "#2b2330").move_to((0, .4, 0)), cut(P.Rectangle(width=.55, height=.7), coat).move_to((0, 1.1, 0)),
+                    cut(P.Circle(.15), "#d9a07c").move_to((0, 1.58, 0)))
+
+scene, ground = P.Scene(), P.Ground(below=1.6)
+floor = cut(P.Rectangle(width=16, height=40), "#7a6048").move_to((0, 20, 0)).lay_on(ground)
+wall = cut(P.Rectangle(width=16, height=6), "#8d7a68").stand_on(ground, at=(0, 15))
+post = P.VGroup(cut(P.Rectangle(width=.05, height=2.4), "#1a1c26").move_to((0, 1.2, 0)), cut(P.Circle(.09), "#ffe9b0").move_to((0, 2.4, 0)))
+post.stand_on(ground, at=(0, 10))
+girl = person("#7a3b3f").stand_on(ground, at=(-1, 8.5))
+boy = person("#3f5f7a").stand_on(ground, at=(1.2, 12))
+
+lamp = P.Lamp(post[1], reach=5)                              # it burns where the bulb is: behind her and before him
+floor.set_light(lamp, casts=[girl, boy])
+wall.set_light(lamp, form=P.Flat(), casts=[girl, boy])
+girl.set_light(lamp)
+boy.set_light(lamp, casts=girl)
+
+scene.add(floor, wall, post, boy, girl)
+scene.play(girl.animate.stand_on(ground, at=(1.5, 10.5)), scene.camera.animate.travel(2), run_time=4)
+P.run(scene)
+```
+
+- **What lies on a plane needs no `form=`**: a floor from above, a table, a ceiling, a road painted in perspective and laid by `at_distance(below=1.6)`. A wall that stands says `form=P.Flat()`; it is even there, unless you say its `stuff`.
+- **A lamp is where its bulb is.** One that isn't drawn stands by the same words, `lamp.stand_on(ground, at=(3, 12), above=2.4)` or `lamp.at_distance(12)`. `front=` is 0 unless you say it. A lamp far away shines from a side of the picture that the camera first sees, for the floor too: `P.Lamp(direction=(.4, .4, -1))` is a low sun ahead of us, and shadows come towards us.
+- **`casts=`** names what throws its shadow, in whatever layer it stands: the shadow begins at the feet, goes over the floor and climbs the wall, and goes with whoever walks.
+- **Light from outside comes through a hole**: cut it, `wall = P.Difference(house, window)`, and say `floor.set_light(sun, casts=wall)`. Glass in it, `pane.set(clear=.8)`, colours the light, and a door that is turned open lets it in. Walls that nobody names stop no light. `through=` and `behind=` are for the light of a flat picture.
+- **Is the shadow of somebody near you not there?** By itself the lens sees a floor 1.6 below it from 8 ahead on; what stands nearer has its feet, and its shadow, under the frame. Take a wider `fov`, or go farther back.
+- `P.Lamp(soft=.015)` is how soft shadows get for each unit they come here, unless you say it.
+- A floor of many stones lit with shadows is drawn faster, and without a limit of about a thousand, as one shape for each colour, `P.Union(*stones)`.
 
 ### Soft edges, washes, grain
 
@@ -2054,6 +2096,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | light through a window or leaves | `P.Lamp(direction=..., through=panes)`, `behind=leaves`: [above](#light-through-a-window-behind-leaves) |
 | let a fill end softly, in one place more than in another, or in grain | `shade.set_edge([(P.LEFT, 0), (P.DOWN, .3)], grain=.6)`: [above](#soft-edges-washes-grain) |
 | throw a shadow on the wall or the ground | `floor.set_light(sun, form=P.Ground(-2.4, horizon=1), casts=man)`: [above](#light-and-shadow-on-the-ground); without light `P.CastShadow(man, lamp)`, `P.CastShadow(man, ground=y)`: [above](#shadows-glows-focus) |
+| light drawings that stand at their distances | `floor.set_light(P.Lamp(post["bulb"]), casts=[girl, boy])`, `wall.set_light(lamp, form=P.Flat(), casts=girl)`: [above](#light-among-things-that-stand-in-the-world) |
 | let a figure walk, wave, take things, look | `P.Rig`, `P.Walk`, `P.Act`, `P.Face`: [above](#a-figure-that-acts) |
 | let a solid figure act: look, feel, take things and put them down | `girl = P.Figure("rain")`, `P.Act(girl, {1: {"gaze": cup, "face": "happy"}})`: [above](#a-solid-figure-that-acts) |
 | draw a leaf, a cloud, a face: any curved shape | `P.SVGPath("M 0 -1 C -.9 -.3 -.6 .7 0 1.2 C .6 .7 .9 -.3 0 -1 Z", fill_color="#5a9e4b")`: SVG's path data, in units of the scene, y upwards; it bends, morphs and is lit as any shape |

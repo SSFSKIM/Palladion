@@ -432,11 +432,11 @@ class Shadow:
             had.append(picture)
         return had[:count]
 
-    def on(self, sheet: Sheet, lamps, number: Callable) -> list[FormCaster]:
-        """What takes the lamps from the floor of that sheet."""
+    def on(self, sheet: Sheet, lamps, most: Callable) -> list[FormCaster]:
+        """What takes the lamps from the floor of that sheet; `most`: the most that the edge of a lamp's shadow gains for each unit."""
         out = [replace(c, stands=sheet.forms[id(lamps[0]), self.parts[0][0]]) for c in self.limbs]
         for lamp in lamps:
-            count = min(max(math.ceil(math.log2(max(lamp.spreads_most(number), 1e-6) * SOFTENS / CRISP)), 0) + 1, LEVELS)
+            count = min(max(math.ceil(math.log2(max(most(lamp), 1e-6) * SOFTENS / CRISP)), 0) + 1, LEVELS)
             for k, clear, _ in self.parts:
                 first, *softer = self._soft(k, clear is not None, count)
                 out.append(FormCaster(first.source, picture=first, softer=tuple(softer), lamp=lamp._lamp, shadow=clear is None, stands=sheet.forms[id(lamp), k]))

@@ -1552,7 +1552,7 @@ def _stand(core, nodes: list) -> None:
         for sheet in paint.laid if lit.said.shades() else ():
             if (key := sheet.thing.key) not in shadows:
                 shadows[key] = Shadow(core.root, sheet.thing, there, functools.partial(pictured, _outlined), functools.partial(_limbs, core))
-            casters += shadows[key].on(sheet, lit.lamps, _begun)
+            casters += shadows[key].on(sheet, lit.lamps, lambda lamp: lamp.spreads_most(_begun))
         paint.casters, used = tuple(casters), {id(c.stands) for c in casters}
         for form in (form for sheet in paint.laid for form in sheet.forms.values() if id(form) not in used):
             node.children.remove(form)

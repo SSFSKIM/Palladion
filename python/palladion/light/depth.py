@@ -31,6 +31,11 @@ _THROUGH = ("cut the opening into the wall that stands there and have that throw
             "glass in it says `.set(clear=.8)`")
 
 
+#: How far into its ground the picture goes by which a thing that stands throws its shadow, of its softness there: that picture has an edge at least as soft as three of its
+#: 1024 cells are wide, two of CRISP, and light would come in under the foot of a wall.
+SINKS = 4.0
+
+
 class OnPlane(Flat):
     """The form of what lies on a plane of the world: level there, seen by the camera or drawn as a painter saw it."""
 
@@ -72,8 +77,8 @@ def lie(nodes: list, compiler) -> None:
             if by is not None:
                 raise SceneInvalid(f"{_paint._named(node)} is lit as {_said(by.ground)}, and doesn't lie on it: lay it there, `floor.lay_on(ground)`, or say no form= for "
                                    "what stands", node.site)
-            if type(lit.form) is Flat and lit.named and not lit.stuffed and id(node) in stands and any(
-                    stands.get(id(m.node), stands[id(node)]) is not stands[id(node)] for some in lit.named for m in some):
+            if type(lit.form) is Flat and not lit.stuffed and id(node) in stands and (planes.of(stands[id(node)]) is not None or any(
+                    stands.get(id(m.node), stands[id(node)]) is not stands[id(node)] for some in lit.named for m in some)):
                 node.lit = replace(lit, **_plain())
             continue
         if by is not None and not _is(h, by.ground):
@@ -125,6 +130,13 @@ class _Way:
 
         x = self.by.get(id(layer))
         return x is not None and planes.of(x.handle) is not None
+
+    def lies(self, layer) -> bool:
+        """Whether it lies flat, as a floor and a table do."""
+        from palladion.mobject import planes
+
+        x = self.by.get(id(layer))
+        return x is not None and (said := planes.of(x.handle)) is not None and said.flat
 
     def leans(self, layer) -> bool:
         return layer is not None and any(e.plane != "upright" for e in layer.world)
@@ -257,7 +269,8 @@ class _Thrower:
 
         self.way, self.layer = way, layer
         points = [p for _, p in outlines(shapes, number)]
-        self.standing = Standing(Thing(shapes, np.vstack(points) if points else np.zeros((1, 2)), _lies_of(shapes)), number)
+        self.points = np.vstack(points) if points else np.zeros((1, 2))
+        self.standing = Standing(Thing(shapes, self.points, _lies_of(shapes)), number)
         self.shadow = Shadow(core.root, self.standing, there, drawn, limbs) if points else None
         self.forms: dict = {}
 
@@ -265,14 +278,23 @@ class _Thrower:
         """The plane that it stands in, with where its places are drawn there: itself."""
         if (key := (id(lamp), k, id(much) if is_expr(much) else much)) not in self.forms:
             inner = _paint._inverse(begins_at(self.layer))
-            numbers = much, CRISP * self.standing.size * _size(inner), lamp.spreads, 0.0 if clear is None else clear
+            crisp = CRISP * self.standing.size * _size(inner)
+            numbers = much, crisp, lamp.spreads_there, 0.0 if clear is None else clear
             if self.layer.world[0].plane == "as_seen":
                 row, painter = _painted(self.way, self.layer)
                 self.forms[key] = _sheet(self.layer, inner, row, painter.rows, numbers)
             else:  # whatever moves the layer's own drawing leaves this as it is
-                self.layer.add(form := FormNode([FormPiece("plane", (0, 1))], [(0.0, 0.0, 1.0, 0.0), (1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), numbers]))
+                row = (0.0, 1.0, 0.0, 0.0) if self.way.lies(self.layer) else self._sunk(inner, SINKS * crisp)
+                self.layer.add(form := FormNode([FormPiece("plane", (0, 1))], [(0.0, 0.0, 1.0, 0.0), (1.0, 0.0, 0.0, 0.0), row, (0.0, 0.0, 0.0, 1.0), numbers]))
                 self.forms[key] = form
         return self.forms[key]
+
+    def _sunk(self, inner, by: float) -> tuple:
+        """The row that says where a height of it is drawn: its lowest place goes so far into the ground, and its highest stays."""
+        high = np.array([applied(inner, *p)[1] for p in self.points], float)
+        low, tall = high.min(), np.ptp(high)
+        by = min(by, .1 * tall)
+        return (0.0, float(1 - by / tall), 0.0, float(by + low * by / tall)) if tall > 0 else (0.0, 1.0, 0.0, 0.0)
 
 
 def _take(core, way: _Way, node, throwers: list, begun) -> None:
@@ -288,7 +310,7 @@ def _take(core, way: _Way, node, throwers: list, begun) -> None:
         if t.shadow is None or not t.shadow.parts:
             continue
         forms = {(id(lamp), k): t.sheet(lamp, k, 1.0 if clear is None and not own else shadow, clear) for lamp in lamps for k, clear, _ in t.shadow.parts}
-        new = t.shadow.on(_Forms(forms), lamps, begun)
+        new = t.shadow.on(_Forms(forms), lamps, lambda lamp: _most(lamp, begun))
         # What else is drawn with it has a reach and a softness of its own, which its limbs would take.
         casters += [replace(c, shadow=False) for c in new if c.picture is not None] if own else new
     if not casters:
@@ -298,12 +320,17 @@ def _take(core, way: _Way, node, throwers: list, begun) -> None:
             _level(paint, node)
         size = way.unit(_layer(node)) * _size(begins_at(node))
         big = max(t.standing.size * way.unit(t.layer) for t in throwers) / max(size, 1e-9)
-        paint.shadow = (0.0, _RAMP * CRISP * big, 0.0, _RAMP * max(lamp.spreads_most(begun) for lamp in lamps))
+        paint.shadow = (0.0, _RAMP * CRISP * big, 0.0, _RAMP * max(_most(lamp, begun) for lamp in lamps))
         for light in (c for c in paint.children if isinstance(c, FormLight)):
             light.shadowed = shadow
     if _top(lit.said.shadow.node) is not core.root:
         core.root.add(lit.said.shadow.node)
     paint.casters = (*paint.casters, *casters)
+
+
+def _most(lamp, begun) -> float:
+    """The most that the edge of its shadow gains for each unit it comes, in the film."""
+    return lamp.spreads_most(begun) if is_expr(lamp.spreads_there) else float(lamp.spreads_there)
 
 
 class _Forms:

@@ -1,0 +1,195 @@
+"""Light between drawings that stand apart in the world: which planes it goes by, what a lamp there is, and what is refused by name."""
+
+from types import SimpleNamespace
+
+import pytest
+
+import palladion as P
+from palladion import light as module
+from palladion.core.scene import SceneInvalid
+from palladion.light.depth import SINKS, OnPlane
+from palladion.light.ground import CRISP
+from palladion.light.lamp import SPREADS_THERE
+from palladion.mobject.values import fold, is_expr
+
+
+def pane(w: float = 2, h: float = 1, color="#7a5a48") -> P.Rectangle:
+    return P.Rectangle(width=w, height=h, fill_color=color, fill_opacity=1, stroke_width=0)
+
+
+def stage(lamp=None, **said) -> SimpleNamespace:
+    """A floor laid under the camera, a wall that stands on it, two people, a bulb between them that a lamp burns at."""
+    ground = P.Ground(below=1.6)
+    floor = pane(16, 40).move_to((0, 20, 0)).lay_flat(below=1.6)
+    wall = pane(16, 6).move_to((0, 3, 0)).stand_on(ground, at=(0, 14), foot=(0, 0))
+    girl, boy = (pane(.5, 1.7).move_to((0, .85, 0)).stand_on(ground, at=at) for at in ((-1.2, 6), (1.2, 11)))
+    bulb = pane(.1, .1).stand_on(ground, at=(0, 8.5), above=2.4)
+    lamp = lamp or P.Lamp(bulb, **said)
+    scene = P.Scene()
+    scene.add(floor, wall, bulb, girl, boy)
+    return SimpleNamespace(ground=ground, floor=floor, wall=wall, girl=girl, boy=boy, bulb=bulb, lamp=lamp, scene=scene)
+
+
+@pytest.fixture
+def made(monkeypatch):
+    """What light some shapes have as the package is written, the forms by their marks and the layers that hold them."""
+    settle = module.settle
+
+    def layer(node):
+        while node is not None and not node.world:
+            node = node.parent
+        return node
+
+    def of(scene, *shapes, at=None) -> list:
+        out = []
+
+        def also(*a) -> None:
+            settle(*a)
+            for h in shapes:
+                paint = h.node.fill_paint.node
+                sheets = [(c.stands, layer(c.stands), [tuple(map(fold, row)) for row in c.stands.components]) for c in paint.casters]
+                lights = [c.lamp for c in paint.children if hasattr(c, "lamp")]
+                out.append(SimpleNamespace(form=[tuple(map(fold, v)) for v in paint.form.components], casters=paint.casters, sheets=sheets, shadow=paint.shadow, said=h.node.lit, node=layer(h.node), world=[(n.world, n.base("distance"), n.base("translation")) for n in lights]))
+
+        monkeypatch.setattr(module, "settle", also)
+        try:
+            scene.to_wire(at=at)
+        finally:
+            monkeypatch.setattr(module, "settle", settle)
+        return out
+    return of
+
+
+def test_a_thing_throws_its_shadow_by_its_own_plane_whatever_it_falls_on(made) -> None:
+    s = stage(reach=5)
+    s.floor.set_light(s.lamp, casts=[s.girl, s.boy])
+    s.wall.set_light(s.lamp, form=P.Flat(), casts=s.boy)
+    s.scene.play(s.scene.camera.animate.travel(3), s.girl.animate.stand_on(s.ground, at=(2, 9)))
+    floor, wall = made(s.scene, s.floor, s.wall)
+    assert isinstance(floor.said.form, OnPlane) and floor.form[0] == (0, 0, 1, 0)  # level, with nothing said of a form
+    assert wall.form[0][:3] == (0, 0, 1)
+    assert {id(layer) for _, layer, _ in floor.sheets} == {id(m.node) for m in (s.girl, s.boy)}  # each in the layer of its own thing
+    of_boy = {id(form) for form, layer, _ in floor.sheets if layer is s.boy.node}
+    assert of_boy == {id(form) for form, _, _ in wall.sheets}  # one of it, for the floor and the wall
+    n, across, up, under, (much, crisp, gains, clear) = wall.sheets[0][2]
+    sinks = SINKS * CRISP * 1.7
+    assert (n, across, under) == ((0, 0, 1, 0), (1, 0, 0, 0), (0, 0, 0, 1)) and (much, clear) == (1, 0)
+    assert up[3] == pytest.approx(sinks) and up[1] * 1.7 + up[3] == pytest.approx(1.7)  # its foot goes into the ground, its head stays
+    assert crisp == pytest.approx(CRISP * 1.7) and gains == SPREADS_THERE
+    assert not any(is_expr(v) for f in (floor, wall) for _, _, rows in f.sheets for row in rows for v in row)  # nothing follows the camera, or who walks
+
+
+def test_what_lies_flat_throws_its_shadow_from_where_it_is(made) -> None:
+    s = stage()
+    table = pane(2, 1).move_to((1, 8, 0)).lay_on(s.ground.level(.8))
+    s.scene.add(table)
+    s.floor.set_light(s.lamp, casts=table)
+    floor, = made(s.scene, s.floor)
+    assert all(layer is table.node and rows[2] == (0, 1, 0, 0) for _, layer, rows in floor.sheets) and floor.sheets
+
+
+def test_a_lamp_that_burns_at_something_of_the_world_is_there(made) -> None:
+    for said, front in ({}, 0), ({"front": .3}, .3):
+        s = stage(**said)
+        s.floor.set_light(s.lamp)
+        floor, = made(s.scene, s.floor)
+        world, distance, at = floor.world[0]
+        assert len(world) == 1 and world[0].stands == "world"
+        assert fold(at[2]) == pytest.approx(front)  # and not before it, as the lamp of a flat picture is
+
+
+def test_the_softness_that_is_said_of_a_lamp_is_kept(made) -> None:
+    s = stage(soft=.05)
+    s.floor.set_light(s.lamp, casts=s.boy)
+    floor, = made(s.scene, s.floor)
+    gains = floor.sheets[0][2][4][2]
+    assert is_expr(gains) or gains == pytest.approx(.05)
+    assert floor.shadow[3] == pytest.approx(module._RAMP * .05)
+
+
+def test_a_frame_alone_takes_the_numbers_of_the_film(made) -> None:
+    def film():
+        s = stage(reach=5)
+        s.floor.set_light(s.lamp, casts=[s.girl, s.boy])
+        s.wall.set_light(s.lamp, form=P.Flat(), casts=s.boy)
+        s.scene.play(s.scene.camera.animate.travel(3), s.girl.animate.stand_on(s.ground, at=(2, 9)), run_time=2)
+        return s
+    a, b = film(), film()
+    whole, alone = made(a.scene, a.floor, a.wall), made(b.scene, b.floor, b.wall, at=1.5)
+    for x, y in zip(whole, alone):
+        assert x.form == y.form and x.shadow == y.shadow and [r for _, _, r in x.sheets] == [r for _, _, r in y.sheets]
+
+
+def test_a_floor_painted_as_it_is_seen_lies_on_its_plane(made) -> None:
+    scene, sun = P.Scene(), P.Lamp(direction=(.35, .4, -1))
+    floor = P.Polygon((-7, -4, 0), (7, -4, 0), (7, -.4, 0), (-7, -.4, 0), fill_opacity=1, stroke_width=0).at_distance(below=1.6)
+    girl = pane(1, 3).move_to((0, -1.7, 0)).stand_on(floor)
+    floor.set_light(sun, casts=girl)
+    scene.add(floor, girl)
+    scene.play(scene.camera.animate.travel(2))
+    paint, = made(scene, floor)
+    (a, b, c, d), (x, y, k, _) = paint.form
+    # Its eye is over the middle of the frame, as far before the card as that is from the camera: what is drawn at the horizon is seen along the plane, for ever.
+    assert (x, y) == pytest.approx((0, 0)) and k > 0
+    assert a == pytest.approx(0) and b > 0 and d + c / k > 0
+    assert c == pytest.approx(0, abs=1e-9)
+    scene, moved = P.Scene(), floor.copy()
+    moved.set_light(sun)
+    scene.add(moved)
+    with pytest.raises(SceneInvalid, match="its light goes by where it was drawn"):
+        inner = P.VGroup(P.Square(1, fill_opacity=1), P.Polygon((-7, -4, 0), (7, -4, 0), (7, -.4, 0), (-7, -.4, 0), fill_opacity=1)).at_distance(below=1.6)
+        inner[0].set_light(sun)
+        scene = P.Scene()
+        scene.add(inner)
+        scene.play(inner[0].animate.shift(P.RIGHT))
+        scene.to_wire()
+
+
+def test_what_stands_beside_one_another_only_is_lit_as_it_was(made) -> None:
+    """Drawings at distances, without a ground: a lamp in the group of one, a wall with its marks and a shadow within the group."""
+    lamp, girl, wall = P.Lamp((1, 1)), pane(1, 2), pane(8, 5)
+    wall.set_light(lamp, form=P.Flat(-1.5), casts=girl)
+    girl.set_light(lamp)
+    room, scene = P.VGroup(wall, girl, lamp).at_distance(12), P.Scene()
+    scene.add(room)
+    paint, = made(scene, wall)
+    assert paint.said.stuff is not module._LAID and all(c.stands is None for c in paint.casters) and paint.casters
+    assert fold(paint.world[0][2][2]) == 1.5
+
+
+def test_a_wall_in_the_world_is_even_unless_its_stuff_says_otherwise(made) -> None:
+    s = stage()
+    s.wall.set_light(s.lamp, form=P.Flat())
+    assert made(s.scene, s.wall)[0].said.grain == 0
+    s = stage()
+    s.wall.set_light(s.lamp, form=P.Flat(), stuff="cloth")
+    assert made(s.scene, s.wall)[0].said.grain != 0
+
+
+def test_what_cannot_be_is_said_at_its_line() -> None:
+    def refused(match: str, does, lamp=None) -> None:
+        s = stage(lamp)
+        does(s)
+        with pytest.raises(SceneInvalid, match=match) as e:
+            s.scene.to_wire()
+        assert "test_depth.py" in str(e.value)
+
+    sun = P.Lamp(direction=(.3, .5, .8))
+
+    def flat(s) -> None:
+        cat = pane()
+        s.scene.add(cat)
+        s.floor.set_light(s.lamp, casts=cat)
+
+    refused("is flat while", flat)
+    refused("has no place there", lambda s: s.floor.set_light(s.lamp), P.Lamp((0, 0)))
+    refused("doesn't lie on it", lambda s: s.boy.set_light(s.lamp, form=s.ground))
+    refused("lies on another plane", lambda s: s.floor.set_light(s.lamp, form=P.Ground(below=3)))
+    refused("cut the opening into the wall", lambda s: s.floor.set_light(s.lamp), P.Lamp(direction=(.3, .5, .8), through=pane()))
+
+    def painted(s) -> None:
+        room = pane(8, 4).move_to((0, -2, 0))
+        room.set_light(sun, form=P.Ground(-3, horizon=1), casts=s.girl)
+        s.scene.add(room.at_distance(9))
+
+    refused("light doesn't go between the two", painted)

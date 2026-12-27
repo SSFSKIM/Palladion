@@ -531,8 +531,8 @@ def test_another_lamp_shines_on_the_shapes_own_colour_under_a_palette(monkeypatc
     scene.add(face, turns)
     scene.play(turns.animate.set_color(P.BLUE))
 
-    def seen(core, nets) -> None:  # the nodes as they are written
-        settle(core, nets)
+    def seen(core, nets, compiler) -> None:  # the nodes as they are written
+        settle(core, nets, compiler)
         for m in (face, turns):
             other = lights(m)["other"]
             made.append((other.on_base, other.children[0].children[0].base("fill_color")))
