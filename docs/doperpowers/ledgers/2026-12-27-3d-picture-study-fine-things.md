@@ -57,6 +57,25 @@ With 80 cells along the body, an eighth of the work, the sums stay within 4% of 
 
 Left: paths (12 s on an L4, white hair still with noise). Right: the cells and the tiles.
 
+### The engine's body against exact light
+
+`engine.strands.body`, 80 cells along the body, against paths through the strands themselves: for one of the 48 ways of each of some 2,000 cells, the mean over places on
+the strands there (`go_answers_exact.py`). The first number is how far the engine's sum is from the exact one, the second the correlation over single cells and ways.
+
+| | light that has come round | the light itself |
+|---|---|---|
+| a ball with brown fur all over (red, green, blue), away from its ground | +8%, +11%, +17%; .98 | -5%; .99 |
+| the same beside its ground | +12%, +5%, 0%; .98 | -11%; .94 |
+| white fur without ground | +7%; .93 | -16%; .93 |
+| a blond lock | +12%, +16%, +15%; .95 | -9%; .96 |
+
+What does not come by itself has gone round, so the two make up for each other: white fur has 1.013 of the light where the exact sum is 1.012. Skin sends a seventh to
+half more than it should, the paler the more. The rays that find what is near a point agree with the study's (`go_near_exact.py`, a head of black hair): .2187 and .2185 of
+the ways are open.
+
+Made once for a body, alone on palladion-l4: the rabbit's second coat (350,044 strands of 7 points, 91,450 cells) takes 3.10 s, of which .82 s are the rays; a head (100,000
+strands of 20 points, 156,330 cells) 4.05 s and .99 s.
+
 ## What a picture costs
 
 At 1920 x 1080, the coat over half of the picture: 1.39 million points, 1.55 million pieces in tiles.

@@ -1,8 +1,8 @@
 """go_answers_exact.py SCENE FILE SECONDS [SKIN]: the answers that engine.strands.body has found (pld-strands-body STRANDS to FILE), a way of each cell, beside exact ones
 by paths: the mean over places on the cell's strands, as much of each as it covers (what the light there is asked for), and over places anywhere in the cell.
-SCENE: NAME.rooted: as scenes.make has it, but of what is solid only what strands grow from, for a body knows no more of it (rays find the rest for a frame);
-NAME: with all of it; NAME.free: white strands alone, over nothing. SKIN: times what is solid
-sends back. What it finds is kept in FILE.npz."""
+SCENE: as scenes.make has it, or NAME.free: white strands alone, over nothing. SKIN: times what is solid sends back. What it finds is kept in FILE.npz.
+A body knows only the ground that its strands grow from (rays find the rest for a frame), so a scene with bare solids, as the rabbit and the heads, is darker here than
+the body can be: `ball` and the locks have none."""
 import sys
 import time
 
@@ -18,10 +18,6 @@ z = scenes.make(name)
 if how == "free":
     z["v"], z["f"] = np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint32)
     z["root"][:] = z["tip"][:] = 1
-if how == "rooted":
-    from scipy.spatial import cKDTree
-    near = cKDTree(z["p"][:, 0]).query(z["v"][z["f"]].mean(1))[0]
-    z["f"] = z["f"][near < np.fromfile(sys.argv[2], np.float32, 5)[4]]  # a cell's side
 z["skin"] = z["root"].mean(0) * float((sys.argv[4:] or ["1"])[0])  # as the engine has it: a root's colour
 z["lamps"], z["sky"], z["exposure"] = [], np.zeros((3, 3)), 1.
 a = np.fromfile(sys.argv[2], np.float32)[1:].reshape(-1, 6 + 48 * 4)
