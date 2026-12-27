@@ -17,6 +17,11 @@
 //       and per frame the pool's threads' time, the writing of what the passes read, the placing and the encoding of
 //       commands. `held`: the same with every frame described and prepared before the clock starts, so without those stages.
 //       `passes`: the GPU time of each pass, with a pair of timestamps round every one, in program order.
+//   pld-frame-stages plan DEVICE WIDTH HEIGHT STEPS POOL WINDOW MODE OUT PACKAGE:FIRST:COUNT ...
+//       A measuring branch's (graph/probe.h): every step between a described frame and a recorded one, by thread time, into OUT for
+//       plan_cost.py. DEVICE is vulkan_core or apple_tile, drawn on by no GPU (gpu::trace), or gpu, this machine's own. MODE is
+//       film:N, the packages in a row as one film's shots, N times; or edit:N or edit-kept:N, one frame at a time and of each package
+//       in turn, as the pictures an author waits for, with a memo of plans each as the daemon has it, or one for all.
 //   pld-frame-stages table COUNT STEPS
 //       No package and no engine: the least that placing COUNT moving copies costs a processor, from a table of their places,
 //       axes, sizes and rates, evaluated as the debris moves, into one 3 x 4 matrix a copy and step. The figure that a node
@@ -52,9 +57,11 @@
 #include "palladion/eval/scene.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/key.h"
+#include "palladion/graph/probe.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/look.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/source/film.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/worker.h"
@@ -137,12 +144,14 @@ class Jobs {
       source::Parts parts;
       parts.overlay = std::getenv("TIER0") ? "tier0" : "coverage2d", parts.two_views = g.two_views, parts.cards = cards_read();
       parts.rays = device_.facts().rays.enabled;
+      parts.layers = std::getenv("LAYERS") && device_.deviceClass() == gpu::DeviceClass::VulkanCore;  // a master of the daemon keeps them (loop_request.cpp, keeps_layers)
       base = source::make_registry(device_.deviceClass(), parts);
     }
     Made made;
     loop::EngineJob& job = made.job;
     job.registry = source::add_kernels(*base, brought.formulas);
     if (brought.finish) job.registry = source::add_finish(*job.registry);
+    if (brought.layers) job.registry = source::add_layers(*job.registry);
     if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
     if (brought.rows) job.registry = source::add_rows(*job.registry, brought.rows);
     const auto preset = [&](U steps) {
@@ -479,6 +488,160 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   }
   if (spent) row.out << (ladder ? spent->sums(many) : spent->json(g.count));
 }
+// ---- plan: what comes between a described frame and a recorded one ------------------------------------------------------
+
+// Notes each position's plan and the order its nodes were made in, as the frames are described.
+class Noted final : public loop::JobSource {
+ public:
+  Noted(std::shared_ptr<loop::JobSource> from, std::ostream& out, std::mutex& m, U round, std::map<const graph::Plan*, U>& plans)
+      : from_(std::move(from)), out_(out), m_(m), round_(round), plans_(plans) {}
+  std::shared_ptr<const loop::Described> describe(U stream, U pos) override {
+    auto d = from_->describe(stream, pos);
+    std::lock_guard l(m_);
+    kept_.push_back(d->plan);  // so that no other plan ever has its address
+    const U plan = d->plan ? plans_.emplace(d->plan.get(), U(plans_.size())).first->second : UINT32_MAX;
+    out_ << "P\t" << round_ << '\t' << pos << '\t' << plan << '\t' << (d->plan ? d->plan->nodes.size() : 0) << '\t' << (d->plan ? d->plan->hash().hex() : "") << '\t'
+         << (d->graph ? d->graph->order_key().hex() : "") << '\t' << d->name << d->refusal << '\n';
+    return d;
+  }
+  std::uint32_t frames(U stream, U pos) const override { return from_->frames(stream, pos); }
+
+ private:
+  const std::shared_ptr<loop::JobSource> from_;
+  std::ostream& out_;
+  std::mutex& m_;
+  const U round_;
+  std::map<const graph::Plan*, U>& plans_;
+  std::vector<std::shared_ptr<const graph::Plan>> kept_;
+};
+
+double process_ms() {
+  timespec t{};
+  ::clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+  return double(t.tv_sec) * 1e3 + double(t.tv_nsec) / 1e6;
+}
+
+// The frames of the packages in a row, each package a shot, drawn `rounds` times by one engine, each time as a job of its own.
+// `edit`: a round is one frame of the next package, as a picture that an author waits for, and `kept` says whether one memo of
+// plans serves them all.
+void planned(const Given& g, gpu::Device& device, Jobs& jobs, const std::vector<std::string>& shots_asked, U rounds, bool edit, bool kept, std::ostream& out) {
+  struct Part {
+    Scene scene;
+    std::shared_ptr<source::SceneWorkers> workers;
+    std::string name;
+    std::int64_t first = 0, count = 0;
+  };
+  std::vector<Part> parts;
+  std::vector<source::Brought> brought;
+  for (const std::string& asked : shots_asked) {
+    const auto b = asked.rfind(':'), a = asked.rfind(':', b - 1);
+    require(a != asked.npos && b != asked.npos && b > a, "a shot is PACKAGE:FIRST:COUNT, and not " + asked);
+    Part p;
+    ir::Diagnostics said;
+    p.scene = scene::OpenedScene::open_file(asked.substr(0, a), said);
+    require(p.scene && !said.has_errors(), "no such package: " + asked);
+    p.first = std::stoll(asked.substr(a + 1, b - a - 1)), p.count = std::stoll(asked.substr(b + 1));
+    if (!p.count) p.count = p.scene->duration() - p.first;
+    require(p.first + p.count <= p.scene->duration(), asked + " has " + std::to_string(p.scene->duration()) + " frames");
+    p.workers = std::make_shared<source::SceneWorkers>(p.scene);
+    p.name = "shot " + std::to_string(parts.size());
+    brought.push_back(p.workers->brought);
+    parts.push_back(std::move(p));
+  }
+  const auto made = jobs.of(g, source::join(brought), false, true);
+  {  // what a span reads of itself, and what it costs the one round it
+    graph::probe::on = true;
+    std::vector<double> own, round;
+    for (int i = 0; i < 200; ++i) {
+      { const graph::probe::Span a("a"); for (int k = 0; k < 50; ++k) const graph::probe::Span b("b"); }
+      double inner = 0, outer = 0;
+      for (const auto& r : graph::probe::take()) (r.name[0] == 'b' ? inner : outer) += double(r.ns);
+      own.push_back(inner / 50), round.push_back(outer / 50);
+    }
+    out << "K\t" << median(own) << '\t' << median(round) << '\n';
+    graph::probe::on = false;
+  }
+  loop::EngineOptions options;
+  options.poolThreads = g.pool;
+  std::uint64_t retries = 0;
+  std::mutex m;
+  options.onInstance = [&](loop::JobId job, U pos, bool retry, const graph::Instance& i) {
+    std::size_t passes = 0, slots = 0;
+    for (const auto& u : i.units) passes += u.graph.passes.size(), slots += u.graph.slots.size();
+    std::lock_guard l(m);
+    retries += retry;
+    out << "I\t" << job - 1 << '\t' << pos << '\t' << retry << '\t' << i.units.size() << '\t' << i.works.size() << '\t' << passes << '\t' << slots << '\n';
+  };
+  loop::Engine engine(device, options);
+  const media::VideoFormat format{g.width, g.height, {30, 1}};
+  const bool stays = !edit && std::string(device.facts().adapter).find("trace") == std::string::npos && device.facts().backend == gpu::Backend::Vulkan && !std::getenv("BYTES");
+  const auto stores = source::OverlayStores::make();
+  auto memo = std::make_shared<graph::PlanMemo>();
+  std::map<const graph::Plan*, U> plans;
+  std::vector<std::shared_ptr<loop::JobSource>> sources;
+  for (U round = 0; round < rounds; ++round) {
+    auto roots = roots_of(g, stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8);
+    std::shared_ptr<loop::JobSource> from;
+    U positions = 0;
+    std::vector<U> starts;
+    if (edit) {
+      const Part& p = parts[round % parts.size()];
+      from = std::make_shared<source::PackageSource>(p.workers, std::vector<std::int64_t>{p.first}, made.job.registry, made.job.preset, engine.residents(), roots, source::ViewBounds::Whole,
+                                                     source::Positions::Frames, std::span<const ir::Hash>{}, stores, kept ? memo : nullptr, made.flat);
+      positions = 1;
+    } else {
+      std::vector<source::Shot> shots;
+      for (const Part& p : parts) {
+        source::Shot s;
+        s.name = p.name, s.duration = p.scene->duration();
+        for (std::int64_t f = 0; f < p.count; ++f) {
+          s.frames.push_back(p.first + f);
+          std::array<std::uint8_t, 8> of{};
+          for (int k = 0; k < 8; ++k) of[k] = std::uint8_t(std::uint64_t(f) >> 8 * k);
+          s.keys.push_back(ir::blake3(of));  // each a position of its own
+        }
+        s.open = [w = p.workers] { return w; };
+        s.draws_3d = p.scene->draws_3d();
+        shots.push_back(std::move(s));
+      }
+      source::FilmSource::With with{.registry = made.job.registry, .preset = made.job.preset, .flat = made.flat, .store = engine.residents(), .roots = roots, .kept = stores};
+      auto film = std::make_shared<source::FilmSource>(std::move(shots), std::move(with));
+      positions = film->positions(), starts = film->starts();
+      from = std::move(film);
+    }
+    loop::EngineJob job = made.job;
+    if (!edit) job.renderEpoch = ir::blake3(std::span(made.job.renderEpoch.bytes).subspan(0, 31 - round % 30));  // no product of the round before
+    job.spec.id = round + 1, job.spec.cls = edit ? loop::Class::Edit : loop::Class::Master;
+    job.spec.window = std::min(positions, g.window ? g.window : loop::defaultWindow(engine.poolThreads(), 1));
+    job.spec.streams.push_back({positions, 0});
+    job.spec.streams[0].starts = starts;
+    job.source = std::make_shared<Noted>(from, out, m, round, plans);
+    from.reset();
+    Deliveries delivered;
+    std::string why;
+    if (stays) {
+      job.sinks.push_back(std::make_shared<Stays>(device, format, job.spec.window + 4, delivered));
+    } else {
+      media::LoopRawSinkOptions raw;
+      raw.format = format, raw.deliver = [&](U, std::span<const std::uint8_t>) { return delivered.tick(), true; };
+      job.sinks.push_back(media::createLoopRawSink(raw, &why));
+      require(job.sinks.back() != nullptr, why);
+    }
+    graph::probe::on = !std::getenv("NO_PROBE");
+    const double cpu = process_ms();
+    const auto t0 = delivered.begun = Clock::now();
+    const auto begun = graph::probe::steady();
+    engine.add(std::move(job));
+    require(engine.wait(round + 1, std::chrono::seconds(3000)), "a round did not end");
+    const double wall = ms(Clock::now() - t0);
+    require(engine.settle(std::chrono::seconds(300)), "the engine did not settle");
+    graph::probe::on = false;
+    require(engine.failure(round + 1) == loop::Failure::None, engine.failureText(round + 1));
+    out << "C\t" << round << '\t' << positions << '\t' << wall << '\t' << process_ms() - cpu << '\t' << delivered.at.front() << '\t' << begun << '\t' << retries << '\n';
+    for (const auto& r : graph::probe::take())
+      out << "R\t" << round << '\t' << (r.pos == UINT32_MAX ? -1 : int(r.pos)) << '\t' << r.phase << '\t' << r.name << '\t' << r.ns << '\t' << r.spans << '\t' << r.from << '\t' << r.to << '\n';
+  }
+}
 }  // namespace
 
 // The debris field as columns: what a copy's place is made of, and its pose at a time.
@@ -525,6 +688,32 @@ int main(int argc, char** argv) try {
     Row row;
     table(U(std::stoul(argv[2])), U(std::stoul(argv[3])), row);
     row.print();
+    return 0;
+  }
+  if (argc >= 11 && std::string(argv[1]) == "plan") {
+    const std::string on = argv[2], mode = argv[8], steps = argv[5], how = mode.substr(0, mode.find(':'));
+    Given g{.mode = "plan", .width = U(std::stoul(argv[3])), .height = U(std::stoul(argv[4]))};
+    g.film = steps == "film", g.two_views = g.film || steps.ends_with('v'), g.steps = g.film ? 8 : U(std::stoul(steps));
+    g.pool = U(std::stoul(argv[6])), g.window = U(std::stoul(argv[7]));
+    require(how == "film" || how == "edit" || how == "edit-kept", "no mode " + mode);
+    std::shared_ptr<gpu::Device> device;
+    if (on == "gpu") {
+      gpu::DeviceOptions o;
+      o.rays = true;
+      if (const char* kept = std::getenv("PALLADION_STAGES_PIPELINES")) o.pipelineCache = kept;
+      std::string why;
+      device = gpu::Device::create(o, &why);
+      require(device != nullptr, why);
+    } else {
+      gpu::DeviceOptions o;
+      o.rays = true;
+      device = gpu::trace::TraceDevice::running(on == "apple_tile" ? gpu::DeviceClass::AppleTile : gpu::DeviceClass::VulkanCore, o);
+    }
+    std::ofstream out(argv[9]);
+    out << "D\t" << on << '\t' << device->facts().adapter << '\t' << device->facts().rays.enabled << '\t' << g.width << '\t' << g.height << '\t' << steps << '\t' << mode << '\n';
+    Jobs made(*device);
+    planned(g, *device, made, {argv + 10, argv + argc}, U(std::stoul(mode.substr(mode.find(':') + 1))), how != "film", how == "edit-kept", out);
+    device->wait(device->mark());
     return 0;
   }
   // One device for all that a program asks for, made at the first line that draws.

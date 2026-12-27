@@ -1,4 +1,5 @@
 // The frame loop's production driver: engine.h.
+#include "palladion/graph/probe.h"
 #include "palladion/render/loop/engine.h"
 
 #include "capacities.h"
@@ -1619,6 +1620,7 @@ std::uint64_t Engine::planHash(const std::shared_ptr<const graph::Plan>& plan) {
     for (auto it = planHash_.begin(); it != planHash_.end();) it = it->second.first.expired() ? planHash_.erase(it) : std::next(it);
   auto& [owner, hash] = planHash_[plan.get()];
   if (owner.lock() != plan) {
+    const graph::probe::Span probed("plan: hash");
     const ir::Hash h = plan->hash();
     hash = 0;
     std::memcpy(&hash, &h, std::min(sizeof hash, sizeof h));
@@ -1755,6 +1757,8 @@ void Engine::schedulerLoop() {
       drained = in.q.empty();
       ++in.stepping;
     }
+    const graph::probe::At thread("loop", UINT32_MAX);
+    const graph::probe::Span probed("loop thread");
     readCharge(e);
     learnTiming(e);
     if (e.fault) fault(e.job);
@@ -1895,10 +1899,24 @@ void Engine::poolLoop() {
       destroy(std::move(over));
     } else if (ahead) {
       PoolTaskScope scope;
+      const graph::probe::At at("ahead", ahead->pos);
+      const graph::probe::Span probed("engine");
       layOut(*ahead);
     } else {
       const std::uint64_t from = threadNs();
-      execPool(e);
+      static constexpr const char* kPhase[] = {"describe", "load", "instantiate", "retry", "prepare", "record", "submit", "other"};
+      const auto phase = e.kind == Effect::Kind::Describe ? 0 : e.kind == Effect::Kind::Load ? 1 : e.kind == Effect::Kind::Instantiate ? 2 : e.kind == Effect::Kind::Retry ? 3
+                         : e.kind == Effect::Kind::Prepare ? 4 : e.kind == Effect::Kind::Record ? 5 : e.kind == Effect::Kind::Submit ? 6 : 7;
+      if (phase == 2 && graph::probe::on && poolSize_ == 1) {  // as the thread that is free does it where there are more
+        const graph::probe::At at("ahead", e.pos);
+        const graph::probe::Span probed("engine");
+        layOut({e.job, e.stream, e.pos});
+      }
+      {
+        const graph::probe::At at(kPhase[phase], e.pos);
+        const graph::probe::Span probed("engine");
+        execPool(e);
+      }
       if (e.kind != Effect::Kind::Submit) worked(e, threadNs() - from);
     }
     std::lock_guard l(pM_);
@@ -2481,7 +2499,9 @@ void Engine::execSched(const Effect& e) {
       // A replay after an unwind its sibling's refusal caused takes no loan (Reservation::noLoan; the core's mark).
       res.noLoan = e.noLoan;
       gpu::Budget& budget = e.flag && masterBudget_ ? *masterBudget_ : dev_.frameBudget();
+      graph::probe::Span admit("layer: admit");
       gpu::Admission adm = dev_.admit(budget, res);
+      admit.end();
       {
         std::lock_guard l(eM_);
         if (!adm.frame && adm.refused.waits())
@@ -2842,6 +2862,7 @@ void Engine::execPool(const Effect& e) {
         std::map<Key, std::string> forms;
         auto names = std::make_shared<HashedKeys>();
         if (refusal.empty()) {
+          const graph::probe::Span probed("product keys");
           auto shared = sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch, in.job->job.registry.get());
           std::vector<ir::Hash> hashes;
           for (const SharedKey& k : shared) hashes.push_back(k.key);
@@ -2928,6 +2949,7 @@ void Engine::execPool(const Effect& e) {
         const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around prepare, which runs the unit's CPU work
         const auto begun = std::chrono::steady_clock::now();
         try {
+          const graph::probe::Span write("write");
           ok = PlacementCalls(e).prepare(*inst, e.unit, *frame, ctx, &err);  // N3 forwards the policy to stream
           const auto wrote = std::chrono::steady_clock::now() - begun;
           std::lock_guard pl(placeM_);
@@ -3665,7 +3687,9 @@ void Engine::doRecord(const Effect& e) {
     if (!placing_.insert(frame.get()).second) ++placeContended_;
   }
   const PlacementCalls call(e);
+  graph::probe::Span place("layer: place");
   std::shared_ptr<gpu::Recording> rec = call.record(dev_, frame, u);
+  place.end();
   {
     std::lock_guard pl(placeM_);
     placing_.erase(frame.get());
@@ -3783,6 +3807,7 @@ void Engine::doRecord(const Effect& e) {
   bool threw = false;
   if (ok) {
     try {
+      const graph::probe::Span encode("encode");
       ok = graph::record(*inst, e.unit, *rec, dev_, ctx, &err);
     } catch (...) {
       ok = false, threw = true;

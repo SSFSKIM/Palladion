@@ -1,3 +1,4 @@
+#include "palladion/graph/probe.h"
 #include "palladion/graph/plan.h"
 
 #include <algorithm>
@@ -1537,7 +1538,9 @@ Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, con
       return {it->second, {}, std::nullopt};
     }
   }
+  probe::Span lowered("plan: lower");
   Lowered out = lower(shape, preset, registry);
+  lowered.end();
   std::lock_guard<std::mutex> l(m_);
   ++misses_;
   if (out.plan) plans_.emplace(key, out.plan);
@@ -1545,6 +1548,7 @@ Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, con
 }
 
 ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
+  const probe::Span probed("plan: memo");
   const PlanKey key{graph.order_key(), preset.key, tuning_hash(preset), registry.content_hash()};
   {
     std::lock_guard<std::mutex> l(m_);
@@ -1553,7 +1557,9 @@ ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const
       return it->second;
     }
   }
+  probe::Span walked("plan: canonical");
   auto c = std::make_shared<const Canonical>(canonical(graph));
+  walked.end();
   Lowered l = get(c->shape, preset, registry);
   ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error), l.refusal};
   if (out.plan) {

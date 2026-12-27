@@ -1,3 +1,4 @@
+#include "palladion/graph/probe.h"
 #include "palladion/render/source/package.h"
 
 #include <algorithm>
@@ -540,6 +541,7 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
   auto result = maker_.make(
       name,
       [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
+        const graph::probe::Span described("describe");
         return workers_->describe(frame, maker_.blur(), diagnostics, drawn);
       },
       resources_of(workers_->scene, workers_->footage), workers_->brought, runs_.size() == 1);
@@ -553,7 +555,10 @@ std::shared_ptr<loop::Described> FrameMaker::beside(const loop::Described& own,
   std::array<graph::Neighbour, graph::kRecordOffsets.size()> near;
   for (std::size_t k = 0; k < near.size(); ++k) near[k] = {graph::kRecordOffsets[k], frames[k] ? frames[k]->graph.get() : nullptr};
   const graph::ResolvedPreset& preset = own.preset ? *own.preset : *preset_;
-  if (std::string why = plan_into(*out, graph::beside(*own.graph, *registry_, near, frame), *plans_, preset, *registry_); !why.empty()) {
+  graph::probe::Span building("graph");
+  auto joined = graph::beside(*own.graph, *registry_, near, frame);
+  building.end();
+  if (std::string why = plan_into(*out, std::move(joined), *plans_, preset, *registry_); !why.empty()) {
     out->refusal = out->name + ", with those beside it: " + why;
     return out;
   }
@@ -665,6 +670,7 @@ std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::ui
 std::shared_ptr<loop::Described> FrameMaker::make(
     std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&, std::span<const ir::Hash> drawn)>& describe,
     regions::ResourceFn resources, const Brought& brought, bool alone, std::uint32_t beside) const {
+  const graph::probe::Span probed("frame data");
   // What this scene's frames read, by the decision that they are described by (Blur::kept).
   const std::shared_ptr<coverage2d::LayerStore> layers = whose_ == Kept::All || (whose_ == Kept::Worlds && brought.world) ? layers_ : nullptr;
   auto result = std::make_shared<loop::Described>();
@@ -1068,7 +1074,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return view3d::walk_of(*description, body, step); };
   try {
+    graph::probe::Span building("graph");
     auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn, passes, in_world ? &*in_world : nullptr, finish);
+    building.end();
     if (!wrong.empty()) return refuse(wrong);
     if (const std::string why = plan_into(*result, std::move(built), *plans_, preset, *registry_); !why.empty()) return refuse(why);
     if (graph::has_record(*result->graph) && !reads_beside(*description, blur()))

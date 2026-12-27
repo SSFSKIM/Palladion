@@ -1,3 +1,4 @@
+#include "palladion/graph/probe.h"
 #include "palladion/graph/instance.h"
 
 #include <algorithm>
@@ -750,6 +751,7 @@ class Build {
   Build(const InstanceContext& c, const Carry* carry) : ctx_(c), carry_(carry) {}
 
   Instantiated run() {
+    const probe::Span probed("inst: walk");
     if (!ctx_.graph || !ctx_.canonical || !ctx_.plan || !ctx_.registry || !ctx_.preset || !ctx_.resolver)
       return fail("the instance's context lacks a graph, its shape, a plan, a registry, a preset or a resolver");
     const Plan& P = *ctx_.plan;
@@ -995,7 +997,9 @@ class Build {
                         " (Fragment::row_quantum), so no band or dispatch of it could start and end on the quantum");
     // The learned values are read whether or not the work has a `sizes` callback: the terminal check below needs them.
     const SizeContext sc = size_context(w, l, dm, caps);
+    probe::Span sizes("inst: sizes");
     w.sizes = w.exec->sizes ? w.exec->sizes(sc) : Sizes{};
+    sizes.end();
     if (!w.sizes.error.empty())
       return refuse(Refusal::Kind::Unsizable, w.node,
                     who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: " + w.sizes.error);
@@ -1087,6 +1091,7 @@ class Build {
   /// compute pass above its class's hard ceiling (hard_dispatch_ns) with its worst finest chunk, which is what a fit check
   /// sees of it (FitContext), is refused, by name. A pass with no estimate is reported.
   std::string cut(Work& w) {
+    const probe::Span probed("inst: cut");
     const Fragment& f = *w.fragment;
     const std::string where = who(w.node) + ", implementation '" + w.implementation + "'";
     for (const Count& c : w.sizes.counts)
@@ -3018,6 +3023,7 @@ class Build {
   }
 
   std::string assemble(Unit& u, std::uint32_t unit_id) {
+    const probe::Span probed("inst: unit");
     const Plan& P = *ctx_.plan;
     Asm a;
     a.u = &u;
@@ -4237,7 +4243,9 @@ class Build {
     }
     // As the device places the slots (Device::need: a texture's padding and alignment included); the device-free
     // needOf, a lower bound, only for an instance made to inspect.
+    probe::Span need("layer: need");
     u.reservation = ctx_.device ? ctx_.device->need(g) : gpu::needOf(g, cls_);
+    need.end();
     u.reservation.stream = 0;
     std::set<gpu::Surface*> bound;
     for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
@@ -4694,6 +4702,7 @@ Instantiated instantiate(const InstanceContext& ctx) { return Build(ctx, nullptr
 std::string check_unit(const Unit& u, gpu::DeviceClass cls) { return check_unit_at(u, cls, nullptr); }
 
 std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* read_at) {
+  const probe::Span probed("inst: check");
   const gpu::PassGraph& g = u.graph;
   static std::mutex memo_m;
   static std::set<ir::Hash> passed;
@@ -4730,6 +4739,7 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
     return d.own == gpu::Ownership::FrameLocal && d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream;
   };
   if (!known) {
+    const probe::Span checked("inst: check new");
     // L5.parts
     struct State {
       bool complete = false;
@@ -4903,6 +4913,7 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
       }
     }
     // L5.validate
+    const probe::Span validated("layer: validate");
     if (std::string v = gpu::validate(g, u.labels); !v.empty()) return "L5.validate: " + v;
   }
   // L5.reservation: against leastOf, the device-free lower bound every device's need meets, a share of the queue's memory

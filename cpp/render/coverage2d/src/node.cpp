@@ -1,3 +1,4 @@
+#include "palladion/graph/probe.h"
 #include "palladion/render/coverage2d/node.h"
 
 #include <algorithm>
@@ -252,6 +253,7 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     if (const size_t layers = product_count(c), views = view_count(c.nodes); layers || views) s.slots.push_back(product_table_bytes(0, layers, views));
     s.counts = list_counts(l);
     if (c.dispatch_bound_ps) {
+      const graph::probe::Span probed("count totals");
       ListTotals totals(s.counts[1].total, s.counts[5].total);  // the edged tiles and the complex
       totals.add(l, *step.drawn, 0);
       totals.give(s.counts);
@@ -379,7 +381,10 @@ Sizes sizes_pictures(const SizeContext& c) {
           to.total = most ? std::max(to.total, own[k].total) : to.total + own[k].total;
           to.worst = std::max(to.worst, own[k].worst);
         }
-      if (c.dispatch_bound_ps) base = totals.add(step.lists, *step.drawn, base);
+      if (c.dispatch_bound_ps) {
+        const graph::probe::Span probed("count totals");
+        base = totals.add(step.lists, *step.drawn, base);
+      }
     }
     if (s.error.empty()) s.error = shaded_error(ctx, c.nodes);
     if (c.dispatch_bound_ps && !s.counts.empty()) totals.give(s.counts);
