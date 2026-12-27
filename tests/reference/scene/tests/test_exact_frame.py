@@ -1541,7 +1541,7 @@ scene.add(l.rotate(.4, axis=(1, 2, 3), about_point=P.ORIGIN).shift((.3, -.2, .5)
     # In the half heights of the frame that a script of the frame has: the pixels nine high from the middle, and what shines in them the mean of x.
     seen = picture("eye", """rows = P.ShaderRows("../ink.slang", "Seen", count=3, range={"place": ((-99,) * 3, (99,) * 3), "color": ((0,) * 4, (1,) * 4), "there": (0, 1)}, kinds={"color": "light"},
                     line=[0, 1, 2], x=x.value)
-scene.add(P.Lines(rows, stroke_width=60))""", "--frame", "0", *exact)
+scene.add(P.Lines(rows, stroke_width=160))""", "--frame", "0", *exact)
     y, x = 9 - .25 * 9, 16 + .5 * 9
     assert np.allclose(seen[int(y), int(x)], encoded(.5), atol=1e-2) and np.allclose(seen[int(9 + .5 * 9), int(16 - 1.25 * 9)], encoded(.5), atol=1e-2)
     light = np.where(seen <= .04045, seen / 12.92, ((seen + .055) / 1.055) ** 2.4)[:, :, 0]
