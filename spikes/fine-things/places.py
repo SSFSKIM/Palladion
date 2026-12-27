@@ -26,7 +26,9 @@ def sun(way, colour, lux):
 
 
 def sky(over, side, ground, lux=1.0):
-    return P.Mobject(Light(kind="sky", color=over, horizon=side, ground=ground, casts_shadows=True, illuminance=lux))
+    one = Light(kind="sky", color=over, horizon=side, ground=ground, casts_shadows=True)
+    one.illuminance = lux
+    return P.Mobject(one)
 
 
 def tube(path, radius, sides=10):
@@ -58,7 +60,7 @@ def meadow():
     v = np.stack([x, y, high(x, y)], -1).reshape(-1, 3)
     i = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)[None]).ravel()
     ground = P.Mesh(v, np.concatenate([np.stack([i, i + n, i + n + 1], 1), np.stack([i, i + n + 1, i + 1], 1)]), color="#3b3222", roughness=1, specular=0)
-    grass = P.Fur(ground, many=int(E("MANY", "700000")), length=.34, radius=.0016, uneven=.6, lean=12 * P.DEGREES, bend=55 * P.DEGREES, comb=(1, .3, 0), messy=.8, clump=.25,
+    grass = P.Fur(ground, many=int(E("MANY", "690000")), length=.34, radius=.0016, uneven=.6, lean=12 * P.DEGREES, bend=55 * P.DEGREES, comb=(1, .3, 0), messy=.8, clump=.25,
                   color="#5c7a2a", tip_color="#a3b24f", varied=.22, points=6, roughness=.35)
     camera = P.Camera(at=(0, -2.6, .75), look_at=(0, 4, .25), fov=40 * P.DEGREES)
     return camera, [ground, grass, sun((.35, 1, .32), "#ffdfae", 14), sky("#7fa6dc", "#dfe6ea", "#3d4a24", 1.0)], "#c9d8e6"

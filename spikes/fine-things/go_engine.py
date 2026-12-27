@@ -46,6 +46,8 @@ for name in sys.argv[1].split(","):
     t = np.concatenate([t[..., :3], hair[..., None]], -1)
     bad = over | ~np.isfinite(e).all(-1)
     e[bad], t[bad] = 0, 0
+    on = (hair > .97) & ~bad
+    print("  whole light where strands cover: engine", np.round((e[on][:, :3] * unit).mean(0), 4), "exact", np.round(t[on][:, :3].mean(0), 4))
     print("  strands, squares of 12 px:", beside(e, t))
     print("  grain of 1, 2, 4, 8 px: engine", np.round(grain(e), 3), "exact with its noise", np.round(grain(t), 3), "alike", np.round(alike(e, t), 2))
     x = scenes.expose(t)
