@@ -1,4 +1,4 @@
-"""A body of the study drawn by the engine: the same strands, solid, lamps, sky and camera.    N=rabbit2 [EXPOSURE=stops] [COAT=0] [SECONDS=s ORBIT=degrees] python3 scene.py --at 0 ..."""
+"""A body of the study drawn by the engine: the same strands, solid, lamps, sky and camera.    N=rabbit2 [EXPOSURE=stops] [COAT=0] [ONLY=0,2: these lamps] [CASTS=0] [SKY=0] [SECONDS=s ORBIT=degrees] python3 scene.py --at 0 ..."""
 import os
 
 import numpy as np
@@ -22,9 +22,10 @@ def lamp(at, to, size, colour, lux, casts):
     return P.Mobject(one.aim(tuple(map(float, to)), illuminance=lux))
 
 
-for one in z["lamps"]:
-    scene.add(lamp(*one["said"], one["casts"]))
-if np.any(z["sky"]):
+for k, one in enumerate(z["lamps"]):
+    if str(k) in E("ONLY", "0,1,2,3,4,5,6,7"):
+        scene.add(lamp(*one["said"], one["casts"] and E("CASTS", "1") == "1"))
+if np.any(z["sky"]) and E("SKY", "1") == "1":
     up, side, down = map(light, z["sky"])
     scene.add(P.Mobject(Light(kind="sky", color=up, horizon=side, ground=down, casts_shadows=True)))
 solid = None
