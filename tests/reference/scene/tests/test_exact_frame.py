@@ -392,9 +392,9 @@ def test_a_window_far_away(tmp_path):
 
     _, picture, _ = draw(tmp_path, sheet(), window(), camera())
     assert np.allclose(picture, encoded(1 / math.pi), atol=2e-3)
-    c = camera()
-    c.translation, c.vertical_fov = (0, 0, .25), 2 * math.atan(1)  # a pixel in 8 is .0625 of the sheet
     for corners, across in (([(0, -9, .5), (9, -9, .5), (9, 9, .5), (0, 9, .5)], wide), ([(-9, -9, .5), (9, -9, .5), (9, 0, .5), (-9, 0, .5)], high)):
+        c = camera()
+        c.translation, c.vertical_fov = (0, 0, .25), 2 * math.atan(1)  # a pixel in 8 is .0625 of the sheet
         plate = sheet("plate", positions=corners)
         _, picture, _ = draw(tmp_path, sheet(), plate, window(), c, size=(8, 8), options=("--tolerance", ".1"))
         row = picture[4, :, 0] if across == wide else picture[::-1, 4, 0]
