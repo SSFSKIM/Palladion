@@ -110,8 +110,7 @@ Made make(Stage& s, const std::shared_ptr<source::SceneWorkers>& workers, const 
   gpu::Device& device = s.trace->device();
   Made made{.two_views = two_views};
   loop::EngineJob& job = made.job;
-  const bool worlds = device.deviceClass() == gpu::DeviceClass::VulkanCore;  // elsewhere a frame with a layer in the world is refused by name
-  Snapshot r = source::add_kernels(*s.base(two_views, worlds && b.world, worlds && b.planes), b.formulas);
+  Snapshot r = source::add_kernels(*s.base(two_views, b.world, b.planes), b.formulas);
   if (b.finish) r = source::add_finish(*r);
   if (b.layers) r = source::add_layers(*r);
   if (b.shaders) r = source::add_shaders(*r, b.shaders);

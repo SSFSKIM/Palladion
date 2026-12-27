@@ -10,6 +10,7 @@ import pytest
 from palladion import mobject as M
 from palladion import timeline as TL
 from palladion.animation.tests.golden import Evaluated
+from palladion.core import Group as CoreGroup
 from palladion.core import Path as CorePath
 from palladion.core import Tracker
 from palladion.ir import schema_fb as fb
@@ -35,7 +36,7 @@ class Write(Animation):
 
 
 def subject(key: str) -> M.Mobject:
-    return M.Mobject(Tracker(key=key))
+    return M.Mobject(CoreGroup(key=key))
 
 
 def group_values(pld_ir, g, x, frames: int) -> list:
