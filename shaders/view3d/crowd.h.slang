@@ -35,8 +35,8 @@ struct CrowdHead {
     uint room;                         // for pieces, past the rows' own places
     float exposure;                    // of what they give off
     float4 scene[3];                   // the camera's space in the middle of the shutter to the scene's (StepUniforms)
-    float largest;                     // px: the longest side of an opaque one that the crowd takes; the view has the others
-    uint pad;
+    float largest;                     // px: the longest side of an opaque one that lamps light and the crowd takes; the view has the larger ones
+    uint cardLight;                    // over how many parts of a slice an opaque card's light goes evenly, at most
     DescriptorHandle<SamplerState> between;
 };
 static const uint kHoldsLight = 1u, kHoldsShown = 2u, kHoldsSecond = 4u;  // copies of either kind of light; a second slab
@@ -86,11 +86,10 @@ struct CrowdFound {                    // after the head
 // wherever it shows.
 static const uint kCrowdLightHead = 4u, kCrowdLightEach = 3u;
 uint* crowdLightAt(uint* light, uint poses, uint copy, uint pose) { return light + kCrowdLightHead + kCrowdLightEach * (poses * copy + pose); }
-// An opaque card has its light at each corner, for it may be large: the first one's in the place above, and the others' after all of those.
-uint* crowdLightAt(CrowdHead* head, uint* light, uint copy, uint pose, uint corner) {
-    if (corner == 0u) return crowdLightAt(light, head->poses, copy, pose);
-    return light + kCrowdLightHead + kCrowdLightEach * (head->poses * head->rows + 3u * (head->poses * copy + pose) + corner - 1u);
-}
+// An opaque card is seen at moments of its own, so it has its light as it is then, and not a slice's mean: after all of those, a word that says
+// how many parts of a slice its light goes evenly over, and then that at each part's end.
+uint crowdCardWords(CrowdHead* head) { return 1u + kCrowdLightEach * (head->slices * head->cardLight + 1u); }
+uint* crowdCardLight(CrowdHead* head, uint* light, uint copy) { return light + kCrowdLightHead + kCrowdLightEach * head->poses * head->rows + crowdCardWords(head) * copy; }
 struct CrowdSent { float3 by, beside; };
 CrowdSent crowdSent(uint* light, uint poses, uint copy, uint pose) { return crowdSentAt(crowdLightAt(light, poses, copy, pose)); }
 CrowdSent crowdSentAt(uint* at) {

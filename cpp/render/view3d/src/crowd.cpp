@@ -30,7 +30,8 @@ constexpr U kFold = 32768, kRows = 64;                       // crowd_list.slang
 constexpr U kGroup = 256, kEntries = 1024, kDigits = 256;    // crowd_sort.slang's
 constexpr U kCoarse = 4;                                     // px a side of the coarse layer's texels
 constexpr U kMostRows = 1u << 22;
-constexpr float kLargest = 48;                               // px: the longest side of an opaque copy that is drawn so
+constexpr U kCardsInFull = 32768;                             // copies: with more of them the light of opaque ones is known at fewer moments: 13 MB
+constexpr float kLargest = .043f;                            // times the focal length, 48 px at 1080 rows: the longest side of an opaque copy that lamps light and that is drawn so
 constexpr U kRoom = 1u << 17;                                // for pieces
 constexpr float kDense = 5;                                  // CrowdHead's: full pixels are then many enough to be closed
 
@@ -388,8 +389,9 @@ std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, co
   h.own = count[0] > 0 ? float(own[0] / count[0]) : 0, h.own_shown = count[1] > 0 ? float(own[1] / count[1]) : 0;
   const auto& lit = f.view3d.steps;
   h.exposure = lit[std::min<std::size_t>(hides.step, lit.size() - 1)].exposure;
-  h.largest = kLargest;
+  h.largest = kLargest * h.focal;
   h.draws = U(out->draws.size()), h.units = U(units), h.rows = U(units) * kRows;
+  h.card_light = !out->cards ? 0 : h.rows <= kCardsInFull ? 8 : h.rows <= 4 * kCardsInFull ? 2 : 1;
   // No more than every copy in every square.
   h.room = U((std::min<Bytes>(kRoom, Bytes(h.rows) * ((f.width + 7) / 8) * ((f.height + 7) / 8)) + kRows - 1) / kRows * kRows);
   return out;
@@ -687,7 +689,7 @@ Fragment plan(const NodeShape& node, bool more, bool parted) {
   };
   if (solids && !then) pass("crowd.about", gpu::PassKind::Compute, {head(cs), {SlotRef::input(kSolids, 0, DrawnDepth), Read, cs}, {SlotRef::own(About), Write, cs}}, 50'000);
   const auto drawn = [&](std::vector<UseTemplate> uses) {
-    std::vector<UseTemplate> all{head(vf | gpu::kStageIndirect), {SlotRef::input(0, 0, CrowdListCopies), Read, gpu::kStageVertex}, {SlotRef::input(kLight), Read, gpu::kStageVertex}};
+    std::vector<UseTemplate> all{head(vf | gpu::kStageIndirect), {SlotRef::input(0, 0, CrowdListCopies), Read, gpu::kStageVertex}, {SlotRef::input(kLight), Read, vf}};
     all.insert(all.end(), uses.begin(), uses.end());
     return all;
   };

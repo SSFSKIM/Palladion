@@ -10,9 +10,10 @@
 //                      Output, form crowd_list.v1: `head`, crowd.h.slang's CrowdHead, CrowdFound and a CrowdWear for each
 //                      draw; `copies`, crowdStride words each, a large one's once for each piece that it is drawn in; `seen`, of each copy
 //                      a place there that has it; `taken`, see engine.crowd.cards. Its handles are the frame's, so it is never kept for another.
-//   engine.crowd.light what light each copy that is seen sends, at each of its poses (crowdLightAt): it is lit at its middle, an opaque one at its corners, by the
+//   engine.crowd.light what light each copy that is seen sends, at each of its poses (crowdLightAt): it is lit at its middle, by the
 //                      lamps' own functions, as it stands at both ends of the slice. Inputs: the list; `shares`, how much of each lamp
 //                      arrives at them (shadows.h's placed_light.v1, in the order in which they are seen), or none: all of it.
+//                      An opaque one is lit at up to eight moments of a slice (crowdCardLight).
 //   engine.crowd.low   the coarse layer: copies with nothing finer than its texels, which stay about where they are, in one
 //                      slice, a quarter of the size, by depths (crowdLow in crowd_over.slang reads it).
 //   engine.crowd       the others: a slab for each slice of the shutter, laid beside one another, with their light in linear
@@ -103,7 +104,7 @@ struct CrowdHead {
   float exposure;
   float scene[3][4];
   float largest;
-  std::uint32_t pad;
+  std::uint32_t card_light;
   std::uint64_t between;
 };
 static_assert(sizeof(CrowdHead) == 176);
@@ -185,7 +186,10 @@ struct Crowd {
   std::uint64_t head_bytes() const { return sizeof(abi::CrowdHead) + sizeof(abi::CrowdFound) + draws.size() * sizeof(abi::CrowdWear); }
   std::uint32_t records() const { return head.rows + head.room; }  // the most copies and pieces that there may be
   std::uint64_t copy_bytes() const { return std::uint64_t(records()) * stride() * 4; }
-  std::uint64_t light_bytes() const { return 4 * (abi::kCrowdLightHead + std::uint64_t(abi::kCrowdLightEach) * (cards ? 4 : 1) * head.poses * head.rows); }  // of cards at each corner
+  std::uint64_t light_bytes() const {  // crowdCardWords
+    const std::uint64_t card = cards ? 1 + abi::kCrowdLightEach * (head.slices * head.card_light + 1) : 0;
+    return 4 * (abi::kCrowdLightHead + (std::uint64_t(abi::kCrowdLightEach) * head.poses + card) * head.rows);
+  }
 };
 
 /// How the nodes are asked for: what of them a frame has.

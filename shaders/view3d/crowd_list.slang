@@ -146,7 +146,8 @@ void keyOfRow(uint3 group, uint3 thread) {
     const float distance = max(middle.corner.z + 0.5 * (middle.across.z + middle.up.z), head.near);
     const bool opaque = (wear.flags & kCrowdOpaque) != 0;
     if (opaque) {
-        if (crosses || longest > head.largest) return;
+        // One that lamps light has one light, of its middle; the view has the larger ones, whose places it asks one by one.
+        if (crosses || (wear.flags & kFlagDisplay) == 0 && longest > head.largest) return;
         InterlockedOr(gTaken[thread.x / 32], 1u << thread.x % 32);
     }
     // To the coarse layer goes what has nothing finer than its texels, whose edges are none, and what stays about where it is.

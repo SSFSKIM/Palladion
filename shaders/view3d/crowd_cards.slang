@@ -40,8 +40,8 @@ struct Varying {
     float4 at : SV_Position;
     float2 uv : UV;                       // the shares of the copy's two sides
     nointerpolation float3 tint : TINT;
-    float3 by : BY;                       // its light goes evenly from corner to corner
-    float3 beside : BESIDE;
+    nointerpolation float3 by : BY;
+    nointerpolation float3 beside : BESIDE;
     nointerpolation float3 glow : GLOW;
     nointerpolation uint2 what : WHAT;    // its draw, and which sample's picture
 };
@@ -60,11 +60,21 @@ Varying vsCards(uint vertex : SV_VertexID, uint sample : SV_InstanceID) {
     const float2 onto = p.xy * head->focal + p.z * (head->middle + 0.5 - kCrowdPlaces[sample & 3u] + size * float2(tileAt(sample)));  // px, times p.z
     o.at = float4((2.0 * onto / all - p.z) * float2(1, -1), head->depth.x * p.z + head->depth.y, p.z);
     o.tint = float3At(words), o.glow = float3At(words + 8);
-    // Its light goes as it does, but where it shows its other side in between: then that of the end which has the side that is seen.
-    const float mine = areaOf(now), a = areaOf(from), b = areaOf(to);
-    const uint copy = asuint(words[5]);
-    const CrowdSent sent = mixOf(crowdSentAt(crowdLightAt(head, gDraw.light, copy, gDraw.slice, e)), crowdSentAt(crowdLightAt(head, gDraw.light, copy, gDraw.slice + 1, e)), a * b >= 0.0 ? t : mine * b > 0.0 ? 1.0 : 0.0);
-    o.by = sent.by, o.beside = sent.beside;
+    o.by = 1.0, o.beside = 0.0;
+    if ((asuint(words[4]) & kCrowdShown) == 0u) {
+        // As it is at the moment, between those that it was asked at: but where it shows its other side in between, as at the one
+        // that has the side which is seen.
+        uint* light = crowdCardLight(head, gDraw.light, asuint(words[5]));
+        const uint parts = light[0];
+        const float f = min(t * float(parts), float(parts) - 1e-3), into = frac(f);
+        const uint n = gDraw.slice * parts + uint(f);
+        const Leaf a = { lerp(from.corner, to.corner, floor(f) / float(parts)), lerp(from.across, to.across, floor(f) / float(parts)), lerp(from.up, to.up, floor(f) / float(parts)) };
+        const Leaf b = { lerp(from.corner, to.corner, ceil(f) / float(parts)), lerp(from.across, to.across, ceil(f) / float(parts)), lerp(from.up, to.up, ceil(f) / float(parts)) };
+        const float mine = areaOf(now), first = areaOf(a), last = areaOf(b);
+        uint* at = light + 1 + kCrowdLightEach * n;
+        const CrowdSent sent = mixOf(crowdSentAt(at), crowdSentAt(at + kCrowdLightEach), first * last >= 0.0 ? into : mine * last > 0.0 ? 1.0 : 0.0);
+        o.by = sent.by, o.beside = sent.beside;
+    }
     o.what = uint2(asuint(words[4]) & ~kCrowdShown, sample);
     return o;
 }
