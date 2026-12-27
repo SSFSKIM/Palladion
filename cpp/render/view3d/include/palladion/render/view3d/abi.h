@@ -85,11 +85,13 @@ struct CopyHead {
   std::uint32_t chunks_at, places_at, own_at, own_stride, params_at, pad[3];
 };
 static_assert(sizeof(CopyHead) == 112);
-/// A number a shader is called with: first row's word, words per row, words per instant,
-/// and which source (the draw's numbers for a ShaderElement, values for a held property).
+/// A number a shader is called with: the first row's word; the words to the next row's, with kBareParam where it may be infinite
+/// or no number (scene::Copied::Param::bare); the words to the next instant's; and whether it lies in the draw's `numbers` (1), or in
+/// its `values` (0), which hold at the opening.
 struct CopyParam {
   std::uint32_t at, width, step, number;
 };
+inline constexpr std::uint32_t kBareParam = 1u << 31;
 inline constexpr std::uint32_t kCopiesShown = 16;  // the word of the product that says how many places there are
 // copied.slang: where to read where copies stand at some steps.
 struct CopiedPlaces {
@@ -137,7 +139,8 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold,
 // then its images in the order of their kinds, then its lines.
 struct ImageHead {
-  std::uint32_t uv[2], tangent;  // in words from `skin`
+  std::uint32_t uv[2], tangent;  // in words from `skin`; of a formula's surface `uv` is instead how many corners
+                                 // it has from side to side of a fold, and the ways across which it is folded (exprnodes/layout.h)
   std::uint32_t color;           // likewise linear r, g, b and opacity at each corner, or 0
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
   std::uint64_t skin;            // of a mesh the address of what lies on it, which only an attempt's CPU work knows
@@ -237,7 +240,7 @@ struct EdgeFrame {
 static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {
   std::uint64_t sides;
-  std::uint32_t across, cells;
+  std::uint32_t across, cells;  // twice the cells, and one more where exactly one of the domain's ranges runs backwards
 };
 static_assert(sizeof(EdgeRing) == 16);
 struct EdgeCounts {

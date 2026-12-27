@@ -651,9 +651,19 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   return eval::check_lamps(so_far->container, diagnostics);
 }
 
-/// What the surfaces send on of the scene's light (sent_light.h), on the package with every other bake: writes `baked.sent_light`.
-bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, const Blobs* blobs, eval::KeptSentLight* kept) {
-  if (!eval::wants_sent_light(build.view())) {
+/// How light_stage measures.
+struct Measured {
+  unsigned threads = 0;
+  const eval::OpenSurfaceAnswers& answers;
+  const Blobs* blobs = nullptr;
+  eval::KeptSentLight* kept = nullptr;
+
+  bool wanted(const schema::ScenePackage& package) const { return answers ? eval::may_want_sent_light(package) : eval::wants_sent_light(package); }
+};
+
+/// What the surfaces send on of the scene's light (sent_light.h), on the package with every bake and shader: writes `baked.sent_light`.
+bool sent_light(PackageBuild& build, Diagnostics& diagnostics, const Measured& how) {
+  if (!how.wanted(build.view())) {
     if (const auto i = eval::glow_that_lights_nothing(build.view())) {
       const schema::Node& n = *build.view().composition()->nodes()->Get(*i);
       Diagnostic& diag = diagnostics.add(code("GLOW_LIGHTS_NOTHING"), "node " + std::to_string(*i) + (n.key() && n.key()->size() ? " \"" + n.key()->str() + "\"" : "") +
@@ -671,7 +681,7 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = kept, .threads = threads, .blobs = blobs});
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = how.kept, .threads = how.threads, .answers = how.answers, .blobs = how.blobs});
   if (!sent) return false;
   if (sent->places.empty()) return true;
   auto out = std::make_unique<schema::SentLightT>();
@@ -689,15 +699,46 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   return true;
 }
 
-/// What the bakes above are for each view that gives a tracker another value (view_scene.h), and that its scene can be shown; and
-/// what surfaces send on in each Space and before each other camera that a view sees through: writes `baked.given`.
-bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, const Blobs* blobs, eval::KeptSentLight* kept_light) {
+/// The views that give a tracker another value.
+std::vector<std::uint32_t> giving_views(PackageBuild& build) {
   std::vector<std::uint32_t> views;
   for (std::uint32_t i = 0; i < build.object().composition->nodes.size(); ++i)
     if (const auto* f = build.object().composition->nodes[i]->kind.AsFootage(); f && f->view && !f->view->given.empty()) views.push_back(i);
-  std::vector<std::uint32_t> lit;
-  if (eval::wants_sent_light(build.view())) lit = eval::views_lit_apart(*build.view().composition()), lit.insert(lit.end(), views.begin(), views.end());
-  if (views.empty() && lit.empty()) return true;
+  return views;
+}
+
+/// What surfaces send on in each Space, before each other camera that a view sees through, and with the values that a view gives: writes
+/// it to `baked.given`.
+bool given_light(PackageBuild& build, Diagnostics& diagnostics, const Measured& how) {
+  if (!how.wanted(build.view())) return true;
+  const std::vector<std::uint32_t> views = giving_views(build);
+  std::vector<std::uint32_t> lit = eval::views_lit_apart(*build.view().composition());
+  lit.insert(lit.end(), views.begin(), views.end());
+  for (const std::uint32_t i : lit) {
+    const bool gives = std::ranges::find(views, i) != views.end();  // then what it leaves out is no other's
+    const auto bytes = gives ? eval::view_scene(build.view(), i, diagnostics) : eval::whole_view_scene(build.view(), i, diagnostics);
+    if (!bytes) return false;
+    PackageBuild own = build.beside(std::unique_ptr<schema::ScenePackageT>(schema::GetScenePackage(bytes->data())->UnPack()));
+    baked(own).sent_light = nullptr;
+    if (!sent_light(own, diagnostics, how)) return false;
+    auto sent = std::move(baked(own).sent_light);
+    if (sent) {
+      const auto b = own.resource(sent->numbers->index());
+      *sent->numbers = schema::ResourceRef(build.add_resource({b.begin(), b.end()}));
+    }
+    auto& given = baked(build).given;
+    auto of = std::ranges::find_if(given, [&](const auto& g) { return g->view == i; });
+    if (of == given.end()) of = given.insert(of, std::make_unique<schema::GivenBakesT>()), (*of)->view = i;
+    (*of)->sent_light = std::move(sent);
+  }
+  return true;
+}
+
+/// What bake_stage's bakes are for each view that gives a tracker another value (view_scene.h), and that its scene can be shown: writes
+/// `baked.given`.
+bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+  const std::vector<std::uint32_t> views = giving_views(build);
+  if (views.empty()) return true;
   const auto name = [](std::uint32_t i) { return "node " + std::to_string(i) + " (Footage): "; };
   const bool external = !eval::plan_external(build.view()).empty();
   const bool any = build.object().baked && (!build.object().baked->tracks.empty() || !build.object().baked->outlines.empty() || !build.object().baked->trails.empty() || !build.object().baked->color_ranges.empty());
@@ -744,24 +785,6 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
     }
   }
   baked(build).given = std::move(all);
-  for (const std::uint32_t i : lit) {
-    const bool gives = std::ranges::find(views, i) != views.end();  // then what it leaves out is no other's
-    const auto bytes = gives ? eval::view_scene(build.view(), i, diagnostics) : eval::whole_view_scene(build.view(), i, diagnostics);
-    if (!bytes) return false;
-    PackageBuild own = build.beside(std::unique_ptr<schema::ScenePackageT>(schema::GetScenePackage(bytes->data())->UnPack()));
-    baked(own).sent_light = nullptr;
-    if (!sent_light(own, diagnostics, threads, blobs, kept_light)) return false;
-    auto sent = std::move(baked(own).sent_light);
-    if (sent) {
-      const auto b = own.resource(sent->numbers->index());
-      *sent->numbers = schema::ResourceRef(build.add_resource({b.begin(), b.end()}));
-    }
-    auto& given = baked(build).given;
-    auto of = std::ranges::find_if(given, [&](const auto& g) { return g->view == i; });
-    if (of == given.end()) of = given.insert(of, std::make_unique<schema::GivenBakesT>()), (*of)->view = i;
-    (*of)->sent_light = std::move(sent);
-  }
-  if (views.empty()) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   const auto opened = eval::OpenedPackage::open(so_far->file, diagnostics, eval::OpenedPackage::Bytes::Known);
@@ -785,7 +808,7 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
 }  // namespace
 
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
-                eval::ExternalOutcome* step_outcome, const Blobs* blobs, eval::KeptSentLight* kept_light) {
+                eval::ExternalOutcome* step_outcome) {
   // In the order build.h states: each bake evaluates the package with the earlier ones written.
   // A camera's Upright is made as soon as all that the camera goes by is there: in resolve_stage, before the layout, or here.
   if (!uprights(build, diagnostics, false)) return false;
@@ -805,7 +828,6 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!names_bakes(build, diagnostics, threads)) return false;
   if (!color_ranges(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
-  if (!sent_light(build, diagnostics, threads, blobs, kept_light)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.
@@ -816,7 +838,13 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
     if (!eval::check_deferred_choices(so_far->container, build.deferred_choices, diagnostics, &unchecked)) return false;
     build.deferred_choices = std::move(unchecked);  // finish() refuses a build that leaves one unchecked
   }
-  return given_bakes(build, diagnostics, threads, blobs, kept_light);
+  return given_bakes(build, diagnostics, threads);
+}
+
+bool light_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, const eval::OpenSurfaceAnswers& answers, const Blobs* blobs,
+                 eval::KeptSentLight* kept_light) {
+  const Measured how{threads, answers, blobs, kept_light};
+  return sent_light(build, diagnostics, how) && given_light(build, diagnostics, how);
 }
 
 bool entity_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -852,8 +880,8 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
   if (!validate_stage(*build, diagnostics)) return std::nullopt;
   if (!solve_stage(*build, diagnostics)) return std::nullopt;
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;
-  if (!bake_stage(*build, diagnostics, options.threads, options.step_callout, options.step_outcome, options.blobs))
-    return std::nullopt;
+  if (!bake_stage(*build, diagnostics, options.threads, options.step_callout, options.step_outcome)) return std::nullopt;
+  if (!light_stage(*build, diagnostics, options.threads, {}, options.blobs)) return std::nullopt;
   if (!entity_stage(*build, diagnostics)) return std::nullopt;
   return build->finish(diagnostics);
 }

@@ -747,7 +747,7 @@ class Writer {
                   const std::array<double, 2>* q0);
   bool coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                 const std::array<double, 2>* q0, double light, LightOf light_of);
-  std::shared_ptr<const ShaderCall> worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const;
+  std::shared_ptr<const ShaderCall> worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader, const Stated& stated = {}) const;
   void edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<double, 2>* q0);
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,

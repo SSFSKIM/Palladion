@@ -74,10 +74,10 @@ void register_reader(Registry& r) {
 /// A table whose rows go about a wide place, some of them gone at its second sample and some there only then, and Copies of
 /// three things over it.
 struct Field : table::Rows {
-  static constexpr U kPlace = 0, kTurn = 1, kSize = 2, kWhich = 3, kTint = 4, kBeat = 5;
+  static constexpr U kPlace = 0, kTurn = 1, kSize = 2, kWhich = 3, kTint = 4, kBeat = 5, kGap = 6, kHas = 7;
   static constexpr bool there(U row, int sample) { return row % 13 != (sample ? 3 : 5); }
   U table, copies;
-  Field(U rows, double wide) {
+  Field(U rows, double wide, bool whole) {  // whole: every row is there at both
     using eval::test::Kind;
     table = table::Rows::table(rows);
     std::mt19937 rng(11);
@@ -95,7 +95,12 @@ struct Field : table::Rows {
     constants(table, "size", Kind::Number, 1, size);
     column(table, "which", Kind::Whole, 1, S::ColumnSource::Sampled);
     constants(table, "tint", Kind::Color, 3, tint);
+    std::vector<float> has;
+    for (U r = 0; r < rows; ++r) has.push_back(r % 11 ? 1 : 0);
     formula(table, "beat", {b.time() * 20. + b.column(reads(table, kSize, 0)), b.column(reads(table, kTint, 2)) - b.time() * 5.});
+    // Its size and 1; of every eleventh row no number, which a formula of a shader's may go by.
+    formula(table, "gap", {b.column(reads(table, kSize, 0)) + b.column(reads(table, kHas, 0)) / b.column(reads(table, kHas, 0))});
+    constants(table, "has", Kind::Number, 1, has);
     std::vector<double> at(3 * rows), which(rows);
     for (double& x : at) x = 1e4 + wide * u(rng);
     for (double& x : which) x = std::floor(2 + 1.99 * u(rng));  // 0 to 3; nothing is shown for 3
@@ -103,7 +108,7 @@ struct Field : table::Rows {
       std::vector<U> here;
       std::vector<double> at_here, which_here;
       for (U r = 0; r < rows; ++r)
-        if (there(r, k)) here.push_back(r), which_here.push_back(which[r]), at_here.insert(at_here.end(), &at[3 * r], &at[3 * r] + 3);
+        if (whole || there(r, k)) here.push_back(r), which_here.push_back(which[r]), at_here.insert(at_here.end(), &at[3 * r], &at[3 * r] + 3);
       samples(table, {at_here, which_here}, 1, &here);
       for (double& x : at) x += .3 * u(rng);
       for (U r = 0; r < rows; r += 7) which[r] = std::floor(2 + 1.99 * u(rng));
@@ -123,6 +128,7 @@ struct Case {
   double wide = 12;
   U width = 160, height = 90, steps = 2, margin = 0;
   A dispatch_ns = 0;
+  bool held = false;  // every row is there, and what the last thing's shader is told stands still, no number for some of them
 };
 
 class CopiesOnTheGpu : public ::testing::Test {
@@ -142,7 +148,7 @@ class CopiesOnTheGpu : public ::testing::Test {
 
   void check(const Case& c) {
     const Meshes meshes;
-    Field field(c.rows, c.wide);
+    Field field(c.rows, c.wide, c.held);
     const auto built = table::build(field);
     ASSERT_TRUE(built);
     const ir::Container& container = *built->container;
@@ -161,9 +167,10 @@ class CopiesOnTheGpu : public ::testing::Test {
     const auto kept = std::make_shared<const RowAsk>(tables->keeping(field.table, std::array{Field::kTint, Field::kSize}));
     const auto look = std::make_shared<const RowWork>(RowTables::work(tables, kept, std::span(at).first(1)));
     // What the shaders are told of a row, which changes from step to step.
-    const auto told = std::make_shared<const RowAsk>(tables->keeping(field.table, std::array{Field::kBeat}));
+    const auto told = std::make_shared<const RowAsk>(c.held ? tables->keeping(field.table, std::array{Field::kGap})
+                                                                 : tables->keeping(field.table, std::array{Field::kBeat, Field::kGap}));
     const auto numbers = std::make_shared<const RowWork>(RowTables::work(tables, told, at));
-    ASSERT_EQ(numbers->steps, c.steps);
+    ASSERT_EQ(numbers->steps, c.held ? 1 : c.steps);
     const auto& origin = ask->placing->origin;
 
     // ---- the frame
@@ -216,14 +223,16 @@ class CopiesOnTheGpu : public ::testing::Test {
       if (i < 2) copied->looks = look, copied->own[0] = 0;
       if (i == 1) copied->own[2] = 1;
       if (i == 0) copied->own[4] = 1;
-      if (i >= 2) {  // wears a shader two of whose three numbers are the row's: of each step, and one of the first held at opening
+      if (i >= 2) {  // wears a shader told the row's numbers: of each step, and the first of the two also one held at the opening
         auto call = std::make_shared<scene::ShaderCall>();
         call->point = schema::ShaderPoint::SurfaceMaterial, call->values = {7, 8, 9};
         d.shader = call;
         using At = scene::Copied::Param::At;
-        copied->numbers = numbers;
-        if (i == 2) copied->looks = look, copied->params = {{0, 0, 1, At::Hit}, {1, 1, 0, At::Opening}};
-        else copied->params = {{0, 0, 0, At::Hit}, {2, 0, 1, At::Hit}};
+        if (i == 3 || !c.held) copied->numbers = numbers;
+        if (c.held && i == 2) copied->looks = look, copied->params = {{1, 1, 0, At::Opening}};
+        else if (c.held) copied->params = {{1, 0, 0, At::Hit, 1}};
+        else if (i == 2) copied->looks = look, copied->params = {{0, 0, 1, At::Hit}, {1, 1, 0, At::Opening}};
+        else copied->params = {{0, 0, 0, At::Hit}, {1, 1, 0, At::Hit, 1}, {2, 0, 1, At::Hit}};
       }
       d.copied = copied;
       d.domain = schema::RadiometricDomain::SceneReferred;
@@ -302,6 +311,11 @@ class CopiesOnTheGpu : public ::testing::Test {
     const auto* places = reinterpret_cast<const abi::Place*>(words.data() + head.places_at);
     const auto* looks = reinterpret_cast<const abi::Look*>(words.data() + head.looks_at);
     U place = 0, next[3] = {};
+    const auto look_size = [&](U row, U step = 0) {  // where the row is there
+      double size = 0;
+      tables->value(field.table, Field::kSize, row, at[step], {&size, 1});
+      return float(size);
+    };
     std::size_t left_out = 0, half = 0, late = 0;
     for (const Copies::Draw& d : listed->draws) {
       const U draw = d.draw.chunk.draw, i = draw - 1;
@@ -353,7 +367,7 @@ class CopiesOnTheGpu : public ::testing::Test {
           must |= within(-1. / 32), may |= within(1. / 32);
         }
         // One that was not there as the shutter opened has no look yet; numbers of its shader's it has once it is there.
-        const bool opened = Field::there(row, 0);
+        const bool opened = c.held || Field::there(row, 0);
         if (i < 3 && !opened) must = may = false;
         const bool is = place < head.places && [&] {  // the next one in the list
           const abi::Chunk& k = chunks[head.first_chunk[U(t.kind)] + next[U(t.kind)]];
@@ -386,16 +400,23 @@ class CopiesOnTheGpu : public ::testing::Test {
           ASSERT_EQ(l.base[3], i == 0 ? float(size) : 1.f);
           ASSERT_EQ(l.emission[3], i == 1 ? float(size) : .4f);
         }
-        ASSERT_EQ(head.own_stride, 1 + 2 * c.steps);
+        ASSERT_EQ(head.own_stride, c.held ? 2 : 1 + 3 * c.steps);
         const U* own = words.data() + head.own_at + place * head.own_stride;
         ASSERT_EQ(own[0], draw);
-        for (U k = 0; i >= 2 && k < c.steps; ++k) {
+        if (c.held && i == 2) ASSERT_EQ(std::bit_cast<float>(own[1]), look_size(row));
+        if (c.held && i == 3) {
+          if (row % 11) ASSERT_NEAR(std::bit_cast<float>(own[1]), look_size(row) + 1, 1e-6) << "row " << row;
+          else ASSERT_TRUE(std::isnan(std::bit_cast<float>(own[1]))) << "row " << row;
+        }
+        for (U k = 0; !c.held && i >= 2 && k < c.steps; ++k) {
           double beat[2], size;
-          const auto got = [&](U n) { return std::bit_cast<float>(own[1 + 2 * k + n]); };
+          const auto got = [&](U n) { return std::bit_cast<float>(own[1 + (i == 3 ? 3 : 2) * k + n]); };
           if (!tables->value(field.table, Field::kBeat, row, at[k], beat)) continue;  // it is not drawn then
           if (i == 3) {
             ASSERT_NEAR(got(0), beat[0], 1e-6) << "row " << row << " step " << k;
-            ASSERT_NEAR(got(1), beat[1], 1e-6) << "row " << row << " step " << k;
+            ASSERT_NEAR(got(2), beat[1], 1e-6) << "row " << row << " step " << k;
+            if (row % 11) ASSERT_NEAR(got(1), look_size(row, k) + 1, 1e-6) << "row " << row << " step " << k;
+            else ASSERT_TRUE(std::isnan(got(1))) << "row " << row << " step " << k;
           } else {
             tables->value(field.table, Field::kSize, row, at[0], {&size, 1});
             ASSERT_NEAR(got(0), beat[1], 1e-6) << "row " << row << " step " << k;
@@ -433,7 +454,7 @@ class CopiesOnTheGpu : public ::testing::Test {
     }
     if (c.rows > 100 && c.steps == 2) {
       EXPECT_GT(half, 0u) << "one that is there at one step only";
-      EXPECT_GT(late, 0u) << "one that comes after the shutter opened";
+      if (!c.held) EXPECT_GT(late, 0u) << "one that comes after the shutter opened";
     }
   }
   std::unique_ptr<gpu::Device> dev_;
@@ -441,6 +462,7 @@ class CopiesOnTheGpu : public ::testing::Test {
 
 TEST_F(CopiesOnTheGpu, ThoseThatASampleCanMeetAreListedInOrder) { check({}); }
 TEST_F(CopiesOnTheGpu, OfOneStepAndPastTheEdges) { check({.rows = 3000, .steps = 1, .margin = 24}); }
+TEST_F(CopiesOnTheGpu, OneThatComesLateIsListedByNumbersThatStandStill) { check({.held = true}); }
 TEST_F(CopiesOnTheGpu, OfOneRow) { check({.rows = 1, .wide = .1, .steps = 1}); }
 TEST_F(CopiesOnTheGpu, OfMoreThanABlockOfUnitsAndCutAnywhere) { check({.rows = 40000, .wide = 30, .dispatch_ns = 100'000}); }
 

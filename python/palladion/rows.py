@@ -156,7 +156,10 @@ def _over_time(table: Table, c, component: int, at) -> Expr | float:
 
 class Row:
     """A row of a table: each column by its name, `row.tint`; `row.number`, the number it goes by; `row.count`, how many
-    there are. Each is an expression, or a point or a colour of them."""
+    there are. Each is an expression, or a point or a colour of them.
+
+    In a frame with motion blur a copy's place, and the numbers of a shader that read its row, follow every instant. The
+    colour, roughness, metalness, opacity and emission that its surface has by the row are those as the shutter opens."""
 
     def __init__(self, rows: Rows, at=None):
         self._rows, self._at = rows, at  # at None: the row that is worked out, or that a copy stands for

@@ -10,10 +10,11 @@ pld_test(pld_film_source_test SOURCES tests/film_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_gpu_trace pld_loop_engine pld_loop_mix pld_loop_sinks pld_daemon_build)
 target_include_directories(pld_film_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 # Their scenes are built as an author's are, and drawn on lavapipe or a Linux GPU.
-pld_test(pld_materials_gpu_test SOURCES tests/materials_test.cpp tests/paints_test.cpp
+pld_test(pld_materials_gpu_test SOURCES tests/materials_test.cpp tests/material_tiles_test.cpp tests/paints_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
+    pld_view3d pld_render_materials pld_render_package pld_render_rays pld_render_shadows pld_rows
   LABELS gpu)
-target_include_directories(pld_materials_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests")
+target_include_directories(pld_materials_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
 pld_test(pld_lines_gpu_test SOURCES tests/lines_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
   LABELS gpu)
@@ -55,7 +56,7 @@ add_test(NAME pld_classroom_rate_report_test COMMAND "${Python3_EXECUTABLE}" -m 
 find_package(Vulkan REQUIRED)  # driver_memory.cpp counts calls to it
 add_executable(pld-first-3d tests/first_3d.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-first-3d PRIVATE pld_package_source pld_loop_finish pld_view3d_glow pld_view3d_raster_outputs pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
-  pld_loop_sinks pld_view3d pld_gpu_trace Vulkan::Vulkan ${CMAKE_DL_LIBS})
+  pld_loop_sinks pld_render_materials pld_view3d pld_gpu_trace Vulkan::Vulkan ${CMAKE_DL_LIBS})
 add_executable(pld-source-2d tests/video_2d.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-2d PRIVATE pld_package_source pld_loop_finish pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
   pld_loop_sinks pld_overlay2d pld_coverage2d_node pld_view3d Vulkan::Vulkan ${CMAKE_DL_LIBS})

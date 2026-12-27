@@ -20,6 +20,7 @@
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/look.h"
+#include "palladion/render/materials/materials.h"
 #include "palladion/render/package/package.h"
 #include "palladion/render/traced/traced.h"
 #include "palladion/render/view3d/lit.h"
@@ -171,13 +172,14 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
 }
 
 // Whether what stands still in a space that moves is kept as a picture, which the preset decides and the size it is asked
-// for, not the job. At 1080p a video that keeps some is faster, up to 2.5 times, and one that keeps none within 2%. At 4K the frames that make the pictures take 6 to 8 GB and it
-// is slower; and a preview is the exact drawing, in half the time that a picture with its layers takes
+// for, not the job. A finished video that keeps some is faster, up to 2.5 times, and one that keeps none within 3%. A
+// preview is the exact drawing, in half the time that a picture with its layers takes
 // (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
 bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
-  constexpr std::uint64_t kMostPixels = 1920 * 1088;
-  return device.deviceClass() == gpu::DeviceClass::VulkanCore && overlay_of(s) == render::coverage2d::kGroup &&
-         preset_name(s) == "master-1080p" && std::uint64_t(s->width()) * s->height() <= kMostPixels;
+  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || overlay_of(s) != render::coverage2d::kGroup) return false;
+  const std::string preset = preset_name(s);
+  const std::uint64_t most = preset == "master-1080p" ? 1920 * 1088 : preset == "master-4k" ? 4096 * 2176 : 0;
+  return most && std::uint64_t(s->width()) * s->height() <= most;
 }
 
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
@@ -466,6 +468,14 @@ void set_edges(schema::PresetT& p, const W::RenderSettings* s) {
     else line->implementations = {view3d::edge_group(edges == ir::Edges::every ? 2 : view3d::kEdgeContrasts[0])};
   }
 }
+/// How often the shaders on solids are asked at a pixel (render::materials::Often). `--edges every` asks for all of it in a film too.
+void set_asking(schema::PresetT& p, const W::RenderSettings* s, bool video) {
+  namespace materials = palladion::render::materials;
+  const bool every = !video || (s && s->edges() && s->edges()->str() == "every");
+  const std::string group = materials::group_of(every ? materials::Often::Every : finished(s) ? materials::Often::Film : materials::Often::Quick);
+  for (auto& line : p.class_preferences)
+    if (materials::asks(line->node)) line->implementations = {group};
+}
 }  // namespace
 
 std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph::RegistrySnapshot& registry, bool flat) const {
@@ -485,6 +495,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       set_moving_places(*p.settings, settings);
       set_output(*p.settings, settings);
       set_edges(p, settings);
+      set_asking(p, settings, what_ == For::Video);
       if (!kernels_) return;
       p.settings->expr_evaluator = schema::ExprEvaluator::Kernel;
       for (const auto& line : p.class_preferences)

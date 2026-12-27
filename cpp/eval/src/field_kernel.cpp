@@ -111,7 +111,9 @@ struct Reader {
             return (number(hi) - number(lo)) / apart;
           },
           true);
-      out = out + slope * (p.q[a] - held(p.q[a]));  // 0, with the slope
+      // Past an end that is held nothing changes.
+      const E inside = f.axis(a).past == schema::Spread::Pad ? select(lt(p.q[a], n(0)), n(0), select(lt(end[a], p.q[a]), n(0), n(1))) : n(1);
+      out = out + slope * inside * (p.q[a] - held(p.q[a]));  // 0, with the slope
     }
     return out;
   }
@@ -124,7 +126,7 @@ struct Reader {
       Place x = p, y = p;
       for (std::uint32_t a = 0; a < f.axes(); ++a) {
         const double by = h / f.axis(a).step;
-        x.q[a] = p.q[a] - value(2, f.flow(), a, p, false) * w * by, y.q[a] = p.q[a] + value(3, f.flow(), a, p, false) * left * by;
+        x.q[a] = p.q[a] - value(2, f.flow(), a, p, smooth) * w * by, y.q[a] = p.q[a] + value(3, f.flow(), a, p, smooth) * left * by;
       }
       return mixed(value(0, column, j, x, smooth), value(1, column, j, y, smooth), w);
     }

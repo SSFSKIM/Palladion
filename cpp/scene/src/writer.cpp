@@ -483,8 +483,8 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
     for (std::uint32_t k = 0; k < c.number_of.size(); ++k) {
       const auto node = c.number_of[k];
       if (prep(node).parent != shader) continue;
-      const auto [first, size] = o_.shaders->words(std::uint32_t(shader), node);
-      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x, Copied::Param::At::Hit});
+      const auto [first, size, bare] = o_.shaders->words(std::uint32_t(shader), node);
+      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x, Copied::Param::At::Hit, bare});
       out->numbers = rows.numbers;
     }
   std::ranges::sort(out->params, {}, &Copied::Param::word);
@@ -1198,10 +1198,10 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
 }
 
 /// The call of Shader node `shader`, by the values that `n`, node `p`, has of what it wears.
-std::shared_ptr<const ShaderCall> Writer::worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const {
+std::shared_ptr<const ShaderCall> Writer::worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader, const Stated& stated) const {
   return material_at(*o_.shaders, shader, [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
     return n.paints->shader[p.value_at(v)][x];
-  });
+  }, stated);
 }
 
 bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
@@ -4141,6 +4141,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
     d.kernel.u_samples = k.u_samples;
     d.kernel.v_samples = k.v_samples;
     d.kernel.texture_count = k.texture_count();
+    d.kernel.folds = k.folds;
     d.kernel.domain = {f32(k.domain[0]), f32(k.domain[1]), f32(k.domain[2]), f32(k.domain[3])};
   }
   const auto& base = n[P::BaseColor];

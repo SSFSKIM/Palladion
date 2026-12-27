@@ -16,7 +16,7 @@ struct FieldColours2 : IPaint {
         float2 end;   // 1 for an axis that just ends, whose numbers don't come again
         float2 x, y;  // the places at the box's left and right, at its foot and top, in the field's own units
     };
-    static const uint reads = 0;
+    static const uint reads = kAskedOnce;  // it looks at all that a pixel covers itself
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
         const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest };
@@ -42,7 +42,7 @@ struct FieldColours1 : IPaint {
         float2 x, y;  // the places at the box's left and right, at its foot and top, in the field's own units
         float upright;  // 1: its axis is y
     };
-    static const uint reads = 0;
+    static const uint reads = kAskedOnce;  // it looks at all that a pixel covers itself
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
         const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest };

@@ -300,6 +300,7 @@ struct KernelInfo {
   /// Whether a shader makes part of what it reads: no processor knows where its points are, only what holds them.
   bool made() const;
   std::uint32_t u_samples = 0, v_samples = 0;
+  std::uint32_t folds = 0;         // fold_axes
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
@@ -1052,10 +1053,11 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
     }
     for (const PaintPrep::CasterPrep& c : use.casters) {
       constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
-      constexpr S::PropertyId choice[] = {S::PropertyId::Choice};
+      constexpr S::PropertyId choice[] = {S::PropertyId::Choice}, fill[] = {S::PropertyId::FillOpacity};
       lies(c.node, c);
       for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
       values(c.node, Ids(choice));
+      if (c.filled) values(c.node, Ids(fill));
       if (c.lies) points(use.ground->form);
       if (c.pieces) points(c.form);
       else nodes[c.node].any_source([&](const SourcePrep& s) {

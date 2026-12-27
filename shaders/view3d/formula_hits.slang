@@ -58,7 +58,8 @@ bool parted(Surface f, Corners t, Placed stand, bool back, float3 shares) {
     return dot(off, off) > 1e-3;
 }
 
-float2 gridPlace(FormulaRange* of, uint corner) { return float2(corner % of->across, corner / of->across); }
+// A corner on one side of a fold is numbered past the grid's own (exprnodes/layout.h).
+float2 gridPlace(FormulaRange* of, uint corner) { return float2(corner % of->across, corner / of->across % of->down); }
 
 void moveOnto(int2 p, uint2 k, inout uint2 s, uint index, uint moved) {
     const Surface f = unpackSurface(k, s, index);

@@ -79,7 +79,7 @@ struct Given {
   static constexpr double kMostExtent = 32768;  // of a texture or a picture on any device, in texels
 
   bool is_engines(const std::string& file) const {
-    return file.empty() || file.ends_with("pld_wrapper.slang") || std::find(engine_files.begin(), engine_files.end(), file) != engine_files.end();
+    return file.empty() || file.ends_with("pld_wrapper.slang") || file.ends_with("pld_formulas.slang") || std::find(engine_files.begin(), engine_files.end(), file) != engine_files.end();
   }
 };
 
@@ -91,6 +91,11 @@ std::vector<Fault> scan(const Module& module, const Given& given);
 
 /// Which leaves of its pushed block a module reads to any purpose, by any way it may take; of one that scan() found nothing in.
 std::vector<bool> pushed_leaves_read(const Module& module, const Given& given);
+
+/// Whether an author's own lines draw by where a surface's point lies (MaterialPoint's own, position, uv, uv2, color and value, and a
+/// Matter's place): only by that does a line come out that is thinner than a pixel. No where they do no more than hand it, moved and scaled,
+/// to the kit's noise or to a picture that is read as wide as the pixel, which fade by themselves. Of a module that no step has shortened.
+bool draws_by_place(const Module& plain, const Given& given);
 
 /// What one pixel or texel can take at most, each loop going round as often as its text allows. Every loop has to be counted
 /// by a step in one direction towards a limit with a greatest value, whatever the shader is given and reads: such a shader
@@ -145,7 +150,12 @@ class Runner {
   Runner(const Module& module, const Given& given);
   /// `push`: the pushed block's leaves, where a handle's first word is an index into `resources`. A texture's texels may
   /// come from another run of this same one, and what they throw goes through.
-  Outcome run(std::span<const std::uint32_t> push, std::array<std::uint32_t, 3> thread, std::span<const RunResource> resources, std::uint64_t most_steps);
+  Outcome run(std::span<const std::uint32_t> push, std::array<std::uint32_t, 3> thread, std::span<const RunResource> resources, std::uint64_t most_steps) {
+    return within(++most_steps, push, thread, resources);
+  }
+  /// The same out of an allowance that it shares with what it reads: each step takes one off `left` as it is run, and the one that
+  /// takes the last doesn't.
+  Outcome within(std::uint64_t& left, std::span<const std::uint32_t> push, std::array<std::uint32_t, 3> thread, std::span<const RunResource> resources);
 
  private:
   struct Leaf {

@@ -13,6 +13,7 @@
 #include "hand_glyphs.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/scene/compose.h"
+#include "palladion/scene/moments.h"
 #include "program.h"
 #include "table_build.h"
 
@@ -296,6 +297,49 @@ TEST(SceneCopies, PaintChangesInsideTheExposureWithoutMovingTheRows) {
   EXPECT_NE(middle->digest, quarters->digest);
   EXPECT_EQ(scene3_steps(*quarters), 1u);
   EXPECT_EQ(paint->looks->hash, middle->scene3->draw(0).copied->looks->hash);
+}
+
+TEST(SceneCopies, NumbersOfTheMiddleAreOfTheRowsThatStandThere) {
+  // One of two rows is gone at the table's second sample. The table stands at its first in both quarters of the frame, and at the
+  // second in the middle or not at all.
+  for (const bool gone : {false, true}) {
+    SCOPED_TRACE(gone);
+    eval::test::Rows s;
+    s.camera();
+    const std::vector<std::uint32_t> one{0};
+    const auto rows = s.table(2);
+    s.column(rows, "at", Kind::Place, 3, S::ColumnSource::Sampled);
+    s.constants(rows, "heat", Kind::Number, 1, {1, 2});
+    s.samples(rows, {{0, 0, 0, 1, 0, 0}});
+    s.samples(rows, {{0, 0, 0}}, 1, &one);
+    const auto pulse = max(s.b.constant(0.), s.b.constant(1.) - abs(s.b.time() * 60. - .5) * 8.);
+    s.along(rows, pulse * (gone ? double(kStep) / double(eval::kFlicksPerSecond) : 0.));
+    S::CopiesT c;
+    c.table = rows, c.place = 0;
+    S::NodeKindUnion u;
+    u.Set(std::move(c));
+    const auto copies = s.add(std::move(u), 0, "Copies"), stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone"), v = s.shader_value(stone, "amount", {0});
+    s.pkg->composition->nodes[s.mesh(copies)]->kind.AsSurface()->shader = stone;
+    s.pkg->composition->nodes[v]->properties.clear();
+    const auto zero = s.b.constant(0.);
+    s.base(v, P::ShaderElement, expr({(s.b.column(s.reads(rows, 1, 0)) * s.b.time()).id, zero.id, zero.id, zero.id}));
+    Spans{s, {}}.finish(3);
+    const auto built = eval::test::build(s, [](ir::PackageBuild& pb) {
+      eval::test::add_shaders(pb, {{"Stone", {eval::test::shader_field("amount", S::ShaderFieldType::Float)}}});
+    });
+    ASSERT_TRUE(built);
+    const auto o = open(*built);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    ir::Diagnostics d;
+    const auto middle = w.describe(0, {2}, d, false, false, {}, Worker::Shade::AtMiddle);
+    ASSERT_TRUE(middle && middle->scene3->draw(0).copied && middle->scene3->draw(0).copied->numbers) << messages(d);
+    EXPECT_EQ(scene3_steps(*middle), 1u);
+    EXPECT_EQ(numbers_of_other_rows(*middle->scene3), gone);
+    const auto each = described(w, 0, 8);
+    ASSERT_TRUE(each);
+    EXPECT_FALSE(numbers_of_other_rows(*each->scene3)) << "each step has its own";
+  }
 }
 
 TEST(SceneCopies, WhatWorksARowOutIsFollowedToItsNodes) {

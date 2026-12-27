@@ -198,7 +198,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
         const auto& l = number ? shading : opening;
         const auto& plan = out->works.at(number ? d.numbers : d.values)->ask->plan;
         const U width = plan.values[plan.wanted.at(p.value)].width;
-        out->params.push_back({U(l.kept.at(p.value) + p.component), width, l.steps > 1 ? width * c.rows : 0, U(number)});
+        out->params.push_back({U(l.kept.at(p.value) + p.component), width | (p.bare ? abi::kBareParam : 0), l.steps > 1 ? width * c.rows : 0, U(number)});
       }
     }
     if (draw.shader) h.own_stride = std::max(h.own_stride, 1 + d.draw.param_count * d.draw.param_steps);
