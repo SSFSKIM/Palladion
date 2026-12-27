@@ -30,7 +30,7 @@ def turned(points, a, about) -> np.ndarray:
 
 class Film:
     """Five-cornered things by name, each its corners in the scene and how far it is turned from how it was made; the group `g`
-    holds the first two."""
+    holds the first two, and a layer the third, or nothing does."""
 
     def __init__(self, seed: int):
         self.random = random.Random(seed)
@@ -39,7 +39,19 @@ class Film:
         self.scene = P.Scene(fps=10)
         self.things = {n: P.Polygon(*self._corners(n), key=n) for n in "abcd"}
         self.things["g"] = P.VGroup(self.things["a"], self.things["b"])
-        self.scene.add(self.things["g"], self.things["c"])
+        self.scene.add(self.things["g"])
+        if self.random.random() < .5:
+            self.things["L"] = P.Layer(self.things["c"])
+            self._layer()
+        self.scene.add(self.things.get("L", self.things["c"]))
+
+    def _layer(self) -> None:
+        """The layer is turned and moved: so is what it holds."""
+        by, v = self.random.uniform(-3, 3), np.array([self.random.uniform(-1, 1), self.random.uniform(-1, 1)])
+        self.said.append("the layer")
+        self.things["L"].rotate(by, about_point=P.ORIGIN).shift((*v, 0))
+        self.at["c"] = turned(self.at["c"], by, np.zeros(2)) + v
+        self.angle["c"] += by
 
     def _corners(self, name=None) -> list:
         rnd = self.random
@@ -103,7 +115,9 @@ class Film:
 
     # -- the script
     def line(self) -> None:
-        name = self.random.choice(["a", "b", "c", "g"])
+        name = self.random.choice(["a", "b", "c", "g", *{"L"} & self.things.keys()])
+        if name == "L":
+            return self._layer()
         way, args, kwargs, how = self.change(name, False)
         self.said.append(f"{name}.{way}")
         getattr(self.things[name], way)(*args, **kwargs)
@@ -111,6 +125,8 @@ class Film:
 
     def play(self) -> None:
         """Changes of a few things side by side, of one also a move that adds to another change of it."""
+        if self.random.random() < .2 and not self.drawn_anew & {"a", "b"}:
+            return self.in_turn()
         rnd, items, hows, becomes = self.random, [], [], set()
         names = rnd.sample(["a", "b", "c"], rnd.randint(1, 3)) if rnd.random() < .6 else ["g"] + ["c"] * (rnd.random() < .5)
         for name in names:
@@ -123,8 +139,13 @@ class Film:
             name = rnd.choice([names[0], "g"] if names[0] in "ab" and not {"a", "b"} <= set(names) else names[:1])
             # Where a thing is after a change of shape that something begins beside later is not known at a line.
             first = 0 if becomes & set(self.parts(name)) else rnd.randint(0, 8)
-            walk, v = items[0], np.array([rnd.uniform(-1, 1), rnd.uniform(-1, 1)])
-            self.said.append(f"beside from {first / 10} {name}.shift")
+            walk, v, by = items[0], np.array([rnd.uniform(-1, 1), rnd.uniform(-1, 1)]), rnd.randint(0, 2)
+            if by == 1:  # as long as the first one, which its own length is not quite
+                walk = P.Wait(rnd.uniform(.91, .99)).until(walk.end)
+            elif by == 2:
+                walk = P.Sequential(P.Wait(.6), P.Wait(.7).delay(-.3))
+            items += [walk] * (by > 0)
+            self.said.append(f"beside from {first / 10} of {by} {name}.shift")
             move = self.things[name].animate(run_time=(10 - first) / 10, rate_func=R.linear).shift((*v, 0))
             items.append(move.at(walk.start + first / 10 * (walk.end - walk.start)) if first else move)
             hows.append((v, name, first))
@@ -132,6 +153,32 @@ class Film:
         for f in range(10):
             self.frames.append(self._beside(hows, f))
         self.at = self._beside(hows, 10)[0]
+
+    def in_turn(self) -> None:
+        """A part of the group moves, and then all of it turns, about the middle that it has by then."""
+        v, first = np.array([self.random.uniform(-1, 1), self.random.uniform(-1, 1)]), self.random.randint(1, 5)
+        was, name = dict(self.at), self.random.choice("ab")
+        before, self.at = self.at, {**self.at, name: self.at[name] + v}
+        angles, quarter = dict(self.angle), abs(np.remainder(self.angle["g"] + np.pi / 4, np.pi / 2) - np.pi / 4) < 1e-9
+        way = ""
+        while way != "turn_to":
+            self.angle = dict(angles)
+            way, args, kwargs, how = self.change("g", True)
+        g = self.things["g"].animate(run_time=(10 - first) / 10, rate_func=R.linear).turn_to(*args, **kwargs)
+        film = P.Sequential(self.things[name].animate(run_time=first / 10, rate_func=R.linear).shift((*v, 0)), g)
+        self.said.append(f"{name} moves for {first} and then g turns" + ("" if quarter else ", refused"))
+        if not quarter:
+            with pytest.raises(NotImplementedError, match="moves by itself before it"):
+                self.scene.play(film)
+            self.at, self.angle = before, angles
+            return self.play()
+        self.scene.play(film)
+        for f in range(10):
+            at = {**was, name: was[name] + min(f / first, 1) * v}
+            if f > first:
+                at.update(how((f - first) / (10 - first)))
+            self.frames.append((at, set(self.there)))
+        self.at.update(how(1))
 
     def _beside(self, hows, f):
         at = dict(self.at)
@@ -400,7 +447,7 @@ def test_a_share_of_a_row_whose_actions_overlap(pld_ir, tmp_path) -> None:
     assert begins(pld_ir, tmp_path, make) == 8
     row = P.Sequential(P.Wait(1), P.Wait(1).delay((0, None)))
     with pytest.raises(ValueError, match="holds a Wait whose delay stretches"):
-        P.Wait(1).at(row.start + .5 * (row.end - row.start))
+        P.Scene(fps=10).play(row, P.Wait(1).at(row.start + .5 * (row.end - row.start)))
 
 
 def test_a_share_needs_a_length_that_is_a_number_and_one_animation_s_own() -> None:

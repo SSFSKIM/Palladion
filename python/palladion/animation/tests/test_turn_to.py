@@ -136,9 +136,8 @@ def test_four_quarters_in_a_row_bring_it_home(pld_ir, tmp_path) -> None:
 def test_a_part_of_what_holds_it_keeps_its_middle_too(pld_ir, tmp_path) -> None:
     s = P.Scene(fps=10)
     a = corner(key="a")
-    P.Layer(a).rotate(.4).shift(P.UP)
+    s.add(P.Layer(a).rotate(.4).shift(P.UP))
     home = a.get_vertices()
-    s.add(a)
     s.play(a.animate.turn_to(.7))
     s.play(a.animate.turn_to(.4 - 3))
     s.play(P.Succession(a.animate.turn_to(1), a.animate.turn_to(.4)))
