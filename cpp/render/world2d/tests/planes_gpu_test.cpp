@@ -204,6 +204,7 @@ TEST_F(PlanesGpu, EveryPaintLiesAndLeansAsItIsDrawn) {
     const char* name;
     std::function<void(Town&)> make;
     double mean = kSame, high = 13;
+    bool meet = false;  // two planes, each soft where they meet: only rays know what of one lies before the other there
   };
   const auto street = [](Town& t) {
     const auto floor = t.floor();
@@ -215,9 +216,9 @@ TEST_F(PlanesGpu, EveryPaintLiesAndLeansAsItIsDrawn) {
   constexpr double kSmall = 21;  // an image seen small has the edges between its tiles from its coarser copies, as on a card
   const std::vector<Case> cases{
       {"a picture on a floor", [&](Town& t) { t.painted(t.floor(), 0, 9, 24, 30, t.tiles(), true); }, kSame, kSmall},
-      {"a picture on a wall that sweeps by", [&](Town& t) { street(t), t.painted(t.plane(12, {-3, 0}, turned(1, 1.1)), -1, 0, 14, 8, t.tiles(), true); }, kSame, kSmall},
+      {"a picture on a wall that sweeps by", [&](Town& t) { street(t), t.painted(t.plane(12, {-3, 0}, turned(1, 1.1)), -1, 0, 14, 8, t.tiles(), true); }, kSame, kSmall, true},
       {"a gradient along a floor", [&](Town& t) { t.painted(t.floor(), 0, 14, 30, 40, t.s.gradient<S::LinearGradientT>(dusk(t), {-.2, -1, 0}, {.2, 1, 0})); }},
-      {"a gradient up a wall that sweeps by", [&](Town& t) { street(t), t.painted(t.plane(12, {-3, 0}, turned(1, 1.1)), -1, 0, 14, 8, t.s.gradient<S::LinearGradientT>(dusk(t), {-1, -1, 0}, {1, 1, 0})); }},
+      {"a gradient up a wall that sweeps by", [&](Town& t) { street(t), t.painted(t.plane(12, {-3, 0}, turned(1, 1.1)), -1, 0, 14, 8, t.s.gradient<S::LinearGradientT>(dusk(t), {-1, -1, 0}, {1, 1, 0})); }, kSame, 13, true},
       {"a pool of light on a floor",
        [&](Town& t) {
          const auto pool = t.lies(street(t));
@@ -253,7 +254,7 @@ TEST_F(PlanesGpu, EveryPaintLiesAndLeansAsItIsDrawn) {
               c.make(t);
               if (soft) t.s.base(t.camera, P::Aperture, kit::constant({.3})), t.s.base(t.camera, P::FocusDistance, kit::constant({25}));
               if (moves) travels(t, {-1, 0, 20}, {1, 0, 18});
-            }, 10, moves ? 8u : 1u}, c.mean, c.high);
+            }, 10, moves ? 8u : 1u}, c.mean, c.high, soft && c.meet);
     }
 }
 
