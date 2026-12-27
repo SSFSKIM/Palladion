@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "gen-things")]
 import onto  # noqa: E402
 from comfy import ROOT, Comfy, Graph  # noqa: E402
-from glbs import calmed, eyes_of, normals_of, one_piece, read, smoothed  # noqa: E402
+from glbs import calmed, eyes_of, normals_of, one_piece, read, sealed, smoothed  # noqa: E402
 
 EVEN = "Cross-polarised photograph: no shine, no highlights, no reflections anywhere, only the plain colours of the surface. Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."
 HOLD = "exactly the same position, outline, pose, size and framing: nothing moves, nothing is added"
@@ -86,8 +86,12 @@ def redrawn(text, view, models, mask, seed, prefix, wide, high, cut=True, keep=0
     return g, saved
 
 
-def texture_of(g, body):
-    m = g["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+def texture_of(g, body, what="baseColorTexture"):
+    """A picture of its material: the colour, "metallicRoughnessTexture" (the gloss in its green) or "normalTexture"; none if it has none."""
+    m = (g["materials"][0]["pbrMetallicRoughness"] | g["materials"][0]).get(what)
+    if m is None:
+        return None
+    m = m["index"]
     v = g["bufferViews"][g["images"][g["textures"][m].get("source", 0)]["bufferView"]]
     o = v.get("byteOffset", 0)
     return np.asarray(Image.open(io.BytesIO(body[o : o + v["byteLength"]])).convert("RGB"))
@@ -96,13 +100,15 @@ def texture_of(g, body):
 class Thing:
     """The generated mesh with its picture, in our space, its corners apart where the picture is torn. `uv` runs downwards, as glTF has it."""
 
-    def __init__(self, path, smooth=0, gloss=None):
+    def __init__(self, path, smooth=0, gloss=None, seal=False):
         P, F, g, body = read(path)
         a = g["accessors"][g["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]]
         v = g["bufferViews"][a["bufferView"]]
         uv = np.frombuffer(body, np.float32, a["count"] * 2, v.get("byteOffset", 0) + a.get("byteOffset", 0)).reshape(-1, 2).astype(float)
         P = np.stack([P[:, 0], -P[:, 2], P[:, 1]], 1)
         F = one_piece(P, F)
+        if seal:
+            P, F, uv = sealed(P, F, uv)
         Q = P[np.unique(F)]
         P = (P - [(Q[:, 0].max() + Q[:, 0].min()) / 2, (Q[:, 1].max() + Q[:, 1].min()) / 2, Q[:, 2].min()]) / np.ptp(Q[:, 2])
         _, first, back = np.unique(np.round(P * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
@@ -111,7 +117,7 @@ class Thing:
         whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
         one = smoothed(P[first], whole, smooth) if smooth else calmed(P[first], whole, 0 if gloss == "polished" else 2.5)
         self.points, self.faces, self.uv, self.normals = one[back], F, uv, normals_of(one, whole)[back]
-        self.texture = texture_of(g, body)
+        self.texture, self.gloss, self.relief = (texture_of(g, body, w) for w in ("baseColorTexture", "metallicRoughnessTexture", "normalTexture"))
 
     def drawn(self, camera, texture, high, ground=(200, 202, 205), light=.22, sure=None):
         """Its picture without lamps, a little darker where it turns away, so that its form can be told; and where it is, or how surely it is known."""
@@ -371,6 +377,14 @@ class Painter:
         if self.places.get("nose"):
             self.parts(self.head(), ["the eyes"])
 
+    def kept(self):
+        """The mesh's own colours, gloss and relief, as its maker delivered them."""
+        for name, v in (("texture", self.thing.texture), ("gloss", self.thing.gloss), ("relief", self.thing.relief)):
+            if v is not None:
+                v = np.repeat(v[..., 1:2], 3, 2) if name == "gloss" else v
+                picture(v).resize((len(self.now),) * 2, Image.LANCZOS).save(self.folder / f"{name}.png")
+        self.done()
+
     def again(self, near):
         """Where the last painting ended: from its files. `near`: with the places painted from near by, else without them, for they are to be made anew."""
         self.under = self.now = np.asarray(Image.open(self.folder / "first.png")).astype(np.float32)
@@ -496,6 +510,9 @@ def eyes(folder):
                 c, l = seen[near], (seen[near] @ [.3, .59, .11])
                 lo, hi = np.quantile(l, [.25, .6])  # neither the pupil nor the glint
                 out.append(eye | dict(colour=np.median(c[(l >= lo) & (l <= hi)], 0).round(3).tolist()))
+    if out:  # one animal's are of one colour: the darker, for the paler has some lid in it
+        dark = min((e["colour"] for e in out), key=sum)
+        out = [e | dict(colour=dark) for e in out]
     (folder / "eyes.json").write_text(json.dumps(out))
     print("   eyes", [(e["at"], e["broad"], e["colour"]) for e in out], flush=True)
 

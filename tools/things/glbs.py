@@ -50,17 +50,116 @@ def smoothed(P, F, times, out=.53):
     return P
 
 
-def calmed(P, F, much=2.5, small=.012):
+def calmed(P, F, much=2.5, small=.012, rounds=50):
     """A form without the small bumps that stand alone on a smooth skin: a mesh maker builds a photograph's specks as studs. Where all is rough round about it stays rough,
-    and what stands out by more than `small` of its size is a stalk or a claw. `much`: how far above what is common a bump may rise; 0: every dent goes, for a polished stone."""
-    S, m = smoothed(P, F, 200, .505) if much else smoothed(P, F, 600, 0), beside(F, len(P))
-    n = normals_of(S, F)
-    d, small = ((P - S) * n).sum(1), small * np.ptp(P, axis=0).max()  # only outwards: a point that slides along the skin tears its picture
-    usual = np.sqrt(np.abs(d))
-    for _ in range(400):  # over some tenth of its size
-        usual = .5 * (usual + m @ usual)
+    and what stands out by more than `small` of its size is a stalk or a claw. `much`: how far above what is common a bump may rise; 0: every dent goes, for a polished stone.
+    `rounds` of plain smoothing take away what is up to a dozen points wide."""
+    m = beside(F, len(P))
+
+    def spread(x, times):
+        for _ in range(times):
+            x = .5 * (x + m @ x)
+        return x
+    S = spread(P, rounds)
+    n, small = normals_of(S, F), small * np.ptp(P, axis=0).max()
+    d = ((P - S) * n).sum(1)  # only outwards: a point that slides along the skin tears its picture
+    # Compared with what is round about, without its stalks and claws: smoothing draws every round form in a little, and that is no bump.
+    even = lambda x, w: spread(x * w, 400) / spread(w, 400)  # noqa: E731
+    plain = lambda d: np.clip(1.5 - 2 * np.abs(d) / small, .001, 1)  # noqa: E731
+    d = d - even(d, plain(d - np.median(d)))
     stays = np.clip(np.abs(d) / small - 1, 0, 1)
-    return P - n * (d * (1 - np.maximum(stays, np.minimum(1, much * usual ** 2 / np.maximum(np.abs(d), 1e-12)))))[:, None]
+    usual = even(np.sqrt(np.abs(d)), plain(d)) ** 2
+    return P - n * (d * (1 - np.maximum(stays, np.minimum(1, much * usual / np.maximum(np.abs(d), 1e-12)))))[:, None]
+
+
+def openness(P, F, views=96, size=1024):
+    """How much of the sky each triangle sees, 0 to 1: from how many of the sides that it faces it is drawn."""
+    from onto import shown
+    k = np.arange(views) + .5
+    z, a = 1 - 2 * k / views, np.pi * (1 + 5 ** .5) * k
+    ways = np.stack([np.sqrt(1 - z * z) * np.cos(a), np.sqrt(1 - z * z) * np.sin(a), z], 1)
+    middle = (P[F].max((0, 1)) + P[F].min((0, 1))) / 2
+    large = 2.02 * np.linalg.norm(P[F].reshape(-1, 3) - middle, axis=1).max()
+    n = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-20)
+    seen, faced = np.zeros(len(F)), np.zeros(len(F))
+    for w in ways:
+        right = np.cross(w, (0, 0, 1.0) if abs(w[2]) < .9 else (1.0, 0, 0))
+        right /= np.linalg.norm(right)
+        q = P - middle
+        xy, far = np.stack([q @ right, q @ np.cross(right, w)], 1) / large * size + size / 2, -(q @ w)
+        who = shown(xy, far - far.min() + 1, F, size)[0]
+        there, facing = np.zeros(len(F), bool), n @ w > .15
+        there[np.unique(who[who >= 0])] = True
+        seen += there & facing
+        faced += facing
+    return seen / np.maximum(faced, 1)
+
+
+def sealed(P, F, uv, mouth=.05, hidden=.4):
+    """A form without its trenches, bubbles and inner shells, closed over: skin that sees little of the sky and lies behind a mouth narrower than `mouth` of its size. A mesh maker cuts
+    them round a photograph's specks. Not for a face, whose nostrils are such mouths. The corners, triangles and places in the picture anew; a lid has the colour of its rim."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    _, first, back = np.unique(np.round(P / np.ptp(P, axis=0).max() * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    back = back.reshape(-1)
+    pos, size = P[first], np.ptp(P[np.unique(F)], axis=0).max()
+    keep = (lambda w: (w[:, 0] != w[:, 1]) & (w[:, 1] != w[:, 2]) & (w[:, 2] != w[:, 0]))(back[F])
+    F = F[keep]
+    W, dark = back[F], openness(P, F) < hidden
+
+    def pieces(on):
+        """The triangles' pieces, joined by the edges between two that are both `on`; and the edges with their two triangles."""
+        e, f = np.sort(np.concatenate([W[:, [0, 1]], W[:, [1, 2]], W[:, [2, 0]]]), 1), np.tile(np.arange(len(W)), 3)
+        order = np.lexsort(e.T[::-1])
+        e, f = e[order], f[order]
+        same = np.flatnonzero((e[1:] == e[:-1]).all(1))
+        pair = np.stack([f[same], f[same + 1]], 1)
+        k = pair[on[pair].all(1)]
+        return connected_components(coo_matrix((np.ones(len(k)), k.T), (len(W),) * 2), directed=False)[1], pair, e[same]
+    area = np.linalg.norm(np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]), axis=1)
+    near = np.zeros(len(pos), bool)
+    near[W[dark]] = True
+    dark = near[W].any(1)  # one ring more, so that the mouth lies on the smooth skin
+    which, pair, edge = pieces(dark)
+    rim = dark[pair[:, 0]] != dark[pair[:, 1]]
+    whose, at = np.where(dark[pair[rim, 0]], which[pair[rim, 0]], which[pair[rim, 1]]), pos[edge[rim]].mean(1)
+    low = np.full((which.max() + 1, 3), np.inf)
+    high = -low
+    np.minimum.at(low, whose, at), np.maximum.at(high, whose, at)
+    wide = np.where(np.isfinite(low[:, 0]), np.where(np.isfinite(low), high - low, 0).max(1), 0)
+    stay = ~(dark & (wide[which] < mouth * size))
+    F, W, area = F[stay], W[stay], area[stay]
+    which = pieces(np.ones(len(W), bool))[0]
+    stay = np.bincount(which, area)[which] > .01 * area.sum()
+    F, W = F[stay], W[stay]
+    # Every rim is closed by a fan.
+    e = np.concatenate([np.stack([W[:, i], W[:, (i + 1) % 3], F[:, i]], 1) for i in range(3)])
+    there = set(map(tuple, e[:, :2]))
+    after = {}  # against the way of the triangles; two holes may meet in a point
+    for a, b, q in e:
+        if (b, a) not in there:
+            after.setdefault(int(b), []).append((int(a), int(q)))
+    P_, uv_, F_, n = [P], [uv], [F], len(P)
+    while after:
+        start = p = next(iter(after))
+        loop, place = [], None
+        while p in after:
+            p_, q = after[p].pop()
+            if not after[p]:
+                del after[p]
+            loop.append(p)
+            place = uv[q] if place is None else place
+            p = p_
+            if p == start:
+                break
+        if p == start and len(loop) > 2:
+            k = len(loop)
+            P_.append(np.concatenate([pos[loop], pos[loop].mean(0, keepdims=True)])), uv_.append(np.repeat(place[None], k + 1, 0))
+            i = np.arange(k)
+            F_.append(n + np.stack([i, (i + 1) % k, np.full(k, k)], 1))
+            n += k + 1
+    return np.concatenate(P_), np.concatenate(F_), np.concatenate(uv_)
 
 
 def rests(P, most=35.0):
@@ -134,7 +233,7 @@ def eyes_of(P, F, much, luma=None, most=.075):
         k = e[on[e].all(1)]
         which = connected_components(coo_matrix((np.ones(len(k)), k.T), (len(one),) * 2), directed=False)[1]
         skin = np.bincount(which[on], own[on], which.max() + 1)
-        return [np.flatnonzero(on & (which == i)) for i in np.argsort(-skin)[:4] if skin[i] > .25 * skin.max() and (on & (which == i)).sum() > 20]
+        return [np.flatnonzero(on & (which == i)) for i in np.argsort(-skin)[:4] if skin[i] > .25 * skin.max() and (on & (which == i)).sum() > 4]
     for at in pieces(w > .5):
         broad = 2 * np.sqrt(own[at].sum() / np.pi)
         if broad > most * high and luma is not None:

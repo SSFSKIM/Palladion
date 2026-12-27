@@ -12,7 +12,8 @@
     parts = ["the red fruit", "the green leaves"]   what of it shines or lets light through in its own way, two at most
     seed = 1                                        another one of the same words
     mesh = "bought/hare.glb"                        a mesh from elsewhere, its front towards +z, 200,000 triangles at most, with
-    picture = "bought/hare.png"                     the picture that it was made from: for a face, a bought one is better than ours
+    picture = "bought/hare.png"                     the picture that it was made from: for a face, a bought one is better than ours. Without a coat it
+                                                    keeps the colours, gloss and relief that it came with, which are finer than those painted anew
 
 In the scene: `from made import thing`, then `thing("made/hare", height=.5)`.
 Its steps: a picture (seconds), a mesh from it (two minutes), the mesh painted anew all round (five), the light taken out of the paint (four), the coat (half).
@@ -66,11 +67,12 @@ def main():
     a = a.parse_args()
     who = {k: {"kind": "thing"} | v for k, v in tomllib.loads(a.words.read_text()).items() if "is" in v}
     names = a.names or list(who)
-    from repaint import OF_KIND, SHEET_OF, SIDES_OF, Painter, Thing, bare
+    from repaint import OF_KIND, SHEET_OF, SIDES_OF, Painter, Thing, bare, eyes
     made = lambda n: HERE / "made" / n  # noqa: E731
     asked = lambda n: who[n].get("parts", OF_KIND.get(who[n]["kind"], []) + ["the bare inside of the ears"] * ("fur" in who[n].get("coat", "")))  # noqa: E731
     painted = lambda n: not a.again and (made(n) / "pictures.json").exists()  # noqa: E731
-    sides = lambda n: len(json.loads((made(n) / "pictures.json").read_text()))  # noqa: E731
+    own = lambda n: "mesh" in who[n] and "coat" not in who[n]  # noqa: E731
+    sides = lambda n: len(SIDES_OF) if own(n) else len(json.loads((made(n) / "pictures.json").read_text()))  # noqa: E731
     todo = [n for n in names if not painted(n) or sides(n) < len(SIDES_OF) or (asked(n) and (made(n) / "parts.json").read_text() == "{}")]  # each step keeps what it made, should the machine stop it
     import comfy as C
     with C.Comfy(card_gb=a.card_gb) if todo else contextlib.nullcontext() as card:
@@ -83,13 +85,15 @@ def main():
             folder.mkdir(parents=True, exist_ok=True)
             shutil.copy(C.ROOT / f"tmp/th/{n}.png", C.ROOT / "in" / f"{n}-first.png")
             fur = "fur" in w.get("coat", "")
-            p = Painter(card, n, w["is"], Thing(HERE / "glb" / f"{n}.glb", 40 if fur else 0, w.get("gloss")), folder, SIZE, 1024, 4.0 if fur else 1.0)
-            if painted(n):
+            p = Painter(card, n, w["is"], Thing(HERE / "glb" / f"{n}.glb", 40 if fur else 0, w.get("gloss"), w["kind"] != "animal"), folder, SIZE, 1024, 4.0 if fur else 1.0)
+            if own(n):
+                p.kept()
+            elif painted(n):
                 p.again(near=True)
             else:
                 p.sheet(SHEET_OF, f"{n}-first.png")
                 p.done()
-            for k, side in enumerate(SIDES_OF):
+            for k, side in enumerate(() if own(n) else SIDES_OF):
                 if all(q["file"] != f"{k}.png" for q in p.pictures):
                     p.side(k, side)
                     p.noted()
@@ -101,7 +105,9 @@ def main():
     for n in names if not a.shape else ():
         folder, w = made(n), who[n]
         (folder / "words.json").write_text(json.dumps(w))
-        if n in todo or not (folder / "texture.png").exists() or not list(folder.glob("*-skin.png")):
+        if own(n):
+            eyes(folder)
+        elif n in todo or not (folder / "texture.png").exists() or not list(folder.glob("*-skin.png")):
             from apart import Apart
             bare(folder, Apart, SIZE)
         if "coat" in w and (n in todo or not (folder / "coat.npz").exists()):

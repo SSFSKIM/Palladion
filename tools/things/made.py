@@ -64,11 +64,11 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
     d = np.load(folder / "thing.npz")
     uv = np.stack([d["uv"][:, 0], 1 - d["uv"][:, 1]], 1)
     look, parts = dict(roughness=rough) | (dict(metalness=1.0) if words.get("metal") else {}), list(json.loads((folder / "parts.json").read_text())) if (folder / "parts.json").exists() else []
-    if shines := {k: v for k, w in enumerate(parts) for said, v in (SHINES | (shine or {})).items() if said in w and (folder / f"part-{k}.png").exists()}:
-        paper = np.full(pixels(f"{name}/part-0.png").shape[:2], float(rough))
+    shines = {k: v for k, w in enumerate(parts) for said, v in (SHINES | (shine or {})).items() if said in w and (folder / f"part-{k}.png").exists()}
+    if shines or (folder / "gloss.png").exists():
+        paper = pixels(f"{name}/gloss.png")[..., 0] / 255. if (folder / "gloss.png").exists() else float(rough)
         for k, v in shines.items():
-            share = pixels(f"{name}/part-{k}.png")[..., 0] / 255.
-            paper = paper * (v / paper) ** share
+            paper = paper * (v / np.maximum(paper, .01)) ** (pixels(f"{name}/part-{k}.png")[..., 0] / 255.)
         look["roughness"] = P.ImagePaint(np.repeat((255 * paper).astype(np.uint8)[..., None], 3, 2))
     if inside:  # how far round light reaches in it, by colour
         look = dict(material=P.ShaderMaterial("made.slang", "Juicy", colour=f"{name}/{colour}", rough=float(rough), far=tuple(inside), shine=1.0, lamps=list(lamps)))

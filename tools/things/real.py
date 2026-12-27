@@ -41,7 +41,7 @@ with Comfy(card_gb=8) as comfy:
         soft = gaussian_filter(there.astype(np.float32), 4)
         Image.fromarray(np.repeat((soft * 255).astype(np.uint8)[..., None], 3, 2)).save(ROOT / "in" / f"{n}-frame-mask.png")
         for seed in map(int, a.seeds.split(",")):
-            g, (out,) = redrawn(SAY.format(what=who[n].get("called", n)), f"{n}-frame.png", [f"{n}-first.png"], f"{n}-frame-mask.png", seed, f"real/{n}", WIDE, HIGH, cut=False)
+            g, (out,) = redrawn(SAY.format(what=who[n].get("called", who[n]["is"])), f"{n}-frame.png", [f"{n}-first.png"], f"{n}-frame-mask.png", seed, f"real/{n}", WIDE, HIGH, cut=False)
             new = np.asarray(Image.open(comfy.run(g)[out][0]).convert("RGB"), np.float32)
             both = np.asarray(ours, np.float32) * (1 - soft[..., None]) + new * soft[..., None]
             Image.fromarray(both.astype(np.uint8)).save(folder / f"real-{seed}.png")
