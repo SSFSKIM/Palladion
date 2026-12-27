@@ -493,6 +493,7 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
         expressions(from.outputs);
         for (const std::uint32_t t : from.tables)
           if (const auto of = e.tables.find(t); of != e.tables.end() && !rows) rows = {of->second, std::uint32_t(a), std::int64_t(asked.size()) - 1, true, {}};
+        for (const std::uint32_t t : from.tables) ask(t, K::Property, P::SampleTime);
       }
       if (formula(*nodes.Get(node)->kind_as_Surface())) ask(node, K::Geometry);
       else ask(node, K::Property, P::SampleTime);
