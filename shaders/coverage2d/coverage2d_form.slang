@@ -43,6 +43,8 @@ struct FormReader {
     uint* w;
     uint4* places;
     float4 frame;  // what a place in the pictures' frame gains along the form's x, then y
+    float4 turn;   // what a pixel of the output gains of the form's x and y, along x, then along y
+    float hard;    // formAt's: the softness of a shadow's edge over that which it needs on a leaning plane
 
     // A piece's four fours of words.
     Bump capsule(float4 a_, float4 by, float4 more, float4 rounds, float2 p) {
@@ -132,16 +134,6 @@ struct FormReader {
         return (share * free) * clamp(asfloat(w[FORM_CAST + 1]) - ((way - back) * lamp.z) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f);
     }
 
-<<<<<<< HEAD
-    // How much of a light from `lamp`, or along that where it is `far`, what stands before the place takes (package.fbs FormPaint).
-    // `there`: how much of that is there. `hard`: formAt's.
-    float shadow(uint2 cell, float3 p, float3 lamp, bool far, float hard, out float there) {
-        const float softness_per = asfloat(w[FORM_CAST]) * hard;
-||||||| merged common ancestors
-    // How much of a light from `lamp`, or along that where it is `far`, what stands before the place takes (package.fbs FormPaint).
-    // `there`: how much of that is there.
-    float shadow(uint2 cell, float3 p, float3 lamp, bool far, out float there) {
-=======
     float4 sheetSample(uint4* place, float2 at, bool colour) {
         const float2 first = floor(at);
         const uint size = place[PICTURE_SIZE / 4][PICTURE_SIZE % 4];
@@ -175,7 +167,7 @@ struct FormReader {
         const uint s = c[0].x;
         float4* m = (float4*)(w + s);
         const float4 edge = m[4];
-        const SheetRead read = onSheet(p, v, far, (which & FLAT_OVER_ALL) != 0u, m[0], m[1], m[2], m[3], edge, asfloat(((uint4*)w)[FORM_TURN / 4]));
+        const SheetRead read = onSheet(p, v, far, (which & FLAT_OVER_ALL) != 0u, m[0], m[1], m[2], m[3], edge, turn);
         const float a = asfloat(more[FLAT_ALPHA % 4]) * edge.x;
         const bool back = more[FLAT_INVERSE % 4] != 0u;
         if (read.taps <= 0) {
@@ -229,7 +221,7 @@ struct FormReader {
         const float4 has = sheetSample(places + (which & FLAT_AT), at, colour);
         const float shows = has.w;
         const float seen = back + (1.0f - 2.0f * back) * (through ? shows : 0.0f), alpha = asfloat(more[FLAT_ALPHA % 4]);
-        const float over = max(min(high * asfloat(w[FORM_CAST]), 1.0f), whole);  // from nothing where it touches the place
+        const float over = max(min(high * (asfloat(w[FORM_CAST]) * hard), 1.0f), whole);  // from nothing where it touches the place
         const float reaches = max(clamp(asfloat(w[FORM_CAST + 1]) - (t * across) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f), max(back, whole));
         to.take(alpha * (((seen * free) * over) * reaches), alpha);
         if (colour && through && shows > 0.0f) {  // of all that comes, the share that its colours are in
@@ -242,7 +234,7 @@ struct FormReader {
     // the `own.y` flat things from `own.x` on that take this one alone (package.fbs FormPaint, FormCaster).
     Shades shadow(uint2 cell, GroundPoint seen, float3 lamp, bool far, uint2 own) {
         const float3 p = seen.p;
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+        const float softness_per = asfloat(w[FORM_CAST]) * hard;
         const float end = far ? 1.0e30f : 1.0f;
         const float3 v = far ? lamp : lamp - p;
         const float across = lengthOf(v.xy);
@@ -357,14 +349,8 @@ Surface surfaceOf(uint4 c) {
 }
 
 // `under`: the colour that the paint under the lights has there, with FORM_UNDER.
-<<<<<<< HEAD
-uint4 formAt(uint* table, uint4* places, Row row, PixelPlace place, uint4 under) {
+uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, PixelPlace place, uint4 under) {
     const RestPlace p = { place.at.at, place.bent };
-||||||| merged common ancestors
-uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint4 under) {
-=======
-uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint4 under) {
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
     uint* w = table + row.at();
     const float4 turn = asfloat(((uint4*)w)[FORM_TURN / 4]), back = asfloat(((uint4*)w)[FORM_BACK / 4]);
     const float2 start = asfloat(((uint4*)w)[FORM_FROM / 4].xy), out_ = place.on.at;
@@ -374,6 +360,8 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, uint2 pixel
     reader.w = w;
     reader.places = places;
     reader.frame = float4(fx, fy);
+    reader.turn = turn;
+    reader.hard = 1.0f;
     const uint4 corner = ((uint4*)w)[FORM_CORNER / 4];
     const int2 in_ = clamp((int2(floor(out_)) - int2(corner.xy)) >> int(w[FORM_SHIFT]), int2(0), int2(corner.zw) - 1);
     const uint in_cells = 2u * (uint(in_.y) * corner.z + uint(in_.x));
@@ -407,6 +395,8 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, uint2 pixel
         edge_pixel = edge_pixel * (covers * inverseRoot(covers + asfloat(0x21800000u)));
         hard = inverse(max(edge_pixel, 1.0f));
         edge_pixel = edge_pixel * hard;
+        reader.hard = hard;
+        reader.turn = through(on, turn);
     }
     // The strokes in the pixel, as numbers of their picture, and for what is torn how far their hairs are apart, and their middles, in
     // pixels and one, where they are read as one. Two of them are told apart, for between their middles may lie another light than
@@ -506,69 +496,24 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, uint2 pixel
                 const uint2 alone = uint2(fifth[LIGHT_OWN % 4], fifth[LIGHT_OWN_COUNT % 4]);
                 if (fifth[LIGHT_CAST % 4] != cast) {
                     cast = fifth[LIGHT_CAST % 4];
-<<<<<<< HEAD
-                    taken = reader.shadow(*(uint2*)(w + (cast + in_cells)), seen, lamp.xyz, (what & LIGHT_FAR) != 0u, hard, there);
-||||||| merged common ancestors
-                    taken = reader.shadow(*(uint2*)(w + (cast + in_cells)), seen, lamp.xyz, (what & LIGHT_FAR) != 0u, there);
-=======
                     shades = reader.shadow(*(uint2*)(w + (cast + in_cells)), seen, lamp.xyz, (what & LIGHT_FAR) != 0u, alone);
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
                 }
-<<<<<<< HEAD
-                float takes = taken;
-                if (torn_per != 0.0f) {
-                    const float t = min(taken * inverse(there), 1.0f) - 0.5f, room = 1.0f - (4.0f * t) * t, rough = (torn * edge_[LIGHT_GRAIN % 4]) * room;
-                    const float per_wide = max(min(torn_per, inverse(lengthOf(float2((edge_pixel * apart) * room, rough * mixed)) + asfloat(0x35800000u))), 1.0f);
-                    takes = there * clamp((t + rough * grain) * per_wide + 0.5f, 0.0f, 1.0f);
-||||||| merged common ancestors
-                float takes = taken;
-                if (torn_per != 0.0f) {
-                    const float t = min(taken * inverse(there), 1.0f) - 0.5f, room = 1.0f - (4.0f * t) * t, rough = (torn * edge_[LIGHT_GRAIN % 4]) * room;
-                    const float per_wide = max(min(torn_per, inverse(lengthOf(float2((asfloat(w[FORM_CAST_PIXEL]) * apart) * room, rough * mixed)) + asfloat(0x35800000u))), 1.0f);
-                    takes = there * clamp((t + rough * grain) * per_wide + 0.5f, 0.0f, 1.0f);
-=======
-                const Tear tear = { torn, torn_per, edge_[LIGHT_GRAIN % 4], asfloat(w[FORM_CAST_PIXEL]) * apart, mixed, grain };
+                const Tear tear = { torn, torn_per, edge_[LIGHT_GRAIN % 4], edge_pixel * apart, mixed, grain };
                 share = share * (1.0f - asfloat(fifth[LIGHT_SHADOWED % 4]) * tear.takes(shades.every));
                 if (alone.y != 0u) {
                     share = share * (1.0f - tear.takes(shades.alone));
                     glass = shades.through;
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
                 }
             }
             if (!(share > 0.0f)) continue;
-<<<<<<< HEAD
-            const float q = (n.x * v.x + n.y * v.y) + n.z * v.z, q0 = (n0.x * v.x + n0.y * v.y) + n0.z * v.z;
-            const float2 g = q * (near * (v.xy + own.g * v.z)) - turns * (per * (own.c.xy * v.x + own.c.yz * v.y) + self * q0);
-            float2 s = float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y);
-            if (LEANS(place)) s = float2(place.on.turn.x * s.x + place.on.turn.y * s.y, place.on.turn.z * s.x + place.on.turn.w * s.y);
-            const float slope = lengthOf(s);
-            const float by = inverse(max(max(edge_[LIGHT_SOFTNESS % 4], 0.0f), max(slope * asfloat(0x3A800000u), asfloat(0x35800000u))));
-            const EdgeEnds ends = { asfloat(fourth[LIGHT_PER % 4]), asfloat(fourth[LIGHT_START % 4]), asfloat(fourth[LIGHT_PLAIN % 4]) };
-            float t = clamp((lamp[LIGHT_AT % 4] - q) * by, -1048576.0f, 1048576.0f), wide = slope * by, rough = edge_[LIGHT_GRAIN % 4] * grain;
-            if (torn_per != 0.0f) {
-                const float some = edge_[LIGHT_GRAIN % 4] * max(1.0f - (4.0f * t) * t, 0.0f);
-                t = (t + some * grain) * torn_per;
-                wide = lengthOf(float2(wide * apart, some * mixed)) * torn_per;
-                rough = 0.0f;
-||||||| merged common ancestors
-            const float q = (n.x * v.x + n.y * v.y) + n.z * v.z, q0 = (n0.x * v.x + n0.y * v.y) + n0.z * v.z;
-            const float2 g = q * (near * (v.xy + own.g * v.z)) - turns * (per * (own.c.xy * v.x + own.c.yz * v.y) + self * q0);
-            const float slope = lengthOf(float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y));
-            const float by = inverse(max(max(edge_[LIGHT_SOFTNESS % 4], 0.0f), max(slope * asfloat(0x3A800000u), asfloat(0x35800000u))));
-            const EdgeEnds ends = { asfloat(fourth[LIGHT_PER % 4]), asfloat(fourth[LIGHT_START % 4]), asfloat(fourth[LIGHT_PLAIN % 4]) };
-            float t = clamp((lamp[LIGHT_AT % 4] - q) * by, -1048576.0f, 1048576.0f), wide = slope * by, rough = edge_[LIGHT_GRAIN % 4] * grain;
-            if (torn_per != 0.0f) {
-                const float some = edge_[LIGHT_GRAIN % 4] * max(1.0f - (4.0f * t) * t, 0.0f);
-                t = (t + some * grain) * torn_per;
-                wide = lengthOf(float2(wide * apart, some * mixed)) * torn_per;
-                rough = 0.0f;
-=======
             float4 one;
             if (DIRECT == FORM_SIMPLE && (what & LIGHT_PREPARED) != 0u) one = asfloat(l[LIGHT_FACTOR / 4]);
             else {
                 const float q = (n.x * v.x + n.y * v.y) + n.z * v.z, q0 = (n0.x * v.x + n0.y * v.y) + n0.z * v.z;
                 const float2 g = plane != 0u ? q * (near * float2(planeDot(here.dx, v), planeDot(here.dy, v))) : q * (near * (v.xy + own.g * v.z)) - turns * (per * (own.c.xy * v.x + own.c.yz * v.y) + self * q0);
-                const float slope = lengthOf(float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y));
+                float2 s = float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y);
+                if (LEANS(place)) s = float2(place.on.turn.x * s.x + place.on.turn.y * s.y, place.on.turn.z * s.x + place.on.turn.w * s.y);
+                const float slope = lengthOf(s);
                 const float by = inverse(max(max(edge_[LIGHT_SOFTNESS % 4], 0.0f), max(slope * asfloat(0x3A800000u), asfloat(0x35800000u))));
                 const EdgeEnds ends = { asfloat(fourth[LIGHT_PER % 4]), asfloat(fourth[LIGHT_START % 4]), asfloat(fourth[LIGHT_PLAIN % 4]) };
                 float t = clamp((lamp[LIGHT_AT % 4] - q) * by, -1048576.0f, 1048576.0f), wide = slope * by, rough = edge_[LIGHT_GRAIN % 4] * grain;
@@ -579,7 +524,6 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, uint2 pixel
                     rough = 0.0f;
                 }
                 one = edgeColour(List(table + third[LIGHT_LIST % 4], what >> 8), ends, t, wide, rough);
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
             }
             // On the paint under it: as far as what it lies on covers, whose alpha stays.
             if (DIRECT == 0u && (what & LIGHT_ON_BASE) != 0u) one.xyz = surface.times(asfloat(l[LIGHT_FACTOR / 4])) * (one.w * sum.w);

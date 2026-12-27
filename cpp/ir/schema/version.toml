@@ -105,22 +105,14 @@
 #     the table stands, as a Copies' are.
 # 80: numbers on a grid that a shader makes as a frame needs them: ColumnSource.Made, Column.maker, least and
 #     greatest.
-<<<<<<< HEAD
 # 81: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
 # 82: what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
 #     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize,
 #     and InsideShare with its image, SurfaceMapKind.Inside.
 # 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
-version = 83
-fingerprint = "2d60a8a5487477efd3141f3b9c0c006e82d4dabe0e2517da1b9e2b193da54f13"
-||||||| merged common ancestors
-version = 80
-fingerprint = "a636972a588efa19ccc4518537d1f3c98af48ef79d695263a0cff4c3e5d5a166"
-=======
-# 81 (placeholder): light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
+# 86: light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
 #     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
 #     softer and shadow.
-version = 81
-fingerprint = "6f7e80d3153f0da3d8ec8bbb6a1849c6b33b4e7a357ed5249660e9076bbaf480"
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+version = 86
+fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

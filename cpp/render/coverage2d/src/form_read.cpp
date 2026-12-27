@@ -21,6 +21,8 @@ struct Reader {
   std::span<const PlacedPicture> pictures;
   const uint32_t* w;
   std::array<float, 4> frame;  // what a place in the pictures' frame gains along the form's x, then y
+  float4 turn;                 // what a pixel of the output gains of the form's x and y, along x, then along y
+  float hard;                  // form_at's: the softness of a shadow's edge over that which it needs on a leaning plane
 
   float real(size_t at) const { return std::bit_cast<float>(w[at]); }
 
@@ -85,17 +87,6 @@ struct Reader {
     return {base + by * h, by * (u * ux + v * vx), by * (u * uy + v * vy), by * (ax * ux + bx * vx), by * (ay * ux + by_ * vx), by * (ay * uy + by_ * vy)};
   }
 
-<<<<<<< HEAD
-  // How much of a light from (lx, ly, lz), or along that where it is `far`, what stands before the place takes (package.fbs
-  // FormPaint). `there`: how much of that is there. `hard`: form_at's.
-  float shadow(const uint32_t* cell, float x, float y, float z, float lx, float ly, float lz, bool far, float hard, float& there) const {
-    const float per = real(FORM_CAST) * hard, left = real(FORM_CAST + 1), less = real(FORM_CAST + 2), end = far ? 1.0e30f : 1.f;
-||||||| merged common ancestors
-  // How much of a light from (lx, ly, lz), or along that where it is `far`, what stands before the place takes (package.fbs
-  // FormPaint). `there`: how much of that is there.
-  float shadow(const uint32_t* cell, float x, float y, float z, float lx, float ly, float lz, bool far, float& there) const {
-    const float per = real(FORM_CAST), left = real(FORM_CAST + 1), less = real(FORM_CAST + 2), end = far ? 1.0e30f : 1.f;
-=======
   // How much of a light what stands before a place takes, and how much of that is there.
   struct Shade {
     float taken = 0, there = 1;
@@ -133,7 +124,7 @@ struct Reader {
     const bool colour = which & FLAT_COLOUR;
     const size_t s = c[0];
     const float4 edge = four(s + 16);
-    const SheetRead at = onSheet(p, v, far, which & FLAT_OVER_ALL, four(s), four(s + 4), four(s + 8), four(s + 12), edge, four(FORM_TURN));
+    const SheetRead at = onSheet(p, v, far, which & FLAT_OVER_ALL, four(s), four(s + 4), four(s + 8), four(s + 12), edge, turn);
     const float a = std::bit_cast<float>(c[FLAT_ALPHA]) * edge.x;
     const bool back = c[FLAT_INVERSE] != 0;
     if (at.taps <= 0) {
@@ -168,8 +159,7 @@ struct Reader {
   };
   Shades shadow(const uint32_t* cell, GroundPoint p, float lx, float ly, float lz, bool far, uint32_t own, uint32_t own_count) const {
     const auto [x, y, z] = p.p;
-    const float per = real(FORM_CAST), left = real(FORM_CAST + 1), less = real(FORM_CAST + 2), end = far ? 1.0e30f : 1.f;
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+    const float per = real(FORM_CAST) * hard, left = real(FORM_CAST + 1), less = real(FORM_CAST + 2), end = far ? 1.0e30f : 1.f;
     const float vx = far ? lx : lx - x, vy = far ? ly : ly - y, vz = far ? lz : lz - z, across = length(vx, vy);
     std::array<Behind, 2> behind;
     for (uint32_t k = 0; k < cell[1]; ++k) {
@@ -280,7 +270,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
     return std::array{turn[0] * real(FORM_BACK + k) + turn[2] * real(FORM_BACK + k + 1), turn[1] * real(FORM_BACK + k) + turn[3] * real(FORM_BACK + k + 1)};
   };
   const auto fx = across(0), fy = across(2);
-  const Reader reader{form, pictures, w, {fx[0], fx[1], fy[0], fy[1]}};
+  Reader reader{form, pictures, w, {fx[0], fx[1], fy[0], fy[1]}, {real(FORM_TURN), real(FORM_TURN + 1), real(FORM_TURN + 2), real(FORM_TURN + 3)}, 1.f};
   const auto cell = [&](int at, uint32_t corner, uint32_t count) { return uint32_t(std::clamp((at - int32_t(corner)) >> w[FORM_SHIFT], 0, int32_t(count) - 1)); };
   const uint32_t* c = w + FORM_HEADER + 2 * (cell(pixel_y, w[FORM_CORNER + 1], w[FORM_ROWS]) * w[FORM_COLUMNS] + cell(pixel_x, w[FORM_CORNER], w[FORM_COLUMNS]));
   const uint32_t plane = w[FORM_PLANE];
@@ -303,6 +293,9 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
     covers = std::fabs(on[0] * on[3] - on[1] * on[2]), spans = std::max(std::fabs(all[0] * all[3] - all[1] * all[2]), 0x1p-20f);
     edge_pixel = edge_pixel * (covers * inverse_root(covers + 0x1p-60f));
     hard = inverse(std::max(edge_pixel, 1.f)), edge_pixel = edge_pixel * hard;
+    const float4 t = reader.turn;
+    reader.hard = hard;
+    reader.turn = {t.x * on[0] + t.z * on[1], t.y * on[0] + t.w * on[1], t.x * on[2] + t.z * on[3], t.y * on[2] + t.w * on[3]};
   }
   // The strokes in the pixel, as numbers of their picture, and for what is torn how far their hairs are apart, and their middles, in
   // pixels and one, where they are read as one. Two of them are told apart, for between their middles may lie another light than at
@@ -393,58 +386,24 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       if ((l[LIGHT_WHAT] & LIGHT_SHADED) && share > 0.f) {
         if (l[LIGHT_CAST] != cast) {
           cast = l[LIGHT_CAST];
-<<<<<<< HEAD
-          taken = reader.shadow(w + cast + (c - (w + FORM_HEADER)), sx_, sy_, sz + real(FORM_CAST + 3), v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, hard, there);
-||||||| merged common ancestors
-          taken = reader.shadow(w + cast + (c - (w + FORM_HEADER)), sx_, sy_, sz + real(FORM_CAST + 3), v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, there);
-=======
           shade = reader.shadow(w + cast + (c - (w + FORM_HEADER)), seen, v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, l[LIGHT_OWN], l[LIGHT_OWN_COUNT]);
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
         }
-<<<<<<< HEAD
-        float takes = taken;
-        if (torn_per != 0.f) {
-          const float t = std::min(taken * inverse(there), 1.f) - .5f, room = 1.f - (4.f * t) * t, rough = (torn * v(LIGHT_GRAIN)) * room;
-          const float per_wide = std::max(std::min(torn_per, inverse(length((edge_pixel * apart) * room, rough * mixed) + 0x1p-20f)), 1.f);
-          takes = there * std::clamp((t + rough * grain) * per_wide + .5f, 0.f, 1.f);
-        }
-        share = share * (1.f - v(LIGHT_SHADOWED) * takes);
-||||||| merged common ancestors
-        float takes = taken;
-        if (torn_per != 0.f) {
-          const float t = std::min(taken * inverse(there), 1.f) - .5f, room = 1.f - (4.f * t) * t, rough = (torn * v(LIGHT_GRAIN)) * room;
-          const float per_wide = std::max(std::min(torn_per, inverse(length((real(FORM_CAST_PIXEL) * apart) * room, rough * mixed) + 0x1p-20f)), 1.f);
-          takes = there * std::clamp((t + rough * grain) * per_wide + .5f, 0.f, 1.f);
-        }
-        share = share * (1.f - v(LIGHT_SHADOWED) * takes);
-=======
         const auto takes = [&](const Reader::Shade& of) {
           if (torn_per == 0.f) return of.taken;
           const float t = std::min(of.taken * inverse(of.there), 1.f) - .5f, room = 1.f - (4.f * t) * t, rough = (torn * v(LIGHT_GRAIN)) * room;
-          const float per_wide = std::max(std::min(torn_per, inverse(length((real(FORM_CAST_PIXEL) * apart) * room, rough * mixed) + 0x1p-20f)), 1.f);
+          const float per_wide = std::max(std::min(torn_per, inverse(length((edge_pixel * apart) * room, rough * mixed) + 0x1p-20f)), 1.f);
           return of.there * std::clamp((t + rough * grain) * per_wide + .5f, 0.f, 1.f);
         };
         share = share * (1.f - v(LIGHT_SHADOWED) * takes(shade.every));
         if (l[LIGHT_OWN_COUNT]) share = share * (1.f - takes(shade.alone)), through = shade.through;
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
       }
       if (!(share > 0.f)) continue;
       const float q = (nx * lx + ny * ly) + nz * lz, q0 = (-(own.x * per) * lx + -(own.y * per) * ly) + per * lz;
-<<<<<<< HEAD
-      const float gx = q * (near * (lx + own.x * lz)) - turns * (per * (own.xx * lx + own.xy * ly) + bx * q0);
-      const float gy = q * (near * (ly + own.y * lz)) - turns * (per * (own.xy * lx + own.yy * ly) + by * q0);
+      const float gx = plane ? q * (near * planeDot(here.dx, {lx, ly, lz})) : q * (near * (lx + own.x * lz)) - turns * (per * (own.xx * lx + own.xy * ly) + bx * q0);
+      const float gy = plane ? q * (near * planeDot(here.dy, {lx, ly, lz})) : q * (near * (ly + own.y * lz)) - turns * (per * (own.xy * lx + own.yy * ly) + by * q0);
       const float sx = real(FORM_TURN) * gx + real(FORM_TURN + 1) * gy, sy = real(FORM_TURN + 2) * gx + real(FORM_TURN + 3) * gy;
       const auto& on = place.on.turn;
       const float slope = place.leans ? length(on[0] * sx + on[1] * sy, on[2] * sx + on[3] * sy) : length(sx, sy);
-||||||| merged common ancestors
-      const float gx = q * (near * (lx + own.x * lz)) - turns * (per * (own.xx * lx + own.xy * ly) + bx * q0);
-      const float gy = q * (near * (ly + own.y * lz)) - turns * (per * (own.xy * lx + own.yy * ly) + by * q0);
-      const float slope = length(real(FORM_TURN) * gx + real(FORM_TURN + 1) * gy, real(FORM_TURN + 2) * gx + real(FORM_TURN + 3) * gy);
-=======
-      const float gx = plane ? q * (near * planeDot(here.dx, {lx, ly, lz})) : q * (near * (lx + own.x * lz)) - turns * (per * (own.xx * lx + own.xy * ly) + bx * q0);
-      const float gy = plane ? q * (near * planeDot(here.dy, {lx, ly, lz})) : q * (near * (ly + own.y * lz)) - turns * (per * (own.xy * lx + own.yy * ly) + by * q0);
-      const float slope = length(real(FORM_TURN) * gx + real(FORM_TURN + 1) * gy, real(FORM_TURN + 2) * gx + real(FORM_TURN + 3) * gy);
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
       const float edge = inverse(std::max(std::max(v(LIGHT_SOFTNESS), 0.f), std::max(slope * 0x1p-10f, 0x1p-20f)));
       const ColourList& colours = *form.lists[k];
       const List list{colours.words.data(), colours.entries(), l[LIGHT_WHAT] >> 8};

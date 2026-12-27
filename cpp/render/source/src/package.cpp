@@ -923,12 +923,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const bool wide = two && (roots.lit || roots.wide[0] || brought.glows);
   std::shared_ptr<const view3d::CardPictures> pictures;
   std::vector<graph::Params> card_parts;
-<<<<<<< HEAD
   std::vector<graph::Params> drawn;
-||||||| merged common ancestors
-  std::optional<graph::Params> drawn;
-=======
-  std::optional<graph::Params> drawn;
   // The frame's 2D before its graph, where some of its blurred pictures are drawn by nodes of their own.
   std::shared_ptr<coverage2d::FrameData> coverage;
   std::vector<graph::BlurredNode> soft;
@@ -941,7 +936,6 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     coverage = coverage2d::FrameData::open(description, outlines_, reuse_, paths_, soft_, &keep, kept.layers, world.world ? world.world->drawn : nullptr, device,
                                              slot ? slot : UINT64_MAX);
   };
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
   try {
     if (layers_only || !description->world.empty()) {
       world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_, most);
@@ -971,15 +965,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                                        [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; });
     if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
     if (pictures && pictures->drawn) drawn = pictures->drawn->params();
-<<<<<<< HEAD
     if (description->scene3) roots.cards_in_views = view3d::cards_in_views(*description->scene3, pictures.get());
-||||||| merged common ancestors
-=======
     if (outlines_ && !preset.group(coverage2d::kSoftKind).empty() && (!description->overlay.empty() || world.world)) {
       open_coverage(true);
       if (coverage->soft()) soft = coverage2d::soft2d_nodes(*coverage->soft());
     }
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
   } catch (const std::exception& e) {
     return failed(e);
   }
@@ -1078,13 +1068,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return view3d::walk_of(*description, body, step); };
   try {
-<<<<<<< HEAD
-    auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn, passes, in_world ? &*in_world : nullptr, finish);
-||||||| merged common ancestors
-    auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes, in_world ? &*in_world : nullptr, finish);
-=======
-    auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes, in_world ? &*in_world : nullptr, finish, soft);
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+    auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn, passes, in_world ? &*in_world : nullptr, finish, soft);
     if (!wrong.empty()) return refuse(wrong);
     if (const std::string why = plan_into(*result, std::move(built), *plans_, preset, *registry_); !why.empty()) return refuse(why);
     if (graph::has_record(*result->graph) && !reads_beside(*description, blur()))

@@ -701,7 +701,6 @@ std::array<float, 4> read(const PlacedPicture& p, uint32_t what, float x, float 
   return out;
 }
 
-<<<<<<< HEAD
 // The same of one on a plane: as many reads as a pixel's two sides are long, evenly over them.
 std::array<float, 4> read_lean(const PlacedPicture& p, uint32_t what, const RestPlace& at) {
   std::array<float, 4> out{};
@@ -734,8 +733,6 @@ std::array<float, 4> read_lean(const PlacedPicture& p, uint32_t what, const Rest
   return out;
 }
 
-||||||| merged common ancestors
-=======
 }  // namespace
 
 namespace {
@@ -750,7 +747,6 @@ std::array<float, 4> colours_at(const PlacedPicture& p, float u, float v) { retu
 
 namespace {
 
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
 // A picture's alphas at the four positions of 3D samples.
 std::array<float, 4> alphas(const PlacedPicture& p, uint32_t what, float x, float y) {
   const std::span<const uint32_t> w = p.place;

@@ -530,15 +530,9 @@ void foldDeep(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 [shader("compute")]
 [numthreads(LANES,1,1)]
 void foldTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-<<<<<<< HEAD
   const uint tile = placed(group.x);
-  if (tile == 0u && lid < V_FIRST) g.cover[lid] = lid < 3u*V_ARGS && lid%3u != 0u ? 1u : 0u;  // the composite's dispatches, before any has a tile
-||||||| merged common ancestors
-  if (group.x == 0u && lid < V_FIRST) g.cover[lid] = lid < 3u*V_ARGS && lid%3u != 0u ? 1u : 0u;  // the composite's dispatches, before any has a tile
-=======
-  if (group.x == 0u)  // the composite's dispatches, before any has a tile
+  if (tile == 0u)  // the composite's dispatches, before any has a tile
     for (uint i=lid; i<V_FIRST; i+=LANES) g.cover[i] = i < 3u*V_ARGS && i%3u != 0u ? 1u : 0u;
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
   if (refused(lid)) return;
   constants();
   if (tile < cU(C_TX)*cU(C_TY)) fold_tile(tile,lid);

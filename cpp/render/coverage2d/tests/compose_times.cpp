@@ -97,14 +97,8 @@ int main(int argc, char** argv) try {
   std::vector<Warm> warm;
   for (const Arm& a : arms) {
     Options o;
-<<<<<<< HEAD
-    o.members = a.members, o.front_from = 0, o.steps_everywhere = true;
+    o.members = a.members, o.front_from = 0, o.steps_everywhere = true, o.exact = std::getenv("PLD_N5_EXACT") != nullptr;
     if (const char* parts = std::getenv("PLD_N5_PARTS")) o.front_parts = uint32_t(std::stoul(parts));
-||||||| merged common ancestors
-    o.members = a.members, o.front_from = 0;
-=======
-    o.members = a.members, o.front_from = 0, o.exact = std::getenv("PLD_N5_EXACT") != nullptr;
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
     auto reg = test::registry(o);
     auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
     if (!pipelines) throw std::runtime_error(why);

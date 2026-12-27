@@ -78,29 +78,10 @@ struct Operand {
   gpu::Access access;
   U stages = gpu::kStageCompute;
 };
-<<<<<<< HEAD
 // Of the cards' nodes, after those of their passes: the pack pass, that of a drawing in strips, and for drawings on planes P6's
-// three and, where they fold, the levels' eight.
-enum CardKernel : U { CardPack, CardStrips, CardLight, CardLevels = CardLight + 3, kCardKernels = CardLevels + 8 };
+// three and, where they fold, the levels' ten.
+enum CardKernel : U { CardPack, CardStrips, CardLight, CardLevels = CardLight + 3, kCardKernels = CardLevels + (Values - Edged + 1) };
 constexpr U card_kernel(U k, bool folds) { return (folds ? U(kAllKernels) : U(kKernels)) + k; }
-||||||| merged common ancestors
-enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels,
-                  // The further ones of steps that fold.
-                  FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, DrawnPaint, DrawnComplex, PicturePlaces,
-                  FoldAny, RunsDraws, RunsCount, RunsRows, RunsPlace, kAllKernels,
-                  PackLayer = kAllKernels, GatherReport };  // a layer's node's and that of several pictures, their last pipelines
-// Of the cards' node, after P6's: the pack pass, that of a drawing in strips, and P6's three for drawings on planes.
-enum CardKernel : U { CardPack = kKernels, CardStrips, CardLight, kCardKernels = CardLight + 3 };
-=======
-enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels,
-                  // The further ones of steps that fold.
-                  FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, Many, ManyComplex, DrawnPaint, DrawnComplex, Lit, Brush, Values, PicturePlaces,
-                  FoldAny, RunsDraws, RunsCount, RunsRows, RunsPlace, kAllKernels,
-                  PackLayer = kAllKernels, GatherReport,
-                  SoftAlong = kAllKernels + 1, SoftAcross };  // of blurred pictures, after the report's; a layer's node's and that of several pictures, their last pipelines
-// Of the cards' node, after P6's: the pack pass, that of a drawing in strips, and P6's three for drawings on planes.
-enum CardKernel : U { CardPack = kKernels, CardStrips, CardLight, kCardKernels = CardLight + 3 };
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
 struct Stage {
   const char* name;
   Kernel kernel;
@@ -159,98 +140,6 @@ constexpr char kSoftAlong[] = "coverage2d.soft.along", kSoftAcross[] = "coverage
 constexpr char kLayerWords[] = "words";  // the capacity of a layer's node
 constexpr char kCoverPixels[] = "cover_pixels", kCoverChunks[] = "cover_chunks";  // a step's, where it is bin::Upload::rough
 
-<<<<<<< HEAD
-||||||| merged common ancestors
-// Guesses on both classes: about twice the least times of the densest
-// illustration frame on the L4 at held clocks (2026-12-22, g-dispatch.md),
-// and twenty times that on the Mac, where no pass of these has been timed.
-Cost price(Kernel k, gpu::DeviceClass device_class) {
-  const uint64_t scale = device_class == gpu::DeviceClass::AppleTile ? 20 : 1;
-  const auto cost = [&](uint64_t fixed_ns, uint64_t unit_ps, std::vector<std::pair<const char*, uint64_t>> counts) {
-    Cost c;
-    c.fixed = Cost::Fs::fs(fixed_ns * 1'000'000 * scale);
-    c.unit = Cost::Fs::fs(unit_ps * 1'000 * scale);
-    for (const auto& [name, ps] : counts) c.counts.push_back({name, Cost::Fs::fs(ps * 1'000 * scale)});
-    return c;
-  };
-  switch (k) {
-    case BinDraws: return cost(4'000, 6'000, {});
-    case BinPrep: return cost(4'000, 0, {{kFrontDraws, 1'000}});
-    case BinCurves: return cost(4'000, 20'000, {});
-    case BinCount: return cost(4'000, 40'000, {});
-    case BinRows: return cost(4'000, 20'000, {{kPathTiles, 300}});
-    case BinScan: return cost(4'000, 0, {{kFrontTiles, 4'000}});
-    case BinPlace: return cost(4'000, 40'000, {{kPathTiles, 300}});
-    case Records: return cost(4'000, 0, {{kFrontTiles, 1'000}});
-    case FineOne: return cost(8'000, 0, {{kFrontTiles, 5'000}, {kSegments, 3'000}});
-    case FineBatch: return cost(16'000, 0, {});
-    case FineAny: return cost(16'000, 0, {});
-    case FlatIds: return cost(4'000, 0, {{kFrontTiles, 28'000}});
-    case FoldTiles: return cost(4'000, 0, {{kFrontTiles, 10'000}});
-    case FoldDeep: return cost(4'000, 0, {{kFrontTiles, 1'000}});
-    case FoldAny: return cost(4'000, 0, {{kDeepTiles, 1'000'000}});
-    case CoverDraws:
-    case CoverPixels:
-    case CoverDeep: return cost(8'000, 0, {{kFrontTiles, 5'000}, {kSegments, 3'000}});
-    case GatherReport: return cost(4'000, 0, {});
-    case PackLayer: return cost(8'000, 0, {{kFrontTiles, 10'000}});
-    case LayTiles: return cost(8'000, 0, {{kFrontTiles, 10'000}});
-    case Edged: {
-      Cost c = cost(16'000, 0, {{kFrontTiles, 60'000}});
-      c.dispatches = 2 * V_KINDS + 3;
-      return c;
-    }
-    default: break;
-  }
-  throw std::logic_error("coverage2d: no such kernel");
-}
-
-=======
-// Guesses on both classes: about twice the least times of the densest
-// illustration frame on the L4 at held clocks (2026-12-22, g-dispatch.md),
-// and twenty times that on the Mac, where no pass of these has been timed.
-Cost price(Kernel k, gpu::DeviceClass device_class) {
-  const uint64_t scale = device_class == gpu::DeviceClass::AppleTile ? 20 : 1;
-  const auto cost = [&](uint64_t fixed_ns, uint64_t unit_ps, std::vector<std::pair<const char*, uint64_t>> counts) {
-    Cost c;
-    c.fixed = Cost::Fs::fs(fixed_ns * 1'000'000 * scale);
-    c.unit = Cost::Fs::fs(unit_ps * 1'000 * scale);
-    for (const auto& [name, ps] : counts) c.counts.push_back({name, Cost::Fs::fs(ps * 1'000 * scale)});
-    return c;
-  };
-  switch (k) {
-    case BinDraws: return cost(4'000, 6'000, {});
-    case BinPrep: return cost(4'000, 0, {{kFrontDraws, 1'000}});
-    case BinCurves: return cost(4'000, 20'000, {});
-    case BinCount: return cost(4'000, 40'000, {});
-    case BinRows: return cost(4'000, 20'000, {{kPathTiles, 300}});
-    case BinScan: return cost(4'000, 0, {{kFrontTiles, 4'000}});
-    case BinPlace: return cost(4'000, 40'000, {{kPathTiles, 300}});
-    case Records: return cost(4'000, 0, {{kFrontTiles, 1'000}});
-    case FineOne: return cost(8'000, 0, {{kFrontTiles, 5'000}, {kSegments, 3'000}});
-    case FineBatch: return cost(16'000, 0, {});
-    case FineAny: return cost(16'000, 0, {});
-    case FlatIds: return cost(4'000, 0, {{kFrontTiles, 28'000}});
-    case FoldTiles: return cost(4'000, 0, {{kFrontTiles, 10'000}});
-    case FoldDeep: return cost(4'000, 0, {{kFrontTiles, 1'000}});
-    case FoldAny: return cost(4'000, 0, {{kDeepTiles, 1'000'000}});
-    case CoverDraws:
-    case CoverPixels:
-    case CoverDeep: return cost(8'000, 0, {{kFrontTiles, 5'000}, {kSegments, 3'000}});
-    case GatherReport: return cost(4'000, 0, {});
-    case PackLayer: return cost(8'000, 0, {{kFrontTiles, 10'000}});
-    case LayTiles: return cost(8'000, 0, {{kFrontTiles, 10'000}});
-    case Edged: {
-      Cost c = cost(16'000, 0, {{kFrontTiles, 60'000}});
-      c.dispatches = V_ARGS + 1;
-      return c;
-    }
-    default: break;
-  }
-  throw std::logic_error("coverage2d: no such kernel");
-}
-
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
 // What a layer's node does with the overlay it drew.
 void plan_pack(Fragment& f, const PlanContext& pc, bool folds, bool cards) {
   using enum gpu::Access;
@@ -867,13 +756,7 @@ U parts_word(U part, U parts) { return parts > 1 ? part << 1 | parts << 16 : 0; 
 // addresses by role, where the drawing's own bytes are; `cover`: the first of those in the cover's slot. `parts`: in how many
 // dispatches each list is drawn.
 void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, const std::array<U, Ids + 1>& use, const uint64_t (&at)[Ids + 1],
-<<<<<<< HEAD
-               uint64_t cover, uint64_t products, U parts) {
-||||||| merged common ancestors
-               uint64_t cover, uint64_t products) {
-=======
-               uint64_t cover, uint64_t products, bool exact) {
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+               uint64_t cover, uint64_t products, U parts, bool exact) {
   const Upload& u = d.upload;
   ComposePush p;
   p.tiles = p.words = at[Cover];
@@ -889,43 +772,22 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   p.base = (u.constants[C_BASE + 3] ? u.constants[C_ROWS] + u.rows + 1 : 0) | (u.constants[C_ABOVE] ? COMPOSE_ABOVE : 0) | (exact ? COMPOSE_EXACT : 0) | (u.constants[C_CELLS] ? COMPOSE_CELLS : 0) | U(ids) << 31;
   p.ends = u.constants[C_ENDS];
   const U tiles = u.constants[C_TX] * u.constants[C_TY];
-  const auto draw = [&](U k, U args, U list) {
-    p.list = u.constants[C_COVER + V_LISTS] + 2 * list * tiles;
+  const auto dispatch = [&](U k, U args) {
     for (U part = 0; part < parts; ++part) {
       p.values = parts_word(part, parts);
       e.dispatchIndirect(c.pipelines[k], &p, sizeof p, use[Cover], cover + 12ull * args);
     }
   };
-<<<<<<< HEAD
-  constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, DrawnPaint, EdgedComplex, FewComplex, ManyComplex, DrawnComplex};
+  const auto draw = [&](U k, U args, U list) { p.list = u.constants[C_COVER + V_LISTS] + 2 * list * tiles, dispatch(k, args); };
+  const auto from_the_end = [&](U k, U args, U list) { p.list = u.constants[C_COVER + V_LISTS] + 2 * ((list + 1) * tiles - 1), dispatch(k, args); };
+  constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, DrawnPaint, EdgedComplex, ManyComplex, ManyComplex, DrawnComplex};
   const auto of = [&](Kernel k) { return d.light ? card_kernel(CardLevels + (k - Edged), true) : U(k); };
   for (U k = 0; k < 2 * V_KINDS; ++k) draw(of(kinds[k]), k, k);
-  const Kernel values = u.constants[C_ABOVE] || u.further ? DrawnPaint : Many;  // which alone blends what may pass white
-  if (ids) draw(values, V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
-||||||| merged common ancestors
-  constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, DrawnPaint, EdgedComplex, FewComplex, ManyComplex, DrawnComplex};
-  for (U k = 0; k < 2 * V_KINDS; ++k) draw(kinds[k], k, k);
-  const Kernel values = u.constants[C_ABOVE] || u.further ? DrawnPaint : Many;  // which alone blends what may pass white
-  if (ids) draw(values, V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
-=======
-  constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, DrawnPaint, EdgedComplex, ManyComplex, ManyComplex, DrawnComplex};
-  for (U k = 0; k < 2 * V_KINDS; ++k) draw(kinds[k], k, k);
-  const auto direct = [&](Kernel k, U args, U list) {
-    p.list = u.constants[C_COVER + V_LISTS] + 2 * ((list + 1) * tiles - 1);
-    e.dispatchIndirect(c.pipelines[k], &p, sizeof p, use[Cover], cover + 12ull * args);
-  };
-  if (u.lit & FORM_SIMPLE) direct(Lit, V_LIT, V_DRAWN);
-  if (u.lit & FORM_BRUSH) direct(Brush, V_BRUSH, V_DRAWN + V_KINDS);
-  if (ids) draw(u.constants[C_ABOVE] || u.further || (u.lit & FORM_EVEN) ? DrawnPaint : Many, V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+  if (u.lit & FORM_SIMPLE) from_the_end(of(Lit), V_LIT, V_DRAWN);
+  if (u.lit & FORM_BRUSH) from_the_end(of(Brush), V_BRUSH, V_DRAWN + V_KINDS);
+  if (ids) draw(of(u.constants[C_ABOVE] || u.further || (u.lit & FORM_EVEN) ? DrawnPaint : Many), V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
   p.one = V_FIRST - 1;
-<<<<<<< HEAD
-  draw(of(values), V_VALUES, V_VALUES);
-||||||| merged common ancestors
-  draw(values, V_VALUES, V_VALUES);
-=======
-  draw(Values, V_VALUES, V_VALUES);
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+  draw(of(Values), V_VALUES, V_VALUES);
 }
 
 void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
@@ -1017,13 +879,7 @@ void record(RecordContext& c, const Options& o) {
     const auto parts_of = [&](Kernel k) { return o.front_parts ? *o.front_parts : c.device.deviceClass() == gpu::DeviceClass::AppleTile ? timed(k, u).parts : 1; };
     const U parts = parts_of(s.kernel);
     if (s.kernel == Edged) {
-<<<<<<< HEAD
-      composite(*e, c, d, use, at, own[Cover], products[size_t(&d - all.data())], parts);
-||||||| merged common ancestors
-      composite(*e, c, d, use, at, own[Cover], products[size_t(&d - all.data())]);
-=======
-      composite(*e, c, d, use, at, own[Cover], products[size_t(&d - all.data())], o.exact || soft);
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+      composite(*e, c, d, use, at, own[Cover], products[size_t(&d - all.data())], parts, o.exact || soft);
       continue;
     }
     // (A card's step has no walk: drawn_cards.cpp.)
@@ -1169,7 +1025,9 @@ uint64_t front_from(const Options& o) {
 }
 
 namespace {
-constexpr const char* kLevels[] = {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex"};
+constexpr const char* kLevels[] = {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_many", "coverage_many_complex",
+                                    "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_values"};
+static_assert(std::size(kLevels) == Values - Edged + 1);
 // The kernels that steps that fold have more.
 void add_folds(Implementation& i, const Options& o) {
   using namespace bin::shaders;
@@ -1183,13 +1041,7 @@ void add_folds(Implementation& i, const Options& o) {
   }
   i.exec.modules.push_back(levels);
   // As the records member names them, which has them made already.
-<<<<<<< HEAD
   for (const std::string e : kLevels)
-||||||| merged common ancestors
-  for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex"})
-=======
-  for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_values"})
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{levels, e.substr(0, e.find('.')), "coverage2d." + e});
   i.exec.pipelines.push_back(places_kernel(i.exec.modules));
   const auto runs = coverage2d_bin_runs(), any = coverage2d_fold_any();
@@ -1207,7 +1059,8 @@ Implementation front(Implementation i, const Options& o, bool folds, What what) 
   i.classes = {gpu::DeviceClass::VulkanCore};
   // A flat step is the records member's on apple_tile: an M2 Pro draws few paints and solid draws faster so. Many paints over
   // one another these passes draw faster (a landscape of 970 draws at 1080p in 29 ms, by the records in 300; 2026-12-26).
-  if (what != What::Step || o.steps_everywhere) i.classes.insert(i.classes.begin(), gpu::DeviceClass::AppleTile);
+  // Blurred pictures are the processor's there, until their passes are timed on one.
+  if ((what != What::Step && what != What::Soft) || o.steps_everywhere) i.classes.insert(i.classes.begin(), gpu::DeviceClass::AppleTile);
   const auto front = bin::shaders::coverage2d_bin(), record_of = folds ? bin::shaders::coverage2d_record_folds() : bin::shaders::coverage2d_record(),
              one = folds ? bin::shaders::coverage2d_tile_folds() : bin::shaders::coverage2d_tile(),
              batch = folds ? bin::shaders::coverage2d_batch_folds() : bin::shaders::coverage2d_batch(),

@@ -86,19 +86,9 @@ Measured on palladion-cpu, whose load was 60 to 110 of 64 cores:
 | Describing a frame | 0.61 ms (0.34 ms the values and outlines, 0.25 ms the list of draws) |
 | Drawn whole, in three parts and one frame alone (software Vulkan, 960x540, no cache) | 216 of 216 frames the same bytes |
 | Bending one elbow otherwise | changes that arm's 11 outlines and no other |
-<<<<<<< HEAD
 | The painted boy, 2026-12-25 (a build machine, not under load) | Describing a frame 0.61 ms, his arms' nets of 900 to 1,500 triangles included; his package is 9.6 MB, 5.4 of it pictures (18.9 before empty margins were left out, his far side shared the near side's pixels, and his arms had 1.3 pixels to one of a 4K frame) |
-| The lit boy's nets, 2026-12-26 | 9,100 triangles, 3,300 before the strips; describing a frame is the same within the noise of a loaded host; what the GPU takes for them is not measured |
-| Writing the lit boy's package (`boy_lit.py`, 219 parts), with shadows of part on part, 2026-12-26 | 7.5 s of processor time on a build machine under load; 5.1 s before those shadows, 11.5 s with them as they came. What is left over is the ground each part's shadow lies on (`_cast`) and a cell's distance to its outline (`light/form.py` `_off`) |
-||||||| merged common ancestors
-| The painted boy, 2026-12-25 (palladion-eng5, not under load) | Describing a frame 0.61 ms, his arms' nets of 900 to 1,500 triangles included; his package is 9.6 MB, 5.4 of it pictures (18.9 before empty margins were left out, his far side shared the near side's pixels, and his arms had 1.3 pixels to one of a 4K frame) |
-| The lit boy's nets, 2026-12-26 | 9,100 triangles, 3,300 before the strips; describing a frame is the same within the noise of a loaded host; what the GPU takes for them is not measured |
-| Writing the lit boy's package (`boy_lit.py`, 219 parts), with shadows of part on part, 2026-12-26 | 7.5 s of processor time on `palladion-eng6` under load; 5.1 s before those shadows, 11.5 s with them as they came. What is left over is the ground each part's shadow lies on (`_cast`) and a cell's distance to its outline (`light/form.py` `_off`) |
-=======
-| The painted boy, 2026-12-25 (palladion-eng5, not under load) | Describing a frame 0.61 ms, his arms' nets of 900 to 1,500 triangles included; his package is 9.6 MB, 5.4 of it pictures (18.9 before empty margins were left out, his far side shared the near side's pixels, and his arms had 1.3 pixels to one of a 4K frame) |
 | The lit boy's nets, 2026-12-26 | 3,296 triangles. They were 9,118 while the light turned with each triangle and needed strips across elbows and knees; it turns from corner to corner now (`NET_SMOOTH`), and at 4K the creases of both have fewer specks than before. Placing a net costs the processor some 185 ns a triangle at 4K, 25 of them for its corners' turns: 0.6 ms a frame for him where it was 1.5, and 0.9 ms more for the scholar, whose 34,568 were as many before |
-| Writing the lit boy's package (`boy_lit.py`, 219 parts), with shadows of part on part, 2026-12-26 | 7.5 s of processor time on `palladion-eng6` under load; 5.1 s before those shadows, 11.5 s with them as they came. What is left over is the ground each part's shadow lies on (`_cast`) and a cell's distance to its outline (`light/form.py` `_off`) |
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+| Writing the lit boy's package (`boy_lit.py`, 219 parts), with shadows of part on part, 2026-12-26 | 7.5 s of processor time on a build machine under load; 5.1 s before those shadows, 11.5 s with them as they came. What is left over is the ground each part's shadow lies on (`_cast`) and a cell's distance to its outline (`light/form.py` `_off`) |
 
 What drawing them lit costs an L4, by `light-transport`, clocks held (tree 0c62f6ae64; the whole 2D node, a first frame, the least of 12):
 
@@ -109,7 +99,7 @@ What drawing them lit costs an L4, by `light-transport`, clocks held (tree 0c62f
 
 Describing such a frame takes the CPU 2.4 to 3.8 ms (the boy) and 1.5 to 2.5 ms (the face), of which the nets are .02 to .03 ms and the outlines .1 to .4 ms: the rest is the light's own records, which `light-transport` is looking at.
 
-What a head's own shadows (D11) cost, 2026-12-26, one thread of `palladion-eng5` under load, and an L4's least of 12 beside other jobs:
+What a head's own shadows (D11) cost, 2026-12-26, one thread of a build machine under load, and an L4's least of 12 beside other jobs:
 
 | | Without | With |
 |---|---|---|

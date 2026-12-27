@@ -62,7 +62,6 @@ Seen imageRead(uint* copy, uint pitch, int64_t2 at, uint bits, int64_t2 far_, bo
     return sum;
 }
 
-<<<<<<< HEAD
 // What the reads' sum, of 255ths, is as a colour.
 uint4 imageShown(float4 sum, uint flags, float4 tint) {
     sum = sum * float4(float3(0.0039215688593685627f), asfloat(0x3B808089u));  // 1 / 255, the alpha's a little more: alphas of one, weighed, are one
@@ -73,10 +72,6 @@ uint4 imageShown(float4 sum, uint flags, float4 tint) {
     return uint4(fixedOf(c.x), fixedOf(c.y), fixedOf(c.z), fixedOf(c.w));
 }
 
-// What the pixel sees of it. `pixel` in 256ths, as a place at rest has parts.
-||||||| merged common ancestors
-// `pixel` in 256ths, as a place at rest has parts.
-=======
 // An image with IMAGE_ROWS, along one axis: 0 along x and u, 1 along y and v. The operations are `imageMean`'s and `imageRead`'s.
 struct ImageAxis {
     int cell;       // the first of the four, in the copy with its border
@@ -123,8 +118,7 @@ float4 imageAlong(uint* row, float4 p) {
     return ((p.x * imagePixel(row[0], false).c + p.y * imagePixel(row[1], false).c) + p.z * imagePixel(row[2], false).c) + p.w * imagePixel(row[3], false).c;
 }
 
-// `pixel` in 256ths, as a place at rest has parts.
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+// What the pixel sees of it. `pixel` in 256ths, as a place at rest has parts.
 Seen imageMean(uint4* place, int2 pixel, bool spread) {
     const uint4 finer = place[0], coarser = place[IMAGE_COARSER / 4], from = place[IMAGE_FROM / 4], end = place[IMAGE_END / 4], step = place[IMAGE_STEP / 4];
     const int4 turn = int4(place[IMAGE_TURN / 4]);

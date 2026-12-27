@@ -114,7 +114,7 @@ Cost price(Kernel k, gpu::DeviceClass device_class, std::optional<U> parts) {
     c.unit = Cost::Fs::fs(unit_ps * 1'000);
     for (const auto& [name, ps] : counts) c.counts.push_back({name, Cost::Fs::fs(ps * 1'000)});
     if (listed(k)) c.dispatches = parts.value_or(apple ? kMostParts : 1);
-    if (k == Edged) c.dispatches *= 2 * V_KINDS + 3;
+    if (k == Edged) c.dispatches *= V_ARGS + 1;
     return c;
   };
   if (apple) {

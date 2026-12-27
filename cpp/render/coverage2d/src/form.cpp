@@ -211,13 +211,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
       out.under = paint_shader(d, *under.shader, px, width, height, resources, to.pictures);
       for (float& c : out.under->color) c = under.color[3];
     } else {
-<<<<<<< HEAD
       out.under = lay(under);
-||||||| merged common ancestors
-      out.under = paint_draw(under, px, width, height, resources, store, to);
-=======
-      out.under = paint_draw(under, px, width, height, resources, store, to, false, nullptr, true);
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
     }
     out.under->what &= ~PAINT_BLEND_BITS;
     w[FORM_UNDER] = 1;
@@ -255,14 +249,6 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     double stretch = 1;
   };
   std::vector<Cast> casts;
-<<<<<<< HEAD
-  const bool shaded = std::ranges::any_of(f.lights, [](const auto& l) { return l.shadowed > 0; }) && fits(word(f.shadow_lift)) && !(f.shadow_reach > 0 && !fits(word(1 / (.6 * f.shadow_reach))));
-  const double unit = widths(t[0], t[1], t[2], t[3])[0], soft = std::max(f.shadow_softness, unit);
-  const double softest = net && net->leans ? std::max(soft, std::sqrt(net->covers) * unit) : soft;  // of any pixel, as form_at has it
-||||||| merged common ancestors
-  const bool shaded = std::ranges::any_of(f.lights, [](const auto& l) { return l.shadowed > 0; }) && fits(word(f.shadow_lift)) && !(f.shadow_reach > 0 && !fits(word(1 / (.6 * f.shadow_reach))));
-  const double soft = std::max(f.shadow_softness, widths(t[0], t[1], t[2], t[3])[0]);
-=======
   struct Flat {
     std::array<double, FLAT_WORDS> w{};
     uint32_t picture = 0;  // FLAT_PICTURE
@@ -272,8 +258,8 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   };
   std::vector<Flat> flats;  // and what is flat, in the order of the lamps that they take alone, those that take all of them first
   const bool shaded = (std::ranges::any_of(f.lights, [](const auto& l) { return l.shadowed > 0; }) || std::ranges::any_of(f.casters, [](const auto& c) { return c.lamp >= 0; })) && fits(word(f.shadow_lift)) && !(f.shadow_reach > 0 && !fits(word(1 / (.6 * f.shadow_reach))));
-  const double soft = std::max(f.shadow_softness, widths(t[0], t[1], t[2], t[3])[0]);
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+  const double unit = widths(t[0], t[1], t[2], t[3])[0], soft = std::max(f.shadow_softness, unit);
+  const double softest = net && net->leans ? std::max(soft, std::sqrt(net->covers) * unit) : soft;  // of any pixel, as form_at has it
   real(FORM_CAST_PIXEL, std::sqrt(std::fabs(t[0] * t[3] - t[1] * t[2])) / soft);
   if (shaded)
     for (const scene::FormCaster& c : f.casters) {
@@ -463,16 +449,8 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
 
   // For each lamp whose light is shaded, by cells, the capsules that may stand between it and a place there.
   std::vector<uint32_t> casts_at(f.lights.size());
-<<<<<<< HEAD
-  if (!casts.empty()) {
-    const double near = unit * (.7072 * cell + 1 + 1.4143 * far * std::clamp(stroke_share, 0., 1.)), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
-||||||| merged common ancestors
-  if (!casts.empty()) {
-    const double unit = widths(t[0], t[1], t[2], t[3])[0], near = unit * (.7072 * cell + 1 + 1.4143 * far * std::clamp(stroke_share, 0., 1.)), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
-=======
   if (!casts.empty() || !flats.empty()) {
-    const double unit = widths(t[0], t[1], t[2], t[3])[0], near = unit * (.7072 * cell + 1 + 1.4143 * far * std::clamp(stroke_share, 0., 1.)), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+    const double near = unit * (.7072 * cell + 1 + 1.4143 * far * std::clamp(stroke_share, 0., 1.)), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
     const size_t of = (casts.size() + 63) / 64;
     std::vector<uint64_t> bits;
     std::vector<uint32_t> names;
@@ -495,7 +473,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
         const Cast& c = casts[i];
         if (plane) {
           for (size_t j = 0; j < projected.size(); ++j)
-            if (projected[j].may_meet(c, l, f.shadow_lift, soft, f.shadow_spread)) bits[j * of + i / 64] |= uint64_t(1) << (i % 64);
+            if (projected[j].may_meet(c, l, f.shadow_lift, softest, f.shadow_spread)) bits[j * of + i / 64] |= uint64_t(1) << (i % 64);
           continue;
         }
         const double most = f.shadow_reach > 0 ? f.shadow_reach * (1 + .5 * f.shadow_spread * c.stretch) + c.wide + near : INFINITY;  // how far off it is seen

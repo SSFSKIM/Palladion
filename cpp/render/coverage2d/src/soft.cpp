@@ -792,23 +792,6 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     const double W = cells[2] - cells[0], H = cells[3] - cells[1];
     if (W >= kEmptyAround && H >= kEmptyAround) {  // else all of it is empty, or not in the frame
       if (W * H > 0x1p26 || W > 65535 || H > 65535) throw std::invalid_argument("coverage2d: a blurred picture of more than 2^26 cells in view");
-<<<<<<< HEAD
-      CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
-      if (laid) {
-        // The spline that reads it adds a quarter of a cell's square along each axis, where the cells are not made for it.
-        const auto var = [&](double s) { return std::max(0., s * s / (u * u) - (linear ? 0 : .25)); };
-        std::tie(job.along, job.across) = passes(var(sx), var(sy), 0);
-        const double s = std::min(1., std::max(sx, sy) / u);
-        if (linear) job.mean.encoded = 65536 - whole(s * s * (3 - 2 * s));
-      }
-      w[PICTURE_SIZE] = job.width | job.height << 16;
-      at.kept = store.later(std::move(job), resources), p.what |= PICTURE_KEPT;
-||||||| merged common ancestors
-      CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
-      w[PICTURE_SIZE] = job.width | job.height << 16;
-      at.kept = store.later(std::move(job), resources), p.what |= PICTURE_KEPT;
-=======
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
       const Affine2d& t = to_cells;
       const double A = t[0] * t[0] + t[2] * t[2], B = t[0] * t[1] + t[2] * t[3], C = t[1] * t[1] + t[3] * t[3];
       const double most = (A + C) / 2 + std::hypot((A - C) / 2, B), turn = .5 * std::atan2(2 * B, A - C);
@@ -837,6 +820,13 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
       part(0, A / 24 - less * lx * lx), part(1, C / 24 - less * ly * ly), part(2, B / 12 - 2 * less * lx * ly);
       if (near) {  // else it lies far outside, or is seen so nearly from its edge that nothing of it is left
         CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
+        if (laid) {
+          // The spline that reads it adds a quarter of a cell's square along each axis, where the cells are not made for it.
+          const auto var = [&](double s) { return std::max(0., s * s / (u * u) - (linear ? 0 : .25)); };
+          std::tie(job.along, job.across) = passes(var(sx), var(sy), 0);
+          const double s = std::min(1., std::max(sx, sy) / u);
+          if (linear) job.mean.encoded = 65536 - whole(s * s * (3 - 2 * s));
+        }
         w[PICTURE_SIZE] = job.width | job.height << 16;
         at.kept = store.later(std::move(job), resources), p.what |= PICTURE_KEPT;
         // A pixel's reads lie within its own extent.

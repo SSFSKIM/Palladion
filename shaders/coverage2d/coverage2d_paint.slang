@@ -680,19 +680,9 @@ Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uin
     else if (RARE && read == PAINT_IMAGE) r.color = imageOn(places + of.at(), asfloat(of.color), q);
     else if (RARE && read == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, of, pixel));
     else if (DRAWN && read == PAINT_SHADER) r.color = shadedAt(places, of, pixel);
-<<<<<<< HEAD
     else if (RARE && read == PAINT_VIEW) r.color = viewAt(table, products, of, q.at.at);
     else if (read != PAINT_SOLID && !(DRAWN && read == PAINT_SOFT)) r.color = gradientAt<RARE, DRAWN>(table, places, of, q);
-    if (DRAWN && kind == PAINT_FORM) r.color = formAt(table, places, row, p, r.color);
-||||||| merged common ancestors
-    else if (RARE && read == PAINT_VIEW) r.color = viewAt(table, products, of, q.at);
-    else if (read != PAINT_SOLID && !(DRAWN && read == PAINT_SOFT)) r.color = gradientAt<RARE, DRAWN>(table, places, of, q.at);
-    if (DRAWN && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p, r.color);
-=======
-    else if (RARE && read == PAINT_VIEW) r.color = viewAt(table, products, of, q.at);
-    else if (read != PAINT_SOLID && !(DRAWN && read == PAINT_SOFT)) r.color = gradientAt<RARE, DRAWN>(table, places, of, q.at);
-    if (DRAWN && kind == PAINT_FORM) r.color = formAt<0u>(table, places, row, pixel, p, r.color);
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+    if (DRAWN && kind == PAINT_FORM) r.color = formAt<0u>(table, places, row, p, r.color);
     if (soft) {
         const uint4 by = softEdgeAt(table, places, edge, p, LEANS(p) ? asfloat(table[netOf(table, places, row, kind) + PLANE_FINE]) : 1.0f);
         r.color = uint4(mulFixed(r.color.x, by.x), mulFixed(r.color.y, by.y), mulFixed(r.color.z, by.z), mulFixed(r.color.w, by.w));

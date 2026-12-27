@@ -91,21 +91,10 @@ struct Levels<let N : uint, let DRAWN : bool> {
     }
 };
 
-<<<<<<< HEAD
-void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint lane) {
-    if (elsewhere(group)) return;
-    const bool value = g.one != 0u;
-    const uint slot = value ? 256u * group.x + lane : slotOf(group), q = value ? 0u : lane;
-    if (slot >= (value ? g.tiles[g.one] : g.count)) return;
-||||||| merged common ancestors
-void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint lane) {
-    const bool value = g.one != 0u;
-    const uint slot = value ? 256u * group.x + lane : slotOf(group), q = value ? 0u : lane;
-    if (slot >= (value ? g.tiles[g.one] : g.count)) return;
-=======
 // One whole opaque form. The CPU list holds a record as for coverage_drawn. The front passes put
 // the sole entry itself in the list (from the far end), skipping the record and a dependent load.
 void litTile<let DIRECT : uint>(uint3 group, uint q) {
+    if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
     const uint at = g.edged == 0u ? g.list - 2u * slot : g.list + 2u * (g.begin + slot);
@@ -114,10 +103,8 @@ void litTile<let DIRECT : uint>(uint3 group, uint q) {
     const uint2 p = pixelOf(tile, q);
     if (inside(p)) {
         const Row row = rowOf(entry);
-        RestPlace rest = { float2(p), float4(1.0f, 0.0f, 0.0f, 1.0f) };
-        if (DIRECT == FORM_BRUSH && (row.what() & PAINT_BENT) != 0u)
-            rest = restAt(g.paints + netOf(g.paints, g.places, row, PAINT_FORM), p);
-        const uint4 c = formAt<DIRECT>(g.paints, g.places, row, p, rest, uint4(0u));
+        const PixelPlace place = pixelPlace(g.paints, g.places, row, PAINT_FORM, p, DIRECT == FORM_BRUSH && (row.what() & PAINT_BENT) != 0u);
+        const uint4 c = formAt<DIRECT>(g.paints, g.places, row, place, uint4(0u));
         store<true>(tile, q, p, recordOf(c, float4(0.0f)), row.entity(), based() || (entry >> 30) == 1u);
     }
 #ifdef COVERAGE2D_FOUND
@@ -134,9 +121,9 @@ void coverage_lit(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FO
 void coverage_brush(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FORM_BRUSH>(group, q); }
 
 void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint q) {
+    if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
     const uint tile = pair[0];
     const uint2 p = pixelOf(tile, q);
@@ -187,17 +174,11 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
                 mode = d.mode;
                 drawPoints<DRAWN>(at.top.at, bits, d, row);
             }
-<<<<<<< HEAD
 #ifdef LIGHT
-            if (any(c != 0u)) top.color = mixedLight(top.color, blend<DRAWN>(mode, top.color, c), cover);
+            if (any(c != 0u)) at.top.color = mixedLight(at.top.color, blend<DRAWN>(mode, at.top.color, c), cover);
 #else
-            if (any(c != 0u)) top.color = blend<DRAWN>(mode, top.color, c);
-#endif
-||||||| merged common ancestors
-            if (any(c != 0u)) top.color = blend<DRAWN>(mode, top.color, c);
-=======
             if (any(c != 0u)) at.top.color = blend<DRAWN>(mode, at.top.color, c);
->>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
+#endif
         }
         if (inside(p)) store<true>(tile, q, p, recordOf(at.top.color, at.top.at.keep), at.top.at.entity, opaqueTile(w.record));
     }
@@ -333,6 +314,7 @@ COVERAGE2D_LEVELS(coverage_drawn_complex, 32, levelsComplexTile, kMostBelow, tru
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void coverage_values(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    if (elsewhere(group)) return;
     const uint slot = 256u * group.x + lane;
     if (slot >= g.tiles[g.one]) return;
     let pair = g.tiles + g.list + 2u * slot;
@@ -358,8 +340,7 @@ void coverage_values(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             Drawn d = solidOf(row.color, row.keep(), row.what());
             if ((row.what() & 15u) == PAINT_FORM) {
                 const uint2 p = pixelOf(pair[0], 0u);
-                const RestPlace rest = { float2(p), float4(1.0f, 0.0f, 0.0f, 1.0f) };
-                d.color = formAt<FORM_SIMPLE>(g.paints, g.places, row, p, rest, uint4(0u));
+                d.color = formAt<FORM_SIMPLE>(g.paints, g.places, row, pixelPlace(g.paints, g.places, row, PAINT_FORM, p, false), uint4(0u));
                 if (unseen(row, d)) continue;
                 d.keep = float4(BLEND_KEEPS(d.mode) ? 1.0f : float(kOne - d.color.w) * asfloat(0x33800000u));
             }
