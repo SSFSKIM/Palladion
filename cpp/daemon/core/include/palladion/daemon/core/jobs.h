@@ -77,6 +77,9 @@ struct JobRequest {
   const std::function<Waiting()>* waiting = nullptr;
   // Its place among all the daemon's requests: a later request has a larger one, whatever its lane.
   std::uint64_t arrival = 0;
+  // Tells who waits for the job, while it runs, why it takes longer than it would, or that this is over: a clause whose
+  // subject is the job ("waits: ..."). From any thread, until the job returns. Null where the client asked for none.
+  const std::function<void(std::string)>* note = nullptr;
 };
 
 struct JobReply {
@@ -249,7 +252,7 @@ class JobRegistry {
 bool any_payload(std::span<const std::uint8_t> payload) noexcept;
 
 // The daemon's own jobs: `measure` (measure.h), `import_svg`, `trace_picture` and `shape` (vector.h), and `shutdown`; with `test_jobs`, also
-// the test-only jobs `test.echo`, `test.hold`, `test.hold_once`, `test.hold_after`, `test.patient`, `test.hang`,
+// the test-only jobs `test.echo`, `test.hold`, `test.note`, `test.hold_once`, `test.hold_after`, `test.patient`, `test.hang`,
 // `test.processor.echo`, `test.processor.hold`, `test.processor.hang`, `test.processor.hung`,
 // `test.pause_store` and `test.throwing_verifier` (palladiond --test-jobs).
 void register_builtin_jobs(JobRegistry& registry, bool test_jobs);

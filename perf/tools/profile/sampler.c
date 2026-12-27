@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <execinfo.h>
+#include <pthread.h>
 #define MAXS 200000
 #define DEPTH 32
 static unsigned long pcs[MAXS][DEPTH + 1];
@@ -46,13 +47,20 @@ static void dump(void) {
   while ((k = fread(buf, 1, sizeof buf, m)) > 0) fwrite(buf, 1, k, o);
   fclose(m); fclose(o);
 }
+// Behind the program's start: an interval timer outlives an exec, and its first signal would end the new program.
+static void* later(void* x) {
+  sleep(1);
+  struct itimerval t = {{0, 200}, {0, 200}};
+  setitimer(ITIMER_PROF, &t, 0);
+  return x;
+}
 __attribute__((constructor)) static void start(void) {
   if (!getenv("SAMPLER_OUT")) return;
   { void* warm[4]; backtrace(warm, 4); }  // loads libgcc before the first signal
   struct sigaction sa; memset(&sa, 0, sizeof sa);
   sa.sa_sigaction = on_prof; sa.sa_flags = SA_SIGINFO | SA_RESTART;
   sigaction(SIGPROF, &sa, 0);
-  struct itimerval t = {{0, 200}, {0, 200}};
-  setitimer(ITIMER_PROF, &t, 0);
   atexit(dump);
+  pthread_t t;
+  if (!pthread_create(&t, 0, later, 0)) pthread_detach(t);
 }

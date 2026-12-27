@@ -27,6 +27,8 @@ static_assert(sizeof(LampRecord) == 64);
 
 enum Kind : std::uint32_t { kDirectional, kSun, kRectangle, kSky, kEven, kSphere };
 inline constexpr std::uint32_t kTwoSided = 1, kCone = 2, kLessMatte = 4, kLessMirrored = 8;
+// Over those: one more than the number of the see-through draw that a rectangle or a sphere stands in.
+inline constexpr std::uint32_t kWithinFrom = 8;
 
 // What luminance is multiplied by before anything is stored: 1 / (1.2 2^ev100).
 double exposure(double ev100);
@@ -57,5 +59,7 @@ LampRecord even(Vec3 luminance, double exposure);
 // The table a shader's ILobeTable reads: kLobeCells x kLobeCells cells of 16 bytes, 16 KiB.
 inline constexpr std::uint32_t kLobeCells = 32;
 std::span<const std::uint16_t> lobe_table();
+/// And of gloss that is drawn out one way (shaders/light/fit_drawn_lobes.py), which layers.slang reads.
+std::span<const std::uint16_t> drawn_table();
 
 }  // namespace palladion::render::light

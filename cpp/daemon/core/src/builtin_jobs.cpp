@@ -76,6 +76,10 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
     return JobReply{};
   };
   registry.add("test.hold", Replay::Yes, any_payload, hold);
+  registry.add("test.note", Replay::Yes, any_payload, [hold](const JobRequest& q) {
+    if (q.note) (*q.note)("waits: for its release");
+    return hold(q);
+  });
   registry.add("test.hold_once", Replay::No, any_payload, hold);
   registry.add("test.processor.hold", Replay::Yes, any_payload, hold, Calls::No, Patient::No, Lane::Processor);
   // Answers at once and holds the worker afterwards.

@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <fcntl.h>
@@ -746,14 +747,14 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
         if (const size_t cl = out.find("pipeline-cache close"); cl != std::string::npos)
             lines[run] += "; " + out.substr(cl + 15, out.find('\n', cl) - cl - 15);
         std::error_code ec;
-        for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+        for (const auto& e : std::filesystem::recursive_directory_iterator(dir, ec))
             if (e.is_regular_file()) c.dirFiles++, c.dirBytes += e.file_size();
         lines[run] += c.initialReported
                           ? "; initial data: loaded " + std::to_string(c.initialBytes) + " bytes, " +
                                 (c.initialAccepted ? "accepted" : c.initialBytes ? "refused" : "none") + ", held " +
                                 std::to_string(c.initialHeldBytes) + " bytes"
                           : std::string("; initial data not reported");
-        lines[run] += "; the cache file after it: " + std::to_string(c.dirBytes) + " bytes in " +
+        lines[run] += "; kept after it: " + std::to_string(c.dirBytes) + " bytes in " +
                       std::to_string(c.dirFiles) + " file(s)";
     }
     for (int run = 0; run < 3; ++run) {
@@ -776,15 +777,16 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
     std::filesystem::remove_all(dir);
 }
 
-// A device that stays open saves its cache, and a second one beside it finds every pipeline there. A file cut short, or
-// changed inside, is offered to no driver: its device makes them all, without an error, and saves a whole file again.
-TEST(PipelineCache, SavedByAnOpenDeviceAndNothingWhereItsFileIsDamaged) {
+// What a device made is there for the next one at once, while it stays open: a file for each pipeline. One cut short, or
+// changed inside, is offered to no driver: that pipeline is made anew, without an error, and its file is whole again.
+TEST(PipelineCache, KeptByAnOpenDeviceAndMadeAnewWhereAFileIsDamaged) {
     if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
+    namespace fs = std::filesystem;
     const std::string dir = scratchDir() + "/pipeline-cache-open";
     DeviceOptions o = testkit::options();
     o.pipelineCache = dir;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
+    fs::remove_all(dir);
+    fs::create_directories(dir);
     const auto made = [](Device& d) {
         Kernels k(d);
         for (const char* e : {"csWrite", "csScaleAdd"}) EXPECT_TRUE(k.compute(shaders::basics(), e));
@@ -796,45 +798,42 @@ TEST(PipelineCache, SavedByAnOpenDeviceAndNothingWhereItsFileIsDamaged) {
     if (const std::string why = testkit::exclusion(*first, "pipelineCache"); !why.empty())
         GTEST_SKIP() << testkit::executor() << ": the manifest's exclusion pipelineCache: " << why;
     made(*first);
-    if (!testkit::pipelineCacheStats(*first).initialReported) {
-        EXPECT_FALSE(first->savePipelines()) << "this backend writes its cache only at the close";
+    if (!testkit::pipelineCacheStats(*first).initialReported)
         GTEST_SKIP() << testkit::executor() << ": its cache is written only at the close";
-    }
-    ASSERT_TRUE(first->savePipelines());
-    ASSERT_EQ(std::distance(std::filesystem::directory_iterator(dir), std::filesystem::directory_iterator()), 1);
-    const std::filesystem::path file = std::filesystem::directory_iterator(dir)->path();
-    const std::string whole = slurp(file.string());
-    std::filesystem::remove(file);
-    EXPECT_TRUE(first->savePipelines());
-    EXPECT_FALSE(std::filesystem::exists(file)) << "written again with nothing new in it";
-
-    const auto opened = [&](const std::string& bytes) {
-        std::ofstream(file, std::ios::binary | std::ios::trunc) << bytes;
+    const auto files = [&] {
+        std::map<fs::path, std::string> out;
+        for (const auto& e : fs::recursive_directory_iterator(dir))
+            if (e.is_regular_file()) out[e.path()] = slurp(e.path().string());
+        return out;
+    };
+    const auto whole = files();
+    ASSERT_EQ(whole.size(), 3u);
+    const auto opened = [&] {
         testkit::CacheStats s;
         [&] {
             PLD_GPU_OPEN(d, o);
             s = made(*d);
-            EXPECT_TRUE(d->savePipelines());
         }();
         return s;
     };
-    const testkit::CacheStats found = opened(whole);
-    EXPECT_GT(found.initialBytes, 0u);
+    const testkit::CacheStats found = opened();
     EXPECT_TRUE(found.initialAccepted);
     EXPECT_TRUE(found.misses == 0 || found.hits == 0) << found.hits << " hits, " << found.misses << " misses";
-    std::string changed = whole;
+    EXPECT_EQ(files(), whole);
+    const auto& [path, bytes] = *whole.begin();
+    std::string changed = bytes;
     changed[changed.size() / 2] ^= 1;
-    for (const std::string& bytes : {whole.substr(0, whole.size() / 2), changed}) {
-        const testkit::CacheStats s = opened(bytes);
-        EXPECT_EQ(s.initialBytes, 0u) << "a damaged file reached the driver";
-        EXPECT_EQ(s.hits, 0u);
-        EXPECT_GT(std::filesystem::file_size(file), 32u);
-        EXPECT_NE(slurp(file.string()), bytes) << "the damaged file was left";
-        EXPECT_GT(opened(slurp(file.string())).initialBytes, 0u);
+    for (const std::string& damaged : {bytes.substr(0, bytes.size() / 2), changed}) {
+        std::ofstream(path, std::ios::binary | std::ios::trunc) << damaged;
+        const testkit::CacheStats s = opened();
+        EXPECT_LT(s.initialBytes, found.initialBytes) << "a damaged file reached the driver";
+        EXPECT_EQ(s.hits, found.hits ? found.hits - 1 : 0);
+        EXPECT_NE(slurp(path.string()), damaged) << "the damaged file was left";
+        EXPECT_EQ(opened().hits, found.hits);
     }
-    std::printf("[gpu-battery] %s: a cache of %zu bytes, saved open: %llu hits, %llu misses\n", testkit::executor().c_str(),
-                whole.size(), (unsigned long long)found.hits, (unsigned long long)found.misses);
-    std::filesystem::remove_all(dir);
+    std::printf("[gpu-battery] %s: 3 pipelines kept while open: %llu hits, %llu misses\n", testkit::executor().c_str(),
+                (unsigned long long)found.hits, (unsigned long long)found.misses);
+    fs::remove_all(dir);
 }
 
 // What archive serialisation leaves in Apple's cache. Each serialisation leaves a gpuarchiver-<hex> staging folder that

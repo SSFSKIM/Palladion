@@ -496,14 +496,15 @@ def test_a_count_reveal_hides_the_glyphs_a_later_item_declares_in_both_exports(c
 
 
 @pytest.mark.parametrize("cls", ["ShowIncreasingSubsets", "ShowSubmobjectsOneByOne"])
-def test_a_count_reveal_then_a_morph_hides_and_shows_the_glyphs_the_morph_takes(cls, fake) -> None:
+def test_a_count_reveal_then_a_change_of_shape_hides_and_shows_the_glyphs_it_takes(cls, fake) -> None:
     """`VGroup(eq, Square())` revealed by count, then `ReplacementTransform(eq, ...)`,
     which names the equation's glyphs (`_members_needed`). In the one export an author's
     run makes, the reveal hides the glyph nodes at the start (Manim sets the opacity of
-    the equation's glyphs) and shows them by its end, and those glyphs are the morph's
-    sources; a second export is the same bytes."""
+    the equation's glyphs) and shows them by its end, and those glyphs are what the change
+    goes from; a second export is the same bytes."""
     import palladion
     from palladion import MathTex, ReplacementTransform, Square, VGroup
+    from palladion.mobject.constant_points import _as
 
     eq = MathTex("x", "+", "y")
     eq.node.key = "eq"
@@ -522,17 +523,12 @@ def test_a_count_reveal_then_a_morph_hides_and_shows_the_glyphs_the_morph_takes(
     for n in glyphs:
         assert _value(m, spans, n, P.FillOpacity, 0) == (0.0,)
         assert _value(m, spans, n, P.FillOpacity, shown) == (1.0,)
-    sources = []
+    sources = []  # what each outline that a glyph of the target captures goes from
     for i in range(m.comp.NodesLength()):
-        node = m.comp.Nodes(i)
-        if node.KindType() != fb.NodeKind.Path2D:
-            continue
-        path = fb.Path2D()
-        path.Init(node.Kind().Bytes, node.Kind().Pos)
-        if path.SourceType() == fb.PathSource.Morph:
-            morph = fb.Morph()
-            morph.Init(path.Source().Bytes, path.Source().Pos)
-            sources.append(morph.Source())
+        if (node := m.comp.Nodes(i)).KindType() == fb.NodeKind.Glyph:
+            glyph = _as(fb.Glyph, node.Kind())
+            sources += [_as(fb.LinearPath, glyph.Outlines(k).Source()).Captured().Source().Node()
+                        for k in range(glyph.OutlinesLength())]
     assert sorted(sources) == glyphs
     assert s.to_wire() == wire
 

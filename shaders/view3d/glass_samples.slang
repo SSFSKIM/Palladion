@@ -4,14 +4,9 @@
 // has radiance, S.r S.g, S.b 0. There is room for one pixel in eight, and for more in a small picture (samplesRoom); where
 // that is too little, every pixel's mean stands for its samples, so that no picture depends on who came first.
 #pragma once
+#include "../regions/alike.slang"
 uint samplesRoom(uint2 size) { return min(size.x * size.y, max(size.x * size.y / 8u, 1u << 20u)); }  // shutter.cpp has it too
 uint samplesFrom(uint2 size) { return (size.x * size.y + 3u) / 4u + 1u; }
-// Whether light from `low` to `high` looks another one as a mean of light than as a mean of pictures, by about a code. The
-// view is not known here: x / (1 + x) stands for it, of which a half of each gives away d^2 / (2 (1 + l) (1 + h) (2 + l + h)).
-bool bends(float3 low, float3 high) {
-    const float3 d = high - low;
-    return any(128.0 * d * d > (1.0 + low) * (1.0 + high) * (2.0 + low + high));
-}
 // Whether a pixel's mean would show in the place of its samples: not over a slope of one surface, and most of glass is that.
 // `lit`: O is light too (GLASS_ONE).
 bool samplesShow(uint4 samples[4], bool lit) {
@@ -25,7 +20,7 @@ bool samplesShow(uint4 samples[4], bool lit) {
         low = min(low, a), high = max(high, a), lowS = min(lowS, b), highS = max(highS, b);
     }
     const float4 apart = high - low;
-    return apart.w > 1.0 / 512.0 || (!lit && any(apart.xyz > 1.0 / 512.0)) || bends(lowS, highS);
+    return apart.w > 1.0 / 512.0 || (!lit && any(apart.xyz > 1.0 / 512.0)) || !alikeLight(lowS, highS, 1.0 / 16.0);  // no exposure is known here: right up to four stops more
 }
 void putSamples(uint* list, uint2 size, uint2 xy, uint4 samples[4], bool lit) {
     uint at = 0u;
@@ -37,9 +32,9 @@ void putSamples(uint* list, uint2 size, uint2 xy, uint4 samples[4], bool lit) {
     }
     list[4u + xy.y * size.x + xy.x] = at;
 }
-// Whether a pixel that putSamples was given has samples of its own.
-bool getSamples(uint* list, uint2 size, uint2 xy, out uint4 samples[4]) {
+// Sample `j` of a pixel that putSamples was given; false where it has none of its own.
+bool getSample(uint* list, uint2 size, uint2 xy, uint j, out uint4 own) {
     const uint at = list == nullptr || list[0] > samplesRoom(size) ? 0u : list[4u + xy.y * size.x + xy.x];
-    [ForceUnroll] for (uint j = 0; j < 4u; ++j) samples[j] = at == 0u ? uint4(0u) : ((uint4*)list)[samplesFrom(size) + 4u * (at - 1u) + j];
+    own = at == 0u ? uint4(0u) : ((uint4*)list)[samplesFrom(size) + 4u * (at - 1u) + j];
     return at != 0u;
 }

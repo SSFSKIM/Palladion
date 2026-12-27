@@ -22,6 +22,10 @@ constexpr std::uint16_t table[] = {
 #include "lobe_table.inc"
 };
 static_assert(sizeof table == 16 * kLobeCells * kLobeCells);
+constexpr std::uint16_t drawn[] = {
+#include "drawn_lobes.inc"
+};
+static_assert(sizeof drawn == 20 * 12 * 7 * 9 * 7);  // layers.slang's kDrawnTableBytes
 
 }  // namespace
 
@@ -100,5 +104,6 @@ LampRecord even(Vec3 luminance, double exposure) {
 }
 
 std::span<const std::uint16_t> lobe_table() { return table; }
+std::span<const std::uint16_t> drawn_table() { return drawn; }
 
 }  // namespace palladion::render::light

@@ -202,8 +202,7 @@ def test_animation_arguments_come_once_before_the_methods() -> None:
 @pytest.mark.parametrize("write, match", [
     (lambda sq: sq.animate.get_start(), "reads the points"),
     (lambda sq: sq.animate.apply_function(lambda p: p), "a map of the points.*ApplyPointwiseFunction"),
-    (lambda sq: sq.animate.rotate(0.5).stretch(2, 0, about_point=C.ORIGIN), "shear"),
-], ids=["a point read", "a function of the points", "a stretch after a turn"])
+], ids=["a point read", "a function of the points"])
 def test_what_is_not_a_value_of_progress_is_refused_at_the_authors_line(write, match) -> None:
     sq = square()
     with pytest.raises((NotImplementedError, TypeError), match=match):
@@ -1010,41 +1009,12 @@ def test_a_turn_and_a_negative_scale_keep_the_sign() -> None:
     np.testing.assert_allclose(pl.points(sq, 30)[:, :2], (-2 * (local @ R.T))[:, :2], atol=1e-12)
 
 
-def test_a_stretch_of_a_node_another_animation_turns_is_refused() -> None:
-    sq = square()
-    s = TL.Scene(fps=30)
-    s.add(sq)
-    s.timeline = TL.Sequential(sq.animate.rotate(0.5), sq.animate.stretch(2, 0))
-    with pytest.raises(NotImplementedError, match="shear"):
-        s.to_wire()
-
-
 def test_a_stretch_before_every_turn_in_a_sequential_is_kept() -> None:
     sq = square(at=(-0.5, -0.5))
     pl = played([sq], sq.animate(rate_func=linear).stretch(2, 0), sq.animate(rate_func=linear).rotate(0.5))
     local = pl.local[id(sq)]
     R = np.array([[math.cos(0.5), -math.sin(0.5), 0], [math.sin(0.5), math.cos(0.5), 0], [0, 0, 1.0]])
     np.testing.assert_allclose(pl.points(sq, 60)[:, :2], (local @ np.diag([2.0, 1, 1]) @ R.T)[:, :2], atol=1e-12)
-
-
-@pytest.mark.parametrize("timeline", [
-    lambda sq: TL.Sequential(TL.AnimationGroup(sq.animate.rotate(0.5)), TL.AnimationGroup(sq.animate.stretch(2, 0))),
-    lambda sq: TL.AnimationGroup(sq.animate.rotate(0.5), sq.animate.stretch(2, 0)),
-    lambda sq: TL.AnimationGroup(sq.animate.stretch(2, 0), sq.animate.rotate(0.5), lag_ratio=0.5),
-    lambda sq: TL.LaggedStart(sq.animate.rotate(0.5), sq.animate.stretch(2, 0), lag_ratio=1),
-    lambda sq: TL.Succession(sq.animate.rotate(0.5), sq.animate.stretch(2, 0), rate_func=smooth),
-    lambda sq: TL.Parallel(sq.animate.stretch(2, 0), sq.animate.rotate(0.5).at(0.5)),
-    lambda sq: TL.Sequential(TL.Parallel(sq.animate.stretch(2, 0), TL.Wait(1)), sq.animate.rotate(0.5),
-                             sq.animate.stretch(3, 1)),
-], ids=["groups in a Sequential", "a group", "an overlapping lagged group", "a lag-one group turning first",
-        "a remapped Succession", "an overlap in a Parallel", "a stretch after the turn"])
-def test_a_stretch_whose_order_before_the_turns_is_not_proved_is_refused(timeline) -> None:
-    sq = square()
-    s = TL.Scene(fps=30)
-    s.add(sq)
-    s.timeline = timeline(sq)
-    with pytest.raises(NotImplementedError, match="shear"):
-        s.to_wire()
 
 
 @pytest.mark.parametrize("lag", [1, 1.5])
@@ -1150,11 +1120,12 @@ def test_animate_fade_to_moves_the_colour_part_of_the_way() -> None:
     np.testing.assert_allclose(pl.prop(sq, P.FillColor, 30), want, atol=1e-12)
 
 
-def test_animate_become_raises_naming_its_form() -> None:
-    from palladion.ir.diagnostics import DiagnosticError
-
-    with pytest.raises(DiagnosticError, match="MANIM_IDIOM.*morph"):
-        square().animate.become(square())
+def test_animate_become_is_an_animation_by_itself() -> None:
+    a = square()
+    with pytest.raises(NotImplementedError, match=r"scene.play\(mob.animate.shift\(...\), mob.animate.become\(other\)\)"):
+        a.animate.shift((1, 0, 0)).become(square())
+    with pytest.raises(AttributeError, match=r"scene.play\(mob.animate.become\(other\), mob.animate.shift\(...\)\)"):
+        a.animate.become(square()).shift((1, 0, 0))
 
 
 def test_the_engine_draws_a_size_read_at_the_start(pld_ir) -> None:

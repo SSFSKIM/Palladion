@@ -19,6 +19,10 @@ DEPTH = .8
 FALL = 2.2
 #: How much a part's own swell adds to the whole's: for one at least .3 as high, none under .06.
 OWN, FULL, NONE = .45, .30, .06
+#: The most capsules that stand for one outline where it throws a shadow.
+LIMBS = 8
+#: And how thick what they leave bare may be, of the outline's thickest: the corners of a bar have .17.
+BARE = .22
 
 
 # -- outlines ----------------------------------------------------------------------------------------------------------
@@ -92,28 +96,127 @@ class Grid:
         u, v = u - i, v - j
         return (f[j, i] * (1 - u) + f[j, i + 1] * u) * (1 - v) + (f[j + 1, i] * (1 - u) + f[j + 1, i + 1] * u) * v
 
+    def smooth(self, f: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """`seen` without a crease where cells meet: heights that go into finer cells are lit by how they lean."""
+        from scipy import ndimage
 
-def swelled(grid: Grid, inside: np.ndarray) -> np.ndarray:
+        v, u = np.meshgrid((self.y0 + self.size[1] - y) / self.cell - .5, (x - self.x0) / self.cell - .5, indexing="ij")
+        return ndimage.map_coordinates(f, [v, u], order=3, mode="nearest", prefilter=False)
+
+
+def _off(grid: Grid, outlines: list, near: np.ndarray) -> np.ndarray:
+    """How far the cells `near` an outline are inside of the shapes, each given by its lines and whether it fills by even and odd;
+    below 0 outside. In cells. Each cell is measured to the sixteen pieces of a shape's lines whose middles are the nearest to it:
+    with pieces no longer than half a cell, the nearest is one of them."""
+    from scipy.spatial import cKDTree
+
+    out = np.where(near, -np.inf, 0.0)
+    x, y = grid.middles()
+    for lines, evenodd in outlines:
+        p = np.vstack(lines)
+        (x0, y0), (x1, y1), m = p.min(0), p.max(0), 4 * grid.cell
+        j, i = np.nonzero(near & (x > x0 - m) & (x < x1 + m) & (y > y0 - m)[:, None] & (y < y1 + m)[:, None])
+        if not len(i):
+            continue
+        d = np.vstack([np.roll(line, -1, 0) - line for line in lines])
+        n = np.maximum(np.ceil(np.hypot(*d.T) / (.5 * grid.cell)), 1).astype(int)
+        k = np.repeat(np.arange(len(p)), n)
+        d = d[k] / n[k, None]
+        a = p[k] + d * (np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n))[:, None]
+        cells = np.stack([x[i], y[j]], 1)
+        by = cKDTree(a + .5 * d).query(cells, min(16, len(a)))[1].reshape(len(cells), -1)
+        a, d = a[by], d[by]
+        off = cells[:, None] - a
+        off -= np.clip((off * d).sum(2) / np.maximum((d * d).sum(2), 1e-300), 0, 1)[..., None] * d
+        least = np.sqrt((off * off).sum(2).min(1))
+        out[j, i] = np.maximum(out[j, i], np.where(grid.inside(lines, evenodd)[j, i], least, -least) / grid.cell)
+    return out
+
+
+def swelled(grid: Grid, inside: np.ndarray, outlines: list) -> np.ndarray:
     """The height of each cell: the root of the solution of `lap u = -4` with 0 on the outline, a ball for a disc; outside it
-    falls with the distance."""
+    falls with the distance. `inside` are the cells that the `outlines` hold (`_off`), whose lines run between the cells: as if
+    they ran along them, light that grazes the outline would show the cells."""
     from scipy import ndimage, sparse
     from scipy.sparse.linalg import spsolve
 
     row, col = np.nonzero(inside)
     if not len(row):
         return -FALL * grid.cell * np.ones(inside.shape)
+    away = ndimage.distance_transform_edt(~inside)
+    near = (away <= 3) & (ndimage.distance_transform_edt(np.pad(inside, 1))[1:-1, 1:-1] <= 2)
+    off = _off(grid, outlines, near)
     of = np.full(np.add(inside.shape, 2), -1)
     of[row + 1, col + 1] = np.arange(len(row))
-    i, j = [], []
+    beyond = np.pad(np.where(near & ~inside, np.minimum(off, 0), -1.0), 1, constant_values=-1.0)
+    i, j, own, here = [], [], np.zeros(len(row)), np.maximum(off[row, col], 0)
     for dy, dx in ((0, 1), (1, 0), (0, -1), (-1, 0)):
         by = of[row + 1 + dy, col + 1 + dx]
         i.append(np.nonzero(by >= 0)[0])
         j.append(by[by >= 0])
+        # Towards a cell outside, u is 0 on the outline between the two.
+        own += np.where(by >= 0, 1, 1 / np.clip(here / np.maximum(here - beyond[row + 1 + dy, col + 1 + dx], 1e-9), .05, 1))
     i, j = np.concatenate(i), np.concatenate(j)
-    lap = sparse.coo_matrix((np.full(len(i), -1.0), (i, j)), (len(row),) * 2).tocsc() + 4 * sparse.eye(len(row), format="csc")
-    out = -FALL * grid.cell * ndimage.distance_transform_edt(~inside)
+    lap = (sparse.coo_matrix((np.full(len(i), -1.0), (i, j)), (len(row),) * 2) + sparse.diags(own)).tocsc()
+    out = -FALL * grid.cell * np.where(near & np.isfinite(off), np.maximum(-off, 0), np.maximum(away - .5, 0))
     out[row, col] = np.sqrt(np.maximum(spsolve(lap, np.full(len(row), 4 * grid.cell ** 2)), 0))
     return ndimage.gaussian_filter(out, .8, mode="nearest")
+
+
+def limbs(grid: Grid, inside: np.ndarray) -> list[tuple]:
+    """Few capsules that fill an outline, the largest first, as (x, y, radius) at one end and at the other: what of a drawing
+    throws a shadow. They run between the largest balls the outline holds, and each is the one that fills the most of what is left."""
+    from scipy import ndimage
+
+    if not inside.any():
+        return []
+    x, y = np.meshgrid(*grid.middles())
+    room = np.maximum(ndimage.distance_transform_edt(inside) - .5, 0) * grid.cell
+    free, balls, least = room.copy(), [], max(.12 * room.max(), 1.5 * grid.cell)
+    while len(balls) < 40 and free.max() >= least:
+        k = free.argmax()
+        balls.append((x.flat[k], y.flat[k], room.flat[k]))
+        free[np.hypot(x - x.flat[k], y - y.flat[k]) < .6 * room.flat[k]] = 0
+    if not balls:  # thinner than the cells: its largest ball
+        k = room.argmax()
+        balls.append((x.flat[k], y.flat[k], max(room.flat[k], .5 * grid.cell)))
+    balls = np.array(balls)
+    i, j = np.tril_indices(len(balls))
+    a, b = balls[i], balls[j]
+    q = a[:, None] + np.linspace(0, 1, 17)[:, None] * (b - a)[:, None]
+    ways = (grid.seen(room, q[..., 0], q[..., 1]) >= .85 * q[..., 2]).all(1)  # else it leaves the outline
+    a, b = a[ways], b[ways]
+
+    def fills(a, b, px, py) -> np.ndarray:
+        a, d = a[:, None], (b - a)[:, None]
+        u, v = px - a[..., 0], py - a[..., 1]
+        s = np.clip((u * d[..., 0] + v * d[..., 1]) / np.maximum(d[..., 0] ** 2 + d[..., 1] ** 2, 1e-300), 0, 1)
+        return np.hypot(u - s * d[..., 0], v - s * d[..., 1]) < a[..., 2] + s * d[..., 2]
+
+    some = slice(None, None, max(inside.sum() // 1000, 1))  # places enough to choose by
+    held = fills(a, b, x[inside][some], y[inside][some])
+    left, bare, out = np.ones(held.shape[1], bool), inside.copy(), []
+    while len(out) < LIMBS:
+        # A corner that a round end leaves is no part of a limb: a capsule in it would throw a finger beside the limb's shadow.
+        if out and (ndimage.distance_transform_edt(np.pad(bare, 1)).max() - 1) * grid.cell < BARE * balls[:, 2].max():
+            break
+        more = (held & left).sum(1)
+        k = int(more.argmax())
+        if not more[k]:
+            break
+        out.append((tuple(map(float, a[k])), tuple(map(float, b[k]))))
+        left &= ~held[k]
+        bare[inside] &= ~fills(a[k:k + 1], b[k:k + 1], x[inside], y[inside])[0]
+    return out
+
+
+def held(grid: Grid, height: np.ndarray, thick: float) -> np.ndarray:
+    """How high something as thick lies on these heights at each place: on the highest within its reach."""
+    from scipy import ndimage
+
+    n = max(int(round(thick / grid.cell)), 1)
+    y, x = np.ogrid[-n:n + 1, -n:n + 1]
+    return ndimage.gaussian_filter(ndimage.grey_dilation(height, footprint=x * x + y * y <= n * n, mode="nearest"), n / 2, mode="nearest")
 
 
 def share(own: float, whole: float) -> float:
@@ -125,9 +228,16 @@ def share(own: float, whole: float) -> float:
 # -- brush marks --------------------------------------------------------------------------------------------------------
 #: How long and how wide the marks of a brush are, from the first laid to the last, of the size it was chosen for, and how often
 #: they cover the drawing: large ones, and smaller ones here and there over them.
-MARKS = (.085, .026, 2.2), (.060, .018, 1.3), (.039, .013, .6)
+MARKS = (.105, .027, 2.2), (.072, .0185, 1.3), (.043, .013, .6)
+#: What is left of a mark between later ones is no narrower than twice this, of the same size.
+THIN = .0018
+#: And one of which less than this is left, in squares of that size, goes: an eighth of the smallest.
+SPECK = MARKS[-1][0] * MARKS[-1][1] / 8
 #: Where nothing drawn says how marks run, a hand draws them so.
 HAND = math.radians(62)
+# By how much an outline counts at what distance, a share of the drawing's size: so much more the nearer it is that round the end of
+# a limb marks turn with it from half the limb's width on, for all that its two sides are longer.
+_NEAR = tuple((.05 * 1.7 ** (2 * k), .2 / 1.7 ** k) for k in range(6))
 
 
 def way(grid: Grid, outlines: Sequence[list]) -> tuple[np.ndarray, np.ndarray]:
@@ -149,7 +259,7 @@ def way(grid: Grid, outlines: Sequence[list]) -> tuple[np.ndarray, np.ndarray]:
                 np.add.at(one, (j, i), q / np.maximum(long[k] * n[k], 1e-300))
     whole = sums.sum((1, 2)) / sums[0].size
     far = max(grid.rows, grid.cols)
-    a, b, c = (sum(w * ndimage.gaussian_filter(q, s * far, mode="constant") for w, s in ((1, .018), (.25, .072), (.1, .2)))
+    a, b, c = (sum(w * ndimage.gaussian_filter(q, s * far, mode="constant") for w, s in _NEAR)
                + .25 * (m + .3 * (whole[0] + whole[1]) * h)
                for q, m, h in zip(sums, whole, (math.cos(HAND) ** 2, math.sin(HAND) ** 2, math.cos(HAND) * math.sin(HAND))))
     turn = .5 * np.arctan2(2 * c, a - b)
@@ -202,6 +312,7 @@ def strokes(grid: Grid, outlines: Sequence[list], inside: np.ndarray, brush: flo
     turn = .5 * np.arctan2(cy, cx)
     rng = np.random.default_rng(seed)
     dx, dy, blue = np.zeros((h, w), np.float32), np.zeros((h, w), np.float32), np.full((h, w), .5, np.float32)
+    mark, laid = np.zeros((h, w), np.int32), 0  # which one lies there
     fur = None
     if hairs:
         c, s = np.cos(turn), np.sin(turn)
@@ -231,10 +342,24 @@ def strokes(grid: Grid, outlines: Sequence[list], inside: np.ndarray, brush: flo
             g = tuft[(over * 5 + off[0][q]).astype(int) % tuft.shape[0], (along * 12 + off[1][q]).astype(int) % tuft.shape[1]] if fur is None \
                 else fur[y0:y1, x0:x1]
             on = (np.abs(over) + (.16 if fur is None else .7) * g < .92) & (np.abs(along) + (.10 if fur is None else 1.3) * g < .95)
+            laid += 1
+            mark[y0:y1, x0:x1][on] = laid
             np.copyto(dx[y0:y1, x0:x1], -u, where=on)
             np.copyto(dy[y0:y1, x0:x1], v, where=on)  # upwards
             if fur is None:
-                np.copyto(blue[y0:y1, x0:x1], .5 + .3 * tone[q] + .12 * g, where=on)
+                # At its rim a mark is of one number: the bristles that reach the farthest there would all be of a low one, and go over by themselves.
+                within = np.clip(np.minimum((.76 - np.abs(over)) / .3, (.85 - np.abs(along)) / .15), 0, 1)
+                np.copyto(blue[y0:y1, x0:x1], .5 + .3 * tone[q] + .12 * g * within, where=on)
+    # What later marks leave of one is a sliver or a speck here and there, whose middle lies far off: a line or a dot of another light. The
+    # marks beside it take its place, and that of the few places that none has covered; and again, for where three of them then meet.
+    near = out <= 3 * grid.cell / fine.cell
+    for thin in (2 * int(THIN * pixels) + 1, 3) if fur is None and THIN * pixels >= 1 else ():
+        whole = ndimage.binary_dilation(ndimage.maximum_filter(mark, thin) == ndimage.minimum_filter(mark, thin), np.ones((thin, thin), bool))
+        whole &= (np.bincount(mark.ravel()) >= SPECK * pixels * pixels)[mark] & (mark > 0)
+        if whole.any():
+            j, i = np.nonzero(~whole & (near | (mark > 0)))
+            v, u = (k[j, i] for k in ndimage.distance_transform_edt(~whole, return_distances=False, return_indices=True))
+            dx[j, i], dy[j, i], blue[j, i], mark[j, i] = dx[v, u] + (u - i), dy[v, u] - (v - j), blue[v, u], mark[v, u]
     reach = float(max(np.abs(dx).max(), np.abs(dy).max(), 1))
     number = lambda a: np.clip(np.rint(128 + 127 * a / reach), 0, 255).astype(np.uint8)  # noqa: E731
     out = np.dstack([number(dx), number(dy), np.clip(np.rint(255 * blue), 0, 255).astype(np.uint8), np.full((h, w), 255, np.uint8)])

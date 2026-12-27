@@ -141,7 +141,7 @@ const Section* FrameData::build(const ir::Hash& h, const scene::Vec2& frame_size
     const scene::FrameDescription& d = *ctx.description;
     StepList list;
     display_list(*step_at(d, s->step), s->step, frame_size, int(ctx.settings.output_width),
-                 int(ctx.settings.output_height), ctx.resources, cache, tier0::kFlattenTolerance, list);
+                 int(ctx.settings.output_height), ctx.resources.bytes(), cache, tier0::kFlattenTolerance, list);
     tier0::Config cfg;
     cfg.mode = mode_of(ctx.settings.tier0_mode);
     cfg.wide_w = wide_w_;

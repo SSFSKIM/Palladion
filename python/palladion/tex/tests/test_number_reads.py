@@ -146,14 +146,14 @@ def stage(r):
     v = P.ValueTracker(r.choice([0., 7., 123.]))
     value = r.choice([v.value, v.value, v.value * 2 - 30, time(), v.value + time()])
     n = P.DecimalNumber(value, num_decimal_places=r.choice([0, 1, 2]), edge_to_fix=r.choice([P.LEFT, P.RIGHT, P.ORIGIN]),
-                        value_range=(-999, 999), include_sign=r.random() < .3)
+                        value_range=(-2000, 2000), include_sign=r.random() < .3)  # all that the plays below bring it to
     beside = P.Text("mean")
     whole = r.choice([lambda: P.VGroup(beside, n).arrange(P.RIGHT), lambda: P.VGroup(n, beside).arrange(P.DOWN),
                       lambda: P.Flex(beside, n, gap=.3), lambda: P.VGroup(P.VGroup(n), beside).arrange(P.DOWN)])()
     return v, n, beside, whole
 
 
-@pytest.mark.parametrize("seed", range(24))
+@pytest.mark.parametrize("seed", [*range(24), 211])
 def test_what_is_read_after_any_plays_is_where_it_is_drawn(seed, pld_ir, tmp_path) -> None:  # noqa: F811
     r = random.Random(seed)
     v, n, beside, whole = stage(r)
@@ -252,6 +252,24 @@ def test_an_edit_that_goes_by_a_number_with_no_known_value_leaves_no_known_end()
     s.play(d.animate.next_to(n, P.RIGHT))
     with pytest.raises(DiagnosticError, match="next_to|animate"):
         d.get_center()
+
+
+def test_a_number_that_goes_through_stops_is_read_at_the_time_of_the_line() -> None:
+    n = number(P.stops({0: 0, 2: 100, 3: 100, 4: 7}))
+    s = started(n)
+    for seconds, value in ((1., 50.), (1.5, 100.), (2., 7.)):
+        s.wait(seconds)
+        assert n.width == pytest.approx(width_at(value), abs=1e-5)
+
+
+def test_a_number_that_goes_through_stops_at_moments_is_refused_after_a_play() -> None:
+    go = P.Wait(1.)
+    n = number(P.stops({0: 5, go.end: 10}))
+    assert n.width == pytest.approx(width_at(5.), abs=1e-5)
+    s = started(n)
+    s.play(go)
+    with pytest.raises(DiagnosticError, match="stops at moments of the script"):
+        n.get_right()
 
 
 def test_seconds_since_an_action_that_is_yet_to_play_begin_at_none() -> None:

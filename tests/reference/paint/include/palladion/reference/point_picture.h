@@ -8,7 +8,8 @@
 
 namespace palladion::reference {
 
-bool covers(const Region& region, P2 p);
+bool covers(const Region& region, P2 p);  // both in the region's own coordinates
+bool covers(const Picture& picture, std::uint32_t region, P2 p);
 /// `random`: numbers in [0, 1), for a paint that is a blurred picture. It is then the source's colour at one point that
 /// the Gaussian draws, whose mean over many calls is the blurred one; right for one averaged in encoded values, and
 /// where what lies above it mixes linearly. Without it a blurred picture is refused. The same goes for the mean that a

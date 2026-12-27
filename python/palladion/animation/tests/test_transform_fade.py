@@ -55,19 +55,6 @@ def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_pat
             np.testing.assert_allclose(ev.points(m.node.key, 1 + k), built, rtol=0, atol=golden.TOL)
 
 
-def _drawn(ev, frame: int) -> list:
-    """The keys of the scene's top-level nodes on screen at `frame`, in paint order."""
-    import json
-    import subprocess
-
-    nodes = json.loads(subprocess.run([ev.pld_ir, "dump", str(ev.package)], capture_output=True, text=True,
-                                      check=True).stdout)["composition"]["nodes"]
-    fr = ev.frames[frame]
-    top = [n for n in nodes if n["parent"] == 0 and fr[str(n["id"])]["visible"]]
-    top.sort(key=lambda n: golden.paint_key(fr[str(n["id"])]))
-    return [n.get("key") for n in top]
-
-
 def test_the_source_keeps_its_place_and_the_target_takes_it(pld_ir, tmp_path) -> None:
     """The target's copy paints directly over the source, under what lay over that, and the clean-up puts
     the target itself there (Manim's play and its clean-up bring them to the top)."""
@@ -81,11 +68,10 @@ def test_the_source_keeps_its_place_and_the_target_takes_it(pld_ir, tmp_path) ->
     scene.add(a, over)
     scene.timeline = Sequential(Wait(1 / 30), FadeTransform(a, b, run_time=0.5, key="f"), Wait(1 / 30))
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
-    ev.pld_ir = pld_ir
-    assert _drawn(ev, 0) == ["a", "over"]
+    assert ev.drawn(0) == ["a", "over"]
     for k in (1, 8, 15):
-        assert _drawn(ev, k) == ["a", "f.target.0", "over"], k
-    assert _drawn(ev, 16) == ["b", "over"]
+        assert ev.drawn(k) == ["a", "f.target.0", "over"], k
+    assert ev.drawn(16) == ["b", "over"]
 
 
 def test_an_arc_or_pieces_that_do_not_zip_are_refused_and_their_neighbours_build(pld_ir, tmp_path) -> None:
@@ -214,7 +200,7 @@ def _on_screen_target(cls_name: str, on_screen: bool):
         a, b = VGroup(a), VGroup(b)
     scene = Scene(fps=30)
     scene.add(a, *([o, b] if on_screen else [o]))
-    scene.timeline = Sequential(getattr(palladion, cls_name)(a, b, key="f"), Wait(1 / 30))
+    scene.timeline = Sequential(Wait(1 / 30), getattr(palladion, cls_name)(a, b, key="f"), Wait(1 / 30))
     return scene
 
 
@@ -222,21 +208,19 @@ def _on_screen_target(cls_name: str, on_screen: bool):
 def test_a_target_already_on_screen_takes_the_place_at_the_clean_up(cls_name, pld_ir, tmp_path) -> None:
     """Where it lay stops counting: it lies where the square did, under the triangle."""
     ev = golden.Evaluated(pld_ir, _on_screen_target(cls_name, on_screen=True), tmp_path)
-    ev.pld_ir = pld_ir
     assert _two(ev, 0) == ["o", "b"]
-    assert _two(ev, 31) == ["b", "o"], _drawn(ev, 31)
+    assert _two(ev, 32) == ["b", "o"], ev.drawn(32)
 
 
 @pytest.mark.parametrize("cls_name", ["FadeTransform", "TransformMatchingShapes"])
 def test_a_target_off_screen_comes_on_in_the_place_at_the_clean_up(cls_name, pld_ir, tmp_path) -> None:
     ev = golden.Evaluated(pld_ir, _on_screen_target(cls_name, on_screen=False), tmp_path)
-    ev.pld_ir = pld_ir
-    assert _two(ev, 31) == ["b", "o"], _drawn(ev, 31)
+    assert _two(ev, 32) == ["b", "o"], ev.drawn(32)
 
 
 def _two(ev, frame: int) -> list:
     """The circle's and the triangle's keys in paint order at `frame`."""
-    return [k for k in _drawn(ev, frame) if k in ("b", "o")]
+    return [k for k in ev.drawn(frame) if k in ("b", "o")]
 
 
 def _pieces_of(owned: bool):
@@ -353,18 +337,18 @@ def test_a_target_inside_an_owner_off_screen_is_introduced_alone_in_the_place(cl
                                                                            tmp_path) -> None:
     """The owner off screen until the clean-up, which brings the tip on (the kernel's `introduces_at_end`) and
     the axes as its frame, in the square's place: at the play's last frame and after it the draw is the tip and
-    the triangle over it, the source and the copy gone, the tip at its scene points, where the copy the play
-    faded in ends."""
+    the triangle over it, the source gone, the tip at its scene points, where what the play faded in ends (a copy
+    of it, or itself)."""
     ev = golden.Evaluated(pld_ir, _owned_play(cls_name, kind, on_screen=False), tmp_path)
     end = len(ev.frames) - 1
     assert ev.spans["f"][1] == end - 1  # the play ends a frame before the last, its clean-up there
-    copy = next(k for k in ev.ids if k.startswith("f.") and k.endswith("target.0"))
     assert _painted(ev, 0) == ["a", "o"]
     for k in (end - 1, end):
         assert _painted(ev, k) == ["y", "o"], k
     tip = _tip_points()
     np.testing.assert_allclose(ev.points("y", end), tip, rtol=0, atol=golden.TOL)
-    np.testing.assert_allclose(ev.points(copy, end - 1), tip, rtol=0, atol=golden.TOL)
+    faded = "f.target.0" if cls_name == "FadeTransform" else "y"
+    np.testing.assert_allclose(ev.points(faded, end - 1), tip, rtol=0, atol=golden.TOL)
 
 
 def _tip_points() -> np.ndarray:
@@ -402,7 +386,7 @@ def _painted(ev, frame: int) -> list:
         if i and not at[str(n["id"])]["visible"]:
             return
         kids = children.get(i, [])
-        if not kids:
+        if not kids and n["kind"]["type"] != "Tracker":
             out.append(n.get("key", n["type_name"]))
         z = {k: golden.paint_key(at[str(ev.nodes[k]["id"])]) for k in kids}
         for k in sorted(kids, key=lambda k: (z[k], k)):

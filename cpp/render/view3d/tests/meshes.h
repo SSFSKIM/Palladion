@@ -5,11 +5,13 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/ir/blobs.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/schema.h"
 
@@ -21,13 +23,32 @@ using U = std::uint32_t;
 struct Meshes {
   std::map<ir::Hash, std::vector<std::uint8_t>> bytes;
   ir::Hash cube, fan, hills;
+  ir::Hash fence;  // two rows of upright bars that run away from who stands between them: at 7.9 and -7.9, from .34 to 63 deep
   // Beside them, a ring given as a formula of u, v and one leaf: its graph, its x, y and z.
   ir::Hash ring;
   std::vector<U> ring_outputs;
+  // The same, but for the last bits, with u read from samples: its slopes are taken for the samples' own.
+  ir::Hash sampled_ring;
+  std::vector<U> sampled_outputs;
+  // A sheet of 600 by 600 by the graph of either; and rings by the first that differ in what they ask for alone, each another kernel.
+  std::vector<U> sheet_outputs[2];
+  std::vector<std::vector<U>> crowd;
   ir::Hash pattern;  // an image without two texels alike
+  std::shared_ptr<const ir::Blobs> blobs;  // where the points of those that change them lie
   Meshes() {
     std::vector<double> p, n;
     std::vector<U> at;
+    for (int bar = 1; bar <= 185; ++bar)
+      for (const double x : {-7.9, 7.9}) {
+        const U first = U(p.size() / 3);
+        for (const double y : {-7., 7.})
+          for (const auto& [a, b] : {std::pair{-1, -1}, {1, -1}, {1, 1}, {-1, 1}})
+            for (const double v : {x + .028 * a, y, -.34 * bar + .012 * b}) p.push_back(v);
+        for (U k = 0; k < 4; ++k)
+          for (U i : {k, (k + 1) % 4, (k + 1) % 4 + 4, k, (k + 1) % 4 + 4, k + 4}) at.push_back(first + i);
+      }
+    fence = add(p, {}, at);
+    p.clear(), at.clear();
     for (int axis = 0; axis < 3; ++axis)
       for (const double side : {-1., 1.}) {
         const U first = U(p.size() / 3);
@@ -59,13 +80,31 @@ struct Meshes {
           for (U q : {i, i + 1, i + side + 1, i, i + side + 1, i + side}) at.push_back(q);
       }
     hills = add(p, {}, at);
-    eval::Builder b;
-    const auto u = b.param(0) * 6.283185307179586, v = b.param(1) * 6.283185307179586;
-    const auto wide = 1.0 + 0.15 * eval::sin(b.time()) + 0.35 * eval::cos(v);
-    ring_outputs = {(wide * eval::cos(u)).id, (wide * eval::sin(u)).id, (0.35 * eval::sin(v)).id};
-    const auto graph = eval::serialize(b.graph);
-    ring = ir::blake3(graph);
-    bytes[ring] = graph;
+    for (const bool sampled : {false, true}) {
+      eval::Builder b;
+      auto along = b.param(0);
+      if (sampled) {
+        auto line = std::make_shared<eval::SampledTable>();
+        line->domain_min = 0, line->domain_max = 1, line->dims = 1, line->values = {0, .25, .5, .75, 1};
+        flatbuffers::FlatBufferBuilder fb;
+        fb.ForceDefaults(true);
+        fb.Finish(schema::CreateSampledFunctionDirect(fb, 0, 1, 1, &line->values));
+        ir::Hash h;
+        keep(h, fb);
+        along = b.sampled(line, 0, along);
+        b.graph.contents = {h};
+      }
+      const auto u = along * 6.283185307179586, v = b.param(1) * 6.283185307179586;
+      const auto wide = 1.0 + 0.15 * eval::sin(b.time()) + 0.35 * eval::cos(v);
+      (sampled ? sampled_outputs : ring_outputs) = {(wide * eval::cos(u)).id, (wide * eval::sin(u)).id, (0.35 * eval::sin(v)).id};
+      sheet_outputs[sampled] = {(300.0 - 600.0 * along).id, (600.0 * b.param(1) - 300.0).id, (0.0 * b.time()).id};
+      if (!sampled)
+        for (auto more = eval::sin(b.time()); crowd.size() < 40; more = eval::sin(more + 0.1)) crowd.push_back({ring_outputs[0], ring_outputs[1], (0.35 * eval::sin(v) + 1e-9 * more).id});
+      const auto graph = eval::serialize(b.graph);
+      const ir::Hash h = ir::blake3(graph);
+      (sampled ? sampled_ring : ring) = h;
+      bytes[h] = graph;
+    }
     std::vector<std::uint8_t> px;
     for (U i = 0; i < 16 * 16; ++i)
       for (U c : {60 + i * 47 % 180, 60 + i * 101 % 180, 128 + i % 128, 255u}) px.push_back(std::uint8_t(c));
@@ -73,7 +112,10 @@ struct Meshes {
     fb.Finish(schema::CreateImageDataDirect(fb, 16, 16, &px));
     keep(pattern, fb);
   }
-  std::span<const std::uint8_t> operator()(const ir::Hash& h) const { return bytes.at(h); }
+  std::span<const std::uint8_t> operator()(const ir::Hash& h) const {
+    const auto at = bytes.find(h);  // a package may lack what a frame names
+    return at == bytes.end() ? std::span<const std::uint8_t>{} : std::span<const std::uint8_t>(at->second);
+  }
 
  private:
   ir::Hash add(const std::vector<double>& p, const std::vector<double>& n, const std::vector<U>& at) {

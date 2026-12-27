@@ -121,8 +121,9 @@ class Spline {
   // pointwise_become_partial builds it: the first curve from its residue to 1, the curves
   // between whole, the last from 0 to its residue, or one curve between both residues when they
   // name the same curve. Curves keep their degree. A new subpath starts wherever the source's
-  // does; a subpath's Close is kept when the part holds all of it. Appends to `out`.
-  void extract(CurvePos from, CurvePos to, PathD& out) const;
+  // does; a subpath's Close is kept when the part holds all of it. Appends to `out`, and with `pieces` how many of its
+  // segments each curve before the cut now is.
+  void extract(CurvePos from, CurvePos to, PathD& out, std::vector<std::uint32_t>* pieces = nullptr) const;
 
  private:
   void carry(const PathD& path);

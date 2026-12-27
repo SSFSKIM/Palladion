@@ -1,8 +1,18 @@
 // Which frames engine.shutter draws, on the trace device, and what it is given: each draw's motion and the margin.
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <random>
+#include <set>
 
 #include "palladion/scene/moments.h"
+#include "../../../gpu/tests/builder.h"
+#include "palladion/shaders/pld_shutter_shaders.h"
+#include "palladion/render/coverage2d/layer.h"
+#include "palladion/render/view3d/copies.h"
 #include "shutter_frames.h"
+#include "stepped_cards.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
@@ -20,6 +30,56 @@ std::multiset<std::string> ran(const Shutter& s, U steps, bool two_views = true,
   instantiate_frame(*d, reg, pl, desc, meshes, store,
                     {.width = 320, .height = 180, .steps = steps, .ids = ids, .two_views = two_views && shutter_draws(*desc, 320, 180)}, f);
   return ::testing::Test::HasFailure() ? std::multiset<std::string>{} : f.ran();
+}
+
+TEST(Shutter, EachStepReadsItsOwnSharpPictures) {
+  const Meshes meshes;
+  for (const auto cls : kClasses) {
+    const auto d = gpu::trace::TraceDevice::running(cls);
+    TestStore store(*d);
+    const auto reg = registry(false);
+    std::string why;
+    const auto pl = Pipelines::warm(*reg, *d, nullptr, &why);
+    ASSERT_TRUE(pl) << why;
+    Frame all;
+    ASSERT_NO_FATAL_FAILURE(instantiate_frame(*d, reg, pl, stepped_card(meshes), meshes, store, {.width = 160, .height = 96, .steps = 8, .cards = Ask::Cards::Pictures}, all));
+    EXPECT_EQ(record_refusals(*all.inst.instance, *d), std::vector<std::string>{});
+    const auto& nodes = all.built.graph->nodes();
+    U seen = 0, made = 0;
+    for (const auto& node : nodes) {
+      if (node.kind->id == coverage2d::kCardsKind) ++made;
+      if (node.kind->id != "engine.view3d") continue;
+      ++seen;
+      const U step = node.params[2].u;
+      const auto still = card_pictures(*stepped_card(meshes, int(step)), 160, 96, {}, std::make_shared<coverage2d::LayerCells>());
+      ASSERT_TRUE(still);
+      const auto want = still->drawn ? still->drawn->params() : std::vector<Params>{};
+      ASSERT_EQ(node.inputs[1].size(), want.size()) << step;
+      for (std::size_t i = 0; i < want.size(); ++i) EXPECT_EQ(nodes[node.inputs[1][i].node.index].params, want[i]) << step;
+    }
+    EXPECT_EQ(seen, 8u);
+    EXPECT_EQ(made, 6u) << "one hidden, one repeated";
+    if (cls != kClasses[0] || !std::getenv("PLD_TIME_CARDS")) continue;
+    for (U count : {1u, 8u}) {
+      const auto desc = stepped_card(meshes, count == 1 ? 0 : -1, true);
+      const auto cells = std::make_shared<coverage2d::LayerCells>();
+      std::vector<double> frames, cards;
+      using Clock = std::chrono::steady_clock;
+      using Ms = std::chrono::duration<double, std::milli>;
+      for (int i = 0; i < 31; ++i) {
+        Frame f;
+        const auto start = Clock::now();
+        ASSERT_NO_FATAL_FAILURE(build_frame(*d, reg, desc, meshes, store, {.width = 1920, .height = 1080, .steps = count, .cards = Ask::Cards::Pictures}, f));
+        const auto split = Clock::now();
+        const auto sets = card_frames(*desc, 1920, 1080, {}, cells, {}, {}, true, Views::Each, &store);
+        const auto end = Clock::now();
+        ASSERT_EQ(sets.steps.size(), count);
+        frames.push_back(Ms(split - start).count()), cards.push_back(Ms(end - split).count());
+      }
+      std::ranges::sort(frames), std::ranges::sort(cards);
+      std::printf("[painted] 1080p %u steps: describe %.3f ms, card_frames alone %.3f ms (medians)\n", count, frames[15], cards[15]);
+    }
+  }
 }
 
 TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
@@ -41,6 +101,41 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   EXPECT_FALSE(ran({}, 8, true, true).contains(lookup)) << "ids are of a step";
   EXPECT_EQ(ran({.way = 0, .dims = true}, 8), ran({.way = 0}, 8)) << "the light's mean is one view";
   EXPECT_NE(ran({.way = 0, .dims = true}, 8, false), ran({.way = 0}, 8));
+}
+
+// One block serves the picture's kernels, and each pass fills in what its own read: the shader tool finds out what that is,
+// and the layer refuses a null pointer there and nowhere else. What they read under a flag alone may be missing.
+TEST(Shutter, ANullPointerIsRefusedToTheKernelsThatReadItAlone) {
+  using Block = regions::shaders::push::shutter::g;
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  gpu::testing::Builder b;
+  b.compute({{b.scratch(), gpu::Access::Write, gpu::kStageCompute}});
+  const gpu::PassGraph graph = b.build();
+  const std::pair kinds{"kinds", Block::offset::kinds}, lists{"lists", Block::offset::lists}, counts{"counts", Block::offset::counts}, varied{"varied", Block::offset::varied};
+  for (const auto& [entry, field, reads] :
+       {std::tuple{"csCards", kinds, true}, {"csGeneral", kinds, true}, {"csPlain", kinds, true}, {"csCovered", kinds, false}, {"csAlong", lists, true},
+        {"csStill", lists, false}, {"csHidden", counts, true}, {"csGeneral", counts, false}, {"csOver", counts, false}, {"csOver", varied, true}, {"csGeneral", varied, false}}) {
+    SCOPED_TRACE(std::string(entry) + ", " + field.first);
+    const auto pipeline = d->computePipeline({regions::shaders::shutter(), entry, entry});
+    ASSERT_TRUE(pipeline);
+    for (const bool null : {false, true}) {
+      std::array<std::byte, Block::size> push;
+      push.fill(std::byte{1});
+      if (null) std::memset(push.data() + field.second, 0, 8);
+      const auto frame = testing::serial_admit(*d, gpu::needOf(graph, gpu::DeviceClass::VulkanCore)).frame;
+      ASSERT_TRUE(frame);
+      const auto recording = d->record(frame, graph);
+      auto* e = recording->list(0)->compute(0);
+      ASSERT_TRUE(e) << recording->refusal();
+      e->dispatch(pipeline.get(), push.data(), Block::size, 1);
+      EXPECT_EQ(recording->refusal(), null && reads ? "dispatch: pass 0: pipeline '" + std::string(entry) + "' is pushed a null pointer in " + field.first +
+                                                          ", at byte " + std::to_string(field.second) + ", which its entry reads"
+                                                    : "");
+      recording->drop();
+      frame->release();
+      d->reclaim();
+    }
+  }
 }
 
 // Of a frame described at its views' instants, a quarter and three quarters into the shutter.
@@ -170,6 +265,59 @@ TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {
   }
 }
 
+TEST(Shutter, WhatHasNoSizeAtAnEndGoesOnAsItWentWhereItHasOne) {
+  const Meshes meshes;
+  // By its sizes at eight steps and where it stands, where a view at step 5 has a corner of it at steps 4 and 7.
+  struct Case {
+    const char* what;
+    std::array<scene::Vec3, 8> sizes;
+    float x[8];
+    scene::Vec3 from, to;  // the corner {1, 1, 1}, there
+  };
+  const scene::Vec3 none{}, one{1, 1, 1};
+  const Case cases[] = {
+      {"comes, and grows along x alone", {none, none, none, none, none, {.5f, 1, 1}, {.8f, 1, 1}, one}, {}, {.2f, 1, 1}, {1, 1, 1}},
+      {"comes, and along x it was nothing just before", {none, none, none, none, none, {.2f, 1, 1}, {.6f, 1, 1}, one}, {}, {0, 1, 1}, {1, 1, 1}},
+      {"comes as it is, on its way", {none, none, none, none, none, one, one, one}, {0, 0, 0, 0, 0, 2, 2.5f, 3}, {2.5f, 1, 1}, {4, 1, 1}},
+      {"goes after the view", {one, one, one, one, one, one, none, none}, {0, 0, 0, 0, 1, 2, 9, 9}, {2, 1, 1}, {5, 1, 1}},
+      {"is there at the view alone", {none, none, none, none, none, one, none, none}, {0, 0, 0, 0, 0, 2, 0, 0}, {3, 1, 1}, {3, 1, 1}},
+      {"a flat one comes", {none, none, none, none, none, {.5f, 1, 0}, {.8f, 1, 0}, {1, 1, 0}}, {}, {.2f, 1, 0}, {1, 1, 0}},
+      {"shrinks to nothing", {one, one, one, one, {.6f, .6f, .6f}, {.4f, .4f, .4f}, {.2f, .2f, .2f}, none}, {}, {.6f, .6f, .6f}, {}},
+      {"shrinks to nothing before the end", {one, one, one, one, {.6f, .6f, .6f}, {.3f, .3f, .3f}, none, none}, {}, {.6f, .6f, .6f}, {}},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {10, 10};
+    v.steps = {{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1}, schema::Projection::Orthographic, 0, 10, .1f, 100.f}};
+    b.view(v);
+    scene::Draw3 d;
+    d.mesh = meshes.cube;
+    for (std::size_t k = 0; k < 8; ++k) d.model.push_back(scene::Mat4{c.sizes[k][0], 0, 0, 0, 0, c.sizes[k][1], 0, 0, 0, 0, c.sizes[k][2], 0, c.x[k], 0, 0, 1});
+    d.material = {{1, 1, 1, 1}, 0, .5f, {}};
+    b.draw3(d);
+    const auto frame = b.finish();
+    const auto motion = prepare_motions(*frame, 100, 100, std::array{ViewPart{5, 4, 7}}).front();
+    const auto ends = prepare_ends(*frame, 100, 100, std::array{0u}, ViewPart{5, 4, 7});
+    ASSERT_EQ(motion.size(), 1u);
+    const scene::Vec3 now = c.sizes[5];
+    const float px[4] = {50 + 10 * (now[0] + c.x[5]), 50 - 10 * now[1], (100.f - (10 - now[2])) / 99.9f, 1};
+    for (int e = 0; e < 2; ++e) {
+      const scene::Vec3 want = e ? c.to : c.from;
+      for (int row = 0; row < 2; ++row) {
+        double moved = 0;
+        for (int k = 0; k < 4; ++k) moved += double(motion[0].end[e][row][k]) * px[k];
+        const double there = row ? 50 - 10 * want[1] : 50 + 10 * want[0];
+        EXPECT_NEAR(px[row] + moved, there, 2e-3) << e << ' ' << row;
+        double corner = 0;
+        for (int k = 0; k < 4; ++k) corner += double(ends[0].end[e][row][k]);
+        EXPECT_NEAR(corner, there, 2e-3) << "its corners', " << e << ' ' << row;
+      }
+    }
+  }
+}
+
 TEST(Shutter, TheMarginHoldsWhatComesIn) {
   const Meshes meshes;
   const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
@@ -188,6 +336,77 @@ TEST(Shutter, TheMarginHoldsWhatComesIn) {
   EXPECT_LE(margin(1), 1.5f * px + 16);
   EXPECT_EQ(margin(.01f), 16u);
   EXPECT_EQ(margin(12), 128u) << "never more than the widest";
+}
+
+// Many things that stand still are asked by boxes round them, and the margin is that of the one that needs the most by itself.
+TEST(Shutter, TheMarginOfManyIsThatOfTheOneThatNeedsTheMost) {
+  const Meshes meshes;
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  TestStore store(*d);
+  std::mt19937 any(7);
+  const auto within = [&](float lo, float hi) { return lo + (hi - lo) * float(any() % 1024) / 1023; };
+  std::set<U> margins;
+  for (const float turn : {.001f, .01f, .03f, .05f, .1f, .4f})
+    for (int round = 0; round < 4; ++round) {
+      std::vector<scene::Mat4> places;
+      for (int i = 0; i < 300; ++i) {
+        const float a = within(0, 6), size = within(.02f, .4f), c = std::cos(a) * size, n = std::sin(a) * size;
+        places.push_back({c, 0, -n, 0, 0, size, 0, 0, n, 0, c, 0, within(-9, 9), within(-5, 5), within(-30, round ? 4.f : 9.f), 1});
+      }
+      const auto margin = [&](std::span<const scene::Mat4> of) {
+        scene::DescriptionBuilder b;
+        scene::View v;
+        v.frame_size = {16, 9};
+        for (const float t : {.25f, .75f}) {
+          const float s = std::sin(turn * t), k = std::cos(turn * t);
+          v.steps.push_back({{k, 0, s, 0, 0, 1, 0, 0, -s, 0, k, 0, 2 * turn * t, 0, -9, 1}, schema::Projection::Perspective, .8f, 0, .1f, 100.f});
+        }
+        b.view(v);
+        for (const scene::Mat4& at : of) {
+          scene::Draw3 draw;
+          draw.mesh = meshes.cube, draw.model = {at}, draw.material = {{1, 1, 1, 1}, 0, .5f, {}};
+          b.draw3(draw);
+        }
+        schema::PresetSettingsT s;
+        s.output_width = 1920, s.output_height = 1080, s.shutter_steps = 8, s.samples_3d = 4;
+        const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+        return ShutterData(std::make_shared<const FrameData>(b.finish(), s, resources, store)).margin;
+      };
+      U most = 0;
+      for (const scene::Mat4& at : places) most = std::max(most, margin({&at, 1}));
+      EXPECT_EQ(margin(places), most) << turn << ' ' << round;
+      margins.insert(most);
+    }
+  EXPECT_GE(margins.size(), 4u) << "the cases differ";
+}
+
+TEST(Shutter, WhatAViewDoesNotShowNeedsNoMargin) {
+  const Meshes meshes;
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  TestStore store(*d);
+  // A camera that hardly moves, in perspective, and a cube that is there at some of the eight steps; the views see 2 and 5.
+  const auto margin = [&](const std::array<float, 8>& sizes) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {16, 9};
+    for (int k = 0; k < 8; ++k) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -.0005f * float(k), 0, 0, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+    b.view(v);
+    b.origin({0, 0, 9});  // the camera's place, as a described scene has it
+    scene::Draw3 cube;
+    cube.mesh = meshes.cube;
+    for (const float s : sizes) cube.model.push_back(scene::Mat4{s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, 2, 1, 0, 1});
+    cube.material = {{1, 1, 1, 1}, 0, .5f, {}};
+    b.draw3(cube);
+    schema::PresetSettingsT s;
+    s.output_width = 1920, s.output_height = 1080, s.shutter_steps = 8, s.samples_3d = 4;
+    const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+    return ShutterData(std::make_shared<const FrameData>(b.finish(), s, resources, store)).margin;
+  };
+  EXPECT_EQ(margin({1, 1, 1, 1, 1, 1, 1, .999f}), 16u);
+  EXPECT_EQ(margin({1, 1, 0, 0, 0, 0, 1, 1}), 16u) << "in neither view";
+  EXPECT_EQ(margin({0, 0, 0, 1, 1, 0, 0, 0}), 16u) << "between the two";
+  EXPECT_EQ(margin({1, 1, 1e-4f, 1, 1, 1e-4f, 1, 1}), 16u) << "hidden by a very small scale";
+  EXPECT_EQ(margin({0, 0, 0, 0, 0, 1, 1, 1}), 16u) << "in the second view";
 }
 
 // Every pass of the shutter's members, and of the composite's, is recorded over the shapes that a frame gives them, and none
@@ -231,6 +450,135 @@ void ask_all(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg,
         const Work& w = f.inst.instance->works[p.work];
         passes.insert(w.implementation + ": " + w.fragment->passes[p.tmpl].name);
       }
+}
+
+// One that flies by the camera within the shutter is drawn from its paths; those behind it keep their places in the order.
+TEST(Shutter, ACardThatFliesByTheCameraLeavesTheOthersUpright) {
+  for (const std::size_t steps : {2, 8}) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {16, 9};
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Perspective, .9f, 9, .1f, 100});
+    b.view(v);
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}));
+    d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1;
+    for (int i = 0; i < 2; ++i) b.card({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, float(i), 0, float(i), 1}}, schema::RadiometricDomain::DisplayReferred, {d}, i, true);
+    std::vector<scene::Mat4> plane;
+    for (std::size_t k = 0; k < steps; ++k) plane.push_back({.3f, 0, 0, 0, 0, .3f, 0, 0, 0, 0, 1, 0, .5f, .3f, 4 + 5.6f * (float(k) + .5f) / float(steps), 1});
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, 2, false);
+    const auto cards = card_pictures(*b.finish(), 640, 360, {}, std::make_shared<coverage2d::LayerCells>(), {}, {}, true, true);
+    ASSERT_TRUE(cards) << steps;
+    EXPECT_FALSE(cards->has(2)) << steps;
+    ASSERT_EQ(cards->cards.size(), 2u) << steps;
+    for (const auto& c : cards->cards) EXPECT_FALSE(c.leans || c.drawn) << steps << " " << c.card;
+  }
+}
+
+// What has no other form than a picture and comes from far beside the frame is drawn where it is seen.
+TEST(Shutter, ACardThatComesFromAfarIsDrawnWhereItIsSeen) {
+  for (const bool passes : {false, true}) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {16, 9};
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -20, 1}, schema::Projection::Orthographic, 0, 9, .1f, 100});
+    b.view(v);
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}));
+    d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1, d.blend = schema::BlendMode::Multiply;
+    std::vector<scene::Mat4> plane;
+    for (int k = 0; k < 8; ++k) plane.push_back({1, 0, .1f, 0, 0, 1, 0, 0, -.1f, 0, 1, 0, passes ? -168.f + 56.f * float(k) : k < 4 ? -48.f : 0.f, 0, 0, 1});
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, 1, false);
+    const auto cards = card_pictures(*b.finish(), 640, 360, {}, std::make_shared<coverage2d::LayerCells>(), {}, {}, true, true);
+    ASSERT_TRUE(cards) << passes;
+    ASSERT_EQ(cards->cards.size(), 1u) << passes;
+    EXPECT_FALSE(cards->cards[0].shown.empty()) << passes;
+  }
+}
+
+// At the step at which one stands in the camera's own plane the others keep their order.
+TEST(Shutter, ACardInTheCamerasPlaneLeavesTheOthersInOrder) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {16, 9};
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Perspective, .9f, 9, .1f, 100});
+  b.view(v);
+  scene::Draw2 d;
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}));
+  d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1;
+  U entity = 0;
+  for (const float z : {2.f, 0.f, 9.f}) b.card({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, z, 1}}, schema::RadiometricDomain::DisplayReferred, {d}, entity++, true);
+  const auto cards = card_pictures(*b.finish(), 640, 360, {}, std::make_shared<coverage2d::LayerCells>());
+  ASSERT_TRUE(cards);
+  ASSERT_EQ(cards->cards.size(), 2u);
+  EXPECT_EQ(cards->cards[0].card, 0u);
+  EXPECT_EQ(cards->cards[1].card, 1u);
+  EXPECT_GT(cards->cards[0].depth, cards->cards[1].depth);
+}
+
+// With more planes than bits, two can share one only if each is asked for everywhere its card may pass.
+TEST(Shutter, SharedBitsReachPastTheTwoViews) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {1920, 1080};
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -100, 1}, schema::Projection::Orthographic, 0, 1080, 1, 200});
+  b.view(v);
+  scene::Draw2 d;
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-4, -4}, {4, -4}, {4, 4}, {-4, 4}}));
+  d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1;
+  for (U i = 0; i < 33; ++i) {
+    std::vector<scene::Mat4> plane;
+    for (float x : {-100.f, 100.f}) plane.push_back({1, 0, .01f, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 30 * float(i) - 480, float(i), 1});
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, i, false);
+  }
+  const Meshes meshes;
+  scene::Draw3 cube;
+  cube.mesh = meshes.cube, cube.material = {{1, 1, 1, 1}, 0, .5f, {}};
+  for (float x : {-20.f, 20.f}) cube.model.push_back(scene::Mat4{2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, x, 0, 40, 1});
+  b.draw3(cube);
+  const auto desc = b.finish();
+  const auto cards = card_pictures(*desc, 1920, 1080, {}, std::make_shared<coverage2d::LayerCells>(), {}, {}, true, true);
+  ASSERT_TRUE(cards);
+  ASSERT_EQ(cards->planes.size(), 33u);
+  for (const auto& plane : cards->planes) {
+    EXPECT_LE(plane.box[0], 960 - 175);
+    EXPECT_GE(plane.box[2], 960 + 175);
+  }
+  const auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  TestStore store(*device);
+  schema::PresetSettingsT s;
+  s.output_width = 1920, s.output_height = 1080, s.shutter_steps = 8, s.samples_3d = 4;
+  const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+  const ShutterData shutter(std::make_shared<const FrameData>(desc, s, resources, store, std::vector<loop::ResidentRequest>{}, cards));
+  const auto& planes = (shutter.shared_bits ? shutter.shared_bits : cards)->planes;
+  ASSERT_EQ(planes.size(), 33u);
+  for (const auto& plane : planes) {
+    EXPECT_LE(plane.box[0], 960 - 200 - 60);
+    EXPECT_GE(plane.box[2], 960 + 200 + 60);
+  }
+}
+
+// On a tie with a copied triangle the draw number comes through the address table.
+TEST(Slots, CardPassesReadWhatTheirAddressesPointTo) {
+  const auto reg = registry(false);
+  const auto* lit = reg->implementation(kLit, lit_implementation(gpu::DeviceClass::VulkanCore));
+  ASSERT_TRUE(lit);
+  NodeShape view;
+  view.kind = kLit;
+  for (const auto& forms : lit->forms.inputs) {
+    auto& port = view.inputs.emplace_back();
+    if (std::ranges::find(forms, kCopiesForm) != forms.end()) port.push_back({.form = kCopiesForm});
+    else if (std::ranges::find(forms, coverage2d::kLayerForm) != forms.end() || view.inputs.size() == 2) port.push_back({.form = forms.front()});
+  }
+  const auto plan = lit->exec.plan({&view, 1}, {});
+  const auto step = std::ranges::find(plan.slots, "step", &SlotTemplate::role);
+  ASSERT_NE(step, plan.slots.end());
+  for (const std::string name : {"sort cards", "join cards", "cards over"}) {
+    const auto pass = std::ranges::find(plan.passes, name, &PassTemplate::name);
+    ASSERT_NE(pass, plan.passes.end()) << name;
+    const auto want = name == "sort cards" ? SlotRef::own(U(step - plan.slots.begin())) : SlotRef::input(0);
+    EXPECT_TRUE(std::ranges::any_of(pass->uses, [&](const UseTemplate& u) { return u.slot == want && u.access == gpu::Access::Read && (u.stages & gpu::kStageCompute); })) << name;
+  }
 }
 
 TEST(Slots, NoPassOfTheShutterAsksForOneThatItDoesNotNameOrHave) {

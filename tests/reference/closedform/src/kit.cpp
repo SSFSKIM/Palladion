@@ -1,6 +1,7 @@
 // Building blocks for closed-form fixtures (C1 K4.b).
 #include "palladion/reference/closedform_kit.h"
 
+#include <algorithm>
 #include <flatbuffers/flatbuffers.h>
 
 #include <cmath>
@@ -183,6 +184,12 @@ Overlay solid_overlay(const Rgb& srgb, double alpha, double fraction, const std:
   for (int c = 0; c < 3; ++c) o.o_hat[c] = srgb[c] * o.a;
   for (bool in : inside) o.b.push_back(in ? alpha : 0.0);
   return o;
+}
+
+std::uint32_t pixel_entity(const std::vector<Over>& front_to_back, std::uint32_t solid) {
+  for (const Over& d : front_to_back)
+    if (std::ranges::find(d.inside, true) != d.inside.end()) return d.entity;
+  return solid;
 }
 
 }  // namespace palladion::reference::closedform::kit

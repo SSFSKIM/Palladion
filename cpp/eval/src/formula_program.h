@@ -46,12 +46,14 @@ class FormulaProgram {
     virtual ~Resolver() = default;
     virtual Leaf time() = 0;
     virtual Leaf read(std::uint32_t index) = 0;
+    /// A domain parameter; a formula of a scene's instants has none.
+    virtual Leaf param(std::uint32_t) { return {Leaf::Kind::Constant, 0, 0, nullptr, 0}; }
   };
 
   /// Operations a chunk aims at: a chunk's rows stay in the first-level cache while it runs.
   static constexpr std::size_t kChunk = 384;
-  /// Longest formula written out (its loops included); a longer one is refused.
-  static constexpr std::size_t kMostOps = 1u << 16;
+  /// Longest formula written out (its loops included), about 8,000 terms of a sum; a longer one is refused.
+  static constexpr std::size_t kMostOps = 1u << 18;
 
   class Writer;
 

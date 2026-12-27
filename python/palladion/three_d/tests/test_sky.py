@@ -102,6 +102,22 @@ def test_a_file_is_read_as_the_light_it_holds(tmp_path, monkeypatch, ending, dep
     assert np.allclose(_read(f"harbour.{ending}"), picture, rtol=.02, atol=.02)
 
 
+def test_things_keep_the_light_of_a_sky_off_one_another_unless_it_says_not_to():
+    for sky in ("#9db8d8", P.SkyPicture(harbour(32))):
+        scene = P.Scene(sky=sky)
+        scene.add(P.Box())
+        assert scene.sky.casts_shadows and lights(scene)[0].CastsShadows()
+    for scene in (P.Scene(sky=P.SkyPicture(harbour(), casts_shadows=False)), P.Scene(sky="#9db8d8")):
+        scene.sky.casts_shadows = False
+        scene.add(P.Box())
+        of_sky, *suns = lights(scene)
+        assert not of_sky.CastsShadows() and all(sun.CastsShadows() for sun in suns)
+    with pytest.raises(ValueError, match="whole film"):
+        scene.play(scene.sky.animate.set(casts_shadows=True))
+    with pytest.raises(ValueError, match="True or False"):
+        scene.sky.casts_shadows = "all"
+
+
 def test_what_is_no_sky_is_refused_with_the_reason():
     for said, why in (("photo.jpg", "no light brighter than white"), (np.zeros((4, 4, 3)), "twice as wide as high"), (np.zeros((2, 4, 3)), "gives any light")):
         with pytest.raises(DiagnosticError, match=why):

@@ -6,15 +6,19 @@
 #include "light/reach.slang"
 #include "around_light.slang"
 
+#ifdef VIEW_RESOLVE
+float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front, uint sThing, PixelOn pixel) {
+#else
 static uint sThing = 0u;  // whose fragment it is: a draw's or a card's number
 void shadingThing(uint thing) { sThing = thing; }
 
 PER_PIXEL float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
+#endif
     __target_switch {
     case metal:
         if (gScene.step.whole != 0u) {
             float3 n = normalize(nIn);
-            if (front == (d.meta.y != 0u)) n = -n;
+            if (front == mirrors(d)) n = -n;
             const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
             const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
             Lobe lobe = lobeOf(s);
@@ -26,11 +30,13 @@ PER_PIXEL float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, b
             if ((gScene.step.whole & 1u) == 0u) {
                 light += evenLight(s, lobe, openLight(n) * (1.0 - d.params.z)).total();
             } else {  // what is mirrored of it is another light, which lies after the table
-                const AroundLight glints = *(AroundLight*)(uint64_t(gScene.draws) + uint64_t(gScene.step.lobes + 16384u));
+                const GlintLight glints = *(GlintLight*)(uint64_t(gScene.draws) + uint64_t(gScene.step.lobes + 16384u));
                 light += (lobe.matte * openLight(n) + withBounces(lobe.reflected, lobe.bounces) * openAround(glints, n)) * (1.0 - d.params.z);
             }
             Lamp* lamps = (Lamp*)(uint64_t(gScene.draws) + uint64_t(gScene.step.whole & ~1u));
+#ifndef VIEW_RESOLVE
             const PixelOn pixel = { ddx(world), ddy(world) };  // for the rim of a ball's cone
+#endif
             uint2 mine = ~0u;
             if (gScene.step.reach != 0u) mine = lampsThatLight((uint*)(uint64_t(gScene.draws) + uint64_t(gScene.step.reach)), sThing);
             for (uint k = 0; k < gScene.step.band.y; ++k) {
@@ -44,4 +50,6 @@ PER_PIXEL float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, b
     default: return sceneRadiance<NL>(d, world, nIn, front);
     }
 }
+#ifndef VIEW_RESOLVE
 #define sceneRadiance wholeRadiance
+#endif

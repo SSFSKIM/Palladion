@@ -4,7 +4,7 @@ import mesh
 def still(P): return lambda t: P
 def scene(name, s, kind='free', **o):
     if name == 'flag':
-        P, F = mesh.lattice(3, 2, s, kind); q = np.linspace(0, 3, 3001); h = .3 * np.sin(2.4 * q); at = lambda f: np.interp(P[:, 0], q, np.concatenate([[0], np.cumsum((f(h)[1:] + f(h)[:-1]) / 2)]) * (q[1] - q[0])); X = np.stack([at(np.cos), at(np.sin), P[:, 1] + 3], 1); r = dict(fabric='nylon', held=np.where(P[:, 0] < 1e-6)[0], wind=(7, 0, 0), gust=.3, gust_size=1.5, loss=.003); v = dict(eye=(5.6, -5.2, 2.6), at=(1.5, 0, 3.8), fov=30, reach=2.6)
+        P, F = mesh.lattice(3, 2, s, kind); q = np.linspace(0, 3, 3001); h = .3 * np.sin(2.4 * q); at = lambda f: np.interp(P[:, 0], q, np.concatenate([[0], np.cumsum((f(h)[1:] + f(h)[:-1]) / 2)]) * (q[1] - q[0])); X = np.stack([at(np.cos), at(np.sin), P[:, 1] + 3], 1); r = dict(fabric='nylon', held=np.where(P[:, 0] < 1e-6)[0], wind=(7, 0, 0), gust=.3, gust_size=1.5, loss=.003, hem=(lambda P: (P[:, 0] > 3 - 1e-6) | (P[:, 1] < 1e-6) | (P[:, 1] > 2 - 1e-6), .025, 3, 8)); v = dict(eye=(5.6, -5.2, 2.6), at=(1.5, 0, 3.8), fov=30, reach=2.6)
     elif name == 'drape':
         P, F = mesh.lattice(1.8, 1.8, s, kind); X = np.stack([P[:, 0] - .9, P[:, 1] - .9, np.full(len(P), .80)], 1); a = .13; X[:, :2] = X[:, :2] @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]]); T = mesh.table(.5, .04, max(s, .02), .75); G = mesh.floor(4, max(4 * s, .1)); r = dict(fabric='linen', bodies=[(*T, still(T[0])), (*G, still(G[0]))]); v = dict(eye=(2.2, -2.6, 1.55), at=(0, 0, .42), fov=33, reach=1.6, color=(.80, .76, .66))
     elif name == 'disc':                      # the laboratories' drape test: 30 cm of cloth over 18

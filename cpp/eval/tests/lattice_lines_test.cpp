@@ -717,6 +717,10 @@ TEST(LatticeSnapshot, BoundedWorkAtExtremeMagnificationsAndScales) {
       ASSERT_TRUE(e);
       ir::Diagnostics d;
       const auto bytes = e->snapshot(0, {1}, d);
+      if (!bytes && of_view && (v == 0 || v == inf)) {  // a frame of no size, or without end
+        EXPECT_NE(messages(d).find("a frame has a width and a height above 0"), std::string::npos) << messages(d);
+        continue;
+      }
       if (!bytes) {  // refused as any draw is whose transform does not fit a float (the square's, at 1e300x)
         EXPECT_NE(messages(d).find("transform: holds a non-finite entry"), std::string::npos) << messages(d);
         EXPECT_GE(v, 1e300);
@@ -736,7 +740,7 @@ TEST(LatticeSnapshot, BoundedWorkAtExtremeMagnificationsAndScales) {
       EXPECT_LE(lattice, kLatticeMaxDraws) << v << of_view;
     }
   }
-  EXPECT_EQ(written, 7);  // all but 1e300 and inf for the view, and 1e300 for the plane
+  EXPECT_EQ(written, 6);  // all but 0, 1e300 and inf for the view, and 1e300 for the plane
 }
 
 TEST(LatticeSnapshot, AFollowingLatticesBoundsAreUnboundedAndItsBoxReadsAreItsReadPaths) {
@@ -767,8 +771,8 @@ TEST(LatticeSnapshot, AFollowingLatticesBoundsAreUnboundedAndItsBoxReadsAreItsRe
   EXPECT_DOUBLE_EQ(sc.nodes[reader].world[13] / 3, 4);          // max y
 }
 
-/// The refusal of `s`: the build's diagnostics where the build refuses it (a morph is baked
-/// there), else the evaluator's, as messages() gives them.
+/// The refusal of `s`: the build's diagnostics where the build refuses it (an outline is
+/// captured there), else the evaluator's, as messages() gives them.
 std::string refusal_of(Package& s) {
   ir::Diagnostics d;
   auto built = ir::build_package(s.wire(), d);
@@ -789,25 +793,17 @@ TEST(LatticeSnapshot, ATrimDashOrWarpOnALatticeIsRefused) {
   EXPECT_NE(m.find("a LatticeLines path takes no trim, dash or warp"), std::string::npos) << m;
 }
 
-TEST(LatticeSnapshot, AMorphNamingALatticeIsRefused) {
+TEST(LatticeSnapshot, AnOutlineFromOrToALatticeIsRefused) {
   for (const bool as_source : {true, false}) {
     Package s;
     const auto l = LatticeScene::lattice_node(s, 0, 0.04, 1);
     const auto sq = s.path(0, unit_square());
     const auto iv = s.frames(10);
     s.t().root = iv;
-    S::MorphT mt;
-    mt.source = as_source ? l : sq;
-    mt.target = as_source ? sq : l;
-    mt.interval = iv;
-    S::Path2DT p;
-    p.source.Set(std::move(mt));
-    S::NodeKindUnion k;
-    k.Set(std::move(p));
-    s.add(std::move(k), 0, "Morph");
+    s.mixture(0, as_source ? l : sq, as_source ? sq : l, iv);
     const std::string m = refusal_of(s);
     EXPECT_NE(m.find("PACKAGE_INVALID"), std::string::npos) << m;
-    EXPECT_NE(m.find("a Morph names a LatticeLines path, whose drawn lines are not its points"), std::string::npos)
+    EXPECT_NE(m.find("is a LatticeLines path, whose drawn lines are not its points"), std::string::npos)
         << as_source << m;
   }
 }

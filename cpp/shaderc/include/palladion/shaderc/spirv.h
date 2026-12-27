@@ -89,7 +89,7 @@ struct Given {
 /// path set. One that some path left unset is found by the run (part 3), at a pixel.
 std::vector<Fault> scan(const Module& module, const Given& given);
 
-/// Which leaves of its pushed block a module reads, by any way it may take; of one that scan() found nothing in.
+/// Which leaves of its pushed block a module reads to any purpose, by any way it may take; of one that scan() found nothing in.
 std::vector<bool> pushed_leaves_read(const Module& module, const Given& given);
 
 /// What one pixel or texel can take at most, each loop going round as often as its text allows. Every loop has to be counted
@@ -118,6 +118,7 @@ std::vector<std::uint32_t> shipped(const Module& module, bool differ = false);
 struct RunTexture {
   std::uint32_t width = 0, height = 0, levels = 1;
   std::function<std::array<std::uint32_t, 4>(std::uint32_t level, std::uint32_t x, std::uint32_t y)> texel;
+  bool single = false;  // a table of floats of 32 bits, whose means not every GPU takes
 };
 struct RunSampler {
   bool smooth = true;

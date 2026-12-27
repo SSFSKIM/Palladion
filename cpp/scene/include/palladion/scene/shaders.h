@@ -15,10 +15,26 @@
 
 namespace palladion::scene {
 
-/// Every different call the scene's effects and its surfaces' materials make, of themselves and of the shaders whose textures they read (which a call
-/// also holds), at frames spread over it: its first, its last and the middle, and five between where those differ. In the
-/// order they are met. SHADER_FIELD, and nothing, where a frame gives a shader what is no finite number.
-std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics);
+/// Calls the scene's effects and its surfaces' materials make over its frames, each once, of themselves and of the shaders
+/// whose textures they read (which a call also holds). Every clip that a number of theirs follows is looked at as it begins and
+/// ends and between, and of what is met those that differ most are given, the most different first: so few of them tell
+/// already what the scene does with a shader. SHADER_FIELD, and nothing, where one of those frames gives a shader what is no
+/// finite number.
+inline constexpr std::size_t kMostMoments = 48;  // of one shader; more where more than 16 nodes share its code
+struct MetCall {
+  std::shared_ptr<const ShaderCall> call;
+  /// Of a Matter's: what is asked with it, and in which of the frames that were looked at, ascending.
+  struct Body {
+    std::uint32_t node;  // a Surface: its skin, or with `inside` what it bounds, itself or as the first of several
+    bool inside;
+  };
+  struct From {
+    std::shared_ptr<const std::vector<Body>> bodies;
+    std::vector<std::int64_t> frames;
+  };
+  std::vector<From> from;
+};
+std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics);
 
 /// How far a filter may read in a frame of `height` pixels, in pixels: its reach there, a part of one counted whole.
 std::uint32_t reach_pixels(const ShaderCall& call, std::uint32_t height, double frame_height);
@@ -26,8 +42,11 @@ std::uint32_t reach_pixels(const ShaderCall& call, std::uint32_t height, double 
 /// The least and the greatest value of each component of a field's sample; `resource` gives a resource's bytes by its hash.
 std::vector<std::array<double, 2>> bounds(const FieldSample& sample, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource);
 
+/// `count` of its numbers from the `from`th, place after place and in one component after component, as floats of 32 bits.
+std::vector<float> numbers(const FieldSample& sample, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource, std::size_t from, std::size_t count);
+
 /// The words a kernel is given for a call's `values`: those of a [Color] field made linear light, as the frame's colours
 /// are; the rest as they are.
-std::vector<std::uint32_t> params_words(const schema::BakedShader& shader, const ShaderCall& call);
+std::vector<std::uint32_t> params_words(const schema::BakedShader& shader, const ShaderCall& call, std::size_t moment = 0);
 
 }  // namespace palladion::scene

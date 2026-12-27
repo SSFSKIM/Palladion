@@ -459,6 +459,33 @@ TEST(LayoutItems, GroupIsOneItemOverItsSubtree) {
   EXPECT_NEAR(s.nodes[sq1].bounds.min[0], b1.min()->x() + 0.5, kTol) << "the square is the group's left edge";
 }
 
+// A path of several drawings takes the room of the one it shows at rest, and none where that is none (what a change of
+// shape draws beside a letter while it plays): the group's box is its square's, or the square's with the far one.
+TEST(LayoutItems, APathOfSeveralDrawingsTakesTheRoomOfTheOneItShowsAtRest) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0.0}));
+  const auto of = [&](double choice) {
+    const std::uint32_t g = p.group(row);
+    p.path(g, et::unit_square());
+    std::vector<S::PathSourceUnion> one(1);
+    S::PathResourceT r;
+    r.data = std::make_unique<S::ResourceRef>(p.ref(et::unit_square()));
+    one[0].Set(std::move(r));
+    const std::uint32_t other = p.path_switch(g, std::move(one));
+    p.base(other, S::PropertyId::Translation, et::constant({3, 0, 0}));
+    p.base(other, S::PropertyId::Choice, et::constant({choice}));
+    return g;
+  };
+  const std::uint32_t off = of(0), on = of(1);
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  const S::LayoutBox &a = *l->of(off)[0], &b = *l->of(on)[0];
+  EXPECT_NEAR(a.max()->x() - a.min()->x(), 2, kTol);
+  EXPECT_NEAR(b.max()->x() - b.min()->x(), 5, kTol);
+}
+
 // A nested container's own constant uniform scale changes the room it takes: an inner row
 // scaled 2, holding one 2 by 2 square, takes a 4 by 4 slot in a gapless row beside a square:
 // 6 wide in all, so its box is [-3, 1] x [-2, 2] with the origin at its centre (-1, 0), and the

@@ -5,8 +5,9 @@ of the rest, and the mismatch options.
 Manim takes the keys in the iteration order of a set of hashes (it changes with
 `PYTHONHASHSEED`), and orders its group's members' units by it; here they come in the
 order of the source. So each unit Manim recorded is matched with the node that draws it
-here among those of its member of the group (the morph nodes of a `Transform`, the
-members a fade moves): the frames of each pair must be equal throughout, one to one."""
+here among those of its member of the group (the target's nodes a morph is drawn by, the
+members a fade moves): the frames of each pair must be equal throughout, one to one, and
+nothing else is seen."""
 
 from __future__ import annotations
 
@@ -30,28 +31,27 @@ def key_mapped(a, b):
     return TransformMatchingShapes(a, b, key_map={shape_key(a[0]): shape_key(b[2])}, run_time=0.5)
 
 
-def _same(ev, key, case, i, first=1) -> bool:
+def _same(ev, node, case, i, first=1) -> bool:
     points, style = case["_points"][i], case["_style"]
     for k in range(case["frames"]):
-        got = ev.points(key, first + k)
+        got = ev.points(node, first + k)
         if got.shape != points[k].shape or not np.allclose(got, points[k], rtol=0, atol=golden.TOL):
             return False
         try:
-            morph_golden.compare_paint(ev.style(key, first + k), style[k, i], "")
+            morph_golden.compare_paint(ev.style(node, first + k), style[k, i], "")
         except AssertionError:
             return False
     return True
 
 
 def _candidates(objs, anim) -> list[list]:
-    """Per member of Manim's group, in its order, the keys that may draw its units here
+    """Per member of Manim's group, in its order, the nodes that may draw its units here
     (None: a faded copy, drawn by nothing)."""
     from palladion import FadeIn, FadeOut
     from palladion.morph.fade import FadeTransformPieces
 
     morphed, inner = anim._ready()
-    pairs = anim._morph._ready() if morphed else []
-    keys = [p.node.key for p in pairs]
+    keys = golden.drawers(anim) if morphed else []
     # the morphs: the common keys' pairs first (one Transform), then the mismatches' (another)
     slots = anim._morph._slots if morphed else []
     starts = [i for i, (j, _) in enumerate(slots) if j == 0]
@@ -59,14 +59,14 @@ def _candidates(objs, anim) -> list[list]:
     out = []
     for a in inner:
         if isinstance(a, (FadeIn, FadeOut)):
-            out.append([m.node.key for m in a.mobject.family_members_with_points()])
+            out.append([m.node for m in a.mobject.family_members_with_points()])
         elif isinstance(a, FadeTransformPieces):  # the target's pieces drawn by the play's copy of them
             got = []
             for own in (a.mobject, a._copy):
                 other = a._copy if own is a.mobject else a.mobject
                 xs, ys = list(own.submobjects), list(other.submobjects)
                 aligned = _family(_distribute([(m, False) for m in xs], max(0, len(ys) - len(xs))))
-                got += [None if f else h.node.key for h, f in aligned if h._has_own_points()]
+                got += [None if f else h.node for h, f in aligned if h._has_own_points()]
             out.append(got)
     return morphs, out
 
@@ -114,6 +114,8 @@ def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_pat
         assert not [k for k in free if k is not None], f"{case['name']}: {cls}: {free} draw no unit of Manim's"
     for i in overridden:  # drawn by the piece that overrides it each frame
         assert any(_same(ev, k, case, i) for k in everything), f"{case['name']}: unit {i} equals nothing drawn"
+    for f in range(1, 1 + case["frames"]):
+        assert morph_golden.seen(ev, f) <= {ev.index[id(k)] for k in everything}, f"{case['name']}: frame {f}"
     after = golden.decode(case["after_style"])
     for i, m in enumerate(objs["b"].family_members_with_points()):
         np.testing.assert_allclose(ev.points(m.node.key, 1 + case["frames"]), golden.decode(case["after_points"][i]),
@@ -315,77 +317,67 @@ def test_equations_pair_their_glyphs_by_the_signature_measure_returns() -> None:
         t = TransformMatchingShapes(a, b)
         scene.timeline = Sequential(t)
         scene.to_wire()
-    morphed, _ = t._ready()
-    assert morphed and len(t._morph._ready()) == 2
+    assert [(s.item.source, u.item.source, sf or tf) for s, sf, u, tf in golden.pairs(t)] == [
+        ((0, 1), (2, 3), False), ((2, 3), (0, 1), False)]
 
 
 def _unmatched_in(rate: str, on_screen: bool):
     """A square matched into a square and a circle, the circle (`c`) faded in; under
     `rate`, with the target already on screen where `on_screen`."""
     from palladion import Circle, Square, TransformMatchingShapes, VGroup
-    from palladion.rate import smooth, there_and_back
+    from palladion import rate as R
 
-    a = VGroup(Square())
-    c = Circle().shift([2.0, 0.0, 0.0])
-    c.node.key = "c"
-    b = VGroup(Square(), c)
+    a, b = VGroup(Square()), VGroup(Square(), Circle().shift([2.0, 0.0, 0.0]))
+    b[1].node.key = "c"
     sc = Scene(fps=30)
     sc.add(a, *([b] if on_screen else []))
-    sc.timeline = Sequential(TransformMatchingShapes(a, b, key="t", rate_func={"smooth": smooth,
-                                                                              "there_and_back": there_and_back}[rate]),
-                             Wait(1 / 30))
-    return sc
+    sc.timeline = Sequential(TransformMatchingShapes(a, b, rate_func=getattr(R, rate)), Wait(1 / 30))
+    return sc, getattr(R, rate)
 
 
 @pytest.mark.parametrize("rate", ["smooth", "there_and_back"])
-def test_the_unmatched_target_fades_in_as_a_copy_and_the_target_arrives_untouched(rate, pld_ir, tmp_path) -> None:
-    """Manim fades in a copy of what is left of the target and its clean-up adds the
-    target itself: after the play the circle is drawn at its own opacity, under a rate that
-    ends where it began as under one that ends at 1. A target already on screen keeps
-    being drawn while its copy fades in."""
-    ev = golden.Evaluated(pld_ir, _unmatched_in(rate, on_screen=False), tmp_path, name=f"off-{rate}")
-    assert ev.visible("c", 31) and abs(ev.style("c", 31)[7] - 1.0) <= golden.TOL
-    assert ev.visible("t.part.0.target.0", 15) and not ev.visible("t.part.0.target.0", 31)
-    ev = golden.Evaluated(pld_ir, _unmatched_in(rate, on_screen=True), tmp_path, name=f"on-{rate}")
-    for k in (0, 1, 15, 31):
+def test_an_unmatched_part_of_the_target_fades_in_and_stays(rate, pld_ir, tmp_path) -> None:
+    """Manim's clean-up adds the target itself: after the play the circle is drawn at its own
+    opacity, under a rate that ends where it began as under one that ends at 1."""
+    scene, r = _unmatched_in(rate, on_screen=False)
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    for k in range(30):
+        assert abs(ev.style("c", k)[7] - r(k / 30)) <= golden.TOL, k
+    assert ev.visible("c", 30) and abs(ev.style("c", 30)[7] - 1.0) <= golden.TOL
+
+
+@pytest.mark.parametrize("rate", ["smooth", "there_and_back"])
+def test_an_unmatched_part_of_a_target_already_on_the_screen_stays_on_it(rate, pld_ir, tmp_path) -> None:
+    """In Manim it is drawn all along, a copy of it fading in beside it."""
+    ev = golden.Evaluated(pld_ir, _unmatched_in(rate, on_screen=True)[0], tmp_path)
+    for k in (0, 1, 15, 30):
         assert ev.visible("c", k) and abs(ev.style("c", k)[7] - 1.0) <= golden.TOL, k
 
 
-def test_an_unmatched_arrow_fades_in_as_one_copy_of_its_family(pld_ir, tmp_path) -> None:
-    """Manim's family of an arrow is its shaft and one tip: the copy of an unmatched arrow
-    has those two members, each drawn while it fades in."""
+def test_an_unmatched_arrow_fades_in_with_its_tip(pld_ir, tmp_path) -> None:
     from palladion import Arrow, Square, TransformMatchingShapes, VGroup
 
     a, b = VGroup(Square()), VGroup(Square(), Arrow())
+    shaft, tip = b[1].family_members_with_points()
     sc = Scene(fps=30)
     sc.add(a)
-    play = TransformMatchingShapes(a, b, key="t")
-    sc.timeline = Sequential(play, Wait(1 / 30))
+    sc.timeline = Sequential(TransformMatchingShapes(a, b), Wait(1 / 30))
     ev = golden.Evaluated(pld_ir, sc, tmp_path)
-    copy = next(x for x in play._ready()[1] if getattr(x, "_target_copy", False))
-    assert [m.node.key for m in copy.mobject.family_members_with_points()] == ["t.part.0.target.0",
-                                                                              "t.part.0.target.1"]
-    assert ev.visible("t.part.0.target.0", 15) and ev.visible("t.part.0.target.1", 15)
+    for k in (15, 30):
+        assert {ev.index[id(m.node)] for m in (shaft, tip)} < morph_golden.seen(ev, k)
+        np.testing.assert_allclose([ev.style(shaft.node, k)[7], ev.style(tip.node, k)[3]], k / 30, atol=golden.TOL)
 
 
-def _moved_unmatched(back: bool):
-    """A matching whose unmatched circle was moved right by an earlier play (and back)."""
-    from palladion import RIGHT, Circle, Square, TransformMatchingShapes, VGroup
+def test_an_unmatched_target_moved_before_fades_in_where_it_then_stands(pld_ir, tmp_path) -> None:
+    from palladion import RIGHT, Circle, FadeOut, Square, TransformMatchingShapes, VGroup
 
     a, c = VGroup(Square()), Circle().shift([2.0, 0.0, 0.0])
-    b = VGroup(Square(), c)
+    c.node.key = "c"
     sc = Scene(fps=30)
     sc.add(a, c)
-    moves = [c.animate(run_time=1 / 30).shift(RIGHT)]
-    if back:
-        moves.append(c.animate(run_time=1 / 30).shift(-RIGHT))
-    sc.timeline = Sequential(*moves, TransformMatchingShapes(a, b, key="t"), Wait(1 / 30))
-    return sc
-
-
-def test_an_unmatched_target_moved_before_is_refused_and_one_moved_back_builds(pld_ir, tmp_path) -> None:
-    """What is left of the target fades in as a copy made as authored, as the pieces'
-    copies are: a part moved by an earlier play is refused; moved back, it builds."""
-    with pytest.raises(NotImplementedError, match=r"TransformMatchingShapes at .*changes translation of the target"):
-        _moved_unmatched(back=False).to_wire()
-    assert golden.Evaluated(pld_ir, _moved_unmatched(back=True), tmp_path).visible("t.part.0.target.0", 10)
+    sc.timeline = Sequential(c.animate(run_time=1 / 30).shift(RIGHT), FadeOut(c, run_time=1 / 30),
+                             TransformMatchingShapes(a, VGroup(Square(), c)), Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, sc, tmp_path)
+    for k in (10, 32):
+        assert ev.visible("c", k) and abs(np.ptp(ev.points("c", k)[:, 0]) - 2) < .01
+        assert abs(ev.points("c", k)[:, 0].max() - 4) <= golden.TOL

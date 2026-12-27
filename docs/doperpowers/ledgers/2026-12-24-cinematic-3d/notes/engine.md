@@ -41,7 +41,7 @@ Pictures: `notes/engine-repro/`. All on the planned engine unless said.
 
 No lens blur, so everything is equally sharp and the eye has nowhere to go; metal doesn't mirror its neighbours, so shafts and collars are flat grey or brown where the target has bright and black bands; no bounced amber light in the depth of the case; the ruby is a red solid, not a stone; then patina and brushed grain, which could be baked. Geometry, motion, framing, colour and the look are the target's.
 
-## Times (palladion-l4-spot, one L4, card shared with other jobs, so upper bounds)
+## Times (an L4, card shared with other jobs, so upper bounds)
 
 | | today | planned, automatic fill | planned, final (images) |
 |---|---|---|---|

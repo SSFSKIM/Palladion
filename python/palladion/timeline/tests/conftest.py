@@ -60,6 +60,28 @@ def pld_ir(tmp_path: Path) -> PldIr:
 
 
 @pytest.fixture
+def says(tmp_path, monkeypatch):
+    """`says(scene, times, length)`: a narration of `length` seconds whose words `w0`, `w1`, ... are said at `times`."""
+    from palladion.narration import rehearsal
+    from palladion_materializer.blobstore.local import BlobStore
+
+    def make(scene, times, length):
+        def estimate(spec):
+            words, at, flicks = [], 0, rehearsal.FLICKS_PER_SECOND
+            for token, t in zip(spec["text"].split(), times, strict=True):
+                words.append({"c0": at, "c1": at + len(token), "t0": round(t * flicks), "t1": round((t + .01) * flicks),
+                              "w": token})
+                at += len(token) + 1
+            return words, round(length * flicks)
+
+        monkeypatch.setattr(rehearsal, "estimate", estimate)
+        scene.rehearse, scene.blob_store = True, BlobStore(tmp_path / "blobs")
+        return scene.narrate("voice", " ".join(f"w{i}" for i in range(len(times))))
+
+    return make
+
+
+@pytest.fixture
 def remove_class(monkeypatch) -> type:
     """V5's `Remove`, or the stand-in in its place (`remove_standin.install`)."""
     from palladion.timeline.tests import remove_standin

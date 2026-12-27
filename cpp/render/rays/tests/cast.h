@@ -26,6 +26,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/shapes.h"
 #include "palladion/shaders/pld_rays_check_shaders.h"
 #include "scratch.h"
 #include "store.h"
@@ -85,7 +86,9 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   scene.name = "scene", scene.structure = Structure::Records;
   PortDecl streams = scene;
   streams.name = "streams", streams.list = true;
-  k.inputs = {scene, streams};
+  PortDecl beside = scene;  // others of the frame, which nothing here asks
+  beside.name = "beside", beside.list = true;
+  k.inputs = {scene, streams, beside};
   ParamDecl camera;  // what a shadow pass's own values stand for: they are no part of the scene
   camera.name = "camera", camera.type = ParamType::U32;
   k.params = {camera};
@@ -100,7 +103,7 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
   Implementation i;
   i.kind = kCast, i.id = "cast";
   i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
-  i.forms = {"check.hits", "", {{kSceneForm}, {exprnodes::kForm}}};
+  i.forms = {"check.hits", "", {{kSceneForm}, {exprnodes::kForm}, {kSceneForm}}};
   const auto m = check::check();
   i.exec.modules = {m};
   i.exec.pipelines = {gpu::ComputePipelineDesc{m, "csAsk", "check.ask"}, gpu::ComputePipelineDesc{m, "csShadow", "check.shadow"}};
@@ -114,6 +117,7 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
     p.name = "ask";
     constexpr U on = gpu::kStageCompute;
     p.uses = {{SlotRef::own(0), Read, on}, {SlotRef::own(1), Read, on}, {SlotRef::output(), Write, on}, {SlotRef::input(0), Read, on}};
+    for (U e = 0; e < n[0].inputs[2].size(); ++e) p.uses.push_back({SlotRef::input(2, std::int32_t(e)), Read, on});
     // A Mac's bound on one dispatch wants a figure; of rays on an M2 Pro, some hundreds of ns each.
     if (pc.device_class == gpu::DeviceClass::AppleTile) p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
     f.passes.push_back(p);
@@ -227,7 +231,9 @@ struct World {
   std::function<void(Registry&)> also;           // registers more, before open
   std::string asker = kCast;                     // the kind that asks the scene
   std::shared_ptr<const rows::Package> tables;   // of the frames' copies
+  std::shared_ptr<const ir::Blobs> blobs;        // of the frames' meshes whose points are data over time
   bool ids = false;                              // with an ids root on it
+  bool apart = false;                            // and what isn't opaque in a scene by itself, which nothing asks
   /// Of the last frame: its instances, first attempt first, and each pass's name and nanoseconds where it was timed.
   std::vector<Instance> attempts;
   std::vector<std::pair<std::string, A>> times;
@@ -241,6 +247,7 @@ struct World {
     register_graph_tuning(r);
     exprnodes::register_kind(r);
     exprnodes::register_tape(r);
+    shapes::register_kind(r), shapes::register_shapes(r);
     register_rays(r);
     ASSERT_NO_FATAL_FAILURE(register_cast(r, ask));
     if (also) also(r);
@@ -253,7 +260,7 @@ struct World {
     settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
     preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
     ASSERT_TRUE(preset) << why;
-    pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+    pipelines = Pipelines::begin(*registry, d, nullptr, &why, 0);
     ASSERT_TRUE(pipelines) << why;
   }
 
@@ -272,14 +279,17 @@ struct World {
             bool output = false) const {
     Casters::Choice choice;
     choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+    if (apart) choice.kind = Casters::Kind::Opaque;
     const auto casters = Casters::of(desc, steps, moments, choice);
     ASSERT_TRUE(casters);
+    choice.kind = Casters::Kind::Translucent;
+    const auto rest = apart ? Casters::of(desc, steps, moments, choice) : nullptr;
     m.casters = casters;
     GraphBuilder b(*registry);
     const NodeRef scene = add_scene(b, *casters);
     std::vector<Input> products;
     if (streams) products = formula_surfaces(b, *desc->scene3), m.streamed = exprnodes::groups_of(*desc->scene3);
-    const NodeRef cast = b.add(asker, {Value::u32(camera)}, {{Input::of(scene)}, products});
+    const NodeRef cast = b.add(asker, {Value::u32(camera)}, {{Input::of(scene)}, products, rest ? std::vector{Input::of(add_scene(b, *rest))} : std::vector<Input>{}});
     b.picture(cast);
     if (ids) b.root(RootKind::Ids, cast);
     if (output) b.root(RootKind::Output, b.add(kHits, {}, {{Input::of(cast)}}));
@@ -293,17 +303,25 @@ struct World {
 
     std::vector<ir::Hash> named;
     std::map<U, U> place_of;
-    for (const Casters::Part& p : casters->parts)
-      for (U k = 0; p.mesh && k <= p.more.size(); ++k) place_of[p.draw_of(k)] = U(named.size()), named.push_back(desc->scene3->draw(p.draw_of(k)).mesh);
+    const auto scenes = rest ? std::vector{casters, rest} : std::vector{casters};
+    for (const auto& s : scenes)
+      for (const Casters::Part& p : s->parts)
+        for (U k = 0; p.mesh && k <= p.more.size(); ++k) place_of[p.draw_of(k)] = U(named.size()), named.push_back(desc->scene3->draw(p.draw_of(k)).mesh);
     if (!named.empty()) m.residents = view3d::resident_meshes(meshes, named, resources);
     regions::Producers producers;
+    const scene::Scene3* const all = desc->scene3.get();
+    if (auto samples = shapes::Residents::of(meshes, {&all, 1}, resources, blobs, true)) {
+      const std::shared_ptr<const loop::ResidentSet> both[] = {m.residents, samples->set()};
+      m.residents = meshes.join(both);
+      producers.shapes = shapes::FrameData::make(*all, std::move(samples));
+    }
     if (const auto works = rows::works_of(*desc->scene3); !works.empty()) {
       auto held = std::make_shared<rows::Residents>(works, desc);
       held->found(meshes.request(held->requests()), 0);
       producers.rows = std::make_shared<const rows::FrameData>(rows::FrameData{tables, works, std::move(held)});
     }
     producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));
-    producers.rays = std::make_shared<const FrameData>(std::vector{casters}, m.residents, [&](U draw) {
+    producers.rays = std::make_shared<const FrameData>(scenes, m.residents, [&](U draw) {
       const U place = m.residents->place(place_of.at(draw));
       return FrameData::Mesh{view3d::packed_mesh(m.residents->layout(place)), place};
     });
@@ -330,7 +348,14 @@ struct World {
       ASSERT_NO_FATAL_FAILURE(run(attempts.back(), ctx, m.streamed, outcomes));
       bool again = false;
       for (const UnitOutcome& u : outcomes) again |= cutoff(u).has_value();
-      if (!again) break;
+      if (!again) {
+        // As a loop does: of what is a node's own, its frame's need is what it takes (Fragment::node_capacities).
+        for (const UnitOutcome& u : outcomes)
+          for (const SegmentOutcome& s : u)
+            for (const auto& [c, need] : s.verdict.needs)
+              if (const CapacityId& id = attempts.back().capacities[c]; !id.node.is_zero()) capacities.learn(id, need);
+        break;
+      }
       for (const auto& [id, demand] : demanded(outcomes, attempts.back())) capacities.learn(id, demand);
       inst = retry(attempts.back(), outcomes, ctx);
     }
@@ -352,8 +377,7 @@ struct World {
     std::map<CapacityId, A> out;
     for (const UnitOutcome& u : outcomes)
       for (const SegmentOutcome& s : u)
-        for (U k = 0; k < s.verdict.count; ++k)
-          out[inst.capacities[s.verdict.demands[k].first]] = std::max(out[inst.capacities[s.verdict.demands[k].first]], s.verdict.demands[k].second);
+        for (const auto& [c, demand] : s.verdict.demands) out[inst.capacities[c]] = std::max(out[inst.capacities[c]], demand);
     return out;
   }
 

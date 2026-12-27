@@ -67,6 +67,31 @@ def test_another_code_or_another_statement_is_not_accepted(script):
     assert [(d["code"], d["line"]) for d in out[3:]] == [("ACCEPTANCE_UNUSED", 1), ("ACCEPTANCE_UNUSED", 2)]
 
 
+def test_the_line_drawn_through_a_text_may_accept_it_too(script):
+    """The finding stands at the text; the author may think of what crosses it, which the message names."""
+    script.write_text("label = Text('x')\nneedle = Line(a, b)  # lint: ok TEXT_STRUCK it sweeps\n")
+    struck = {**found("TEXT_STRUCK", 1), "message": 'Line "needle" (scene.py:2) runs through 1 letter outline(s) of Text "x"'}
+    out = accept([struck], script)
+    assert [d.get("accepted") for d in out] == ["it sweeps"]
+    elsewhere = accept([{**struck, "message": struck["message"].replace(":2)", ":7)")}], script)
+    assert "accepted" not in elsewhere[0] and "reported at scene.py:1:" in elsewhere[1]["message"]
+
+
+def test_a_finding_that_stands_at_the_statement_comes_before_one_that_names_it(script):
+    script.write_text("axes = Axes()  # lint: ok TEXT_STRUCK[*] its own numerals\nlabel = Text('x')\n")
+    own = {**found("TEXT_STRUCK", 1), "message": 'Line runs through 1 letter outline(s) of Text "5"'}
+    label = {**found("TEXT_STRUCK", 2), "message": 'Axes (scene.py:1) runs through 1 letter outline(s) of Text "x"'}
+    assert [d.get("accepted") for d in accept([own, label], script)] == ["its own numerals", None]
+    script.write_text(script.read_text().replace("[*]", ""))
+    assert [d.get("accepted") for d in accept([own, label], script)] == ["its own numerals", None]
+
+
+def test_words_that_are_in_no_message_are_what_is_wrong_not_the_place(script):
+    script.write_text("needle = Line(a, b)  # lint: ok TEXT_STRUCK[nedle] it sweeps\n")
+    out = accept([{**found("TEXT_STRUCK", 1), "message": 'Line "needle" runs through "5"'}], script)
+    assert 'has the words "nedle"' in out[1]["message"] and "move" not in out[1]["message"]
+
+
 @pytest.mark.parametrize("comment, says", [("# lint: ok TEXT_STRUCK", "no reason"), ("# lint: ok TEXT_STRUK typo", "names no"),
                                            ("# lint: ok", "names no code"),
                                            ("# lint: ok TEXT_STRUCK[m it sweeps", "close the bracket"),
@@ -137,6 +162,70 @@ def test_a_builders_warning_under_a_registered_code_is_recorded_and_shown_as_it_
     [d] = json.loads((tmp_path / "out" / "report.json").read_text())["builder_diagnostics"]
     assert (d["code"], d["severity"], d["message"]) == ("BASE_EDIT_AFTER_ITEM", "warning", "moved late") and d["fix"]
     assert capsys.readouterr().err.count("moved late") == 1
+
+
+@pytest.mark.parametrize("sheet", ["drawn", "failed", "lost", "both lost", "stopped"])
+def test_the_checks_go_on_beside_the_pictures_and_are_told_whatever_becomes_of_those(tmp_path, monkeypatch, sheet):
+    import threading
+
+    import flatbuffers
+
+    from palladion import runner
+    from palladion.client import DaemonError
+    from palladion.runner import jobs_fb as J
+    from palladion.timeline import Scene, Wait
+
+    drawing, hold = threading.Event(), threading.Event()
+
+    def job(self, name, payload, resources=(), reply_root="", deadline=None):
+        assert name == "lint" and self.label == "lint" and self.package_hash == ""
+        assert drawing.wait(20), "the sheet waited for the checks"
+        if sheet == "both lost":
+            raise DaemonError("the checks were lost too")
+        if sheet == "stopped":
+            hold.wait(20)
+        b = flatbuffers.Builder(64)
+        said = b.CreateString(json.dumps(found("TEXT_STRUCK", 1)))
+        J.OutcomeStartDiagnosticsVector(b, 1)
+        b.PrependUOffsetTRelative(said)
+        said = b.EndVector()
+        J.OutcomeStart(b)
+        J.OutcomeAddOk(b, True)
+        J.OutcomeAddDiagnostics(b, said)
+        outcome = J.OutcomeEnd(b)
+        J.LintReplyStart(b)
+        J.LintReplyAddOutcome(b, outcome)
+        J.LintReplyAddWarnings(b, 1)
+        b.Finish(J.LintReplyEnd(b))
+        return bytes(b.Output()), .01
+
+    def draw(self, *args, **kwargs):
+        drawing.set()
+        if "lost" in sheet:
+            raise DaemonError("the device was lost")
+        if sheet == "stopped":
+            raise KeyboardInterrupt
+        return sheet == "drawn"
+
+    monkeypatch.setattr(runner.Runner, "build", lambda self, wire, package: True)
+    monkeypatch.setattr(runner.Runner, "_job", job)
+    monkeypatch.setattr(runner, "make_strip", draw)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "scene.py").write_text("x = 1\n")
+    s = Scene(fps=30)
+    s.timeline = Wait(1)
+    args = ["--strip", "0-3", "--lint", "--out", str(tmp_path / "out")]
+    if sheet == "stopped":  # at once, whatever the checks still do
+        with pytest.raises(KeyboardInterrupt):
+            runner.run(s, args, script=tmp_path / "scene.py")
+        return hold.set()
+    status = runner.run(s, args, script=tmp_path / "scene.py")
+    assert status == {"drawn": 0, "failed": runner.EXIT_ERROR}.get(sheet, runner.EXIT_DAEMON)
+    if sheet == "both lost":
+        report = json.loads((tmp_path / "out" / "report.json").read_text())
+        assert (report["daemon_error"], report["lint_error"]) == ("the device was lost", "the checks were lost too")
+        return
+    assert [d["code"] for d in json.loads((tmp_path / "out" / "scene.lint.json").read_text())["diagnostics"]] == ["TEXT_STRUCK"]
 
 
 @needs_daemon

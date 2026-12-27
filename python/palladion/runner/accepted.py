@@ -5,7 +5,9 @@ says so where the finding points, with the reason:
 
     needle = P.Line(hub, tip)   # lint: ok TEXT_STRUCK the needle sweeps over the scale
 
-The comment stands on a line of the finding's statement or on the comment lines right above it.
+The comment stands on a line of the finding's statement or on the comment lines right above it, or at
+another statement the finding's message names, `(scene.py:12)`: at the line drawn through a text as well
+as at the text.
 It accepts one finding. A statement that makes several elements (a helper every label comes
 from) can have several of one code, and accepting them all would hide the next real one, so the
 comment then names the one it means by words of its message (a key, the text, the other line):
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import ast
 import io
+import os
 import re
 import sys
 import tokenize
@@ -32,6 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _MARK = re.compile(r"#\s*lint:\s*ok\b\s*(?P<code>[A-Za-z0-9_]*)(?:\[(?P<which>[^\]]*)(?P<closed>\])?)?[\s:,-]*(?P<why>.*)$")
+
+_PLACE = re.compile(r"\(([^()\s/]+\.py):(\d+)\)")  # as lint names another element's
 
 
 @dataclass
@@ -92,23 +97,35 @@ def _files(diagnostics: list[dict], script: Path) -> tuple[list[Path | None], li
     from palladion.core.scene import _site_path
 
     script = script.resolve()
+    folders: dict[str, str] = {}  # each as it really is: of a thousand modules there are some dozens
+
+    def real(file: str) -> str:
+        head, tail = os.path.split(file)
+        if (at := folders.get(head)) is None:
+            at = folders[head] = os.path.realpath(head)
+        file = os.path.join(at, tail)
+        return os.path.realpath(file) if os.path.islink(file) else file
+
     modules = [getattr(m, "__file__", None) for m in list(sys.modules.values())]
-    loaded = dict.fromkeys([script, *(Path(f).resolve() for f in modules if isinstance(f, str) and f.endswith(".py"))])
+    loaded = dict.fromkeys([str(script), *(real(f) for f in modules if isinstance(f, str) and f.endswith(".py"))])
+    named: dict[str, list[str]] = {}
+    for f in loaded:
+        named.setdefault(os.path.basename(f).casefold(), []).append(f)
 
     def locate(name: str | None, builder: bool) -> Path | None:
         if not name:
             return None
         if not builder:
-            last = Path(name).name.casefold()
-            for f in loaded:
-                if f.name.casefold() == last and _site_path(str(f)) == name:
-                    return f
+            for f in named.get(Path(name).name.casefold(), ()):
+                if _site_path(f) == name:
+                    return Path(f)
         p = Path(name)
         return p.resolve() if p.suffix == ".py" and p.is_file() else None
 
     found = {key: locate(*key) for key in {(d.get("file"), d.get("source") == "builder") for d in diagnostics}}
     where = [found[d.get("file"), d.get("source") == "builder"] for d in diagnostics]
-    own = [f for f in loaded if f == script or script.parent in f.parents]
+    beside = os.path.join(script.parent, "")
+    own = [Path(f) for f in loaded if f == str(script) or f.startswith(beside)]
     return where, list(dict.fromkeys([*own, *(f for f in where if f)]))
 
 
@@ -137,14 +154,19 @@ def accept(diagnostics: list[dict], script: Path, own: tuple[Path, range] | None
             return f"`# lint: ok {m.code}[` names no finding: write words of its message and close the bracket, `{m.code}[words]`"
         return None if m.why else f"`# lint: ok {m.code}` gives no reason"
 
+    def told_of(m: _Comment) -> list[int]:
+        """The warnings of its code that stand at the comment's statement; where none does, those whose message names it."""
+        mine = [i for i, d in enumerate(diagnostics) if d.get("severity") == "warning" and d["code"] == m.code]
+        return [i for i in mine if where[i] == m.file and diagnostics[i].get("line") in m.lines] or \
+               [i for i in mine if any(name == m.file.name and int(line) in m.lines
+                                       for name, line in _PLACE.findall(diagnostics[i]["message"]))]
+
     accepted: dict[int, str] = {}
     problems = {id(m): why for m in marks if (why := problem(m)) is not None}
     for m in marks:
         if id(m) in problems:
             continue
-        hits = [i for i, d in enumerate(diagnostics) if d.get("severity") == "warning" and d["code"] == m.code
-                and where[i] == m.file and d.get("line") in m.lines
-                and (m.which in (None, "*") or m.which in d["message"])]
+        hits = [i for i in told_of(m) if m.which in (None, "*") or m.which in diagnostics[i]["message"]]
         if len(hits) > 1 and m.which != "*":
             problems[id(m)] = (f"`# lint: ok {m.code}` could mean {len(hits)} findings here: name one by words of its "
                                f"message, `{m.code}[words]`")
@@ -161,5 +183,13 @@ def accept(diagnostics: list[dict], script: Path, own: tuple[Path, range] | None
         if id(m) in problems:
             out.append(about(m, "ACCEPTANCE_INVALID", problems[id(m)]))
         elif not m.used and (own is None or m.file == own[0] and m.line in own[1]):
-            out.append(about(m, "ACCEPTANCE_UNUSED", f"`# lint: ok {m.code}` accepts nothing: no such finding here"))
+            others = list(dict.fromkeys(f"{Path(d['file']).name}:{d['line']}" for i, d in enumerate(diagnostics)
+                                        if d["code"] == m.code and i not in accepted and d.get("file") and d.get("line")))
+            why = "no such finding here"
+            if told_of(m):
+                why = f"no {m.code} of this statement has the words \"{m.which}\" in its message"
+            elif others:
+                why += (f". {m.code} is reported at {', '.join(others[:3])}{' and elsewhere' * (len(others) > 3)}: "
+                        "move the comment there only if it was written for that")
+            out.append(about(m, "ACCEPTANCE_UNUSED", f"`# lint: ok {m.code}` accepts nothing: {why}"))
     return out

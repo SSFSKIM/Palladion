@@ -68,6 +68,7 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         // uses a carried slot waits for the earlier graph's last writer of it, and one that writes it for every earlier
         // graph of the frame whole (its readers); its other segments may go between the earlier graph's.
         std::vector<std::vector<std::pair<std::shared_ptr<Recording>, uint32_t>>> segAfter = {};
+        bool whole = false;  // its segments go in one submission, one after another (the queue's memory)
     };
     std::vector<Unit> units;
     auto submittedOf = [&](const std::shared_ptr<Recording>& r) {
@@ -90,7 +91,19 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
                 if (o.rec == a && o.next < o.rec->segments() && o.rec->state() == RecordingState::Recording)
                     return false;
         }
+        for (uint32_t s = u.next + 1; u.whole && s < u.rec->segments(); ++s)
+            if (!segReady(u, s)) return false;
         return segReady(u, u.next);
+    };
+    // In the queue's memory a graph says whether its segments go apart, and its slots there are of several sizes, so that
+    // two graphs' lie over each other in part.
+    auto shaped = [&](PassGraph& g, bool apart) {
+        if (!h.queue() && !h.share()) return false;
+        for (SlotDecl& s : g.slots)
+            if (s.own == Ownership::FrameLocal && s.kind == SlotKind::Bytes && s.memory == Memory::Scratch && !s.kept && !s.carried)
+                s.bytes = 256 * (1 + pick(3));
+        g.pieces = apart || coin(50);
+        return h.queue() && !g.pieces;
     };
     auto submitSome = [&]() {
         std::vector<size_t> can;
@@ -107,6 +120,7 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             uint32_t k = 1 + pick(std::min<uint32_t>(2, u.rec->segments() - u.next));
             for (uint32_t s = 1; s < k; ++s)
                 if (!segReady(u, u.next + s)) k = s;
+            if (u.whole) k = u.rec->segments() - u.next;
             for (uint32_t s = 0; s < k; ++s) refs.push_back({u.rec, u.next + s});
             u.next += k;
             taken.push_back(i);
@@ -149,6 +163,7 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         made.role = GenSlot::ProductMade;
         o.required.assign(components, made);
         GenGraph gg = randomGraph(rng, o);
+        shaped(gg.graph, true);
         auto frame = h.admit();
         producerFrames.push_back(frame);
         Bindings b;
@@ -167,6 +182,7 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             // Failed when its final write was in a later segment; otherwise it completes as it is, and is not retried.
             for (int retry = p->state() != ProductState::Failed ? 0 : coin(40) ? 2 : 1; retry > 0; --retry) {
                 GenGraph rg = randomGraph(rng, o);
+                shaped(rg.graph, true);
                 auto rf = h.admit();
                 producerFrames.push_back(rf);
                 Bindings rb;
@@ -247,6 +263,7 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
                 o.required.push_back(s);
             }
             GenGraph gg = randomGraph(rng, o);
+            const bool whole = shaped(gg.graph, false);
             Bindings b;
             b.slots.resize(gg.graph.slots.size());
             size_t readIndex = 0;
@@ -307,7 +324,7 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             // Pins: some of the uploaded ranges.
             for (auto& range : ranges)
                 if (coin(50)) EXPECT_TRUE(r->pin(range).ok());
-            units.push_back({r, 0, after, carriesReadback ? previous : nullptr, segAfter});
+            units.push_back({r, 0, after, carriesReadback ? previous : nullptr, segAfter, whole});
             keptKeys.clear();
             for (uint32_t s = 0; s < gg.graph.slots.size(); ++s)
                 if (gg.graph.slots[s].kept)
@@ -380,6 +397,21 @@ TEST(SymCheck, EveryHazardIsOrderedWithBuildsOfStructures) {
 }
 TEST(SymCheck, EveryHazardIsOrderedOnVulkanWithTheTransferQueue) { sweep(kVulkanTransfer); }
 TEST(SymCheck, EveryHazardIsOrderedOnMetal) { sweep(kMetal); }
+// Frames in flight in the same bytes (gpu.h, "The queue's memory"), graphs of one frame and of several, whole and in pieces.
+TEST(SymCheck, EveryHazardIsOrderedInTheQueuesMemory) {
+    for (Config c : {kVulkan, kVulkanTransfer, kMetal}) c.queue = true, sweep(c);
+}
+// Slots of one graph in the same bytes one after another (gpu.h, "Slots that share memory"), in the frame's memory and in
+// the queue's.
+TEST(SymCheck, EveryHazardIsOrderedWhereSlotsShareMemory) {
+    for (Config c : {kVulkan, kVulkanTransfer, kMetal}) {
+        c.share = true, sweep(c);
+        c.queue = true, sweep(c);
+        c.queue = false, c.sync = SyncMode::Oracle, sweep(c, 300);
+    }
+    Config rays = kVulkan;
+    rays.rays = rays.share = true, sweep(rays);
+}
 // The oracle (a full dependency before every pass), the reference the battery compares Derived with, on fewer seeds.
 TEST(SymCheck, EveryHazardIsOrderedUnderTheOracle) {
     for (Config c : {kVulkan, kVulkanTransfer, kMetal}) {
@@ -483,7 +515,10 @@ uint32_t gpuWrittenIndirectUses(const battery::GenGraph& G) {
 }
 
 // The graphs recorded on frames of their own and submitted as the arm's packs are: segment k of each in one submission.
+// With the queue's memory every other graph goes whole, all its segments in the first, and the pack stays in flight while
+// up to two submissions of it do, so that the next pack's work meets it there.
 void runPack(Harness& h, const std::vector<battery::GenGraph>& graphs) {
+    std::vector<std::shared_ptr<Frame>> frames;
     std::vector<std::shared_ptr<Recording>> recs;
     size_t steps = 0;
     // A pack whose graphs draw indexed uploads its index range first, as Differential's packs do (its copy rides the
@@ -491,21 +526,29 @@ void runPack(Harness& h, const std::vector<battery::GenGraph>& graphs) {
     std::shared_ptr<ResidentRange> index;
     if (std::any_of(graphs.begin(), graphs.end(), [](const battery::GenGraph& G) { return battery::hasIndexed(G); }))
         index = battery::uploadIndexRange(h.d(), 0);
+    std::vector<char> whole;
     for (const battery::GenGraph& G : graphs) {
-        Admission a = h.d().admit(h.d().frameBudget(), h.d().need(G.g));
+        PassGraph g = G.g;
+        whole.push_back(h.queue() && whole.size() % 2);
+        g.pieces = !whole.back();
+        Admission a = h.d().admit(h.d().frameBudget(), h.d().need(g));
+        while (h.queue() && !a.frame && h.complete()) h.d().reclaim(), a = h.d().admit(h.d().frameBudget(), h.d().need(g));
         ASSERT_TRUE(a.frame) << a.what;
+        frames.push_back(a.frame);
         std::vector<std::shared_ptr<ResidentRange>> ranges;
         if (index && battery::hasIndexed(G)) ranges.push_back(index);
-        recs.push_back(h.record(a.frame, G.g, {}, ranges));
+        recs.push_back(h.record(a.frame, g, {}, ranges));
         steps = std::max(steps, G.g.segments.size());
     }
     for (uint32_t step = 0; step < steps; ++step) {
         std::vector<SegmentRef> refs;
         for (size_t i = 0; i < graphs.size(); ++i)
-            if (step < graphs[i].g.segments.size()) refs.push_back({recs[i], step});
-        h.submit(refs);
+            for (uint32_t s = step; s < graphs[i].g.segments.size() && (s == step || whole[i]) && !(whole[i] && step); ++s)
+                refs.push_back({recs[i], s});
+        if (!refs.empty()) h.submit(refs);
     }
-    h.completeAll();
+    for (const auto& f : frames) f->release();
+    while (h.trace().pending().size() > (h.queue() ? 2u : 0u)) h.complete();
 }
 
 // Hazards the checker leaves open on memory some indirect use the harness laid out reads.
@@ -598,13 +641,15 @@ TEST(SymCheck, TheDifferentialsSeedWindowIsOrdered) {
             uint64_t graphs = 0, uses = 0;
             uint32_t dropped = 0;
             std::string droppedAt;
-            for (const Config& c : {kVulkan, kMetal})
+            Config queued = kVulkan;  // the same graphs with frames in flight in the same bytes
+            queued.queue = true;
+            for (const Config& c : {kVulkan, kMetal, queued})
                 for (uint32_t seed = first; seed < first + count; ++seed) {
                     SCOPED_TRACE(std::string(nameOf(c)) + ", seed " + std::to_string(seed) + ", vertexWrites " +
                                  std::to_string(vertexWrites) + ", oneList " + std::to_string(oneList));
                     uint32_t here = 0;
                     const std::vector<battery::GenGraph> all = battery::seedGraphs(seed, go, here);
-                    if (c.api == sc::Api::Vulkan) {
+                    if (c.api == sc::Api::Vulkan && !c.queue) {
                         dropped += here;
                         if (here) droppedAt += " " + std::to_string(seed);
                     }
@@ -781,6 +826,8 @@ void uploadIndexRead(Harness& h) {
 // process before it names one as an arm's carrier (battery/mutations_test.cpp).
 TEST(SymCheckWitness, InList) { EXPECT_EQ(symwitness::run(Mutation::InList), ""); }
 TEST(SymCheckWitness, EarlierList) { EXPECT_EQ(symwitness::run(Mutation::EarlierList), ""); }
+TEST(SymCheckWitness, QueueMemory) { EXPECT_EQ(symwitness::run(Mutation::QueueMemory), ""); }
+TEST(SymCheckWitness, SharedMemory) { EXPECT_EQ(symwitness::run(Mutation::SharedMemory), ""); }
 // The battery runs these in a process whose PALLADION_GPU_MUTATIONS=1 its own mutated devices need: running one leaves
 // the variable as it found it, set or not.
 TEST(SymCheckWitness, RunningOneLeavesTheMutationVariableAsItWas) {
@@ -1177,6 +1224,8 @@ TEST(SymCheckSweep, FindsEachMutation) {
         sweepFinds(kVulkan, m);
         sweepFinds(kMetal, m);
     }
+    for (Config c : {kVulkan, kMetal}) c.queue = true, sweepFinds(c, Mutation::QueueMemory);
+    for (Config c : {kVulkan, kMetal}) c.share = true, sweepFinds(c, Mutation::SharedMemory);
     sweepFinds(kVulkanTransfer, Mutation::TransferWait);
     sweepFinds(kMetal, Mutation::CompletionAsVisibility);
 }

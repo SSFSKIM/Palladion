@@ -22,6 +22,7 @@
 #include <optional>
 #include <span>
 
+#include "palladion/ir/blobs.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/diagnostics.h"
 
@@ -98,6 +99,9 @@ struct BlobEntry {
 /// The store path of a blob: `<root>/sha256/<2 hex>/<64 hex>` (C6's local layout).
 std::filesystem::path blob_path(const std::filesystem::path& root, const std::string& id);
 
+/// The blobs in the store at `root`, for whoever draws from them: each mapped, and hashed when it is first read whole.
+std::shared_ptr<const ir::Blobs> blobs_at(const std::filesystem::path& root);
+
 /// Every blob the package names, in its table's (digest) order, looked up in the store
 /// at `root` (none present when `root` is empty).
 std::vector<BlobEntry> list_blobs(const schema::ScenePackage& package, const std::filesystem::path& root);
@@ -129,7 +133,11 @@ struct BuildOptions {
   /// When set, each stage that ran, in order, with its wall time in seconds ("finish" last):
   /// the edit loop's build phases, by owner (K9.c).
   std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
+  /// What builds before this one measured of the light that surfaces send on, by what that read: same bytes, less waiting.
+  eval::KeptSentLight* kept_light = nullptr;
 };
+/// The one that the daemon's build jobs share.
+eval::KeptSentLight& kept_sent_light();
 
 /// Every stage, in FD3's order, from the wire to the package.
 std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire, ir::Diagnostics& diagnostics,

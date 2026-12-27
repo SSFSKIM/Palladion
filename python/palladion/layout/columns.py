@@ -711,9 +711,10 @@ def _reshaped(part, reads: Reads) -> bool:
 
 
 def _replaced(compiler, read) -> bool:
-    """Whether a morph on the timeline draws something else for what a live box reads."""
-    lens = compiler.__dict__.get("lens")
-    return lens is not None and len(list(lens.box_drawings(read))) > 1
+    """Whether something a live box reads changes its shape on the timeline."""
+    from palladion.timeline.presence import _subtree
+
+    return read.channel.endswith("_box") and any(compiler.shapes.changing(n) for n in _subtree(read.node))
 
 
 def _numbers(label) -> list:

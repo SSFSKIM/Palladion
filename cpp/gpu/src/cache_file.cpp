@@ -25,6 +25,20 @@ Digest digestOf(const char* data, size_t bytes) {
 
 }  // namespace
 
+std::string cacheNameOf(std::span<const uint8_t> code, const std::string& what) {
+    blake3_hasher h;
+    blake3_hasher_init(&h);
+    const uint64_t bytes = code.size();  // so that no code runs on into `what`
+    blake3_hasher_update(&h, &bytes, sizeof bytes);
+    blake3_hasher_update(&h, code.data(), code.size());
+    blake3_hasher_update(&h, what.data(), what.size());
+    std::array<uint8_t, 16> d;
+    blake3_hasher_finalize(&h, d.data(), d.size());
+    std::string out;
+    for (const uint8_t x : d) out += "0123456789abcdef"[x >> 4], out += "0123456789abcdef"[x & 15];
+    return out;
+}
+
 std::vector<char> readCacheFile(const std::string& path) {
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return {};

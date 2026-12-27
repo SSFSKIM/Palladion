@@ -117,6 +117,7 @@ M4 projection(const S::CameraStep& c, double aspect) {
     p.at(2, 2) = n / (f - n);
     p.at(2, 3) = n * f / (f - n);
     p.at(3, 2) = -1;
+    if (c.shift()) p.at(0, 2) = -2 * c.shift()->x() / aspect, p.at(1, 2) = -2. * c.shift()->y();  // of w, the distance ahead
   } else {
     const double h = c.ortho_height();
     p.at(0, 0) = 2.0 / (h * aspect);
@@ -124,6 +125,7 @@ M4 projection(const S::CameraStep& c, double aspect) {
     p.at(2, 2) = 1.0 / (f - n);
     p.at(2, 3) = f / (f - n);
     p.at(3, 3) = 1;
+    if (c.shift()) p.at(0, 3) = 2 * c.shift()->x() / aspect, p.at(1, 3) = 2. * c.shift()->y();
   }
   return p;
 }
@@ -512,9 +514,17 @@ void light_uniforms(const S::Tier1Section& t, std::uint32_t step, double exposur
   ir::FillValue fill;
   if (const S::FillLight* f = t.fill()) {
     const std::uint32_t at = f->steps() && f->steps()->size() ? f->steps()->Get(step) : 0;
-    fill = {floats(*f->values()->Get(at)), f->lean() ? floats(*f->lean()->Get(at)) : std::array<float, 3>{}};
+    fill = {floats(*f->values()->Get(at))};
   }
-  const auto open = ir::OpenLight::of(around, fill);
+  ir::SentValue sent;
+  std::size_t places = 0;
+  if (const S::SentAround* s = t.sent()) {
+    places = s->places()->size();
+    constexpr std::size_t kEach = ir::SentValue::kNumbers;
+    const std::size_t from = 3 * kEach * places * (s->steps() && s->steps()->size() ? s->steps()->Get(step) : 0);
+    for (std::size_t i = 0; i < 3 * kEach * places; ++i) sent.at[i / (3 * kEach)][i / kEach % 3][i % kEach] = s->values()->Get(flatbuffers::uoffset_t(from + i));
+  }
+  const auto open = ir::OpenLight::of(around, fill, sent, places);
   for (std::size_t c = 0; c < 3; ++c) u.env[c] = float(open.level[c] * exposure);
   for (std::size_t k = 0; k < 9; ++k) (k < kMaxLights ? u.lightDir[k][3] : u.env[3]) = float(open.slope[k / 3][k % 3] * exposure);
   const std::uint32_t lights = t.lamps() ? t.lamps()->size() : 0;
@@ -916,6 +926,7 @@ struct Tier1Pass::Impl {
       const std::string where = "tier1.cards[" + std::to_string(c) + "]";
       const uint32_t nd = card->draws() ? card->draws()->size() : 0;
       if (nd > 65535) refuse(unsupported, where + ": " + std::to_string(nd) + " draws, at most 65535 (a key's sub-element)");
+      if (card->groups() && card->groups()->size()) refuse(unsupported, where + ".groups[0]: a group that shows as one (a fade, a blend, a clip or a mask)");
       slots.push_back(uint32_t(p.entities.size()));
       Prepared::Card pc{ndraws + c, uint32_t(p.glyphs.size()), 0};
       for (uint32_t j = 0; j < nd; ++j) {
@@ -923,6 +934,7 @@ struct Tier1Pass::Impl {
         const std::string at = where + ".draws[" + std::to_string(j) + "]";
         p.entities.push_back(d->entity() ? d->entity() : card->entity());
         if (d->stroke()) refuse(unsupported, at + ": a stroke (a card draws fills)");
+        if (d->blend()) refuse(unsupported, at + ": it blends by " + S::EnumNameBlendMode(*d->blend()));
         if (!d->transform()) refuse(unsupported, at + ": no transform");
         const S::SolidPaint* paint = d->paint_as_SolidPaint();
         if (!paint || !paint->color()) refuse(unsupported, at + ": a paint other than a solid one");
@@ -1188,7 +1200,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   PreparedPtr p(new Prepared);
   p->draw_count = ndraws + ncards;
   bool per_step = view.steps()->size() > 1 || (t1.sky() && t1.sky()->values()->size() > 1) ||
-                  (t1.fill() && t1.fill()->values()->size() > 1);
+                  (t1.fill() && t1.fill()->values()->size() > 1) || (t1.sent() && t1.sent()->steps() && t1.sent()->steps()->size());
   for (uint32_t l = 0; l < nlights; ++l) per_step = per_step || t1.lamps()->Get(l)->values()->size() > 1;
   for (uint32_t c = 0; c < ncards; ++c) per_step = per_step || t1.cards()->Get(c)->plane()->size() > 1;
   for (uint32_t i = 0; i < ndraws; ++i) {

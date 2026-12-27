@@ -30,7 +30,7 @@ inline constexpr char kRecordPlace[] = "mirror.record";
 inline constexpr std::array<std::int32_t, 4> kRecordOffsets{-3, -1, 1, 3};
 inline constexpr std::int32_t kRecordSets = 5;
 
-/// Whether a frame's graph has a record.
+/// Whether a frame's graph has a record: of its own 3D, not of a view's that it shows, which is drawn from its own rays alone.
 bool has_record(const Graph& g);
 
 struct Neighbour {
@@ -38,7 +38,7 @@ struct Neighbour {
   const Graph* graph = nullptr;  // that frame's own, as it is drawn alone; null outside the scene
   std::uint32_t set = 0;         // its own, under kRecordSets
 };
-/// `g`, a frame's graph with a record, with the frames beside it at each reader of that. `set`: the frame's own. Throws
+/// `g`, a frame's graph with a record, with the frames beside it at each reader of that but a view's. `set`: the frame's own. Throws
 /// std::invalid_argument where `g` has no record, or nothing reads it that also reads other frames.
 BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<const Neighbour> beside, std::uint32_t set);
 

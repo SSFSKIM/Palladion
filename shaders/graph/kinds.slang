@@ -1,7 +1,7 @@
 // N3's engine-style test kinds (cpp/graph/check/kinds.cpp): sources, the entity rule's keep blur and remap warp, the
 // identity group's GPU member, the data field's consumer, the byte product that the split sweep cuts into parts, and the
 // output encode into Readback bytes. Each kernel's integers have a CPU twin in kinds.cpp.
-import palladion.graph.forms;
+import palladion.graph.forms; import palladion.gpu.push;
 import testops;
 
 // g.source: a picture of hashed values in [0, 1), exact in RGBA32Float. Written in tiles (the dispatch split).
@@ -29,7 +29,7 @@ void csSource(uint3 t : SV_DispatchThreadID) {
 
 // g.shapes: cells of `cell` pixels, each a flat colour and an entity id (0 for an empty cell), its ids by address.
 struct ShapesPush {
-    uint* ids;
+    [MayBeNull] uint* ids;  // hasIds
     uint2 extent;
     uint seed;
     uint cell;
@@ -53,8 +53,8 @@ void csShapes(uint3 t : SV_DispatchThreadID) {
 
 // g.blur (keep): a box blur of `radius`, clamped at the edges; ids pass through, read where the geometry is.
 struct BlurPush {
-    uint* idsIn;
-    uint* idsOut;
+    [MayBeNull] uint* idsIn;  // hasIds
+    [MayBeNull] uint* idsOut;  // hasIds
     uint2 extent;
     int radius;
     uint hasIds;
@@ -83,8 +83,8 @@ void csBlur(uint3 t : SV_DispatchThreadID) {
 // g.warp (remap): the inverse map q = p + (k.x * ((y >> 3) & 3) + k.z, k.y * ((x >> 3) & 3) + k.w) at the pixel centre
 // p, exact in floats for dyadic k; main and ids are fetched at the nearest texel to q (0 outside the frame).
 struct WarpPush {
-    uint* idsIn;
-    uint* idsOut;
+    [MayBeNull] uint* idsIn;  // hasIds
+    [MayBeNull] uint* idsOut;  // hasIds
     float4 k;
     uint2 extent;
     uint hasIds;

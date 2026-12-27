@@ -4,8 +4,9 @@ It is the object's own picture in one colour, blurred, on two paths that hold no
 a crisp one over it. The engine carries the picture from where the object is and what fades it (package.fbs SoftPicture), so
 whatever the object does the shadow does. What turns the object into its shadow is an affine map of the scene, `M`: larger
 about the lamp, or flat along the ground. The picture's own turn, size and shift, in the coordinates of a path that is
-itself turned, make any such map: the path's turn `U` gives `U R S U^-1 = M`. `U` is the path's turn in the scene, so what
-turns, sizes or shifts the shadow's layer, as a group of all of it does, is taken out of what the path and its picture hold."""
+itself turned, make any such map: the path's turn `U` gives `U R S U^-1 = M`. `U` is the path's turn in the scene, so
+whatever a group of all of it does to the shadow's layer, the path itself undoes. On a card in the world the card is the
+scene: each thing counts by its place on the card that it lies on, and how the card stands does not (`on_its_card`)."""
 
 from __future__ import annotations
 
@@ -13,9 +14,12 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import SoftPicture
+from palladion.core.properties import LINEAR
 from palladion.ir import schema_fb as fb
 
 from . import effects
+from .embed import on_its_card
+from .frame import standing
 from .handle import Mobject
 from .layer import Layer
 from .svg import SVGShape
@@ -91,33 +95,38 @@ class CastShadow(Layer):
 
     def _settle(self, *of) -> None:
         """As the package is written: the pictures are of all of the nodes `of`, the object's own and then what is drawn where
-        the object is not, and each blur is in the measure of what it blurs."""
-        measure = lambda n, k: X.maximum(abs(n.read("scale", k)), effects._LEAST)  # noqa: E731
+        the object is not, and each blur is in the measure of what it blurs. Only now is it known what lies on a card."""
+        from palladion.timeline.view import replace_reads
+
         for part in list(self):
             first = part.node
+            replace_reads(first, on_its_card)
             old = first.fill_paint.node
             blur = old.base("blur_sigma")
             for other in of[1:]:
                 new = SoftPicture(other, tinted=True)
                 node = effects._node(new, fb.BlendMode.Normal)
                 node.add(new)
-                node.site, node.angle, node.fill_opacity = first.site, first.base("angle"), first.base("fill_opacity")
+                node.site, node.fill_opacity = first.site, first.base("fill_opacity")
+                for prop in LINEAR:
+                    setattr(node, prop, first.base(prop))
                 node.fill_color = tuple(first.read("fill_color", k) for k in range(3))
                 new.angle, new.scale, new.translation = old.base("angle"), old.base("scale"), old.base("translation")
-                new.blur_sigma = tuple(b / measure(other, k) for k, b in enumerate(blur))
+                new.blur_sigma = tuple(b / effects.measure(other, k) for k, b in enumerate(blur))
                 self.node.add(node)
-            old.blur_sigma = tuple(b / measure(of[0], k) for k, b in enumerate(blur))
+            old.blur_sigma = tuple(b / effects.measure(of[0], k) for k, b in enumerate(blur))
 
     def _lay(self, nodes, turn, own, size, m, t, grown) -> None:
         """Writes the map `m` (in columns) and `t` of the scene into the nodes: as its two turns and the sizes between them."""
-        up = self.node
-        a, b, dx, dy = (up.read_world(k) for k in (0, 1, 12, 13))
+        a, b, c, d, dx, dy = (self.node.read_world(k) for k in (0, 1, 4, 5, 12, 13))
+        cos, sin, det = X.cos(turn), X.sin(turn), a * d - b * c
+        det = X.where(abs(det) < 1e-12, 1.0, det)
         x, y = m[0] * dx + m[2] * dy + t[0] - dx, m[1] * dx + m[3] * dy + t[1] - dy
-        c, s, r = X.cos(turn), X.sin(turn), X.maximum(X.sqrt(a * a + b * b), 1e-9)
-        shift = ((c * x + s * y) / r, (c * y - s * x) / r)
+        stands = standing(np.array([[(d * cos - c * sin) / det, (-d * sin - c * cos) / det, 0.0],
+                                    [(a * sin - b * cos) / det, (a * cos + b * sin) / det, 0.0], [0.0, 0.0, 1.0]], dtype=object))
         wide = [self.blur.value / X.maximum(grown[k], .1) for k in (0, 1)]  # for an object of its own size (`_settle`)
         for node, (_, share) in zip(nodes, _TWO, strict=True):
             paint = node.fill_paint.node
-            node.angle = turn - X.arctan2(b, a)
-            paint.angle, paint.scale, paint.translation = own, (*size, 1.0), (*shift, 0.0)
+            node.rotation, node.angle, node.skew, node.scale = stands
+            paint.angle, paint.scale, paint.translation = own, (*size, 1.0), (cos * x + sin * y, cos * y - sin * x, 0.0)
             paint.blur_sigma = tuple(share * w for w in wide)

@@ -86,6 +86,41 @@ def test_a_strip_asks_for_even_frames_of_its_run_and_the_sheet_for_the_scenes(tm
     assert asked == [(832, 870, 0, 12, True, 1), (0, -1, 0, 12, False, 1)]
 
 
+def test_a_sheets_frames_are_drawn_no_larger_than_its_cells_need(tmp_path, monkeypatch):
+    assert runner.cell_source((0, 0)) == runner.cell_source((1920, 1080)) == runner.cell_source((3840, 2160)) == (960, 540)
+    assert runner.cell_source((1080, 1920)) == (540, 960)
+    assert runner.cell_source((640, 360)) == (640, 360)  # never larger than was asked for
+    assert runner.cell_source((1919, 1079)) == (1919, 1079)  # no whole part has its shape
+    r, asked = runner.Runner(out=tmp_path, stem="scene", project=tmp_path), []
+
+    def job(name, payload, resources=(), root=""):
+        s = J.SheetRequest.GetRootAs(payload, 0).Settings()
+        asked.append((s.Width(), s.Height()))
+        return _reply("SheetReply"), 0.1
+
+    monkeypatch.setattr(r, "_job", job)
+    assert r.sheet(tmp_path / "scene.pldn", tmp_path / "scene.sheet.png", "preview", (0, 0))
+    assert r.sheet_of_parts([("a.pldn", "0" * 64, [40], None)], tmp_path / "film.sheet.png", "master-4k", (3840, 2160))
+    assert asked == [(960, 540)] * 2
+
+
+def test_a_strip_past_the_scenes_end_stops_there_and_says_so(tmp_path, monkeypatch, capsys):
+    r = runner.Runner(out=tmp_path, stem="scene", project=tmp_path)
+    r.report["jobs"].append({"job": "build", "frames": 293})
+    asked = []
+
+    def job(name, payload, resources=(), root=""):
+        q = J.SheetRequest.GetRootAs(payload, 0)
+        asked.append((q.FirstFrame(), q.LastFrame()))
+        return _reply("SheetReply"), 0.1
+
+    monkeypatch.setattr(r, "_job", job)
+    for run in ((280, 294), (300, 310), (0, 292)):
+        assert r.sheet(tmp_path / "scene.pldn", tmp_path / "scene.strip.png", "preview", (0, 0), run=run)
+    assert asked == [(280, 292), (292, 292), (0, 292)]
+    assert "past the scene's last frame, 292: this is 280-292" in capsys.readouterr().err
+
+
 def test_a_sheet_of_parts_asks_for_each_packages_frames_under_its_labels(tmp_path, monkeypatch):
     r = runner.Runner(out=tmp_path, stem="film", project=tmp_path)
     asked = []

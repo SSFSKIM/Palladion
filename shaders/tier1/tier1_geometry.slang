@@ -89,7 +89,7 @@ void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, flo
 [ForceInline]
 float3 sceneRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);
-    if (front == (d.meta.y != 0u)) n = -n;  // seen from behind (a mirroring model winds its front faces clockwise)
+    if (front == mirrors(d)) n = -n;  // seen from behind (a mirroring model winds its front faces clockwise)
     float3 v = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
     float metal = d.params.x;
     float r = d.emission.w;

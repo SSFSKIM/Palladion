@@ -26,7 +26,7 @@ The first set's words, sent 2026-12-23, one agent for each topic
 >
 >     {dir}/run preview scene.py --at 1.5              # the full-size picture at 1.5 s, and a contact sheet of the whole shot
 >     {dir}/run preview scene.py --at 12 --no-sheet    # only the picture, under a second for most
->     {dir}/run python3 scene.py --strip 90-130 --lint --out out    # neighbouring frames, to judge a movement; and what the checker says
+>     {dir}/run preview scene.py --strip 90-130 --lint    # neighbouring frames, to judge a movement; and what the checker says
 >
 > The finished file is made by someone else, so leave `--encode` out.
 >

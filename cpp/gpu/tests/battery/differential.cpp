@@ -591,6 +591,12 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
         std::shared_ptr<ResidentRange> indexRange;  // its pack's, when its graph draws indexed
         uint32_t indexSalt = 0;
         std::vector<GenIndex> index;  // per part: the range as that part's recording pinned it
+        bool shares = true, whole = false;  // the queue's memory (differential.h)
+    };
+    auto shaped = [&](const Live& L, const PassGraph& g) {
+        PassGraph x = g;
+        x.pieces = !L.whole;
+        return x;
     };
     std::vector<Live> live(units.size());
     // Records part k of unit i on its frame, with its products bound and its captures copied in its hooks.
@@ -610,7 +616,7 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
             }
             b.slots[s].product = units[i].products[prod], b.slots[s].component = comp;
         }
-        auto r = d.record(live[i].frame, g, b);
+        auto r = d.record(live[i].frame, shaped(live[i], g), b);
         if (r->state() != RecordingState::Recording) {
             ADD_FAILURE() << "unit " << i << ", graph " << k << ": " << r->refusal();
             return false;
@@ -654,10 +660,13 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
             const size_t nParts = partsOf(G);
             // The frame holds every graph's memory: a later graph is recorded while an earlier one's may still be in
             // flight.
+            const uint32_t draw = mix(uint32_t(i), 0, o.packSeed, 0x51);
+            L.shares = draw % 4 != 0, L.whole = draw >> 8 & 1;
             Reservation r;
             for (size_t k = 0; k < nParts; ++k) {
-                const Reservation n = d.need(graphOf(G, k));
-                r.scratch += n.scratch, r.stream += n.stream, r.readback += n.readback, r.textures += n.textures;
+                Reservation n = d.need(shaped(L, graphOf(G, k)));
+                if (!L.shares) n.scratch += n.queueScratch, n.textures += n.queueTextures, n.queueScratch = n.queueTextures = 0;
+                r.also(n);
             }
             Admission a = d.admit(d.frameBudget(), r);
             if (!a.frame) {
@@ -675,7 +684,7 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
                         break;
                     }
             for (size_t k = 0; k < nParts; ++k)
-                for (uint32_t sg = 0; sg < graphOf(G, k).segments.size(); ++sg) L.segs.push_back({uint32_t(k), sg});
+                for (uint32_t sg = 0; sg < (L.whole ? 1u : graphOf(G, k).segments.size()); ++sg) L.segs.push_back({uint32_t(k), sg});
             steps = std::max(steps, L.segs.size());
         }
         if (!o.log.empty()) {
@@ -697,10 +706,10 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
                 const GenGraph& G = *units[i].G;
                 const PassGraph& g = graphOf(G, k);
                 const GenPart* part = partPtr(G, k);
-                const SegmentDecl& sd = g.segments[sg];
                 Recording* rec = L.recs[k].get();
                 const GenIndex* index = L.indexRange ? &L.index[k] : nullptr;
-                for (uint32_t l = sd.firstList; l < sd.firstList + sd.listCount; ++l)
+                const uint32_t last = L.whole ? uint32_t(g.segments.size()) - 1 : sg;
+                for (uint32_t l = g.segments[sg].firstList; l < g.segments[last].firstList + g.segments[last].listCount; ++l)
                     jobs.push_back([&, i, rec, part, l, index] {
                         const PassGraph& gg = part ? part->g : units[i].G->g;
                         List* list = rec->list(l);
@@ -708,7 +717,7 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
                             if (!recordOpIn(*units[i].G, part, P, *list, p, index)) return false;
                         return list->end();
                     });
-                refs.push_back({L.recs[k], sg});
+                for (uint32_t x = sg; x <= last; ++x) refs.push_back({L.recs[k], x});
             }
             std::vector<char> ok(jobs.size(), 0);
             if (o.threads) {

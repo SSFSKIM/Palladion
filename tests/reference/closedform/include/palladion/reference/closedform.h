@@ -51,8 +51,9 @@
 //  - Orthographic camera: ortho_height is the full vertical extent; the horizontal extent is
 //    ortho_height times the output's aspect; pixel row 0 is at the top. Overlay frame units
 //    (origin at the centre, +Y up) scale to output pixels by output_width / frame_size.x.
-//  - Entity (FD5): the frontmost contributor at 3D sample position 0 whose alpha there is
-//    non-zero, an overlay before the 3D pass, 0 for none; sample 0 of the standard 4x pattern
+//  - Entity (FD5): the frontmost drawing of the overlay with an alpha above 0 at any of the four 3D
+//    sample positions, and where there is none the frontmost 3D contributor at position 0, 0 for
+//    none (kit::pixel_entity); sample 0 of the standard 4x pattern
 //    lies at (0.375, 0.125) in the pixel. The buffer is taken at the frame's time, the first
 //    shutter step (FD5, FD6).
 //  - A fixture's preset fixes the settings (what is rendered) and leaves `preferences` empty;
@@ -94,6 +95,9 @@ struct Expectation {
   /// Pixels that must show the expectation's code itself, whatever the tolerance (1 per pixel; 0: the
   /// tolerance); empty: none.
   std::vector<std::uint8_t> exact;
+  /// The same for a renderer that takes solids by the area they have of a pixel and not by its samples: other than `linear` only
+  /// where no drawing covers the pixel in part, for what one hides there the samples tell. Empty: not stated.
+  std::vector<Rgb> by_area;
 };
 
 /// What a fixture's build returns: the renderer's inputs and the expectation.

@@ -21,7 +21,7 @@ const S::SolvedInterval* span_of(const S::ScenePackage& pkg, const S::GeneratedC
 
 std::string frames_text(std::int64_t count) {
   return count > 0 ? "the scene's " + std::to_string(count) + " frames (0 to " + std::to_string(count - 1) + ")"
-                   : "the scene's 0 frames";
+                   : "the scene's 0 frames: it plays and waits for no time at all, and `scene.wait(1)` holds it for a second";
 }
 
 }  // namespace

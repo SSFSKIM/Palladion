@@ -9,10 +9,12 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.ir.schema_fb import PathVerb as V
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.acting import Act
 from palladion.rig.face import EXPRESSIONS
 from palladion.rig.form import Form
+from palladion.rig.light import covered
 from palladion.rig.reads import now
 from palladion.rig.turnaround import MOVED
 
@@ -201,7 +203,7 @@ def test_a_figure_poses_it_as_a_face(pld_ir, tmp_path) -> None:  # noqa: F811
 @pytest.mark.parametrize("yaw", [1.57, -1.57, 3.14, 1.1])
 def test_a_view_from_the_side_or_behind_takes_every_expression(yaw) -> None:
     f = view(yaw)
-    for name in EXPRESSIONS:
+    for name in (*EXPRESSIONS, "amazed"):
         f.set(name, turn=.3)
     assert f.get_pose()["left eye", ("drawing", "wide")] == pytest.approx(.7)  # it says nothing of what isn't there, and keeps it
     if yaw > 3:
@@ -225,9 +227,14 @@ def test_a_mouth_opens_as_high_from_every_side_and_opens_the_edge_of_a_profile()
     high = [v["mouth inside"].height for v in h.views]
     assert .7 * high[0] < high[2] < high[1] < high[0]
     front, side = h.views[0], h.views[2]
-    skin, edge = side._skin._clip.get_all_points()[:, :2], side["mouth inside"].get_right()[0]
-    lips = skin[(skin[:, 0] < 1.5) & (skin[:, 0] > 0)]
-    assert front._skin._clip is None and lips[:, 0].max() == pytest.approx(edge, abs=.06) and np.ptp(lips[:, 1]) > .8 * high[2]  # nothing of the skin before them
+    clip, inside = side._skin._clip, side["mouth inside"]
+    edge, middle = inside.get_right()[0], inside.get_center()[1]
+    ring = clip.get_all_points()[:, :2]  # its curves' own polygon, near enough
+    verbs = [V.MoveTo, *[V.LineTo] * (len(ring) - 1), V.Close]
+    shows = lambda x, y: covered([(verbs, ring)], (x - .01, y - .01, x + .01, y + .01), (3, 3)).mean()  # noqa: E731
+    assert front._skin._clip is None
+    assert shows(edge + .05, middle) == 0 and shows(edge - .5, middle) == 1  # nothing of the skin before the open lips
+    assert shows(edge + .1, middle + .7 * high[2]) == shows(edge + .1, middle - high[2]) == 1  # and all of it over them and under
 
 
 @pytest.mark.parametrize("name", ["angry", "afraid", "sad", "laughing"])

@@ -160,3 +160,61 @@ With moved hits a sea to the horizon doesn't crawl without it. Averaged over 100
 ## Not tried
 
 Anisotropic cells (a tube needs few along its length), a smallest cell that counts foreshortening (a far sea has cells 8 pixels wide and a fraction of one tall, so a factor of several may lie there), moved hits for mirror rays, and speeds of points.
+
+## In the engine
+
+2026-12-26, branch `c12/n4-moved-hit`: step 1 of the design, on the grids that surfaces have. **It stays.** The storm is `perf/workloads/sea/scene.py`, `FORM=formula WAVES=24`: 1500 x 1270 samples in full, 750 x 635 half, 375 x 318 a quarter.
+
+**Time,** `palladion-l4`, clocks held at 1200/6251 MHz, warm 12 s, one shutter step, sun, sky and shadows, milliseconds a frame, master preset (a kernel for each formula):
+
+| | 1080p: before | moved | of it hits + tiles | 2160p: before | moved | hits + tiles |
+|---|---:|---:|---:|---:|---:|---:|
+| Storm, full | 13.8 | 16.3 | 2.38 + .16 | 25.7 | 33.4 | 7.4 + .59 |
+| Storm, half | 7.62 | **10.2** | 2.39 + .15 | 18.4 | 27.1 | 8.1 + .58 |
+| Storm, a quarter | 5.69 | **8.17** | 2.37 + .15 | 15.0 | **23.6** | 8.2 + .58 |
+| Two balls, a ring, a pole (coarse) | 3.11 | 3.94 | .54 + .18 | | | |
+| `examples/ripple` | 3.47 | 3.74 | .17 + .08 | | | |
+| `examples/expr_surface` | 1.71 | 1.95 | .17 + .07 | | | |
+| Without a formula: gear; saddle | 2.49; 2.35 | 2.49; 2.35 | 0 | | | |
+
+At 2160p a sea gains only by a quarter of its grid: there are four times the pixels to ask for, and the same triangles to save. One step costs .1 to .7 ms less than two on the storm and leaves half of the grid's error a hundredth higher, a quarter's a fifteenth: two stay. Under the preview's interpreter the three small scenes pay .8 to 1.7 ms. The storm would pay 40 to 80 there, so formulas over 96 of its instructions keep their corners.
+
+**Picture,** 1280 x 720, 8-bit codes, the largest channel of a pixel; the truth has four times the samples a side of the grid and nine pixels for each. Flicker: rms change of the error from one frame to the next, over 8 frames.
+
+| | error before | moved | flicker before | moved |
+|---|---:|---:|---:|---:|
+| Storm, full | 2.95 | 2.27 | 7.0 | 6.6 |
+| Storm, half | 6.35 | **2.39** | 15.7 | **7.2** |
+| Storm, a quarter | 12.1 | 2.77 | 23.7 | 9.1 |
+| Bodies on 1/2, 1, 2 times a coarse grid | 2.42, .865, .383 | 1.37, .560, .326 | | |
+| Ripple; on a sixteenth of its cells | .766; 1.42 | .764; .927 | | |
+| `expr_surface` | .246 | .241 | | |
+
+What is left of the bodies' errors lies on their outlines, which stay the triangles'. Seen worse than before: crests of the coarse storm are stepped by single pixels, where the drawn normals were a mean.
+
+**Didn't settle,** of 635,000 surfaces at 720p, kept as the triangles have them / with the formula's normal at the drawn place: storm full .08% / .27%, half .3% / .7%, a quarter .86% / 2.1%; bodies .26% / .9%; coarse ripple .08% / .15%. They lie along crests and outlines.
+
+**Tried and left out:** rays from the outer of the drawn and the moved point (errors the same to .02 codes on five scenes); the mean of four samples' normals (flicker 6.5, 7.2, 9.0 at 2.6 to 2.9 ms in place of 1.8); the triangle's own spread of normals laid on the formula's (worse). A move of at most a hundredth of the distance left dark ellipses on the coarsest ring.
+
+**Left as it is:** a surface of more than about 10^15 m² or less than 10^-20 m² per unit of u and v (Jupiter in metres by its angles; a molecule in metres) isn't moved and keeps its triangles' look: the normal's length squared is out of the bounds that `surface_place.slang` tests. It costs no picture that was good before. The cure is to divide both slopes by their largest components before the cross product, as the grid's own normals do; it is for the next change of that file.
+
+### Long formulas
+
+2026-12-26. A wind sea of 96 waves took 355 ms a frame for its hits, where 24 waves take 2.4. **It is not the number of operations but how many numbers are held at once.** The graph works out all of x, then y, then z, and what they share (about six numbers a wave, slopes included) is held meanwhile; NVIDIA has 255 registers a thread, and what doesn't fit goes to memory. The evaluation of the grid had the same fault, before the moved hit too.
+
+**The cure:** `expr::lower` puts the operations of each scope in the order that holds the fewest numbers (`cpp/render/expr/src/order.cpp`), for the evaluator's kernels, the hit's, the rows' and the interpreter's tape alike. A sum of waves holds 25 whatever its length. `palladion-l4`, clocks held at 1200/6251 MHz, 1080p, master preset, milliseconds:
+
+| Waves | held before | evaluate, before → after | hits, before → after |
+|---|---:|---:|---:|
+| 24 | 154 | .73 → .45 | 2.4 → 1.65 |
+| 48 | 298 | 1.15 → .83 | 4.2 → 3.2 |
+| 64 | 394 | 1.54 → 1.08 | 6.1 → 5.3 |
+| 80 | 490 | 3.5 → 1.3 | 12.3 → 6.5 |
+| 96 | 586 | 24 → 1.65 | 368 → 10.4 |
+| 128; 192 | | 2.5; 4.9 | 15.0; 22.3 |
+
+The wind sea's frame went from 391 to 20.7 ms, the storm's from 15.4 to 14.4. Pictures are the same bytes on the L4 (these, 19 example scenes, and formulas with jumps, tables, loops, pseudo-random values and a morph). The interpreter has 64 registers and refused 48 waves; it draws them now.
+
+**The limit** (`formula_hits.cpp`): 400 numbers held or 16,384 instructions of the place function, about 190 waves; past it a surface keeps its corners' normals for the whole shot, and pays nothing. **What is left:** a sum by halves over x, y and z that share its terms still holds 93 numbers at 24 waves and 3,039 at 1,000; no script in the repository writes one. Costs now grow with the instructions alone (the hit's kernel has the place function twice), so equal terms as a loop over a table would be the next gain.
+
+**A small sine that is divided.** NVIDIA's own sine is off by about 1e-7 however small its argument, which nothing shows until something divides by it: the slope of sin(r) / r, and so a ripple's normal near its middle, was off by .05 at r = .002 and by up to 12 at .0001. Below 1/32 a sine, tangent or sinh is now its series' first two terms (off by at most 1e-4 there), but only where its value reaches a quotient, power, logarithm or arctangent (`divided_again`, `cpp/render/expr/src/digits.cpp`), in the kernels and the interpreter alike. In every sine it cost 5 to 6 % of a sea of waves, which has no use for it; by this rule the seas keep the same code, and no scene measured is slower. One of the test pictures changes, a ripple with its peak in view: 182 pixels of 1280 × 720, and the dark seam down the peak is gone. The 19 example scenes, the storm, the wind sea and 96 waves are the same bytes.

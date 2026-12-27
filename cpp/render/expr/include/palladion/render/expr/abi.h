@@ -169,6 +169,7 @@ inline constexpr std::uint32_t kJobOutI = 13;
 // a curve, explicit points, and a recording with PrepassOptions::bench.no_seam (benchmarks
 // and tests only, never a render: the reference the seam's tests compare with).
 inline constexpr std::uint32_t kJobOutS = 14;
+inline constexpr std::uint32_t kJobTextureStride = 15;  // textures per step (exprnodes' Record::textures); 0 when collapsed
 inline constexpr std::uint32_t kJobWords = 16;
 inline constexpr std::uint32_t kNoRegion = 0xFFFFFFFFu;
 

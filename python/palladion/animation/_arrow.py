@@ -468,7 +468,7 @@ def check(anim, compiler, made: list[Part]) -> None:
             moved[prop] = frozenset(id(w) for w in others)
             if others:
                 held = compiler.held(node, prop, at=anim)
-                if held is None and prop in ("scale", "rotation"):
+                if held is None and prop in ("scale", "rotation", "skew"):
                     raise NotImplementedError(
                         f"{head}, and the {prop} of its {_name(node)} when it starts, left by {_who(others[-1])}, is "
                         "not a number known when the scene is written, so whether the arrow is then a turn and an "
@@ -479,10 +479,11 @@ def check(anim, compiler, made: list[Part]) -> None:
                 pose[prop] = tuple(float(fold(v)) for v in (tuple(base) if isinstance(base, tuple) else (base,)))
         sx, sy, _ = pose["scale"]
         if abs(sx - sy) > _TOL * max(1.0, abs(sx)) or sx == 0 or \
-                any(abs(x - y) > _TOL for x, y in zip(pose["rotation"], _IDENTITY_ROTATION, strict=True)):
+                any(abs(x - y) > _TOL for x, y in zip(pose["rotation"], _IDENTITY_ROTATION, strict=True)) or \
+                any(abs(v) > _TOL for v in pose["skew"]):
             raise NotImplementedError(
                 f"{head}, and when it starts the node of its {_name(node)} is not a turn about OUT and an even scale "
-                f"in the screen's plane (scale {pose['scale']}, rotation {pose['rotation']}): the arrow is then no "
+                f"in the screen's plane (scale {pose['scale']}, rotation {pose['rotation']}, lean {pose['skew']}): the arrow is then no "
                 "similarity of the one authored. Leave it unstretched before this animation")
         poses.append((part, pose, moved))
     _refuse_apart(head, poses)

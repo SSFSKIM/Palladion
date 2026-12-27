@@ -40,6 +40,8 @@ class GridField {
   std::uint32_t width(std::uint32_t column) const { return columns_[column].width; }
   std::uint32_t rate(std::uint32_t column) const { return columns_[column].rate; }  // kNone for none
   std::uint32_t flow() const { return flow_; }                                      // kNone for none
+  /// Whether a shader makes it as a frame is drawn: no processor knows its numbers, but that they lie in its bounds.
+  bool made(std::uint32_t column) const { return !columns_[column].least.empty(); }
   /// Whether the column is mixed between its samples.
   bool moves(std::uint32_t column) const { return rows_.sampled(column) && columns_[column].kind != schema::ColumnKind::Whole; }
 
@@ -73,6 +75,7 @@ class GridField {
   struct Column {
     schema::ColumnKind kind;
     std::uint32_t width, rate;
+    std::vector<double> least, greatest;  // of a Made one
   };
   std::vector<Column> columns_;
   std::uint32_t flow_;

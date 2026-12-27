@@ -102,7 +102,7 @@ private:
     bool first_ = true;
 };
 
-// The blocks of a picture, or of whole rows as if they were one: each the largest that fits, skipped, merging with a neighbour's zero motion.
+// The blocks of a picture, or of a part as if it were one: each the largest that fits, skipped, merging with a neighbour's zero motion.
 class Picture {
 public:
     Picture(const Sps& s, const Pps& p)
@@ -202,16 +202,15 @@ private:
 }  // namespace
 
 bool SkipSlice::build(const Sps& s, const Pps& p, CtbRegion region, uint32_t orderBits, Failure& fail) {
-    const uint32_t columns = s.ctbColumns(), row = region.first / columns, rows = region.count / columns;
-    if (!region.count || region.first % columns || region.count % columns || row + rows > s.ctbRows())
-        return fail(HevcRefusal::Region, "a skip slice of " + std::to_string(region.count) + " blocks from " +
-                                             std::to_string(region.first) + " of " + std::to_string(s.ctbs()) +
-                                             " is not whole rows of " + std::to_string(columns));
-    if (region.count != s.ctbs() && p.filterAcrossSlices)
-        return fail(HevcRefusal::Region, "a skip slice over part of a picture whose slices are filtered across their "
-                                         "edges");
+    const auto& [left, top, columns, rows] = region;
+    const auto within = [](uint32_t from, uint32_t count, uint32_t all) { return count && from < all && count <= all - from; };
+    if (!within(left, columns, s.ctbColumns()) || !within(top, rows, s.ctbRows()) || (columns != s.ctbColumns() && !p.tiles))
+        return fail(HevcRefusal::Region, "a skip slice of " + std::to_string(columns) + "x" + std::to_string(rows) + " blocks from " +
+                                             std::to_string(left) + "," + std::to_string(top) + " is not whole rows of a picture of " +
+                                             std::to_string(s.ctbColumns()) + "x" + std::to_string(s.ctbRows()) + " or of its tile");
     Sps part = s;
-    part.height = std::min(rows << s.log2Ctb, s.height - (row << s.log2Ctb));
+    part.width = std::min(columns << s.log2Ctb, s.width - (left << s.log2Ctb));
+    part.height = std::min(rows << s.log2Ctb, s.height - (top << s.log2Ctb));
     data_.clear();
     ending_.clear();
     ppsId_ = p.id;
@@ -219,7 +218,7 @@ bool SkipSlice::build(const Sps& s, const Pps& p, CtbRegion region, uint32_t ord
     outputFlag_ = p.outputFlag;
     orderBits_ = orderBits;
     refSets_ = uint32_t(s.refSets.size());
-    address_ = region.first;
+    address_ = top * s.ctbColumns() + left;
     addressBits_ = ceilLog2(s.ctbs());
     dependentSlices_ = p.dependentSlices;
     std::vector<uint32_t> entryPoints;
@@ -249,10 +248,13 @@ bool SkipSlice::build(const Sps& s, const Pps& p, CtbRegion region, uint32_t ord
     ue(3);  // two merge candidates
     ue(0);  // the picture parameter set's quantiser
     if (p.sliceChromaQp) ue(0), ue(0);
+    // Deblocking changes nothing in a picture that repeats another. Over a part of one, the edges to what has changed
+    // around it are filtered, where the stream asks for that.
+    const bool joins = p.filterAcrossSlices && columns * rows != s.ctbs();
     bool deblockOff = p.deblockOff;
     if (p.deblockOverride) {
-        u(2, 3);
-        deblockOff = true;
+        if (joins) u(1, 0);
+        else u(2, 3), deblockOff = true;
     }
     if (p.filterAcrossSlices && !deblockOff) u(1, 1);
     if (p.wavefront) {
@@ -263,6 +265,8 @@ bool SkipSlice::build(const Sps& s, const Pps& p, CtbRegion region, uint32_t ord
             ue(width - 1);
             for (uint32_t bytes : entryPoints) u(width, bytes - 1);
         }
+    } else if (p.tiles) {
+        ue(0);
     }
     if (p.headerExtension) ue(0);
     endingBits_ = bits;

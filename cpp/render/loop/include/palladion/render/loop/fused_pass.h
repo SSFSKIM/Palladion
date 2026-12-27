@@ -14,8 +14,9 @@ namespace palladion::render::loop::fused_pass {
 
 /// The module of `o` that reads a view's opaque raster in the stored view's place (fused_picture.slang, FUSED_RASTER).
 std::shared_ptr<const gpu::ShaderModule> raster_module(FusedOutput o);
-/// How the pass's kernel gets a pixel's backdrop: read, or shaded there (fused_picture.slang, FUSED_SHADED).
-enum class Backdrop : std::uint8_t { Read, Shaded };
+/// How the pass's kernel gets a pixel's backdrop: read; from a stored view, for a linear plane in squares (csSquareBlocks), whose
+/// pipeline fused_output's form has behind those of Read; or shaded there (fused_picture.slang, FUSED_SHADED).
+enum class Backdrop : std::uint8_t { Read, Stored, Shaded };
 /// The pass's pipelines, from `module`. `record` takes them from the form's, at the index where they start.
 std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared_ptr<const gpu::ShaderModule>& module,
                                                 const std::string& id, Backdrop = Backdrop::Read);
@@ -37,11 +38,13 @@ void upload(FusedOutput o, const graph::CpuContext& c, std::uint32_t slot);
 bool fits(FusedOutput o, const graph::FitContext& c);
 /// The counts its cost and its cut name.
 std::vector<graph::Count> counts(FusedOutput o, const void* frame, std::uint32_t width, std::uint32_t height);
-/// Why it cannot write a picture of this extent, or "".
-std::string refusal(FusedOutput o, const graph::SizeContext& c);
-/// `inputs` reads the uses that `pass` was given.
+/// Why it cannot write a picture of this extent, or "". `finishes`: a form with the frame's finish in it, which any other refuses.
+std::string refusal(FusedOutput o, const graph::SizeContext& c, bool finishes = false);
+/// `inputs` reads the uses that `pass` was given. `finish`, of a form that finishes the picture too (finish.cpp): the address of its
+/// Finish, written with the conversion's rows, which has the place of those in the pushed block.
 void record(FusedOutput o, graph::RecordContext& c, std::size_t first_pipeline,
             const std::function<regions::composite_step::Inputs(const graph::RecordContext&, const gpu::PassEncoder&)>& inputs,
-            Backdrop = Backdrop::Read);
+            Backdrop = Backdrop::Read,
+            const std::function<std::uint64_t(graph::RecordContext&, gpu::PassEncoder&, const abi::FusedRows&)>& finish = {});
 
 }  // namespace palladion::render::loop::fused_pass

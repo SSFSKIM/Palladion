@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "corpus.h"
+#include "palladion/scene/compose.h"
 
 namespace palladion::scene::test {
 
@@ -57,5 +58,41 @@ struct World {
     return n;
   }
 };
+
+struct Opened {
+  std::unique_ptr<Built> built;
+  std::shared_ptr<const OpenedScene> scene;
+};
+inline Opened opened(World& w, std::int64_t frames) {
+  w.span.finish(frames);
+  Opened out;
+  out.built = build(w.s);
+  ir::Diagnostics d;
+  if (out.built) out.scene = OpenedScene::open(out.built->file, d);
+  EXPECT_TRUE(out.scene) << messages(d);
+  return out;
+}
+inline std::shared_ptr<const FrameDescription> described(const Opened& o, std::int64_t frame, std::uint32_t steps = 1, bool layers = false) {
+  if (!o.scene) return nullptr;
+  Worker w(o.scene);
+  ir::Diagnostics d;
+  auto out = w.describe(frame, {steps, steps > 1 ? 180u : 360u}, d, layers);
+  EXPECT_TRUE(out) << "frame " << frame << ": " << messages(d);
+  return out;
+}
+inline std::string refusal(const Opened& o, std::int64_t frame, std::uint32_t steps = 1) {
+  if (!o.scene) return "";
+  Worker w(o.scene);
+  ir::Diagnostics d;
+  EXPECT_FALSE(w.describe(frame, {steps}, d)) << frame;
+  return messages(d);
+}
+/// The step's draws as the frame shows them.
+inline std::vector<Draw2> composed(const OverlayStep& s) {
+  std::vector<Draw2> out;
+  for (const Draw2* d : s.draws)
+    if (auto c = composed_draw(*d, s.header)) out.push_back(*std::move(c));
+  return out;
+}
 
 }  // namespace palladion::scene::test

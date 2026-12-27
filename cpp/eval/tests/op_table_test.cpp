@@ -17,7 +17,7 @@ namespace {
 
 TEST(OpTable, EveryOpHasEveryRule) {
   const auto& values = schema::EnumValuesExprOp();
-  ASSERT_EQ(op_table().size(), std::size(values)) << "an ExprOp without a row, or a row without an ExprOp";
+  ASSERT_EQ(std::size_t(std::ranges::count_if(op_table(), [](const OpRow& r) { return !(r.flags & kOfKernel); })), std::size(values)) << "an ExprOp without a row, or a row without an ExprOp";
   for (ExprOp op : values) {
     const OpRow* row = find_op(static_cast<std::uint32_t>(op));
     ASSERT_NE(row, nullptr) << schema::EnumNameExprOp(op);
@@ -32,7 +32,7 @@ TEST(OpTable, EveryOpHasEveryRule) {
     EXPECT_LE(row->arity, 3);
     if (row->flags & kLeaf) EXPECT_EQ(row->arity, 0) << row->name;
   }
-  EXPECT_EQ(find_op(static_cast<std::uint32_t>(std::size(values))), nullptr);
+  EXPECT_EQ(find_op(static_cast<std::uint32_t>(op_table().size())), nullptr);
 }
 
 TEST(OpTable, IdsAreStable) {
@@ -56,7 +56,7 @@ TEST(OpTable, RulesAgreeOnValues) {
   const double specials[] = {0.0, -0.0, 1.0, -1.0, 0.5, 2.0, -2.5, 3.0, 1e300, -1e-300, INFINITY, -INFINITY, NAN, 1.5707963267948966};
   std::uniform_real_distribution<double> wide(-10, 10);
   for (const OpRow& row : op_table()) {
-    if (row.flags & (kLeaf | kLoop | kOfGrid)) continue;  // Field: field_leaf_test's own
+    if (row.flags & (kLeaf | kLoop | kOfGrid | kOfKernel)) continue;  // Field: field_leaf_test's own
     for (int trial = 0; trial < 2000; ++trial) {
       double x[3];
       for (int k = 0; k < 3; ++k) {

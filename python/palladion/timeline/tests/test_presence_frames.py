@@ -369,3 +369,18 @@ def test_a_moving_value_read_as_a_float_in_an_authors_hook_is_refused(where) -> 
     with pytest.raises(DiagnosticError) as e:
         s.to_wire()
     assert e.value.code == "TIME_VARYING_READ"
+
+
+@pytest.mark.parametrize("make", [P.ReplacementTransform, P.TransformFromCopy, P.FadeTransform, P.TransformMatchingShapes])
+@pytest.mark.parametrize("run_time", [.02, 0, .1])
+def test_what_a_change_of_shape_draws_on_the_way_is_gone_when_it_ends(pld_ir, make, run_time) -> None:
+    """One of 0.02 s takes no frame at 10 a second: what it drew on the way stayed over the target."""
+    s = TL.Scene(fps=FPS)
+    a, b = P.Square(key="a"), P.Circle(key="b")
+    s.add(a)
+    s.wait(.2)
+    s.play(make(a, b, run_time=run_time))
+    s.wait(.2)
+    assert pld_ir.build(s).returncode == 0
+    at = lambda f: len(pld_ir.entities(f))  # noqa: E731
+    assert at(1) == 1 and at(2 + bool(run_time == .1)) == (2 if make is P.TransformFromCopy else 1)

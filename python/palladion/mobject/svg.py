@@ -123,34 +123,46 @@ def _raised(verbs, points, widths) -> np.ndarray:
 def cubics(verbs, points) -> tuple[np.ndarray, tuple]:
     """An outline's curves as Manim keeps them, four points each (a line and a quadratic raised to cubics), and where its
     parts begin."""
-    out, breaks, k, first, at = [], [], 0, None, None
-    for v in verbs.tolist():
-        if v == 0:
-            first = at = points[k]
-            k += 1
-            if out:
-                breaks.append(4 * len(out))
-            continue
-        if v == 1:
-            a, b, c = at + (points[k] - at) / 3, at + 2 * (points[k] - at) / 3, points[k]
-            k += 1
-        elif v == 2:
-            q, c = points[k], points[k + 1]
-            a, b = at + 2 * (q - at) / 3, c + 2 * (q - c) / 3
-            k += 2
-        elif v == 3:
-            a, b, c = points[k:k + 3]
-            k += 3
-        elif np.array_equal(at[:2], first[:2]):
-            continue
-        else:
-            a, b, c = at + (first - at) / 3, at + 2 * (first - at) / 3, first
-        out.append((at, a, b, c))
-        at = c
-    flat = np.array(out, float).reshape(-1, points.shape[1])
-    if points.shape[1] == 2:
+    return all_cubics([(verbs, points)])[0]
+
+
+_TAKES = np.array([1, 1, 2, 3, 0])  # points of a move, a line, a quadratic, a cubic and a close
+
+
+def all_cubics(outlines: list) -> list[tuple[np.ndarray, tuple]]:
+    """`cubics` of each, all at once: a picture has thousands of small ones."""
+    if not outlines:
+        return []
+    v = np.concatenate([verbs for verbs, _ in outlines])
+    p = np.concatenate([points for _, points in outlines]).astype(float)
+    ends = np.cumsum([len(verbs) for verbs, _ in outlines])
+    takes = _TAKES[v]
+    k = np.cumsum(takes) - takes  # each verb's first point
+    moves = v == 0
+    first = k[moves][np.cumsum(moves) - 1]  # that of the part it is in
+    after_close = np.concatenate([[False], v[:-1] == 4])
+    start = np.where(after_close, first, k - 1)
+    closes = v == 4
+    drawn = ~moves & ~(closes & (p[start][:, :2] == p[first][:, :2]).all(axis=1))
+    out = np.empty((len(v), 4, p.shape[1]))
+    out[:, 0], out[:, 3] = p[start], p[np.where(closes, first, k + takes - 1)]
+    a, c = out[:, 0], out[:, 3]
+    line, quadratic, cubic = v % 3 == 1, v == 2, v == 3
+    out[line, 1], out[line, 2] = a[line] + (c[line] - a[line]) / 3, a[line] + 2 * (c[line] - a[line]) / 3
+    q = p[k[quadratic]]
+    out[quadratic, 1], out[quadratic, 2] = a[quadratic] + 2 * (q - a[quadratic]) / 3, c[quadratic] + 2 * (q - c[quadratic]) / 3
+    out[cubic, 1], out[cubic, 2] = p[k[cubic]], p[k[cubic] + 1]
+    flat = out[drawn].reshape(-1, p.shape[1])
+    if flat.shape[1] == 2:
         flat = np.column_stack([flat, np.zeros(len(flat))])
-    return flat, tuple(dict.fromkeys(b for b in breaks if b < len(flat)))
+    before = 4 * (np.cumsum(drawn) - drawn)  # points before each verb's
+    made, begin, at = [], 0, 0
+    for end in ends.tolist():
+        to = int(before[end - 1] + 4 * drawn[end - 1]) if end > begin else at
+        breaks = (before[begin:end][moves[begin:end]] - at).tolist()
+        made.append((flat[at:to], tuple(dict.fromkeys(b for b in breaks if 0 < b < to - at))))
+        begin, at = end, to
+    return made
 
 
 class _Build:
@@ -164,6 +176,7 @@ class _Build:
                 self.below.setdefault(n.parent, []).append(i)
         self.stops: dict[int, list[int]] = {}  # definitions' children lie under them too
         self.core: dict[int, object] = {}  # what is drawn, by the node's index
+        self.curves = all_cubics([(o.verbs, o.points) for o in picture.outlines])
         self.soft: list = []  # pictures whose source is to be named once every node is there
 
     def members(self, i: int, layer: Layer) -> None:
@@ -191,7 +204,7 @@ class _Build:
         n = self.p.nodes[i]
         if n.kind == "Path2D":
             outline = self.p.outlines[n.outline]
-            h = SVGShape(self.path(i, n), *cubics(outline.verbs, outline.points))
+            h = SVGShape(self.path(i, n), self.curves[n.outline][0].copy(), self.curves[n.outline][1])
             if outline.widths is not None:
                 h._widths = _raised(outline.verbs, outline.points, outline.widths)
         else:
@@ -247,8 +260,7 @@ class _Build:
             node = SoftPicture(self.core.get(n.source) or Group(), tinted=n.tinted, inverse=n.inverse, mix=mix)
             self.soft.append((node, n.source))
         else:
-            stops = [self.stated(GradientStop(), self.p.nodes[k]) for k in range(n.stops + 1, len(self.p.nodes))
-                     if self.p.nodes[k].kind == "GradientStop" and self.p.nodes[k].parent == n.stops]
+            stops = [self.stated(GradientStop(), self.p.nodes[k]) for k in self.below.get(n.stops, ())]
             node = (RadialGradient if n.kind == "RadialGradient" else LinearGradient)(
                 StopList(*stops), spread=(n.spread or "Pad").lower(), mix=mix, premultiplied=False)
         return self.stated(node, n)
@@ -273,7 +285,13 @@ class SVGMobject(Layer):
                    stroke_color=stroke_color, stroke_width=stroke_width, stroke_opacity=stroke_opacity, strict=strict, page=page,
                    clip=clip, mask=mask, opacity=opacity, blend=blend, key=key, **layer)
 
-    def _read(self, name: str, data: bytes, *, height=None, width=None, color=None, fill_color=None, fill_opacity=None,
+    def _read(self, name: str, data: bytes, **how) -> None:
+        from palladion.client.vector import uncollected
+
+        with uncollected():
+            self._make(name, data, **how)
+
+    def _make(self, name: str, data: bytes, *, height=None, width=None, color=None, fill_color=None, fill_opacity=None,
               stroke_color=None, stroke_width=None, stroke_opacity=None, strict=False, page=False, clip=None, mask=None,
               opacity=None, blend=None, key=None, **layer) -> None:
         from palladion.mobject.typeset import measure_provider
@@ -325,6 +343,8 @@ class SVGMobject(Layer):
             return
         lines = "\n".join(f"  {r}" for r in seen[:12]) + (f"\n  and {len(seen) - 12} more" if len(seen) > 12 else "")
         text = f"{name}: not all of the file is as it is in a browser:\n{lines}"
+        if any(r.code == "SVG_FONT_SUBSTITUTED" for r in seen):
+            text += "\n  (for a text in its own typeface, turn it into outlines in the drawing program and export the file again)"
         if strict:
             raise ValueError(text)
         warnings.warn_explicit(SvgWarning(text), SvgWarning, *call_site())

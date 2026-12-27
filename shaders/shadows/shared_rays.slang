@@ -24,6 +24,7 @@
 // Rules, each of which cost a day in the study. A neighbour belongs by its plane and normal, never by depth. An edge's width
 // is learned by 4 x 4 and not by pixel: one whose own rays all pass knows no width and would stay a bright dot. The first
 // of a pixel's points turns from pixel to pixel, since those in a row visit the lamp's quarters in turn.
+import palladion.gpu.push;
 #include "../tier1/half16.slang"
 #include "trace.slang"
 
@@ -34,6 +35,7 @@ struct Push<Lights, Edges> {
     uint* own;     // the surfaces that ask for themselves: kOwnHead words, then two words a surface, from the front those that
                    // ask what is opaque alone and from the back those that ask what is translucent too
     uint* rest;    // of a pixel's other surfaces, by Surface::index: the light
+    [MayBeNullIn("csOwn")]  // of a second view
     uint* spare;   // of the same: the light between the two passes of the filter, and what `width` is of a first; two words each.
                    // And after those csClear's
     uint4* others;  // Surfaces::rest
@@ -325,7 +327,8 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
                 const CastLamp l = lampAt(f, j, pointFor(f, j, spot, k0));
                 float far = 0.0, hit = 0.0, sent = 0.0, past = 0.0;
 #ifdef MOVES
-                const uint rays = f->rays;  // of two each is of one half of the shutter
+                // Of two rays each is of one half of the shutter; one is enough where all stands still.
+                const uint rays = (f->sheer & 2u) != 0u || f->turning != 0u || spot.mover != 0u || spot.only < kMoments ? f->rays : 1u;
 #else
                 const uint rays = 1u;
 #endif
@@ -818,8 +821,9 @@ void gather<let down : bool>(uint group, uint2 lane) {
             const Reach r = reachOf(width * along[down ? 1 : 0], down ? side.y : side.x);
             const int far = any(r.nine > 0.0) ? 4 : any(r.five > 0.0) ? 2 : 1;
             // The second pass has means of many rays, whose own weights differ too little to matter.
-            // And one that has no weight is taken as this surface: its neighbours' light is as much as its own.
-            const float3 mine = down ? float3(1.0) : weighsAt(p, index, 1.0);
+            // A neighbour without a weight is taken as this surface; and where this one has none, all count alike: a weight is
+            // an amount of light, which goes with the lamp's distance, and says nothing beside a number that is none.
+            const float3 known = down ? float3(0.0) : weighsAt(p, index, 0.0), mine = select(known > 0.0, known, float3(1.0));
             float3 all = 2.0 * mine, sum = lightOf(kept) * all;
             for (int t = -far; t <= far; ++t) {
                 const int2 q = p + way * t;
@@ -827,7 +831,7 @@ void gather<let down : bool>(uint group, uint2 lane) {
                 uint near;
                 float w;
                 if (!matching(m, q, near, w)) continue;
-                const float3 f = w * weightAt(r, abs(t)) * (down ? float3(1.0) : weighsAt(q, near, mine));
+                const float3 f = w * weightAt(r, abs(t)) * (down ? float3(1.0) : select(known > 0.0, weighsAt(q, near, mine), float3(1.0)));
                 sum += lightOf(down ? keptBetween(q, near) : keptLight(q, near)) * f;
                 all += f;
             }

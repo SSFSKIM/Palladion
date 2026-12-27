@@ -109,7 +109,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   f.id = raster_output_id(o, cls);
   f.chain = loop::fused_output(o).chain;
   const std::string view = view_implementation(cls, links);
-  f.chain.insert(f.chain.begin(), ChainLink{"engine.view3d", view, 0, 0, {1}, view + ".opaque"});
+  f.chain.insert(f.chain.begin(), ChainLink{"engine.view3d", view, 0, 0, {1, 2}, view + ".opaque"});
   f.classes = {cls};
   f.without_ids = true;  // the view's ids would draw it again
   const bool shaded = id_step::shades(cls);
@@ -120,8 +120,8 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
     if (linear(o) && loop::chroma_top_left(fused::output_of(o, c.frame)))
       return c.within("chroma at the top left of a view shaded in squares", 1, 0);
     if (!fused::fits(o, c)) return false;
-    if (const auto* s = regions::FrameContext::from(c.frame).description->scene3.get(); s && !s->densities.empty())
-      return c.within("light and mist in the air", 1, 0);
+    if (const auto* s = regions::FrameContext::from(c.frame).description->scene3.get(); s && !(s->densities.empty() && s->lines.empty()))
+      return c.within("light and mist in the air, or lines in space", 1, 0);
     return raster_step::fits(c) && (!c.hard_ceiling_ps || c.within(counts(o, c.frame, c.width, c.height)));
   };
   f.exec.sizes = [o, shaded](const SizeContext& c) {

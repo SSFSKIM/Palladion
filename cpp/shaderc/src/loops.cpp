@@ -284,11 +284,26 @@ class Loops {
     }
     return true;
   }
-  Range loaded(std::uint32_t pointer, std::uint32_t lane, const Range& all) {
-    if (pointers_[pointer].empty() || !within(pointer)) return all;
+  /// Of an instruction with no line of a module, the wrapper made it: where it copies a long array it reads no other's entries.
+  bool wrappers(const Instruction& i) const { return i.file && m_.strings[i.file].ends_with(kWrapper); }
+  /// What the scene is held to, where that is known of a leaf of the pushed block.
+  std::optional<Range> held(std::uint32_t leaf, const Type& e) const {
+    for (const Given::Held& h : g_.held)
+      if (h.leaf == leaf && h.kind == e.kind && (e.kind != Type::Int || h.is_signed == e.is_signed)) return Range{h.low, h.high, false};
+    return std::nullopt;
+  }
+  Range loaded(const Instruction& load, std::uint32_t lane, const Type& e, const Range& all) {
+    const std::uint32_t pointer = m_.operands(load)[0];
+    if (pointers_[pointer].empty() || !(wrappers(load) || within(pointer))) return all;
     std::optional<Range> r;
     for (const Pointer& p : pointers_[pointer]) {
       const std::uint32_t leaf = p.leaf + lane, storage = m_.operands(*maker(p.variable))[0];
+      if (storage == spv::StorageClassPushConstant) {
+        const auto v = held(leaf, e);
+        if (!v) return all;
+        r = r ? join(*r, *v) : *v;
+        continue;
+      }
       if (storage == spv::StorageClassInput) return {0, Given::kMostExtent, false};  // the pixel's number in its region
       if ((storage != spv::StorageClassFunction && storage != spv::StorageClassPrivate) || written_.count(p.variable)) return all;
       bool set = false;
@@ -333,12 +348,11 @@ class Loops {
     const auto in = [&](std::size_t k) { return range(o[k], type_of(o[k]).leaves > 1 ? lane : 0); };
     if (i.op == OpLoad || i.op == OpBitcast || i.op == OpCompositeExtract)
       if (const std::int64_t leaf = pushed(id, lane); leaf >= 0) {
-        for (const Given::Held& h : g_.held)
-          if (h.leaf == leaf && h.kind == e.kind && (e.kind != Type::Int || h.is_signed == e.is_signed)) return {h.low, h.high, false};
+        if (const auto r = held(std::uint32_t(leaf), e)) return *r;
         if (i.op != OpBitcast) return all;
       }
     switch (Op(i.op)) {
-      case OpLoad: return loaded(o[0], lane, all);
+      case OpLoad: return loaded(i, lane, e, all);
       case OpFunctionParameter: {
         const auto [function, at_] = parameters_[id];
         std::optional<Range> r;
@@ -858,6 +872,7 @@ class Loops {
       std::pair<double, double> here;
       for (std::size_t k = blocks_[b].from; k < blocks_[b].end; ++k) {
         const Instruction& i = m_.instructions[k];
+        if (inner && wrappers(i)) continue;  // it has no loop but those that copy an array, and what is shipped has none
         const auto c = i.op == spv::OpFunctionCall ? total(m_.operands(i)[0], within) : cost(i);
         here.first += c.first, here.second += c.second;
       }
@@ -883,12 +898,12 @@ class Loops {
     if (heaviest_ > 0)
       for (std::size_t k = blocks_[at_heaviest_].from; k < blocks_[at_heaviest_].end && place.line == 0; ++k)
         if (const Instruction& i = m_.instructions[k]; authors(i) && cost(i) != std::pair(0.0, 0.0)) place = {m_.strings[i.file], i.line};
-    char s[256];
+    char s[384];
     if (all > Work::kMost) {
       std::snprintf(s, sizeof s, "takes up to %.2g operations at one pixel, with each loop at its limit, and may take %.0g; lower the limits of the loops round this line", all, Work::kMost);
       out_.faults.push_back({place, s});
     } else {
-      std::snprintf(s, sizeof s, "takes up to %.2g operations at one pixel, with each loop at its limit: a frame may take seconds, and a Mac may refuse a wide one. Most are here; limits no higher than the loops need keep it from that", all);
+      std::snprintf(s, sizeof s, "takes up to %.2g operations at one pixel, with each loop at its limit, most of them here. What a frame takes is not known from that: it goes by how far the loops do run, often a small part. A Mac goes by the limits, and refuses a frame too wide for them: limits no higher than the loops need keep it from that", all);
       out_.advice.push_back({place, s});
     }
   }
@@ -913,6 +928,7 @@ class Loops {
   std::map<std::uint32_t, std::vector<std::uint32_t>> returns_;
   std::map<std::uint32_t, Steps> steps_;                     // by counter
   std::map<std::pair<std::uint32_t, bool>, Stay> held_;      // by condition
+  static constexpr std::string_view kWrapper = "pld_wrapper.slang";
   static constexpr int kDeepest = 400;                       // expressions this long are not followed
   int deep_ = 0;
   std::map<std::uint32_t, std::pair<double, double>> totals_;

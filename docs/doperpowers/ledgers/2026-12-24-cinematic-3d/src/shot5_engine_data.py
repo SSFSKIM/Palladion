@@ -146,6 +146,7 @@ def faces(V_):
     t = 4 * np.arange(len(V_))[:, None]; T_ = np.concatenate([t + [0, 1, 2], t + [0, 2, 3]]); bad = np.einsum("ij,ij->i", np.cross(V_[:, 1] - V_[:, 0], V_[:, 2] - V_[:, 0]), V_[:, 0] - cam[:3]) > 0; bad = np.concatenate([bad, bad]); T_[bad] = T_[bad][:, ::-1]; return T_.astype(np.int32)
 SOFT = dict(P=P, N=Nm, k=k, att=att, lot=lot, jt=jt, j2=j2, l2=l2, fine=fine, centre=centre, ang=ang, ln=ln, wd=wd, brush=b_, leaf=leaf, ship=onship, drop=drop, mm=pull / f)
 rp = lambda a_: np.repeat(a_, 4, 0); gx, gy = np.meshgrid((np.arange(1920) + .5) / 1920 - .5, ((np.arange(1080) + .5) - 540) / 1920); w = (cam[9:12] + gx[..., None] / cam[12] * cam[3:6] - gy[..., None] / cam[12] * cam[6:9]).reshape(-1, 3); t, idt, sh = np.empty(len(w), F), np.empty(len(w), np.int32), np.empty((len(w), 2), F); L.hits(len(w), ptr(c_(np.tile(cam[:3], (len(w), 1)))), ptr(c_(w)), ptr(t), ptr(idt), ptr(sh), TH); kmap = np.where(idt >= 0, hk[T[idt, 0]], 0).reshape(1080, 1920)
+SOFT['kmap'] = kmap.astype(np.int8)      # kmap=kmap: whose each pixel of frame 84 is
 for key, l in Lr.items():
     i = np.concatenate([np.full(len(o), i) for i, o in l]); o = np.concatenate([o for _, o in l]); V_, i, o = quads(i, o, centre, ang, ln, wd, bend, np.where(l2 > .5, 1, -1), pull / f, tight | (k == 3)); T_ = faces(V_); an, nn = P[i], Nm[i]; V_ = V_.reshape(-1, 3)
     if key == "ship": inv = lambda p: (p - B84[:, 3]) @ B84[:, :3]; V_, an, nn = inv(V_), inv(an), nn @ B84[:, :3]

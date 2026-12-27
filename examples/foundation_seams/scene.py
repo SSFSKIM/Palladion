@@ -20,9 +20,8 @@ holds until the staircase's cue, and the integral's fade is a window, `run_time=
 that stretches to fill the time before the 3D part's cue.
 
 Reaches past C3's vocabulary, each to the core SDK (`palladion.core`):
-- the camera and the two lights are core `Camera` and `Light` nodes, placed and set
-  (translation, rotation, colour, strength) on the node and added through `Mobject(node)`:
-  the vocabulary has no camera or light yet;
+- the camera and the light from all round are core `Camera` and `Light` nodes, placed and
+  set on the node and added through `Mobject(node)`;
 - the paraboloid is drawn double-sided (`Surface.double_sided`), which `ParametricSurface`
   does not take;
 - the title, the screen label and the stray label are placed by their node's translation,
@@ -41,7 +40,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 
 import palladion  # noqa: E402
-from palladion import (BLUE, GREY_B, GREY_E, OUT, PI, RIGHT, TEAL, WHITE, YELLOW, Axes, Dot, FadeIn, Flex,  # noqa: E402
+from palladion import (BLUE, GREY_B, GREY_E, OUT, PI, RIGHT, TEAL, WHITE, YELLOW, Axes, Dot, FadeIn, Flex, Lamp,  # noqa: E402
                        Grid, InWorld, MathTex, Mobject, ParametricSurface, Parallel, RoundedRectangle, Scene,
                        Sequential, SpringTo, Text)
 from palladion.core import Camera, Light  # noqa: E402
@@ -151,16 +150,15 @@ label.node.translation = (4.45, -3.55, 0.0)
 camera = Camera(key="camera")
 camera.translation = EYE
 camera.rotation = facing(np.subtract(EYE, LOOK))
-sun = Light(kind="directional", key="sun", casts_shadows=False)  # no shadow: the gate compares this scene between GPUs, and only one with rays has shadows
-sun.rotation = facing((-0.35, -0.55, 0.76))  # from above, on the camera's left
-sun.illuminance = 6.0
+# From above, on the camera's left. No shadow: the gate compares this scene between GPUs, and only one with rays has shadows.
+sun = Lamp(direction=(-0.35, -0.55, 0.76), illuminance=6, color=WHITE, casts_shadows=False, key="sun")
 sky = Light(kind="environment", key="sky")
 sky.color = (0.55, 0.65, 0.85)
 sky.illuminance = 0.3
 
 # -- time ----------------------------------------------------------------------------------
 
-scene.add(axes, title, dot, stray, Mobject(camera), Mobject(sun), Mobject(sky))
+scene.add(axes, title, dot, stray, Mobject(camera), sun, Mobject(sky))
 scene.timeline = Parallel(
     narration,
     Sequential(

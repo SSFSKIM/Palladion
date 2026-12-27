@@ -115,6 +115,23 @@ def test_what_was_lit_before_it_joined_a_figure_keeps_its_light() -> None:
     assert as_written(lambda: len(paints(head)), head) == 1
 
 
+def test_a_head_is_lit_as_skin_and_what_it_wears_as_hair() -> None:
+    dot = lambda x, c: P.Circle(.4, color=c, fill_opacity=1).shift(x * P.RIGHT)  # noqa: E731
+    skull, back, hair, hat = P.Circle(1, color="#c98a5a", fill_opacity=1), dot(-1, P.RED), dot(0, P.GREEN), dot(.3, P.BLUE)
+    head = P.Face(skull, **PLACES, round=((0, 0), 2, 2.6)).add(back, behind=True).add(hair, over=1.3, loose=P.Spring(2, .3)).add(hat, over=1.1)
+    worn, lamp = [m for h in (back, hair, hat) for m in h.get_family()], P.Lamp((2, 2))
+    stuffs = lambda: ({m.node.lit.stuff for m in head.get_family() if m.node is not None and "lit" in vars(m.node) and not any(m is w for w in worn)}, {m.node.lit.stuff for m in worn})  # noqa: E731
+    S = light.STUFFS
+    head.set_light(lamp)
+    assert stuffs() == ({S["skin"]}, {S["hair"]})
+    head.set_light(lamp, stuff={P.BLUE: "cloth"})
+    assert stuffs() == ({S["skin"]}, {S["hair"], S["cloth"]}) and hat.node.lit.stuff == S["cloth"]
+    head.set_light(lamp, stuff="fur")
+    assert stuffs() == ({S["fur"]}, {S["fur"]})
+    Rig(joints={"neck": (0, -1), "head": (0, 0)}, chains={"body": "neck head"}).add(head, on="head").set_light(lamp)
+    assert stuffs() == ({S["skin"]}, {S["hair"]})
+
+
 def _middle(node) -> tuple:
     """Where on the shape, as it was drawn, the middle of its form is."""
     (piece,) = next(c for c in node.children if isinstance(c, N.Form)).pieces
@@ -144,6 +161,21 @@ def test_a_net_goes_where_its_drawing_goes() -> None:
             assert np.abs(a - b).max() < off, m
             seen.add(type(m._bent.by()).__name__)
     assert seen == {"Rig", "Face", "Drawings"}
+
+
+def test_a_feature_has_the_form_of_all_the_head_that_it_moves_on() -> None:
+    head = face().set_light(P.Lamp((2, 2)))
+    scene = P.Scene()
+    scene.add(head)
+    scene.play(head.animate.set("laughing"))  # its mouth goes far past the place it had as it was lit
+
+    def sizes() -> list:
+        drawn = {id(h.node) for them in head._pieces.values() for h, *_ in them}
+        forms = {id(m.node) in drawn: m.node.fill_paint.node.form for m in head.get_family() if m.node is not None and isinstance(getattr(m.node.__dict__.get("fill_paint"), "node", None), N.FormPaint)}
+        return forms[True].pieces[0].size, forms[False].pieces[0].size
+
+    features, own = as_written(sizes, scene=scene)
+    assert min(features) > .9 * min(own)
 
 
 def test_a_mark_moved_after_the_light_moves_the_net() -> None:
@@ -186,6 +218,146 @@ def test_gradients_and_pictures_lie_on_what_bends_as_it_was_drawn() -> None:
     assert np.allclose(as_written(lit, scene=s), (box, middle))
 
 
+def _holding(**how) -> Rig:
+    """One in a coat, his head before it, and an arm with its hand before both."""
+    r = Rig(joints={"hips": (0, 0), "chest": (0, 1), "neck": (0, 1.5), "head": (0, 2), "shoulder": (.4, 1.3), "elbow": (.5, .6), "hand": (.55, 0)},
+            chains={"body": "hips chest neck head", "arm": "chest shoulder elbow hand"})
+    r.add(Limb(width=(.9, .8, .5), color=P.RED, key="coat"), on="body").add(P.Dot(radius=.02, key="button"), on="hips").add(P.Circle(.5, key="head", fill_opacity=1).move_to((0, 2, 0)), on="head")
+    r.add(Limb(width=(.26, .2), color=P.BLUE, key="sleeve"), on="arm").add(P.Dot(radius=.13, key="palm").move_to(r["hand"]), on="hand")
+    return r.set_light(P.Lamp((3, 3)), P.Lamp(direction=(-1, .5, .3)), **how)
+
+
+def _shaded(*figures) -> list[dict]:
+    """Of the first and its copies what is shaded by what, by the first's keys."""
+    keys = [m.node and m.node.key for m in figures[0].get_family()]
+
+    def look() -> list[dict]:
+        every = [{id(m.node): (key, m.node) for key, m in zip(keys, h.get_family(), strict=True) if key} for h in figures]
+        lit = [[(key, n.fill_paint.node) for key, n in of.values() if isinstance(getattr(getattr(n, "fill_paint", None), "node", None), N.FormPaint)] for of in every]
+        return [{key: {of[id(c.node)][0] for c in paint.casters} for key, paint in them} for of, them in zip(every, lit)]
+
+    return as_written(look, *figures)
+
+
+def test_each_part_of_a_figure_takes_the_lamp_from_those_behind_it() -> None:
+    all_ = {"coat": {"head", "sleeve", "palm"}, "button": {"head", "sleeve", "palm"}, "head": {"sleeve", "palm"}, "sleeve": {"palm"}, "palm": set()}
+    r = _holding()
+    assert _shaded(r, r.copy().shift(P.RIGHT)) == [all_, all_]
+    assert _shaded(_holding(shadow=0)) == [dict.fromkeys(all_, set())]
+    said = _holding(casts=[])
+    assert _shaded(said) == [dict.fromkeys(all_, set())]
+    said.set_light(P.Lamp((3, 3)), casts=[said["arm"], *said["body"]])
+    assert _shaded(said) == [{k: {"sleeve"} - {k} for k in ("coat", "button", "head", "sleeve")} | {"palm": set()}]
+    with pytest.raises(ValueError, match="has no shapes"):
+        said.set_light(P.Lamp((3, 3)), casts=said["hand"])  # a place
+
+
+def _reaching(kind: str) -> tuple:
+    """Two arms drawn apart, and the pose in which one comes to lie on the other: bent along their chains, or by marks."""
+    if kind == "marks":
+        marks = {"left": lambda x: (x - .7, 0), "right": lambda x: (x + .7, 0), "top": lambda x: (x, .3)}
+        bars = [P.Drawings({"one": P.Rectangle(width=1.4, height=.3, fill_opacity=1, key=k).shift((x, 0, 0))}, marks={"one": {n: at(x) for n, at in marks.items()}})
+                for k, x in (("left arm", -4), ("right arm", 4))]
+        return P.VGroup(*bars), lambda much: [b[n].shift((-k * 4 * much, 0, 0)) for b, k in zip(bars, (-1, 1)) for n in marks]
+    r = Rig(joints={"hips": (0, 0), "chest": (0, 1.2), "neck": (0, 1.5), "head": (0, 1.9), "shoulder": (.45, 1.2), "elbow": (1.1, 1.2), "hand": (1.8, 1.2)},
+            chains={"body": "hips chest neck head", "arm": "chest shoulder elbow hand"}, sides=("arm",))
+    for side in ("left", "right"):
+        r.add(Limb(width=.18, key=f"{side} arm"), on=f"{side} arm")
+    return r, lambda much: r.set_pose({"left shoulder": -3.0 * much, "right shoulder": 2.6 * much})
+
+
+@pytest.mark.parametrize("kind", ["chains", "marks"])
+def test_limbs_that_were_drawn_apart_shade_one_another_when_they_meet(kind) -> None:
+    lamp = P.Lamp((3, 3))
+    for order in ("light, pose", "pose, light", "light, act"):
+        r, pose = _reaching(kind)
+        s = P.Scene(fps=10)
+        s.add(r)
+        for step in order.split(", "):
+            if step == "light":
+                r.set_light(lamp)
+            elif step == "pose":
+                pose(1)
+            elif kind == "chains":
+                s.play(P.Act(r, {.5: {"left shoulder": -3.0, "right shoulder": 2.6}}))
+            else:
+                s.play(*(b.animate.shift(k * 4 * P.RIGHT) for b, k in zip(r, (1, -1))))
+        parts = {m.node.key: m.node for m in r.get_family() if m.node is not None and m.node.key}
+
+        def look() -> dict:
+            return {k: {c.node.key for c in n.fill_paint.node.casters} for k, n in parts.items() if k.endswith("arm")}
+
+        got = as_written(look, scene=s)
+        assert sorted(map(len, got.values())) == [0, 1], (order, got)
+
+
+def test_a_figure_shades_itself_alike_whenever_it_was_lit_and_scaled() -> None:
+    lamp = P.Lamp((3, 3))
+
+    def shaded(*steps) -> tuple:
+        """What throws a shadow on the coat, how far that reaches and how thick the sleeve's capsules are, in the coat's own lengths."""
+        r = Rig(joints={"hips": (0, 0), "chest": (0, 1), "neck": (0, 1.5), "head": (0, 2), "shoulder": (.4, 1.3), "elbow": (.5, .6), "hand": (.55, 0)},
+                chains={"body": "hips chest neck head", "arm": "chest shoulder elbow hand"})
+        coat, sleeve = Limb(width=(.9, .8, .5), color=P.RED, key="coat"), Limb(width=(.26, .2), color=P.BLUE, key="sleeve")
+        r.add(coat, on="body").add(sleeve, on="arm")
+        does = {"scale": lambda: r.scale(4), "less": lambda: r.scale(.25), "sleeve": lambda: sleeve.set_light(lamp), "all": lambda: r.set_light(lamp, casts=[sleeve]),
+                "coat": lambda: coat.set_light(lamp, casts=[sleeve])}
+        for step in steps:
+            does[step]()
+
+        def look() -> tuple:
+            paint = coat.node.fill_paint.node
+            return [c.node.key for c in paint.casters], *paint.shadow, *now([v for c in paint.casters for v in c.form.components], "a mark")
+
+        names, *numbers = as_written(look, r)
+        assert names == ["sleeve"]
+        return numbers
+
+    plain = shaded("sleeve", "coat")
+    for steps in (("sleeve", "scale", "coat"), ("scale", "sleeve", "coat"), ("sleeve", "coat", "scale"), ("sleeve", "less", "coat"), ("scale", "sleeve", "less", "coat"),
+                  ("all",), ("all", "scale"), ("scale", "all"), ("sleeve", "scale", "all"), ("all", "scale", "sleeve", "coat")):
+        assert np.allclose(shaded(*steps), plain, rtol=2e-2, atol=1e-3), steps
+
+
+def test_what_throws_a_shadow_lies_on_the_form_of_what_is_seen() -> None:
+    r = _holding()
+    coat = next(m for m in r.get_family() if m.node is not None and m.node.key == "coat")
+
+    def heights() -> list[float]:
+        """How high the coat's form is in its middle, and its ground."""
+        out = []
+        for form in (coat.node.fill_paint.node.form, coat.node.fill_paint.node.ground):
+            (q,), (rows, columns) = form.pieces, form.pieces[0].heights.shape
+            (a, _, _, d, x, y), (w, h) = q.place, q.size
+            out.append(q.low + (q.high - q.low) * q.heights[int((1 - (.8 - y) / (d * h)) * rows), int(-x / (a * w) * columns)] / 65535)
+        return out
+
+    form, ground = as_written(heights, r)
+    assert ground == pytest.approx(form, rel=.03) and ground > .3
+
+
+def test_what_throws_a_shadow_bends_with_the_limb_and_lies_on_what_it_is_moved_before() -> None:
+    r = _holding()
+    sleeve = next(m for m in r.get_family() if m.node is not None and m.node.key == "sleeve")
+    on = lying(sleeve)
+
+    def marks() -> np.ndarray:
+        casters = {c.node.key: c for m in r.get_family() if m.node is not None and m.node.key == "coat" for c in m.node.fill_paint.node.casters}
+        assert all(c.lies for c in casters.values())
+        return now([v for v in casters["sleeve"].form.components], "a mark").reshape(-1, 4)
+
+    s = P.Scene(fps=10)
+    s.add(r)
+    was = as_written(marks, scene=s)
+    points = was[:, :2] @ on.M.T + on.t
+    assert 2 < len(was) < 13 and (was[:, 2] >= .2 * was[:, 3]).all() and (was[:, 3] < .16).all() and np.ptp(points[:, 1]) > .8
+    r.set_pose({"shoulder": 1.1, "elbow": 1.4})
+    there = on.by._posed(sleeve._bent.how, points, sleeve)
+    got = as_written(marks, scene=s)
+    assert np.allclose(got[:, :2] @ on.M.T + on.t, there, atol=2e-3) and np.abs(there - points).max() > .5
+    assert np.allclose(got[:, 2:], was[:, 2:])
+
+
 def evaluated(scene, k: int, pld_ir, tmp, **at) -> dict:  # noqa: F811
     """Frame `k` of a scene, or of its wire of one frame, as the engine evaluates it."""
     (tmp / "k.wire").write_bytes(scene.to_wire(**at))
@@ -215,6 +387,11 @@ def _figure():
     return [g], lambda s: s.play(g.animate.set_pose({"left elbow": 1.2}))
 
 
+def _shades():
+    r = _holding()
+    return [r], lambda s: s.play(r.animate.set_pose({"shoulder": 1.2, "elbow": 1.4}), r.light.shadow.animate.set_value(.4))
+
+
 def _copy():
     a = P.VGroup(P.Circle(1, fill_opacity=1), P.Square(.5, fill_opacity=1)).set_light(P.Lamp((2, 3)))
     return [a], lambda s: (s.play(P.FadeIn(a.copy().shift(2 * P.RIGHT))), s.play(a.animate.scale(3)))
@@ -226,7 +403,7 @@ def _grows():
     return [a], lambda s: s.play(v.animate.set_value(2))
 
 
-@pytest.mark.parametrize("made", [_figure, _copy, _grows])
+@pytest.mark.parametrize("made", [_figure, _shades, _copy, _grows])
 def test_one_frame_of_what_is_lit_is_drawn_as_in_the_film(made, pld_ir, tmp_path) -> None:  # noqa: F811
     things, play = made()
     s = P.Scene(fps=10)
@@ -319,3 +496,15 @@ def test_what_grows_on_a_figure_is_lit_as_what_it_grows_to() -> None:
     s.add(arm)
     s.play(v.animate.set_value(1), P.Act(arm, {1: {"b": 40 * D}}))
     assert as_written(lambda: len(paints(arm)), scene=s) == 2
+
+
+def test_a_hand_of_several_drawings_lies_where_its_joint_was_drawn_and_only_the_one_that_is_seen_throws_a_shadow() -> None:
+    r = Rig(joints={"hips": (0, 0), "chest": (0, 1), "shoulder": (.4, 1), "hand": (.4, .2)}, chains={"body": "hips chest", "arm": "chest shoulder hand"})
+    r.add(Limb(width=(.9, .8), color=P.RED, key="coat"), on="body")
+    hands = {n: P.Circle(size, key=n, fill_opacity=1).move_to((.4, .2, 0)) for n, size in (("open", .2), ("fist", .15))}
+    r.add(P.Drawings({"open": P.VGroup(hands["open"], P.Dot((.4, .3, 0), radius=.03)), "fist": hands["fist"]}), on="hand", name="hand drawing")
+    r.set_pose({"shoulder": 1.0})
+    on = {n: lying(h) for n, h in hands.items()}
+    assert all(o.by is r and np.allclose(o.points.mean(0), (.4, .2), atol=.02) for o in on.values())
+    assert on["open"].turns[0][0] == on["fist"].turns[0][0] and on["open"].turns != on["fist"].turns
+    assert _shaded(r.set_light(P.Lamp((3, 3)))) == [{"coat": {"open", "fist"}, "open": set(), "fist": set()}]

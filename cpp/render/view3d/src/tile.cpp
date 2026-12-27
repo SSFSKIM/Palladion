@@ -20,6 +20,7 @@
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "images_step.h"
+#include "light_step.h"
 #include "tile_step.h"
 
 namespace palladion::render::view3d::tile_step {
@@ -105,9 +106,11 @@ Fragment plan(const NodeShape& view, ViewStorage storage) {
     layers.uses.push_back({.slot = SlotRef::output(Port::Ids), .access = Write, .stages = tile, .accumulate = true});
   }
   parts::use_surfaces(layers, view, v | fr);
+  layers.uses.push_back(light_step::raised(tile));
   layers.tile_width = kTileWidth, layers.tile_height = kTileHeight;
   layers.cost = parts::raster_cost(true, "triangles");
-  f.passes = {{"initialize pools", gpu::PassKind::Copy, 0, Axis::None, {own(Initial, Read, copy), own(Counters, Write, copy)}, {}, {}},
+  f.passes = {light_step::clear(),
+              {"initialize pools", gpu::PassKind::Copy, 0, Axis::None, {own(Initial, Read, copy), own(Counters, Write, copy)}, {}, {}},
               std::move(layers),
               {"report", gpu::PassKind::Copy, 0, Axis::None, {own(Counters, Read, copy), own(Slot::Readback, Write, copy)}, {}, {}}};
   f.judged = {{"view pools", {Slot::Readback}}};
@@ -142,9 +145,9 @@ Sizes sizes(const SizeContext& c) {
     if (s.error.empty() && (!pixels || c.width > 65535 || c.height > 65535 || !parts::addressable(nodes, 1) || !parts::addressable(edges, 16)))
       s.error = "view exceeds guarded pool addressing";
     if (!s.error.empty()) return s;
-    s.slots = {sizeof(StepUniforms), parts::whole_records(f), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
+    s.slots = {sizeof(StepUniforms), parts::whole_records(f, c.nodes.front()->params[2].u), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
                v.words.size() * sizeof(U), (v.list->entities.size() + v.entities.size()) * sizeof(U), kReport, kReport, kReport,
-               raster_step::addresses_bytes(f), 0, 0, 0, nodes * kNodeWords * sizeof(U)};
+               raster_step::addresses_bytes(f, c.nodes.front()->params[2].u), 0, 0, 0, nodes * kNodeWords * sizeof(U)};
     s.bands = bands;
     s.counts = {{"pixels", pixels, c.width}, {"triangles", mesh_triangles(f) + 2 * v.glyphs.size(), std::nullopt}};
     if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edges * 64) > c.slot_bytes_limit)
@@ -162,7 +165,7 @@ void upload(const CpuContext& c) {
   const auto& f = parts::frame(c.frame);
   const auto& v = f.view3d;
   const U k = c.nodes.front()->params[2].u;
-  raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws]);
+  raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws], c.handles);
   const U light = parts::light_of(*c.nodes.front());
   if (light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
   parts::put_whole(f, k, light, c.width, c.stream[Step], c.stream[Draws]);
@@ -179,7 +182,7 @@ void upload(const CpuContext& c) {
     for (Stripe& s : band.stripes) s.nodes.capacity = U(split.stripe);
     band.shared.nodes.capacity = U(split.shared);
   }
-  report.samples.capacity = edge_words(c.sizes);
+  report.samples = light_step::pool(c.width, c.height, c.sizes.output_bytes[0][3]);
   put(Initial, std::as_bytes(std::span(&report, 1)).first(kReport));
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
@@ -221,7 +224,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 }
 
 void record(RecordContext& c) {
-  if (c.template_index != 1) {
+  if (c.template_index == 0) return light_step::record_clear(c, c.width, c.height);
+  if (c.template_index != 2) {
     c.list.copy(c.pass, 0, 0, kReport);
     return;
   }

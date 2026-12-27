@@ -14,6 +14,9 @@ from . import shapes
 _CORNER = math.radians(30)  # points whose line turns by more have a corner there, by less a bend
 _STEP = math.radians(15)  # of the rings that go round a corner
 _BEND = math.radians(15)  # of a piece that is drawn on
+_STRAY = 0.5 / shapes.PIXELS_PER_UNIT  # that such a piece's line may lie beside a straight one, of a curve up to _WIDE wide;
+_WIDE = 16  # units, about a frame's width; one larger than that is drawn small, and may stray by as much more
+_PIECES = 600  # of one curve at most: of more, each is there for a fraction of a frame, and nobody sees how it bends
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -192,7 +195,9 @@ def tube(points: np.ndarray, radius: float, sides: int, closed: bool = False) ->
 
 
 class Stretch(NamedTuple):
-    """A piece of a tube, nearly straight, that starts at the origin and runs along its own z: drawn on by its size in z."""
+    """A piece of a tube, nearly straight, that starts at the origin and runs along its own z: drawn on by its size in z. How
+    far its line lies beside that axis stays the same however short it is, so a piece that is no straight line would stand off
+    the curve in a hook while it is drawn, and sweep a flap over the picture under a shutter."""
 
     first: float  # which point it starts at, and which it ends at
     last: float
@@ -201,28 +206,57 @@ class Stretch(NamedTuple):
     shape: shapes.Shape
 
 
+def _cuts(at: np.ndarray, middles: np.ndarray, directions: np.ndarray, loose: float) -> list:
+    """The rings that `stretches`' pieces end at, the first ring before them: each piece as long as it may be. `loose`: how
+    many times as much as they ought to they may turn and stray; past 1 they go round corners too."""
+    last, size = len(at) - 1, float(np.ptp(middles, 0).max())
+    stray, bend = loose * _STRAY * max(1.0, size / _WIDE), math.cos(min(loose * _BEND, math.pi))
+    points = np.nonzero(np.diff(at))[0] + 1  # the first ring at each point but the first
+    corners = np.nonzero(np.diff(at) == 0)[0] if loose == 1 else np.zeros(0, int)  # and those with another at their point
+
+    def fits(a, b, way):
+        on, chord = middles[a:b + 1] - middles[a], middles[b] - middles[a]
+        long = float(np.linalg.norm(chord))
+        if long <= 1e-9 * size:
+            return False
+        chord = chord / long
+        return bool((directions[way:b + 1] @ directions[way] >= bend).all()
+                    and np.linalg.norm(on - (on @ chord)[:, None] * chord, axis=1).max() <= stray)
+
+    cuts = [0]
+    while at[cuts[-1]] < at[-1]:
+        a = cuts[-1]
+        first = int(np.searchsorted(points, a, "right"))
+        end = corners[np.searchsorted(corners, points[first])] if len(corners) and corners[-1] >= points[first] else last
+        most = int(np.searchsorted(points, end, "right")) - 1
+        good, step = first, 1  # by leaps, then by halves
+        while good + step <= most and fits(a, points[good + step], points[first]):
+            good, step = good + step, 2 * step
+        while step := step // 2:
+            if good + step <= most and fits(a, points[good + step], points[first]):
+                good += step
+        cuts.append(int(points[good]))
+    return cuts
+
+
 def stretches(points: np.ndarray, radius: float, sides: int, closed: bool = False) -> tuple:
-    """`tube` in pieces that turn by at most `_BEND` each, every one with a round end; the round start before them; and the
-    rest of the tube after that start, as one."""
+    """`tube` in pieces that turn by at most `_BEND` each and stray at most `_STRAY` from a straight line, every one with a
+    round end, or in `_PIECES` coarser ones; the round start before them; and the rest of the tube after that start, as one."""
     at, middles, directions, out = _rings(points, sides, closed)
     lid = _lid(out[0], directions[0], -1.0)[::-1]
     start = shapes.Shape(*_skin(np.repeat(middles[:1], len(lid) + 1, 0), np.concatenate([lid, out[:1]]), radius))
     lid = _lid(out[-1], directions[-1], 1.0)
     about = np.concatenate([_about(points, at, directions, out, radius, closed), radius * lid])
     rest = shapes.Shape(*_skin(np.concatenate([middles, np.repeat(middles[-1:], len(lid), 0)]), np.concatenate([out, lid]), radius, about))
-    found, a = [], 0
-    while at[a] < at[-1]:
-        b = a + 1
-        while at[b] == at[a]:
-            b += 1
-        way = directions[b]
-        while b < len(at) - 1 and at[b + 1] != at[b] and directions[b + 1] @ way > math.cos(_BEND):
-            b += 1
+    loose = 1.0
+    while len(cuts := _cuts(at, middles, directions, loose)) > _PIECES + 1:
+        loose *= 1.5
+    found = []
+    for a, b in zip(cuts, cuts[1:]):
         chord = middles[b] - middles[a]
         q = quaternion_matrix(direction_turn(chord, float(np.linalg.norm(chord))))
         lid = _lid(out[b], directions[b], 1.0)
         p, t, n = _skin(np.concatenate([middles[a:b + 1], np.repeat(middles[b:b + 1], len(lid), 0)]) - middles[a],
                         np.concatenate([out[a:b + 1], lid]), radius)
         found.append(Stretch(float(at[a]), float(at[b]), middles[a], q, shapes.Shape(p @ q, t, n @ q)))
-        a = b
     return start, rest, found

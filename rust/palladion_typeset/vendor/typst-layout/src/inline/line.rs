@@ -177,6 +177,9 @@ pub fn line<'a>(
         items.push(Item::Text(hyphen), LogicalIndex::END_HYPHEN);
     }
 
+    // Palladion: a line ends with its last letter, not with the space that sets letters apart.
+    trim_tracking(&mut items);
+
     // Ensure that there is no weak spacing at the start and end of the line.
     trim_weak_spacing(&mut items);
 
@@ -224,6 +227,30 @@ fn collect_items<'a>(
         && let Some((idx, fallback)) = fallback
     {
         items.push(fallback, idx);
+    }
+}
+
+/// Palladion: takes the tracking from the line's last letter, on its right, and from the spaces after it.
+fn trim_tracking(items: &mut Items) {
+    for (_, item) in items.iter_mut().rev().filter(|(_, item)| !item.is_tag()) {
+        let Some(shaped) = item.text() else { return };
+        let letter = shaped.glyphs.iter().rposition(|glyph| !glyph.is_space());
+        let tracking = Em::from_abs(
+            shaped.styles.resolve(TextElem::tracking),
+            shaped.styles.resolve(TextElem::size),
+        );
+        if !tracking.is_zero() {
+            let glyphs = item.text_mut().unwrap().glyphs.to_mut();
+            for i in letter.unwrap_or(0)..glyphs.len() {
+                let last = glyphs.get(i + 1).is_none_or(|next| next.range.start != glyphs[i].range.start);
+                if last && !is_joined(glyphs[i].c) {
+                    glyphs[i].x_advance -= tracking;
+                }
+            }
+        }
+        if letter.is_some() {
+            return;
+        }
     }
 }
 

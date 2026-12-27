@@ -79,7 +79,7 @@ class GpuTimes {
   }
   void clear() {
     std::lock_guard l(m_);
-    waiting_.clear(), spans_.clear(), frames_.clear();
+    waiting_.clear(), spans_.clear(), frames_.clear(), again_ = 0;
   }
   // Once the job has settled. Time covered by any interval, and between one frame's last and the next one's first:
   // negative where they overlap.
@@ -105,6 +105,8 @@ class GpuTimes {
     gap_ = gaps[gaps.size() / 2], longGap_ = gaps[gaps.size() * 9 / 10];
   }
   std::uint64_t busy() const { return busy_; }
+  // Submissions whose work was made again because it did not fit.
+  std::uint32_t again() const { return again_; }
   // After finish(): of the time from one frame's first submission to a later one's end, what no submission ran in, and the
   // longest stretch of it.
   std::pair<std::uint64_t, std::uint64_t> idle(std::uint32_t from, std::uint32_t to) const {
@@ -125,14 +127,29 @@ class GpuTimes {
   void read(std::size_t keep) {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       const auto [serial, pos] = waiting_.front();
+      const auto c = ended(serial);
+      // Work that did not fit in the room it was given: the engine makes the frame again with more. The device tells no time
+      // of it, so it is counted, and in none of the figures.
+      if (c.outcome == gpu::Outcome::Failed && c.incidents.empty()) {
+        ++again_;
+        continue;
+      }
       // Missing (including expired) brackets invalidate a profile rather than counting as zero.
-      const auto c = device_.wait(serial);
-      if (c.outcome != gpu::Outcome::Completed || !c.gpuStartNs || c.gpuEndNs <= c.gpuStartNs)
-        throw std::runtime_error("missing submission GPU interval");
+      if (c.outcome != gpu::Outcome::Completed) throw std::runtime_error("a submission failed: " + c.what);
+      if (!c.gpuStartNs || c.gpuEndNs <= c.gpuStartNs) throw std::runtime_error("missing submission GPU interval");
       spans_.emplace_back(c.gpuStartNs, c.gpuEndNs);
       if (pos == UINT32_MAX) continue;  // uploads alone
       const auto [frame, made] = frames_.try_emplace(pos, spans_.back());
       if (!made) frame->second = {std::min(frame->second.first, c.gpuStartNs), std::max(frame->second.second, c.gpuEndNs)};
+    }
+  }
+  gpu::Completion ended(gpu::Serial serial) {
+    try {
+      return device_.wait(serial);
+    } catch (const gpu::SubmissionFailed&) {  // it has ended, so what it left is told at once
+      gpu::Completion c;
+      device_.onComplete(serial, [&c](const gpu::Completion& x) { c = x; });
+      return c;
     }
   }
   gpu::Device& device_;
@@ -141,6 +158,7 @@ class GpuTimes {
   std::vector<std::pair<std::uint64_t, std::uint64_t>> spans_;
   std::map<std::uint32_t, std::pair<std::uint64_t, std::uint64_t>> frames_;
   std::uint64_t busy_ = 0, frame_ = 0;  // frame_: the median from a frame's first start to its last end
+  std::uint32_t again_ = 0;
   std::int64_t gap_ = 0, longGap_ = 0;
 };
 
@@ -249,12 +267,20 @@ class PassTimes {
   void read(std::size_t keep) {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       auto& w = waiting_.front();
-      device_.wait(w.serial);
+      // One whose pools were too small is rejected and drawn again, while a scene is new: that frame's passes are counted then.
+      try {
+        device_.wait(w.serial);
+      } catch (const gpu::SubmissionFailed&) {
+        failed_ = true;
+        continue;
+      }
       for (const auto& b : w.brackets) {
         const auto from = w.recording->timestamp(b.open), to = w.recording->timestamp(b.close);
-        if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet || *to < *from)
+        if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet || *to < *from) {
+          if (failed_) continue;  // of a frame that was drawn again
           throw std::runtime_error("position " + std::to_string(w.pos) + ", " + b.name + ": a node's timestamps are missing, or its "
                                    "closing one is before its opening one");
+        }
         auto& spent = spent_[b.name][w.pos];
         spent.ns += *to - *from, spent.estimate_ps += b.estimate_ps;
       }
@@ -265,6 +291,7 @@ class PassTimes {
   const std::size_t waits_;
   std::mutex m_;
   std::map<std::pair<loop::JobId, std::uint32_t>, std::vector<std::vector<Bracket>>> made_;  // by unit
+  bool failed_ = false;  // a submission has
   std::deque<Waiting> waiting_;
   std::map<std::string, std::map<std::uint32_t, Spent>> spent_;
 };

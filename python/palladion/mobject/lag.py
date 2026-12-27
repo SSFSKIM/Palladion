@@ -38,10 +38,10 @@ def lag_units(subject) -> list:
 
 
 def lag_index(units: list) -> dict:
-    """`id(handle)` to its place among `units`, a typeset object's letters at its own."""
+    """`id(handle)` to its place among `units`, a typeset object's letters and what a group holds at its own."""
     out = {}
     for i, u in enumerate(units):
-        for m in u.get_family() if is_typeset(u) else (u,):
+        for m in u.get_family() if is_typeset(u) or u.node is None else (u,):
             out.setdefault(id(m), i)
     return out
 

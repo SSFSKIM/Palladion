@@ -8,6 +8,7 @@
 
 #include "glass_step.h"
 #include "id_step.h"
+#include "light_step.h"
 #include "images_step.h"
 #include "lit_step.h"
 #include "palladion/graph/forms.h"
@@ -30,8 +31,8 @@ constexpr U kSolid = lit_step::FrontAround + 1;  // the port after lit_step's
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 constexpr U kGlass = id_step::kSlots, kLayer = kGlass + glass_step::kSlots, kSlots = kLayer + 1;
 constexpr glass_step::Own kOwn{kGlass, 0, 1, id_step::kIds, raster_step::kDepth, raster_step::kMeshes, id_step::kAddresses};
-enum Pass : U { Addresses, ClearHeads, InitPools, ClearTiles, ClearLayer, Build, Route, Arguments, Layer, Resolve, Report, kPasses };
-constexpr const char* kNames[] = {"addresses", "clear.heads", "pools", "clear.tiles", "clear", "build", "route", "arguments", "layer", "lists", "report"};
+enum Pass : U { Addresses, ClearHeads, InitPools, ClearTiles, ClearLight, ClearLayer, Build, Route, Arguments, Layer, Resolve, Report, kPasses };
+constexpr const char* kNames[] = {"addresses", "clear.heads", "pools", "clear.tiles", "clear.light", "clear", "build", "route", "arguments", "layer", "lists", "report"};
 enum Pipeline : U { CsAddresses, CsRoute, CsRefs, GlassStep };
 
 // resolve.slang's GlassLayer.
@@ -75,6 +76,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       case ClearHeads: return glass_step::clear(kOwn);
       case InitPools: return glass_step::initialize(kOwn);
       case ClearTiles: return {"", gpu::PassKind::Fill, 0, Axis::None, {{out(GlassTiles), Write, copy}}, {}, {}};
+      case ClearLight: return light_step::clear(GlassStore);
       case ClearLayer: {
         PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None, {}, {}, {}};
         for (U k : {GlassLight, GlassDisplay, GlassNear}) p.uses.push_back({out(k), Write, gpu::kStageColorTarget});
@@ -97,6 +99,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
         PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None, {own(kLayer, Write, cs)}, {}, {}};
         p.cost = Cost{fixed, {}, {}};
         kept(p, Write);
+        p.uses.back() = light_step::raised(cs, GlassStore);
         return p;
       }
       case Resolve: {
@@ -124,8 +127,18 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
 
 const FrameData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
 Address edge_records(const SizeContext& c) {
-  const Address pixels = Address(c.width) * c.height;
-  return std::min(pixels, c.learned[1].value_or(first_edges(pixels)));
+  const Address pixels = Address(c.width) * c.height, tiles = light_records(c.width, c.height);
+  return std::clamp(c.learned[1].value_or(tiles + first_edges(pixels)), tiles + 1, tiles + pixels);
+}
+
+// A visible fragment of any layer may change the pixel, even if it is clear in the first view.
+std::span<const U> paint_of(const void* frame, U step) {
+  const auto& shutter = regions::FrameContext::from(frame).producers.shutter;
+  if (!shutter || step != graph::view_step(0, shutter->view->view3d.steps3d)) return {};
+  return shutter->paint[1];
+}
+U paint_tiles(const Sizes& sizes, U width, U height) {
+  return U(sizes.slots[kOwn(glass_step::Heads)] / sizeof(U)) - tiles(width) * tiles(height);
 }
 
 Sizes sizes(const SizeContext& c) {
@@ -140,6 +153,11 @@ Sizes sizes(const SizeContext& c) {
   s.absent = {id_step::kIds, raster_step::kDepth};
   s.slots[kLayer] = sizeof(GlassLayer);
   if (!glass_step::sizes(c, c.width, c.height, 1, kOwn, s)) return s;
+  if (const auto paint = paint_of(c.frame, c.nodes.front()->params[2].u); !paint.empty()) {
+    s.slots[0] += paint.size_bytes();
+    s.slots[kOwn(glass_step::Heads)] += Address(tiles(c.width)) * tiles(c.height) * sizeof(U);
+    if (s.slots[kOwn(glass_step::Heads)] / sizeof(U) > UINT32_MAX) s.error = "a view's glass exceeds tile addressing";
+  }
   if (edge_records(c) > (UINT32_MAX - Address(gpu::kBumpInFlight) * 16) / 16) s.error = "a view's glass exceeds guarded pool addressing";
   if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edge_records(c) * 64) > c.slot_bytes_limit) s.error = "a view's glass exceeds the contiguous byte limit";
   std::ranges::copy(raster_step::counts(c.frame, c.width, c.height), std::back_inserter(s.counts));
@@ -153,8 +171,14 @@ void upload(const CpuContext& c) {
   const auto& f = data_of(c.frame);
   const auto& p = c.nodes.front()->params;
   raster_step::light_at(c.frame, p[3].u, c.stream[0]);
+  if (const auto paint = paint_of(c.frame, p[2].u); !paint.empty()) {
+    // see_through.slang: the draw bits after the step, size.z the first tile word in the cleared heads.
+    const U first = paint_tiles(c.sizes, c.width, c.height);
+    std::memcpy(c.stream[0].data() + offsetof(StepUniforms, size) + 2 * sizeof(U), &first, sizeof first);
+    std::memcpy(c.stream[0].data() + sizeof(StepUniforms), paint.data(), paint.size_bytes());
+  }
   lit_step::put(f, p[2].u, p[3].u, c.width, c.stream[1].data() + (c.stream[1].size() - lit_step::bytes(f)));
-  glass_step::upload(c, 1, kOwn, sample_words(c.sizes));
+  glass_step::upload(c, 1, kOwn, light_step::pool(c.width, c.height, c.sizes.output_bytes[0][GlassStore]));
 }
 
 void record(RecordContext& c) {
@@ -166,6 +190,7 @@ void record(RecordContext& c) {
     case InitPools: return glass_step::record_initialize(c);
     case Report: return glass_step::record_report(c);
     case ClearTiles: c.list.fill(c.pass, 0, 16, 0); return;
+    case ClearLight: return light_step::record_clear(c, c.width, c.height);
     case ClearLayer: {
       const gpu::Attachment targets[] = {{.use = 0}, {.use = 1}, {.use = 2}};
       if (auto* e = c.list.render(c.pass, targets, {})) e->end();
@@ -182,6 +207,7 @@ void record(RecordContext& c) {
     MotionPush p;
     p.width = c.width, p.height = c.height, p.target = c.height << 16 | c.width;
     p.heads = by.address(SlotRef::own(kOwn(glass_step::Heads)));
+    if (!paint_of(c.frame, step).empty()) p.tiles = p.heads + Address(paint_tiles(c.sizes, c.width, c.height)) * sizeof(U);
     p.queues = by.address(SlotRef::own(kOwn(glass_step::Pools))) + glass_step::kQueues;
     p.seen = by.address(out(GlassTiles));
     glass_step::declare_queues(*e, by.use(SlotRef::own(kOwn(glass_step::Pools))), 0, c.sizes);
@@ -206,6 +232,7 @@ void record(RecordContext& c) {
 
 }  // namespace
 
+static void register_glass(Registry& r, bool materials);
 void register_shutter_glass(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shutter_lookup: " + error); };
@@ -230,30 +257,42 @@ void register_shutter_glass(Registry& r) {
   NodeKind k = *wide;
   k.id = kShutterGlass;
   const auto& lit = r.kind(kLit)->inputs;
-  k.inputs.insert(k.inputs.end(), lit.begin() + lit_step::Front, lit.end());
+  k.inputs.insert(k.inputs.end(), lit.begin() + lit_step::Front, lit.begin() + lit_step::Materials);  // neither cards nor bodies
   PortDecl light;
   light.name = "light";
   k.inputs.push_back(light);
   k.output = as_port(kSolid);
+  NodeKind worn = k;
   require(r.add_kind(std::move(k), &error));
+  PortDecl through;
+  through.name = "through", through.list = true;
+  worn.id = kShutterMaterialGlass, worn.inputs.push_back(through);
+  require(r.add_kind(std::move(worn), &error));
+  register_glass(r, false);
+}
+void register_shutter_material_glass(Registry& r) { register_glass(r, true); }
 
+static void register_glass(Registry& r, bool materials) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_glass: " + error); };
   ensure_surface_forms(r);
   Implementation i;
-  i.kind = kShutterGlass, i.id = "shutter.glass";
+  i.kind = materials ? kShutterMaterialGlass : kShutterGlass, i.id = "shutter.glass";
   i.classes = {gpu::DeviceClass::VulkanCore};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }},
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
-  i.forms = {kGlassForm, "", {surface_forms(), {kDrawnForm}, {kLampSharesForm}, {kAroundForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kStoredView}}};
+  i.forms = {kGlassForm, "", {surface_forms(), {kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kStoredView}}};
+  if (materials) i.forms.inputs.push_back({kThroughForm});
   auto& x = i.exec;
   const auto motion = shaders::view_motion(), refs = regions::shaders::shutter_given();
   x.modules = {shaders::addresses(), motion, refs};
   x.pipelines = {id_step::addresses_pipeline(), gpu::ComputePipelineDesc{motion, "csRoute", "shutter.given.glass.route"},
                  gpu::ComputePipelineDesc{refs, "csRefs", "shutter.given.glass.csRefs"}};
-  std::ranges::copy(glass_step::pipelines(true), std::back_inserter(x.pipelines));
-  std::ranges::copy(glass_step::modules(true), std::back_inserter(x.modules));
+  std::ranges::copy(glass_step::pipelines(true, materials), std::back_inserter(x.pipelines));
+  std::ranges::copy(glass_step::modules(true, materials), std::back_inserter(x.modules));
   images_step::with_images(x);
   x.plan = plan;
   x.outputs = [](const SizeContext& c) {
@@ -262,7 +301,7 @@ void register_shutter_glass(Registry& r) {
   x.sizes = sizes, x.cpu = upload, x.record = record;
   x.judge = [](U, std::span<const std::span<const std::byte>> words) { return glass_step::judge(1, words.empty() ? std::span<const std::byte>{} : words[0], true); };
   require(r.add_implementation(std::move(i), &error));
-  require(r.prefer(kShutterGlass, gpu::DeviceClass::VulkanCore, {"shutter.glass"}, &error));
+  require(r.prefer(materials ? kShutterMaterialGlass : kShutterGlass, gpu::DeviceClass::VulkanCore, {"shutter.glass"}, &error));
 }
 
 }  // namespace palladion::render::view3d

@@ -541,8 +541,7 @@ TEST(EmptySubmissions, CompleteInSerialOrderBetweenRealOnesAndAloneHooksOnTheCom
     const auto emptyOne = [&](std::vector<std::shared_ptr<Frame>>& frames,
                               std::vector<std::shared_ptr<Recording>>& keep) -> Serial {
         Reservation r = d->need(writer);
-        const Reservation rr = d->need(reader);
-        r.scratch += rr.scratch, r.stream += rr.stream, r.readback += rr.readback, r.textures += rr.textures;
+        r.also(d->need(reader));
         Admission a = d->admit(d->frameBudget(), r);
         if (!a.frame) return 0;
         frames.push_back(a.frame);
@@ -701,6 +700,7 @@ TEST(ImageInitialisation, APlacedTextureFreedUnderArenaPressureWaitsForTheSubmis
     DeviceOptions o = testkit::options();
     o.budgets.frame = 8ull << 20;
     o.reclaimThread = false;
+    o.queueMemory = false;  // an image in the queue's memory is initialised by its own recording, by no other submission
     PLD_GPU_OPEN(d, o);
     if (!testkit::runsKernels(*d)) GTEST_SKIP() << "no queue to show a flight pending on";
     Kernels k(*d);

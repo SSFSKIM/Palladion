@@ -42,6 +42,11 @@ void* FrameBlock::taken(std::uintptr_t at, std::size_t bytes) {
   return p;
 }
 
+void FrameBlock::give_back(void* end) {
+  forbid(end, next_ - reinterpret_cast<std::uintptr_t>(end));
+  next_ = reinterpret_cast<std::uintptr_t>(end);
+}
+
 void* FrameBlock::take_more(std::size_t bytes, std::size_t align) {
   const std::size_t size = std::max({bytes, chunks_.empty() ? first_ : this->bytes(), kFirstChunk});  // twice as much
   auto* at = static_cast<std::byte*>(::operator new(size, std::align_val_t(kAlign)));

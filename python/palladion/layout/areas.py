@@ -132,6 +132,8 @@ class Area:
 
         if at_line.plays(mob, lambda: mob.animate(run_time=0).place_in(self, align, breaks=breaks)):
             return mob
+        if getattr(mob, "_takes_room", None) is not None:
+            return mob._takes_room(self)
         return place(self, mob, align, breaks)
 
     @property
@@ -183,11 +185,11 @@ def _divided(area, name: str, tracks, gap) -> list[Area]:
 
 def _as_it_stands(edge):
     """An edge that follows a value: the number it is at the script's line."""
+    if not isinstance(edge := fold(edge), Expr):
+        return edge
     from palladion.mobject import plain_reads
     from palladion.plot.regions import at_base
 
-    if not isinstance(edge := fold(edge), Expr):
-        return edge
     state, held = plain_reads.HOOK[0], edge
 
     def given(node, prop):  # what the script's plays do not know is where its author put it

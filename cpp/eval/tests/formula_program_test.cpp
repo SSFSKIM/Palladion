@@ -234,8 +234,8 @@ TEST(FormulaProgram, WhatARefusedFormulaLeftIsNotReadCutShort) {
       return {s[0] * 0.5 + 0.25, s[1] + s[0]};
     });
   };
-  const auto flat = halving(40000, shared);
-  const auto nested = b.loop(300, {shared}, [&](E, std::span<const E> s) -> std::vector<E> {
+  const auto flat = halving(160000, shared);
+  const auto nested = b.loop(1200, {shared}, [&](E, std::span<const E> s) -> std::vector<E> {
     return {halving(200, s[0])[0] + s[0] * 0.125};
   });
   const auto within = halving(100, shared);
