@@ -184,6 +184,8 @@ TEST(Package, Times) {
   std::printf("{\"frames\":%zu,\"without_a_key_view\":%zu,\"ms\":%.3f,\"mean_of_all\":%.3f", frames.size() - 1, all.size(), middle(all),
               std::accumulate(every.begin(), every.end(), 0.0, [](double sum, const auto& of) { return sum + of.second; }) / double(every.size()));
   std::printf(",\"span\":%.3f,\"span_mean\":%.3f", middle(whole), std::accumulate(whole.begin(), whole.end(), 0.0, [](double sum, const auto& of) { return sum + of.second; }) / double(whole.size()));
+  // As resolved, and not as asked for: the preset, and who evaluates its formulas.
+  std::printf(",\"preset\":\"%s\",\"formulas\":\"%s\"", job.preset->table.name.c_str(), schema::EnumNameExprEvaluator(job.preset->table.settings->expr_evaluator));
   const auto slowest = std::ranges::max_element(every, {}, &Times::value_type::second);
   std::printf(",\"slowest\":[%lld,%.3f]", static_cast<long long>(frames[slowest->first]), slowest->second);
   for (const auto& [kind, n] : built) std::printf(",\"%s a frame\":%.3f", kind.c_str(), double(n) / double((frames.size() - 1) * turns));
