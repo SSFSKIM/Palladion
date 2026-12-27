@@ -167,6 +167,11 @@ struct Openable {
   std::mutex mutex;
   std::map<const ir::Container*, std::shared_ptr<const eval::OpenedPackage>> all;
   std::map<std::pair<const eval::OpenedPackage*, std::uint32_t>, std::shared_ptr<const eval::OpenedPackage>> views;
+  std::map<const ir::Container*, std::vector<std::uint32_t>> through;  // of a view's scene, the nodes that lead to it
+  std::vector<std::uint32_t> leading(const ir::Container& to) {
+    std::scoped_lock lock(mutex);
+    return through[&to];
+  }
   std::shared_ptr<const eval::OpenedPackage> view(const ir::Container& of, std::uint32_t node) {
     std::scoped_lock lock(mutex);
     const auto package = all.find(&of);
@@ -177,6 +182,9 @@ struct Openable {
       at = eval::OpenedPackage::view(package->second, node, said);
       if (!at) throw Refused("node " + std::to_string(node) + ": a view that doesn't open: " + (said.items().empty() ? std::string("no reason given") : said.items().front().to_json()));
       all[&at->container()] = at;
+      std::vector<std::uint32_t> leads = through[&of];
+      leads.push_back(node);
+      through[&at->container()] = std::move(leads);
     }
     return at;
   }
@@ -962,6 +970,7 @@ struct Maker {
   std::optional<Paint> viewed(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m) const {
     if (of != Of::Flat && of != Of::Screen) refuse(i, "a view on a card, in a layer in the world or in a picture of a drawing");
     if (used.net != nullptr || used.tinted || used.wrap_u != S::Spread::Pad || used.wrap_v != S::Spread::Pad) refuse(i, "a view at rest, tinted or repeated");
+    if (node(used.footage).kind_as_Footage()->view()->shot()) refuse(i, "a view of another scene, which has a finish and a rate of its own");
     if (!scene.domains.empty()) refuse(i, "a view in a package in which something has a time of its own");
     const Affine to = times(m, used.place);
     if (!inverse(to)) {
@@ -972,6 +981,7 @@ struct Maker {
     view->scene = openable.view(package, used.footage);
     if (!view->scene) refuse(i, "a view, in a picture that was not given its package (Views)");
     view->node = used.footage;
+    view->through = openable.leading(package);
     view->size = used.size;
     view->laid = times(to, Affine{1 / used.size[0], 0, 0, 1 / used.size[1], 0.5, 0.5});
     // Its moment is told as the shutter opens: the nearest frame, of two the earlier. The value is 0 where the package states none.
@@ -1654,7 +1664,7 @@ Views::Views(std::shared_ptr<const eval::OpenedPackage> package) {
 }
 Views::~Views() {
   std::scoped_lock lock(openable.mutex);
-  openable.all.clear(), openable.views.clear();
+  openable.all.clear(), openable.views.clear(), openable.through.clear();
 }
 
 void refuse_effects(const ir::Container& package, const eval::EvaluatedScene& at) {
