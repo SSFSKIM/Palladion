@@ -30,12 +30,13 @@ class _Kind:
     clear: tuple[float, str] | None = None  # its index, and what white light has become once through as much of it as there is
     color: str = "#ffffff"  # of one that nothing is seen through
     roughness: float = .12
+    wets: float = .7  # the cosine of the angle in which it meets what it touches: 1, it creeps over all
 
 
 KINDS = {
     "water": _Kind(998, .0728, (1.333, "#f3f9fb")), "tea": _Kind(1000, .070, (1.333, "#c8701c")), "coffee": _Kind(1010, .065, (1.335, "#3a1a08")),
     "wine": _Kind(990, .052, (1.344, "#5c0512")), "white wine": _Kind(990, .052, (1.344, "#f0e2a0")), "beer": _Kind(1010, .045, (1.340, "#e0951e")),
-    "whisky": _Kind(940, .035, (1.36, "#e6a748")), "oil": _Kind(915, .032, (1.47, "#e8d256")), "milk": _Kind(1030, .047, None, "#f7f3e8"),
+    "whisky": _Kind(940, .035, (1.36, "#e6a748"), wets=.95), "oil": _Kind(915, .032, (1.47, "#e8d256"), wets=.9), "milk": _Kind(1030, .047, None, "#f7f3e8"),
     "juice": _Kind(1040, .050, None, "#f08c1c"), "ink": _Kind(1050, .045, None, "#0c0e16", .06), "blood": _Kind(1060, .056, None, "#6a0508", .08),
 }
 _FINE, _DRAFT = 40, 14  # cells across what it fills
@@ -90,7 +91,7 @@ class Liquid(SurfaceHandle):
         node.shape = shapes.Shape(None, shapes.write_own([shapes.NOTHING], normals="smooth", crease=None, exact=False), 1, False, ())
         node.sample_time = X.time()
         cell = max(size / (_DRAFT if invocation.draft() else _FINE), _LEAST) if finest is None else float(finest)
-        node.liquid = bakes.Liquid(cell=cell, fills=each, weight=k.weight, tension=0., settle=float(settle), touches=tuple(touched), draft=invocation.draft() and finest is None)
+        node.liquid = bakes.Liquid(cell=cell, fills=each, weight=k.weight, tension=k.tension, wets=k.wets, settle=float(settle), touches=tuple(touched), draft=invocation.draft() and finest is None)
         if clear is None and color is None and material is None and k.clear is not None:
             clear = Clear(ior=k.clear[0], tint=k.clear[1], after=.6 * size)
         elif clear is not None and (clear := clear_of(clear)).after is None and not clear.thin:

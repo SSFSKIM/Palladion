@@ -91,7 +91,8 @@ void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
                     if (P.b != 0 || float(m) > G.dense * 4.18879 * G.ppc) to_ = min(a, skin);
                 }
             }
-        } else {
+        }
+        if (a <= 0 && to_ == a) {
             uint any1 = 0;
             for (int i = 0; i < 27 && any1 == 0; i++) {
                 const int3 c = c0 + int3(i % 3, i / 3 % 3, i / 9) - 1;

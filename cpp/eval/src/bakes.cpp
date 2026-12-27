@@ -169,7 +169,7 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     } else if (const S::LiquidSolver* liquid = b->solver_as_LiquidSolver()) {
       if (b->space() != kNone) wrong("is of a liquid in the space of " + called(b->space()) + ", and a liquid lies in the scene");
       if (gives > 1) wrong("is of one liquid, and gives " + std::to_string(gives) + " things");
-      if (!over(liquid->cell()) || !over(liquid->weight()) || !not_below(liquid->tension())) wrong("is of no liquid there is: its cells and its weight are above 0, and its tension not below 0");
+      if (!over(liquid->cell()) || !over(liquid->weight()) || !not_below(liquid->tension()) || !(std::abs(liquid->wets()) <= 1)) wrong("is of no liquid there is: its cells and its weight are above 0, its tension not below 0, and what it wets lies between -1 and 1");
       if (!liquid->fills() || !liquid->fills()->size()) wrong("is of a liquid that is nowhere as it begins");
       for (std::uint32_t k = 0; liquid->fills() && k < liquid->fills()->size(); ++k) {
         const S::LiquidFill& f = *liquid->fills()->Get(k);

@@ -32,6 +32,7 @@ struct Film : eval::test::Package {
   std::uint32_t fine = 1;   // times as many cells along each side of the large one
   std::uint32_t holes = 0;  // an image that cuts them into every body, by its u and v; 0: they have none
   bool leans = false;       // or it is one of normals
+  bool own = false;         // each sample has faces of its own, and its points go on by their speeds
 
   std::uint32_t surface(S::SurfaceSourceUnion source, S::ValueUnion at, double size, std::array<double, 3> color) {
     S::SurfaceT s;
@@ -72,7 +73,18 @@ struct Film : eval::test::Package {
   std::uint32_t bare(bool shape, const st::Mesh& m, const std::vector<st::Sample>& samples, scene::Shape::At at, S::ValueUnion where, double size, std::array<double, 3> color) {
     scene::Shape is;
     S::SampledMeshT s;
-    for (const st::Sample& k : samples) {
+    for (st::Sample k : samples) {
+      st::Mesh faces = m;
+      if (own && shape) {
+        // The same skin by other faces each time: more of them, that have no size, and another one first.
+        const std::uint32_t turn = std::uint32_t(s.samples.size());
+        scene::Shape one;
+        one.samples.push_back(blobs->add(st::block(k)));
+        for (const st::Vertex& v : st::posed(m, one, {}, *blobs)) k.normals.push_back(v.normal);
+        std::rotate(faces.indices.begin(), faces.indices.begin() + 3 * turn, faces.indices.end());
+        for (std::uint32_t i = 0; i < 70 * turn; ++i) k.places.push_back(k.places[i]), k.normals.push_back(k.normals[i]), faces.indices.insert(faces.indices.end(), 3, faces.points++);
+        k.speeds.assign(k.places.size(), {k.fast, 0, 0});
+      }
       auto raw = st::block(k);
       const std::uint64_t bytes = raw.size();
       std::string why;
@@ -84,10 +96,20 @@ struct Film : eval::test::Package {
       auto of = std::make_unique<S::ShapeSampleT>();
       of->points = std::uint32_t(pkg->blobs.size());
       of->low = std::make_unique<S::Vec3>(head.low[0], head.low[1], head.low[2]), of->high = std::make_unique<S::Vec3>(head.high[0], head.high[1], head.high[2]);
-      pkg->blobs.push_back(std::move(blob)), s.samples.push_back(std::move(of));
+      pkg->blobs.push_back(std::move(blob));
+      if (own) {
+        faces.uvs.clear(), faces.bare = true;
+        auto file = faces.bytes();
+        auto theirs = std::make_unique<S::BlobT>();
+        theirs->size = file.size(), theirs->role = "faces";
+        theirs->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::make_span(blobs->add(std::move(file)).bytes));
+        of->mesh = std::uint32_t(pkg->blobs.size()), of->count = faces.points, of->triangles = std::uint32_t(faces.indices.size() / 3), of->fastest = std::make_unique<S::Vec3>(k.fast, 0, 0);
+        pkg->blobs.push_back(std::move(theirs));
+      }
+      s.samples.push_back(std::move(of));
     }
     if (shape) {
-      s.mesh = std::make_unique<S::ResourceRef>(ref(m.bytes())), s.uv_area = .25f;  // one by one, on two by two
+      if (!own) s.mesh = std::make_unique<S::ResourceRef>(ref(m.bytes())), s.uv_area = .25f;  // one by one, on two by two
       s.sample_step = std::int64_t(std::llround(kStep * double(eval::kFlicksPerSecond))), s.between = S::ShapeBetween::Mixed;
       S::SurfaceSourceUnion u;
       u.Set(std::move(s));
@@ -115,9 +137,9 @@ struct Film : eval::test::Package {
     }
     return plain(p, &n, m.indices, std::move(where), size, color, uvs.empty() ? nullptr : &uvs, leans ? &tangents : nullptr);
   }
-  static st::Sample wave(std::uint32_t across, std::uint32_t down, double at, double far) {
+  static st::Sample wave(std::uint32_t across, std::uint32_t down, double at, double far, double fast = 0) {
     st::Sample s;
-    s.place_form = ir::PlaceForm::Floats;
+    s.place_form = ir::PlaceForm::Floats, s.speed_form = ir::SpeedForm::Floats, s.fast = fast;
     for (std::uint32_t i = 0; i < (across + 1) * (down + 1); ++i) {
       const double x = 2. * (i % (across + 1)) / across - 1, y = 2. * (i / (across + 1)) / down - 1;
       s.places.push_back({x + far, y, .25 * std::sin(5 * x + at) * std::cos(4 * y)});
@@ -137,7 +159,9 @@ struct Film : eval::test::Package {
     for (const auto& n : pkg->composition->nodes)
       if (auto* s = n->kind.AsSurface())
         if (auto* of = s->source.AsSampledMesh())
-          for (const auto& k : of->samples) k->points = std::uint32_t(std::ranges::find(now, was[k->points]) - now.begin());
+          for (const auto& k : of->samples)
+            for (std::uint32_t* b : {&k->points, &k->mesh})
+              if (*b != 0xFFFFFFFFu) *b = std::uint32_t(std::ranges::find(now, was[*b]) - now.begin());
   }
 
   static st::Mesh sheet(std::uint32_t across, std::uint32_t down) {
@@ -190,11 +214,11 @@ struct Film : eval::test::Package {
     const st::Mesh small = sheet(30, 30), large = sheet(100 * fine, 60 * fine);
     const std::vector<st::Sample> held{wave(30, 30, 0, 0), wave(30, 30, 1, 0)};
     for (const double x : {-2.4, 1.1}) {
-      const auto n = body(shapes, small, held, {0, 1, .4f}, constant({x, -1.2, .8}), .9, {.8, .4, .3});
+      const auto n = body(shapes, small, held, own ? scene::Shape::At{} : scene::Shape::At{0, 1, .4f}, constant({x, -1.2, .8}), .9, {.8, .4, .3});  // the nearest one, where it has faces of its own
       if (shapes) base(n, P::SampleTime, constant({.4 * kStep}));
     }
     std::vector<st::Sample> goes;
-    for (int k = 0; k < (shapes ? 7 : 1); ++k) goes.push_back(wave(100 * fine, 60 * fine, 0, kFast * kStep * k));
+    for (int k = 0; k < (shapes ? 7 : 1); ++k) goes.push_back(wave(100 * fine, 60 * fine, 0, kFast * kStep * k, kFast));
     // Twice: the second's record begins a sample later, so that both show the same points and have another first pose.
     for (const bool later : {false, true}) {
       const double size = later ? .4 : 1.1, y = later ? -2.6 : 1;
@@ -213,8 +237,9 @@ struct Film : eval::test::Package {
 };
 
 // `dense`: with so many points that a lit frame shows two moments of them, each for half of the shutter, against every eighth.
-void same_film(int cut, bool dense = false) {
+void same_film(int cut, bool dense = false, bool own = false) {
   Film shaped, meshes;
+  shaped.own = meshes.own = own;
   if (dense) shaped.fine = meshes.fine = 6;
   const auto shapes = shaped.open(true, cut), plains = meshes.open(false, cut);
   ASSERT_TRUE(shapes && plains);
@@ -320,6 +345,13 @@ TEST(ShapesFrames, FineHolesLetTheLightThrough) { same_film(512); }
 TEST(ShapesFrames, ADenseOneIsShownAtTwoMoments) {
   if (!kLit) GTEST_SKIP() << "a blurred frame from two views is Vulkan's alone";
   same_film(0, true);
+}
+
+// Water: each sample has other points and other faces, and goes on by its own speed until the next is nearer.
+TEST(ShapesFrames, FacesOfTheirOwn) { same_film(0, false, true); }
+TEST(ShapesFrames, ADenseOneWithFacesOfItsOwn) {
+  if (!kLit) GTEST_SKIP() << "a blurred frame from two views is Vulkan's alone";
+  same_film(0, true, true);
 }
 
 // Without the blobs a frame is refused by name.

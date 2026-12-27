@@ -176,7 +176,7 @@ void lqRows(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         }
         if (P.a != 0 || G.shut[slot] != 0) diag *= 1.001;  // a pool that has no surface may be pressed a hair together: else it has no answer
     }
-    G.d[me] = diag, G.r[me] = rhs, G.x[me] = 0;
+    G.d[me] = diag, G.r[me] = diag > 0 ? rhs : 0, G.x[me] = 0;  // one with walls all round has nobody to press on
     for (int a = 0; a < 3; a++) G.a[a][me] = next[a];
 }
 /// The speeds that the pressure leaves (P.a 0), or how far particles are to go (1).
@@ -275,6 +275,13 @@ void lqMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     bool met = false;
     for (uint k = 0; k < min(G.steps, 32); k++) x = stepped(0, x, k, 1, mask, fr >= .5, v, met);
     if (fr >= .5 && met) v = (x - x0) / G.dt;
+    if (fr >= .5 && met && G.sigma > 0) {  // a drop on a wall: its rim holds on by as much as the liquid doesn't wet it, against all of its weight
+        uint k;
+        const float d = G.h / pow(G.ppc, 1. / 3);
+        wallFar(mask, G.steps, x, k);
+        const float3 w = speedOf(k, G.steps, x), by = v - w;
+        v = w + by * max(0, 1 - G.dt * G.sigma * max(1 - G.wets, .1) / (d * d) / max(length(by), 1e-9));
+    }
     if (!(dot(v, v) < 1e8) || !(dot(x, x) < 1e10)) { InterlockedAdd(G.count[WRONG], 1); v = 0, x = x0; }
     p.x = to(x), p.v = to(v);
     parts(0)[i] = p;

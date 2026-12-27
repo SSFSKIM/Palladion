@@ -64,6 +64,25 @@ TEST(Shapes, ABoxHoldsThePointsBetweenTwoSamples) {
   }
 }
 
+// Water parts and joins: no point of one moment is one of the next. The box holds either of the two that it stands between, as far as its points go from there.
+TEST(Shapes, WhereEachSampleHasItsOwnFacesTheBoxHoldsBothMoments) {
+  Sheet s;
+  s.faces_of_their_own();
+  s.along(expr({s.b.time().id}));
+  const auto built = build(s);
+  ASSERT_TRUE(built && built->container);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const double at : {0., 1., 1.25, 1.75, 3.5}) {
+    const EvaluatedNode n = e->evaluate(std::int64_t(std::llround(at * 60)) * s.frame).nodes[s.mesh];
+    const double along = std::min(at, 3.), k = std::floor(along), w = along - k, next = w > 0 ? k + 1 : k;
+    EXPECT_EQ(n.geometry.along, along);
+    EXPECT_NEAR(n.local_bounds.min[0], std::min(k - w, next - (1 - w) * (next > k)), 1e-9) << at;
+    EXPECT_NEAR(n.local_bounds.max[0], std::max(k + 1 + w, next + 1 + (1 - w) * (next > k)), 1e-9) << at;
+    EXPECT_NEAR(n.local_bounds.max[1], 1 + 4 * (w > 0 ? std::max(w, 1 - w) : 0), 1e-9) << at;
+  }
+}
+
 TEST(Shapes, WhatIsWrongIsRefusedByName) {
   struct Case {
     const char* what;
@@ -79,7 +98,12 @@ TEST(Shapes, WhatIsWrongIsRefusedByName) {
     s.surface().maps.push_back(std::move(m));
   };
   const std::vector<Case> cases{
-      {"names no mesh", [](Sheet& s) { s.shape().mesh = nullptr; }},
+      {"has no points or no faces", [](Sheet& s) { s.shape().mesh = nullptr; }},
+      {"sample 0 has faces of its own beside those of all", [](Sheet& s) { auto all = std::move(s.shape().mesh); s.faces_of_their_own(), s.shape().mesh = std::move(all); }},
+      {"sample 1 has no points or no faces", [](Sheet& s) { s.faces_of_their_own(), s.shape().samples[1]->triangles = 0; }},
+      {"sample 2 has faces that are not in the package's blob table", [](Sheet& s) { s.faces_of_their_own(), s.shape().samples[2]->mesh = 99; }},
+      {"sample 3 has faces in a blob of another role", [](Sheet& s) { s.faces_of_their_own(), s.shape().samples[3]->mesh = 0; }},
+      {"has no coordinates for the images on it", [&](Sheet& s) { s.faces_of_their_own(), map(s, S::SurfaceMapKind::Color); }, "SURFACE_MAP_INVALID"},
       {"has no sample", [](Sheet& s) { s.shape().samples.clear(); }},
       {"has samples 0 flicks apart", [](Sheet& s) { s.shape().sample_step = 0; }},
       {"has no such area of u and v", [](Sheet& s) { s.shape().uv_area = -1; }},

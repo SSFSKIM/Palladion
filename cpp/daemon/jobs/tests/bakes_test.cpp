@@ -28,6 +28,7 @@ using palladion::eval::test::Blocks;
 using palladion::eval::test::Flag;
 using palladion::eval::test::Package;
 using palladion::eval::test::Plume;
+using palladion::eval::test::Poured;
 using palladion::eval::test::messages;
 using P = S::PropertyId;
 using E = palladion::eval::Builder::E;
@@ -753,6 +754,93 @@ TEST(Smoke, TheBuildPutsInWhatTheStoreHas) {
   EXPECT_EQ(g.samples()->Get(0)->low(), nullptr); EXPECT_EQ(g.samples()->Get(9)->high()->z(), 15);
   EXPECT_EQ(g.low()->x(), -15); EXPECT_EQ(g.high()->z(), 15);
   EXPECT_EQ(some.container->package()->blobs()->Get(g.samples()->Get(3)->bricks())->role()->str(), "field");
+  EXPECT_EQ(names(some), all);
+}
+
+// ---- Liquids -------------------------------------------------------------------------------------------------------------
+
+std::vector<std::uint8_t> skin_file(std::uint32_t points, std::uint32_t triangles) {
+  S::ShapeMeshT m;
+  m.points = points, m.indices.assign(3 * triangles, 0), m.bare = true;
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(S::ShapeMesh::Pack(b, &m));
+  return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+}
+const std::vector<std::uint8_t> kSkin = skin_file(3, 1);
+const sim::Digest kDry = starts().put(202, 512), kDryFaces = starts().store.put(kSkin);
+Poured poured() { return Poured(kDry, 512, kDryFaces, kSkin.size()); }
+std::vector<ir::Hash> liquid_with(const std::function<void(Poured&)>& change = {}) {
+  Poured f = poured();
+  if (change) change(f);
+  return names(packed(f));
+}
+
+TEST(Poured, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
+  Poured good = poured();
+  EXPECT_EQ(refused(good), "");
+  const std::vector<std::pair<std::function<void(Poured&)>, std::string>> cases = {
+      {[](Poured& f) { f.solver().cell = 0; }, "is of no liquid there is"},
+      {[](Poured& f) { f.solver().tension = -1; }, "is of no liquid there is"},
+      {[](Poured& f) { f.solver().fills.clear(); }, "is nowhere as it begins"},
+      {[](Poured& f) { f.solver().fills[0]->of.clear(); }, "fills nothing"},
+      {[](Poured& f) { f.solver().fills[0]->of = {f.water}; }, "holds something"},
+      {[](Poured& f) { f.solver().fills[0]->level = 1.5; }, "no amount there is"},
+      {[](Poured& f) { f.run().space = f.vessel; }, "a liquid lies in the scene"},
+      {[](Poured& f) { f.run().gravity = std::make_unique<S::Vec3>(1, 0, -9.81); }, "a liquid falls along z"},
+      {[](Poured& f) { f.shape().sample_step *= 2; }, "samples"},
+      {[](Poured& f) { f.set(f.vessel, P::Scale, {0, 1, 1}); }, "has no size"},
+  };
+  for (const auto& [change, why] : cases) {
+    Poured f = poured();
+    change(f);
+    const std::string said = refused(f);
+    EXPECT_NE(said.find(why), std::string::npos) << why << "\n  said: " << said;
+  }
+}
+
+TEST(Poured, AStepsNameHangsOnAllThatActsOnTheStepAndOnWhatCameBefore) {
+  const auto plain = liquid_with();
+  ASSERT_EQ(plain.size(), 37u);
+  const auto same_until = [&](const std::function<void(Poured&)>& change) { return shared(plain, liquid_with(change)); };
+  EXPECT_EQ(same_until([](Poured& f) { f.solver().fills[0]->level = .6; }), 0u);
+  EXPECT_EQ(same_until([](Poured& f) { f.solver().fills[0]->level = 0, f.solver().fills[0]->litres = 500; }), 0u);
+  EXPECT_EQ(same_until([](Poured& f) { f.solver().weight = 900; }), 0u);
+  EXPECT_EQ(same_until([](Poured& f) { f.set(f.floor, P::Translation, {0, 0, -.6}); }), 0u);
+  // How it is drawn costs nothing, nor that its vessel isn't seen.
+  EXPECT_EQ(plain, liquid_with([](Poured& f) { f.set(f.water, P::BaseColor, {1, 0, 0}); }));
+  // Two vessels that move by different ways are the same until they part.
+  const auto tips = [](double to) { return liquid_with([=](Poured& f) { f.turns(f.vessel, P::Translation, {0, 0, 1}, {to, 0, 1}, 15, 20); }); };
+  EXPECT_EQ(shared(tips(1), tips(2)), 6u + 16);
+}
+
+TEST(Poured, TheBuildPutsInWhatTheStoreHas) {
+  Folder f;
+  const sim::Digest dry = f.put(202, 512), skin = f.store.put(kSkin);
+  Poured poured(dry, 512, skin, kSkin.size());
+  const Built none = packed(poured, f.at);
+  ASSERT_EQ(none.states.size(), 1u);
+  EXPECT_EQ(none.states[0].of, 31u); EXPECT_EQ(none.states[0].called, "Liquid");
+  const auto all = names(none);
+  {
+    sim::List list(f.at, all[0]);
+    for (std::uint32_t n = 0; n < 16; ++n) {
+      const auto faces = skin_file(3 + n, 1 + n);
+      sim::Entry e;
+      e.moment = n, e.name = all[n], e.machine = "here";
+      e.samples.push_back({f.put(std::uint8_t(n)), 64, {0, 0, 0}, {1, 1, float(n)}, {2, 2, 2}});
+      e.samples.push_back({f.store.put(faces), faces.size(), {}, {}, {}});
+      list.add(e);
+    }
+  }
+  const Built some = packed(poured, f.at);
+  const S::ScenePackage& p = *some.container->package();
+  const S::SampledMesh& s = *p.composition()->nodes()->Get(poured.water)->kind_as_Surface()->source_as_SampledMesh();
+  ASSERT_EQ(s.samples()->size(), 10u);  // from the first that is seen on
+  for (std::uint32_t k = 0; k < 10; ++k) {
+    const S::ShapeSample& at = *s.samples()->Get(k);
+    EXPECT_EQ(at.count(), 9 + k); EXPECT_EQ(at.triangles(), 7 + k); EXPECT_EQ(at.high()->z(), 6 + k); EXPECT_EQ(at.fastest()->x(), 2);
+    EXPECT_EQ(p.blobs()->Get(at.points())->role()->str(), "shape"); EXPECT_EQ(p.blobs()->Get(at.mesh())->role()->str(), "faces");
+  }
   EXPECT_EQ(names(some), all);
 }
 

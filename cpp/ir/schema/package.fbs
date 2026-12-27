@@ -2121,6 +2121,7 @@ table LiquidSolver {
   weight:double = 1000 (id: 1);   // kilograms a cubic metre
   tension:double (id: 2);         // newtons a metre: what pulls it into drops
   fills:[LiquidFill] (id: 3);     // where it is as it begins
+  wets:double = 0.7 (id: 4);      // the cosine of the angle in which its surface meets what it touches: 1, it creeps over all; -1, it draws up into a ball
 }
 table LiquidFill {
   of:[uint] (id: 0);              // Surfaces, one at least

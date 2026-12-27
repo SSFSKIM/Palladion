@@ -3,16 +3,17 @@
 
 float3 xOf(uint i) { return of(parts(0)[min(i, G.particles - 1)].x); }
 
-/// Every particle marks the bricks within two cells of it.
+/// Every particle marks the bricks within two cells of it; one that flies by itself those within one.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqMark(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint i = inRows(gid.xy) * 64 + li;
     if (i >= G.particles) return;
     const float3 x = xOf(i) / G.h;
+    const float far = parts(0)[i].free >= 1 ? 1 : 2;
     int3 last = int3(0x7fffffff);
     for (int k = 0; k < 8; k++) {
-        const int3 b = int3(floor((x + float3(corner(k) * 4 - 2)) / 4)), e = b - origin(0);
+        const int3 b = int3(floor((x + far * float3(corner(k) * 2 - 1)) / 4)), e = b - origin(0);
         if (all(b == last) || any(e < 0) || any(uint3(e) >= dimsOf(0))) continue;
         last = b;
         table(0)[uint(e.x) + G.dims[0] * (uint(e.y) + G.dims[1] * uint(e.z))] = 1;
