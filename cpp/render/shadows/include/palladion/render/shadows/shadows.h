@@ -29,11 +29,13 @@
 
 #include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
-#include "palladion/render/package/package.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/scene/description.h"
 
+namespace palladion::render::package {
+class Package;
+}
 namespace palladion::render::shadows {
 
 inline constexpr char kLampSharesKind[] = "engine.lamp_shares";
