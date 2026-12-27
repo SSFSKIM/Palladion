@@ -227,6 +227,8 @@ class Figure(Hands, Posable, SpaceHandle):
                 continue
             for i, slot in enumerate(slots):
                 s = rigs.BentSurface(rigs.Bent(self.rig, part, skin, own[i] if own else None, 0 if own else i), mesh=rest, uvs=np.zeros(2 * len(rest[0]) // 3), key=f"{mesh}/{slot}" if len(slots) > 1 else mesh, type_name="Mesh")
+                if len(slots) > 1:
+                    s._skin_slot = slot  # a selector of the skin; node keys do not survive a copy
                 _look(F.file, s, mesh, slot, mesh in F.card.clear, F.card.inside)
                 self._drawn.append(s)
                 node.add(s)
@@ -425,10 +427,10 @@ class Figure(Hands, Posable, SpaceHandle):
         parts = [s for s in draws if actor.meshes[s.bent.part] == name]
         if len(parts) == 1:
             return SurfaceHandle(parts[0])
-        for s in draws:
-            if not parts and s.key == name:
-                return SurfaceHandle(s)
-        choices = [s.key for s in parts] if parts else actor.meshes
+        slots = {f"{actor.meshes[s.bent.part]}/{s._skin_slot}": s for s in parts or draws if hasattr(s, "_skin_slot")}
+        if not parts and name in slots:
+            return SurfaceHandle(slots[name])
+        choices = list(slots) if parts else actor.meshes
         raise KeyError(f"Figure.mesh({name!r}): choose one of {', '.join(choices) or 'no meshes'}")
 
     def control(self, name: str, shape: str | None = None) -> X.Expr:

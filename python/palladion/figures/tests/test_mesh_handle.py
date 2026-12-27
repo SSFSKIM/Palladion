@@ -40,6 +40,12 @@ def test_a_skin_with_several_looks_needs_the_slot(file):  # noqa: F811
     actor = P.Figure(plain, levels=0)
     with pytest.raises(KeyError, match="face/0.*face/1"):
         actor.mesh("face")
+    other = actor.copy()
+    with pytest.raises(KeyError, match="face/0.*face/1"):
+        other.mesh("face")
+    other.mesh("face/1").material = marble()
+    assert other.mesh("face/1").material is not None
+    assert actor.mesh("face/1").material is None
     actor.mesh("face/1").material = marble()
     assert actor.mesh("face/0").material is None
     assert actor.mesh("face/1").material is not None
