@@ -8,15 +8,15 @@
 //   light    the cells that are marked, by the CellStop with the least ticket of each, so that a frame is the same
 //            whichever ray came first (the includer's: it has the lamps and the ways on)
 //   read     by who comes to the same cell
-// A cell's place in the table is a hash. Two that fall on one place are one too many, and the loser reads the next larger cell,
-// which is marked beside each; there may be none either, which `read` says.
+// A cell has two places in the table, by two hashes. Where others hold the first, it is kept in the second; where both are taken, `read`
+// says that there is none.
 #pragma once
 
 struct CellStop {
     float3 at;
     uint normal, flat;  // octahedral, 16 bits an axis
     uint draw;
-    uint checks[2];     // of its two cells
+    uint check, place;  // of its cell, and the first of that's two places
 };
 struct CellLight {
     uint check;   // whose it is; 0: nobody's
@@ -36,9 +36,7 @@ uint cellMix(uint a, uint b) {
     a = (a ^ b) * 0x9e3779b1u, a ^= a >> 15, a *= 0x85ebca77u, a ^= a >> 13, a *= 0xc2b2ae3du;
     return a ^ a >> 16;
 }
-struct CellAt {
-    uint place[2], check[2];  // the one for the step, and one of four times that
-};
+struct CellAt { uint place[2], check; };
 // `what`: whose the place is (met.slang's nameOf); `step`: as far as places may lie apart and be one, in metres. Two numbers `by` move the
 // place within a step, so that no edge of a cell shows where many read.
 CellAt cellAt(uint size, uint what, float3 normal, float3 at, float step, float2 by) {
@@ -47,44 +45,39 @@ CellAt cellAt(uint size, uint what, float3 normal, float3 at, float step, float2
     const float3 across = normalize(cross(normal, abs(normal.z) < .7 ? float3(0, 0, 1) : float3(1, 0, 0))), down = cross(normal, across);
     const float3 turned = normal + (across * (by.y - .5) + down * (by.x - .5)) * .25;
     const uint side = octahedral(normalize(turned), 3);
-    for (uint k = 0u; k < 2u; ++k) {
-        const float wide = exp2(float(level + 2 * int(k)));
-        // No wall or floor that stands at a whole number of metres lies between two cells.
-        const int3 cell = int3(floor((at + (across * (by.x - .5) + down * (by.y - .5)) * wide) / wide + float3(.3819, .3643, .3517)));
-        uint h = cellMix(what, asuint(cell.x));
-        h = cellMix(h, asuint(cell.y)), h = cellMix(h, asuint(cell.z)), h = cellMix(h, uint(level + 64) << 8 | side << 1 | k);
-        o.place[k] = h & (size - 1u), o.check[k] = cellMix(h, 0x27d4eb2fu ^ asuint(cell.x) ^ asuint(cell.z) << 8) | 1u;
-    }
+    const float wide = exp2(float(level));
+    // No wall or floor that stands at a whole number of metres lies between two cells.
+    const int3 cell = int3(floor((at + (across * (by.x - .5) + down * (by.y - .5)) * wide) / wide + float3(.3819, .3643, .3517)));
+    uint h = cellMix(what, asuint(cell.x));
+    h = cellMix(h, asuint(cell.y)), h = cellMix(h, asuint(cell.z)), h = cellMix(h, uint(level + 64) << 8 | side);
+    o.place[0] = h & (size - 1u), o.place[1] = cellMix(h, 0x9e3779b9u) & (size - 1u);
+    o.check = cellMix(h, 0x27d4eb2fu ^ asuint(cell.x) ^ asuint(cell.z) << 8) | 1u;
     return o;
 }
 extension Cells {
     void mark(CellAt c, uint ticket, CellStop s) {
         if (ticket >= kTickets) return;
-        bool some = false;
-        for (uint k = 0u; k < 2u; ++k) {
-            if (kept[c.place[k]].check == c.check[k]) continue;  // it has its light from an earlier turn
-            InterlockedMax(marks[kCellsHead + c.place[k]], ~((c.check[k] >> 23) << 23 | ticket << 1 | k));
-            some = true;
-        }
-        if (some) s.checks[0] = c.check[0], s.checks[1] = c.check[1], stops[ticket] = s;
+        if (kept[c.place[0]].check == c.check || kept[c.place[1]].check == c.check) return;  // it has its light from an earlier turn
+        for (uint k = 0u; k < 2u; ++k) InterlockedMax(marks[kCellsHead + c.place[k]], ~((c.check >> 23) << 23 | ticket << 1 | k));
+        s.check = c.check, s.place = c.place[0], stops[ticket] = s;
     }
-    // Of the `place`th that is marked: its CellStop, and which of the two cells of that it is.
-    CellStop marked(uint place, out uint check) {
-        const uint word = ~marks[kCellsHead + place];
-        const CellStop s = stops[word >> 1 & (kTickets - 1u)];
-        check = s.checks[word & 1u];
-        return s;
-    }
+    // Of the `place`th that is marked: the Stop that it is lit by.
+    CellStop marked(uint place) { return stops[~marks[kCellsHead + place] >> 1 & (kTickets - 1u)]; }
     bool read(CellAt c, out CellLight l) {
         l = kept[c.place[0]];
-        if (l.check == c.check[0]) return true;
+        if (l.check == c.check) return true;
         l = kept[c.place[1]];
-        return l.check == c.check[1];
+        return l.check == c.check;
     }
     // Lists the marked places for the lighting's dispatch of 64 a group.
     void list(uint place) {
         if (place == 0u) marks[1] = marks[2] = 1u;
-        if (marks[kCellsHead + place] == 0u) return;
+        const uint word = marks[kCellsHead + place];
+        if (word == 0u) return;
+        if ((~word & 1u) != 0u) {  // the second place of one that has its first
+            const CellStop s = marked(place);
+            if (marked(s.place).check == s.check) return;
+        }
         uint n;
         InterlockedAdd(marks[kCellsCount], 1u, n);
         marks[kCellsHead + size + n] = place;

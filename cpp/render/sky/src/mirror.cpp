@@ -182,7 +182,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     };
     switch (pass) {
       case First: of(Own, ReadWrite), of(Rays, Write), of(Sides, Write), of(Tiles, ReadWrite), of(Marks, ReadWrite), of(Cells, Read), of(Stops, Write), gives(Write); break;
-      case ListCells: of(Marks, ReadWrite); break;
+      case ListCells: of(Marks, ReadWrite), of(Stops, Read); break;
       case Keep: of(Marks, Read, indirect), of(Stops, Read), of(Cells, Write); break;
       case FirstLit: of(Tiles, Read, indirect), of(Rays, ReadWrite), of(Cells, Read); break;
       case OwnLit: of(Own, Read, indirect), of(More, Write), of(Cells, Read); break;

@@ -955,8 +955,7 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
     const Cells all = cells();
     if (id.x >= all.marks[kCellsCount]) return;
     const uint place = all.marks[kCellsHead + all.size + id.x];
-    uint check;
-    const CellStop s = all.marked(place, check);
+    const CellStop s = all.marked(place);
     Met m = (Met)0;
     const float3 normal = fromOctahedral(s.normal, 16);
     m.flat = fromOctahedral(s.flat, 16);
@@ -972,8 +971,8 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
     float open = 0.0, came[8], tried[8];
     for (uint k = 0u; k < 8u; ++k) came[k] = tried[k] = 0.0;
     for (uint j = 0u; j < keeps; ++j) {
-        Numbers u = { (check >> 8) * keeps + j, seedOf(g.frame->set, 64u), 0u };
-        const uint moment = momentOf(check + j);
+        Numbers u = { (s.check >> 8) * keeps + j, seedOf(g.frame->set, 64u), 0u };
+        const uint moment = momentOf(s.check + j);
         const float of = u.next().x;
         float sum = 0.0;
         uint which = ~0u;
@@ -1007,7 +1006,7 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
     }
     const float3 light = (byLamps + comes) / float(keeps);
     CellLight o;
-    o.check = check, o.light = sharedExponent(light), o.around = packHalf2(open / float(keeps), greyOf(comes) / max(greyOf(byLamps + comes), 1e-9)), o.lamps = 0u;
+    o.check = s.check, o.light = sharedExponent(light), o.around = packHalf2(open / float(keeps), greyOf(comes) / max(greyOf(byLamps + comes), 1e-9)), o.lamps = 0u;
     for (uint k = 0u; k < 8u; ++k) o.lamps |= uint((tried[k] > 0.0 ? came[k] / tried[k] : 1.0 - unpackHalf2(o.around).y) * 15.0 + .5) << 4u * k;
     all.kept[place] = o;
 }
