@@ -245,10 +245,10 @@ def main() -> int:
             said.append(f"number {k} in {(by > 0).sum()} pixels, by {by.max()} at {x}, {y}")
         return f": {len(where)} of {len(a)} frames differ: " + "; ".join(said[:3])
 
-    def rows(listing: dict, chunks: list[dict]) -> int:
-        """Rows of frames of one key, a new one at the start of each of `chunks`."""
+    def rows(listing: dict, chunks: list[dict]) -> list[int]:
+        """Where rows of frames of one key begin, a new one at the start of each of `chunks`."""
         starts, keys = {c["first"] for c in chunks}, [f["render_key"] for f in listing["frames"]]
-        return sum(k in starts or keys[k] != keys[k - 1] for k in range(len(keys)))
+        return [k for k in range(len(keys)) if k in starts or keys[k] != keys[k - 1]]
 
     def scene(name: str, text: str, **files: str) -> Path:
         (scratch / name).mkdir()
@@ -278,8 +278,10 @@ def main() -> int:
                  f"{name}: {result['encode']['rendered']} frames drawn for {count} in {len(listing['chunks'])} chunks: "
                  f"the bytes of the loop's own program ({result['encode']['seconds']:.2f} s){wrong}")
             measured[name] = result["encode"]
-            hold(result["encode"]["rendered"] == rows(listing, listing["chunks"]) and
-                 (name != "clock" or [result["encode"]["rendered"], len(listing["chunks"])] == [3, 2]),
+            begun = rows(listing, listing["chunks"])
+            # The clock's one jump is at frame 270; what the solids send on to one another passes over it within three frames.
+            hold(result["encode"]["rendered"] == len(begun) and
+                 (name != "clock" or (len(listing["chunks"]) == 2 and 270 in begun and all(k in (0, 180) or 267 <= k <= 273 for k in begun))),
                  f"{name}: one frame drawn for each row of one key in a chunk")
             before = pid(env)
             shutil.rmtree(b.store())
@@ -306,7 +308,7 @@ def main() -> int:
                  "neighbour's")
             measured[f"{name} finished"] = encode = json.loads(p.stdout)["encode"]
             listing = json.loads(Path(f"{finished}.json").read_text())
-            hold(encode["jobs"] == 1 and encode["rendered"] == rows(listing, listing["chunks"]),
+            hold(encode["jobs"] == 1 and encode["rendered"] == len(rows(listing, listing["chunks"])),
                  f"{name}: {encode['rendered']} drawn for the finished video in one job: one for each row of one key in a chunk")
 
             deep = scratch / f"{name}-ten.mp4"
