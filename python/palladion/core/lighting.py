@@ -91,11 +91,13 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
                   any_lamps: bool = True) -> list[N.Node]:
     """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root; none where
     it holds nothing that light falls on. Those of the set `named` (`default_light.SETS`), whatever lamps are stated beside
-    them, but nothing from all round where that is stated. With none named, and no lamp of any kind stated, shown or not,
-    those of `film`, else `default_light.DEFAULT`'s, or where the scene is `clean`, the "clean" ones, and where a figure acts
-    `default_light.FIGURE`'s; beside a stated one an automatic fill at the
-    most (DEFAULT_FILL, or where every one is a `P.Lamp`, or where `fill` asks for it). `fill` is how many times as strong what comes from all round is, None as it is. `reflections`: what polished
-    things mirror where nothing stands (`reflections.SAID`, or a light of its own), True for what the scene has by itself, before its `background`; with `any_lamps` False these alone. `frames()`: where the intervals of the timeline lie and how long it is, in seconds."""
+    them, but nothing from all round where that is stated. With none named, and no lamp of any kind stated, shown or not, those
+    of `film`, else `default_light.DEFAULT`'s, or where the scene is `clean`, the "clean" ones, and with a figure in it
+    `default_light.WITH_A_FIGURE`'s; beside a stated one an automatic fill at the most (DEFAULT_FILL, or where every one is a
+    `P.Lamp`, or where `fill` asks for it). `fill` is how many times as strong what comes from all round is, None as it is.
+    `reflections`: what polished things mirror where nothing stands (`reflections.SAID`, or a light of its own), True for what the
+    scene has by itself, before its `background`; with `any_lamps` False these alone. `frames()`: where the intervals of the
+    timeline lie and how long it is, in seconds."""
     from palladion.core import default_light
 
     def mirrored(what=None) -> list[N.Node]:
@@ -111,8 +113,8 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
         return mirrored()
     lamps = {fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}
     if named is not None or not stated:
-        name = named or film or ("clean" if clean else default_light.DEFAULT)
-        what = default_light.FIGURE if not (named or film or clean) and any(n.KIND == fb.NodeKind.Rig for n, _ in order) else default_light.SETS[name]
+        figure = any(n.KIND == fb.NodeKind.Rig for n, _ in order)
+        what = default_light.SETS[named or film or ("clean" if clean else default_light.WITH_A_FIGURE if figure else default_light.DEFAULT)]
         out = default_light.lamps(order, what, frames, around=not stated - lamps)
         out += mirrored(what)
         if fill is None:

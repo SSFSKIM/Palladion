@@ -74,18 +74,18 @@ SETS = {
     "night": Set((Far("main", -150, 30, 2.6, (.50, .68, 1.0), .06), Far("lamp", 70, 14, .9, (1.0, .62, .30), .2)),
                  least=(.1, (.50, .65, 1.0))),
 }
-# Where a figure is, whose face is what one looks at: the same, with the main lamp nearer to the camera and more from all round, so
-# that both eyes are lit and the nose throws a soft shadow, and an edge that parts dark hair from a dark ground. It is the whole
-# scene's, so that nothing changes as a figure comes or goes.
-FIGURE = replace(SETS["day"], lamps=(replace(SETS["day"].lamps[0], round=-50), replace(SETS["day"].lamps[1], lux=2.2)), least=(.4, (.80, .87, 1.0)))
+# For a scene with a figure, whose face is what one looks at: the same, with the main lamp nearer to the camera and more from all
+# round, so that both eyes are lit and the nose throws a soft shadow, and an edge that parts dark hair from a dark ground.
+SETS["portrait"] = replace(SETS["day"], lamps=(replace(SETS["day"].lamps[0], round=-50), replace(SETS["day"].lamps[1], lux=2.2)), least=(.4, (.80, .87, 1.0)))
 # What each looks like, for who asks for another.
 SAID = {"day": "one warm lamp from the side and a cool edge, which a lit scene has without a word",
+        "portrait": "the same for faces, which a scene with a figure in it has without a word",
         "clean": "even and nearly white, as a mathematical surface on a bare page has it",
         "evening": "a low sun, and a sky with a pink horizon",
         "backlit": "the main lamp behind things, for leaves, fur, glass and mist",
         "night": "blue and dim, with one warm lamp, for things that glow"}
-# The set of a scene that states no lamp; FIGURE where a figure is in it.
-DEFAULT = "day"
+# The set of a scene that states no lamp, and of one that has a figure at any time: it is one light from the first frame to the last.
+DEFAULT, WITH_A_FIGURE = "day", "portrait"
 
 STEP = math.radians(15)  # a shot whose camera moves turns the lamps by whole steps, so that a small change of a move turns none
 FIRST = .1  # how much more the first view counts than its share of the shot: it decides where the rest is as good as even

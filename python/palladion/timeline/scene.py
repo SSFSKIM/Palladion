@@ -151,8 +151,8 @@ class Scene:
         "lattice", lines generated for the camera's view where a plane can be, or "manim",
         Manim's fixed lines for every plane. `light` is how its 3D content is lit, by a
         name: "day", one strong warm lamp from the side and a cool edge, which a scene that adds no `Light` has without a
-        word; "clean", even and nearly white, which a mathematical surface on a bare page has; "evening", "backlit" or
-        "night" (`core/default_light.py`). A name holds beside lamps of your own; with None, or `default_lights=False`, there
+        word; "portrait", the same for faces, which one with a solid figure has; "clean", even and nearly white, which a
+        mathematical surface on a bare page has; "evening", "backlit" or "night" (`core/default_light.py`). A name holds beside lamps of your own; with None, or `default_lights=False`, there
         are none but those. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
         "soft"; not given, its film's, else "film". `fill_light` is how many times as strong
