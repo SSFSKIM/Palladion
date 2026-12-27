@@ -227,25 +227,30 @@ TEST_F(World2dGpu, WhatMultipliesBrightlyKeepsWhatIsBehindItWhereItIsnt) {
   std::vector<scene::SeenLayer> stack;
   for (int i = 0; i < 5; ++i) {
     const float x = float((3 * i - 6) * kPx);
-    stack.push_back(standing(one(box(x, -.5f, x + float(kPx), .5f, {1, 1, 1, 1})), pan(4 + i, i - 2), 20 - float(i)));
+    stack.push_back(standing(one(box(x, -.5f, x + float(kPx), .5f, {1, 1, 1, 1})), pan(.7 + .2 * i, .4 - .2 * i), 20 - float(i)));
     stack.back().blend = schema::BlendMode::Multiply, stack.back().brightness = 16;
   }
   auto half = standing(one(box(-2, -2, 2, 2, {1, 1, 1, 1})), pan(9), 12), mark = standing(one(box(-.2f, -2, .2f, 2, kNight)), pan(-7, 2), 9);
   half.blend = schema::BlendMode::Multiply, half.opacity = .5f, half.brightness = 4;
   for (const auto& [what, f] : {std::pair{"five of 16 times", world(stack, {.4f, .4f, .4f})}, {"half of 4 times", world({half, mark}, {.4f, .4f, .4f})}}) {
     const Picture p = drawn(f), by_hand = reference(*stage, *f, kWide, kHigh, {.instants = 256});
-    double most = 0, sum = 0, there = 0;
+    const double behind = double(decoded(.4f));
+    double least = 1, sum = 0, there = 0;  // of what is behind, where nothing lies before it
     for (int y = 0; y < kHigh; ++y)
-      for (int x = 0; x < kWide; ++x) most = std::max(most, std::fabs(double(p(x, y)[1] / by_hand(x, y)[1]) - 1)), sum += double(p(x, y)[1]), there += double(by_hand(x, y)[1]);
-    std::printf("%s: at most %.1f %% off, all light %.4f of it\n", what, 100 * most, sum / there);
+      for (int x = 0; x < kWide; ++x) {
+        const double got = double(p(x, y)[1]), want = double(by_hand(x, y)[1]);
+        sum += got, there += want;
+        if (std::fabs(want / behind - 1) < 1e-3) least = std::min(least, got / behind);
+      }
+    std::printf("%s: %.4f of all light, at least %.3f of what is behind\n", what, sum / there, least);
     EXPECT_NEAR(sum, there, .003 * there) << what;
-    EXPECT_LE(most, .15) << what;
+    EXPECT_GE(least, .97) << what;
   }
 }
 
 // The pixels of a tile about which a layer turns go far though its middle stands still.
 TEST_F(World2dGpu, AboutAPivotEachPixelIsReadAsFarAsItGoes) {
-  const double x = (168 - kWide / 2.) * kPx, y = (88 - kHigh / 2.) * kPx;  // the middle of a tile
+  const double x = (168 - kWide / 2.) * kPx, y = (kHigh / 2. - 88) * kPx;  // the middle of a tile
   std::vector<Affine2d> turn;
   for (const double t : {-.45, 0., .45}) turn.push_back({std::cos(t), std::sin(t), -std::sin(t), std::cos(t), x - std::cos(t) * x + std::sin(t) * y, y - std::sin(t) * x - std::cos(t) * y});
   std::vector<Draw2> rays;
