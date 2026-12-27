@@ -188,6 +188,7 @@ TEST(SceneLines, StrandsHaveALookAndTheScenesLight) {
 
 TEST(SceneLines, StrandsThatChangeInTheirLookAloneAreAnotherFrameEach) {
   Coat s;
+  s.base(s.coat, P::Roughness, constant({.2}));
   Spans span{s, {}};
   s.tween(s.coat, P::Roughness, span(4, 8), constant({.2}), constant({.6}));
   s.tween(s.coat, P::BaseColor, span(12, 8), constant({.4, .2, .1}), constant({0, 0, 0}));
