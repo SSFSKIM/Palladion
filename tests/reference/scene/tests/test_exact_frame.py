@@ -388,9 +388,9 @@ def test_the_daylight_of_an_automatic_fill(tmp_path):
         _, picture, _ = draw(tmp_path, sheet(), sun(), Light(kind="fill", key="fill"), camera(), options=("--surface", "matte", *options))
         assert np.allclose(picture, encoded(.5 * (2.0 / np.pi + far)), atol=6e-3)
     # What each brings by itself.
-    for left, gives in (("lamps", far), ("sky", 2.0 / np.pi), ("lamps,sky", 0.0)):
+    for left, gives in (("lamps", far), ("sent,fill", 2.0 / np.pi), ("lamps,sent,fill", 0.0)):
         _, picture, record = draw(tmp_path, sheet(), sun(), Light(kind="fill", key="fill"), camera(), options=("--surface", "matte", "--without", left))
-        assert np.allclose(picture, encoded(.5 * gives) if left != "lamps,sky" else 0, atol=6e-3) and set(record["without"].split(",")) == set(left.split(","))
+        assert np.allclose(picture, encoded(.5 * gives) if gives else 0, atol=6e-3) and set(record["without"].split(",")) == set(left.split(","))
     run, picture, _ = draw(tmp_path, sheet(), sun(), camera(), options=("--without", "lamp:moon"))
     assert picture is None and "the scene's lamps are" in run.stderr
     stated = Light(kind="fill", key="fill", color=(1.0, 1.0, 1.0))
