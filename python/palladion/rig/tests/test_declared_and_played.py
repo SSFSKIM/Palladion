@@ -127,6 +127,18 @@ def two_limbs_and_a_side() -> Way:
     return Way(g, stands, drawn)
 
 
+ELBOWS = {"left": (.45, 1.95), "right": (.45, 2.05)}  # where the drawings of a bent arm have the button on it
+
+
+def two_arms_with_a_mark_each(good=None) -> Way:
+    g = figure()
+    for a in ELBOWS:
+        g.mark({f"{a} button": (.33, 1.8)}, on=f"{a} elbow")
+    for a, at in ELBOWS.items():
+        g.drawn(f"{a} up", {f"{a} button": at}, made_for={f"{a} elbow": 1.5}, good=good)
+    return Way(g, {f"{a} up": {**{j: {**STANDS, **ARMS}[j] for j in ("hips", "chest", "right foot")}, f"{a} button": at} for a, at in ELBOWS.items()}, {})
+
+
 WAYS: dict[str, Callable[[], Way]] = {
     "places, on a chain": by_places,
     "places, on a way through joints": lambda: by_places("head chest hips right knee"),
@@ -143,6 +155,7 @@ WAYS: dict[str, Callable[[], Way]] = {
     "on a joint, called as it": on_a_joint,
     "a side": from_a_side,
     "two limbs, and a side": two_limbs_and_a_side,
+    "two arms, and a mark on each": two_arms_with_a_mark_each,
 }
 
 
@@ -344,6 +357,16 @@ def test_of_three_that_are_held_one_is_seen(pld_ir, tmp_path, good, held) -> Non
     s.wait(1)
     shown = [tuple(much(f, g, "coat").items()) for f in values(s, tmp_path, pld_ir)[20:]]
     assert len(set(shown)) == 1, shown
+
+
+def test_what_one_arm_does_moves_no_mark_of_the_other(pld_ir, tmp_path) -> None:  # noqa: F811
+    way, s = two_arms_with_a_mark_each(), P.Scene(fps=24)
+    g = way.g.set_pose({"left elbow": .5})
+    s.add(g)
+    at = watched(s, g["left button"], g["right button"])
+    s.play(P.Act(g, {1.0: {"left elbow": .5, "right elbow": 1.5}}))
+    left, right = (np.array([place(f, k) for f in values(s, tmp_path, pld_ir)]) for k in at)
+    assert np.ptp(left, axis=0).max() < 1e-9 and np.allclose(right[-1], ELBOWS["right"], atol=1e-6)
 
 
 def test_a_part_lies_where_it_was_given_and_is_its_chains() -> None:

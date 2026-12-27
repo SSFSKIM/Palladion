@@ -326,7 +326,7 @@ class Chooser:
         views = [0.0 if rig._views is None else rig._views.of(st) for st in self.stances]
         n, between = len(names), lambda i, k: Between(s, self.stances[i], self.stances[k], rig._loose, (views[i], views[k]))
         self.between = {(i, k): between(i, k) for i, k in neighbours(s, self.stances, views)}
-        #: With which others each of them shares the figure.
+        #: With which others each of them shares the figure: those that say where the same joints are. Of these, with it, there is one whole.
         self.among = [[k for k in range(n) if k != i and (not beside or between(*sorted((i, k))).alternatives)] for i in range(n)]
         for (i, k), b in list(self.between.items()):
             if b.alike and not beside:
@@ -368,18 +368,26 @@ class Chooser:
         n, words = len(self.names), [[word.get(name, 0.0) for name in self.names] for word in words]
         far = {p: b.told(places, turn, view) for p, b in self.between.items()}
 
-        def parts(way) -> list:
-            """Of each stance its part, where `way(u)` is how far the figure is said to be on the ways."""
-            on = [1.0] * n
+        def account(these: tuple, way) -> dict:
+            """Of each of these stances, which are each other's alternatives, its part, where `way(u)` is how far the figure is said to be on the ways."""
+            on = dict.fromkeys(these, 1.0)
             for (i, k), u in far.items():
-                u = way(u)
-                on[i], on[k] = X.minimum(on[i], 1.0 - u), X.minimum(on[k], u)
-            if n > 2:  # Of two that don't go over into one another only the nearer counts, so that all that do count know the way to each other; on the way between two they are 1 together.
+                if i in on and k in on:
+                    u = way(u)
+                    on[i], on[k] = X.minimum(on[i], 1.0 - u), X.minimum(on[k], u)
+            if len(on) > 2:  # Of two that don't go over into one another only the nearer counts, so that all that do count know the way to each other; on the way between two they are 1 together.
+                others = {i: [k for k in self.among[i] if k in on] for i in on}
                 # By a trace each counts all the same, so that of two that are as near there is half of each.
-                on = [X.maximum(v - reduce(X.maximum, [on[k] for k in self.among[i] if not {(i, k), (k, i)} & self.between.keys()], 0.0), 0.0) + 1e-6 * v for i, v in enumerate(on)]
-                whole = [sum((w for k, w in enumerate(on) if k == i or k in self.among[i]), 0.0) for i in range(n)]
-                on = [X.where(w > 1e-9, v / X.maximum(w, 1e-9), float(i == 0)) for i, (v, w) in enumerate(zip(on, whole))]
-            return composed(on, words)
+                on = {i: X.maximum(v - reduce(X.maximum, [on[k] for k in others[i] if not {(i, k), (k, i)} & self.between.keys()], 0.0), 0.0) + 1e-6 * v for i, v in on.items()}
+                whole = {i: sum((w for k, w in on.items() if k == i or k in others[i]), 0.0) for i in on}
+                on = {i: X.where(whole[i] > 1e-9, v / X.maximum(whole[i], 1e-9), float(i == 0)) for i, v in on.items()}
+            return on
+
+        def parts(way) -> list:
+            """Of each stance its part. What speaks of the one arm alone shares the figure with none that speaks of the other, and there is as much of its own drawing for the one as if the other weren't there."""
+            groups = [tuple(sorted((i, *self.among[i]))) for i in range(n)]
+            accounts = {these: account(these, way) for these in dict.fromkeys(groups)}
+            return composed([accounts[these][i] for i, these in enumerate(groups)], words)
 
         for v, raw, shape in zip(self.parts, parts(lambda u: u), parts(eased)):
             write(v.node, "value", (fold(X.lift(raw)), fold(X.lift(shape))))
