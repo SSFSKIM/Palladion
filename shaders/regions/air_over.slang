@@ -61,8 +61,8 @@ void csAirTiles(uint3 id : SV_DispatchThreadID) {
     const uint2 own = id.xy + g.p->margin / kTile;
     const uint word = g.kinds[own.y * g.p->tiles.x + own.x];
     const bool still = (word & 0xffffu) == 0u;
-    // Whether distances jump there, which is more than its planes lean; and whether the air between the ends can be seen.
-    bool apart = stands.most > 0.0 && (stands.least <= 0.0 || stands.most - stands.least > stands.most * min(1.5 * float(kSolidTile) * stands.lean + 0.02, 0.9));
+    // Whether distances jump there, and whether the air between the ends can be seen. Where they don't, a pixel has one that is seen all along.
+    bool apart = stands.most > 0.0 && stands.jump > 0.02;
     if (apart) {
         apart = false;
         float4 first = float4(0);

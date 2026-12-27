@@ -1291,7 +1291,8 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool shaded, bool lit,
   const Bytes report = lists ? sizeof(Report) : sizeof(SampleReport);
   const Bytes air = air_of(f, c.width, c.height);
   const auto bodies = bodies_port(*c.nodes.front());
-  if ((bodies ? c.nodes.front()->inputs[*bodies].size() : 0) != body_count(*f.source->scene3)) {
+  // A view that holds the light as it leaves things asks nothing of the air.
+  if ((bodies ? c.nodes.front()->inputs[*bodies].size() : 0) != (keeps_near(c.nodes.front()->kind->id, *f.source) ? 0 : body_count(*f.source->scene3))) {
     s.error = "clouds are not drawn yet by what draws this view";
     return s;
   }

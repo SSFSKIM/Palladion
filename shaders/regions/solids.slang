@@ -127,16 +127,31 @@ Stands standsAt(uint v, float2 at, float2 middle, float t) {
 }
 #endif
 
-groupshared uint sharedLeast, sharedMost, sharedLean, sharedFarthest;
-// Of a tile of a view, the least and the most of what it holds, at both ends of the shutter, and how much it leans.
+groupshared uint sharedLeast, sharedMost, sharedLean, sharedFarthest, sharedJump;
+groupshared float3 sharedPlane[256];  // of each pixel's first thing: how near it is in the pixel's middle, 0 for nothing, and its slope there
+float3 firstPlane(SolidsRef* r, int2 p) {
+    const uint2 k = r->k.Load(int3(p, 0));
+    if (k.y >> 28 == 0u) return float3(0.0);
+    const Plane its = planeOf(r, p, k, r->s.Load(int3(p, 0)));
+    return float3(its.at(float2(p) + 0.5), its.slope);
+}
+// By what share of itself the distance jumps between two that are seen beside each other, `aside` px apart: how far their planes are from one another halfway.
+float jumps(float3 a, float3 b, float2 aside) {
+    const float2 at = {a.x + 0.5 * dot(a.yz, aside), b.x - 0.5 * dot(b.yz, aside)};
+    return abs(at.x - at.y) / max(max(at.x, at.y), 1e-20);
+}
+// Of a tile of a view, the least and the most of what it holds, at both ends of the shutter, how much it leans, and how far its distances jump.
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csSpans(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID, uint i : SV_GroupIndex) {
-    if (i == 0u) sharedLeast = asuint(1e30), sharedMost = 0u, sharedLean = 0u, sharedFarthest = asuint(1e30);
+    if (i == 0u) sharedLeast = asuint(1e30), sharedMost = 0u, sharedLean = 0u, sharedJump = 0u, sharedFarthest = asuint(1e30);
     GroupMemoryBarrierWithGroupSync();
     const uint v = gid.z, tile = gid.y * g.p->tiles.x + gid.x;
     const bool is = all(gid.xy < g.p->tiles) && v < solidViews(), drawn = is && (v == 0u || (g.kinds[tile] & kSecond) != 0u);
-    if (drawn && all(id.xy < g.p->size)) {
+    const bool here = drawn && all(id.xy < g.p->size);
+    float jump = 0.0;
+    sharedPlane[i] = here ? firstPlane(solidsRef(v), int2(id.xy)) : float3(-1.0);
+    if (here) {
         const int2 p = int2(id.xy);
         const float2 at = float2(p) + 0.5;
         SolidsRef* r = solidsRef(v);
@@ -158,6 +173,7 @@ void csSpans(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID, uint i : SV
             seen |= s.x >> 22u & 15u;
             const Plane its = planeOf(r, p, k, s);
             const float slope = abs(its.slope.x) + abs(its.slope.y), near = its.at(at);  // whoever looks into the pixel has his own middle less than a pixel from this one's
+            jump = max(jump, abs(near - sharedPlane[i].x) / max(max(near, sharedPlane[i].x), 1e-20));
             lean = max(lean, min(slope / near, 0.5));
             const float2 span = clamp(float2(near - slope, near + slope), its.least, its.most);
             const uint draw = surfaces::drawIn(g.chunks, s.y);
@@ -175,13 +191,25 @@ void csSpans(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID, uint i : SV
 #endif
             }
         }
+        if (n != 0u && seen != 15u) jump = 1.0;
         InterlockedMin(sharedLeast, asuint(seen == 15u ? all_.x : 0.0));
         InterlockedMin(sharedFarthest, asuint(all_.x));
         InterlockedMax(sharedMost, asuint(all_.y));
         InterlockedMax(sharedLean, asuint(lean));
     }
     GroupMemoryBarrierWithGroupSync();
-    if (is && i == 0u) g.spans[v * tileCount() + tile] = float4(asfloat(sharedLeast), asfloat(sharedMost), asfloat(sharedLean), asfloat(sharedFarthest));
+    if (here) {
+        [unroll] for (uint side = 0u; side < 2u; ++side) {
+            const int2 aside = side == 0u ? int2(1, 0) : int2(0, 1), to = int2(id.xy) + aside;
+            if (any(to >= int2(g.p->size))) continue;
+            const uint2 in = uint2(i & 15u, i >> 4u) + uint2(aside);
+            const float3 its = all(in < 16u) ? sharedPlane[in.y * 16u + in.x] : firstPlane(solidsRef(v), to);
+            jump = max(jump, jumps(sharedPlane[i], its, float2(aside)));
+        }
+        InterlockedMax(sharedJump, asuint(jump));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (is && i == 0u) g.spans[v * tileCount() + tile] = float4(asfloat(sharedLeast), asfloat(sharedMost), asfloat(packHalf2(asfloat(sharedLean), asfloat(sharedJump))), asfloat(sharedFarthest));
 }
 // Of a tile of the picture, over all the tiles of the views where its pixels may look.
 [shader("compute")]
@@ -193,6 +221,7 @@ void csReach(uint3 id : SV_DispatchThreadID) {
     const uint tile = own.y * tiles.x + own.x, word = g.kinds[tile];
     const bool one = (word & (kOne | kHeld)) != 0u;
     float4 all_ = float4(1e30, 0.0, 0.0, 1e30);
+    float jump = 0.0;
 #ifdef POSED
     // Each thing of the list from where its pose has it in the view at a moment, in steps of no more than a tile. Those that bend by their own ways; the last is the tile's own place.
     Things* reach = g.lists + slotOf(0, 0, 1, tile);
@@ -216,7 +245,9 @@ void csReach(uint3 id : SV_DispatchThreadID) {
             [loop] for (int y = lo.y; y <= hi.y; ++y)
                 [loop] for (int x = lo.x; x <= hi.x; ++x)
                     [loop] for (uint v = 0; v < solidViews(); ++v) {
-                        const float4 span = g.spans[v * tileCount() + uint(y) * tiles.x + uint(x)];
+                        float4 span = g.spans[v * tileCount() + uint(y) * tiles.x + uint(x)];
+                        const float2 leans = unpackHalf2(asuint(span.z));
+                        span.z = leans.x, jump = max(jump, leans.y);
                         all_ = float4(min(all_.x, v == 0u ? span.x : 1e30), max(all_.yz, span.yz), min(all_.w, span.w));
                     }
         }
@@ -236,14 +267,16 @@ void csReach(uint3 id : SV_DispatchThreadID) {
                 const int2 lo = max(int2(floor(p + 0.01 - more)), int2(0)), hi = min(int2(floor(p + 0.99 + more)), int2(tiles) - 1);
                 [loop] for (int y = lo.y; y <= hi.y; ++y)
                     [loop] for (int x = lo.x; x <= hi.x; ++x) {
-                        const float4 span = g.spans[v * tileCount() + uint(y) * tiles.x + uint(x)];
+                        float4 span = g.spans[v * tileCount() + uint(y) * tiles.x + uint(x)];
+                        const float2 leans = unpackHalf2(asuint(span.z));
+                        span.z = leans.x, jump = max(jump, leans.y);
                         all_ = float4(min(all_.x, span.x), max(all_.yz, span.yz), min(all_.w, span.w));
                     }
             }
         }
     }
 #endif
-    const SolidTile to = { all_.x < 1e29 ? all_.x * 0.999 : 0.0, all_.y * 1.001, min(all_.w * 0.999, all_.y * 1.001), (g.p->flags & LAYERED) != 0u && (word & kSees) != 0u ? 1u : 0u, all_.z };
+    const SolidTile to = { all_.x < 1e29 ? all_.x * 0.999 : 0.0, all_.y * 1.001, min(all_.w * 0.999, all_.y * 1.001), (g.p->flags & LAYERED) != 0u && (word & kSees) != 0u ? 1u : 0u, all_.z, jump };
     g.tiles[id.y * picture.x + id.x] = to;
 }
 

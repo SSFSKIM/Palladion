@@ -45,6 +45,7 @@ struct Shot {
   double pan = 0;
   D3 dolly{};
   bool overlay = false;  // another one in each eighth of the shutter
+  std::vector<Box> bare{};  // what stands there without the air, where that is something else
 };
 
 scene::Pose placed(D3 at, D3 s, double turn = 0) {
@@ -95,7 +96,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
                        schema::Projection::Perspective, float(kFov), 0, .1f, 100});
   }
   b.view(v);
-  for (const Box& c : s.boxes) {
+  for (const Box& c : air || s.bare.empty() ? s.boxes : s.bare) {
     scene::Draw3 d;
     d.mesh = meshes.cube;
     for (double t : times) {
@@ -117,9 +118,9 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
       if (std::ranges::all_of(d.pose, [&](const auto& p) { return p.turn == d.pose[0].turn && p.at == d.pose[0].at; })) d.pose.resize(1);
       b.density(d);
     }
-  for (U k = 0, n = s.overlay ? std::max(steps, 8u) : 1; k < n; ++k) {
+  for (U k = 0, n = s.overlay ? std::max(steps, 8u) : 0; k < n; ++k) {
     scene::Draw2 d;
-    d.opacity = 1 - (s.overlay ? .01f * float(8 * k / n) : 0);
+    d.opacity = 1 - .01f * float(8 * k / n);
     b.overlay_step({d});
   }
   return b.finish();
@@ -201,9 +202,15 @@ const Box kPane{still({0, 0, 4}), {1.6, 1, .05}, {.1f, .2f, .5f}, false, .5f};
 std::vector<Shot> shots() {
   const auto mist = [] { return haze({.35f, .4f, .5f}, .12f); };
   std::vector<Shot> out;
-  // As bright as what it goes by, and half as far away: all that can be seen of its edge is the air between.
+  // As bright as what it goes by, and a third as far away: all that can be seen of its edge is the air between. Beside them those that look so without air.
+  const auto seen = [](double metres) {
+    const float left = float(std::exp(-.12 * metres));
+    return scene::Vec3{.45f * left + .35f * (1 - left), .4f, .3f * left + .5f * (1 - left)};
+  };
+  Box wall = kFar;
+  wall.colour = seen(kEye + 7.9);
   for (const auto& [name, px] : {std::pair{"posts go 3 px before a wall like them", 3.}, {"posts go 20 px before a wall like them", 20.}, {"posts go 80 px before a wall like them", 80.}})
-    out.push_back({name, all({kFar}, posts(px / 62)), {mist()}});
+    out.push_back({name, all({kFar}, posts(px / 62)), {mist()}, 0, {}, false, all({wall}, posts(px / 62, 3, seen(kEye - 3.1)))});
   out.push_back({"a halo of 2 px goes 100 px", kRoom, {halo({2, 1.6f, .8f}, 1, .05f, 1, goes({0, .3, 1}, {2.2, .4, 0}))}});
   out.push_back({"the same behind glass, under an overlay", all(kRoom, std::vector{kPane}), {halo({2, 1.6f, .8f}, 1, .05f, 1, goes({0, .3, 1}, {2.2, .4, 0}))}, 0, {}, true});
   out.push_back({"a lamp's cone swings", kRoom, {{density(Kind::Cone, false, kScene, {1, .8f, .5f}, .5f, {.05f, 0}), [](double t) { return down({.3, 4, 1.6}, {1.6, 1.6, 8}, .35 * t); }}}});
@@ -231,30 +238,35 @@ TEST(AirShutterGpu, ItIsAsNearALongExposureAsWithoutItsAir) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
+  // Where nothing goes but the air, the scene without it stands still: then an ordinary thing that goes by is the measure.
+  const Shot ordinary{"posts go 20 px before a wall", all({kFar}, posts(20 / 62., 3, {.3f, .3f, .35f})), {}};
   const char* only = std::getenv("PLD_AIR_SHOT");
   const char* to = std::getenv("PLD_AIR_OUT");
   U nth = 0;
-  for (const Shot& s : shots()) {
+  for (const Shot& shot : shots()) {
     const U number = nth++;
     if (only && std::to_string(number) != only) continue;
-    SCOPED_TRACE(s.name);
-    const bool bodies = std::ranges::any_of(s.air, [](const Mist& m) { return m.what.kind == Kind::Cloud; });
+    SCOPED_TRACE(shot.name);
+    const bool bodies = std::ranges::any_of(shot.air, [](const Mist& m) { return m.what.kind == Kind::Cloud; });
     const U moments = bodies ? 8 : 2;
     std::array<std::array<Off, 2>, 3> ours, change;  // [views][air]
     std::array<Off, 2> eight;
     std::array<std::array<std::vector<std::uint8_t>, 2>, 2> long_;  // [air][nth]
     std::array<std::vector<std::uint8_t>, 2> steps;
+    // Whether there is something that moves in the frame without its air.
+    const bool goes = scene::moving_steps(*describe(meshes, shot, 8, 0, false)) > 1;
+    const auto of = [&](bool air) -> const Shot& { return !air && !goes ? ordinary : shot; };
     for (const bool air : {false, true}) {
-      for (const U k : {0u, 1u}) ASSERT_NO_FATAL_FAILURE(draw(s, kLong, k, air, 0, long_[air][k]));
-      ASSERT_NO_FATAL_FAILURE(draw(s, 8, 0, air, 0, steps[air]));
+      for (const U k : {0u, 1u}) ASSERT_NO_FATAL_FAILURE(draw(of(air), kLong, k, air, 0, long_[air][k]));
+      ASSERT_NO_FATAL_FAILURE(draw(of(air), 8, 0, air, 0, steps[air]));
       eight[air] = off([&](std::size_t i) { return double(steps[air][i]) - long_[air][0][i]; });
     }
     for (const U views : {2u, 1u})
       for (const bool air : {false, true}) {
         if (views == 1 && bodies) continue;  // walked through at each step (render/source says so of such a frame)
         std::vector<std::uint8_t> own, later;
-        ASSERT_NO_FATAL_FAILURE(draw(s, moments, 0, air, views, own));
-        ASSERT_NO_FATAL_FAILURE(draw(s, moments, 1, air, views, later));
+        ASSERT_NO_FATAL_FAILURE(draw(of(air), moments, 0, air, views, own));
+        ASSERT_NO_FATAL_FAILURE(draw(of(air), moments, 1, air, views, later));
         ours[views][air] = off([&](std::size_t i) { return double(own[i]) - long_[air][0][i]; });
         change[views][air] = off([&](std::size_t i) { return (double(later[i]) - long_[air][1][i]) - (double(own[i]) - long_[air][0][i]); });
         if (!to) continue;
@@ -275,7 +287,7 @@ TEST(AirShutterGpu, ItIsAsNearALongExposureAsWithoutItsAir) {
     for (const U views : {2u, 1u}) {
       if (views == 1 && bodies) continue;
       const auto &its = ours[views], &on = change[views];
-      std::printf("[air] %s %-42s off by %.2f (%.1f at %u,%u); without air %.2f (%.1f); eight steps %.2f (%.1f). To the next frame %.2f (%.1f); without %.2f (%.1f)\n", views == 1 ? "one view" : "two     ", s.name, its[1].all, its[1].tile, its[1].x, its[1].y,
+      std::printf("[air] %s %-42s off by %.2f (%.1f at %u,%u); without air %.2f (%.1f); eight steps %.2f (%.1f). To the next frame %.2f (%.1f); without %.2f (%.1f)\n", views == 1 ? "one view" : "two     ", shot.name, its[1].all, its[1].tile, its[1].x, its[1].y,
                   its[0].all, its[0].tile, eight[1].all, eight[1].tile, on[1].all, on[1].tile, on[0].all, on[0].tile);
       EXPECT_LE(its[1].all, 1.1 * its[0].all + .15) << views;
       EXPECT_LE(its[1].tile, 1.2 * its[0].tile + 1) << views;
