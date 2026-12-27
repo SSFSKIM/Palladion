@@ -38,6 +38,8 @@ What a lock must keep is **the delivered file itself**, with its hash, beside th
 
 Two judges for every pair, who knew nothing of routes: close, whole, and from six sides (after the later steps, from two). A maker's score in a subject is the mean over its pairs there: 3 beats all others by far, -3 loses to all by far.
 
+The judges' words and the keys to their pairs are in [`judged/`](2026-12-27-3d-generators-compared/judged/) (`scored.py` reads them).
+
 **As delivered** ([sheet](2026-12-27-3d-generators-compared/delivered.jpg)):
 
 | subject | Hi3D | Meshy | Tripo | Pixal3D (open) | TRELLIS.2 (open) |
@@ -104,7 +106,7 @@ The tools are in [`tools/meshes/`](../../../tools/meshes/), each says in its fir
 
 All meshes of the three services came closed: no holes, no edges shared by three faces, and but for Hi3D's crumbs in one piece. So are the open makers', with a few crossed edges; what mars those are small studs and pits in the form itself, which no closing mends.
 
-"Light in its colours": how much brighter the colours are on one side than on the other, 0 none; from .2 on it is seen. "Strays": how far the surface moved at most in thinning to 200,000 triangles, in thousandths of the thing's size. "Turned by us": from the maker's own front, which is +x at Tripo. Seconds of the open ones are those on a card shared with other jobs.
+Everything measured of a mesh is in [`reports.jsonl`](2026-12-27-3d-generators-compared/reports.jsonl). "Light in its colours": how much brighter the colours are on one side than on the other, 0 none; from .2 on it is seen. "Strays": how far the surface moved at most in thinning to 200,000 triangles, in thousandths of the thing's size. "Turned by us": from the maker's own front, which is +x at Tripo. Seconds of the open ones are those on a card shared with other jobs.
 
 | subject | maker | million triangles | pieces | light in its colours | strays | turned by us | seconds | what else mars it |
 |---|---|---:|---:|---:|---:|---:|---:|---|
