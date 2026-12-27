@@ -20,9 +20,10 @@ def lamp(at, to, size, colour, lux, casts=True):
 
 
 def sun(way, colour, lux):
+    """way: to the sun"""
     one = Light(kind="directional", casts_shadows=True)
     one.color = colour
-    return P.Mobject(one.aim(tuple(map(float, way)), illuminance=lux))
+    return P.Mobject(one.aim(tuple(-float(x) for x in way), illuminance=lux))
 
 
 def sky(over, side, ground, lux=1.0):

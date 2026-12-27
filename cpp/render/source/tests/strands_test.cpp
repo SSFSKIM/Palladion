@@ -229,8 +229,8 @@ TEST_F(StrandsOnTheGpu, ALampIsAsDarkBehindThemAsTheyCover) {
   // Black ones that lie flat, every way alike, in a sheet over a plate; the sun comes over the camera's shoulder at 45 degrees, so that their shade lies beside them.
   std::mt19937 rng(4);
   std::uniform_real_distribution<double> u(0, 1);
-  constexpr U kMany = 60000;
-  constexpr double kLong = .2, kWide = .0012, kHalf = 1.2, kUp = 2.4;
+  constexpr U kMany = 40000;
+  constexpr double kLong = .2, kWide = .001, kHalf = 1.2, kUp = 2.4;
   Coat c;
   c.color = {0, 0, 0}, c.specular = 0, c.casts = true;
   for (U i = 0; i < kMany; ++i) {

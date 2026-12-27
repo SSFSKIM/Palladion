@@ -880,7 +880,7 @@ struct Lines {
   std::uint32_t entity = 0;
   // Of strands (package.fbs Lines.strand), read at the frame's instant. Ground, among `looks`, is said of each at its first row.
   std::uint32_t strand = 0;     // how many rows each has, from its root to its tip; 0: they are no strands
-  Vec3 base_color{};            // linear, over Rec. 2020's primaries, as Material's is; the rows' colours multiply it
+  Vec3 base_color{};            // linear sRGB, as Material's is: who draws them turns it to the renderer's primaries; the rows' colours multiply it
   float roughness = 0, specular = 0;  // as Material's
   float scale_tilt = 0;         // radians, towards the root
   bool casts_shadows = false;

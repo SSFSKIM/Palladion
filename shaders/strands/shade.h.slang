@@ -1,7 +1,7 @@
 // The shade that a body of strands throws on what stands round it (shade.slang makes it, shares.slang reads it): for a lamp, what of its light has come through the
 // strands at each depth behind them, as seen from the lamp's middle, and as soft as the lamp is wide.
 //
-// Slices across the light's way, kShadeSide squared each: kShadeIn of them evenly through the body, the first before all of it and the last behind; then
+// Slices across the light's way, kShadeSide squared each and as wide each way as the body is there: kShadeIn of them evenly through the body, the first before all of it and the last behind; then
 // kShadeOut farther and farther behind, where nothing more stops the light and it only spreads.
 #pragma once
 #include "lamp.h.slang"
@@ -32,9 +32,9 @@ float shadeSlice(StrandShade s, float depth) {
 // How a body of cells is seen from a lamp.
 StrandShade shadeOf(StrandsBody* b, BodyOf c, StrandLamp l) {
     StrandShade o = {};
-    const float3 middle = 0.5 * (c.least + c.most) / c.per;
-    const float r = 0.5 * length((c.most - c.least) / c.per);
-    if (!(r > 0.0)) return o;
+    const float3 middle = 0.5 * (c.least + c.most) / c.per, side = 0.5 * (c.most - c.least + 1.0) / c.per;
+    const float r = length(side);
+    if (any(c.most <= c.least)) return o;
     const float per = 1.0 / (c.cell * b->scale);  // cells to a unit of the scene
     const float3 at = mapped(b->scene, c.from + middle * c.cell);
     const LampSeen s = lampSeen(l, at);
@@ -42,22 +42,27 @@ StrandShade shadeOf(StrandsBody* b, BodyOf c, StrandLamp l) {
     o.on = 1u, o.deep = l.kind == STRAND_RECTANGLE || l.kind == STRAND_BALL ? 1.0 : 0.0;
     const float3 to = normalize(turned3(b->own, s.way));  // to the lamp
     const float3x3 ax = axesOf(-to);
-    const float far = s.far * per;
+    const float far = s.far * per, deep = dot(abs(ax[2]), side), out = o.deep != 0.0 ? far : 1.0;
+    // `s.x` is half a side of the lamp over the distance.
+    const float3 u = turned3(b->own, s.x) * b->scale * out, v = turned3(b->own, s.y) * b->scale * out;
+    const float2 lampU = float2(dot(ax[0], u), dot(ax[1], u)), lampV = float2(dot(ax[0], v), dot(ax[1], v));
+    // Across, the slices hold the body, and its shade as far as a width of the body behind it; where that is a lot wider, light is so soft that few px will do.
+    float2 t;
+    float3 from = middle;
     if (o.deep != 0.0) {
-        const float reach = max(far, 1.05 * r), t = r / sqrt(max(reach * reach - r * r, 1e-6)) * 1.15;
-        const float3 from = middle + to * far;
-        o.x = float4(ax[0], -dot(ax[0], from)) / t, o.y = float4(ax[1], -dot(ax[1], from)) / t, o.z = float4(ax[2], -dot(ax[2], from));
-        o.to = far + r, o.from = max(far - r, 0.02 * o.to);
-        // `s.x` is half a side over the distance.
-        const float3 u = turned3(b->own, s.x) * b->scale * far, v = turned3(b->own, s.y) * b->scale * far;
-        o.wide[0] = float2(dot(ax[0], u), dot(ax[1], u)) / t, o.wide[1] = float2(dot(ax[0], v), dot(ax[1], v)) / t;
+        o.to = far + deep, o.from = max(far - deep, 0.02 * o.to), from += to * far;
+        t = 0.0;
+        [ForceUnroll] for (uint k = 0; k < 8u; ++k) {
+            const float3 p = mul(ax, side * float3((k & 1u) != 0u ? 1.0 : -1.0, (k & 2u) != 0u ? 1.0 : -1.0, (k & 4u) != 0u ? 1.0 : -1.0));
+            t = max(t, abs(p.xy) / max(far + p.z, o.from));
+        }
+        t = min(1.05 * t + (abs(lampU) + abs(lampV)) * (r / (o.to * (o.to + r))), 4.0);
     } else {
-        const float t = 1.15 * r;
-        o.x = float4(ax[0], -dot(ax[0], middle)) / t, o.y = float4(ax[1], -dot(ax[1], middle)) / t, o.z = float4(ax[2], -dot(ax[2], middle));
-        o.from = -r, o.to = r;
-        const float3 u = turned3(b->own, s.x) * b->scale, v = turned3(b->own, s.y) * b->scale;
-        o.wide[0] = float2(dot(ax[0], u), dot(ax[1], u)) / t, o.wide[1] = float2(dot(ax[0], v), dot(ax[1], v)) / t;
+        o.to = deep, o.from = -deep;
+        t = 1.05 * float2(dot(abs(ax[0]), side), dot(abs(ax[1]), side)) + (abs(lampU) + abs(lampV)) * r;
     }
+    o.x = float4(ax[0], -dot(ax[0], from)) / t.x, o.y = float4(ax[1], -dot(ax[1], from)) / t.y, o.z = float4(ax[2], -dot(ax[2], from));
+    o.wide[0] = lampU / t, o.wide[1] = lampV / t;
     return o;
 }
 // How far aside the light of the lamp's rim crossed the depth `before`, for each of `wide`, of what comes to a place at the depth `at`.

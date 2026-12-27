@@ -55,7 +55,7 @@ void csShade(uint3 t : SV_DispatchThreadID) {
     const float3 aside = ex * at.x + ey * at.y;
     const float3 start = none + (s.deep != 0.0 ? 0.0 : aside), on = s.z.xyz + (s.deep != 0.0 ? aside : 0.0);
     const float3 way = -normalize(on);
-    const float stretch = length(on);
+    const float stretch = length(on), many = goingOf(c.per, way).many;
     const float begun = shadeDepth(s, float(g.first));
     float sum = 0.0, was = begun;
     [loop] for (uint k = 1; k <= kShadeRun; ++k) {
@@ -63,7 +63,8 @@ void csShade(uint3 t : SV_DispatchThreadID) {
         if (slice >= kShadeDeep) return;
         const float depth = shadeDepth(s, float(slice)), step = (depth - was) * stretch;
         if (slice < kShadeIn) {
-            [ForceUnroll] for (uint q = 0; q < 2u; ++q) sum += 0.5 * step * covers(cellAt(c, (start + on * lerp(was, depth, 0.25 + 0.5 * float(q))) * c.per, 0u), way);
+            const uint looks = clamp(uint(step * many + 0.999), 2u, 12u);  // each a cell on, or nearly
+            [loop] for (uint q = 0; q < looks; ++q) sum += step / float(looks) * covers(cellAt(c, (start + on * lerp(was, depth, (float(q) + 0.5) / float(looks))) * c.per, 0u), way);
         }
         const float apart = asideBetween(s, begun, depth) * (0.5 * float(kShadeSide)) * (s.deep != 0.0 ? 0.57735 : 0.5);  // of the mean square of a side, or of a disc
         const float2 u = s.wide[0] * apart, v = s.wide[1] * apart;

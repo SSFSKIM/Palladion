@@ -122,7 +122,7 @@ def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, 
     film's finish of itself (`finish.OF_A_LIT_SCENE`). Drawings aren't, nor surfaces that keep their own colours, nor
     `clean_mathematics`; nor a page whose solids are seen in a view alone (`P.View`), by the scene's `camera` and its `frame`. Asked
     once, of the whole scene, before any of it is drawn."""
-    if not any(_lit_solids(order)) and not any(_cloud(n) and n.domain != fb.RadiometricDomain.DisplayReferred for n, _ in order) or clean_mathematics(order):
+    if not any(_lit_solids(order)) and not any((_cloud(n) or isinstance(n, Strands)) and n.domain != fb.RadiometricDomain.DisplayReferred for n, _ in order) or clean_mathematics(order):
         return False
     return not any("seeing" in vars(n) for n, _ in order) or _in_the_frame(order, camera, frame)
 
