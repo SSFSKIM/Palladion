@@ -18,6 +18,7 @@
 #include <string>
 
 #include "../../../gpu/tests/builder.h"
+#include "palladion/curve/flatten.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/coverage2d/moving.h"
 #include "palladion/render/coverage2d/oracle.h"
@@ -114,6 +115,85 @@ struct Scene {
     d.color = fixed(forms.all[f].color);
     return d;
   }
+  // The pieces of a form over a step, from its shapes at the begin, the middle and the end: the middle, the way and the bend.
+  struct Bent {
+    std::vector<std::array<int32_t, 12>> pieces;
+    C4 color{};
+  };
+  Bent bent(size_t f, const std::array<curve::Path, 3>& at) const {
+    Bent out;
+    out.color = fixed(forms.all[f].color);
+    using At = std::array<int32_t, 6>;
+    const auto grid = [](const std::array<curve::Point, 3>& p) {
+      At g;
+      for (size_t k = 0; k < 3; ++k) g[2 * k] = int32_t(std::lround(p[k].x * kGrid)), g[2 * k + 1] = int32_t(std::lround(p[k].y * kGrid));
+      return g;
+    };
+    At start{}, cur{};
+    std::array<curve::Point, 3> pen{};
+    std::array<const curve::Point*, 3> p;
+    for (size_t k = 0; k < 3; ++k) p[k] = at[k].points().data();
+    const auto line = [&](const At& n) {
+      if (n == cur) return;
+      std::array<int32_t, 12> o;
+      for (size_t e = 0; e < 2; ++e)
+        for (size_t x = 0; x < 2; ++x) {
+          const At& a = e ? n : cur;
+          o[2 * e + x] = a[2 + x], o[4 + 2 * e + x] = a[4 + x] - a[x], o[8 + 2 * e + x] = 2 * (a[4 + x] + a[x]) - 4 * a[2 + x];
+        }
+      out.pieces.push_back(o), cur = n;
+    };
+    const auto next = [&] {
+      std::array<curve::Point, 3> q;
+      for (size_t k = 0; k < 3; ++k) q[k] = *p[k]++;
+      return q;
+    };
+    for (const curve::Verb v : at[0].verbs()) {
+      if (v == curve::Verb::Close) line(start);
+      else if (v == curve::Verb::Move) line(start), pen = next(), start = cur = grid(pen);
+      else {
+        const int np = curve::verb_points(v) + 1;
+        std::array<std::array<curve::Point, 3>, 4> u{pen};
+        for (int i = 1; i < np; ++i) u[size_t(i)] = next();
+        int chords = 1;
+        if (np > 2)
+          for (size_t k = 0; k < 3; ++k) {
+            const curve::Point one[4] = {u[0][k], u[1][k], u[2][k], u[size_t(np) - 1][k]};
+            chords = std::max(chords, int(curve::curve_steps(one, np, kCurveTolerance)));
+          }
+        for (int i = 1; i <= chords; ++i) {
+          auto w = u;
+          const float s = float(i) / float(chords);
+          for (int m = np - 1; m > 0; --m)
+            for (int j = 0; j < m; ++j)
+              for (size_t k = 0; k < 3; ++k) {
+                auto &a = w[size_t(j)][k], &b = w[size_t(j) + 1][k];
+                a = {a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s};
+              }
+          line(grid(i == chords ? u[size_t(np) - 1] : w[0]));
+        }
+        pen = u[size_t(np) - 1];
+      }
+    }
+    line(start);
+    return out;
+  }
+  void add(Frame& out, const Bent& d, U step) const {
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (const auto& p : d.pieces)
+      for (size_t e = 0; e < 4; ++e) {
+        const float h = .5f * std::fabs(float(p[4 + e])) + .25f * std::fabs(float(p[8 + e])) + 16, at = float(p[e]);
+        (e & 1 ? y0 : x0) = std::min(e & 1 ? y0 : x0, at - h), (e & 1 ? y1 : x1) = std::max(e & 1 ? y1 : x1, at + h);
+      }
+    const auto tile = [](float v, U n) { return U(std::clamp(int(std::floor(v / (kTile * kGrid))), 0, int(n) - 1)); };
+    if (d.pieces.empty() || x1 < 0 || y1 < 0 || x0 > float(width * kGrid) || y0 > float(height * kGrid)) return;
+    const U a = tile(x0, tx()), b = tile(x1, tx()), c = tile(y0, ty()), e = tile(y1, ty()), bw = b - a + 1, bh = e - c + 1;
+    const U instance = U(out.inst.size() / 12), first = out.head[3];
+    out.inst.insert(out.inst.end(), {a, c, bw, bh, first, 0, step, d.color[0], d.color[1], d.color[2], 0, 0});
+    for (U r = 0; r < bh; ++r) out.rows.insert(out.rows.end(), {first + r * bw, bw});
+    out.head[3] += bw * bh;
+    for (const auto& p : d.pieces) out.pieces.insert(out.pieces.end(), p.begin(), p.end()), out.of.push_back(instance);
+  }
   // `only` a level: what no tile of that many moments needs is left out.
   void add(Frame& out, const MovingDraw& d, U step, bool ways, const std::vector<U>* levels = nullptr, U only = 0) const {
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, most = 0;
@@ -164,8 +244,8 @@ struct Scene {
     fill(at);
     f.head.insert(f.head.end(), {first, U(f.inst.size() / 12) - first, level, 0});
   }
-  void finish(Frame& f, float codes, U room, bool ways) const {
-    f.head[0] = width, f.head[1] = height, f.head[2] = U(f.pieces.size() / (ways ? 8 : 4)), f.head[4] = U(f.rows.size() / 2), f.head[5] = f.steps;
+  void finish(Frame& f, float codes, U room, U words) const {
+    f.head[0] = width, f.head[1] = height, f.head[2] = U(f.pieces.size() / words), f.head[4] = U(f.rows.size() / 2), f.head[5] = f.steps;
     f.head[6] = std::bit_cast<U>(codes), f.head[7] = room;
     for (size_t k = 0; k < 3; ++k) f.head[8 + k] = ground[k];
   }
@@ -195,9 +275,13 @@ struct Runner {
     for (const char* e : {"clearTiles", "countPieces", "sumRows", "sumBlocks", "scanBlocks", "scanTiles", "placePieces", "sortTiles", "drawTiles", "foldSteps"}) {
       make(shaders::moving_trial::coverage2d_moving_trial(), e, std::string("still ") + e);
     }
+    for (const char* e : {"clearTiles", "countPieces", "sumRows", "sumBlocks", "scanBlocks", "scanTiles", "placePieces", "sortTiles", "drawTiles", "foldSteps"})
+      make(shaders::moving_trial::coverage2d_moving_trial_times(), e, std::string("times ") + e);
     make(shaders::moving_trial::coverage2d_moving_trial_ways(), "reachTiles", "ways reachTiles");
   }
-  Got run(const Scene& scene, const Frame& f, bool ways) {
+  enum Kind { Moments, Counts, Times };
+  Got run(const Scene& scene, const Frame& f, Kind kind) {
+    const bool ways = kind == Counts;
     using namespace gpu;
     using gpu::testing::Builder;
     Builder b;
@@ -208,7 +292,7 @@ struct Runner {
     std::array<U, 13> s;
     const U pts = f.head[3], tiles = scene.tx() * scene.ty(), pixels = scene.width * scene.height;
     for (size_t i = 0; i < 6; ++i) up[i] = b.stream(in[i]), s[i] = b.scratch(in[i]);
-    std::array<uint64_t, 7> sizes{16ull * pts, uint64_t(kSegs) * (ways ? 32 : 16), 4ull * (pts / 256 + 4), 4ull * tiles * f.steps, 4ull * (4 + kRoom), 12ull * pixels, 8ull * pixels};
+    std::array<uint64_t, 7> sizes{16ull * pts, uint64_t(kSegs / (kind == Times ? 4 : 1)) * (kind == Times ? 48 : 16), 4ull * (pts / 256 + 4), 4ull * tiles * f.steps, 4ull * (4 + kRoom), 12ull * pixels, 8ull * pixels};
     if (ways) sizes[1] = 16, sizes[5] = 16;
     for (size_t i = 0; i < 7; ++i) s[6 + i] = b.scratch(sizes[i]);
     const U out = b.readback(sizes[6]), told = b.readback(16), last = b.readback(16), full = b.readback(4);
@@ -248,19 +332,20 @@ struct Runner {
       mark();
       b.copy(s[9], needs), record.push_back([n = 4ull * tiles](gpu::List& l, U p) { return l.copy(p, 0, 0, n); });
     } else {
+      const std::string w = kind == Times ? "times " : "still ";
       mark();
-      lanes("still clearTiles", pts, 1024);
-      lanes("still countPieces", f.head[2], 64);
-      lanes("still sumRows", f.head[4], 64);
-      lanes("still sumBlocks", pts, 256);
-      pass("still scanBlocks", 1, 1);
-      lanes("still scanTiles", pts, 256);
-      lanes("still placePieces", f.head[2], 64);
-      lanes("still sortTiles", tiles * f.steps, 64);
+      lanes(w + "clearTiles", pts, 1024);
+      lanes(w + "countPieces", f.head[2], 64);
+      lanes(w + "sumRows", f.head[4], 64);
+      lanes(w + "sumBlocks", pts, 256);
+      pass(w + "scanBlocks", 1, 1);
+      lanes(w + "scanTiles", pts, 256);
+      lanes(w + "placePieces", f.head[2], 64);
+      lanes(w + "sortTiles", tiles * f.steps, 64);
       mark();
-      pass("still drawTiles", 0, 0, 0);
+      pass(w + "drawTiles", 0, 0, 0);
       mark();
-      pass("still foldSteps", scene.tx(), scene.ty());
+      pass(w + "foldSteps", scene.tx(), scene.ty());
       mark();
     }
     b.copy(s[12], out), record.push_back([n = sizes[6]](gpu::List& l, U p) { return l.copy(p, 0, 0, n); });
@@ -288,7 +373,7 @@ struct Runner {
       const auto p = words(out), t = words(told), end = words(last);
       if (ways) got.level = words(needs);
       got.edged = t[3], got.refused = ways ? 0 : words(full)[0];
-      if (!ways && end[3] + end[0] > kSegs) got.refused = ~0u;
+      if (!ways && end[3] + end[0] > kSegs / (kind == Times ? 4 : 1)) got.refused = ~0u;
       got.picture.resize(size_t(pixels) * 3);
       for (size_t i = 0; i < pixels; ++i) got.picture[3 * i] = float(p[2 * i] & 0xffff) / 65535, got.picture[3 * i + 1] = float(p[2 * i] >> 16) / 65535, got.picture[3 * i + 2] = float(p[2 * i + 1]) / 65535;
     });
@@ -381,16 +466,16 @@ int main(int argc, char** argv) try {
   struct Way {
     std::string name;
     Frame frame;
-    bool ways;
+    Runner::Kind kind;
   };
   std::vector<Way> all;
   Frame today = scene.start();
   for (int k = 0; k < kSteps; ++k) scene.step(today, 0, [&](U at) { for (size_t f = 0; f < n; ++f) scene.add(today, scene.still(f, (k + .5) / kSteps), at, false); });
-  scene.finish(today, 0, kRoom, false);
+  scene.finish(today, 0, kRoom, 4);
   Frame points = scene.start();
   std::vector<std::vector<MovingDraw>> steps(kSteps);
   for (int k = 0; k < kSteps; ++k) scene.step(points, 0, [&](U at) { for (size_t f = 0; f < n; ++f) steps[size_t(k)].push_back(scene.moving(f, k)), scene.add(points, steps[size_t(k)].back(), at, true); });
-  scene.finish(points, 0, kRoom, true);
+  scene.finish(points, 0, kRoom, 8);
   auto options = tk::options();
   options.timestampsPerList = 64;
   std::string why;
@@ -402,7 +487,7 @@ int main(int argc, char** argv) try {
   const auto needs_by = [&](float codes) {
     points.head[6] = std::bit_cast<U>(codes);
     std::vector<Got> got;
-    for (int i = 0; i < laps + 2; ++i) got.push_back(runner.run(scene, points, true));
+    for (int i = 0; i < laps + 2; ++i) got.push_back(runner.run(scene, points, Runner::Counts));
     std::ranges::sort(got, {}, [](const Got& g) { return g.times.reach; });
     std::printf("the tiles' counts, %s: found in %.3f ms from %u pieces;", codes > 0 ? (std::to_string(int(codes)) + " codes a moment").c_str() : "whatever the colours", got[got.size() / 2].times.reach, points.head[2]);
     std::array<size_t, 5> of{};
@@ -427,7 +512,7 @@ int main(int argc, char** argv) try {
   for (int k = 0; k < kSteps; ++k)
     for (size_t f = 0; f < n; ++f) middles[size_t(k)].push_back(scene.forms.path(f, (k + .5) / kSteps));
   enum class From { Straight, Borders, Middles };
-  const auto curved = [&](size_t f, double at, From by) {  // `at` in steps
+  const auto shape = [&](size_t f, double at, From by) {  // `at` in steps
     const auto& known = by == From::Middles ? middles : borders;
     if (by == From::Middles) at -= .5;
     const int from = std::clamp(int(std::floor(at)) - 1, 0, int(known.size()) - 4);
@@ -445,9 +530,12 @@ int main(int argc, char** argv) try {
       }
       p[i] = {float(x), float(y)};
     }
-    const auto path = curve::Path::from(form.verbs, p);
+    return curve::Path::from(form.verbs, p);
+  };
+  const auto curved = [&](size_t f, double at, From by) {
+    const auto path = shape(f, at, by);
     auto d = moving_draw(path, {}, path, {}, kCurveTolerance);
-    d.color = fixed(form.color);
+    d.color = fixed(scene.forms.all[f].color);
     return d;
   };
   const auto more_moments = [&](const std::vector<U>& needs, U most, From by) {
@@ -457,21 +545,27 @@ int main(int argc, char** argv) try {
     for (U l = 0; l <= top; ++l)
       for (int k = 0; k < kSteps << l; ++k)
         scene.step(more, l, [&](U at) { if (std::ranges::find(more.level, l) != more.level.end()) for (size_t f = 0; f < n; ++f) scene.add(more, by != From::Straight ? curved(f, (k + .5) / (1 << l), by) : between(steps[size_t(k) >> l][f], ((k & ((1 << l) - 1)) + .5) / (1 << l)), at, false, &more.level, l); });
-    scene.finish(more, 0, kRoom, false);
+    scene.finish(more, 0, kRoom, 4);
     return more;
   };
-  all.push_back({"8 moments", std::move(today), false});
-  all.push_back({"to 128", more_moments(any, 4, From::Middles), false});
-  all.push_back({"to 64", more_moments(any, 3, From::Middles), false});
-  all.push_back({"to 128, 4 codes", more_moments(four, 4, From::Middles), false});
-  all.push_back({"to 128, 2 codes", more_moments(two, 4, From::Middles), false});
+  all.push_back({"8 moments", std::move(today), Runner::Moments});
+  all.push_back({"to 128", more_moments(any, 4, From::Middles), Runner::Moments});
+  all.push_back({"to 64", more_moments(any, 3, From::Middles), Runner::Moments});
+  all.push_back({"to 128, 4 codes", more_moments(four, 4, From::Middles), Runner::Moments});
+  all.push_back({"to 128, 2 codes", more_moments(two, 4, From::Middles), Runner::Moments});
+
+  Frame times = scene.start();
+  for (int k = 0; k < kSteps; ++k)
+    scene.step(times, 0, [&](U at) { for (size_t f = 0; f < n; ++f) scene.add(times, scene.bent(f, {shape(f, k, From::Middles), shape(f, k + .5, From::Middles), shape(f, k + 1, From::Middles)}), at); });
+  scene.finish(times, 0, kRoom, 12);
+  all.push_back({"by pixel", std::move(times), Runner::Times});
 
   std::printf("%-16s %8s %8s %8s %8s   %8s %7s   from the exact: rms / largest / %% over 4\n", "", "bins", "cover", "fold", "all, ms", "pieces", "edged");
   std::vector<std::vector<Times>> taken(all.size());
   std::vector<Got> last(all.size());
   for (int lap = 0; lap < laps + 2; ++lap)  // in turn, so that what drifts is in all of them
     for (size_t i = 0; i < all.size(); ++i) {
-      last[i] = runner.run(scene, all[i].frame, all[i].ways);
+      last[i] = runner.run(scene, all[i].frame, all[i].kind);
       if (lap >= 2) taken[i].push_back(last[i].times);
     }
   for (size_t i = 0; i < all.size(); ++i) {
