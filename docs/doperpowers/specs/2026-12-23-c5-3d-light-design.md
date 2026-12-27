@@ -302,6 +302,27 @@ Textures and depth of field are C5-3d-content's. Haze, glows, clouds and shafts 
 
 *It isn't fast yet:* 9 to 26 ms on the L4, nearly all of it rays. A round on that runs before anybody builds it into the engine (aim 6 to 8), first by asking light and rays at one pixel in 4 or 16 where the found width is large. A scene in which nothing glows records no pass. *Not proven:* a shutter open while the body moves, polished surfaces, bodies over 130,000 faces.
 
+### What a shader's surface or a made body sends on
+
+Settled 2026-12-27 for the 54th landing, on the form that `C5-cut-open` built (`c5/inside-light`) and `3d-light` asked for. It replaces the plan of tables by patches that the card fills.
+
+*The question.* A wall beside a lava, a neon sign or a cut fruit takes their colour, and so does the measured light of a room. What such a surface shows is an author's function (`P.ShaderMaterial`, `Matter`), so a colour stated beside it would be a second statement of one thing, and mostly a wrong one.
+
+*The form.* **The light that a place sends on is asked of the same function that draws the place.** The build compiles the function for the processor as well and asks it where the measured light's rays meet the surface, and only there. No card is needed, and every machine gets the same light. What was found is kept by all that went into it.
+
+- *Numbers that move* are asked anew at each of the light's own moments.
+- *A function that looks at the eye* is asked from four sides, each standing for its share of the light by the cosine.
+- *Its pictures, tables and the numbers on a grid*, the scene's own or those that another shader makes, in one pass or in several, are read as the card reads them, smaller copies included.
+- *What can't be asked yet* sends on as much light as its stated colour is bright, without a hue, and the build's report names the shader (`SHADER_NOT_SENT_ON`). Today: a texture made in passes of more than 4 million texels in all, and copies whose rows give the shader's numbers. The list is there to be shortened.
+
+- *What glows* is asked for its light as a lamp is, by how strongly its shader says it does in the mean: met by chance alone, neon tubes left blotches on a wall. A scene with no other light is measured for it too.
+
+*How good.* A marble of five octaves of noise, drawn by its shader and drawn in the colours that the build was told, one for each pixel: of 41,712 values 10 differ, by one step of 255 (`Materials.AMatterSaysToTheBuildWhatItIsDrawnAs`).
+
+*What it costs* (a film of 4 s, three bodies cut open by moving planes, 48 processors in use by others): the measured light took 0.92 s with stated colours, 1.19 with layers, rings and noise, 1.18 with a number that moves through the whole film; 12 to 19 ms when built again. The light now waits for the shaders to be compiled, so a shader seen for the first time adds its compile to the build, where the two used to run side by side.
+
+*Where it stops.* It answers for light that surfaces and cut faces send. What glows inside a volume is the part above ([Glowing things that move](#glowing-things-that-move)).
+
 ### A picture as the sky
 
 Asked for on 2026-12-24 (palladion-architecture-design): C5-3d-content takes the record, the picture in 16-bit floats, its import and what the camera sees; the light from it is `3d-light`'s. To be agreed between the two and written into the light's definition for `C9`:

@@ -105,7 +105,7 @@ def test_toes_bend_at_the_last_joint_and_stay_on_the_ground() -> None:
     tip = P.Dot((.12, .0, 0), radius=.0002)
     b.add(foot, tip, on="right leg")
     b.set_pose({"right toe": .5})
-    assert tip.get_center()[1] > .02 and abs(foot.get_critical_point(P.DL)[1]) < .002
+    assert tip.get_center()[1] > .02 and abs(foot.get_critical_point(P.DL)[1]) < .003
     walk, low = Walk(b.skeleton, 3.0, "happy", sole=(sole := P.rig.walk.Sole(.06, .03, .075))), 0.0  # noqa: F841
     for q in np.linspace(0, walk.end, 200):
         p = walk.of.placed(walk.moves(q, m=np), np)

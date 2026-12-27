@@ -62,10 +62,11 @@ class Chain:
     inner joints, by their number from 1, at which two straight bones meet as at an elbow: the bend is short there and its outside
     has a point, unless `round` is given. `edges`: how far a drawing itself goes to the left and to the right at each inner joint,
     where that is less than `across`, a picture's with its empty rim: at a hinge they come to lie on one another. `volume`: a bone
-    drawn out by k is thinner by k ** -volume: 1 keeps the area drawn, .5 the volume of a round limb, 0 the width."""
+    drawn out by k is thinner by k ** -volume: 1 keeps the area drawn, .5 the volume of a round limb, 0 the width; one for each joint where it
+    differs, a belly's from a neck's."""
 
     def __init__(self, joints: Sequence, *, round: float | Sequence[float] | None = None, across: float | Sequence[float] = 0.0,
-                 hinges: Sequence[int] = (), edges: Sequence[tuple[float, float]] | None = None, volume: float = .5):
+                 hinges: Sequence[int] = (), edges: Sequence[tuple[float, float]] | None = None, volume: float | Sequence[float] = .5):
         self.joints = np.array([tuple(j)[:2] for j in joints], dtype=np.float64)
         n = len(self.joints) - 1
         if n < 1:
@@ -153,17 +154,18 @@ class Chain:
             raise ValueError(f"the chain has {n + 1} joints, not {len(out)}")
         way = [tuple((b[c] - a[c]) / float(l) for c in (0, 1)) for a, b, l in zip(out, out[1:], self.lengths)]
         long = [m.sqrt(x * x + y * y + 1e-24) for x, y in way]  # each bone's length against its length at rest
-        thin = lambda k, by: by if not self.volume else by * m.exp(-self.volume * m.log(k))  # noqa: E731
+        keeps = lambda s: float(np.interp(s, self.start, np.broadcast_to(np.asarray(self.volume, float), (n + 1,))))  # noqa: E731
+        thin = lambda k, by, much: by if not much else by * m.exp(-much * m.log(k))  # noqa: E731
 
-        def normal(x, y, size, k):
-            f = thin(k, 1.0) / size
+        def normal(x, y, size, k, much):
+            f = thin(k, 1.0, much) / size
             return -y * f, x * f
 
         def mixed(shares, of):
             first, *more = [float(w) * v for w, v in zip(shares, of) if w] or [0.0]
             return sum(more, first)
 
-        out += [normal(*w, k, k) for w, k in zip(way, long)]
+        out += [normal(*w, k, k, keeps((a + b) / 2)) for w, k, a, b in zip(way, long, self.start, self.start[1:])]
         hinges = {j: self._hinge(j, way, long, m) for j in self.hinges}
         for _, _, _, _, stations, _, _ in self.stretches:
             share, along, grows = self._shares(stations)
@@ -172,14 +174,14 @@ class Chain:
                 x, y = (mixed(w, [v[c] for v in way]) for c in (0, 1))
                 folds = w.max() < .5 + 1e-9  # the ways of its bones can cancel, which leaves none for a normal to stand on
                 size, k = m.sqrt(x * x + y * y + 1e-12), mixed(w, long)
-                nx, ny = normal(x, y, size, k)
+                nx, ny = normal(x, y, size, k, keeps(s))
                 dx, dy = (mixed(dw, [v[c] for v in way]) for c in (0, 1)) if wide or folds else (0.0, 0.0)
                 bend = (x * dy - y * dx) / (size * size * size)
                 if folds:
                     # Folded all the way both sides go out round the tip, which points against the turn (dx, dy) of the way. The outer
                     # side is there at any sharp bend; the inner one comes out as the fold closes, and is the outer one past the half turn.
                     bent = m.minimum(size / (FOLD * k), 1.0)
-                    out_by = (bent - 1) * thin(k, 1.0) / m.sqrt(dx * dx + dy * dy + 1e-12)
+                    out_by = (bent - 1) * thin(k, 1.0, keeps(s)) / m.sqrt(dx * dx + dy * dy + 1e-12)
                     nx, ny, tx, ty = bent * nx, bent * ny, out_by * dx, out_by * dy
                 hinge = next((j for j in self.hinges if abs(s - self.start[j]) < self.bends[j - 1]), None)
                 on, point = (None, None) if hinge is None else hinges[hinge](s, gone, (x / size, y / size))
