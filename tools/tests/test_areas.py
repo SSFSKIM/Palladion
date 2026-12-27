@@ -22,6 +22,7 @@ own = ["exact"]
 both = ["exact", "reads"]
 [never]
 small = ["own"]
+heavy = ["both"]
 """
 
 
@@ -90,6 +91,8 @@ def test_a_test_is_left_out_only_where_the_change_is_known(tmp_path):
     assert out(PALLADION_GATE_CHANGED="reads exact") == set()
     assert out("another", PALLADION_GATE_CHANGED="") == set()
     assert out(PALLADION_GATE_HOST="small") == {"own"}
+    assert out("heavy") == {"both"} and out("heavy", PALLADION_GATE_HOST="small") == {"own", "both"}  # a preset's, on every role
+    assert out("heavy", PALLADION_ALL_TESTS="1") == set()
     assert out(PALLADION_GATE_CHANGED="", PALLADION_ALL_TESTS="1") == set()
     write(tmp_path, "ci/areas.toml", TEXT.replace('own = ["exact"]', 'own = ["exakt"]'))
     with pytest.raises(ValueError, match="no area"):
@@ -132,4 +135,6 @@ def test_the_repository_s_own_areas_name_what_is_there():
     lists = "".join((REPO / f"tests/reference/{d}/CMakeLists.txt").read_text() for d in ("scene", "paint"))
     for labels in cfg["tests"].values():
         assert all(x in lists for x in labels)
-    assert set(cfg["never"]) <= set(__import__("tomllib").loads((REPO / "ci/hosts.toml").read_text())["host"])
+    roles = set(__import__("tomllib").loads((REPO / "ci/hosts.toml").read_text())["host"])
+    presets = {x["name"] for x in json.loads((REPO / "CMakePresets.json").read_text())["testPresets"]}
+    assert set(cfg["never"]) <= roles | presets and not roles & presets
