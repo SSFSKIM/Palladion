@@ -12,7 +12,7 @@ from contextvars import ContextVar
 import numpy as np
 
 from palladion.core import nodes as N
-from palladion.core.tables import NUMBER, ROW, Copies, Lines
+from palladion.core.tables import NUMBER, ROW, Copies, Lines, Strands
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import MOMENTS, STOPS, Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
@@ -74,14 +74,14 @@ DEFAULT_SKY_SHADOWS = False
 
 
 def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
-    """The first of `order` (each with its parent's place in it) that light falls on: a surface, a cloud, or drawing on a card
-    in the world, unless it is display-referred."""
+    """The first of `order` (each with its parent's place in it) that light falls on: a surface, a cloud, strands, or drawing on a
+    card in the world, unless it is display-referred."""
     inherited = []  # each node's embedding and domain, its own or its ancestors'
     for n, parent in order:
         above = inherited[parent] if parent >= 0 else (0, 0)
         embedding, domain = n.embedding or above[0], n.domain or above[1]
         inherited.append((embedding, domain))
-        if domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) or _cloud(n) else _drawing_in_light(n, embedding, domain):
+        if domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, (N.Surface, Strands)) or _cloud(n) else _drawing_in_light(n, embedding, domain):
             return n
     return None
 
@@ -276,8 +276,8 @@ def _floor(placed: list[tuple[N.Surface, np.ndarray]]) -> N.Surface | None:
 
 
 def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
-    """The middle and the size, from there to the rim, of the lit surfaces that the first camera has in its picture as the
-    scene starts, and of the lines in space among them, along which things go: of all of them where none is, or where the authored
+    """The middle and the size, from there to the rim, of the lit surfaces and strands that the first camera has in its picture as
+    the scene starts, and of the lines in space among them, along which things go: of all of them where none is, or where the authored
     values do not say what it sees. One that they do not place is left out. With no surface at all, the middle of the drawings
     that light falls on, whose sizes are not known here: as large as half the camera's picture is at their distance."""
     start, places, inherited, points, drawn, copied, camera, lined = _Start(), [], [], [], [], [], None, []
@@ -295,7 +295,7 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
         if place is not None and _drawing_in_light(n, *inherited[-1]):
             drawn.append(place[:3, 3])
         if place is not None and isinstance(n, Lines) and copied[-1] is None:
-            lined.append(_along_line(n) @ place[:3, :3].T + place[:3, 3])
+            (points if isinstance(n, Strands) else lined).append(_along_line(n) @ place[:3, :3].T + place[:3, 3])
         if place is None or not isinstance(n, N.Surface) or inherited[-1][1] == fb.RadiometricDomain.DisplayReferred:
             continue
         try:

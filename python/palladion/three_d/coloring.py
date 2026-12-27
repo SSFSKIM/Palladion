@@ -384,8 +384,21 @@ class SurfaceHandle(Deep, SpaceHandle):
         setattr(self.node, name, value)
 
 
+def grid_of(node) -> tuple[np.ndarray, np.ndarray]:
+    """The triangles that the engine draws a formula's surface by, which does not change: points, and the numbers of three a row."""
+    nu, nv = node.samples
+    at = np.arange(nu * nv).reshape(nu, nv)
+    a, b, c, d = (x.ravel() for x in (at[:-1, :-1], at[1:, :-1], at[1:, 1:], at[:-1, 1:]))
+    return _on_grid(node), np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)])
+
+
 def grid_points(node, components=None) -> np.ndarray:
     """The points of a formula's surface that does not change, those the engine draws it by."""
+    points = _on_grid(node, components)
+    return points[np.isfinite(points).all(1)]
+
+
+def _on_grid(node, components=None) -> np.ndarray:
     from palladion.layout.ink import _Over
 
     nu, nv = node.samples
@@ -395,7 +408,7 @@ def grid_points(node, components=None) -> np.ndarray:
     with np.errstate(all="ignore"):
         points = np.stack([np.broadcast_to(np.asarray(over.value(c, None), float), u.shape)
                            for c in (components or node.components)[:3]], 1)
-    return points[np.isfinite(points).all(1)]
+    return points
 
 
 class NotClosedWarning(UserWarning):

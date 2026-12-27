@@ -13,7 +13,7 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light, MappedPath,
-                            LinearPath, Lines, ParametricCurve, Path, PathSwitch, Rig, Bent, BentSurface, SampledCurve, Scene, Surface, Table, ColorScale, Copies, Text,
+                            LinearPath, Lines, ParametricCurve, Path, PathSwitch, Rig, Bent, BentSurface, SampledCurve, Scene, Strands, Surface, Table, ColorScale, Copies, Text,
                             Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
@@ -188,7 +188,7 @@ def one_of(cls: type) -> N.Node:
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
         Table: lambda: a_table(), SampledField: lambda: a_field(), Footage: lambda: Footage(clip="gen/clip"),
         Word: lambda: Word(Group(), "speed"),
-        Copies: lambda: Copies(Table(1)), Lines: lambda: Lines(Table(1), place="at"),
+        Copies: lambda: Copies(Table(1)), Lines: lambda: Lines(Table(1), place="at"), Strands: lambda: Strands(Table(2), strand=2, place="at"),
         ColorScale: lambda: ColorScale([((0, 0, 0), 0), ((1, 1, 1), 1)], missing=(1, 0, 0)),
         Rig: lambda: Rig(b"program", {0: E.time(), 2: 1.5}, [("hand", 3, (0,))]), BentSurface: lambda: BentSurface(Bent(Rig(b"program", {}), 0, b"skin"), mesh=(np.zeros(9), np.arange(3), np.zeros(0))),
         ShaderValue: lambda: ShaderValue("tint", 0, 3), FrameFinish: lambda: FrameFinish(),
