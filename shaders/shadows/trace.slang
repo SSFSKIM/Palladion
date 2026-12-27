@@ -385,11 +385,9 @@ float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 wa
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const float t = q.CandidateTriangleRayT();
-            const uint draw = q.candidateIndex() + q.CandidateGeometryIndex();
-            uint takes = ((uint*)(f + 1))[draw];
+            const uint draw = q.candidateDraw();
             if (inside != 0u && standsIn(f, inside, draw)) continue;
-            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t);
-            takes = thinned(takes, q.candidateWord());
+            const uint takes = q.candidateTakes(uint64_t(f), ((uint*)(f + 1))[draw], wide.x + wide.y * t);
             if (takes == 0u) continue;
             if (takes >= kTakesAll) {
                 q.CommitNonOpaqueTriangleHit();
@@ -418,7 +416,7 @@ float letByClear(CastScene glass, ShadowFrame* f, uint inside, float3 from, floa
     q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            const uint draw = q.candidateIndex() + q.CandidateGeometryIndex();
+            const uint draw = q.candidateDraw();
             if (inside != 0u && standsIn(f, inside, draw)) continue;
             took += thinned(((uint*)(f + 1))[draw], q.candidateWord()), hit = max(hit, q.CandidateTriangleRayT());
         }

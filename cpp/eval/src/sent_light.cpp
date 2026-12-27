@@ -874,14 +874,14 @@ class Gatherer {
     const RowTable* table = e_.rows ? e_.rows->table(c->table()) : nullptr;
     if (!table) return;
     struct Part {
-      std::uint32_t surface, look, child, color, glow, metal;
+      std::uint32_t surface, look, child, color, glow, metal, opacity;
       Mat4 below;
     };
     std::vector<Part> parts;
     for (const auto& [i, l] : of) {
       Mat4 below = kIdentity;
       for (std::uint32_t j = i; j != node; j = std::uint32_t(e_.nodes[j].parent)) below = multiply(now.nodes[j].local, below);
-      parts.push_back({i, l, e_.nodes[i].child, e_.rows->own(i, P::BaseColor), e_.rows->own(i, P::Emission), e_.rows->own(i, P::Metalness), below});
+      parts.push_back({i, l, e_.nodes[i].child, e_.rows->own(i, P::BaseColor), e_.rows->own(i, P::Emission), e_.rows->own(i, P::Metalness), e_.rows->own(i, P::Opacity), below});
     }
     for (std::uint32_t row = 0; row < table->rows(); ++row) {
       const auto value = [&](std::uint32_t column, std::span<double> to) { return column == kNone || e_.rows->value(c->table(), column, row, at, to); };
@@ -914,6 +914,7 @@ class Gatherer {
           if (!out.looks[look].unlit && !stood_for(p.surface)) other().glow = {float(own[0]), float(own[1]), float(own[2])}, strong_[p.surface] = std::max(strong_[p.surface], luminance(to_light(out.looks[look].glow)));
         }
         if (p.metal != kNone && e_.rows->value(c->table(), p.metal, row, at, {own.data(), 1})) other().metal = std::clamp(float(own[0]), 0.f, 1.f);
+        if (p.opacity != kNone && e_.rows->value(c->table(), p.opacity, row, at, {own.data(), 1})) other().opacity *= std::clamp(float(own[0]), 0.f, 1.f);
         wear(worn.at(p.surface), look, p.surface, multiply(there, p.below));
       }
     }

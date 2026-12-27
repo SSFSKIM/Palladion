@@ -480,7 +480,7 @@ float lampOpen(Lamp l, uint lamp, uint part, Met m, Scattering s, float matte, i
         q.TraceRayInline(nonuniform(table()->veils[part]), RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
         while (q.Proceed())
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !standsIn(lamp, q.candidateIndex() + q.CandidateGeometryIndex()))
-                took = min(took + thinned(takes(q.candidateIndex() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), .01), q.candidateWord()), kTakesAll);
+                took = min(took + q.candidateTakes(uint64_t(MET_WORDS), wordOf(q.candidateDraw()), .01), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }
 #endif

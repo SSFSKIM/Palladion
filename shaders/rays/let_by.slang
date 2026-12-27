@@ -91,3 +91,13 @@ uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, 
     }
     return taking(share);
 }
+
+// What a hit that is offered lets by: the one place that says it, for lamps, the sky, what surfaces send on and mirrors alike.
+// `word`: its draw's; `base` and `wide`: takenAt's.
+extension<let F : RAY_FLAG> RayQuery<F> {
+    [ForceInline] uint candidateDraw() { return candidateIndex() + CandidateGeometryIndex(); }
+    [ForceInline] uint candidateTakes(uint64_t base, uint word, float wide) {
+        if (imaged(word)) word = takenAt(base, word, CandidatePrimitiveIndex(), CandidateTriangleBarycentrics(), CandidateObjectRayOrigin() + CandidateTriangleRayT() * CandidateObjectRayDirection(), CandidateObjectToWorld3x4(), wide);
+        return thinned(word, candidateWord());
+    }
+}

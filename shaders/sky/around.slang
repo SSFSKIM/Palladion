@@ -971,11 +971,10 @@ RayDesc rayOf(float3 from, float3 way, float end) {
     return r;
 }
 #ifdef GLASS
-// What a candidate takes. Rays that share an answer are about a ninth of a radian apart: 256 over the half sphere.
-uint takes(uint draw, uint triangle, float2 corner, float3 at, float3x4 placed, float t) {
-    const uint word = after(g.frame)[g.frame->through + draw];
-    return imaged(word) ? takenAt(uint64_t(g.frame), word, triangle, corner, at, placed, .11 * t) : word;
-}
+// What a draw takes (rays/let_by.slang); and how far apart rays that share an answer are at each metre, about a ninth of a radian:
+// 256 over the half sphere.
+uint wordOf(uint draw) { return after(g.frame)[g.frame->through + draw]; }
+static const float kApart = .11;
 void add(inout Layers l, float t, uint take, float reach) {
     ++l.count, l.all = min(l.all + take, kTakesAll);
     [ForceUnroll] for (uint k = 0; k < 4; ++k)
@@ -1000,7 +999,7 @@ Layers layersTo(CastScene scene, float3 from, float3 way, float end, float reach
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end) {
             const float t = q.CandidateTriangleRayT();
-            const uint take = thinned(takes(q.candidateIndex() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t), q.candidateWord());
+            const uint take = q.candidateTakes(uint64_t(g.frame), wordOf(q.candidateDraw()), kApart * t);
             if (take != 0u) add(l, t, take, reach);
         }
     return l;
@@ -1043,7 +1042,7 @@ Met meetAtOnce(CastScene scene, float3 from, float3 way) {
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const float t = q.CandidateTriangleRayT();
-            const uint take = thinned(takes(q.candidateIndex() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t), q.candidateWord());
+            const uint take = q.candidateTakes(uint64_t(g.frame), wordOf(q.candidateDraw()), kApart * t);
             if (take == 0u) continue;
             if (take >= kTakesAll) {  // it blocks, as a wall does
                 q.CommitNonOpaqueTriangleHit();
@@ -1086,7 +1085,7 @@ Met meetInTwo(CastScene scene, float3 from, float3 way) {
         while (q.Proceed()) {
             if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
             const float t = q.CandidateTriangleRayT();
-            const uint take = thinned(takes(q.candidateIndex() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t), q.candidateWord());
+            const uint take = q.candidateTakes(uint64_t(g.frame), wordOf(q.candidateDraw()), kApart * t);
             if (take == 0u) continue;
             if (take >= kTakesAll) {  // it blocks, as a wall does
                 q.CommitNonOpaqueTriangleHit();
