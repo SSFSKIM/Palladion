@@ -141,6 +141,51 @@ def test_it_walks_on_the_legs_that_it_has(scene, body):  # noqa: F811
         assert np.linalg.norm(S.matrix(bone)[:, :3, 3] - want, axis=1).max() < (.05 if body != "four-legged" else .13) * leg.long, leg.name
 
 
+def _held_over(F, way, ground):
+    """How high the lowest of its wings, and of the rest of it, is over the ground, twenty-four times a second."""
+    rows = {k: v[np.r_[0:len(way.times) - 1:5, -1]] for k, v in way.rows.items()}
+    turn, at = rows["place", "turn"], np.stack([rows["place", k] for k in "xyz"], 1)
+    n = len(turn)
+    S = F.rig(F.said({("walk", k): v for k, v in rows.items()}, n), n)
+    c, s, out = np.cos(turn)[:, None], np.sin(turn)[:, None], []
+    for name, m in F.file.skins.meshes.items():
+        p = F.file.skins.points(name, S, "skin")
+        x, y = c * p[..., 0] - s * p[..., 1] + at[:, :1], s * p[..., 0] + c * p[..., 1] + at[:, 1:2]
+        wing = np.bincount(m.p, m.w * np.array([" wing " in b for b, _ in m.joints])[m.first], m.n) > .5
+        z = p[..., 2] + at[:, 2:] - ground(x, y)
+        out.append([z[:, on].min(1) if on.any() else np.full(n, np.inf) for on in (wing, ~wing)])
+    return np.min(out, axis=0)
+
+
+#: Ways through the air, for one that is a metre tall.
+FLIGHTS = {
+    "a hop": dict(to=(0, -1, 0), flies=True), "no way at all": dict(to=(0, -.1, 0), flies=True), "level": dict(to=(0, -3, 0), flies=True), "far": dict(to=(0, -12, 0), flies=True),
+    "round": dict(to=(4, -1, 0), through=[(1, -3)], flies=True), "up a little": dict(to=(0, -6, .3)), "along the ground, then up": dict(to=(0, -6, 1), through=[(0, -4, 0)]),
+    "over something": dict(to=(1.5, -5, 0), through=[(.3, -2, 1.6)]), "and on": dict(to=(0, -6, 0), flies=True, lands=False),
+    "over a hill": dict(to=(0, -8), ground=lambda x, y: np.exp(-(y + 4) ** 2 / 2), flies=True), "up a slope": dict(to=(0, -5, .5), ground=lambda x, y: -.1 * y, flies=True)}
+
+
+@pytest.mark.parametrize("body", [b for b in BODY if b.endswith("with wings")])
+def test_nothing_of_one_that_flies_goes_through_the_ground(scene, body):  # noqa: F811
+    it = P.Figure(asked(scene, body))
+    F, size = it.plain, BODY[body]["height"]
+    tops = {}
+    for name, how in FLIGHTS.items():
+        its = {k: tuple(size * v for v in p) if k == "to" else [tuple(size * v for v in q) for q in p] if k == "through" else p for k, p in how.items()}
+        ground = (lambda x, y, of=how["ground"]: size * of(x / size, y / size)) if "ground" in how else lambda x, y: 0 * x
+        way = P.Walk(it.copy(), **its | ({"ground": ground} if "ground" in how else {}))._way
+        wings, rest = _held_over(F, way, ground)
+        stands = min(rest[0], rest[-1])  # on a slope its feet lie flat
+        assert wings.min() > .005 * size and rest.min() > min(stands, 0) - 5e-3 * size, name
+        z = way.rows["place", "z"]
+        tops[name] = z.max() / size
+        ends = size * how["to"][2] if len(how["to"]) > 2 else ground(*way.far[0][:2])
+        assert z[0] == 0 and (name == "and on" or z[-1] == pytest.approx(ends, abs=1e-3 * size)), name
+        assert np.abs(np.gradient(np.gradient(z, way.times), way.times)).max() < 50, name  # it isn't thrown about
+    assert .3 < tops["a hop"] < .6 < tops["level"] < tops["far"] < 2.5  # low over a short way, higher over a long one
+    assert tops["over something"] == pytest.approx(1.6, abs=.01) and tops["over a hill"] > 1.3
+
+
 def test_it_walks_through_a_scene(scene):  # noqa: F811
     heron = P.Figure(asked(scene, "bird"))
     scene.add(heron)
@@ -284,6 +329,22 @@ def test_a_place_that_the_author_named_is_the_figures_own(scene):  # noqa: F811
     bone, *at = nurse.plain.card.places["badge"]
     assert at == [.08, -.12, 1.3] and bone in ("chest", "upperChest", "spine", "leftShoulder")
     nurse["badge"].add(P.Sphere(radius=.02))
+
+
+@pytest.mark.parametrize("body", ["person", "four-legged", "bird with wings"])
+def test_whoever_is_to_be_approved_has_a_page(scene, tmp_path, body):  # noqa: F811
+    from palladion.assets import sheet
+
+    form = asked(scene, body).form
+    b, kind = standin_figures.standing(form), form["card"]
+    at = tmp_path / "candidate"
+    at.mkdir()
+    (at / "figure.glb").write_bytes(standin_figures.glb(b, form))
+    if body != "person":
+        (at / "card.toml").write_text(bodies.toml(bodies.card(kind, b.bones, b.spots, standin_figures.SHUT[kind] if "wings" in form else None)))
+    page = sheet.scene_of(at if body != "person" else at / "figure.glb", kind)
+    acts = [a for play in page._plays for a in (play, *getattr(play, "items", ()))]
+    assert {P.Act} | ({W.Walk} if body != "four-legged" else set()) <= {type(a) for a in acts}
 
 
 def test_a_thing_is_no_figure(scene):  # noqa: F811

@@ -558,6 +558,7 @@ class Walk(Animation):
         self._figure = f = figure._itself
         if to is not None and by is not None or to is None and by is None and facing is None:
             raise ValueError("a walk goes `to` a place or a thing, or `by` a distance, or turns on the spot to what it is `facing`: say one of them")
+        through = tuple(through)  # what is read more than once
         waits = [w for w in f._walks if not w._known]
         stands = waits[-1].after if waits else f._stands_at()
         self._air, self._lands = self._through_air(f, stands, to, through, ground, flies), lands
@@ -571,7 +572,7 @@ class Walk(Animation):
         if odd := set(gait) - {x.name for x in dataclasses.fields(kind)}:
             raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes to, by, facing, through, before, mood, push, first, ground, flies, lands, run_time, rate_func and {_list(x.name for x in dataclasses.fields(kind))}")
         self._how = [(h if push == 1 else h.pushed(push)).but(**gait) for h in how]
-        self._goes = dict(to=to, by=by, facing=facing, through=tuple(through), before=before, first=first, ground=ground)
+        self._goes = dict(to=to, by=by, facing=facing, through=through, before=before, first=first, ground=ground)
         self._lies = f._feet_now()
         self._was = self._left_by(waits[-1] if waits else None)
         self._begin(stands)
@@ -667,11 +668,14 @@ class Walk(Animation):
         if by is not None and by < 0 and g["facing"] is not None and (flies or goes["rolls"] or goes["follows"]):
             raise ValueError(f"facing: {F.name} turns as it goes ahead, and not backward: walk it back first, and turn it by a walk `to=` a place")
         points = [np.array([*going.guide(F, goes), 0.0])]
-        apart = lambda p, q: float(np.linalg.norm((p - q)[:3 if flies else 2]))  # noqa: E731
+        apart = lambda p, q: float(np.linalg.norm(np.nan_to_num(p - q)[:3 if flies else 2]))  # noqa: E731
+        # A place that was said without a height has the ground's, and one that is flown over has none.
+        free = lambda p, over: flies and (g["ground"] is not None or over and self._air) and not hasattr(p, "get_center") and not hasattr(p, "_looked_at") and len(tuple(p)) == 2  # noqa: E731
+        at = lambda p, over=False: own(_where(p)) + (0, 0, np.nan if free(p, over) else 0)  # noqa: E731
         if g["to"] is not None:
             top = self._air and hasattr(g["to"], "get_center") and g["before"] is None and (half := Goal(g["to"]).across()) is not None
-            points += [own(_where(p)) for p in g["through"]] + [own(_where(g["to"]) + ((0, 0, float(half[2])) if top else (0, 0, 0)))]  # on a thing, and not before it
-            d = points[-1] - points[-2]
+            points += [at(p, True) for p in g["through"]] + [own(_where(g["to"]) + (0, 0, float(half[2]))) if top else at(g["to"])]  # on a thing, and not before it
+            d = np.nan_to_num(points[-1] - points[-2])
             flat = float(np.hypot(*d[:2]))
             room = 0.0 if top else _before(g["to"], A @ np.array([*d[:2], 0.0]), F, size) / size if g["before"] is None else g["before"] / size
             points[-1] = points[-1] - d * min(room / max(flat, 1e-9), 1.0) * (1, 1, 0)
@@ -679,7 +683,7 @@ class Walk(Animation):
             if len(points) < 2 and g["facing"] is None:
                 raise ValueError(f"the walk's end is {flat * size:.3g} away and it stops {room * size:.3g} before it, so there is nowhere to go: `before=` is how far it stays away")
         elif by is not None and by > 0:
-            points.append(points[0] - (0.0, float(by) / size, 0.0))
+            points.append(points[0] - (0.0, float(by) / size, np.nan if flies and g["ground"] is not None else 0.0))
         ground = None if g["ground"] is None else lambda x, y: (float(g["ground"](*(A @ np.array([x, y, 0.0]) + b)[:2])) - b[2]) / size
         way = going.Way(F, points, float(by) / size if by is not None and by < 0 else None, self._how, ends=self._facing(g["facing"], lambda p: own(p)[:2], points[-1][:2]), ground=ground, was=self._was, air=self._air, lands=self._lands)
         self._comes(way, A, b)
