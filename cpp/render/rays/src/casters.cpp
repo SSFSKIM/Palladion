@@ -81,8 +81,12 @@ bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
   return true;
 }
 
-// Whether a ray that meets it ends there, so that the device alone can cross it.
-bool solid(const scene::Draw3& d) { return !d.translucent && !scene::has_holes(d); }
+// Whether a ray that meets it ends there, so that the device alone can cross it. A clear solid does as `veils` says (Casters::Choice), and
+// while it fades it lets a lamp's light by.
+struct Solid {
+  bool veils, seen;
+  bool operator()(const scene::Draw3& d) const { return (!d.translucent || (scene::bends(d) && !veils && (seen || d.material.base_color[3] >= 1))) && !scene::has_holes(d); }
+};
 
 struct HashOfHash {
   std::size_t operator()(const ir::Hash& h) const {
@@ -120,7 +124,7 @@ struct Alike {
 };
 template <class F>
 Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map<std::uint32_t, Streams>& streams,
-            const std::function<std::size_t(const ir::Hash&)>& bytes, F&& takes) {
+            const std::function<std::size_t(const ir::Hash&)>& bytes, const Solid solid, F&& takes) {
   // Whether a group ends with this mesh: a chance as large as its part of a whole group, thrown by its own hash.
   const auto ends = [&](const ir::Hash& mesh, std::size_t size) {
     std::uint32_t thrown;
@@ -220,6 +224,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   auto out = std::make_shared<Casters>();
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
+  const Solid solid{choice.veils, choice.seen};
   const auto asked = [&](const scene::Draw3& w) { return choice.seen || blocks(w); };
   const auto takes = [&](std::uint32_t i) {
     return asked(*draws[i]) && (choice.only.empty() || choice.only[i]) &&
@@ -245,7 +250,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   std::vector<std::uint8_t> apart(draws.size());
   for (const scene::Lamp& l : d->scene3->lamps)
     for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
-  const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
+  const Alike same = alike(draws, streams, choice.bytes, solid, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));

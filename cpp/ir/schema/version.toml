@@ -122,5 +122,8 @@
 # 89 (likewise): stiff things: StiffSolver in BakeSolver with its StiffThing and StiffJoint, a BakeBody's friction and bounce, runs that go
 #     together (Bake.with), a figure's garment as cloth (Rig.rest); and rows of a table that a rig, or what leads one node, goes by
 #     (no new fields).
-version = 89
+# 90 (likewise): clear solids: Surface.clear (ClearBody).
+# 91 (likewise): liquids: LiquidSolver (LiquidFill) in BakeSolver, and samples with faces of their own: SampledMesh without a mesh,
+#     ShapeSample.mesh, count and triangles, and ShapeMesh.bare.
+version = 91
 fingerprint = "f86ad509de6e1bf5cb8f832a710891ba8e33fef216eff57700239e560b7521e9"

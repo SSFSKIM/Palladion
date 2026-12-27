@@ -37,7 +37,7 @@ struct Parts {
   // refuses a frame with one, by name.
   bool rays = false;
   // And whether polished surfaces mirror what stands about them (sky::kSkyMirror, Vulkan alone). Without, they show the
-  // sky, the lamps and the mean of the measured light at their place, as on a Mac.
+  // sky, the lamps and the mean of the measured light at their place, as on a Mac; and through clear solids half as many rays go.
   bool mirrors = true;
   // And those that one with TodayRoots::cards asks for (with "coverage2d").
   bool cards = true;

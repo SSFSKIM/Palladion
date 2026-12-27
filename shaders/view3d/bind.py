@@ -202,7 +202,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "traced_show", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
+    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "clear", "clear_exact", "clear_solids", "thrown", "hidden", "traced_show", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     emit("find_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "find_materials.slang").read_text())
@@ -477,6 +477,11 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     # All the light of a view (traced.slang), the same two ways.
     for name, first in (("traced_images", "#define VIEW_IMAGES\n"), ("traced_glass", "#define GLASS\n"), ("traced_glass_images", "#define GLASS\n#define VIEW_IMAGES\n")):
         emit(name, "//! targets spirv\n" + first + '#include "traced.slang"\n')
+    # What is seen in clear solids (clear.slang): where all have polished faces, and where some don't.
+    for name, first in (("clear_images", "#define VIEW_IMAGES\n"), ("clear_dull", "#define VIEW_DULL\n"), ("clear_dull_images", "#define VIEW_DULL\n#define VIEW_IMAGES\n")):
+        emit(name, "//! targets spirv\n" + first + '#include "clear.slang"\n')
+        emit(name.replace("clear", "clear_exact"), "//! targets spirv\n" + first + '#include "clear_exact.slang"\n')
+    emit("thrown_images", "//! targets spirv\n#define VIEW_IMAGES\n#include \"thrown.slang\"\n")
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())

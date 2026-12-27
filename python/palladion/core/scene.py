@@ -981,6 +981,18 @@ WIRE_CHECKS: list = []
 WRITTEN_CHECKS: list = []
 
 
+def _enlarged(n: N.Node) -> float:
+    """How many times as large as by its own numbers `n` stands in the scene, along the three axes in the mean, by the sizes that it
+    and what it hangs from are made with; one that follows a value, or is 0, counts as 1."""
+    by = 1.0
+    while n is not None:
+        size = n.base("scale")
+        if not any(isinstance(s, Expr) for s in size) and (all_ := abs(float(np.prod(size)))) > 0:
+            by *= all_ ** (1 / 3)
+        n = n.parent
+    return by
+
+
 class _Emitter:
     gathers = True  # writes the trackers that are worked out at a frame's opening in one group (`_emit`)
 
@@ -1419,6 +1431,13 @@ class _Emitter:
                 for v in reversed(n.closed_box):
                     b.PrependFloat64(float(v))
                 around = b.EndVector()
+            clear = None
+            if n.clear is not None:
+                fb.ClearBodyStart(b)
+                fb.ClearBodyAddIor(b, float(n.clear.ior))
+                fb.ClearBodyAddDepth(b, float(n.clear.depth) * (_enlarged(n) if n.clear.own else 1.0))
+                fb.ClearBodyAddThin(b, bool(n.clear.thin))
+                clear = fb.ClearBodyEnd(b)
             fb.SurfaceStart(b)
             fb.SurfaceAddSourceType(b, st)
             fb.SurfaceAddSource(b, src)
@@ -1445,6 +1464,8 @@ class _Emitter:
                 fb.SurfaceAddBodyWith(b, self.node_index[id(first)])
             if n.shader is not None:
                 fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
+            if clear is not None:
+                fb.SurfaceAddClear(b, clear)
             if inside is not None:
                 fb.SurfaceAddInside(b, inside)
             if rest is not None:

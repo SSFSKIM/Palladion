@@ -65,6 +65,7 @@ struct Lit {
     DescriptorHandle<Texture2D<uint4>> materialFirst;
     uint* moved;            // moved_place.slang's words of the surfaces; null where nothing that shows reads them
     LitMirror mirror;
+    LitMirror thrown;       // the light that clear solids throw on the surfaces (clear.slang)
     uint* throughHeads;     // and those of the see-through fragments that wear one (through.slang): the pixels' heads, the lists'
     ThroughEntry* throughEntries;  // entries and
     uint4* throughLooks;    // a record for each
@@ -100,16 +101,25 @@ float4 mirrorIn(LitMirror at, int2 p, Surface s) {
     return s.index == kFirstSurface ? at.first.Load(int3(p, 0)) : s.index < at.room ? aroundOf(at.rest[s.index]) : 0.0;
 }
 #endif
+// The light that clear solids throw on a surface: what a white matte one would send of it.
+float3 thrownIn(LitMirror at, int2 p, Surface s) {
+    if (uint64_t(at.rest) == 0u) return 0.0;
+    if (s.index == kFirstSurface) return at.first.Load(int3(p, 0)).rgb;
+    if (s.index >= at.room) return 0.0;
+    const uint2 r = at.rest[s.index];
+    return float3(unpackHalf2(r.x), h2f(r.y & 0xffffu));
+}
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
-// The nearest transparent surfaces and what arrives at them, by a draw's class: 1 for one of glass (kFlagGlass). Lies before
-// the Lit where that has either's bit.
+// The nearest transparent surfaces and what arrives at them, by a draw's class (view.h's FrontClass): 1 for one of glass (kFlagGlass),
+// 2 for a clear solid, of which what is seen in it is known. Lies before the Lit where that has a class's bit (kFrontLit, kClearLit).
 struct FrontLit {
-    Surfaces surfaces[2];
+    Surfaces surfaces[3];
     LampShares shares[2];
     ManyShares many[2];
     LitRound around[2];
+    LitMirror clear;
 };
-static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
+static const uint kFrontLit = 1u << 8, kClearLit = 1u << 14;  // of Lit::kinds: class 0's, and the next bit class 1's; and class 2's
 static const uint kManyLit = 1u << 12;  // of Lit::kinds: the opaque surfaces', and the next bit the FrontLit's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
 // Before that, for the kernel that says what arrives at see-through painted surfaces alone: a Lit for each class, whose surfaces
@@ -158,6 +168,7 @@ PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
 interface IArriving {
     uint2 lamps();  // those that give it any light, as far as is known
     float2 share(uint lamp);  // of its light that the surface scatters (x) and that it mirrors (y)
+    float3 thrown(Lit* lit);
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
     float4 mirrored(Lit* lit);
@@ -166,6 +177,7 @@ interface IArriving {
 struct AllArrives : IArriving {
     uint2 lamps() { return ~0u; }
     float2 share(uint lamp) { return 1.0; }
+    float3 thrown(Lit* lit) { return 0.0; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
     float4 mirrored(Lit* lit) { return 0.0; }
@@ -355,5 +367,6 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         if (one.cosine > 0.0) light += share.x == share.y ? one.total() * share.x : one.diffusePart() * share.x + one.mirroredPart() * share.y;
 #endif
     }
+    if (uint64_t(lit->thrown.rest) != 0u) light += lobe.matte * arriving.thrown(lit);
     return light;
 }

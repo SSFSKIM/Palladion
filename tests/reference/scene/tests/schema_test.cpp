@@ -16,7 +16,7 @@ const auto& schema() { return palladion::ir::schema(); }
 Names fields(const char* table) {
   Names out;
   for (const reflection::Field* f : *palladion::ir::object(std::string("palladion.schema.") + table).fields())
-    if (!f->name()->str().ends_with("_type")) out.insert(f->name()->str());
+    if (!f->deprecated() && !f->name()->str().ends_with("_type")) out.insert(f->name()->str());
   return out;
 }
 Names values(const std::string& name) {

@@ -26,7 +26,7 @@ using namespace graph;
 using namespace shutter_step;
 using enum gpu::Access;
 
-constexpr U kSolid = lit_step::FrontAround + 1;  // the port after lit_step's
+constexpr U kSolid = lit_step::Thrown + 1;  // the port after lit_step's
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 constexpr U kGlass = id_step::kSlots, kLayer = kGlass + glass_step::kSlots, kSlots = kLayer + 1;
 constexpr glass_step::Own kOwn{kGlass, 0, 1, id_step::kIds, raster_step::kDepth, raster_step::kMeshes, id_step::kAddresses};
@@ -252,8 +252,6 @@ void register_shutter_glass(Registry& r) {
   if (!wide) throw std::logic_error("register_shutter_lookup: after register_lit");
   NodeKind k = *wide;
   k.id = kShutterGlass;
-  const auto& lit = r.kind(kLit)->inputs;
-  k.inputs.insert(k.inputs.end(), lit.begin() + lit_step::Front, lit.begin() + lit_step::Materials);  // neither cards nor bodies
   PortDecl light;
   light.name = "light";
   k.inputs.push_back(light);
@@ -280,7 +278,7 @@ static void register_glass(Registry& r, bool materials) {
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
-  i.forms = {kGlassForm, "", {surface_forms(), {kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kStoredView}}};
+  i.forms = {kGlassForm, "", {surface_forms(), {kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kMirrorForm}, {kStoredView}}};
   if (materials) i.forms.inputs.push_back({kThroughForm});
   auto& x = i.exec;
   const auto motion = shaders::view_motion(), refs = regions::shaders::shutter_given();

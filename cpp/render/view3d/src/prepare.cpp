@@ -873,7 +873,7 @@ abi::Place place_of(const scene::Pose& pose) {
   return p;
 }
 static uint32_t flags_of(const scene::Draw3& d) {
-  uint32_t flags = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
+  uint32_t flags = (scene::bends(d) ? kFlagGlass : d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
                    (d.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u) | (d.double_sided ? kFlagDoubleSided : 0u);
   if (scene::shows_sky(d)) flags |= kFlagGlass;  // with kFlagDisplay: light of its own, tier1_scene.slang's kOwnLight
   for (const scene::SurfaceMap& m : d.maps)
@@ -892,6 +892,7 @@ abi::Look look_of(const scene::Draw3& d) {
     std::copy_n(place.data(), 3, l.base);
     l.params[1] = place[3];
   }
+  if (d.clear && d.clear->thin) l.params[1] = d.clear->ior;  // see_through.slang's `film`
   std::copy_n(mat.emission.data(), 3, l.emission);
   if (!emission_turns_at_pixel(flags_of(d))) ir::turn_to_light(l.emission);  // none of what is shown as it is
   l.emission[3] = mat.roughness;
@@ -1075,6 +1076,7 @@ bool DrawList::takes_films(const scene::Scene3& s) {
 }
 DrawList::Part DrawList::part(const scene::Draw3& d) const {
   if (!d.translucent) return Part::Opaque;
+  if (scene::bends(d)) return d.material.base_color[3] > 0 ? Part::Clear : Part::Others;
   const bool still = d.model.size() == 1 && (d.kind != scene::Draw3::Kind::Kernel || exprnodes::leaf_steps(d.kernel) == 1) &&
                      (d.kind != scene::Draw3::Kind::Shape || shapes::steps_of(*d.shape) == 1);
   const bool film = films_taken && still && !d.shader && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
@@ -1121,7 +1123,7 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
   for (size_t k = 0; k < parts.size(); ++k) first[k] = uint32_t(l.order.size()), l.order.insert(l.order.end(), parts[k].begin(), parts[k].end());
   const auto at = [&](Part p) { return first[size_t(p)]; };
   l.fading = at(Part::Fading), l.films = at(Part::FadingFilm), l.glass = at(Part::GlassFilm), l.films_end = at(Part::Glass);
-  l.others = at(Part::Others), l.other_films = at(Part::OtherFilm);
+  l.clear = at(Part::Clear), l.others = at(Part::Others), l.other_films = at(Part::OtherFilm);
   return l;
 }
 bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws) const {
