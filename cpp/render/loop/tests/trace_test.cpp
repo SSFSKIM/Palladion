@@ -3796,28 +3796,16 @@ TEST(TraceLoop, ASurfaceUnderAViewTakenOverIsNotStored) {
 TEST(TraceLoop, AViewThatComesBackIsPublishedAtItsSecondSight) {
   constexpr std::uint32_t kSteps = 8, kWindow = 10, kApart = 11, kPositions = 3 * kApart + 1;
   static_assert((kApart - 1) * kSteps > 64);
-  // The memory is as long as two windows of what is described at the time, so no frame ends before the window ahead of it is
-  // described: on a slow host that was less, and the view was forgotten and drawn again.
-  std::mutex m;
-  std::condition_variable more;
-  std::set<std::uint32_t> described;
-  ShotRig w;
-  w.onDescribe = [&](std::uint32_t p) {
-    const std::lock_guard l(m);
-    described.insert(p);
-    more.notify_all();
-  };
-  w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
-    const std::uint32_t pos = segs.front().pos;  // the first is described alone
-    std::unique_lock l(m);
-    more.wait_for(l, 2s, [&] { return !pos || described.size() >= std::min(pos + kWindow - 1, kPositions); });
-    return Decision{};
-  };
-  const ViewOf view = [](std::uint32_t p, std::uint32_t) { return p % kApart ? "moving " + std::to_string(p) : "held"; };
-  const auto sink = w.add(1, Class::Master, kSteps, kPositions, kWindow, view, kStill);
-  w.delivered(1, *sink, kPositions);
-  const std::uint32_t moving = kPositions - 1 - kPositions / kApart;
-  EXPECT_EQ(w.draws("standin.abuf"), (moving + 2) * kSteps);
+  // Late: the descriptions take longer than the frames, so few of the window are described at a time.
+  for (const auto late : {0us, 3000us}) {
+    ShotRig w;
+    w.onDescribe = [&](std::uint32_t) { std::this_thread::sleep_for(late); };
+    const ViewOf view = [](std::uint32_t p, std::uint32_t) { return p % kApart ? "moving " + std::to_string(p) : "held"; };
+    const auto sink = w.add(1, Class::Master, kSteps, kPositions, kWindow, view, kStill);
+    w.delivered(1, *sink, kPositions);
+    const std::uint32_t moving = kPositions - 1 - kPositions / kApart;
+    EXPECT_EQ(w.draws("standin.abuf"), (moving + 2) * kSteps) << "a description takes " << late.count() << " us more";
+  }
 }
 
 // A store too small for one frame's views: an edit stores what fits and keeps the rest. With everything published, the
