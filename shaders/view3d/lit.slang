@@ -141,7 +141,7 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
         const float side = sqrt(.25 * float(countbits(f.samples))) * (dot(place.normal(cornersOf(f.triangle, chunk, place).normal(float3(1.0 / 3.0))), f.normal) < 0.0 ? -1.0 : 1.0);
         t.x *= side, t.y *= side, t.apart *= side * side * saturate(4.0 - 4.0 / kBentBelow * narrow);
         sBent.turns = t;
-        const float much = t.apart / (narrow * narrow + kEvenTurn * kEvenTurn);
+        const float much = t.apart / (max(narrow, kEvenTurn) * max(narrow, kEvenTurn));
         if (much > .25) sBent.places = much < 2.0 ? 4u : much < 12.0 ? 8u : 16u, sBent.spread = smoothstep(.25, 1.0, much);
     }
 #ifdef VIEW_MATERIALS
