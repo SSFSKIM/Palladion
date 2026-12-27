@@ -238,5 +238,29 @@ TEST(GlowGpu, AnExposureNextToOneChangesNoLight) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A sixteenth of sixteen times the light is the light: a look makes more of what is dim, so what glows is told from the light as it is
+// exposed, whatever the tiles of the view say of it as it is stored.
+TEST(GlowGpu, AnExposureUnderOneIsAnotherLight) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  const auto lamp = [](float emits) { return Shot{{{{0, .5f, 0}, {.8f, .8f, .1f}, {}, kBlack, emits}}}; };
+  double most = 0;
+  for (const float from : {.5f, .62f, .7f}) {
+    SCOPED_TRACE(from);
+    loop::Finish f;
+    f.bloom = 1, f.bloom_from = from;
+    const auto want = draw(lamp(.6f), {.5f}, f), bare = draw(lamp(.6f), {.5f}, {});
+    f.exposure = 1.f / 16;
+    const auto got = draw(lamp(.6f * 16), {.5f}, f);
+    const double glows = apart(want, bare).most;
+    std::printf("[glow] from %.2f: the glow's most %.1f codes, and %.2f between the two\n", from, glows, apart(got, want).most);
+    EXPECT_LE(apart(got, want).most, 1.01);
+    if (from > .61f) most = std::max(most, glows);
+  }
+  EXPECT_GT(most, 3) << "nothing glows of a light that a look alone brings over the level";
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::view3d::raster_test
