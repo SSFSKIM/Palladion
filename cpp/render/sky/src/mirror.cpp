@@ -186,9 +186,12 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
 }
 
 A roomier(A learned) { return learned + learned / 4; }
+// The list's: a record has a place in it four times at most, by how uncertain it is; a view each surface of a pixel, of which there are up to
+// one a sample, for each of four rays. What is seldom needed is what a frame then demands.
 A own_room(const SizeContext& c) {
-  const A pixels = makes_record(*c.nodes[0]) ? places_of(c.width, c.height).count() : A(c.width) * c.height;
-  return (std::min(4 * pixels, c.learned[0] ? roomier(*c.learned[0]) : view3d::first_room(pixels, 4, 360)) + 63) / 64 * 64;
+  const bool tells = makes_record(*c.nodes[0]);
+  const A pixels = tells ? places_of(c.width, c.height).count() : A(c.width) * c.height, most = (tells ? 1 : 4) * 4 * pixels;
+  return (std::min(most, c.learned[0] ? roomier(*c.learned[0]) : view3d::first_room(pixels, 4, 360)) + 63) / 64 * 64;
 }
 A rest_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
