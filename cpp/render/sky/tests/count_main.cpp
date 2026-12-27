@@ -17,6 +17,7 @@
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/shapes/groups.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/source/package.h"
 
@@ -74,9 +75,12 @@ int main(int argc, char** argv) try {
       if (!c) return;
       std::uint64_t of_scene = 0;
       std::string parts;
+      const scene::Scene3& s3 = *c->description->scene3;
+      std::vector<ir::Hash> evaluated;  // what each of graph::formula_surfaces is made of, in its order
+      for (const exprnodes::Group& g : exprnodes::groups_of(s3)) evaluated.push_back(exprnodes::group_hash(s3, g));
+      for (const shapes::Group& g : shapes::groups_of(s3)) evaluated.push_back(shapes::group_hash(s3, g));
       for (const rays::Casters::Part& p : c->parts) {
-        const std::string what = (p.mesh ? p.meshes : !p.posed.empty() ? shapes::shape_hash(*c->description->scene3->draw(p.draw).shape) : exprnodes::group_hash(*c->description->scene3, exprnodes::groups_of(*c->description->scene3)[0])).hex() +
-                                 (p.opaque ? "o" : "t") + (p.mesh ? std::to_string(p.more.size()) : "s" + std::to_string(p.draw));
+        const std::string what = (p.mesh ? p.meshes : evaluated.at(p.evaluated)).hex() + (p.opaque ? "o" : "t") + (p.mesh ? std::to_string(p.more.size()) : "s" + std::to_string(p.draw));
         parts += what;
         std::uint64_t size = 0;
         if (p.mesh) for (U k = 0; k <= p.more.size(); ++k) size += bytes(c->description->scene3->draw(p.draw_of(k)).mesh);
@@ -85,7 +89,7 @@ int main(int argc, char** argv) try {
         if (kind.ask(what, f, size)) news += std::string(" ") + name + (p.mesh ? p.more.empty() ? ".single" : ".group" + std::to_string(p.more.size() + 1) : ".surface") + ":" + std::to_string(size >> 10) + "k";
       }
       const std::string scene_key = c->key.hex() + ir::blake3({reinterpret_cast<const std::uint8_t*>(parts.data()), parts.size()}).hex();
-      auto& places = now_places[name];
+      std::set<std::string> places;  // of this list alone: a frame may have several of a name
       for (const rays::Placed& at : c->placed) {
         const rays::Casters::Structure& of = c->structures[at.what & 0xffffff];
         const rays::Casters::Part& p = c->parts[of.part];
@@ -97,6 +101,7 @@ int main(int argc, char** argv) try {
         ++l.built, l.instances += c->instances, l.copies += c->instances - c->placed.size();
         for (const std::string& at : places) l.rest += last_places[name].contains(at);
       }
+      now_places[name].merge(places);
       scenes.ask(c->key.hex() + ir::blake3({reinterpret_cast<const std::uint8_t*>(parts.data()), parts.size()}).hex(), f, 0);
     };
     if (shadows::casts(*d)) {
