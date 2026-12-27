@@ -268,6 +268,8 @@ def main():
         elif hairs is not None:  # and what glows pink in a white beard isn't
             lock *= ease((about(X, lock, .014 * tall, skin) - .35) / .3)
         much = skin * ease(((1.5 if name == "head" else 1.3) - far) / .4) * ease((.5 - is_[:, 1]) / .3) * lock
+        if name == "head":  # along the hair the word of the parts is coarse: there the colour says it
+            much = np.maximum(much, ease((.9 - far) / .3) * lock * (is_[:, 3:].sum(1) < .3) * ease((is_[:, 2] - .05) / .1))
         # A chip of skin on a helmet's rim isn't any, and a fleck of something else in the middle of a cheek is.
         amid = about(X, much, .005 * tall)
         much = np.maximum(much * ease((amid - .3) / .2), ease((amid - .75) / .15) * (is_[:, 3:].sum(1) < .3) * (is_[:, 1] < .3))
