@@ -298,7 +298,7 @@ Reservation leastOf(const PassGraph& g, DeviceClass c) {
 std::unique_ptr<Device> Device::create(const DeviceOptions& given, std::string* error) {
     DeviceOptions options = given;
     if (const char* v = std::getenv("PALLADION_GPU_FILL_LIVES"); v && *v) options.fillLives = uint32_t(std::strtoul(v, nullptr, 0));
-    if (const char* v = std::getenv("PALLADION_GPU_SHARE_MEMORY"); v && *v) options.shareMemory = *v != '0';
+    if (const char* v = std::getenv("PALLADION_GPU_SHARE_MEMORY"); v && *v && !options.fillOf) options.shareMemory = *v != '0';
     if (std::string why = detail::mutationRefusal(options); !why.empty()) {
         if (error) *error = why;
         return nullptr;
