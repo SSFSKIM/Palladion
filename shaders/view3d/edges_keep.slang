@@ -1,0 +1,97 @@
+// The last of the passes over a picture's edges: a pixel's five lights are put together, and what it shows, and the view's textures say where they
+// are (regions/area_record.slang). csEach and csCrowded have written the places, csLend what other pixels lend.
+#include "scene_types.slang"
+#include "half16.slang"
+#include "edge_types.slang"
+struct EdgesKeep {
+    EdgeFrame* frame;
+    EdgeList* kept;
+    uint* store;
+    DescriptorHandle<RWTexture2D<float4>> ow;
+    DescriptorHandle<RWTexture2D<float4>> s;
+    DescriptorHandle<RWTexture2D<uint>> edge;
+};
+[[vk::push_constant]] ConstantBuffer<EdgesKeep> g;
+uint shownLook() { return g.frame->look; }
+float exposureOfLook() { return g.frame->exposure; }
+float peakOfLook() { return g.frame->peak; }
+float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
+#include "finished.slang"
+#include "area_record.slang"
+
+void put(inout uint4 places[2], uint s, uint2 its) {
+    [ForceUnroll] for (uint k = 0; k < 4; ++k)
+        if (k == s) {
+            if ((k & 1u) == 0u) places[k >> 1u].xy |= its;
+            else places[k >> 1u].zw |= its;
+        }
+}
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void csKeep(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint entry = 32u * (gid.y * kEdgeRow + gid.x) + lane;
+    if (entry >= min(g.kept->count, g.frame->pixels)) return;
+    const EdgeKept its = keptOf(g.kept)[entry];
+    if (its.base == ~0u) return;  // the pool refused its record
+    const int2 p = int2(its.at & 0xffffu, its.at >> 16u);
+    uint4* record = (uint4*)(g.store + its.base);
+    const uint edge = g.edge.Load(p);
+    const float4 ow0 = g.ow.Load(p), s0 = g.s.Load(p);
+    const uint4 told = record[kAreaGap];
+    const uint known = record[kAreaLent].x;
+    uint4 places[2] = { record[kAreaPlaces], record[kAreaPlaces + 1u] };
+    uint4 lights[5], words[5];
+    [ForceUnroll] for (uint k = 0; k < 5; ++k) lights[k] = record[k];
+    uint4* was = (uint4*)(g.store + 16u * (max(edge, 1u) - 1u));
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) words[s] = was[s];
+
+    // What was lent, as one light.
+    const uint n[5] = { told.x & 255u, told.x >> 16u & 255u, told.x >> 24u, told.y, told.x >> 8u & 255u };
+    Parts mean = { float4(0), float4(0) }, fifth = { float4(0), float4(0) };
+    bool sent = false;
+    uint given = 0u;
+    [ForceUnroll] for (uint k = 0; k < 5; ++k) {
+        if ((known >> k & 1u) == 0u) continue;
+        const Parts v = partsOfWords(lights[k]);
+        sent = sent || abs(v.s.w - v.ow.w * lightLuminance(v.s.rgb)) > 0.0;
+        gather(fifth, v, float(n[k])), given += n[k];
+    }
+    fifth.ow /= float(max(given, 1u)), fifth.s /= float(max(given, 1u));
+    // Where nobody knows a surface's light the others that no sample sees have its places, or else the largest.
+    if (given == 0u) put(places, told.w >> kAreaLargest & 3u, ~(places[0].xy | places[0].zw | places[1].xy | places[1].zw));
+    const AreaShares areas = sharesOf(places[0], places[1], told.w);
+
+    if (edge != 0u) {
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) if (words[s].w >> 31u != 0u) words[s].w &= 0xffffu;  // the samples' gap (place_picture.slang)
+    } else {
+        const uint4 whole = wordsOfPixel(ow0, s0);
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) words[s] = whole;
+    }
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        const Parts v = partsOfWords(words[s]);
+        sent = sent || (areas.own[s] > 0.0 && abs(v.s.w - v.ow.w * lightLuminance(v.s.rgb)) > 0.0);
+        gather(mean, v, areas.own[s]);
+    }
+    words[4] = uint4(packHalf2(fifth.ow.r, fifth.ow.g), packHalf2(fifth.ow.b, fifth.ow.w), packHalf2(fifth.s.r, fifth.s.g), packHalf2(fifth.s.b, sent ? fifth.s.w : 0.0));
+    gather(mean, partsOfWords(words[4]), areas.fifth);
+    // As resolve_pixel.slang's storeEnd has it.
+    const float4 ow = roundHalf4(mean.ow), s4 = float4(roundHalf3(mean.s.rgb), sent ? -roundHalf(mean.s.w) : roundHalf(mean.ow.w));
+
+    // What it shows beside the picture of its mean light: a look for each different light, and one for the mean.
+    float3 gap = 0.0;
+    [loop] for (uint k = 0; k < 6u; ++k) {
+        uint4 one = wordsOfPixel(ow, s4);
+        float share = k == 5u ? -1.0 : areas.fifth;
+        [ForceUnroll] for (uint j = 0; j < 5; ++j) if (j == k) one = words[j];
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) if (s == k) {
+            share = 0.0;
+            [ForceUnroll] for (uint t = s; t < 4; ++t) share += all(words[t] == words[s]) ? areas.own[t] : 0.0;
+            [ForceUnroll] for (uint t = 0; t < s; ++t) if (all(words[t] == words[s])) share = 0.0;  // that one has it
+        }
+        if (share != 0.0) gap += share * placePicture(partsOfWords(one), 1.0);
+    }
+    [ForceUnroll] for (uint k = 0; k < 5; ++k) record[k] = words[k];
+    record[kAreaPlaces] = places[0], record[kAreaPlaces + 1u] = places[1];
+    record[kAreaGap] = uint4(asuint(gap), (told.w & 1023u) | kHasGap), record[kAreaLent] = 0u;
+    g.ow.Store(p, ow), g.s.Store(p, s4), g.edge.Store(p, (its.base / 16u + 1u) | kByArea);
+}

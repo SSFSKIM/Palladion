@@ -69,10 +69,9 @@ bool contains(const Polygon& p, const Point& q) {
   return true;
 }
 
-// The area of the polygon inside the pixel whose corner is (x, y): clipped by its four sides.
-double fraction(Polygon p, double x, double y) {
-  const double side[4][3] = {{1, 0, -x}, {-1, 0, x + 1}, {0, 1, -y}, {0, -1, y + 1}};
-  for (const auto& s : side) {
+// What of it lies inside each of these sides, a x + b y + c >= 0.
+Polygon clipped(Polygon p, const std::vector<std::array<double, 3>>& sides) {
+  for (const auto& s : sides) {
     Polygon out;
     for (size_t i = 0; i < p.size(); ++i) {
       const Point &a = p[i], &b = p[(i + 1) % p.size()];
@@ -82,7 +81,25 @@ double fraction(Polygon p, double x, double y) {
     }
     p = out;
   }
-  return p.size() < 3 ? 0 : std::abs(area2(p)) / 2;
+  return p;
+}
+
+// The area of the polygon inside the pixel whose corner is (x, y).
+double fraction(const Polygon& p, double x, double y) {
+  const Polygon in = clipped(p, {{1, 0, -x}, {-1, 0, x + 1}, {0, 1, -y}, {0, -1, y + 1}});
+  return in.size() < 3 ? 0 : std::abs(area2(in)) / 2;
+}
+
+// What two have in common.
+Polygon common(const Polygon& p, const Polygon& of) {
+  std::vector<std::array<double, 3>> sides;
+  const double turn = area2(of) < 0 ? -1 : 1;
+  for (size_t i = 0; i < of.size(); ++i) {
+    const Point &a = of[i], &b = of[(i + 1) % of.size()];
+    const double nx = -turn * (b[1] - a[1]), ny = turn * (b[0] - a[0]);
+    sides.push_back({nx, ny, -(nx * a[0] + ny * a[1])});
+  }
+  return clipped(p, sides);
 }
 
 Polygon rect(double x0, double y0, double x1, double y1) { return {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}; }
@@ -149,12 +166,28 @@ Built edges(const std::vector<Step2D3D>& steps, const Rgb& background) {
       b.expect.linear.push_back(resolve(pixel, tm));
       if (steps.size() == 1) {
         const Rgb behind{srgb_decode(background[0]), srgb_decode(background[1]), srgb_decode(background[2])};
-        Rgb shown = behind;
-        for (const Shape& l : steps[0].lit)
-          if (const double f = fraction(l.at, x, y); f > 0)
-            for (int c = 0; c < 3; ++c) shown[c] += f * (tm(l.color)[c] - behind[c]);
-        const bool labelled = std::ranges::any_of(steps[0].labels, [&](const Shape& l) { return fraction(l.at, x, y) > 0; });
-        b.expect.by_area.push_back(labelled ? b.expect.linear.back() : shown);
+        // The picture of what the labels leave to be seen of the pixel, and the labels over it.
+        Rgb shown{}, over_it{};
+        double open = 1;
+        for (const Shape& l : steps[0].labels)
+          if (const double f = fraction(l.at, x, y); f > 0) {
+            open -= f;
+            for (int c = 0; c < 3; ++c) over_it[c] += f * l.color[c];
+          }
+        double rest = open;
+        for (const Shape& l : steps[0].lit) {
+          double f = fraction(l.at, x, y);
+          for (const Shape& label : steps[0].labels)
+            if (f > 0) f -= fraction(common(l.at, label.at), x, y);
+          if (!(f > 1e-9)) continue;
+          rest -= f;
+          for (int c = 0; c < 3; ++c) shown[c] += f * tm(l.color)[c];
+        }
+        for (int c = 0; c < 3; ++c) {
+          shown[c] += std::max(rest, 0.) * behind[c];
+          if (open < 1) shown[c] = srgb_decode(over_it[c] + (open > 1e-9 ? open * srgb_encode(shown[c] / open) : 0));
+        }
+        b.expect.by_area.push_back(shown);
       }
       const Shape* lit = at(steps[0].lit, {x + kSample[0][0], y + kSample[0][1]});
       b.expect.entity.push_back(kit::pixel_entity(over, lit ? lit->entity : 0));

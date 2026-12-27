@@ -84,9 +84,9 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         GroupMemoryBarrierWithGroupSync();
     }
 
-    // The final sort barrier frees the index array. Reuse the first
-    // 20 words for four samples and their layer counts (still 16 KiB
-    // at the largest class). The four owners need not be in one wave.
+    // The final sort barrier frees the index array. Reuse its first
+    // words for the four samples (resolve_store.slang; still 16 KiB at
+    // the largest class). The four owners need not be in one wave.
     uint front = kNoDraw;
     if (lane < 4) front = finishSample(0, p, lane, acc, layers);
     GroupMemoryBarrierWithGroupSync();

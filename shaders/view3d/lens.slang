@@ -34,7 +34,7 @@
 #include "../common/palladion/disc.slang"
 #include "draw_code.slang"
 #include "surfaces.slang"
-#include "edge_surfaces.slang"
+#include "../regions/area_record.slang"
 #include "../regions/gap_words.slang"
 
 #ifdef LENS_AIR  // of the kernels only those that ask the air
@@ -296,7 +296,7 @@ bool take<let shown : bool, let rest : bool>(uint3 i) {
     if (aired) light.a = ow.a;
     const float3 more_ = (r->panes & kMirrors) != 0u ? turnedMean<false>(at) : float3(0);
     const uint edge = r->edge.Load(at);
-    const bool cleaned = (edge & kEdgeSurfaces) != 0u;
+    const bool cleaned = (edge & kByArea) != 0u;
     // Something transparent that shows beside a nearer solid isn't in the layer before the view, but in the picture of both alone: what the view hasn't
     // of that goes to the part behind.
     const float2 glass = (r->panes & 1u) != 0u ? r->glassNear.Load(at) : float2(0);
@@ -314,20 +314,29 @@ bool take<let shown : bool, let rest : bool>(uint3 i) {
     Piece its[5] = {};
     uint left = 15u, n = 0u;
     if (cleaned) {
-        EdgeSurface* all = (EdgeSurface*)(r->store + 4u * (edge & ~kEdgeSurfaces));
+        uint4* record = r->store + 4u * ((edge & ~kByArea) - 1u);
+        const AreaShares areas = areaShares(record);
         const uint first = drawIn(r->chunks, s.y) + 1u;
-        for (uint j = 0; j < 4u; ++j) {
-            const EdgeSurface e = all[j];
-            const float2 more = unpackHalf2(e.more);
-            if (more.y <= 0.0) break;
-            const uint draw = e.draw & ~kEdgeDrawn;
+        const uint4 draws = record[kAreaDraws], depths = record[kAreaDepths], fifth = record[kAreaFifthOf];
+        for (uint j = 0; j < 5u; ++j) {  // the surfaces that its samples see, each once, and what none of them sees
+            if (j < 4u && (areas.surface >> (2u * j) & 3u) != j) continue;
+            const uint draw = j < 4u ? draws[j] : fifth.x;
             Piece x;
-            x.disc = draw == 0u ? nothing : lens()->middle.x * e.depth + lens()->middle.y;
-            x.much = more.y; x.first = draw == first;
-            x.light = float3(unpackHalf2(e.light), more.x);
+            x.disc = draw == 0u ? nothing : lens()->middle.x * asfloat(j < 4u ? depths[j] : fifth.y) + lens()->middle.y;
+            x.much = 0.0; x.first = draw == first;
+            x.light = 0.0;
             x.drawn = 0.0;
-            if (shown && draw != e.draw) { x.drawn = float4(x.light, 1.0); x.light = 0.0; }
-            else if (x.first) x.light = max(x.light + more_, 0.0);
+            for (uint b = j; b < 5u; ++b) {
+                if (j < 4u ? b == 4u || (areas.surface >> (2u * b) & 3u) != j : b != 4u) continue;
+                const float w = b < 4u ? areas.own[b] : areas.fifth;
+                const uint4 v = record[b];
+                x.much += w;
+                x.light += float3(unpackHalf2(v.z), unpackHalf2(v.w).x) * w;
+                if (shown) x.drawn += drawnOf(float4(unpackHalf2(v.x), unpackHalf2(v.y))) * w;
+            }
+            if (x.much <= 0.004) continue;
+            x.light /= x.much; x.drawn /= x.much;
+            if (x.first) x.light = max(x.light + more_, 0.0);
             x.set = draw == 0u ? kNothing : setsOf(r->posed)[draw - 1u];
             insert(its, n, x);
         }
@@ -1927,9 +1936,13 @@ Soft softOf(float2 at, In4 nears, In4 fars, In4 nones, bool open) {
 float3 gapAt(uint2 at, bool moves) {
     Refs* r = refs();
     const int3 q = int3(at + lens()->margin, 0);
-    const uint edge = r->edge.Load(q) & ~kEdgeSurfaces;
+    const uint edge = r->edge.Load(q);
     float3 gap;
-    if (edge == 0u || !gapOf(r->store + 4u * (edge - 1u), gap)) return 0.0;
+    if (edge == 0u) return 0.0;
+    uint4* record = r->store + 4u * ((edge & ~kByArea) - 1u);
+    if ((edge & kByArea) == 0u) { if (!gapOf(record, gap)) return 0.0; }
+    else if ((record[kAreaGap].w & kHasGap) == 0u) return 0.0;
+    else gap = asfloat(record[kAreaGap].xyz);
     const float spread = max(abs(r->discs.Load(q).x), moves ? length(r->motion.Load(q)) : 0.0);
     return gap * saturate((1.0 - spread) / 0.7);
 }
@@ -2020,8 +2033,7 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         if (p->pad0 == 46u) { const uint n = setsIn(r->come[index].n); o.rgb = float(n) / 8.0; }
         if (p->pad0 == 47u) o.rgb = float3(kind == kEach, kind == kHalf, kind == kQuarter) * (0.2 + 0.4 * float(r->tiles[index].plain >> 8u & 3u));
         if (p->pad0 == 48u) o.rgb = float3(focus == 0u, focus == kAsItIs, focus != 0u && focus != kAsItIs) * (0.3 + 0.35 * float(r->tiles[index].moves));
-        if (p->pad0 == 50u) { const uint e = r->edge.Load(v); o.rgb = float3(e != 0u, (e & kEdgeSurfaces) != 0u, r->k.Load(v).y >> 28u > 1u); }
-        if (p->pad0 == 51u) { const uint e = r->edge.Load(v) & ~kEdgeSurfaces; float3 gap = 0.0; o.rgb = e != 0u && gapOf(r->store + 4u * (e - 1u), gap) ? gap + 0.02 : float3(0); }
+        if (p->pad0 == 50u) { const uint e = r->edge.Load(v); o.rgb = float3(e != 0u, (e & kByArea) != 0u, r->k.Load(v).y >> 28u > 1u); }
         if (p->pad0 == 52u) o.rgb = (r->near.Load(v).rgb + r->far.Load(v).rgb * (1.0 - d.z)) * 0.02;
         if (p->pad0 == 53u) o.rgb = r->near.Load(v).rgb * 0.02;
         if (p->pad0 == 49u) o.rgb = float3(max(d.x, 0.0), 0.0, max(-d.x, 0.0)) / 20.0;

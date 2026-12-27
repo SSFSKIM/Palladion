@@ -157,8 +157,9 @@ struct StoredSquare<let AS : int> : ISquare {
         return nearEnough(mean, 1.0) ? ONE : APART;
     }
     Parts place(uint2 at, uint j, out float share) {
-        const StoredPlaces stored = { g.samples + 4u * (g.edge.Load(int3(origin + at, 0)) - 1u) };
-        return shareOf(stored, j, sampleShares(over(at)), share);
+        StoredPlaces stored;
+        storedAt(view(), origin + at, stored);
+        return stored.light(j, stored.shares(over(at)), share);
     }
     void join(uint2 at, float3 picture) { keep(at, underOverlay(picture, over(at))); }
 };

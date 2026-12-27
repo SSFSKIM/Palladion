@@ -40,6 +40,7 @@ struct FramesAsk {
   bool pictures = false;  // cards in the world are read as pictures, by N5's 2D function
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
+  bool measured = false;  // engine.meter's numbers in the pictures' place (view3d/meter.h)
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
@@ -60,8 +61,8 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
   parts.mirrors = !std::getenv("QUICK");  // as --light quick
+  parts.overlay = "coverage2d";  // as a film has it
   parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
-  if (ask.pictures) parts.overlay = "coverage2d";
   const char* const named = std::getenv("PLD_PRESET");
   if (many)
     parts.outputs = [&](graph::Registry& r) {
@@ -85,10 +86,10 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   loop::EngineJob job;
   job.registry = source::make_registry(device.deviceClass(), parts);
   if (parts.formulas) job.registry = source::add_kernels(*job.registry, parts.formulas);
-  if (parts.shaders) job.registry = source::add_shaders(*job.registry, parts.shaders);
-  job.renderEpoch = source::render_epoch(ir::blake3(std::span<const std::uint8_t>()), *job.registry, device);
   if (workers->scene->may_finish()) job.registry = source::add_finish(*job.registry);
-  if (parts.shaders) job.registry = source::add_shaders(*job.registry, parts.shaders);  // over the finish too
+  if (ask.measured) job.registry = source::add_meter(*job.registry);
+  if (parts.shaders) job.registry = source::add_shaders(*job.registry, parts.shaders);  // once, over the finish too
+  job.renderEpoch = source::render_epoch(ir::blake3(std::span<const std::uint8_t>()), *job.registry, device);
   job.preset = source::make_preset(named ? named : "preview", *job.registry, device, change);
   // Only what its frames ask for: a test opens device after device, and the whole registry's take minutes on each.
   std::string why;
@@ -131,8 +132,10 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     capacities = i.capacities;
   };
   loop::Engine engine(device, options);
-  auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(),
-                                                        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.film}, source::ViewBounds::Whole, source::Positions::Frames);
+  graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false, ask.film};
+  roots.measured = ask.measured;
+  auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(), std::move(roots), source::ViewBounds::Whole,
+                                                        source::Positions::Frames);
   out.bytes.resize(frames.size());
   media::LoopRawSinkOptions raw;
   raw.format = {ask.width, ask.height, {60, 1}};
