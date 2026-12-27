@@ -1,7 +1,10 @@
 // pld-strands-body: a body of a file's strands made once, what each pass takes, and how far its light is from that after other numbers of rounds.
 //   pld-strands-body FILE [FINEST,NEXT,COARSEST]...
+//   pld-strands-body FILE to OUT  the answers of 4096 of its cells, for the exact ones (spikes/fine-things/go_answers_exact.py)
+//   pld-strands-body pipelines    how long the driver takes for each pipeline (with an empty cache of its own: __GL_SHADER_DISK_CACHE_PATH a new directory)
 // FILE: 32-bit words: strands, points of each, whether it has ground; roughness, specular, tilt; then of every point its place (3), its full width, its linear
 // colour (3), and with ground the way out of it (3, read at a strand's first). The first rounds are what the others are held against.
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -11,9 +14,50 @@
 using namespace palladion::render::strands;
 using namespace palladion::render::strands::testing;
 
+static int pipelines() {
+  World w;
+  std::string why;
+  w.timed = true;
+  if (!w.open(&why)) return std::fprintf(stderr, "no device: %s\n", why.c_str()), 1;
+  palladion::graph::Registry r;
+  register_body(r);
+  const auto reg = r.freeze();
+  for (const auto& p : reg->implementation(kBody, kBody)->exec.pipelines) {
+    const auto begin = std::chrono::steady_clock::now();
+    if (!palladion::graph::make_pipeline(*w.dev, p)) return std::fprintf(stderr, "%s\n", w.said().c_str()), 1;
+    std::printf("%-12s %7.2f s\n", std::get<palladion::gpu::ComputePipelineDesc>(p).entry.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count());
+  }
+  return 0;
+}
+
+/// 32-bit words: how many cells; then of each its middle (3), its side, how much is solid in it and round it, how much strand, and of each way what a light of 1
+/// from there makes (linear, 3) and what of it arrives.
+static int answers_to(const char* path, const Body& b) {
+  constexpr U kWays = palladion::render::strands::abi::kWays;
+  std::vector<float> out;
+  const U cells = std::min(b.head.active, 4096u);
+  for (U n = 0; n < cells; ++n) {
+    const U i = U(std::uint64_t(n) * b.head.active / cells);
+    const std::array<U, 3> at{b.list[i] & 255, b.list[i] >> 8 & 255, b.list[i] >> 16 & 255};
+    float solid = 0, strand = 0;
+    for (U k = 0; k < 27; ++k) solid = std::max(solid, cell_at(b, 0, 0, {at[0] + k % 3 - 1, at[1] + k / 3 % 3 - 1, at[2] + k / 9 - 1}, 3));
+    for (int c = 0; c < 3; ++c) out.push_back(b.head.from[c] + b.head.cell * (float(at[std::size_t(c)]) + .5f)), strand += cell_at(b, 0, 0, at, c);
+    out.insert(out.end(), {b.head.cell, solid, strand});
+    for (U k = 0; k < kWays; ++k) {
+      const Answer& x = b.answers[std::size_t(i) * kWays + k];
+      const float much = half(std::uint16_t(x.a)) / 255;
+      out.insert(out.end(), {much * float(x.a >> 16 & 255), much * float(x.c >> 16 & 255), much * float(x.a >> 24), float(x.c & 255) / 255});
+    }
+  }
+  std::ofstream f(path, std::ios::binary);
+  f.write(reinterpret_cast<const char*>(&cells), 4), f.write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size() * 4));
+  return f ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   if (argc < 2) return std::fprintf(stderr, "pld-strands-body FILE [FINEST,NEXT,COARSEST]...\n"), 2;
+  if (argv[1] == std::string("pipelines")) return pipelines();
   std::ifstream in(argv[1], std::ios::binary);
   U n[3];
   Strands s;
@@ -27,6 +71,11 @@ int main(int argc, char** argv) {
   std::string why;
   w.timed = true;
   if (!w.open(&why)) return std::fprintf(stderr, "no device: %s\n", why.c_str()), 1;
+  if (argc == 4 && argv[2] == std::string("to")) {
+    Body b;
+    w.make(s, b);
+    return ::testing::Test::HasFailure() ? 1 : answers_to(argv[3], b);
+  }
   std::vector<std::array<double, 3>> was;
   for (int k = 2; k <= std::max(argc - 1, 2); ++k) {
     U r[3]{};

@@ -46,12 +46,12 @@ float leaves(BodyOf b, float3 at, float3 d) {
     return max(min(m.x, min(m.y, m.z)), 0.0);
 }
 // What of light along `d` comes to `at` through the strands and what is solid, of those from `from` to `to` cells away: by steps of a cell, and farther off of
-// two and four over the coarser cells.
-float through(BodyOf b, float3 at, float3 d, float from, float to) {
+// two and four over the coarser cells. `reach`: from where on.
+float through(BodyOf b, float3 at, float3 d, float from, float to, uint least = 0u, float2 reach = float2(10.0, 26.0)) {
     const float end = min(to, leaves(b, at, d));
     float s = from, sum = 0.0;
     [loop] for (uint k = 0; k < 64u && s < end && sum < 12.0; ++k) {
-        const uint level = s < 10.0 ? 0u : s < 26.0 ? 1u : 2u;
+        const uint level = max(s < reach.x ? 0u : s < reach.y ? 1u : 2u, least);
         const float now = min(float(1u << level), end - s);
         const Cell c = cellAt(b, at + d * (s + 0.5 * now), level);
         sum += (covers(c, d) + c.solid) * now, s += now;
@@ -175,17 +175,19 @@ StrandSeen seenAs(Strand s, float sine, float tips, float4 more) {
 }
 
 // The lobe along a strand, its middle's sine and its variance (strandAlong's), that light has whose sines to the strand have this mean and mean square: of a lobe of the
-// variance v they are A m and a + m m (1 - 3 a), with a = v A, A = coth(1 / v) - v, and A A within .004 of (1 - 3 a) (1 + a + 3 a a).
+// variance v they are A m and a + m m (1 - 3 a), with a = v A, A = coth(1 / v) - v, and A A within .004 of 1 - 2 a - 9 a a a.
 struct Lobe { float middle, wide; };
 Lobe lobeOf(float mean, float square) {
     const float m2 = min(mean * mean, 1.0);
-    float a = clamp(square - m2, 0.0, 0.3333);
+    // No lobe has such a mean and is wider than one whose middle is the strand's own way: 1 - 2 a - 9 a a a is m2.
+    float most = 0.5 * (1.0 - m2), a = clamp(square - m2, 0.0, 0.3333);
+    [ForceUnroll] for (uint n = 0; n < 3u; ++n) most -= (2.0 * most + 9.0 * most * most * most - 1.0 + m2) / (2.0 + 27.0 * most * most);
     [ForceUnroll] for (uint k = 0; k < 4u; ++k) {
         const float f = 1.0 + a + 3.0 * a * a;
-        a = clamp(a - (a + m2 / f - square) / max(1.0 - m2 * (1.0 + 6.0 * a) / (f * f), 0.15), 0.0, 0.3333);
+        a = clamp(a - (a + m2 / f - square) / max(1.0 - m2 * (1.0 + 6.0 * a) / (f * f), 0.15), 0.0, most);
     }
-    const float r = rsqrt(max((1.0 - 3.0 * a) * (1.0 + a + 3.0 * a * a), 1e-4));
-    const Lobe o = { clamp(mean * r, -1.0, 1.0), a * r };
+    const float r = rsqrt(max(1.0 - 2.0 * a - 9.0 * a * a * a, 1e-4));
+    const Lobe o = { clamp(mean * r, -1.0, 1.0), max(a * r, 1e-4) };
     return o;
 }
 

@@ -61,7 +61,9 @@ struct NearPush {
 };
 struct AnswersPush {
   Address ask = 0, head = 0, look = 0, counts = 0, list = 0, aims = 0, answers = 0;
-  U first = 0, level = 0, batch = 0, room = 0, batch1 = 0, batch2 = 0;
+  U first = 0, which = 0, room = 0;
+  float fast = 1, on = 1;
+  U pad = 0;
   Address cells = 0, held = 0, held1 = 0, held2 = 0, to = 0, smooth = 0;
 };
 namespace pushed = shaders::push;
@@ -72,7 +74,7 @@ static_assert(sizeof(LookPush) == pushed::look::g::size && sizeof(CellsPush) == 
 // How many ways of light a level's pictures hold at a time (answers.slang's kBatches): all of them in the coarsest, a third in the next, a sixth in the finest.
 constexpr U kBatches[abi::kLevels] = {8, 16, abi::kWays};
 // How many rounds at each level, the finest first; a byte each of the node's parameter.
-constexpr U kRounds = 6 | 12 << 8 | 32 << 16;
+constexpr U kRounds = 4 | 8 << 8 | 16 << 16;
 constexpr U rounds_of(U all, U level) { return all >> (8 * level) & 255; }
 
 enum Slot : U { AskOf, Parts, Sums, Roots, Marks, Coarse, CountsOf, Bins, Entries, Seats, Order, Report, Aims, Held, kSlots = Held + 2 * abi::kLevels };
@@ -92,6 +94,7 @@ enum Pipeline : U {
 struct Round {
   Pipeline kernel;
   U level, batch, from;  // the first of its ways; which of the level's two pictures it reads
+  U n = 0;               // of the level's rounds of a batch
 };
 // Which picture of a level has its light at the end.
 U stood(U all, U level) { return rounds_of(all, level) & 1; }
@@ -99,7 +102,7 @@ void add_rounds(std::vector<Round>& out, U all, U level, U batch) {
   const bool coarsest = level + 1 == abi::kLevels;
   out.push_back({coarsest ? CsFirst : CsBegin, level, batch, 1});
   if (!coarsest) out.push_back({CsFar, level, batch, 0});
-  for (U k = 0; k < rounds_of(all, level); ++k) out.push_back({coarsest ? CsWhole : CsRound, level, batch, k & 1});
+  for (U k = 0; k < rounds_of(all, level); ++k) out.push_back({coarsest ? CsWhole : CsRound, level, batch, k & 1, k});
   if (!level) out.push_back({CsKeep, level, batch, stood(all, 0)});
   else for (U k = 0; k < kBatches[level]; k += kBatches[level - 1]) add_rounds(out, all, level - 1, batch + k);
 }
@@ -107,6 +110,18 @@ std::vector<Round> rounds(U all) {
   std::vector<Round> out;
   add_rounds(out, all, abi::kLevels - 1, 0);
   return out;
+}
+
+// Chebyshev's way through the rounds (answers.slang's hasten). What is wrong in a cell's light a round turns into something between `low` and `high` of itself, by
+// measure (24 to 96 plain rounds of white strands over a white ground against these): less than none where neighbours trade their light, and nearly all of it deep
+// in a white body. Too high a `high`, or a `low` of 0, makes some cells worse.
+struct Pace { float fast = 1, on = 1; };
+Pace pace_of(U level, U n) {
+  const double low = level == 2 ? -.2 : -.3, high = level == 2 ? .95 : .8;
+  const double on = 2 / (2 - high - low), r = (high - low) / (2 - high - low);
+  double fast = 1;
+  for (U k = 1; k <= n; ++k) fast = 1 / (1 - r * r * fast / (k == 1 ? 2 : 4));
+  return {float(fast), float(on)};
 }
 
 // ---- the rows -------------------------------------------------------------------------------------------------------------
@@ -154,8 +169,8 @@ PassTemplate compute(std::string name, std::vector<UseTemplate> uses, U dispatch
   return p;
 }
 // How many threads a dispatch takes, so that none takes long. Of light a cell and a way of it is a thread.
-constexpr U kPieces = 1 << 20, kGrounds = 1 << 19, kNears = 1 << 16, kLit = 1 << 19;
-constexpr U kMostPoints = 1 << 22;
+constexpr U kPieces = 1 << 20, kGrounds = 1 << 19, kNears = 3 << 14, kLit = 1 << 19;
+constexpr U kMostPoints = 1 << 24;
 constexpr U lit_at_once(U level) { return kLit / kBatches[level] / 64 * 64; }
 
 Fragment plan(const NodeShape& node) {
@@ -209,7 +224,7 @@ Fragment plan(const NodeShape& node) {
               compute("strands.seats.top", {use(own(Seats), ReadWrite)}),
               compute("strands.seats.down", {use(own(Seats), ReadWrite)}),
               compute("strands.seat", rows({head, use(own(Seats), ReadWrite), use(own(Order), Write)}), slices, "points", 400'000),
-              compute("strands.near", rows({head, use(own(CountsOf), Read), use(own(Bins), Read), use(own(Entries), Read), use(own(Order), Read), use(out(BodyCells), Read), use(out(BodyNear), Write)}), kMostPoints / kNears, "points", 300'000'000)};
+              compute("strands.near", rows({head, use(own(CountsOf), Read), use(own(Bins), Read), use(own(Entries), Read), use(own(Order), Read), use(out(BodyCells), Read), use(out(BodyNear), Write)}), over(kMostPoints, kNears), "points", 300'000'000)};
   std::vector<UseTemplate> pictures;
   for (U k = Held; k < kSlots; ++k) pictures.push_back(use(own(k), Write));
   f.passes.push_back(compute("strands.light.clear", std::move(pictures), 2 * abi::kLevels));
@@ -262,7 +277,7 @@ Sizes sizes(const SizeContext& c) {
     return s;
   }
   if (l->strand < 2 || l->rows > kMostPoints) {
-    s.error = "engine.strands.body: strands of 2 points or more, and 2^22 points at most";
+    s.error = "engine.strands.body: strands of 2 points or more, and 2^24 points at most";
     return s;
   }
   const Size n(*l);
@@ -406,8 +421,12 @@ void record(RecordContext& c) {
       const Round r = rounds(all)[pass - Rounds];
       const auto light = [&](U level) { return handle(own(held(level, stood(all, level)))); };
       AnswersPush p{ask, head, address(out(BodyLook)), counts, r.level ? address(own(Coarse)) + 4 * coarse_at(r.level) : address(out(BodyList)), address(own(Aims)), address(out(BodyAnswers))};
-      p.level = r.level, p.batch = r.batch, p.room = r.level ? cells_of(r.level) : room;
-      p.batch1 = r.level ? 0 : r.batch / kBatches[1] * kBatches[1];  // csBegin's `held1` is of the next coarser level, of which the coarsest has all
+      // The next coarser level's batch: the coarsest has all.
+      p.which = r.level | r.batch << 8 | (r.level ? 0 : r.batch / kBatches[1] * kBatches[1]) << 16, p.room = r.level ? cells_of(r.level) : room;
+      if (r.kernel == CsWhole || r.kernel == CsRound) {
+        const Pace pace = pace_of(r.level, r.n);
+        p.fast = pace.fast, p.on = pace.on;
+      }
       p.cells = handle(out(BodyCells)), p.smooth = c.device.samplerHandle({});
       if (r.kernel != CsFirst && r.kernel != CsBegin) p.held = handle(own(held(r.level, r.from)));
       if (r.kernel == CsBegin) p.held1 = light(r.level + 1);
