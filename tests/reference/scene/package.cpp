@@ -1086,6 +1086,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::Cutter:
       case schema::NodeKind::Inside:
       case schema::NodeKind::Rig:
+      case schema::NodeKind::Wind:
+      case schema::NodeKind::Pin:
+      case schema::NodeKind::Vent:
+      case schema::NodeKind::Bake:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::FrameFinish:
@@ -1881,7 +1885,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const schema::Constant* c = p->value_as_Constant();
         return p->id() == PropertyId::LightDiffuse && c && c->values() && c->values()->size() && c->values()->Get(0) <= 0;
       };
-      if (nodes[i]->properties() && std::any_of(nodes[i]->properties()->begin(), nodes[i]->properties()->end(), nothing_matte)) continue;  // mirrored alone
+      if (l->picture() && l->unseen() && nodes[i]->properties() && std::any_of(nodes[i]->properties()->begin(), nodes[i]->properties()->end(), nothing_matte)) continue;  // mirrored alone
       const bool sky = l->kind() == schema::LightKind::Sky || l->kind() == schema::LightKind::Environment, fill = l->kind() == schema::LightKind::Fill;
       skies = skies || sky, casts = casts || (sky && l->casts_shadows()), stated = stated || (fill && !l->automatic());
       if (fill && l->automatic()) automatic = l;

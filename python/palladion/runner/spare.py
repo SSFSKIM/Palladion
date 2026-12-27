@@ -18,7 +18,8 @@ sees is what a fresh Python gives it:
   disk; and where such a module is one the SDK uses, the whole SDK is read from disk, to use it too.
   (Another build of numpy is the exception: one process cannot hold two, and numpy says so.)
 - What `import palladion` alone does not load (`EXTRAS`) waits for its own import, so a script that
-  forgot one fails here as it fails there.
+  forgot one fails here as it fails there. So does SciPy, whose parts are loaded where the last run
+  used them (`SCIPY`): they take 0.1 to 0.6 s to load and 20 to 60 MB, and most scripts use none.
 - The keeper gives a fresh run instead when a file read during the load has changed since
   (`_stamps`), or when the caller's Python, limits or start-up environment are not this process's.
 - A traceback starts at the script's first line.
@@ -34,6 +35,7 @@ A film's run (palladion/copies.py) starts this file too, for all its scenes: its
 `CHANNEL`, the descriptor's number, and `EACH`, how each run it sends is run (`_serve`). Where the
 spare is given a film's script, it makes that process first, as a copy of itself (`_for_its_scenes`).
 """
+import atexit
 import fcntl
 import gc
 import importlib
@@ -45,6 +47,7 @@ import sys
 import tempfile
 import time
 import types
+import warnings
 
 FRESH: set  # the keeper's line gives it
 CHANNEL: int  # only a film's line gives these two
@@ -66,6 +69,11 @@ EXTRAS = ("palladion.narration", "palladion.runner.measure", "palladion.runner.f
           "palladion.paint.edge", "palladion.paint.grain", "palladion.rig.joined", "palladion.core.reflections",
           "palladion_materializer.formats", "palladion_materializer.blobstore",
           "palladion.copies", "palladion.film.ahead", "palladion.film.run", "palladion.results.store")
+
+# SciPy's packages, each after those it imports: what comes with one is then given by that one alone.
+SCIPY = ("scipy", "scipy.constants", "scipy.linalg", "scipy.special", "scipy.fft", "scipy.fftpack", "scipy.sparse",
+         "scipy.sparse.linalg", "scipy.sparse.csgraph", "scipy.spatial", "scipy.ndimage", "scipy.optimize",
+         "scipy.integrate", "scipy.interpolate", "scipy.stats", "scipy.signal", "scipy.cluster", "scipy.io")
 
 
 def _ours(name):
@@ -122,13 +130,15 @@ class _Kept:
     """Loaded modules out of `sys.modules`, each given back by the import that asks for it: a finder
     that is its own loader. Importing any module of a group gives the whole group, after the groups
     it needed, bound to their packages as the import system binds them. A group is the SDK's modules
-    that one of its imports loaded, or another top-level package."""
+    that one of its imports loaded, or another top-level package, or what a part of one, loaded by its
+    own name, brought of it."""
 
     def __init__(self):
         self.groups = {}  # name: (modules by name, [(package, attribute, module)], names of the groups needed)
         self.group_of = {}
         self.loading = None  # the SDK's groups asked for by the import under way
         self.specs = {}
+        self.filters = {}  # by the group's name, those of `warnings` that its load set: set again when it is given
 
     def load(self, name, use=None):
         """Imports `name`, calls `use` with it, and puts what that loaded away."""
@@ -144,7 +154,7 @@ class _Kept:
         for n, m in away.items():
             if n not in self.group_of:
                 top = n.partition(".")[0]
-                key = name if _ours(n) else top if top not in self.groups else n
+                key = name if _ours(n) or name.startswith(f"{top}.") else top if top not in self.groups else n
                 new.setdefault(key, {})[n] = m
                 if n == top and _home(m) is not None and _home(m) not in sys.path:
                     _BY_FILE.add(n)
@@ -179,6 +189,9 @@ class _Kept:
             sys.modules.setdefault(n, m)
         for above, attribute, m in binds:
             setattr(above, attribute, m)
+        if self.loading is None:
+            for action, message, category, module, line in reversed(self.filters.pop(name, ())):
+                warnings.filterwarnings(action, message.pattern if message else "", category, module.pattern if module else "", line)
 
     def _others(self, name):
         """The top-level modules of other packages that `name`'s group would give, by name."""
@@ -237,7 +250,59 @@ def _stamps(modules, data, since):
         yield f"file {s.st_ino} {s.st_size} {s.st_mtime_ns} {s.st_ctime_ns} {path}\n"
 
 
-def _load(channel):
+class _Used:
+    """The names of `SCIPY` that the last run used, in the file the keeper's line names: what a run
+    leaves to the next spare. A file with no name in it is as good as none."""
+
+    def __init__(self, path):
+        self.path = path
+        self.loaded = []
+
+    def load(self, kept):
+        """Loads them. They are out of the file until that is done: a load that fails, or prints, which
+        is no spare either, isn't tried again by the next."""
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                names = set(f.read().split())
+        except (OSError, ValueError):
+            return self._write("w", [])
+        if not names or not self._write("w", []):
+            return
+        for name in SCIPY:
+            if name in names:
+                with warnings.catch_warnings(module=warnings):  # by its name it is found no more
+                    before = warnings.filters[:]
+                    kept.load(name)
+                    after = warnings.filters[:]
+                while before and after and before[-1] == after[-1]:
+                    del before[-1], after[-1]
+                kept.filters[name] = after
+                self.loaded.append(name)
+        sys.stdout.flush()
+        if not (os.fstat(1).st_size or os.fstat(2).st_size):
+            self._write("w", self.loaded)
+
+    def note(self, whole):
+        """At the end of a run. One that is not the `whole` of what the script does, since it failed, or is
+        one scene of a film, only adds to them."""
+        used = [name for name in SCIPY if name in sys.modules]
+        if not whole:
+            used = [name for name in used if name not in self.loaded]
+            if used:
+                self._write("a", used)
+        elif used != self.loaded:
+            self._write("w", used)
+
+    def _write(self, mode, names):
+        try:
+            with open(self.path, mode, encoding="utf-8") as f:
+                f.write("".join(f"{name}\n" for name in names))
+            return True
+        except OSError:  # the runtime directory is gone, and so is the next spare; or the disk is full
+            return False
+
+
+def _load(channel, used=None):
     gc.disable()  # what a load leaves behind is little, and looking for it takes a tenth of the load
     since = time.time_ns() - 50_000_000  # a file system's clock runs up to a tick behind this one
     hook, kept = sys.excepthook, _Kept()
@@ -247,6 +312,8 @@ def _load(channel):
     kept.load("palladion.runner", lambda runner: data.extend(runner.preload()))
     for name in EXTRAS:
         kept.load(name)
+    if used is not None:
+        used.load(kept)
     sys.excepthook = hook  # the SDK's goes in when the script imports it
     loaded = [m for group, _, _ in kept.groups.values() for m in group.values()]
     lines = _stamps([*loaded, *sys.modules.values()], data, since)
@@ -433,7 +500,8 @@ if __name__ == "__main__":  # the keeper's line; imported by whatever walks the 
             _run = _serve(_channel)
             _run.take(_channel)
             _run.start()
-        _kept = _load(_channel)
+        _used = _Used(sys.argv[1]) if len(sys.argv) > 1 else None
+        _kept, _whole = _load(_channel, _used), [False]
         if "EACH" in globals():
             _run = _serve(_channel)
             _draw_anew(_kept)
@@ -443,13 +511,18 @@ if __name__ == "__main__":  # the keeper's line; imported by whatever walks the 
                 _channel = _its
                 _run = _serve(_channel)
                 _draw_anew(_kept)
+            _one_of_many = _its is not None or _run.scenes is not None
         _run.take(_channel)
+        if _used is not None:
+            atexit.register(lambda: _used.note(_whole[0] and not _one_of_many))  # after the script's own handlers
         _scene = _run.begin(_kept)
     try:
         with open(_scene["__file__"], "rb") as _source:
             _code = _source.read()
         exec(compile(_code, _scene["__file__"], "exec", dont_inherit=True), _scene)
-    except SystemExit:
+        _whole[0] = True
+    except SystemExit as _end:
+        _whole[0] = _end.code is None or isinstance(_end.code, int) and _end.code == 0
         raise
     except BaseException:
         _hide_these_frames()

@@ -74,6 +74,9 @@ struct UnitPlan {
   // which can be lent larger than its charge: the first hold charges the rest, or is refused where that has no room.
   std::vector<std::pair<std::uint32_t, std::uint64_t>> outputs{};
   std::uint64_t share = 0;  // of `bytes`, its share of the queue's memory (gpu.h); in a world without the pool
+  bool judged = true;  // a verdict of its own can still end or repeat what it wrote (graph::Unit::judged); `overflow` needs it
+  std::uint32_t overflowAt = ~0u;  // the segment that overflows; else the last
+  std::uint32_t readsFrom = 0;     // the first segment that binds what the unit reads
 };
 
 struct PositionPlan {
@@ -183,6 +186,7 @@ struct WorldConfig {
   // ... with room to spare on what it needs, until its position's last ask (Event::flag says a refusal met one).
   std::map<Key, std::uint64_t> spareSizes;
   std::map<Key, std::vector<Key>> productInputs;  // inputs visited only when their consumer misses
+  bool unitReads = false;  // a producer's unit binds those inputs, after the units that make them; else the frame's unit alone does
   std::map<Key, std::uint64_t> retrySizes;  // ... as a retry asks for it: what no first round learns
   bool overflowsAnew = false;               // a cold attempt's first round overflows as a warm one's
   bool waitsBesideOwn = false;  // a layer that answers "wait" for ever to an admission beside a frame of the same attempt
@@ -329,6 +333,8 @@ struct Witness {
                 evictions = 0, reloads = 0, badWrites = 0,
                 lastAsks = 0,          // instances made as a position's last ask
                 takenByRetry = 0,  // products a retry took over that its earlier round had kept to itself
+                earlyReads = 0, earlyOfEarly = 0,  // a reader bound a product not trusted yet; a product made of one
+                dependencyStopped = 0, sourceLostAtRecord = 0,  // ... whose maker then failed: after its submit, before its record
                 hostings = 0, hostedAhead = 0, hostedAgain = 0, hostsNothingAgain = 0,  // frame's units that host: made, a retry's, given up in one
                 extendedDry = 0, closedDry = 0,  // an open stream with every position committed: got more, got its end
                 // StreamSpec::starts: positions described that wait for a start; attempts of a start that ended while such a
@@ -458,6 +464,7 @@ class World {
     std::vector<Generation> writes;
     std::vector<Generation> reads;  // ... of what it does not write itself
     bool overflow = false;
+    std::uint32_t overflowAt = 0, readsFrom = 0;
     std::uint64_t demand = 0;
     std::uint64_t holdChunk = 0;
     std::uint64_t holdRemainder = 0;
@@ -487,6 +494,9 @@ class World {
     enum class State : std::uint8_t { Empty, Producing, Complete, Failed } state = State::Empty;
     Serial by = 0;
     bool tainted = false;  // truth: a serial that produced it did not end clean
+    // Submitted, and a reader may go ahead of its trust: nothing judges its write or any it was made from, or the
+    // rejections the core has heard of let it expect that they stand (Config::standsAfter).
+    bool early = false;
     std::uint64_t bytes = 0;  // its layout: the size it was made at
   };
   struct Surface {
@@ -648,6 +658,8 @@ class World {
   enum class LateAccess { None, Weak, Borrowed };
   LateAccess lateAccess = LateAccess::None;
   std::map<Core::PositionKey, std::uint32_t> walked;  // WorldConfig::walksAtMost
+  // By (job, stream, shot): the units in a row that held what they published, and whether one had overflowed.
+  std::map<std::tuple<JobId, std::uint32_t, std::uint32_t>, std::pair<std::uint32_t, bool>> held;
   std::set<Req> resolving;  // partial insts whose next key has not been asked yet
   std::set<std::pair<Key, std::uint64_t>> evictedTrusted;  // settled evidence, not resident memory
   std::vector<std::vector<Surface>> surfaces;  // per stream
@@ -749,6 +761,7 @@ class World {
   std::uint64_t productUsed() const;
   bool mayHost(const Core&, AttemptId, const Inst&) const;  // every product the instance reads from the store is trusted
   bool host(const Core&, AttemptId, Inst&, const PositionPlan::Hosting&) const;  // the frame's unit takes over its producers
+  std::vector<Generation> unitReads(const Core& core, AttemptId att, const Inst& inst, std::uint32_t u) const;
   void ownUnits(Inst&) const;                                         // ... and gives them back
   bool workerPin(Generation kg) const;
   void leaveProduct(Generation kg);
@@ -769,6 +782,7 @@ class World {
   void applyGuard(const Effect& e);
   void execPool(Core& core, const Effect& e);
   void endPrepare(Core& core, const Effect& e);
+  void goAhead(const Core& core, const Event& e);
   void execStream(Core& core, const Effect& e);
   void deliver(Core& core);
   void finalize(Core& core);

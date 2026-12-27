@@ -115,17 +115,19 @@ TEST(SceneAround, AGlowAloneIsLightFromAllRound) {
   }
 }
 
-// Surroundings that light nothing matte are there for what is polished to mirror: they don't ask that surfaces send on the lamps' light,
-// as a sky that casts shadows does, and take no daylight from an automatic fill beside a sun.
+// Surroundings that no camera sees and that light nothing matte are there for what is polished to mirror: they don't ask that surfaces
+// send on the lamps' light, as a sky that casts shadows does, and take no daylight from an automatic fill beside a sun.
 TEST(SceneAround, WhatIsOnlyMirroredHasNoSayInWhatSurfacesSendOn) {
-  const auto described = [](double diffuse, bool around, bool filled) {
+  const auto described = [](bool unseen, bool around, bool filled) {
     Room r(false);
     r.thing(0, 0, 1);
     const auto sun = r.light();
     r.base(sun, P::Illuminance, constant({8})), r.pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = true;
     if (around) {
       const auto n = r.light(0, S::LightKind::Environment);
-      r.pkg->composition->nodes[n]->kind.AsLight()->casts_shadows = true, r.base(n, P::LightDiffuse, constant({diffuse}));
+      auto& l = *r.pkg->composition->nodes[n]->kind.AsLight();
+      l.picture = std::make_unique<S::ResourceRef>(r.ref(eval::test::half_data(4, 2, std::vector<std::uint16_t>(24, 0x3C00))));
+      l.casts_shadows = true, l.unseen = unseen, r.base(n, P::LightDiffuse, constant({0}));
     }
     if (filled) {
       auto& l = *r.pkg->composition->nodes[r.light(0, S::LightKind::Fill)]->kind.AsLight();
@@ -137,7 +139,7 @@ TEST(SceneAround, WhatIsOnlyMirroredHasNoSayInWhatSurfacesSendOn) {
     EXPECT_TRUE(d) << messages(x);
     return d;
   };
-  const auto sends = described(1, true, false), mirrored = described(0, true, false), alone = described(0, false, true), beside = described(0, true, true);
+  const auto sends = described(false, true, false), mirrored = described(true, true, false), alone = described(true, false, true), beside = described(true, true, true);
   ASSERT_TRUE(sends && mirrored && alone && beside);
   EXPECT_FALSE(sends->scene3->sent.places.empty());
   EXPECT_TRUE(mirrored->scene3->sent.places.empty());

@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <bit>
+#include <exception>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -2477,7 +2478,7 @@ void Stage::throw_light(int threads) {
     if (f.much > 0) all += f.much, from.push_back(std::move(f));
   }
   if (from.empty() || !world_.thrown.many) return;
-  for (From& f : from) f.ways = std::uint32_t(std::ceil(double(world_.thrown.many) * f.much / all / kStores));
+  for (From& f : from) f.ways = std::uint32_t(std::ceil(double(sparing ? std::min(world_.thrown.many, std::size_t(sparing) * 256) : world_.thrown.many) * f.much / all / kStores));
 
   const auto throws = [&](const From& f, std::uint32_t store, std::uint32_t j, std::vector<Landed::One>& landed) {
     const Lamp& l = *f.lamp;
