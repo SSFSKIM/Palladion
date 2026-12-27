@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import warnings
 
@@ -176,6 +177,25 @@ def test_a_persons_stand_in_has_a_whole_face_and_hands(scene):  # noqa: F811
     assert all(not c.lacks(part, shape) for part in ("eyes", "brows", "mouth") for shape in c.shapes[part])
     assert set(F.card.fingers) == {"index", "middle", "ring", "pinky", "thumb"} and set(F.card.balls) == {"left", "right"}
     assert F.size[1][2] == pytest.approx(1.68, abs=.01)
+
+
+def test_a_shape_is_the_middle_of_another_where_its_file_says_so(scene, tmp_path):  # noqa: F811
+    from palladion.figures import vrm
+    from palladion_materializer.recipes.glb import Glb
+
+    data = standin_figures.figure(asked(scene, "person").form)
+    for told in (False, True):
+        (tmp_path / "it.glb").write_bytes(data)
+        g = Glb.read(tmp_path / "it.glb")
+        extras = next(m["extras"] for m in g.doc["meshes"] if "targetNames" in m.get("extras", {}))
+        first, second = extras["targetNames"][:2]
+        extras["targetNames"][1] = f"{first}.mid"
+        if told:
+            extras["halfway"] = {f"{first}.mid": first}
+        (tmp_path / "it.glb").write_bytes(g.bytes())
+        vrm.Source(tmp_path / "it.glb").write(at := tmp_path / f"it-{told}")
+        rig = json.loads((at / f"{at.name}.rig.json").read_text())
+        assert (f"{first}.mid" in next(b["props"] for b in rig["bones"] if b.get("holds_keys"))) is not told
 
 
 def test_what_the_one_that_was_made_lacks_is_said_where_it_is_asked_for_and_is_none_of_its_words(home, scene):  # noqa: F811
