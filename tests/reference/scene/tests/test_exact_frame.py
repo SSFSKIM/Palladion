@@ -318,11 +318,13 @@ def test_a_set_beside_the_scene(tmp_path):
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="a video is read by ffmpeg")
 def test_footage_on_a_surface(tmp_path, monkeypatch):
     """A file of one colour, worn by a floor that shows it as it is."""
-    from palladion import Box, VideoPaint
+    from palladion import Box, VideoPaint, files
 
+    monkeypatch.setattr(files, "beside", lambda site: tmp_path / "home" / "scene.py")
     monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
     made = tmp_path / "home" / "one.mkv"
     made.parent.mkdir()
+    (made.parent / "palladion.json").write_text('{"format": "palladion.project/1", "project": "p"}\n')
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x4080c0:s=64x64:r=2:d=1", "-vf", "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv,format=yuv420p", "-c:v", "ffv1", made], check=True)
     floor = Box(18, 18, .2, color=VideoPaint(str(made))).shift((0, 0, -.1))
     run, picture, _ = draw(tmp_path, floor, sun(), camera(), options=("--surface", "matte"))
@@ -1026,11 +1028,9 @@ P.run(scene)
     x = np.arange(16) // 2
     assert np.allclose(picture[1, :, 0], encoded((x + 2) * 0.0625), atol=2e-3), picture[1, :, 0]
     assert np.allclose(picture[1, :, 2], encoded((np.arange(16) + .5) / 2 / 8 * 0.5), atol=2e-3), picture[1, :, 2]
-    # And one number of a seed that is made from the source's hash and the type's name.
-    held = container.read(package.read_bytes())
-    named = fb.ScenePackage.GetRootAs(held.ir, 0).Baked().Shaders(0).Source().Index()
-    said = b"palladion.scene.shader-seed.v1"
-    seed = blake3(len(said).to_bytes(8, "little") + said + held.resources[named][0] + (4).to_bytes(8, "little") + b"Seed")
+    # And one number of a seed that is made from the type's name.
+    said = b"palladion.scene.shader-seed.v2"
+    seed = blake3(len(said).to_bytes(8, "little") + said + (4).to_bytes(8, "little") + b"Seed")
     v = [(k * 1664525 + 1013904223) & 0xFFFFFFFF for k in (seed, 0x9E3779B9, (seed * 0x85EBCA6B + 1) & 0xFFFFFFFF)]
     for turn in range(2):
         v = [(v[k] + v[(k + 1) % 3] * v[(k + 2) % 3]) & 0xFFFFFFFF for k in range(3)]

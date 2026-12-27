@@ -3,6 +3,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cstdio>
@@ -83,6 +84,7 @@ const char* kUsage =
     "  --surface KIND        matte: every surface is base / pi alone; mirror: D V alone, F = 1\n"
     "  --linear              also radiance.f32 and radiance_error.f32 (absolute): light before exposure and look, in its primaries\n"
     "  --fronts              also fronts.f32: how deep the first opaque thing in each pixel's middle lies, or 0, and its normal\n"
+    "  --terms               also terms.f32: what the measured light is worked out from at each pixel's middle, 22 numbers of 32 bits (world.h Stage::terms)\n"
     "  --look-of FILE        draws no scene: what --look shows of the light in FILE, in the camera's exposure, three numbers of 32 bits a place, as\n"
     "                        light of the screen in the file --out\n"
     "  --fill-reach METRES   how far off a thing darkens the fill (the package's, or 1.2)\n"
@@ -224,7 +226,7 @@ int run(int argc, char** argv) {
   std::int64_t frame = -1;
   std::array<int, 4> crop{};  // x, y, width, height; none without a width
   std::string light;
-  bool unchecked = false, fronts = false, linear = false, exact = false, held = false;
+  bool unchecked = false, fronts = false, terms = false, linear = false, exact = false, held = false;
   int steps = 0, angle = 360, instants = 64, motion = 0;
   std::string surface;
   std::optional<std::uint32_t> of_view;
@@ -313,6 +315,7 @@ int run(int argc, char** argv) {
     else if (a == "--finer") choices.finer = std::stoi(next());
     else if (a == "--linear") linear = true;
     else if (a == "--fronts") fronts = true;
+    else if (a == "--terms") terms = true;
     else if (a == "--look-of") light = next();
     else if (a == "--surface") {
       surface = next();
@@ -848,6 +851,21 @@ int run(int argc, char** argv) {
     pixels = std::size_t(crop[2]) * std::size_t(crop[3]), ask.width = crop[2], ask.height = crop[3];
   }
   if (finish) write_unfinished(out + "/unfinished", whole, *unfinished, *finish, output, looks[0].name(), choices.primaries, fixed, effects.names.size(), opens, package->container().package_hash.hex());
+  if (terms && !all.stages.empty()) {
+    std::filesystem::create_directories(out);
+    std::vector<float> f(std::size_t(ask.height) * std::size_t(ask.width) * 22);
+    std::atomic<int> next = 0;
+    std::vector<std::jthread> pool;
+    for (int i = 0; i < ask.threads; ++i)
+      pool.emplace_back([&] {
+        for (int y; (y = next++) < ask.height;)
+          for (int x = 0; x < ask.width; ++x)
+            if (const auto one = all.stages[0]->terms((crop[0] + x + 0.5) / whole[0], (crop[1] + y + 0.5) / whole[1], double(whole[0]) / whole[1]))
+              std::copy(one->begin(), one->end(), f.begin() + std::ptrdiff_t(std::size_t(y) * std::size_t(ask.width) + std::size_t(x)) * 22);
+      });
+    pool.clear();
+    write_raw(out + "/terms.f32", f.data(), f.size() * sizeof(float));
+  }
   if (fronts && !all.stages.empty()) {
     std::filesystem::create_directories(out);
     std::vector<float> f;
