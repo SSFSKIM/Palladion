@@ -31,7 +31,7 @@ enum Param : U { Background, View, Scene, Steps };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 
 // lens.slang's.
-inline constexpr U kLensPlaces = 8, kLevels = 7, kOwnPoses = 8, kFew = 32;
+inline constexpr U kLensPlaces = 8, kLevels = 7, kOwnPoses = 16, kFew = 32;
 inline constexpr U kClasses = 4;  // of tiles: by how often what is soft there is asked for: nowhere, at each pixel, at every second one and at every fourth
 inline constexpr U kSmall = 64;
 struct Numbers {  // Lens
@@ -44,7 +44,7 @@ struct Numbers {  // Lens
   std::array<std::array<std::array<std::array<float, 4>, 16 * kLensPlaces>, 3>, 3> where;
   std::array<U, 4> count{2, 4, 8, 0};
 };
-inline constexpr Address kGo = 48, kOwnBytes = 48 + kOwnPoses * kGo, kBlockBytes = 32, kCome = 4 + 20 * kFew, kTileBytes = 32, kState = 32;
+inline constexpr Address kGo = 64, kOwnBytes = 48 + kOwnPoses * kGo, kBlockBytes = 32, kCome = 4 + 24 * kFew, kTileBytes = 32, kState = 32;
 inline constexpr Address kLists = 2 * kClasses /* the classes, in the place of the first what is in focus; and once more: what is in focus and goes far, and those under something transparent */, kQueueHead = 16 * kLists, kRecord = 64;  // kRecord: of a stored view
 
 enum Slot : U { Values, Posed_, Chunks, Table, Near, Far, Disc, Sets, Bounds, Own, Come, First, Tiles, Queue, State,
