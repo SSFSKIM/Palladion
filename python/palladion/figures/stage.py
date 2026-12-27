@@ -30,7 +30,7 @@ from palladion.rig.pose import Pose, Way
 from palladion.rig.posed import Posable
 from palladion.rig.reads import NONE3, _script, at_one_line, current_value, now, on_stage, once, write
 from palladion.rig.spring import SETTLED, Spring, behind, over
-from palladion.three_d.coloring import SpaceHandle, surface_look
+from palladion.three_d.coloring import SpaceHandle, SurfaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
 from palladion.timeline.stepped import Stepped
 
@@ -229,6 +229,8 @@ class Figure(Hands, Posable, SpaceHandle):
                 continue
             for i, slot in enumerate(slots):
                 s = rigs.BentSurface(rigs.Bent(self.rig, part, skin, own[i] if own else None, 0 if own else i), mesh=rest, uvs=np.zeros(2 * len(rest[0]) // 3), key=f"{mesh}/{slot}" if len(slots) > 1 else mesh, type_name="Mesh")
+                if len(slots) > 1:
+                    s._skin_slot = slot  # a selector of the skin; node keys do not survive a copy
                 _look(F.file, s, mesh, slot, mesh in F.card.clear, F.card.inside)
                 self._drawn.append(s)
                 node.add(s)
@@ -415,6 +417,23 @@ class Figure(Hands, Posable, SpaceHandle):
         if not isinstance(name, str):
             return super().__getitem__(name)
         return self._itself._part(name)
+
+    def mesh(self, name: str) -> SurfaceHandle:
+        """The drawn surface of one skin, for example `actor.mesh("face").material = ink` before the first play.
+
+        Use a name from `actor.meshes`; where several materials divide it, name one draw as "mesh/slot".
+        This is the surface itself, not a copy or another object to add to the scene.
+        """
+        actor = self._itself
+        draws = [s for s in actor.node.children if isinstance(s, rigs.BentSurface) and s.bent.rig is actor.rig]
+        parts = [s for s in draws if actor.meshes[s.bent.part] == name]
+        if len(parts) == 1:
+            return SurfaceHandle(parts[0])
+        slots = {f"{actor.meshes[s.bent.part]}/{s._skin_slot}": s for s in parts or draws if hasattr(s, "_skin_slot")}
+        if not parts and name in slots:
+            return SurfaceHandle(slots[name])
+        choices = list(slots) if parts else actor.meshes
+        raise KeyError(f"Figure.mesh({name!r}): choose one of {', '.join(choices) or 'no meshes'}")
 
     def control(self, name: str, shape: str | None = None) -> X.Expr:
         """A live number for a drawing: `actor.control("blink")`, `actor.control("left eye", "narrow")`,

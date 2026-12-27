@@ -1387,13 +1387,14 @@ P.run(scene)
 
 ### A drawing that follows the acting
 
-Give a material the same movement as the figure, even before the first act:
+Give a material the same movement as the figure, even before the first act. Pick a surface by one of the names in `girl.meshes` (here the file calls it `face`). Where one mesh has several materials, name one of its draws, e.g. `girl.mesh("coat/0")`. This changes what the rig already draws; don't add the surface to the scene again.
 
 ```python
 head = P.frame_of(girl["head"])
 ink = P.ShaderMaterial("eyes.slang", "Eyes",
                        centre=head.point((0, -.08, .03)), across=head.x, up=head.z,
                        blink=girl.control("blink"), narrow=girl.control("left eye", "narrow"))
+girl.mesh("face").material = ink
 ```
 
 In the painted surface use `at.position` with that frame, and `at.toEye` for the direction to the eye that sees this very spot, even in a second view. A lamp's `.arrives` lets a shadow cross the drawing. **For a moving attachment, render with `--shutter-steps 1` for now.** A material currently holds its parameters at the opening of the shutter. On a walking figure that can leave a painted eye sharp and behind while the face blurs. For a mark that can stay in the coordinates of a single rigid surface, use `at.own` instead.
