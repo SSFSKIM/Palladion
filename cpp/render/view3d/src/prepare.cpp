@@ -13,8 +13,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -1041,11 +1039,6 @@ Poses prepare_poses(const scene::FrameDescription& d, uint32_t width, uint32_t h
     const scene::Between between(model(0).m, model(places - 1).m);
     out.draws[i] = put(eye.between.turn() + between.turn(), eye.between.zooms(), [&](double at) { return M4{between.way(8, at)}; });
   });
-  if (std::getenv("PLD_POSES")) {  // trial
-    std::map<std::pair<uint32_t, uint32_t>, int> n;
-    for (const auto& w : out.draws) ++n[{w.first, w.count}];
-    for (const auto& [k, v] : n) std::fprintf(stderr, "poses first %u count %u: %d draws\n", k.first, k.second, v);
-  }
   return out;
 }
 

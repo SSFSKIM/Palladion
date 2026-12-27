@@ -15,7 +15,6 @@ struct Push {
     Edge* edges;
     uint* most;            // the widest stretch of all, a float's bits
     uint* tiles;           // {6, count, 0, 0}, {count, 1, 1, 0}, then each one's column | row << 16
-    uint2 all;             // trial
     DescriptorHandle<Texture2D<uint2>> k;        // engine.surfaces'
     DescriptorHandle<Texture2D<float2>> motion;  // from the shutter's opening to its close, px
     DescriptorHandle<Texture2D<uint2>> shown;    // engine.shutter.need's `near`
@@ -106,9 +105,9 @@ void csOpenTiles(uint3 i : SV_DispatchThreadID) {
     if (all(i.xy == 0u)) { g.tiles[0] = 6u; g.tiles[5] = 1u; g.tiles[6] = 1u; }  // the rest of the list's head is zero
     if (any(at >= all_)) return;
     const float most = min(asfloat(*g.most), kReach), nearest = g.edges[at.y * all_.x + at.x].nearest;
-    if (most < kLeast && g.all.x == 0u) return;
+    if (most < kLeast) return;
     const int wide = int(ceil(most / float(kTile))) + 1;
-    bool open = g.all.x != 0u;
+    bool open = false;
     [loop] for (int y = max(at.y - wide, 0); y <= min(at.y + wide, all_.y - 1) && !open; ++y)
         [loop] for (int x = max(at.x - wide, 0); x <= min(at.x + wide, all_.x - 1) && !open; ++x) {
             const Edge e = g.edges[y * all_.x + x];

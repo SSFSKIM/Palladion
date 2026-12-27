@@ -43,7 +43,6 @@ struct Numbers {  // Lens
   std::array<std::array<float, 4>, kSmall> small;
   std::array<std::array<std::array<std::array<float, 4>, 16 * kLensPlaces>, 3>, 3> where;
   std::array<U, 4> count{2, 4, 8, 0};
-  std::array<float, 4> levels{.085f, .18f, 8, 256};
 };
 inline constexpr Address kGo = 48, kOwnBytes = 48 + kOwnPoses * kGo, kBlockBytes = 32, kCome = 4 + 20 * kFew, kTileBytes = 32, kState = 32;
 inline constexpr Address kLists = 2 * kClasses /* the classes, in the place of the first what is in focus; and once more: what is in focus and goes far, and those under something transparent */, kQueueHead = 16 * kLists, kRecord = 64;  // kRecord: of a stored view
@@ -347,7 +346,6 @@ void upload(const CpuContext& c) {
   }
   n.small = small();
   n.where = tables();
-  if (const char* said = std::getenv("PLD_LEVELS")) std::sscanf(said, "%f,%f,%f,%f", &n.levels[0], &n.levels[1], &n.levels[2], &n.levels[3]);  // trial
   if (const char* put = std::getenv("PLD_PUT")) {  // trial: the light in place of what the lens makes of it
     if (auto* from = std::fopen(put, "rb")) n.pad0 = 40, (void)std::fread(c.stream[Values].data() + sizeof n, 16, std::size_t(f.width()) * f.height(), from), std::fclose(from);
   }
@@ -444,15 +442,12 @@ double lens_reach(const scene::View& v, std::uint32_t height) {
   return most;
 }
 float lens_apart(const scene::View& v, std::uint32_t height) {
-  static const double least = std::getenv("PLD_APART") ? std::atof(std::getenv("PLD_APART")) : 1;  // px between their discs
   float most = 0;
   for (const scene::CameraStep& c : v.steps)
-    if (const auto d = discs_of(c, height)) most = std::max(most, float(least * raster_depth(c)[1] / d->kr));
+    if (const auto d = discs_of(c, height)) most = std::max(most, float(raster_depth(c)[1] / d->kr));  // a px between their discs
   return most;
 }
 bool lens_shows(const scene::View& v, std::uint32_t height) {
-  static const bool forced = std::getenv("PLD_ALWAYS") != nullptr;  // trial
-  if (forced && discs_of(v.steps.front(), height)) return true;
   // What is infinitely far away; and what is as near as the camera draws.
   return std::ranges::any_of(v.steps, [&](const scene::CameraStep& c) {
     const auto d = discs_of(c, height);

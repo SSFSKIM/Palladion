@@ -881,11 +881,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (!roots.lens && !roots.ids_alone && has_3d(*description) && view3d::lens_shows(*description->view, settings.output_height))
     return refuse("LENS_UNAVAILABLE: the camera's lens is open, and what it shows is worked out of one view of the frame, which this frame has not: " +
                   (description->not_one.empty() ? std::string("the preset or the machine draws none") : description->not_one));
-  static const bool given = std::getenv("PLD_GIVEN") != nullptr;  // trial: every frame's views by the nodes that light them
-  if (!roots.samples && registry_->kind(view3d::kLit) && description->scene3 && (given || roots.lens || shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
+  if (!roots.samples && registry_->kind(view3d::kLit) && description->scene3 && (roots.lens || shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
     roots.lit = true;
-    static const bool behind = std::getenv("PLD_BEHIND") != nullptr;  // trial: with what lies behind the nearest surfaces
-    if (behind) roots.behind = 0.f;
     if (roots.lens) roots.behind = view3d::lens_apart(*description->view, settings.output_height);
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
@@ -1076,8 +1073,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::size_t asked = 0;
   for (const auto& r : also) asked += r.contents.size();
   // A view whose edges are cleaned reads which triangles lie beside each.
-  static const bool sampled = std::getenv("PLD_SAMPLED") != nullptr;  // trial: a lens's view without its edges by area
-  roots.edges = !(sampled && roots.lens) && has_3d(*description) && (graph::views_of(*description, roots) == graph::Views::One || (description->scene3->middle && roots.lit)) && view3d::edge_contrast(preset, roots.lit) > 0;
+  roots.edges = has_3d(*description) && (graph::views_of(*description, roots) == graph::Views::One || (description->scene3->middle && roots.lit)) && view3d::edge_contrast(preset, roots.lit) > 0;
   if (roots.edges) {
     auto more = view3d::edge_requests(*description->scene3, resources);
     also.insert(also.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));

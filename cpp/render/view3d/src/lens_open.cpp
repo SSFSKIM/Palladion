@@ -1,5 +1,4 @@
 // engine.lens.open (lens.h).
-#include <cstdlib>
 #include <stdexcept>
 
 #include "palladion/graph/graph.h"
@@ -24,7 +23,6 @@ struct Push {
   U size[2];
   float deep, pad = 0;
   Address edges, most, tiles;
-  U all[2]{};
   Address k = 0, motion = 0, shown = 0, near = 0, far = 0;
 };
 static_assert(sizeof(Push) == shaders::push::lens_open::g::size);
@@ -70,7 +68,6 @@ void record(RecordContext& c) {
   const auto& f = regions::FrameContext::from(c.frame);
   const Discs lens = *discs_of(camera_of(c.frame, 1), f.producers.view->height);
   Push p{float(lens.kr), float(lens.focus), {c.width, c.height}, float(raster_depth(camera_of(c.frame, 1))[1] / lens.kr), 0, by.if_named(edges_out()), by.if_named(SlotRef::own(Most)), by.if_named(tiles_out())};
-  p.all[0] = std::getenv("PLD_OPENALL") != nullptr;  // trial
   if (c.template_index == FindEdges || c.template_index == FindFrom) p.k = by.handle(seen()), p.motion = by.handle(motion());
   if (c.template_index != OpenThem) p.far = by.handle(SlotRef::own(Far));
   if (c.template_index == FindFrom) {

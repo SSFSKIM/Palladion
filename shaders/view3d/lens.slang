@@ -63,7 +63,6 @@ struct Lens {
     // engine.lens.mirrors' points lies nearest. And the same with half as many, for what is soft over many pixels.
     float4 where[3][3][16u * kPlaces];
     uint4 count;            // how many of them a tile has, by its light (Tile's `plain`)
-    float4 levels;          // trial: from which unrest on twice and four times as many; the softness from which on every 2nd pixel does
 };
 // A pose in a tile: its nearest and farthest disc, and where to it goes over the picture while the shutter is open: least and most, px.
 // Of what bends it is one group of its places, which go nearly alike: from here to where they are when the shutter opens and closes (Ways).
@@ -712,13 +711,14 @@ float wayOver(float way) {
     return lerp(lens()->small[k].z, lens()->small[k + 1u].z, at - float(k));
 }
 // From which softness on every 2nd and every 4th pixel will do.
-static const float kQuarters = 20.0;
+static const float kHalves = 8.0, kQuarters = 20.0;
+static const float kTwice = 0.085, kFourTimes = 0.18;  // from which unrest on a tile has so many more places
 // How many places a tile's pixels have: a few of them make a grain, which shows by how unlike the light is that comes to the tile; in codes of the
 // picture, by a look like most.
 uint levelOf(float much, float light, float square) {
     const float mean = light / max(much, 1e-3), apart = sqrt(max(square / max(much, 1e-3) - mean * mean, 0.0));
     const float unrest = 0.45 * pow(mean / (1.0 + mean), 0.45) * apart / max(mean * (1.0 + mean), 1e-4);
-    return unrest < lens()->levels.x ? 0u : unrest < lens()->levels.y ? 1u : 2u;
+    return unrest < kTwice ? 0u : unrest < kFourTimes ? 1u : 2u;
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -797,7 +797,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
     t.first = first; t.last = last; t.least = least;
     t.plain = !edges && n == 1u && !bends(set[0]) ? 1u : 0u;
     for (uint j = 0; j < n; ++j) if (by_[j] > kFar) t.plain |= kFast;
-    t.kind = !soft ? kNone_ : least < lens()->levels.z ? kEach : least < kQuarters ? kHalf : kQuarter;
+    t.kind = !soft ? kNone_ : least < kHalves ? kEach : least < kQuarters ? kHalf : kQuarter;
     t.moves = far ? 2u : goes > 0.05 ? 1u : 0u;
     t.plain |= levelOf(much, light, square) << 8u;
     if (focus >= 0.0) t.focus = !soft && !far && focus < 0.5 && goes < 0.2 ? kAsItIs : 1u + uint(clamp(int(ceil(smallOf(focus).x + 0.5 + (t.moves != 0u ? 0.5 * wayOver(goes) : 0.0))) - 1, 0, 3));
@@ -1482,7 +1482,7 @@ float2 cameFrom(uint set, float4 way, float t, float2 px, float c) {
     const Line l = lineOf(set, t, px, float2(0));
     return l.a + l.b * c - px;
 }
-static const uint kParts = 16u;  // a way that turns is followed in so many straight parts at most, and all of it in so many steps
+static const uint kParts = 16u, kSteps = 256u;  // a way that turns is followed in so many straight parts at most, and all of it in so many steps
 static const float kTube = 3.0;  // px beside the way that are looked at too, where things of other discs go other ways
 void along<let shown : bool>(inout Layer layers[2u * kDeep], uint2 at, Come* come, uint j, float nearest, float farthest) {
     Refs* r = refs();
@@ -1547,7 +1547,7 @@ void along<let shown : bool>(inout Layer layers[2u * kDeep], uint2 at, Come* com
         const uint x = abs(b.x - a.x) >= abs(b.y - a.y) ? 0u : 1u, y = 1u - x;
         const float2 way = b - a;
         const float slope = abs(way[x]) > 1e-3 ? way[y] / way[x] : 0.0, aside = wide * sqrt(1.0 + slope * slope) + beside;
-        const int from = int(ceil(min(a[x], b[x]) - wide)), to = int(floor(max(a[x], b[x]) + wide)), step = max((to - from) / int(uint(p->levels.w) / parts), 1);
+        const int from = int(ceil(min(a[x], b[x]) - wide)), to = int(floor(max(a[x], b[x]) + wide)), step = max((to - from) / int(kSteps / parts), 1);
         float2 all = 0.0;  // of the least and the widest disc: what a surface that goes on all about has
         for (int u = from; u <= to && !each; u += step) {
             const float middle = a[y] + (clamp(float(u), min(a[x], b[x]), max(a[x], b[x])) - a[x]) * slope;
