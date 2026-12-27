@@ -26,13 +26,13 @@ One silent film of 58 seconds, "Where the iron in your blood comes from", at 192
 | 3. What it does here, 14 s | 100,000 filings answer a magnet, become the Earth's field, and the Sun's wind bends it | law in motion; one thing turned into another |
 | 4. In your blood, 16 s | through a crowd of 7,700 molecules to one, whose four irons take up oxygen and redden | crowded living molecules |
 
-Each shot exists as the *target*, as *planned* (what two to four weeks of the running work bring), as *today* (the engine of the 48th landing), and once without each ingredient: 45 further clips. All of these were drawn by programs of our own, in Python and on the GPU, not by the engine.
+Each shot exists as the *reference sample*, as *planned* (what two to four weeks of the running work bring), as *today* (the engine of the 48th landing), and once without each ingredient: 45 further clips. All of these were drawn by programs of our own, in Python and on the GPU, not by the engine.
 
 **What "today" can do was checked in the engine itself.** Authors who knew nothing of the study drew moments of shots 2, 3 and 4 through the SDK.
 
 - *The engine of the 48th* does far more than the flat stand-ins the study began with: a page of 22,277 measured colours in one picture, 357,585 balls lit in the script, 100,000 filings with their shadows. What it lacked: lamps' shadows, blur by a lens, light above white, anything of gas. The *today* clips were drawn anew after that.
-- *This week's engine* (the fiftieth's line with copies, lamps, bloom) reaches the end of shot 3 and the crowd of shot 4 with words alone, near enough that a viewer would take them for the target; 0.4 to 0.8 s a frame on an L4 that others were using. With 32 to 72 lines of shader the rest of the two comes close.
-- *Shot 2* stands within 3 of 255 of the target in two stretches, but by 424 lines of shader that leave everything of the engine behind but text, clock and camera. That is what [a shader that draws in space](../specs/2026-12-25-shader-in-space.md) was written from.
+- *This week's engine* (the fiftieth's line with copies, lamps, bloom) reaches the end of shot 3 and the crowd of shot 4 with words alone, near enough that a viewer would take them for the sample; 0.4 to 0.8 s a frame on an L4 that others were using. With 32 to 72 lines of shader the rest of the two comes close.
+- *Shot 2* stood within 3 of 255 of the sample in two stretches, but by 424 lines of shader that leave everything of the engine behind but text, clock and camera. That is what [a shader that draws in space](../specs/2026-12-25-shader-in-space.md) was written from. Two landings later the whole shot took 167, on things in the scene (below).
 - *Shot 1* was never drawn in the engine. Its *today* puts down only marks that the 48th has, up to 30,000 a frame, and may flatter it.
 
 ## The structure, not the shots
@@ -82,11 +82,37 @@ The structure above was read from plans. To test it, eight moments were drawn by
 
 **What the trial corrects on this page.** The census table below said of diagrams put together and of two views on one value that the engine lacks nothing. That holds for flat drawings. In space, or where one of the views is a picture by rule, all of the above was missing.
 
+**The second form was tried once it was built** (2026-12-26, `c5/bends`): the author's own plate with the bend said once over the group, in place of the sixteen formulas. In five stills and four frames in a row nobody would tell the two apart. Copies refused tables then, and compiling took 15 s; both are mended.
+
 **What stills hide.** In a film with a shutter a number that counts showed two numbers over each other, in two films of the three that had such a counter. No still or preview has a shutter, so none shows it, and its author missed it. `incremental-animation` mends it: what changes at once is read once a frame.
+
+## Shot 2 drawn again, whole, in the engine
+
+On 2026-12-25 an author reached two stretches of shot 2 with 424 lines of shader that left everything of the engine behind but text, clock and camera. On 2026-12-27 another, who had the guide, the numbers and pictures of the sample, drew the whole scene on the closed head of the 52nd landing (433cf2562a, look `film`): 18.4 seconds without a cut, 204 lines of script and 167 of shader, from start to end in 3 h 50 min, more than half of it waiting for a card. It is the last trial of this study by an author who has the guide alone (the owner's ruling of that day). Film, scene and notes: `shot2-again/` in the study's folder.
+
+**What the engine has taken over.** Every shader of 25 December covered the whole frame and brought its own camera, bloom, look and film grain. Now each sits on a thing in the scene, among solids, with the engine's camera, motion blur and finish. The measured page is one field of 648,000 numbers, read by the pixel's own width, right at the first try; places, atoms, copies, timing and labels are the engine's own words.
+
+**What still took a shader,** five of them, and why:
+
+| Shader, lines | Draws | For want of | Where it stands |
+|---|---|---|---|
+| wave, 48 | eight waves; the light and the atoms' answer | a line that is white-hot inside with its colour round it, as wide as its author says; a line through numbers that change (`NOT_DRAWN_YET` for a sampled function); the lens | `C12-lines-3d`; lens as below |
+| row, 31 | the band, the 40 rows | a paint by a field, or any shader's paint, on a thing that lies in space (`PAINT_UNSUPPORTED`) | known, with what it needs, in [cards as pictures](../specs/2026-12-23-c12-card-pictures-design.md); a surface's `color_by` draws one row today |
+| threads, 29 | hundreds of waves that close into the band | lines that know the distance to their neighbour | nobody's; a shader is the right place for it |
+| atom, 24 | the vapour | the lens over solids | `C12-lens-3d`, being built |
+| stroke, 20 | iron's 300 lines | the same hot core and glow | as the wave |
+
+So of 167 lines about 29 are the scene's own invention. The rest stands for three forms: **the lens over everything in space, a light with a core and a halo of its own, and a paint that may lie in space.**
+
+**The picture.** The argument is whole and in order. The thread that ran the trial gives it 7 of 10 and the sample 8.5; I agree, from frames and not at playing speed. Better than the sample is the passage from waves to a cloth to the band to the page, with the one dark line in sight all the way. Weaker: atoms as flat discs, for want of the lens; the other colours not far enough back while one is explained; the last page small and pale.
+
+**A limit that only the film shows.** Where see-through things lie over each other in a pixel, motion blur moves them as one layer, with the nearest of them. So a wave behind a passing atom was dragged along with it. `C4-frame-output` proved it against eight plain steps of the shutter, which are right (`--shutter-steps 8`, about three times the time), and mends it next: true moments where such things move apart. It is the third fault of the shutter that no still showed.
+
+**One cost that did not hold.** The author took a see-through page for ten times dearer than one painted black beside its light. Measured on the 54th's head (c75ec01cbe), one after the other on a card that others used too, it is 1.2 times: 66 s against 55 for 232 frames.
 
 ## What a viewer misses
 
-Each maker ranked what their own shot loses. Then strangers judged: agents who knew nothing of the study got unnamed pairs, target and left-out clip side by side in random order, one pair of twins among them, and said how much the weaker one loses, 0 to 10. Three saw shot 2, two each other shot, and two more saw what had been redrawn or had been unfair. They agree within a point or two nearly everywhere and gave the twins 0 every time. They are one model, and they judged sheets and runs of frames, not a film at playing speed.
+Each maker ranked what their own shot loses. Then strangers judged: agents who knew nothing of the study got unnamed pairs, sample and left-out clip side by side in random order, one pair of twins among them, and said how much the weaker one loses, 0 to 10. Three saw shot 2, two each other shot, and two more saw what had been redrawn or had been unfair. They agree within a point or two nearly everywhere and gave the twins 0 every time. They are one model, and they judged sheets and runs of frames, not a film at playing speed.
 
 | Lost | 1. The star | 2. Sunlight | 3. The magnet | 4. The blood |
 |---|---|---|---|---|
@@ -111,7 +137,7 @@ Each maker ranked what their own shot loses. Then strangers judged: agents who k
 
 **The makers were wrong in the same way.** Three of four put what the picture says too low: the words seventh, the change from filings to field sixth, the grains at the end seventh. Of what they had worked on hardest, the simulated filings came out as high as their maker thought, light that adds and balls and crevices far lower.
 
-**What the strangers corrected in the targets.** They named the same weak place in each shot without being asked: spikes that hid the gaps they should prove, pale bands where fast lines were smeared by an honest shutter, an oxygen that ended as a dark lump. Those three were redrawn before the owner saw them. The star's ending, small dim grains whose size nothing tells, was not.
+**What the strangers corrected in the samples.** They named the same weak place in each shot without being asked: spikes that hid the gaps they should prove, pale bands where fast lines were smeared by an honest shutter, an oxygen that ended as a dark lump. Those three were redrawn before the owner saw them. The star's ending, small dim grains whose size nothing tells, was not.
 
 ## What the engine lacks
 
@@ -133,7 +159,7 @@ Ranked by what a viewer sees. Costs are GPU milliseconds a frame on an L4, 1080p
 
 **Gas in the package.** Eight bits a number cannot be told from sixteen. Threads are lost with cells, and less so if a cell keeps the mean of its *light* and not of its density. Thirty-six moments with three numbers a cell are 6.3 GB at 512 cells a side, 1.6 packed; the whole ball at 256 cells with seven numbers is 2.3 GB.
 
-**Between two moments of a gas** the flow alone doesn't serve: with 12 moments the bright web crumbled and re-formed, and viewers liked plain mixing better. Bright threads in shocked gas aren't stuff that travels; they are places where streams meet. Carried only where the flow is even, and mixed in light elsewhere, the same 12 moments hold beside the target of 36 (change from frame to frame 1.00 of the target's, sharpness never under .90). The rule is in [the sampled field](../specs/2026-12-24-sampled-field.md), under "Between moments".
+**Between two moments of a gas** the flow alone doesn't serve: with 12 moments the bright web crumbled and re-formed, and viewers liked plain mixing better. Bright threads in shocked gas aren't stuff that travels; they are places where streams meet. Carried only where the flow is even, and mixed in light elsewhere, the same 12 moments hold beside the sample of 36 (change from frame to frame 1.00 of the sample's, sharpness never under .90). The rule is in [the sampled field](../specs/2026-12-24-sampled-field.md), under "Between moments".
 
 **What did not hold.** Tile lists for lines, coarser sets of atoms, leaving out empty blocks of gas, and glow worked out inside each line were all expected to be the way. Each was measured and loses to the plainer one.
 
@@ -238,11 +264,11 @@ Any linear field over things that stay put is a sum of fixed tables, each times 
 
 ## Limits of this study
 
-- **Loss was judged by agents of one model** from sheets and runs of frames. Only the owner saw the clips play. The left-out clips were judged against the first version of each target; the ends of shots 2, 3 and 4 were redrawn after that.
+- **Loss was judged by agents of one model** from sheets and runs of frames. Only the owner saw the clips play. The left-out clips were judged against the first version of each sample; the ends of shots 2, 3 and 4 were redrawn after that.
 - **Costs are kernels by themselves** on one card at 72 W. None ran inside the engine's frame and none on Metal.
 - **The two reports from the engine** are of builds of the day (the fiftieth's line), on cards that others were using: their times are upper bounds.
-- **The structural reading is judgement,** tested on what 204 moments hold and on eight that were drawn. Those eight are two of each of four kinds, by authors of one model who probably carried the project's own instructions, which name none of the gaps; nobody has judged them at playing speed. The next trial is of the same kinds once the first three steps of *inside a body* stand, by new authors, with one viewer who sees the film play.
-- **Two further shots exist in words and data only,** kept back for a new author once what this page asks for is built (`P1-D8`'s table of new samples). Nobody who builds knows what they are.
+- **The structural reading is judgement,** tested on what 204 moments hold and on eight that were drawn. Those eight are two of each of four kinds, by authors of one model who probably carried the project's own instructions, which name none of the gaps; nobody has judged them at playing speed. Since the owner's ruling of 2026-12-27 no further trial by authors who have the guide alone is made from here: once the first three steps of *inside a body* stand, somebody who knows the engine draws moments of the same kinds beside references, and looks at them as film.
+- **Two further shots exist in words and data only,** kept back for one of the rare audits at a milestone (`benchmark-evidence-audit`; `P1-D8`'s table of new samples). Nobody who builds knows what they are.
 - **No sound** was made or judged.
 
 ## The owner's judgement
