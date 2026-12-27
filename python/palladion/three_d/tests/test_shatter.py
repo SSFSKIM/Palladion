@@ -146,6 +146,8 @@ def test_what_two_solids_share_is_no_skin():
     stays, turn, whose, sheet = solids(points, faces)
     assert stays.sum() == 20 and not turn[stays].any() and len(set(whose[stays])) == 1 and not sheet.any()
     assert _volume(points[faces[stays]]) == pytest.approx(2)
+    far = np.concatenate([p, np.zeros((99_984, 3)), p + 2])  # among so many points that their numbers' squares pass 32 bits
+    assert solids(far, np.concatenate([f, f + 99_992]).astype(np.int32))[0].all()
     # A sheet with two sides beside a solid is told; one edge that two solids share leaves them two.
     assert solids(*joined((p, f), (p * 1. + 3, np.array([[0, 1, 2], [0, 2, 1]]))))[3].tolist() == [False] * 12 + [True] * 2
     r, g = joined((p, f), (p + (0, 1, 1), f))

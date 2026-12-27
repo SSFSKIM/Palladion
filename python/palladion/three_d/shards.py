@@ -130,7 +130,7 @@ class _What:
         near = cKDTree(some).query_pairs(1e-6 * far, output_type="ndarray")
         _, group = connected_components(coo_matrix((np.ones(len(near)), (near[:, 0], near[:, 1])), (len(some), len(some))), directed=False)
         _, first = np.unique(group, return_index=True)
-        self.points, names = some[first], group[which.reshape(-1)].reshape(-1, 3)
+        self.points, names = some[first], group[which.reshape(-1)].reshape(-1, 3).astype(np.int64)
         real = (names[:, 0] != names[:, 1]) & (names[:, 1] != names[:, 2]) & (names[:, 2] != names[:, 0])
         self.faces, self.corners = names[real], corners[real]
         n = len(self.points)

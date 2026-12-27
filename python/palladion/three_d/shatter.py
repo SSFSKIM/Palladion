@@ -591,7 +591,7 @@ def solids(points, faces) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarra
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
-    m, stays = len(faces), np.ones(len(faces), bool)
+    faces, m, stays = np.asarray(faces, np.int64), len(faces), np.ones(len(faces), bool)  # numbers that are multiplied
     _, name = np.unique(np.sort(faces, 1), axis=0, return_inverse=True)
     name, first = name.reshape(-1), np.argmin(faces, 1)
     odd = faces[np.arange(m), (first + 1) % 3] > faces[np.arange(m), (first + 2) % 3]  # which way round it goes
@@ -604,10 +604,10 @@ def solids(points, faces) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarra
     sides, of = np.concatenate([faces[:, [k, (k + 1) % 3]] for k in range(3)]), np.tile(np.arange(m), 3)
 
     def joined(some, only_two):
-        its, n = of[some[of]], len(points)
-        (u, v), order = sides[some[of]].T, np.argsort(sides[some[of]] @ [n, 1], kind="stable")
-        there = (u * n + v)[order]
-        at, beyond = (np.searchsorted(there, v * n + u, side) for side in ("left", "right"))
+        its, (u, v) = of[some[of]], sides[some[of]].T
+        there, back = u * len(points) + v, v * len(points) + u
+        order = np.argsort(there, kind="stable")
+        at, beyond = (np.searchsorted(there[order], back, side) for side in ("left", "right"))
         good = beyond - at == 1 if only_two else beyond > at
         return connected_components(coo_matrix((np.ones(int(good.sum())), (its[good], its[order[at[good]]])), (m, m)), directed=False)[1]
 
