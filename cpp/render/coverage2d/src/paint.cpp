@@ -741,17 +741,24 @@ C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const 
   const auto real = [](std::span<const uint32_t> w, size_t at) { return std::bit_cast<float>(w[at]); };
   const uint32_t n = head[FIELD_SETS];
   float d = real(head, FIELD_OFFSET), s = real(head, FIELD_SOFTNESS), gx = 0, gy = 0, parts = 0;  // the slope along the paint's own axes
+  float hx = 0, hy = 0;  // what of it a pixel meets
   for (uint32_t k = 0; k < n; ++k) {
     const std::span<const uint32_t> w = sets[k].place;
     const FieldCells& cells = **sets[k].cells;
     std::array<uint32_t, 2> first;
-    std::array<float, 2> part;
+    std::array<float, 2> at, part, met;
     const std::array<uint32_t, 2> size{cells.width, cells.height};
     for (size_t i = 0; i < 2; ++i) {
-      const float at = (real(w, PICTURE_TURN + i) * x + real(w, PICTURE_TURN + 2 + i) * y) + real(w, PICTURE_FROM + i);
-      const float held = std::clamp(at, 0.f, float(size[i] - 2));  // to a cell inside the picture's edge
+      at[i] = (real(w, PICTURE_TURN + i) * x + real(w, PICTURE_TURN + 2 + i) * y) + real(w, PICTURE_FROM + i);
+      const float held = std::clamp(at[i], 0.f, float(size[i] - 2));  // to a cell inside the picture's edge
       const float whole = std::min(std::floor(held), float(size[i] - 3));
       first[i] = uint32_t(whole), part[i] = held - whole;
+    }
+    // Past the picture's edge the distance is held: it changes over the share of the pixel's width that lies on the picture.
+    const auto wide = through(turn, {real(w, PICTURE_TURN), real(w, PICTURE_TURN + 1), real(w, PICTURE_TURN + 2), real(w, PICTURE_TURN + 3)});
+    for (size_t i = 0; i < 2; ++i) {
+      const float middle = .5f * float(size[i] - 2), per = inverse(length(wide[i], wide[i + 2]));
+      met[i] = std::clamp(.5f - (std::fabs(at[i] - middle) - middle) * per, 0.f, std::min((2.f * middle) * per, 1.f));
     }
     const float a = part[0], b = part[1], e = 1.f - a, f = 1.f - b;
     const float p0 = .5f * (e * e), p2 = .5f * (a * a), p1 = (1.f - p0) - p2;
@@ -759,24 +766,25 @@ C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const 
     const std::array q{q0, (1.f - q0) - q2, q2}, r{-f, f - b, b};
     float distance = 0, soft = 0, du = 0, dv = 0;
     for (uint32_t m = 0; m < 3; ++m) {
-      const uint32_t* at = cells.words.data() + size_t(first[1] + m) * size[0] + first[0];
-      const float c0 = cell(at[0] & 0xffffu), c1 = cell(at[1] & 0xffffu), c2 = cell(at[2] & 0xffffu);
+      const uint32_t* row = cells.words.data() + size_t(first[1] + m) * size[0] + first[0];
+      const float c0 = cell(row[0] & 0xffffu), c1 = cell(row[1] & 0xffffu), c2 = cell(row[2] & 0xffffu);
       const float along = (p0 * c0 + p1 * c1) + p2 * c2;
       distance = distance + q[m] * along;
       dv = dv + r[m] * along;
       du = du + q[m] * ((a * c2 - e * c0) + (e - a) * c1);
-      soft = soft + q[m] * ((p0 * cell(at[0] >> 16) + p1 * cell(at[1] >> 16)) + p2 * cell(at[2] >> 16));
+      soft = soft + q[m] * ((p0 * cell(row[0] >> 16) + p1 * cell(row[1] >> 16)) + p2 * cell(row[2] >> 16));
     }
     d = d + real(w, FIELD_DISTANCE) * distance;
     s = s + real(w, FIELD_SOFT) * soft;
     const float ex = real(w, FIELD_SLOPE) * du, ey = real(w, FIELD_SLOPE + 1) * dv;
     gx = gx + ex, gy = gy + ey;
+    hx = hx + ex * met[0], hy = hy + ey * met[1];
     parts = parts + length(ex, ey);
   }
   // How much of its parts' slope the mix keeps: the edge is that much steeper than the distances have it.
   const float kept = std::clamp((length(gx, gy) + 0x1p-10f) * inverse(parts + 0x1p-10f), real(head, FIELD_LEAST), 1.f);
   // Its change over the pixel: through the frame it lies in, and that one's pixels.
-  const float fx = real(head, FIELD_TURN) * gx + real(head, FIELD_TURN + 1) * gy, fy = real(head, FIELD_TURN + 2) * gx + real(head, FIELD_TURN + 3) * gy;
+  const float fx = real(head, FIELD_TURN) * hx + real(head, FIELD_TURN + 1) * hy, fy = real(head, FIELD_TURN + 2) * hx + real(head, FIELD_TURN + 3) * hy;
   const float slope = length(turn[0] * fx + turn[1] * fy, turn[2] * fx + turn[3] * fy);
   const float per = inverse(std::max(std::max(s, 0.f) * kept, std::max(slope * 0x1p-10f, 0x1p-20f)));
   float grain = 0;

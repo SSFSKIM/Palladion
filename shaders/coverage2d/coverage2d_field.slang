@@ -12,7 +12,7 @@ uint4 fieldAt(uint* table, uint4* places, Row row, PixelPlace place) {
     const uint4 more = head[FIELD_SETS / 4];
     const uint sets = more[FIELD_SETS % 4];
     float d = whole_[FIELD_OFFSET % 4], s = whole_[FIELD_SOFTNESS % 4], parts = 0.0f;
-    float2 g = float2(0.0f);  // the slope along the paint's own axes
+    float2 g = float2(0.0f), h = float2(0.0f);  // the slope along the paint's own axes, and what of it a pixel meets
     [loop] for (uint k = 0u; k < sets; ++k) {
         uint4* w = head + k * (PICTURE_WORDS / 4u);
         const uint4 from = w[0], by = w[FIELD_SLOPE / 4];
@@ -42,6 +42,10 @@ uint4 fieldAt(uint* table, uint4* places, Row row, PixelPlace place) {
         s = s + asfloat(w[FIELD_SOFT / 4][FIELD_SOFT % 4]) * soft;
         g = g + slope;
         parts = parts + lengthOf(slope);
+        // Past the picture's edge the distance is held: it changes over the share of the pixel's width that lies on the picture.
+        const float4 wide = through(p.turn, turn);
+        const float2 middle = 0.5f * float2(size - 2u), per = float2(inverse(lengthOf(wide.xz)), inverse(lengthOf(wide.yw)));
+        h = h + slope * clamp(0.5f - (abs(at - middle) - middle) * per, float2(0.0f), min((2.0f * middle) * per, float2(1.0f)));
     }
     // How much of its parts' slope the mix keeps: the edge is that much steeper than the distances have it.
     const float few = asfloat(0x3A800000u);  // 2^-10
@@ -49,7 +53,7 @@ uint4 fieldAt(uint* table, uint4* places, Row row, PixelPlace place) {
     const float kept = clamp((lengthOf(g) + few) * inverse(parts + few), held_[FIELD_LEAST % 4], 1.0f);
     // Its change over the pixel: through the frame it lies in, and that one's pixels.
     const float4 turn = asfloat(head[FIELD_TURN / 4]);
-    const float2 v = float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y);
+    const float2 v = float2(turn.x * h.x + turn.y * h.y, turn.z * h.x + turn.w * h.y);
     const float slope = lengthOf(float2(p.turn.x * v.x + p.turn.y * v.y, p.turn.z * v.x + p.turn.w * v.y));
     const float per = inverse(max(max(s, 0.0f) * kept, max(slope * few, asfloat(0x35800000u))));  // 2^-20
     float grain = 0.0f;

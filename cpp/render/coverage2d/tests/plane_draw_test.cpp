@@ -305,9 +305,11 @@ TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
       const std::string is = std::to_string(k) + "." + std::to_string(&d - scene.frame->overlay[0]->draws.data()) + ", paint " + std::to_string(int(d->paint));
       // Where a form's lights cut hard, a place that is off by a thousandth of a pixel shows. One through a net has its strokes
       // or its image as fine as the net squeezes them here, and the flat one as the net does on the whole.
+      // So it does where grain breaks a hard stop beside a field's pictures.
+      const bool grained = d->field && !d->field->grain.is_zero();
       if (d->form && d->rest) EXPECT_LT(rms, 25) << is;
-      else EXPECT_LT(rms, d->form ? .8 : d->picture ? (d->rest ? 2 : .5) : .3) << is;
-      if (!d->form) EXPECT_LT(most, d->picture ? 20 : 12) << is;  // a blur of hardly a pixel is read from cells about as large
+      else EXPECT_LT(rms, grained ? 1.2 : d->form ? .8 : d->picture ? (d->rest ? 2 : .5) : .3) << is;
+      if (!d->form && !grained) EXPECT_LT(most, d->picture ? 20 : 12) << is;  // a blur of hardly a pixel is read from cells about as large
     }
   }
   EXPECT_GT(shown, 200);
@@ -396,6 +398,34 @@ TEST(PlaneDraw, APaintIsThatOfThePlaceThatIsSeen) {
       EXPECT_LT(rms, 1.3 * level + (kind == 4 ? 3.5 : .7)) << names[kind] << " " << k / 7 << " at " << pitch << ": " << 100 * far << " % are off by more than 6 of 255";
     }
   }
+}
+
+// Beside its pictures a field's distance is held: a pixel there meets one colour, however wide it is, flat and leaning, and so do
+// the finer ones in it.
+TEST(PlaneDraw, AFieldBesideItsPictureHasItsEdgesColour) {
+  auto d = fill({0, 1, 1, 1}, {{-230, -230}, {230, -230}, {230, 230}, {-230, 230}});
+  scene::FieldUse f;
+  f.stops = scene::make_stop_list({{.8f, {.9f, .2f, .1f, 1}}, {.81f, {.1f, .3f, .8f, 1}}}, schema::Interpolation::Encoded, false);
+  f.width = f.height = 40, f.place = {1, 0, 0, 1, -20, -20}, f.offset = -22.5, f.softness = 4;
+  scene::FieldSet set;
+  set.picture = testing::scene_numbers(5), set.weight = 1, set.low = 0, set.high = 40;
+  f.sets = {set};
+  d.color = {0, 0, 0, 1}, d.paint = scene::PaintKind::Field, d.field = scene::make_field(std::move(f));
+  Leaning is(std::span(&d, 1));
+  for (const double pitch : {0., .8, 1.15}) {
+    double far = 0;
+    EXPECT_LT(is.off(pitch, "field", far), 1) << pitch << ": " << 100 * far << " % are off by more than 6 of 255";
+  }
+  constexpr uint32_t N = Leaning::kFlat, k = Leaning::kFine;
+  const Cells flat = draw_cells({is.content, {1, 0, 0, -1, .5 * N, .5 * N}, N, N, {true, false, 0}, {}, {}}, Leaning::images, is.soft);
+  double square = 0;
+  for (uint32_t i = 0; i < 3 * N * N; ++i) {
+    const uint32_t q = i % 3, x = i / 3 % N, y = i / 3 / N;
+    double mean = 0;
+    for (uint32_t j = 0; j < k * k; ++j) mean += is.flat.at(k * x + j % k, k * y + j / k, q);
+    square += std::pow((flat.at(x, y, q) - mean / (k * k)) / 257, 2);
+  }
+  EXPECT_LT(std::sqrt(square / (3 * N * N)), 1);
 }
 
 // A shadow's edge is as wide as the root of what a pixel covers of the drawing, however much that is, and whole.
