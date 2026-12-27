@@ -1120,11 +1120,12 @@ TEST_F(PackageTest, ABrightnessInsideAPictureIsItsDraws) {
 // A lit surface that changes its shape is described at every step while it is small. A dense one is at two, and each half of the
 // shutter then shows one shape, to the views and to the rays. A lamp that flickers meanwhile gives a dense one its mean.
 TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
-  for (const bool flickers : {false, true})
+  for (const auto& [flickers, opens] : {std::pair(false, false), {true, false}, {false, true}})
     for (const std::uint32_t side : {64u, 400u}) {
       eval::test::Package p;
       p.t().root = p.frames(10);
-      p.camera();
+      const auto camera = p.camera();
+      if (opens) p.base(camera, schema::PropertyId::Translation, eval::test::constant({0, 0, 9})), p.base(camera, schema::PropertyId::Aperture, eval::test::constant({.4})), p.base(camera, schema::PropertyId::FocusDistance, eval::test::constant({5}));
       const auto lamp = p.light(0, schema::LightKind::Directional);
       const auto u = p.b.param(0), v = p.b.param(1);
       p.surface(0, u, v, u * v * p.b.time(), side);
@@ -1144,12 +1145,12 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
       if (!small && flickers) EXPECT_NEAR(d->scene3->lamps[0].value.at(0).strength, 325, 1e-2);
       if (flickers) continue;
       EXPECT_EQ(d->not_one, "") << "one view wasn't asked for";
-      // Asked for one view, the dense one has it, and the other says why it has none.
+      // Asked for one view, the dense one has it, and the other says why it has none. Through an open lens it has it too: no other way draws that.
       const auto one = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true, .middle = true}, diag);
       ASSERT_TRUE(one) << eval::test::messages(diag);
-      EXPECT_EQ(scene::scene3_steps(*one), small ? 8u : 3u) << side;
-      EXPECT_EQ(one->scene3->middle, !small);
-      EXPECT_EQ(one->not_one, small ? "a small surface that the light's rays meet changes its shape" : "");
+      EXPECT_EQ(scene::scene3_steps(*one), small && !opens ? 8u : 3u) << side;
+      EXPECT_EQ(one->scene3->middle, !small || opens);
+      EXPECT_EQ(one->not_one, small && !opens ? "a small surface that the light's rays meet changes its shape" : "");
     }
 }
 

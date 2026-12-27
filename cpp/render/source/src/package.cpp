@@ -328,15 +328,16 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   // Where a row is between the two, no renderer works out yet; one view asks for its middle too.
   const bool copied = !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; });
   if (copied && !blur.middle) return nullptr;
-  // Where a tile has more things that move than its list holds, nearly every pixel looks for them at every instant.
-  if (const std::uint64_t rows = copied ? moving_copies(*two->scene3) : 0; rows > std::uint64_t(blur.size[0]) * blur.size[1] / kCrowded)
+  // Where a tile has more things that move than its list holds, nearly every pixel looks for them at every instant. Through an open lens one view
+  // is the only way that a frame is drawn, so there what follows gives way: it is slower then, or its shadows are of three moments.
+  if (const std::uint64_t rows = copied && !lens ? moving_copies(*two->scene3) : 0; rows > std::uint64_t(blur.size[0]) * blur.size[1] / kCrowded)
     return no(std::to_string(rows) + " copies move in it, and one view has to look for each of so many longer than eight steps take to draw them");
-  if (copied && shadows::casts(*two) && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied && placed.run->casts; }))
+  if (copied && !lens && shadows::casts(*two) && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied && placed.run->casts; }))
     return no("its copies cast shadows and move, and one view has their places at three moments alone");
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
   if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)))) {
     const std::uint64_t points = changing_points(*two);
-    if (!blur.lit || (points && points < kDense)) return no("a small surface that the light's rays meet changes its shape");
+    if (!blur.lit || (points && points < kDense && !lens)) return no("a small surface that the light's rays meet changes its shape");
     if (!points && changes && (!blur.middle || pictures)) return no("its cards are read as pictures");  // one view has the light's mean itself (with_middle)
     if (points) {
       const auto every = worker_.describe(frame, blur.shutter, later, keeps(blur), blur.cards);
