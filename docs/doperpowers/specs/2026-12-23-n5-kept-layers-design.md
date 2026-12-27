@@ -171,7 +171,7 @@ So the store was never the problem: it has a limit, an eighth of the device, giv
 - **Scratch in powers of two,** since the graph shares only slots that are equal in bytes. All sizes together then take at most twice the largest.
 - **A frame reads at most 1.5 GB of layers** (`read_layers`), counted by what their parts are taken to need: a tile with an edge in or beside it is full, one of gradients alone is smooth. That leaves half of a 24 GB card's store to the frames beside it. The most that they could take, every tile full, stays below 2.8 GB of the store's 3, so a frame is never refused for want of room. Where the layers would take more, each that does so alone and then the lowest are drawn in the frame, so that they are one run below the others and nearly the same ones from frame to frame. It is a function of the package, the frame and its size. (On 2026-12-26 the limit counted the most that the parts could take, see "What parts hold at 4K".)
 - **A layer over the limit is drawn from its own draws:** the frame is described again without it (`scene::Worker::describe`, `drawn`). A layer that the scene split because it lies deep goes as a whole. Until 2026-12-26 its kept picture stayed in the frame, and the processor made pixels of it every time: `painted` at 4K under a limit of 384 MB took 280 s for 3.7.
-- **A part has a quarter more room than it is taken to need** (`LayerStore::room`). One that takes more is made again, and with it all that its unit makes; the other parts and sizes of its content then have as much for their size, so a zoom pays for that once a layer and not at every size. Until 2026-12-26 parts began with exactly what smooth tiles need: 48 to 64 units were made again in a push into twenty layers. The cure of that day, room for the most that they can take, held four times what was in them.
+- **A part has half as much room again as it is taken to need** (`LayerStore::room`). One that takes more is made again, and with it all that its unit makes; the other parts and sizes of its content then have as much for their size, so a zoom pays for that once a layer and not at every size. Until 2026-12-26 parts began with exactly what smooth tiles need: 48 to 64 units were made again in a push into twenty layers. The cure of that day, room for the most that they can take, held four times what was in them.
 
 **After that** (7fc1214cd, the L4 under its lock, 600 frames of `orbits`, two runs each):
 
@@ -376,7 +376,24 @@ Through the daemon on an L4 (2026-12-26, 38c6014bd6, seconds, the shorter of two
 | `raindrop` | 4.19 | 3.94 | 3.95 | | | |
 | `pan`, `illustration`: keep nothing | 1.34, 0.49 | 1.34, 0.45 | 1.30, 0.42 | 3.12 | 3.16 | 3.27 |
 
-The clock was not held for all of it. `painted` at 4K gives the same file before and now, so its 1.94 and 2.58 are the spread of one thing. At 4K a cross-fade gains little yet: the most that 16 planes can take is above the limit ("Memory"), so some are drawn, in a run of their own. `orbits` lost what it gained: from frame 2,500 on its main layer, three pictures deep and worth 16, is drawn, for a layer in several pictures must be worth six for each.
+The clock was not held for all of it. `painted` at 4K gives the same file before and now, so its 1.94 and 2.58 are the spread of one thing. At 4K a cross-fade gains little yet: the most that 16 planes can take is above the limit ("Memory"), so some are drawn, in a run of their own. `orbits` lost what it gained: from frame 2,500 on its main layer, three pictures deep and worth 16, is drawn, for a layer in several pictures must be worth six for each. Both are cured:
+
+**After the limit counts what parts are taken to need, and each picture of a layer counts three readings** (2026-12-27, bfebe9ddc4 and shares of room of 1.25 to "the most"; the same daemons on an L4, clock not held, mean seconds of two runs; "before" is ed48d49e69):
+
+| film | no layers | before | room 1.25 of the need | 1.5 | 2 | the most |
+|---|---|---|---|---|---|---|
+| `fade8` 4K | 3.77 | 3.53 | 2.21 | 2.18 | 2.20 | 2.22 |
+| `fade12` 4K | 4.47 | 3.85 | 2.80 | 2.86 | 2.60 | 2.95 |
+| `iris8` 4K | 2.30 | 2.76 | 1.24 | 1.30 | 1.54 | 1.86 |
+| `painted` 4K | 4.20 | 2.48 | 2.68 | 2.46 | 2.67 | 2.74 |
+| `pan24` 4K | 17.6 | 9.76 | 8.15 | 7.82 | 7.83 | 7.95 |
+| `push8` 4K | 3.83 | 2.72 | 2.80 | 3.06 | 2.88 | 2.90 |
+| `push20` 4K | 11.6 | 9.29 | 10.7 | 10.3 | 9.9 | 12.5 |
+| `push20` 1080p | 6.3 (8.2, 4.4) | 4.77 | 4.83 | 4.07 | 3.90 | 3.89 |
+| `orbits` 1080p | 4.90 | 4.52 | 4.48 | 4.42 | 4.43 | 4.41 |
+| `fade8`, `painted`, `push8` 1080p | 1.34, 1.83, 1.35 | 1.00, 1.19, 1.13 | 0.89, 1.21, 1.20 | 0.91, 1.20, 1.20 | 0.91, 1.19, 1.18 | 0.92, 1.17, 1.16 |
+
+Half as much room again is taken: a push into 20 layers makes few parts twice, and an iris at 4K holds no more than it did. A push into 20 layers at 4K is about a second slower than before, as its parts still overflow there, and a tenth faster than drawn. Where `pld-source-2d` renders the same 360 frames alone, `fade8`, `fade12`, `iris8` and `pan24` at 4K take 2.76, 3.09, 2.96 and 5.53 s for 3.65, 3.91, 3.43 and 5.75 before, and 4.25, 3.96, 2.90 and 10.0 without layers.
 
 ## Layers that change: `engine.layers2d` (2026-12-24)
 

@@ -120,7 +120,7 @@ const std::shared_ptr<LayerCells>& LayerStore::cells() const { return impl_->cel
 
 uint64_t LayerStore::room(const LayerName& name, const LayerFacts& of) const {
   if (of.packed) return of.words;
-  double share = 1.25;
+  double share = 1.5;
   {
     std::lock_guard lock(impl_->mutex);
     if (const auto it = impl_->shares.find(name.content); it != impl_->shares.end()) share = std::max(share, it->second);

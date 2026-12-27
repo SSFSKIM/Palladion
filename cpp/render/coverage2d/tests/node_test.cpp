@@ -623,7 +623,7 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
   FAIL() << "no ground of a gradient";
 }
 
-// A part is given a quarter more room than it is taken to need. Where one took more, the others of its content are given as
+// A part is given half as much room again as it is taken to need. Where one took more, the others of its content are given as
 // much for their size, but not in a frame that had asked, whose sizes must agree. None is given more than it can take.
 TEST(CoverageNode, APartsRoomFollowsWhatOthersOfItsContentTook) {
   coverage2d::testing::KeptScenes make(7);
@@ -633,12 +633,12 @@ TEST(CoverageNode, APartsRoomFollowsWhatOthersOfItsContentTook) {
   facts.words = 1000, facts.most_words = 4000;
   const auto store = std::make_shared<LayerStore>();
   const auto began = LayerData::make({content}, store);
-  EXPECT_EQ(began->room(one, facts, std::nullopt), 1250u);
+  EXPECT_EQ(began->room(one, facts, std::nullopt), 1500u);
   EXPECT_EQ(began->room(one, facts, 2000), 2000u);  // it is made again with what it took
-  EXPECT_EQ(began->room(one, facts, std::nullopt), 1250u);
+  EXPECT_EQ(began->room(one, facts, std::nullopt), 1500u);
   const auto next = LayerData::make({content}, store);
   EXPECT_EQ(next->room(other, facts, std::nullopt), 2200u);
-  EXPECT_EQ(next->room(foreign, facts, std::nullopt), 1250u);
+  EXPECT_EQ(next->room(foreign, facts, std::nullopt), 1500u);
   store->found(one, facts, 3990);
   EXPECT_EQ(LayerData::make({content}, store)->room(other, facts, std::nullopt), 4000u);
   EXPECT_EQ(next->room(other, facts, std::nullopt), 2200u);
