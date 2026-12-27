@@ -387,27 +387,27 @@ class Chooser:
         shown, over = self.shown.node, self.over.node
         past = lambda i, k: near[k] / X.maximum(near[i] + near[k], 1e-6) - self.changes_at(i, k)  # how far beyond the change from the one to the other  # noqa: E731
 
-        def after(before, holds: float = PAST):
-            """Which is seen next, where that one was, which `holds` for so much longer."""
+        # The one that stands against all the others: of each, how far it is past the change to the one that has the most on it, and that for which this is least. Two that are said to be good for
+        # different shares may each be better than the next of three, round and round, so it is one choice among all, and no pair is asked alone.
+        short = [reduce(X.maximum, [past(i, k) for k in range(n) if k != i]) for i in range(n)]
+        best, least = X.lift(0.0), short[0]
+        for i, v in enumerate(short[1:], 1):
+            less = v < least
+            best, least = X.where(less, float(i), best), X.where(less, v, least)
+
+        def after(before):
+            """Which is seen next, where that one was: the best, once it is past the change by so much that a figure that hovers there doesn't have it go to and fro."""
             out = before
             for i in range(n):
-                to, farthest = X.lift(float(i)), X.lift(0.0)
+                to = X.lift(float(i))
                 for k in range(n):
-                    if k == i:
-                        continue
-                    beyond = past(i, k) - holds * min(1.0, 2 * (1 - self.changes_at(i, k)))
-                    goes = beyond > farthest
-                    to, farthest = X.where(goes, float(k), to), X.where(goes, beyond, farthest)
+                    if k != i:
+                        holds = PAST * min(1.0, 2 * (1 - self.changes_at(i, k)))
+                        to = X.where(X.eq(best, float(k)) & (past(i, k) > holds) & (short[i] - least > holds), float(k), to)
                 out = X.where(X.eq(before, float(i)), to, out)
             return out
 
-        # The film begins with the one that would be seen if the figure had come to stand so from anywhere: the nearest, and from there by the same rule.
-        first, best = near[0], X.lift(0.0)
-        for i, v in enumerate(near[1:], 1):
-            more = v > first
-            best, first = X.where(more, float(i), best), X.where(more, v, first)
-        for _ in range(min(n - 1, 2) if any(st.good is not None for st in self.stances) else 0):
-            best = after(best, 0.0)
+        # The film begins with the one that would be seen if the figure had come to stand so from anywhere.
         write(self.comes.node, "value", (fold(best), 0.0))
 
         def was(value) -> tuple:

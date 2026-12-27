@@ -330,6 +330,22 @@ def test_what_follows_a_value_is_carried_and_ends_no_drawing(pld_ir, tmp_path) -
     assert place(last, "moved") - place(first, "moved") == pytest.approx((0, .3))
 
 
+@pytest.mark.parametrize("good, held", [((.95, .55), (.575, .125, .30)), ((.95, .55), (.3, .125, .575)), ((.2, .9), (.45, .4, .15)), ((None, None), (.35, .33, .32))])
+def test_of_three_that_are_held_one_is_seen(pld_ir, tmp_path, good, held) -> None:  # noqa: F811
+    """Said to be good for different shares, each of three may be better than the next, round and round: nothing moves, and nothing changes."""
+    g = figure()
+    for n, says, so_far in zip(("sit", "bend"), (SEATED, BENDS), good):
+        g.drawn(n, says, good=so_far)
+    put(g, COATS, "back")
+    s = P.Scene(fps=24)
+    s.add(g)
+    s.wait(.25)
+    s.play(P.Act(g, {.25: {"coat": dict(zip(COATS, held))}}))
+    s.wait(1)
+    shown = [tuple(much(f, g, "coat").items()) for f in values(s, tmp_path, pld_ir)[20:]]
+    assert len(set(shown)) == 1, shown
+
+
 def test_a_part_lies_where_it_was_given_and_is_its_chains() -> None:
     g = figure().drawn("sit", SEATED)
     under, over = shape(COATS["stand"]), P.Drawings({n: shape(COATS[n]) for n in ("stand", "sit")})
