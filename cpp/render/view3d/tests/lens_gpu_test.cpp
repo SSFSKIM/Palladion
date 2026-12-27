@@ -72,7 +72,7 @@ class LensGpu : public ::testing::Test {
   Light draw(const std::shared_ptr<const scene::FrameDescription>& frame, U steps, bool lens) {
     std::vector<std::uint8_t> out;
     Frame f;
-    Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = lens, .wide = lens, .lit = lens, .transform = "Standard"};
+    Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = lens, .wide = lens, .lit = lens, .transform = "test:reinhard-w4"};
     ask.lens = lens;
     if (lens) ask.behind = lens_apart(*frame->view, kHeight);
     [&] {
@@ -84,8 +84,8 @@ class LensGpu : public ::testing::Test {
     Light light(std::size_t(kWidth) * kHeight);
     for (std::size_t i = 0; i < light.size(); ++i)
       for (int c = 0; c < 3; ++c) {
-        const float v = float(out[4 * i + c]) / 255;
-        light[i][c] = v <= .04045f ? v / 12.92f : std::pow((v + .055f) / 1.055f, 2.4f);
+        const float v = float(out[4 * i + c]) / 255, y = v <= .04045f ? v / 12.92f : std::pow((v + .055f) / 1.055f, 2.4f);
+        light[i][c] = 8 * (y - 1 + std::sqrt((1 - y) * (1 - y) + y / 4));  // this look's light: y = x (1 + x / 16) / (1 + x)
       }
     return light;
   }
@@ -106,7 +106,8 @@ class LensGpu : public ::testing::Test {
   }
   Light lensed(Shutter s, double diameter, double focus) {
     s.steps = 2;
-    return draw(scene::with_middle(*through(*shutter_frame(meshes, s, kWidth, kHeight), diameter, focus)), 8, true);
+    const auto frame = through(*shutter_frame(meshes, s, kWidth, kHeight), diameter, focus);
+    return draw(scene::moving_steps(*frame) == 1 ? scene::middle_of_still(*frame) : scene::with_middle(*frame), 8, true);
   }
   gpu::Device* dev = nullptr;
   std::shared_ptr<const RegistrySnapshot> reg;
