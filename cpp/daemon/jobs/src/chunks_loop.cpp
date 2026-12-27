@@ -484,7 +484,7 @@ class LoopChunks final : public ChunkPath {
       job.spec.window = by_.window(), job.spec.streams[0].open = true;
       into = *id = run.add(std::move(job));
       media::LoopRawSinkOptions o;
-      o.format = m_.format, o.layout = media::BytesLayout::Rgba8;
+      o.format = m_.format, o.format.bits = 8, o.layout = media::BytesLayout::Rgba8;  // whatever the video has: nobody looks at these
       o.deliver = [](std::uint32_t, std::span<const std::uint8_t>) { return true; };
       std::string why;
       if (!(summed = media::createLoopRawSink(o, &why))) throw JobError(why);
