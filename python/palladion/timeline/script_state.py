@@ -1294,6 +1294,16 @@ class ScriptState:
         begins = self._seconds(this, order)[0]
         return [(leaf.item, "over" if order is not None and self._ended(leaf, this, order) else None, *(t - begins for t in self._seconds(leaf, order))) for leaf in acting if leaf is not this]
 
+    def since(self, item, that) -> tuple[float, float] | None:
+        """How many seconds before `item`, which begins now, another animation did that the script has come past, and how many it lasts, at the least; None where that isn't known."""
+        for x, _, begins, over in self.acts_with(item):
+            if x is that:
+                return -begins, over - begins
+        now, rate = self._clock.begins() if self._clock is not None else None, self._scene().frame_rate
+        if now is None or (was := self._was_at(that)) is None:
+            return None
+        return float(now - was[0]) / float(rate) + self.times(item)[0], float(was[1] - was[0]) / float(rate)
+
     def begins_with(self, item) -> None:
         """Has another animation of the play that starts with one that starts now, or before it, learn from where, as that one goes by it."""
         for leaf in self._acting[0]:

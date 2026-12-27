@@ -25,12 +25,14 @@ NODS = {"chest": -.6, "right elbow": 1.8}
 
 
 class Way(NamedTuple):
-    """A figure as it was declared: `stands`, of each of its stances where joints and marks are said to be; `drawn`, of each part and stance the corners of what was drawn; `plain`: what is no drawing of a stance."""
+    """A figure as it was declared: `stands`, of each of its stances where joints and marks are said to be; `drawn`, of each part and stance the corners of what was drawn; `plain`: what is no drawing of a
+    stance; `swings`: how long what hangs on it still swings."""
 
     g: P.Rig
     stands: dict[str, dict]
     drawn: dict[str, dict]
     plain: dict[str, list] = {}
+    swings: float = 0.0
 
 
 def figure() -> P.Rig:
@@ -46,19 +48,19 @@ def both(places: dict) -> dict:
     return {a: p for n, p in places.items() for a in ([n] if n in STANDS or f"right {n}" not in STANDS else [f"left {n}", f"right {n}"])}
 
 
-def put(g: P.Rig, drawings: dict, on, name="coat") -> dict:
-    """Gives the figure a part with these drawings; back: these."""
-    g.add(P.Drawings({n: shape(c, f"{name} {n}") for n, c in drawings.items()}), on=on, name=name)
+def put(g: P.Rig, drawings: dict, on, name="coat", hangs=0) -> dict:
+    """Gives the figure a part with these drawings; back: these. On the back it goes on straight below the hips, unless it `hangs`, and swings."""
+    g.add(P.Drawings({n: shape(c, f"{name} {n}") for n, c in drawings.items()}), on=on, name=name, hangs=hangs if on == "back" else None)
     for n, one in g._staged[name].part._ones.items():
         one.node.key = f"{name} {n} there"
     return {name: drawings}
 
 
-def by_places(on="back", stances=("sit",), **more) -> Way:
+def by_places(on="back", stances=("sit",), hangs=0, swings=0.0, **more) -> Way:
     g, says = figure(), {"sit": SEATED, "bend": BENDS}
     for n in stances:
         g.drawn(n, says[n], **more)
-    return Way(g, {n: both(says[n]) for n in stances}, put(g, {n: COATS[n] for n in ("stand", *stances)}, on))
+    return Way(g, {n: both(says[n]) for n in stances}, put(g, {n: COATS[n] for n in ("stand", *stances)}, on, hangs=hangs), swings=swings)
 
 
 def by_a_list() -> Way:
@@ -156,6 +158,7 @@ WAYS: dict[str, Callable[[], Way]] = {
     "names of what counts": lambda: by_places(made_for="right knee"),
     "good for less": lambda: by_places(good=.3),
     "three of them": lambda: by_places(stances=("sit", "bend")),
+    "and each hangs by its own rest": lambda: by_places(stances=("sit", "bend"), hangs=P.Spring(4, 1.0), swings=1.5),
     "a pose": by_a_pose,
     "a pose, and a place beside it": lambda: by_a_pose(head=(.9, 2.7)),
     "marks before": lambda: with_marks(after=False),
@@ -237,10 +240,11 @@ def test_declared_so_and_played_in_every_way(pld_ir, tmp_path, name) -> None:  #
     def then(check, *acts, wait=.15) -> None:
         """What is to hold when these are over."""
         nonlocal frame
+        wait += way.swings
         for a in acts:
             s.play(act := P.Act(g, a))
             frame += round(act.seconds * 20)  # a play is so many frames
-            wait = max(wait, math.ceil((act._whole - act.seconds) * 20) / 20 + .15)  # it comes to rest after its last pose
+            wait = max(wait, math.ceil((act._whole - act.seconds) * 20) / 20 + .15 + way.swings)  # it comes to rest after its last pose
         s.wait(wait)
         frame += round(wait * 20)
         checks.append((frame - 1, check))

@@ -406,7 +406,7 @@ def shrinks_to_nothing(tmp, ir):
     """Turned over by its size, which is nought on the frame at half a second."""
     _, rope = laid()
     group = P.VGroup(rope.lands("rope", on=[], ground=-3.0))
-    a = roped(rope, tmp, ir, on=group, play=lambda s: s.play(group.animate.scale(-1), run_time=1, rate_func=P.linear) or s.wait(3))
+    a = roped(rope, tmp, ir, on=group, play=lambda s: (s.play(group.animate.scale(-1), run_time=1, rate_func=P.linear), s.wait(3)))
     assert np.isfinite(a).all() and np.allclose(np.hypot(*np.diff(a[-1], axis=0).T), .3, atol=1e-3) and np.abs(np.diff(a[-1], axis=0)[:, 0]).max() < .02
 
 
@@ -446,7 +446,7 @@ def is_stretched(tmp, ir):
     """Drawn out to twice its length and with a joint moved, it lies on the floor and not in it."""
     _, rope = laid(high=1.5)
     rope.lands("rope", on=[], ground=0.0)
-    a = roped(rope, tmp, ir, play=lambda s: s.play(P.Act(rope, {0: {}, (.5, 1.2): {"rope": {"stretch": 2.0}, "r5": {"shift": (.1, -.3)}}})) or s.wait(3))
+    a = roped(rope, tmp, ir, play=lambda s: (s.play(P.Act(rope, {0: {}, (.5, 1.2): {"rope": {"stretch": 2.0}, "r5": {"shift": (.1, -.3)}}})), s.wait(3)))
     assert .02 < a[..., 1].min() < .07 and np.abs(np.diff(a[-12:], axis=0)).max() < 1e-2 and np.allclose(np.hypot(*np.diff(a[-1], axis=0).T)[:4], .6, atol=1e-3)
 
 
@@ -467,7 +467,7 @@ def has_a_joint_of_its_own_spring(tmp, ir):
                       loose={"rope": P.Spring(1.2, .3, weight=0.0), **own})
         if lands:
             braid.lands("rope", on=[], ground=-50.0)
-        a = roped(braid, tmp, ir, joints=8, play=lambda s: s.play(braid.animate.shift((1.5, 0, 0)), run_time=.3) or s.wait(1.5))
+        a = roped(braid, tmp, ir, joints=8, play=lambda s: (s.play(braid.animate.shift((1.5, 0, 0)), run_time=.3), s.wait(1.5)))
         return a
     tip = P.Spring(7.0, .8, weight=0.0)
     a, b, c = bent(True, tip=tip), bent(False, tip=tip), bent(True)

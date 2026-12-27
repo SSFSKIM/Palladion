@@ -72,6 +72,9 @@ class _Number:
     def _elsewhere(self, start: Pose, poses) -> None:
         return None
 
+    def _on_its_way(self, act, state) -> frozenset:
+        return frozenset()
+
     def _spelled(self, moments: list) -> list:
         return moments
 
@@ -275,6 +278,10 @@ class Act(Animation):
     def _starts_here(self, state) -> None:
         """The script has come to where the act starts (`ScriptState`): what stands where every pose of it has it is no part of it,
         and another play may move that."""
+        if (left := self._rig._on_its_way(self, state)) != self._how.get("left", frozenset()):
+            self.__dict__["_how"] = {**self._how, "left": left}
+            self._work_out(self._start)
+            self._moves()
         if (when := self._how.get("when")) is None:
             return self._learns()
         others = [(x, w, over, at) for x, over, at, _ in state.acts_with(self) if isinstance(x, Act) and (w := x._how.get("when")) is not None]
@@ -333,6 +340,10 @@ class Act(Animation):
         since = max((m for m in self._poses if m < max(self._poses) and given - m >= .5 * (takes - m)), default=0.0)
         more = (takes - since) / (given - since) - 1.0
         return t + more * (X.maximum(t - since, 0.0) if isinstance(t, X.Expr) else max(t - since, 0.0))
+
+    def _told_at(self, share: float) -> float:
+        """The second of its ways at a share of its play, over 1 for what of them goes on after that (`_goes_on`)."""
+        return min(share * self.seconds, self._whole) if self.rate_func is linear else float(self._second(float(self.alpha(min(share, 1.0)))))
 
     def _take(self, stays) -> None:
         """The controls it moves: those that go anywhere in it, and of the ones that stand all the while these."""

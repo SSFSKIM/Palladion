@@ -72,10 +72,11 @@ Nothing in his script changes.
 12. **The place said of a foot holds, always.** The lift of a step is added to it, also between two places of one height, and a leg that is on the way to be as long as it is drawn in a stance doesn't push its foot into the ground. That no toe goes into the ground as the foot turns is said of the ground's part alone: a foot that is put somewhere by its own word is there.
 13. **What was drawn under a part stays under it** (`under`). A neck goes on behind the head it carries; when the head turns or sinks, the end that was hidden goes with the head, and doesn't stand up behind it. What goes by a value of its own has no one outline to end behind, and is carried as it is. So far of what has stances.
 14. **A figure in one stance has the bytes it had** before there were several.
+15. **Each drawing hangs by its own rest** (`Rig._built`, `Stages._join`). A coat's skirt hangs from the hips by threads; a drawing of another stance has threads of its own, made of where the joints and its hem are in that drawing, and lies on the legs as they are there. In its stance it moves as the coat of a figure would that was made in it and has no other drawing (to .0005 of a figure 3 high; .006 where the two drawings are mixed point by point), so a seated coat isn't spread by the rule of the standing one. On the way each takes the other's threads along by as much as it goes toward it; the two are laid on each other as they were drawn, without what the threads add. What a stance has turned over by more than 45 degrees from how the figure was made hangs not at all.
 
 ## Where it ends
 
-Two drawings show nothing that neither has: a coat's back can't be made up from its front, and a large turn of a body in depth needs a drawing every 45 degrees or a solid figure in a drawing's paint. Folds that come and go are drawn into the stances. What moves by weight, a hem that swings, is `c2/carriage`'s and `c2/lies`', and holds in every drawing alike.
+Two drawings show nothing that neither has: a coat's back can't be made up from its front, and a large turn of a body in depth needs a drawing every 45 degrees or a solid figure in a drawing's paint. Folds that come and go are drawn into the stances. What moves by weight, a hem that swings, is `c2/carriage`'s and `c2/lies`'; each drawing has it by its own rest (15).
 
 ## Kept replaceable
 

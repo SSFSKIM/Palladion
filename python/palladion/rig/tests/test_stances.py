@@ -50,6 +50,16 @@ def outline(frame: dict, h) -> np.ndarray:
     return np.array([float.fromhex(v) for v in frame[h[0].node.key if len(h) else h.node.key]["geometry"]["points"]]).reshape(-1, 2)
 
 
+def dense(p: np.ndarray) -> np.ndarray:
+    """An outline's places, and those between each and the next."""
+    return np.concatenate([np.linspace(u, v, 40) for u, v in zip(p, np.roll(p, -1, 0))])
+
+
+def far(p: np.ndarray, q: np.ndarray) -> float:
+    """How far at most places of `p` are from any of `q`."""
+    return max(np.linalg.norm(q - x, axis=1).min() for x in p[::3])
+
+
 def played(scene, g, tmp, pld, *joints) -> tuple[list[dict], dict[str, np.ndarray]]:
     dots = watched(scene, *(g[j] for j in joints))
     frames = values(scene, tmp, pld)
@@ -86,9 +96,52 @@ def test_both_drawings_are_one_shape_where_they_change_places(pld_ir, tmp_path) 
     one, two = (g._staged["coat"].part._ones[n] for n in ("stand", "sit"))
     change = next(i for i, f in enumerate(frames) if seen(f, g)["sit"] > 0)
     a, b = outline(frames[change], one), outline(frames[change], two)
-    far = lambda p, q: max(np.linalg.norm(q - x, axis=1).min() for x in p[::3])  # noqa: E731
-    dense = lambda p: np.concatenate([np.linspace(u, v, 40) for u, v in zip(p, np.roll(p, -1, 0))])  # noqa: E731
-    assert far(a, dense(b)) < .08 and far(b, dense(a)) < .08, "of a coat 2 high"
+    assert far(a, dense(b)) < .1 and far(b, dense(a)) < .1, "of a coat 2 high, whose skirt hangs"
+
+
+#: Coats that reach far below the hips, by how the two are drawn: each its own path, or both of the same points, which are mixed.
+LONG = {"apart": {"stand": [(-.35, .5), (.35, .5), (.25, 2.7), (-.25, 2.7)], "sit": [(-.85, .3), (.1, .25), (.3, 1.05), (-.15, 2.0), (-.65, 2.0)]},
+        "mixed": {"stand": [(-.35, .5), (.35, .5), (.25, 2.7), (-.25, 2.7)], "sit": [(-.85, .3), (.1, .25), (-.15, 2.0), (-.65, 2.0)]}}
+
+
+@pytest.mark.parametrize("drawn", LONG)
+def test_each_drawing_hangs_by_its_own_rest(pld_ir, tmp_path, drawn) -> None:  # noqa: F811
+    """What hangs of the coat of somebody who sits is what hangs of it on a figure that was made sitting and knows no other drawing, whatever its other drawing has there; and so with who stands.
+    A copy that sits while the figure stands has threads of its own."""
+    def alone(places: dict, corners) -> P.Rig:
+        g = P.Rig(joints={n: places[n] for n in STANDS}, chains=CHAINS, sides=("leg",), profile="right", alive=0)
+        return g.add(shape(corners), on="back", hangs=1)
+
+    def shape(corners) -> P.Polygon:
+        return P.Polygon(*((x, y, 0) for x, y in corners), color=P.WHITE, fill_opacity=1, stroke_width=0)
+
+    coats = LONG[drawn]
+    g = P.Rig(joints=STANDS, chains=CHAINS, sides=("leg",), profile="right", alive=0).drawn("sit", SEATED, made_for="left knee")  # which doesn't move
+    g.add(P.Drawings({n: shape(c) for n, c in coats.items()}), on="back", name="coat", hangs=1)
+    assert (g._staged["coat"].part.apart is None) == (drawn == "mixed")
+    sits = g.copy()
+    sits.set_pose(sits.pose("sit"))
+    ones = {None: alone(STANDS, coats["stand"]), "sit": alone(g._stances["sit"].rest, coats["sit"])}
+    s, says = P.Scene(fps=24), {"right hip": .9, "back": -.2}
+    s.add(g, sits, *ones.values())
+
+    def key(f: P.Rig, name: str) -> str:
+        it = f._staged.get("coat")
+        h = f._bending[-1] if it is None or it.part.apart is None else it.part._ones[name]
+        h = h[0] if len(h) else h
+        h.node.key = f"{name} of {id(f)}"
+        return h.node.key
+
+    keys = [(key(g, "stand"), key(ones[None], "stand")), (key(sits, "sit"), key(ones["sit"], "sit"))]
+    s.play(P.Act(g, {.3: says}), P.Act(sits, {.3: sits.pose("sit", says)}), P.Act(ones[None], {.3: says}), P.Act(ones["sit"], {.3: says}))
+    s.wait(1)
+    frames = values(s, tmp_path, pld_ir)
+    points = lambda f, k: np.array([float.fromhex(v) for v in f[k]["geometry"]["points"]]).reshape(-1, 2)  # noqa: E731
+    for of_two, of_one in keys:
+        for i, f in enumerate(frames):
+            p, q = points(f, of_two), points(f, of_one)
+            assert max(far(p, dense(q)), far(q, dense(p))) < .01, (of_two, i)
+        assert np.abs(points(frames[-1], of_one) - points(frames[0], of_one)).max() > .1, "and it does hang"
 
 
 def test_what_is_seen_changes_once_and_does_not_hover(pld_ir, tmp_path) -> None:  # noqa: F811

@@ -47,6 +47,11 @@ class Posable(Mobject):
     #: How an act goes through its poses unless it says otherwise (`pose.act`).
     _ACTS = {"overlap": .06, "push": 1.0}
 
+    def _on_its_way(self, act, state) -> frozenset:
+        """What an act before this one is still about as this one begins, which `_ways_through` is told as `left`: an act is over with its last pose, and what it set going may
+        come to rest after that."""
+        return frozenset()
+
     def _change(self) -> dict:
         """How long the changes between the drawings of its parts take in an act that doesn't say it of that part, by the part's name: 0 where one takes
         another's place."""
