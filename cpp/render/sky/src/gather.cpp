@@ -11,7 +11,9 @@
 #include "../../view3d/src/images_step.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/sky/sky.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/arrived.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_mirror_shaders.h"
 #include "sends.h"
@@ -118,8 +120,11 @@ void record(RecordContext& c, bool joins) {
   const auto pipelines = view3d::images_step::of_frame(c, !sends::view_of(c.frame).view3d.images.empty());
   const U pass = U(c.template_index);
   if (pass == 0) return id_step::record_addresses(c, pipelines[0]);
-  if (seen && pass == 1) return c.list.fill(c.pass, 0, kOwnBytes, 0);
-  if (seen && pass == 3) return c.list.copy(c.pass, 0, 0, kOwnBytes);
+  if (seen && pass != 2) {
+    if (pass == 1) c.list.fill(c.pass, 0, kOwnBytes, 0);
+    else c.list.copy(c.pass, 0, 0, kOwnBytes);
+    return;
+  }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   const sends::Reads of{c, *e};

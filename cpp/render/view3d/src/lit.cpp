@@ -492,6 +492,7 @@ void register_lit_kind(Registry& r) {
   first.defined_by = "", a.defined_by = others.defined_by = "light";
   a.name = "near", a.format = gpu::Format::R16Float;
   require(r.add_form({.id = kMirrorForm, .components = {first, others, a}, .rounding = "", .lies_as_inputs = true}, &error));
+  require(r.add_form({.id = kArrivedSeenForm, .components = {{.name = "pixels", .kind = gpu::SlotKind::Bytes, .record_bytes = kArrivedSeenBytes}}, .rounding = ""}, &error));
   NodeKind k;
   k.id = kLit;
   k.stage = view->stage, k.conversion = view->conversion;
