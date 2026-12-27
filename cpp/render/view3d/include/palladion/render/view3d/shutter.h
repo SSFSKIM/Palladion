@@ -56,6 +56,7 @@ inline constexpr const char* kShutter = "engine.shutter";
 inline constexpr std::uint32_t kCodedDraws = 30720;
 
 struct FrameData;
+struct CardPictures;
 
 /// What the node needs beside the frame's view (regions::Producers::shutter): the margin of its two views, the least that
 /// holds what comes into the frame, as far as the draws' boxes tell; and each draw's motion in them, in px of such a view.
@@ -65,6 +66,7 @@ struct ShutterData {
   /// `glows`: a glow starts from the first view (glow.h), so that one shows what the whole shutter brings into the frame.
   explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false, bool glows = false);
   const std::shared_ptr<const FrameData> view;
+  std::shared_ptr<const CardPictures> shared_bits;  // only where the views' motions widen shared planes' boxes
   std::uint32_t margin = 0;
   std::vector<DrawMotion> motions[2];
   /// Draws whose shader numbers differ between the views: one bit per draw for opaque and
