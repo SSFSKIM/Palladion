@@ -24,7 +24,7 @@ from palladion.mobject.handle import is_view
 from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, point
-from palladion.rig import holding, looks
+from palladion.rig import breath, feels, holding, looks
 from palladion.rig.holding import Hands
 from palladion.rig.pose import Pose, Way
 from palladion.rig.posed import Posable
@@ -36,7 +36,7 @@ from palladion.timeline.stepped import Stepped
 
 from . import arms, drives, grasp, lamps, made, record, skin, usual
 from . import turns as T
-from .figure import OVERLAP, STAYS_IN, WITHIN, Gazes, _rolled, breathes, calmed, darting, darts, not_wide, shifts, speaks, spoken, startled, sways, turned, went
+from .figure import OVERLAP, STAYS_IN, WITHIN, Gazes, _rolled, breathing, calmed, darting, darts, not_wide, shifts, speaks, spoken, startled, sways, turned, went
 from .figure import Figure as Plain
 from .words import HANDS, Follows, Goal, look_anew
 
@@ -132,8 +132,9 @@ class _Looking:
         looks_ = gazes.timed[1:]
         ends = [x for L in looks_ for x in (L.begins, L.ends)] + [x for b in blinks for x in (b - .075, b, b + .205)]
         self.times = np.unique([0.0, *(max(x, 1e-3) for x in ends)])
-        on = control != _LIDS and control[1][0] in ("stays", "stayed")  # a head that goes on coming round after its look, for as long as the act lasts
-        self.values = self(np.append(self.times, self.times[-1] + STAYS_IN) if on else self.times)
+        on = control != _LIDS and control[1][0] in ("stays", "stayed")  # a head that goes on coming round after its look, under whatever comes then
+        self.rests = float(self.times[-1]) + (STAYS_IN if on else 0.0)
+        self.values = self(np.append(self.times, self.rests) if on else self.times)
 
     def __call__(self, t):
         if self.control == _LIDS:
@@ -221,7 +222,7 @@ class Figure(Hands, Posable, SpaceHandle):
 
     _BY_WHO_HAS = (*Hands._BY_WHO_HAS, "gives")
     _ACTS = {"overlap": OVERLAP, "push": 0.0, "within": WITHIN, "blinks": ()}
-    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_drives", "_swings", "_lines", "_tracks", "_steps", "_looking")
+    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_drives", "_swings", "_lines", "_tracks", "_steps", "_looking", "_clock")
 
     def __init__(self, name: str, *, alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, levels: int | None = None, loose=None, key: str | None = None):
         F = self.plain = name if isinstance(name, Plain) else Plain(name)
@@ -262,6 +263,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self._lines = {}  # what spoken lines have of it, by whether it hears them, the track and the channel's name (`rig.speech`)
         self._looking: list = []  # the last acts of it that the script has come to, for what they are still about as the next begins
         self._tracks = {False: 0, True: 0}  # how many lines it says and hears
+        self._clock = None  # of its breath, once that is told to go faster or slower
         self._steps, self._walks = {}, []  # what its walks say of its body, by its name, and they (`walking.py`)
         self.loose = {n: how for n, (_, _, how) in F.swinging.items()} | self._springs(loose)
         self._swings = {(n, i, k): self._own(ValueTracker(0.0)) for n, how in self.loose.items() if how is not None for i in range(F.swinging[n][0]) for k in range(4)}
@@ -554,6 +556,8 @@ class Figure(Hands, Posable, SpaceHandle):
         self._elbows_home(plain, self._starts([]))
         says = plain[0.0]
         look, _ = says.pop(("gaze", "at"), None), says.pop(("gaze", "startled"), None)
+        if feels.says_any(says):
+            says = {**{c: 0.0 for c in said if c[0] == feels.FELT}, **feels.stood(says, self._controls.face_says)}
         keys = {0.0: Pose(says, self._controls)}
         has = {h for h in self._in_hands(said)} - {h for _, h, of in takes if of is None} | {h for _, h, of in takes if of is not None}
         self.plain.on_goals(keys, Pose({**self.plain.stands, **dict.fromkeys(said, 0.0)}, self._controls), lambda hand, t: hand in has)
@@ -596,6 +600,22 @@ class Figure(Hands, Posable, SpaceHandle):
 
         return Walk(self, *args, **how)
 
+    def _breath_goes(self, t):
+        """The seconds of its breath: those of the scene, until a pose has it breathe faster or slower."""
+        if self._clock is None or breath.RATE not in self._said:
+            return t
+        clock, rate = self._clock.node, self._said[breath.RATE].node
+        write(clock, "value", (0.0, 0.0))
+        clock._stepped = Stepped(lambda dt: [(clock, lambda s: (s.value[0] + dt * rate.read("value", 0), 0.0))])
+        return clock.read("value", 0)
+
+    def _value(self, control) -> ValueTracker:
+        it = self._itself
+        if control == breath.RATE and it._clock is None:
+            it._clock = it._own(ValueTracker(0.0))
+            it._clock.node._called = repr(it), "the seconds of its breath"
+        return super()._value(control)
+
     def _step(self, name) -> ValueTracker:
         it = self._itself
         if name not in it._steps:
@@ -611,7 +631,7 @@ class Figure(Hands, Posable, SpaceHandle):
 
     # -- an act of it ------------------------------------------------------------------------
     def _starts(self, poses) -> Pose:
-        controls = (c for p in poses for c in p if c not in (("gaze", "at"), ("gaze", "startled")) and not (isinstance(c[1], tuple) and c[1][0] in ("holds", "hits")))
+        controls = (c for p in poses for c in p if c not in (("gaze", "at"), ("gaze", "startled")) and c[0] != feels.FEELS and not (isinstance(c[1], tuple) and c[1][0] in ("holds", "hits", "once")))
         return self._pose_of(dict.fromkeys([*self.plain.stands, *controls, *self._all_said(), *self._of_hands(poses)]))
 
     def _elsewhere(self, start: Pose, poses) -> Pose | None:
@@ -645,6 +665,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 seen.append((float(t), says.pop(("gaze", "at"))))
         starts = [(float(t), much) for t, says in plain.items() if (much := says.pop(("gaze", "startled"), 0.0))]
         blinks = (*blinks, *(at + looks.STARTLED_LIDS for at, much in starts if much > .1))
+        felt = F.feels(plain, begins or {}, start, within=within, overlap=overlap, push=push)
         seen = [(t, (g, head, b and not any(0 <= t - at < .8 for at, _ in starts), body)) for t, (g, head, b, body) in seen]  # its lids have just been down
         stops, has = [t for t, _, _ in takes], self._in_hands(start, when)
         had = lambda hand, t: next((what if what is None else holding.holding(what.of) for at, h, what in reversed(takes) if h == hand and at <= t + 1e-6), has.get(hand))  # noqa: E731
@@ -661,7 +682,7 @@ class Figure(Hands, Posable, SpaceHandle):
         if takes or has:
             self._comes_over(plain, takes, start, through, late, off)
             steps = steps | self._clears(plain, takes, start, through, late, when)
-        ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps | {c: _Startled(starts, c) for c in startled(starts, 0.0)} | self._sinks(plain, takes, start, when, late)
+        ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps | {c: _Startled(starts, c) for c in startled(starts, 0.0)} | self._sinks(plain, takes, start, when, late) | felt
         if not seen and not blinks:
             return ways
         now_at = {w: v for w, v in start.items() if w[0] == "gaze" and isinstance(w[1], tuple) and v > .5}
@@ -2183,12 +2204,13 @@ class Figure(Hands, Posable, SpaceHandle):
         goes_along = {w[1] for _, w in told if isinstance(w, tuple) and w[0] == "along"}
         goals = {g: (0.0, 0.0, 0.0) if g not in goes_along and any(k[1] == "has" and k[0] not in self._controls.hands and v == 1.0 for k, v in self._by_own(g).items() if not isinstance(v, X.Expr)) else self._place(g, t, g in goes_along) for g in dict.fromkeys(_goals(told)) if not isinstance(g.at, str)}
         alive = self.alive.node.read("value", 0)
+        is_alive = _moves(self.alive) or fold(self.alive.node.base("value")[0]) != 0
+        breathing(told, (self._breath_goes(t), alive) if is_alive else None, F.seed)
         lines = [{n: v.node.read("value", 0) for (h, k, n), v in self._lines.items() if (h, k) == track} for track in dict.fromkeys((h, k) for h, k, _ in self._lines)]
-        if _moves(self.alive) or fold(self.alive.node.base("value")[0]) != 0:
-            b, w = ("face", ("number", "blink")), ("face", ("number", "breath"))
+        if is_alive:
+            b = ("face", ("number", "blink"))
             own = _unrest(F.seed)
-            told[b] = np.maximum(told.get(b, 0.0), own[0] * np.minimum(20 * alive, 1.0) * self.blinking.node.read("value", 0) * not_wide(told, self._controls) * math.prod(1 - n["lids"] for n in lines if "lids" in n))
-            told[w] = told.get(w, 0.0) + alive * breathes(t, F.seed)
+            told[b] = np.maximum(told.get(b, 0.0), own[0] * np.minimum(20 * alive, 1.0) * self.blinking.node.read("value", 0) * not_wide(told, self._controls) * (1.0 - told.get(feels.STARES, 0.0)) * math.prod(1 - n["lids"] for n in lines if "lids" in n))
             for c, v in shifts(t, F).items():
                 told[c] = told.get(c, 0.0) + alive * v
             size = float(np.linalg.norm(self._stands_at()[0][:, 0]))
@@ -2200,6 +2222,7 @@ class Figure(Hands, Posable, SpaceHandle):
         for line in lines:
             if line:
                 speaks(told, line, own, self._controls.shapes["mouth"])
+        feels.given(told, t, F.seed)
         told |= {("walk", n): v.node.read("value", 0) for n, v in self._steps.items()}
         # The program knows a goal by its number, so that one made for a scene serves wherever its goals are.
         told |= self._swung()

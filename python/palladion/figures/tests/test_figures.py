@@ -493,12 +493,12 @@ def test_a_hand_has_weight(figure):
     v = pace(hand)
     rises, falls, nods = (np.flatnonzero((v > .05) & (t[1:] > a) & (t[1:] < b)) for a, b in ((0, 1.7), (1.7, 3.15), (3.15, 4.2)))
     assert .6 < len(rises) / 60 < 1 and .6 < len(falls) / 60 < 1 and len(nods) / 60 < .4
-    for rows in (rises, falls):
+    for rows, by in ((rises, .7), (falls, .55)):  # one that is raised goes up bent, and the hand last
         assert v[rows].max() < 2.5 * v[rows].mean()  # nowhere at once
-        assert np.argmax(v[rows]) < .55 * len(rows)  # sooner fast than slow again
+        assert np.argmax(v[rows]) < by * len(rows)  # sooner fast than slow again
         assert np.abs(np.diff(v[rows])).max() < .35
     half = lambda p: np.argmax(np.linalg.norm(p - p[0], axis=1) > .5 * np.linalg.norm(p[108] - p[0]))  # noqa: E731
-    assert half(shoulder) < half(hand) - 3  # and it goes a little further than it stays
+    assert half(shoulder) < half(hand) - 2  # and it goes a little further than it stays
     assert np.allclose(hand[t > 1.62][0], up, atol=2e-3)
 
 

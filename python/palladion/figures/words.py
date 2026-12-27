@@ -9,6 +9,7 @@ from __future__ import annotations
 import warnings
 from typing import Callable, Mapping
 
+from palladion.rig import breath, feels
 from palladion.rig.face import EXPRESSIONS
 from palladion.rig.grips import CURLS, GRIPS
 from palladion.rig.grips import HANDS as DRAWN
@@ -228,10 +229,10 @@ class SolidControls(Controls):
 
     def names(self):
         n = self.numbers["face"]
-        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *self.more, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, "startled", *(k for k in n if " " not in k), *SIDED, "look"]
+        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *self.more, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, "startled", *_FEELS, *(k for k in n if " " not in k), *SIDED, "look"]
 
     def named(self, name):
-        if name in ("face", "gaze", "startled"):
+        if name in ("face", "gaze", "startled", breath.BREATH, *_FEELS):
             return (*self.parts["face"], "face") if name == "face" else (name,)
         if name in self.pairs or name in self.drawings:
             return self.pairs.get(name, (name,))
@@ -271,6 +272,8 @@ class SolidControls(Controls):
             if name == "blink" and isinstance(v, bool):
                 if "gaze" not in says:
                     raise ValueError(f"blink: {v} says whether it blinks as it looks elsewhere, and this pose has no \"gaze\"; an act's `blinks=(...)` places blinks")
+            elif name == breath.BREATH and isinstance(v, (str, Mapping)):  # how it breathes, as a drawn figure is told; a number is how full its chest is
+                out |= breath.told(v, number)
             elif name == "face":
                 face |= _told(v)
             elif name in known:
@@ -285,6 +288,10 @@ class SolidControls(Controls):
                 out["gaze", "at"] = self._gaze(v if says.get("blink") is not False else {**(v if isinstance(v, Mapping) else {"at": v}), "blink": False})
             elif name == "startled":  # no state but something that happens, at the pose's moment (`looks.startled`)
                 out["gaze", "startled"] = number(name, v)
+            elif name in _FEELS:  # and how one comes to a feeling (`rig.feels`)
+                if name == "hides" and "feels" not in says:
+                    raise ValueError("hides: how much of what it feels it keeps to itself is said with that, {'feels': 'sad', 'hides': .7}")
+                out |= feels.told(name, v, self.whole["face"], number)
             elif name in self.limbs or name == "hands":
                 for h in self.pairs.get(name, (name,)):
                     out |= self._limb(h, v, number)
@@ -301,6 +308,10 @@ class SolidControls(Controls):
             else:
                 self._none(name)
         return super().told(face, number, figure) | out if face else out
+
+    def face_says(self, says: Mapping) -> dict:
+        """The controls of an expression or of features' shapes, with no word of what this figure can't show."""
+        return super().told(says, _number, None)
 
     @staticmethod
     def _parts(name, v, among):
@@ -468,6 +479,8 @@ class SolidControls(Controls):
 
     def value_at_rest(self, control):
         name, what = control
+        if name == breath.BREATH:
+            return breath.REST.get(what, 0.0)
         if isinstance(what, tuple) and what[0] in ("drawing", "number"):
             return super().value_at_rest(control)
         return 1.0 if isinstance(what, tuple) and what[0] == "scale" else 0.0
@@ -527,4 +540,5 @@ def face_of(values: Mapping, controls: SolidControls) -> dict:
 
 
 _FACE = set(FACE)
+_FEELS = (feels.FEELS, "hides", "swallows", "trembles")
 __all__ = ["BROWS", "EYES", "FACE", "Goal", "HANDS", "MOUTHS", "SolidControls", "face_of", "look_anew"]

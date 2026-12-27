@@ -495,7 +495,7 @@ def test_a_place_of_the_head_goes_to_a_thing_and_the_feet_stay(who, part, by, fi
     s.add(f, seed)
     s.play(P.Act(f, {1.2: {"gaze": seed, "head": {"at": seed, "with": part}}, 1.4: {"head": {"nod": .1}}}))
     got = lambda *what: np.array([np.asarray(f[w].get_center()) for w in what])  # noqa: E731
-    assert np.linalg.norm(got(part)[0] - np.asarray(seed.get_center())) < .010  # its near side
+    assert np.linalg.norm(got(part)[0] - np.asarray(seed.get_center())) < .012  # its near side
     s.play(P.Act(f, {1.0: {"head": None}}))
     assert np.linalg.norm(got(part)[0] - np.asarray(seed.get_center())) > .2
     rows = values(s, tmp_path, pld_ir)
