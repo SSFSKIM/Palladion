@@ -51,6 +51,9 @@ struct Tile {
   U bits[2], first, pad;
 };
 
+// Behind the places, in whole ones: the product's size is a number of them.
+A tiles_bytes(const CardPictures& p) { return (A(std::max(p.sheet_tiles, 1u)) * sizeof(Tile) + sizeof(LightPlace) - 1) / sizeof(LightPlace) * sizeof(LightPlace); }
+
 const CardPictures& pictures_of(const void* frame) {
   const auto* view = regions::FrameContext::from(frame).producers.view.get();
   if (!view || !view->sheets()) throw std::invalid_argument("sheet_light: no card of the frame stands in light");
@@ -96,7 +99,7 @@ A room_of(const SizeContext& c, const CardPictures& p) { return (std::max<A>(c.l
 std::vector<std::vector<A>> outputs(const SizeContext& c) {
   const CardPictures& p = pictures_of(c.frame);
   if (!of_pixels(*c.nodes[0])) return {{sizeof(LightPlacesHead) + A(cells_of(p)) * sizeof(LightPlace)}};
-  return {{sizeof(LightPlacesHead) + room_of(c, p) * sizeof(LightPlace) + A(std::max(p.sheet_tiles, 1u)) * sizeof(Tile)}};
+  return {{sizeof(LightPlacesHead) + room_of(c, p) * sizeof(LightPlace) + tiles_bytes(p)}};
 }
 Sizes sizes(const SizeContext& c) {
   Sizes s;
@@ -265,7 +268,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 std::vector<std::vector<A>> outputs(const SizeContext& c) {
   const CardPictures& p = pictures_of(c.frame);
   if (!of_pixels(*c.nodes[0])) return {{sizeof(LightPlacesHead) + A(cells_of(p)) * sizeof(LightPlace)}};
-  return {{sizeof(LightPlacesHead) + room_of(c, p) * sizeof(LightPlace) + A(std::max(p.sheet_tiles, 1u)) * sizeof(Tile)}};
+  return {{sizeof(LightPlacesHead) + room_of(c, p) * sizeof(LightPlace) + tiles_bytes(p)}};
 }
 Sizes sizes(const SizeContext& c) {
   Sizes s;
