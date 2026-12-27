@@ -74,7 +74,9 @@ def tree(world, tmp_path):  # noqa: F811
         root = checkout
         gh = tmp_path / "gh.log"
         dir = str(tmp_path / "run")
-        env_ = {**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(tmp_path / "gh.log")}
+        env_ = {**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(tmp_path / "gh.log"),
+                # a resumed run's first contact ends the earlier attempt there: on a busy machine more than world's few seconds
+                "PALLADION_GATE_RECONNECT_S": "120"}
 
         def git(self, *args):
             return subprocess.run(["git", *args], cwd=checkout, env=self.env_, check=True, capture_output=True, text=True).stdout.strip()
@@ -229,6 +231,25 @@ def test_the_posted_status_says_how_many_are_taken_over_and_from_where(tree):
     assert all(f"/statuses/{head}" in x and "state=success" in x for x in posts.values()), posts
     assert f"6 job(s) passed on main, 4 taken over from {tree.first[:10]}" in posts["premerge (g)"]
     assert f"3 job(s) passed on cpu, 1 taken over from {tree.first[:10]}" in posts["premerge (m)"]
+
+
+def test_what_a_mend_costs_is_said_with_the_minutes_of_the_newest_runs(tree):
+    def mend(*paths):
+        return subprocess.run([str(tree.root / "tools/gate"), "mend", *paths], cwd=tree.root, env=tree.env_, capture_output=True,
+                              text=True, check=True).stdout
+
+    assert "unit (g,m): and unit, which never passed in a run here" in mend("py/x/tests/test_a.py")  # the first run lies elsewhere
+    r, _, _ = tree.run("premerge", "--post")
+    assert r.returncode == 0, r.stdout + r.stderr
+    runs = next((tree.root.parent / "driver").rglob("posted")).parent
+    for host, job, minutes in [("g", "unit", 30), ("m", "unit", 4), ("g", "draw", 2), ("m", "feed", 7), ("g", "compare", 1), ("g", "say", 1)]:
+        p = runs / host / job / "status.json"
+        p.write_text(json.dumps({**json.loads(p.read_text()), "run_s": 60 * minutes}))
+    assert "    draw (g), unit (g,m): g 32 min, m 4 min\n" in mend("py/x/tests/test_a.py", "draw.py")
+    assert "    feed (m), compare (g), say (g): m 7 min, g 2 min\n" in mend("feed.py")
+    said = mend()
+    assert "any other document\n    none\n" in said
+    assert "    every job: g 34 min, m 11 min\n    the newest whole gates took " in said
 
 
 def test_a_malformed_line_is_refused(tmp_path):

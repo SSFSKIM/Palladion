@@ -144,14 +144,18 @@ struct TodayRoots {
   /// Of its sums, the first so many: a part of the picture, which nobody is shown (cpp/render/source/sums.h). ~0: all of them.
   std::uint32_t sums = ~0u;
   std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas)> traced{};
-  /// The pictures of the views that the overlay shows (scene::ViewUse), in the order that its paints count them: each a graph
+  /// The pictures of the views that the frame shows (scene::ViewUse), those of the overlay in the order that its paints count them: each a graph
   /// of its own frame, whose contexts follow one another from 1 on.
   struct View {
     const Graph* graph = nullptr;
     std::uint32_t contexts = 1;
     std::array<std::uint32_t, 2> extent{};  // Node::extent
+    bool on_surfaces = false;               // the overlay shows it not; such come last
   };
   std::vector<View> views{};
+  /// Adds the maps of those that surfaces show (FrameDescription::maps), given all of the views' pictures: every reader of the
+  /// frame's surfaces reads them after the surfaces that are made for the frame.
+  std::function<std::vector<NodeRef>(GraphBuilder&, std::span<const NodeRef> views)> maps{};
 };
 using GraftedView = TodayRoots::View;
 /// Whether a draw of the step is painted by a view.
@@ -257,6 +261,7 @@ struct WorldInputs {
   std::optional<Params> drawn;  // of the engine.layers2d that draws those that change; and what they read
   std::vector<Params> drawn_layers;
   std::vector<ShaderPaint> drawn_paints;
+  bool drawn_views = false;     // whether any of them shows a view
   struct Plane {
     Params params;  // of its engine.planes2d, and of the lens's
     bool blurred = false;
@@ -265,6 +270,14 @@ struct WorldInputs {
   std::optional<Params> cards;
 };
 
+/// An engine.soft2d, and how many of those before it in their list it reads, from the first on.
+struct BlurredNode {
+  Params params;
+  std::uint32_t reads = 0;
+};
+/// Those nodes in a graph, which has each once however often this is asked.
+std::vector<Input> blurred_nodes(GraphBuilder& b, std::span<const BlurredNode> soft);
+
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
 /// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view reads, or the two of
@@ -272,9 +285,11 @@ struct WorldInputs {
 /// them, which comes after. `world`: of a description with layers in the world, on planes or not, which is refused without; its frame has nothing
 /// else in 3D, and one overlay for the whole shutter. Such a frame has no engine.composite: engine.world2d takes the background's
 /// place, and engine.over2d the composite's, where the overlay draws anything. Without `passes` every shader runs once,
-/// which changes no hash. `finish`: for a description that has one or may pass white.
+/// which changes no hash. `soft`: the engine.soft2d nodes that draw the frame's blurred pictures, which every overlay step
+/// then reads (coverage2d/drawn_soft.h); they are in no hash either. `finish`: for a description that has one or may pass white.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
-                        std::span<const Params> drawn = {}, const PassesOf& passes = {}, const WorldInputs* world = nullptr, const FinishBy& finish = {});
+                        std::span<const Params> drawn = {}, const PassesOf& passes = {}, const WorldInputs* world = nullptr, const FinishBy& finish = {},
+                        std::span<const BlurredNode> soft = {});
 
 }  // namespace palladion::graph

@@ -5,9 +5,12 @@
 # and a test's time moves with its neighbours and its runner: one of the runs below was 1.8 times as slow as another.
 # So each figure is the median of what the hosted runs 52046514816, 52064284611 (the 52nd) and 52065006555 (main at the
 # 51st) had of it. To renew them take each lane's `gate-linux-unit*` artifact, whose log.txt has every test's time.
-# A test with threads of its own weighs the places it fills, not its seconds. pld_reference_scene_test draws with eight
-# threads: about 4,000 processor seconds under `sanitize`, where it took 1,520 to 1,560 s with much of a runner to itself.
-# Weighed as nothing it started last, beside pld_exact_frame_python (two threads), and a slow runner cut both off at an hour.
+# A test with threads of its own weighs the places it fills, not its seconds: twice its processor seconds under `release`,
+# where eight places share four processors, and as many under `sanitize`. The slices of pld_reference_scene_test draw with
+# eight threads each and pld_exact_frame_python with two; theirs were measured alone (the 53rd). ci/areas.toml [never] keeps
+# both out of the sanitizer's build until the 54th.
+# So does one that runs beside nothing (cmake/Palladion.cmake pld_test_memory): pld_view3d_foldgroup_trace_test takes a runner
+# for some 25 s of `release` and 47 of `sanitize`.
 # The GPU programs' are from an L4 instead (the 51st's gpu-smoke), one at a time: a landing halves them over two
 # cards (ci/hosts.toml `shares`), and no hosted runner has a GPU.
 default = 2
@@ -32,15 +35,26 @@ pld_render_shadows_gpu_test = 26
 pld_loop_output_gpu_test = 15
 pld_view3d_lit_gpu_test = 15
 pld_daemon_jobs_gpu_test = 10
-pld_reference_scene_test = 2400
+pld_reference_scene_test_shard_5 = 2902
+pld_reference_scene_test_shard_6 = 2816
+pld_reference_scene_test_shard_0 = 2662
+pld_reference_scene_test_shard_8 = 2314
+pld_exact_frame_python = 2300
+pld_reference_scene_test_shard_11 = 1644
+pld_reference_scene_test_shard_7 = 1534
+pld_reference_scene_test_shard_9 = 1482
+pld_reference_scene_test_shard_10 = 1474
+pld_reference_scene_test_shard_2 = 1456
+pld_reference_scene_test_shard_1 = 1094
 pld_scene_corpus_test = 758
-pld_exact_frame_python = 660
+pld_reference_scene_test_shard_4 = 562
 pld_loop_model_test_shard_8 = 465
 pld_loop_model_test_shard_12 = 447
 pld_loop_model_test_shard_4 = 408
 "pld_reference_paint_Agree.LitPaintsOnNets" = 400
 pld_loop_model_test_shard_5 = 396
 pld_loop_model_test_shard_6 = 382
+pld_reference_scene_test_shard_3 = 374
 pld_scene_sparse_test_shard_1 = 372
 pld_scene_sparse_test_shard_0 = 360
 pld_shader_toolchain_test = 354
@@ -60,6 +74,7 @@ pld_coverage2d_cpu_test = 237
 "pld_reference_paint_Blur.AnyPicture" = 220
 "pld_reference_paint_Agree.TornOnNets" = 213
 pld_overlay2d_test = 204
+pld_view3d_foldgroup_trace_test = 200
 "pld_reference_paint_World.Lit" = 199
 pld_loop_model_test_shard_9 = 196
 "pld_reference_paint_Agree.GrainOnNets" = 194
@@ -161,7 +176,6 @@ pld_eval_range_test = 9
 pld_loop_sinks_test = 9
 pld_reference_fixtures = 9
 "pld_reference_paint_Agree.TornStreaks" = 9
-pld_view3d_foldgroup_trace_test = 9
 pld_daemon_jobs_test = 8
 pld_graph_dispatch_timing_test = 8
 pld_loop_model_coverage_shard_13 = 8
@@ -191,8 +205,6 @@ pld_view3d_raster_test = 3
 pld_view3d_shutter_test = 3
 
 [ctest.sanitize]
-pld_reference_scene_test = 4000
-pld_exact_frame_python = 1100
 pld_scene_sparse_test_shard_0 = 810
 pld_gpu_lifecycle_test = 807
 pld_eval_scene_test = 764
@@ -211,6 +223,7 @@ pld_reference_paint_packages = 219
 "pld_reference_paint_Agree.BlurredEdges" = 215
 pld_eval_test = 208
 "pld_reference_paint_Agree.Edges" = 192
+pld_view3d_foldgroup_trace_test = 190
 "pld_reference_paint_Agree.GrainOnNets" = 178
 pld_coverage2d_test = 151
 pld_curve_test = 150
@@ -267,7 +280,6 @@ pld_ir_python = 43
 "pld_reference_paint_Agree.Gradients" = 40
 "pld_reference_paint_Slant.SoftEdges" = 38
 pld_eval_range_test = 34
-pld_view3d_foldgroup_trace_test = 34
 pld_fuzz_package = 33
 pld_graph_key_test = 32
 "pld_reference_paint_Agree.Tilted" = 31

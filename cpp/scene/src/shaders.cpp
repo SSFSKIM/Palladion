@@ -97,7 +97,7 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
           } else if (text(t->field()) == name) {
             const bool footage = !t->image() && e.nodes[t->node()].footage;
             if (footage) p.footage.push_back({std::uint32_t(c.textures.size()), t->node()});
-            c.textures.push_back({t->image() ? hash_of(t->image()) : Hash{}, nullptr, nullptr});
+            c.textures.push_back({t->image() ? hash_of(t->image()) : Hash{}, nullptr, nullptr, nullptr, nullptr, !f->color() || c.point == S::ShaderPoint::Paint});  // a paint works on colours as they are encoded
             p.made.push_back(t->image() || footage ? -1 : std::int32_t(place(t->node())));
           }
       } else {
@@ -176,6 +176,7 @@ std::uint32_t encoded(const ShaderPrep::Value& v, double given, bool& finite) {
 struct Calls {
   const ShaderPlan& plan;
   const PropertyAt& value;
+  const ViewAt& view;
   const Stated stated = {};
   Shading* shading = nullptr;
   std::vector<std::shared_ptr<const ShaderCall>> made = std::vector<std::shared_ptr<const ShaderCall>>(plan.shaders.size());
@@ -199,6 +200,11 @@ struct Calls {
       if (p.made[t] >= 0) c->textures[t].made = (*this)(std::uint32_t(p.made[t])), finite = finite && c->textures[t].made->finite;
     for (const ShaderPrep::Grid& g : p.grids) finite = grid(*c, g) && finite;
     for (const auto& [t, node] : p.footage) {
+      if (plan.nodes[node].footage->view) {
+        if (view) c->textures[t].view = view(node);
+        c->textures[t].image = c->textures[t].view ? c->textures[t].view->frame->digest : eval::view_name(node, value(node, S::PropertyId::SampleTime, 0));
+        continue;
+      }
       const ir::FootageClip& clip = plan.nodes[node].footage->clip;
       c->textures[t].image = clip.picture(clip.frame_at(value(node, S::PropertyId::SampleTime, 0)));
     }
@@ -268,9 +274,9 @@ struct Calls {
 
 }  // namespace
 
-std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite) {
+std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite, const ViewAt& view) {
   std::vector<std::shared_ptr<const ShaderCall>> out;
-  Calls call{plan, value};
+  Calls call{plan, value, view};
   for (const std::uint32_t k : plan.effects)
     if (value(plan.shaders[k].node, S::PropertyId::Visible, 0) != 0) out.push_back(call(k)), finite = finite && out.back()->finite;
   return out;
@@ -294,13 +300,13 @@ void Shading::take(std::size_t moment, const PropertyAt& value) {
     }
 }
 
-std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const Stated& stated, Shading* shading) {
-  return Calls{plan, value, stated, shading}(std::uint32_t(plan.place(node)));
+std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const ViewAt& view, const Stated& stated, Shading* shading) {
+  return Calls{plan, value, view, stated, shading}(std::uint32_t(plan.place(node)));
 }
 
 void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
-                       std::vector<FrameTexture>& out) {
-  Calls call{plan, value};
+                       std::vector<FrameTexture>& out, const ViewAt& view) {
+  Calls call{plan, value, view};
   const std::vector<KernelField>& reads = plan.surfaces.at(node);
   for (std::size_t k = 0; k < reads.size(); ++k) {
     const eval::KernelInfo::Field& f = kernel.fields[k];

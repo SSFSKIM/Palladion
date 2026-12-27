@@ -24,6 +24,7 @@ from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.paint.gradients import Paint
+from palladion.paint.videos import VideoPaint
 from palladion.theme.colors import Color, LiveColor, color
 
 from . import source
@@ -188,6 +189,8 @@ class _Shader(Mobject):
                 reads[name], textures[name] = value, value.column
             elif isinstance(value, ShaderTexture):
                 reads[name], textures[name] = value, value.node
+            elif isinstance(value, VideoPaint):
+                textures[name] = value.shown() if value.playing.file.plate is None else value.pixels
             elif isinstance(value, os.PathLike) or isinstance(value, str) and Path(value).suffix.lower() in source.PICTURES:
                 textures[name] = source.pixels(source.found(value, what, site), what)
             elif isinstance(value, np.ndarray) and (value.ndim == 3 or value.ndim == 2 and _reads_texture(made, type_name, name)):
@@ -512,7 +515,7 @@ class ShaderMaterial(_Shader):
             raise ValueError(f"{cls}(lamps=...): up to four lamps, each once")
         super().__init__(file, type_name, values, fields, key=key, material=True, lamps=lamps)
         # Whether it reads the surface's own `color=` (MaterialPoint.base), which then stays the surface's to say.
-        self.__dict__.setdefault("_own", _reads_base([text for _, text in self.node.source], type_name))
+        self.__dict__.setdefault("_own", reads_of_its_point(self, "base"))
 
     @property
     def _bounces(self) -> list[tuple]:
@@ -699,12 +702,12 @@ class ShaderPaint(_Shader, Paint):
         return None
 
 
-def _reads_base(texts, type_name: str) -> bool:
-    """Whether the material `type_name` of these Slang files reads its point's `base`, by itself or by a function that they hold."""
-    for text in texts:
-        text = _said_by(text, type_name, "ISurfaceMaterial|IPaintedSurface")
+def reads_of_its_point(material, name: str) -> bool:
+    """Whether a material reads `name`, a pattern, of its point (`MaterialPoint`), by itself or by a function that its files hold."""
+    for _, text in material.node.source:
+        text = _said_by(text, material.node.type_of, "ISurfaceMaterial|IPaintedSurface")
         points = set(re.findall(r"\bMaterialPoint\s+(\w+)", text))
-        if points and re.search(rf"\b(?:{'|'.join(points)})\s*\.\s*base\b", text):
+        if points and re.search(rf"\b(?:{'|'.join(points)})\s*\.\s*(?:{name})\b", text):
             return True
     return False
 

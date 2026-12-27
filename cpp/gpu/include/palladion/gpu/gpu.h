@@ -168,12 +168,18 @@ struct DeviceOptions {
     bool poison = false;
     uint32_t poisonPattern = 0xDEADBEEFu;
     // Fill the lives: each scratch slot and frame-local texture that is not carried is filled on the GPU before its first
-    // use, and one not kept after its last too, by the pattern (a texture is cleared to it as poison clears a target). A
+    // use, and one not kept after its last too, by the pattern (a texture is cleared to it as poison clears a target); a
+    // product's component before its first producer's first use; and a target Write that discards clears to the pattern. Not
+    // filled: under guard a slot whose size is no multiple of 4, and what only the second half of a continued render pass uses. A
     // kernel that reaches a slot by address from a pass that doesn't declare it finds the pattern there instead of what the
     // slot held, so a picture that keeps its bytes under two patterns has no such access that matters: another slot may take
     // the memory between a slot's last use and the next slot's first. For tests, and slow: the fills stand between two full
     // barriers. Vulkan alone; elsewhere it does nothing. PALLADION_GPU_FILL_LIVES=<pattern> in the environment asks for it too.
     std::optional<uint32_t> fillLives;
+    // With fillLives (and then PALLADION_GPU_SHARE_MEMORY is left aside), the pattern of each slot by its name: its graph's label, which has its node or its product's in it, or
+    // "slot <index>" where it has none. Asked on the threads that record, as a slot is filled: fills.h finds by it the slot
+    // whose contents show though nobody wrote them.
+    std::function<uint32_t(const std::string& slot)> fillOf;
     // Guard: a shader's access past the end of what it was given is an error, with the address and the shader's place,
     // and the access is not made. The layer reads its reports once the work has run, so the error counts against every
     // submission in flight then: keep one in flight to find whose it was. Each byte slot, stream region, resident range
@@ -192,13 +198,11 @@ struct DeviceOptions {
     //  - an exportable surface's plane past its end, where its memory has no gap.
     bool guard = false;
     // Whether slots of one graph share memory where one's passes are over before the other's begin ("Slots that share
-    // memory"). Off, each lies in bytes of its own; the pictures are the same. It is off unless asked for: with it on, an L4
-    // hung (Xid 109) in pld_render_shadows_gpu_test, ShadowsGpu.TheSameBytesWhateverCameBefore, which runs clean with it off,
-    // and with it on where each slot is filled before its first use (fillLives). It stays off until the cause is found.
-    // PALLADION_GPU_SHARE_MEMORY=0 or 1 in the environment sets it. Never under poison or guard: Device::options says what the
-    // device took. In the queue's memory (queueMemory) every slot has bytes of its own whatever this says: with both, frames
-    // came out wrong on NVIDIA, now and then or always, for a reason not found yet.
-    bool shareMemory = false;
+    // memory"). Off, each lies in bytes of its own: the control in tests and timings, for the pictures are the same. Never
+    // under poison or guard: Device::options says what the device took. PALLADION_GPU_SHARE_MEMORY=0 or 1 in the
+    // environment sets it. In the queue's memory (queueMemory) every slot has bytes of its own whatever this says: with
+    // both, frames came out wrong on NVIDIA, now and then or always, for a reason not found yet.
+    bool shareMemory = true;
     // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). It takes less memory
     // and waits more: every frame's work there for the frame before it. None given: off, or on under
     // PALLADION_GPU_QUEUE_MEMORY=1 (to measure it). Never under poison or guard, whose memory is each slot's own.
@@ -1199,8 +1203,8 @@ struct SurfaceAnswer {
 //  - What it holds as it begins is undefined, as any slot's is (rule 3). DeviceOptions::fillLives shows a kernel that
 //    counts on more, or that reaches a slot from a pass that does not declare it. Nothing else of a slot changes: it has its
 //    own index, place and textures, and a bump pool's header is told from every other by its slot.
-//  - DeviceOptions::shareMemory asks for it, and says why it is off otherwise. Under poison and guard every slot has
-//    bytes of its own. Recording::sharedSlots counts those that share.
+//  - DeviceOptions::shareMemory turns it off. Under poison and guard every slot has bytes of its own.
+//    Recording::sharedSlots counts those that share.
 // A graph that needs more than the frame holds, where its slots place, is a growth (Frame::grow(graph)).
 //
 // Growths cannot wait on each other for ever. A growth larger than its budget could ever hold fails by name at once. A
@@ -1870,7 +1874,7 @@ public:
     // Refused on a device made with a mutation on an Apple GPU unless declared MutationSafe.
     virtual PassEncoder* native(uint32_t pass, NativeSafety = NativeSafety::Undeclared) = 0;
     // A Copy pass: `size` bytes from its Read use at srcOffset to its Write use at dstOffset (texture copies: the whole
-    // level `level`, rows of `bytesPerRow`).
+    // level `level`, rows of `bytesPerRow`; a texture whose other levels are to stay is a ReadWrite).
     virtual bool copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint64_t size, uint32_t level = 0,
                       uint32_t bytesPerRow = 0) = 0;
     // A Fill pass: `size` bytes (a multiple of 4) at `offset` (a multiple of 4) of its use, with a 32-bit value.
