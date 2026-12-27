@@ -1,4 +1,5 @@
-"""In-betweens by the open video model, held to the paintings at their moments: ltx.py wipe|girl fps [keys] [seed=] [slow=] -> out/<shot>_ltx<..>/"""
+"""In-betweens by the open video model (LTX-2.3), held to the paintings at their moments, every gap with time of its own: ltx.py wipe|girl [60] [keys] [gap=16] [seed=1]
+-> guide/<shot>[_keys]_gap16/<a>__<b>/%02d.png, frame 0 the one painting and the last the other. A gap that comes twice is made once; one that is gone back over is the same one backwards."""
 import sys, os, time, torch, numpy as np
 from shots import *
 from PIL import Image
@@ -7,43 +8,33 @@ from ltx_pipelines import DistilledPipeline
 from ltx_pipelines.utils.model_paths import ModelPaths
 from ltx_pipelines.utils.types import ImageConditioningInput, OffloadMode
 from ltx_core.quantization.fp8_cast import build_policy
-shot, fps, *more = sys.argv[1:]; fps = int(fps); only = "keys" in more; opt = dict(a.split("=") for a in more if "=" in a)
-seed, slow = int(opt.get("seed", 1)), float(opt.get("slow", 1))
-box = dict(wipe=(0, 1024), girl=(640, 1536))[shot]; W, H = box[1] - box[0], 896
-b = beats(shot, not only); end = SHOTS[shot][1]; gap = int(opt.get("gap", 0)); n = int(np.ceil((end * fps - 1) / 8)) * 8 + 1
-if gap:  # in the clip's own time
-    at_ = [0]
-    for (_, p), (_, q) in zip(b, b[1:]): at_.append(at_[-1] + (gap if p != q else 8))
-    n = at_[-1] + 1; clip = [(f, k) for f, (_, k) in zip(at_, b)]
-name = f"{shot}_ltx{fps}{'_keys' if only else ''}{'_s%d' % seed if seed != 1 else ''}{'_slow%g' % slow if slow != 1 else ''}{'_gap%d' % gap if gap else ''}"; out = f"{ROOT}/out/{name}"; os.makedirs(out, exist_ok=True); os.makedirs(f"{ROOT}/pad", exist_ok=True)
-ims = []; used = set()
-for t, k in (clip if gap else b):
-    f = t if gap else min(int(round(t * fps)), n - 1); p = f"{ROOT}/pad/{shot}_{k}.png"
-    if f in used: continue
-    used.add(f)
-    if not os.path.exists(p):
-        a = np.asarray(Image.open(f"{ROOT}/comp/{k}.png").convert("RGB"))[:, box[0]:box[1]]; Image.fromarray(np.pad(a, ((16, 16), (0, 0), (0, 0)), mode="reflect")).save(p)
-    ims.append(ImageConditioningInput.replace(p, frame_idx=0, strength=1.0) if f == 0 else ImageConditioningInput.guide(p, frame_idx=f, strength=float(opt.get("strength", 1))))
+shot, *more = sys.argv[1:]; only = "keys" in more; opt = dict(a.split("=") for a in more if "=" in a); seed, step = int(opt.get("seed", 1)), int(opt.get("gap", 16)); most = int(opt.get("most", 8))
+box = dict(wipe=(0, 1024), girl=(640, 1536))[shot]; W, H = box[1] - box[0], 896; name = f"{shot}{'_keys' if only else ''}_gap{step}{'_s%d' % seed if seed != 1 else ''}{opt.get('tag', '')}"; out = f"{ROOT}/guide/{name}"; os.makedirs(f"{ROOT}/pad", exist_ok=True)
+k = [n for _, n in keys(shot, not only)[0]]
+if shot == "wipe": k = k[:7] + k[13:] if not only else [n for i, n in enumerate(k) if n not in k[:i]]  # the strokes there and back are the same gaps
+k = k[:int(opt.get("first", len(k) - 1)) + 1]; pairs = list(zip(k, k[1:])); print(name, pairs, flush=True)
 SAY = dict(wipe="A hand-painted animated feature film, gouache on paper, static locked-off camera. In a dark smithy lit orange by a glowing iron bar on the anvil, a big bearded blacksmith in a leather apron holds a grey rag and "
-                "slowly wipes his sooty forearm with it, stroke after stroke from the elbow down to the wrist, then lowers the rag, bends his arm to his chest, and turns his head to look toward the door, reaching out his hand. Smooth continuous motion, "
-                "every brush stroke stays on the figure, the background does not move. No sound.",
-           girl="A hand-painted animated feature film, gouache on paper, static locked-off camera. A small red-haired girl in a long linen dress runs barefoot in through the doorway of a dark smithy, takes two quick steps toward a zinc bucket of water, "
-                "drops onto her knees and plunges both arms into the water, which splashes. Slow motion, smooth continuous movement, her dress swings, every brush stroke stays on the figure, the background does not move. No sound.")[shot]
-R = os.path.expanduser("~/.local/share/c2-between"); t0 = time.time()
-pipe = DistilledPipeline(model_paths=ModelPaths.from_monolith(f"{R}/ltx23/ltx-2.3-22b-distilled-1.1.safetensors", f"{R}/gemma3"), spatial_upsampler_path=f"{R}/ltx23/ltx-2.3-spatial-upscaler-x2-1.1.safetensors", loras=[],
-                         offload_mode=OffloadMode[os.environ.get("OFF", "CPU")], quantization=build_policy(f"{R}/ltx23/ltx-2.3-22b-distilled-1.1.safetensors"))
-print("ready", round(time.time() - t0, 1), n, "frames", len(ims), "keys", flush=True)
-with torch.inference_mode():
-    r = pipe(prompt=SAY, seed=seed, height=H, width=W, frame_rate=24.0 if gap else fps / slow, images=ims, num_frames=n)
-    f = 0; whole = out + "/clip" if gap else out; os.makedirs(whole, exist_ok=True)
-    for c in (r.video if not torch.is_tensor(r.video) else [r.video]):
-        c = c if c.dtype == torch.uint8 else (c.clamp(0, 1) * 255).round().byte()
-        for x in c.cpu().numpy():
-            if x.shape[0] == 3: x = x.transpose(1, 2, 0)
-            Image.fromarray(x[16:880]).save(f"{whole}/{f:04d}.png", compress_level=1); f += 1
-if gap:
-    for i, t in enumerate(np.arange(0, end, 1 / 60)):
-        g = int(round(float(np.interp(t, [x for x, _ in b], at_)))); q = f"{out}/{i:04d}.png"
-        if os.path.exists(q): os.remove(q)
-        os.link(f"{whole}/{g:04d}.png", q)
-print(name, f, "frames", round(time.time() - t0, 1), "s", round(torch.cuda.max_memory_allocated() / 1e9, 1), "GB")
+                "slowly wipes his sooty forearm with it, from the elbow down to the wrist, then lowers the rag at his side, bends his other arm to his chest and looks at it, and turns his head to the door, reaching out his hand. Slow, smooth, continuous motion, "
+                "arms swing in arcs, the background does not move.",
+           girl="A hand-painted animated feature film, gouache on paper, static locked-off camera. A small red-haired girl in a long linen dress runs barefoot in through the doorway of a dark smithy toward a zinc bucket of water, one leg swinging past the other, "
+                "drops onto her knees and plunges both arms into the water, which splashes. Slow motion, smooth continuous movement, her dress swings, the background does not move.")[shot]
+if "say" in opt: SAY = open(f"{ROOT}/tools/{opt['say']}.txt").read().strip()
+def pad(n):
+    p = f"{ROOT}/pad/{shot}_{n}.png"
+    if not os.path.exists(p): a = np.asarray(Image.open(f"{ROOT}/comp/{n}.png").convert("RGB"))[:, box[0]:box[1]]; Image.fromarray(np.pad(a, ((16, 16), (0, 0), (0, 0)), mode="reflect")).save(p)
+    return p
+R = os.environ.get("MODELS", ROOT + "/models"); t0 = time.time(); ck = f"{R}/ltx23/ltx-2.3-22b-distilled-1.1.safetensors"
+pipe = DistilledPipeline(model_paths=ModelPaths.from_monolith(ck, f"{R}/gemma3"), spatial_upsampler_path=f"{R}/ltx23/ltx-2.3-spatial-upscaler-x2-1.1.safetensors", loras=[], offload_mode=OffloadMode[os.environ.get("OFF", "CPU")], quantization=build_policy(ck))
+at = 0
+while at < len(pairs):  # a piece of the row at a time, with a gap more on either side, so that it goes through the paintings and doesn't stop at them
+    lo, hi = max(0, at - 1), min(len(pairs), at + most - 1); hi = len(pairs) if len(pairs) - hi <= 1 else hi; todo = range(at, hi if hi == len(pairs) else hi - 1); names = k[lo:hi + 1]; n = (len(names) - 1) * step + 1
+    if all(os.path.exists(f"{out}/{pairs[i][0]}__{pairs[i][1]}/{step:02d}.png") for i in todo): at = todo[-1] + 1; continue
+    ims = [ImageConditioningInput.replace(pad(q), frame_idx=0, strength=1.0) if i == 0 else ImageConditioningInput.guide(pad(q), frame_idx=i * step, strength=1.0) for i, q in enumerate(names)]
+    with torch.inference_mode():
+        r = pipe(prompt=SAY, seed=seed, height=H, width=W, frame_rate=24.0, images=ims, num_frames=n); fr = []
+        for c in (r.video if not torch.is_tensor(r.video) else [r.video]):
+            for x in (c if c.dtype == torch.uint8 else (c.clamp(0, 1) * 255).round().byte()).cpu().numpy(): fr.append(x.transpose(1, 2, 0) if x.shape[0] == 3 else x)
+    for i in todo:
+        d = f"{out}/{pairs[i][0]}__{pairs[i][1]}"; os.makedirs(d, exist_ok=True)
+        for j in range(step + 1): Image.fromarray(fr[(i - lo) * step + j][16:880]).save(f"{d}/{j:02d}.png", compress_level=1)
+    print(names, len(fr), "frames", round(time.time() - t0, 1), "s", round(torch.cuda.max_memory_allocated() / 1e9, 1), "GB", flush=True); at = todo[-1] + 1
