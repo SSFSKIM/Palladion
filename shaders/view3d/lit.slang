@@ -38,7 +38,10 @@ static Layers sHeld;  // what lies over the surface whose Scattering scatteringO
 // (widthInPixel) has as much light on the whole, but spreads a glint over the pixels about it, and lets it come and go by a fifth as the
 // thing moves by less than a pixel, where the truth holds within a fiftieth (a ball of 20 pixels, roughness .12): 4 places halve
 // that, and each doubling again. 16 of them show the glints of a ring of metal nearly as 256 do (LitGpu.AGlintNarrower...).
-static const float kBentBelow = 0.4;  // the widest that is asked
+static const float kBentBelow = 0.24;  // the widest that is asked: a gloss as rough as things have without a word (.5) isn't
+// A lamp as large as the sun in the sky, or larger, is mirrored over several pixels where the normal turns by less than this from one
+// to the next: there one lobe as wide as that shows it alike.
+static const float kEvenTurn = 0.005;
 struct Bent {  // the Scattering that scatteringOf gave last
     TurningNormal turns;  // `apart` 0: it isn't bent, or not polished
     float width;          // its own, without that
@@ -138,7 +141,7 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
         const float side = sqrt(.25 * float(countbits(f.samples))) * (dot(place.normal(cornersOf(f.triangle, chunk, place).normal(float3(1.0 / 3.0))), f.normal) < 0.0 ? -1.0 : 1.0);
         t.x *= side, t.y *= side, t.apart *= side * side * saturate(4.0 - 4.0 / kBentBelow * narrow);
         sBent.turns = t;
-        const float much = t.apart / (narrow * narrow);
+        const float much = t.apart / (narrow * narrow + kEvenTurn * kEvenTurn);
         if (much > .25) sBent.places = much < 2.0 ? 4u : much < 12.0 ? 8u : 16u, sBent.spread = smoothstep(.25, 1.0, much);
     }
 #ifdef VIEW_MATERIALS
