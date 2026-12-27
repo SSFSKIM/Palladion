@@ -193,7 +193,7 @@ void lqAll(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     float* n = G.num;
     if (first) {
         const uint keeps = P.a == 0 || P.a == 5 ? 8 : 9;
-        if (P.a == 0 || P.a == 4) n[keeps] = max(s.z * (P.a == 0 ? 1e-5 : 1e-4), 1e-9);
+        if (P.a == 0 || P.a == 4) n[keeps] = max(s.z * (P.a == 0 ? 1e-5 : 1e-3), 1e-9);
         n[5] = n[keeps], n[7] = 0;
     } else n[7] += 1;
     const float share = first ? 0 : s.x / n[0], along_ = s.y - (first ? 0 : share * s.x / n[2]);

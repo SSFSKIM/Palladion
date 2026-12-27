@@ -35,7 +35,7 @@ using gas::Where;
 // The study's numbers.
 constexpr double kCfl = 3;          // cells that the fastest goes in a step
 constexpr double kLongest = .01;    // seconds of a step
-constexpr double kRipple = .4;      // of the time in which the shortest ripple there is goes a cell on
+constexpr double kRipple = .4;      // of the time in which the shortest ripple there is goes a cell on; or, in a thick one, in which its tension draws it in
 constexpr double kPart = .5;        // cells that the fastest goes in a part of a step, in which nothing goes through a wall
 constexpr double kDense = .35;      // so full of drops it has to be to be liquid again
 constexpr double kBack = .2, kMostBack = .02;  // of what a pool lacks how much it gets in a step, and cells that its surface goes for it at most
@@ -281,7 +281,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     while (t < T * (1 - 1e-9)) {
       const double left = T - t, wall = fastest_wall(t);
       double want = kLongest;
-      if (f_.l.tension > 0) want = std::min(want, kRipple * std::sqrt(f_.l.weight * h() * h() * h() / f_.l.tension));
+      if (f_.l.tension > 0) want = std::min(want, kRipple * std::max(std::sqrt(f_.l.weight * h() * h() * h() / f_.l.tension), f_.l.thick * h() / f_.l.tension));
       for (int i = 0; i < 3; ++i) want = std::min(want, kCfl * h() / std::max(fastest_ + given_.gravity * want + wall, .05));
       dt_ = left / std::ceil(left / want - 1e-9);
       parts_ = std::clamp(std::uint32_t(std::ceil((fastest_ + given_.gravity * dt_ + wall) * dt_ / (kPart * h()))), 1u, kMostParts);

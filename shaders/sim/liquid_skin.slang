@@ -56,7 +56,33 @@ void lqFree(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     if (fr > .01) InterlockedAdd(G.tally[min(slotAt(0, 0, int3(floor(x / (4 * G.h)))), G.flows - 1)], 1);  // of a brick: how many
 }
 groupshared int gHow[512], gMass[512], gLean[1536], gMany[512];
-groupshared float3 gFrom[512];
+groupshared uint gTied[384];  // of 16 places along each axis, the first four before the brick's: which no wall parts from the next along x; then y; then z
+bool tied(int3 c, int a) { const uint i = uint(a) * 4096 + uint(c.x + 4) + 16 * uint(c.y + 4) + 256 * uint(c.z + 4); return (gTied[i >> 5] >> (i & 31) & 1) != 0; }
+/// Whether one of the eight places that a particle sees hangs together with a place, from each to the next along one axis after the other.
+bool reached(int3 to_, int3 n0, uint seen) {
+    int best = 99;
+    int3 from = 0;
+    for (int i = 0; i < 8; i++) {
+        const int3 c = n0 + corner(i), d = abs(c - to_);
+        if ((seen >> i & 1) != 0 && all(c >= -4) && all(c <= 11) && d.x + d.y + d.z < best) best = d.x + d.y + d.z, from = c;
+    }
+    if (best == 99) return false;
+    for (int turn = 0; turn < 3; turn++) {
+        int3 c = from;
+        bool whole = true;
+        for (int n = 0; n < best && whole; n++) {
+            int a = turn;
+            if (c[a] == to_[a]) a = (a + 1) % 3;
+            if (c[a] == to_[a]) a = (a + 1) % 3;
+            const int by = to_[a] > c[a] ? 1 : -1;
+            int3 low = c;
+            c[a] += by, low[a] = min(low[a], c[a]);
+            whole = tied(low, a);
+        }
+        if (whole) return true;
+    }
+    return false;
+}
 /// Where free ones are dense they are liquid again, and where no particle is left there is none. P.b 1: as it is drawn, into `work`: a skin
 /// about all that fly together. Each particle of the brick and round it is brought to the places in its reach.
 [shader("compute")]
@@ -71,10 +97,17 @@ void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
     uint some = 0;
     for (int i = 0; i < 27; i++) if (b.nb[i] < G.flows) some |= G.tally[b.nb[i]];
     if (some != 0) {
-        const float3 x = placeP(b, int3(l));
         gHow[li] = (how & ALL_WALL) != 0 || a <= -.3 * G.h ? 0 : b.near != 0 && (how & (NEAR | IN_WALL)) != 0 ? 2 : 1;
-        gFrom[li] = gHow[li] != 0 && (how & IN_WALL) != 0 ? outside(b.near, G.steps, x) : x;
+        if (li < 384) gTied[li] = 0;
         gMass[li] = 0, gMany[li] = 0, gLean[3 * li] = 0, gLean[3 * li + 1] = 0, gLean[3 * li + 2] = 0;
+        GroupMemoryBarrierWithGroupSync();
+        if (b.near != 0)
+            for (uint i = li; i < 4096; i += 512) {
+                const int3 e = int3(i & 15, i >> 4 & 15, i >> 8) - 4;
+                const uint q = b.nb[(e.x < 0 ? 0 : e.x > 7 ? 2 : 1) + 3 * (e.y < 0 ? 0 : e.y > 7 ? 2 : 1) + 9 * (e.z < 0 ? 0 : e.z > 7 ? 2 : 1)];
+                const uint t = q < G.flows ? fars(0)[q * 512 + in8(e)] : 7;
+                for (uint k = 0; k < 3; k++) if ((t >> k & 1) != 0) InterlockedOr(gTied[k * 128 + (i >> 5)], 1u << (i & 31));
+            }
         GroupMemoryBarrierWithGroupSync();
         const int3 c = int3(l) - 2;
         const uint q = beside4(slot, c);
@@ -85,13 +118,17 @@ void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
                 if (free < .01 || (P.b != 0 && G.key[j] != 0)) continue;  // one that flies alone is drawn as a ball
                 const float3 y = of(P.b != 0 ? parts(1)[j].x : parts(0)[j].x), u = y / (.5 * G.h) - .5 - float3(base);
                 const int3 lo = max(int3(ceil(u - 3)), 0), hi = min(int3(floor(u + 3)), 7);
+                if (any(hi < lo)) continue;
+                uint seen = 255;
+                int3 n0 = 0;
+                if (b.near != 0) { const Eight eight = about(0, 3, y, b.near, G.steps); seen = eight.seen, n0 = eight.n0 - base; }
                 for (int z = lo.z; z <= hi.z; z++) for (int w = lo.y; w <= hi.y; w++) for (int v = lo.x; v <= hi.x; v++) {
                     const uint to_ = in8(int3(v, w, z));
                     const float3 d = (u - float3(v, w, z)) / 3;  // by its reach
                     const float g = dot(d, d);
                     if (g >= 1 || gHow[to_] == 0) continue;
                     // No wall is between them where none is as near to the one as the other is.
-                    if (gHow[to_] == 2 && G.solid[slot * 512 + to_] < sqrt(g) * R && parted(b.near, G.steps, gFrom[to_], y)) continue;
+                    if (gHow[to_] == 2 && G.solid[slot * 512 + to_] < sqrt(g) * R && !reached(int3(v, w, z), n0, seen)) continue;
                     const float m = (1 - g) * (1 - g) * (1 - g) * 65536;
                     const int3 by = int3(round(d * m));
                     InterlockedAdd(gMass[to_], int(m)), InterlockedAdd(gLean[3 * to_], by.x), InterlockedAdd(gLean[3 * to_ + 1], by.y), InterlockedAdd(gLean[3 * to_ + 2], by.z);

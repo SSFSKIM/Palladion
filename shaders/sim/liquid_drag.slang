@@ -88,7 +88,7 @@ void lqDrag(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     [loop] for (int a = 0; a < 3; a++) {
         const uint me = slot * 192 + 64 * a + li;
         const Row r = rowOf(slot, a, c);
-        const bool there = r.diag > 1e-6;
+        const bool there = r.diag > 1e-3 * (1 + 8 * thick());  // next to none there: what rounding leaves would never be little enough
         float s = 0;
         for (int i = 0; i < 14; i++) if (r.at[i] != NONE) {
             const uint k = r.at[i];
