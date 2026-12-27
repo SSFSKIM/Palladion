@@ -536,7 +536,7 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
   struct Found {
     std::vector<uint32_t> under;  // by run
     std::vector<size_t> draws;
-    uint32_t layers = 0;
+    uint32_t layers = 0, ends = 0;  // of groups that are laid
     bool operator==(const Found&) const = default;
   };
   const auto found = [&](std::vector<scene::Draw2> draws, std::vector<scene::DrawGroup> groups = {}) {
@@ -561,7 +561,10 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
       EXPECT_EQ(drawn, 1u);
       return Found{};
     }
-    Found out{s->stack->under, {}, uint32_t(s->stack->paints.size())};
+    Found out{{}, {}, uint32_t(s->stack->paints.size())};
+    for (const LayerStack::Piece& p : s->stack->pieces)
+      if (p.kind != LayerStack::Piece::Run) ++out.ends;
+      else out.under.push_back(p.at);
     std::set<ir::Hash> steps;  // two runs of the same draws are one node
     for (uint32_t k = 0; k < s->runs; ++k) {
       const auto& run = *f.data->drawn()->overlay[s->first + k];
@@ -576,7 +579,12 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
   EXPECT_EQ(found({one, below, clear, one, beside, one, over, one}), (Found{{0, 1, 2}, {1, 2, 1}, 2}));
   EXPECT_EQ(found({below, one, over, shade, one, over, one}), (Found{{0, 1}, {5, 1}, 1}));
   EXPECT_EQ(found({below, shade}), Found{});
-  EXPECT_EQ(found({below, over, one}, {{.first = 0, .last = 2, .opacity = .5f}}), Found{});
+  // A group with layers is laid with them, its clip and its mask runs of their own; one that multiplies inside it leaves it drawn.
+  EXPECT_EQ(found({below, over, one}, {{.first = 0, .last = 2, .opacity = .5f}}), (Found{{2}, {1}, 2, 2}));
+  EXPECT_EQ(found({below, one, over, one, over, one, one}, {{.first = 1, .last = 7, .mask_first = 5, .mask = schema::MaskKind::Alpha, .clipped = true}, {.first = 3, .last = 5, .opacity = .5f}}),
+            (Found{{2}, {1, 1, 2}, 3, 4}));
+  EXPECT_EQ(found({below, over, shade, one}, {{.first = 1, .last = 3, .opacity = .5f}}), (Found{{1}, {3}, 1}));
+  EXPECT_EQ(found({below, one, over}, {{.first = 1, .last = 3, .clipped = true}}), (Found{{1}, {2}, 1}));  // it cuts each draw
   // One set apart is as one draw; a multiplied one inside it needs nothing of what is below the group. A clip holds all of its.
   EXPECT_EQ(found({below, shade, over, one, over}, {{.first = 1, .last = 4, .opacity = .5f}}), (Found{{1}, {3}, 2}));
   EXPECT_EQ(found({over, one, shade, one, over}, {{.first = 1, .last = 4, .clipped = true}}), (Found{{0}, {4}, 1}));
@@ -587,6 +595,17 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
   for (uint32_t i = 0; i < kMostRuns; ++i) lowest.under.push_back(i), lowest.draws.push_back(i ? 1 : 5);
   lowest.layers = kMostRuns;
   EXPECT_EQ(found(many), lowest);
+  // Of many groups the front ones are laid, as far as runs go: here a run and a mask each.
+  many.clear();
+  std::vector<scene::DrawGroup> shots;
+  for (uint32_t i = 0; i < 40; ++i) {
+    shots.push_back({.first = 3 * i, .last = 3 * i + 3, .mask_first = 3 * i + 2, .mask = schema::MaskKind::Alpha});
+    many.push_back(over), many.push_back(one), many.push_back(one);
+  }
+  const Found front = found(many, shots);
+  EXPECT_EQ(front.layers, 3u);
+  EXPECT_EQ(front.ends, 6u);
+  EXPECT_EQ(front.under, (std::vector<uint32_t>{0, 1, 2, 3}));
 }
 
 // Of layers that would take more than a frame's share of memory the largest are drawn in the frame, whoever drew before.

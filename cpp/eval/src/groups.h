@@ -23,6 +23,12 @@
 
 namespace palladion::eval {
 
+/// What fades the picture of node `n`, prepared as `p`, as a group of its own; `within`: its EvaluatedNode::within there.
+inline double picture_fade(const NodePrep& p, const EvaluatedNode& n, double within) {
+  const auto unit = [](double v) { return v > 0 ? (v < 1 ? v : 1) : 0; };
+  return unit(n[schema::PropertyId::LayerOpacity][0]) * (p.fades ? unit(within) : 1);
+}
+
 class GroupRuns {
  public:
   /// Where every node is at its own place.
@@ -45,6 +51,8 @@ class GroupRuns {
     source_ = source;
     if (!e.group_of.empty()) stop_ = around(beside, source);
   }
+  /// The groups of a picture that lies in group `group` (Impl::grouped), which is none of its own, nor are those above.
+  void below(std::int32_t group) { stop_ = group; }
   GroupRuns(const GroupRuns&) = delete;  // up_ may point into it
   GroupRuns& operator=(const GroupRuns&) = delete;
 
@@ -92,7 +100,7 @@ class GroupRuns {
       }
       const bool source = e_.grouped[g] == source_;
       const Left out_of = left.empty() ? Left{} : left[g];  // never of the source
-      const float opacity = source ? 1.0f : float(fade(e_.grouped[g], node, within) * out_of.opacity);
+      const float opacity = source ? 1.0f : float(picture_fade(p, node(e_.grouped[g]), within(e_.grouped[g])) * out_of.opacity);
       const schema::BlendMode blend = source ? schema::BlendMode::Normal : p.blend;
       const schema::MaskKind mask = masked ? p.mask_kind : schema::MaskKind::None;
       const bool clipped = clip && clip->last != 0;
@@ -115,12 +123,6 @@ class GroupRuns {
   };
 
   static double unit(double v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
-  /// What fades node i's picture, as a group of its own.
-  template <class Node, class Within>
-  double fade(std::uint32_t i, Node&& node, Within&& within) const {
-    return unit(node(i)[schema::PropertyId::LayerOpacity][0]) * (e_.nodes[i].fades ? unit(within(i)) : 1);
-  }
-
   /// The innermost group that `node`'s place lies in, itself left out.
   std::int32_t around(const Beside& beside, std::uint32_t node) const {
     while (const auto host = beside.host(node)) node = *host;

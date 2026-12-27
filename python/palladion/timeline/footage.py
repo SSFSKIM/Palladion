@@ -22,6 +22,7 @@ from palladion import expr as X
 from palladion.core import Footage
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.membership import everything
 
 from .moments import _Moments, _When
 
@@ -42,7 +43,7 @@ class VideoSoundWarning(UserWarning):
 
 # -- where one ends ------------------------------------------------------------------------------------------------
 def _family(item) -> set:
-    return {id(h) for m in item.introduces() for h in m.get_family()}
+    return {id(h) for h in everything(item.introduces())}
 
 
 def find(compiler, point) -> None:
@@ -55,7 +56,7 @@ def find(compiler, point) -> None:
         return
     items = compiler.s._timeline_items()
     got = next((it for it in items if not held(it) and hasattr(it, "introduces") and id(point.video) in _family(it)), None)
-    if got is None and any(point.video is h for m in compiler.s._handles for h in m.get_family()):
+    if got is None and any(point.video is h for h in everything(compiler.s._handles)):
         got = compiler.root_item  # there from the scene's start
     if got is None:
         raise ValueError(f"{point!r}: nothing brings the video on screen in this scene, so it has no end")
