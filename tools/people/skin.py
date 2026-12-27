@@ -261,9 +261,11 @@ def main():
             good = (one_[i] > .85 * usual[:, None]) & (d < .1 * tall)
             tint = np.einsum("nk,nkj->nj", good, tint[i]) / np.maximum(good.sum(1), 1)[:, None]
             # Only on cloth that is itself pale and all of one colour there: stripes, a hem or a cape's edge are no stain.
+            tone_ = W._lab(encoded(tint) / 255)
+            pale = (tone_[:, 0] > 68) & (np.hypot(tone_[:, 1], tone_[:, 2]) < 16)
             most = good.sum(1) / np.maximum((d < .1 * tall).sum(1), 1)
             even = np.sqrt(np.einsum("nk,nk->n", good, (one_[i] - usual[:, None]) ** 2) / np.maximum(good.sum(1), 1))
-            k = ease((.8 - near_ / np.maximum(usual[back], 1e-3)) / .25) * ((usual > .6) & (usual < 1.35) & (most > .5) & (even < .15))[back]
+            k = ease((.8 - near_ / np.maximum(usual[back], 1e-3)) / .25) * ((usual > .6) & (usual < 1.35) & (most > .5) & (even < .15) & pale)[back]
             c[cloth] = encoded(lin * (1 - k[:, None]) + tint[back] * k[:, None])
         c = toned(c, X, much)
         if name == "head":

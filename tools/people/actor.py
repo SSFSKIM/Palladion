@@ -425,16 +425,16 @@ def outermost(m, deep):
     return ~(ok & (up > .13 * deep) & (side < .5 * up) & (np.einsum("nkj,nj->nk", N[i], N) > .3)).any(1)
 
 
-def lined(m, others, deep, log=print):
+def lined(m, others, deep, on, log=print):
     """A generated mesh without its inner side where that lies close under the outer one and nobody can look at it: thinned, the one would stick out
-    of the other."""
+    of the other. Only for its points `on`: a lock of hair is all inner sides, and shows them."""
     T = S.triangles(m)[0]
     N, seen = S.normals(m.P, T), S.outside(m.P, T, extra=[(x.P, S.triangles(x)[0]) for x in others], size=700)
-    hid = np.nonzero(~seen)[0]
+    hid = np.nonzero(~seen & on)[0]
     d, i = cKDTree(m.P).query(m.P[hid], 48, distance_upper_bound=deep, workers=8)
     ok, i = np.isfinite(d), np.minimum(i, len(m.P) - 1)
     inner = np.zeros(len(m.P), bool)
-    inner[hid] = (ok & (np.einsum("nkj,nj->nk", N[i], N[hid]) < -.4)).mean(1) > .1
+    inner[hid] = (ok & (np.einsum("nkj,nj->nk", N[i], N[hid]) < -.4)).mean(1) > .3
     gone = inner[m.F].all(1)
     log(f"{int(gone.sum())} faces of an inner side taken away")
     return gone
@@ -852,7 +852,8 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     shows = past & ~led & (out > -.3 * mm) & (calm[:, 0] > .5)
     M.P = MP - NM * sunk[:, None]
     lock = np.abs(line) < 1e-9
-    HM = pieces(HM, (line[HM.F[:, :3]].max(1) < -.2 * unit) | shows[HM.F].any(1) | lined(HM, [h.face, M], .005 * height, log), 60, lit, lock)
+    throat = (HM.P[:, 2] < face.at[152][2]) & (HM.W["#skin"] > .5) & (HM.W["#hair"] < .3)
+    HM = pieces(HM, (line[HM.F[:, :3]].max(1) < -.2 * unit) | shows[HM.F].any(1) | lined(HM, [h.face, M], .005 * height, throat, log), 60, lit, lock)
     # What is worn ends where it was cut, the skin a little further in, under the head's.
     ends = smooth(M, fM - .06 - .18 * np.clip(M.W["#skin"] * 1.5 - .25, 0, 1), 8)
     ends = np.where((of_line < .24 * unit) & (M.W["#skin"] > .5), np.minimum(ends, -.01), ends)
