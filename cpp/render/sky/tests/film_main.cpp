@@ -21,6 +21,7 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "world.h"
+#include "hold_view.h"
 #include "../../source/tests/loop_rate.h"
 
 namespace palladion::render::sky::test {
@@ -145,6 +146,9 @@ TEST(Package, Film) {
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene, brought), all, job.registry, job.preset, store,
                                graph::TodayRoots{{pictures.empty() ? graph::OutputKind::Nv12 : graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
   LocalResolver resolver(*dev, dev->derivedBudget());
+  HoldView prior(resolver);
+  const bool names = std::getenv("PLD_NAMES") != nullptr;
+  const bool hold = std::getenv("PLD_HOLD") != nullptr;
   struct Roomy final : CapacityTable {
     LocalCapacityTable of;
     std::optional<std::uint64_t> get(const CapacityId& id) const override {
@@ -182,11 +186,14 @@ TEST(Package, Film) {
     };
     const bool replay = k >= warming + frames.size();
     ctx.time_each_pass = !whole && !replay;
+    if (hold || names) prior.start(ctx, all[k], names, !warm_up && !replay && std::getenv("PLD_VIEWS"));
+    if (names) continue;
     for (; known < resolver.asked().size(); ++known) last_asked[resolver.asked()[known]] = k;
     std::erase_if(last_asked, [&](const auto& of) { return of.second + 2 < k && (resolver.forget(of.first), true); });
     for (U tries = 0;; ++tries) {
       ASSERT_LT(tries, k && k != warming ? 60u : 4000u);
-      if (tries) resolver.forget();
+      prior.answered.clear();
+      if (tries) resolver.forget(), prior.until.clear();
       const Instantiated made = instantiate(ctx);
       ASSERT_TRUE(made.instance) << all[k] << ": " << made.error;
       const auto needed = graph::unmade(*made.instance, *dev);
