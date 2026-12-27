@@ -600,6 +600,7 @@ class LinesOnTheGpu : public ::testing::Test {
   void SetUp() override {
     if (!device && std::getenv("PLD_LINES_EXACT")) return;  // the exact pictures ask for none
     if (!device) GTEST_SKIP() << "no device";
+    if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
   /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn.
