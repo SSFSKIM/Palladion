@@ -5,7 +5,7 @@
 // the lamp it goes (L, in half sizes). q = L + M x is that place as the lamp's point behind it is seen from the knot, M by the
 // edge's width. An outline is where a conic of q is 0: a straight edge, a round one, the two sides of a bar, a corner nearly;
 // and as the place where rays cross may lean, its linear part is of x and L apart: eight numbers, fitted to the rays about each
-// corner of the tiles, or every other where edges are wide (csFit). A pixel's share by it is the part of the lamp on the lit side, with no ray's chance in it.
+// other corner of the tiles, or every fourth where edges are wide (csFit). A pixel's share by it is the part of the lamp on the lit side, with no ray's chance in it.
 //
 // What is drawn is that and the filtered difference between what the rays found and what the outline says of the same rays
 // (csLess, csAcrossLess, csDownLess): where the outline is right the difference is none and the filter has nothing to
@@ -247,13 +247,16 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     float3 part[2] = { 1.0, 1.0 };
     Plane m = {};
     if (some) m = planeOf(uint2(p), key, side, part);
-    float3 widths = 0.0, met = 0.0;
-    [ForceUnroll] for (uint k = 0; k < 4; ++k) {  // the edges' mean width about it, by the tiles that meet there
-        const uint2 tile = min(knot, tilesOf() - 1u), back = uint2(k & 1u, k >> 1);
-        const float3 v = widthOf(g.tiles[nearAt(tile - min(tile, back))] & ~kIsNear);
-        widths += v, met += select(v > 0.0, float3(1.0), float3(0.0));
+    // The edges' mean width about it: by the tiles that meet there, and where those have none by the ones around them.
+    float3 widths = 0.0, met = 0.0, off = 0.0, offMet = 0.0;
+    for (uint k = 0; k < 16; ++k) {
+        const int2 tile = int2(knot) + int2(k & 3u, k >> 2) - 2;
+        if (any(tile < 0) || any(tile >= int2(tilesOf()))) continue;
+        const float3 v = widthOf(g.tiles[nearAt(uint2(tile))] & ~kIsNear), is = select(v > 0.0, float3(1.0), float3(0.0));
+        if (all(uint2(tile - int2(knot) + 1) < 2u)) widths += v, met += is;
+        else off += v, offMet += is;
     }
-    widths /= max(met, 1.0);
+    widths = select(met > 0.0, widths / max(met, 1.0), off / max(offMet, 1.0));
     Spot middle = {};
     if (some) middle = spotOf(f, uint2(p), unpackSurface(key, g.s.Load(int3(p, 0)), kFirstSurface));
     for (uint j = 0; j < f->lamps; ++j) {
@@ -442,11 +445,11 @@ struct About {
     float2 from[4];
     float near[4];
 };
-About aboutPixel(int2 p, Plane m, bool wide) {
+About aboutPixel(int2 p, Plane m, uint apart) {
     About o;
-    const float2 at = (float2(p) + .5) / (wide ? 16.0 : 8.0), t = at - floor(at);
+    const float2 at = (float2(p) + .5) / float(8u << apart), t = at - floor(at);
     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
-        o.knot[k] = knotOf(uint2(p) / 8u, wide, k);
+        o.knot[k] = knotOf(uint2(p) / 8u, apart, k);
         o.near[k] = ((k & 1u) != 0u ? t.x : 1.0 - t.x) * ((k >> 1) != 0u ? t.y : 1.0 - t.y);
         int2 q;
         uint2 key;
@@ -502,6 +505,16 @@ float3 lessOf(uint w, out float3 known) {
     return (float3(u) - 512.0) * (1.0 / 511.0) * known;
 }
 
+// Whether an outline runs about a tile: a knot whose rays all found one thing, or that none is trusted of, says no more than the rays.
+bool drawnIn(uint2 tile, uint apart) {
+    [ForceUnroll] for (uint k = 0; k < 4; ++k)
+        for (uint j = 0; j < g.frame->lamps; ++j) {
+            Outline* o = outlineAt(knotOf(tile, apart, k), j);
+            if (o->trust > 0.0 && o->counts > .5) return true;
+        }
+    return false;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
@@ -512,20 +525,19 @@ void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     uint of;
     const uint2 id = tileAt(kNear, group.x, of) * 8u + lane.xy;
     if (any(id >= size())) return;
-    const bool wide = of != 0u;
     const int2 p = int2(id);
     ShadowFrame* f = g.frame;
     const uint2 key = g.k.Load(int3(p, 0));
     float3 less = 0.0;
     bool3 known = false;
     uint kept = 0u;
-    if (key.y >> 28 != 0u) {
+    if (key.y >> 28 != 0u && drawnIn(id / 8u, of)) {
         const Surface s = unpackSurface(key, g.s.Load(int3(p, 0)), kFirstSurface);
         if (s.lit) {
             const Spot spot = spotOf(f, id, s);
             float2 side;
             float3 part[2];
-            const About about = aboutPixel(p, planeOf(id, key, side, part), wide);
+            const About about = aboutPixel(p, planeOf(id, key, side, part), of);
             const bool again = (read(width, p) & kWeighs) != 0u;
             const uint marks = again ? g.spare[marksAt(id)] : 0u;
             const float3 light = lightOf(read(light, p));
@@ -693,7 +705,7 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     if (!inList(group.x, kEdge, g.seen)) return;
     uint of;
     const uint2 id = tileAt(kEdge, group.x, of) * 8u + lane.xy;
-    if (any(id >= size())) return;
+    if (any(id >= size()) || !drawnIn(id / 8u, of)) return;
     const int2 p = int2(id);
     ShadowFrame* f = g.frame;
     const Pixel x = pixelAt(p);
@@ -704,7 +716,7 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         float2 side;
         float3 along[2];
         const Plane m = planeOf(id, keyIn(x, n), side, along);
-        const About about = aboutPixel(p, m, of != 0u);
+        const About about = aboutPixel(p, m, of);
         const Spot spot = spotOf(f, id, s);
         const uint kept = ownLight(p, s.index);
         float3 result = lightOf(kept), less = 0.0, known = 0.0;

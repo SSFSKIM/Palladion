@@ -380,24 +380,29 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
 static const uint kKnots = 5u, kOutlineWords = 16u;  // of the lists; of a record
 static const uint kListed = 1u << 6;  // in that word: a knot is listed once, whoever comes first and whatever it asks for
 uint claimAt(uint2 knot) { return kOutlineWords * kNodeLamps * (knot.y * tilesOf().x + knot.x) + 15u; }
-// The four about a tile near an edge, and whether they are every other one: where all edges are wide their outlines change little.
-static const float kWideEdge = 36.0;  // pixels
-uint2 knotOf(uint2 tile, bool wide, uint k) {
+// The four about a tile near an edge: 1, 2 or 4 tiles apart (0 to 2), by how wide the narrowest of its edges is, for where edges are wide
+// their outlines change little.
+static const float kSparse = 0.0, kWideEdge = 90.0;  // pixels
+// An edge narrower than this is drawn by the filter alone: over so few pixels nobody sees how few rays it holds.
+static const float kNarrow = 0.0;
+uint2 knotOf(uint2 tile, uint apart, uint k) {
     const uint2 last = tilesOf() - 1u, step = uint2(k & 1u, k >> 1);
-    return wide ? min((tile & ~1u) + 2u * step, last & ~1u) : min(tile + step, last);
+    return min((tile >> apart) + step, last >> apart) << apart;
 }
 // `pixels`: how many are as wide as each lamp's edge. `past`: of lamps whose first rays agree in the tile, a second bit each. Returns
-// whether the knots are every other one.
-bool claims(uint2 tile, float3 pixels, bool3 past) {
-    const bool wide = all(pixels >= kWideEdge || pixels <= 0.0);
-    const uint3 bits = select(pixels > 0.0, uint3(1u, 2u, 4u) * select(past, uint3(9u), uint3(1u)), uint3(0u));
+// how far apart the knots are.
+uint claims(uint2 tile, float3 pixels, bool3 past) {
+    const float3 of = select(pixels > 0.0, pixels, float3(1e9));
+    const float least = min(of.x, min(of.y, of.z));
+    const uint apart = least < kSparse ? 0u : least < kWideEdge ? 1u : 2u;
+    const uint3 bits = select(pixels > kNarrow, uint3(1u, 2u, 4u) * select(past, uint3(9u), uint3(1u)), uint3(0u));
     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
-        const uint2 knot = knotOf(tile, wide, k);
+        const uint2 knot = knotOf(tile, apart, k);
         uint was;
         InterlockedOr(g.own[claimAt(knot)], bits.x | bits.y | bits.z | kListed, was);
         if (was == 0u) list(kKnots, knot);
     }
-    return wide;
+    return apart;
 }
 
 // 256 first rays about a tile say which lamps it needs more of.
@@ -609,9 +614,9 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
         }
     }
     const float3 widths = sum / max(met, 1.0);
-    const bool wide = near && claims(id.xy, pixels, !differs);
-    if (here) list(kEdge, id.xy, wide ? 1u : 0u);
-    if (near) list(kNear, id.xy, wide ? 1u : 0u);
+    const uint apart = near ? claims(id.xy, pixels, !differs) : 0u;
+    if (here) list(kEdge, id.xy, apart);
+    if (near) list(kNear, id.xy, apart);
     g.tiles[nearAt(id.xy)] = (near ? kIsNear : 0u) | packWidth(widths);
 }
 static const int kFarTiles = 5;
