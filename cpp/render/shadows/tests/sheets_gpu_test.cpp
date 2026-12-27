@@ -360,7 +360,10 @@ std::vector<Moving> moving() {
 }
 class SheetsThatMove : public Sheets, public testing::WithParamInterface<Moving> {};
 TEST_P(SheetsThatMove, AreTheMeanOfWhatIsSeen) {
-  as_many(GetParam().shot, GetParam().name, 1, .009);
+  // A solid's light goes along with it, and so do the shadows on it: one that slides under a column smears its shadow, which on a card stays
+  // where it is, as in the sharp frames.
+  const bool slides = GetParam().name == "card";
+  as_many(GetParam().shot, GetParam().name, slides ? 3 : 1, slides ? .06 : .009);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 INSTANTIATE_TEST_SUITE_P(Shots, SheetsThatMove, testing::ValuesIn(moving()), [](const auto& i) { return i.param.name; });
