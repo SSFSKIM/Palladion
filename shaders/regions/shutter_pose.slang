@@ -657,8 +657,7 @@ float2 wayOver(Found f) {
     PoseRows* rows = rowsOf(posedOf(0u).posed);
     return goes(poseAt(rows, f.set, 1.0), f.at, f.z).xy - goes(poseAt(rows, f.set, 0.0), f.at, f.z).xy;
 }
-// Adds a pixel's light at the moment t, or that of its place `of`, as shutter.slang's lightAt. Always true. By one read there is none
-// of a pixel whose places have to look: it has missed something then.
+// Adds a pixel's light at the moment t, or that of its place `of`, as shutter.slang's lightAt. Always true.
 bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts starts, inout bool moved, uint of, inout Exposure sum) {
     const ViewRef r = g.views[k];
     const float interval = lasts / (r.time.z - r.time.y);
@@ -689,6 +688,15 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         float3 d;
         backgroundLight<kind == GLASS>(m.over, m.layer, c, d);
         gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
+        return true;
+    }
+    if (m.hides > 0.0) {
+        // It was found past an edge of what hides it, about which a read would have that thing's light too. So it is a sample's, of the thing itself.
+        float4 c;
+        float3 d;
+        placeLight<kind == GLASS>(k, m, starts, t, lasts, float2(0), c, d);
+        gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
+        sum.way = max(sum.way, length(r.motion0.Load(clamped(at))) / (r.time.z - r.time.y));  // it shows as fast as that leaves it free
         return true;
     }
     [loop] for (uint v = 0u; v < ((g.flags & UNDER) != 0u ? 2u : 1u); ++v) {  // a turn for each view, for a texture's handle has to be the same for all threads
