@@ -397,15 +397,15 @@ TEST(ShaderLight, EachCopyHasItsOwnNumbers) {
 TEST(ShaderLight, OneCopyOfManyThatGivesLightIsReasonEnough) {
   Room worn(kGrey, false);
   const auto n = worn.wear(At::SurfaceMaterial, "Sign");
-  worn.colour(n, "behind", {0, 0, 0});
+  worn.colour(n, "ahead", {0, 0, 0});
   std::vector<float> places, paint;
   for (int k = 0; k < 400; ++k) {
     places.insert(places.end(), {float(k % 20) * .4f - 3, float(k / 20) * .4f - 4, 1});
     for (int c = 0; c < 3; ++c) paint.push_back(k == 237 ? 9e4f : 0);
   }
-  worn.copies(n, "ahead", {0, 0, 0, .3, 0, 0, .3, .3, 0, 0, .3, 0}, places, paint);
+  worn.copies(n, "behind", {0, 0, 0, .3, 0, 0, .3, .3, 0, 0, .3, 0}, places, paint);
   const auto light = worn.light();
-  ASSERT_TRUE(light);
+  ASSERT_TRUE(light) << "it gives it to the floor behind it";
 }
 
 TEST(ShaderLight, WhatIsSentOnIsTheSameWhoeverFilmsIt) {
