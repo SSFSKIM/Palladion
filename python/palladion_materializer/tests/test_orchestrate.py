@@ -398,3 +398,26 @@ def test_a_second_run_on_the_same_output_directory_is_refused(tmp_path):
                             "--remote", "none", "run", str(tmp_path / "scene.py"), "--out", str(out)],
                            capture_output=True, text=True)
     assert p.returncode == 2 and "another palladion-materializer run" in p.stderr
+
+
+def test_a_fresh_clone_fetches_what_its_lock_names_and_builds_again(tmp_path):
+    lock, script = tmp_path / "riemann.lock", lambda bound: ([speech()], True)
+    with _materializer(tmp_path / "first") as m:
+        assert run(FakeBuilder(script, lock), m, lock).ok
+    (blob,) = {e["blob"] for e in read_lock(lock).assets.values()}
+
+    class Clone(FakeBuilder):
+        def build(self):  # as the runner: a blob that isn't here ends the build, and the manifest says what was asked for
+            b = super().build()
+            if m.store.has(blob):
+                return b
+            return Build(1, b.manifest, {**b.report, "diagnostic": {"code": "LOCK_BLOB_MISSING"}}, output="narr/intro: not in the store")
+
+    store = BlobStore(tmp_path / "clone" / "blobs")
+    for remote, ok in ((DirectoryRemote(tmp_path / "nothing"), False), (DirectoryRemote(tmp_path / "first" / "remote"), True)):
+        with Materializer(home=tmp_path / "clone" / "home", store=store, remote=remote, adapters=[MockAdapter(store, tmp_path / "clone" / "mock")],
+                          frame_source=FakeFrameSource()) as m:
+            log = run(Clone(script, lock), m, lock)
+            assert log.ok is ok and _calls(m) == []
+            assert [s["step"] for s in log.steps][:3] == (["build", "restore", "build"] if ok else ["build", "stop"])
+            assert ("  narr/intro: not in the store" in log.lines()) is not ok  # why it stopped, in the script's own words

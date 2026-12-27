@@ -4,7 +4,8 @@
   (``python/palladion/runner``). It writes ``<out>/requests.json`` before anything can fail
   (none for a scene with nothing a project scopes) and ``<out>/report.json``; exit status 0
   built, 4 speech not bound, 1 the build or the script failed, 2 usage or a project the run
-  cannot decide, 3 the daemon could not be reached. The manifest is read only on 0 and 4.
+  cannot decide, 3 the daemon could not be reached. The manifest is read only on 0 and 4, and on 1 where a blob that the lock
+  names isn't in the store (a fresh clone), since it says which ones to fetch.
 - **Frame source** (``PackageFrames``): ``palladion keys`` gives render keys without rendering
   (C6-D10's fast path); ``palladion render --frames N`` gives the raw frame, encoded here as the
   PNG that is frozen. A frame descriptor is ``{"v": 1, "frame": <index>}``.
@@ -26,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
+from .codes import LOCK_BLOB_MISSING
 from .core import UsageError
 from .formats.jsonio import loads
 
@@ -99,7 +101,7 @@ class Build:
     """One run of the scene script."""
 
     status: int
-    manifest: dict | None  # requests.json, read on 0 and 4 only
+    manifest: dict | None  # requests.json, read on 0 and 4, and where a blob that the lock names isn't here
     report: dict
     package: Path | None = None  # <out>/<stem>.pldn after a status 0
     output: str = ""  # the end of the script's standard error
@@ -115,6 +117,11 @@ class Build:
         if self.manifest_id is None or self.report.get("requests_manifest") != self.manifest_id:
             return None
         return played if isinstance(played, list) else None
+
+    @property
+    def code(self) -> str | None:
+        """The diagnostic code that ended the build, where it says one."""
+        return (self.report.get("diagnostic") or {}).get("code")
 
     @property
     def complete(self) -> bool:
@@ -159,7 +166,8 @@ class ScriptBuilder:
         except FileNotFoundError:
             report = {}
         manifest = manifest_id = project = None
-        if proc.returncode in (EXIT_OK, EXIT_UNBOUND):
+        missing = (report.get("diagnostic") or {}).get("code") == LOCK_BLOB_MISSING  # then they say what has to be fetched
+        if proc.returncode in (EXIT_OK, EXIT_UNBOUND) or missing:
             manifest, manifest_id = _read_manifest(self.out / "requests.json")
             project, _ = _read_manifest(self.out / "project-requests.json")
             if self.scene is not None and manifest:

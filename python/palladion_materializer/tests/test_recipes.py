@@ -504,6 +504,14 @@ def test_two_parts_keep_the_faces_that_they_have_in_common(tmp_path):
     assert [q["triangles"] for q in done["media"]["parts"]] == [12, 12]
 
 
+def test_a_texture_that_names_a_sampler_the_file_lacks_is_read_as_one_without(tmp_path):
+    p, f, uv, picture = painted_ball(24)
+    source = file(tmp_path / "in.glb", {"points": p, "faces": f, "uv": uv, "material": 0}, pictures=[picture],
+                  materials=[{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}], more=lambda g: g.doc["textures"][0].update(sampler=2))
+    done, _ = made(tmp_path / "job", source, limits(9000))
+    assert "left" not in done["tools"]
+
+
 # --- somebody's work -------------------------------------------------------------------------------
 
 
