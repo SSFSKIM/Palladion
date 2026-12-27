@@ -1428,7 +1428,7 @@ Vec Stage::lamp_light(const Spot& s, const Lamp& lamp, Pair pair, const Vec& mir
   return out * lamp.color;
 }
 
-void Stage::put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met) const {
+void Stage::put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met, bool eyes) const {
   for (std::uint32_t c = 0; c < world_.cards.size(); ++c) {
     const Card& card = world_.cards[c];
     if (mirrored && !card.mirrored) continue;
@@ -1439,10 +1439,45 @@ void Stage::put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met
     const double px = dot(to_x, in) / dot(n, n), py = dot(to_y, in) / dot(n, n);
     if (px >= card.box[0] && py >= card.box[1] && px <= card.box[2] && py <= card.box[3]) met.push_back({t, std::uint64_t(card.node) << 32, c, true, {}, px, py, 0});
   }
+  lay(ray, eyes, met);
+}
+
+double Stage::near_to(const Vec& normal, const Ray& ray, double at, bool eyes) const {
+  const Camera& cam = world_.camera;
+  const double far = length(ray.along), depth = eyes ? cam.near + at : at;
+  // A pixel's side there, and how much deeper the surface lies one to the right and one down.
+  const double side = cam.pixel * cam.height * (cam.perspective || !eyes ? (eyes ? depth : depth * far) : 1);
+  const double upright = std::fabs(dot(normal, ray.along));
+  double along = 0;
+  if (eyes) along = std::fabs(dot(normal, cam.place.direction({1, 0, 0}))) + std::fabs(dot(normal, cam.place.direction({0, 1, 0})));
+  else along = length(normal - ray.along * (dot(normal, ray.along) / (far * far)));
+  const double slope = upright > 0 ? side * along / upright : std::numeric_limits<double>::infinity();
+  return std::max(slope * 0x1p-8, depth * 0x1p-20);
+}
+
+double Stage::near_to(const Met& m, const Ray& ray, bool eyes) const {
+  if (m.card) return near_to(unit(cross(world_.cards[m.of].place.x, world_.cards[m.of].place.y)), ray, m.at, eyes);
+  if (m.surface.cutter >= 0) return near_to(m.surface.normal, ray, m.at, eyes);
+  const Body& body = world_.bodies[m.of];
+  const auto& t = body.shape->triangles[m.surface.triangle->index];
+  const auto& p = body.shape->points;
+  return near_to(unit(body.place.normal(cross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]]))), ray, m.at, eyes);
+}
+
+void Stage::lay(const Ray& ray, bool eyes, std::vector<Met>& met) const {
   std::stable_sort(met.begin(), met.end(), [](const Met& a, const Met& b) { return a.at < b.at; });
+  if (met.size() < 2) return;
+  // Of those that touch the first of a group, which isn't handed on from one to the next, the later draw is in front, and the later copy.
   const auto above = [](const Met& a, const Met& b) { return a.order != b.order ? a.order > b.order : a.card && b.card && a.of > b.of; };
-  for (std::size_t i = 1; i < met.size(); ++i)
-    for (std::size_t j = i; j && met[j].at <= met[j - 1].at * (1 + kSame) && above(met[j], met[j - 1]); --j) std::swap(met[j], met[j - 1]);
+  for (std::size_t i = 0, last; i < met.size(); i = last) {
+    last = i + 1;
+    if (last == met.size() || !(met[last].at - met[i].at <= near_to(met[i], ray, eyes))) continue;
+    const double own = near_to(met[i], ray, eyes);
+    // By the lesser slope of two: a sheet that is seen on edge doesn't touch what stands behind it.
+    while (last < met.size() && met[last].at - met[i].at <= std::min(own, near_to(met[last], ray, eyes))) ++last;
+    for (std::size_t k = i + 1; k < last; ++k)
+      for (std::size_t j = k; j > i && above(met[j], met[j - 1]); --j) std::swap(met[j], met[j - 1]);
+  }
 }
 
 bool Stage::shown(const Met& m, const Ray& ray, const Vec& v, const Eye& eye, Spot& s, double& opacity, bool& display) const {
@@ -1486,7 +1521,7 @@ Stage::Eye Stage::ahead(const Spot& s, const Vec& way, std::vector<Met>& met, Fa
     const double o = seen_opacity(body, m, -way, eye);
     if (!(o > 0)) return;
     met.push_back({m.at, body.order(), m.body, false, m, 0, 0, o});
-    if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
+    if (o >= 1) reach = end = std::min(end, m.at + near_to(met.back(), ray, false));
   });
   put_cards(ray, end, true, met);
   return eye;
@@ -2126,7 +2161,7 @@ void Stage::track(const Ray& start, const Face* first, const Eye& from, const As
         const double o = seen_opacity(body, m, -ray.along, eye);
         if (!(o > 0) || (!asked.things && o < 1 && !body.casts_shadows)) return;
         met.push_back({m.at, body.order(), m.body, false, m, 0, 0, o});
-        if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
+        if (o >= 1) reach = end = std::min(end, m.at + near_to(met.back(), ray, false));
       });
       if (asked.things) put_cards(ray, end, !asked.seen || out.turned, met);
       else std::sort(met.begin(), met.end(), [](const Met& a, const Met& b) { return a.at < b.at; });
@@ -3293,9 +3328,9 @@ double Stage::before_eye(const Ray& seen, const Eye& eye, std::vector<Met>& met,
     const double o = seen_opacity(body, m, -unit(seen.along), eye);
     if (!(o > 0)) return;
     met.push_back({m.at, body.order(), m.body, false, m, 0, 0, o});
-    if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
+    if (o >= 1) reach = end = std::min(end, m.at + near_to(met.back(), seen, true));
   });
-  put_cards(seen, end, false, met);
+  put_cards(seen, end, false, met, true);
   if (clears)
     for (std::size_t k = 0; k < clears->all.size(); ++k) {
       const Face& f = clears->all[k];
@@ -3308,9 +3343,9 @@ double Stage::before_eye(const Ray& seen, const Eye& eye, std::vector<Met>& met,
 }
 
 /// Whether a surface, met by a ray from the near clip, lies before a line.
-bool Stage::hides(const Met& m, const Strip& strip) const {
+bool Stage::hides(const Met& m, const Ray& seen, const Strip& strip) const {
   const double at = world_.camera.near + m.at;
-  return std::fabs(at - strip.at) > kSame * strip.at ? at < strip.at : m.order > world_.lines[strip.line].order();
+  return std::fabs(at - strip.at) > near_to(m, seen, true) ? at < strip.at : m.order > world_.lines[strip.line].order();
 }
 
 double Stage::lets(const Ray& seen, const Eye& eye, const Strip& strip) const {
@@ -3319,7 +3354,7 @@ double Stage::lets(const Ray& seen, const Eye& eye, const Strip& strip) const {
   before_eye(seen, eye, met);
   double open = 1;
   for (const Met& m : met) {
-    if (!hides(m, strip)) continue;
+    if (!hides(m, seen, strip)) continue;
     double opacity = m.opacity;
     bool display;
     Spot s;
@@ -3504,7 +3539,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       std::size_t place = 0;
       double before = 0, behind = 0, behind_shown = 0;
       double open = 1;  // what the surfaces before it let through, as this place sees them
-      while (place < parts.size() && parts[place].met && hides(*parts[place].met, strip)) open -= parts[place].first, before += parts[place++].of;
+      while (place < parts.size() && parts[place].met && hides(*parts[place].met, seen, strip)) open -= parts[place].first, before += parts[place++].of;
       // Asked at the line's own place, where that isn't here: there other things may stand before it.
       if (strip.thin < 1) {
         const double to_x = strip.x * cam.height, to_y = strip.y * cam.height;
