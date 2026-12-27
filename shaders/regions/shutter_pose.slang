@@ -237,8 +237,9 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, bool own, i
     return best;
 }
 // px: what parts by less at a moment is read as one. Things that hold still before a camera that moves are one set, and yet part:
-// it is where each is then that tells.
-static const float kTogether = 0.35;
+// it is where each is then that tells. As the limits of tile_class.slang it is what an eye can't tell, so in a picture's height (unit).
+static const float kTogetherAt1080 = 0.35;
+float together() { return kTogetherAt1080 * g.p->unit; }
 // How far what the view shows at a place has gone from there at the moment t.
 struct Seen { Shown s; float2 gone; };
 Seen seenOf(ViewRef r, PosedRef q, float2 at, float t) {
@@ -251,7 +252,7 @@ Seen seenOf(ViewRef r, PosedRef q, float2 at, float t) {
     } else if (!goesStraight(set)) to.gone = goes(poseAt(rowsOf(q.posed), set, t), float2(on.xy) + 0.5, to.s.z).xy - (float2(on.xy) + 0.5);
     return to;
 }
-bool part(Seen a, Seen b) { return distance(a.gone, b.gone) >= kTogether; }
+bool part(Seen a, Seen b) { return distance(a.gone, b.gone) >= together(); }
 // What a moment uncovers that the view hides, without a ray: against the way of what stands before it in the view, to where that
 // ends. What is farther there is what comes to be seen, taken from just past the edge, be it a sample alone that the thing leaves
 // free between two of its bars. What is nearer there hides more of the surface itself, which looks as it does just before that
@@ -364,7 +365,7 @@ bool layerBeside(uint k, uint slot, float2 x, float t, Found found, out float2 a
 // Whether one read about the place that the pixel's middle sees, along `way`, is all that its places see: they have the same
 // thing, or what they have beside it is still as near to it as in the view. `apart`: how far the tile's things part, px.
 bool isAlone(ViewRef r, PosedRef q, Found f, float t, float apart, float2 way) {
-    if (abs(t - r.time.x) * apart < kTogether) return true;
+    if (abs(t - r.time.x) * apart < together()) return true;
     const Seen its = seenOf(r, q, f.at, t);
     const int2 on = int2(floor(f.at)), side = select(f.at < float2(on) + 0.5, int2(-1), int2(1));
     if (its.s.samples != 15u) return false;
@@ -376,7 +377,7 @@ bool isAlone(ViewRef r, PosedRef q, Found f, float t, float apart, float2 way) {
     const float far = dot(way, way);
     for (uint j = 0u; j < (far > 9.0 ? 2u : far > 2.25 ? 1u : 0u); ++j) {
         const float2 by = way * (j == 0u ? 0.5 : 0.25);
-        if (length(seenOf(r, q, f.at - by, t).gone + seenOf(r, q, f.at + by, t).gone - 2.0 * its.gone) >= kTogether) return false;
+        if (length(seenOf(r, q, f.at - by, t).gone + seenOf(r, q, f.at + by, t).gone - 2.0 * its.gone) >= together()) return false;
     }
     return true;
 }
@@ -476,11 +477,13 @@ void backgroundLight<let glass : bool>(Over over, Layer layer, out float4 c, out
 // all of it: close enough for what is thin, and where they hardly part, for an edge that goes by a part of a pixel.
 // Where all go farther than that together, a look reads the samples along the way till the next one, and then things may part by
 // less until then. `share`: 1/4 of the pixel's places, which look in turn (placeTime): what one misses between two of its looks another meets.
-static const float kStep = 0.7;  // px between the samples of a place
+static const float kStepAt1080 = 0.7;  // px between the samples of a place
+float stepOfPlace() { return kStepAt1080 * g.p->unit; }
 uint looks(Starts from, float lasts, float share = 1.0) {
     const float apart = share * from.apart, step = share * from.longest * lasts;
-    uint n = clamp(uint(ceil(max(apart / kStep, min(8.0 * apart, 8.0)) * lasts)), 1u, 8u);
-    if (step > kStep * float(n)) n = clamp(uint(ceil(apart * lasts / kTogether)), n, 8u);
+    const float between = stepOfPlace();
+    uint n = clamp(uint(ceil(max(apart / between, min(8.0 * apart, 8.0)) * lasts)), 1u, 8u);
+    if (step > between * float(n)) n = clamp(uint(ceil(apart * lasts / together())), n, 8u);
     return n;
 }
 // What a pixel's middle, or one of its places, sees at a moment: a thing or the empty background, and what lies over it (Source
@@ -575,7 +578,7 @@ void placeLight<let layered : bool>(uint k, Middle m, Starts starts, float t, fl
     const bool known = layered && m.over == Over.Found, covered = known && keptOf(m.hit.z) <= m.near;
     const Source source = sourceOf(g.views[m.seen], m.hit.at, m.over, m.layer, m.near, kAll);
     const float2 goes = m.seen == k ? lasts / (r.time.z - r.time.y) * r.motion0.Load(clamped(m.hit.at)) : float2(0);
-    const uint reads = starts.apart * lasts <= kTogether ? clamp(uint(ceil(length(goes) / kStep)), 1u, 8u) : 1u;
+    const uint reads = starts.apart * lasts <= together() ? clamp(uint(ceil(length(goes) / stepOfPlace())), 1u, 8u) : 1u;
     Seen its;
     if (reads > 1u) its = seenOf(r, q, m.hit.at, t);
     uint had = 0u;

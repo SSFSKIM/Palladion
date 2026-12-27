@@ -794,15 +794,16 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     }
     close<both>(all, c, d);
 }
-static const float kFarWay = 1.5;  // px
+static const float kFarWay = 1.5;  // px: how far a read reaches
 // An instant's light at a pixel, or at one of its places, which sees the view at `at`: by one read, or for a place by the sample
 // that is there. A sample is of one surface, where a texel's mean or a read between texels has light that no surface has.
-// A place takes the samples on the way that what it sees goes during the instant, a quarter of a pixel apart as they lie.
+// A place takes the samples on the way that what it sees goes during the instant, a quarter of a pixel apart as they lie
+// (of a picture of 1080 lines, as finer has its distances too).
 void expose<let layered : bool, let places : uint>(Source from, float2 at, Moment moment, uint place, inout Exposure sum) {
     float4 c;
     float3 d;
     if (places == PLACES || (places == BOTH && place != kPixel)) {
-        const uint n = clamp(uint(ceil(4.0 * length(moment.way))), 1u, 64u);
+        const uint n = clamp(uint(ceil(4.0 * length(moment.way) / g.p->unit)), 1u, 64u);
         for (uint i = 0; i < n; ++i) {
             const float2 on = at + ((float(i) + 0.5) / float(n) - 0.5) * moment.way;
             from.read<layered, true>(clamped(on), placeNear(on), c, d);
@@ -813,6 +814,7 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
     if (places != PLACES) {
         float across, down;
         bool shows, bare;
+        uint reads = 1u;
         readAt<layered>(from, at, c, d, across, down, shows, bare);
         if (bare && moment.through == 1.0) sum.bare += moment.share;
         sum.way = max(sum.way, moment.whole);
@@ -828,10 +830,24 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
             }
 #endif
             // What is display-referred is averaged alike either way. But where it goes farther than a read reaches, one read a moment
-            // leaves a comb of whatever is thin.
-            sum.missed = sum.missed || (shows && g.p->slow > 0.0 && dot(moment.way, moment.way) > kFarWay * kFarWay);
+            // leaves a comb of whatever is thin: three do, as far as the eye doesn't tell the instants apart (unit).
+            const float far = length(moment.way);
+            if (shows && g.p->slow > 0.0 && far > kFarWay) {
+                if (far > kFarWay * g.p->unit) {
+                    sum.missed = true;
+                } else {
+                    reads = 3u;
+                    for (float side = -1.0; side < 2.0; side += 2.0) {
+                        float4 c2;
+                        float3 d2;
+                        bool shows2, bare2;
+                        readAt<layered>(from, at + side / 3.0 * moment.way, c2, d2, across, down, shows2, bare2);
+                        gather(sum.all, placeFrom(c2, d2, moment.through, layered, moment.uneven), moment.share / 3.0);
+                    }
+                }
+            }
         }
-        gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share);
+        gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share / float(reads));
     }
 }
 #endif
@@ -1416,7 +1432,7 @@ uint finer<let kind : uint>(uint k, uint tile, Starts starts, float lasts, uint 
     if (kind == PLAIN || (g.kinds[tile] & kOne) != 0u) return 1u;
     float most = dot(starts.here, starts.here);
     for (uint m = 0; m < starts.own; ++m) most = max(most, dot(starts.solid.v[m], starts.solid.v[m]));
-    const float way = sqrt(most) * lasts / (g.views[k].time.z - g.views[k].time.y);
+    const float way = sqrt(most) * lasts / (g.views[k].time.z - g.views[k].time.y) / g.p->unit;
     return clamp(uint(ceil(max(1.5 * way, min(8.0 * way, 4.0 / float(n))))), 1u, 4u);
 }
 #endif

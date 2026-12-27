@@ -30,6 +30,15 @@ TEST(TileClass, OneViewIsEnoughWhereNothingMovesOrAllMovesAsOneInsideIt) {
   EXPECT_EQ(enoughIn(kFarthest + 1, 0.f, false), 0u);
 }
 
+// A picture of 2160 lines is seen at the size that one of 1080 is.
+TEST(TileClass, ItsLimitsArePartsOfThePicturesHeight) {
+  EXPECT_EQ(enoughIn(0.24f, 0.24f, true, false, 2), kHeld);
+  EXPECT_EQ(enoughIn(40.f, 1.9f, false, false, 2), kOne);
+  EXPECT_EQ(enoughIn(40.f, 2.f, false, false, 2), 0u);
+  EXPECT_EQ(enoughIn(kFarthest, 0.f, false, false, 2), kOne);
+  EXPECT_EQ(enoughIn(kFarthest + 1, 0.f, false, false, 2), 0u);
+}
+
 TEST(TileClass, AChangingSurfaceCanChangeItsLightEvenWhenItsMotionIsUniform) {
   EXPECT_EQ(enoughIn(0.f, 0.f, false, true), 0u);  // different light at the very same pixel
   EXPECT_EQ(enoughIn(.7f, .1f, false, true), 0u);
