@@ -261,14 +261,16 @@ class LoopChunks final : public ChunkPath {
 #endif
   }
 #ifdef PLD_LOOP_ENCODER
-  // The one the daemon keeps. Cells pay there: their sessions, opened once, serve every video that follows.
+  // The one the daemon keeps. Cells would pay there: their sessions, opened once, serve every video that follows.
   media::LoopEncoderOptions session() const {
     constexpr std::uint32_t kEncoderDepth = 16;  // what the encoder may hold beside the job's window
     constexpr std::uint32_t kCellsRing = 32;     // the least with which every host's cells are chosen alike
     media::LoopEncoderOptions o;
     o.format = m_.format;
     o.ring = std::max(LoopRequest::widest_window() + kEncoderDepth, kCellsRing);
-    o.cells = true;  // from 1080p up; a smaller picture stays whole
+    // Off: with the decoder's filter across the cells' edges a block beside what moves drifts from its frames, and without it soft
+    // light is cut there (docs/doperpowers/plans/2026-12-25-c12-n4-cells.md, "Off since the 52nd"). On, they serve from 1080p up.
+    o.cells = false;
     o.host = g_.host;
     return o;
   }
