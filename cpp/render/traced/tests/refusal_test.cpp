@@ -134,7 +134,7 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
   refused("a glow that lights other things more or less than it shines", [](Frame& f) { f.draw.material.emission = {1, 1, 1}, f.draw.material.throws = 0; });
   for (int k = 0; k <= int(schema::SurfaceMapKind::Specular); ++k)
     drawn("an image", [&](Frame& f) { f.draw.maps.emplace_back().kind = schema::SurfaceMapKind(k); });
-  refused("a coat, a sheen or a gloss", [](Frame& f) { f.draw.layers = std::make_shared<const scene::SurfaceLayers>(); });  // of which the later images are
+  drawn("a coat, a sheen or a gloss drawn out", [](Frame& f) { f.draw.layers = std::make_shared<const scene::SurfaceLayers>(); });
   refused("a surface with a shader of the package", [](Frame& f) { f.draw.shader = std::make_shared<const scene::ShaderCall>(); });
 
   const auto formula = [](Frame& f, std::vector<float> leaves) { f.draw.kind = Draw3::Kind::Kernel, f.draw.kernel = {named(9), {1, 2, 3}, 1, std::move(leaves), 5, 4, {0, 1, 0, 1}, 0, {}}; };
