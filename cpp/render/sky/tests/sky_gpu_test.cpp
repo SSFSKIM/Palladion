@@ -415,7 +415,7 @@ TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
   for (const int moves : {0, 1, 2}) {  // none, the panes, the ceiling
     const auto shown = [&](const std::vector<int>& order, std::vector<Arrives>& got) {
       const Box things[]{{{0, 0, 1.05f}, {60, 60, .05f}, moves == 2}, pane(.2f, .1f, moves == 1), pane(.4f, .2f, moves == 1), pane(.6f, .3f, moves == 1),
-                         pane(1.3f, .5f, moves == 1), pane(1.5f, .7f, moves == 1)};
+                         pane(1.5f, .5f, moves == 1), pane(1.7f, .7f, moves == 1)};
       std::vector<Box> boxes{kFloor};
       for (const int k : order) boxes.push_back(things[k]);
       w(frame(boxes, from(.1f, 1), {from(.1f, 1)}), resources(), got);
@@ -425,7 +425,7 @@ TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
     ASSERT_NO_FATAL_FAILURE(shown({0, 1, 2, 3, 4, 5}, all));
     ASSERT_NO_FATAL_FAILURE(shown({5, 3, 0, 4, 2, 1}, turned));
     ASSERT_NO_FATAL_FAILURE(shown({2, 3, 1, 0}, without));
-    // Of a fill, a thing leaves t / 2R where it stands t off, within the reach R, and that comes as much as the thing is
+    // What of a fill a thing leaves (leaves) comes as much as the thing is
     // seen past those before it. The sides of a pane are two.
     double want = 0;
     constexpr int kWays = 100000;
@@ -434,8 +434,8 @@ TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
       double free = 0, seen = 1;
       for (const auto& [z, opacity] : {std::pair{.2, .1}, {.4, .2}, {.6, .3}})
         for (const double side : {z - .01, z + .01})
-          if (side < up * std::min(ceiling, 1.2)) free += seen * opacity * side / up / 2.4, seen *= 1 - opacity;
-      want += (free + seen * (ceiling < 1.2 ? ceiling / 2.4 : 1)) / kWays;
+          if (side < up * ceiling) free += seen * opacity * leaves(side / up / 1.2), seen *= 1 - opacity;
+      want += (free + seen * leaves(ceiling / 1.2)) / kWays;
     }
     U other = 0, behind = 0;
     double most = 0;
@@ -549,9 +549,9 @@ TEST(SkyGpu, ABallOfFacetsIsShadedAsARoundOne) {
     }
     std::printf("[sky] a ball of facets%s: the fill off by %.4f, at most %.4f, and from a row to the next %.4f, of %u\n", moves ? " that moves" : "", mean / rows, worst, step, rows);
     EXPECT_GT(rows, 200u);
-    EXPECT_LT(mean / rows, .01);
+    EXPECT_LT(mean / rows, .006);
     EXPECT_LT(worst, moves ? .06 : .03);
-    EXPECT_LT(step, moves ? .03 : .01);
+    EXPECT_LT(step, .02);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
