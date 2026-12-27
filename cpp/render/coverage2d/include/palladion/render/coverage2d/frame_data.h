@@ -170,7 +170,7 @@ class FrameData {
   // of one of drawn_soft_'s nodes.
   ResidentPlaces resident_;
   std::shared_ptr<const DrawnSoft> drawn_soft_;
-  std::vector<PaintsWith> standing_;  // until `settle`
+  std::vector<PaintsWith> standing_, going_;  // the pictures that stand, and all of the frame's; until `settle`
   LightSteps light_ = LightSteps::Cpu;
   mutable std::once_flag once_, points_once_;
   mutable uint64_t points_ = 0;
