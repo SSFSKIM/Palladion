@@ -29,6 +29,34 @@ TEST(Shadows, OnlyAFrameWithALampAndASurfaceThatCastHasAny) {
   EXPECT_EQ(view3d::shares_where(*d->scene3), (std::array<U, 2>{0x00020100u, 0x00000403u}));
 }
 
+// Who knows how many places there are says so, and all of them have their light whatever frames before needed; what those had to spare takes
+// no frame past the most that a list has.
+TEST(PlacedLight, HasRoomForAllThatItIsToldOf) {
+  graph::Registry r;
+  graph::register_today_kinds(r), graph::register_engine_forms(r), graph::register_graph_tuning(r);
+  exprnodes::register_kind(r);
+  view3d::register_surfaces_kind(r), view3d::register_surfaces(r), view3d::register_lit_kind(r);
+  rays::register_rays(r), register_shadows(r);
+  std::string why;
+  const auto all = r.freeze(&why);
+  ASSERT_TRUE(all) << why;
+  const auto rooms = [&](const char* kind, U expected, std::optional<std::uint64_t> learned) {
+    const auto of = std::ranges::find_if(all->implementations(), [&](const auto& i) { return i->kind == kind; });
+    graph::Node n;
+    n.params.resize(8, graph::Value::u32(expected));
+    const graph::Node* const nodes[] = {&n};
+    const graph::Fragment f;
+    const std::optional<std::uint64_t> told[] = {learned};
+    return (*of)->exec.outputs({.nodes = nodes, .fragment = f, .learned = told}).at(0).at(0);
+  };
+  for (const auto& [kind, bytes] : {std::pair{kPlacedLight, 8u}, {view3d::kSheetPaper, 16u}}) {
+    EXPECT_EQ(rooms(kind, 6400, {}), 6400u * bytes) << kind;
+    EXPECT_EQ(rooms(kind, 6400, 100), 6400u * bytes) << kind;
+    EXPECT_EQ(rooms(kind, 6400, 8000), 8000u * bytes) << kind;
+    EXPECT_EQ(rooms(kind, 6400, std::uint64_t(1) << 25), std::uint64_t(view3d::kMostAsked) * bytes) << kind;
+  }
+}
+
 // A ball, or a ninth lamp; and one that is out counts as one that burns.
 TEST(Shadows, ManyLampsAreAskedByTheScenesLampsAndNotByThoseThatBurn) {
   const Box thing{{0, 0, 1}, {.1f, .1f, .1f}};

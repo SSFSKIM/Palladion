@@ -28,6 +28,7 @@ struct Lamp {
   D3 turn{};                    // about x, then y, in radians, from one that shines along -z
   double lux = 4, size = .0093;  // the angle it is wide
   bool casts = true;
+  D3 turns{};                    // and by how much it turns within the frame
 };
 struct Bar {
   D3 at, half;
@@ -45,13 +46,18 @@ struct Shot {
   D3 eye{0, 0, 9};
   D3 at{}, goes{}, eye_goes{};   // the card's place; and how far it and the camera go within the frame
   double turns = 0;              // and by how much the card, about y
-  bool moves() const { return goes != D3{} || eye_goes != D3{} || turns != 0 || std::ranges::any_of(bars, [](const Bar& b) { return b.goes != D3{}; }); }
+  bool notes = false;            // beside it, turned as it is, a smaller card in the same light and one of ink
+  double glare = 0;              // of the finish
+  bool moves() const {
+    return goes != D3{} || eye_goes != D3{} || turns != 0 || std::ranges::any_of(bars, [](const Bar& b) { return b.goes != D3{}; }) || std::ranges::any_of(lamps, [](const Lamp& l) { return l.turns != D3{}; });
+  }
   // As it stands after `t` of the frame.
   Shot after(double t) const {
     Shot o = *this;
     const auto go = [t](D3& at, D3& by) { for (int a = 0; a < 3; ++a) at[a] += t * by[a], by[a] = 0; };
     go(o.at, o.goes), go(o.eye, o.eye_goes), o.turn += t * turns, o.turns = 0;
     for (Bar& b : o.bars) go(b.at, b.goes);
+    for (Lamp& l : o.lamps) go(l.turn, l.turns);
     return o;
   }
 };
@@ -68,12 +74,17 @@ struct Room : eval::test::Package {
     const U whole = frames(1);
     const Shot end = s.after(1);
     place(camera(), s.eye, end.eye, whole);
-    for (const Lamp& l : s.lamps) {
+    for (std::size_t k = 0; k < s.lamps.size(); ++k) {
+      const Lamp& l = s.lamps[k];
       const U n = light();
       pkg->composition->nodes[n]->kind.AsLight()->casts_shadows = l.casts;
       base(n, P::Illuminance, constant({l.lux}));
       const auto q = turned(-l.turn[0], l.turn[1]);
       base(n, P::Rotation, constant({q[0], q[1], q[2], q[3]}));
+      if (l.turns != D3{}) {
+        const auto to = turned(-end.lamps[k].turn[0], end.lamps[k].turn[1]);
+        tween(n, P::Rotation, whole, constant({q[0], q[1], q[2], q[3]}), constant({to[0], to[1], to[2], to[3]}));
+      }
       pkg->composition->nodes[n]->kind.AsLight()->angular_size = l.size;
     }
     for (std::size_t k = 0; k < s.bars.size(); ++k) box(s.bars[k], end.bars[k].at, whole);
@@ -96,6 +107,15 @@ struct Room : eval::test::Package {
       if (s.opacity < 1) base(n, P::Opacity, constant({s.opacity}));
       stand(n), base(n, P::Scale, constant({4, 2.5, 1}));
     }
+    for (const bool ink : {false, true}) {
+      if (!s.notes) break;
+      const U n = path(0, eval::test::unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
+      pkg->composition->nodes[n]->domain = ink ? S::RadiometricDomain::DisplayReferred : S::RadiometricDomain::SceneReferred;
+      base(n, P::FillColor, constant({.3, .6, .5})), base(n, P::StrokeOpacity, constant({0}));
+      base(n, P::Translation, constant({ink ? -1.5 : -2.5, 1.5, 1})), base(n, P::Scale, constant({.4, .3, 1}));
+      base(n, P::Rotation, constant({q[0], q[1], q[2], q[3]}));
+    }
+    if (s.glare > 0) base(picture_finish(), P::Glare, constant({s.glare}));
     t().root = whole;
     const auto built = eval::test::build(*this);
     EXPECT_TRUE(built);
@@ -149,7 +169,7 @@ class Sheets : public ::testing::Test {
     std::vector<std::uint8_t> out;
     const auto scene = Room().open(s, sheet);
     if (!scene) return out;
-    sky::test::FramesAsk ask{kWide, kHigh, 1};
+    sky::test::FramesAsk ask{kWide * finer, kHigh * finer, 1};
     ask.pictures = pictures;
     if (s.moves()) ask.steps = 8, ask.film = true, ask.angle = 360;
     ask.deliver = [&](U, std::span<const std::uint8_t> rgba) { out.assign(rgba.begin(), rgba.end()); };
@@ -286,6 +306,22 @@ class Sheets : public ::testing::Test {
     EXPECT_LE(off.past, .06) << name;
   }
   void as_exact(const Shot& s, const std::string& name, double mean, double broad) { as_exact(s, name, exact(s, kHigh / 2), mean, broad); }
+  // The mean of so many sharp frames of it, as light, three numbers a pixel.
+  std::vector<double> many(const Shot& s, U count) {
+    std::vector<double> sum(std::size_t(kWide) * kHigh * 3);
+    for (U k = 0; k < count; ++k) {
+      const auto one = as_light(draw(s.after((k + .5) / count), Room::Card, true, "one"));
+      for (std::size_t i = 0; i < one.size(); ++i) sum[i] += one[i] / count;
+    }
+    return sum;
+  }
+  static std::vector<double> as_light(const std::vector<std::uint8_t>& rgba) {
+    std::vector<double> out;
+    for (std::size_t i = 0; i < rgba.size(); ++i)
+      if (i % 4 != 3) out.push_back(decoded(rgba[i] / 255.));
+    return out;
+  }
+  U finer = 1;  // than kWide by kHigh
   std::unique_ptr<gpu::Device> dev;
 };
 
@@ -395,6 +431,93 @@ TEST_F(Sheets, LoseNoThread) {
       EXPECT_GE(dark, rows * 97 / 100) << wide << " " << lean;
     }
   }
+}
+// Cards at an angle, or whose drawing changes, are drawn for the frame, those of one sort by one node: several of them, and one of ink
+// among them, have each its own picture and its own light.
+TEST_F(Sheets, MayBeSeveralThatAreDrawnForTheFrame) {
+  const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 9, .25}}};
+  like_a_mesh({.bars = column, .turn = .9, .notes = true}, "notes", 1, .006);
+  as_many({.bars = column, .turn = .5, .turns = .3, .notes = true}, "notes-turn", 1, .009);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// Which pixels ask for themselves is found by many threads at once, and their order is no part of the picture.
+TEST_F(Sheets, AreTheSameEachTime) {
+  std::vector<Bar> net;
+  for (int k = 0; k < 30; ++k) net.push_back({{-1.5 + .1 * k, 0, .4}, {.02, 9, .01}, .2});
+  for (const bool moves : {false, true}) {
+    const Shot s{.bars = net, .goes = {0, moves ? .2 : 0, 0}};
+    const auto first = draw(s, Room::Card, true, moves ? "again-moves" : "again");
+    ASSERT_FALSE(first.empty());
+    for (int k = 0; k < 6; ++k) {
+      const Apart off = apart(draw(s, Room::Card, true, "one"), first);
+      EXPECT_EQ(off.most, 0) << (moves ? "blurred, " : "sharp, ") << k << ": " << 100 * off.mean;
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// A lamp that swings over the card in the frame shines on it from where it is at each moment, as strongly as at the middle.
+TEST_F(Sheets, AreLitFromWhereTheLampIsThen) {
+  const Shot s{.lamps = {{{0, -1.3, 0}, 4, .0093, true, {0, 2.6, 0}}}, .bars = {{{3, 1.9, .5}, {.1, .1, .1}}}};
+  const auto got = as_light(draw(s, Room::Card, true, "swing")), want = many(s, 48);
+  ASSERT_EQ(got.size(), want.size());
+  double a = 0, b = 0;
+  for (U y = 100; y < 170; ++y)
+    for (U x = 150; x < 330; ++x) a += got[3 * (y * kWide + x) + 1], b += want[3 * (y * kWide + x) + 1];
+  std::printf("[sheets] under a lamp that swings: %.3f of the light of sharp frames\n", a / b);
+  EXPECT_NEAR(a / b, 1, .04);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// Of a card that goes by fast the trail's two ends, where it is only before the first moment or after the last, are lit as the rest is.
+TEST_F(Sheets, AreLitAtTheEndsOfTheirTrail) {
+  const Shot s{.lamps = {{{.2, .3, 0}, 8, .0093}}, .colour = {.95, .95, .95}, .behind = {.02, .02, .02}, .at = {-8, 0, 0}, .goes = {16, 0, 0}};
+  const auto got = as_light(draw(s, Room::Card, true, "trail")), want = many(s, 192);
+  ASSERT_EQ(got.size(), want.size());
+  double worst = 0;
+  for (U from = 0; from + 24 <= kWide; from += 8) {
+    double a = 0, b = 0;
+    for (U y = 100; y < 170; ++y)
+      for (U x = from; x < from + 24; ++x) a += got[3 * (y * kWide + x) + 1], b += want[3 * (y * kWide + x) + 1];
+    worst = std::max(worst, std::abs(a / b - 1));
+  }
+  std::printf("[sheets] along a fast card's trail: off by %.3f of its light at most\n", worst);
+  EXPECT_LT(worst, .12);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// A net's shadow all over a picture of 3840 x 2160 in which something moves: every pixel would ask at every moment, four times as many
+// places as there are. Squares of them do, and no frame is refused.
+TEST_F(Sheets, HaveRoomForANetOverALargePicture) {
+  std::vector<Bar> net;
+  for (int k = 0; k < 90; ++k) net.push_back({{-4.5 + .1 * k, 0, .4}, {.02, 9, .01}});
+  net.push_back({{3.5, 2.2, .3}, {.05, .05, .05}, 0, {.2, 0, 0}});
+  const Shot s{.bars = net, .eye = {0, 0, 5}};
+  const auto small = as_light(draw(s, Room::Card, true, "net-small"));
+  finer = 8;
+  const auto large = draw(s, Room::Card, true, "net-large");
+  finer = 1;
+  ASSERT_EQ(large.size(), small.size() / 3 * 4 * 64);
+  double off = 0, all = 0;
+  std::vector<double> mean(small.size());
+  for (std::size_t y = 0; y < kHigh * 8; ++y)
+    for (std::size_t x = 0; x < kWide * 8; ++x)
+      for (std::size_t c = 0; c < 3; ++c) mean[(y / 8 * kWide + x / 8) * 3 + c] += decoded(large[(y * kWide * 8 + x) * 4 + c] / 255.) / 64;
+  for (std::size_t i = 0; i < mean.size(); ++i) off += std::abs(mean[i] - small[i]), all += small[i];
+  std::printf("[sheets] a net over a picture of %u x %u: %.4f of the light is elsewhere than in a small one\n", kWide * 8, kHigh * 8, off / all);
+  EXPECT_LT(off / all, .06);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// The veil of a card in a strong light starts from that light as it is, whether the frame is sharp or not.
+TEST_F(Sheets, VeilThePictureByTheirLight) {
+  const Shot s{.lamps = {{{.2, .3, 0}, 1500, .0093}}, .behind = {0, 0, 0}, .at = {-7.5, 0, 0}, .goes = {.2, 0, 0}, .glare = .02};
+  const auto got = as_light(draw(s, Room::Card, true, "veil")), want = many(s, 8);
+  ASSERT_EQ(got.size(), want.size());
+  double a = 0, b = 0;
+  for (std::size_t y = 0; y < kHigh; ++y)
+    for (std::size_t x = 200; x < kWide; ++x)
+      for (std::size_t c = 0; c < 3; ++c) a += got[3 * (y * kWide + x) + c], b += want[3 * (y * kWide + x) + c];
+  std::printf("[sheets] the veil of a card in a strong light: %.3f of that of sharp frames, %.4f a pixel\n", a / b, b / (3 * kHigh * 280));
+  EXPECT_GT(b / (3 * kHigh * 280), .002);
+  EXPECT_NEAR(a / b, 1, .1);
+  EXPECT_TRUE(tk::noErrors(*dev));
 }
 
 }  // namespace

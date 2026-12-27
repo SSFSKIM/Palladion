@@ -208,7 +208,13 @@ TEST(PackageRegistry, EveryPartIsRegisteredBesideTheOthers) {
       for (const bool lit : {false, true}) {
         Parts parts;
         parts.overlay = overlay, parts.lit = parts.cards = lit, parts.two_views = c == gpu::DeviceClass::VulkanCore;
-        EXPECT_NO_THROW(EXPECT_TRUE(make_registry(c, parts))) << overlay << ", lit " << lit;
+        // With and without rays; and what a finish and a film's shutter add to it.
+        for (const bool rays : {false, true}) {
+          parts.rays = rays;
+          std::shared_ptr<const graph::RegistrySnapshot> made;
+          EXPECT_NO_THROW(EXPECT_TRUE(made = make_registry(c, parts))) << overlay << ", lit " << lit << ", rays " << rays;
+          if (made) EXPECT_NO_THROW(EXPECT_TRUE(add_finish(*made))) << overlay << ", lit " << lit << ", rays " << rays;
+        }
       }
 }
 
