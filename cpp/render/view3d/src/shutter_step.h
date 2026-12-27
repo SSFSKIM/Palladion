@@ -50,7 +50,7 @@ struct Params {
   float time[2][4];
   float apart_on_screen, slow, unused[2];
 };
-inline constexpr U kLayered = 1, kFollows = 2;  // Params' flags
+inline constexpr U kLayered = 1, kFollows = 2, kSwept = 4, kTimedPaint = 8;  // Params' flags
 static_assert(sizeof(Params) == 128);
 struct Push {
   Address tables = 0, params = 0, views = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
@@ -127,7 +127,7 @@ struct Moved {
   Address draws, chunks, rest, own;
   U width, height;
   float scale, tolerance, depth[2];
-  U flags, count;  // 1: in perspective; from bit 1 on how many layers. How many chunks are the set's and the cards'
+  U flags, count;  // 1: in perspective; bits 1–2: how many layers; 8: paint bits follow chunks. How many chunks are the set's and the cards'
   Address tiles, copies;
   Address k, s, more, near, motion, shapes;
 };

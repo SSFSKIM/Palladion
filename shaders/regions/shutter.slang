@@ -988,6 +988,9 @@ uint4 overlayOf(uint moment, uint2 out, uint width) {
 // over it.
 View storedOf(ViewRef r) { return {r.samples, r.records, 1u, r.ow, r.s, r.edge}; }
 View wholeOf(ViewRef r) { return {r.wholeSamples, r.wholeRecords, 1u, r.wholeOw, r.wholeS, r.wholeEdge}; }
+// A stationary pixel keeps its exact samples. An overlay run can cover different fractions
+// of the two halves, so its backdrop need not be the mean over the whole exposure.
+static float firstShare = 0.5;
 // Where the second view was not drawn (csNeed), the first one's.
 uint viewsAt(uint2 xy) { return (g.kinds[xy.y / kTile * g.p->tiles.x + xy.x / kTile] & (kOne | kHeld)) != 0u ? 1u : 2u; }
 void addSample(inout float4 ow, inout float3 s, View v, uint2 xy, uint j, float share) {
@@ -1006,8 +1009,9 @@ void stillSample(bool glass, uint2 xy, uint j, out float4 ow, out float3 s) {
     const uint views = viewsAt(xy);
     [loop] for (uint k = 0; k < views; ++k) {
         const ViewRef r = g.views[k];
-        if (glass && listed(r, xy)) addSample(ow, s, wholeOf(r), xy, j, 1.0 / float(views));
-        else addSample(ow, s, storedOf(r), xy, j, 1.0 / float(views));
+        const float share = views == 1u ? 1.0 : k == 0u ? firstShare : 1.0 - firstShare;
+        if (glass && listed(r, xy)) addSample(ow, s, wholeOf(r), xy, j, share);
+        else addSample(ow, s, storedOf(r), xy, j, share);
     }
 }
 #else
@@ -1625,7 +1629,10 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         return;
     }
     Exposure sum = unexposed();
-    bool moved = kind == COVERED || (kind == AMONG_CARDS && cardsMove(tile)), hidden = false;
+    // The card walk has already applied each view's paint. Do not replace it by a stationary
+    // sheet from the first view, or average changing card coverage independently of the paint.
+    const bool timed = (g.kinds[tile] & kChanging) != 0u && (kind == AMONG_CARDS || cardsLieOver<kind>(tile));
+    bool moved = kind == COVERED || timed || (kind == AMONG_CARDS && cardsMove(tile)), hidden = false;
     if (kind == COVERED) CardsOver(out).show(sum.all);
     else if (kind == ALONG || kind == ALONG_GLASS) {
         const float2 at = float2(xy) + 0.5, motion = oneMotion<kind == ALONG_GLASS ? 1u : 0u>(tile, at);
@@ -1690,7 +1697,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
     const uint2 out = xy - g.p->margin;
     const uint width = g.p->size.x - 2u * g.p->margin;
     float3 picture = float3(0);
-    bool hidden = false, moved = kind == AMONG_CARDS && cardsMove(tile);
+    bool hidden = false, moved = kind == AMONG_CARDS && ((g.kinds[tile] & kChanging) != 0u || cardsMove(tile));
     if ((g.kinds[tile] & 0xffffu) != 0u || moved) {
         LightOfSteps each;
         if (kind == AMONG_CARDS) {
@@ -1748,6 +1755,9 @@ float3 stillOver<P : IPlaces>(P still, uint2 out, uint width) {
         const OverlayRec ov = unpackOverlay(raw);
         const float m = float(sums.steps);
         linesDuring = float2(first, end) / float(kOverlays);
+#ifdef GIVEN
+        firstShare = saturate((0.5 - linesDuring.x) / (linesDuring.y - linesDuring.x));
+#endif
         picture += float(end - first) * closeRun(sums, m, ov, meanOf(sums, sampleShares(ov), m));
     }
     return picture;
