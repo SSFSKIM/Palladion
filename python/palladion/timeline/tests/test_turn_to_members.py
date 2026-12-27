@@ -150,3 +150,20 @@ def test_a_group_whose_members_all_came_after_it_was_turned_is_refused_by_name()
     s.play(P.ReplacementTransform(a, c), P.ReplacementTransform(b, d), run_time=.2)
     with pytest.raises(NotImplementedError, match="came into it after it had been turned"):
         g.turn_to(1.3)
+
+
+def test_a_layer_that_follows_a_value_and_lost_a_part_comes_home(pld_ir, tmp_path) -> None:
+    s = P.Scene(fps=10)
+    v, a, b = P.ValueTracker(.5), tri("a"), tri("b", 3)
+    layer = P.Layer(a, b)
+    layer.always.set_x(v.get_value())
+    s.add(v, layer)
+    s.wait(.1)
+    layer.remove(b)
+    home = a.get_vertices()
+    for angle in (.7, -2, 0):
+        s.play(layer.animate.turn_to(angle))
+    np.testing.assert_allclose(a.get_vertices(), home, atol=1e-9)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    np.testing.assert_allclose(ev.points("a", len(ev.frames) - 1)[::4], home, atol=1e-6)
