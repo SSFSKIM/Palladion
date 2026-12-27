@@ -119,7 +119,7 @@ class _Anchor:
     @property
     def later(self):
         """How many seconds after the word or the edge it names it is."""
-        return self._later + sum(share * _lasts(item) for item, share in self._shares)
+        return self._later + sum(share * _lasts(item)[0] for item, share in self._shares)
 
     def __add__(self, seconds):
         return self._moved(seconds, 1)
@@ -189,27 +189,32 @@ class _Span:
         return " + ".join([f"{float(k):g} of how long {type(x).__name__} lasts" for x, k in self.shares] + [f"{float(self.later):g} s"] * bool(self.later))
 
 
-def _lasts(item) -> Fraction:
-    """How many seconds `item` lasts, where its lengths are numbers."""
+def _given(seconds) -> tuple:
+    return Fraction(seconds), Fraction(seconds)
+
+
+def _lasts(item, whole=_given) -> tuple:
+    """How many seconds `item` lasts, the least and the most, where its lengths are numbers: `whole` says it of each."""
     from palladion.core.timing import FLICKS_PER_SECOND
 
     if isinstance(item, _Group):
-        at = last = Fraction(0)
+        at = last = (Fraction(0),) * 2
         for x in vars(item).get("_as_written", (item.items,))[0]:  # with its delays as words, not as waits (`delays.settle`)
-            if x._at is not None or x._until is not None:
+            if x._delay is None and x._at is not None or x._until is not None:
                 raise _unknown(item, f"holds a {type(x).__name__} that waits for a moment of the timeline")
-            end = at + Fraction(x._delay or 0) + _lasts(x)
-            last = max(last, end)
+            if isinstance(x._delay, tuple):
+                raise _unknown(item, f"holds a {type(x).__name__} whose delay stretches")
+            last = tuple(max(n, sum(x)) for n, *x in zip(last, at, whole(x._delay or 0), _lasts(x, whole)))
             at = last if isinstance(item, Sequential) else at
         return last
     if getattr(item, "entry", None) is not None:
-        return Fraction(item.entry["media"]["duration_flicks"], FLICKS_PER_SECOND)
+        return whole(Fraction(item.entry["media"]["duration_flicks"], FLICKS_PER_SECOND))
     if not hasattr(item, "length"):
         raise _unknown(item, "lasts as long as its words do, which have not been spoken yet")
     kind, seconds, *_ = item.length
     if kind != "fixed":
         raise _unknown(item, "stretches")
-    return Fraction(seconds)
+    return whole(seconds)
 
 
 def _unknown(item, why: str) -> Exception:

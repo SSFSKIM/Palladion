@@ -373,6 +373,17 @@ def test_an_animation_begins_a_share_of_the_way_into_another(pld_ir, tmp_path, m
     assert begins(pld_ir, tmp_path, make, **kw) == first
 
 
+def test_a_share_of_a_row_whose_actions_overlap(pld_ir, tmp_path) -> None:
+    def make(a, b):
+        row = P.Sequential(P.Wait(1), a.animate(run_time=1).shift(P.UP).delay(-.4))  # 1.6 s
+        return row, b(row.start + .5 * (row.end - row.start))
+
+    assert begins(pld_ir, tmp_path, make) == 8
+    row = P.Sequential(P.Wait(1), P.Wait(1).delay((0, None)))
+    with pytest.raises(ValueError, match="holds a Wait whose delay stretches"):
+        P.Wait(1).at(row.start + .5 * (row.end - row.start))
+
+
 def test_a_share_needs_a_length_that_is_a_number_and_one_animation_s_own() -> None:
     s, a, b = P.Scene(fps=10), P.Square(), P.Square()
     walk, other = a.animate(run_time=(1, 3)).shift(P.UP), a.animate.shift(P.UP).delay(3)
