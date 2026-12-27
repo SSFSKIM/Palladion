@@ -420,7 +420,7 @@ class Clouds(Group):
         super().__init__(*made)
 
 
-_MANY, _MOST = 240, 960  # clouds of one sky: up to so many it is few large ones and many small, then all get larger; and never more than these
+_MANY, _MOST = 240, 1350  # clouds of one sky: up to so many it is few large ones and many small, then all get larger; and all that it is made of
 
 
 def _sky_of(cover: float, reach: float, seed: int) -> list[tuple]:
@@ -437,8 +437,9 @@ def _sky_of(cover: float, reach: float, seed: int) -> list[tuple]:
     mean = lambda low: (1 - low ** 1.2) / 1.2 * .8 / (low ** -.8 - 1)  # of the squares, of those from there to 1
     while .47 * _MANY * mean(least) < need and least < .8:
         least += .01
-    if need > .47 * _MOST * mean(least):
-        _refuse(f"Clouds: a cover of {cover:g} out to {reach:g} times the width of the largest takes more than {_MOST} clouds. Make them wider, or let them end nearer; "
+    whole = 1.25 * need / (.47 * mean(least)) + _rows_beyond(cover)
+    if whole > _MOST:
+        _refuse(f"Clouds: a cover of {cover:g} out to {reach:g} times the width of the largest takes about {round(whole)} clouds, and {_MOST} is the most. Make them wider, or let them end nearer; "
                 "beyond that whole rows go on to the horizon by themselves")
     while need > 0:
         sizes.append(1.0 if not sizes else (least ** -.8 + lot(0, 1) * (1 - least ** -.8)) ** (-1 / .8))
@@ -475,10 +476,14 @@ def _sky_of(cover: float, reach: float, seed: int) -> list[tuple]:
     return out
 
 
+def _rows_beyond(cover: float) -> int:
+    return int(150 * cover) + 6
+
+
 def _rim_of(cover: float, reach: float, seed: int) -> list[tuple]:
     """Rows of clouds round such a sky, out to four times as far: where, how long, which shape and how turned."""
     lot, out = _Lot(seed * 16 + 11), []
-    many, turns = int(150 * cover) + 6, [lot(0, math.pi) for _ in range(6)]
+    many, turns = _rows_beyond(cover), [lot(0, math.pi) for _ in range(6)]
     for k in range(many):
         angle, far = 2.39996 * k + lot(-.4, .4), reach * (1.12 + 2.9 * ((k + lot(0, 1)) / many) ** 1.3)
         out.append((math.cos(angle) * far, math.sin(angle) * far, lot(5, 8), k % 6, turns[k % 6]))

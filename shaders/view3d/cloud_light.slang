@@ -91,8 +91,6 @@ float freeAlong(Cloud c, float3 p, Line l, float at) { return shapes().free(c, s
 static const float kOpaque = 160.0;  // an optical depth behind which no sun is seen
 static const float kNever = 1e4;    // and that of a sun which is told to leave this cloud out
 static const float kNobody = asfloat(0x80000000u);  // what stands for a cell that nobody asks: as good as 0, and known by its sign
-// Whether the k-th lamp leaves a cloud out, which is then in nobody's way to it either: its suns' bits, then its panels'.
-bool leavesOut(Cloud c, uint k) { return (c.moods >> (4u + k) & 1u) != 0u; }
 float depthAlong(Cloud c, float3 p, Line l) {
     float sum = 0.0;
     [loop] for (float at = 0.5 * l.step; at < l.metres && sum * c.thick < kOpaque;) {
