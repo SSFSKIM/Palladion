@@ -207,6 +207,7 @@ struct Instant {
   std::vector<Lamp> lamps;
   const LampReach* reach = nullptr;
   std::vector<V3> much;  // of each light, by which its numbers count
+  bool filled = false;   // the last of them is Around
   std::vector<std::pair<double, std::uint32_t>> shining;  // the chances up to each body that shines and its own
   Eye eye;
   std::size_t stamp = 0;                                  // of all that the numbers follow
@@ -258,6 +259,7 @@ class Gatherer {
       else if (nodes.Get(i)->kind_type() == S::NodeKind::Light) lights_.push_back(i);
     for (const std::uint32_t i : lights_)
       if (ir::is_lamp(e_.nodes[i].light)) lamps_.push_back(i);
+      else filled_ = filled_ || (is_fill(i) && !std::getenv("PLD_NO_AROUND"));  // the switch is for the trial
     // What changes how it shines has numbers of its own, up to so many; the rest of them are Glow's, moment by moment.
     std::vector<char> tracked(nodes.size(), 0);
     for (const TrackEval& t : e_.tracks)
@@ -277,6 +279,7 @@ class Gatherer {
     for (const std::uint32_t i : lamps_) out.push_back({Of::Lamp, i});
     for (const Of of : {Of::Overhead, Of::Horizon, Of::Ground, Of::Glow, Of::Even}) out.push_back({of, 0});
     for (const std::uint32_t i : shines_) out.push_back({Of::Shine, i});
+    if (filled_) out.push_back({Of::Around, 0});  // the last
     return out;
   }
 
@@ -377,9 +380,11 @@ class Gatherer {
     eye(cam, out.eye);
     for (const std::uint32_t i : lamps_) lamp(now.nodes[i], i, out);
     std::array<V3, 3> sky{};
+    V3 around{0, 0, 0};
     for (const std::uint32_t i : lights_) {
       const EvaluatedNode& n = now.nodes[i];
       const auto kind = e_.nodes[i].light;
+      if (n.visible && is_fill(i)) around = around + to_light(v3(n[P::LightColor]) * float(n[P::Illuminance][0] * std::max(n[P::LightDiffuse][0], 0.0)));
       if (!n.visible || (kind != S::LightKind::Sky && kind != S::LightKind::Environment)) continue;
       const float strength = float(n[P::Illuminance][0]);
       const bool even = kind == S::LightKind::Environment;
@@ -393,6 +398,8 @@ class Gatherer {
     out.much.insert(out.much.end(), sky.begin(), sky.end());
     out.much.push_back({1, 1, 1}), out.much.push_back({0, 0, 0});
     for (const std::uint32_t i : shines_) out.much.push_back(now.nodes[i].visible ? to_light(v3(now.nodes[i][P::Emission])) : V3{});
+    if (filled_) out.much.push_back(around);
+    out.filled = filled_;
     bodies(now, out);
     for (const Lamp& l : out.lamps) out.stamp = stir(stir(stir(stir(stir(out.stamp, l.at), l.x), l.y), l.way), std::size_t(l.lit)), out.stamp = stir(out.stamp, V3{l.radius, l.angle, l.softness});
     for (const Look& l : out.looks)
@@ -934,7 +941,10 @@ class Gatherer {
   double aspect_ = 16. / 9;
   bool placed_ = false;
   std::array<double, 3> origin_{};
+  /// A fill that a scene states: one that isn't automatic.
+  bool is_fill(std::uint32_t i) const { return e_.nodes[i].light == S::LightKind::Fill && !e_.nodes[i].automatic; }
   std::vector<std::uint32_t> surfaces_, lights_, lamps_, shines_;
+  bool filled_ = false;  // there is one
   std::vector<float> strong_;  // by node: the most that it shone so far
   std::map<const void*, HashOnce> held_;  // of its shapes and pictures
   std::map<std::uint32_t, std::size_t> bounding_;  // by the first Surface of a body that is cut: how many bound it
@@ -1178,7 +1188,7 @@ struct Seen {
 /// `points` of them, evenly over the picture of `eye`; those from `first` on of a sequence that never repeats itself.
 Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uint32_t points, std::uint32_t rays, unsigned threads) {
   const Tracer tracer(in);
-  const std::size_t L = in.lamps.size(), lights = in.much.size();
+  const std::size_t L = in.lamps.size(), lights = in.much.size(), around = in.filled ? lights - 1 : lights;
   struct One {
     bool any = false;
     V3 x, n;
@@ -1273,6 +1283,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           }
           if (bounce == 0) free[std::size_t(i) * rays + k] = h.any() ? went + h.t : Extent::kFar, ways[std::size_t(i) * rays + k] = v;
           if (!h.any()) {
+            if (!bounce && around < lights) e[around] = e[around] + left;
             e[L + 4] = e[L + 4] + left;
             if (bounce && v.z < 0) e[L + 2] = e[L + 2] + left;
             else if (bounce) e[L] = e[L] + left * v.z, e[L + 1] = e[L + 1] + left * (1 - v.z);
@@ -1285,6 +1296,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           // kDullest, or few would ever meet the bright spots that a polished one throws.
           const float matte = luminance(m.matte), mirror = luminance(m.mirror) - .04f, share = mirror > .02f ? mirror / (matte + mirror) : 0;
           const V3 evenly = share > 0 ? m.matte * .96f : m.matte * .96f + m.mirror;
+          if (!bounce && around < lights) e[around] = e[around] + left * (m.matte * .96f + m.mirror);
           for (std::size_t l = 0; l < L; ++l) {
             const Lamp& lamp = in.lamps[l];
             if (!lamp.lit || !tracer.lights(lamp.node, h)) continue;

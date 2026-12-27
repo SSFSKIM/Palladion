@@ -2958,6 +2958,7 @@ enum SentLightOf : ubyte {
   Glow = 4,      // of what shines by itself, but for each Shine, as it does at the moment
   Even = 5,      // of light that comes evenly from far off: here with what of it arrives straight
   Shine = 6,     // of one Surface whose Emission changes, for each unit of that
+  Around = 7,    // of a Fill, all that a surface gets of it: along a way that is open its light, else that light in the colour of what shuts it
 }
 struct SentLightKey { of:SentLightOf; node:uint; }  // the Lamp's, the Shine's; else 0
 
