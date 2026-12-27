@@ -613,7 +613,7 @@ def test_a_trimmed_letter_is_refused():
 
 
 def test_the_sheet_margin_includes_an_offset_shadow(tmp_path):
-    a = P.VGroup(disc().set_shadow([P.Shadow(color="#fa9000", opacity=1, offset=(1.5, 0), blur=.05)]))
+    a = P.Layer(disc().set_shadow([P.Shadow(color="#fa9000", opacity=1, offset=(1.5, 0), blur=.05)]))
     s = scene_of(a)
     s.wait(.2)
     s.play(P.Transform(a, P.Text("Fine lines"), as_one=True))

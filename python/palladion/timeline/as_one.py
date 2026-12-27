@@ -299,13 +299,18 @@ class One(Shape):
         if node.clips(prop):
             return None
         base = node.base(prop)
-        return self._values(base if isinstance(base, tuple) else (base,))
+        return self._values(base if isinstance(base, tuple) else (base,), node if isinstance(node, N.WholePicture) and node.casts else None)
 
-    def _values(self, exprs) -> tuple | None:
+    def _values(self, exprs, cast=None) -> tuple | None:
         """Numbers for what is computed from properties whose numbers are known."""
         def leaf(e):
             r = e.owner
-            if e.op != X.Op.Read or r.channel != "property" or r.captured:
+            if e.op != X.Op.Read or r.captured:
+                return None
+            # A shadow's angle and length keep the offset in the room's axes (effects.tie).
+            if cast is not None and r.channel == "world" and r.node is cast.parent and r.frame is None and r.component in (0, 1, 4, 5):
+                return self._around(cast)[(0, 1, 4, 5).index(r.component)]
+            if r.channel != "property":
                 return None
             its = self.number(r.node, r.node.property_names()[r.property])
             return its[r.component] if its else None

@@ -91,7 +91,7 @@ def picture(one, its, number):
                 b.footage.parent = None
             b.footage = one.copies.get(id(a.footage), a.footage)
             one.reads.append(b.footage)
-        if not isinstance(a, (N.Group, N.Text, N.Equation, N.GradientStop, *N.DRAWS)):
+        if not isinstance(a, (N.Group, N.Text, N.Equation, N.GradientStop, N.WholePicture, *N.DRAWS)):
             continue
         if isinstance(a, N.DRAWS):
             choice = one.shapes.drawing(a, one.item)

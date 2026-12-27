@@ -94,9 +94,9 @@ def test_a_target_movie_counts_from_the_change_not_the_host(files, pld_ir):
     s.play(P.Transform(a, lake, as_one=True), run_time=1)
     s.wait(1)
     film = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    movie, = [str(n["id"]) for n in film.nodes if n["kind"]["type"] == "Footage"]
     for frame, second in [(100, 0), (114, .35), (130, .75)]:
-        times = [float.fromhex(p[0]) for n in film.frames[frame].values() if (p := n["properties"].get("sample_time"))]
-        assert any(abs(t - second) < 1e-6 for t in times), times
+        assert float.fromhex(film.frames[frame][movie]["properties"]["sample_time"][0]) == pytest.approx(second)
 
 
 def test_a_trim_a_speed_a_delay_and_a_loop(files, seconds):
