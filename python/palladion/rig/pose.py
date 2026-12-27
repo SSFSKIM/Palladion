@@ -18,6 +18,7 @@ from palladion import expr as X
 from . import breath, gaze
 from .places import AT_ONCE, GROUND, STEP, Round, is_amount, is_place, shared, stepping, through
 from .places import told as _place
+from .points import Joint
 from .setting_out import BY_HOW_FAR, takes
 from .skeleton import SIDES, Reach, Skeleton, _list, _near
 
@@ -55,6 +56,7 @@ class Controls:
         self.stances: dict[str, dict] = {}  # how a figure stands in the drawings it has besides its first ones (`stances`): the controls that have it stand so
         self.view: float | None = None  # from which side a figure is seen as it was drawn first, of one that turns
         self.left: tuple[str, ...] = ()  # parts whose drawing follows from how the figure stands, where no pose says one
+        self.strands: dict[str, tuple] = {}  # chains that hang over things (`draped`): their joints, and over what
         if both := {*self.drawings, *self.pairs, *self.whole} & {*self.skeleton.rest, *self.skeleton.chains}:
             raise ValueError(f"{sorted(both)[0]!r} is a joint or a chain and a part with drawings: a pose would not say which it means")
         for name, expressions in self.whole.items():
@@ -135,10 +137,16 @@ class Controls:
             if name in self.skeleton.rest and isinstance(v, _Mapping) and v.get("hold") and hasattr(v.get("at"), "live") and "holds" not in v and "round" not in v:
                 from .holding import Hold
 
-                out.update(self._held(name, {"round": Hold(v["at"])}))  # closed on what it is on, it has hold of that for as long as it is there
+                out.update(self._held(name, {"round": Hold(v["at"])}, figure))  # closed on what it is on, it has hold of that for as long as it is there
             if name in self.skeleton.rest and isinstance(v, _Mapping) and any(k in v for k in HELD):
-                out.update(self._held(name, {k: x for k, x in v.items() if k in HELD}))
+                out.update(self._held(name, {k: x for k, x in v.items() if k in HELD}, figure))
                 v = {k: x for k, x in v.items() if k not in HELD}
+                if not v:
+                    continue
+            if isinstance(v, _Mapping) and "over" in v and (hung := [c for c in (name, *(f"{side} {name}" for side in SIDES)) if c in self.strands]):
+                for c in hung:
+                    out.update(self._hangs(c, v["over"]))
+                v = {k: x for k, x in v.items() if k != "over"}
                 if not v:
                     continue
             if name in self.curls and isinstance(v, _Mapping):
@@ -192,7 +200,14 @@ class Controls:
                 out.update({(j, "stretch"): number(name, v["stretch"]) for j in bones})
         return out
 
-    def _held(self, name: str, says: Mapping) -> dict:
+    def _hangs(self, name: str, over) -> dict:
+        """What a pose says of what a chain hangs over (`draped`)."""
+        _, among = self.strands[name]
+        if over is not None and over not in among:
+            raise KeyError(f"{name!r} can't hang over {over!r}: {_near(over, among) if isinstance(over, str) else _list(among)}")
+        return {(name, ("over", k)): float(k == over) for k in among}
+
+    def _held(self, name: str, says: Mapping, figure=None) -> dict:
         """What a pose says of how a hand is held and of what it holds."""
         from . import between
         from .grips import GRIPS as PARTS
@@ -214,6 +229,14 @@ class Controls:
             out[name, "aims"] = self._points(name, says["aims"])
         if "holds" in says:
             thing = says["holds"]
+            if isinstance(thing, str) and figure is not None and thing in self.skeleton.rest:
+                thing = figure[thing]
+            if isinstance(thing, Joint):  # the end of something loose, which stays the strand's own
+                from .draped import grip
+
+                return out | {(name, "grips"): grip(figure, name, thing)}
+            if any(self.strands) or figure is not None and getattr(figure, "_gripped", 0):
+                out[name, "grips"] = 0.0
             if thing is not None and not hasattr(thing, "live"):
                 raise ValueError(f"{name!r}: what it holds is a thing of the scene, or None for nothing any longer, not {thing!r}")
             out[name, ("holds", None if thing is None else Thing(thing))] = 1.0
@@ -377,7 +400,7 @@ class Controls:
         name, what = control
         if name == breath.BREATH and self._has_breath:
             return breath.REST.get(what, 0.0)
-        if is_place(what) or name in (gaze.GAZE, "holds") or what[0] in ("holds", "round", "curl"):
+        if is_place(what) or name in (gaze.GAZE, "holds") or what == "grips" or what[0] in ("holds", "round", "curl", "over"):
             return Reach.soft if what == "soft" else 0.0
         if isinstance(what, str):
             return self.view if what == "view" else _REST[what]
@@ -428,14 +451,14 @@ class Pose(_Mapping):
         """What it says of these joints, chains and parts."""
         keep: set = set()
         for n in names:
-            keep |= set(self.of.named(n))
+            keep |= {*self.of.named(n), *([n] if n in self.of.strands else ())}
         return Pose({c: v for c, v in self._says.items() if c[0] in keep or c in keep}, self.of, self.figure)
 
     def mirrored(self) -> "Pose":
         """Left for right: the same gesture on the other side, and what is in the middle turned the other way. A figure seen from
         the side goes on looking to that side, so its back stays and only its limbs are changed."""
         def swapped(name: str, what) -> str:
-            among = (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) or is_place(what) or what[0] in ("holds", "round", "curl") else (self.of.drawings,)
+            among = (self.of.strands,) if what[0] == "over" else (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) or is_place(what) or what[0] in ("holds", "round", "curl") else (self.of.drawings,)
             for a, b in (SIDES, SIDES[::-1]):
                 if name.startswith(a + " ") and any(b + name[len(a):] in names for names in among):
                     return b + name[len(a):]
@@ -545,6 +568,8 @@ class Way:
 #: How animation goes from one stand to another, for `act(push=1)`: this share of the way back before it goes and past where it
 #: stops, the longest those take in seconds, and how long a move has to last to have all of the one before it.
 BACK, PAST, WIND, SETTLE, LONG = .13, .10, .24, .36, .55
+#: How long before the moment at which it lies there what hangs over things is thrown (`draped`): less than half a second in the air.
+THROWN = .42
 #: How long a hand stands where it takes something or puts it down, in seconds.
 STANDS = .08
 
@@ -609,12 +634,15 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
         else:
             behind = k * overlap
         said_long = longest
+        over, takes_hold = isinstance(c[1], tuple) and c[1][0] == "over", c[1] == "grips"
+        if over or takes_hold:  # what is thrown flies, what is let go of falls at once, and so a hand takes hold and lets go
+            chain, behind, said_long = "", 0.0, 0.0 if takes_hold else longest
         for t in moments:
             if c in keys[t]:
                 if t == 0:
                     y[0] = keys[t][c]
                 else:
-                    longest = long(c, t) if said_long is BY_HOW_FAR else said_long
+                    longest = (THROWN if said_long in (None, BY_HOW_FAR) else said_long) if over and keys[t][c] else 0.0 if over else long(c, t) if said_long is BY_HOW_FAR else said_long
                     stop = (t, c[0]) in stops or (t, c) in stops
                     v, there = keys[t][c], t if stop else max(t + behind, .5 * t)
                     leaves, said = None, next((begins[k] for k in ((t, c), (t, c[0]), t) if k in begins and (k != (t, c[0]) or is_place(c[1]))), None)
@@ -641,7 +669,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                         still.add(x[-1])
                 if t in (to := jumps.get(c, {})):
                     x.append(x[-1] + AT_ONCE), y.append(to[t])
-        if push and not breathes and not (is_place(c[1]) and is_amount(c[1])):
+        if push and not (breathes or over or takes_hold) and not (is_place(c[1]) and is_amount(c[1])):
             x, y = _pushed(x, y, push * (1.0 if isinstance(c[1], str) and not is_place(c[1]) else .5), still)
         x, y = np.array(x), np.array(y)
         out[c] = Way(x, y, _slopes(x, y), first)

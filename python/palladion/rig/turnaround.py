@@ -102,7 +102,7 @@ class Head(Acting):
             seen[i] = s._replace(its=Own(s.view) if i not in mirrors else seen[mirrors[i]].its)
         self._sides = seen = tuple(seen)
         #: The views that have each place, seen in them or not.
-        self._where = {n: has for n in ("right eye", "left eye", "mouth", "chin") if (has := [i for i, s in enumerate(seen) if s.own(n) in s.view._middle])}
+        self._where = {n: has for n in ("right eye", "left eye", "nose", "mouth", "chin") if (has := [i for i, s in enumerate(seen) if s.own(n) in s.view._middle])}
         s = min(seen, key=lambda s: abs(s.at))  # the one nearest to the front, by which it looks
         size, form = math.sqrt(abs(np.linalg.det(s.M))), s.view.form
         self._eyes_at = np.mean([s.place(n, 0.0) for n in ("right eye", "left eye") if n in self._where and seen.index(s) in self._where[n]] or [s.M @ form.centre + s.t], axis=0)

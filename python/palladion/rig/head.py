@@ -735,14 +735,14 @@ class Face(Acting):
         if self._mouth_at is not None:
             out["mouth"] = f.lifted([self._mouth_at])[0]
             self._in_sight.add("mouth")
+        if f.raised:  # where somebody has said it
+            out["nose"] = f.weights([f.centre + f.raised[0][0]])[0, :3]
         return out | {"chin": f.lifted(f.front([self._chin]))[0]}
 
     def _others(self, places) -> dict:
-        """Places besides these by which two views are laid on each other (`meets`): the nose, where it is said, and where the mouth ends, seen from the side at
+        """Places besides these by which two views are laid on each other (`meets`): where the mouth ends, seen from the side at
         one end alone, for at the other it goes on."""
         out = {}
-        if self.form.raised:
-            out["nose"] = self.form.weights([self.form.centre + self.form.raised[0][0]])[0, :3]
         if self._mouth_at is not None:
             ends = self.form.lifted(self.form.front(places["mouth"]))[[0, -1]]
             out |= {f"{side} corner": at for side, at in zip(SIDES[::-1], ends) if len(places["eyes"]) != 1 or side in places["eyes"]}
