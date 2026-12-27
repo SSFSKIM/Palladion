@@ -384,6 +384,8 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
         throw std::invalid_argument("view3d: an image on a mesh whose points are data over time (entity " + std::to_string(draw.entity) + "), by coordinates that it has not");
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
+      const auto streams = exprnodes::layout_of(draw.kernel);
+      head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
     }
     std::uint32_t stride = 0;
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {
@@ -522,7 +524,7 @@ regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
     std::size_t moving = 0;
     for (const auto& [run, first] : scene.runs)
       for (std::size_t k = 0; run->steps > 1 && k < run->draws.size(); ++k)
-        if (run->draws[k].model.size() > 1 && ++moving > limit) return first + k;
+        if ((run->draws[k].model.size() > 1 || scene::paint_changes(run->draws[k])) && ++moving > limit) return first + k;
     for (std::size_t k = 0; k < scene.cards.size(); ++k)
       if (scene.cards[k].plane.size() > 1 && ++moving > limit) return scene.draw_count + k;
     return view.draw_count;

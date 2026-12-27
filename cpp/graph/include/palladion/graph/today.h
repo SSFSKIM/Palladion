@@ -105,6 +105,7 @@ struct TodayRoots {
   struct Placed {
     std::uint32_t how = 0, opaque = ~0u, sheer = ~0u;
     std::vector<Input> casts;
+    bool once = false;  // ask only at places not already seen by another view of this shutter
   };
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the
@@ -275,6 +276,14 @@ struct WorldInputs {
   std::optional<Params> cards;
 };
 
+/// An engine.soft2d, and how many of those before it in their list it reads, from the first on.
+struct BlurredNode {
+  Params params;
+  std::uint32_t reads = 0;
+};
+/// Those nodes in a graph, which has each once however often this is asked.
+std::vector<Input> blurred_nodes(GraphBuilder& b, std::span<const BlurredNode> soft);
+
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
 /// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view reads, or the two of
@@ -282,9 +291,11 @@ struct WorldInputs {
 /// them, which comes after. `world`: of a description with layers in the world, on planes or not, which is refused without; its frame has nothing
 /// else in 3D, and one overlay for the whole shutter. Such a frame has no engine.composite: engine.world2d takes the background's
 /// place, and engine.over2d the composite's, where the overlay draws anything. Without `passes` every shader runs once,
-/// which changes no hash. `finish`: for a description that has one or may pass white.
+/// which changes no hash. `soft`: the engine.soft2d nodes that draw the frame's blurred pictures, which every overlay step
+/// then reads (coverage2d/drawn_soft.h); they are in no hash either. `finish`: for a description that has one or may pass white.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
-                        std::span<const Params> drawn = {}, const PassesOf& passes = {}, const WorldInputs* world = nullptr, const FinishBy& finish = {});
+                        std::span<const Params> drawn = {}, const PassesOf& passes = {}, const WorldInputs* world = nullptr, const FinishBy& finish = {},
+                        std::span<const BlurredNode> soft = {});
 
 }  // namespace palladion::graph

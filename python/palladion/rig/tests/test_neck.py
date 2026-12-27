@@ -14,7 +14,7 @@ from palladion.rig.acting import Act
 from palladion.rig.form import Form
 from palladion.rig.lining import DARK
 from palladion.rig.reads import now
-from palladion.rig.neck import Shoulders, Stand, UnderJaw
+from palladion.rig.neck import ALONG, Shoulders, Stand, UnderJaw
 
 from .test_figure import FPS, girl, keys
 from .test_turnaround import NECK, skull, view
@@ -84,8 +84,9 @@ def test_the_shoulders_follow_a_large_turn_and_a_small_one_hardly() -> None:
                  brows={"left": [(.62, .4), (.5, .5), (.36, .5), (.24, .46), (.16, .4)], "right": [(-.62, .4), (-.5, .5), (-.36, .5), (-.24, .46), (-.16, .4)]}, mouth=[(-.2, -.45), (0, -.48), (.2, -.45)])
     drawn = one._skin[0][0]
     before = np.ptp(drawn.get_all_points()[:, 0])
-    one.set(turn=.8)
-    assert .8 * before < np.ptp(drawn.get_all_points()[:, 0]) < .99 * before
+    far = one._goes_to()[0][1]
+    one.set(turn=far)
+    assert np.ptp(drawn.get_all_points()[:, 0]) == pytest.approx(before * math.cos(ALONG * math.pi / 2 * math.sin(far) ** 2), rel=.01) and far > .4
 
 
 def test_one_neck_is_under_every_view(pld_ir, tmp_path) -> None:  # noqa: F811
