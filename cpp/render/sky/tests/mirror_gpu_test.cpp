@@ -33,8 +33,26 @@ struct Room : eval::test::Rows {
     for (int k = 0; k < 8; ++k)
       for (int a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? 1 : -1);
     const std::vector<std::uint32_t> t{0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5};
+    return thing(eval::test::mesh_data(p, t), at, half, color, metal, rough, glow, parent);
+  }
+  /// A rod about y, `thick` from its middle, of `sides` flat sides that are shaded as if it were round.
+  std::uint32_t rod(V at, double thick, double half, V color, double metal, double rough, std::uint32_t sides) {
+    std::vector<double> p, n;
+    std::vector<std::uint32_t> t;
+    for (std::uint32_t k = 0; k < sides; ++k)
+      for (const double y : {-1., 1.}) {
+        const double turn = 2 * M_PI * k / sides;
+        p.insert(p.end(), {std::cos(turn), y, std::sin(turn)}), n.insert(n.end(), {std::cos(turn), 0, std::sin(turn)});
+        const std::uint32_t here = 2 * k, next = 2 * ((k + 1) % sides);
+        if (y > 0) t.insert(t.end(), {here, here + 1, next, next, here + 1, next + 1});
+      }
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    return thing(eval::test::finish(fbb, S::CreateMeshDataDirect(fbb, &p, &n, nullptr, &t)), at, {thick, half, thick}, color, metal, rough, {}, 0);
+  }
+  std::uint32_t thing(std::vector<std::uint8_t> mesh, V at, V half, V color, double metal, double rough, V glow, std::uint32_t parent) {
     S::MeshResourceT m;
-    m.data = std::make_unique<S::ResourceRef>(ref(eval::test::mesh_data(p, t)));
+    m.data = std::make_unique<S::ResourceRef>(ref(std::move(mesh)));
     S::SurfaceT s;
     s.source.Set(std::move(m));
     s.double_sided = true;
@@ -253,6 +271,39 @@ TEST(MirrorGpu, AFrameFullOfPolishedThingsIsDrawn) {
     const auto scene = room.open();
     ASSERT_TRUE(scene);
     EXPECT_EQ(picture(*dev, scene).size(), std::size_t(kWide) * kHigh * 4) << (metal ? "metal" : "nothing matte");
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Narrow rods of few sides, shaded as if they were round, that go along while the shutter is open. Where a rod turns from the eye a
+// round one's normal stands far from the side's own: a ray that way would go into the rod, is sent along the side instead, and has
+// next to no share of so narrow a lobe. Of some pixels none of the rays counts, and each of those has to say so. Nothing shows
+// what lay in memory that nobody wrote.
+TEST(MirrorGpu, NothingShowsThatNobodyWrote) {
+  const gpu::Fills fills;
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, fills.on(options));
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
+  Room room;
+  room.floor(.22);
+  const auto slide = room.frames(16);
+  room.t().root = slide;
+  for (int k = 0; k < 16; ++k) {
+    const V at{-2.6 + .33 * k, .1 + .05 * (k % 3), .4 * (k % 4)};
+    const auto rod = room.rod(at, std::array{.03, .08, .2}[k % 3], .7, {.9, .85, .8}, 1, k % 8 == 7 ? .03 : .12, k % 2 ? 8 : 5);
+    room.base(rod, P::Rotation, constant({std::cos(.3), std::sin(.3), 0, 0}));
+    room.tween(rod, P::Translation, slide, constant({at[0], at[1], at[2]}), constant({at[0] + .8, at[1], at[2]}));
+  }
+  const auto scene = room.open();
+  ASSERT_TRUE(scene);
+  const auto workers = std::make_shared<source::SceneWorkers>(scene);
+  for (const bool film : {true, false}) {
+    const gpu::FillsJudged j = judge_frames(fills, *dev, workers, {6, 7}, {.width = kWide, .height = kHigh, .steps = film ? 8u : 1u, .film = film});
+    EXPECT_EQ(j.text(), "") << (film ? "blurred" : "sharp");
+    std::printf("[mirror] %s, %zu slots filled two ways\n", film ? "blurred" : "sharp", j.slots);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

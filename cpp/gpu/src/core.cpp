@@ -1468,7 +1468,7 @@ public:
     // writes. Cleared when the component's memory is new.
     std::vector<Obligations> abandoned;
     std::vector<std::shared_ptr<StructureContents>> structures;  // per Structure component: its latest producer's
-    std::vector<uint8_t> poisoned;  // per component: its memory was filled as a producer first bound it (poison)
+    std::vector<uint8_t> poisoned;  // per component: its memory was filled as a producer first bound it (poison, fillLives)
     bool writesKnown = false;  // a producer has been recorded since the product's memory was made
     SegRef producer;           // Producing: the segment holding the product's last write
     uint64_t generation = 0;   // counts productions begun
@@ -1708,6 +1708,7 @@ struct SlotBind {
     uint64_t at = 0;  // its place in `block`, which it may share (lives.h)
     std::byte* cpu = nullptr;
     uint64_t texture = 0;  // a texture slot's object
+    bool fresh = false;    // a product's component whose memory nothing has written: this graph is its first producer
     SegRef carriedFrom;  // a carried slot: its last writer when it was bound
     std::vector<SegRef> carriedReaders;  // a carried slot this graph writes: the pending readers it waits for
     SegRef producedBy;   // a product read here: its producer when bound (empty: Complete then)
@@ -2752,6 +2753,11 @@ public:
         root->pool.retire(a.kind, a.bytes);
         poolRetired_ = true;
         reclaimCv_.notify_all();
+    }
+    // DeviceOptions::fillLives, which Vulkan alone does; and the pattern of a slot.
+    bool fillsLives() const { return opts_.fillLives && api_ == Api::Vulkan; }
+    uint32_t fillOf(const GraphLabels& labels, uint32_t s) const {
+        return opts_.fillOf ? opts_.fillOf(s < labels.slots.size() && !labels.slots[s].empty() ? labels.slots[s] : "slot " + std::to_string(s)) : *opts_.fillLives;
     }
     // DeviceOptions::poison: a slot's memory, whole words of it.
     void poisonFill(std::byte* at, uint64_t bytes) const {
@@ -6503,14 +6509,17 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         }
         if (fill) fill(po);
         po.suspending = suspending, po.resuming = resuming;
-        if (r.dev->opts_.fillLives && !suspending && !resuming) {
-            po.pattern = *r.dev->opts_.fillLives;
+        if (r.dev->fillsLives() && !suspending && !resuming) {
             for (uint32_t i = 0; i < pd.useCount; ++i) {
                 const uint32_t s = g.uses[pd.firstUse + i].slot;
                 const SlotDecl& sd = g.slots[s];
-                if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Scratch || sd.kind == SlotKind::Structure || sd.carried) continue;
-                if (r.derived->slots[s].firstPass == int32_t(pass)) po.fillBefore.push_back(enc.view(i));
-                if (r.derived->slots[s].lastPass == int32_t(pass) && !sd.kept) po.fillAfter.push_back(enc.view(i));
+                const bool own = sd.own == Ownership::FrameLocal && sd.memory == Memory::Scratch && !sd.carried;
+                if (sd.kind == SlotKind::Structure || (!own && !r.slots[s].fresh)) continue;
+                const bool first = r.derived->slots[s].firstPass == int32_t(pass), last = own && r.derived->slots[s].lastPass == int32_t(pass) && !sd.kept;
+                if (!first && !last) continue;
+                const uint32_t pattern = r.dev->fillOf(r.labels, s);
+                if (first) po.fillBefore.push_back({enc.view(i), pattern});
+                if (last) po.fillAfter.push_back({enc.view(i), pattern});
             }
         }
         (void)takeRefusal();  // none left from an earlier call on this thread
@@ -6603,8 +6612,8 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
             v.att = x;
             v.depth = (u.stages & kStageDepthTarget) != 0, v.kept = u.access == Access::Read;
             if (x.resolve != kNoResolve) v.resolve = enc.view(x.resolve), v.resolves = true;
-            v.poisonClear = rec->dev->opts_.poison && u.access == Access::Write && x.discard;
-            v.poisonPattern = rec->dev->opts_.poisonPattern;
+            v.poisonClear = (rec->dev->opts_.poison || rec->dev->fillsLives()) && u.access == Access::Write && x.discard;
+            v.poisonPattern = rec->dev->fillsLives() && v.poisonClear ? rec->dev->fillOf(rec->labels, u.slot) : rec->dev->opts_.poisonPattern;
             po.attachments.push_back(v);
         }
     });
@@ -8736,8 +8745,10 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             seed.product = true;
                             // Its memory's first producer alone: what a later one binds, an earlier one's segment may
                             // have settled, and work in flight may still use.
-                            if (sd.produced && opts_.poison && sb.cpu && !std::exchange(p->poisoned[b.component], true))
-                                poisonFill(sb.cpu, pa.bytes);
+                            if (sd.produced && (opts_.poison || fillsLives())) {
+                                sb.fresh = !std::exchange(p->poisoned[b.component], true);
+                                if (sb.fresh && opts_.poison && sb.cpu) poisonFill(sb.cpu, pa.bytes);
+                            }
                             if (sd.produced) {
                                 // What an earlier, failed production wrote, and what readers read meanwhile.
                                 seed.obligations = p->writes[b.component];

@@ -2,6 +2,7 @@
 // values; resident memory, the table and every pointer form; location(); copies and fills; draws and dispatches,
 // direct and indirect; a target written in parts and its counter-example; the bump allocator.
 #include "battery.h"
+#include "palladion/gpu/fills.h"
 
 #include <algorithm>
 #include <bit>
@@ -556,6 +557,84 @@ TEST(Targets, AWriteThatDiscardsIsCaughtByThePoison) {
     ASSERT_TRUE(testkit::poisonRuns([](Device& dev) { return halves(dev, false); }, equal));
     EXPECT_FALSE(equal) << "a second pass declared Write and discarding kept the first half under both patterns: the "
                            "poison mode did not catch the header's counter-example";
+}
+
+// Two targets, two byte slots and a product, each written whole, or the one that `faulty` names in part: of a target the second
+// pass throws the first half away, and of words the kernel leaves the last eighth.
+std::string partly(Device& d, const std::string& faulty) {
+    Kernels k(d);
+    auto draw = k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    constexpr uint32_t w = 32, h = 16, n = w * h;
+    Builder b;
+    GraphLabels labels;
+    std::vector<uint32_t> copies, backs;
+    std::vector<std::string> writes;  // by pass: the slot that it writes
+    const auto read = [&](uint32_t s, const std::string& name) { labels.slots.resize(s + 1), labels.slots[s] = name, copies.push_back(s); };
+    for (const std::string name : {"a.target", "b.target"}) {
+        const uint32_t T = b.texture(kTexColorTarget | kTexCopySrc, Format::R32Uint, w, h);
+        b.render({{T, W, kStageColorTarget}}), b.render({{T, name == faulty ? W : RW, kStageColorTarget}});
+        writes.insert(writes.end(), {name, name}), read(T, name);
+    }
+    uint32_t product = 0;
+    for (const std::string name : {"a.words", "b.words", "c.product"}) {
+        const uint32_t S = name == "c.product" ? product = b.product(true, n * 4) : b.scratch(n * 4);
+        b.compute({{S, W, kStageCompute}});
+        writes.push_back(name), read(S, name);
+    }
+    for (const uint32_t s : copies) backs.push_back(b.readback(n * 4)), b.copy(s, backs.back());
+    const PassGraph g = b.build();
+    RunOptions o;
+    o.labels = labels;
+    o.bindings.slots.resize(g.slots.size());
+    o.bindings.slots[product].product = d.product(d.derivedBudget(), {{SlotKind::Bytes, n * 4, {}, "words"}}, "c");
+    const Captures all = runGraph(d, g, [&](List& l, uint32_t p, Frame&) {
+        if (p >= writes.size()) return l.copy(p, 0, 0, g.slots[copies[p - writes.size()]].kind == SlotKind::Texture ? 0 : n * 4);
+        const bool whole = writes[p] != faulty;
+        if (p >= 4) {
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            WritePush push;
+            push.dst = e->address(0), push.n = whole ? n : n / 8 * 7, push.salt = p;
+            e->dispatch(write.get(), &push, sizeof push, n / 64);
+            e->end();
+            return true;
+        }
+        Attachment a;
+        a.load = p % 2 == 1 && whole, a.discard = p % 2 == 1 && !whole;
+        PassEncoder* e = l.render(p, {&a, 1}, RenderArea{p % 2 ? w / 2 : 0, 0, w / 2, h});
+        if (!e) return false;
+        DrawPush push{0, p + 1, 0};
+        e->draw(draw.get(), &push, sizeof push, 3);
+        e->end();
+        return true;
+    }, backs, o);
+    if (all.empty()) throw std::runtime_error("nothing was drawn");
+    std::string out;
+    for (const auto& c : all) out.append(c.begin(), c.end());
+    return out;
+}
+
+TEST(Fills, NameTheSlotThatShowsWhatNobodyWrote) {
+    const Fills fills;
+    PLD_GPU_OPEN(d, fills.on(testkit::options()));
+    if (d->facts().backend != Backend::Vulkan) GTEST_SKIP() << "filled on Vulkan alone";
+    PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+    const FillsJudged whole = fills.judge([&] { return partly(*d, ""); });
+    EXPECT_TRUE(whole.equal) << whole.text();
+    EXPECT_EQ(whole.text(), "");
+    EXPECT_EQ(whole.slots, 5u);
+    for (const std::string name : {"a.target", "b.target", "a.words", "b.words", "c.product"}) {
+        const FillsJudged j = fills.judge([&] { return partly(*d, name); });
+        EXPECT_FALSE(j.equal) << name;
+        EXPECT_EQ(j.slot, name) << j.text();
+    }
+    // What differs by itself is blamed on no slot.
+    int n = 0;
+    const FillsJudged alone = fills.judge([&] { return partly(*d, "") + std::to_string(++n); });
+    EXPECT_FALSE(alone.steady);
+    EXPECT_EQ(alone.slot, "");
+    EXPECT_TRUE(testkit::noErrors(*d));
 }
 
 // The bump allocator (palladion/gpu/bump.slang; gpu.h, the bump helper; the plan's residues 31 and 35). A round runs

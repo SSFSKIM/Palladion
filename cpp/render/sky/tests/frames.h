@@ -16,6 +16,7 @@
 
 #include "choose.h"
 #include "exact.h"
+#include "palladion/gpu/fills.h"
 #include "palladion/graph/neighbours.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
@@ -162,6 +163,17 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   lent.request_stop(), lent.join();
   if (engine.failure(1) != loop::Failure::None) out.failure = engine.failureText(1);
   return out;
+}
+
+/// Whether these frames show memory that nobody wrote, on a device opened with `fills.on` (palladion/gpu/fills.h).
+inline gpu::FillsJudged judge_frames(const gpu::Fills& fills, gpu::Device& device, const std::shared_ptr<source::SceneWorkers>& workers, const std::vector<std::int64_t>& frames, const FramesAsk& ask) {
+  return fills.judge([&] {
+    const FramesMade made = make_frames(device, workers, frames, ask);
+    if (!made.failure.empty()) throw std::runtime_error(made.failure);
+    std::string all;
+    for (const ir::Hash& h : made.bytes) all += h.hex();
+    return all;
+  });
 }
 
 }  // namespace palladion::render::sky::test

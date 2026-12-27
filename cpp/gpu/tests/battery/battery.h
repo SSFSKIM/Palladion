@@ -156,6 +156,8 @@ struct RunOptions {
     std::vector<uint64_t>* stamps = nullptr;  // the graph's Timestamp passes' values, in pass order (0: none), when given
     // Called on the recording before any of its lists is recorded, when given; a non-empty answer fails the run.
     std::function<std::string(Recording&)> prepare = {};
+    Bindings bindings = {};
+    GraphLabels labels = {};
 };
 
 // Runs `g` alone in a frame of its own: records every list (on threads when asked), submits each segment as it is
@@ -166,7 +168,7 @@ inline Captures runGraph(Device& d, const PassGraph& g, const RecordFn& record, 
     std::shared_ptr<Frame> f = testkit::admit(d, g);
     if (!f) return {};
     if (before) before(*f);
-    std::shared_ptr<Recording> r = d.record(f, g);
+    std::shared_ptr<Recording> r = d.record(f, g, o.bindings, o.labels);
     if (r->state() != RecordingState::Recording) {
         ADD_FAILURE() << "record refused: " << r->refusal();
         return {};

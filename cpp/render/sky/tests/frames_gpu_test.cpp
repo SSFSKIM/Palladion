@@ -166,6 +166,25 @@ TEST(SkyFrames, TheSameBytesWhoeverDraws) {
   same("blurred, a shard, poisoned", run_of(17, 43), made);
 }
 
+// Lit from all round, blurred over the shutter, and seen through a pane: nothing of it is what lay in memory that nobody wrote.
+TEST(SkyFrames, ShowNothingThatNobodyWrote) {
+  const auto scene = Film().open();
+  ASSERT_TRUE(scene);
+  const auto workers = std::make_shared<source::SceneWorkers>(scene);
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  const gpu::Fills fills;
+  PLD_GPU_OPEN(dev, fills.on(options));
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "slots are filled on Vulkan alone";
+  for (const bool film : {true, false}) {
+    const gpu::FillsJudged j = judge_frames(fills, *dev, workers, {25, 30}, {.width = 320, .height = 180, .steps = film ? 8u : 1u, .film = film});
+    EXPECT_EQ(j.text(), "") << (film ? "blurred" : "sharp");
+    std::printf("[sky] %s, %zu slots filled two ways\n", film ? "blurred" : "sharp", j.slots);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A half space goes through a box, seen by a camera that goes along, under a casting sun, a sky and a fill: the same bytes
 // whoever draws a frame, and the picture is the one of a box that shrinks, sharp and blurred.
 TEST(SkyFrames, ACutterThatSweepsIsDrawnAndLitAsWhatItLeaves) {
