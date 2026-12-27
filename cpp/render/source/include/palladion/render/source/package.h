@@ -74,7 +74,8 @@ Brought join(std::span<const Brought> all);
 // `size`: the picture's, where engine.shutter may draw it: then a frame that it draws, and one whose 3D stands still, are
 // described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
 // needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
-// `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there.
+// `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there. `still_too`: and so has one
+// whose 3D holds still (scene::middle_of_still), for what draws those from it as well, as a lens does.
 // `cards`: the preset has what reads cards as pictures, so a card says whether it stands still (scene::Card::still).
 enum class Kept : std::uint8_t {
   None,
@@ -87,7 +88,7 @@ struct Blur {
   Kept kept = Kept::None;
   std::array<std::uint32_t, 2> size{};
   bool lit = false;
-  bool middle = false;
+  bool middle = false, still_too = false;
   bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
   bool all_light = false;  // scene::WorkerOptions'
@@ -117,7 +118,8 @@ class Describer {
 
  private:
   // Null where the frame has to be described at every step.
-  std::shared_ptr<const scene::FrameDescription> at_two(std::int64_t frame, const Blur&);
+  // `why`: what keeps it from one view (scene::FrameDescription::not_one).
+  std::shared_ptr<const scene::FrameDescription> at_two(std::int64_t frame, const Blur&, std::string& why);
   std::shared_ptr<const scene::FrameDescription> blurred(std::int64_t frame, const Blur&, ir::Diagnostics&);
   bool keeps(const Blur& b) const { return b.kept == Kept::All || (b.kept == Kept::Worlds && scene_->has_world()); }
   std::shared_ptr<const scene::OpenedScene> scene_;
@@ -181,6 +183,7 @@ class InSteps final {
   InSteps() = default;
   // One shot's, whose frames `of` has under its name; both may be nothing.
   InSteps(std::shared_ptr<InSteps> of, std::string shot) : of_(std::move(of)), shot_(std::move(shot)) {}
+  // `steps`: 0 for a frame that is drawn from two views where the preset asks for one.
   void add(const std::string& why, std::size_t steps, const std::string& frame);
   // The views of a scene that may hold more than an sRGB screen shows, in a video that goes brighter than its white.
   void white(const scene::OpenedScene& scene);

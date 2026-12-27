@@ -29,7 +29,7 @@ float3 shownAbout<let glass : bool>(ViewRef r, float2 at) {
 
 // A way through a view. Its mean along that line is a fixed weight for each texel about it: along the line's longer side a
 // column of texels has exactly the weight that the cubic filter has when it goes along the line (integral()); across, the
-// column is read between two texels, where the line passes it. A way that shrinks goes over into the pixel itself, so nothing
+// column is read where the line passes it. A way that shrinks goes over into the pixel itself, so nothing
 // changes over between a short one and none.
 struct Way {
     bool steep;  // its columns are rows
@@ -57,7 +57,7 @@ struct Way {
         return int3(clamp(steep ? to.yx : to, int2(0), int2(g.p->size) - 1), 0);
     }
 };
-// What such a way shows, each column by the hardware's filter. `whole`: the finished picture, as lightAlong has it.
+// What such a way shows, each column by the same filter (Column). `whole`: the finished picture, as lightAlong has it.
 float3 shownAlong<let whole : bool>(ViewRef r, float2 from, float2 to) {
     const Way way = Way(from, to);
     const DescriptorHandle<SamplerState> between = ((Filter*)(g.overlays + kOverlays))->between;
@@ -66,9 +66,12 @@ float3 shownAlong<let whole : bool>(ViewRef r, float2 from, float2 to) {
     const float2 texel = 1.0 / float2(room), edge = float2(g.p->size - 1u);  // the textures may have more than the view, which nobody wrote
     Sum sum = Sum();
     for (int k = way.first; k <= way.last; ++k) {
-        const float place = way.across(k);
-        const float2 on = (clamp(way.steep ? float2(place, float(k)) : float2(float(k), place), float2(0.0), edge) + 0.5) * texel;
-        sum.add(way.weight(k), true, (whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0)).xyz);
+        const Column over = Column(way.across(k));
+        const float w = way.weight(k);
+        [loop] for (uint i = 0; i < over.reads; ++i) {
+            const float2 to = float2(float(k), over.places[i]), on = (clamp(way.steep ? to.yx : to, float2(0.0), edge) + 0.5) * texel;
+            sum.add(w * over.weights[i], i == 0u, (whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0)).xyz);
+        }
     }
     return sum.mean();
 }
@@ -137,6 +140,33 @@ float3 shownOf<let layered : bool>(Source from, float2 at, float2 goes, Taken ta
     from.read<layered, false>(clamped(at), 0u, a, none);
     return a.xyz;
 }
+#ifdef POSED
+// The same from a view in the middle whose things have poses (shutter_pose.slang).
+bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, float share, inout Starts starts, inout bool moved, inout float3 sum) {
+    const ViewRef r = g.views[k];
+    const float interval = lasts / (r.time.z - r.time.y);
+    Middle m;
+    float2 goes;
+    if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
+        moved = moved || any(abs(starts.here) > kStill);
+        m = { { at - past(r, t) * starts.here, 0.0, 0.0, kNothing, true }, kind == GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, 0.0, k };
+        goes = interval * starts.here;
+    } else {
+        if (!middleAt<kind>(k, tile, at, t, lasts, share, starts, moved, m, sum)) return true;
+        goes = m.hit.any ? interval * r.motion0.Load(clamped(m.hit.at)) : float2(0);
+    }
+    float its;
+    if (!m.hit.any) {
+        float4 c;
+        float3 d;
+        backgroundLight<kind == GLASS>(m.over, m.layer, c, d);
+        sum += share * c.xyz;
+    } else if (kind == GLASS) sum += share * shownOf<true>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, kNowhere), m.hit.at, goes, {Take.All, float2(0), 0.0}, its);
+    else if (longWay(goes)) sum += share * shownAlong<false>(r, m.hit.at - 0.5 * goes, m.hit.at + 0.5 * goes);
+    else sum += share * shownAbout<false>(r, m.hit.at);
+    return true;
+}
+#else
 // Whether one of the motions that the pixel's reads start from brings something here at an end of the moment that is nearer than
 // what was found in its middle, `passing.near`: a thing's edge, or a thing that is narrower than its way. `f` and `part`: the
 // moment's middle and length, over the view's part of the shutter. The nearest of them.
@@ -203,6 +233,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
     return true;
 }
 
+#endif
 // The picture of a run of steps from their mean, under the overlay: closeRun without a look.
 float3 closeShown(float3 shown, OverlayRec ov) { return ov.a == 1.0 ? srgbDecode(ov.o) : underOverlay(shown, ov); }
 float3 shownUnder(Samples c, OverlayRec ov) {
@@ -306,7 +337,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
             [ForceUnroll] for (uint j = 0; j < kOverlays; ++j) each.at[j] = float3(0);
             hidden = !alongCards<again>(tile, xy, steps, moved, each);
         }
-        const bool one = onlyFirst(tile);  // the first view for both halves
+        const bool one = onlyFirst(tile) || g.p->views == 1u;  // the first view for both halves
         Starts starts;
         float3 sum = float3(0);
         uint run = 0u;

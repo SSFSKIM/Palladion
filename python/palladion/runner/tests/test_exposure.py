@@ -106,7 +106,7 @@ def answered(capsys, thing: str = "", frame: dict | None = None, air: bool = Fal
         return bytes(b.Output()), .01
 
     r = SimpleNamespace(report={"jobs": [{"job": "build", "rate": [30, 1], "frames": 90}, {"job": "frame", **(frame or {})}]}, package_hash="ab", _job=job,
-                        _settings=lambda *a, **k: runner.Runner._settings(SimpleNamespace(look="", moving_places="", edges="", light="", shutter=(180, 0)), *a, **k),
+                        _settings=lambda *a, **k: runner.Runner._settings(SimpleNamespace(look="", moving_places="", edges="", light="", blur_views="", shutter=(180, 0)), *a, **k),
                         _record=lambda job, dt, oc, extra: asked.update(extra))
     if frame is None:
         ok = exposure.measure(r, "x.pldn", "preview", (0, 0), Fraction(3, 2), thing, [4, 9] if thing else [], air)

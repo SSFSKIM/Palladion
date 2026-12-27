@@ -641,13 +641,13 @@ struct Solids {
   std::vector<Veil> veil;
 };
 constexpr const char* kSolidsRead = "solids.read";
-/// `base` with engine.solids registered once more, as kSolidsRead, which leaves what it was given and gives in `to`.
-std::shared_ptr<const graph::RegistrySnapshot> watched(const graph::RegistrySnapshot& base, const std::shared_ptr<Solids>& to, Shape shape) {
+/// `base` with engine.solids registered once more, as kSolidsRead, which leaves what it was given and gives in `to`; `one`: from one view.
+std::shared_ptr<const graph::RegistrySnapshot> watched(const graph::RegistrySnapshot& base, const std::shared_ptr<Solids>& to, Shape shape, bool one) {
   using namespace graph;
   namespace v3 = view3d;
   Registry r(base);
   std::string why;
-  Implementation i = *r.implementation(v3::kSolids, v3::kSolids);
+  Implementation i = *r.implementation(v3::kSolids, std::string(v3::kSolids) + (one ? ".middle" : ""));
   i.id = i.group = kSolidsRead;
   const auto [across, down] = v3::solid_tiles(shape.width, shape.height);
   const std::uint64_t tiles = sizeof(Solids::Tile) * across * down;
@@ -691,6 +691,9 @@ std::shared_ptr<const graph::RegistrySnapshot> watched(const graph::RegistrySnap
   return made;
 }
 
+/// How a frame of a shutter is drawn: each step, or looked up in few views of the solid things, as a film's is: in two, or in one in its middle.
+enum class By : U { Steps, Two, One };
+
 class LinesOnTheGpu : public ::testing::Test {
  protected:
   static void SetUpTestSuite() { device = gpu::testkit::open().release(); }
@@ -701,8 +704,9 @@ class LinesOnTheGpu : public ::testing::Test {
     if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
-  /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn.
-  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false, const std::shared_ptr<Solids>& solids = nullptr) {
+  /// The first frame, in RGB of 8 bits.
+  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, By by = By::Steps, const std::shared_ptr<Solids>& solids = nullptr) {
+    const bool views = by != By::Steps;
     out.assign(std::size_t(3) * s.shape.width * s.shape.height, 0);
     Drawing drawing(s);
     ir::Diagnostics d;
@@ -718,18 +722,24 @@ class LinesOnTheGpu : public ::testing::Test {
     if (!device) return;
     const auto workers = std::make_shared<SceneWorkers>(scene);
     Parts parts;
-    parts.rays = device->facts().rays.enabled, parts.two_views = views, parts.lit = parts.lit || views;
+    parts.rays = device->facts().rays.enabled, parts.two_views = views, parts.middle = by == By::One, parts.lit = parts.lit || views;
     if (std::ranges::any_of(s.panels, &Panel::card)) parts.overlay = "coverage2d";  // who reads cards as pictures
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
     if (workers->brought.finish) registry = add_finish(*registry);
-    if (solids) registry = watched(*registry, solids, s.shape);
+    if (solids) registry = watched(*registry, solids, s.shape, by == By::One);
     const auto preset = make_preset("preview", *registry, *device, [&](S::PresetT& p) {
       for (auto& line : p.class_preferences)
         if (solids && line->node == view3d::kSolids) line->implementations = {kSolidsRead};
       p.settings->output_width = s.shape.width, p.settings->output_height = s.shape.height;
       p.settings->shutter_steps = s.steps, p.settings->shutter_angle = 360;
     });
+    if (by == By::One) {
+      const auto desc = workers->describe(0, blur_of(*preset, *registry, false, reads_layers(*preset) ? Kept::All : Kept::None, true), d);
+      ASSERT_TRUE(desc) << eval::test::messages(d);
+      from_one = desc->scene3 && desc->scene3->middle;
+      if (!from_one) std::printf("  not from one view: %s\n", desc->not_one.empty() ? "nothing in it moves" : desc->not_one.c_str());
+    }
     const std::uint64_t errors = device->errorCount();
     loop::Engine engine(*device, {});
     const std::vector<std::int64_t> frames{0};
@@ -754,26 +764,30 @@ class LinesOnTheGpu : public ::testing::Test {
     ASSERT_EQ(out.size() % (std::size_t(s.shape.width) * s.shape.height), 0u);
   }
 
-  /// Draws it, one that moves both ways (the worst of the two is returned; PLD_LINES_ONLY=steps or views for one of them), and with
+  /// Draws it, one that moves in each way (the worst of them is returned; PLD_LINES_ONLY=steps, views or one for one of them), and with
   /// PLD_LINES_PICTURES=<directory> leaves the pictures there.
   static Off against(const Shot& s, const std::string& name, U instants = 64) {
     Off worst;
     const char* only = std::getenv("PLD_LINES_ONLY");
-    std::vector<std::uint8_t> got[2];
+    std::vector<std::uint8_t> got[3];
     double exposure = 1;
-    const auto wanted = [&](bool views) { return s.steps == 1 ? !views : !only || !*only || std::string_view(only) == (views ? "views" : "steps"); };
-    for (const bool views : {false, true})
-      if (wanted(views)) draw(s, got[views], &exposure, views);
+    bool one = true;  // whether it has one view at all; one that has two was drawn so before
+    const auto wanted = [&](By by) { return s.steps == 1 ? by == By::Steps : !only || !*only || std::string_view(only) == std::array{"steps", "views", "one"}[U(by)]; };
+    for (const By by : {By::Steps, By::Two, By::One})
+      if (wanted(by) && !::testing::Test::HasFatalFailure()) {
+        draw(s, got[U(by)], &exposure, by);
+        if (by == By::One) one = from_one;
+      }
     if (::testing::Test::HasFatalFailure()) return worst;
     Shot bare = s;
     bare.strands.clear(), bare.copies.clear();
     const auto want = kept(name, [&] { return exact(s, exposure, s.steps == 1 ? 1 : instants); }, s.shape), without = kept(name + ".without", [&] { return exact(bare, exposure, s.steps == 1 ? 1 : 8); }, s.shape);
-    for (const bool views : {false, true}) {
-      if (!wanted(views)) continue;
+    for (const By by : {By::Steps, By::Two, By::One}) {
+      if (!wanted(by) || (by == By::One && !one)) continue;
       std::vector<std::uint8_t> plain;
-      draw(bare, plain, nullptr, views);
+      draw(bare, plain, nullptr, by);
       if (::testing::Test::HasFatalFailure()) return worst;
-      const Off o = compared(s, name + (views ? ".views" : ""), got[views], plain, want, without);
+      const Off o = compared(s, name + std::array{"", ".views", ".one"}[U(by)], got[U(by)], plain, want, without);
       worst.most = std::max(worst.most, o.most), worst.mean = std::max(worst.mean, o.mean);
       if (std::fabs(o.light) >= std::fabs(worst.light)) worst.light = o.light;
       if (o.bad >= worst.bad) worst.bad = o.bad, worst.pixels = o.pixels;
@@ -830,6 +844,7 @@ class LinesOnTheGpu : public ::testing::Test {
   }
 
   static inline gpu::Device* device = nullptr;
+  static inline bool from_one = false;  // whether the last frame that By::One was asked for was drawn so
 };
 
 std::vector<D3> moved(std::vector<D3> v, const std::function<D3(D3)>& f) {
@@ -976,12 +991,14 @@ TEST_F(LinesOnTheGpu, BehindWhatGoesBy) {
 }
 /// What solid stands before them is a product of its own, whoever reads it: of a tile no more than is so of every place in it all through the shutter, and of
 /// a pixel how near the thing is that stands there then.
-TEST_F(LinesOnTheGpu, WhatSolidStandsAtAPixel) {
+class SolidsUnderLines : public LinesOnTheGpu, public ::testing::WithParamInterface<By> {};
+INSTANTIATE_TEST_SUITE_P(By, SolidsUnderLines, ::testing::Values(By::Two, By::One), [](const auto& i) { return i.param == By::One ? "OneView" : "TwoViews"; });
+TEST_P(SolidsUnderLines, WhatStandsAtAPixel) {
   Shot s = passed_by(false, true);
   s.panels[2].v = s.panels[2].v + D3{0, 0, 2};  // one leans
   const auto got = std::make_shared<Solids>();
   std::vector<std::uint8_t> picture;
-  draw(s, picture, nullptr, true, got);
+  draw(s, picture, nullptr, GetParam(), got);
   if (HasFatalFailure()) return;
   const U W = s.shape.width, H = s.shape.height;
   const auto [across, down] = view3d::solid_tiles(W, H);
@@ -1141,7 +1158,7 @@ TEST_F(LinesOnTheGpu, AmongCardsWithAGlow) {
   Shot s = among_cards(true, 8);
   s.bloom = .3;
   std::vector<std::uint8_t> two, eight;
-  ASSERT_NO_FATAL_FAILURE(draw(s, two, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(s, two, nullptr, By::Two));
   ASSERT_NO_FATAL_FAILURE(draw(s, eight));
   double sum = 0, light = 0, off = 0;
   ASSERT_EQ(two.size(), eight.size());
@@ -1527,7 +1544,7 @@ TEST_F(LinesOnTheGpu, UnderWhatIsThereForAPartOfTheShutter) {
   s.strands.push_back(l);
   std::vector<std::uint8_t> steps, views, without;
   ASSERT_NO_FATAL_FAILURE(draw(s, steps));
-  ASSERT_NO_FATAL_FAILURE(draw(s, views, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(s, views, nullptr, By::Two));
   ASSERT_NO_FATAL_FAILURE(draw(bare, without));
   const auto code = [&](const std::vector<std::uint8_t>& of, U x, U y) { return int(of[(std::size_t(y) * s.shape.width + x) * (of.size() / (std::size_t(s.shape.width) * s.shape.height))]); };
   int off = 0, leaks = 0, least = 255;
@@ -1553,9 +1570,9 @@ TEST_F(LinesOnTheGpu, UnderALampThatDims) {
   for (Panel& p : s.panels) p.goes = {};
   std::vector<std::uint8_t> still, dims;
   s.lamp = {2, 2};
-  ASSERT_NO_FATAL_FAILURE(draw(s, still, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(s, still, nullptr, By::Two));
   s.lamp = {3, 1};
-  ASSERT_NO_FATAL_FAILURE(draw(s, dims, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(s, dims, nullptr, By::Two));
   int most = 0;
   for (std::size_t i = 0; i < still.size() && i < dims.size(); ++i) most = std::max(most, std::abs(int(still[i]) - int(dims[i])));
   EXPECT_EQ(still.size(), dims.size());
@@ -1595,9 +1612,9 @@ TEST_F(LinesOnTheGpu, ThroughAShiftedLens) {
   for (const U steps : {1u, 8u}) {
     Shot s = crossing(steps > 1, steps);
     std::vector<std::uint8_t> straight, shifted;
-    ASSERT_NO_FATAL_FAILURE(draw(s, straight, nullptr, steps > 1));
+    ASSERT_NO_FATAL_FAILURE(draw(s, straight, nullptr, steps > 1 ? By::Two : By::Steps));
     s.lens = {right, down};
-    ASSERT_NO_FATAL_FAILURE(draw(s, shifted, nullptr, steps > 1));
+    ASSERT_NO_FATAL_FAILURE(draw(s, shifted, nullptr, steps > 1 ? By::Two : By::Steps));
     ASSERT_EQ(straight.size(), shifted.size());
     const std::size_t each = straight.size() / (std::size_t(s.shape.width) * s.shape.height);
     int off = 0;
@@ -1672,9 +1689,9 @@ TEST_F(LinesOnTheGpu, WithAGlow) {
   const auto light_of = [&](const std::vector<std::uint8_t>& of, std::size_t i, int c) { return linear(of[i * (of.size() / (std::size_t(size.width) * size.height)) + std::size_t(c)] / 255.); };
   std::vector<std::uint8_t> want, got, goes, bare;
   ASSERT_NO_FATAL_FAILURE(draw(shot(false, 0, .3), want));
-  ASSERT_NO_FATAL_FAILURE(draw(shot(true, 0, .3), got, nullptr, true));
-  ASSERT_NO_FATAL_FAILURE(draw(shot(true, 1, .3), goes, nullptr, true));
-  ASSERT_NO_FATAL_FAILURE(draw(shot(true, 1, 0), bare, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(shot(true, 0, .3), got, nullptr, By::Two));
+  ASSERT_NO_FATAL_FAILURE(draw(shot(true, 1, .3), goes, nullptr, By::Two));
+  ASSERT_NO_FATAL_FAILURE(draw(shot(true, 1, 0), bare, nullptr, By::Two));
   std::vector<std::uint8_t> steps, plain;  // of those that go, as eight views have them
   ASSERT_NO_FATAL_FAILURE(draw(shot(true, 1, .3), steps));
   ASSERT_NO_FATAL_FAILURE(draw(shot(true, 1, 0), plain));
@@ -1695,7 +1712,7 @@ TEST_F(LinesOnTheGpu, WithAGlow) {
   for (const Kinds one : {Light, Shown}) {
     std::vector<std::uint8_t> rest, by;
     ASSERT_NO_FATAL_FAILURE(draw(shot(false, 0, .3, one), rest));
-    ASSERT_NO_FATAL_FAILURE(draw(shot(true, 0, .3, one), by, nullptr, true));
+    ASSERT_NO_FATAL_FAILURE(draw(shot(true, 0, .3, one), by, nullptr, By::Two));
     double far = 0;
     for (std::size_t i = 0; i < std::size_t(size.width) * size.height; ++i)
       if (i % size.width >= 26 || i / size.width <= 72)

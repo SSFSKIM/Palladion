@@ -4874,6 +4874,7 @@ void choose_shutter(S::PresetSettingsT& settings, std::uint32_t steps, std::uint
 std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step) {
   const std::int64_t start = grid.frame_start(frame), length = grid.frame_start(frame + 1) - start;
   if (shutter.steps == 1) return start;
+  if (shutter.middle && shutter.steps == 3) return start + std::int64_t(__int128(step + 1) * shutter.angle * length / (__int128(360) * 4));
   return start + std::int64_t((2 * __int128(step) + 1) * shutter.angle * length / (__int128(720) * shutter.steps));
 }
 

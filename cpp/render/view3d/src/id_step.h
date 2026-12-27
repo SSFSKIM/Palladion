@@ -59,7 +59,10 @@ void record(graph::RecordContext&, const raster_step::Pipelines&, std::optional<
 /// The same of what a pixel shows without its nearest draw, in some tiles alone: `pipelines` and `open` are these two, and
 /// after the pass's own uses come OpenTiles, as above, and OpenNear.
 gpu::RenderPipelineDesc under_pipeline(std::string label), open_pipeline(std::string label);
-void record_under(graph::RecordContext&, const raster_step::Pipelines& pipelines, gpu::Pipeline* open);
+/// Or of the next surface behind a pixel's nearest one, of whatever draw, that lies `apart` farther, in the
+/// raster's depth: OpenNear is then such a depth and what it is of (shutter.h's kShutterForm).
+gpu::RenderPipelineDesc behind_pipeline(std::string label);
+void record_under(graph::RecordContext&, const raster_step::Pipelines& pipelines, gpu::Pipeline* open, std::optional<float> apart = {});
 /// The front things of a class alone, as `record` has them, before the opaque things of a view whose depth the pass's last
 /// use is; `pipelines` are this one's.
 gpu::RenderPipelineDesc over_pipeline(std::string label);

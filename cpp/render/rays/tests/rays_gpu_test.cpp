@@ -242,15 +242,17 @@ TEST(SceneRaysGpu, AGroupIsMetWhereItsPartsAre) {
 }
 
 // Copies for the rows of a table are met where the same things are, each drawn by itself: those that move, that show
-// something else at some steps, that are mirrored, that have no thickness, and those that light goes through.
+// something else at some steps, that are mirrored, that have no thickness, and those that light goes through. And of a frame that has its
+// middle at every moment between its three steps, where a thing by itself is by its own way.
 TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
   PLD_RAYS_OPEN(dev);
   namespace table = eval::test;
   namespace S = schema;
   constexpr U kRows = 150;
-  for (const bool moving : {false, true}) {
-    SCOPED_TRACE(moving ? "moving" : "standing");
-    const U steps = 8, samples = moving ? 2 : 1;
+  for (const char* const how : {"standing", "moving", "between"}) {
+    SCOPED_TRACE(how);
+    const bool moving = how[0] != 's', between = how[0] == 'b';
+    const U steps = between ? 3 : 8, samples = moving ? 2 : 1;
     struct Field : table::Rows {
       U table, copies;
     } field;
@@ -274,7 +276,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     for (U k = 0; k < samples; ++k) {
       field.samples(field.table, {place, which});
       for (double& x : place) x += .25 * u(rng);
-      for (U r = 0; r < kRows; r += 5) which[r] = std::floor(1.5 + 1.5 * u(rng));
+      for (U r = 0; r < kRows && !between; r += 5) which[r] = std::floor(1.5 + 1.5 * u(rng));
     }
     {
       S::CopiesT c;
@@ -295,7 +297,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     const auto tables = std::make_shared<const eval::RowTables>(std::move(*opened));
     const auto ask = std::make_shared<const eval::RowAsk>(tables->placing(*container.package()->composition()->nodes()->Get(field.copies)->kind_as_Copies(), 3));
     std::vector<eval::RowTables::Instant> at;
-    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (moving ? (k + .5) / steps : .5)), {}});
+    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (between ? .25 * (k + 1) : moving ? (k + .5) / steps : .5)), {}});
     const auto work = std::make_shared<const eval::RowWork>(eval::RowTables::work(tables, ask, at));
     EXPECT_EQ(work->steps, moving ? steps : 1u);
     const auto& origin = ask->placing->origin;
@@ -308,7 +310,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
       scene::Draw3 d = draw(shapes[i], {}, i == 1);
       std::vector<scene::Pose> own;
       for (U k = 0; k < (i < 2 ? steps : 1); ++k) {
-        scene::Pose p(turned(.2f + .01f * float(k), 0, 0, 0));
+        scene::Pose p(turned(.2f + (between ? 0 : .01f * float(k)), 0, 0, 0));
         for (int r = 0; r < 3; ++r) {
           p.at[r] = .02 * k;
           for (int c = 0; c < 3; ++c) p.at[r] += double(p.turn[c * 4 + r]) * (origin[c] - 1e4);
@@ -359,8 +361,18 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     w.tables = rows::Package::open({&ask, 1});
     w.also = [&](Registry& r) { rows::register_kind(r), rows::add_rows(r, w.tables); };
     ASSERT_NO_FATAL_FAILURE(w.open());
-    const auto copied = frame(draws), alone = frame(each);
-    const auto casters = Casters::of(copied, steps);
+    const auto drawn = [&](const std::vector<scene::Draw3>& of_these) {
+      const auto d = frame(of_these);
+      if (!between) return d;
+      const auto out = std::make_shared<scene::FrameDescription>(*d);
+      const auto in_space = std::make_shared<scene::Scene3>(*d->scene3);
+      in_space->middle = true, out->scene3 = in_space;
+      return std::shared_ptr<const scene::FrameDescription>(out);
+    };
+    Casters::Choice choice;
+    choice.between = between;
+    const auto copied = drawn(draws), alone = drawn(each);
+    const auto casters = Casters::of(copied, steps, kMoments, choice);
     // A row shows one of three children, so theirs share its places; the first has a second mesh.
     ASSERT_EQ(casters->instances, 1 + kRows * (moving ? 2 * 8 : 8 + 1));
     for (const auto answer : {Answer::Publish, Answer::Keep}) {

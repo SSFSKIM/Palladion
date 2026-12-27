@@ -42,27 +42,40 @@ add_dependencies(pld_motion_views_shaders pld_motion_shaders)
 
 # Motion blur looked up in two views (cpp/render/view3d's engine.shutter).
 file(RELATIVE_PATH _shutter_impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/shutter.slang")
+file(RELATIVE_PATH _tiles_impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/shutter_tiles.slang")
 file(CONFIGURE OUTPUT "${_gen}/shutter.slang" CONTENT
   "#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 file(CONFIGURE OUTPUT "${_gen}/shutter_one.slang" CONTENT
   "#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 file(CONFIGURE OUTPUT "${_gen}/shutter_shown.slang" CONTENT
   "#define NO_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+# The same from one view in the middle of the shutter, whose things have poses (shutter_pose.slang).
+file(CONFIGURE OUTPUT "${_gen}/shutter_posed.slang" CONTENT
+  "#define POSED\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_posed_one.slang" CONTENT
+  "#define POSED\n#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_posed_shown.slang" CONTENT
+  "#define POSED\n#define NO_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_tiles_posed.slang" CONTENT "#define POSED\n#include \"${_tiles_impl}\"\n")
 # The same over views that other nodes have made, and its part before they are lit.
 file(CONFIGURE OUTPUT "${_gen}/shutter_given.slang" CONTENT
   "#define GIVEN\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 file(CONFIGURE OUTPUT "${_gen}/shutter_given_one.slang" CONTENT
   "#define GIVEN\n#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_given_posed.slang" CONTENT
+  "#define GIVEN\n#define POSED\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_given_posed_one.slang" CONTENT
+  "#define GIVEN\n#define POSED\n#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 # The kernels for cards where none leans.
 foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one)
   file(CONFIGURE OUTPUT "${_gen}/${_name}_upright.slang" CONTENT "#define UPRIGHT\n#include \"${_name}.slang\"\n")
 endforeach()
 # Their picture's kernels again, for the tiles that no overlay has anything in.
-foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one)
+foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one shutter_posed shutter_posed_one shutter_posed_shown shutter_given_posed shutter_given_posed_one)
   file(CONFIGURE OUTPUT "${_gen}/${_name}_bare.slang" CONTENT "#define BARE\n#include \"${_name}.slang\"\n")
 endforeach()
 # And the three that write an encoder's samples in place of a picture (cpp/render/view3d/src/codes_step.h).
-foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one)
+foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one shutter_posed shutter_posed_one shutter_posed_shown shutter_given_posed shutter_given_posed_one)
   foreach(_bits 8 10)
     file(CONFIGURE OUTPUT "${_gen}/${_name}_codes${_bits}.slang" CONTENT "#define CODES ${_bits}\n#include \"${_name}.slang\"\n")
     list(APPEND _codes "${_gen}/${_name}_codes${_bits}.slang")
@@ -70,21 +83,26 @@ foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one)
 endforeach()
 file(CONFIGURE OUTPUT "${_gen}/shutter_motion.slang" CONTENT
   "#define MOTION\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
-# What solid stands at the picture's pixels at moments of the shutter (cpp/render/view3d's engine.solids).
-file(CONFIGURE OUTPUT "${_gen}/shutter_solids.slang" CONTENT "#define SOLIDS\n#include \"shutter_given.slang\"\n")
-# The picture's kernels for frames with something in their air, and those that say what the air makes of it (cpp/render/view3d's engine.air.over).
-file(CONFIGURE OUTPUT "${_gen}/shutter_aired.slang" CONTENT "#define AIRED\n#include \"shutter_given.slang\"\n")
-file(CONFIGURE OUTPUT "${_gen}/shutter_aired_bare.slang" CONTENT "#define BARE\n#include \"shutter_aired.slang\"\n")
-foreach(_bits 8 10)
-  file(CONFIGURE OUTPUT "${_gen}/shutter_aired_codes${_bits}.slang" CONTENT "#define CODES ${_bits}\n#include \"shutter_aired.slang\"\n")
-  list(APPEND _codes "${_gen}/shutter_aired_codes${_bits}.slang")
+# What solid stands at the picture's pixels at moments of the shutter (cpp/render/view3d's engine.solids); the picture's kernels for frames with something in
+# their air, and those that say what the air makes of it (engine.air.over); each over two views and over one.
+foreach(_views "" "_posed")
+  file(CONFIGURE OUTPUT "${_gen}/shutter${_views}_solids.slang" CONTENT "#define SOLIDS\n#include \"shutter_given${_views}.slang\"\n")
+  file(CONFIGURE OUTPUT "${_gen}/shutter${_views}_aired.slang" CONTENT "#define AIRED\n#include \"shutter_given${_views}.slang\"\n")
+  file(CONFIGURE OUTPUT "${_gen}/shutter${_views}_aired_bare.slang" CONTENT "#define BARE\n#include \"shutter${_views}_aired.slang\"\n")
+  foreach(_bits 8 10)
+    file(CONFIGURE OUTPUT "${_gen}/shutter${_views}_aired_codes${_bits}.slang" CONTENT "#define CODES ${_bits}\n#include \"shutter${_views}_aired.slang\"\n")
+    list(APPEND _codes "${_gen}/shutter${_views}_aired_codes${_bits}.slang")
+  endforeach()
+  file(CONFIGURE OUTPUT "${_gen}/shutter${_views}_air_over.slang" CONTENT "#define SOLIDS\n#define AIR_OVER\n#include \"shutter_given${_views}.slang\"\n")
 endforeach()
-file(CONFIGURE OUTPUT "${_gen}/shutter_air_over.slang" CONTENT "#define SOLIDS\n#define AIR_OVER\n#include \"shutter_given.slang\"\n")
 pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
   SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang" "${_gen}/shutter_shown.slang" "${_gen}/shutter_given.slang" "${_gen}/shutter_given_one.slang"
           "${_gen}/shutter_motion.slang" "${_gen}/shutter_bare.slang" "${_gen}/shutter_one_bare.slang" "${_gen}/shutter_shown_bare.slang" "${_gen}/shutter_given_bare.slang"
           "${_gen}/shutter_given_one_bare.slang" "${_gen}/shutter_upright.slang" "${_gen}/shutter_one_upright.slang" "${_gen}/shutter_shown_upright.slang"
           "${_gen}/shutter_given_upright.slang" "${_gen}/shutter_given_one_upright.slang" ${_codes} ${_threads} "${_gen}/shutter_solids.slang" "${_gen}/shutter_aired.slang" "${_gen}/shutter_aired_bare.slang"
           "${_gen}/shutter_air_over.slang" shutter_tiles.slang
+          "${_gen}/shutter_posed.slang" "${_gen}/shutter_posed_one.slang" "${_gen}/shutter_posed_bare.slang" "${_gen}/shutter_posed_one_bare.slang" "${_gen}/shutter_posed_shown.slang" "${_gen}/shutter_posed_shown_bare.slang" "${_gen}/shutter_tiles_posed.slang"
+          "${_gen}/shutter_given_posed.slang" "${_gen}/shutter_given_posed_one.slang" "${_gen}/shutter_given_posed_bare.slang" "${_gen}/shutter_given_posed_one_bare.slang"
+          "${_gen}/shutter_posed_solids.slang" "${_gen}/shutter_posed_aired.slang" "${_gen}/shutter_posed_aired_bare.slang" "${_gen}/shutter_posed_air_over.slang"
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_shutter_shaders pld_motion_shaders)

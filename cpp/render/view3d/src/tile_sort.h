@@ -49,14 +49,17 @@ Has with_overlays(Has, const shutter_step::Named&, U port, U overlays);
 /// In the order in which a view's are run, Need of the first view alone and Kinds after the last; and of the pipelines.
 enum class Pass : U { Sweep, Clear, Again, Lists, Need, Kinds, File };
 inline constexpr U kPipelines = 7;
-std::vector<gpu::ComputePipelineDesc> pipelines();
-std::shared_ptr<const gpu::ShaderModule> module();
+/// `posed`: of one view in the middle of the shutter, by its things (Where::posed) in place of their motions.
+std::vector<gpu::ComputePipelineDesc> pipelines(bool posed = false);
+std::shared_ptr<const gpu::ShaderModule> module(bool posed = false);
 
 /// What a node keeps where. `own` and `lists` may be one product, in which the first begins at Run::own.
 struct Where {
-  graph::SlotRef values, own, lists, counts, given, over, kinds, queue;
+  graph::SlotRef values, own, lists, counts, given, over, kinds;
+  std::optional<graph::SlotRef> queue;     // File's lists, and Kinds', which without a place for them writes the tiles' words alone
   std::optional<graph::SlotRef> second;    // Need's list of the second view's tiles
   std::optional<graph::SlotRef> finished;  // and of the first one's whose finished picture some tile reads: a tile_list of one class
+  std::optional<graph::SlotRef> posed;     // what put_motions() writes for a view in the middle
   std::optional<graph::SlotRef> overlays;  // Kinds' and File's OverlayRefs, one a moment, with their tiles' records among the uses
   std::optional<graph::SlotRef> cards;     // Kinds' and File's words of the cards that are read as pictures (moment_step.h's Tiles)
   std::optional<graph::SlotRef> kept;      // where File leaves the kinds with those, `kinds` being another node's

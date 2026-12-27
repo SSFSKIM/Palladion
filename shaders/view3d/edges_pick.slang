@@ -10,6 +10,7 @@ import palladion.gpu.bump;
 uint shownLook() { return g.frame->look; }
 float exposureOfLook() { return g.frame->exposure; }
 float peakOfLook() { return g.frame->peak; }
+bool bareLight() { return g.frame->bare != 0u; }
 float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
 #include "finished.slang"
 #include "edges.slang"
@@ -17,8 +18,10 @@ float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i];
 // Whether the samples' values from the least to the greatest differ by more than a share.
 bool differ(float4 ow[2], float4 light[2], float share) { return !(all(ow[1] - ow[0] <= share * ow[1]) && all(light[1] - light[0] <= share * light[1])); }
 // Beside a pixel's samples what it shows besides the picture of its mean light, so that nobody after this looks at them one by one again
-// (regions/place_picture.slang). Where one of them has a C of its own there is no room.
+// (regions/place_picture.slang). Where one of them has a C of its own there is no room, nor in a
+// view without its air, which is looked up and whose pixels nobody shows as they stand.
 void keepGap(uint edge, float3 gap) {
+    if (bareLight()) return;
     uint* w = g.store + 16u * (edge - 1u) + 3u;
     const uint4 last = uint4(w[0], w[4], w[8], w[12]);
     if (any(last >> 16u != 0u)) return;

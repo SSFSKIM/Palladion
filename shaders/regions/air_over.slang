@@ -137,11 +137,18 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     } else if (fars != 1u && still) near = samplesNear(r, int3(xy, 0));
     else {
         const float2 at = float2(xy) + 0.5;
+#ifdef POSED
+        const uint2 v = r.near0.Load(clamped(at));  // that is the view's own instant
+        const float2 depth = g.p->depth.xy;
+        const float z = shownDepth(v) - depth.x;
+        near = float4(v.y == 0u ? 0.0 : airMoment(g.air, 0u)->perspective != 0u ? z / depth.y : depth.y / z);
+#else
         const float f = past(r, 0.5);
         float2 on = at;
         if (!still) on = at - f * motionAt<0>(r, at), on = at - f * motionAt<0>(r, on);
         const uint2 v = r.near0.Load(clamped(on));
         near = float4(v.y != 0u ? asfloat(v.x) : 0.0);
+#endif
         if (fars != 1u) near.x = stands.most, near.w = stands.least;
     }
     AirKnot last = AirKnot();

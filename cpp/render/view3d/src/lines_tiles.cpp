@@ -289,7 +289,7 @@ void ensure_lines_drawn_form(Registry& r) {
   if (!r.add_form({kLinesDrawnForm, std::move(pictures), ""}, &error)) throw std::logic_error("lines: " + error);
 }
 
-void register_lines_tiles(Registry& r) {
+void register_lines_tiles(Registry& r, bool middle) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_lines_tiles: " + error); };
   if (!r.kind(kLines) || !r.form(kLinesForm)) throw std::logic_error("register_lines_tiles: after register_lines");
@@ -297,7 +297,7 @@ void register_lines_tiles(Registry& r) {
   require(r.add_form({kLineTilesForm, {bytes("asked", 4), bytes("lists", 4), bytes("records", kQuickBytes, "lists"), bytes("sorted", 4, "lists")}, ""}, &error));
   ensure_lines_drawn_form(r);
   ensure_air_forms(r);
-  register_solids(r, {kLineTilesForm, kAirTilesForm});
+  register_solids(r, {kLineTilesForm, kAirTilesForm}, middle);
 
   NodeKind tiles = kind(kLineTiles, {port("lines", Structure::Records), port("solids", Structure::Records)}), drawn = kind(kLinesDrawn, {port("lines", Structure::Records), port("tiles", Structure::Records), port("solids", Structure::Records), r.kind("engine.view3d")->inputs.at(1)});
   tiles.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});

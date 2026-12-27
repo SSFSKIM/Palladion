@@ -16,7 +16,7 @@ struct EdgeFrame {
     uint shades;        // whether a surface that no sample sees may be shaded as shade.slang does
     float exposure;     // the finish's, by which the look sees the light (graph::look_param)
     float peak;         // the brightest that the display shows, in multiples of white
-    uint pad;
+    uint bare;          // the view leaves the air out: where C would be is how near its things are (resolve_pixel.slang)
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {

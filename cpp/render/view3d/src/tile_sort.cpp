@@ -1,5 +1,6 @@
 #include "tile_sort.h"
 
+#include <cstddef>
 #include <string>
 
 #include "palladion/render/regions/composite.h"
@@ -14,23 +15,25 @@ constexpr const char* kEntries[] = {"csSweep", "csClear", "csAgain", "csLists", 
 static_assert(std::size(kEntries) == kPipelines);
 
 // shutter_tiles.slang's: what each kernel reads, and nothing else.
-struct SweepPush { Address params, own, counts, given, over, kinds; U which, zero = 0; };
+struct SweepPush { Address params, own, counts, given, over, kinds; U which, zero = 0; Address posed = 0; };  // `posed` of its module alone
 struct ClearPush { Address params, counts, given; U which, zero = 0; };
-struct AgainPush { Address params, own, counts, given; U which, zero = 0; };
-struct ListsPush { Address params, own, lists, counts, given, kinds; U which, zero = 0; };
+struct AgainPush { Address params, own, counts, given; U which, zero = 0; Address posed = 0; };
+struct ListsPush { Address params, own, lists, counts, given, kinds; U which, zero = 0; Address posed = 0; };
 struct NeedPush { Address params, own, lists, kinds, second, finished; };
 struct KindsPush { Address params, own, lists, kinds, queue, overlays, cards; U moments, zero = 0; };
 struct FilePush { Address params, kinds, queue, overlays, cards, to, air; U moments, zero = 0; };
 namespace push = regions::shaders::push::shutter_tiles;
-static_assert(sizeof(SweepPush) == push::forSweep::size && sizeof(ClearPush) == push::forClear::size && sizeof(AgainPush) == push::forAgain::size &&
-              sizeof(ListsPush) == push::forLists::size && sizeof(NeedPush) == push::forNeed::size && sizeof(KindsPush) == push::forKinds::size &&
+namespace posed = regions::shaders::push::shutter_tiles_posed;
+static_assert(offsetof(SweepPush, posed) == push::forSweep::size && sizeof(ClearPush) == push::forClear::size && offsetof(AgainPush, posed) == push::forAgain::size &&
+              offsetof(ListsPush, posed) == push::forLists::size && sizeof(NeedPush) == push::forNeed::size && sizeof(KindsPush) == push::forKinds::size &&
               sizeof(FilePush) == push::forFile::size);
+static_assert(sizeof(SweepPush) == posed::forSweep::size && sizeof(AgainPush) == posed::forAgain::size && sizeof(ListsPush) == posed::forLists::size);
 }  // namespace
 
-std::shared_ptr<const gpu::ShaderModule> module() { return regions::shaders::shutter_tiles(); }
-std::vector<gpu::ComputePipelineDesc> pipelines() {
+std::shared_ptr<const gpu::ShaderModule> module(bool posed) { return posed ? regions::shaders::shutter_tiles_posed() : regions::shaders::shutter_tiles(); }
+std::vector<gpu::ComputePipelineDesc> pipelines(bool posed) {
   std::vector<gpu::ComputePipelineDesc> out;
-  for (const char* entry : kEntries) out.push_back({module(), entry, std::string("shutter.tiles.") + entry});
+  for (const char* entry : kEntries) out.push_back({module(posed), entry, std::string(posed ? "shutter.tiles.posed." : "shutter.tiles.") + entry});
   return out;
 }
 
@@ -68,13 +71,17 @@ PassTemplate uses(Pass pass, const Where& at, U layers, bool kept) {
       if (at.second) add(*at.second, ReadWrite, cs);
       if (at.finished) add(*at.finished, ReadWrite, cs);
       break;
-    case Pass::Kinds: add(at.lists, Read, cs), add(at.kinds, ReadWrite, cs), add(at.queue, ReadWrite, cs); break;
+    case Pass::Kinds:
+      add(at.lists, Read, cs), add(at.kinds, ReadWrite, cs);
+      if (at.queue) add(*at.queue, ReadWrite, cs);
+      break;
     case Pass::File:
-      add(at.kinds, Read, cs), add(at.queue, ReadWrite, cs);
+      add(at.kinds, Read, cs), add(at.queue.value(), ReadWrite, cs);
       if (at.kept) add(*at.kept, Write, cs);
       if (at.air) add(*at.air, Read, cs);
       break;
   }
+  if (at.posed && (pass == Pass::Sweep || pass == Pass::Again || pass == Pass::Lists)) add(*at.posed, Read, cs);
   if (at.overlays && (pass == Pass::Kinds || pass == Pass::File)) add(*at.overlays, Read, cs);
   if (at.cards && (pass == Pass::Kinds || pass == Pass::File)) add(*at.cards, Read, cs);
   const bool each = pass <= Pass::Lists;  // a dispatch for each layer
@@ -92,19 +99,22 @@ void record(const Named& by, std::span<gpu::Pipeline* const> pipelines, Pass pas
   switch (pass) {
     case Pass::Need: return once(NeedPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), may(at.second), may(at.finished)});
     case Pass::Kinds:
-      return once(KindsPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), of(at.queue), may(at.overlays, run.overlays), may(at.cards), run.moments});
-    case Pass::File: return once(FilePush{params, of(at.kinds), of(at.queue), may(at.overlays, run.overlays), may(at.cards), may(at.kept), may(at.air), run.moments});
+      return once(KindsPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), may(at.queue), may(at.overlays, run.overlays), may(at.cards), run.moments});
+    case Pass::File: return once(FilePush{params, of(at.kinds), of(at.queue.value()), may(at.overlays, run.overlays), may(at.cards), may(at.kept), may(at.air), run.moments});
     default: break;
   }
   for (U layer = 0; layer < run.layers; ++layer) {
     const U which = 2 * layer + run.view;
-    const auto fitted = [&](const auto& p) { by.e->dispatchIndirect(pipeline, &p, sizeof p, by.use(at.over), run.over); };
-    if (pass == Pass::Sweep) once(SweepPush{params, of(at.own, run.own), of(at.counts), of(at.given), of(at.over, run.over), of(at.kinds), which});
-    else if (pass == Pass::Clear) fitted(ClearPush{params, of(at.counts), of(at.given), which});
-    else if (pass == Pass::Again) fitted(AgainPush{params, of(at.own, run.own), of(at.counts), of(at.given), which});
+    const U less = at.posed ? 0 : sizeof(Address);  // of a push that ends in `posed`
+    const auto fitted = [&](const auto& p, std::size_t bytes) { by.e->dispatchIndirect(pipeline, &p, U(bytes), by.use(at.over), run.over); };
+    if (pass == Pass::Sweep) {
+      const SweepPush p{params, of(at.own, run.own), of(at.counts), of(at.given), of(at.over, run.over), of(at.kinds), which, 0, may(at.posed)};
+      by.e->dispatch(pipeline, &p, sizeof p - less, groups);
+    } else if (pass == Pass::Clear) fitted(ClearPush{params, of(at.counts), of(at.given), which}, sizeof(ClearPush));
+    else if (pass == Pass::Again) fitted(AgainPush{params, of(at.own, run.own), of(at.counts), of(at.given), which, 0, may(at.posed)}, sizeof(AgainPush) - less);
     else {
-      const ListsPush p{params, of(at.own, run.own), of(at.lists), of(at.counts), of(at.given), of(at.kinds), which};
-      by.e->dispatch(pipeline, &p, sizeof p, (2 * run.tiles + 63) / 64);
+      const ListsPush p{params, of(at.own, run.own), of(at.lists), of(at.counts), of(at.given), of(at.kinds), which, 0, may(at.posed)};
+      by.e->dispatch(pipeline, &p, sizeof p - less, ((at.posed ? 1 : 2) * run.tiles + 63) / 64);
     }
   }
 }

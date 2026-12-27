@@ -29,8 +29,10 @@ void csPlace(uint3 id: SV_DispatchThreadID) {
 }
 
 struct CopiesOf {
-    float space[12], below[12];  // rows of four: from where the rows' matrices lead to the scene, and from the mesh to where they begin
-    uint matrices, which;        // words in the rows' product
+    // Rows of four: from where the rows' matrices lead to the scene, and from the mesh to where they begin. Of up to three, whose sum it is.
+    float space[3][12], below[3][12];
+    uint parts, matrices[3];     // how many; words in the rows' product
+    uint which;
     uint rows, child;
     uint first;                  // its first record
     uint index, what;            // a placed one's last two words
@@ -86,20 +88,27 @@ void csCopies(uint3 id: SV_DispatchThreadID) {
     const uint shown = gCopies.rows[gCopies.of[0].which + row];
     uint at = 0;
     while (at + 1 < gCopies.count && gCopies.of[at].child != shown) ++at;
-    const CopiesOf of = gCopies.of[at];
-    const uint64_t structure = gCopies.structures[of.what & 0xFFFFFFu];
-    if (shown == of.child) {
-        Matrix m;
-        for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[of.matrices + 12 * row + k]);
-        m = through(through(of.space, m), of.below);
-        if (thick(m)) {
+    CopiesOf* of = gCopies.of + at;
+    const uint64_t structure = gCopies.structures[of->what & 0xFFFFFFu];
+    float3 origin = 0;
+    for (uint j = 0; j < of->parts; ++j) origin += float3(of->space[j][3], of->space[j][7], of->space[j][11]);
+    if (shown == of->child) {
+        Matrix all;
+        for (uint k = 0; k < 12; ++k) all[k] = 0;
+        for (uint j = 0; j < of->parts; ++j) {
+            Matrix space, m, below;
+            for (uint k = 0; k < 12; ++k) space[k] = of->space[j][k], m[k] = asfloat(gCopies.rows[of->matrices[j] + 12 * row + k]), below[k] = of->below[j][k];
+            m = through(through(space, m), below);
+            for (uint k = 0; k < 12; ++k) all[k] += m[k];
+        }
+        if (thick(all)) {
             uint words[12];
-            for (uint k = 0; k < 12; ++k) words[k] = asuint(m[k]);
-            writeInstance(gCopies.records, of.first + row, words, of.index, of.what, structure);
+            for (uint k = 0; k < 12; ++k) words[k] = asuint(all[k]);
+            writeInstance(gCopies.records, of->first + row, words, of->index, of->what, structure);
             return;
         }
     }
-    writeNoInstance(gCopies.records, of.first + row, float3(of.space[3], of.space[7], of.space[11]), structure, gCopies.absent != 0u);
+    writeNoInstance(gCopies.records, of->first + row, origin, structure, gCopies.absent != 0u);
 }
 
 struct CornersPush {

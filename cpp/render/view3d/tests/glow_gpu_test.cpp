@@ -6,6 +6,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/loop/finish.h"
 #include "palladion/render/view3d/glow.h"
+#include "palladion/scene/moments.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -85,8 +86,9 @@ struct Drawer {
   std::shared_ptr<const Pipelines> pl;
   Meshes meshes;
   TestStore store;
-  explicit Drawer(gpu::Device& device, bool air = false) : d(device), store(device) {
-    Registry r(*registry(false, true, false, {}, false, {}, false, air));
+  bool one;  // what moves is drawn from one view in the middle of the shutter, and not from two
+  explicit Drawer(gpu::Device& device, bool one_view = false, bool air = false) : d(device), store(device), one(one_view) {
+    Registry r(*registry(false, true, false, {.middle = one}, false, {}, false, air));
     loop::register_finish(r, [](FusedForm&) { return false; });
     register_glow_light(r);
     std::string why;
@@ -98,7 +100,8 @@ struct Drawer {
   // The picture in light, three numbers a pixel.
   std::vector<double> operator()(const Shot& shot, const std::vector<float>& times, const loop::Finish& f) {
     const bool two = times.size() > 1;
-    const auto desc = frame(meshes, shot, times);
+    auto desc = frame(meshes, shot, times);
+    if (one && two) desc = scene::with_middle(*desc);
     Ask ask{.width = kWidth, .height = kHeight, .steps = U(times.size()), .two_views = two, .wide = two, .lit = true, .cards = shot.cards.empty() ? Ask::Cards::Paths : Ask::Cards::Pictures};
     ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen, auto) {
       std::optional<NodeRef> source;
@@ -130,7 +133,7 @@ struct Drawer {
   }
   std::vector<double> blurred(const Shot& shot, const loop::Finish& f) {
     std::vector<float> times;
-    for (int k = 0; k < 8; ++k) times.push_back((float(k) + .5f) / 8);
+    for (int k = 0, n = one ? 2 : 8; k < n; ++k) times.push_back((float(k) + .5f) / float(n));
     return (*this)(shot, times, f);
   }
   std::vector<double> moments(const Shot& shot, const loop::Finish& f, U count) {
@@ -184,10 +187,12 @@ void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<s
 // A lamp that crosses the frame before a wall and behind a post; one that comes in late in the shutter, from farther than a view's
 // own half needs; a wide one that goes away; what the overlay gives, which stands still over a wall that moves; a pane that stands
 // still and glows before one; and one that moves behind a still pane.
-TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
+class GlowGpu : public ::testing::TestWithParam<bool> {};
+INSTANTIATE_TEST_SUITE_P(Views, GlowGpu, ::testing::Bool(), [](const auto& i) { return i.param ? "One" : "Two"; });
+TEST_P(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
-  Drawer draw(*dev);
+  Drawer draw(*dev, GetParam());
   loop::Finish bloom;
   bloom.bloom = 1, bloom.bloom_from = .1f;
   const Box wall{{-2, 0, -1}, {9, 5, .1f}, {4, 0, 0}, kBlack};
@@ -198,7 +203,7 @@ TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
       {"an overlay over a wall that moves", {{wall}, true}},
       {"a pane that glows before a wall that moves", {{wall, {{1, .5f, 1}, {.8f, .5f, .05f}, {}, {.02f, .02f, .02f, .98f}, 4}}}},
       {"a lamp behind a pane", {{{{-1.5f, .5f, 0}, {.4f, .4f, .15f}, {3, 0, 0}, kBlack, 4}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
-  });
+  }, kMoments, GetParam() ? .6 : .1);  // one view has nothing of a lamp that is hidden in the middle of the shutter (.58), nor how large one was before it went away (.16)
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -231,10 +236,10 @@ TEST(GlowGpu, CardsHideWhatGlowsInTheirTurn) {
 }
 
 // The views of a frame that moves have the light as it leaves things: the air dims what glows of it, and glows itself.
-TEST(GlowGpu, TheAirDimsWhatGlowsAndGlowsItself) {
+TEST_P(GlowGpu, TheAirDimsWhatGlowsAndGlowsItself) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
-  Drawer draw(*dev, true);
+  Drawer draw(*dev, GetParam(), true);
   loop::Finish bloom;
   bloom.bloom = 1, bloom.bloom_from = .1f;
   using Kind = scene::Density::Kind;
@@ -244,7 +249,7 @@ TEST(GlowGpu, TheAirDimsWhatGlowsAndGlowsItself) {
       {"it crosses in bright haze", {{lamp, post, wall}, false, {}, {{Kind::Haze, {.3f, .28f, .25f}, .08f}}}},
       {"a halo goes by behind a post", {{post, wall}, false, {}, {{Kind::Halo, {1, .8f, .6f}, .5f, 1.5f, {-1.5f, .5f, 0}, {1.5f, 0, 0}}}}},
       {"it crosses behind a pane, in haze", {{lamp, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}, false, {}, {{Kind::Haze, {.1f, .1f, .1f}, .08f}}}},
-  }, kMoments, .15);
+  }, kMoments, GetParam() ? .6 : .15);  // of one view as without air
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -290,10 +295,10 @@ TEST(GlowGpu, ALeaningCardTravelsWithTheLampItHides) {
 }
 
 // A veil starts from light that is hundreds of times brighter, which is summed apart.
-TEST(GlowGpu, AVeilOfWhatMovesIsTheMeanOfItsMoments) {
+TEST_P(GlowGpu, AVeilOfWhatMovesIsTheMeanOfItsMoments) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
-  Drawer draw(*dev);
+  Drawer draw(*dev, GetParam());
   loop::Finish f;
   f.glare = .02f;
   as_its_moments(draw, f, {
@@ -302,11 +307,11 @@ TEST(GlowGpu, AVeilOfWhatMovesIsTheMeanOfItsMoments) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// An exposure that a half cannot tell from 1 is none, in a frame of one step and in one from two views.
-TEST(GlowGpu, AnExposureNextToOneChangesNoLight) {
+// An exposure that a half cannot tell from 1 is none, in a frame of one step and in one that moves.
+TEST_P(GlowGpu, AnExposureNextToOneChangesNoLight) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
-  Drawer draw(*dev);
+  Drawer draw(*dev, GetParam());
   const Shot shot{{{{-1.5f, .5f, 0}, {1, 1, 1}, {1, 0, 0}, kBlack, .7f}}};
   loop::Finish next;
   next.exposure = 1.0002f;

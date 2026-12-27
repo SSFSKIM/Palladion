@@ -35,12 +35,14 @@ struct AirPush {  // shutter.slang's, with AIR_OVER
   U flags = 0, room = 0;
   Address tiles = 0, air = 0, bodies = 0, words = 0, other = 0, queue = 0, knots = 0, asked = 0, solid = 0;
 };
-static_assert(sizeof(AirPush) == regions::shaders::push::shutter_air_over::g::size && sizeof(AirPush) <= gpu::kPushBytes);
+static_assert(sizeof(AirPush) == regions::shaders::push::shutter_air_over::g::size && sizeof(AirPush) == regions::shaders::push::shutter_posed_air_over::g::size && sizeof(AirPush) <= gpu::kPushBytes);
 constexpr Address kRecord = 16, kPlace = 256 * kRecord;  // records come by as many as a tile has pixels
 constexpr Address kQueueHead = 32, kBodyAt = 16;
 constexpr Address kParams = 256;  // of the block, before the air
 
 SlotRef moved(U view, U component) { return SlotRef::input(Motion, std::int32_t(view), component); }
+// The last of the views: of two the second, whose products count for both; or the one in the middle of the shutter.
+U last_of(std::size_t motions) { return U(motions) - 1; }
 SlotRef light(U component) { return SlotRef::input(Light, 0, component); }
 
 struct Size {
@@ -65,7 +67,7 @@ std::string mismatch(const SizeContext& c) {
     return "the air of a shutter has no prepared data, or another frame's";
   if (f.producers.shutter->margin != p[Margin].u || p[Margin].u % kSolidTile || p[Steps].u != f.producers.view->view3d.steps3d) return "the air of a shutter: the views are others than its data says";
   if (f.description->scene3->densities.empty()) return "the air of a shutter: nothing is in it";
-  if (n.inputs[Motion].size() != kViews) return "the air of a shutter lies over two views";
+  if (n.inputs[Motion].size() != (p[Steps].u == 3 ? 1 : kViews)) return "the air of a shutter lies over each of its views";
   const U bodies = body_count(*f.description->scene3) * p[Steps].u;
   if (n.inputs[n.kind == kAirTiles ? U(Bodies) : U(WalkedBodies)].size() != bodies) return "the air of a shutter takes the walks through its bodies at every step";
   if (Size(c.frame).tiles >= 1u << 24) return "the air of a shutter: the picture is too large";
@@ -109,11 +111,12 @@ void record_views(RecordContext& c, gpu::PassEncoder& e, const Named& by, U bodi
   }
 }
 // What both kernels that ask the air find where; `block`: the first node's.
-AirPush push_of(const Named& by, SlotRef block) {
+AirPush push_of(const Node& node, const Named& by, SlotRef block) {
+  const U last = last_of(node.inputs[Motion].size());
   AirPush p;
   p.params = by.address(block), p.air = p.params + kParams;
   p.views = by.address(SlotRef::own(Refs)), p.bodies = p.views + kGivenRef;
-  p.kinds = by.address(moved(1, ViewKinds)), p.lists = by.if_named(moved(1, ViewLists));
+  p.kinds = by.address(moved(last, ViewKinds)), p.lists = by.if_named(moved(last, ViewLists));
   p.tiles = by.address(SlotRef::input(Tiles, 0, SolidTilesOf));
   return p;
 }
@@ -129,7 +132,8 @@ Fragment plan_tiles(const NodeShape& n) {
   auto views = compute("air.views", {use(SlotRef::own(Refs), Write)}, {}, 2 + U(n.inputs[Bodies].size()));
   add_bodies(views, n, Bodies);
   auto tiles = compute("air.tiles", {use(out(AirAsks), Write), use(out(AirTileWords), Write)}, {{"tiles", Cost::Fs::fs(20'000'000)}});  // provisional, as all of these
-  add(tiles, {out(AirBlock), SlotRef::own(Refs), moved(1, ViewKinds), moved(1, ViewLists), SlotRef::input(Tiles, 0, SolidTilesOf)});
+  const U last = last_of(n.inputs[Motion].size());
+  add(tiles, {out(AirBlock), SlotRef::own(Refs), moved(last, ViewKinds), moved(last, ViewLists), SlotRef::input(Tiles, 0, SolidTilesOf)});
   add_bodies(tiles, n, Bodies);
   f.passes.push_back(std::move(views)), f.passes.push_back(std::move(tiles));
   return f;
@@ -167,7 +171,7 @@ void record_tiles(RecordContext& c) {
   if (c.template_index == TilesViews) record_views(c, *e, by, Bodies, false);
   else {
     const auto out = [](U component) { return SlotRef::output(graph::Port::Main, component); };
-    AirPush p = push_of(by, out(AirBlock));
+    AirPush p = push_of(*c.nodes.front(), by, out(AirBlock));
     p.words = by.address(out(AirTileWords)), p.other = by.address(out(AirAsks));
     const auto [across, down] = solid_tiles(Size(c.frame).width, Size(c.frame).height);
     e->dispatch(c.pipelines[CsTiles], &p, sizeof p, (across + 7) / 8, (down + 7) / 8);
@@ -188,7 +192,8 @@ Fragment plan(const NodeShape& n) {
   auto place = compute("air.place", {use(words, Write), use(queue, ReadWrite)}, {{"tiles", Cost::Fs::fs(1'000'000)}});
   add(place, {block, SlotRef::input(Air, 0, AirTileWords)});
   auto pixels = compute("air.over", {use(queue, Read, gpu::kStageCompute | gpu::kStageIndirect), use(SlotRef::output(graph::Port::Main, AirKnots), Write)}, {{"pixels", Cost::Fs::fs(300'000)}});
-  add(pixels, {words, block, refs, moved(1, ViewKinds), moved(1, ViewLists), SlotRef::input(Tiles, 0, SolidTilesOf)});
+  const U last = last_of(n.inputs[Motion].size());
+  add(pixels, {words, block, refs, moved(last, ViewKinds), moved(last, ViewLists), SlotRef::input(Tiles, 0, SolidTilesOf)});
   if (!n.inputs[Solids].empty()) add(pixels, {SlotRef::input(Solids, 0, SolidsAsked), SlotRef::input(Solids, 0, SolidsSolid)});
   lit(pixels), add_bodies(pixels, n, WalkedBodies);
   f.passes = {std::move(views), {"air.clear.queue", gpu::PassKind::Fill, 0, Axis::None, {use(queue, Write, gpu::kStageCopy)}, {}, {}}, std::move(place), std::move(pixels),
@@ -244,7 +249,7 @@ void record(RecordContext& c) {
     p.words = by.address(SlotRef::output(graph::Port::Main, AirWords)), p.other = by.address(SlotRef::input(Air, 0, AirTileWords)), p.queue = by.address(SlotRef::own(Queue));
     e->dispatch(c.pipelines[CsPlace], &p, sizeof p, (Size(c.frame).tiles + 63) / 64);
   } else {
-    AirPush p = push_of(by, block);
+    AirPush p = push_of(*c.nodes.front(), by, block);
     p.room = room;
     p.words = by.address(SlotRef::output(graph::Port::Main, AirWords)), p.knots = by.address(SlotRef::output(graph::Port::Main, AirKnots)), p.queue = by.address(SlotRef::own(Queue));
     p.asked = by.if_named(SlotRef::input(Solids, 0, SolidsAsked)), p.solid = by.if_named(SlotRef::input(Solids, 0, SolidsSolid));
@@ -263,7 +268,7 @@ void ensure_air_forms(Registry& r) {
     throw std::logic_error("ensure_air_forms: " + error);
 }
 
-void register_air_over(Registry& r) {
+void register_air_over(Registry& r, bool middle) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_air_over: " + error); };
   if (!r.form(kSolidsForm) || !r.form(kBodiesForm)) throw std::logic_error("register_air_over: after register_solids and the bodies");
@@ -277,7 +282,6 @@ void register_air_over(Registry& r) {
     p.name = name, p.structure = of, p.list = list;
     return p;
   };
-  const auto module = regions::shaders::shutter_air_over();
   for (const bool pixels : {false, true}) {
     NodeKind k;
     k.id = pixels ? kAirOver : kAirTiles;
@@ -290,22 +294,27 @@ void register_air_over(Registry& r) {
     k.reuse = Reuse::Frame;
     const std::string id = k.id;
     require(r.add_kind(std::move(k), &error));
-    Implementation i;
-    i.kind = i.id = i.group = id;
-    i.classes = {gpu::DeviceClass::VulkanCore};
-    i.forms = {pixels ? kAirOverForm : kAirTilesForm, "", {{kShutterForm}, {kSolidTilesForm}}};
-    if (pixels) i.forms.inputs.insert(i.forms.inputs.end(), {{kAirTilesForm}, {kSolidsForm}, {kStoredView}});
-    i.forms.inputs.push_back({kBodiesForm});
-    i.exec.modules = {module};
-    for (const char* entry : pixels ? std::vector{"csRefs", "csOverlays", "csAirPlace", "csAirOver"} : std::vector{"csRefs", "csOverlays", "csAirTiles"})
-      i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("air.") + entry});
-    i.exec.plan = [pixels](std::span<const NodeShape> nodes, const PlanContext&) { return pixels ? plan(nodes.front()) : plan_tiles(nodes.front()); };
-    i.exec.sizes = pixels ? sizes : sizes_tiles;
-    i.exec.outputs = pixels ? outputs : outputs_tiles;
-    if (pixels) i.exec.judge = judge;
-    else i.exec.cpu = upload;
-    i.exec.record = pixels ? record : record_tiles;
-    require(r.add_implementation(std::move(i), &error));
+    for (const bool one : {false, true}) {  // over one view in the middle of the shutter
+      if (one && !middle) break;
+      Implementation i;
+      i.kind = i.group = id, i.id = id + (one ? ".middle" : "");
+      i.classes = {gpu::DeviceClass::VulkanCore};
+      i.forms = {pixels ? kAirOverForm : kAirTilesForm, "", {{kShutterForm}, {kSolidTilesForm}}};
+      if (pixels) i.forms.inputs.insert(i.forms.inputs.end(), {{kAirTilesForm}, {kSolidsForm}, {kStoredView}});
+      i.forms.inputs.push_back({kBodiesForm});
+      const auto module = one ? regions::shaders::shutter_posed_air_over() : regions::shaders::shutter_air_over();
+      i.exec.modules = {module};
+      for (const char* entry : pixels ? std::vector{"csRefs", "csOverlays", "csAirPlace", "csAirOver"} : std::vector{"csRefs", "csOverlays", "csAirTiles"})
+        i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string(one ? "air.posed." : "air.") + entry});
+      i.exec.plan = [pixels](std::span<const NodeShape> nodes, const PlanContext&) { return pixels ? plan(nodes.front()) : plan_tiles(nodes.front()); };
+      i.exec.sizes = pixels ? sizes : sizes_tiles;
+      i.exec.outputs = pixels ? outputs : outputs_tiles;
+      if (pixels) i.exec.judge = judge;
+      else i.exec.cpu = upload;
+      i.exec.record = pixels ? record : record_tiles;
+      i.exec.fits = [one](const FitContext& c) { return fits_views(c, one); };
+      require(r.add_implementation(std::move(i), &error));
+    }
     require(r.prefer(id, gpu::DeviceClass::VulkanCore, {id}, &error));
   }
 }

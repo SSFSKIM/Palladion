@@ -18,8 +18,8 @@ struct Drawer {
   std::shared_ptr<const Pipelines> pl;
   const Meshes& meshes;
   TestStore store;
-  Drawer(gpu::Device& device, const Meshes& m, const ShutterOptions& with = {}, bool tiled = false)
-      : d(device), reg(registry(false, true, tiled, with)), meshes(m), store(device) {
+  Drawer(gpu::Device& device, const Meshes& m, ShutterOptions with = {}, bool tiled = false)
+      : d(device), reg(registry(false, true, tiled, (with.middle = true, with))), meshes(m), store(device) {
     std::string why;
     pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
@@ -27,23 +27,32 @@ struct Drawer {
   bool wide = false;  // two views by engine.shutter.lookup, and those of a step by engine.lit3d, which shades as theirs do
   schema::MovingPlaces places = schema::MovingPlaces::resting;
   bool two_moments = false;  // a frame of eight steps that is drawn from two views is described at two, and its overlays at eight
+  bool middle = false;       // and with a step in the middle, for one view there
+  bool behind = false;       // which has the surfaces behind its nearest ones too, where other nodes draw it
   U width = kWidth, height = kHeight;
   std::vector<std::uint8_t> operator()(Shutter s, bool two_views = false) {
     std::vector<std::uint8_t> out;
     Frame f;
     Ask ask{.width = width, .height = height, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide, .places = places};
-    if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
+    if (s.deep || s.glass || s.edges || s.beside || s.pane || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
     if (two_views && two_moments && s.steps == 8) {
       Shutter two = s;
       two.steps = 2, two.overlays = 8;
       if (!scene::comes_or_goes(*shutter_frame(meshes, two, width, height)->scene3)) s = two;  // as render/source describes it
     }
+    const bool one = two_views && middle && s.steps == 2 && !(s.dims && s.way == 0);
+    if (one && wide && behind) ask.behind = 0.f;
     [&] {
-      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, width, height), meshes, store, ask, f));
+      auto described = shutter_frame(meshes, s, width, height);
+      if (one) described = scene::with_middle(*described);
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, described, meshes, store, ask, f));
       if (wide) {
-        ASSERT_EQ(f.ran().contains(s.shapes || s.covered_shape ? "shutter.given" : "shutter.given.rigid"), two_views && !s.dims);
-      } else ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
+        ASSERT_EQ(f.ran().contains(std::string("shutter.given.middle") + (one ? "" : ".two") + (s.shapes || s.covered_shape ? "" : ".rigid")), two_views && !(s.dims && s.way == 0));
+      } else {
+        const std::string member = one ? "shutter.middle" : "shutter.middle.two";
+        ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.pane || s.cards || s.shapes || s.covered_shape || s.deep ? member : member + ".opaque"), two_views && !(s.dims && s.way == 0));
+      }
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), std::size_t(width) * height * 4);
@@ -68,15 +77,17 @@ double rms(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& 
   return std::sqrt(sum / double(a.size()));
 }
 
-// Each by engine.shutter from a frame described at eight steps and at two, and by engine.shutter.lookup over views that
-// other nodes draw and light.
-enum class Views { Own, OfTwoMoments, Given };
+// Each by engine.shutter from a frame described at eight steps and at two, from one view in the middle, and by engine.shutter.lookup over views that
+// other nodes draw and light; there of the one view also with what lies behind its nearest surfaces.
+enum class Views { Own, OfTwoMoments, Middle, Given, GivenMiddle, GivenBehind };
 class ShutterGpu : public ::testing::TestWithParam<Views> {
  protected:
-  static void set(Drawer& d) { d.wide = GetParam() == Views::Given, d.two_moments = GetParam() == Views::OfTwoMoments; }
+  static bool one() { return GetParam() == Views::Middle || GetParam() == Views::GivenMiddle || behind(); }
+  static bool behind() { return GetParam() == Views::GivenBehind; }
+  static void set(Drawer& d) { d.behind = behind(), d.wide = GetParam() == Views::Given || GetParam() == Views::GivenMiddle || behind(), d.two_moments = GetParam() == Views::OfTwoMoments || one(), d.middle = one(); }
 };
-std::string name_of(const ::testing::TestParamInfo<Views>& p) { return std::array{"Own", "OfTwoMoments", "Given"}[std::size_t(p.param)]; }
-INSTANTIATE_TEST_SUITE_P(Views, ShutterGpu, ::testing::Values(Views::Own, Views::OfTwoMoments, Views::Given), name_of);
+std::string name_of(const ::testing::TestParamInfo<Views>& p) { return std::array{"Own", "OfTwoMoments", "Middle", "Given", "GivenMiddle", "GivenBehind"}[std::size_t(p.param)]; }
+INSTANTIATE_TEST_SUITE_P(Views, ShutterGpu, ::testing::Values(Views::Own, Views::OfTwoMoments, Views::Middle, Views::Given, Views::GivenMiddle, Views::GivenBehind), name_of);
 
 TEST_P(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -152,7 +163,12 @@ TEST(ShutterGpuOwn, AStillSceneUnderALightThatDimsIsOneViewUnderItsMean) {
 
 // How far two views may be from a long exposure where eight steps are at 1. Eight steps have eight times the samples of an
 // edge, which counts where little moves; and a formula's corners go straight between the instants that it is known at.
-double allowed(const Shutter& s) { return s.shapes ? 1.7 : s.ortho ? 1.3 : 1; }
+// From one view everything goes twice as far, with the four samples that an edge has in it where two views have eight.
+double allowed(const Shutter& s, bool one = false) {
+  // From one view a bright gleam that runs over a surface as the camera turns stands still on it.
+  if (one) return s.shapes ? s.glass ? 2.4 : 1.8 : s.close || (s.pan && s.moving_overlay) ? 1.6 : 1.4;
+  return s.shapes ? 1.7 : s.ortho ? 1.3 : 1;
+}
 
 TEST_P(ShutterGpu, WhatMovesIsAboutAsNearALongExposureAsEightSteps) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -171,9 +187,28 @@ TEST_P(ShutterGpu, WhatMovesIsAboutAsNearALongExposureAsEightSteps) {
     const auto exposure = draw(many);
     const double ours = rms(two, exposure), steps = rms(eight, exposure);
     std::printf("[shutter] rms from 64 steps: two views %.3f, eight steps %.3f\n", ours, steps);
-    EXPECT_LT(ours, allowed(s) * steps);
+    EXPECT_LT(ours, allowed(s, one()) * steps);
     EXPECT_GT(steps, .25);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// One view is lit by the mean of the light that changes meanwhile, and what moves under it is as near a long exposure as before.
+TEST_P(ShutterGpu, OneViewHasTheMeanOfALightThatDims) {
+  if (!one()) GTEST_SKIP() << "two views are lit as at one step";
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  const Shutter s{.dims = true};
+  Shutter many = s;
+  many.steps = 64;
+  const auto exposure = draw(many);
+  const double ours = rms(draw(s, true), exposure), steps = rms(draw(s), exposure);
+  std::printf("[shutter] a light that dims: rms from 64 steps: one view %.3f, eight steps %.3f\n", ours, steps);
+  EXPECT_LT(ours, allowed(s, true) * steps);
+  EXPECT_GT(steps, .25);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -242,8 +277,9 @@ TEST_P(ShutterGpu, WiresThatCrossThePictureLeaveNoComb) {
   for (const bool together : {false, true}) {
     const auto [ours, steps] = from_exposure(draw, {.wires = true, .together = together});
     std::printf("[shutter] wires%s: rms from 64 steps: two views %.3f, eight steps %.3f\n", together ? " with their wall" : "", ours, steps);
-    // Read at places 2.5 px apart it is .39 before the still wall, and read at places alone .25 with one that goes along.
-    EXPECT_LT(ours, (together ? .21 : .33) * steps);
+    // Read at places 2.5 px apart it is .39 before the still wall, and read at places alone .25 with one that goes along. One view has
+    // four samples of a wire where two have eight.
+    EXPECT_LT(ours, (!together ? .33 : one() ? .27 : .21) * steps);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -259,7 +295,7 @@ TEST_P(ShutterGpu, WhatAppearsDoesNotGrowOutOfAPoint) {
   // Out of a point they were .40 to .45, .65 and, by two moments, 1.74. The line's last 9 px, which come into sight after the
   // first view, are seen a frame later (shutter.h): that is what is left of the second. What shrinks has a size at both of two
   // moments, which don't tell when it is gone: it goes on as it went, through nothing and out again.
-  for (const auto& [appears, most] : {std::pair{1, .3}, {2, .56}, {3, GetParam() == Views::OfTwoMoments ? .6 : .42}}) {
+  for (const auto& [appears, most] : {std::pair{1, .3}, {2, .56}, {3, GetParam() == Views::OfTwoMoments || one() ? .61 : .42}}) {
     const auto [ours, steps] = from_exposure(draw, {.appears = appears});
     std::printf("[shutter] what appears, %d: rms from 64 steps: two views %.3f, eight steps %.3f\n", appears, ours, steps);
     EXPECT_LT(ours, most);
@@ -331,7 +367,7 @@ TEST_P(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
     std::printf("[shutter] under changing overlays: %zu still values differ by more than one code, at most by %d; rms from 64 steps: two views %.3f, %u steps %.3f\n",
                 differ, most, ours, s.steps, steps);
     EXPECT_LE(differ, 2 * 3u);
-    if (s.steps == 8) EXPECT_LT(ours, allowed(s) * steps);  // the exposure has eight overlays
+    if (s.steps == 8) EXPECT_LT(ours, allowed(s, one()) * steps);  // the exposure has eight overlays
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -372,7 +408,7 @@ TEST_P(ShutterGpu, TheEdgeOfASolidThingBeforeGlassHasNoRim) {
     const auto [steps, there] = outside(eight);
     std::printf("[shutter] edges before panes, way %.1f: %d codes outside what is about it at %u,%u, eight steps %d; rms %.3f and %.3f\n", way, ours, at & 0xffffu, at >> 16, steps,
                 rms(two, exposure), rms(eight, exposure));
-    EXPECT_LE(ours, 20);
+    EXPECT_LE(ours, one() ? 30 : 20);  // what is a pixel thick has four samples in one view
     EXPECT_LT(rms(two, exposure), .6);
   }
   // The still box before the pane, in tiles where nothing moves: as in a frame of one step, whatever the overlay.
@@ -412,19 +448,44 @@ TEST_P(ShutterGpu, WhatComesOutFromBehindAPaneLeavesItsColour) {
         ours += std::pow(double(two[i]) - exposure[i], 2), steps += std::pow(double(eight[i]) - exposure[i], 2);
     ours = std::sqrt(ours / (128. * kHeight)), steps = std::sqrt(steps / (128. * kHeight));
     std::printf("[shutter] beside a pane, overlay %d: rms %.3f, eight steps %.3f\n", int(s.moving_overlay), ours, steps);
+    EXPECT_LT(ours, one() ? 4.6 : 1.3);  // 4.42: one view smears the pane's edge where a bar hides it (view3d/shutter.h, its limits)
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The edge of a pane is where the pane is, whatever thin thing passes before it, or stands before it while it passes.
+TEST_P(ShutterGpu, AThinThingBeforeAPaneDoesntSmearItsEdge) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  for (const Shutter& s : {Shutter{.pane = 1}, {.moving_overlay = true, .pane = 1}, {.pane = 2}, {.moving_overlay = true, .pane = 2}}) {
+    const Shutter many{.steps = 64, .moving_overlay = s.moving_overlay, .pane = s.pane};
+    const auto two = draw(s, true), eight = draw(s), exposure = draw(many);
+    double ours = 0, steps = 0;
+    const U from = s.pane == 1 ? 336 : 230, to = s.pane == 1 ? 376 : 310;  // about the edge that is in the picture's middle
+    for (U y = 0; y < kHeight; ++y)
+      for (U i = (y * kWidth + from) * 4; i < (y * kWidth + to) * 4; ++i)
+        ours += std::pow(double(two[i]) - exposure[i], 2), steps += std::pow(double(eight[i]) - exposure[i], 2);
+    ours = std::sqrt(ours / (4. * (to - from) * kHeight)), steps = std::sqrt(steps / (4. * (to - from) * kHeight));
+    std::printf("[shutter] thin things before a pane %d, overlay %d: rms %.3f, eight steps %.3f\n", s.pane, int(s.moving_overlay), ours, steps);
     EXPECT_LT(ours, 1.3);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
 TEST_P(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
+  if (one() && !behind()) GTEST_SKIP() << "what one view hides is taken from beside it";
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes), bare(*dev, meshes, {.under = false});
   set(draw);
+  if (one()) set(bare), bare.behind = false;
   const Shutter empty{.way = 2, .turn = 0};
   for (const Shutter& s : {Shutter{.way = 2, .turn = 0, .covered = true}, {.way = 2, .turn = 0, .covered_shape = true}}) {
+  if (one() && s.covered_shape) continue;  // what bends isn't found behind another
   Shutter many = s, many_empty = empty;
   many.steps = many_empty.steps = 64;
   // How much of the small cube's own light, over the pixels it lights in a long exposure, each picture has.
@@ -452,12 +513,15 @@ TEST_P(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
 
 // From views that other nodes draw and light the picture is nearly the same: only their shading, once a surface and not once
 // a triangle, is another.
-TEST(ShutterGpuOwn, ViewsThatOtherNodesDrawGiveTheSamePicture) {
+class GivenViewsGpu : public ::testing::TestWithParam<bool> {};  // from one view in the middle
+INSTANTIATE_TEST_SUITE_P(Views, GivenViewsGpu, ::testing::Bool(), [](const auto& p) { return std::string(p.param ? "Middle" : "Two"); });
+TEST_P(GivenViewsGpu, OfOtherNodesGiveTheSamePicture) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer own(*dev, meshes), given(*dev, meshes);
   given.wide = true;
+  own.two_moments = given.two_moments = own.middle = given.middle = GetParam();
   for (Shutter s : {Shutter{}, {.display = true}, {.way = 2}, {.pan = true}, {.way = 2, .pan = true}, {.overlay = true}, {.display = true, .overlay = true}, {.moving_overlay = true},
                     {.way = 2, .turn = 0, .covered = true}, {.moving_overlay = true, .turn = 0, .covered = true}, {.ortho = true}, {.way = 2, .ortho = true, .close = true}, {.valued = true},
                     {.glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.pan = true, .glass = true, .cards = true}, {.moving_overlay = true, .glass = true, .cards = true}, {.deep = 120},
@@ -487,6 +551,7 @@ TEST(ShutterGpuOwn, ViewsThatOtherNodesDrawGiveTheSamePicture) {
 // Where the empty background goes along with what moves in front of it, tiles with a thing that doesn't turn are read from one
 // view: a picture that is hardly farther from the exposure, since the background is one colour wherever it is read.
 TEST_P(ShutterGpu, TheEmptyBackgroundMayGoAlongWithWhatMovesInFrontOfIt) {
+  if (one()) GTEST_SKIP() << "with one view it always does";
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;

@@ -39,6 +39,7 @@
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
+#include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
@@ -842,6 +843,9 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
   EXPECT_EQ(other->group("engine.surfaces"), exprnodes::kKernelGroup);
   EXPECT_EQ(more->of("engine.surfaces", "surfaces.ids.kernel")->size(), shared->of("engine.surfaces", "surfaces.ids.kernel")->size() + 1);
   EXPECT_EQ(more->created(), more->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + 2);
+  // So in what lies behind a blurred frame's views.
+  const auto blurred = make_preset("master-1080p", *add_kernels(*add_two_views(*registry, true), curved.brought.formulas), *device);
+  for (const char* kind : {view3d::kWideUnderSurfaces, view3d::kWideBehindSurfaces}) EXPECT_EQ(blurred->group(kind), exprnodes::kKernelGroup) << kind;
 }
 
 // A formula that a card has no registers for is evaluated by a kernel of its own, as every one is, but no hit on it is moved:
@@ -1316,6 +1320,14 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
       EXPECT_EQ(scene::light_steps(*d->scene3), small && flickers ? 8u : 1u) << side;
       // The mean over the shutter, which is what the lamp gives in its middle, a quarter of a frame after its opening.
       if (!small && flickers) EXPECT_NEAR(d->scene3->lamps[0].value.at(0).strength, 325, 1e-2);
+      if (flickers) continue;
+      EXPECT_EQ(d->not_one, "") << "one view wasn't asked for";
+      // Asked for one view, the dense one has it, and the other says why it has none.
+      const auto one = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true, .middle = true}, diag);
+      ASSERT_TRUE(one) << eval::test::messages(diag);
+      EXPECT_EQ(scene::scene3_steps(*one), small ? 8u : 3u) << side;
+      EXPECT_EQ(one->scene3->middle, !small);
+      EXPECT_EQ(one->not_one, small ? "a small surface that the light's rays meet changes its shape" : "");
     }
 }
 
@@ -2009,6 +2021,10 @@ TEST(InSteps, CountsEachShotsFramesOnceAndNamesTheEarliest) {
   all->tell(diag);
   ASSERT_EQ(diag.items().size(), 1u);
   EXPECT_EQ(diag.items()[0].message, "shot area, scene frame 9 and 2 more were drawn now as 8 separate pictures over the open shutter: too many");
+  proof.add("cards", 0, "scene frame 3");
+  all->tell(diag);
+  ASSERT_EQ(diag.items().size(), 2u);
+  EXPECT_EQ(diag.items()[1].message, "shot proof, scene frame 3 was drawn from two views of the open shutter, and not from one: cards");
 }
 
 // A driver may compile a pipeline again while it runs and round a product's sum once where it rounded it twice before

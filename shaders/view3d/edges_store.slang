@@ -24,13 +24,17 @@ struct EdgesStore {
 uint shownLook() { return g.frame->look; }
 float exposureOfLook() { return g.frame->exposure; }
 float peakOfLook() { return g.frame->peak; }
+bool bareLight() { return g.frame->bare != 0u; }
 float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
 #include "finished.slang"
 
 // The four words of one of the pixel's samples.
 uint4 ownWords(int2 p, uint edge, uint s) {
     if (edge != 0u) return *(uint4*)(g.store + 16u * (edge - 1u) + 4u * s);
-    return wordsOfPixel(g.ow.Load(p), g.s.Load(p));
+    const float4 light = g.s.Load(p);
+    uint4 w = wordsOfPixel(g.ow.Load(p), light);
+    if (bareLight()) w.w |= packHalf2(0.0, light.w);  // its things are as near
+    return w;
 }
 void clean(int2 p, uint first, uint count) {
     const uint edge = g.edge.Load(p);
@@ -63,11 +67,12 @@ void clean(int2 p, uint first, uint count) {
     const uint base = edge != 0u ? 16u * (edge - 1u) : bumpTakeGuarded(g.report, 16u);
     if (bumpRefused(base)) return;  // the frame is drawn again
     // As resolve_pixel.slang's storeEnd has it.
-    const float4 ow = roundHalf4(mean.ow), s = float4(roundHalf3(mean.s.rgb), ow.w);
-    const uint4 gap = gapWords(shown - placePicture(partsOfPixel(ow, s), 1.0), true);
+    const float4 ow = roundHalf4(mean.ow), s = float4(roundHalf3(mean.s.rgb), bareLight() ? g.s.Load(p).w : ow.w);
+    uint4 gap = 0u;
+    if (!bareLight()) gap = gapWords(shown - placePicture(partsOfPixel(ow, s), 1.0), true);
     [ForceUnroll] for (uint j = 0; j < 4; ++j) {
         uint4 words = ownWords(p, edge, j);
-        words.w = (words.w & 0xffffu) | gap[j];
+        if (!bareLight()) words.w = (words.w & 0xffffu) | gap[j];
         *(uint4*)(g.store + base + 4u * j) = words;
     }
     g.ow.Store(p, ow), g.s.Store(p, s), g.edge.Store(p, base / 16u + 1u);

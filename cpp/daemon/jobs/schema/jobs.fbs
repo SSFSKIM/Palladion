@@ -54,6 +54,9 @@ table RenderSettings {
   // How much of its light 3D is drawn with otherwise: "full", as when empty, or "quick": what is polished mirrors none of the
   // things about it, and shows the sky, the lamps and the light's mean at its place. The two are pictures of their own.
   light: string;
+  // From how many views of the scene motion blur in 3D is drawn, where it is not in plain steps (palladion/ir/look.h: "two",
+  // "one"); empty is two. A frame that has no single view is drawn as without this (render/view3d/shutter.h says which).
+  blur_views: string;
 }
 
 // A package by its file. `hash` as BuildReply.package_hash reports it.

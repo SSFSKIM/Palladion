@@ -22,12 +22,13 @@
 //       axes, sizes and rates, evaluated as the debris moves, into one 3 x 4 matrix a copy and step. The figure that a node
 //       which states many copies is held against, on one thread and on all.
 //
-// STEPS is the shutter's: 1, 8, 8v for eight steps from two views (view3d/shutter.h), or `film`, what a finished video has
+// STEPS is the shutter's: 1, 8, 8v for eight steps from two views (view3d/shutter.h), 8m from one in the middle, or `film`, what a finished video has
 // of itself (cpp/daemon/jobs/src/loop_request.cpp, blur_of): 8v for a frame with 3D in it, and 1 for one without. One JSON
 // object on standard output. With PATHS in the environment the cards are drawn from their paths, and not read as pictures
 // (view3d/card_pictures.h); with TAPE the preset is `preview`, whose formulas the interpreter works out and not kernels of
 // their own; with TIER0 the 2D is drawn by today's function; DUMP names a file that gets the frames' RGBA; EDGES is from how much
-// on a sharp frame's edges are cleaned (view3d's kEdgeContrasts, 0 none, as a video has them; else the engine's).
+// on a sharp frame's edges are cleaned (view3d's kEdgeContrasts, 0 none, as a video has them; else the engine's). PLD_SIZES=<MB> says
+// what of a frame's memory is that large.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -110,6 +111,7 @@ struct Given {
   std::string mode, package;
   U first = 0, count = 0, width = 0, height = 0, steps = 1;
   bool two_views = false, film = false;
+  bool middle = false;  // one view in the middle of the shutter in place of the two
   U pool = 0, window = 0;
 };
 graph::TodayRoots roots_of(const Given& g, graph::OutputKind output) {
@@ -132,10 +134,10 @@ class Jobs {
     std::shared_ptr<const graph::ResolvedPreset> flat;  // for a film's frames without 3D
   };
   Made of(const Given& g, const source::Brought& brought, bool timed, bool pipelines) {
-    auto& base = bases_[g.two_views];
+    auto& base = bases_[g.two_views + g.middle];
     if (!base) {
       source::Parts parts;
-      parts.overlay = std::getenv("TIER0") ? "tier0" : "coverage2d", parts.two_views = g.two_views, parts.cards = cards_read();
+      parts.overlay = std::getenv("TIER0") ? "tier0" : "coverage2d", parts.two_views = g.two_views, parts.middle = g.middle, parts.cards = cards_read();
       parts.rays = device_.facts().rays.enabled;
       base = source::make_registry(device_.deviceClass(), parts);
     }
@@ -145,7 +147,8 @@ class Jobs {
     if (brought.finish) job.registry = source::add_finish(*job.registry);
     if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
     if (brought.rows) job.registry = source::add_rows(*job.registry, brought.rows);
-    job.registry = source::add_finish(*job.registry);
+    if (brought.measured) job.registry = source::add_meter(*job.registry);
+    if (brought.layers) job.registry = source::add_layers(*job.registry);
     const auto preset = [&](U steps) {
       return source::make_preset(std::getenv("TAPE") ? "preview" : "master-1080p", *job.registry, device_, [&](schema::PresetT& p) {
         p.settings->output_width = g.width, p.settings->output_height = g.height;
@@ -167,7 +170,7 @@ class Jobs {
  private:
   gpu::Device& device_;
   ir::Hash build_;
-  std::map<bool, std::shared_ptr<const graph::RegistrySnapshot>> bases_;
+  std::map<int, std::shared_ptr<const graph::RegistrySnapshot>> bases_;
   std::shared_ptr<const graph::Pipelines> pipelines_;
 };
 
@@ -390,6 +393,27 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   loop::EngineOptions options;
   options.poolThreads = g.pool;
   if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = true; };
+  // PLD_SIZES=<MB>: on standard error what of a frame's memory is that large, by the names of its slots, the largest first. It is
+  // told before the engine says whether the frame has room.
+  if (const char* const least = std::getenv("PLD_SIZES")) {
+    options.onInstance = [least = std::stoull(least) << 20, told = std::make_shared<std::atomic<U>>(0)](loop::JobId, U pos, bool, const graph::Instance& i) {
+      if (told->fetch_add(1) > 1) return;  // the first, and what it became
+      std::vector<std::pair<std::uint64_t, std::string>> large;
+      std::uint64_t all = 0;
+      for (const graph::Unit& u : i.units)
+        for (std::size_t k = 0; k < u.graph.slots.size(); ++k) {
+          const gpu::SlotDecl& slot = u.graph.slots[k];
+          const std::uint64_t bytes = slot.kind == gpu::SlotKind::Texture ? gpu::textureBytes(slot.texture) : slot.bytes;
+          all += bytes;
+          if (bytes >= least) large.emplace_back(bytes, k < u.labels.slots.size() ? u.labels.slots[k] : "");
+        }
+      std::ranges::sort(large, std::greater());
+      std::ostringstream out;
+      out << "position " << pos << ", " << i.units.size() << " units, slots of " << all / 1e6 << " MB\n";
+      for (const auto& [bytes, name] : large) out << "  " << double(bytes) / 1e6 << " MB  " << name << "\n";
+      std::fputs(out.str().c_str(), stderr);
+    };
+  }
   source::rate::GpuTimes times(device);
   times.hook(options);
   std::optional<source::rate::PassTimes> spent;
@@ -547,7 +571,7 @@ int main(int argc, char** argv) try {
     require(a.size() == 7 || a.size() == 9, "usage: pld-frame-stages ladder|cpu|rate|held|passes PACKAGE FIRST COUNT WIDTH HEIGHT 1|8|8v|film [POOL WINDOW], or serve");
     const auto number = [&](std::size_t i) { return U(std::stoul(a[i])); };
     Given g{.mode = a[0], .package = a[1], .first = number(2), .count = number(3), .width = number(4), .height = number(5)};
-    g.film = a[6] == "film", g.two_views = g.film || a[6].ends_with('v'), g.steps = g.film ? 8 : number(6);
+    g.film = a[6] == "film", g.middle = a[6].ends_with('m'), g.two_views = g.film || g.middle || a[6].ends_with('v'), g.steps = g.film ? 8 : number(6);
     if (a.size() == 9) g.pool = number(7), g.window = number(8);
     const bool ladder = g.mode == "ladder";
     require(ladder || g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes", "no mode " + g.mode);

@@ -123,7 +123,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
-  const view3d::ShutterOptions shutter{.under = parts.under, .cards = cards};
+  const view3d::ShutterOptions shutter{.under = parts.under, .middle = parts.middle, .cards = cards};
   if (parts.two_views) register_two_views(r, shutter);
   register_overlay(r, parts.overlay, parts.layers, cards);
   if (parts.outputs) {
@@ -204,9 +204,9 @@ std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistryS
   return r.freeze();
 }
 
-std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
+std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base, bool middle) {
   graph::Registry r(base);
-  const view3d::ShutterOptions with{.cards = reads_cards(base)};
+  const view3d::ShutterOptions with{.middle = middle, .cards = reads_cards(base)};
   register_two_views(r, with), view3d::register_shutter_codes(r, with);
   return r.freeze();
 }

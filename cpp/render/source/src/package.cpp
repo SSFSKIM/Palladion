@@ -7,6 +7,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "palladion/eval/scene.h"
@@ -228,6 +229,7 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
   if (!two_views || preset.group(view3d::kShutter).empty()) return out;
   out.size = {settings.output_width, settings.output_height};
   out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
+  out.middle = preset.group(view3d::kShutter) == view3d::kOneView && (!out.lit || preset.group(view3d::kShutterLookup) == view3d::kOneViewGiven);
   return out;
 }
 
@@ -251,35 +253,63 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
   return out;
 }
 
-std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
-  if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
+// How many copies move, each its own way; and a frame has too many for one view with more than one for so many pixels.
+constexpr std::uint32_t kCrowded = 1024;
+static std::uint64_t moving_copies(const scene::Scene3& s) {
+  std::uint64_t n = 0;
+  for (const auto& placed : s.runs)
+    for (const scene::Draw3& d : placed.run->draws)
+      if (scene::rows_move(d)) n += view3d::DrawList::rows_of(d);
+  return n;
+}
+
+std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur, std::string& why) {
+  const auto no = [&](std::string reason) { return why = std::move(reason), nullptr; };
+  if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments) return no("its shutter has another number of steps than a film's");
+  if (scene_->shows_world(frame)) return no("it shows layers in the world");
   ir::Diagnostics later;  // what is wrong is said by the description at every step
   auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards, drawn_,
                               blur.middle ? scene::Worker::Shade::AtMiddle : scene::Worker::Shade::AtSteps);
   if (!two || later.has_errors()) return nullptr;
-  if (scene::cutters_slide(*two)) return nullptr;  // each step has cut faces of its own
-  if (two->scene3 && two->scene3->bodies()) return nullptr;  // a cloud is walked through at steps of its own
+  if (scene::cutters_slide(*two)) return no("what cuts a body moves while its shutter is open");  // each step has cut faces of its own
+  if (two->scene3 && two->scene3->bodies()) return no("something in its air is walked through, a cloud or a shader's, which has steps of its own");
+  // Why the views are still two where one is asked for.
+  std::string pair;
+  if ((keeps(blur) || blur.cards) && two->scene3 && !two->scene3->cards.empty() && two->scene3->densities.empty()) pair = "its cards are read as pictures";  // in the air the views have them
+  // Between two moments of what a shader makes nothing is known, and a middle would be between them.
+  else if (two->scene3 && std::ranges::any_of(two->scene3->runs, [](const auto& placed) {
+             return placed.run->formula && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) { return w.kernel.texture_count && w.kernel.steps() > 1; });
+           })) pair = "a field that a surface is made from changes while its shutter is open";
+  const bool middle = blur.middle && pair.empty();
+  // Its shaders gave their numbers of the middle, and each of two views shows its own instant's.
+  if (blur.middle && !middle && worker_.shading_varies(frame, blur.shutter)) {
+    two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards, drawn_);
+    if (!two || later.has_errors()) return nullptr;
+  }
+  if (two->scene3 && scene::light_steps(*two->scene3) != 1 && scene::moving_steps(*two) == 1) {
+    if (!middle || !blur.still_too || !has_3d(*two)) return no("nothing moves in it but its light");  // engine.view3d has it at every step, or the mean of all
+    two = scene::under_mean_light(*two);
+  }
   const bool still = scene::scene3_steps(*two) == 1;
-  if (blur.middle && !still && !two->scene3->densities.empty()) return nullptr;  // the air is laid over two views so far
   // Equal quarters cannot prove a shader held through the exposure. The single-view mode already
   // asked at its actual middle; a moving frame already has its two views.
-  if (still && !blur.middle && worker_.shading_varies(frame, blur.shutter)) return nullptr;
-  if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
-  // Between two moments of what a shader makes nothing is known.
-  if (blur.middle && !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) {
-        return placed.run->formula && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) { return w.kernel.texture_count && w.kernel.steps() > 1; });
-      }))
-    return nullptr;
-  if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
-  // Where a row is between the two, no renderer works out yet.
-  if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
+  if (still && !middle && worker_.shading_varies(frame, blur.shutter)) return no("a shader's numbers may change while its shutter is open");
+  if (std::string refused; !still && (scene::moving_steps(*two) != 2 || !(refused = view3d::shutter_refuses(*two, blur.size[0], blur.size[1])).empty())) return no(std::move(refused));
+  if (!still && scene::comes_or_goes(*two->scene3)) return no("a thing comes or goes while its shutter is open");  // the two don't tell when
+  // Where a row is between the two, no renderer works out yet; one view asks for its middle too.
+  const bool copied = !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; });
+  if (copied && !middle) return blur.middle ? no(std::move(pair)) : nullptr;
+  // Where a tile has more things that move than its list holds, nearly every pixel looks for them at every instant.
+  if (const std::uint64_t rows = copied ? moving_copies(*two->scene3) : 0; rows > std::uint64_t(blur.size[0]) * blur.size[1] / kCrowded)
+    return no(std::to_string(rows) + " copies move in it, and one view has to look for each of so many longer than eight steps take to draw them");
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
   if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)))) {
     const std::uint64_t points = changing_points(*two);
-    if (!blur.lit || (points ? points < kDense : changes)) return nullptr;
+    if (!blur.lit || (points && points < kDense)) return no("a small surface that the light's rays meet changes its shape");
+    if (!points && changes && !middle) return no(std::move(pair));  // one view has the light's mean itself (with_middle)
     if (points) {
       const auto every = worker_.describe(frame, blur.shutter, later, keeps(blur), blur.cards);
-      if (!every || later.has_errors() || !scene::same_lights(*two, *every)) return nullptr;
+      if (!every || later.has_errors() || !scene::same_lights(*two, *every)) return no("some light shines between its moments alone");
       two = scene::with_still_light(*two, *every);
     }
   }
@@ -289,12 +319,12 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     return at->second;
   };
   auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], extent);
-  if (steps.empty() && !two->overlay.empty()) return nullptr;
+  if (steps.empty() && !two->overlay.empty()) return no("the 2D over it shows other things at one moment than at another");
   std::shared_ptr<scene::Finish> finish;  // where what is fixed over it moves, as it is in the middle
   if (two->finish && two->finish->earlier) {
     finish = std::make_shared<scene::Finish>(*two->finish);
     finish->fixed = scene::overlay_middle(finish->earlier, finish->fixed, extent);
-    if (!finish->fixed) return nullptr;
+    if (!finish->fixed) return no("what is fixed over it shows other things at one moment than at another");
     finish->earlier = nullptr, finish->hash = scene::finish_hash(*finish);
   }
   // The composite takes one or every step; those that are the same are drawn once.
@@ -310,12 +340,24 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     scene::seal(*placed);
     two = std::move(placed);
   }
-  return blur.middle && !still ? scene::with_middle(*two) : two;
+  if (copied) {
+    const auto three = worker_.describe(frame, {3, blur.shutter.angle, true}, later, false);
+    auto out = three && !later.has_errors() ? scene::with_middle(*two, three.get()) : nullptr;
+    return out ? out : no("its copies are of other rows at one moment than at another");
+  }
+  if (!still) why = std::move(pair);
+  if (!middle || (still && !(blur.still_too && has_3d(*two)))) return two;
+  return still ? scene::middle_of_still(*two) : scene::with_middle(*two);
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
-  if (auto two = at_two(frame, blur)) return two;
-  return worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards, drawn_);
+  std::string why;
+  auto out = at_two(frame, blur, why);
+  if (!out) out = worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards, drawn_);
+  if (why.empty() || !blur.middle || !out || !has_3d(*out) || scene::moving_steps(*out) == 1) return out;
+  auto said = std::make_shared<scene::FrameDescription>(*out);
+  said->not_one = std::move(why);
+  return said;
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
@@ -584,7 +626,7 @@ void InSteps::tell(ir::Diagnostics& d) {
   for (const auto& [why, of] : why_) {
     const auto& [shot, length, frame] = *of.names.begin();
     d.add(ir::code("BLUR_IN_STEPS"), (shot.empty() ? "" : shot + ", ") + frame + (of.names.size() > 1 ? " and " + std::to_string(of.names.size() - 1) + " more were" : " was") +
-                                         " drawn now as " + std::to_string(of.steps) + " separate pictures over the open shutter: " + why);
+                                         (of.steps ? " drawn now as " + std::to_string(of.steps) + " separate pictures over the open shutter: " : " drawn from two views of the open shutter, and not from one: ") + why);
   }
   why_.clear();
   for (const auto& [at, node] : white_) {
@@ -1021,7 +1063,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::size_t asked = 0;
   for (const auto& r : also) asked += r.contents.size();
   // A view whose edges are cleaned reads which triangles lie beside each.
-  roots.edges = has_3d(*description) && graph::views_of(*description, roots) == graph::Views::One && view3d::edge_contrast(preset, roots.lit) > 0;
+  roots.edges = has_3d(*description) && (graph::views_of(*description, roots) == graph::Views::One || (description->scene3->middle && roots.lit)) && view3d::edge_contrast(preset, roots.lit) > 0;
   if (roots.edges) {
     auto more = view3d::edge_requests(*description->scene3, resources);
     also.insert(also.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
@@ -1048,6 +1090,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (why.empty()) why = "this renderer lights no view for a whole shutter";
     in_steps_->add(why, scene::scene3_steps(*description), result->name);
   }
+  if (in_steps_ && !description->not_one.empty() && graph::looked_up(*description, roots)) in_steps_->add(description->not_one, 0, result->name);
   // How far past the picture's edges its views reach: known where it was asked above, else the most.
   const std::uint32_t margin = data.shutter ? data.shutter->margin : scene::moving_steps(*description) > 1 ? view3d::most_margin(settings.output_height) : 0;
   roots.copies = [&](graph::GraphBuilder& b) {

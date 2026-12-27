@@ -36,6 +36,31 @@
 // blurred as the nearer one is. A surface given as a formula that changes its shape is drawn once more in each view for
 // the motion of its corners (shape.slang).
 //
+// From one view (ShutterOptions::middle, kOneView): a preset's choice, two views are the default. The view stands in the middle of the
+// shutter, and each moment asks it where a thing was by that thing's own pose then, three of them over the shutter or as many as a turn
+// takes; what changes its shape has a way for each pixel (shaders/regions/shutter_pose.slang). It is lit once, by the mean of what the
+// light is over the shutter. Moving copies are in it too. What it can't show as two views do:
+//
+//   - What the view hides is taken from beside the thing that hides it, also a pane that something solid passes. Where a solid thing
+//     passes before the edge of a pane that stands still while something else goes behind the pane, that edge is smeared by up to 12 px
+//     yet: a fault (4.4 of 255 beside the edge, for 4.0 at eight steps and .4 from two views; the shutter's suite,
+//     WhatComesOutFromBehindAPaneLeavesItsColour).
+//   - What is 1 to 3 px thick and goes fast has the four samples of one moment and not eight of two: drops of rain or spray are rougher
+//     (in animals_and_people, frame 279, .22 of 255 over the whole frame).
+//   - Light that is another one from moment to moment on a surface, as a gleam while the camera turns or the glints of moving water,
+//     stands still on it.
+//   - A lamp that something hides in the middle of the shutter glows for no other part of it either (glow.h).
+//   - Copies that are read softly are a little farther from the long exposure than at eight steps, most at the edges of what moves
+//     before or behind them (1.8 of 255 for 1.7, with overlays 2.3 for 1.9).
+//   - The shadows of copies that move are where the parabola through their places at the three steps has them, as the copies are.
+//   - Cards read as pictures and cards drawn from their paths have no such view, and what is walked through, a cloud or a shader's space, is walked
+//     through at each step: their frames are drawn as without it.
+//
+// Lines in space are in no view, and nor is the air: the light of a view of a frame with something in its air is as it leaves things, with how near those are
+// beside it. Both are laid over what is looked up, against what stands at a pixel at each moment (solids.h, lines_tiles.h, air_over.h), over one view as over two.
+//
+// A frame that has no such view is drawn from two, or at every step, and says why (scene::FrameDescription::not_one).
+//
 // Its picture is another one than engine.composite's, so it is a kind with keys of its own, and a builder asks for it by
 // the frame's description alone (graph::TodayRoots::two_views, shutter_draws).
 #pragma once
@@ -52,6 +77,11 @@
 namespace palladion::render::view3d {
 
 inline constexpr const char* kShutter = "engine.shutter";
+/// Its implementation of one view, that ShutterOptions::middle adds.
+inline constexpr const char* kShutterMiddle = "shutter.middle";
+/// The two groups that a preset chooses from, for engine.shutter and engine.shutter.lookup alike: two views of every frame, or one
+/// view in the middle of the shutter wherever a frame has one.
+inline constexpr const char *kTwoViews = "shutter.lookup", *kOneView = "shutter.middle", *kTwoViewsGiven = "shutter.given", *kOneViewGiven = "shutter.given.middle";
 /// A draw's number is a normal half (draw_code.slang's kCodedDraws).
 inline constexpr std::uint32_t kCodedDraws = 30720;
 
@@ -64,7 +94,8 @@ struct ShutterData {
   /// `wide`: for views that other nodes draw. The margin is then one of two sizes, the usual one or the widest, so that a
   /// shot whose motion changes keeps the memory that it has.
   /// `glows`: a glow starts from the first view (glow.h), so that one shows what the whole shutter brings into the frame.
-  explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false, bool glows = false);
+  /// `more`: px of margin beyond that, for what reads farther than anything goes, as a lens does.
+  explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false, bool glows = false, std::uint32_t more = 0);
   const std::shared_ptr<const FrameData> view;
   std::shared_ptr<const CardPictures> shared_bits;  // only where the views' motions widen shared planes' boxes
   std::uint32_t margin = 0;
@@ -146,6 +177,10 @@ struct ShutterOptions {
   /// background then has its four sample places and not the eight of both, and the worst hundredth of the pixels begins at
   /// 1.65 and not at 1.13 (OKLab times 100, against 64 steps).
   bool follows = false;
+  /// Whether a frame that is described with the middle of its shutter (scene::with_middle, source::Blur::middle) is drawn from
+  /// one view there, the others from two: kOneView, which the default preset then names, beside kTwoViews. The head of this
+  /// file has its limits.
+  bool middle = false;
   bool cards = false;  // with what draws frames whose cards are read as pictures (after the 2D function's layers)
 };
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On

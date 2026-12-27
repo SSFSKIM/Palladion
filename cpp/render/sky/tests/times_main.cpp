@@ -46,6 +46,7 @@ TEST(Package, Times) {
   const auto dash = args.at(1).find('-');
   std::vector<std::int64_t> frames;
   for (std::int64_t f = std::stoll(args[1]); f <= std::stoll(args[1].substr(dash + 1)); ++f) frames.push_back(f);
+  // PLD_ONE_VIEW: motion from one view in the middle of the shutter (view3d::ShutterOptions::middle).
   // PLD_WARM: draws the range over and over for so many seconds before the time that counts. A driver may make a kernel that runs
   // often a second time while it runs (NVIDIA's does, some 5 to 12 s after a process starts), and the two need not be as fast.
   const char* const asked_warm = std::getenv("PLD_WARM");
@@ -63,7 +64,7 @@ TEST(Package, Times) {
   const source::Brought brought = source::brought_by(scene);
   const U steps = number(4, 1);
   parts.mirrors = !std::getenv("QUICK");  // as --light quick
-  parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
+  parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.middle = std::getenv("PLD_ONE_VIEW"), parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
   const bool compiled = std::ranges::any_of(brought.formulas->surfaces(), [](const auto& s) { return s.error.empty() && !s.tape_error.empty(); });  // as the daemon has it
   const char* const named = std::getenv("PLD_PRESET");
   const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {

@@ -60,6 +60,7 @@ DeviceOptions options() {
     // Metal it asks for the checks of shaders too, so there the API's alone are what the process's environment turned on.
     const bool vulkan = e == "vulkan" || e == "lavapipe" || e == "kosmickrisp";
     o.validation = !envOn("PALLADION_GPU_NO_VALIDATION") && (vulkan || !envOn("PALLADION_GPU_API_VALIDATION_ONLY"));
+    if (const char* kept = std::getenv("PALLADION_GPU_PIPELINES"); kept && *kept) o.pipelineCache = kept;  // a directory, for a suite run again and again
     return o;
 }
 

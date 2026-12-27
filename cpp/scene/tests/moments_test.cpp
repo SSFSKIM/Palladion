@@ -4,6 +4,7 @@
 
 #include <cmath>
 
+#include "palladion/eval/tables.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/moments.h"
 #include "palladion/scene/rest.h"
@@ -290,18 +291,108 @@ TEST(Between, AMiddleStepHasWhatLiesBetween) {
   Draw3 still, wave;
   still.mesh.bytes[0] = 1, still.model = {here};
   wave.kind = Draw3::Kind::Kernel, wave.kernel.leaf_count = 2, wave.kernel.params = {1, 5, 3, 5}, wave.model = {here};
+  wave.shader = std::make_shared<ShaderCall>();
   b.draw3(still), b.draw3(wave);
   b.card({here, there}, schema::RadiometricDomain::DisplayReferred, {square(0)});
+  Density halo, haze;
+  halo.kind = Density::Kind::Halo, halo.pose = {here, there}, haze.pose = {here};
+  b.density(halo), b.density(haze);
+  Lines goes, grows;
+  goes.places = grows.places = std::make_shared<eval::RowWork>();
+  goes.pose = {here, there}, goes.part = {{0, 1}}, grows.pose = {here}, grows.part = {{0, .5f}, {.5f, 1}};
+  b.lines(goes), b.lines(grows);
   const auto two = b.finish();
   const auto three = with_middle(*two);
   EXPECT_EQ(moving_steps(*three), 3u);
   EXPECT_EQ(three->view, two->view);
   EXPECT_EQ(three->scene3->draw(1).kernel.params, (std::vector<float>{1, 5, 2, 5, 3, 5}));
   EXPECT_EQ(three->scene3->draw(1).model.size(), 1u);
+  EXPECT_TRUE(three->scene3->runs[0].run->shaded) << "a run that doesn't say so is drawn without its shader";
   ASSERT_EQ(three->scene3->cards[0].plane.size(), 3u);
   EXPECT_EQ(three->scene3->cards[0].plane[1][12], 1);
+  const Scene3& s = *three->scene3;
+  ASSERT_EQ(s.densities[0].pose.size(), 3u);
+  EXPECT_EQ(s.densities[0].pose[1].at[0], 1);
+  EXPECT_EQ(s.densities[1].pose.size(), 1u);
+  ASSERT_EQ(s.lines[0].pose.size(), 3u);
+  EXPECT_EQ(s.lines[0].pose[1].at[0], 1);
+  EXPECT_EQ(s.lines[0].part.size(), 1u);
+  ASSERT_EQ(s.lines[1].part.size(), 3u);
+  EXPECT_EQ(s.lines[1].part[1], (Vec2{.25f, .75f}));
+  EXPECT_EQ(s.lines[1].pose, (std::vector<Pose>(3, Pose(here))));
   EXPECT_NE(three->scene3->hash, two->scene3->hash);
   EXPECT_NE(three->digest, two->digest);
+}
+TEST(Between, AMiddleOfWhatHoldsStillMovesNothing) {
+  DescriptionBuilder b;
+  View v;
+  v.steps = {CameraStep{.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1}, .vertical_fov = .5f, .near = 1, .far = 100}};
+  b.view(v);
+  Draw3 still;
+  still.mesh.bytes[0] = 1, still.model = {Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+  b.draw3(still);
+  const auto one = b.finish();
+  const auto three = middle_of_still(*one);
+  EXPECT_EQ(scene3_steps(*three), 3u);
+  EXPECT_TRUE(three->scene3->middle);
+  EXPECT_FALSE(EyeBetween(three->view->steps).moves());
+  EXPECT_EQ(three->scene3->draw(0).model.size(), 1u);
+  EXPECT_NE(three->digest, one->digest);
+  EXPECT_THROW(middle_of_still(*three), std::invalid_argument);
+}
+
+TEST(Between, AMiddleIsUnderTheMeanLight) {
+  const auto under = [](bool moves) {
+    DescriptionBuilder b;
+    View v;
+    v.steps = {CameraStep{.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1}, .vertical_fov = .5f, .near = 1, .far = 100}};
+    b.view(v);
+    const Mat4 here{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    Mat4 there = here;
+    there[12] = 2;
+    Draw3 d;
+    d.mesh.bytes[0] = 1, d.model = {here};
+    if (moves) d.model.push_back(there);
+    b.draw3(d);
+    Lamp sun, panel, late, bulb;
+    sun.value = {{{{0, 0, 1}, {}, {1, 1, 1}, 6}, {{0, 0, 1}, {}, {1, .5f, 0}, 2}}, {0, 1}};
+    panel.kind = late.kind = schema::LightKind::Rectangle;
+    panel.value = {{{{}, here, {1, 1, 1}, 4}, {{}, there, {1, 1, 1}, 4}}, {0, 1}};
+    late.value = {{{}, {{}, there, {1, 1, 1}, 4}}, {0, 1}};  // it comes on meanwhile
+    bulb.kind = schema::LightKind::Ball;
+    LampValue small{.direction = {0, 0, 1}, .color = {1, 1, 1}, .strength = 3, .at = {0, 0, 4}, .radius = .5f, .angle = 1, .softness = .25f}, large = small;
+    large.strength = 5, large.at = {2, 0, 4}, large.radius = 1.5f, large.angle = 2;
+    bulb.value = {{small, large}, {0, 1}};
+    b.lamp(sun), b.lamp(panel), b.lamp(late), b.lamp(bulb);
+    b.fill({{{{1, 1, 1}, {0, 0, 1}, 1}, {{3, 3, 3}}}, {0, 1}});  // the first mirrors other light than it gives
+    return b.finish();
+  };
+  const auto two = under(true), middle = with_middle(*two);
+  const Scene3& s = *middle->scene3;
+  EXPECT_EQ(scene3_steps(*middle), 3u);
+  ASSERT_EQ(s.lamps[0].value.values.size(), 1u) << "a lamp that dims holds still under its mean";
+  EXPECT_EQ(s.lamps[0].value.at(1).strength, 4);
+  EXPECT_EQ(s.lamps[0].value.at(1).color, (Vec3{1, .875f, .75f}));
+  for (std::size_t k = 0; k < 3; ++k) EXPECT_EQ(s.lamps[1].value.at(k).place[12], float(k)) << "one that moves is where it is at each";
+  EXPECT_EQ(s.lamps[1].value.at(1).strength, 4);
+  ASSERT_EQ(s.lamps[2].value.values.size(), 1u);
+  EXPECT_EQ(s.lamps[2].value.at(1).strength, 2);
+  EXPECT_EQ(s.lamps[2].value.at(1).place[12], 2);
+  for (std::size_t k = 0; k < 3; ++k) {
+    const LampValue& v = s.lamps[3].value.at(k);
+    EXPECT_EQ(v.at, (Vec3{float(k), 0, 4}));
+    EXPECT_EQ(v.radius, .5f + .5f * float(k));
+    EXPECT_EQ(v.angle, 1 + .5f * float(k));
+    EXPECT_EQ(v.softness, .25f);
+    EXPECT_EQ(v.strength, 4);
+  }
+  EXPECT_EQ(s.fill.at(0).color, (Vec3{2, 2, 2}));
+  EXPECT_EQ(s.fill.at(0).mirrored, (Vec3{1.5f, 1.5f, 2}));
+  EXPECT_EQ(s.fill.at(0).apart, 1);
+  const auto still = under_mean_light(*under(false));
+  EXPECT_EQ(scene3_steps(*still), 1u);
+  EXPECT_EQ(still->scene3->lamps[1].value.at(0).place[12], 1);
+  EXPECT_THROW(under_mean_light(*two), std::invalid_argument);
 }
 
 TEST(ShapeChanges, ByItsLeavesOrByAFieldThatAShaderMakes) {

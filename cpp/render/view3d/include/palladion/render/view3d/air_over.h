@@ -25,7 +25,8 @@ enum AirTilesComponent : std::uint32_t { AirAsks, AirTileWords, AirBlock };
 enum AirOverComponent : std::uint32_t { AirWords, AirKnots };
 
 void ensure_air_forms(graph::Registry&);
-/// After register_solids, among whose readers kAirTilesForm has to be, and with the kinds that register_shutter_lookup makes.
-void register_air_over(graph::Registry&);
+/// After register_solids, among whose readers kAirTilesForm has to be, and with the kinds that register_shutter_lookup makes. `middle`: over one view in the
+/// middle of the shutter too.
+void register_air_over(graph::Registry&, bool middle = false);
 
 }  // namespace palladion::render::view3d

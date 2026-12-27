@@ -522,11 +522,18 @@ void register_lit_kind(Registry& r) {
   wide.params.push_back(lit_as);
   wide.ids = false, wide.reuse = surfaces->reuse;
   NodeKind shaded_wide = wide;
-  require(r.add_kind(std::move(wide), &error));
   shaded_wide.id = kWideMaterialLit;
   shaded_wide.inputs = shaded.inputs, shaded_wide.inputs.resize(shaded_wide.inputs.size() - 2);  // nor cards, nor what is walked through
   std::vector<PortDecl> lit_ports(shaded_wide.inputs.begin(), shaded_wide.inputs.end() - 1);  // what makes materials reads none, but what the
   lit_ports.back().name = "changes";                                                         // shares go through there
+  if (const NodeKind* of = r.kind(kClean))
+    for (const NodeKind* like : {&wide, &shaded_wide}) {
+      NodeKind clean = *like;
+      clean.id = like == &wide ? kWideLitClean : kWideMaterialLitClean;
+      clean.params.push_back(of->params.back());
+      require(r.add_kind(std::move(clean), &error));
+    }
+  require(r.add_kind(std::move(wide), &error));
   require(r.add_kind(std::move(shaded), &error));
   require(r.add_kind(std::move(shaded_wide), &error));
   PortDecl casts;

@@ -352,13 +352,14 @@ struct Ask {
   bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
   bool wide = false;       // or by engine.shutter.lookup
   bool lit = false;        // the views are engine.lit3d's, all of the light arriving
+  std::optional<float> behind{};  // and one view in the middle has the next surfaces behind its nearest ones (TodayRoots::behind)
   const char* transform = "AgX", *output = "sRGB";
   schema::MovingPlaces places = schema::MovingPlaces::resting;
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
   enum class Cards { Paths, Pictures, PicturesUnordered } cards = Cards::Paths;  // the last: each pixel puts them in order
   FinishBy finish;  // with it, a glow starts from the frame's first view
-  const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
+  const char* shutter = nullptr;  // the group of engine.shutter that the preset names, or the registry's own
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
   bool kernels = false;  // formulas are answered for by kernels of their own, as the masters have it
 };
@@ -433,7 +434,7 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
   if (ask.slot_bytes) tune("slot_bytes_limit", ask.slot_bytes);
   tune("unfused", !ask.fused);
   for (auto& line : p->class_preferences)
-    if (line->node == kShutter) line->implementations = {ask.shutter};
+    if (line->node == kShutter && ask.shutter) line->implementations = {ask.shutter};
   for (const auto& [name, value] : extra) tune(name.c_str(), value);
   std::string why;
   out = resolve_preset(*p, reg, d.deviceClass(), d.facts(), &why);
@@ -454,12 +455,12 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
   if (ask.wide) {
     const A pixels = A(ask.width + 256) * (ask.height + 256);
     capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, pixels);
-    for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
+    for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces, kWideBehindSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
     for (const char* member : {"shutter.glass", "shutter.glass.air"}) capacities.learn({kShutterGlass, member, "edges", preset.key}, pixels);
   }
   for (const auto& [name, records] : ask.pools) {
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);
-    capacities.learn({kShutter, ask.shutter, name, preset.key}, records);
+    for (const char* member : {ask.shutter ? ask.shutter : "shutter.lookup", kShutterMiddle, "shutter.middle.two"}) capacities.learn({kShutter, member, name, preset.key}, records);
     for (const char* member : {"shutter.glass", "shutter.glass.air"}) capacities.learn({kShutterGlass, member, name, preset.key}, records);
     capacities.learn({kLit, lit_implementation(d.deviceClass()), name, preset.key}, records);
   }
@@ -489,6 +490,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide, bool(ask.finish));
   TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
   roots.lit = ask.lit;
+  roots.behind = ask.behind;
   pictures.inputs(roots, kept, drawn);
   if (desc->scene3) roots.cards_in_views = cards_in_views(*desc->scene3, pictures.at(0));
   roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };

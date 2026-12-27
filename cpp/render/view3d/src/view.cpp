@@ -437,8 +437,8 @@ bool reads_view(std::string_view kind) {
          kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
          kind == kLitMaterials || kind == kWideLitMaterials || kind == kThroughMaterials || kind == kWideThroughMaterials ||
          kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kSolidTiles || kind == kSolids || kind == kShutterGlass || kind == kShutterMaterialGlass ||
-         kind == kFrontSurfaces || kind == kBodies || kind == kCloudShapes || kind == kCloudsGrown || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
-         kind == kClean || kind == kLitClean || kind == kMaterialLitClean ||
+         kind == kFrontSurfaces || kind == kBodies || kind == kCloudShapes || kind == kCloudsGrown || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces || kind == kWideBehindSurfaces ||
+         cleans(kind) ||
          kind.starts_with(kKeySurfaces);
 }
 
@@ -1059,7 +1059,7 @@ bool opaque_fits(const FitContext& c) {
 }
 
 // The step that lights a view: its own, but for lit.h's kWideLit and what lies over that, which say.
-U light_of(const Node& view) { return view.params[view.kind && (view.kind->id == kWideLit || view.kind->id == kWideMaterialLit || view.kind->id == kShutterGlass || view.kind->id == kShutterMaterialGlass) ? 3 : 2].u; }
+U light_of(const Node& view) { return view.params[view.kind && (lights_wide(view.kind->id) || view.kind->id == kShutterGlass || view.kind->id == kShutterMaterialGlass) ? 3 : 2].u; }
 
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
@@ -1203,18 +1203,16 @@ Bytes edges_at(const FrameData& f, bool lit, U step) { return ((lit ? numbered_r
 // resolves is listed: first those that have a body in the air and those that have something else there, which alone are worth
 // the kernels that ask for it.
 AirPicture air_picture(const FrameData& f, U width, U height, bool lines = true) { return {width, height, raster_step::target_of(f, width, height).margin, lines}; }
-// Whether a view leaves the air out and keeps how near its things are (air_over.h).
-bool keeps_near(const Node& view, const scene::FrameDescription& d) { return (view.kind->id == kWideLit || view.kind->id == kWideMaterialLit) && !d.scene3->densities.empty(); }
 // Which of a view's tiles ask the air, and which its bodies too. Where it keeps how near its things are, all of them take the kernel that asks.
 AirTiles split_of(const Node& view, const FrameData& f, const AirPicture& picture, U step, std::span<const U> tiles) {
-  if (!keeps_near(view, *f.source)) return air_tiles(*f.source, picture, step, tiles);
+  if (!keeps_near(view.kind->id, *f.source)) return air_tiles(*f.source, picture, step, tiles);
   AirTiles all;
   if (!tiles.empty()) all.some.assign(tiles.begin(), tiles.end());
   else all.some.resize(std::size_t((picture.width + 7) / 8) * ((picture.height + 7) / 8)), std::iota(all.some.begin(), all.some.end(), 0u);
   return all;
 }
 // One of a pair's views (shutter.h) has none of the frame's lines: they are laid over what is looked up in it (lines_tiles.h).
-bool draws_lines(const Node& view) { return view.kind->id != kWideLit && view.kind->id != kWideMaterialLit; }
+bool draws_lines(const Node& view) { return !lights_wide(view.kind->id); }
 Bytes air_of(const FrameData& f, U width, U height) { return air_bytes(*f.source, air_picture(f, width, height)); }
 Bytes tile_bytes(const void* context, U width, U height, TileResolve choice) {
   const auto listed = listed_tiles(context, choice).size();
@@ -1393,7 +1391,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
   if (const Bytes air = air_of(f, c.width, c.height)) {
     const auto picture = air_picture(f, c.width, c.height, draws_lines(*c.nodes.front()));
     put_air(*f.source, picture, k, v.air_draw, v.air_look, U(table_words(f) - body_words(f)), behind.first(air));
-    const bool bare = keeps_near(*c.nodes.front(), *f.source);
+    const bool bare = keeps_near(c.nodes.front()->kind->id, *f.source);
     if (bare) std::memcpy(behind.data() + offsetof(abi::AirHead, bare), &abi::kBareView, sizeof abi::kBareView);
     behind = behind.subspan(air), written += air;
     const auto split = split_of(*c.nodes.front(), f, picture, k, tiles);
@@ -2227,6 +2225,11 @@ gpu::RenderPipelineDesc under_pipeline(std::string label) {
   p.module = shaders::view_ids_under();
   return p;
 }
+gpu::RenderPipelineDesc behind_pipeline(std::string label) {
+  auto p = pipeline(std::move(label));
+  p.module = shaders::view_ids_behind();
+  return p;
+}
 gpu::RenderPipelineDesc over_pipeline(std::string label) {
   auto p = pipeline(std::move(label));
   p.module = shaders::view_ids_over();
@@ -2283,7 +2286,7 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool 
   e->end();
 }
 
-static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std::initializer_list<ChunkRange> chunks, Copied which, gpu::Pipeline* open, bool keep_depth, bool reads) {
+static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std::initializer_list<ChunkRange> chunks, Copied which, gpu::Pipeline* open, bool keep_depth, bool reads, std::optional<float> apart = {}) {
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   if (open) targets[1].clearDepth = 1;  // the nearest there is: nothing is drawn but where a tile is opened
@@ -2299,6 +2302,10 @@ static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std:
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
   if (reads) push.opaque_depth = e->handle(c.uses.back()[0]);  // or what is nearest: one place
+  if (apart) {
+    const float of[2] = {*apart, 0};
+    std::memcpy(&push.nodes, of, sizeof of);  // raster.slang's `apart`
+  }
   if (draw_chunks(c, *e, pipelines, push, f, std::span(chunks.begin(), chunks.size()), which, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
@@ -2306,7 +2313,9 @@ void record(RecordContext& c, const raster_step::Pipelines& pipelines, std::opti
   const auto& f = frame(c.frame);
   draw(c, pipelines, {f.opaque(), front ? f.front(*front) : ChunkRange{}}, Copied::Solid | (!front ? Copied::None : *front ? Copied::Glass : Copied::Fading), open, keep_depth, false);
 }
-void record_under(RecordContext& c, const raster_step::Pipelines& pipelines, gpu::Pipeline* open) { draw(c, pipelines, {frame(c.frame).opaque()}, Copied::Solid, open, false, true); }
+void record_under(RecordContext& c, const raster_step::Pipelines& pipelines, gpu::Pipeline* open, std::optional<float> apart) {
+  draw(c, pipelines, {frame(c.frame).opaque()}, Copied::Solid, open, false, true, apart);
+}
 
 void record_over(RecordContext& c, const raster_step::Pipelines& pipelines, bool glass) {
   draw(c, pipelines, {frame(c.frame).front(glass)}, glass ? Copied::Glass : Copied::Fading, nullptr, false, true);
@@ -2785,15 +2794,23 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
   const char* kind = materials ? kWideMaterialLit : kWideLit;
   std::string error;
   bool added = true;
-  for (const bool airy : {true, false}) {
-    auto wide = *r.implementation(materials ? kMaterialLit : kLit, airy ? "lit.surfaces.opaque.air" : "lit.surfaces.opaque");
-    wide.kind = kind, wide.id = airy ? "lit.surfaces.wide.air" : "lit.surfaces.wide", wide.group = "lit.surfaces.wide";
+  const auto widen = [&](graph::Implementation wide, const char* of, std::string group, bool airy) {
+    wide.kind = of, wide.id = airy ? group + ".air" : group, wide.group = std::move(group);
     wide.forms.ids.clear();
     wide.forms.inputs.resize(materials ? lit_step::Materials + 2u : U(lit_step::Front));
     wide.exec.fits = nullptr;
     if (airy) wide.exec.fits = [](const FitContext& c) { return c.within("a frame with nothing in its air", !has_air(c), 0); };
     added = added && r.add_implementation(std::move(wide), &error);
+  };
+  if (r.kind(kLitClean)) {
+    const char* cleaned = materials ? kWideMaterialLitClean : kWideLitClean;
+    for (const float contrast : kEdgeContrasts)
+      for (const bool airy : {true, false})
+        widen(*r.implementation(materials ? kMaterialLitClean : kLitClean, edge_group(contrast) + (airy ? ".opaque.air" : ".opaque")), cleaned, edge_group(contrast), airy);
+    added = added && r.prefer(cleaned, gpu::DeviceClass::VulkanCore, {edge_group(kEdgeContrasts[0])}, &error);
   }
+  for (const bool airy : {true, false})
+    widen(*r.implementation(materials ? kMaterialLit : kLit, airy ? "lit.surfaces.opaque.air" : "lit.surfaces.opaque"), kind, "lit.surfaces.wide", airy);
   if (!added || !r.prefer(kind, gpu::DeviceClass::VulkanCore, {"lit.surfaces.wide"}, &error))
     throw std::logic_error("register_lit: " + error);
 }

@@ -30,6 +30,7 @@ struct Parts {
   // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
+  bool middle = false;  // blur from one view in the middle of the shutter wherever a frame has one (view3d::ShutterOptions::middle)
   // And those that one with TodayRoots::lit asks for. A source of a registry that has them draws a frame
   // with a lamp that casts through them by itself (PackageSource).
   bool lit = true;
@@ -95,8 +96,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
 std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot&);
 
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
-// common they share, their compiled pipelines too.
-std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
+// common they share, their compiled pipelines too. `middle`: Parts::middle.
+std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&, bool middle = false);
 // The registry with the nodes that a source with TodayRoots::samples asks for (Parts::traced). Of one without rays: null.
 std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::RegistrySnapshot&);
 

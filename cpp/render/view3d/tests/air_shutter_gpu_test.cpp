@@ -1,5 +1,6 @@
-// The air of a frame whose shutter is open (air_over.h, shutter_lookup.cpp) on a GPU: two views with the air laid over what they show at each moment, beside a long
-// exposure of 64 sharp frames, each with its own air. What counts is that the same scene without its air is no nearer to its own exposure.
+// The air of a frame whose shutter is open (air_over.h, shutter_lookup.cpp) on a GPU: two views with the air laid over what they show at each moment, and one view in the
+// middle of the shutter, beside a long exposure of 64 sharp frames, each with its own air. What counts is that the same scene without its air, by the same views, is no
+// nearer to its own exposure.
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -10,6 +11,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/scene/clouds.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/moments.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -127,7 +129,7 @@ struct Drawer {
   gpu::Device& d;
   const Meshes& meshes;
   TestStore store;
-  std::shared_ptr<const RegistrySnapshot> reg = registry(false, true, false, {}, false, {}, false, true);
+  std::shared_ptr<const RegistrySnapshot> reg = registry(false, true, false, {.middle = true}, false, {}, false, true);
   std::shared_ptr<const Pipelines> pl;
   std::vector<std::pair<std::string, A>> learned;
   Drawer(gpu::Device& device, const Meshes& m) : d(device), meshes(m), store(device) {
@@ -135,18 +137,20 @@ struct Drawer {
     pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
   }
-  void operator()(const Shot& s, U steps, double nth, bool air, bool two_views, std::vector<std::uint8_t>& out) {
-    Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = two_views, .wide = true, .lit = true};
+  // From so many views; 0: each step's own.
+  void operator()(const Shot& s, U steps, double nth, bool air, U views, std::vector<std::uint8_t>& out) {
+    Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = views > 0, .wide = true, .lit = true};
     if (std::ranges::any_of(s.boxes, [](const Box& b) { return b.alpha < 1; }))
       ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
-    const auto desc = describe(meshes, s, steps, nth, air);
+    auto desc = describe(meshes, s, steps, nth, air);
+    if (views == 1) desc = scene::with_middle(*desc);
     Frame known;
     for (U attempts = 1;; ++attempts) {
       ASSERT_LE(attempts, 4u);
       Frame f;
       f.capacities = known.capacities;
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
-      if (two_views) ASSERT_TRUE(f.ran().contains(air ? "shutter.given.rigid.aired" : "shutter.given.rigid"));
+      if (views) ASSERT_TRUE(f.ran().contains(std::string(views == 1 ? "shutter.given.middle" : "shutter.given.middle.two") + (air ? ".rigid.aired" : ".rigid")));
       std::vector<std::pair<std::string, A>> demands;
       out.clear();
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out, nullptr, &demands));
@@ -236,37 +240,47 @@ TEST(AirShutterGpu, ItIsAsNearALongExposureAsWithoutItsAir) {
     SCOPED_TRACE(s.name);
     const bool bodies = std::ranges::any_of(s.air, [](const Mist& m) { return m.what.kind == Kind::Cloud; });
     const U moments = bodies ? 8 : 2;
-    std::array<Off, 2> two, eight, change;
+    std::array<std::array<Off, 2>, 3> ours, change;  // [views][air]
+    std::array<Off, 2> eight;
+    std::array<std::array<std::vector<std::uint8_t>, 2>, 2> long_;  // [air][nth]
+    std::array<std::vector<std::uint8_t>, 2> steps;
     for (const bool air : {false, true}) {
-      std::vector<std::uint8_t> ours, long_, later, longer, steps;
-      ASSERT_NO_FATAL_FAILURE(draw(s, moments, 0, air, true, ours));
-      ASSERT_NO_FATAL_FAILURE(draw(s, kLong, 0, air, false, long_));
-      ASSERT_NO_FATAL_FAILURE(draw(s, moments, 1, air, true, later));
-      ASSERT_NO_FATAL_FAILURE(draw(s, kLong, 1, air, false, longer));
-      ASSERT_NO_FATAL_FAILURE(draw(s, 8, 0, air, false, steps));
-      two[air] = off([&](std::size_t i) { return double(ours[i]) - long_[i]; });
-      eight[air] = off([&](std::size_t i) { return double(steps[i]) - long_[i]; });
-      change[air] = off([&](std::size_t i) { return (double(later[i]) - longer[i]) - (double(ours[i]) - long_[i]); });
-      if (to)
-        if (std::FILE* f = std::fopen((std::string(to) + "/air-" + std::to_string(number) + (air ? "" : "-bare") + ".ppm").c_str(), "wb")) {  // ours, the long exposure, eight steps; and how far they are off, eight times
+      for (const U k : {0u, 1u}) ASSERT_NO_FATAL_FAILURE(draw(s, kLong, k, air, 0, long_[air][k]));
+      ASSERT_NO_FATAL_FAILURE(draw(s, 8, 0, air, 0, steps[air]));
+      eight[air] = off([&](std::size_t i) { return double(steps[air][i]) - long_[air][0][i]; });
+    }
+    for (const U views : {2u, 1u})
+      for (const bool air : {false, true}) {
+        if (views == 1 && bodies) continue;  // walked through at each step (render/source says so of such a frame)
+        std::vector<std::uint8_t> own, later;
+        ASSERT_NO_FATAL_FAILURE(draw(s, moments, 0, air, views, own));
+        ASSERT_NO_FATAL_FAILURE(draw(s, moments, 1, air, views, later));
+        ours[views][air] = off([&](std::size_t i) { return double(own[i]) - long_[air][0][i]; });
+        change[views][air] = off([&](std::size_t i) { return (double(later[i]) - long_[air][1][i]) - (double(own[i]) - long_[air][0][i]); });
+        if (!to) continue;
+        if (std::FILE* f = std::fopen((std::string(to) + "/air-" + std::to_string(number) + (views == 1 ? "-one" : "") + (air ? "" : "-bare") + ".ppm").c_str(), "wb")) {  // ours, the long exposure, eight steps; and how far they are off, eight times
           std::fprintf(f, "P6 %u %u 255\n", 3 * kWidth, 2 * kHeight);
-          const std::array<const std::vector<std::uint8_t>*, 3> three{&ours, &long_, &steps};
+          const std::array<const std::vector<std::uint8_t>*, 3> three{&own, &long_[air][0], &steps[air]};
           for (const bool less : {false, true})
             for (U y = 0; y < kHeight; ++y)
               for (const auto* of : three)
                 for (U x = 0; x < kWidth; ++x)
                   for (U c = 0; c < 3; ++c) {
                     const std::size_t i = (std::size_t(y) * kWidth + x) * 4 + c;
-                    std::fputc(less ? std::clamp(128 + 8 * (int((*of)[i]) - int(long_[i])), 0, 255) : (*of)[i], f);
+                    std::fputc(less ? std::clamp(128 + 8 * (int((*of)[i]) - int(long_[air][0][i])), 0, 255) : (*of)[i], f);
                   }
           std::fclose(f);
         }
+      }
+    for (const U views : {2u, 1u}) {
+      if (views == 1 && bodies) continue;
+      const auto &its = ours[views], &on = change[views];
+      std::printf("[air] %s %-42s off by %.2f (%.1f at %u,%u); without air %.2f (%.1f); eight steps %.2f (%.1f). To the next frame %.2f (%.1f); without %.2f (%.1f)\n", views == 1 ? "one view" : "two     ", s.name, its[1].all, its[1].tile, its[1].x, its[1].y,
+                  its[0].all, its[0].tile, eight[1].all, eight[1].tile, on[1].all, on[1].tile, on[0].all, on[0].tile);
+      EXPECT_LE(its[1].all, 1.1 * its[0].all + .15) << views;
+      EXPECT_LE(its[1].tile, 1.2 * its[0].tile + 1) << views;
+      EXPECT_LE(on[1].all, 1.2 * on[0].all + .2) << views;
     }
-    std::printf("[air] %-42s off by %.2f (%.1f at %u,%u); without air %.2f (%.1f); eight steps %.2f (%.1f). To the next frame %.2f (%.1f); without %.2f (%.1f)\n", s.name, two[1].all, two[1].tile, two[1].x, two[1].y, two[0].all, two[0].tile,
-                eight[1].all, eight[1].tile, change[1].all, change[1].tile, change[0].all, change[0].tile);
-    EXPECT_LE(two[1].all, 1.1 * two[0].all + .15);
-    EXPECT_LE(two[1].tile, 1.2 * two[0].tile + 1);
-    EXPECT_LE(change[1].all, 1.2 * change[0].all + .2);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

@@ -189,6 +189,11 @@ std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t momen
   return out;
 }
 
+double share_between(std::uint32_t moment, std::uint32_t moments, std::uint32_t step) {
+  const double x = 4 * (moment * moments / kMoments + .5) / moments - 2;  // from the middle, in steps
+  return step == 1 ? 1 - x * x : x * (step ? x + 1 : x - 1) / 2;
+}
+
 Places::Places(const scene::Draw3& d, bool middle, std::uint32_t moments) : draw_(d), moments_(moments) {
   if (d.model.size() == (middle ? 3 : 2) && shape_steps(d) < 2) way_.emplace(d.model.front(), d.model.back());
 }
@@ -310,17 +315,28 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       name();
       const std::uint32_t work = std::uint32_t(std::ranges::find(out->works, c.places->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
       if (work == out->works.size()) out->works.push_back(c.places);
+      const bool between = choice.between && d->scene3->middle && (l.steps > 1 || draw.model.size() > 1 || c.below.size() > 1);
+      // What moments show the same. Between the steps each has a place of its own.
       const auto step = [&](std::uint32_t m, std::size_t of) { return std::min<std::uint32_t>(of > 1 ? moment_step(m, steps, moments) : 0, std::uint32_t(of) - 1); };
-      const auto shows = [&](std::uint32_t m) { return std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size())}; };
+      const auto shows = [&](std::uint32_t m) { return between ? std::array{m * moments / kMoments, 0u, 0u} : std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size())}; };
       for (std::uint32_t m = 0; m < kMoments;) {
         const auto now = shows(m);
+        const std::uint32_t moment = m;
         std::uint32_t mask = 0;
         for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
         CopiesOf p{};
-        rows_of(seen_from(draw.model.at(now[1]), origin), p.space);
-        rows_of(c.below.at(now[2]), p.below);
-        if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
-        p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
+        p.parts = between ? 3 : 1;
+        for (std::uint32_t k = 0; k < p.parts; ++k) {
+          const std::uint32_t at_step = k == 0 ? 1 : k == 1 ? 0 : 2;  // of the three
+          const auto of = [&](std::size_t n, std::uint32_t shown) { return between ? std::min<std::uint32_t>(at_step, std::uint32_t(n) - 1) : shown; };
+          rows_of(seen_from(draw.model.at(of(draw.model.size(), now[1])), origin), p.space[k]);
+          rows_of(c.below.at(of(c.below.size(), now[2])), p.below[k]);
+          if (between) for (float& x : p.space[k]) x *= float(share_between(moment, moments, at_step));
+          const std::uint32_t row_step = of(l.steps, now[0]);
+          if (l.matrices_of(row_step) + l.rows * rows::kMatrixWords > ~0u || l.which_of(row_step) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
+          p.matrices[k] = std::uint32_t(l.matrices_of(row_step));
+          if (!k) p.which = std::uint32_t(l.which_of(row_step));
+        }
         p.rows = l.rows, p.child = c.child, p.work = work;
         p.index = i | mask << 24, p.what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
         out->copies.push_back(p);

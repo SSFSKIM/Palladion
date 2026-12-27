@@ -146,8 +146,15 @@ class RenderSettings(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # RenderSettings
+    def BlurViews(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def RenderSettingsStart(builder):
-    builder.StartObject(12)
+    builder.StartObject(13)
 
 def RenderSettingsAddPreset(builder, preset):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(preset), 0)
@@ -184,6 +191,9 @@ def RenderSettingsAddLightSamples(builder, lightSamples):
 
 def RenderSettingsAddLight(builder, light):
     builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(light), 0)
+
+def RenderSettingsAddBlurViews(builder, blurViews):
+    builder.PrependUOffsetTRelativeSlot(12, flatbuffers.number_types.UOffsetTFlags.py_type(blurViews), 0)
 
 def RenderSettingsEnd(builder):
     return builder.EndObject()

@@ -61,6 +61,6 @@ LinedRef lined_ref(std::uint32_t pictures, Handle&& handle) {
 /// The forms alone, for who reads one where no such node is; then the kinds and their implementations, for Vulkan alone as yet, with engine.solids'. After
 /// register_shutter_lookup and register_lines.
 void ensure_lines_drawn_form(graph::Registry&);
-void register_lines_tiles(graph::Registry&);
+void register_lines_tiles(graph::Registry&, bool middle = false);
 
 }  // namespace palladion::render::view3d

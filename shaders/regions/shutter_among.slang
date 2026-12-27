@@ -5,7 +5,7 @@
 // layer, and what is solid under it, which about an edge is two things. They are found first, and then the pixel's cards
 // are gone through once, from the nearest, each at all of its moments. As cards mostly lie wholly before all of the views or
 // wholly behind it, that is nearly always one part, the light that the views would show without cards.
-#ifndef MOTION
+#if !defined(MOTION) && !defined(POSED)  // with one view a frame's cards are all in it
 
 // Where a part lies among the pixel's cards. Where none leans that is the next one behind it, or `until` where there is none
 // that is seen. Where some do it is the part's rank with the bits of those that lean behind it, as the cards' order is that
@@ -373,7 +373,12 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
 }
 #endif
 #else
+#ifdef NO_LIGHT
+struct MeanLight { float3 all; };
+struct LightOfSteps { float3 at[kOverlays]; };
+#else
 struct MeanLight { Parts all; };
 struct LightOfSteps { Parts at[kOverlays]; };
+#endif
 bool alongCards<let again : bool, L>(uint tile, uint2 xy, uint steps, inout bool moved, inout L light) { return true; }
 #endif
