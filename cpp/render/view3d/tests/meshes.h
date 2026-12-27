@@ -117,7 +117,6 @@ struct Meshes {
     return at == bytes.end() ? std::span<const std::uint8_t>{} : std::span<const std::uint8_t>(at->second);
   }
 
- private:
   ir::Hash add(const std::vector<double>& p, const std::vector<double>& n, const std::vector<U>& at) {
     flatbuffers::FlatBufferBuilder fb;
     fb.Finish(schema::CreateMeshDataDirect(fb, &p, n.empty() ? nullptr : &n, nullptr, &at));
@@ -125,6 +124,8 @@ struct Meshes {
     keep(h, fb);
     return h;
   }
+
+ private:
   void keep(ir::Hash& h, const flatbuffers::FlatBufferBuilder& fb) {
     const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
     bytes[h = ir::blake3(b)].assign(b.begin(), b.end());
