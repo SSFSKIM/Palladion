@@ -124,7 +124,7 @@ def _thick(things: list, rows: Rows) -> bool:
             area = min(len(cells), 2 * across) * (wide / n) ** 2
             break
     each = np.mean([s[1] * s[2] for s in sides]) * float(np.mean(np.abs(size).mean(1) ** 2))
-    return len(rows) * each >= _COVERS * area
+    return bool(len(rows) * each >= _COVERS * area)
 
 
 class Copies(Owner):

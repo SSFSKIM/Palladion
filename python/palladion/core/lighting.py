@@ -797,7 +797,7 @@ class _OfRows(_Start):
 def rows_as_it_starts(table, names, most: int = 1024) -> list[np.ndarray | None]:
     """Of some rows of a table, evenly taken, what columns of these names hold as the scene starts, a row each; None of a column whose
     values the script alone does not say. Rows that are not there are left out."""
-    some = np.unique(np.linspace(0, table.rows - 1, min(table.rows, most)).astype(int)) if table.rows else []
+    some = np.unique(np.linspace(0, table.rows - 1, min(table.rows, most)).astype(int)) if table.rows else np.zeros(0, int)
     every, columns, out = [_OfRow(table, int(r)) for r in some], [c.name for c in table.columns], []
     many = _OfRows(every) if every else None
     try:
@@ -806,6 +806,9 @@ def rows_as_it_starts(table, names, most: int = 1024) -> list[np.ndarray | None]
         there = np.ones(len(every), bool)
     for name in names:
         at = columns.index(name)
+        if table.columns[at].values is not None:
+            out.append(np.asarray(table.columns[at].values)[some[there]].astype(float))
+            continue
         try:
             for k in range(table.columns[at].width if table.columns[at].formula is not None else 0):
                 many.tell(at, k)
