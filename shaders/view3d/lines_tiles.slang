@@ -124,7 +124,7 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
     o.on.z += slide * 0.5 * (during.x + during.y - ta - tb);
     const Box box = square(middleN);
     o.box = float3(box.p, box.q, box.k), o.bend = packHalf2(bends.x, bends.y);
-    o.more = float4(asfloat(packHalf2(s.goes.x, s.goes.y)), 1.0 / focal, i.z.w - i.z.z, asfloat(packHalf2(2.0 * i.more.w, slide))), o.during = during, o.first = first;
+    o.more = float4(asfloat(packHalf2(s.goes.x, s.goes.y)), 1.0 / focal, i.z.w - i.z.z, slide), o.during = during, o.first = first;
     o.part = packHalf2(i.light.z, i.light.w);
     const float4 ca = colorAt(i, i.light.z), cb = colorAt(i, i.light.w);
     o.color = uint4(packHalf2(ca.x, ca.y), packHalf2(ca.z, ca.w), packHalf2(cb.x, cb.y), packHalf2(cb.z, cb.w));

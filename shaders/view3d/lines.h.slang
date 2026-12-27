@@ -62,7 +62,7 @@ struct LineSlid {
     uint draw;            // with LINE_ROUND, where its line's last row is joined to its first
 };
 static const uint LINE_ROUND = 1u << 31;
-static const float kEndless = 65536.0;
+static const float kEndless = 33554432.0;  // no arc is as long, which is counted in 256ths
 // Where one picture has the whole shutter, so many targets have the light and the cover of a part of it each: two lines that pass a pixel one
 // after the other do not hide one another, and those that lie there together do.
 static const uint LINE_PARTS = 4u;

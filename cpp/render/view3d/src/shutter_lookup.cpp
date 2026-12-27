@@ -373,7 +373,8 @@ void record(RecordContext& c, const Member& member) {
   const U cards = member.cards_slots();
   const moment_step::Shape cards_shape{c.width, c.height, data.margin, width, height};
   const auto card = [&](U s) { return SlotRef::own(cards + s); };
-  const auto card_step = [&](U k) { return c.pipelines[member.cards_pipelines() + k]; };
+  const auto kernel = [&](U k) { return c.pipelines[k + (asked.lines ? c.pipelines.size() / 2 : 0)]; };  // with_lines()
+  const auto card_step = [&](U k) { return kernel(member.cards_pipelines() + k); };
   switch (pass) {
     case ClearBins: c.list.fill(c.pass, 0, moment_step::bin_bytes(*pictures, cards_shape), 0); return;
     case ClearCards: c.list.fill(c.pass, cards_shape.tiles() * sizeof(U), 16, 0); return;
@@ -464,7 +465,7 @@ void record(RecordContext& c, const Member& member) {
   }
   const U codes = member.codes_slots();
   if (pass == Codes) {
-    codes_step::record(by, c.pipelines[member.codes_pipelines() + codes_step::pipelines(2) - 1], codes, SlotRef::own(Values), SlotRef::own(Queue), SlotRef::own(Varied), {asked.glass, asked.cards, overlays > 0});
+    codes_step::record(by, kernel(member.codes_pipelines() + codes_step::pipelines(2) - 1), codes, SlotRef::own(Values), SlotRef::own(Queue), SlotRef::own(Varied), {asked.glass, asked.cards, overlays > 0});
     e->end();
     return;
   }
@@ -529,7 +530,6 @@ void record(RecordContext& c, const Member& member) {
   p.flags = f.look() << 8 | 1 | (asked.below ? kUnder : 0) | overlays << 16;
   p.tables = by.address(SlotRef::own(Tables)), p.params = by.address(SlotRef::own(Values)), p.views = refs, p.overlays = refs + overlay_refs;
   p.lists = by.address(motion(ViewLists)), p.kinds = by.address(kinds_of(member, asked.cards)), p.queue = by.address(SlotRef::own(Queue));
-  if (asked.lines) p.flags |= kLined;
   if (asked.glass) p.flags |= kKept | (display_glass(c.frame) ? kDisplayGlass : 0);
   p.varied = by.address(SlotRef::own(Varied));
   if (overlays <= 1) {
@@ -541,7 +541,7 @@ void record(RecordContext& c, const Member& member) {
   const auto card_pipeline = [&](U k) { return card_step(k + kOneCards * (U(one) + 2 * U(moment_step::leans(*pictures)))); };
   if (pass == ShadeOver) {
     const auto pixels = [&](gpu::Pipeline* kernel, Address at) { e->dispatchIndirect(kernel, &p, sizeof p, by.use(SlotRef::own(Varied)), at); };
-    const auto by_lights = [&](Pipeline k) { return c.pipelines[k + (asked.glass ? 1 : 0) + (one ? CsOverOne - CsOver : 0)]; };
+    const auto by_lights = [&](Pipeline k) { return kernel(k + (asked.glass ? 1 : 0) + (one ? CsOverOne - CsOver : 0)); };
     if (overlays > 1) pixels(asked.cards ? card_pipeline(CsOverCards) : by_lights(CsOver), 0);
     pixels(by_lights(CsPlaces), kPlaces);
   } else {
@@ -554,11 +554,24 @@ void record(RecordContext& c, const Member& member) {
         const bool codes_too = member.bits && codes_step::at_once(k, bare);
         Push& q = codes_too ? coded : p;
         q.which = bare ? tile_sort::kKinds + k : k;
-        e->dispatchIndirect(k >= tile_sort::kBoth ? card_pipeline(CsCovered + k - tile_sort::kCovered) : c.pipelines[codes_too ? member.codes_pipelines() + codes_step::pipeline(k, one) : Kernels + tile_sort::picture(k, one, bare, 2)],
+        e->dispatchIndirect(k >= tile_sort::kBoth ? card_pipeline(CsCovered + k - tile_sort::kCovered) : kernel(codes_too ? member.codes_pipelines() + codes_step::pipeline(k, one) : Kernels + tile_sort::picture(k, one, bare, 2)),
                             &q, sizeof q, by.use(SlotRef::own(Queue)), regions::tile_list::arguments(q.which));
       }
   }
   e->end();
+}
+
+// All pipelines once more, for the frames with lines in space: of the kernels that lay those over what they look up, made so that they do.
+void with_lines(Executable& x) {
+  constexpr const char* kLines = "kLines";  // shutter.slang
+  constexpr std::string_view kNone[] = {"csRefs", "csOverlays", "csCards"};
+  const std::size_t own = x.pipelines.size();
+  for (std::size_t i = 0; i < own; ++i) {
+    auto with = x.pipelines[i];
+    if (auto* d = std::get_if<gpu::ComputePipelineDesc>(&with); d && std::ranges::contains(d->module->constants, kLines, &gpu::ShaderConstant::name) && !std::ranges::contains(kNone, d->entry))
+      d->constants = {{kLines, true}}, d->label += ".lines";
+    x.pipelines.push_back(std::move(with));
+  }
 }
 
 }  // namespace
@@ -593,6 +606,7 @@ Executable lookup_executable(bool shapes, const ShutterOptions& with, U bits) {
     for (const auto& [module, of] : {std::pair{upright, "shutter.given."}, {upright_one, "shutter.given.one."}, {lookup, "shutter.given.leaning."}, {lookup_one, "shutter.given.one.leaning."}})
       for (const char* entry : kCardKernels) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string(of) + entry});
   }
+  with_lines(x);
   x.plan = [member](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, member); };
   x.sizes = [member](const SizeContext& c) { return sizes(c, member); };
   x.cpu = [with, member](const CpuContext& c) { upload(c, with, member); };

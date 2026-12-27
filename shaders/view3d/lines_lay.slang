@@ -295,20 +295,20 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
             const float4 from = float4(0.0, 0.25, 0.5, 0.75);
             // Over the shutter's halves of a quarter, as long as it is beside the pixel in each: how far away the line is then.
             const float4 ta4 = clamp(from + 0.0625, p.x, p.y), tb4 = clamp(from + 0.1875, p.x, p.y);
-            const float2 seenFor = unpackHalf2(asuint(its.w));  // and how it goes along itself
-            const float shareAt = dot(on.xy, x) - on.z + seenFor.y * 0.5 * (lasts.x + lasts.y);
-            const float4 fa = awayAt(a.w, b.w, goesAway, saturate(shareAt - seenFor.y * ta4), ta4, parallel_) * nearer.x - nearer.y;
-            const float4 fb_ = awayAt(a.w, b.w, goesAway, saturate(shareAt - seenFor.y * tb4), tb4, parallel_) * nearer.x - nearer.y;
+            const float slide = its.w;  // and how it goes along itself
+            const float shareAt = dot(on.xy, x) - on.z + slide * 0.5 * (lasts.x + lasts.y);
+            const float4 fa = awayAt(a.w, b.w, goesAway, saturate(shareAt - slide * ta4), ta4, parallel_) * nearer.x - nearer.y;
+            const float4 fb_ = awayAt(a.w, b.w, goesAway, saturate(shareAt - slide * tb4), tb4, parallel_) * nearer.x - nearer.y;
             const float4 la = max(min(p.y, from + 0.125) - max(p.x, from), 1e-6), lb = max(min(p.y, from + 0.25) - max(p.x, from + 0.125), 1e-6);
             if ((word & ENTRY_HIDDEN) != 0u && (asked & ASKS_SOLID) != 0u) {
                 const SolidPixel at_ = { loadAligned<16>((uint4*)(g.solid + own_)), loadAligned<16>((uint4*)(g.solid + own_) + 1) };
                 const SolidMoments of = momentsOf(at_, standing);
-                // From the pixel to the line. One that is seen for a part of the shutter alone goes through all of its way in that.
+                // From the pixel to the line. One whose own way is held short goes that way in the whole shutter, and what stands before it keeps its own.
                 const float2 n = normalize(lerp(opens.xy, shuts.xy, 0.5 * (p.x + p.y))), along_ = float2(n.y, -n.x) * clamp(slip, -r - 0.5, r + 0.5);
                 const float4 da = clamp(d0 + ta4 * (v + bend * (1.0 - ta4)), -r - 0.5, r + 0.5), db = clamp(d0 + tb4 * (v + bend * (1.0 - tb4)), -r - 0.5, r + 0.5);
                 float4x2 aside, asideB;
                 [ForceUnroll] for (uint q = 0; q < 4u; ++q) aside[q] = along_ - n * da[q], asideB[q] = along_ - n * db[q];
-                const float4 za = solidAt(of, (from - 0.4375) * seenFor.x + 0.5, aside), zb = solidAt(of, (from - 0.3125) * seenFor.x + 0.5, asideB);
+                const float4 za = solidAt(of, from + 0.0625, aside), zb = solidAt(of, from + 0.1875, asideB);
                 const float4 sees = (la * select(fa * za <= 1.00001, 1.0, 0.0) + lb * select(fb_ * zb <= 1.00001, 1.0, 0.0)) / (la + lb);
                 seen = max(max(sees.x, sees.y), max(sees.z, sees.w));
                 parts *= sees;
@@ -328,7 +328,7 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
 #endif
 #ifdef CARDS
             if (carded) {
-                const float4 away = (fa * la + fb_ * lb) / (la + lb), when = (clamp(from + 0.125, p.x, p.y) - 0.5) * seenFor.x + 0.5;
+                const float4 away = (fa * la + fb_ * lb) / (la + lb), when = clamp(from + 0.125, p.x, p.y);
                 [ForceUnroll] for (uint q = 0; q < 4u; ++q)
                     if (parts[q] > 0.0) {
                         const float left = cardsLeave((Cards*)g.cards, pixel, when[q], away[q], parallel_);
@@ -345,6 +345,7 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
             const uint4 words = loadAligned<16>((uint4*)at + 5);
             color = lerp(float4(unpackHalf2(words.x), unpackHalf2(words.y)), float4(unpackHalf2(words.z), unpackHalf2(words.w)), along);
         }
+        if (color.a <= 0.0) continue;
         parts = min(parts, 1.0);
         const float4 sent = parts * open;
         [ForceUnroll] for (uint q = 0; q < 4u; ++q) light[q] += color.rgb * (sent[q] * dims[q]);

@@ -417,6 +417,10 @@ void linesAlong(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             // Where it turns too much on the way the point keeps to its own place; so it does where the line goes about as far as its turns are wide,
             // for there is nothing on the other side of them.
             float stay = max(1.0 - smoothstep(0.45, 0.75, min(c0, c1)), smoothstep(0.5, 1.5, miss));
+            // At a corner of its own, too: what is past that is no part of the piece that ends there.
+            const float2 comes = m - pixelOf(h, v3(pb.pm)), on = pixelOf(h, v3(pa.pm)) - m;
+            const float both = length(comes) * length(on);
+            if (both > 0.25) stay = max(stay, smoothstep(0.35, 0.6, acos(clamp(dot(comes, on) / both, -1.0, 1.0))));
             const float goes = 0.5 * distance(a0, a1);
             if (stay < 1.0 && goes > 0.25) stay = max(stay, smoothstep(0.35, 0.6, max(L0.turns(s0, a0, goes), L1.turns(s1, a1, goes))));
             to = (1.0 - stay) * float2(s0 - own0, s1 - own1);
@@ -507,9 +511,9 @@ void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     const bool cut = any(part0 != float2(0.0, 1.0)) || any(part1 != float2(0.0, 1.0));
     if (!cut) {
-        const float from = closed ? kEndless : 0.0;
+        const float from = closed ? 65536.0 : 0.0, on = closed ? kEndless : 0.0;  // far from any end
         o.arc = {s0 + from, s1 + from};
-        o.whole = {L0.whole + 2.0 * from, L1.whole + 2.0 * from};
+        o.whole = {L0.whole + on, L1.whole + on};
     } else {
         const float lo0 = L0.reached(l, part0.x), hi0 = L0.reached(l, part0.y), lo1 = L1.reached(l, part1.x), hi1 = L1.reached(l, part1.y);
         o.arc = {s0 - lo0, s1 - lo1};
