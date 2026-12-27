@@ -212,7 +212,7 @@ class Check {
       const S::ShaderValue& x = *nodes_.Get(v)->kind_as_ShaderValue();
       const std::string_view f = text(x.field());
       if (f.empty() || x.size() < 1 || x.size() > 4) field(v, f.empty() ? "gives a field without a name" : "gives " + in_quotes(f) + " in " + std::to_string(x.size()) + " numbers; an element has 1 to 4");
-      else if (named.count(f)) field(v, "gives " + in_quotes(f) + ", which its shader has as a texture or a sampler, as a formula or as Points");
+      else if (named.count(f)) field(v, "gives " + in_quotes(f) + ", which its shader has as a texture or a sampler, as Points or as a formula");
       else if (!given.insert({f, x.element()}).second) field(v, "gives " + in_quotes(element_name(f, x.element(), x.element() > 0)) + " a second time");
     }
     if (const std::int64_t row = baked_shader(pkg_, i); row >= 0) against(i, s, *pkg_.baked()->shaders()->Get(std::uint32_t(row)));

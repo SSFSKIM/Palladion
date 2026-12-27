@@ -65,7 +65,6 @@ table Compiled {
   /// engine does.
   run:uint = 1;
   outputs:[Field];
-  says_there:bool;
 }
 
 /// What a shader is tried on.
@@ -129,7 +128,6 @@ table Check {
   /// Of what gives rows: Compiled's, and what it reads and gives in the scene, once for each of its nodes.
   run:uint = 1;
   outputs:[Field];
-  says_there:bool;
   stands:[CheckStand];
 }
 table CheckStand {

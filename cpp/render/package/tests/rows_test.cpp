@@ -45,6 +45,7 @@ struct Ink : IDataRow {
             row.which = n % 3 == 0 ? -n : int(at.runs) + int(p.skin.count);
             const EyeRay ray = p.eye.ray(seen.xy);
             row.sight = float4(ray.towards, dot(cross(a.place - ray.from, ray.towards), 1.0));
+            row.there = n % 11 == 5 ? 0u : 1u;
             rows.put(i, row);
         }
     }
@@ -54,7 +55,7 @@ struct Still : IDataRow {
     struct Row { float x; };
     static const uint run = 1;
     static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
-        Row row = { float(at.run) + random(seed, 1u, int3(int(at.run), 0, 0)) };
+        Row row = { float(at.run) + 0.5 * random(seed, 1u, int3(int(at.run), 0, 0)) };
         rows.put(row);
     }
 };
@@ -66,7 +67,7 @@ std::shared_ptr<const Package> package_of(const std::vector<std::string>& types)
                                                    ir::shader_source_bytes(std::vector<std::pair<std::string, std::string>>{{"palladion/shader.slang", std::string(shaderc::published_module())}})};
   S::ScenePackageT pkg;
   pkg.schema_version = ir::kSchemaVersion;
-  pkg.composition = std::make_unique<S::CompositionT>();
+  pkg.composition = std::make_unique<S::CompositionT>(), pkg.composition->nodes.push_back(std::make_unique<S::NodeT>());
   pkg.baked = std::make_unique<S::BakedT>();
   auto& build = *(pkg.baked->shader_build = std::make_unique<S::ShaderBuildT>());
   build.module_ = std::make_unique<S::ResourceRef>(1), build.generator = std::make_unique<S::Hash256>();
@@ -286,7 +287,7 @@ TEST(RowsGpu, AMakersRowsAreItsRuleHoweverItIsCut) {
       SCOPED_TRACE("row " + std::to_string(n) + (parallel ? " of a parallel view" : ""));
       const float *row = whole.data() + 5 * n, *there = whole.data() + 7 * kRows + n, *sight = whole.data() + 8 * kRows + 4 * n;
       const float which = whole[5 * kRows + 2 * n];
-      if ((int(n) - 2) % 7 == 0) {
+      if ((int(n) - 2) % 7 == 0 || n % 11 == 5) {  // not put, or put as not there
         for (const float x : {row[0], row[1], row[2], row[3], row[4], which, *there, sight[0], sight[1], sight[2], sight[3]}) ASSERT_EQ(x, 0.0f);
         ++absent;
         continue;
@@ -344,7 +345,7 @@ TEST(RowsGpu, OneThatReadsNothingGivesItsRows) {
     ASSERT_EQ(std::floor(all[n]), float(n));
     sum += all[n] - float(n);
   }
-  EXPECT_NEAR(sum / kRows, 0.5, 0.02);
+  EXPECT_NEAR(sum / kRows, 0.25, 0.01);
   EXPECT_TRUE(tk::noErrors(*d));
 }
 

@@ -426,13 +426,13 @@ class Job {
   }
 
   /// The wrapper round the type, linked. Null after its message.
-  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, There };
+  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker };
   ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
     const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker, in_place = far && !in_place_.empty();
-    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, &out_->outputs, out_->says_there, of == Of::There, {}, {}};
+    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, &out_->outputs, {}, {}};
     formula_code(kernel, formulas_, q_.formulas, marked);
     const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
-    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "there"};
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker"};
     const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "") + (marked ? "_marked" : "");
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
@@ -693,7 +693,6 @@ class Job {
       return;
     }
     const auto counting = repeats_ ? linked(Of::Passes) : nullptr;
-    if (block.rows && !there(block)) return;
     const auto pushed = linked(Of::Near);
     const bool later = block.painted;  // once it is known what of its light it looks at, as that alone lies there
     auto shipping = !block.far ? pushed : pushed && !later ? linked_far() : nullptr;
@@ -909,19 +908,6 @@ class Job {
     if (!o.stored) return say("does not say whether it reads where along a stroke it is: static const uint reads = 0;");
     if (o.bits[0] == 16) return say("has a `reads` of kReadsStroke, and a paint is not told yet where along a stroke it is; static const uint reads = 0;");
     return !o.bits[0] || say("has a `reads` of " + std::to_string(o.bits[0]) + "; a paint's is 0");
-  }
-
-  /// Whether a type that gives rows says itself which of those it puts are there: that of its code, as the engine's kernels follow from it.
-  bool there(const Block& block) {
-    const auto of = std::ranges::find(out_->outputs, kThere, &wire::FieldT::name);
-    if (of == out_->outputs.end()) return true;
-    const auto all = linked(Of::There);
-    if (!all) return false;
-    Fault why;
-    const auto m = parse(words_of(emit(all, kShipped)), why);
-    if (!m) return fault(why), false;
-    out_->says_there = says(*m, given(block), std::uint32_t(of - out_->outputs.begin()));
-    return true;
   }
 
   /// How many rows a call gives.

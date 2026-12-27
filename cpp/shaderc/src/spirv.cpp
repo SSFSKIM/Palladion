@@ -190,15 +190,6 @@ struct Scalar {
   bool never() const { return may == kNever; }
 };
 
-/// The second coordinate of a write where the code has it as a constant.
-std::optional<std::uint32_t> written_at(const Module& m, std::uint32_t id) {
-  if (const auto& c = m.constants[id]; c.size() == 2) return c[1];
-  if (m.where[id] < 0) return std::nullopt;
-  const Instruction& i = m.instructions[std::size_t(m.where[id])];
-  if (i.op != spv::OpCompositeConstruct || i.count != 2 || m.constants[m.operands(i)[1]].empty()) return std::nullopt;
-  return m.constants[m.operands(i)[1]][0];
-}
-
 class Scan {
  public:
   Scan(const Module& m, const Given& g) : m_(m), g_(g), values_(m.where.size()), memory_(m.where.size()), pointers_(m.where.size()) {}
@@ -588,65 +579,6 @@ class Scan {
 };
 
 }  // namespace
-
-bool says(const Module& m, const Given& given, std::uint32_t at) {
-  using namespace spv;
-  const auto to = pointers(m, given);
-  std::set<std::pair<std::uint32_t, std::uint32_t>> had;
-  const auto something = [&](auto&& self, std::uint32_t id, std::uint32_t leaf) -> bool {
-    if (!had.insert({id, leaf}).second) return false;
-    if (const auto& c = m.constants[id]; !c.empty()) return leaf >= c.size() || c[leaf];
-    if (m.where[id] < 0) return true;
-    const Instruction& i = m.instructions[std::size_t(m.where[id])];
-    const auto o = m.operands(i);
-    switch (Op(i.op)) {
-      case OpUndef: return false;
-      case OpCopyObject:
-      case OpBitcast: return self(self, o[0], leaf);
-      case OpPhi:
-        for (std::size_t k = 0; k + 1 < o.size(); k += 2)
-          if (self(self, o[k], leaf)) return true;
-        return false;
-      case OpSelect: return self(self, o[1], leaf) || self(self, o[2], leaf);
-      case OpConstantComposite:  // of one that was never set
-      case OpCompositeConstruct:
-        for (const std::uint32_t k : o) {
-          const std::uint32_t n = m.types[m.type_of[k]].leaves;
-          if (leaf < n) return self(self, k, leaf);
-          leaf -= n;
-        }
-        return true;
-      case OpCompositeExtract: {
-        std::uint32_t type = m.type_of[o[0]];
-        for (const std::uint32_t k : o.subspan(1)) {
-          const Type& t = m.types[type];
-          if (t.kind == Type::Struct) {
-            for (std::uint32_t j = 0; j < k; ++j) leaf += m.types[t.members[j]].leaves;
-            type = t.members[k];
-          } else {
-            leaf += k * m.types[t.of].leaves, type = t.of;
-          }
-        }
-        return self(self, o[0], leaf);
-      }
-      case OpLoad:  // a row that it keeps in memory of its own: whatever is stored in that place
-        for (const Pointer& p : to[o[0]]) {
-          if (m.operands(m.instructions[std::size_t(m.where[p.variable])])[0] != StorageClassFunction) return true;
-          for (const Instruction& s : m.instructions) {
-            if (s.op != OpStore) continue;
-            const std::uint32_t value = m.operands(s)[1];
-            for (const Pointer& q : to[m.operands(s)[0]])
-              if (q.variable == p.variable && p.leaf + leaf >= q.leaf && p.leaf + leaf - q.leaf < m.types[m.type_of[value]].leaves && self(self, value, p.leaf + leaf - q.leaf)) return true;
-          }
-        }
-        return false;
-      default: return true;
-    }
-  };
-  for (const Instruction& i : m.instructions)
-    if (i.op == OpImageWrite && written_at(m, m.operands(i)[1]) == at && something(something, m.operands(i)[2], 0)) return true;
-  return false;
-}
 
 std::vector<Fault> scan(const Module& m, const Given& given) { return Scan(m, given).run(); }
 

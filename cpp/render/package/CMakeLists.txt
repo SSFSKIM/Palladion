@@ -20,3 +20,7 @@ endif()
 add_executable(shader-cost tests/shader_cost.cpp)
 target_include_directories(shader-cost PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/check")
 target_link_libraries(shader-cost PRIVATE pld_graph_check pld_shaderc pld_shaderc_code pld_gpu_testkit)
+# rows-cost: the same of a call that gives rows.
+add_executable(rows-cost tests/rows_cost.cpp)
+target_include_directories(rows-cost PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/check")
+target_link_libraries(rows-cost PRIVATE pld_graph_check pld_render_package pld_shaderc pld_shaderc_code pld_gpu_testkit)
