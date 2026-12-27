@@ -158,21 +158,14 @@ static const uint RECORD_WIDE = 256u;  // of RECORD_MANY: it needs all looks
 uint askedPixels() { return 4u * (g.room / (4u * (RECORD_ITEMS + 2u * RECORD_ITEM)) + 1u); }  // that have one, at most
 uint* askedLooks(uint list) { return g.asked + ASKED_LISTS + list * askedPixels(); }
 uint* askedRecords() { return g.asked + ASKED_LISTS + 3u * askedPixels(); }
-// A place for each lane that asks: one of those that run as one adds them all, as a card lets one after another add to one place.
-uint placed(uint* counts, uint axis, uint each) {
-    const uint all = WaveActiveCountBits(true), before = WavePrefixCountBits(true);
-    uint at = 0u;
-    if (WaveIsFirstLane()) {
-        InterlockedAdd(counts[3], all, at);
-        InterlockedMax(counts[axis], (at + all - 1u) / each + 1u);
-    }
-    return WaveReadLaneFirst(at) + before;
+uint placed(uint* counts, uint axis, uint each) {  // a place in a list, and the groups for it
+    uint at;
+    InterlockedAdd(counts[3], 1u, at);
+    InterlockedMax(counts[axis], at / each + 1u);
+    return at;
 }
 void ask(uint record, bool wide) { g.asking[ASKING_LISTS + placed(g.asking, 0u, 64u)] = record | (wide ? 1u << 31 : 0u); }
-void askLooks(uint record, uint list) {
-    for (uint k = 0u; k < 3u; ++k)
-        if (k == list) askedLooks(k)[placed(g.asked + 4u * k, 1u, kLooksColumns)] = record;
-}
+void askLooks(uint record, uint list) { askedLooks(list)[placed(g.asked + 4u * list, 1u, kLooksColumns)] = record; }
 void clearAsked() {  // before anything asks
     for (uint i = 0u; i < 8u; ++i) g.asking[i] = i == 1u || i == 2u ? 1u : 0u;
     for (uint i = 0u; i < 12u; ++i) g.asked[i] = (i & 3u) == 0u ? kLooksColumns : (i & 3u) == 2u ? 1u : 0u;

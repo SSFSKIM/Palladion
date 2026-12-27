@@ -528,11 +528,8 @@ struct Planes {
             s.light += s.mean * s.left * shines, s.left *= lets, many = 0u;
             return;
         }
-        // A card lets one lane after another add to one place, so those that run as one add up first.
-        const uint words_ = RECORD_ITEMS + RECORD_ITEM * many, together_ = WaveActiveSum(words_), before_ = WavePrefixSum(words_);
-        uint at = 0u;
-        if (WaveIsFirstLane()) InterlockedAdd(g.asking[ASKED_USED], together_, at);
-        at = WaveReadLaneFirst(at) + before_;
+        uint at;
+        InterlockedAdd(g.asking[ASKED_USED], RECORD_ITEMS + RECORD_ITEM * many, at);
         const float3 through = s.mean * s.left;
         if (at + RECORD_ITEMS + RECORD_ITEM * many <= g.room) {
             uint* R = askedRecords() + at;

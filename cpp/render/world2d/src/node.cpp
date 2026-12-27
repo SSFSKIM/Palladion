@@ -39,9 +39,9 @@ constexpr U kFind = 0, kLay = 1, kFindPlanes = 9, kAsk = 10, kLooksAll = 11;  //
 U lay_pipeline(const FrameWorld& w) { return U(w.turned) + 2 * U(w.blurred) + 4 * U(w.smeared); }
 constexpr U words_each(U layers) { return (layers + 7) / 8; }
 /// What pixels ask of their looks (world_lay.slang, "What asks for its looks"): words of records for each pixel of the frame, and so
-/// at the same time how many may ask before the frame is laid by means. About an eighth of them in twos and threes; where all is
-/// sharp only those on the edges ask.
-constexpr double kRoomSoft = 8, kRoomSharp = 2;
+/// at the same time how many may ask before the frame is laid by means. Through a lens a room of four planes asks for 2.3 at 1080
+/// lines, a market of seven for 4.3 and six wide walls through one another for 20. Where all is sharp only edges ask.
+constexpr double kRoomSoft = 6, kRoomSharp = 2;
 U room_of(const FrameWorld& w, const Options& o) {
   const bool soft = w.smeared || std::ranges::any_of(w.planes.pictures, &PlanePicture::blurred);
   const double each = o.room > 0 ? o.room : soft ? kRoomSoft : kRoomSharp;

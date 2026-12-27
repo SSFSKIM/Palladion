@@ -43,17 +43,17 @@ struct AtLook {
         const uint2 size = uint2(row.z & 0xFFFFu, row.z >> 16u);
         const float2 low = floor(at), f = at - low;
         uint2* cells = (uint2*)((uint64_t(row.y & 0xFFFFFFu) << 32u) | uint64_t(row.x));
-        float4 v = float4(0.0f);
-        light = float3(0.0f);
-        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-            const uint2 to = uint2(k & 1u, k >> 1);
-            const int2 one = int2(low) + int2(to);
-            if (any(one < 0) || any(one >= int2(size))) continue;
-            const uint cell = uint(one.y) * size.x + uint(one.x);
-            const float4 shows = halves4(cells[cell]);
-            v[k] = shows.w;
-            if (row.w != 0u) v[k] = (1.0f / 3.0f) * dot(halves4(cells[row.w + cell]).xyz, float3(1.0f));
-            light += (to.x != 0u ? f.x : 1.0f - f.x) * (to.y != 0u ? f.y : 1.0f - f.y) * shows.xyz;
+        // All four are asked for at once, those past the picture's edge as the nearest ones, which count for nothing.
+        const int2 from = int2(low), last = int2(size) - 1, a = clamp(from, int2(0), last), b = clamp(from + 1, int2(0), last);
+        const uint4 at_ = uint4(uint(a.y) * size.x + uint2(a.x, b.x), uint(b.y) * size.x + uint2(a.x, b.x));
+        const bool2 x = bool2(a.x == from.x, b.x == from.x + 1), y = bool2(a.y == from.y, b.y == from.y + 1);
+        const float4 there = float4(x.x && y.x, x.y && y.x, x.x && y.y, x.y && y.y);
+        const float4 c0 = halves4(cells[at_.x]) * there.x, c1 = halves4(cells[at_.y]) * there.y, c2 = halves4(cells[at_.z]) * there.z, c3 = halves4(cells[at_.w]) * there.w;
+        light = lerp(lerp(c0.xyz, c1.xyz, f.x), lerp(c2.xyz, c3.xyz, f.x), f.y);
+        float4 v = float4(c0.w, c1.w, c2.w, c3.w);
+        if (row.w != 0u) {
+            const float3 grey = float3(1.0f / 3.0f);
+            v = there * float4(dot(halves4(cells[row.w + at_.x]).xyz, grey), dot(halves4(cells[row.w + at_.y]).xyz, grey), dot(halves4(cells[row.w + at_.z]).xyz, grey), dot(halves4(cells[row.w + at_.w]).xyz, grey));
         }
         const float2 down = lerp(v.xz, v.yw, f.x), across = v.yw - v.xz;
         grows = float2(lerp(across.x, across.y, f.y), down.y - down.x);

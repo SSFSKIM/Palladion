@@ -441,6 +441,34 @@ TEST_F(PlanesGpu, SoftEdgesPassOverOneAnotherWithoutSteps) {
   }
 }
 
+/// Where more pixels ask for their looks than a frame has room for, its things' means lay all of it: the same picture every time,
+/// soft where they go through one another and nowhere without what is there.
+TEST_F(PlanesGpu, WithoutRoomForTheirLooksPlanesAreLaidByTheirMeans) {
+  if (ExactPictures::drawing()) return;  // those of the scenes above
+  Stage small(32, .01);
+  for (const double by : {.9, .3}) {
+    const std::string name = "walls through one another, by means " + std::to_string(by);
+    const Filmed film({name.c_str(), [&](Town& t) {
+                         const auto l = t.plane(14, {0, 0}, turned(1, by)), r = t.plane(14, {0, 0}, turned(1, -by));
+                         t.box(t.layer(30), 0, 0, 40, 20, {1, 1, 1});
+                         t.box(l, -2, 0, 9, 6, {.7, .5, .4}), t.box(r, 2, 0, 9, 6, {.7, .5, .4});
+                         t.s.base(t.camera, P::Aperture, kit::constant({1})), t.s.base(t.camera, P::FocusDistance, kit::constant({40}));
+                       }});
+    const Frame d = film.described();
+    small.resources = film.resources();
+    const Picture one = small.draw(d, kWide, kHigh), two = small.draw(d, kWide, kHigh);
+    keep(name, one);
+    EXPECT_EQ(one.raw, two.raw);
+    // Both are of one colour, so where they cross nothing is seen but that.
+    double most = 0;
+    for (int y = kHigh / 2 - 20; y < kHigh / 2 + 20; ++y)
+      for (int x = kWide / 2 - 40; x < kWide / 2 + 40; ++x)
+        for (int c = 0; c < 3; ++c) most = std::max(most, double(std::fabs(encoded(one.at[std::size_t(4 * (y * kWide + x) + c)]) - std::array{.7f, .5f, .4f}[std::size_t(c)])));
+    EXPECT_LE(255 * most, 1);
+  }
+  EXPECT_TRUE(gpu::testkit::noErrors(*small.device));
+}
+
 /// A soft shadow and a sharp patch on paving, out of focus: at rest, sliding, and in the frame in which the sliding begins. What
 /// slides has a picture of its own, and is blurred by itself: that may not show where it begins.
 TEST_F(PlanesGpu, WhatBeginsToSlideKeepsItsShade) {

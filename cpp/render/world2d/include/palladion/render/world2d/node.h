@@ -47,9 +47,10 @@ struct Options {
   std::uint32_t exact = 0;
   /// Test-only, for the time it saves: each layer's mean over the shutter by itself, and then one on another.
   bool alone = false;
-  /// Of the pixels in which planes meet, or their covers do, and which are laid by many looks each: how many words of the GPU's
-  /// memory there are for them, for each pixel of the frame. When more ask, all of the frame is laid by its layers' means instead,
-  /// which costs no more than a frame where nothing meets, and is blurred where things do. 0: about a millisecond and a half's.
+  /// For the pixels in which planes meet, or their covers do, and which are laid by many looks each: how many words of the GPU's
+  /// memory there are, for each pixel of the frame. From three quarters of it on the frame passes over to how its layers' means
+  /// lie on one another, which costs no more than a frame where nothing meets and is blurred where things do; with no room left
+  /// all of it is laid so. 0: 6 where anything is out of focus or moves, else 2, at most about 5 ms on an L4 at 1080 lines.
   double room = 0;
 };
 /// The kinds, their forms and members, and the presets' lines. On a registry with the composite's forms
