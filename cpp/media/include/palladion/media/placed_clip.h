@@ -9,6 +9,7 @@
 #include "palladion/media/conform.h"
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,6 +28,9 @@ struct PlacedClip {
     uint32_t width = 0, height = 0;  // as its picture lies in the file
     uint8_t turned = 0;              // quarter turns clockwise after which it is upright
     bool uneven = false;             // a frame of `timing` is the file's nearest to its time
+    bool alpha = false;              // its own alpha is read, or its matte's
+    bool premultiplied = false;      // its colours are multiplied by it
+    std::shared_ptr<const PlacedClip> matte;  // the file whose brightness is the alpha; of it only what a file is counts
     std::string blob;             // that file's SHA-256, 64 hex digits
     std::string opening, ending;  // of the pictures its ends were conditioned on; empty for none
 
@@ -46,6 +50,8 @@ PlacedClip placedClip(const schema::ScenePackage&, const ir::FootageClip&);
 
 // Which of the file's frames is frame `n` of the clip's.
 int64_t fileFrame(const PlacedClip&, const ClipFile&, int64_t n);
+// Which frame of a matte's file goes with frame `k` of the file `of`: the nearest in time, each from its own first; a tie to the earlier.
+int64_t matteFrame(const ClipFile& matte, const ClipFile& of, int64_t k);
 
 // The clip's file in a blob store (<blobs>/sha256/<2 hex>/<64 hex>), opened and held to what the package says of it.
 std::optional<ClipFile> openClip(const PlacedClip&, const std::filesystem::path& blobs, std::string* error);

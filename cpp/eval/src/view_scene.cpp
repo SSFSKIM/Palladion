@@ -10,7 +10,9 @@
 
 #include "palladion/eval/finish.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/ir/container.h"
+#include "row_checks.h"
 
 namespace palladion::eval {
 
@@ -49,9 +51,11 @@ struct Tree {
   std::vector<S::Embedding> embedding;
   std::vector<char> in_group;  // under the view group
   std::vector<char> stands;    // in a layer that may stand in the world
+  std::vector<char> leans;     // in one on a plane of its own
   std::vector<std::uint32_t> space;  // the Space it lies in or is
+  std::vector<std::vector<std::uint32_t>> makers;  // the Shaders that make the numbers which its shape is worked out from
 
-  explicit Tree(const S::Composition& c) : comp(c), count(c.nodes() ? c.nodes()->size() : 0), children(count), embedding(count), in_group(count), stands(count), space(spaces_of(c)) {
+  explicit Tree(const S::Composition& c) : comp(c), count(c.nodes() ? c.nodes()->size() : 0), children(count), embedding(count), in_group(count), stands(count), leans(count), space(spaces_of(c)), makers(count) {
     for (std::uint32_t i = 0; i < count; ++i) {
       const S::Node& n = node(i);
       const std::int32_t up = n.parent();
@@ -60,7 +64,26 @@ struct Tree {
       embedding[i] = n.embedding() != S::Embedding::Inherit ? n.embedding() : has ? embedding[std::size_t(up)] : S::Embedding::Screen;
       in_group[i] = has && (std::uint32_t(up) == c.view_group() || in_group[std::size_t(up)]);
       stands[i] = (has && stands[std::size_t(up)]) || (n.world() && std::ranges::any_of(*n.world(), [](const S::WorldLayer* e) { return e->stands() == S::Stands::World; }));
+      leans[i] = (has && leans[std::size_t(up)]) || (n.world() && std::ranges::any_of(*n.world(), [](const S::WorldLayer* e) { return e->stands() == S::Stands::World && e->plane() != S::LayerPlane::Upright; }));
     }
+    find_makers();
+  }
+  /// By node, from the expressions of its shape: a formula reads made numbers itself, never through another value.
+  void find_makers() {
+    std::vector<std::int64_t> maker(comp.column_reads() ? comp.column_reads()->size() : 0, -1);
+    for (std::uint32_t r = 0; r < maker.size(); ++r) {
+      const S::ColumnRead& x = *comp.column_reads()->Get(r);
+      const S::SampledField* f = x.table() < count ? node(x.table()).kind_as_SampledField() : nullptr;
+      const S::Column* c = f && f->columns() && x.column() < f->columns()->size() ? f->columns()->Get(x.column()) : nullptr;
+      if (c && c->source() == S::ColumnSource::Made) maker[r] = c->maker();
+    }
+    if (std::ranges::all_of(maker, [](std::int64_t m) { return m < 0; })) return;
+    const Graph graph = from_schema(comp.expr());
+    const ValueRoots roots(comp);
+    for (std::uint32_t i = 0; i < count; ++i)
+      each_reached(graph, roots.geometry(i), [&](const ExprNode& n) {
+        if (n.op == ExprOp::Field && n.index < maker.size() && maker[n.index] >= 0) makers[i].push_back(std::uint32_t(maker[n.index]));
+      });
   }
   const S::Node& node(std::uint32_t i) const { return *comp.nodes()->Get(i); }
   /// The Space that a view sees, or none; of a view that passes check_views, one that names anything of it.
@@ -81,7 +104,13 @@ struct Tree {
 };
 
 std::vector<char> showing(const Tree& t, std::uint32_t footage) {
-  std::vector<char> out(t.count, 0), soft(t.count, 0);
+  std::vector<char> out(t.count, 0), soft(t.count, 0), wears(t.count, 0);  // wears: a shader that reads it
+  for (std::uint32_t i = 0; i < t.count; ++i)
+    for (const auto& from : {shaders_worn(t.comp, i), t.makers[i]})
+      for (const std::uint32_t s : from) {
+        const auto read = fields_of(t.comp, s);
+        wears[i] = wears[i] || std::ranges::find(read, footage) != read.end();
+      }
   for (bool more = true; more;) {
     more = false;
     const auto mark = [&](std::uint32_t i) {
@@ -90,6 +119,7 @@ std::vector<char> showing(const Tree& t, std::uint32_t footage) {
     };
     for (std::uint32_t i = 0; i < t.count; ++i) {
       const S::Node& n = t.node(i);
+      if (wears[i]) mark(i);
       each_use(n, [&](std::uint32_t d) {
         if (d >= t.count) return;
         const S::ImagePaint* image = t.node(d).kind_as_ImagePaint();
@@ -556,7 +586,11 @@ std::vector<std::uint32_t> views_shown(const S::Composition& comp, std::optional
   const Tree t(comp);
   std::vector<char> seen = of ? seen_of(t, *of) : std::vector<char>(count, 1);
   for (std::uint32_t i = 0; !of && i < count; ++i) seen[i] = t.space[i] == kNone;
+  std::vector<std::uint32_t> over;  // what is read by what is done to the whole picture, which no view has
+  for (std::uint32_t e = 0; !of && comp.effects() && e < comp.effects()->size(); ++e)
+    for (const std::uint32_t f : fields_of(comp, comp.effects()->Get(e))) over.push_back(f);
   std::erase_if(out, [&](std::uint32_t v) {
+    if (std::ranges::find(over, v) != over.end()) return false;
     const std::vector<char> by = showing(t, v);
     for (std::uint32_t i = 0; i < count; ++i)
       if (seen[i] && by[i]) return false;
@@ -669,11 +703,17 @@ bool check_views(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     const S::Node& n = t.node(at);
     bool shows = false;
     each_use(n, [&](std::uint32_t d) { shows = shows || (d < count && image[d]); });
-    if (shows && (!flat(n.kind_type()) || t.embedding[at] != S::Embedding::Screen)) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view in 3D; one on the screen is drawn so far");
-    else if (shows && t.stands[at]) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view in a layer that stands in the world; one on the screen is drawn so far");
-    if (const S::Shader* s = n.kind_as_Shader(); s && s->textures())
-      for (const S::ShaderTexture* x : *s->textures())
-        if (!x->image() && view_of(*comp, x->node())) fail(ir::code("VIEW_UNSUPPORTED"), "a shader reads a view; one that a drawing on the screen is painted with is drawn so far");
+    if (const S::Surface* s = n.kind_as_Surface(); shows && s) {
+      using M = S::SurfaceMapKind;
+      for (const S::SurfaceMap* m : *s->maps()) {
+        if (!image[m->paint()->node()]) continue;
+        if (m->kind() == M::Normal || m->kind() == M::CoatNormal || m->kind() == M::Anisotropy)
+          fail(ir::code("VIEW_UNSUPPORTED"), std::string("a view is its ") + S::EnumNameSurfaceMapKind(m->kind()) + " image, which holds directions; a view shows colours, or a number at each place");
+        else if (m->kind() == M::Cut || m->alpha())
+          fail(ir::code("VIEW_UNSUPPORTED"), "a view cuts holes into it or says how opaque it is, and a view's picture is opaque all over");
+      }
+    } else if (shows && (!flat(n.kind_type()) || t.embedding[at] != S::Embedding::Screen)) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view and is a flat drawing in 3D; one on the screen or on a surface is drawn so far");
+    else if (shows && t.leans[at]) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view in a layer on a plane of its own (WorldLayer.plane), where drawings of one colour are drawn so far; an upright layer shows it, and so does a surface in 3D");
     if (const S::SoftPicture* s = n.kind_as_SoftPicture(); s && s->source() < count) {
       std::vector<char> in(count, 0);
       t.under(s->source(), in, 1);

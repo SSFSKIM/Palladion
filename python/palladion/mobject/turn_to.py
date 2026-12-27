@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import sys
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import NamedTuple
 
@@ -19,7 +20,7 @@ from palladion.theme import constants as C
 
 from . import at_line, plain_reads
 from . import stepping as _stepping
-from .frame import (Turned, _quaternion_of, _turn_in_space, _unit, add, affine_vector, along_axes, in_plane, is_live, less, linear_of,
+from .frame import (Turned, _quaternion_of, _turn_in_space, _unit, add, affine_vector, along_axes, in_plane, inverse, is_live, less, linear_of,
                     matmul3, matrix, matrix_quaternion, mul, multiplied, quaternion_matrix, solid, turned)
 from .membership import owner_of, scene_affine, scene_linear
 from .stepping import CALL, TRACING
@@ -339,6 +340,7 @@ class _Told(NamedTuple):
     flat: bool  # whether it turns in the picture's plane
     own: list | None  # the middle, in the coordinates of the lead's node; None where the box in the scene says it as it starts
     edge: object  # which edge of that box it is, where it is turned by quarters and so has the middle of what was made
+    follows: bool  # whether the middle, or what the lead stands by, goes by a value
 
 
 def _told(h, to, edge) -> _Told | None:
@@ -355,16 +357,19 @@ def _told(h, to, edge) -> _Told | None:
     drawn = [m for m in h._carriers() if m.node is not None]
     flat = to.q is None and way.q is None and lead.rest.q is None and not any(
         solid(m.node) or spin._deep(m) or spin.tilted(m.node) for m in drawn)
-    own = None if edge is None else _in_part(stands, _in_owner(stands, _middle(h, way, edge, state)))
+    middle = None if edge is None else _middle(h, way, edge, state)
+    own = None if edge is None else _in_part(stands, middle)
+    follows = edge is not None and is_live(*middle, *place_of(stands), *np.asarray(linear_of(stands.node)).reshape(-1), *(
+        v for x in scene_affine(stands) or () for v in np.asarray(x, dtype=object).reshape(-1)))
     was = linear_of(part.node), place_of(part)
     if not flat:
         for m in drawn:
             spin.lie_flat(m)  # a path that numbers had tilted: its node is turned then
         lead = _lead(h, state)
     if own is not None:  # in the coordinates that the part has by now
-        own = _in_part(part, [add(a, b) for a, b in zip(affine_vector(was[0], own, (0.0, 0.0, 0.0)), was[1])])
+        own = _in_part(part, [add(a, b) for a, b in zip(affine_vector(was[0], own, (0.0, 0.0, 0.0)), was[1])], inside=True)
     quarter = way.q is None and abs(math.remainder(way.angle, math.tau / 4)) <= _TOL
-    return _Told(h, lead, flat, own, _matrix(_whole(way)) @ np.asarray(edge, float) if edge is not None and quarter else None)
+    return _Told(h, lead, flat, own, _matrix(_whole(way)) @ np.asarray(edge, float) if edge is not None and quarter else None, follows)
 
 
 def beside(item, core) -> None:
@@ -396,7 +401,7 @@ def beside(item, core) -> None:
                     before.append(x)
             if (alone := next((x for x in before if not _moves(x, told.whole)), None)) is None:
                 continue
-            if told.edge is None or any(_moves(x, told.whole) and _turning(x) for x in before):
+            if not told.follows and (told.edge is None or any(_moves(x, told.whole) and _turning(x) for x in before)):
                 raise NotImplementedError(
                     f"`.animate.turn_to(...)` of {told.whole!r}, a part of which {type(alone).__name__} at {alone.site[0]}:{alone.site[1]} "
                     "moves by itself before it in the same play: where the middle of the whole is by then is not known where that is "
@@ -478,34 +483,36 @@ def _starts(part, captured) -> Way:
     return _read(np.array([[node.read_world(4 * j + i, captured=captured) for j in range(3)] for i in range(3)], dtype=object))
 
 
-def _in_owner(h, at):
-    """The point `at` of the scene in the coordinates of what holds `h`; None where that is not known in numbers."""
-    if (held := scene_affine(h)) is None:
-        return at
-    A, b = held
-    if is_live(*at, *b, *np.asarray(A).reshape(-1)) or abs(np.linalg.det(np.asarray(A, float))) < 1e-9:
-        return None
-    return np.linalg.solve(np.asarray(A, float), np.asarray(at, float) - np.asarray(b, float))
-
-
 def place_of(h) -> tuple:
     """Where the origin of the node of `h` is, in the coordinates that it lies in: of a letter, from where its text sets it."""
     at = h.node.base("translation")
     return tuple(add(a, b) for a, b in zip(at, h._set_at(), strict=True)) if hasattr(type(h), "_set_at") else at
 
 
-def _in_part(h, at) -> list | None:
-    """The point `at`, in the coordinates that the node of `h` lies in, in its own; None where that is not known in numbers."""
-    M, place = np.asarray(linear_of(h.node)), place_of(h)
-    if at is None or is_live(*at, *place, *M.reshape(-1)) or abs(np.linalg.det(M.astype(float))) < 1e-9:
+def _in_part(h, at, *, inside=False) -> list | None:
+    """The point `at` of the scene in the coordinates of the node of `h`, or, `inside`, one in the coordinates that node lies in.
+    What moves both leaves it out there, as it is written (`_Sum`). What is left may follow values, which the start of the
+    animation has; None where it follows anything else."""
+    from palladion.core import Tracker
+    from palladion.timeline.mapped import _Sum
+
+    sums = _Sum()
+    for A, b in ([] if inside or (held := scene_affine(h)) is None else [held]) + [(linear_of(h.node), place_of(h))]:
+        if not is_live(*np.asarray(A).reshape(-1)) and abs(np.linalg.det(np.asarray(A, float))) < 1e-9:
+            return None
+        at = affine_vector(inverse(A), [less(p, q) for p, q in zip(at, b, strict=True)], (0.0, 0.0, 0.0))
+    at = [sums.left(fold(v)) for v in at]
+    if any(e.op != X.Op.Const and not (e.op == X.Op.Read and e.owner.channel == "property" and isinstance(e.owner.node, Tracker))
+           for v in at if is_expr(v) for e in X.leaves(v)):
         return None
-    out = np.linalg.solve(M.astype(float), np.asarray(at, float) - np.asarray(tuple(place), float))
-    return [0.0 if abs(v) < _TOL else float(v) for v in out]
+    return [v if is_expr(v) else 0.0 if abs(v) < _TOL else float(v) for v in at]
 
 
 def _goes(h, own, before, captured) -> list:
     """Where the point `own` of the node of `h` is as the animation starts, once the chain's edits `before` have taken it along."""
     node = h.node
+    own = [v if not is_expr(v) else X.replace_leaves((v,), lambda e: X.read(replace(e.owner, captured=captured)) if e.op == X.Op.Read else None)[0]
+           for v in own]
     if hasattr(type(h), "_set_at"):  # the font's own scale is in the world matrix of a letter: so by its text's
 
         def starts(name):

@@ -101,7 +101,7 @@ TEST(Lights, APackageThatStatesNoneOfItHoldsWhatItDid) {
   EXPECT_TRUE(t.draws()->Get(0)->casts_shadows());
 }
 
-TEST(Lights, APanelIsHeldInMetresAndLumensFromTheCamera) {
+TEST(Lights, APanelIsHeldInMetresAndLumensFromByTheCamera) {
   Package s;
   stage(s);
   s.base(1, P::Translation, constant({0, 0, 5}));  // the camera
@@ -126,11 +126,11 @@ TEST(Lights, APanelIsHeldInMetresAndLumensFromTheCamera) {
   is_light(of(*v.color()), {1, 0.5, 0.25});
   EXPECT_EQ(of(*v.direction()), (Floats{0, 0, 0}));
   const auto& m = *v.place()->m();
-  EXPECT_EQ((Floats{m.Get(12), m.Get(13), m.Get(14)}), (Floats{1, 2, 3}));
+  EXPECT_EQ((Floats{m.Get(12), m.Get(13), m.Get(14)}), (Floats{1, 2, 4}));  // from (0, 0, 4), the cell next to the camera (lens.h)
   EXPECT_EQ(m.Get(0), 3);  // its scale is of its size
 }
 
-TEST(Lights, ABallIsHeldInMetresFromTheCameraWithItsConeAndWhatItStandsIn) {
+TEST(Lights, ABallIsHeldInMetresFromByTheCameraWithItsConeAndWhatItStandsIn) {
   Package s;
   stage(s);  // node 1 the camera, 2 the floor
   s.base(1, P::Translation, constant({0, 0, 5}));
@@ -153,7 +153,7 @@ TEST(Lights, ABallIsHeldInMetresFromTheCameraWithItsConeAndWhatItStandsIn) {
   EXPECT_EQ(l.kind(), K::Ball);
   EXPECT_EQ(std::vector<std::uint32_t>(l.stands_in()->begin(), l.stands_in()->end()), (std::vector<std::uint32_t>{1}));
   const S::LampValue& v = *l.values()->Get(0);
-  EXPECT_EQ(of(*v.at()), (Floats{1, 2, 3}));
+  EXPECT_EQ(of(*v.at()), (Floats{1, 2, 4}));  // from (0, 0, 4), the cell next to the camera (lens.h)
   EXPECT_FLOAT_EQ(v.radius(), .5f);  // as its parents make a ball
   EXPECT_EQ(v.angle(), 1.5f);
   EXPECT_EQ(v.softness(), .5f);
