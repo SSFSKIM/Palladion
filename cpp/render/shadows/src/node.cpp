@@ -73,7 +73,7 @@ const std::vector<Step>& steps() {
         {"rest", "csRest", kList, rest, false, false, Seen},
         {"rest_through", "csRest", kList + 12, rest, true, true, Seen},
         {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {K, Read}, {Tiles, ReadWrite}, {Outlines, ReadWrite}}},
-        {"outline", "csFit", kList + 20, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, Write}}), false, false, Seen},
+        {"outline", "csFit", kList + 20, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, ReadWrite}}), false, false, Seen},
         {"less", "csLess", kList + 8, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Light, Read}, {Outlines, Read}, {Less, Write}}), false, false, Seen},
         {"alone", "csAlone", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Seen, Read}, {Spare, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}})},
         {"own", "csOwn", kList, own, false, false, Seen},
