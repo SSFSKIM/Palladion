@@ -1,0 +1,758 @@
+// A liquid's run: its name, and its steps on the card. How it is solved, and why so: docs/doperpowers/specs/2026-12-27-liquids.md.
+#include "palladion/sim/liquid.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <numeric>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "../cloth/card.h"
+#include "../gas/shapes.h"
+#include "palladion/shaders/pld_sim_shaders.h"
+#include "palladion/sim/solver_text.h"  // written by CMake: the hash of this directory's text
+#include "record.h"
+#include "start.h"
+
+namespace palladion::sim {
+namespace {
+
+using namespace liquid;
+using gas::D3;
+using gas::Shapes;
+using gas::Where;
+
+// The study's numbers.
+constexpr double kCfl = 3;          // cells that the fastest goes in a step
+constexpr double kLongest = .01;    // seconds of a step
+constexpr double kPart = .5;        // cells that the fastest goes in a part of a step, in which nothing goes through a wall
+constexpr double kDense = .35;      // so full of drops it has to be to be liquid again
+constexpr double kBack = .2, kMostBack = .02;  // of what a pool lacks how much it gets in a step, and cells that its surface goes for it at most
+constexpr std::uint32_t kRounds = 9;     // of the distances' solve
+constexpr std::uint32_t kSpread = 4;     // cells that speeds go on beyond the liquid; an even number
+constexpr std::uint32_t kMostRounds = 200;
+constexpr std::uint64_t kChunk = 8u << 20;
+constexpr std::uint32_t kMostParts = 16, kMostTable = 4096u * 1024;
+constexpr std::uint32_t kAcross = 65535;
+constexpr std::uint32_t kNone = ~0u;
+constexpr double kOne = 1048576;
+
+struct Fixed : Shapes {
+  Liquid l;
+  Bytes constant;
+  std::uint64_t at_shapes = 0, at_grids = 0;
+  std::uint32_t solids = 0;
+};
+template <class T>
+std::uint64_t put(Bytes& out, const std::vector<T>& v) {
+  out.resize((out.size() + 255) / 256 * 256);
+  const std::uint64_t at = out.size();
+  const auto* p = reinterpret_cast<const std::uint8_t*>(v.data());
+  out.insert(out.end(), p, p + v.size() * sizeof(T));
+  out.resize(std::max<std::uint64_t>(out.size(), at + 16));
+  return at;
+}
+Fixed fixed_of(Liquid l) {
+  Fixed out;
+  if (!(l.cell > 0) || !(l.step > 0) || !(l.weight > 0) || !(l.tension >= 0) || l.bricks < 1000 || l.particles < 1000) throw std::runtime_error("the liquid's cells, steps or weight are none");
+  if (l.shapes.size() > 32) throw std::runtime_error("the liquid has " + std::to_string(l.shapes.size()) + " things that it fills or goes round, and 32 at most fit");
+  if (l.fills.empty()) throw std::runtime_error("nothing says where the liquid is as it begins");
+  static_cast<Shapes&>(out) = gas::shapes_of(l.shapes, "that the liquid fills or goes round");
+  for (const std::uint32_t b : l.bodies) {
+    if (b >= l.shapes.size()) throw std::runtime_error("the liquid goes round a thing that there is not");
+    out.solids |= 1u << b;
+  }
+  out.at_shapes = put(out.constant, out.shapes), out.at_grids = put(out.constant, out.flat);
+  out.constant.resize((out.constant.size() + 15) / 16 * 16);
+  out.l = std::move(l);
+  return out;
+}
+
+struct GivenHead {
+  double gravity;
+  std::uint64_t poses;
+};
+Bytes bytes_of(const LiquidGiven& g) {
+  const GivenHead head{g.gravity, g.poses.size()};
+  Bytes out(sizeof head + g.poses.size() * sizeof(GasPose));
+  std::memcpy(out.data(), &head, sizeof head);
+  if (!g.poses.empty()) std::memcpy(out.data() + sizeof head, g.poses.data(), g.poses.size() * sizeof(GasPose));
+  return out;
+}
+LiquidGiven given_of(std::span<const std::uint8_t> in) {
+  GivenHead head{};
+  if (in.size() < sizeof head) throw std::runtime_error("a liquid's step was given nothing");
+  std::memcpy(&head, in.data(), sizeof head);
+  LiquidGiven g{head.gravity, std::vector<GasPose>(head.poses)};
+  if (in.size() != sizeof head + head.poses * sizeof(GasPose)) throw std::runtime_error("a liquid's step was given something else");
+  if (head.poses) std::memcpy(g.poses.data(), in.data() + sizeof head, head.poses * sizeof(GasPose));
+  return g;
+}
+
+// ---- On the card ----------------------------------------------------------------------------------------------------
+
+using Pipe = std::shared_ptr<gpu::Pipeline>;
+struct Kernels {
+  Pipe mark, mark_up, sum_blocks, sum_tops, slots, beside, tally, cells, place, solid, links, open;  // bricks
+  Pipe to_faces, faces, own, rows, project, spread, along, move, apart;                              // flow
+  Pipe coarse, smooth, down, up, bottom, vectors, all;                                               // solve
+  Pipe carry, free, mend, take, said, give, into, distance;                                          // skin
+};
+Kernels kernels_on(gpu::Device& d) {
+  const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
+    auto p = d.computePipeline({std::move(m), entry, std::string("sim.") + entry});
+    if (!p) throw std::runtime_error(std::string("the card made no pipeline of the liquid's kernel ") + entry);
+    return p;
+  };
+  using namespace shaders;
+  Kernels k;
+  k.mark = make(liquid_bricks(), "lqMark"), k.mark_up = make(liquid_bricks(), "lqMarkUp"), k.sum_blocks = make(liquid_bricks(), "lqSumBlocks"), k.sum_tops = make(liquid_bricks(), "lqSumTops");
+  k.slots = make(liquid_bricks(), "lqSlots"), k.beside = make(liquid_bricks(), "lqBeside"), k.tally = make(liquid_bricks(), "lqTally"), k.cells = make(liquid_bricks(), "lqCells");
+  k.place = make(liquid_bricks(), "lqPlace"), k.solid = make(liquid_bricks(), "lqSolid"), k.links = make(liquid_bricks(), "lqLinks"), k.open = make(liquid_bricks(), "lqOpen");
+  k.to_faces = make(liquid_flow(), "lqToFaces"), k.faces = make(liquid_flow(), "lqFaces"), k.own = make(liquid_flow(), "lqOwn"), k.rows = make(liquid_flow(), "lqRows"), k.project = make(liquid_flow(), "lqProject");
+  k.spread = make(liquid_flow(), "lqSpread"), k.along = make(liquid_flow(), "lqAlong"), k.move = make(liquid_flow(), "lqMove"), k.apart = make(liquid_flow(), "lqApart");
+  k.coarse = make(liquid_solve(), "lqCoarse"), k.smooth = make(liquid_solve(), "lqSmooth"), k.down = make(liquid_solve(), "lqDown"), k.up = make(liquid_solve(), "lqUp"), k.bottom = make(liquid_solve(), "lqBottom");
+  k.vectors = make(liquid_solve(), "lqVectors"), k.all = make(liquid_solve(), "lqAll");
+  k.carry = make(liquid_skin(), "lqCarry"), k.free = make(liquid_skin(), "lqFree"), k.mend = make(liquid_skin(), "lqMend"), k.take = make(liquid_skin(), "lqTake"), k.said = make(liquid_skin(), "lqSaid");
+  k.give = make(liquid_skin(), "lqGive"), k.into = make(liquid_skin(), "lqInto"), k.distance = make(liquid_skin(), "lqDistance");
+  return k;
+}
+
+// The record's first pointers, in its order, and how large what they point at is.
+enum Array : std::uint32_t { P0, P1, Phi0, Phi1, Bricks0, Bricks1, Table0, Table1, Far0, Far1, U0, U1, Known0, Known1, Pushes, Mass, Faces, Cells, Open, Wall, Solid, Own, D, A0, A1, A2, Z, R, X, S, Q, Work,
+                             First, Tally, Key, Sums, Tops, Dots, Num, Count, SaidOf, Give, Shut, Poses, kArrays };
+struct Room {
+  std::uint32_t particles = 0, flows = 0, pool = 0, table = 0;  // the first level's slots; those of all; places of all levels
+};
+std::uint64_t words_of(std::uint32_t a, const Room& r) {
+  const std::uint64_t f = r.flows, p = r.pool, n = r.particles, t = r.table;
+  switch (a) {
+    case P0: case P1: return n * 16;
+    case Phi0: case Phi1: case Far0: case Far1: case Solid: case Work: return f * 512;
+    case Bricks0: case Bricks1: return p * 32;
+    case Table0: case Table1: return t;
+    case U0: case U1: case Known0: case Known1: case Pushes: case Mass: case Faces: case Open: case Wall: return f * 192;
+    case Cells: case Own: case X: case S: case Q: case Tally: return f * 64;
+    case D: case A0: case A1: case A2: case Z: case R: return p * 64;
+    case First: return f * 64 + 1;
+    case Key: return n;
+    case Sums: return std::max(t, f);
+    case Tops: return 4097;
+    case Dots: return f + 1100;
+    case Num: return 16;
+    case Count: return 32;
+    case SaidOf: return f * 8;
+    case Give: case Shut: return f;
+    default: return std::uint64_t(kMostParts + 1) * 32 * sizeof(gas::Pose) / 4;
+  }
+}
+
+/// Where the region lies, and which slots its levels' bricks have.
+struct Layout {
+  Place org{};
+  std::array<std::array<std::uint32_t, 3>, 12> dims{};
+  std::array<std::uint32_t, 12> level{}, start{};
+  std::uint32_t levels = 0, flows = 0;
+  std::uint32_t table() const { return level[levels]; }
+};
+
+struct Kept {
+  char magic[16];
+  std::uint32_t particles, flows;
+  double fastest, bias;
+  Place org, low, high;
+  std::array<std::uint32_t, 3> dims;
+  std::uint32_t none = 0;
+};
+constexpr char kMagic[16] = "pld.liquid/1";
+
+template <class T>
+std::span<const std::uint8_t> raw(const std::vector<T>& v) { return {reinterpret_cast<const std::uint8_t*>(v.data()), v.size() * sizeof(T)}; }
+
+class LiquidSolver final : public Solver, public LiquidState {
+ public:
+  LiquidSolver(const Fixed& f, gpu::Device& d) : f_(f), d_(d), k_(kernels_on(d)), constant_(resident(d, f.constant, "a liquid's shapes")) {}
+  ~LiquidSolver() override {
+    card_.reset();
+    constant_->retire();
+  }
+
+  void begin() override { ready_ = begun_ = false, half_ = turn_ = 0, n_ = 0, fastest_ = bias_ = 0; }
+
+  bool step(std::span<const std::uint8_t> bytes, const Stop&) override {
+    given_ = given_of(bytes);
+    if (given_.poses.size() != f_.l.shapes.size()) throw std::runtime_error("a liquid's step was given not a pose for each shape");
+    measures_ = {}, measures_.shortest = 1e9;
+    const double T = f_.l.step;
+    if (!begun_) start();
+    if (!ready_) again();
+    double t = 0, most = 0;
+    while (t < T * (1 - 1e-9)) {
+      const double left = T - t, wall = fastest_wall(t);
+      double want = kLongest;
+      for (int i = 0; i < 3; ++i) want = std::min(want, kCfl * h() / std::max(fastest_ + given_.gravity * want + wall, .05));
+      dt_ = left / std::ceil(left / want - 1e-9);
+      parts_ = std::clamp(std::uint32_t(std::ceil((fastest_ + given_.gravity * dt_ + wall) * dt_ / (kPart * h()))), 1u, kMostParts);
+      pose(t, dt_, parts_);
+      push_out();
+      move();
+      settle();
+      t += dt_;
+      most = std::max(most, fastest_), measures_.shortest = std::min(measures_.shortest, dt_);
+    }
+    measures_.fastest = most;
+    return true;
+  }
+
+  std::vector<Block> samples() override {
+    Block b;
+    b.bytes = {0};
+    return {std::move(b)};
+  }
+
+  Bytes keep() override {
+    Kept head{};
+    std::memcpy(head.magic, kMagic, sizeof kMagic);
+    const std::uint32_t flows = lay_.flows;
+    head.particles = n_, head.flows = flows, head.fastest = fastest_, head.bias = bias_, head.org = lay_.org, head.low = low_, head.high = high_, head.dims = lay_.dims[0];
+    Bytes out(sizeof head + std::uint64_t(n_) * 64 + std::uint64_t(flows) * (128 + 2048));
+    std::memcpy(out.data(), &head, sizeof head);
+    std::uint8_t* at = out.data() + sizeof head;
+    at = back(P0 + turn_, 0, std::uint64_t(n_) * 64, at);
+    at = back(Bricks0 + half_, 0, std::uint64_t(flows) * 128, at);
+    back(Phi0 + half_, 0, std::uint64_t(flows) * 2048, at);
+    return out;
+  }
+  void restore(std::span<const std::uint8_t> kept) override {
+    Kept head{};
+    if (kept.size() < sizeof head) throw std::runtime_error("no state of this liquid");
+    std::memcpy(&head, kept.data(), sizeof head);
+    if (std::memcmp(head.magic, kMagic, sizeof kMagic) != 0 || kept.size() != sizeof head + std::uint64_t(head.particles) * 64 + std::uint64_t(head.flows) * (128 + 2048)) throw std::runtime_error("no state of this liquid");
+    begin();
+    n_ = head.particles, fastest_ = head.fastest, bias_ = head.bias, low_ = head.low, high_ = head.high, begun_ = true;
+    lay_ = laid(head.org, head.dims);
+    lay_.flows = head.flows;
+    const std::uint8_t* at = kept.data() + sizeof head;
+    std::vector<Brick> bricks(head.flows);
+    std::memcpy(bricks.data(), at + std::uint64_t(n_) * 64, bricks.size() * sizeof(Brick));
+    std::vector<std::uint32_t> marks(lay_.level[1], 0);
+    for (const Brick& b : bricks) {
+      std::uint64_t i = 0;
+      for (std::size_t a = 3; a-- > 0;) i = i * lay_.dims[0][a] + std::uint32_t(b.at[a] - lay_.org[a]);
+      if (i >= marks.size()) throw std::runtime_error("no state of this liquid");
+      marks[i] = 1;
+    }
+    make_room({n_, std::max(head.flows * 5 / 4, 2048u), std::max(head.flows * 3 / 2, 3072u), lay_.table() * 5 / 4});
+    send(P0, 0, {at, std::uint64_t(n_) * 64});
+    send(Table0, 0, raw(marks));
+    use();
+    slots();
+    send(Phi0, 0, {at + std::uint64_t(n_) * 64 + bricks.size() * sizeof(Brick), std::uint64_t(head.flows) * 2048});
+  }
+  Measures measures() const override { return measures_; }
+
+  LiquidSeen seen() override {
+    LiquidSeen o;
+    const std::uint32_t f = lay_.flows;
+    use();
+    run(k_.mend, {.b = 1}, f);
+    std::vector<Brick> bricks(f);
+    back(Bricks0 + half_, 0, std::uint64_t(f) * sizeof(Brick), reinterpret_cast<std::uint8_t*>(bricks.data()));
+    for (const Brick& b : bricks) o.bricks.push_back({b.at[0], b.at[1], b.at[2]});
+    o.far.resize(std::size_t(f) * 512);
+    back(Work, 0, o.far.size() * 4, reinterpret_cast<std::uint8_t*>(o.far.data()));
+    std::vector<Particle> p(n_);
+    back(P0 + turn_, 0, std::uint64_t(n_) * 64, reinterpret_cast<std::uint8_t*>(p.data()));
+    for (const Particle& q : p) o.particles.push_back(q.x), o.speeds.push_back(q.v), o.flying += q.free;
+    for (const Said& s : said_) o.litres += s.full / 4096. * std::pow(h(), 3) * 1e3;
+    return o;
+  }
+
+ private:
+  double h() const { return f_.l.cell; }
+  double sheet() const { return .3 * h(); }
+
+  // ---- What the card is told -----------------------------------------------------------------------------------------
+  void run(const Pipe& k, Push p, std::uint64_t n, bool turns = false) {
+    if (n == 0) return;
+    card_->run(k, p, {std::uint32_t(std::min<std::uint64_t>(n, kAcross)), -1, std::uint32_t((n + kAcross - 1) / kAcross)}, turns);
+    work_ += n;
+    if (card_->full() || work_ > 400000) flush();
+  }
+  static std::uint64_t by64(std::uint64_t n) { return (n + 63) / 64; }
+  // From here on what is run reads the record as it is now.
+  void use() {
+    if (scenes_.size() == kScenes) flush();
+    scenes_.push_back(scene());
+    card_->of({(scenes_.size() - 1) * kStride});
+  }
+  void flush() {
+    card_->flush();
+    work_ = 0;
+    if (scenes_.size() > 1) scenes_.erase(scenes_.begin(), scenes_.end() - 1);
+    card_->of({0});
+  }
+  Bytes finish() {
+    Bytes b = card_->finish();
+    work_ = 0;
+    if (scenes_.size() > 1) scenes_.erase(scenes_.begin(), scenes_.end() - 1);
+    card_->of({0});
+    return b;
+  }
+  Scene scene() const {
+    Scene s{};
+    for (std::size_t a = 0; a < 3; ++a) (half_ ? s.org1 : s.org0)[a] = lay_.org[a], (half_ ? s.org0 : s.org1)[a] = was_.org[a], s.wide[a] = was_.dims[0][a];
+    for (std::size_t l = 0; l < 12; ++l) {
+      s.level[l] = lay_.level[l], s.start[l] = lay_.start[l];
+      for (std::size_t a = 0; a < 3; ++a) s.dims[3 * l + a] = lay_.dims[l][a];
+    }
+    s.half = half_, s.levels = lay_.levels, s.particles = n_, s.most = room_.particles, s.pool = room_.pool, s.flows = lay_.flows, s.was = was_.flows;
+    s.shape_n = std::uint32_t(f_.shapes.size()), s.solids = f_.solids, s.steps = parts_;
+    s.h = float(h()), s.dt = float(dt_), s.sheet = float(sheet()), s.ppc = 8;
+    const double fast = 1.5 * fastest_ + given_.gravity * dt_ + .1;
+    s.to_int = float(kOne / fast), s.to_speed = float(fast);
+    s.gravity = float(given_.gravity), s.middle = float(.5 * (low_[2] + high_[2]) * h()), s.sigma = float(f_.l.tension / f_.l.weight), s.dense = float(kDense), s.cfl = float(kCfl), s.turn = turn_;
+    return s;
+  }
+  void send(std::uint32_t array, std::uint64_t at, std::span<const std::uint8_t> bytes) {
+    if (!bytes.empty()) card_->write(at_[array] + at, bytes);
+  }
+  void clear(std::uint32_t array, std::uint64_t words, std::uint32_t with = 0) {
+    if (words) card_->fill(at_[array], words * 4, with);
+  }
+  std::uint8_t* back(std::uint32_t array, std::uint64_t at, std::uint64_t bytes, std::uint8_t* to) {
+    for (std::uint64_t i = 0; i < bytes; i += kChunk) {
+      const std::uint64_t n = std::min(kChunk, bytes - i);
+      card_->read(at_[array] + at + i, n);
+      const Bytes b = finish();
+      std::memcpy(to, b.data(), n), to += n;
+    }
+    return to;
+  }
+
+  // Room for so much. What was there goes over through this machine's memory: it happens seldom.
+  void make_room(const Room& r) {
+    if (r.pool > f_.l.bricks * 2) throw std::runtime_error("the liquid is spread over more than " + std::to_string(f_.l.bricks) + " bricks of 64 cells: make its cells longer, or take less of it");
+    std::vector<Bytes> old(kArrays);
+    if (card_)
+      for (std::uint32_t a = 0; a < kArrays; ++a) {
+        old[a].resize(words_of(a, room_) * 4);
+        back(a, 0, old[a].size(), old[a].data());
+      }
+    card_.reset(), scenes_.clear();
+    room_ = r;
+    std::uint64_t all = 0;
+    for (std::uint32_t a = 0; a < kArrays; ++a) at_[a] = all, all += (words_of(a, r) * 4 + 255) / 256 * 256;
+    Card::Sizes s;
+    s.state = all, s.record = kScenes * kStride, s.back = s.from = kChunk, s.at_once = 1024;
+    card_ = std::make_unique<Card>(d_, s, constant_);
+    card_->record = [this](std::span<std::byte> to, const Card::Places& p) {
+      for (std::size_t i = 0; i < scenes_.size(); ++i) {
+        Scene s = scenes_[i];
+        std::array<std::uint64_t, kArrays> at;
+        for (std::uint32_t a = 0; a < kArrays; ++a) at[a] = p.state + at_[a];
+        std::memcpy(&s, at.data(), sizeof at);
+        s.shapes = p.constant + f_.at_shapes, s.grids = p.constant + f_.at_grids, s.out = p.back;
+        std::memcpy(to.data() + i * kStride, &s, sizeof s);
+      }
+    };
+    for (std::uint32_t a = 0; a < kArrays; ++a) send(a, 0, old[a]);
+    use();
+  }
+
+  // ---- What each step is given ---------------------------------------------------------------------------------------
+  void pose(double t, double dt, std::uint32_t parts) {
+    const std::size_t shapes = f_.shapes.size();
+    std::vector<gas::Pose> poses((parts + 1) * std::max<std::size_t>(shapes, 1));
+    for (std::uint32_t i = 0; i <= parts; ++i)
+      for (std::size_t k = 0; k < shapes; ++k) {
+        // Its ends are the bits that the step before ended with, or the next begins with.
+        const double at = i == 0 ? t / f_.l.step : std::min((t + dt * i / parts) / f_.l.step, 1.);
+        const Where w = gas::where(given_.poses[k], at > 1 - 1e-9 ? 1 : at, f_.l.step);
+        gas::Pose& p = poses[i * shapes + k];
+        if (w.scale == 0) {
+          p = {}, p.scale = 1, p.own[3] = p.own[7] = p.own[11] = 1e6f;
+          continue;
+        }
+        for (std::size_t j = 0; j < 12; ++j) p.own[j] = float(w.own[j]), p.rate[j] = float(w.rate[j]);
+        p.scale = float(w.scale), p.none = 0;
+      }
+    parts_ = parts, dt_ = dt;
+    send(Poses, 0, raw(poses));
+    use();
+  }
+  // Of the things near the liquid the fastest place, now and a while on.
+  double fastest_wall(double t) const {
+    double most = 0;
+    for (const std::uint32_t k : f_.l.bodies)
+      for (const double s : {t, std::min(t + kLongest, f_.l.step)}) {
+        const Where w = gas::where(given_.poses[k], s / f_.l.step, f_.l.step);
+        if (w.scale == 0) continue;
+        std::array<D3, 8> x;
+        D3 lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+        for (std::size_t c = 0; c < 8; ++c) {
+          const auto& b = f_.boxes[k];
+          x[c] = gas::rows(w.to, {b[c & 1][0], b[c >> 1 & 1][1], b[c >> 2 & 1][2]});
+          for (std::size_t a = 0; a < 3; ++a) lo[a] = std::min(lo[a], x[c][a]), hi[a] = std::max(hi[a], x[c][a]);
+        }
+        bool near = true;
+        for (std::size_t a = 0; a < 3; ++a) near = near && lo[a] < (high_[a] + 8) * h() && hi[a] > (low_[a] - 8) * h();
+        if (!near) continue;
+        // No corner is faster than it is within what the liquid's own box holds of it: a floor that turns far away is no hurry.
+        for (const D3& c : x) {
+          D3 y;
+          for (std::size_t a = 0; a < 3; ++a) y[a] = std::clamp(c[a], (low_[a] - 8) * h(), (high_[a] + 8) * h());
+          const D3 v = gas::rows(w.rate, y);
+          most = std::max(most, std::hypot(v[0], v[1], v[2]));
+        }
+      }
+    return most;
+  }
+
+  // ---- Bricks --------------------------------------------------------------------------------------------------------
+  Layout laid(const Place& org, const std::array<std::uint32_t, 3>& dims) const {
+    Layout y;
+    y.org = org, y.dims[0] = dims;
+    std::uint64_t at = 0;
+    for (std::uint32_t l = 0;; ++l) {
+      if (l >= kLevels) throw std::runtime_error("the liquid is spread too far for its cells of " + std::to_string(h()) + " m: make them longer");
+      y.level[l] = std::uint32_t(at);
+      std::uint64_t n = 1;
+      for (std::size_t a = 0; a < 3; ++a) n *= y.dims[l][a];
+      at += n;
+      if (at > kMostTable) throw std::runtime_error("the liquid is spread too far for its cells of " + std::to_string(h()) + " m: make them longer, or put something below it that it falls onto");
+      if (n == 1 && l > 0) {
+        y.levels = l + 1, y.level[l + 1] = std::uint32_t(at);
+        return y;
+      }
+      for (std::size_t a = 0; a < 3; ++a) y.dims[l + 1][a] = (y.dims[l][a] + 1) / 2;
+    }
+  }
+  // About all that is between two cells, and so many more.
+  Layout about(const Place& low, const Place& high, double more) const {
+    Place org;
+    std::array<std::uint32_t, 3> dims;
+    const std::int32_t by = std::int32_t(std::ceil(more)) + 3;
+    for (std::size_t a = 0; a < 3; ++a) org[a] = (low[a] - by) >> 2, dims[a] = std::uint32_t(((high[a] + by) >> 2) - org[a] + 1);
+    return laid(org, dims);
+  }
+  void sum(std::uint32_t what, std::uint32_t n) {
+    run(k_.sum_blocks, {.a = what, .b = n}, (n + 1023) / 1024);
+    run(k_.sum_tops, {.a = what, .b = n}, 1);
+  }
+  // Of the marks on the first level's places: the others', and every brick's slot. Makes room where there is too little.
+  template <class F>
+  void slots(F mark) {
+    for (;;) {
+      if (lay_.table() > room_.table) grow({room_.particles, room_.flows, room_.pool, lay_.table() * 3 / 2});
+      use();
+      mark();
+      const auto places = [&](std::uint32_t l) { return lay_.level[l + 1] - lay_.level[l]; };
+      for (std::uint32_t l = 1; l < lay_.levels; ++l) run(k_.mark_up, {.a = l}, by64(places(l)));
+      sum(0, lay_.table());
+      run(k_.slots, {.b = lay_.table()}, by64(lay_.table()));
+      card_->read(at_[Count], 128);
+      const Bytes b = finish();
+      std::array<std::uint32_t, 32> count;
+      std::memcpy(count.data(), b.data(), 128);
+      told(count);
+      for (std::uint32_t l = 0; l < 12; ++l) lay_.start[l] = count[8 + std::min(l, lay_.levels)];
+      lay_.flows = lay_.start[1];
+      const std::uint32_t all = lay_.start[lay_.levels];
+      if (lay_.flows <= room_.flows && all <= room_.pool) break;
+      grow({room_.particles, std::max(room_.flows, lay_.flows * 3 / 2), std::max(room_.pool, all * 3 / 2), room_.table});
+    }
+    use();
+    for (std::uint32_t l = 0; l < lay_.levels; ++l) run(k_.beside, {.a = l, .b = parts_}, by64(lay_.start[l + 1] - lay_.start[l]));
+  }
+  void slots() { slots([] {}); }
+  void grow(const Room& r) {
+    const Layout now = lay_;
+    make_room(r);
+    lay_ = now;
+  }
+  void mark() {
+    clear(Table0 + half_, lay_.table());
+    run(k_.mark, {}, by64(n_));
+  }
+  void told(const std::array<std::uint32_t, 32>& c) {
+    if (!moved_) return;
+    moved_ = false;
+    if (c[7] != 0) throw std::runtime_error("the liquid is no longer one: " + std::to_string(c[7]) + " of its particles went astray");
+    float fast;
+    std::memcpy(&fast, &c[0], 4);
+    fastest_ = fast;
+    for (std::size_t a = 0; a < 3; ++a) low_[a] = std::int32_t(c[1 + a] - (1u << 30)), high_[a] = std::int32_t(c[4 + a] - (1u << 30));
+  }
+  // The particles in the order of their cells.
+  void order() {
+    clear(Tally, std::uint64_t(lay_.flows) * 64);
+    run(k_.tally, {}, by64(n_));
+    run(k_.cells, {.a = 0}, lay_.flows);
+    sum(1, lay_.flows);
+    run(k_.cells, {.a = 1}, lay_.flows);
+    run(k_.place, {}, by64(n_));
+    turn_ ^= 1;
+    use();
+  }
+  // Where the walls are, at the step's part `when`.
+  void walls(std::uint32_t when) {
+    const std::uint32_t f = lay_.flows;
+    run(k_.solid, {.a = when}, f);
+    run(k_.links, {.a = when, .b = 3, .c = 8}, std::uint64_t(f) * 8);
+    for (const std::uint32_t g : {0u, 1u, 2u, 4u}) run(k_.links, {.a = when, .b = g, .c = 1}, f);
+    run(k_.open, {.a = when}, std::uint64_t(f) * 3);
+  }
+  void into_walls(std::uint32_t when) {
+    run(k_.into, {.a = when}, lay_.flows);
+    run(k_.take, {}, std::uint64_t(lay_.flows) * 8);
+  }
+
+  // ---- The solve -----------------------------------------------------------------------------------------------------
+  std::uint32_t bricks_on(std::uint32_t l) const { return lay_.start[l + 1] - lay_.start[l]; }
+  void all(std::uint32_t what) {
+    const std::uint32_t f = lay_.flows, blocks = (f + 1023) / 1024;
+    if (f <= 1024) return run(k_.all, {.a = what, .b = f, .c = 0, .d = kNone}, 1);
+    run(k_.all, {.a = what, .b = f, .c = 0, .d = room_.flows}, blocks);
+    run(k_.all, {.a = what, .b = blocks, .c = room_.flows, .d = kNone}, 1);
+  }
+  void solve() {
+    const std::uint32_t f = lay_.flows, L = lay_.levels;
+    for (const std::uint32_t a : {D, A0, A1, A2}) card_->fill(at_[a] + std::uint64_t(f) * 256, std::uint64_t(lay_.start[L] - f) * 256, 0);
+    for (std::uint32_t l = 0; l + 1 < L; ++l) run(k_.coarse, {.a = l}, bricks_on(l));
+    run(k_.vectors, {.a = 0}, f), all(0);
+    std::uint32_t rounds = 0, now = likely_;
+    for (;;) {
+      for (std::uint32_t i = 0; i < now; ++i) {
+        for (std::uint32_t l = 0; l + 1 < L; ++l) run(k_.smooth, {.a = l, .b = 0, .c = 1}, bricks_on(l)), run(k_.smooth, {.a = l, .b = 1}, bricks_on(l)), run(k_.down, {.a = l}, bricks_on(l));
+        run(k_.bottom, {}, 1);
+        for (std::uint32_t l = L - 1; l-- > 0;) run(k_.up, {.a = l}, bricks_on(l)), run(k_.smooth, {.a = l, .b = 1}, bricks_on(l)), run(k_.smooth, {.a = l, .b = 0}, bricks_on(l));
+        run(k_.vectors, {.a = 1}, f), all(1);
+        run(k_.vectors, {.a = 4}, f);
+        run(k_.vectors, {.a = 2}, f), all(2);
+        run(k_.vectors, {.a = 3}, f), all(3);
+      }
+      rounds += now;
+      card_->read(at_[Num], 64);
+      const Bytes b = finish();
+      std::array<float, 16> num;
+      std::memcpy(num.data(), b.data(), 64);
+      if (num[6] != 0 || rounds >= kMostRounds) {
+        rounds_ = std::uint32_t(num[7]), likely_ = std::clamp(rounds_ + 1, 4u, 30u), left_ = num[5] > 0 ? num[4] / num[5] : 0;
+        measures_.touching = std::max(measures_.touching, rounds_);
+        break;
+      }
+      now = 4;
+    }
+  }
+
+  // ---- A step --------------------------------------------------------------------------------------------------------
+  // Each pool gets what it lacks; then the speeds that let nothing flow into or out of a cell.
+  void push_out() {
+    const std::uint32_t f = lay_.flows;
+    pools();
+    run(k_.give, {}, f);
+    into_walls(0);
+    run(k_.distance, {.a = 0}, f);
+    for (std::uint32_t i = 0; i < kRounds; ++i) run(k_.distance, {.a = i % 2 == 0 ? 2u : 1u}, f);
+    run(k_.own, {.a = 0}, f);
+    clear(Pushes, std::uint64_t(f) * 192), clear(Mass, std::uint64_t(f) * 192);
+    run(k_.to_faces, {.a = 0}, f);
+    run(k_.faces, {}, std::uint64_t(f) * 3);
+    run(k_.rows, {.a = 0}, f);
+    solve();
+    run(k_.project, {.a = 0}, std::uint64_t(f) * 3);
+    for (std::uint32_t i = 0; i < kSpread; ++i) run(k_.spread, {.a = i & 1}, std::uint64_t(f) * 3);
+    run(k_.along, {.a = 0}, std::uint64_t(f) * 3), run(k_.along, {.a = 1}, std::uint64_t(f) * 3);
+  }
+  void count_anew() {
+    card_->fill(at_[Count], 128, 0), card_->fill(at_[Count] + 4, 12, ~0u);
+    moved_ = true;
+  }
+  void move() {
+    count_anew();
+    run(k_.move, {}, by64(n_));
+    // Into the other half: bricks about where they are now.
+    was_ = lay_, half_ ^= 1;
+    lay_ = about(low_, high_, (fastest_ * 1.5 + given_.gravity * dt_ + .1) * dt_ / h() + 2 * kCfl);
+    slots([&] { mark(); });
+  }
+  // The surface follows; then what crowds goes apart, and each of the two is put right by the other.
+  void settle() {
+    const std::uint32_t f = lay_.flows;
+    run(k_.carry, {}, f);
+    order();
+    walls(parts_);
+    into_walls(parts_);
+    run(k_.own, {.a = parts_}, f);
+    clear(Mass, std::uint64_t(f) * 192);
+    run(k_.to_faces, {.a = 1}, f);
+    run(k_.rows, {.a = 1}, f);
+    solve();
+    run(k_.project, {.a = 1}, std::uint64_t(f) * 3);
+    run(k_.apart, {}, by64(n_));
+    order();
+    loosen();
+    run(k_.mend, {}, f);
+    run(k_.take, {}, std::uint64_t(f) * 8);
+    loosen();
+    say(parts_);
+  }
+  void loosen() {  // which particles are out of the surface
+    clear(Tally, lay_.flows);
+    run(k_.free, {}, by64(n_));
+  }
+  void say(std::uint32_t when) {
+    const std::uint32_t f = lay_.flows;
+    run(k_.own, {.a = when}, f);
+    run(k_.said, {}, f);
+    said_.resize(f);
+    back(SaidOf, 0, std::uint64_t(f) * sizeof(Said), reinterpret_cast<std::uint8_t*>(said_.data()));
+  }
+  // Bricks that hang together are a pool: it is to have as much as its particles are.
+  void pools() {
+    const std::uint32_t f = lay_.flows;
+    std::vector<std::uint32_t> top(f);
+    std::iota(top.begin(), top.end(), 0u);
+    const auto find = [&](std::uint32_t i) {
+      while (top[i] != i) i = top[i] = top[top[i]];
+      return i;
+    };
+    for (std::uint32_t i = 0; i < f; ++i)
+      for (const std::uint32_t j : said_[i].tied)
+        if (j < f) {
+          const std::uint32_t a = find(i), b = find(j);
+          top[std::max(a, b)] = std::min(a, b);
+        }
+    struct Sum {
+      double full = 0, parts = 0, rim = 0;
+    };
+    std::vector<Sum> sums(f);
+    Sum all;
+    for (std::uint32_t i = 0; i < f; ++i) {
+      Sum& s = sums[find(i)];
+      s.full += said_[i].full / 4096., s.parts += said_[i].parts / 2048., s.rim += said_[i].rim / 4.;  // cells; and faces of cells
+      all.full += said_[i].full / 4096., all.parts += said_[i].parts / 2048.;
+    }
+    if (bias_ == 0) bias_ = all.parts > 0 ? all.full / all.parts : 1;
+    std::vector<float> give(f, 0);
+    std::vector<std::uint32_t> shut(f, 0);
+    for (std::uint32_t i = 0; i < f; ++i) {
+      const Sum& s = sums[find(i)];
+      if (s.rim > 0) give[i] = float(std::clamp((s.parts * bias_ - s.full) / s.rim * kBack, -kMostBack, kMostBack) * h());
+      else shut[i] = s.full > 0;
+    }
+    send(Give, 0, raw(give)), send(Shut, 0, raw(shut));
+  }
+
+  // ---- As it begins, or goes on ---------------------------------------------------------------------------------------
+  void start() {
+    std::vector<Where> at;
+    for (const GasPose& p : given_.poses) at.push_back(gas::where(p, 0, f_.l.step));
+    const Start s = start_of(f_.l, f_, at, sheet());
+    n_ = std::uint32_t(s.particles.size());
+    std::vector<Particle> p(n_);
+    for (std::size_t a = 0; a < 3; ++a) low_[a] = INT32_MAX, high_[a] = INT32_MIN;
+    for (std::uint32_t i = 0; i < n_; ++i) {
+      p[i] = {}, p[i].x = s.particles[i];
+      for (std::size_t a = 0; a < 3; ++a) {
+        const std::int32_t c = std::int32_t(std::floor(p[i].x[a] / h()));
+        low_[a] = std::min(low_[a], c), high_[a] = std::max(high_[a], c);
+      }
+    }
+    lay_ = about(low_, high_, 2 * kCfl), was_ = {};
+    const std::uint32_t flows = std::max(n_ / 512 * 4, 2048u);
+    make_room({n_, flows, flows * 3 / 2, lay_.table() * 3 / 2});
+    send(P0, 0, raw(p));
+    parts_ = 0;
+    slots([&] { mark(); });
+    std::vector<Brick> bricks(lay_.flows);
+    back(Bricks0, 0, bricks.size() * sizeof(Brick), reinterpret_cast<std::uint8_t*>(bricks.data()));
+    std::vector<float> far(bricks.size() * 512, float(3 * h()));
+    for (std::size_t b = 0; b < bricks.size(); ++b)
+      for (std::int32_t i = 0; i < 512; ++i)
+        if (const auto d = s.far.find({bricks[b].at[0] * 8 + (i & 7), bricks[b].at[1] * 8 + (i >> 3 & 7), bricks[b].at[2] * 8 + (i >> 6)}); d != s.far.end()) far[b * 512 + std::size_t(i)] = d->second;
+    send(Phi0, 0, raw(far));
+    begun_ = true;
+  }
+  // What hangs on where things stand is made anew, as it was when the last step ended.
+  void again() {
+    pose(0, dt_ > 0 ? dt_ : kLongest, 0);
+    for (std::uint32_t l = 0; l < lay_.levels; ++l) run(k_.beside, {.a = l, .b = 0}, by64(bricks_on(l)));
+    order();
+    walls(0);
+    loosen();
+    say(0);
+    ready_ = true;
+  }
+
+  static constexpr std::size_t kScenes = 8, kStride = (sizeof(Scene) + 255) / 256 * 256;
+
+  const Fixed& f_;
+  gpu::Device& d_;
+  const Kernels k_;
+  std::shared_ptr<gpu::ResidentRange> constant_;
+  std::unique_ptr<Card> card_;
+  Room room_;
+  std::array<std::uint64_t, kArrays> at_{};
+  std::vector<Scene> scenes_;  // of what is gathered: records without their addresses
+  std::uint64_t work_ = 0;
+
+  // The state, beside what is on the card.
+  bool begun_ = false, ready_ = false, moved_ = false;
+  std::uint32_t half_ = 0, turn_ = 0, n_ = 0;
+  Layout lay_, was_;
+  double fastest_ = 0, bias_ = 0;
+  Place low_{}, high_{};  // the cells between which its particles are
+  std::vector<Said> said_;
+
+  // Of the step under way.
+  LiquidGiven given_;
+  double dt_ = 0;
+  std::uint32_t parts_ = 1, likely_ = 10, rounds_ = 0;
+  double left_ = 0;
+  Measures measures_;
+};
+
+// ---- The plan -------------------------------------------------------------------------------------------------------
+
+class LiquidPlan final : public Plan {
+ public:
+  LiquidPlan(Liquid l, std::function<LiquidGiven(std::uint32_t)> given) : f_(fixed_of(std::move(l))), given_(std::move(given)) {
+    settle = f_.l.settle, steps = f_.l.steps, a_second = keeps = std::uint32_t(std::lround(1 / f_.l.step));
+  }
+  ir::Hash start() const override {
+    Bytes all;
+    const auto add = [&](const void* p, std::size_t n) { all.insert(all.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };
+    const std::string_view text = kLiquidText;
+    add(text.data(), text.size());
+    for (const auto& m : {shaders::liquid_bricks(), shaders::liquid_flow(), shaders::liquid_solve(), shaders::liquid_skin()}) {
+      const ir::Hash spirv = ir::blake3(m->spirv), msl = ir::blake3({reinterpret_cast<const std::uint8_t*>(m->msl.data()), m->msl.size()});
+      add(spirv.bytes.data(), 32), add(msl.bytes.data(), 32);
+    }
+    const Liquid& l = f_.l;
+    for (const double v : {l.cell, l.tension, l.weight, double(l.bricks), double(l.particles), l.step, double(l.settle), double(l.shapes.size()), double(f_.solids), double(l.fills.size())}) add(&v, sizeof v);
+    for (const LiquidFill& f : l.fills)
+      for (const double v : {double(f.shape), double(f.from[0]), double(f.from[1]), double(f.from[2]), f.litres, f.level}) add(&v, sizeof v);
+    add(f_.constant.data(), f_.constant.size());
+    return ir::blake3(all);
+  }
+  Bytes given(std::uint32_t n) const override { return bytes_of(given_(n)); }
+  std::unique_ptr<Solver> solver(gpu::Device* card) const override {
+    if (!card) throw std::runtime_error("a liquid is worked out on a card, and there is none");
+    return std::make_unique<LiquidSolver>(f_, *card);
+  }
+
+ private:
+  const Fixed f_;
+  const std::function<LiquidGiven(std::uint32_t)> given_;
+};
+
+}  // namespace
+
+std::unique_ptr<Plan> liquid_plan(Liquid liquid, std::function<LiquidGiven(std::uint32_t)> given) { return std::make_unique<LiquidPlan>(std::move(liquid), std::move(given)); }
+
+}  // namespace palladion::sim

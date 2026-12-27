@@ -1,0 +1,57 @@
+// A liquid by particles on a grid whose surface is kept from step to step (docs/doperpowers/specs/2026-12-27-liquids.md): what a run of one liquid
+// is made of, as numbers alone. Metres, seconds, along the scene's axes; z is up.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <vector>
+
+#include "palladion/sim/gas.h"
+#include "palladion/sim/solver.h"
+
+namespace palladion::sim {
+
+/// How much of it lies where, as it begins.
+struct LiquidFill {
+  std::int32_t shape = -1;      // all that lies in one of the shapes; else in the hollow round a place:
+  std::array<float, 3> from{};  // a place within the hollow. The liquid stands level there, as high as so much of it stands,
+  double litres = 0;            // or where this is 0,
+  double level = 0;             // so high in the scene
+};
+
+struct Liquid {
+  double cell = .005;    // metres: of the flow. The surface is kept twice as fine
+  double tension = 0;    // newtons a metre
+  double weight = 1000;  // kilograms a cubic metre
+  std::uint32_t bricks = 200000;     // so many at most, of 64 cells
+  std::uint32_t particles = 30000000;
+  std::vector<GasShape> shapes;       // 32 at most
+  std::vector<std::uint32_t> bodies;  // the shapes that it goes round
+  std::vector<LiquidFill> fills;
+  double step = 1. / 24;  // seconds
+  std::uint32_t steps = 1, settle = 0;
+};
+struct LiquidGiven {
+  double gravity = 9.81;        // downwards
+  std::vector<GasPose> poses;   // of each shape
+};
+
+/// What the tests and whoever looks at a run read of its state.
+struct LiquidSeen {
+  double litres = 0;     // by its surface
+  double flying = 0;     // of its particles, those out of it
+  std::vector<std::array<std::int32_t, 3>> bricks;  // of 8 places along each axis, half a cell apart, the first a quarter of a cell from the brick's corner
+  std::vector<float> far;                           // 512 of each: how far the surface is, metres, below 0 inside; with a skin about each drop
+  std::vector<std::array<float, 3>> particles, speeds;
+};
+class LiquidState {
+ public:
+  virtual ~LiquidState() = default;
+  virtual LiquidSeen seen() = 0;
+};
+
+/// `given`: by step, from 1. Throws std::runtime_error where the numbers are none that can be worked out, and says why.
+std::unique_ptr<Plan> liquid_plan(Liquid liquid, std::function<LiquidGiven(std::uint32_t)> given);
+
+}  // namespace palladion::sim

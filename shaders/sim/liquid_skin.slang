@@ -1,0 +1,233 @@
+// The surface that is kept, and how it and the particles hold each other to what is true.
+#include "liquid_scene.slang"
+
+float3 placeP(Brick b, int3 c) { return placeOf(3, place(b) * 8 + c); }
+/// Between 64 places, held between the eight nearest: finer than between eight, for where no wall is near.
+float smoothAt(uint o, float3 x, float none) {
+    const float s = .5 * G.h;
+    const float3 q = x / s - .5, f = q - floor(q);
+    const int3 n0 = int3(floor(q));
+    float3 w[4];
+    w[0] = -.5 * f + f * f - .5 * f * f * f, w[1] = 1 - 2.5 * f * f + 1.5 * f * f * f, w[2] = .5 * f + 2 * f * f - 1.5 * f * f * f, w[3] = -.5 * f * f + .5 * f * f * f;
+    float v = 0, lo = 1e30, hi = -1e30;
+    uint slot = NONE;
+    int3 last = int3(0x7fffffff);
+    for (int i = 0; i < 64; i++) {
+        const int3 e = int3(i & 3, i >> 2 & 3, i >> 4), n = n0 + e - 1, b = n >> 3;
+        if (any(b != last)) slot = slotAt(o, 0, b), last = b;
+        const float p = slot < slots(o) ? phi(o)[slot * 512 + in8(n)] : none;
+        v += p * w[e.x].x * w[e.y].y * w[e.z].z;
+        if (all(e == 1 || e == 2)) lo = min(lo, p), hi = max(hi, p);
+    }
+    return clamp(v, lo - .1 * s, hi + .1 * s);
+}
+/// The surface goes with the liquid: each place of what is asks where its liquid was. The speeds are still those of the bricks before.
+[shader("compute")]
+[numthreads(8, 8, 8)]
+void lqCarry(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
+    const uint slot = inRows(gid.xy);
+    if (slot >= G.flows) return;
+    const Brick b = bricks(0)[slot];
+    const float none = 3 * G.h;
+    float3 x = placeP(b, int3(l));
+    const uint k = slot * 512 + in8(int3(l));
+    if (b.near != 0 && wallFar(b.near, G.steps, x) < 0) { phi(0)[k] = none; return; }
+    bool met = false;
+    for (uint n = min(G.steps, 32); n > 0; n--) x = stepped(1, x, n, -1, b.near, false, 0, met);
+    const float d = at(1, 3, x, b.near, 0, none);
+    const bool rough = abs(d) > 2 * G.h || (b.near != 0 && wallFar(b.near, 0, x) < 1.8 * G.h);
+    phi(0)[k] = rough ? d : smoothAt(1, x, none);
+}
+/// Which particles are out of the surface.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void lqFree(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
+    const uint i = inRows(gid.xy) * 64 + li;
+    if (i >= G.particles) return;
+    const float3 x = of(parts(0)[i].x);
+    const float d = at(0, 3, x, nearOf(0, x), G.steps, 3 * G.h), t = saturate((d / G.h - .2) / .3), fr = t * t * (3 - 2 * t);
+    parts(0)[i].free = fr;
+    if (fr > .01) InterlockedAdd(G.tally[min(slotAt(0, 0, int3(floor(x / (4 * G.h)))), G.flows - 1)], 1);  // of a brick: how many
+}
+/// Where free ones are dense they are liquid again, and where no particle is left there is none. P.b 1: a skin about every free one, as it is
+/// drawn, into `work`.
+[shader("compute")]
+[numthreads(8, 8, 8)]
+void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
+    const uint slot = inRows(gid.xy);
+    if (slot >= G.flows) return;
+    const Brick b = bricks(0)[slot];
+    const uint k = slot * 512 + in8(int3(l)), how = fars(0)[k];
+    const float a = phi(0)[k];
+    float to_ = a;
+    const int3 c0 = (place(b) * 8 + int3(l)) >> 1;
+    const float3 x = placeP(b, int3(l));
+    if ((how & ALL_WALL) == 0) {
+        if (a > -.3 * G.h) {
+            uint some = 0;
+            for (int i = 0; i < 27; i++) if (b.nb[i] < G.flows) some |= G.tally[b.nb[i]];
+            if (some != 0) {
+                const float R = 1.5 * G.h, r1 = G.h * pow(.2387324 / G.ppc, 1. / 3);
+                const float3 from = (how & IN_WALL) != 0 ? outside(b.near, G.steps, x) : x;
+                int w = 0, m = 0;
+                int3 s = 0;
+                for (int i = 0; i < 64; i++) {  // the cells within reach: it lies in one half of its own
+                    const int3 c = c0 + int3(i & 3, i >> 2 & 3, i >> 4) - (1 - (int3(l) & 1)) - 1;
+                    const uint q = beside4(slot, c - place(b) * 4);
+                    if (q >= G.flows) continue;
+                    const uint e = q * 64 + in4(c);
+                    for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
+                        const Particle p = parts(0)[j];
+                        if (p.free < .01) continue;
+                        const float3 d = of(p.x) - x;
+                        const float g = dot(d, d) / (R * R);
+                        if (g >= 1 || (b.near != 0 && parted(b.near, G.steps, from, of(p.x)))) continue;
+                        const float v = (1 - g) * (1 - g) * (1 - g);
+                        w += int(v * 65536), s += int3(round(d / R * v * 65536)), m += g < 1 / 2.25 ? 1 : 0;
+                    }
+                }
+                if (w > 0) {
+                    const float skin = length(float3(s)) / float(w) * R - r1 * (1 + .15 * min(1, m / 8.));
+                    if (P.b != 0 || float(m) > G.dense * 4.18879 * G.ppc) to_ = min(a, skin);
+                }
+            }
+        } else {
+            uint any1 = 0;
+            for (int i = 0; i < 27 && any1 == 0; i++) {
+                const int3 c = c0 + int3(i % 3, i / 3 % 3, i / 9) - 1;
+                const uint q = beside4(slot, c - place(b) * 4);
+                if (q < G.flows) { const uint e = q * 64 + in4(c); any1 = G.first[e + 1] - G.first[e]; }
+            }
+            if (any1 == 0) to_ = .3 * G.h;
+        }
+    }
+    G.work[k] = to_;
+}
+/// `work` is what is; P.a 1: held to the distances that places have in bricks about the surface.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void lqTake(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
+    const uint i = inRows(gid.xy) * 64 + li;
+    if (i < G.flows * 512) phi(0)[i] = G.work[i];
+}
+
+groupshared int gFull, gRim;
+groupshared uint gOpen;
+/// How much is in a brick, by the surface and by its particles, and which of those beside it hang together with it.
+[shader("compute")]
+[numthreads(8, 8, 8)]
+void lqSaid(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_GroupIndex) {
+    const uint slot = inRows(gid.xy);
+    if (slot >= G.flows) return;
+    if (li == 0) gFull = 0, gRim = 0, gOpen = 0;
+    GroupMemoryBarrierWithGroupSync();
+    const uint k = slot * 512 + in8(int3(l));
+    const float e = .5 * G.h, a = phi(0)[k];
+    if (G.solid[k] > 0) InterlockedAdd(gFull, int(round(saturate(.5 - a / e) * 512))), InterlockedAdd(gRim, abs(a) < .5 * e ? 1 : 0);
+    if (li < 192) {  // the faces below its cells, where they are its own lowest
+        const uint c = li / 64;
+        const int3 q = un4(li & 63);
+        int3 one = 0;
+        one[c] = 1;
+        const uint n = beside4(slot, q - one);
+        if (q[c] == 0 && n < G.flows && G.own[slot * 64 + (li & 63)] < .5 * G.h && G.own[n * 64 + in4(q - one)] < .5 * G.h && G.open[slot * 192 + li] > 0) InterlockedOr(gOpen, 1u << c);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (li != 0) return;
+    float n = 0;
+    for (uint i = G.first[slot * 64]; i < min(G.first[slot * 64 + 64], G.particles); i++) n += round((1 - parts(0)[i].free) * 256);
+    Said s;
+    s.full = gFull, s.parts = int(n), s.rim = gRim, s.none[0] = 0, s.none[1] = 0;
+    s.tied[0] = (gOpen & 1) != 0 ? bricks(0)[slot].nb[12] : NONE, s.tied[1] = (gOpen & 2) != 0 ? bricks(0)[slot].nb[10] : NONE, s.tied[2] = (gOpen & 4) != 0 ? bricks(0)[slot].nb[4] : NONE;
+    G.said[slot] = s;
+}
+/// Each pool gets back what it lacks, or gives what it has too much: its surface goes that far outwards.
+[shader("compute")]
+[numthreads(8, 8, 8)]
+void lqGive(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
+    const uint slot = inRows(gid.xy);
+    if (slot >= G.flows) return;
+    const uint k = slot * 512 + in8(int3(l));
+    if (abs(phi(0)[k]) < 2 * G.h) phi(0)[k] -= G.give[slot];
+}
+/// Into the walls: what it is at the nearest place outside, so that it meets them squarely. To `work`. P.a: at which of the step's parts.
+[shader("compute")]
+[numthreads(8, 8, 8)]
+void lqInto(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
+    const uint slot = inRows(gid.xy);
+    if (slot >= G.flows) return;
+    const Brick b = bricks(0)[slot];
+    const uint k = slot * 512 + in8(int3(l));
+    const float d = G.solid[k];
+    float v = phi(0)[k];
+    if (d < 0) {
+        v = 3 * G.h;
+        if (d >= -2.5 * G.h) {
+            const float3 x = placeP(b, int3(l));
+            const float3 y = x + wayOut(b.near, P.a, x) * (-d + .25 * G.h);
+            Eight e = about(0, 3, y, b.near, P.a);
+            // By what is outside alone: those that lie in walls are what is sought.
+            for (int i = 0; i < 8; i++) {
+                const int3 n = e.n0 + corner(i);
+                const uint s = slotAt(0, 0, n >> 3);
+                if (s < G.flows && G.solid[s * 512 + in8(n)] < 0) e.seen &= ~(1u << i);
+            }
+            float3 s;
+            v = mixed(e, 3, s, 3 * G.h);
+        }
+    }
+    G.work[k] = v;
+}
+/// A place beside, or none: what a wall parts from it isn't.
+bool joined(uint slot, int3 c, int a, int by, out uint k) {
+    int3 e = c;
+    e[a] += by;
+    const int3 o = int3(e.x < 0 ? -1 : e.x > 7 ? 1 : 0, e.y < 0 ? -1 : e.y > 7 ? 1 : 0, e.z < 0 ? -1 : e.z > 7 ? 1 : 0) + 1;
+    const uint s = bricks(0)[slot].nb[o.x + 3 * o.y + 9 * o.z];
+    k = s * 512 + in8(e);
+    if (s >= G.flows) return false;
+    return (fars(0)[by > 0 ? slot * 512 + in8(c) : k] >> a & 1) != 0;
+}
+/// Distances anew. P.a 0: beside the surface, from where it lies between two places, exact for one that is flat; else nearer and nearer from there on,
+/// from `phi` to `work` (1) or back (2).
+[shader("compute")]
+[numthreads(8, 8, 8)]
+void lqDistance(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
+    const uint slot = inRows(gid.xy);
+    if (slot >= G.flows) return;
+    const int3 c = int3(l);
+    const uint k = slot * 512 + in8(c);
+    float* from = P.a == 2 ? G.work : phi(0); float* to_ = P.a == 2 ? phi(0) : G.work;
+    const float e = .5 * G.h, most = 6 * G.h, v = from[k];
+    if (P.a == 0) {
+        float3 g = 0;
+        bool beside = false;
+        for (int a = 0; a < 3; a++) {
+            uint i;
+            const float lo = joined(slot, c, a, -1, i) ? from[i] : v, hi = joined(slot, c, a, 1, i) ? from[i] : v;
+            const bool ol = (lo < 0) != (v < 0), oh = (hi < 0) != (v < 0);
+            beside = beside || ol || oh;
+            g[a] = max(abs(hi - lo) * .5, max(ol ? abs(v - lo) : 0, oh ? abs(hi - v) : 0));  // the larger on either side, so that a sheet's middle isn't taken for flat
+        }
+        const float s = length(g) / e;
+        to_[k] = beside ? (s > 1e-6 ? clamp(v / s, -1.8 * e, 1.8 * e) : v) : v < 0 ? -most : most;
+        return;
+    }
+    const float sg = v < 0 ? -1 : 1;
+    float3 m;
+    for (int a = 0; a < 3; a++) {
+        uint i;
+        const float lo = joined(slot, c, a, -1, i) ? sg * from[i] : 1e6, hi = joined(slot, c, a, 1, i) ? sg * from[i] : 1e6;
+        m[a] = min(lo, hi);
+    }
+    if (any(m < 0)) { to_[k] = v; return; }  // it lies beside the surface: that was exact
+    if (m.x > m.y) m = m.yxz;
+    if (m.y > m.z) m = m.xzy;
+    if (m.x > m.y) m = m.yxz;
+    float d = m.x + e;
+    if (d > m.y) {
+        d = .5 * (m.x + m.y + sqrt(max(0, 2 * e * e - (m.x - m.y) * (m.x - m.y))));
+        if (d > m.z) { const float s = m.x + m.y + m.z; d = (s + sqrt(max(0, s * s - 3 * (dot(m, m) - e * e)))) / 3; }
+    }
+    to_[k] = sg * min(d, sg * v);
+}
