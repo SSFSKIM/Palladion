@@ -664,10 +664,11 @@ struct Stop {  // a thing met, for what it mirrors
 struct Lights {
     float3 tint;  // the thing's own colour
     float leans;  // MirrorFrame's, or up to `widely` for what is no mirror
-    float past;   // how far off what the thing mirrors in turn stands
+    float past;   // how far off what the thing mirrors in turn stands; 0 for what is matte, whose light lies on it
 };
 float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint moment, inout Numbers u, out Lights says) {
-    says.tint = 1.0, says.leans = g.frame->widely, says.past = 1e6;
+    says.tint = 1.0, says.leans = g.frame->widely, says.past = 0.0;
+    float clear = 0.0;  // how much of a mirror the thing is
     const GlintLight c = *(GlintLight*)sky(), seen = glinting();
     float3 light = 0.0, part = h.before;
     const float first = max(share.r, max(share.g, share.b));
@@ -686,7 +687,8 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                 shapeLobe(lobe, m.s, lobes());
                 if (n == 0u && step == 1u) {
                     const float glint = dot(lobe.reflected * lobe.bounces, float3(1));
-                    says.leans = lerp(g.frame->widely, g.frame->leans, glint / max(glint + dot(lobe.matte, float3(1)), 1e-9) * (1.0 - smoothstep(.02, .15, m.s.width)));
+                    clear = glint / max(glint + dot(lobe.matte, float3(1)), 1e-9) * (1.0 - smoothstep(.02, .15, m.s.width));
+                    says.leans = lerp(g.frame->widely, g.frame->leans, clear);
                 }
                 light += part * m.s.emitted * thrown(h.draw, width);
                 Surface shown;
@@ -786,7 +788,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             if (!wayOf(mirrorsOf(o.m.s, o.m.flat), o.m.s, u.next(), to, share, density)) break;
             share *= o.lobe.bounces / o.mirrors;
             const Hit next = hitOf(o.m.from, to, moment, o.m.s.width);
-            if (n == 0u && step == 1u) says.past = min(next.far, 1e6);
+            if (n == 0u && step == 1u) says.past = clear * min(next.far, 1e6);
             const float3 left = o.round * share * next.before;
             const float on = step < g.frame->steps && next.far < 1e6 ? o.shines * saturate(first * float(forks) * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) : 0.0;
             light += o.round * share * (skyAlong(seen, to, o.m.s.width, float(forks)) * next.through + seen.fill.rgb * lerp(next.fill, next.through, on));
