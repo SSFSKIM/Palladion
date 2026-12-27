@@ -2219,7 +2219,7 @@ public:
     uint64_t errorCount() const override { return errors_.load(); }
     PipelineCounts pipelineCounts() const override {
         const auto s = backend_->cacheStats();
-        return {s.missBuilds, s.hitBuilds};
+        return {s.missBuilds, s.hitBuilds, s.offeredMisses};
     }
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
     size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock

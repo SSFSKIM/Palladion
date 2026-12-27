@@ -18,7 +18,7 @@
 
 namespace palladion::gpu {
 
-// This device and driver's folder under `under`, made here. Without it nothing is kept, and each file says so by itself.
+// This device and driver's folder under `under`, made here. Empty where it can't be: then nothing is kept.
 std::string keptFolder(const std::string& under, const VkPhysicalDeviceProperties& props);
 
 class KeptPipeline {

@@ -107,11 +107,6 @@ LoopGpu& loop_gpu() {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = kept_pipelines();
-  // A build's sets for previews and masters are 70 MB on an L4, and two builds share most of theirs.
-  if (!o.pipelineCache.empty())
-    if (const std::size_t went = let_go_of_old(o.pipelineCache, std::uintmax_t(2) << 30, 24h * 14))
-      std::fprintf(stderr, "palladiond: %zu kept pipelines were let go: not used for two weeks, or longest not used where %s had more than 2 GB\n", went,
-                   o.pipelineCache.c_str());
   o.rays = true;  // where it has them
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
@@ -243,6 +238,16 @@ void when_made(const LoopGpu& g, const graph::Pipelines& set, std::uint64_t befo
   });
 }
 
+// Room in the store, once this daemon has added to it: what it made or took is then the last used, and stays. A daemon that finds all
+// it needs takes nothing away. A build's sets for previews and masters are 70 MB on an L4, and two builds share most of theirs.
+void make_room() {
+  const std::string kept = kept_pipelines();
+  if (kept.empty()) return;
+  if (const std::size_t went = let_go_of_old(kept, std::uintmax_t(2) << 30, 24h * 14))
+    std::fprintf(stderr, "palladiond: %zu kept pipelines were let go: longest not used where %s had more than 2 GB, or an older build's not used for "
+                 "two weeks\n", went, kept.c_str());
+}
+
 // A preset's pipelines, on their way since the first request for them, and begun again where one of them was refused.
 std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, const graph::ResolvedPreset& preset) {
   const std::lock_guard l(g.m);
@@ -267,6 +272,10 @@ std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, c
                      "%llu meanwhile and took %llu from the store\n",
                      size, seconds, made, overlay.c_str(), formulas, (unsigned long long)(now.compiled - first.compiled),
                      (unsigned long long)(now.kept - first.kept));
+        if (const auto missed = now.missed - first.missed)
+          std::fprintf(stderr, "palladiond: the store of pipelines doesn't work with this driver: it was given %llu as kept, and compiled them again\n",
+                       (unsigned long long)missed);
+        if (now.compiled != first.compiled) make_room();
       });
   return by.pipelines[groups] = std::move(set);
 }

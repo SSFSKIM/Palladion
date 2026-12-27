@@ -1246,7 +1246,7 @@ public:
     virtual uint64_t bufferAddress(uint64_t) { return 0; }  // the API's address of a buffer object
     virtual std::string manifest() const { return "{}"; }  // the capability manifest (JSON)
     struct CacheStats {
-        uint64_t hits = 0, misses = 0;
+        uint64_t hits = 0, misses = 0, offeredMisses = 0;  // the last: Device::PipelineCounts::missed
         uint64_t frontEnds = 0, frontEndNs = 0;
         uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
         uint64_t archiveLookups = 0, archiveLookupNs = 0;

@@ -807,6 +807,7 @@ TEST(Child, MakeManyPipelines) {
     make(*d, from, to);
     const Device::PipelineCounts n = d->pipelineCounts();
     std::printf("many: compiled %llu kept %llu\n", (unsigned long long)n.compiled, (unsigned long long)n.kept);
+    EXPECT_EQ(n.missed, 0u) << "given to the driver as kept, and not found";
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
@@ -855,6 +856,18 @@ TEST(PipelineCache, WhatProcessesKeptTheNextTakes) {
         EXPECT_EQ(with.first + with.second, many);
         EXPECT_EQ(child(0, 2 * many, 5), std::pair(0, 2 * many)) << "a process with another dictionary spoilt the folder";
         std::filesystem::remove_all(other);
+        // A seed that a process can't read, by a fault of its own that passes, is neither taken away nor replaced: it compiles, and the
+        // next has all again.
+        if (::geteuid() != 0) {  // whom no mode stops
+            const std::filesystem::perms was = std::filesystem::status(seed).permissions();
+            std::filesystem::permissions(seed, std::filesystem::perms::none);
+            const std::pair<int, int> without = child(0, 2 * many, 8);
+            EXPECT_GT(without.first, 0);
+            EXPECT_EQ(without.first + without.second, 2 * many);
+            ASSERT_TRUE(std::filesystem::exists(seed));
+            std::filesystem::permissions(seed, was);
+            EXPECT_EQ(child(0, 2 * many, 9), std::pair(0, 2 * many)) << "a seed that couldn't be read once was lost";
+        }
         // A damaged seed is no seed: the next to draw one leaves it, and what was packed by the lost one is made and kept again.
         std::filesystem::resize_file(seed, std::filesystem::file_size(seed) / 2);
         const std::pair<int, int> again = child(0, 2 * many, 6);
@@ -922,6 +935,13 @@ TEST(PipelineCache, KeptByAnOpenDeviceAndMadeAnewWhereAFileIsDamaged) {
         EXPECT_EQ(s.hits, found.hits ? found.hits - 1 : 0);
         EXPECT_NE(slurp(path.string()), damaged) << "the damaged file was left";
         EXPECT_EQ(opened().hits, found.hits);
+    }
+    if (found.hits) {  // whole, and offered, and another pipeline's: a driver that finds nothing in it says so, and it is counted
+        fs::copy_file(std::next(whole.begin())->first, path, fs::copy_options::overwrite_existing);
+        PLD_GPU_OPEN(d, o);
+        made(*d);
+        EXPECT_EQ(d->pipelineCounts().missed, 1u);
+        EXPECT_EQ(d->pipelineCounts().kept, 2u);
     }
     std::printf("[gpu-battery] %s: 3 pipelines kept while open: %llu hits, %llu misses\n", testkit::executor().c_str(),
                 (unsigned long long)found.hits, (unsigned long long)found.misses);

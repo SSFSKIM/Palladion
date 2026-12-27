@@ -53,11 +53,13 @@ struct Shared {
         if (!s) {
             if (std::error_code ec; !std::filesystem::exists(pathOf(folder), ec)) return nullptr;
             auto read = std::make_shared<Seed>();
-            read->data = detail::readCacheFile(pathOf(folder));
+            bool damaged = false;
+            read->data = detail::readCacheFile(pathOf(folder), &damaged);
             read->dictionary = detail::dictionaryOf(read->data);
             if (!read->dictionary) {
-                // It is written whole or not at all, so one that is there and doesn't read is damaged: the way is free for another.
-                std::remove(pathOf(folder).c_str());
+                // One that is damaged, or whole and has no dictionary, makes way for another. One that couldn't be read just now stays:
+                // all that the folder has is packed beside it.
+                if (damaged || !read->data.empty()) std::remove(pathOf(folder).c_str());
                 return nullptr;
             }
             s = std::move(read), markUsed(pathOf(folder));
@@ -92,7 +94,7 @@ std::string keptFolder(const std::string& under, const VkPhysicalDevicePropertie
     std::string dir = under + "/shared-" + std::to_string(props.vendorID) + "-" + std::to_string(props.deviceID) + "-" + uuid;
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    return dir;
+    return ec ? std::string() : dir;
 }
 
 KeptPipeline::KeptPipeline(VkDevice dev, const std::string& folder, std::span<const uint8_t> code, const std::string& what,

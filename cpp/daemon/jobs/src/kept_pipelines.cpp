@@ -35,6 +35,7 @@ std::size_t let_go_of_old(const fs::path& folder, std::uintmax_t most, std::chro
   struct File {
     fs::path path;
     std::uintmax_t bytes;
+    bool ages;
     fs::file_time_type used;
   };
   std::vector<File> files;
@@ -48,7 +49,7 @@ std::size_t let_go_of_old(const fs::path& folder, std::uintmax_t most, std::chro
       seeds.push_back(it->path());
       continue;
     }
-    File f{it->path(), it->file_size(gone), {}};
+    File f{it->path(), it->file_size(gone), it->path().parent_path().filename().string().starts_with("vulkan-"), {}};
     if (!gone) f.used = it->last_write_time(gone);
     if (!gone) bytes += f.bytes, files.push_back(std::move(f));
   }
@@ -57,7 +58,7 @@ std::size_t let_go_of_old(const fs::path& folder, std::uintmax_t most, std::chro
   const fs::file_time_type since = fs::file_time_type::clock::now() - unused;
   std::size_t went = 0;
   for (const File& f : files) {
-    if (bytes <= down && f.used >= since) break;
+    if (bytes <= down && !(f.ages && f.used < since)) continue;
     std::error_code gone;
     went += fs::remove(f.path, gone);
     bytes -= f.bytes;

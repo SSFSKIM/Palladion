@@ -38,10 +38,10 @@ constexpr uint64_t kMostBytes = uint64_t(1) << 30;  // of one pipeline's data: a
 constexpr int kMostWindow = 27;  // log2 of the bytes back to which a copy may reach: a decoder takes no more unasked
 
 // The driver's data is a run of entries, each under a key: the pipeline's shaders and, before or behind them, the dictionary, whose key ends
-// so. Its bytes, a zstd dictionary, begin within the entry's few words.
+// so. Its content, a zstd dictionary, begins within the entry's few words, no farther on than this.
 constexpr std::string_view kDictionaryKey = "_NVDICT_";
 constexpr std::string_view kZstdDictionary{"\x37\xa4\x30\xec", 4};
-constexpr size_t kEntryWords = 64;
+constexpr size_t kEntryBytes = 64;
 
 }  // namespace
 
@@ -59,22 +59,29 @@ std::string cacheNameOf(std::span<const uint8_t> code, const std::string& what) 
     return out;
 }
 
-std::vector<char> readCacheFile(const std::string& path) {
+std::vector<char> readCacheFile(const std::string& path, bool* damaged) {
+    if (damaged) *damaged = false;
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return {};
     std::vector<char> data;
+    bool whole = false;
     if (std::fseek(f, 0, SEEK_END) == 0)
-        if (const long bytes = std::ftell(f); bytes > long(sizeof(Digest))) {
+        if (const long bytes = std::ftell(f); bytes >= 0) {
             data.resize(size_t(bytes));
             std::rewind(f);
-            if (std::fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
+            whole = std::fread(data.data(), 1, data.size(), f) == data.size();
         }
     std::fclose(f);
-    if (data.empty()) return {};
-    const size_t bytes = data.size() - sizeof(Digest);
-    if (const Digest d = digestOf(data.data(), bytes); std::memcmp(d.data(), data.data() + bytes, d.size()) != 0) return {};
-    data.resize(bytes);
-    return data;
+    if (!whole) return {};
+    if (data.size() > sizeof(Digest)) {
+        const size_t bytes = data.size() - sizeof(Digest);
+        if (const Digest d = digestOf(data.data(), bytes); std::memcmp(d.data(), data.data() + bytes, d.size()) == 0) {
+            data.resize(bytes);
+            return data;
+        }
+    }
+    if (damaged) *damaged = true;
+    return {};
 }
 
 bool writeCacheFile(const std::string& path, const std::vector<char>& data, bool once) {
@@ -93,7 +100,7 @@ bool writeCacheFile(const std::string& path, const std::vector<char>& data, bool
 uint32_t dictionaryOf(std::span<const char> data) {
     const std::string_view all(data.data(), data.size());
     for (size_t at = all.find(kDictionaryKey); at != all.npos; at = all.find(kDictionaryKey, at + 1))
-        if (const size_t in = all.substr(at, kEntryWords).find(kZstdDictionary); in != all.npos)
+        if (const size_t in = all.substr(at, kEntryBytes).find(kZstdDictionary); in != all.npos)
             return ZSTD_getDictID_fromDict(data.data() + at + in, data.size() - at - in);
     return 0;
 }

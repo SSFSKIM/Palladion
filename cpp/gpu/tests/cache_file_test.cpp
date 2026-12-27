@@ -48,7 +48,24 @@ TEST(CacheFile, ReadsWhatWasWrittenWholeAndNothingElse) {
     EXPECT_TRUE(holding(whole + "x").empty()) << "a byte too many";
     EXPECT_TRUE(holding(std::string(data.begin(), data.end())).empty()) << "the data without its digest";
 
+    // Damaged is what was read whole and is none; what can't be read just now may be whole.
+    bool damaged = false;
+    holding(whole.substr(0, 5)), readCacheFile(path, &damaged);
+    EXPECT_TRUE(damaged);
+    holding(""), readCacheFile(path, &damaged);
+    EXPECT_TRUE(damaged);
+    holding(whole), readCacheFile(path, &damaged);
+    EXPECT_FALSE(damaged);
+    if (::geteuid() != 0) {  // whom no mode stops
+        damaged = true, fs::permissions(path, fs::perms::none);
+        EXPECT_TRUE(readCacheFile(path, &damaged).empty());
+        EXPECT_FALSE(damaged);
+    }
+
     fs::remove_all(dir);
+    damaged = true;
+    EXPECT_TRUE(readCacheFile(path, &damaged).empty());
+    EXPECT_FALSE(damaged);
     EXPECT_FALSE(writeCacheFile(path, data)) << "the directory is gone";
 }
 

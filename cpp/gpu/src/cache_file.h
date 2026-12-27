@@ -10,8 +10,9 @@ namespace palladion::gpu::detail {
 
 // The name of a pipeline's file: by its module's code and `what` else it is made from.
 std::string cacheNameOf(std::span<const uint8_t> code, const std::string& what);
-// The driver's data, or nothing: no file, or not one that writeCacheFile wrote whole.
-std::vector<char> readCacheFile(const std::string& path);
+// The driver's data, or nothing: no file, or not one that writeCacheFile wrote whole. `damaged`: it was read to its end and isn't one,
+// so nobody will ever have anything of it. False where it couldn't be opened or read, which may pass.
+std::vector<char> readCacheFile(const std::string& path, bool* damaged = nullptr);
 // Written beside and moved over the old one, so a reader, in this process or another, has either. False where it could
 // not be: the old one stands. The directory must be there. `once`: only where there is none yet, whoever writes it.
 bool writeCacheFile(const std::string& path, const std::vector<char>& data, bool once = false);
