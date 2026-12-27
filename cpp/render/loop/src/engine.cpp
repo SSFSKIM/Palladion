@@ -3077,7 +3077,8 @@ std::optional<graph::Instance> Engine::instanceAhead(const EngineJob& job, const
 
 std::vector<gpu::Pipeline*> Engine::unmade(const EngineJob& job, std::uint32_t pos) const {
   if (!job.pipelines || job.pipelines->complete()) return {};
-  const std::optional<graph::Instance> made = instanceAhead(job, *describe(*job.source, 0, pos));
+  const std::shared_ptr<const Described> desc = describe(*job.source, 0, pos);  // which the instance reads as its passes are seen
+  const std::optional<graph::Instance> made = instanceAhead(job, *desc);
   return made ? graph::unmade(*made, dev_) : std::vector<gpu::Pipeline*>{};
 }
 
