@@ -35,7 +35,8 @@ struct LineDraw {
     float width;      // px, or units of its space
     float most, blur;
     uint shown;       // 1: shown as it is, else light
-    uint lies, pad[3];  // where its points begin among those that are looked at for what they lie on; LINE_NONE: they aren't
+    uint lies, madeShown;  // where its points begin among those that are looked at for what they lie on; LINE_NONE: they aren't
+    float* made;  // positions, and presence if madeShown, from an IDataRow
 };
 struct LineStep {
     float4 space[3];    // from where its rows are counted from to what the camera sees; of copies from where their matrices lead to

@@ -24,7 +24,7 @@
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/rays/rays.h"
-#include "palladion/render/rows/rows.h"
+#include "palladion/render/rows/drawing.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/shapes/shapes.h"
 #include "palladion/render/materials/materials.h"
@@ -142,6 +142,10 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
   package::add_shaders(r, shaders);
+  if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return s.point == schema::ShaderPoint::DataRow; })) {
+    rows::register_drawing_kind(r);
+    rows::add_drawings(r, shaders);
+  }
   materials::add_space(r, shaders);
   materials::add_materials(r, shaders);
   if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r);
