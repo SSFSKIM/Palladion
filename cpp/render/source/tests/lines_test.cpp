@@ -687,7 +687,7 @@ class LinesOnTheGpu : public ::testing::Test {
     if (workers->brought.finish) registry = add_finish(*registry);
     if (solids) registry = watched(*registry, solids, s.shape);
     const auto preset = make_preset("preview", *registry, *device, [&](S::PresetT& p) {
-      for (auto& line : p.implementations)
+      for (auto& line : p.class_preferences)
         if (solids && line->node == view3d::kSolids) line->implementations = {kSolidsRead};
       p.settings->output_width = s.shape.width, p.settings->output_height = s.shape.height;
       p.settings->shutter_steps = s.steps, p.settings->shutter_angle = 360;
