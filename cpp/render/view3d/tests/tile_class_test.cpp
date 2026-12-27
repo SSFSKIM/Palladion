@@ -35,8 +35,8 @@ TEST(TileClass, ItsLimitsArePartsOfThePicturesHeight) {
   EXPECT_EQ(enoughIn(0.24f, 0.24f, true, false, 2), kHeld);
   EXPECT_EQ(enoughIn(40.f, 1.9f, false, false, 2), kOne);
   EXPECT_EQ(enoughIn(40.f, 2.f, false, false, 2), 0u);
-  EXPECT_EQ(enoughIn(2 * kFarthest, 0.f, false, false, 2), kOne);
-  EXPECT_EQ(enoughIn(2 * kFarthest + 1, 0.f, false, false, 2), 0u);
+  EXPECT_EQ(enoughIn(kFarthest, 0.f, false, false, 2), kOne);
+  EXPECT_EQ(enoughIn(kFarthest + 1, 0.f, false, false, 2), 0u);
 }
 
 TEST(TileClass, AChangingSurfaceCanChangeItsLightEvenWhenItsMotionIsUniform) {

@@ -1285,7 +1285,7 @@ constexpr float kSlow = 2;
 Params params_of(const void* frame, U width, U height, U steps, const ShutterOptions& with) {
   const auto& f = regions::FrameContext::from(frame);
   const float scale = float(f.height()) / 2160;  // the distances are a 4K picture's
-  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, with.follows ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}, kApartOnScreen, kSlow, std::max(1.F, float(f.height()) / 1080), 0};
+  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, with.follows ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}, kApartOnScreen, kSlow, std::max(1.F, float(std::min(f.width(), f.height())) / 1080), 0};
   if (f.settings.moving_places == schema::MovingPlaces::full) p.slow = std::numeric_limits<float>::max();
   if (f.settings.moving_places == schema::MovingPlaces::none) p.slow = 0;
   const auto& eye = camera_of(frame, part(0, steps).step);

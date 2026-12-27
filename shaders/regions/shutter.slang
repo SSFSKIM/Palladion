@@ -737,7 +737,7 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     }
     close<both>(all, c, d);
 }
-static const float kFarWay = 1.5;  // px of a picture of 1080 lines (Params' unit)
+static const float kFarWay = 1.5;  // px: how far a read reaches
 // An instant's light at a pixel, or at one of its places, which sees the view at `at`: by one read, or for a place by the sample
 // that is there. A sample is of one surface, where a texel's mean or a read between texels has light that no surface has.
 // A place takes the samples on the way that what it sees goes during the instant, a quarter of a pixel apart as they lie
@@ -757,6 +757,7 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
     if (places != PLACES) {
         float across, down;
         bool shows, bare;
+        uint reads = 1u;
         readAt<layered>(from, at, c, d, across, down, shows, bare);
         if (bare && moment.through == 1.0) sum.bare += moment.share;
         sum.way = max(sum.way, moment.whole);
@@ -764,10 +765,24 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
             sum.across += moment.share * moment.through * across;
             sum.down += moment.share * moment.through * down;
             // What is display-referred is averaged alike either way. But where it goes farther than a read reaches, one read a moment
-            // leaves a comb of whatever is thin.
-            sum.missed = sum.missed || (shows && g.p->slow > 0.0 && length(moment.way) > kFarWay * g.p->unit);
+            // leaves a comb of whatever is thin: three do, as far as the eye doesn't tell the instants apart (unit).
+            const float far = length(moment.way);
+            if (shows && g.p->slow > 0.0 && far > kFarWay) {
+                if (far > kFarWay * g.p->unit) {
+                    sum.missed = true;
+                } else {
+                    reads = 3u;
+                    for (float side = -1.0; side < 2.0; side += 2.0) {
+                        float4 c2;
+                        float3 d2;
+                        bool shows2, bare2;
+                        readAt<layered>(from, at + side / 3.0 * moment.way, c2, d2, across, down, shows2, bare2);
+                        gather(sum.all, placeFrom(c2, d2, moment.through, layered, moment.uneven), moment.share / 3.0);
+                    }
+                }
+            }
         }
-        gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share);
+        gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share / float(reads));
     }
 }
 #endif
@@ -1365,7 +1380,7 @@ float integral(float x) {  // the cubic filter's, from 0 to x
     return x < 0.0 ? -r : r;
 }
 struct Filter { DescriptorHandle<SamplerState> between; };  // after the overlays' records
-int columns() { return int(kFarthest * g.p->unit) + 12; }  // and what the filter has past both ends
+static const int kColumns = 512;  // kFarthest's, and what the filter has past both ends
 // What a kernel leaves of a pixel.
 #ifdef CODES
 groupshared float3 groupPicture[kTile * kTile];
@@ -1433,7 +1448,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     if (a.x > b.x) { const float2 c = a; a = b; b = c; }
     const float way = b.x - a.x, least = 1.0 / 64.0, more = max(least - way, 0.0) * 0.5, slope = way > least ? (b.y - a.y) / way : 0.0;
     const float low = a.x - more, high = b.x + more, row = way > least ? a.y : 0.5 * (a.y + b.y), over = 1.0 / (high - low);
-    const int first = int(floor(low)) - 1, last = min(int(floor(high)) + 2, first + columns() - 1);
+    const int first = int(floor(low)) - 1, last = min(int(floor(high)) + 2, first + kColumns - 1);
     const DescriptorHandle<SamplerState> between = ((Filter*)(g.overlays + kOverlays))->between;
     uint2 room;
     r.s.GetDimensions(room.x, room.y);

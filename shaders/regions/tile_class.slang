@@ -27,19 +27,19 @@ static const uint kOverCards = 1u << 29u;  // cards lie over all that the views 
 static const uint kOpened = 1u << 31u;    // what lies under the nearest surfaces is drawn there
 uint kindIn(uint word) { return word >> kKindAt & 0xfu; }
 
-// What an eye can't tell, in the picture's height, as px of a picture of 1080 lines: how far a thing may move over the whole shutter in a tile
+// What an eye can't tell, by the picture's shorter side, as px of one that is 1080 high: how far a thing may move over the whole shutter in a tile
 // that is copied, and how far two motions may be apart that count as one.
 static const float kHolds = 0.125, kAlike = 1.0;
-// The longest way over the whole shutter, in the same px, that one read goes along: it takes each column of texels on the way.
+// The longest way over the whole shutter, px of the picture itself, that one read goes along: it takes each column of texels on the way.
 static const float kFarthest = 500.0;
 // Whether one view is enough for a tile: kHeld, kOne or 0. Of all that its reads meet in it at every moment of the shutter:
 // the longest motion and how far two of them are apart, px over all of it; and whether a read goes past the view's edge. `unit`: the
-// picture's px in one of 1080 lines (shutter_push.slang's).
+// picture's px in one of those (shutter_push.slang's).
 uint enoughIn(float longest, float apart, bool leaves, bool changing = false, float unit = 1.0) {
     // A surface can change its paint or turn towards a lamp without travelling on screen.
     if (changing) return 0u;
     if (longest < kHolds * unit) return kHeld;
-    return !leaves && apart < kAlike * unit && longest <= kFarthest * unit ? kOne : 0u;
+    return !leaves && apart < kAlike * unit && longest <= kFarthest ? kOne : 0u;
 }
 // The kind of a tile by its word so far. Asked only where one view is not enough: that nothing moves after all, and, with a
 // second view, that each has one motion there, whose reads stay inside it.
