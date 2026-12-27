@@ -344,11 +344,11 @@ TEST(SceneLayers, ASoftShapeThatMovesByItselfIsOne) {
   Spans span{s, {}};
   std::vector<std::uint32_t> made;
   for (int k = 0; k < 4; ++k) {
-    made.push_back(sheet(s, 0, k == 3 ? .05 : 0, .6));
+    made.push_back(sheet(s, 0, k == 3 ? .05 : 0, 2));
     s.tween(made.back(), P::Translation, span(0, 60), constant({0, 0, 0}), constant({1. + k, 1, 0}));
     s.tween(made.back(), P::Angle, span(0, 60), constant({0}), constant({.5}));
   }
-  for (const int k : {0, 2, 3}) s.edge_with(made[std::size_t(k)], s.edge(.5));
+  for (const int k : {0, 2, 3}) s.edge_with(made[std::size_t(k)], s.edge(3));
   s.pkg->composition->nodes[made[0]]->blend = S::BlendMode::Multiply;
   s.tween(made[2], P::FillOpacity, span(30, 30), constant({1}), constant({.5}));
   const auto got = frames_of(told(s, span, 60), "clouds");
