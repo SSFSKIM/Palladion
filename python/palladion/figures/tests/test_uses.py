@@ -246,13 +246,15 @@ def test_a_flat_card_that_is_tilted_is_stretched_and_turned_as_the_scene_has_it(
     assert all(np.abs(drawn[:, :3] - p).max(axis=1).min() < 1e-3 for p in meant)
 
 
-def test_a_hand_takes_a_flat_picture(file):
-    """Nothing is said of its depth, which it hasn't."""
+def test_a_hand_takes_a_flat_picture(file, pld_ir, tmp_path):  # noqa: F811
+    """Nothing is said of its depth, which it hasn't. The hand goes to it at the height at which it lies, and not by the ground."""
     s, girl, card = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Square(.2).move_to((-.2, -.4, 1.1))
     s.add(girl, card)
     s.play(P.Act(girl, {.8: {R: {"at": card, "holds": card}}, 1.6: {R: {"at": (-.15, -.4, 1.2)}}}))
     assert np.allclose(card.get_center(), (-.15, -.4, 1.2), atol=2e-3)
-    s.to_wire()
+    girl[R]
+    hand = _frames(values(s, tmp_path, pld_ir), "at right hand")[:, :3, 3]
+    assert hand[:, 2].min() > .9 and np.linalg.norm(np.diff(hand, axis=0), axis=1).max() < .1
 
 
 def test_what_a_hand_has_goes_by_its_middle_again_when_it_is_told_so(file):
