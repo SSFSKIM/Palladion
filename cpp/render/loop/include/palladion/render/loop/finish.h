@@ -14,7 +14,7 @@
 // The spread. A width is a Gaussian's, in the frame's height, so a small preview glows like the film. A light smaller than a
 // pixel, moved by any part of one, moves its glow with it. The light that is spread is missing where it came from, as in a
 // lens: of the picture's own light, what is above the level. Past the frame's edge there is no light, and what would have come
-// from there is taken as bright as the widest spread is near it.
+// from there is taken as bright as the widest spread is near it, as far as the narrower ones find that much there.
 //
 // The veil (`glare`) is what light many times brighter than white lays over the whole picture, in an eye and in a lens. At `a`
 // degrees from light of `E`, in multiples of white times steradians, it is 10 E / (a^2 + 0.25^2): Stiles and Holladay's rule. That
@@ -167,11 +167,11 @@ struct alignas(16) FinishRow {
   float middle[2], corners[2];  // half of the picture's sides, and by what a squared way from there, px, is 1 at its edge (finish_picture.slang)
   float vignette, top;
   std::uint64_t shoulder;  // of design_shoulder
-  float shows, pads[3];
+  float shows, video_rows[10], pad;  // an output kind's fused_rows, for a kernel that composes the picture too
   float glow_read[16][4];
   float shoulder_at[2][kShoulder];
 };
-static_assert(sizeof(FinishRow) == 1056);
+static_assert(sizeof(FinishRow) == 1088);
 }  // namespace abi
 
 /// The spread of a picture of this extent.

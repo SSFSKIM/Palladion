@@ -1,5 +1,6 @@
 // An overlay's record at a pixel (cpp/render/regions/.../composite.h): `pixels` row after row under motion.overlay.v1,
 // where `tiles` is null, and under motion.overlay.v2 what the pixel's tile says.
+#pragma once
 static const uint OVERLAY_TILE = 16u, OVERLAY_STORED = 0xffffffffu, OVERLAY_OPAQUE = 0xfffffffeu;
 static const uint OVERLAY_WHOLE = 0x3C003C00u;  // two alphas of one
 

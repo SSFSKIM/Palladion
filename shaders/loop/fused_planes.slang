@@ -8,9 +8,14 @@ struct FusedPlanesPush {
     [MayBeNull]
 #endif
     uint4* samples;  // HAS_VIEW
+#ifdef FUSED_FINISHED
+    uint64_t finish;  // of a Finish, in the place of the three rows; an integer, since Metal allows no pointer to textures here
+    uint pads[8];
+#else
     float4 yRow;
     float4 cbRow;
     float2 crRest;
+#endif
     [MayBeNull] uint4* overlay;  // HAS_OVERLAY
     [MayBeNull] uint4* overlayTiles;  // of a tiled one
     uint extent;
@@ -65,6 +70,7 @@ void csFusedPlanes10(uint3 t : SV_DispatchThreadID, uint3 place : SV_GroupThread
     fusedPlanes10(picture, video, t.xy, place.xy);
 }
 
+#ifndef FUSED_FINISHED
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFusedPlanesWide(uint3 t : SV_DispatchThreadID, uint3 place : SV_GroupThreadID) {
@@ -72,3 +78,4 @@ void csFusedPlanesWide(uint3 t : SV_DispatchThreadID, uint3 place : SV_GroupThre
     const VideoOutput video = { picture.output };
     fusedPlanes10(picture, video, t.xy, place.xy);
 }
+#endif
