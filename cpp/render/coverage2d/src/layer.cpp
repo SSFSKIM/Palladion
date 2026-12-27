@@ -225,7 +225,7 @@ std::shared_ptr<const LayerData> LayerData::make(std::vector<std::shared_ptr<con
 uint64_t LayerData::room(const LayerName& name, const LayerFacts& of, std::optional<uint64_t> found) const {
   if (found) {
     store_->found(name, of, *found);
-    return std::min<uint64_t>(of.packed ? of.words : of.most_words, std::max<uint64_t>(of.words, *found));
+    return of.packed ? of.words : std::max<uint64_t>(of.words, *found);
   }
   std::lock_guard lock(mutex_);
   for (const auto& [have, words] : rooms_)
@@ -273,7 +273,7 @@ LayerInput LayerData::lay_out(const LayerName& name, const std::shared_ptr<const
       facts->folds = upload.folds, facts->counts = parts::front_counts(upload);
       const uint32_t tiles = place->tiles(), edges = std::min(tiles, upload.bounds.edge_tiles), shaded = std::min(tiles - edges, upload.bounds.shaded_tiles);
       const uint32_t plain = (tiles - edges - shaded) * LAYER_ONE_WORDS;
-      facts->words = plain + edges * LAYER_EDGE_WORDS + shaded * LAYER_EIGHTH_WORDS, facts->most_words = plain + (edges + shaded) * LAYER_MOST_WORDS;
+      facts->words = plain + edges * LAYER_EDGE_WORDS + shaded * LAYER_EIGHTH_WORDS, facts->most_words = plain + edges * LAYER_MOST_WORDS + shaded * LAYER_PAIRS_WORDS;
     }
   } catch (const std::exception& e) {
     upload = {};

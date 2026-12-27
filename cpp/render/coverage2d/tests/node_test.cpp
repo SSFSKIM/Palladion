@@ -688,14 +688,16 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
     return out;
   };
   EXPECT_EQ(read(kMostLayerBytes, store).size(), 2u);
-  uint64_t bytes = 0;
-  std::array<uint64_t, 2> own{};
+  std::array<std::array<uint64_t, 2>, 3> takes{};  // of each, and of both: what they are taken to need, and the most
   const auto all = read_layers(*f, 160, 96, coverage2d::testing::scene_images, store);
   for (const LayerName& n : all.layers->steps.at(0).laid.names)
     if (const auto facts = all.data->facts(n, coverage2d::testing::scene_images)) {
-      const uint64_t takes = 4 * (uint64_t(facts->place.first()) + facts->words);
-      bytes += takes, own[n.content == contents[1]->hash] += takes;
+      for (const size_t of : {size_t(n.content == contents[1]->hash), size_t(2)})
+        takes[of][0] += 4 * (uint64_t(facts->place.first()) + facts->words), takes[of][1] += 4 * (uint64_t(facts->place.first()) + facts->most_words);
     }
+  // The least limit that they are within: the most that they take stays under 15/8 of it.
+  const auto least = [&](size_t of) { return std::max(takes[of][0], (takes[of][1] + 14) / 15 * 8); };
+  const uint64_t bytes = least(2), own[2] = {least(0), least(1)};
   ASSERT_LT(own[1], own[0]);
   EXPECT_EQ(read(bytes, store).size(), 2u);
   EXPECT_EQ(read(bytes - 1, store), std::vector{contents[1]->hash});

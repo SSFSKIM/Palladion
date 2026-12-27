@@ -53,8 +53,9 @@ struct LayerFacts {
   std::string refusal;   // why, and its draws
   uint32_t draws = 0;
   bool folds = false;
-  // The words that its tiles are taken to need, and the most that they can. The two differ by the tiles that hold gradients
-  // alone, which are taken to be smooth; what they really need the pack pass counts (LayerStore::room).
+  // The words that its tiles are taken to need, and the most that they can: with an edge LAYER_EDGE_WORDS and LAYER_MOST_WORDS,
+  // of gradients alone LAYER_EIGHTH_WORDS and LAYER_PAIRS_WORDS (more only where a gradient has a hard step). What they
+  // really need the pack pass counts (LayerStore::room).
   uint32_t words = 0, most_words = 0;
   std::vector<graph::Count> counts;
 };
