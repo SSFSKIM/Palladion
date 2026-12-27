@@ -269,34 +269,20 @@ def _store(f=None):
     return _stores[home]
 
 
-def kept_by(folder: str, by: tuple, make, *files):
-    """What `make()` gives, kept between runs of a project under all that it comes from: `by`, whose text tells it apart and whose arrays are told by
-    their bytes, and the text of `files`, the modules that make it. For what the SDK itself works out and an author never sees."""
+def kept_by(kind: str, by: tuple, make, *files):
+    """`by_content` of numbers and arrays: `by`, all that `make()` works from, whose text tells it apart and whose arrays are told by their bytes, and the
+    text of `files`, the modules that make it."""
     import hashlib
-    import pickle
 
-    store = _store(make)
-    if store is None:
-        return make()
-    name = hashlib.sha256()
+    import numpy as np
+    import scipy
+
+    name = hashlib.sha256(f"{np.__version__} {scipy.__version__} ".encode())
     for f in files:
         name.update(Path(f).read_bytes())
     for v in by:
-        name.update(f"{v.dtype} {v.shape} ".encode() + v.tobytes() if hasattr(v, "tobytes") else repr(v).encode() + b"|")
-    path = store.root / folder / f"{name.hexdigest()[:40]}.pickle"
-    try:
-        return pickle.loads(path.read_bytes())
-    except (OSError, pickle.UnpicklingError, EOFError):
-        pass
-    got = make()
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        beside = path.with_suffix(f".{os.getpid()}")
-        beside.write_bytes(pickle.dumps(got, protocol=5))
-        beside.replace(path)
-    except OSError:  # a disk that is full keeps nothing
-        pass
-    return got
+        name.update(f"{v.dtype} {v.shape} ".encode() + v.tobytes() if isinstance(v, np.ndarray) else repr(v).encode() + b"|")
+    return by_content(kind, name.hexdigest()[:40], make)
 
 
 # ------------------------------------------------------------------ what a function says and reaches for

@@ -348,3 +348,44 @@ def test_a_joint_between_what_is_not_loose_is_refused():
         a.node.loose = None
     with pytest.raises(DiagnosticError, match="to what"):
         P.Tether(a)
+
+
+def test_a_joint_is_of_two_and_none_of_many():
+    a, copies, rope = P.Cube(.1), heap()[2], P.Rope((0, 0, 2), (0, 0, 1))
+    for make, says in ((lambda: P.Hinge(a, a, at=(0, 0, 0)), "not to itself"), (lambda: P.Tether(a, a), "not to itself"), (lambda: P.Hinge(copies, rope, at=(0, 0, 1)), "of copies none"),
+                       (lambda: P.Tether(a, copies), "of copies none")):
+        with pytest.raises(DiagnosticError, match=says):
+            make()
+    b, floor = P.Cube(.1).shift((1, 0, 0)), P.Box(4, 4, .1)
+    with pytest.raises(DiagnosticError, match="none of what they touch"):
+        P.Loose(a, b, rope, joints=P.Hinge(a, floor, at=(0, 0, 0)))
+    P.Loose(a, b, rope)  # nothing of them was made loose by that
+
+
+def test_joints_are_said_before_the_first_play():
+    def scene(lies_in=None):
+        door, frame = P.Box(.8, .04, 2), P.Box(.1, .1, 2).shift((-.45, 0, 0))
+        scene = P.Scene()
+        play = door if lies_in is None else lies_in(door)
+        scene.play(play.animate.shift((0, 0, 1)))
+        return door, frame, scene
+    door, frame, film = scene()
+    for make in (lambda: P.Loose(door, touches=frame, joints=P.Hinge(door, frame, at=(-.4, 0, 0))), lambda: P.Loose(P.Rope((0, 0, 3), (0, 0, 2), ties=(True, door)), door)):
+        with pytest.raises(DiagnosticError, match="before the first play"):
+            make()
+    door, frame, film = scene(P.Group)
+    with pytest.raises(DiagnosticError, match="before the first play"):
+        P.Loose(door, touches=frame, joints=P.Hinge(door, frame, at=(-.4, 0, 0)))
+    lamp = P.Sphere(radius=.1)  # what the film has nothing of
+    P.Loose(lamp, joints=P.Tether(lamp, to=(0, 0, 3)))
+
+
+def test_a_joint_lies_right_on_what_is_skewed():
+    from palladion.three_d.joints import _in_scene, _own
+    a = P.Box(.8, .4, 2).rotate(.4).shift((1, 0, 0))
+    a.node.skew = (.3, 0, .1)
+    at = np.array([[.2, .3, .4], [1, 2, 3.]])
+    there = _own(a.node, at)
+    from palladion.core.properties import linear_part
+    L = np.array(linear_part(a.node.base("rotation"), a.node.base("angle"), (.3, 0, .1), a.node.base("scale")))
+    assert np.allclose(there @ L.T + np.array(a.node.base("translation"), float), at) and np.allclose(_in_scene(a.node, there), at)

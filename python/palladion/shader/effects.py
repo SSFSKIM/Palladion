@@ -343,7 +343,7 @@ class ShaderMaterial(_Shader):
             raise ValueError(f"{cls}(lamps=...): up to four lamps, each once")
         super().__init__(file, type_name, values, fields, key=key, material=True, lamps=lamps)
         # Whether it reads the surface's own `color=` (MaterialPoint.base), which then stays the surface's to say.
-        self.__dict__.setdefault("_own", _reads_base([text for _, text in self.node.source], type_name))
+        self.__dict__.setdefault("_own", reads_of_its_point(self, "base"))
 
     @property
     def _bounces(self) -> list[tuple]:
@@ -352,9 +352,10 @@ class ShaderMaterial(_Shader):
         return [c for c in given if not any(isinstance(v, Expr) for v in c)]
 
 
-def _reads_base(texts, type_name: str) -> bool:
-    """Whether the material `type_name` of these Slang files reads its point's `base`, by itself or by a function that they hold."""
-    for text in texts:
+def reads_of_its_point(material, name: str) -> bool:
+    """Whether a material reads `name`, a pattern, of its point (`MaterialPoint`), by itself or by a function that its files hold."""
+    type_name = material.node.type_of
+    for _, text in material.node.source:
         text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
         for other in reversed(list(re.finditer(r"\bstruct\s+(\w+)\s*:\s*(?:ISurfaceMaterial|IPaintedSurface)\b[^{]*", text))):
             if other[1] != type_name:
@@ -366,7 +367,7 @@ def _reads_base(texts, type_name: str) -> bool:
                         break
                 text = text[:other.start()] + text[end:]
         points = set(re.findall(r"\bMaterialPoint\s+(\w+)", text))
-        if points and re.search(rf"\b(?:{'|'.join(points)})\s*\.\s*base\b", text):
+        if points and re.search(rf"\b(?:{'|'.join(points)})\s*\.\s*(?:{name})\b", text):
             return True
     return False
 
