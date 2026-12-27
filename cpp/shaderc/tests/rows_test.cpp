@@ -26,7 +26,7 @@ std::string maker(const std::string& body, const std::string& fields = "Points s
          ";\n    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {\n" + body + "\n    }\n};\n";
 }
 /// The ordinary body: every row put, its place from `place`.
-std::string each(const std::string& place, const std::string& more = "") {
+std::string each(const std::string& place, const std::string& more = "row.there = 1u;") {
   return "for (int i = 0; i < run; ++i) { Row row = {}; const int n = int(at.run * run) + i; row.place = " + place + "; " + more + " rows.put(i, row); }";
 }
 
@@ -35,7 +35,7 @@ std::string said(const std::vector<std::unique_ptr<wire::MessageT>>& all) {
   for (const auto& m : all) s += (m->error ? "" : "advice ") + m->file + ":" + std::to_string(m->line) + ": " + m->text + "\n";
   return s;
 }
-std::unique_ptr<wire::ResponseT> asked(const std::string& text, bool metal = false, const std::string& type = "R") {
+std::unique_ptr<wire::ReplyT> asked(const std::string& text, bool metal = false, const std::string& type = "R") {
   wire::RequestT q;
   q.compile = std::make_unique<wire::CompileT>();
   q.compile->files.push_back(std::make_unique<wire::FileT>());
@@ -62,7 +62,7 @@ std::string tried(const std::string& text, const Try& with = {}) {
   const wire::CompiledT& c = *r->compiled;
   wire::RequestT q;
   q.check = std::make_unique<wire::CheckT>();
-  q.check->examined = c.examined, q.check->point = c.point, q.check->run = c.run, q.check->says_there = c.says_there;
+  q.check->examined = c.examined, q.check->point = c.point, q.check->run = c.run;
   q.check->type_file = "look.slang", q.check->type_line = 2, q.check->seed = 7;
   auto& stand = *q.check->stands.emplace_back(std::make_unique<wire::CheckStandT>());
   stand.calls = with.calls;
@@ -81,7 +81,7 @@ std::string tried(const std::string& text, const Try& with = {}) {
   EXPECT_EQ(a->ended, wire::Ended::Well);
   return a->checked ? said(a->checked->messages) : "no answer";
 }
-void has(const std::string& all, const std::string& what, const std::string& text = "") { EXPECT_NE(all.find(what), all.npos) << all << text; }
+void has(const std::string& all, const std::string& what, const std::string& text = "") { EXPECT_NE(all.find(what), all.npos) << "wanted: " << what << "\nsaid: " << all << text; }
 
 const std::string kCrease = R"(import palladion.shader;
 struct Crease : IDataRow {
@@ -111,7 +111,6 @@ TEST(ShadercRows, AMakerCompilesForBothTargetsAndTellsWhatItGives) {
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 8);
   EXPECT_EQ(c.run, 32u);
-  EXPECT_TRUE(c.says_there);
   EXPECT_GT(c.operations, 32u * 20);
   const auto told = [](const auto& fields) {
     std::string s;
@@ -129,7 +128,6 @@ TEST(ShadercRows, AMakerCompilesForBothTargetsAndTellsWhatItGives) {
 }
 
 TEST(ShadercRows, WhatMayBeWritten) {
-  EXPECT_EQ(compiled(maker(each("p.skin.at(n).place", "row.there = 1u;"))), "");
   EXPECT_EQ(compiled(maker(each("p.skin.at(n).place"))), "");
   // One row to a call, and nothing read at all.
   EXPECT_EQ(compiled(maker("Row row = { float(at.run) }; rows.put(row);", "", "float x;", "1")), "");
@@ -186,23 +184,13 @@ TEST(ShadercRows, WhatIsWrongIsToldAtTheLine) {
   has(compiled(maker("rows.first = 3u;")), "look.slang:7: ");
   // A loop without a limit, and a call that a card would hang on.
   has(compiled(maker("float t = p.x; while (t < 1.0) t *= p.x; rows.put(0, {});")), "look.slang:7: ");
-  has(compiled(maker("float t = p.x; for (int i = 0; i < 3000000; ++i) t = sin(t) * p.x; for (int i = 0; i < 4; ++i) rows.put(i, { float3(t), 1u });")), "operations in one call, with each loop at its limit, and one thread");
-  const std::string dear = compiled(maker("float t = p.x; for (int i = 0; i < 300000; ++i) t = sin(t) * p.x; for (int i = 0; i < 4; ++i) rows.put(i, { float3(t), 1u });"));
-  EXPECT_TRUE(dear.starts_with("advice look.slang:7: ")) << dear;
-}
-
-TEST(ShadercRows, ATypeSaysWhichRowsThereAreOrNothingOfIt) {
-  const auto says = [](const std::string& more, const std::string& row = "float3 place; uint there;") { return asked(maker(each("p.skin.at(n).place", more), "Points skin; float x;", row))->compiled->says_there; };
-  EXPECT_FALSE(says(""));
-  EXPECT_FALSE(says("", "float3 place;"));
-  EXPECT_FALSE(says("row.there = 0u;"));  // as a row begun with {} has it
-  EXPECT_TRUE(says("row.there = 1u;"));
-  EXPECT_TRUE(says("row.there = n % 3 == 0 ? 0u : 1u;"));
-  EXPECT_TRUE(says("if (p.x > 0.5) row.there = 1u;"));
+  const auto long_walk = [](const std::string& steps) { return maker("float4x4 t = p.m; for (int i = 0; i < " + steps + "; ++i) t = mul(t, p.m); for (int i = 0; i < 4; ++i) rows.put(i, { t[1].xyz, 1u });", "float4x4 m;"); };
+  has(compiled(long_walk("1000000")), "operations in one call, with each loop at its limit, and one thread");
+  const std::string dear = compiled(long_walk("200000"));
+  EXPECT_TRUE(dear.starts_with("advice look.slang:7: ")) << "said: " << dear;
 }
 
 TEST(ShadercRows, AMakerIsTriedBeforeAGpuSeesIt) {
-  EXPECT_EQ(tried(maker(each("p.skin.at(n).place", "row.there = 1u;"))), "");
   EXPECT_EQ(tried(maker(each("p.skin.at(n).place"))), "");
   // No finite number; a value on no path set.
   has(tried(maker(each("p.skin.at(n).place / (p.x - 1.0)"))), "look.slang:7: gives what is no finite number, from ");
@@ -222,16 +210,20 @@ TEST(ShadercRows, AMakerIsTriedBeforeAGpuSeesIt) {
 
 TEST(ShadercRows, ARowLeftOutIsADesignOrAMistake) {
   const auto rows = [](const std::string& when, const std::string& row) {
-    return maker("for (int i = 0; i < run; ++i) { if (" + when + ") continue; Row row = {}; row.place = p.skin.at(i).place; rows.put(i, row); }", "Points skin; float x;", row);
+    return maker("for (int i = 0; i < run; ++i) { if (" + when + ") continue; Row row; row.place = p.skin.at(i).place; " + (row.find("there") == row.npos ? "" : "row.there = 1u; ") + "rows.put(i, row); }", "Points skin; float x;", row);
   };
   has(tried(rows("i == 2", "float3 place;")), "look.slang:2: leaves out 1 of the 4 rows of a call, the first of them 2, and its Row does not say which are there: give it a `uint there;`");
   EXPECT_EQ(tried(rows("i == 2", "float3 place; uint there;")), "");
   EXPECT_EQ(tried(rows("true", "float3 place; uint there;")), "");
+  EXPECT_EQ(tried(rows("i == 9", "float3 place;")), "");
   // A row that is said not to be there needs nothing else; one that is there needs all.
-  const auto put = [](const std::string& there) { return maker("for (int i = 0; i < run; ++i) { Row row; row.there = " + there + "; if (i != 2) row.place = p.skin.at(i).place; rows.put(i, row); }"); };
-  EXPECT_EQ(tried(put("i == 2 ? 0u : 1u")), "");
-  has(tried(put("1u")), "look.slang:7: ");
+  const auto put = [](const std::string& there) { return maker("for (int i = 0; i < run; ++i) { Row row; row.there = " + there + "; if (i != 0) row.place = p.skin.at(i).place; rows.put(i, row); }"); };
+  EXPECT_EQ(tried(put("i == 0 ? 0u : 1u")), "");
+  has(tried(put("1u")), "look.slang:7: ", put("1u"));
+  // One that is put and says nothing of `there` has left a field unset, as of any other.
+  has(tried(maker("for (int i = 0; i < run; ++i) { Row row; row.place = p.skin.at(i).place; rows.put(i, row); }")), "look.slang:7: ");
   // What takes itself out altogether.
+  has(tried(maker(each("p.skin.at(n).place", "row.there = 0u;"))), "puts rows and says of none of them that it is there");
   has(tried(maker(each("p.skin.at(n).place", "row.there = p.x > 5.0 ? 1u : 0u;"))), "puts rows and says of none of them that it is there");
 }
 

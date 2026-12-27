@@ -647,7 +647,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     q->lamps = code.lamps;
     q->examined_place = code.examined_place;
     q->frame_height = frame_height;
-    q->run = code.run, q->says_there = code.says_there;
+    q->run = code.run;
     for (const auto& f : code.outputs) q->outputs.push_back(std::make_unique<W::FieldT>(*f));
     if (c.point == S::ShaderPoint::AlongRay) q->box = box_of(c.shader);
     std::tie(q->width, q->height) = texel ? std::pair(c.width, c.height) : tried(code.passes.empty() ? 360 : 36);

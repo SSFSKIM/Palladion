@@ -95,10 +95,6 @@ std::vector<Fault> scan(const Module& module, const Given& given);
 /// Which leaves of its pushed block a module reads to any purpose, by any way it may take; of one that scan() found nothing in.
 std::vector<bool> pushed_leaves_read(const Module& module, const Given& given);
 
-/// Whether an output that a call writes at the second coordinate `at` is ever anything but 0 or a value never set, for all that the code
-/// says: an author who begins a row with `{}` says nothing of it.
-bool says(const Module& module, const Given& given, std::uint32_t at);
-
 /// Whether an author's own lines draw by where a surface's point lies (MaterialPoint's own, position, uv, uv2, color and value, and a
 /// Matter's place): only by that does a line come out that is thinner than a pixel. No where they do no more than hand it, moved and scaled,
 /// to the kit's noise or to a picture that is read as wide as the pixel, which fade by themselves. Of a module that no step has shortened.

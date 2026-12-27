@@ -242,7 +242,6 @@ class RowsCheck {
       const std::size_t output = k % q_.outputs.size();
       const wire::FieldT& f = *q_.outputs[output];
       const wire::CheckBoundsT* bounds = output < stand.q.bounds.size() ? stand.q.bounds[output].get() : nullptr;
-      if (std::int32_t(output) == there_ && !q_.says_there) continue;
       if (std::int32_t(output) == there_ && last[k]->bits[0]) ++shown_;
       bool held = false;
       for (std::uint32_t c = 0; c < f.size; ++c) {
@@ -266,7 +265,7 @@ class RowsCheck {
   void whole() {
     if (out_->messages.size() >= 8) return;
     if (!ended_ && out_->messages.empty()) return tell(*out_, q_, {{}, "takes so many steps in one call that it was not tried to its end"}, "", false);
-    if (q_.says_there && there_ >= 0 && put_ && !shown_) tell(*out_, q_, {{}, "puts rows and says of none of them that it is there: `there` is 0 in all that were tried; leave it alone, and the engine sets it to 1 where a row is put"}, "", false);
+    if (there_ >= 0 && put_ && !shown_) tell(*out_, q_, {{}, "puts rows and says of none of them that it is there: `there` is 0 in all that were tried, and 1 in a row that is seen"}, "", false);
     for (std::size_t o = 0; o < held_.size(); ++o) {
       const Held& h = held_[o];
       if (!h.rows) continue;

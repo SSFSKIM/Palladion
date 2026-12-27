@@ -1181,8 +1181,8 @@ public interface IMatter {
 //  - `Row` has float, int and uint alone, each 1 to 4 wide. What each means and what it lies between is said in the script, and a
 //    value past that is held to it.
 //  - A row that is not put is not there. A type that may leave one out has a `uint there` among its Row: it is 0 where no row was
-//    put. Where one is put it is what the type gave it, and a row put with 0 is not there either, whatever else it holds or lacks;
-//    in a type that never says it, it is 1. A row keeps its number when others go, so what is one stroke over time stays one.
+//    put. A row that is put gives it, as it does every other field: 1 where it is there; with 0 it is not there either, whatever
+//    else it holds or lacks. A row keeps its number when others go, so what is one stroke over time stays one.
 //  - Whole numbers are exact to 2^24.
 //  - One call is one thread of the GPU: it may take long, a walk of hundreds of steps, but a large array of its own makes all of
 //    them slow. Put each row as soon as it is known.

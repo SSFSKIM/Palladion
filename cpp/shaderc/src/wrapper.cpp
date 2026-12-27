@@ -524,12 +524,8 @@ std::string examined_rows(const Kernel& k, const std::vector<std::unique_ptr<wir
   for (const std::size_t o : order) {
     const wire::FieldT& f = *(*k.outputs)[o];
     const bool real = f.type == kFloat;
-    if (is_there(o) && !k.asks_there) {
-      s += "    pldPush.wholes[uint2(first + uint(i), " + std::to_string(o) + "u)] = uint4(" + (k.says_there ? "r.there" : "1u") + ", 0u, 0u, 0u);\n";
-      if (k.says_there) s += "    if (r.there == 0u) return;\n";  // what else it holds nobody sees
-      continue;
-    }
     s += std::string("    pldPush.") + (real ? "output" : "wholes") + "[uint2(first + uint(i), " + std::to_string(o) + "u)] = " + (real ? "float4(" + output_name(f) + zeros(4u - f.size, "0.0") : "uint4(asuint(" + output_name(f) + ")" + zeros(4u - f.size, "0u")) + ");\n";
+    if (is_there(o)) s += "    if (r.there == 0u) return;\n";  // what else it holds nobody sees
   }
   return s + "  }\n};\n"
              "[shader(\"compute\")] [numthreads(1, 1, 1)]\n"
@@ -558,12 +554,11 @@ std::string shipped_rows(const Kernel& k, const std::vector<std::unique_ptr<wire
   std::string clear;
   for (std::size_t o = 0; o < k.outputs->size(); ++o) clear += "    clearOutput(pldPush.columns + " + std::to_string(o) + ", pldAt, pldMany, " + std::to_string((*k.outputs)[o]->size) + "u);\n";
   s.insert(s.find("export public"), "void pldClear(uint pldAt, uint pldMany) {\n" + clear + "}\n");
-  if (k.says_there) s += "    if (r.there == 0u) {\n        pldClear(first + uint(i), 1u);\n        return;\n    }\n";
+  if (std::ranges::count(*k.outputs, kThere, &wire::FieldT::name)) s += "    if (r.there == 0u) {\n        pldClear(first + uint(i), 1u);\n        return;\n    }\n";
   for (std::size_t o = 0; o < k.outputs->size(); ++o) {
     const wire::FieldT& f = *(*k.outputs)[o];
     const std::string n = std::to_string(f.size), at = std::to_string(o);
-    const bool ours = f.name == kThere && !k.says_there;
-    s += "    writeOutput<" + n + ">(pldPush.columns + " + at + ", first + uint(i), " + (ours ? "float1(1.0)" : "vector<float, " + n + ">(" + output_name(f) + ")") + ");\n";
+    s += "    writeOutput<" + n + ">(pldPush.columns + " + at + ", first + uint(i), " + "vector<float, " + n + ">(" + output_name(f) + ")" + ");\n";
   }
   return s + "  }\n};\n"
              "[shader(\"compute\")] [numthreads(" + std::to_string(kRowsGroup) + ", 1, 1)]\n"

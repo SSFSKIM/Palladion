@@ -8,6 +8,7 @@
 
 #include "palladion/eval/shaders.h"
 #include "scene_build.h"
+#include "shape_build.h"
 #include "table_build.h"
 
 namespace palladion::eval::test {
@@ -233,7 +234,20 @@ TEST(PackageShader, WhatDrawsInSpaceIsADensitysAlone) {
 std::string rows_say(const std::function<void(Rows&, std::uint32_t shader)>& change, const std::function<void(S::BakedShaderT&)>& build = [](S::BakedShaderT&) {}) {
   Rows s;
   s.camera();
-  const std::uint32_t mesh = s.mesh(0), shader = s.shader(At::DataRow, "Ink", "ink"), table = s.table(6);
+  S::SampledMeshT sheet;
+  sheet.mesh = std::make_unique<S::ResourceRef>(s.ref(shape_mesh())), sheet.sample_step = kFlicksPerSecond;
+  const auto id = blob_id(0);
+  auto blob = std::make_unique<S::BlobT>();
+  blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(id)), blob->size = 4096, blob->role = "shape";
+  s.pkg->blobs.push_back(std::move(blob));
+  sheet.samples.push_back(std::make_unique<S::ShapeSampleT>());
+  sheet.samples[0]->low = std::make_unique<S::Vec3>(0, 0, 0), sheet.samples[0]->high = std::make_unique<S::Vec3>(1, 1, 1);
+  S::SurfaceT surface;
+  surface.source.Set(std::move(sheet));
+  S::NodeKindUnion kind;
+  kind.Set(std::move(surface));
+  const std::uint32_t mesh = s.add(std::move(kind), 0, "Mesh"), shader = s.shader(At::DataRow, "Ink", "ink"), table = s.table(6);
+  s.base(mesh, P::SampleTime, constant({0}));
   s.shader_value(shader, "lift", {0.5});
   auto points = std::make_unique<S::ShaderPointsT>();
   points->field = "skin", points->surface = mesh;
