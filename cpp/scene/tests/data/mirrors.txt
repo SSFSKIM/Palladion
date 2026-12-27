@@ -161,7 +161,11 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # for what the forms in it cover and not for their lights, and has its own Content step for that; a caster waits for each blur of its
 # picture, for its own size, and for the marks of the sheet it stands in. All of them are waits of a Gradient or a Content step, which
 # PictureWaits carries to varies.cpp and still.cpp as it does the rest.
-read_graph	cb23e04dee0a7b30d096addf981bbab8
+# C2 read (WideLight): a room's Content takes the inputs of its drawings without wide light. varies.cpp and
+# still.cpp follow those PictureWaits, presence.cpp also keeps the paints needed when writing those pictures.
+# WideSelection also includes the possible host chains of an ordered giver and their masks. Their waits use the
+# same PictureWaits in varies.cpp and still.cpp, including after the join with schema 86.
+read_graph	ec3a33ba824b4f41c65d0076afb22c96
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -195,7 +199,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # the memo's value holds as it does the tight one; which of the two is known at the opening.
 # PC read (schema 76): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
 # through no memo, and what a frame says of it is writer.cpp's bent_at.
-run_geometry	b977e477d1e296e8c0906e487181cf92
 # C12-densities (schema 77): and so does a Cloud's; a Cloud draws nothing in 2D either.
+# C2 read: WideLight's expression is a Form's marks for these purposes; no geometry memo for a definition.
+run_geometry	65a52425fc8036d9b14316eba75ce8ba
 run_step's geometry case	c2904eb7028a9f95b6de50bbd0c26253
 warp	4f932bc16783ca59422dd96c69fcdee8

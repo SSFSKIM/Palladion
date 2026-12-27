@@ -585,6 +585,57 @@ class PaintScenes {
       db.overlay_step({d});
       out.push_back({"forms ground " + std::to_string(i), db.finish(), 200, 120});
     }
+    // A red panel on a round form and a plane, under a blue sky. The two readers
+    // must agree not just on the field, but on how it meets strokes and direct light.
+    for (bool plane : {false, true}) {
+      scene::Draw2 d;
+      d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-3, -2}, {3, -2}, {3, 2}, {-3, 2}}));
+      d.transform = {1, 0, 0, 1, 0, 0};
+      d.color = {.9f, .2f, .1f, 1}, d.opacity = 1, d.entity = 1;
+      auto room = std::make_shared<scene::WideRoom>();
+      room->skies.push_back({{0, 1, 0, .03, .05, .25}});
+      auto& panel = room->sheets.emplace_back();
+      panel.kind = scene::WideSheet::Kind::Picture;
+      panel.picture = scene::make_picture_content({d}, {}, {}, true);
+      panel.sheet = {0,0,1,-3, 1,0,0,-2, 0,1,0,0, 0,0,0,1, 1,0,0,0};
+      scene::FormUse f;
+      scene::FormPiece part;
+      part.shape = plane ? scene::FormPiece::Shape::Plane : scene::FormPiece::Shape::Capsule;
+      part.from = plane ? std::array{0.,0.,1.,0.} : std::array{0.,0.,0.,2.};
+      if (!plane) part.to = part.from;
+      f.form = scene::make_form(0,{part});
+      f.surface = std::make_shared<const scene::FormSurface>(scene::FormSurface{scene::PaintKind::Solid,{.8f,.67f,.81f,1}});
+      f.shade = {.1,.08,.02};
+      if (plane) {
+        // A far lamp can prepare its border, not the varying light below it.
+        // A lamp tinted by the underpaint needs the factor as well.
+        scene::FormLight light;
+        light.far = true, light.lamp = {0.,.8,.6}, light.at = .55, light.softness = .2;
+        light.stops = scene::make_stop_list({{0,{1,.4f,.1f,.35f}},{1,{.1f,.3f,.7f,.25f}}},schema::Interpolation::Encoded,false);
+        f.lights.push_back(light);
+        light.on_base = true, light.factor = {.2,.4,.7};
+        f.lights.push_back(light);
+      }
+      f.wide = std::make_shared<const scene::WideUse>(scene::WideUse{room,{1,0,0,1,0,0},{0,0,0,1}});
+      d.paint = scene::PaintKind::Form, d.color = {0,0,0,1}, d.form = scene::make_form_use(std::move(f));
+      scene::DescriptionBuilder db;
+      scene::View view;
+      view.frame_size = {6,4};
+      db.view(view);
+      db.overlay_step({d});
+      out.push_back({plane ? "forms wide plane" : "forms wide figure", db.finish(), 162, 108});
+      if (!plane) {
+        auto brushed = *d.form;
+        brushed.strokes = scene_image(2);
+        brushed.strokes_place = {1.7,0,.2,-1.5,-3,2};
+        brushed.stroke_reach = .4, brushed.stroke_share = .7;
+        d.form = scene::make_form_use(std::move(brushed));
+        scene::DescriptionBuilder mixed;
+        mixed.view(view);
+        mixed.overlay_step({d});
+        out.push_back({"forms wide brush", mixed.finish(), 162, 108});
+      }
+    }
     // Alone over the whole frame, and nothing but a blend above an empty rest.
     for (const auto kind : {scene::PaintKind::Linear, scene::PaintKind::Radial}) {
       scene::Draw2 d;

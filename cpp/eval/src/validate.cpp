@@ -26,6 +26,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/paint_order.h"
+#include "palladion/eval/wide_selection.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
@@ -511,7 +512,8 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::FieldWeight: return kind != schema::NodeKind::FieldSet;
     case schema::PropertyId::FormMelt: return kind != schema::NodeKind::Form;
     case schema::PropertyId::LampReach: return kind != schema::NodeKind::FormLamp;
-    case schema::PropertyId::LightGain: return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight;
+    case schema::PropertyId::LightGain:
+      return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight && !(n.kind_as_FormPaint() && n.kind_as_FormPaint()->wide() != 0xFFFFFFFFu);
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness:
     case schema::PropertyId::LightShadowed: return kind != schema::NodeKind::FormLight;
@@ -642,7 +644,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
              id == P::FormMelt    ? " is a Form's"
              : id == P::LampReach ? " is a FormLamp's"
-             : id == P::LightGain ? " is a FormLamp's or a FormLight's"
+             : id == P::LightGain ? " is a FormLamp's or a FormLight's or a FormPaint's with wide light"
              : id == P::Shade     ? " is a FormPaint's"
                                   : " is a FormLight's",
              "");
@@ -987,7 +989,60 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           bad(piece + "whose picture has no area, or a number that is not finite");
       }
     }
+    if (const schema::WideLight* w = n.kind_as_WideLight()) {
+      const auto unsupported = [&](const char* what) { refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " " + what + " is not drawn yet"); };
+      const auto count_of = [](const auto* v) { return v ? v->size() : 0u; };
+      const auto values = w->values() ? count_of(w->values()->outputs()) : 0;
+      if (!(w->closed() >= 0 && w->closed() <= 1)) bad("has closed outside 0 to 1");
+      if (!count_of(w->gives())) bad("has no givers");
+      if (w->factor() >= values) bad("has a factor missing from its values");
+      const auto drawing = [&](const auto* list) {
+        if (!count_of(list)) bad("has a drawing with no nodes");
+        if (!list) return;
+        for (auto at : *list)
+          if (at >= count || !shows_in_2d(kind(at)) || nodes->Get(at)->part() == schema::Part::Clip)
+            bad("names " + named(at) + ", which draws nothing in 2D or is a clip");
+        const WideSelection selected(*comp, *list);
+        for (std::uint32_t m = 0; m < count; ++m) {
+          if (selected.of[m] < WideSelection::mask) continue;
+          const auto* path = nodes->Get(m)->kind_as_Path2D();
+          if (path && path->source_type() == schema::PathSource::LatticeLines)
+            refuse(ir::code("PAINT_UNSUPPORTED"), m, name(i) + " holds LatticeLines, " + name(m) + ", drawn for the frame's view");
+          if (path && !shaders_worn(*comp, m).empty())
+            refuse(ir::code("PAINT_UNSUPPORTED"), m, name(m) + " is painted by a shader, not drawn in a WideLight picture yet");
+        }
+      };
+      const auto sheet = [&](std::uint32_t at) {
+        const auto* p = plane(at);
+        if (!p) bad("stands in " + named(at) + ", which is no Plane");
+        else if (const auto marks = form_values(*nodes->Get(at)->kind_as_Form()) / 4; p->to() > marks || marks - p->to() < 4)
+          bad("stands in " + named(at) + ", which needs four marks starting at `to`");
+      };
+      if (w->gives()) for (const auto* g : *w->gives()) {
+        if (g->on_layer() != kNone) unsupported("WideGiver.on_layer");
+        if (const auto* sky = g->kind_as_WideSky()) {
+          if (sky->light() != kNone) unsupported("WideSky.light");
+          if (g->stands() != kNone) bad("has a sky standing in a sheet");
+          if (!count_of(sky->ways())) bad("has a sky without a way");
+          else for (auto first : *sky->ways())
+            if (first > values || values - first < 6) bad("has a sky way without six values");
+        } else if (const auto* p = g->kind_as_WidePicture()) {
+          sheet(g->stands()), drawing(p->nodes());
+          if (p->strength() >= values) bad("has a strength missing from its values");
+        } else if (const auto* s = g->kind_as_WideSurface()) {
+          sheet(g->stands()), drawing(s->nodes());
+          if (count_of(s->nodes()) != count_of(s->gives())) bad("needs one gives value per node");
+          if (s->gives()) for (auto value : *s->gives())
+            if (value >= values) bad("has a gives index missing from its values");
+        } else bad("has a giver without a kind");
+      }
+      if (w->stoppers()) for (const auto* s : *w->stoppers()) {
+        if (s->on_layer() != kNone) unsupported("WideStopper.on_layer");
+        sheet(s->stands()), drawing(s->nodes());
+      }
+    }
     if (const schema::FormPaint* p = n.kind_as_FormPaint()) {
+      if (p->wide() != kNone && (p->wide() >= count || kind(p->wide()) != K::WideLight)) bad("names " + named(p->wide()) + ", which is no WideLight");
       if (p->form() >= count || kind(p->form()) != K::Form) bad("lights " + named(p->form()) + ", which is no Form");
       if (p->stands() != kNone) {
         if (!plane(p->stands())) bad("stands in " + named(p->stands()) + ", which is no Plane");
@@ -2927,6 +2982,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::Form:
       case schema::NodeKind::FormLamp:
       case schema::NodeKind::FormPaint:
+      case schema::NodeKind::WideLight:
       case schema::NodeKind::FormLight:
       case schema::NodeKind::RestMesh:
       case schema::NodeKind::Edge:

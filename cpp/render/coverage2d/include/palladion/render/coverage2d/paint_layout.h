@@ -53,7 +53,7 @@
 #define EVEN_BUT (PLACE_OUTSIDE | PLACE_BELOW | PLACE_ABOVE | PAINT_BENT | PAINT_EDGE | PAINT_PLACED)
 #define EVEN_REACH 22.0f
 #define EVEN_CELLS 48u
-// A single opaque form over a whole tile, without another paint under its lights. A soft edge or a group
+// A single opaque form over a whole tile, with at most a solid under its lights. A soft edge or a group
 // that took it over drops PAINT_OPAQUE. The two specializations are exclusive; zero takes the general path.
 #define FORM_SIMPLE 0x10000u  // no strokes or net
 #define FORM_BRUSH 0x20000u   // no shadow casters
@@ -280,6 +280,7 @@
 #define FORM_FLATS 56     // the flat things that shade it, a whole four of words: first those that take every lamp,
 #define FORM_FLAT_COUNT 57  // so many, then those that take one alone (LIGHT_OWN)
 #define FORM_PLANE 58     // whole: FORM_PIECES for a Plane, zero otherwise; PIECE_FROM its plane, PIECE_BY its eye
+#define FORM_WIDE 59      // 1 + word offset in places of the irradiance field, or 0
 #define PLANE_HORIZON 0.000001f
 // Two of torn strokes in a pixel are told apart: where the middles of what is there are so far from one another (three times what
 // they scatter, squared, in pixels), a stroke's middle so many pixels away at most, so that strokes are larger than a pixel, and

@@ -271,7 +271,7 @@ bool fits(const FitContext& c, uint64_t from, bool folds) {
     if (!front) return c.within("a step the frame does not have", 1, 0);
     const Upload& u = front->upload;
     if (!u) return c.within(u.refusal, 1, 0);
-    if (u.paints.places.size() > kMostPlaces) return c.within("pictures", u.paints.places.size(), kMostPlaces);
+    if (u.paints.place_count() > kMostPlaces) return c.within("pictures", u.paints.place_count(), kMostPlaces);
     if (u.folds != folds) return c.within(folds ? "a step of solid draws without groups" : "a step with groups or paints", 1, 0);
     return c.within(front_counts(u));
   } catch (const std::exception&) {
@@ -455,7 +455,7 @@ Sizes card_sizes(const SizeContext& c) {
     const auto all = card_places(of).back();
     s.slots.assign(all.begin(), all.begin() + layer_slot(LayerPixels, of.folds) + kLayerSlots);
     uint64_t places = 0;
-    for (const auto& one : of.all) places += one.upload->paints.places.size();
+    for (const auto& one : of.all) places += one.upload->paints.place_count();
     s.counts = several_counts(of);
     if (places > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in the parts";
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
@@ -507,7 +507,7 @@ bool fits_pictures(const FitContext& c, bool folds) {
       const Upload& u = data.front_picture(i, ctx).upload;
       if (!u) return c.within(u.refusal, 1, 0);
       if (u.folds != folds) return c.within("a picture with groups or paints among those without", 1, 0);
-      if (u.paints.places.size() > kMostPlaces) return c.within("pictures", u.paints.places.size(), kMostPlaces);
+      if (u.paints.place_count() > kMostPlaces) return c.within("pictures", u.paints.place_count(), kMostPlaces);
       if (c.hard_ceiling_ps) join_counts(together, front_counts(u));
     }
     return !c.hard_ceiling_ps || c.within(together);
@@ -526,7 +526,7 @@ Sizes sizes_pictures(const SizeContext& c) {
       const Upload& u = data.front_picture(i, ctx).upload;
       if (!u) s.error = "coverage2d: " + u.refusal;
       if (!s.error.empty()) return s;
-      places += u.paints.places.size();
+      places += u.paints.place_count();
       const auto own = front_counts(u);
       join_counts(s.counts, own);
     }

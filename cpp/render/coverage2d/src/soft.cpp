@@ -26,6 +26,7 @@
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/rest.h"
 #include "form.h"
+#include "wide.h"
 #include "path_input.h"
 
 namespace palladion::render::coverage2d {
@@ -263,15 +264,40 @@ std::optional<Box> draw_box(const scene::Draw2& d, const CpuResources& resources
 
 std::optional<Box> content_box(const scene::PictureContent& content, const CpuResources& resources) {
   std::optional<Box> all;
-  std::vector<uint8_t> shown(content.draws.size(), 1);
+  std::vector<float> shown(content.draws.size(), 1);
+  std::vector<std::pair<double,Box>> extents;
+  const auto include = [&](size_t i, Box b) {
+    if (!content.direct) join(all,b);
+    else extents.emplace_back(double(shown[i]) * content.draws[i].color[3] * content.draws[i].opacity,b);
+  };
   for (const auto& g : content.groups) {  // neither a clip nor a mask shows anything
+    if (content.direct && g.opacity != 1)
+      for (size_t i=g.first; i<g.last; ++i) shown[i] *= g.opacity;
     if (g.clipped) shown[g.first] = 0;
     if (g.mask != scene::MaskKind::None) std::fill(shown.begin() + g.mask_first, shown.begin() + g.last, uint8_t(0));
   }
   for (size_t i = 0; i < content.draws.size(); ++i) {
     const auto& d = content.draws[i];
     if (!shown[i] || !(d.color[3] * d.opacity > 0)) continue;
-    if (const auto b = draw_box(d, resources)) join(all, *b);
+    if (const auto b = draw_box(d, resources)) include(i, *b);
+  }
+  // A vanishing, distant part must not change a light's resolution or
+  // contact width in the last frame of a fade. Average the bounds of
+  // alpha cuts over the lowest code, relative to this picture's peak so
+  // fading a whole picture scales its light without shrinking the sheet.
+  if (!extents.empty()) {
+    std::ranges::sort(extents, [](const auto& a,const auto& b) { return a.first>b.first; });
+    std::optional<Box> support;
+    Box weighted{};
+    double previous=1;
+    for (size_t i=0; i<extents.size(); ++i) {
+      join(support,extents[i].second);
+      const double a=i+1==extents.size()?0:std::min(1.,255.*extents[i+1].first/extents[0].first);
+      const double next=a*a*(3-2*a);
+      for (size_t j=0;j<4;++j) weighted[j]+=(*support)[j]*(previous-next);
+      previous=next;
+    }
+    all=weighted;
   }
   if (all && !std::ranges::all_of(*all, [](double v) { return std::isfinite(v); })) throw std::invalid_argument("coverage2d: a blurred content without bounds");
   return all;
@@ -287,6 +313,7 @@ ir::Hash CellsJob::name() const {
   };
   add(along), add(across);
   if (points) add(points->along), add(points->across), e.u32(points->sharp);
+  if (keep_linear) e.u8(1);
   return e.done();
 }
 
@@ -371,6 +398,7 @@ struct SoftStore::Impl {
   std::shared_ptr<OutlineStore> outlines = std::make_shared<OutlineStore>();
   ImageStore images;
   NetStore nets;
+  std::shared_ptr<WideCache> wide;
   std::mutex boxes_mutex;
   std::unordered_map<ir::Hash, std::optional<Box>, NameHash> boxes;
   struct Alphas {
@@ -402,6 +430,11 @@ struct SoftStore::Impl {
 
 SoftStore::SoftStore(size_t bytes) : impl_(std::make_shared<Impl>()) { impl_->limit = bytes; }
 uint64_t SoftStore::made() const { return impl_->made; }
+WideCache& SoftStore::wide() {
+  std::lock_guard lock(impl_->mutex);
+  if (!impl_->wide) impl_->wide = make_wide_cache();
+  return *impl_->wide;
+}
 ImageStore& SoftStore::images() { return impl_->images; }
 NetStore& SoftStore::nets() { return impl_->nets; }
 size_t SoftStore::bytes() const {
@@ -609,7 +642,7 @@ std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResour
   const auto make = [&]() -> Cells {
     if (job.points) return points_of(job, resources, *this);
     Cells made = blurred(draw_cells(job, resources, *this), job.along, job.across);
-    return job.mean.linear ? encoded(std::move(made), job.kept) : std::move(made);
+    return job.mean.linear && !job.keep_linear ? encoded(std::move(made), job.kept) : std::move(made);
   };
   std::shared_ptr<Impl::Entry> entry;
   {
