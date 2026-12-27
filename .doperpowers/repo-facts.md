@@ -228,8 +228,17 @@ requirements and never relaxes a plan.
   Logs and artifacts go to `~/.local/share/palladion-gate/runs/<id>/`, never into the repository.
 - A run started from a clean worktree tests that commit: every other machine gets the commit's
   files (their `~/c1/<worktree>/.pld-sync-commit` names it), so edits made while it runs reach
-  none of them. Commit before a run you want recorded as one commit. A `--resume` at another
-  HEAD is refused. A run made inside such a checkout records the commit that file names.
+  none of them. Commit before a run you want recorded as one commit. A run made inside such a
+  checkout records the commit that file names.
+- `--resume --run-dir <dir>` runs what has not passed in that run, and goes on at a new HEAD that contains the
+  tested commit: a job's pass is taken over where the job reads nothing of what differs from the commit it
+  passed at. `ci/areas.toml` `[reads]` says who reads what; for a path that no line names every job runs, and a
+  build, a timed job and a job outside `premerge` always do. A job that was given artifacts stands with that run of
+  what made them. The run says at its start what runs again and for which paths; `summary.json`
+  gives each node taken over the commit and the run its pass is of (`taken_over`), and the posted status their number.
+  A new check script, or a test that reads a document, gets its line there (`tools/tests/test_reads.py` finds most).
+  `tools/gate mend [PATH...]` says beforehand what a mend costs: the jobs that run again for these paths, or for each
+  kind that the table names, with the minutes they took in the newest runs.
 - `--host` narrows what runs, and the gate says what it dropped. A job named with no entry on
   the chosen hosts is refused, naming the hosts it has. Entries asked for that run on none of
   them are named at the start, in the final line, and in `summary.json`'s `left_out`. A pass
@@ -377,8 +386,8 @@ requirements and never relaxes a plan.
   - A run's own processes are its own: a `palladiond` one of its nodes left (each node's
     daemons live in `/tmp/pld-run-<tag>`, `PALLADION_RUNTIME_DIR`) passes the checks, and when
     a machine's last node is done the gate ends them there (`ended the run's own processes`).
-    It ends there too the `palladiond` processes whose executable is in the run's checkout,
-    wherever they work and whatever their environment (a test fixture's daemon): in a checkout
+    It ends there too the `palladiond` processes whose executable is in the run's checkout, and
+    their `pld-shaderc`, wherever they work and whatever their environment (a test fixture's daemon): in a checkout
     `tools/on` made, every one; in a git worktree, only those not running when the run began
     (a person's daemon, shared by other clients, is left). It does both for a run stopped by a
     signal too; the run directory's `ended.json` (and `summary.json`'s `ended` and `kept`) names
@@ -387,8 +396,10 @@ requirements and never relaxes a plan.
     keeps the run id, so a killed attempt's leftovers are the resume's.
   - Before a node starts in a checkout where another run or command still has processes, the
     gate fails it, naming each pid, its command and the run that left it. It stops nothing
-    there. A leftover whose run has no live `tools/gate run` (with that id, on the machine that
-    started it) is safe to `kill <pid>`; otherwise wait for that run.
+    there, except where only daemons and compilers of that checkout's own build are left, and none is
+    at work: those it ends before the run's first sync, as the run before should have. A leftover whose run has no live
+    `tools/gate run` (with that id, on the machine that started it) is safe to `kill <pid>`; otherwise
+    wait for that run.
   - Before a run starts jobs on a machine, the gate checks its free disk against
     `min_free_gb`. A machine below it fails at once with `<machine> has N GB free, needs M`.
     Free space there before running again. In the same check, a machine without the
@@ -475,7 +486,8 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
      failure, a lost machine) is finished at the same commit with
      `--post --resume --run-dir <its directory>`, which reruns only what did not pass and builds
      again the tree it reads (seconds, when nothing else has been built there); give the
-     same `--machine`, and name the job and its reason in the landing message;
+     same `--machine`, and name the job and its reason in the landing message. The same command goes on
+     at a new head that mends what the run found, and runs again there what reads the mend;
    - wait for the hosted check `premerge (linux)`. It runs by itself on a branch named `c1/<nn>-landing`; on any other start
      it by hand, `gh workflow run gate --ref <branch>`, once the head is pushed. A skipped check is not a green one:
      `tools/land` refuses it.
