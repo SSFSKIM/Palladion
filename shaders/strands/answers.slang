@@ -16,14 +16,16 @@ struct Push {
     [MayBeNull] Aim* aims;               // [way in the batch * room + cell]
     [MayBeNull] Answer* answers;
     uint first;                          // cell of this dispatch
-    uint level;
-    uint batch, room;                    // the batch's first way; aims' stride
-    uint batch1, batch2;                 // and that of what the two coarser levels hold
+    uint which;                          // the level, the batch's first way and that of the next coarser level's batch, 8 bits each
+    uint room;                           // aims' stride
+    float fast, on;                      // see hasten
+    uint pad;
     DescriptorHandle<Texture2D<float4>> cells, held, held1, held2;  // of this level, and those of levels 1 and 2 when done
     DescriptorHandle<RWTexture2D<float4>> to;
     DescriptorHandle<SamplerState> smooth;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
+static uint sLevel = g.which & 255u, sBatch = g.which >> 8 & 255u, sCoarser = g.which >> 16 & 255u;
 
 // The light at a level: volumes of two for each way of a batch. LIGHT: what has come round, and what of the light itself arrives. WAYS: their mean, and the
 // mean square of their part along the strands.
@@ -47,7 +49,11 @@ Held heldAt(DescriptorHandle<Texture2D<float4>> t, float3 at, uint way, uint lev
 }
 
 // The ways that a cell asks: about a cone round `t`, by a normal over the sine to it, cut at -1 and 1. And what came from beyond kNearSteps cells, of those.
-static const uint kAsked = 32u, kNearSteps = 6u;
+static const uint kAsked = 32u;
+static const float2 kReach = float2(5.5, 13.5);            // from where on a way goes over the cells of level 1 and 2
+static const uint kNearSteps[2] = { 6u, 7u };              // what a level asks by itself: 6 cells and 14
+// What of the light itself arrives, as far as the ways that a level asks tell of it: what they find in its way is what sends it on.
+float arrives(BodyOf b, float3 at, float3 to, float from, uint level) { return through(b, at, to, from, 1e6, level, kReach); }
 struct Aim { uint middle, a, b, c, d; };  // the normal's middle and variance; what came: its colour, its ways and their square times how much it was, as halves
 uint twoOf(float a, float b) { return f2h(a) | f2h(b) << 16; }
 static const float3 kLuma = float3(0.2627, 0.6780, 0.0593);
@@ -57,14 +63,14 @@ struct Way { float3 d; float over; };     // `over`: the solid angle that it sta
 Way askedWay(Cone c, float3x3 ax, uint k) {  // a spiral: each at a height and a turn of its own
     const float low = -1.0 - c.middle, high = 1.0 - c.middle, r = rsqrt(c.wide) * 0.70710678;
     const float e0 = erf1(low * r), e1 = erf1(high * r), u = lerp(e0, e1, (float(k) + 0.5) / float(kAsked));
-    const float s = clamp(c.middle + unerf(u) / r, -0.99, 0.99), across = sqrt(1.0 - s * s), a = 2.0 * kStrandPi * frac(0.61803399 * float(k) + 0.25);
+    const float s = clamp(c.middle + unerf(u) / r, -0.999, 0.999), across = sqrt(1.0 - s * s), a = 2.0 * kStrandPi * frac(0.61803399 * float(k) + 0.25);
     const float density = exp(-0.5 * (s - c.middle) * (s - c.middle) / c.wide) * rsqrt(c.wide) * 0.39894228 * 2.0 / max(e1 - e0, 1e-6);
     const Way o = { ax[0] * (across * cos(a)) + ax[1] * (across * sin(a)) + ax[2] * s, 2.0 * kStrandPi / density / float(kAsked) };
     return o;
 }
-// For light from `to`: as wide as what one strand makes of it, or as wide as what is held here.
+// For light from `to`: as wide as the widest of what one strand makes of it, for a narrower one leaves some of the light out; or as wide as what is held here.
 Cone coneOf(Strand look, float3 to, float3 t, float coherent, float4 light, float4 ways) {
-    Cone c = { clamp(dot(to, t), -0.95, 0.95), min(0.75 * look.along.x + 2.0 * (1.0 - coherent) + 0.01, 4.0) };
+    Cone c = { clamp(dot(to, t), -0.95, 0.95), min(4.0 * look.along.x + 2.0 * (1.0 - coherent) + 0.01, 4.0) };
     if (light.y > 0.0) {
         const float m = dot(ways.xyz, t);
         c.middle = clamp(m, -0.95, 0.95), c.wide = clamp(uncut(clamp(ways.w - m * m, 0.0, 0.3333)), c.wide, 8.0);
@@ -135,22 +141,38 @@ struct Asker {
     float3 at, to, t;
     float coherent;
 };
-bool asked(uint i) { return i < g.counts->cells[g.level]; }
+bool asked(uint i) { return i < g.counts->cells[sLevel]; }
 Asker askerOf(uint i, uint way) {
     Asker a;
     a.b = bodyOf(g.head, g.look, g.cells, g.smooth);
     a.look = strandOf(g.ask->roughness, g.ask->tilt, g.ask->specular);
     a.cell = cellOf(g.list[i]), a.way = way, a.index = way * g.room + i;
-    a.at = askedAt(a.b, a.cell, g.level), a.to = wayOf(g.batch + way, kWays);
-    a.t = mainWay(cellAt(a.b, a.at, g.level), kGuess, 8u, a.coherent);
+    a.at = askedAt(a.b, a.cell, sLevel), a.to = wayOf(sBatch + way, kWays);
+    a.t = mainWay(cellAt(a.b, a.at, sLevel), kGuess, 8u, a.coherent);
     return a;
 }
 Held heldHere(Asker a) {
-    const Held h = { g.held.Load(int3(heldTexel(a.cell, a.way, HELD_LIGHT, g.level), 0)), g.held.Load(int3(heldTexel(a.cell, a.way, HELD_WAYS, g.level), 0)) };
+    const Held h = { g.held.Load(int3(heldTexel(a.cell, a.way, HELD_LIGHT, sLevel), 0)), g.held.Load(int3(heldTexel(a.cell, a.way, HELD_WAYS, sLevel), 0)) };
     return h;
 }
-void hold(Asker a, float4 light, float4 ways) { g.to[heldTexel(a.cell, a.way, HELD_LIGHT, g.level)] = light, g.to[heldTexel(a.cell, a.way, HELD_WAYS, g.level)] = ways; }
-void hold(Asker a, Came c, float own) { hold(a, float4(c.much, own), c.ways / max(dot(c.much, kLuma), 1e-20)); }
+void hold(Asker a, float4 light, float4 ways) { g.to[heldTexel(a.cell, a.way, HELD_LIGHT, sLevel)] = light, g.to[heldTexel(a.cell, a.way, HELD_WAYS, sLevel)] = ways; }
+
+// What a round leaves, further on than it says: each round takes a part of what is still wrong, and how the last two went tells where they go (Chebyshev's way for
+// a sum whose terms fall by a known factor at the least). `to` still has the light of the round before the last.
+void hasten(Asker a, Held h, Came c) {
+    float3 much = h.light.rgb;
+    float4 ways = h.ways * dot(much, kLuma);
+    much += g.on * (c.much - much), ways += g.on * (c.ways - ways);
+    if (g.fast != 1.0) {
+        const float3 last = g.to[heldTexel(a.cell, a.way, HELD_LIGHT, sLevel)].rgb;
+        const float4 lastWays = g.to[heldTexel(a.cell, a.way, HELD_WAYS, sLevel)] * dot(last, kLuma);
+        much = last + g.fast * (much - last), ways = lastWays + g.fast * (ways - lastWays);
+    }
+    much = max(much, 0.0);
+    ways /= max(dot(much, kLuma), 1e-20);
+    ways.w = saturate(ways.w), ways.xyz *= min(rsqrt(max(dot(ways.xyz, ways.xyz), 1e-12)), 1.0);
+    hold(a, float4(much, h.light.w), ways);
+}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -161,7 +183,7 @@ void csClear(uint3 t : SV_DispatchThreadID) { g.to[t.xy] = 0.0; }
 void csFirst(uint3 t3 : SV_DispatchThreadID) {
     if (!asked(t3.x + g.first)) return;
     const Asker a = askerOf(t3.x + g.first, t3.y);
-    hold(a, float4(0.0, 0.0, 0.0, through(a.b, a.at, a.to, 0.0, 1e6)), 0.0);
+    hold(a, float4(0.0, 0.0, 0.0, arrives(a.b, a.at, a.to, 0.0, sLevel)), 0.0);
 }
 // And what the coarser cells next to these have, to begin with.
 [shader("compute")]
@@ -169,9 +191,9 @@ void csFirst(uint3 t3 : SV_DispatchThreadID) {
 void csBegin(uint3 t3 : SV_DispatchThreadID) {
     if (!asked(t3.x + g.first)) return;
     const Asker a = askerOf(t3.x + g.first, t3.y);
-    const uint way = g.batch + a.way;
-    const Held h = heldAt(g.held1, a.at, way - g.batch1, g.level + 1u);
-    hold(a, float4(h.light.rgb, through(a.b, a.at, a.to, 0.0, 1e6)), h.ways);
+    const uint way = sBatch + a.way;
+    const Held h = heldAt(g.held1, a.at, way - sCoarser, sLevel + 1u);
+    hold(a, float4(h.light.rgb, arrives(a.b, a.at, a.to, 0.0, sLevel)), h.ways);
 }
 // A round in the coarsest cells.
 [shader("compute")]
@@ -187,10 +209,10 @@ void csWhole(uint3 t3 : SV_DispatchThreadID) {
         const Way w = askedWay(cone, ax, k);
         const float end = leaves(a.b, a.at, w.d);
         March m = (March)0;
-        [loop] for (uint j = 0; j < 40u && m.at < end && m.dark < 9.0; ++j) goOn(m, a.b, a.look, a.at, w.d, a.to, a.t, end, g.level, g.held, a.way);
+        [loop] for (uint j = 0; j < 40u && m.at < end && m.dark < 9.0; ++j) goOn(m, a.b, a.look, a.at, w.d, a.to, a.t, end, sLevel, g.held, a.way);
         take(c, m.got, w, a.t);
     }
-    hold(a, c, h.light.w);
+    hasten(a, h, c);
 }
 // Once for a level: the ways to ask, by the light that it begins with, and what comes of them from beyond the near steps.
 [shader("compute")]
@@ -201,23 +223,23 @@ void csFar(uint3 t3 : SV_DispatchThreadID) {
     const Held h = heldHere(a);
     const Cone cone = coneOf(a.look, a.to, a.t, a.coherent, h.light, h.ways);
     const float3x3 ax = axesOf(a.t);
-    const uint way = g.batch + a.way;
-    const float side = float(1u << g.level), from = float(kNearSteps) * side;
+    const uint way = sBatch + a.way;
+    const float side = float(1u << sLevel), from = float(kNearSteps[sLevel]) * side;
     Came c = (Came)0;
     [loop] for (uint k = 0; k < kAsked; ++k) {
         const Way w = askedWay(cone, ax, k);
         const float end = leaves(a.b, a.at, w.d);
         if (end <= from) continue;
         March m = (March)0;
-        [loop] for (uint i = 0; i < kNearSteps && m.dark < 9.0; ++i) {
-            const Cell y = cellAt(a.b, a.at + w.d * (m.at + 0.5 * side), g.level);
+        [loop] for (uint i = 0; i < kNearSteps[sLevel] && m.dark < 9.0; ++i) {
+            const Cell y = cellAt(a.b, a.at + w.d * (m.at + 0.5 * side), sLevel);
             m.dark += (covers(y, w.d) + y.solid) * side, m.at += side;
         }
         m.at = from;
         [loop] for (uint j = 0; j < 44u && m.at < end && m.dark < 9.0; ++j) {
-            const bool next = g.level == 0u && m.at < 13.5;
-            if (next) goOn(m, a.b, a.look, a.at, w.d, a.to, a.t, end, 1u, g.held1, way - g.batch1);
-            else goOn(m, a.b, a.look, a.at, w.d, a.to, a.t, end, 2u, g.held2, way - g.batch2);
+            const bool next = sLevel == 0u && m.at < kReach.y;
+            if (next) goOn(m, a.b, a.look, a.at, w.d, a.to, a.t, end, 1u, g.held1, way - sCoarser);
+            else goOn(m, a.b, a.look, a.at, w.d, a.to, a.t, end, 2u, g.held2, way);
         }
         take(c, m.got, w, a.t);
     }
@@ -239,10 +261,10 @@ void csRound(uint3 t3 : SV_DispatchThreadID) {
         const Way w = askedWay(cone, ax, k);
         const float end = leaves(a.b, a.at, w.d);
         March m = (March)0;
-        [loop] for (uint j = 0; j < kNearSteps && m.at < end && m.dark < 9.0; ++j) goOn(m, a.b, a.look, a.at, w.d, a.to, a.t, end, g.level, g.held, a.way);
+        [loop] for (uint j = 0; j < kNearSteps[sLevel] && m.at < end && m.dark < 9.0; ++j) goOn(m, a.b, a.look, a.at, w.d, a.to, a.t, end, sLevel, g.held, a.way);
         take(c, m.got, w, a.t);
     }
-    hold(a, c, heldHere(a).light.w);
+    hasten(a, heldHere(a), c);
 }
 // What is kept of it.
 [shader("compute")]
@@ -252,5 +274,5 @@ void csKeep(uint3 t3 : SV_DispatchThreadID) {
     if (!asked(i)) return;
     const Asker a = askerOf(i, t3.y);
     const Held h = heldHere(a);
-    g.answers[i * kWays + g.batch + a.way] = answerOf(h.light.rgb, h.ways, float2(h.light.w, through(a.b, a.at, a.to, kNear, 1e6)));
+    g.answers[i * kWays + sBatch + a.way] = answerOf(h.light.rgb, h.ways, float2(h.light.w, arrives(a.b, a.at, a.to, kNear, 0u)));
 }

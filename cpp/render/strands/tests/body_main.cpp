@@ -1,7 +1,9 @@
 // pld-strands-body: a body of a file's strands made once, what each pass takes, and how far its light is from that after other numbers of rounds.
 //   pld-strands-body FILE [FINEST,NEXT,COARSEST]...
+//   pld-strands-body pipelines    how long the driver takes for each pipeline (with an empty cache of its own: __GL_SHADER_DISK_CACHE_PATH a new directory)
 // FILE: 32-bit words: strands, points of each, whether it has ground; roughness, specular, tilt; then of every point its place (3), its full width, its linear
 // colour (3), and with ground the way out of it (3, read at a strand's first). The first rounds are what the others are held against.
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -11,9 +13,26 @@
 using namespace palladion::render::strands;
 using namespace palladion::render::strands::testing;
 
+static int pipelines() {
+  World w;
+  std::string why;
+  w.timed = true;
+  if (!w.open(&why)) return std::fprintf(stderr, "no device: %s\n", why.c_str()), 1;
+  palladion::graph::Registry r;
+  register_body(r);
+  const auto reg = r.freeze();
+  for (const auto& p : reg->implementation(kBody, kBody)->exec.pipelines) {
+    const auto begin = std::chrono::steady_clock::now();
+    if (!palladion::graph::make_pipeline(*w.dev, p)) return std::fprintf(stderr, "%s\n", w.said().c_str()), 1;
+    std::printf("%-12s %7.2f s\n", std::get<palladion::gpu::ComputePipelineDesc>(p).entry.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count());
+  }
+  return 0;
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   if (argc < 2) return std::fprintf(stderr, "pld-strands-body FILE [FINEST,NEXT,COARSEST]...\n"), 2;
+  if (argv[1] == std::string("pipelines")) return pipelines();
   std::ifstream in(argv[1], std::ios::binary);
   U n[3];
   Strands s;
