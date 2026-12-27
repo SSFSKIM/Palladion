@@ -59,7 +59,8 @@ class Inside {
     for (int j = 0; j < height; ++j)
       for (int i = 0; i < width; ++i)
         if (in_[at(i, j)] && (i == 0 || j == 0 || i + 1 == width || j + 1 == height || !in_[at(i - 1, j)] || !in_[at(i + 1, j)] || !in_[at(i, j - 1)] || !in_[at(i, j + 1)])) rim_.push_back({i, j});
-    if (rim_.empty()) rim_.push_back({std::clamp(int(std::floor(m[4])), 0, width - 1), std::clamp(int(std::floor(m[5])), 0, height - 1)});
+    none_ = rim_.empty();
+    if (none_) rim_.push_back({std::clamp(int(std::floor(m[4])), 0, width - 1), std::clamp(int(std::floor(m[5])), 0, height - 1)});
   }
   std::size_t of(int i, int j) const {
     if (in_[at(i, j)]) return at(i, j);
@@ -70,11 +71,15 @@ class Inside {
     return best;
   }
 
+  /// No pixel lies in it: what it shows is not judged (the page), and nothing is known of its error.
+  bool none() const { return none_; }
+
  private:
   std::size_t at(int i, int j) const { return std::size_t(j) * std::size_t(width_) + std::size_t(i); }
   int width_, height_;
   std::vector<char> in_;
   std::vector<std::pair<int, int>> rim_;
+  bool none_ = false;
 };
 
 // The pixels that a region may reach: its box.
@@ -185,6 +190,8 @@ BeforeFinish before_finish(std::vector<Picture> each, std::vector<Picture> over,
   for (std::size_t k = 0; k < pictures.size(); ++k) {
     const double part = double(times[k]) / double(all);
     const Overlay overlay(std::move(pictures[k]), options);
+    std::vector<std::array<double, 3>> shown;  // where a view may be off: the pixel,
+    std::vector<float> of_views;               // and by how much
     std::vector<double> enough(pixels, INFINITY);  // of what is given: a light that makes less than a code's share of any channel
     {
       const OverlayImage image = overlay.draw(Ground::Background, only);
@@ -195,6 +202,10 @@ BeforeFinish before_finish(std::vector<Picture> each, std::vector<Picture> over,
           out.error[p * 3 + q] += part * e * slope(v) * double(image.error[p * 4 + q]) / 255;
           enough[p] = std::min(enough[p], tolerance_codes / 255 * slope(encoded(light)));
         }
+      if (!image.of_views.empty()) {
+        of_views = image.of_views, shown.resize(pixels);
+        for (std::size_t p = 0; p < pixels; ++p) shown[p] = {image.rgba[p * 4], image.rgba[p * 4 + 1], image.rgba[p * 4 + 2]};
+      }
     }
     for (std::size_t g = 0; g < finish.gives.size(); ++g) {
       const std::function<Rgba(const Rgba&)> gives = [&](const Rgba& c) {
@@ -205,6 +216,15 @@ BeforeFinish before_finish(std::vector<Picture> each, std::vector<Picture> over,
       BeforeFinish::Means& to = out.given[g];
       to.mean.resize(one.mean.size()), to.change.resize(one.change.size()), to.off.resize(one.change.size()), to.parts.resize(one.parts.size());
       for (std::size_t n = 0; n < one.mean.size(); ++n) to.mean[n] += part * one.mean[n], to.change[n] += part * one.change[n], to.off[n] += part * std::fabs(one.change[n]);
+      for (std::size_t p = 0; p < of_views.size(); ++p) {  // of what it gives there, as much as the view may be off
+        if (!(of_views[p] > 0)) continue;
+        const auto given = [&](double by) { return gives({std::max(shown[p][0] + by, 0.0), std::max(shown[p][1] + by, 0.0), std::max(shown[p][2] + by, 0.0), 1}); };
+        const double e = double(of_views[p]) / 255;
+        const Rgba at = given(0), more = given(e), less = given(-e);
+        const std::array<double, 4> by{std::max(std::fabs(more.r - at.r), std::fabs(less.r - at.r)), std::max(std::fabs(more.g - at.g), std::fabs(less.g - at.g)),
+                                       std::max(std::fabs(more.b - at.b), std::fabs(less.b - at.b)), std::max(std::fabs(more.a - at.a), std::fabs(less.a - at.a))};
+        for (std::size_t q = 0; q < 4; ++q) to.off[p * 4 + q] += part * by[q];
+      }
       for (std::size_t n = 0; n < one.parts.size(); ++n) to.parts[n] += float(part * double(one.parts[n]));
     }
   }
@@ -303,7 +323,7 @@ void show_views(std::span<Picture> pictures, const Open& open, double tolerance_
       if (one.asked[p] != 0)
         for (std::size_t q = 0; q < 3; ++q) {
           s.rgb[p * 3 + q] = std::clamp(double(shown[from[p] * 3 + q]), 0.0, 1.0);
-          s.error[p] = std::max(s.error[p], drawn.error[from[p] * 3 + q]);
+          s.error[p] = inside.none() ? 255.0F : std::max(s.error[p], drawn.error[from[p] * 3 + q]);
         }
     std::scoped_lock lock(mutex);
     had.push_front({one, open, tolerance_codes});
