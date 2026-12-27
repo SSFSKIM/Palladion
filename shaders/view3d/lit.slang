@@ -37,7 +37,7 @@ static Layers sHeld;  // what lies over the surface whose Scattering scatteringO
 // What is polished and bent within a pixel sends the mean of what its places send, each by its own normal. One wider lobe instead
 // (widthInPixel) has as much light on the whole, but spreads a glint over the pixels about it, and lets it come and go by a fifth as the
 // thing moves by less than a pixel, where the truth holds within a fiftieth (a ball of 20 pixels, roughness .12): 4 places halve
-// that, and each doubling again.
+// that, and each doubling again. 16 of them show the glints of a ring of metal nearly as 256 do (LitGpu.AGlintNarrower...).
 static const float kBentBelow = 0.4;  // the widest that is asked
 struct Bent {  // the Scattering that scatteringOf gave last
     TurningNormal turns;  // `apart` 0: it isn't bent, or not polished
@@ -46,8 +46,9 @@ struct Bent {  // the Scattering that scatteringOf gave last
     float spread;         // how far they lie from the pixel's middle, of the whole way: 0 where one is about to do, so that no line shows there
     // What the normal is more at a place, told from the pixel's middle.
     float3 leans(float2 at) { return turns.x * at.x + turns.y * at.y; }
-    // How far a place's share of the pixel's normals lies apart.
-    float apart() { return turns.apart * (1.0 - spread * spread * (1.0 - lerp(1.0 / float(places * places), 1.0 / float(places), turns.round))); }
+    // How far a place's share of the pixel's normals lies apart, thrice over: so wide its lobe reaches half way to the next place's, and
+    // the light holds within a tenth where it would come and go by a third.
+    float apart() { return turns.apart * (1.0 - spread * spread * (1.0 - 3.0 * lerp(1.0 / float(places * places), 1.0 / float(places), turns.round))); }
 };
 static Bent sBent;
 // `s` as it is at a place of the pixel; false where that looks away from the eye.
@@ -58,11 +59,17 @@ bool bentTo(Scattering s, float2 at, out Scattering o) {
     o.normal = normalize(n), o.nv = viewCosine(o.normal, o.toEye);
     return true;
 }
-// The `i`th place of `n`, a power of two, from a pixel's middle: no two in one row or column of n; of 4 the raster's own samples'.
-float2 placeIn(uint i, uint n) {
-    if (n == 4u) return kSurfaceSamples[i] - .5;
-    const uint turned = reversebits(i) >> (32u - firstbithigh(n));
-    return (float2(float(i), float(turned)) + .5) / float(n) - .5;
+// The `i`th of the places, from the pixel's middle: `i` along the way in which the normal turns most, each with as much of the pixel, so
+// that a tube is asked at as many of its normals as there are places, however it lies; and across it no two alike.
+float2 placeIn(uint i) {
+    const float n = float(sBent.places), u = (float(i) + .5) / n, v = (float(reversebits(i) >> (32u - firstbithigh(sBent.places))) + .5) / n;
+    const float2 way = abs(sBent.turns.most);
+    const bool upright = way.y > way.x;
+    const float a = max(way.x, way.y), b = max(min(way.x, way.y), 1e-4), half = min(u, 1.0 - u);
+    // How far from the corner, along that way, so much of the square is left behind; then a place on the chord there.
+    const float past = half < .5 * b / a ? sqrt(2.0 * a * b * half) : a * half + .5 * b, along = (u < .5 ? -1.0 : 1.0) * (.5 * (a + b) - past);
+    const float y = lerp(max((along - .5 * a) / b, -.5), min((along + .5 * a) / b, .5), v), x = (along - b * y) / a;
+    return select(sBent.turns.most < 0.0, -1.0, 1.0) * (upright ? float2(y, x) : float2(x, y));
 }
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
 // leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour,
@@ -167,7 +174,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     float some = 0.0;
     [loop] for (uint i = 0u; i < places; ++i) {
         if (places != 1u) {
-            const float2 at = placeIn(i, places) * spread;
+            const float2 at = placeIn(i) * spread;
             if (!bentTo(s, at, one)) continue;
             one.width = widthInPixel(sBent.width, apart, 0.0);
 #ifdef VIEW_LAYERS
