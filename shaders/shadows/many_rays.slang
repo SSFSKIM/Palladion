@@ -1357,7 +1357,9 @@ void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather<tr
 // Under an edge that is many times as wide as nine pixels the filter goes round once more, its pixels some apart. Every tile asks the same
 // parts of the lamp, so what two rays a pixel are off by swings to and fro as an edge goes over them, six to ten pixels a swing: nine
 // lie within one, and more of them don't help, but thirty cover several and are off by a third as much. A pixel counts only with the one
-// as far away on the other side, or a border would shift the edge.
+// as far away on the other side, or a border would shift the edge. And only as far as the share goes on as an edge of that width can: a
+// round lamp's rises by 1.27 of the way over it at most, so what differs more lies past another edge, of something nearer.
+static const float kRises = 1.5, kRough = .05;  // the last: what is left of the rays' unevenness
 static const float kFar = 45.0;  // pixels of an edge for each that they are apart
 static const float kMostFar = 4.0;
 float farOf(float width, float side) {
@@ -1393,9 +1395,12 @@ void gatherFar<let down : bool>(uint group, uint2 lane) {
             uint there = kSame;
             [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
                 if (apart[j] <= 0.0) continue;
-                [loop] for (uint t = 1; t <= 4u; ++t) {
+                const float mine = shareIn(kept, j);
+                bool goes = true;
+                [loop] for (uint t = 1; t <= 4u && goes; ++t) {
                     float2 pair = 0.0;
                     float w = t == 4u ? 1.0 : 2.0;
+                    const float differs = kRises * float(t) * apart[j] * side / width.of[j] + kRough;
                     [loop] for (uint end = 0; end < 2; ++end) {
                         const int2 q = p + way * int(round(float(t) * apart[j])) * (end != 0u ? 1 : -1);
                         uint near;
@@ -1415,6 +1420,10 @@ void gatherFar<let down : bool>(uint group, uint2 lane) {
                         }
                         if (!wide) {
                             w = 0.0;
+                            break;
+                        }
+                        if (abs(v.x - mine) > differs) {
+                            w = 0.0, goes = false;
                             break;
                         }
                         pair[end] = v.x, w *= lies;
