@@ -33,6 +33,7 @@ float3 reinhard(float3 light) {  // of a channel over sRGB's primaries
     return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0);
 }
 float3 viewTransform(float3 x) {
+    if ((g.flags >> 8 & 0x3fu) == 43u) return 1.0;  // trial: how much of it is lit
     if ((g.flags >> 8 & 0x3fu) >= 40u) return saturate(x * exp2(-4.0 * float((g.flags >> 8 & 0x3fu) - 40u)));  // trial: PLD_LINEAR
     if ((g.flags >> 8 & 0x3fu) == 1u) return reinhard(x);
     return viewLight(g.flags >> 8 & 0x3fu, x);

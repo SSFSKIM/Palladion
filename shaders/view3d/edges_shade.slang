@@ -124,6 +124,25 @@ Arrives arrivesAt(Known k, uint draw, float3 normal) {
     for (uint j = 0; j < 8; ++j) if (sum[j].z > 0.0) o.beside[j] = sum[j].xy / sum[j].z;
     return o;
 }
+// Where a surface is so narrow that none of the pixel's samples has it, the nearest one that does, of those a few pixels on along it, tells what arrives
+// there: each pixel would else take it of other neighbours, and a bevel be a row of dots.
+Known besideOf(Known k, uint draw, float3 normal) {
+    if (dot(k.at.normal, normal) > kAlike) return k;
+    Lit* lit = litOf(SHADED);
+    for (int far = 1; far <= 8; ++far) for (uint i = 0; i < 12; ++i) {
+        const int aside = int(i % 3u) - 1, on = i % 6u < 3u ? far : -far;
+        const int2 q = k.q + (i < 6u ? int2(on, aside) : int2(aside, on));
+        if (any(q < 0) || any(q >= int2(pictureSize()))) continue;
+        const uint count = surfaceCount(lit->surfaces, q);
+        for (uint n = 0; n < count; ++n) {
+            const Surface s = surfaceAt(lit->surfaces, q, n);
+            if (!s.lit || dot(s.normal, normal) <= kAlike || drawOf(SHADED, s.triangle) != draw || abs(s.depth - k.at.depth) > 0.05 * k.at.depth) continue;
+            k.q = q, k.at = s;
+            return k;
+        }
+    }
+    return k;
+}
 float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
     Lit* lit = litOf(SHADED);
     const float3 world = t.place.point(t.t.point(t.sharesAt(at)));
@@ -142,6 +161,7 @@ float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
 #else
 bool knownOf(inout Known k) { return true; }
 struct Arrives {};
+Known besideOf(Known k, uint draw, float3 normal) { return k; }
 Arrives arrivesAt(Known k, uint draw, float3 normal) { return {}; }
 float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
     Look d = lookOf(t.chunk);
@@ -198,7 +218,8 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const Piece named = pieceOf(it.id);
     float3 normal = named.normalAt(float2(p) + middleOf(places));
     if (named.t.front == named.place.mirrored) normal = -normal;
-    const Arrives arriving = arrivesAt(known, draw, normal);
+    const Known from = besideOf(known, draw, normal);
+    const Arrives arriving = arrivesAt(from, draw, normal);
     float3 sum = 0.0;
     float weighs = 0.0;
     uint nth = 0u;
@@ -228,7 +249,7 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         for (uint i = 0; i < parts; ++i) {
             const uint has = count2(part[i]);
             if (has == 0u) continue;
-            sum += float(has) * lightAt(one, float2(p) + middleOf(part[i]), known, arriving, each * each / 6.0), weighs += float(has);
+            sum += float(has) * lightAt(one, float2(p) + middleOf(part[i]), from, arriving, each * each / 6.0), weighs += float(has);
         }
     }
     if (weighs <= 0.0) return;

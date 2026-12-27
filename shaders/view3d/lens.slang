@@ -1987,6 +1987,7 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         const uint2 v = ((uint2*)(p + 1))[(i.y + p->picture.y) * p->picture.x + i.x];
         o.rgb = float3(unpackHalf2(w.x), unpackHalf2(w.y).x);
         shown.rgb = float3(unpackHalf2(v.x), unpackHalf2(v.y).x) - p->background.rgb * saturate(o.w);
+        if (unpackHalf2(v.y).y > 0.0) shown.a = saturate(1.0 - o.w - unpackHalf2(v.y).y);
         asItIs = false; gaps = 0.0;
     }
     if (p->pad0 > 40u) {  // trial

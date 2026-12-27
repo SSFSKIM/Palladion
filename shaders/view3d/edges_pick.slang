@@ -26,8 +26,13 @@ void keepGap(uint edge, float3 gap) {
     w[0] = with.x, w[4] = with.y, w[8] = with.z, w[12] = with.w;
 }
 
-// Of a view that a lens looks through, a thing further out of focus than this is the mean of many of its pixels, and so are its edges.
+// Of a view that a lens looks through, a thing further out of focus than this is the mean of many of its pixels, and so are its edges: but for a
+// line so much brighter than what is about it that each pixel of it still tells in that mean, the more the wider the disc is.
 static const float kEdgeSoft = 3.0;  // px of disc
+static const float kTells = 0.06;
+bool tells(float4 light[2], float disc) {
+    return disc <= kEdgeSoft || (disc < 24.0 && lightLuminance(light[1].rgb - light[0].rgb) > kTells * disc * sqrt(disc) * (lightLuminance(light[0].rgb) + 0.03));
+}
 static const float kGapSoft = 1.0;   // and one whose places aren't seen apart any more
 float softAt(int2 p) {
     float disc = 1e9;
@@ -58,8 +63,8 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
     const uint edge = has(p) ? g.edge.Load(int3(p, 0)) : 0u;
     uint asks = 0u, mine = 0u;
     bool open = false, lit = false;
-    const bool soft = lens && has(p) && softAt(p) > kEdgeSoft;
-    if (edge != 0u && !soft) {
+    const float disc = lens && has(p) ? softAt(p) : 0.0;
+    if (edge != 0u) {
         float4 ow[2] = {float4(1e9), float4(0.0)}, light[2] = {float4(1e9), float4(0.0)};
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
             const Parts p4 = partsOfWords(recordWords(edge, s));
@@ -67,8 +72,8 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
         }
         // Two triangles of one surface mostly show nearly the same light, and that shows without the look: a colour that
         // changes by a share of itself changes by about half of that here.
-        lit = any(light[1] > 0.0) && (!lens || softAt(p) < kGapSoft), open = dazzles(light);
-        asks = lit && differ(ow, light, 1.0 / 256.0) ? kPlacesAsk | kPixelAsk : differ(ow, light, share) ? kPlacesAsk : 0u;
+        lit = any(light[1] > 0.0) && (!lens || disc < kGapSoft), open = disc <= kEdgeSoft ? dazzles(light) : tells(light, disc);
+        asks = disc > kEdgeSoft ? 0u : lit && differ(ow, light, 1.0 / 256.0) ? kPlacesAsk | kPixelAsk : differ(ow, light, share) ? kPlacesAsk : 0u;
     }
     // What is narrower than the way from one pixel's samples to the next one's may lie between them, where neither pixel's own tell of it: a bevel
     // that is nearly level, over a run of pixels. It parts two surfaces mostly, whose lights the two pixels show.
@@ -79,7 +84,9 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
             if (!has(q)) continue;
             const Parts next = pixelAt(q);
             const float4 ow[2] = {min(own.ow, next.ow), max(own.ow, next.ow)}, light[2] = {min(own.s, next.s), max(own.s, next.s)};
-            if (differ(ow, light, share) && !(soft && softAt(q) > kEdgeSoft)) asks |= kPixelAsk | kBesideAsk << k, open = open || dazzles(light);
+            if (!differ(ow, light, share)) continue;
+            const float least = lens && disc > kEdgeSoft ? min(disc, softAt(q)) : 0.0;
+            if (least > kEdgeSoft) open = open || tells(light, least); else asks |= kPixelAsk | kBesideAsk << k, open = open || dazzles(light);
         }
         if (lens && open && !lit) asks = 0u;
         if (asks != 0u) InterlockedAdd(groupAsked, countbits(asks), mine);
