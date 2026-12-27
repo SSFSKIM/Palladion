@@ -440,14 +440,15 @@ void csAcrossLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {  //
     write(between, p, result);
 }
 
-// The part of a square cell of the lamp, `half` to each side of its middle, where a sum that is `at` in the middle and changes by
-// `slope` is more than 0.
-float litPart(float at, float2 slope, float half) {
-    const float2 s = max(abs(slope) * half, 1e-7);
+// The part of a square cell of the lamp where a sum that is `at` in its middle and changes by `slope` from there to its sides is
+// more than 0.
+float2 square(float2 v) { return v * v; }
+float litPart(float at, float2 slope) {
+    const float2 s = max(abs(slope), 1e-7);
     const float t = clamp(at, -s.x - s.y, s.x + s.y);
     const float4 v = max(float4(t + s.x + s.y, t + s.x - s.y, t - s.x + s.y, t - s.x - s.y), 0.0);
-    const float4 square = v * v;
-    return saturate((square.x - square.y - square.z + square.w) / (8.0 * s.x * s.y));
+    const float4 v2 = v * v;
+    return saturate((v2.x - v2.y - v2.z + v2.w) / (8.0 * s.x * s.y));
 }
 // The square onto the disc of radius 1, area for area, as onto_disc of cpp/render/shadows/src/frame.cpp had it; and how the place there
 // changes with each of the square's two.
@@ -502,12 +503,14 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             const float2 at = float2(p) + s.place;
             // Each outline with this pixel's place put in: a constant, a slope, and the square terms, by L.
             float base[4];
-            float2 slope[4];
+            float2 slope[4], over[4];  // and by how much it changes over half the pixel, which the light is a mean of
             [ForceUnroll] for (uint k = 0; k < 4; ++k) {
                 Outline* o = outlineAt(about.knot[k], j);
                 const float2 d = at - about.from[k], q = d.x * o->m.xy + d.y * o->m.zw;
                 base[k] = sumOf(o, d, 0.0);
-                slope[k] = float2(o->w[2] + 2.0 * o->w[5] * q.x + o->w[6] * q.y, o->w[3] + o->w[6] * q.x + 2.0 * o->w[7] * q.y);
+                const float2 bends = float2(2.0 * o->w[5] * q.x + o->w[6] * q.y, o->w[6] * q.x + 2.0 * o->w[7] * q.y);
+                slope[k] = float2(o->w[2], o->w[3]) + bends;
+                over[k] = .5 * float2(o->w[0] + dot(bends, o->m.xy), o->w[1] + dot(bends, o->m.zw));
             }
             // Of a round lamp the cells are a little off, .006 at most, which shows in the dark. By a straight edge the part is known:
             // so how far off they are for the straight edge that the outline is nearly is taken from them.
@@ -530,9 +533,9 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             }
             float sent = 0.0, lit = 0.0;
             for (uint c = 0; c < kCells * kCells; ++c) {
-                const float2 square = (float2(c % kCells, c / kCells) + .5) * (2.0 / float(kCells)) - 1.0;
-                float2 on = square, by[2] = { float2(1.0, 0.0), float2(0.0, 1.0) };
-                if (round) on = ontoDisc(square, by);
+                const float2 cellAt = (float2(c % kCells, c / kCells) + .5) * (2.0 / float(kCells)) - 1.0;
+                float2 on = cellAt, by[2] = { float2(1.0, 0.0), float2(0.0, 1.0) };
+                if (round) on = ontoDisc(cellAt, by);
                 float far, weight;
                 const float3 way = towards(l, spot.at, on, normal, far, weight);
                 if (!(weight > 0.0)) continue;
@@ -546,8 +549,8 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                     const float3 bent = float3(o->w[5], o->w[6], o->w[7]);
                     const float v = base[k] + dot(slope[k], to) + bent.x * to.x * to.x + bent.y * to.x * to.y + bent.z * to.y * to.y;
                     const float2 s2 = slope[k] + float2(2.0 * bent.x * to.x + bent.y * to.y, bent.y * to.x + 2.0 * bent.z * to.y);
-                    part += near * litPart(v, float2(dot(s2, by[0]), dot(s2, by[1])), 1.0 / float(kCells));
-                    if (round) straight -= near * litPart(edge[k].z + dot(edge[k].xy, on), float2(dot(edge[k].xy, by[0]), dot(edge[k].xy, by[1])), 1.0 / float(kCells)) / float(kCells * kCells);
+                    part += near * litPart(v, sqrt(square(float2(dot(s2, by[0]), dot(s2, by[1])) / float(kCells)) + square(over[k])));
+                    if (round) straight -= near * litPart(edge[k].z + dot(edge[k].xy, on), float2(dot(edge[k].xy, by[0]), dot(edge[k].xy, by[1])) / float(kCells)) / float(kCells * kCells);
                 }
                 lit += weight * part / all, sent += weight;
             }
