@@ -274,8 +274,8 @@ def main():
         if name == "head" and hairs is not None:  # between locks nothing glows red
             amid = ease((about(X, is_[:, 1], .014 * tall) - .55) / .25) * (1 - np.clip(much / .5, 0, 1)) * (is_[:, 3:].sum(1) < .3)
             amid = amid * ease((np.hypot(*(lab_[:, 1:] - hairs[1:]).T) - 9) / 8)
-            to = np.c_[np.minimum(lab_[:, 0], hairs[0] + 8), np.tile(hairs[1:], (len(X), 1))]
-            c = c * (1 - amid[:, None]) + 255 * paint.rgb(to) * amid[:, None]
+            as_hair = np.c_[np.minimum(lab_[:, 0], hairs[0] + 8), np.tile(hairs[1:], (len(X), 1))]
+            c = c * (1 - amid[:, None]) + 255 * paint.rgb(as_hair) * amid[:, None]
         # A brown shade painted on a white shirt has the colour of the shirt that lies about it.
         cloth = np.nonzero((is_[:, 3] > .6) & (skin < .1))[0]
         if len(cloth) > 1000:

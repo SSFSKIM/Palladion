@@ -5,7 +5,7 @@ How does an author, an agent that writes code and sees pictures and has no model
 ## The answer
 
 1. **People: one command, from sentences to a figure that acts.** The author writes who it is, what they wear, in which style, and their age, height and build. The tool draws four pictures, the author picks one, and some ten minutes later a folder stands that `P.Figure` opens: a face with every shape a line of speech needs, eyes that look and shut, hands with fingers that grip, clothes named for the cloth solver.
-2. **How it is made:** an open picture model draws the person whole and once more near; an open model makes a mesh of each; **our own face, MakeHuman's with its forty-odd shapes, is laid on the generated one**, and our own hands, teeth, eyes and lashes take the place of the generated ones, which can't act. The generator gives the look, the parametric body gives the acting. Neither can do the other's part.
+2. **How it is made:** an open picture model draws the person whole and once more near; an open model makes a mesh of each; the near one gives everything down to the chest, bent softly onto the whole one. **Our own face, MakeHuman's with its forty-odd shapes, is laid on the generated one**, and our own hands, teeth, eyes and lashes take the place of the generated ones, which can't act. The skin is painted last, from the face drawn once more sharp and without light. The generator gives the look, the parametric body gives the acting. Neither can do the other's part.
 3. **People by numbers alone** (MakeHuman's body reshaped, no generator) take seconds and are right for a plain realistic extra. As soon as they are stylised they all look like the same mannequin.
 4. **Things that are grown, worn or sculpted: generate** (a bear, a heron, a statue, an old boat's hull). **Things that are turned, sawn or bolted: write a script** (a telescope, a rowing boat): sharp edges, exact joints, a tenth of the size.
 5. **Animals:** the mesh is good at once and the bones are not. An open rigger gives a skeleton in half a minute, and naming its bones by their place made a bear and a heron walk. Fur is a matter for the engine.
@@ -56,23 +56,27 @@ height = 1.68
 | step | where | what happens | time |
 |---|---|---|---|
 | draw | card | FLUX.2-klein draws the whole person, arms a little away, four seeds; the author looks and picks | 25 s a picture with the loading, 5 s without |
-| near | card | the same person's head, from a cut round the face of the picture that was picked | the same |
+| near | card | the same person's head and shoulders, from a cut round the face of the picture that was picked | the same |
 | shape | card | Pixal3D makes a mesh of each picture, 100,000 and 200,000 triangles | 3.3 min for the two |
 | face | processor | MakeHuman's face goes on the generated head: 478 points of a detector seen from three sides, then the surface; eyes as balls behind lids that turn about their corners; teeth, tongue, lashes; its forty shapes scaled to this mouth and these lids | 1.5 min |
 | body | processor | joints from a body detector and the generated thickness; bones by the way *through* the body, so that an arm that hangs on a coat doesn't take the coat along; our hands for theirs; braids get bones of their own | 1.5 min |
-| border | processor | head and body part along the shortest natural border below the chin (a minimum cut that likes creases, changes of colour, and skin on the head's side); what is worn is the body's, and the neck goes down into it | seconds |
-| thin | processor | 230,000 to 340,000 triangles become 45,000 to 60,000, with new pictures and the lost relief as a normal map; garments get their number and the body under them is written beside | 0.5 min |
+| bust (`bust.py`) | processor | the near mesh gives head, neck, collar and shoulders; below the chin a smooth field bends it onto the whole figure, which it meets on plain cloth, 13 to 22 cm from the neck, in the colours of the near one. Before, the two met at the collar, and no two pictures of one collar ever fit each other | 1 min |
+| thin (`relief.py`) | processor | 230,000 to 340,000 triangles become 45,000 to 58,000, with new pictures and the lost relief as a normal map; the inner sides of hair and collars are led further in first, or they stick out of the thinned outer ones as chips; garments get their number and the body under them is written beside | 0.5 min |
+| skin (`generate/face_anew.py`, `skin.py`) | card, then processor | the picture model draws the face once more, sharp, 1024 across; PRISM takes its light out and gives its relief; landmarks lay it on our face. All other skin takes the tone of the face's. What is skin, hair, cloth or worn is told by a segmenter in renders of the figure from fourteen sides, and a colour stops where a part does | 10 s; 1.5 min |
+| strands (`strands.py`) | processor | hair, brows and beards as strands for `C12-lines-3d`: the way in which the lump's shape and colours change least is the way that hair lies there | 1 min |
 
 What an author never sees but what decides whether it can act:
 
 - **A generator can't make a face that opens.** Its mouth is a painted line, its eyes are bulges. Everything that moves has to be put in, and it is always the same: so it is ours, and only its form and colours come from the generator.
 - **Generated hands aren't usable.** Six fingers, fingers grown together, both on good pictures. MakeHuman's hand, as large and as thick as the drawn one and of its colour, takes the place from the sleeve on.
 - **Colour drifts.** The mesh model's colours are up to 18 (of 100) from the picture's. They are led back to the picture's; a black dress is left alone.
-- **Two pictures of one collar never fit each other.** Every rag at a neck that I had came from head and body both bringing it.
+- **Two pictures of one collar never fit each other.** Every rag at a neck came from head and body both bringing it, however well the cut was chosen. What helped was to move the join to where nothing is: plain cloth on the chest and shoulders.
+- **A face is 300 to 500 pixels wide in the picture that its mesh is made from.** Pores, lashes and a clean lip line aren't in it, and no later step finds them. One more picture of the face alone brings them.
+- **Colour has to know what it lies on.** Skin tones ran onto collars, a helmet and white beards as long as colours were compared; they stopped when each place was first asked what it is.
 
 ### What is about people, and what isn't
 
-For whoever makes animals and natural things. **General**, in `generate/` (pictures, meshes, bones, names by place), `glb.py`, `relief.py`, `paint.py` (colours led to the picture, gloss of cloth by the generator's own picture), the drawer's prompts, the one command, the sheet: drawing, shape, colour, gloss, thinning, relief. **About people only**, in `wrap.py`, `headed.py`, `lids.py`, `play.py`, `hands.py`, `finish.py`, `bound.py`, `cloth.py`, `body.py`, `people.py`, `actor.py`: the face that is laid on, lids, mouth, lashes, combed hair, braids, hands, sleeves and garments, and the view from the front that a face detector needs. The camera's angle is told to the mesh model (40 degrees for a whole figure, 34 for a head): the drawer always draws so, and saying it made the one non-commercial model needless.
+For whoever makes animals and natural things. **General**, in `generate/` (pictures, meshes, bones, names by place), `glb.py`, `relief.py`, `paint.py` (colours led to the picture, gloss of cloth by the generator's own picture), the drawer's prompts, the one command, the sheet: drawing, shape, colour, gloss, thinning, relief. **About people only**, in `wrap.py`, `headed.py`, `lids.py`, `play.py`, `hands.py`, `finish.py`, `bound.py`, `bust.py`, `cloth.py`, `body.py`, `people.py`, `skin.py`, `strands.py`, `actor.py`: the face that is laid on, lids, mouth, lashes, combed hair, braids, hands, sleeves and garments, and the view from the front that a face detector needs. The camera's angle is told to the mesh model (40 degrees for a whole figure, 34 for a head): the drawer always draws so, and saying it made the one non-commercial model needless.
 
 ## Things and creatures
 
@@ -92,6 +96,9 @@ For whoever makes animals and natural things. **General**, in `generate/` (pictu
 | red gown turned black | colours led to the picture's shadow | what is very dark in the picture says nothing |
 | a glossy woollen cloak | the generator takes velvet and wool for leather at times, and its metal picture is of no use | cloth is no glossier than cloth, unless the author's words name leather, silk or metal |
 | two loose cubes a metre beside the professor | the generator | pieces that stand apart go |
+| flakes on necks, in hair, through a forehead | a generated shell has an inner side a millimetre or two under the outer one, and a thinned triangle cuts through both | the inner side is led further in, not taken away: what no view shows is at times the back of a lock |
+| a ring round the raised forearm | the arm was sunk a few millimetres under the edge of our hand, and that edge is jagged | sunk by the hand's true edge, and both turn with the same bones |
+| sleeves torn open at the armpit | cloth of the arm and of the side touch in the picture, so the mesh has them as one | cut apart, and a sheet of the cloth's colour between |
 
 ## What should be built, by whom, in which order
 
@@ -122,8 +129,10 @@ Nothing here was paid for. **Not for commercial use: MoGe-2** (CC BY-NC-SA 4.0 s
 | TRELLIS.2's decoders | MIT | 2.1 GB | meshes |
 | DINOv3-L (for Pixal3D) | Meta's own, by request | 1.2 GB | meshes |
 | BiRefNet | MIT | .4 GB | the person cut from the picture |
+| PRISM-Flux, through DiffSynth | Apache-2.0 | 15 GB | a face's colour and relief without light |
 | ComfyUI 0.50 | GPL-3.0 | 77 MB + 6.3 GB of packages | runs the four above, as a program beside |
 | MediaPipe's detectors | Apache-2.0 | 42 MB | face, hand and body points |
+| MediaPipe's `selfie_multiclass_256x256` | Apache-2.0 | 16 MB | what is skin, hair, cloth, worn |
 | MakeHuman's body, shapes and packs through `anny` | CC0, Apache-2.0 | 107 + 281 MB | our face, hands, teeth, skins |
 | some of MakeHuman's packs (hair02, hair03, pants02, shirts02, shoes03, suits03, hats03, bodyparts06) | CC BY | | only the figures by numbers |
 | SkinTokens | MIT | 1.6 GB | skeletons of creatures |
