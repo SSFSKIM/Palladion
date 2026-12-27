@@ -38,7 +38,7 @@ void record(RecordContext& c) {
   Recorder r(c);
   if (!r.e) return;
   const U cell = c.nodes[0]->params[0].u;
-  const Push p{r.address(SlotRef::own(0)), r.address(SlotRef::input(Found)), r.address(SlotRef::input(Kept, 0, ArrivedKeptPlaces)), r.address(SlotRef::input(Kept, 0, ArrivedKeptAsked)), r.address(SlotRef::output()),
+  const Push p{r.address(SlotRef::own(0)), r.address(SlotRef::input(Found, 0, 0)), r.address(SlotRef::input(Kept, 0, ArrivedKeptPlaces)), r.address(SlotRef::input(Kept, 0, ArrivedKeptAsked)), r.address(SlotRef::output(graph::Port::Main, 0)),
                r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesK)), r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesS)), cell, 0};
   r.e->dispatch(c.pipelines[0], &p, sizeof p, groups((c.width + cell - 1) / cell), groups((c.height + cell - 1) / cell));
 }
@@ -67,7 +67,7 @@ void record(RecordContext& c) {
   Recorder r(c);
   if (!r.e) return;
   const U cell = c.nodes[0]->params[0].u;
-  const Push p{r.address(SlotRef::own(0)), r.address(SlotRef::input(Arrived)), r.address(SlotRef::output()), r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesK)), r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesS)), cell, 0};
+  const Push p{r.address(SlotRef::own(0)), r.address(SlotRef::input(Arrived, 0, 0)), r.address(SlotRef::output(graph::Port::Main, 0)), r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesK)), r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesS)), cell, 0};
   r.e->dispatch(c.pipelines[0], &p, sizeof p, groups((c.width + cell - 1) / cell), groups((c.height + cell - 1) / cell));
 }
 
@@ -136,7 +136,7 @@ void record(RecordContext& c) {
   if (row.bytes.empty()) return;
   const auto& keys = keys_of(c.frame);
   Tables t{};
-  for (std::size_t k = 0; k < keys.keys.size(); ++k) t.key[k].lamps = r.address(SlotRef::input(Keys, std::int32_t(k)));
+  for (std::size_t k = 0; k < keys.keys.size(); ++k) t.key[k].lamps = r.address(SlotRef::input(Keys, std::int32_t(k), 0));
   if (!put_places(r, kPlaces, step_of(n, Step), keys, t, row.bytes.data() + sizeof t)) return;
   std::memcpy(row.bytes.data(), &t, sizeof t);
   const Push p{r.address(SlotRef::own(Values)), row.address, r.address(SlotRef::output(graph::Port::Main, ArrivedKeptPlaces)), r.address(SlotRef::output(graph::Port::Main, ArrivedKeptAsked)), r.address(SlotRef::own(Counts)),
