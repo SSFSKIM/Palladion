@@ -71,7 +71,6 @@ struct Frame {
 };
 static_assert(sizeof(Frame) == 64 + 8 * 176);
 constexpr U kLampCasts = 1u << 7;  // of a lamp's flags
-constexpr float kMostSent = 2;  // of a base colour
 constexpr A kQuarters = 64, kSquare = 4;  // bytes of a pixel's records
 constexpr A kPlace = 12, kMore = 16, kInPieces = 8;  // and of eight by eight pixels'
 constexpr A kWork = 16 + 16 * kMostRounds + 4 * kBins;
@@ -463,6 +462,13 @@ U most_sums(U width, U height, U samples) {
   return U(std::min<A>((A(width) * height * samples + kSamples - 1) / kSamples + doublings, 1 << 14));
 }
 
+std::vector<U> held(const scene::FrameDescription& d) {
+  std::vector<U> out;
+  for (const auto& p : d.scene3->runs)
+    for (const scene::Draw3& w : p.run->draws)
+      if (std::ranges::any_of(w.material.base_color, [](float k) { return k > 1; })) out.push_back(w.entity);
+  return out;
+}
 std::string refusal(const scene::FrameDescription& d) {
   const scene::Scene3& s = *d.scene3;
   const auto some = [&](auto&& of) { return std::ranges::any_of(s.runs, [&](const auto& p) { return std::ranges::any_of(p.run->draws, of); }); };
@@ -475,8 +481,6 @@ std::string refusal(const scene::FrameDescription& d) {
   has(s.picture.has_value(), "a sky that is a picture");
   has(s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }), "a lamp that stands in a thing beside more than 64 lamps");
   if (const char* why = materials::Asked::refusal(s)) what.push_back(why);
-  // Light that is sent on as more than came would never end. A little more, as a colour that springs past white has it, is held at all of it.
-  has(some([](const scene::Draw3& w) { return std::ranges::any_of(w.material.base_color, [](float k) { return k > kMostSent; }); }), "a surface that sends back more light than comes to it (a base colour above 1)");
   has(some([](const scene::Draw3& w) { return w.layers != nullptr; }), "a coat, a sheen or a gloss drawn out one way on a surface");
   has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
   has(some([](const scene::Draw3& w) { return (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) || (w.kind == scene::Draw3::Kind::Shape && shapes::steps_of(*w.shape) > 1); }), "a surface that changes its shape while the shutter is open");

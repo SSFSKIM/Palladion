@@ -612,7 +612,7 @@ TEST(JobsGpu, APickFindsWhatStandsInTheWorldWhereTheCameraSeesIt) {
 }
 
 // A triangle that a rectangle lights, which no pass but the lit view's draws light of, and which casts a shadow.
-std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false, bool moves = false) {
+std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false, bool moves = false, bool bright = false) {
   using P = S::PropertyId;
   et::Package p;
   p.t().root = p.frames(moves ? 3 : 2);
@@ -620,6 +620,7 @@ std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky 
   p.base(camera, P::VerticalFov, et::constant({2 * std::atan(4.0 / 20)}));
   p.base(camera, P::Translation, et::constant({0, 0, 20}));
   p.base(mesh, P::Scale, et::constant({3, 3, 1}));
+  if (bright) p.base(mesh, P::BaseColor, et::constant({3, 1, .5}));
   if (moves) p.tween(mesh, P::Translation, p.t().root, et::constant({0, 0, 0}), et::constant({1, 0, 0}));
   p.base(panel, P::Translation, et::constant({0, 0, 5}));
   p.base(panel, P::Power, et::constant({900}));
@@ -744,6 +745,15 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   expect_refused([&] { draw(mist, mist_hash, 16); }, "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with light or mist in the air");
   EXPECT_FALSE(fs::exists(out));
   expect_refused([&] { draw(plain, plain_hash, 16, "present"); }, "ALL_LIGHT_UNSUPPORTED");
+
+  // A colour above 1 is drawn, and who asked is told whose it is and what is held.
+  const fs::path bright = daemon.dir / "bright.pldn";
+  const std::string bright_hash = write_package(bright, lit_by_a_panel(false, false, false, true));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateFrameRequestDirect(b, schema_id(), bright.c_str(), bright_hash.c_str(), settings(b, 16), 0, out.c_str()));
+  const auto* r = daemon.call<W::FrameReply>("frame", b);
+  EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  EXPECT_NE(diagnostics(r->outcome()).find("LIGHT_HELD"), std::string::npos) << diagnostics(r->outcome());
 }
 
 TEST(JobsGpu, AVideoWithAllTheLight) {

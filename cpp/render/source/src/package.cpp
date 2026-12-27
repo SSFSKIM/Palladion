@@ -438,7 +438,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
       maker_(std::move(registry), std::move(preset), std::move(store), std::move(roots), bounds, std::move(kept),
              std::move(plans), std::move(flat), whose, std::move(in_steps)) {
   if (!workers_) throw std::invalid_argument("package source requires an opened scene");
-  maker_.tell_white(*workers_->scene);
+  maker_.tell_of(workers_->scene);
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
   const std::int64_t duration = workers_->scene->duration();
   if (positions == Positions::Runs && !keys.empty() && !maker_.roots().ids) {
@@ -585,6 +585,28 @@ void InSteps::tell(ir::Diagnostics& d) {
     x.file = file, x.line = line, x.node_id = id;
   }
   white_.clear();
+  for (const auto& [shot, scene] : scenes_) {
+    const auto& nodes = *scene->container().package()->composition()->nodes();
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+      if (!held_.contains({shot, scene->evaluator().entity(i)})) continue;
+      const schema::Provenance* from = nodes.Get(i)->provenance();
+      ir::Diagnostic& x = d.add(ir::code("LIGHT_HELD"), (shot.empty() ? "" : shot + ", ") + "node " + std::to_string(i) + ": its colour is above 1, so it would send back more light than comes to it; it is seen as it is, and what it sends on to other things is held at all that comes");
+      x.file = from && from->file() ? from->file()->str() : "", x.line = from ? from->line() : 0, x.node_id = nodes.Get(i)->id();
+    }
+  }
+  held_.clear(), scenes_.clear();
+}
+void InSteps::held(std::span<const std::uint32_t> entities) { held(entities, shot_); }
+void InSteps::held(std::span<const std::uint32_t> entities, const std::string& shot) {
+  if (of_) return of_->held(entities, shot);
+  const std::lock_guard l(mutex_);
+  for (const std::uint32_t e : entities) held_.emplace(shot, e);
+}
+void InSteps::scene(std::shared_ptr<const scene::OpenedScene> of) { scene(std::move(of), shot_); }
+void InSteps::scene(std::shared_ptr<const scene::OpenedScene> of, const std::string& shot) {
+  if (of_) return of_->scene(std::move(of), shot);
+  const std::lock_guard l(mutex_);
+  scenes_[shot] = std::move(of);
 }
 
 void InSteps::white(const scene::OpenedScene& scene) { white(scene, shot_); }
@@ -622,8 +644,10 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
   }
 }
 
-void FrameMaker::tell_white(const scene::OpenedScene& scene) const {
-  if (in_steps_ && ir::output_transform_of(settings().output_transform) == ir::OutputTransform::Pq) in_steps_->white(scene);
+void FrameMaker::tell_of(const std::shared_ptr<const scene::OpenedScene>& scene) const {
+  if (!in_steps_) return;
+  if (ir::output_transform_of(settings().output_transform) == ir::OutputTransform::Pq) in_steps_->white(*scene);
+  if (roots_.sums) in_steps_->scene(scene);
 }
 
 // Of the same frames at another size, kept, since the sizes that views are shown at are few; or many, while they grow, and
@@ -722,6 +746,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (!registry_->kind(traced::kLightSum)) return refuse("ALL_LIGHT_UNSUPPORTED: all the light is followed on Vulkan with rays alone");
     if (roots.ids) return refuse("ALL_LIGHT_UNSUPPORTED: a picture with all its light has no entity ids yet");
     if (const std::string why = traced::refusal(*description); !why.empty()) return refuse(why);
+    if (in_steps_)
+      if (const auto held = traced::held(*description); !held.empty()) in_steps_->held(held);
     roots.two_views = roots.cards = false;
   }
   for (const auto& v : views) {

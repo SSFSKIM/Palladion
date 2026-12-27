@@ -35,7 +35,7 @@ class LoopPictures final : public PicturePath {
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
     for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});
     for (std::size_t i = 0; i < std::min(packages_.size(), a.files.size()); ++i) packages_[i].name = scene_name(a.files[i]);
-    m_ = {by_.shown_epoch(), by_.preset->key, by_.device, by_.preset->table.settings->output_width,
+    m_ = {by_.as_good(by_.render_epoch), by_.preset->key, by_.device, by_.preset->table.settings->output_width,
           by_.preset->table.settings->output_height};
   }
 

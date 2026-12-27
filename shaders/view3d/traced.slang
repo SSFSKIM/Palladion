@@ -34,7 +34,6 @@ import palladion.gpu.push;
 #define MET_THINGS g.frame->things
 #define MET_TAKES g.frame->takes
 #define MET_ROWS g.rows
-#define MET_HOLDS
 #include "view3d/met.slang"
 #include "view3d/traced_learned.slang"
 #ifdef ASKS
@@ -331,14 +330,14 @@ uint follow(inout Walk w, inout Hit h) {
             w.found.light += (w.part - w.glint) * skyRadiance(w.towards.z, now->overhead.rgb, now->horizon.rgb, now->ground.rgb) + w.glint * skyRadiance(w.towards.z, now->mirrored[0].rgb, now->mirrored[1].rgb, now->mirrored[2].rgb);
         return kEnds;
     }
-    Met m = metAt(h, w.from, w.way, 0.0);
+    Met m = metAt(h, w.from, w.way, 0.0, w.step != 0u);
     if (w.step == 0u && !m.front && !m.sided) {  // an eye doesn't see it from there
         uint past = 0u;
         do {
             w.begin = asfloat(asuint(h.far) + 8u);
             h = firstOn(w.from, w.way, w.begin, w.end, w.path, w.step);
             if (h.far >= 1e9 || ++past == 64u) return kEnds;
-            m = metAt(h, w.from, w.way, 0.0);
+            m = metAt(h, w.from, w.way, 0.0, w.step != 0u);
         } while (!m.front && !m.sided);
     }
 #ifdef ASKS
@@ -452,7 +451,7 @@ float3 ended(Walk w, uint n) {
 #ifdef ASKS
 // The answer of the shader that the surface wears which a path has met. An occlusion of the author's holds nothing back of what is followed from thing to thing.
 uint answered(inout Walk w, Hit h, uint4 words) {
-    Met m = metAt(h, w.from, w.way, 0.0);
+    Met m = metAt(h, w.from, w.way, 0.0, w.step != 0u);
     const MaterialRecord r = unpackMaterial(words, m.s.normal);
     if (r.opacity < 1.0 && unitOf(seedOf(seedOf(w.path.numbers.seed ^ w.path.numbers.index * 0x9e3779b9u, 0x300u + w.step), seedOf(h.draw, h.triangle))) >= r.opacity) {
         w.begin = asfloat(asuint(h.far) + 8u);
@@ -465,7 +464,8 @@ uint answered(inout Walk w, Hit h, uint4 words) {
         return kEnds;
     }
     const float3 normal = r.bent ? towardsViewer(r.normal, -w.way) : m.s.normal;
-    m.s = metalRough(r.base, r.metal, r.roughness, r.emitted, m.s.position, normal, -w.way, m.specular);
+    // What the eye sees is as its author has it, and what goes on to others is no more than came.
+    m.s = metalRough(w.step == 0u ? r.base : min(r.base, 1.0), r.metal, r.roughness, r.emitted, m.s.position, normal, -w.way, m.specular);
     m.s.width = widthInPixel(m.s.width, 0.0, r.spread);
     m.shown = false, m.shut = 0.0;
     return sendOn(w, h, m) ? kGoesOn : kEnds;

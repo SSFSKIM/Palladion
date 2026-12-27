@@ -156,8 +156,8 @@ class LoopChunks final : public ChunkPath {
     m_.format = video_format(a.packages[0].facts.rate, *by_.preset->table.settings, a.job);
     m_.format.bits = a.bits, m_.format.output = output_name(a.settings);
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
-    m_.render_epoch = by_.shown_epoch();
-    m_.preset_key = by_.preset->key;
+    m_.render_epoch = by_.as_good(by_.render_epoch);
+    m_.preset_key = by_.as_good(by_.preset->key);  // a chunk's name has no epoch
     m_.shader_pack = by_.drawing.registry->content_hash();
     // The configuration that the present renderer's names is the loop's too. Its colour code is the build's, which is in
     // the epoch, and in engine_build where a chunk made elsewhere is judged.

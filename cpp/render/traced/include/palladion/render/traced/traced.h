@@ -69,6 +69,9 @@ std::uint32_t most_sums(std::uint32_t width, std::uint32_t height, std::uint32_t
 /// it beside the one that the first goes on from. 0: there is no room for one. With more than it holds, sums would be made again.
 std::uint32_t at_once(std::uint32_t width, std::uint32_t height, std::uint64_t limit);
 
+/// The entities whose stated colour sends back more than comes to it. The eye sees them so; what goes on to other things is held at all that came, or
+/// light between two of them would grow without end.
+std::vector<std::uint32_t> held(const scene::FrameDescription&);
 /// Why a frame can't be drawn so yet, or "".
 std::string refusal(const scene::FrameDescription&);
 

@@ -181,9 +181,9 @@ class LoopRequest {
   // `has`: by frame, whether it has 3D. `whole`: SumsSource::With's.
   std::shared_ptr<render::source::SumsSource> by_sums(const Making&, std::function<std::shared_ptr<render::loop::JobSource>(std::uint32_t sums)> of,
                                                       std::vector<bool> has, render::loop::Engine&, std::function<void(std::uint32_t frame, std::uint32_t sums)> whole = {}) const;
-  // The epoch that a finished picture is named by. With all the light it says how good that is to be, which is in no product's key: a
-  // better one goes on from where another ended.
-  ir::Hash shown_epoch() const;
+  // What a finished picture is named by, its epoch or its preset's key, with how good it is to be where it has all its light. That is in
+  // no product's key: a better one goes on from where another ended.
+  ir::Hash as_good(const ir::Hash&) const;
   static std::uint32_t widest_window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::loop::JobSource>, std::uint32_t positions,

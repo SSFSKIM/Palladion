@@ -693,9 +693,9 @@ std::shared_ptr<source::SumsSource> LoopRequest::by_sums(const Making& by, std::
       .of = std::move(of), .has = std::move(has), .enough = light, .most = render::traced::most_sums(width, height, kMostLightSamples), .standing = standing, .whole = std::move(whole)});
 }
 
-ir::Hash LoopRequest::shown_epoch() const {
-  if (!light) return render_epoch;
-  const std::string text = render_epoch.hex() + " light within " + std::to_string(std::bit_cast<std::uint32_t>(light.codes)) + " or by samples " + std::to_string(light.samples);
+ir::Hash LoopRequest::as_good(const ir::Hash& name) const {
+  if (!light) return name;
+  const std::string text = name.hex() + " light within " + std::to_string(std::bit_cast<std::uint32_t>(light.codes)) + " or by samples " + std::to_string(light.samples);
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
 }
 
