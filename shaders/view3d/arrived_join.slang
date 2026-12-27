@@ -51,7 +51,7 @@ Arrived joinedAt(ArrivedCells of, uint2 at, out uint pixel) {
             const int2 q = int2(at) + int2(x, y);
             if (any(q < 0) || any(q >= wide)) continue;
             uint* w = of.wordsOf(uint2(q));
-            if (arrivedPixel(w[3]) != 0u) close += f16tof32(w[2] & 65535u), some += 1.0;
+            if (arrivedPixel(w[3]) != 0u) close += unpackHalf2(w[2]).x, some += 1.0;
         }
     o.close = close / some;
     for (int y = -kArrivedAsks; y <= kArrivedAsks; ++y)

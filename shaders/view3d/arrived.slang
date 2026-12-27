@@ -19,6 +19,7 @@
 // not stand for each other. A way under the plane of the triangle itself is no way for light: whoever finds it bends such a
 // one up to the plane.
 #pragma once
+#include "half16.slang"
 #include "surfaces.slang"
 #include "palladion/radiance_word.slang"
 #include "sky/parts.slang"
@@ -138,7 +139,7 @@ void packArrived(Arrived a, uint pixel, out uint w[kArrivedWords]) {
     const uint stop = top > 0.0 ? uint(clamp(ceil(2.0 * log2(top) - 1e-3) + 64.0, 0.0, 127.0)) : 0u;
     const float over = exp2(32.0 - .5 * float(stop));
     w[0] = packRadiance(a.matte), w[1] = packRadiance(a.gloss);
-    w[2] = f32tof16(min(a.close, 65504.0)) | f32tof16(clamp(a.lobe.w, -1.0, 65504.0)) << 16;
+    w[2] = packHalf2(a.close, max(a.lobe.w, -1.0));
     w[3] = octahedral(a.lobe.xyz, 9) | stop << 18 | pixel << 25;
     for (uint k = 0u; k < kArrivedWays; k += 2u) {
         const uint3 p = uint3(sqrt(saturate(a.way[k] * over)) * float3(31, 63, 31) + .5), q = uint3(sqrt(saturate(a.way[k + 1u] * over)) * float3(31, 63, 31) + .5);
@@ -159,7 +160,8 @@ uint arrivedPlace(DescriptorHandle<Texture2D<uint2>> k, DescriptorHandle<Texture
 Arrived unpackArrived(uint w[kArrivedWords]) {
     Arrived o;
     o.matte = radianceOf(w[0]), o.gloss = radianceOf(w[1]);
-    o.close = f16tof32(w[2] & 65535u), o.lobe = float4(fromOctahedral(w[3], 9), f16tof32(w[2] >> 16));
+    const float2 halves = unpackHalf2(w[2]);
+    o.close = halves.x, o.lobe = float4(fromOctahedral(w[3], 9), halves.y);
     const float top = exp2(.5 * float(w[3] >> 18 & 127u) - 32.0);
     for (uint k = 0u; k < kArrivedWays; ++k) {
         const uint two = w[4u + k / 2u] >> 16u * (k & 1u);
