@@ -205,42 +205,57 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
         }
         const float2 wide = widths[j] * float2(part[0][j], part[1][j]) / side;
         const bool both = min(wide.x, wide.y) < 10.0;  // a narrow edge by both rays of the pixels near it
-        const float2 reach = both ? float2(10.0) : clamp(wide * .3, 14.0, (lamps >> j & 8u) != 0u ? 72.0 : 24.0);  // past where first rays differ, as far as to where they do
         const float2 mx = movesBy(l, middle.at, middle.across, widths[j]), my = movesBy(l, middle.at, middle.down, widths[j]);
-        const float4 by = float4(mx * reach.x, my * reach.y);
-        if (at == 0u) groupCount = 0u, groupLit = 0u, groupWrong = 0u, groupVeiled = 0u;
-        if (at < kSamples / 16u) sampleBits[at] = 0u;
-        GroupMemoryBarrierWithGroupSync();
-        uint count = 0u, lit = 0u, veiled = 0u;
-        for (uint n = at; n < (both ? 800u : 784u); n += 64u) {
-            const uint row = both ? 20u : 28u, i = n % row, k = n / row % row;
-            const uint turn = both ? n / 400u : i + k & 1u;
-            const int2 q = p + int2(floor((float2(i, k) + .5) / float(row) * 2.0 * reach - reach));
-            if (any(q < 0) || any(q >= int2(size()))) continue;
-            const uint2 of = g.k.Load(int3(q, 0));
-            if (!onPlane(m, q, of)) continue;
-            const Surface s = unpackSurface(of, g.s.Load(int3(q, 0)), kFirstSurface);
-            if (!s.lit || (lightsOf(f, s.triangle) >> j & 1u) == 0u) continue;
-            const Spot spot = spotOf(f, uint2(q), s);
-            if (!everFaces(f, j, spot)) continue;
-            const bool again = (read(width, q) & kWeighs) != 0u;
-            const uint marks = again ? g.spare[marksAt(uint2(q))] : 0u;
-            Told t;
-            const uint told = toldBy(uint2(q), j, again ? turn : 0u, marks, lightOf(read(light, q))[j], again, spot, s.place, t);
-            veiled += told == kVeiled ? 1u : 0u;
-            if (told != kTold) continue;
-            sampleOf[n] = float4((t.at - (float2(p) + .5)) / reach, t.on);
+        // Where one kind of rays is rare, at an edge's two ends and past where first rays differ, few say where the edge is: there the window
+        // is as wide a part of the edge as elsewhere, whatever pixels that is.
+        const float2 full = clamp(wide * .3, 14.0, 72.0);
+        bool most = both || (lamps >> j & 8u) != 0u || all(full <= 30.0);
+        float2 reach = both ? float2(10.0) : most ? full : min(full, 24.0);
+        uint all = 0u, shone = 0u;
+        float clear = 0.0;
+        for (;;) {
+            const uint row = both ? 20u : 28u;
+            // Of a wide window the pixels are the same for the knots about it, or what one missed and the next met would show as clouds.
+            const int2 apart = 2 * int2(reach / float(row)) + 1;
+            const bool2 same = apart >= 3;
+            reach = select(same, float2(apart) * (.5 * float(row)), reach);
+            if (at == 0u) groupCount = 0u, groupLit = 0u, groupWrong = 0u, groupVeiled = 0u;
+            if (at < kSamples / 16u) sampleBits[at] = 0u;
+            GroupMemoryBarrierWithGroupSync();
+            uint count = 0u, lit = 0u, veiled = 0u;
+            for (uint n = at; n < (both ? 800u : 784u); n += 64u) {
+                const uint i = n % row, k = n / row % row;
+                const uint turn = both ? n / 400u : i + k & 1u;
+                const int2 q = select(same, (p / apart + int2(i, k) - int(row) / 2) * apart + apart / 2, p + int2(floor((float2(i, k) + .5) / float(row) * 2.0 * reach - reach)));
+                if (any(q < 0) || any(q >= int2(size()))) continue;
+                const uint2 of = g.k.Load(int3(q, 0));
+                if (!onPlane(m, q, of)) continue;
+                const Surface s = unpackSurface(of, g.s.Load(int3(q, 0)), kFirstSurface);
+                if (!s.lit || (lightsOf(f, s.triangle) >> j & 1u) == 0u) continue;
+                const Spot spot = spotOf(f, uint2(q), s);
+                if (!everFaces(f, j, spot)) continue;
+                const bool again = (read(width, q) & kWeighs) != 0u;
+                const uint marks = again ? g.spare[marksAt(uint2(q))] : 0u;
+                Told t;
+                const uint told = toldBy(uint2(q), j, again ? turn : 0u, marks, lightOf(read(light, q))[j], again, spot, s.place, t);
+                veiled += told == kVeiled ? 1u : 0u;
+                if (told != kTold) continue;
+                sampleOf[n] = float4((t.at - (float2(p) + .5)) / reach, t.on);
 #ifdef MOVES
-            sampleMoment[n] = t.moment;
+                sampleMoment[n] = t.moment;
 #endif
-            InterlockedOr(sampleBits[n / 16u], (t.lit ? 3u : 1u) << (2u * (n & 15u)));
-            ++count, lit += t.lit ? 1u : 0u;
+                InterlockedOr(sampleBits[n / 16u], (t.lit ? 3u : 1u) << (2u * (n & 15u)));
+                ++count, lit += t.lit ? 1u : 0u;
+            }
+            InterlockedAdd(groupCount, count), InterlockedAdd(groupLit, lit), InterlockedAdd(groupVeiled, veiled);
+            GroupMemoryBarrierWithGroupSync();
+            all = groupCount, shone = groupLit;
+            // An outline tells what is opaque alone.
+            clear = saturate(1.0 - 8.0 * float(groupVeiled) / float(max(all, 1u)));
+            if (most || 10u * min(shone, all - shone) >= all) break;
+            most = true, reach = full;
         }
-        InterlockedAdd(groupCount, count), InterlockedAdd(groupLit, lit), InterlockedAdd(groupVeiled, veiled);
-        GroupMemoryBarrierWithGroupSync();
-        const uint all = groupCount, shone = groupLit;
-        // An outline tells what is opaque alone.
-        const float clear = saturate(1.0 - 8.0 * float(groupVeiled) / float(max(all, 1u)));
+        const float4 by = float4(mx * reach.x, my * reach.y);
         o.m[0] = mx.x, o.m[1] = mx.y, o.m[2] = my.x, o.m[3] = my.y;
         if (all < 64u || shone == 0u || shone == all) {
             if (at == 0u) {
