@@ -391,6 +391,7 @@ TEST(CardsGpu, ACardThatPassesALampLeavesItsLightWhite) {
     return b.finish();
   };
   for (const auto& [name, way, colour, glass] : {std::tuple{"a black card, half its way", 24.f, scene::Vec4{0, 0, 0, 1}, false}, {"farther", 80.f, {0, 0, 0, 1}, false},
+                                                 {"a light card", 24.f, {.5f, .5f, .5f, 1}, false}, {"a light one that lets light through", 24.f, {.3f, .3f, .3f, .5f}, false},
                                                  {"one that lets light through", 24.f, {.02f, .02f, .02f, .5f}, false}, {"at rest", 0.f, {0, 0, 0, 1}, false},
                                                  {"at rest over glass", 0.f, {0, 0, 0, 1}, true}}) {
     SCOPED_TRACE(name);

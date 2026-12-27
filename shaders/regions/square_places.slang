@@ -6,6 +6,7 @@ static const uint kSquare = 16u;
 interface ISquare {
     int pixel(uint2 at, out Parts light);                // DONE; ONE where `light` is the pixel's; or APART where that is left
     Parts place(uint2 at, uint j, out float share);      // place j's, and what it counts for (place_picture.slang's shareOf)
+    float4 front(uint2 at);  // placePicture's
     void join(uint2 at, float3 picture);
 }
 static const int DONE = 0, ONE = 1, APART = 2;
@@ -31,7 +32,7 @@ void bySquare<S : ISquare>(S s, uint2 at, uint i) {
             is = ONE;
         }
         float3 picture = float3(0);
-        if (is == ONE && share > 0.0) picture = share * placePicture(light, 1.0);
+        if (is == ONE && share > 0.0) picture = share * placePicture(light, 1.0, s.front(pixel));
         if (round == 0u) {
             if (is == ONE) s.join(at, picture);
             if (is == APART) {

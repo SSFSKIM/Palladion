@@ -160,6 +160,7 @@ struct StoredSquare<let AS : int> : ISquare {
         const StoredPlaces stored = { g.samples + 4u * (g.edge.Load(int3(origin + at, 0)) - 1u) };
         return shareOf(stored, j, sampleShares(over(at)), share);
     }
+    float4 front(uint2 at) { return float4(0); }
     void join(uint2 at, float3 picture) { keep(at, underOverlay(picture, over(at))); }
 };
 ShadedPicture storedSquare<let AS : int>(uint2 group, uint2 at, uint i) {

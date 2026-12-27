@@ -40,13 +40,15 @@ bool gapOf(uint4* samples, out float3 gap) {
 // for a part of the time and nothing shows behind it, that is the thing's own, and all of the exposure goes through the view
 // as before a black wall; before what shows by itself, the thing covers it for its share of the time; k is between the two.
 // Where nothing changed o is W, and opacity stays opacity.
-float3 placePicture(Parts p, float m) {
+// `front`: what stands before all of that and is not in it, its light F and how much it takes of what is behind (V), means over the
+// run: `k` is then O / (1 - W - V), what shows by itself of the room that the thing and they leave, for F shows whatever the thing does.
+float3 placePicture(Parts p, float m, float4 front = float4(0)) {
     const float3 shown = p.ow.xyz / m;
     const float W = p.ow.w / m, y = lightLuminance(p.s.xyz);
     const float o = y > 0.0 ? saturate(p.s.w / y) : W;
     float3 k = float3(1);
-    if (abs(o - W) > 1.0 / 65536.0) k = saturate(shown / max(1.0 - W, 1.0 / 65536.0));
-    float3 r = shown;
+    if (abs(o - W) > 1.0 / 65536.0) k = saturate(shown / max(1.0 - W - front.w, 1.0 / 65536.0));
+    float3 r = shown + front.xyz;
     // The two covers in turn, the second one seldom, by one copy of the view: a loop whose turns are known before would be two.
     const float3 whole = k * W, own = (1.0 - k) * o;
     const uint end = any(own > 0.0) ? 2u : 1u;
