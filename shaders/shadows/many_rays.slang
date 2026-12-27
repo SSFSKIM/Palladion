@@ -909,7 +909,7 @@ void csWidths(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
         for (uint i = 0; i < 36u; ++i) {
             const int2 q = int2(i % 6u, i / 6u), off = q - mine;
             const uint v = gThereIn[(q.y / 2) * 3 + q.x / 2] >> (4u * k) & 15u;
-            if (v >= kSlots || (gEdges[i].w >> v & 1u) == 0u || dot(off, off) > 9) continue;
+            if (v >= kSlots || (gEdges[i].w >> v & 1u) == 0u || off.x * off.x + off.y * off.y > 9) continue;
             widest = max(widest, h2f(gEdges[i][v / 2u] >> (16u * (v & 1u)) & 0xffffu));
         }
         if (widest > 0.0) words[k / 2u] |= max(f2h(widest), 1u) << (16u * (k & 1u));
