@@ -339,7 +339,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
 #ifndef MOVES
             o.w[8] = 0.0;
 #endif
-            const float less = max(float(min(shone, all - shone)) / float(all), .02);
+            const float less = max(float(min(shone, all - shone)) / float(all), .1);  // of few, what an outline misses is little light, which csLess mends
             o.counts = 1.0;
             o.trust = saturate(2.0 - 5.0 * float(groupWrong) / float(all) / less);
             // An edge far sharper on the surface than one of its width, or that no lamp's point moves, is a chance of few rays.
