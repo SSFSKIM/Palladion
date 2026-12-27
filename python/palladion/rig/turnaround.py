@@ -4,7 +4,7 @@
 way, so between two views both stand at the same angle where they change. Which one it is follows from the turn alone.
 
 **All is decided once** (`head.Acting._decide`), how the head is turned, what it looks at, where its lids are, and handed to each view, which
-lays it out on its own drawing (`Face._lay`). So every view has the same expression, the eyes of all are on the same thing, and what hangs
+lays it out on its own drawing (`View.lay`). So every view has the same expression, the eyes of all are on the same thing, and what hangs
 is in all of them as late, on one spring: at a change nothing starts anew.
 
 **Nobody sees the one drawing replaced by the other.** All turn about one neck, and on the way to where two change, each goes toward the other
@@ -106,10 +106,10 @@ class Head(Acting):
         for i, a in enumerate(seen):
             if any(abs(_round(a.at - b.at)) < 1e-3 for b in seen[:i]):
                 raise ValueError(f"two views are drawn from one side, {a.at:.2f}: say `view=` of each, 0 from the front, 1.57 from the side")
-        # A head of one drawing is that drawing, and what a view is besides begins where there is another.
         self._several = len(seen) > 1
-        for i, s in enumerate(seen if self._several else ()):
-            seen[i] = s._replace(its=Own(s.view) if i not in mirrors else seen[mirrors[i]].its)
+        for i, s in enumerate(seen):
+            s.view._let_go()
+            seen[i] = s._replace(its=s.view._as_drawn() if i not in mirrors else seen[mirrors[i]].its)
         self._sides = seen = tuple(seen)
         #: The views that have each place, seen in them or not.
         self._where = {n: has for n in ("right eye", "left eye", "mouth", "chin") if (has := [i for i, s in enumerate(seen) if s.own(n) in s.view._middle])}
@@ -129,12 +129,12 @@ class Head(Acting):
             self._stand = Stand(neck, collar if collar is not None or own is None else own.M @ its.collar + own.t, half=size * form.radii[0], view=(0.0 if body is not None else seen[0].at, first.form.view[1]),
                                 follows=(its.follows if own else ALONG) if follows is None else follows, bends=(its.bends if own else BENDS) if bends is None else bends)
         self._meets, self._edges = _meets(seen), _edges(seen)
-        self._next_views, self._met, self._last = [[] for _ in seen], [], []
+        kept = Kept()
+        for s in seen:
+            View(s.view, s.its, kept, self)
+        self._next_views, self._met, self._last = _join(seen, self._meets, mirrors)
         if self._several:
-            self._lags, kept = LAGS, Kept()
-            for s in seen:
-                View(s.view, s.its, kept, self)
-            self._next_views, self._met, self._last = _join(seen, self._meets, mirrors)
+            self._lags = LAGS
         # A mouth opens as high in every view as in the one nearest to the front, less by a little from the side, where there is only the chin below it.
         size = lambda s: math.sqrt(abs(np.linalg.det(s.M))) * s.view.features.high  # noqa: E731
         high = size(min((s for s in seen if "mouth" in s.view._shows), key=lambda s: abs(s.at), default=seen[0]))
@@ -174,8 +174,7 @@ class Head(Acting):
         if not SHADOW[0]:
             for v in self.views:
                 v._head = weakref.ref(self)
-                if v._as is not None:
-                    v._as.head = v._head
+                v._as.head = v._head
 
     def add(self, *mobjects) -> "Head":
         """Its views are all it is made of: what goes with the head goes on each of them before."""
@@ -307,11 +306,10 @@ class Head(Acting):
             v._unsettled = False
             does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), self._tall[i],
                         (s.other_way(stands[0]), s.other_way(body) - self._stand.turned(v.form.view[0], math) if whole and s.shoulders else s.other_way(stands[1])))
-            if v._as is not None:
-                v._as.seen_from = s.other_way(from_[0]), from_[1]
-            (v._lay if v._as is None else v._as.lay)(does, {(s.own(part), what): w for (part, what), w in pose.items()}, later)
+            v._as.seen_from = s.other_way(from_[0]), from_[1]
+            v._as.lay(does, {(s.own(part), what): w for (part, what), w in pose.items()}, later)
             doing.append(does)
-        for s, much, does in zip(self._sides, near, doing) if self._several else ():
+        for s, much, does in zip(self._sides, near, doing):
             s.view._as.bend_features()
             s.view._as.swing(does)
             s.view._as.go(much, s.other_way(lean))
@@ -416,7 +414,7 @@ class Head(Acting):
 
 class _Seen(NamedTuple):
     """A view as the head has it. `M`, `t` take its coordinates to the head's; `way` is -1 where they mirror it; `at` is the side it shows; `its`: what the drawing
-    is as one of several views (`view.Own`), None of the only one."""
+    is as a view (`view.Own`)."""
 
     view: Face
     M: np.ndarray
@@ -462,7 +460,7 @@ class _Seen(NamedTuple):
     @property
     def known(self) -> Mapping[str, np.ndarray]:
         """The places that are known of it, in its own space."""
-        return self.view._known if self.its is None else self.its.known
+        return self.its.known
 
 
 #: The turns at which it is told how far the views are moved.

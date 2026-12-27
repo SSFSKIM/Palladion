@@ -27,6 +27,8 @@ _V = fb.PathVerb
 TOLERANCE = 0.1 * 8 / 2160
 #: At most this many pieces of one curve: beyond it the marks stand closer together than the drawing can follow.
 MOST = 64
+#: A curve that would be cut into more equal pieces than this is halved first, so often at the most.
+MANY, HALVED = 32, 3
 #: Where along a piece the error is looked at.
 _AT = np.array([.2, .35, .5, .65, .8])
 
@@ -227,6 +229,20 @@ def _error(marks: Marks, c: np.ndarray, reach: float, moves: Sequence[np.ndarray
     return np.max([np.linalg.norm(off @ m, axis=-1).max(1) for m in moves], axis=0)
 
 
+def _count(marks: Marks, curves: np.ndarray, reach: float, moves: Sequence[np.ndarray] | None, tolerance: float, most: int) -> np.ndarray:
+    """Into how many equal parts each of the cubics is cut, `most` at the most."""
+    n = np.ones(len(curves), dtype=int)
+    left = np.flatnonzero(np.any(curves != curves[:, :1], axis=(1, 2)))  # but for points
+    for _ in range(8):  # an error falls with the fourth power of the count: two or three rounds settle it
+        if not len(left):
+            break
+        e = np.maximum.reduceat(_error(marks, _cut(curves[left], *_parts(n[left])), reach, moves), np.r_[0, np.cumsum(n[left])[:-1]])
+        more = (e > tolerance) & (n[left] < most)
+        left, e = left[more], e[more]
+        n[left] = np.clip(np.ceil(n[left] * (e / tolerance) ** .25 * 1.02).astype(int), n[left] + 1, most)
+    return n
+
+
 def bendable(verbs, points, marks: Marks, *, reach: float | None = None, moves: Sequence[np.ndarray] | None = None,
              tolerance: float = TOLERANCE) -> Bendable:
     """The outline ready to bend by `marks`: no curve of it misses the true bent one by more than `tolerance` while no mark
@@ -268,16 +284,17 @@ def bendables(outlines: Sequence[tuple], marks: Marks, *, reach: float | None = 
     owner, start = (v[o] for o in [np.lexsort((np.r_[np.zeros(len(drawn)), at], np.r_[np.arange(len(drawn)), of]))]
                     for v in (np.r_[np.arange(len(drawn)), of], np.r_[np.zeros(len(drawn)), at]))
     span = np.stack([start, np.where(np.r_[owner[1:] == owner[:-1], False], np.r_[start[1:], 1.0], 1.0)], axis=1)
-    whole = _cut(drawn, owner, span)
-    n = np.ones(len(whole), dtype=int)
-    left = np.flatnonzero(np.any(whole != whole[:, :1], axis=(1, 2)))  # but for points
-    for _ in range(8):  # an error falls with the fourth power of the count: two or three rounds settle it
-        if not len(left):
+    n = np.zeros(len(span), dtype=int)
+    for halved in range(HALVED + 1):  # one that bends sharply at one place has many pieces there and few elsewhere
+        whole, new = _cut(drawn, owner, span), n == 0
+        n[new] = _count(marks, whole[new], reach, moves, tolerance, MANY + 1 if halved < HALVED else MOST)
+        if halved == HALVED or not (sharp := n > MANY).any():
             break
-        e = np.maximum.reduceat(_error(marks, _cut(whole[left], *_parts(n[left])), reach, moves), np.r_[0, np.cumsum(n[left])[:-1]])
-        more = (e > tolerance) & (n[left] < MOST)
-        left, e = left[more], e[more]
-        n[left] = np.clip(np.ceil(n[left] * (e / tolerance) ** .25 * 1.02).astype(int), n[left] + 1, MOST)
+        halves = np.repeat(np.arange(len(n)), 1 + sharp)
+        second = np.r_[False, halves[1:] == halves[:-1]]
+        middle, span, owner = span.mean(1)[halves], span[halves], owner[halves]
+        span[:, 0], span[:, 1] = np.where(second, middle, span[:, 0]), np.where(sharp[halves] & ~second, middle, span[:, 1])
+        n = np.where(sharp, 0, n)[halves]
     which, part_of = _parts(n)
     cut = _cut(whole, which, part_of)
     cuts = span[which, :1] + part_of * (span[which, 1:] - span[which, :1])

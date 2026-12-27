@@ -75,6 +75,11 @@ class Form:
     def __len__(self) -> int:
         return 4 if self.edge is None else 5
 
+    @property
+    def straight(self) -> bool:
+        """Whether it is drawn from before or from behind."""
+        return abs(float(np.sin(self.view[0]))) < .02
+
     def larger(self, by: float, far: float = 1.0) -> "Form":
         """The form of what lies over it, hair or a hat. What stands out past its rim, as hair does, bends on without a kink. `far`: how deep it is
         beside that, below 0 on the far side of the head, which goes the other way."""
@@ -124,7 +129,7 @@ class Form:
         d = d[:, None] * np.stack([2 * x / a, k * up * np.sign(p[:, 1]) / b], 1)
         if self.edge is not None:
             at, h = p + self.centre, 1e-3 * a
-            share = lambda q: np.clip(self.edge(q)[:, which], 0, 1)  # noqa: E731
+            share = lambda q: np.clip(self.edge(q)[:, which], -which, 1)  # noqa: E731
             more = np.stack([(share(at + e) - share(at - e)) / (2 * h) for e in ((h, 0.0), (0.0, h))], 1)
             s = share(at)
             z, d = z * s, d * s[:, None] + z[:, None] * more
@@ -174,20 +179,25 @@ class Form:
         return out if self.edge is None else [*out, self.round_(turn, m)]
 
     def round_(self, turn: Sequence, m=X) -> tuple:
-        """How far what is as deep as 1 goes aside as the head comes round to us, and nowhere as it turns away."""
+        """How far what is as deep as 1 goes aside as the head comes round to us, and nowhere as it turns away. One that is drawn straight does neither, and it is how
+        far it turns either way: added to half of it, that is all of it as the head turns the one way and nothing as it turns the other."""
         yaw, _, roll, *_ = turn
         aside = m.sin(yaw)
-        aside = m.minimum(aside, 0.0) if self.view[0] > 0 else m.maximum(aside, 0.0)
+        aside = abs(aside) if self.straight else m.minimum(aside, 0.0) if self.view[0] > 0 else m.maximum(aside, 0.0)
         return aside * m.cos(roll), aside * m.sin(roll)
 
     def moved(self, turn: Sequence) -> np.ndarray:
         return np.array(self.moves(turn, np), float)
 
     # -- from the front, or as it is drawn from the side -------------------------------------
-    def lifted(self, front) -> np.ndarray:
-        """Places on the face as seen straight from the front, counted from the centre, in the head's space."""
+    def lifted(self, front, line: np.ndarray | None = None) -> np.ndarray:
+        """Places on the face as seen straight from the front, counted from the centre, in the head's space. `line`: that of a mouth there, along x. What a jaw takes
+        down from it goes straight down, and not in round the form as the chin does under it: it is as deep as the form is on that line."""
         f = np.asarray(front, float).reshape(-1, 2)
-        return self.weights(f + self.centre)[:, :3] if self.side else np.c_[f, self._depth(f)[0]]
+        on = f if line is None else np.c_[f[:, 0], np.interp(f[:, 0], *line.T)]
+        out = self.weights(on + self.centre)[:, :3] if self.side else np.c_[on, self._depth(on)[0]]
+        out[:, 1] += f[:, 1] - on[:, 1]
+        return out
 
     def across(self, front) -> np.ndarray:
         """The way along x and the way along y at such a place, in the head's space: 2 x 3."""
@@ -239,15 +249,15 @@ class Form:
 
 class Alike:
     """One outline drawn in several ways, `{name: points}`, all by the same `verbs`; the first is how it is at rest. On a `form`
-    the points are places on the face as seen from the front."""
+    the points are places on the face as seen from the front, and what opens from a `line` there goes as a jaw does (`Form.lifted`)."""
 
-    def __init__(self, verbs, ways: Mapping[str, np.ndarray], form: Form | None = None):
+    def __init__(self, verbs, ways: Mapping[str, np.ndarray], form: Form | None = None, line: np.ndarray | None = None):
         self.verbs, self.names, self.form = verbs, tuple(ways), form
         points = [np.asarray(p, float).reshape(-1, 2) for p in ways.values()]
         for n, p in zip(self.names, points):
             if p.shape != points[0].shape:
                 raise ValueError(f"the way {n!r} has {len(p)} points and {self.names[0]!r} has {len(points[0])}: drawings that are alike have the same curves")
-        whole = points if form is None else np.split(form.lifted(np.concatenate(points)), len(points))
+        whole = points if form is None else np.split(form.lifted(np.concatenate(points), line), len(points))
         #: One matrix a way, the points at rest and how far each other way is from them.
         self.columns = [whole[0], *(w - whole[0] for w in whole[1:])]
 

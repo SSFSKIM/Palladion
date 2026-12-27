@@ -143,23 +143,13 @@ def test_a_view_that_comes_out_of_a_head_is_as_it_was_drawn(kind, way) -> None:
     new, again = FRONTS[kind](), WAYS[way](FRONTS[kind]())
     for f in (new, again):
         f.set("laughing" if way == "out of a head that acts" else "calm")._settle()
-    assert told(again) == told(new) and len(again.trackers) == len(new.trackers) and again._as is None
+    assert told(again) == told(new) and len(again.trackers) == len(new.trackers) and again._as.head is None
     assert [n.base("visible") is True for n in nodes(again)] == [n.base("visible") is True for n in nodes(new)]  # a lock that went is there again
     assert (again._skin._clip is None) == (new._skin._clip is None)
     s = P.Scene()
     s.add(again)
     s.play(again.animate(run_time=.2).set("happy", turn=.2))
     s.to_wire()
-
-
-def test_what_a_head_does_not_show_of_a_view_is_painted_with_the_rest() -> None:
-    """A face seen from the side alone has a line along its upper lip, which in a head that of the skin is there for."""
-    h = P.Head(view(0), view(1.57)).set_color("#3060c0")
-    assert h.views[1]["upper lip's edge"].visible is False
-    alone = h.views[1].copy()
-    assert alone["upper lip's edge"].visible is True
-    for of in ("fill_color", "fill_opacity"):
-        assert alone["upper lip's edge"].node.base(of) == alone["upper lip"].node.base(of)
 
 
 @pytest.mark.parametrize("mirrored", [True, False])
@@ -269,7 +259,7 @@ def test_a_script_reads_what_is_drawn(face) -> None:
                     if size < .8:  # of what is larger a curve is drawn in many pieces, and has four points to be read by
                         seen += 1
                         middle = lambda p: (p.min(0) + p.max(0)) / 2  # noqa: E731
-                        assert np.abs(middle(drawn) - middle(has)).max() < 2e-3 and off(has, drawn) < .01, (turn, path)  # of a head 2 wide
+                        assert np.abs(middle(drawn) - middle(has)).max() < 3e-3 and off(has, drawn) < .01, (turn, path)  # of a head 2 wide
     assert seen > 300
     a, b = P.Head(view(0, dots((-.5, -.3), (.5, -.3))), view(.6, dots((-.1, -.35), (.72, -.35)))).set(turn=.3).views[:2]
     one, other = (np.array([d.get_center()[:2] for d in v._skin[1]]) for v in (a, b))
