@@ -20,7 +20,7 @@ Making a scale is another draw of the source at its size, 8 bytes a colour cell 
 
 ## Looked at
 
-CPU, 15 frames each: a figure reaching as a lamp crosses, a bowl of fruit turning under a fixed lamp, small letters into a formula. The first two keep a single outline with the light on the room's side. A piece missing on one side of a word is only a point there: carrying its margin with it drew a long stray line as it opened, so only the pieces really there get a margin. The letters close into solid shapes in the middle; that pair is warned of.
+CPU, 15 frames each: a figure reaching as a lamp crosses, a bowl of fruit turning under a fixed lamp, small letters into a formula. The first two keep a single outline with the light on the room's side. A piece missing on one side of a word is only a point there: carrying its margin with it drew a long stray line as it opened, so only the pieces really there get a margin. Even so, matching letters individually closed their counters and swelled them into white lumps. So **where much of the ink is thin separate islands**, without explicit marks, carry both ends as blocks. Bring their longest sides together, limit the change of proportions, take a shallow bend from the centreline of a single body and cross over briefly in the middle. A sign with writing on a solid board still goes as a board. Tried with words of equal length, a word and a figure, two formulas and a line of text into a formula. Both pictures show at the crossover, with strokes of their own width.
 
 Last direct frame beside the first on the net, over black. Mean absolute difference of the frame's RGB channels, 99th percentile among nonblack pixels of the direct drawing, and maximum, in codes of 255:
 

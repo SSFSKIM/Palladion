@@ -28,6 +28,8 @@ scene.play(P.Transform(fox, owl, same=[((-.4, 1.1), (-.3, 1.4)), "tail"])) # pla
 5. **A gap closes, and nothing is seen through it that isn't there.** A hole or a slit closes on its own place, in the paint beside it, onto what stands in it; the other drawing's opens in the same way. A limb that both have turns and keeps its length.
 6. **Inside the object.** It moves, turns, grows, fades and is tinted meanwhile, stands in its place in the order, and a second change may begin before the first is over. A frame computed alone is the film's.
 
+**Exception for writing and other thin islands.** Without explicit matches they travel as [whole blocks](2026-12-27-c2-bent-pictures.md), not by one curve. Keeping strokes legible takes priority over matching their outlines: they cross over briefly.
+
 ## The one curve
 
 The first plan bent both drawings along `lay`'s flow and hid behind the common outline what only one shows. On two things that have little in common that gave rags: an outline drawn in as a flag, a hole that ran out to the edge, islands. An in-between artist does something else: he keeps the silhouette simple while a thing is on its way. So the outline is built and not found (`morph/as_one/contour.py`):

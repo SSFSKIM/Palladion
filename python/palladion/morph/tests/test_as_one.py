@@ -527,6 +527,14 @@ def test_a_piece_with_no_partner_does_not_pull_the_clear_border_across_the_frame
     s.play(P.Transform(a, P.MathTex("x^2+y^2"), as_one=True), run_time=1, rate_func=P.linear)
     s.wait(.2)
     film = Film(s, tmp_path, pictures_only=True)
+    # The word keeps its counters: early on, the sum of ink goes with the size of its box,
+    # rather than swelling as the spaces between letters are filled in.
+    def density(k):
+        a = film.picture(k, 1280)[..., 0]
+        y, x = np.nonzero(a > .5)
+        return a.sum() / ((np.ptp(x) + 1) * (np.ptp(y) + 1))
+
+    assert abs(density(10) / density(4) - 1) < .15
     for k in (5, 6, 8, 21, 22, 23):
         rgb = film.picture(k, 1280)[..., :3]
         assert not np.any(rgb[:250]) and not np.any(rgb[470:])  # no ink anywhere near these rows

@@ -481,7 +481,7 @@ class One(Shape):
         if sheet:
             drawn.picture = picture(self, its, number)
         drawn.after = self._painted(drawn, lambda to: Drawn(its, lambda node, prop: to.get((id(node), prop)) or number(node, prop), self._line))
-        return SimpleNamespace(drawn=drawn, arounds=arounds, rel=rel, shown=shown, strokes=strokes)
+        return SimpleNamespace(drawn=drawn, arounds=arounds, rel=rel, shown=shown, strokes=strokes, make_picture=lambda: picture(self, its, number))
 
     def _painted(self, drawn, again) -> tuple | None:
         """The drawing as something paints it while the change runs, and how far that has come; None: nothing does."""
@@ -585,10 +585,13 @@ class One(Shape):
             raise self._refusal(k if e.of is None else e.of, e) from None
 
     def _build(self, first, second) -> None:
+        from palladion.morph.as_one.block import Blocks
         from palladion.morph.as_one.stage import Curve, stage
 
         S = self.shapes
-        curve = Curve(first.drawn, second.drawn, self._marks(first, second))
+        marks = self._marks(first, second)
+        blocks = None if marks else Blocks.for_pair(first.drawn, second.drawn)
+        curve = blocks or Curve(first.drawn, second.drawn, marks)
         if curve.weak is not None:
             self._warn(*curve.weak)
         holds = 0 if self.drawer == "source" else 1
@@ -596,7 +599,8 @@ class One(Shape):
         host = self.tops[holds][0]
         self._straight(host)
         if not S._brief(self):
-            made = stage(first.drawn, second.drawn, curve, self.at(self.moving), at=curve.middles[holds])
+            progress, at = self.at(self.moving), curve.middles[holds]
+            made = blocks.stage((first, second), progress, at) if blocks else stage(first.drawn, second.drawn, curve, progress, at=at)
             self.into.add(made)
             self.made, r = made, self.last(0)
             for n in _draws([made]):
