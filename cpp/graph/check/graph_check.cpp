@@ -241,11 +241,12 @@ testkit::Case whole_job(bool reuse_scratch = true, std::uint32_t lifetime_fill =
     std::vector<std::uint8_t> bytes(w.size() * 4);
     if (!w.empty()) std::memcpy(bytes.data(), w.data(), bytes.size());
     out.push_back(std::move(bytes));
-    // Where the device's slots may share memory, a job in which none does shows nothing of it.
-    if (d.options().shareMemory) EXPECT_GT(slotsThatShared(), shared) << "no slot of the job shared memory";
+    // Where the device's slots may share memory, a job in which none does shows nothing of it. In the queue's memory none does.
+    const bool may = d.options().shareMemory && !d.options().queueMemory.value_or(false);
+    if (may) EXPECT_GT(slotsThatShared(), shared) << "no slot of the job shared memory";
     std::printf("graph-check whole job, reuse %s: %llu slots shared memory (the device's slots %s)\n",
                 placed ? "of recycled groups alone" : reuse_scratch ? "on" : "off",
-                (unsigned long long)(slotsThatShared() - shared), d.options().shareMemory ? "may" : "lie apart");
+                (unsigned long long)(slotsThatShared() - shared), may ? "may" : "lie apart");
     return out;
   };
 }
