@@ -452,7 +452,7 @@ int run(int argc, char** argv) {
       if (!choices.leave_out.contains(kind)) refused += "\n  " + kind + ": " + joined(nodes);
     if (!refused.empty()) throw Refused("this frame holds what is not drawn yet:" + refused);
     if (look.empty()) look = worlds[0].look;
-    for (scene::World& w : worlds) scene::seen_within(w, around);
+    for (scene::World& w : worlds) scene::seen_within(w, around), scene::stand_apart(w);
     const scene::Trees trees(worlds);
     for (scene::World& w : worlds) w.thrown = {(thrown.many + worlds.size() - 1) / worlds.size(), thrown.radius, ask.seed};
     for (scene::World& w : worlds) all.stages.push_back(std::make_unique<const scene::Stage>(std::move(w), trees, ask.threads));

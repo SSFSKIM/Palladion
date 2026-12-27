@@ -8,6 +8,7 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 namespace palladion::reference::scene {
 
@@ -363,7 +364,127 @@ World& numbered(World& w) {
   return w;
 }
 }  // namespace
-Stage::Stage(World world, int threads) : Stage(numbered(world), Trees(std::span(&numbered(world), 1)), threads) {}
+
+void stand_apart(World& world) {
+  if (std::exchange(world.stands_apart, true)) return;
+  const auto holds = [](const Body& b) { return b.clear && !b.clear->thin && b.shape && !b.shape->formula && !b.shape->triangles.empty(); };
+  if (std::ranges::none_of(world.bodies, holds)) return;
+  const Camera& cam = world.camera;
+  struct Flat {
+    std::array<Vec, 3> at;
+    Vec low, high, normal;  // unit, or nothing for one without an area
+  };
+  const auto flat = [](const Vec& a, const Vec& b, const Vec& c) {
+    Flat f{{a, b, c}, {}, {}, cross(b - a, c - a)};
+    if (const double l = length(f.normal); l > 0) f.normal = f.normal / l;
+    f.low = {std::min({a.x, b.x, c.x}), std::min({a.y, b.y, c.y}), std::min({a.z, b.z, c.z})};
+    f.high = {std::max({a.x, b.x, c.x}), std::max({a.y, b.y, c.y}), std::max({a.z, b.z, c.z})};
+    return f;
+  };
+  // How far off the eye is from the box about it, and what is a hair there: 1/256 of a pixel, or 2^-20 of that.
+  const auto hair = [&](const Flat& f) {
+    const Vec& e = cam.place.at;
+    const Vec off{std::max({f.low.x - e.x, e.x - f.high.x, 0.0}), std::max({f.low.y - e.y, e.y - f.high.y, 0.0}), std::max({f.low.z - e.z, e.z - f.high.z, 0.0})};
+    const double far = std::max(length(off), cam.near), side = cam.pixel * cam.height * (cam.perspective ? far : 1);
+    return std::max({side * 0x1p-8, far * 0x1p-20, 1e-12 * std::max(largest(f.low), largest(f.high))});
+  };
+  // Whether two lie in one plane but for a hair, and over one another there by more than an edge.
+  const auto touch = [](const Flat& a, const Flat& b, double hair) {
+    for (const auto k : {&Vec::x, &Vec::y, &Vec::z})
+      if (a.low.*k > b.high.*k + hair || b.low.*k > a.high.*k + hair) return false;
+    if (!(std::fabs(dot(a.normal, b.normal)) > 0.999)) return false;
+    const auto within = [&](const Flat& p, const Flat& q) { return std::ranges::all_of(q.at, [&](const Vec& v) { return std::fabs(dot(v - p.at[0], p.normal)) <= hair; }); };
+    if (!within(a, b) && !within(b, a)) return false;
+    for (const Flat* f : {&a, &b})
+      for (std::size_t k = 0; k < 3; ++k) {
+        const Vec out = cross(f->normal, f->at[(k + 1) % 3] - f->at[k]);  // into the triangle
+        const double size = length(out);
+        if (!(size > 0)) return false;
+        double most = -std::numeric_limits<double>::infinity();
+        for (const Vec& v : (f == &a ? b : a).at) most = std::max(most, dot(v - f->at[k], out) / size);
+        if (most <= 1e-7 * size) return false;
+      }
+    return true;
+  };
+  std::vector<std::vector<Flat>> all(world.bodies.size());  // of those asked for so far
+  const auto of = [&](std::size_t b) -> const std::vector<Flat>& {
+    const Body& body = world.bodies[b];
+    if (all[b].empty())
+      for (const auto& t : body.shape->triangles) all[b].push_back(flat(body.place.point(body.shape->points[t[0]]), body.place.point(body.shape->points[t[1]]), body.place.point(body.shape->points[t[2]])));
+    return all[b];
+  };
+  std::vector<Flat> cards;
+  for (const Card& c : world.cards) {
+    const auto at = [&](int i, int j) { return c.place.point({c.box[std::size_t(i)], c.box[std::size_t(j)], 0}); };
+    cards.push_back(flat(at(0, 1), at(2, 1), at(2, 3))), cards.push_back(flat(at(0, 1), at(2, 3), at(0, 3)));
+  }
+  std::vector<std::pair<std::size_t, std::shared_ptr<const Shape>>> put;
+  for (std::size_t b = 0; b < world.bodies.size(); ++b) {
+    if (!holds(world.bodies[b])) continue;
+    const Body& body = world.bodies[b];
+    const std::vector<Flat>& own = of(b);
+    Vec low = own[0].low, high = own[0].high;
+    double most = 0;
+    for (const Flat& f : own) {
+      low = {std::min(low.x, f.low.x), std::min(low.y, f.low.y), std::min(low.z, f.low.z)}, high = {std::max(high.x, f.high.x), std::max(high.y, f.high.y), std::max(high.z, f.high.z)};
+      most = std::max(most, hair(f));
+    }
+    // What of others comes near the box about it, by where it begins along x; and how long the longest is there.
+    struct Beside {
+      std::vector<const Flat*> all;
+      double longest = 0;
+    } things, clears;
+    const auto take = [&](const std::vector<Flat>& from, Beside& to) {
+      for (const Flat& f : from)
+        if (!(f.low.x > high.x + most || f.low.y > high.y + most || f.low.z > high.z + most || f.high.x < low.x - most || f.high.y < low.y - most || f.high.z < low.z - most))
+          to.all.push_back(&f), to.longest = std::max(to.longest, f.high.x - f.low.x);
+    };
+    for (std::size_t o = 0; o < world.bodies.size(); ++o)
+      if (o != b && world.bodies[o].shape && !(world.bodies[o].clear && world.bodies[o].clear->thin)) take(of(o), world.bodies[o].clear ? clears : things);
+    take(cards, things);
+    if (things.all.empty()) continue;
+    for (Beside* s : {&things, &clears}) std::ranges::sort(s->all, {}, [](const Flat* f) { return f->low.x; });
+    const auto met = [&](const Beside& s, const Flat& f, double hair) {
+      for (auto i = std::ranges::lower_bound(s.all, f.low.x - hair - s.longest, {}, [](const Flat* o) { return o->low.x; }); i != s.all.end() && (*i)->low.x <= f.high.x + hair; ++i)
+        if (touch(f, **i, hair)) return true;
+      return false;
+    };
+    // The corners of its triangles that lie on something else, but not where they lie on another clear body too: by place, since the faces
+    // that meet there have corners of their own, and must stay joined.
+    struct Less {
+      bool operator()(const Vec& a, const Vec& b) const { return std::tie(a.x, a.y, a.z) < std::tie(b.x, b.y, b.z); }
+    };
+    struct Back {
+      Vec along;
+      double by = 0;
+    };
+    std::map<Vec, Back, Less> back;
+    const double side = held_by(*body.shape) * body.place.determinant() < 0 ? 1 : -1;  // inwards, by its fronts
+    for (std::size_t i = 0; i < own.size(); ++i) {
+      const double h = hair(own[i]);
+      if (!met(things, own[i], h) || met(clears, own[i], h)) continue;
+      for (const std::uint32_t c : body.shape->triangles[i]) {
+        Back& k = back[body.shape->points[c]];
+        k.along += own[i].normal * side, k.by = std::max(k.by, 2 * h);
+      }
+    }
+    if (back.empty()) continue;
+    auto shape = std::make_shared<Shape>(*body.shape);
+    const Place into = body.place.inverse();
+    for (Vec& p : shape->points)
+      if (const auto k = back.find(p); k != back.end() && length(k->second.along) > 0) p = into.point(body.place.point(p) + unit(k->second.along) * k->second.by);
+    put.emplace_back(b, std::move(shape));
+  }
+  for (auto& [b, shape] : put) world.bodies[b].shape = std::move(shape);
+}
+
+namespace {
+World& ready(World& w) {
+  stand_apart(numbered(w));
+  return w;
+}
+}  // namespace
+Stage::Stage(World world, int threads) : Stage(ready(world), Trees(std::span(&ready(world), 1)), threads) {}
 
 Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(world)), still_(trees.all_still()) {
   for (const Cutter& c : world_.cutters) into_.push_back(c.place.inverse());

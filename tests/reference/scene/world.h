@@ -350,6 +350,7 @@ struct World {
   /// lights surfaces too, and takes from what lights them; else it does neither.
   std::vector<Density> air;
   std::vector<Line> lines;  // seen by the eye alone
+  bool stands_apart = false;  // stand_apart has seen to it
   Sky sky;
   Fill fill;
   /// What surfaces mirror of the two, where that is other light than what their matte parts are given.
@@ -375,6 +376,11 @@ struct World {
     std::uint64_t seed = 0;
   } thrown;
 };
+
+/// What stands on something else has air under it: where the faces of a clear body lie on a thing that is none, but for a hair, they are taken
+/// back into it by about as much. So light comes out before it meets the thing, whatever rounding makes of the two. What a clear body
+/// wets lies in it. Two clear ones that share a face stay joined.
+void stand_apart(World& world);
 
 /// What several instants of a scene have in common: a tree for each shape that moves, and one of all that never does.
 class Trees {
