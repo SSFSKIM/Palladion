@@ -6,6 +6,9 @@
 
 namespace palladion::render::world2d::parts {
 
+/// A pass's cost on a Mac, in the L4's: a guess, none of these has been timed there.
+inline constexpr std::uint64_t kAppleGuess = 8;
+
 const FrameWorld& world_of(const void* frame);
 enum CopyPart : std::uint32_t { kCopyWords, kCopyCells };  // of a copy's form
 

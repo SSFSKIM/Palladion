@@ -131,7 +131,7 @@ scene.play(coat.animate.set_fill(P.ImagePaint("art/tweed.png", width=.8, angle=4
 ## What holds for all of them
 
 - Any frame drawn alone is the frame of the film (`Scene.to_wire(at=)`).
-- What the renderer refuses, the SDK refuses at the author's line: over 3D content only `plus` and `normal`, and no blur under a pixel wide; no shadow, glow or blur on a card in 3D; no gradient on the letters of a text yet (mask a gradient with the text: `P.Layer(panel, mask=words)`).
+- What the renderer refuses, the SDK refuses at the author's line: over 3D content only `plus` and `normal`, and no blur under a pixel wide; no gradient on the letters of a text yet (mask a gradient with the text: `P.Layer(panel, mask=words)`).
 - The guide teaches each entry in the change that brings it.
 
 ## Order

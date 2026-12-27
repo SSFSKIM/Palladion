@@ -627,8 +627,11 @@ FrameData::FrameData(const scene::FrameDescription& d, std::shared_ptr<const Pac
     call.of = c;
     call.shader = std::uint32_t(at);
     const S::BakedShader& row = *package_->shaders()[call.shader].row;
-    call.words = scene::params_words(row, *c);
-    call.words.resize(call.words.size() + call.words.size() % 2);
+    for (std::size_t k = 0; k < c->moments(); ++k) {
+      auto& words = k ? call.later.emplace_back() : call.words;
+      words = scene::params_words(row, *c, k);
+      words.resize(words.size() + words.size() % 2);
+    }
     call.passes = package_->passes(*c, output[0], output[1], frame_height_);
     each_picture(*c, row, [&](const scene::ShaderCall::Texture& t, bool color) {
       if (t.maker()) return call.images.push_back(-1);
