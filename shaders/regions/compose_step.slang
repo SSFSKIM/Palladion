@@ -115,6 +115,7 @@ Parts wholeOf(View view, uint2 xy) {
 bool wholeWithGap(View view, uint2 xy, uint4* samples, bool even, out Parts p) {
     float3 gap;
     p = { float4(0), float4(0) };
+    if ((g.flags >> 8 & 0x3fu) >= 40u && gapOf(samples, gap)) { p = wholeOf(view, xy); return true; }  // trial: PLD_LINEAR
     if (!even || !gapOf(samples, gap)) return false;
     p = wholeOf(view, xy);
     p.ow.xyz += gap;

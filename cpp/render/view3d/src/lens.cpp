@@ -140,6 +140,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         if (step.pass == Pass::Take) writes(p, {own(State)}, ReadWrite); else reads(p, {own(State)}, indirect);
         reads(p, {own(Posed_), own(Chunks), in(Seen, SurfacesK), in(Seen, SurfacesS), in(Seen, SurfacesMore), in(Seen, SurfacesRest), in(Light, Ow), in(Light, S), in(Light, Edge), in(Light, Store)});
         if (behind) reads(p, {in(Behind, SurfacesK), in(Behind, SurfacesS), in(BehindLight, Ow), in(BehindLight, S)});
+        if (panes) reads(p, {in(Glass, GlassNear), in(Glass, GlassOw), in(Glass, GlassS)});
         writes(p, {own(Near), own(Far), own(Disc), own(Sets)});
         if (things) reads(p, {in(Mirrored, MirrorsLight)}), writes(p, {own(Apart)});
         if (mirrors) reads(p, {in(Mirrored, MirrorsTint), in(Mirrored, MirrorsTurn0), in(Mirrored, MirrorsTurn1), in(Mirrored, MirrorsWhen), in(Mirrored, MirrorsTiles)});
@@ -161,7 +162,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         writes(p, {own(Pane), own(PaneDiscs), own(PaneSets)}, ReadWrite), writes(p, {own(PaneBounds)}, step.which == 1 ? Write : ReadWrite);
         pixel = 50'000 >> (2 * step.which);
         break;
-      case Pass::Own: reads(p, {own(step.pane ? PaneDiscs : Disc), own(step.pane ? PaneBounds : Bounds)}), writes(p, {own(step.pane ? PaneOwn : Own)});
+      case Pass::Own: reads(p, {own(step.pane ? PaneDiscs : Disc), own(step.pane ? PaneSets : Sets), own(step.pane ? PaneBounds : Bounds)}), writes(p, {own(step.pane ? PaneOwn : Own)});
         if (step.pane ? pane_things : things) reads(p, {in(step.pane ? PaneMirrored : Mirrored, MirrorsPlace)});
         break;
       case Pass::Goes:
@@ -170,7 +171,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         writes(p, {own(step.pane ? PaneOwn : Own), own(State)}, ReadWrite);
         break;
       case Pass::Blocks: writes(p, {own(step.pane ? PaneOwn : Own)}, ReadWrite); break;
-      case Pass::Reach: reads(p, {in(Open, LensEdges), own(State), own(step.pane ? PaneOwn : Own)}), writes(p, {own(step.pane ? PaneFirst : First), own(step.pane ? PaneCome : Come)}), pixel = 200'000; break;
+      case Pass::Reach: reads(p, {in(Open, LensEdges), own(State), own(Posed_), own(step.pane ? PaneOwn : Own)}), writes(p, {own(step.pane ? PaneFirst : First), own(step.pane ? PaneCome : Come)}), pixel = 200'000; break;
       case Pass::Class:
         reads(p, {own(First)}), writes(p, {own(Tiles)}), writes(p, {own(Queue)}, ReadWrite);
         if (panes) reads(p, {own(PaneFirst), own(PaneCome)});
@@ -192,6 +193,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         if (pane_things) reads(p, {in(PaneMirrored, MirrorsPlace), in(PaneMirrored, MirrorsWhose)});
         if (pane_mirrors) reads(p, {in(PaneMirrored, MirrorsTint), in(PaneMirrored, MirrorsTurn0), in(PaneMirrored, MirrorsTurn1), in(PaneMirrored, MirrorsWhen), in(PaneMirrored, MirrorsTiles)});
         if ((things || pane_things) && step.pass == Pass::Each) writes(p, {own(Glow), own(Over)});
+        if (std::getenv("PLD_TALLY")) writes(p, {own(State)}, ReadWrite);  // trial
         if (step.pass == Pass::Each) writes(p, {own(Near0), own(Far0), own(None0)});
         else if (step.pass == Pass::Half) writes(p, {own(Near1), own(Far1), own(None1)});
         else writes(p, {own(Near2), own(Far2), own(None2)});
@@ -230,6 +232,9 @@ std::string mismatch(const SizeContext& c) {
   if (n.inputs[Glass].size() > 1) return "the lens takes one layer of what is transparent, or none";
   if (n.inputs[Behind].size() > 1 || n.inputs[Behind].size() != n.inputs[BehindLight].size()) return "the lens takes one layer behind the view's nearest surfaces, with its light, or none";
   if (!discs_of(camera_of(c.frame, 1), c.height)) return "the lens is closed in the middle of the shutter";
+  const scene::EyeBetween eye(f.description->view->steps);
+  for (const double at : {0., 8., 16.})
+    if (const auto depth = raster_depth(eye.lens(at)); !std::isfinite(depth[0] / depth[1])) return "the camera's range of depths closes while the shutter is open";
   return "";
 }
 
