@@ -1151,7 +1151,7 @@ Apart* aparts() { return (Apart*)(says(0u) + 2u * g.frame->pieces); }
 uint2* shows(uint pass) { return (uint2*)(aparts() + g.frame->list) + (pass & 1u) * g.frame->list; }
 bool sameSide(uint what, float3 normal, uint its, float3 theirs) { return what == its && dot(normal, theirs) > .9; }
 float3 sideOf(Piece s) { return fromOctahedral(s.normal & 0xffffu, 8); }
-float nearOf(Piece s) { return f16tof32(s.normal >> 16); }
+float nearOf(Piece s) { return unpackHalf2(s.normal).y; }
 float leansOf(Piece s) { return g.frame->widely * float((s.ray >> 8 & 255u) + 1u) / 256.0; }
 uint sayLeans(float leans) { return uint(clamp(leans / g.frame->widely * 256.0 - .5, 0.0, 255.0)) << 8; }
 float greyOf(float3 v) { return dot(v, float3(1.0 / 3.0)); }
@@ -1227,7 +1227,7 @@ void csSee(uint3 id : SV_DispatchThreadID) {
     aparts()[id.x] = a;
     for (uint k = 0u; k < count; ++k) {
         Piece s;
-        s.of = id.x, s.what = what[k], s.normal = octahedral(normal[k], 8), s.ray = ray[k] | f32tof16(share[k] / sent) << 16, s.tint = 0u;
+        s.of = id.x, s.what = what[k], s.normal = octahedral(normal[k], 8), s.ray = ray[k] | packHalf2(0.0, share[k] / sent), s.tint = 0u;
         pieces()[first + k] = s;
     }
 }
@@ -1273,7 +1273,7 @@ void csLight(uint3 id : SV_DispatchThreadID) {
     const Asking v = askingOf(p, f);
     const Mirrors m = mirrorsOf(v.s, v.flat);
     const Apart own = aparts()[s.of];
-    const float share = f16tof32(s.ray >> 16);
+    const float share = unpackHalf2(s.ray).y;
     const float3 side = sideOf(s);
     uint often = g.frame->often;
     float3 tint = 1.0, light = 0.0;
@@ -1299,7 +1299,7 @@ void csLight(uint3 id : SV_DispatchThreadID) {
             const float3 sends = sentBy(o.hit, o.from, o.way, v.s.width, o.share * share, o.moment, u, its);
             if (n == 0.0) {
                 // Once, where those about it will say the rest; else by several of the rays that met it.
-                tint = its.tint, s.normal |= f32tof16(1.0 / max(o.hit.far + its.past, 1e-4)) << 16, s.ray |= sayLeans(its.leans);
+                tint = its.tint, s.normal |= packHalf2(0.0, 1.0 / max(o.hit.far + its.past, 1e-4)), s.ray |= sayLeans(its.leans);
                 often = clamp(uint(ceil(float(often) / (1.0 + likeIt(p, own, s)))), 1u, often);
             }
             const float grey = greyOf(sends / its.tint);
@@ -1411,7 +1411,7 @@ void csBlend(uint3 id : SV_DispatchThreadID) {
     float3 light = -(1.0 - open) * glints()->fill.rgb;
     for (uint k = firstOf(own), end = k + piecesOf(own); k < end; ++k) {
         const Piece s = pieces()[k];
-        light += f16tof32(s.ray >> 16) * fromSharedExponent(s.tint) * fromSharedExponent(says(g.frame->evens)[k].light);
+        light += unpackHalf2(s.ray).y * fromSharedExponent(s.tint) * fromSharedExponent(says(g.frame->evens)[k].light);
     }
     shows(0u)[id.x] = halves(float4(light, open));
 }
