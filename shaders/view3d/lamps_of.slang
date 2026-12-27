@@ -226,7 +226,7 @@ void sentBack(AroundLight* c, float3 at, float3 normal, float3 toward, float3 r,
     const float form = c->middle.w, one = c->finer.w, two = c->first.w, three = c->slabs.w;
     const float3 mend = max(min(a + along * lifted - lacks * (1.0 - keeps), whole * lifted), 0.0);
     const float3 old = max(a + along * lifted - lacks * (1.0 - keeps), .1 * a * keeps);
-    if (width == 1.0) sA = a / all, sAlong = along / all, sLacks = lacks / all, sWhole = whole / all, sOpen = open, sKeeps = keeps;
+    sA = a / all, sAlong = along / all, sLacks = lacks / all, sWhole = whole / all, sOpen = open, sKeeps = keeps;
     from = clamp(float3(dot(red, b), dot(green, b), dot(blue, b)), 0.0, (2.0 - width) * whole);
     facing = mend;
     if (form == 1.0) facing = hueHeld(mend, a * lifted), from = hueHeld(from, a);
