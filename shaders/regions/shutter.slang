@@ -726,8 +726,7 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     across = 0.0, down = 0.0, shows = false, bare = true;
     float3 first = float3(0);
     // Row after row: with all sixteen texels waited for at once the kernels take longer.
-    [loop] for (uint row = 0; row < 4u; ++row) [ForceUnroll] for (uint col = 0; col < 4u; ++col) {
-        const uint j = 4u * row + col;
+    for (uint j = 0; j < 16u; ++j) {
         float4 a;
         float3 b;
         if (from.read<layered, false>(texel(q, j), 0u, a, b)) bare = false;
@@ -828,11 +827,15 @@ Motions motionsOf(uint slot, uint n) {
 // motions to start from and is left with those found. False: the view hides it, or has it outside the picture.
 bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, inout Motions own, inout Hit hit) {
     bool found = false;
+    float2 seen[kMost];
+    uint have = 0;
     for (uint m = 0; m < n; ++m) {
         const float2 start = own.v[m];
         float2 q = at - f * start, lastPlace = float2(0), lastMotion = float2(0);
         for (uint i = 0; i < 4u; ++i) {
-            if (found && all(abs(hit.at - q) < 0.75)) break;  // the place found so far, and seldom another one that lies behind it
+            bool known = false;
+            for (uint j = 0; j < have; ++j) known = known || all(abs(seen[j] - q) < 0.75);
+            if (known) break;
             float2 v = motionAt<layer>(r, q);
             const float2 off = at - f * v - q;
             // On a face that turns from edge-on the motion changes faster than the place, and the plain step leads away
@@ -860,6 +863,7 @@ bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, in
                     v = motionAt<layer>(r, on);
                     p = at - f * v;
                 }
+                seen[have++] = p;
                 uint nearest = m;  // of those listed, to the motion found: another one's surface is no start for this one
                 float best = distance(v, unpacked(g.lists[slot].v[m]));
                 for (uint j = 0; j < n; ++j) {
