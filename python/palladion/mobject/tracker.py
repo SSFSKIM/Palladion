@@ -16,6 +16,7 @@ instant. A tracker the scene reads is put on the scene at the compile.
 from __future__ import annotations
 
 import operator
+import sys
 
 from palladion.core import Tracker
 
@@ -79,6 +80,9 @@ class ValueTracker(Mobject):
         in a baked call, where the tracker's value is the frame's (`get_value`)."""
         if _IN_CALL and (call := CALL.get()) is not None:
             call.refuse_base_read(self)
+        by = sys._getframe(1)
+        if not (name := by.f_globals.get("__name__", "")).startswith("palladion.") or ".tests." in name:
+            self.node.__dict__.setdefault("_counted_on", (by.f_code.co_filename, by.f_lineno))  # no view may give it another (inset.py)
         return self._of(tuple(fold(c) for c in self.node.base("value")))
 
     def set_value(self, value):

@@ -62,7 +62,17 @@ Seen imageRead(uint* copy, uint pitch, int64_t2 at, uint bits, int64_t2 far_, bo
     return sum;
 }
 
-// `pixel` in 256ths, as a place at rest has parts.
+// What the reads' sum, of 255ths, is as a colour.
+uint4 imageShown(float4 sum, uint flags, float4 tint) {
+    sum = sum * float4(float3(0.0039215688593685627f), asfloat(0x3B808089u));  // 1 / 255, the alpha's a little more: alphas of one, weighed, are one
+    const float alpha = (flags & IMAGE_OPAQUE) != 0u ? 1.0f : clamp(sum.w, 0.0f, 1.0f);
+    float4 c = float4(clamp(sum.x, 0.0f, alpha), clamp(sum.y, 0.0f, alpha), clamp(sum.z, 0.0f, alpha), alpha);
+    if ((flags & IMAGE_TINTED) != 0u) c = float4((flags & IMAGE_INVERSE) != 0u ? 1.0f - alpha : alpha);
+    c = c * tint;
+    return uint4(fixedOf(c.x), fixedOf(c.y), fixedOf(c.z), fixedOf(c.w));
+}
+
+// What the pixel sees of it. `pixel` in 256ths, as a place at rest has parts.
 Seen imageMean(uint4* place, int2 pixel, bool spread) {
     const uint4 finer = place[0], coarser = place[IMAGE_COARSER / 4], from = place[IMAGE_FROM / 4], end = place[IMAGE_END / 4], step = place[IMAGE_STEP / 4];
     const int4 turn = int4(place[IMAGE_TURN / 4]);
@@ -105,61 +115,173 @@ Seen imageMean(uint4* place, int2 pixel, bool spread) {
     }
     return sum;
 }
-
-uint4 imageColour(float4 sum, uint flags, float4 tint) {
-    sum = sum * float4(float3(0.0039215688593685627f), asfloat(0x3B808089u));  // 1 / 255, the alpha's a little more: alphas of one, weighed, are one
-    const float alpha = (flags & IMAGE_OPAQUE) != 0u ? 1.0f : clamp(sum.w, 0.0f, 1.0f);
-    float4 c = float4(clamp(sum.x, 0.0f, alpha), clamp(sum.y, 0.0f, alpha), clamp(sum.z, 0.0f, alpha), alpha);
-    if ((flags & IMAGE_TINTED) != 0u) c = float4((flags & IMAGE_INVERSE) != 0u ? 1.0f - alpha : alpha);
-    c = c * tint;
-    return uint4(fixedOf(c.x), fixedOf(c.y), fixedOf(c.z), fixedOf(c.w));
+#ifdef LIGHT
+// One on a plane, where the pixel spans what `turn` gains it at rest: which of its copies the pixel reads, and how. For its spread, a
+// copy with two pixels to the output's, as image.cpp's place_image has it.
+struct Lean {
+    float2 sharp, way;
+    uint level;
+    float share, side, long_;  // `side`: the step from one read to the next, in the image's pixels of the first copy
+};
+Lean leanOf(uint4* place, float4 turn, bool spread) {
+    const float4 m = through(turn, asfloat(place[IMAGE_GAIN / 4]));
+    const uint copies = place[IMAGE_COPIES / 4][IMAGE_COPIES % 4];
+    const Ellipse e = ellipseOf(m);
+    const float two = spread ? 2.0f : 1.0f, per = spread ? 0.5f : 1.0f;
+    const float side = max(max(1.0f, e.least * per), (e.most * IMAGE_LONGEST) * per);
+    Lean l;
+    l.way = e.way;
+    l.level = min((asuint(side) >> 23) - 127u, copies - 1u);
+    const float unit = asfloat((127u - l.level) << 23), own = side * unit;  // of that copy
+    l.share = l.level + 1u < copies ? min((own * own - 1.0f) * 0.333333343f, 1.0f) : 0.0f;
+    l.side = two * side;
+    l.long_ = max(1.0f, e.most * inverse(l.side));
+    const float2 over_ = (abs(m.xy) + abs(m.zw)) * unit;
+    l.sharp = max(float2(1.0f), float2(inverse(over_.x + asfloat(0x35800000u)), inverse(over_.y + asfloat(0x35800000u))));  // 2^-20
+    return l;
 }
-uint4 imageAt(uint4* place, float4 tint, int2 pixel) { return imageColour(imageMean(place, pixel, false).c, place[0][IMAGE_FLAGS], tint); }
+Seen imageLean(uint4* place, RestPlace rest, bool spread) {
+    const uint4 finer = place[0], from = place[IMAGE_FROM / 4], end = place[IMAGE_END / 4];
+    const int4 turn = int4(place[IMAGE_TURN / 4]);
+    const uint flags = finer[IMAGE_FLAGS], bits = IMAGE_BITS(flags);
+    const bool square = !spread && (flags & IMAGE_SQUARE) != 0u;
+    const Lean l = leanOf(place, rest.turn, spread);
+    const float beside = ceil((l.long_ - 1.0f) * 0.5f), last = (l.long_ + 1.0f) * 0.5f - beside;
+    const int2 steps = int2(floor((l.way * l.side) * 256.0f + 0.5f));
+    const int64_t2 step = int64_t2(int64_t(steps.x) << (bits - 8u), int64_t(steps.y) << (bits - 8u));
+    const int2 pixel = fineOf(rest.at);
+    int64_t2 at = int64_t2(((int64_t(turn.x) * int64_t(pixel.x) + int64_t(turn.z) * int64_t(pixel.y)) >> 8) + word64(from.xy),
+                           ((int64_t(turn.y) * int64_t(pixel.x) + int64_t(turn.w) * int64_t(pixel.y)) >> 8) + word64(from.zw));
+    at -= int64_t2(int64_t(int(beside)) * step.x, int64_t(int(beside)) * step.y);
+    const int64_t2 far_ = int64_t2(word64(end.xy), word64(end.zw));
+    const uint2 wrap = uint2(IMAGE_WRAP_U(flags), IMAGE_WRAP_V(flags));
+    uint* all_ = addressOf(finer.xy);
+    const uint each = l.share != 0.0f ? 2u : 1u, reads = 2u * uint(beside) + 1u;
+    Seen sum = { float4(0.0f), 0.0f }, fine = sum;
+    [loop] for (uint k = 0u; k < reads * each; ++k) {
+        const uint n = l.level + (l.share != 0.0f ? k & 1u : 0u);
+        const int64_t2 inside = int64_t2(imageWrapped(at.x, far_.x, wrap.x), imageWrapped(at.y, far_.y, wrap.y));
+        const Seen c = imageRead(all_ + all_[2u * n], all_[2u * n + 1u], inside, bits + n, far_, square, max(float2(1.0f), l.sharp * (n == l.level ? 1.0f : 2.0f)), spread);
+        if (n == l.level && l.share != 0.0f) {
+            fine = c;
+            continue;
+        }
+        Seen one = c;
+        if (l.share != 0.0f) {
+            one.c = (1.0f - l.share) * fine.c + l.share * c.c;
+            if (spread) one.more = (1.0f - l.share) * fine.more + l.share * c.more;
+        }
+        const uint nth = k / each;
+        const float counts = reads == 1u ? 1.0f : nth == 0u || nth + 1u == reads ? last : 1.0f;
+        sum.c = sum.c + counts * one.c;
+        if (spread) sum.more = sum.more + counts * one.more;
+        at += step;
+    }
+    if (reads != 1u) {
+        sum.c = sum.c * inverse(l.long_);
+        if (spread) sum.more = sum.more * inverse(l.long_);
+    }
+    return sum;
+}
+#endif
+Seen imageSeen(uint4* place, PixelPlace p, bool spread) {
+#ifdef LIGHT
+    if (p.leans) return imageLean(place, p.at, spread);
+#endif
+    return imageMean(place, fineOf(p.at.at), spread);
+}
+uint4 imageOn(uint4* place, float4 tint, PixelPlace p) { return imageShown(imageSeen(place, p, false).c, place[0][IMAGE_FLAGS], tint); }
+// The light of a grain's image there, and of its strength what is left where a pixel holds several of its own.
+float2 grainOn(uint4* place, PixelPlace p) {
+    const uint4 c = imageOn(place, float4(1.0f), p);
+    float left = 1.0f;
+    if (LEANS(p)) left = clamp(asfloat(place[IMAGE_GRAIN / 4][IMAGE_GRAIN % 4]) * inverseRoot(abs(p.at.turn.x * p.at.turn.w - p.at.turn.y * p.at.turn.z) + asfloat(0x21800000u)), 0.0f, 1.0f);
+    return float2(float(((c.x + c.y) + c.z) >> 4) * asfloat(0x34AAAAABu), left);  // a third of 2^-20
+}
 // The two strokes whose middles lie the farthest from one another in the same pixel, in three numbers each, and how much of it the
 // first takes.
 struct TwoStrokes {
     float3 first, second;
     float share;
 };
-uint imageFarthest(float3 each[16], float counts[16], float2 from) {
-    uint best = 0u;
-    float most = -1.0f;
-    [loop] for (uint k = 0u; k < 16u; ++k) {
-        const float2 d = each[k].xy - from;
-        const float far_ = (d.x * d.x + d.y * d.y) * counts[k];
-        if (far_ > most) {
-            most = far_;
-            best = k;
-        }
-    }
-    return best;
-}
-TwoStrokes imageTwo(uint4* place, int2 pixel) {
-    const uint4 finer = place[0], from = place[IMAGE_FROM / 4], end = place[IMAGE_END / 4], step = place[IMAGE_STEP / 4];
+// Where the reads of a spread lie, and what each counts, of the finer copy: as imageMean's and imageLean's.
+struct ImageReads {
+    int64_t2 at, step;
+    uint reads, bits;
+    float per, last;  // what a read counts, and the first and the last beside the others
+    uint* copy;
+    uint pitch;
+};
+ImageReads imageReadsOf(uint4* place, PixelPlace p) {
+    const uint4 finer = place[0], from = place[IMAGE_FROM / 4], step = place[IMAGE_STEP / 4];
     const int4 turn = int4(place[IMAGE_TURN / 4]);
-    const uint flags = finer[IMAGE_FLAGS], bits = IMAGE_BITS(flags);
-    const int64_t half_ = int64_t(1) << (bits - 1u), on = int64_t(place[IMAGE_READS / 4][IMAGE_READS % 4] >> 1);  // to the middle one of its reads
-    const int64_t2 at = int64_t2((((int64_t(turn.x) * int64_t(pixel.x) + int64_t(turn.z) * int64_t(pixel.y)) >> 8) + word64(from.xy)) + on * int64_t(int(step.x)),
-                                 (((int64_t(turn.y) * int64_t(pixel.x) + int64_t(turn.w) * int64_t(pixel.y)) >> 8) + word64(from.zw)) + on * int64_t(int(step.y)));
-    const int64_t2 far_ = int64_t2(word64(end.xy), word64(end.zw));
-    const int64_t x = clamp(imageWrapped(at.x, far_.x, IMAGE_WRAP_U(flags)), -half_, far_.x + half_) - half_;
-    const int64_t y = clamp(imageWrapped(at.y, far_.y, IMAGE_WRAP_V(flags)), -half_, far_.y + half_) - half_;
-    const float4 a = imageWeights(partOf((uint(x) << (32u - bits)) >> 9), false, 1.0f, true), b = imageWeights(partOf((uint(y) << (32u - bits)) >> 9), false, 1.0f, true);
-    uint* copy = addressOf(finer.xy);
-    const uint word = uint(int(y >> bits) - 1 + IMAGE_BEFORE) * finer.z + uint(int(x >> bits) - 1 + IMAGE_BEFORE);
-    float3 each[16];
-    float counts[16];
-    float2 mean = float2(0.0f);
-    [loop] for (uint k = 0u; k < 16u; ++k) {
-        const uint v = copy[word + (k >> 2) * finer.z + (k & 3u)];
-        each[k] = float3(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u)) * 0.0039215688593685627f;
-        const float q = a[k & 3u] * b[k >> 2];
-        counts[k] = min(q * 40.0f, 1.0f);
-        mean = mean + q * each[k].xy;
+    const int2 pixel = fineOf(p.at.at);
+    ImageReads o;
+    o.at = int64_t2(((int64_t(turn.x) * int64_t(pixel.x) + int64_t(turn.z) * int64_t(pixel.y)) >> 8) + word64(from.xy),
+                    ((int64_t(turn.y) * int64_t(pixel.x) + int64_t(turn.w) * int64_t(pixel.y)) >> 8) + word64(from.zw));
+    o.step = int64_t2(int64_t(int(step.x)), int64_t(int(step.y)));
+    o.reads = place[IMAGE_READS / 4][IMAGE_READS % 4];
+    o.bits = IMAGE_BITS(finer[IMAGE_FLAGS]);
+    o.per = asfloat(place[IMAGE_PER / 4][IMAGE_PER % 4]);
+    o.last = asfloat(step[IMAGE_LAST % 4]);
+    o.copy = addressOf(finer.xy);
+    o.pitch = finer.z;
+#ifdef LIGHT
+    if (p.leans) {
+        const Lean l = leanOf(place, p.at.turn, true);
+        const float beside = ceil((l.long_ - 1.0f) * 0.5f);
+        const int2 steps = int2(floor((l.way * l.side) * 256.0f + 0.5f));
+        o.step = int64_t2(int64_t(steps.x) << (o.bits - 8u), int64_t(steps.y) << (o.bits - 8u));
+        o.at -= int64_t2(int64_t(int(beside)) * o.step.x, int64_t(int(beside)) * o.step.y);
+        o.reads = 2u * uint(beside) + 1u;
+        o.per = inverse(l.long_);
+        o.last = (l.long_ + 1.0f) * 0.5f - beside;
+        o.bits += l.level;
+        o.pitch = o.copy[2u * l.level + 1u];
+        o.copy = o.copy + o.copy[2u * l.level];
     }
+#endif
+    if (o.reads == 1u) o.per = o.last = 1.0f;
+    return o;
+}
+// `mean`: that of the spread's first two numbers.
+TwoStrokes imageTwo(uint4* place, PixelPlace p, float2 mean) {
+    const uint4 end = place[IMAGE_END / 4];
+    const uint flags = place[0][IMAGE_FLAGS];
+    const int64_t2 far_ = int64_t2(word64(end.xy), word64(end.zw));
+    const ImageReads walk = imageReadsOf(place, p);
+    const uint bits = walk.bits;
+    const int64_t half_ = int64_t(1) << (bits - 1u);
+    // First the stroke that lies the farthest from the mean, of all that the reads take, then the one from that. One that a read hardly
+    // counts lies mostly in the next pixel, and so do most of an end read's: what a read counts is taken twice.
     TwoStrokes o;
-    o.first = each[imageFarthest(each, counts, mean)];
-    o.second = each[imageFarthest(each, counts, o.first.xy)];
+    float2 from = mean;
+    float3 best = float3(0.0f);
+    [loop] for (uint pass = 0u; pass < 2u; ++pass) {
+        float most = -1.0f;
+        int64_t2 at = walk.at;
+        [loop] for (uint k = 0u; k < walk.reads; ++k) {
+            const int64_t x = clamp(imageWrapped(at.x, far_.x, IMAGE_WRAP_U(flags)), -half_, far_.x + half_) - half_;
+            const int64_t y = clamp(imageWrapped(at.y, far_.y, IMAGE_WRAP_V(flags)), -half_, far_.y + half_) - half_;
+            const float4 a = imageWeights(partOf((uint(x) << (32u - bits)) >> 9), false, 1.0f, true), b = imageWeights(partOf((uint(y) << (32u - bits)) >> 9), false, 1.0f, true);
+            const uint word = uint(int(y >> bits) - 1 + IMAGE_BEFORE) * walk.pitch + uint(int(x >> bits) - 1 + IMAGE_BEFORE);
+            const float own = (k == 0u || k + 1u == walk.reads ? walk.last : 1.0f) * walk.per, counts = (own * own) * 40.0f;
+            [loop] for (uint i = 0u; i < 16u; ++i) {
+                const uint v = walk.copy[word + (i >> 2) * walk.pitch + (i & 3u)];
+                const float3 one = float3(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u)) * 0.0039215688593685627f;
+                const float2 d = one.xy - from;
+                const float off = (d.x * d.x + d.y * d.y) * min((a[i & 3u] * b[i >> 2]) * counts, 1.0f);
+                if (off > most) {
+                    most = off;
+                    best = one;
+                }
+            }
+            at += walk.step;
+        }
+        if (pass == 0u) o.first = best;
+        else o.second = best;
+        from = best.xy;
+    }
     const float2 d = o.first.xy - o.second.xy, to = mean - o.second.xy;
     o.share = clamp((to.x * d.x + to.y * d.y) * inverse((d.x * d.x + d.y * d.y) + asfloat(0x21800000u)), 0.0f, 1.0f);
     return o;
