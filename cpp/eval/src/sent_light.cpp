@@ -322,12 +322,12 @@ class Gatherer {
     to.put(origin_);
     to.put(in.looks.size());
     for (const Look& l : in.looks) {
-      const auto& [color, glow, rough, metal, opacity, share, cut, unlit, shades, palette, alpha, throws, shine, strong, pressed, glows, metals, holes, inner, inner_glow] = l;
-      for (const V3 v : {color, glow, inner, inner_glow}) to.put(v);
-      for (const float v : {rough, metal, opacity, share, cut, throws, strong}) to.put(v);
-      for (const bool v : {unlit, shades, palette, alpha}) to.put(std::uint8_t(v));
+      const auto& [color, glow, rough, metal, opacity, share, cut, unlit, shades, palette, alpha, throws, shine, strong, through, through_color, through_own, pressed, glows, metals, holes, lets, tints, inner, inner_glow] = l;
+      for (const V3 v : {color, glow, inner, inner_glow, through_color}) to.put(v);
+      for (const float v : {rough, metal, opacity, share, cut, throws, strong, through}) to.put(v);
+      for (const bool v : {unlit, shades, palette, alpha, through_own}) to.put(std::uint8_t(v));
       to.put(shine);
-      for (const auto& p : {pressed, glows, metals, holes}) {
+      for (const auto& p : {pressed, glows, metals, holes, lets, tints}) {
         to.put(std::uint8_t(p != nullptr));
         if (!p) continue;
         const auto& [picture, where, u, v, set] = *p;

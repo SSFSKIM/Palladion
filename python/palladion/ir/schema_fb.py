@@ -288,6 +288,8 @@ class PropertyId(object):
     Age = 93
     RestSize = 94
     InsideShare = 95
+    Translucency = 96
+    TranslucentColor = 97
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -551,7 +553,7 @@ class SurfaceSource(object):
 # Coat multiplies Coat by its red and CoatRoughness by its green, and CoatNormal leans the coat's normal as Normal the
 # surface's own. Anisotropy multiplies Anisotropy by its blue, and its red and green, 2 rg - 1, are the way of it, turned by
 # AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha. Inside multiplies
-# InsideShare by its red.
+# InsideShare by its red. Translucency multiplies Translucency by its alpha, and TranslucentColor multiplies TranslucentColor by its colour.
 class SurfaceMapKind(object):
     Color = 0
     MetalRoughness = 1
@@ -564,6 +566,8 @@ class SurfaceMapKind(object):
     CoatNormal = 8
     Anisotropy = 9
     Sheen = 10
+    Translucency = 11
+    TranslucentColor = 12
     Inside = 13
 
 
@@ -5323,7 +5327,8 @@ def ShaderSamplerEnd(builder):
 # Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
 # nothing should be, since every frame that holds it has a key of its own.
 #
-# Its values are those at the frame's own instant, whatever the shutter.
+# The numeric inputs of a SurfaceMaterial, PaintedSurface, Matter or AlongRay are those of the instant at which it is
+# shaded, in the time of the thing that wears it. A texture, a field and an effect on the frame keep the frame's instant.
 class Shader(object):
     __slots__ = ['_tab']
 
@@ -8301,8 +8306,17 @@ class Surface(object):
             return obj
         return None
 
+    # The light that goes through it (Translucency) takes the colour that the surface has at that place, however it has it (BaseColor,
+    # an image, color_by, its vertices' colours), times TranslucentColor; else TranslucentColor alone.
+    # Surface
+    def OwnThrough(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return True
+
 def SurfaceStart(builder):
-    builder.StartObject(19)
+    builder.StartObject(20)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -8369,6 +8383,9 @@ def SurfaceStartAtRestVector(builder, numElems):
 
 def SurfaceAddBend(builder, bend):
     builder.PrependUOffsetTRelativeSlot(18, flatbuffers.number_types.UOffsetTFlags.py_type(bend), 0)
+
+def SurfaceAddOwnThrough(builder, ownThrough):
+    builder.PrependBoolSlot(19, ownThrough, 1)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
