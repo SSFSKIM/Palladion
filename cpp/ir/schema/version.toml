@@ -113,6 +113,6 @@
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
 # 86: a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
-# 87 (the number is given at the merge): the scene's glowing bodies, with the cells that their light is added up in: Glows, GlowBody and GlowSurface.
-version = 87
-fingerprint = "aacc14b3ae7b2b3d166da434799799a3efb6b9c17d45e32bcec0555ab0d60dc7"
+#     The scene's glowing bodies, with the cells that their light is added up in: Glows, GlowBody and GlowSurface.
+version = 86
+fingerprint = "27ad65d94d3c47eadda80b49358001765b70fcab248568fbdc30209f0369ecca"

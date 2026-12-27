@@ -2255,6 +2255,11 @@ bool wants_sent_light(const S::ScenePackage& package) {
   return asks.camera && (asks.around || (asks.glows && asks.glow_counts()));
 }
 
+bool lets_glows_light(const S::ScenePackage& package) {
+  const Asks asks(package);
+  return asks.around || asks.glow_counts();
+}
+
 std::optional<std::uint32_t> glow_that_lights_nothing(const S::ScenePackage& package) {
   const Asks asks(package);
   return asks.camera && !asks.around && !asks.glow_counts() ? asks.glows : std::nullopt;

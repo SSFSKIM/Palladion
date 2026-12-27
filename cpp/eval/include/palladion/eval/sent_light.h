@@ -95,6 +95,8 @@ struct SentLightOptions {
 bool wants_sent_light(const schema::ScenePackage& package);
 /// Or may, by a surface whose shader gives light of its own: what that says is asked for then, and none is measured where it gives none.
 bool may_want_sent_light(const schema::ScenePackage& package);
+/// Of one with a surface that shines, whether that lights others at all, by the same rule (glows.h).
+bool lets_glows_light(const schema::ScenePackage& package);
 /// The first surface that shines and would light others, in a package that isn't measured for its lights throw no shadows.
 std::optional<std::uint32_t> glow_that_lights_nothing(const schema::ScenePackage& package);
 /// Of a package with its other bakes. No places where the camera sees nothing that is lit.

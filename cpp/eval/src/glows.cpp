@@ -9,6 +9,7 @@
 #include <numeric>
 
 #include "palladion/eval/property_set.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/ir/glow.h"
 #include "palladion/ir/light.h"
 #include "frame_light.h"
@@ -470,7 +471,7 @@ bool wants_glows(const S::ScenePackage& package) {
   }
   if (!shines && package.composition() && package.composition()->tracks())
     shines = std::ranges::any_of(*package.composition()->tracks(), [](const S::Track* t) { return t->property() == P::Emission; });
-  return camera && shines;
+  return camera && shines && lets_glows_light(package);
 }
 
 std::optional<Glows> bake_glows(const ir::Container& package, ir::Diagnostics& diagnostics) {
