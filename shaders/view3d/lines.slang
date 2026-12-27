@@ -311,6 +311,11 @@ struct Line {
         v.z = max(v.z, near);
         return pixelOf(h, v);
     }
+    float nearness(uint i) {
+        LinePoint* p = linePoints(h) + i;
+        const float z = max(pose == 0u ? p->p0[2] : p->p1[2], near);
+        return h->perspective != 0u ? 1.0 / z : z;
+    }
     float arc(uint i) { return float(linePoints(h)[i].arc[pose] - linePoints(h)[first].arc[pose]) / 256.0; }
     __init(LinesHead* head, uint i, uint of, bool round, float nearest) {
         h = head, pose = of, closed = round, near = nearest;
@@ -318,13 +323,14 @@ struct Line {
         whole = arc(last);
         if (closed) whole += distance(at(last), at(first));
     }
-    float2 along(float s) {
+    float2 along(float s) { return placeAlong(s).xy; }
+    float3 placeAlong(float s) {  // and how near that is
         if (closed && whole > 0.0) s -= floor(s / whole) * whole;
         const float to = arc(last);
-        float2 p, q;
+        uint p, q;
         float a, b;
         if (s >= to && closed) {
-            p = at(last), q = at(first), a = to, b = whole;
+            p = last, q = first, a = to, b = whole;
         } else {
             uint lo = first, hi = max(last, first);
             for (uint k = 0; k < 24u && hi - lo > 1u; ++k) {
@@ -332,9 +338,9 @@ struct Line {
                 if (arc(m) <= s) lo = m;
                 else hi = m;
             }
-            p = at(lo), q = at(hi), a = arc(lo), b = arc(hi);
+            p = lo, q = hi, a = arc(lo), b = arc(hi);
         }
-        return b - a > 1e-3 ? p + (q - p) * ((s - a) / (b - a)) : p;
+        return lerp(float3(at(p), nearness(p)), float3(at(q), nearness(q)), b - a > 1e-3 ? (s - a) / (b - a) : 0.0);
     }
     // How much it turns at s, which is at p, over a stretch `far`: the angle of the way there to the way on.
     float turns(float s, float2 p, float far) {
@@ -422,7 +428,7 @@ void linesAlong(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
 // All of it but `slides`, which others may still read.
 void put(LinesHead* h, uint i, LineSlid o) {
     LineSlid* to = lineSlid(h) + i;
-    to->a0 = o.a0, to->a1 = o.a1, to->arc = o.arc, to->whole = o.whole, to->draw = o.draw;
+    to->a0 = o.a0, to->a1 = o.a1, to->arc = o.arc, to->near = o.near, to->whole = o.whole, to->draw = o.draw;
 }
 // From one point to the next that may grow or shrink by no more than half of the way between them, or a piece's ends would come too near to one
 // another or change their places. So each point is held to what those about it have.
@@ -467,7 +473,7 @@ void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     Drawn l = {h, gPush.draws + index, index};
     const LinePoint p = linePoints(h)[i];
     LineSlid o;
-    o.draw = index, o.slides = 0u, o.a0 = {0.0, 0.0}, o.a1 = o.a0, o.arc = o.a0, o.whole = o.a0;
+    o.draw = index, o.slides = 0u, o.a0 = {0.0, 0.0}, o.a1 = o.a0, o.arc = o.a0, o.near = o.a0, o.whole = o.a0;
     if (p.width < 0.0) {
         put(h, i, o);
         return;
@@ -479,8 +485,8 @@ void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const Line L0 = Line(h, i, 0u, closed, near), L1 = Line(h, i, 1u, closed, near);
     const float2 to = heldTo(h, i, p, closed, L0, L1);
     const float s0 = L0.arc(i) + to.x, s1 = L1.arc(i) + to.y;
-    const float2 a0 = to.x == 0.0 ? L0.at(i) : L0.along(s0), a1 = to.y == 0.0 ? L1.at(i) : L1.along(s1);
-    o.a0 = {a0.x, a0.y}, o.a1 = {a1.x, a1.y};
+    const float3 a0 = to.x == 0.0 ? float3(L0.at(i), L0.nearness(i)) : L0.placeAlong(s0), a1 = to.y == 0.0 ? float3(L1.at(i), L1.nearness(i)) : L1.placeAlong(s1);
+    o.a0 = {a0.x, a0.y}, o.a1 = {a1.x, a1.y}, o.near = {a0.z, a1.z};
     // Which part of the line is there, as the step opens and closes.
     float2 part0, part1;
     {

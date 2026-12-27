@@ -75,6 +75,8 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
 void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) {
   view3d::register_shutter(r, with);
   if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r);
+  // Strands are laid over what is looked up in the two (graph::TodayRoots::strands).
+  if (r.kind(strands::kStrands) && r.kind(view3d::kLineTiles)) strands::register_strands_tiles(r), strands::register_strands_shade(r), strands::register_strands_around(r);
 }
 
 }  // namespace
@@ -119,7 +121,6 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   }
   const view3d::ShutterOptions shutter{.under = parts.under, .cards = cards};
   if (parts.two_views) register_two_views(r, shutter);
-  if (r.kind(strands::kStrands) && r.kind(view3d::kLineTiles)) strands::register_strands_tiles(r), strands::register_strands_shade(r), strands::register_strands_around(r);
   register_overlay(r, parts.overlay, parts.layers, cards);
   if (parts.outputs) {
     parts.outputs(r);

@@ -511,7 +511,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     std::vector<Input> drawn;
     if (!s3.lines.empty()) {
       const Params whole{Value::of(view.hash), Value::of(s3.hash), Value::u32(steps), Value::u32(roots.margin)};
-      const Input stands = Input::of(b.add("engine.solids.tiles", whole, {{need, motion}}));
+      const Input stands = Input::of(b.add("engine.solids.tiles", whole, {{need, motion}, {Input::of(one), Input::of(two)}}));
       std::vector<Input> asked;
       std::vector<Params> kinds;
       for (const bool shown : {false, true})
@@ -522,9 +522,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       Input strands = Input::absent(), pieces = Input::absent();
       const Params frame{Value::of(view.hash), Value::of(s3.hash)};
       if (scene::has_strands(s3)) strands = Input::of(roots.strands(b)), asked.push_back(pieces = Input::of(b.add("engine.strands.tiles", frame, {{strands}, {stands}})));
-      Params sides = whole;
-      sides.push_back(Value::u32(2 * (roots.wide[0] - 2 * roots.margin))), sides.push_back(Value::u32(roots.wide[1] - 2 * roots.margin));
-      const Input solids = Input::of(b.add("engine.solids", std::move(sides), {{need, motion}, {stands}, glass, asked}));
+      const Input solids = Input::of(b.add("engine.solids", whole, {{need, motion}, {Input::of(one), Input::of(two)}, {stands}, glass, asked}));
       for (std::size_t k = 0; k < kinds.size(); ++k) drawn.push_back(Input::of(b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}})));
       if (scene::has_strands(s3)) drawn.push_back(Input::of(b.add("engine.strands.drawn", frame, {{strands}, {pieces}, {solids}})));
     }
