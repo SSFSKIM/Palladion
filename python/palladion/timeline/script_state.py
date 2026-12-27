@@ -25,7 +25,7 @@ from palladion.mobject.cuts import counted, is_cutter, without_along
 
 from .along import Along
 from .facts import WHOLE, Facts, own_z
-from .goes_on import GoesOn, NotKnown
+from .goes_on import _FOLLOWED, _PAINTED, GoesOn, NotKnown, follows, of_itself
 from .lens import _bound, _operands, only_says
 from .makeup import Makeup
 from .members import WhichOne, swaps, which
@@ -70,9 +70,6 @@ _BOX_READS = frozenset({
     "length_over_dim", "get_width", "get_height", "get_depth", "get_coord", "get_x", "get_y", "get_z",
     "width", "height", "depth"})
 _PAINT, _POINTS = frozenset({"paint"}), frozenset({"points"})
-# The properties of a node that say nothing of where it is, how large or of what shape.
-_PAINTED = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "opacity", "layer_opacity",
-                      "base_color", "emission", "roughness", "metalness", "motion_blur", "visible", "z_index", "brightness"})
 _PLACING = frozenset({"box", "points"})  # what a placement moves: every read but paint
 # The reads a translation leaves as they were: on an object placed by avoidance as a whole (it,
 # or an owner above it, avoids) they answer, since a placement only translates (package.fbs Avoid).
@@ -2240,10 +2237,10 @@ class ScriptState:
         from .settled import Cut
 
         d = leaf.decision
-        if d.kind == _REPLACE and getattr(leaf.item, "_of_itself", False):
+        if d.kind == _REPLACE and of_itself(leaf.item):
             return self._edited(leaf.item, leaf.item.target_mobject, leaf.item._comes_out_as)
         if d.kind == _REPLACE:
-            goes_on = GoesOn(self, leaf.item, _PAINTED, writing, leaf.began)
+            goes_on = GoesOn(self, leaf.item, writing, leaf.began)
             pairs = vars(leaf.item).get("_comes_out_as") or self._pairs(leaf.item)
             if pairs is not None:
                 self._edited(leaf.item, self._worn(leaf.item), pairs)
@@ -2291,7 +2288,7 @@ class ScriptState:
         found = [x for h in _touched(item) for x in reachable([h])]
         its = {id(x) for x in found}
         if self.vanished and item._reshapes is None:  # it moves in the film and not here
-            self.untold |= its & self.vanished
+            self.untold.update(id(x) for x in found if id(x) in self.vanished and x.node is not None and follows(x.node, _FOLLOWED))
         nothing = self.vanished if item._reshapes is None else ()  # an edit of what draws nothing is one of nothing of the whole
         apart = [x for h in _touched(item) for x in self._its(h) if id(x) not in self.worn and id(x) not in nothing]  # what draws the others is a part of what draws the whole
         wholes = [w for x in apart if (w := self._inside.get(id(x))) is not None]  # and of letters, which none had asked for by then
@@ -2590,8 +2587,8 @@ class ScriptState:
             return new
 
         look(a, b)
-        draws = [(self.state(m.handle), made[id(t.handle)]) for m in walked(a) if m.points and id(m) not in letters
-                 for t in news[id(m)][:1] if not (t.faded or t.point) and id(t.handle) in made]
+        draws = [(self.state(m.handle), None if t.faded or t.point else made.get(id(t.handle))) for m in walked(a)
+                 if m.points and id(m) not in letters for t in news[id(m)][:1]]
         self.makeup.give(
             a, item, lambda m: Outline(True, not (news[id(m)][0].faded or news[id(m)][0].point)), lambda m, _: news[id(m)][1],
             real=self.made_for, text=lambda m: news[id(m)][1] if news[id(m)][0].opens is not None else None)

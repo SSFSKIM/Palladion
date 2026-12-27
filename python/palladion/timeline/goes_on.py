@@ -13,12 +13,21 @@ import numpy as np
 from palladion.core.properties import LINEAR, PLACING, linear_part
 from palladion.expr import Expr
 
+# The properties of a node that say nothing of where it is, how large or of what shape; and those with which one follows a value.
+_PAINTED = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "opacity", "layer_opacity",
+                      "base_color", "emission", "roughness", "metalness", "motion_blur", "visible", "z_index", "brightness"})
+_FOLLOWED = frozenset(PLACING) | _PAINTED
 _IN = "_drawn_in"  # of a node of the script's copies: (the id of the object in whose leaf the film draws it, whether it is a
 # part that a change made more)
 
 
 class NotKnown(Exception):
     """What of a change of shape goes by a value is known to the build alone."""
+
+
+def of_itself(item) -> bool:
+    """Whether the target of `item` is the object itself, as a line of the script edited it."""
+    return "_comes_out_as" in vars(item) and "_becomes" not in vars(item)
 
 
 def follows(node, props) -> list[str]:
@@ -33,7 +42,7 @@ def _tuple(v) -> tuple:
 class _Leaf:
     """A leaf of the source as the change finds it: where its origin is, `at`, and what it draws, `its` of the script's copies."""
 
-    def __init__(self, h, its: list, number, painted):
+    def __init__(self, h, its: list, number):
         its = sorted(its, key=lambda x: x.node.__dict__.get(_IN, (0, False))[1])
         node, scale = its[0].node, its[0].node.base("scale")
         self.scale, self.size, self.own = scale, number(scale), not node.__dict__.get(_IN, (0, False))[1]
@@ -43,7 +52,7 @@ class _Leaf:
             raise NotKnown
         self.at, self.turn = node.base("translation"), {p: node.base(p) for p in LINEAR if p != "scale"}
         self.linear = _linear(node, number, self.size)
-        self.place, self.paint = number(self.at), {p: node.base(p) for p in follows(node, painted)} if self.own else {}
+        self.place, self.paint = number(self.at), {p: node.base(p) for p in follows(node, _PAINTED)} if self.own else {}
         # On which axes the film has a value say where it is (`Shapes._way`).
         live, made = ([isinstance(v, Expr) for v in x] for x in (self.at, h.node.base("translation")))
         self.on = [False] * 3 if not any(live) else made if any(made) else [True] * 3
@@ -58,14 +67,14 @@ class GoesOn:
     """What follows a value of the two ends of the change of shape `item`, taken before the script's copy changes. `writing`:
     the nodes that animations of the play write; `began`: what of these trackers hold as it begins, by their ids."""
 
-    def __init__(self, state, item, painted, writing=frozenset(), began=None):
+    def __init__(self, state, item, writing=frozenset(), began=None):
         from palladion.mobject.membership import reachable
         from palladion.mobject.plain_reads import Off
 
         from .script_state import _carries_updater, _owners_above
 
-        self.state, self.item, self.painted, self.writing, self.began = state, item, painted, writing, began or {}
-        source, props = item.mobjects[0], (*PLACING, *painted)
+        self.state, self.item, self.writing, self.began = state, item, writing, began or {}
+        source = item.mobjects[0]
         real = {id(h): h for h in reachable([source])}
         over = {id(o): o for h in real.values() for o in _owners_above(h)}
         family = [*real.values(), *over.values(), *reachable([item.target_mobject])]
@@ -74,20 +83,22 @@ class GoesOn:
         self.by = next((x for x in family if _carries_updater(x) is not None or id(x) in untold), None)
         self.known = self.by is None
         if self.known:
-            self.by = next((x for x in family for m in self._drawing(x) if follows(m.node, props)), None)
+            self.by = next((x for x in family for m in self._drawing(x) if follows(m.node, _FOLLOWED)), None)
         if self.by is None or not self.known:
             return
         try:
             with Off():
-                self.whole = self._middle(ours := self._drawing(source))
+                nothing = {id(state.state(h)) for k, h in real.items() if k in state.vanished}
+                ours = [x for x in self._drawing(source) if id(x) not in nothing]
+                self.whole = self._middle(ours) if ours else None
                 drawn, stands = {}, {id(state.state(h)): h for h in real.values()}
                 for x in ours:
                     if (h := self._host(x, stands)) is not None:
                         drawn.setdefault(id(h), []).append(x)
                 gone = {k: [state.state(h)] for k, h in real.items() if k in state.vanished and h.node is not None and k not in drawn}
                 for k, its in (*drawn.items(), *gone.items()):
-                    if any(follows(x.node, props) for x in its):
-                        self.leaves[k] = leaf = _Leaf(real[k], its, self._number, painted)
+                    if any(follows(x.node, _FOLLOWED) for x in its):
+                        self.leaves[k] = leaf = _Leaf(real[k], its, self._number)
                         leaf.middle, leaf.above = None if k in gone else self._middle(its), np.eye(3)
                         for o in reversed([state.state(o) for o in _owners_above(real[k])]):
                             if o.node is not None:
@@ -129,11 +140,11 @@ class GoesOn:
 
     def lost(self) -> None:
         """Where what goes on is not known here, nor is it after a later change of the same objects."""
-        self.state.untold.update(k for k, h in self.real.items() if h.node is not None and follows(h.node, (*PLACING, *self.painted)))
+        self.state.untold.update(k for k, h in self.real.items() if h.node is not None and follows(h.node, _FOLLOWED))
 
     def apply(self, draws) -> None:
-        """Gives what the object is drawn as now what of it goes on. `draws`: `(what drew it so far, what draws it now)` for each outline,
-        in the order of the alignment: the first of a leaf is drawn by itself, and the others in it."""
+        """Gives what the object is drawn as now what of it goes on. `draws`: `(what drew it so far, what draws it now)` for each outline
+        (None: nothing), in the order of the alignment: the first of a leaf is drawn by itself, and the others in it."""
         from palladion.mobject.plain_reads import Off
         from palladion.mobject.pose import place
 
@@ -143,17 +154,17 @@ class GoesOn:
         now = self._drawing(item.mobjects[0])
         with Off():
             for x in now:
-                for prop in follows(x.node, (*PLACING, *self.painted)):
+                for prop in follows(x.node, _FOLLOWED):
                     n = self._number(x.node.base(prop))
                     setattr(x.node, prop, tuple(map(float, n)) if len(n) > 1 else float(n[0]))
             staggers = bool(item.lag_ratio) and len(draws) > 1
-            way = np.zeros(3) if staggers or not item.run_time else self._middle(now) - self.whole
+            way = np.zeros(3) if staggers or not item.run_time or self.whole is None else self._middle(now) - self.whole
             hosts: dict[int, list] = {}
-            for of, x in draws:
+            for of, x in ((of, x) for of, x in draws if x is not None):
                 h = self._host(of, self.stands) or (of if id(of) in self.real else None)
                 if x.node is None:
                     raise NotKnown
-                if h is not None and id(h) not in self.leaves and follows(h.node, (*PLACING, *self.painted)):
+                if h is not None and id(h) not in self.leaves and follows(h.node, _FOLLOWED):
                     raise NotKnown  # one that had become nothing by then, or whose values a play had taken off
                 hosts.setdefault(id(h), []).append(x)
             for k, leaf in self.leaves.items():
@@ -171,7 +182,7 @@ class GoesOn:
         goes = [own[d] if leaf.on[d] else way[d] for d in range(3)]
         origin = [leaf.at[d] if leaf.on[d] else float(leaf.place[d] + way[d]) for d in range(3)]
         if not news:  # nothing of it is seen: it goes along, and is taken up again from there
-            if (node := self.state.state(self.real[k]).node) is None:
+            if (node := self.state.touch(self.real[k]).node) is None:
                 raise NotKnown
             node.translation = tuple(origin)
         for copied, x in enumerate(news):
