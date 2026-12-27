@@ -22,7 +22,8 @@ struct AirHead {
     uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is
     uint bodies;            // the word of the view's table from which on it has its bodies' products
     uint table;             // from here to its tiles' bits, in words
-    uint none[3];
+    uint bare;              // not 0: whoever draws the view leaves the air out, and says how near its things are (resolve_pixel.slang)
+    uint none[2];
 };
 struct AirLayer {
     float3 colour;  // light, but of an AIR_SHOWN one

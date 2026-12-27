@@ -90,8 +90,19 @@ struct WordsInAir : AirSamples {
         }
     }
 };
+// In a view that is looked up for a frame whose shutter is open the light stays as it leaves things (AirHead::bare), and the pixel keeps how near they are for
+// whoever lays the air over it then: one over each sample's distance, 0 where there is nothing.
+static bool gBare = false;
+static float4 gNear = float4(0);
 void wordsInAir(int2 p, inout uint4 words[4], float line = 0.0) {
     AirHead* air = viewAir();
+#ifdef VIEW_LIT
+    if (air->bare != 0u) {
+        gBare = true;
+        [ForceUnroll] for (uint i = 0; i < 4; ++i) gNear[i] = litAlong[i] > 0.0 ? 1.0 / litAlong[i] : 0.0;
+        return;
+    }
+#endif
     if (air->layers == 0u) return;
     float4 s;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
@@ -236,6 +247,17 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 l
             edge = base / 16 + 1;
         }
     }
+#if defined(VIEW_IDS) && defined(VIEW_AIR) && defined(VIEW_LIT)
+    if (gBare) {
+        if (edge != 0u)
+            [ForceUnroll] for (uint s = 0; s < 4; ++s) gRes.store[16u * (edge - 1u) + 4u * s + 3u] = (words[s].w & 0xffffu) | packHalf2(gNear[s], 0.0) << 16u;
+        gRes.outOW.Store(p, ow);
+        gRes.outS.Store(p, float4(sm, dot(gNear, float4(0.25))));
+        gRes.outEdge.Store(p, edge);
+        if (gRes.entities != nullptr) ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
+        return;
+    }
+#endif
     // The C of its samples (regions/compose_step.slang), where they keep one.
     float sent = 0.0;  // the gap of areas has their place, below 0
     [ForceUnroll] for (uint s = 0; s < 4; ++s) sent += 0.25 * max(unpackHalf2(words[s].w).y, 0.0);

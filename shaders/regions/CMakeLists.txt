@@ -72,10 +72,19 @@ file(CONFIGURE OUTPUT "${_gen}/shutter_motion.slang" CONTENT
   "#define MOTION\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 # What solid stands at the picture's pixels at moments of the shutter (cpp/render/view3d's engine.solids).
 file(CONFIGURE OUTPUT "${_gen}/shutter_solids.slang" CONTENT "#define SOLIDS\n#include \"shutter_given.slang\"\n")
+# The picture's kernels for frames with something in their air, and those that say what the air makes of it (cpp/render/view3d's engine.air.over).
+file(CONFIGURE OUTPUT "${_gen}/shutter_aired.slang" CONTENT "#define AIRED\n#include \"shutter_given.slang\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_aired_bare.slang" CONTENT "#define BARE\n#include \"shutter_aired.slang\"\n")
+foreach(_bits 8 10)
+  file(CONFIGURE OUTPUT "${_gen}/shutter_aired_codes${_bits}.slang" CONTENT "#define CODES ${_bits}\n#include \"shutter_aired.slang\"\n")
+  list(APPEND _codes "${_gen}/shutter_aired_codes${_bits}.slang")
+endforeach()
+file(CONFIGURE OUTPUT "${_gen}/shutter_air_over.slang" CONTENT "#define SOLIDS\n#define AIR_OVER\n#include \"shutter_given.slang\"\n")
 pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
   SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang" "${_gen}/shutter_shown.slang" "${_gen}/shutter_given.slang" "${_gen}/shutter_given_one.slang"
           "${_gen}/shutter_motion.slang" "${_gen}/shutter_bare.slang" "${_gen}/shutter_one_bare.slang" "${_gen}/shutter_shown_bare.slang" "${_gen}/shutter_given_bare.slang"
           "${_gen}/shutter_given_one_bare.slang" "${_gen}/shutter_upright.slang" "${_gen}/shutter_one_upright.slang" "${_gen}/shutter_shown_upright.slang"
-          "${_gen}/shutter_given_upright.slang" "${_gen}/shutter_given_one_upright.slang" ${_codes} ${_threads} "${_gen}/shutter_solids.slang" shutter_tiles.slang
+          "${_gen}/shutter_given_upright.slang" "${_gen}/shutter_given_one_upright.slang" ${_codes} ${_threads} "${_gen}/shutter_solids.slang" "${_gen}/shutter_aired.slang" "${_gen}/shutter_aired_bare.slang"
+          "${_gen}/shutter_air_over.slang" shutter_tiles.slang
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_shutter_shaders pld_motion_shaders)

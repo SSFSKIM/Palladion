@@ -52,7 +52,8 @@ struct KindsPush {
     uint moments;
 };
 // `cards`: as KindsPush's, of tiles whose kinds were decided without them; `to` has the words with them, where they are kept.
-struct FilePush { Params* p; uint* kinds; uint* queue; [MayBeNull] OverlayRef* overlays; [MayBeNull] uint* cards; [MayBeNull] uint* to; uint moments; };
+// `air`: the picture's tiles' words (view3d/air_knots.slang), in a frame with something in its air.
+struct FilePush { Params* p; uint* kinds; uint* queue; [MayBeNull] OverlayRef* overlays; [MayBeNull] uint* cards; [MayBeNull] uint* to; [MayBeNull] uint* air; uint moments; };
 [[vk::push_constant]] ConstantBuffer<SweepPush> forSweep;
 [[vk::push_constant]] ConstantBuffer<ClearPush> forClear;
 [[vk::push_constant]] ConstantBuffer<AgainPush> forAgain;
@@ -415,6 +416,11 @@ void csFile(uint3 id : SV_DispatchThreadID) {
     uint word = forFile.kinds[id.x];
     const bool shown = ofPicture(forFile.p, id.x);
     if (shown && forFile.cards != nullptr) word = amongCards(word, forFile.cards[id.x]);
+    if (shown && forFile.air != nullptr) {
+        const uint across = (forFile.p->size.x - 2u * forFile.p->margin + kTile - 1u) / kTile;
+        const uint2 at = uint2(id.x % forFile.p->tiles.x, id.x / forFile.p->tiles.x) - forFile.p->margin / kTile;
+        word = (word & ~(0xfu << kKindAt)) | inAir(kindIn(word), (forFile.air[at.y * across + at.x] & 2u) != 0u) << kKindAt;
+    }
     if (forFile.to != nullptr) forFile.to[id.x] = word;
     if (shown) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, id.x, word);
 }

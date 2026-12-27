@@ -20,7 +20,7 @@ struct AirHead {
   float scale[2], first[2];
   float depth[2], half[2];
   std::uint32_t perspective, own, look, bodies;
-  std::uint32_t table, none[3];
+  std::uint32_t table, bare, none[2];
 };
 // Of a shutter (air.slang): a frame's air at `moments` instants.
 struct AirShutter {
