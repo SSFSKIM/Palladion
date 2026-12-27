@@ -23,9 +23,9 @@ using enum gpu::Access;
 enum Port : U { Lines, Tiles, Solids };
 enum Param : U { View, Scene, ShownOnes };
 enum Slot : U { Initial, Rooms, Entries, Report };
-enum Pass : U { Begin, ClearAsked, Set, Scan, Bases, Fill, Order, Keep };
-enum Pipeline : U { CsSet, CsScan, CsBases, CsFill, CsOrder };
-constexpr const char* kEntries[] = {"csSet", "csScan", "csBases", "csFill", "csOrder"};
+enum Pass : U { Begin, ClearAsked, Set, Count, Scan, Bases, Fill, Order, Keep };
+enum Pipeline : U { CsSet, CsCount, CsScan, CsBases, CsFill, CsOrder };
+constexpr const char* kEntries[] = {"csSet", "csCount", "csScan", "csBases", "csFill", "csOrder"};
 enum Capacity : U { EntriesRoom, TimesRoom };
 constexpr U kFold = 32768, kLanes = 64, kBlock = 256;  // lines_tiles.slang's
 
@@ -94,10 +94,11 @@ Fragment plan_tiles(const NodeShape&) {
   // Provisional, by the trial of 2026-12-26 on an L4: 10,000 threads in .14 ms for all but the last.
   f.passes = {{"lines.begin", gpu::PassKind::Copy, 0, Axis::None, {use(SlotRef::own(Initial), Read, copy), use(out(LineListsOf), Write, copy)}, {}, {}},
               {"lines.clear.asked", gpu::PassKind::Fill, 0, Axis::None, {use(out(LineAsked), Write, copy)}, {}, {}},
-              compute("lines.set", {use(lines, Read), use(solids, Read), use(out(LineListsOf), ReadWrite), use(out(LineRecords), Write), use(rooms, Write)}, "pieces", 20'000'000),
+              compute("lines.set", {use(lines, Read), use(out(LineListsOf), ReadWrite), use(out(LineRecords), Write), use(rooms, Write)}, "pieces", 10'000'000),
+              compute("lines.count", {use(lines, Read), use(solids, Read), use(out(LineListsOf), ReadWrite), use(rooms, Read)}, "pieces", 10'000'000),
               compute("lines.sum", {use(out(LineListsOf), ReadWrite)}, "tiles", 2'000'000),
               compute("lines.sum.all", {use(out(LineListsOf), ReadWrite)}),
-              compute("lines.file", {use(lines, Read), use(solids, Read), use(out(LineListsOf), ReadWrite), use(rooms, Read), use(out(LineAsked), ReadWrite), use(entries, Write)}, "pieces", 20'000'000),
+              compute("lines.file", {use(lines, Read), use(solids, Read), use(out(LineListsOf), ReadWrite), use(rooms, Read), use(out(LineAsked), ReadWrite), use(entries, Write)}, "pieces", 10'000'000),
               compute("lines.order", {use(out(LineListsOf), Read), use(entries, ReadWrite), use(out(LineSorted), Write)}, "tiles", 40'000'000),
               {"lines.report", gpu::PassKind::Copy, 0, Axis::None, {use(out(LineListsOf), Read, copy), use(SlotRef::own(Report), Write, copy)}, {}, {}}};
   f.judged = {{"lines", {Report}}};
@@ -146,7 +147,7 @@ void record_tiles(RecordContext& c) {
   auto* e = c.open();
   if (!e) return;
   const Named by{c, e};
-  const U points = lines_of(c.frame).head.points, groups = over(points, kLanes);
+  const U groups = over(lines_of(c.frame).head.points, kLanes), rooms = over(c.sizes.output_bytes[0][LineRecords] / kQuickBytes, kLanes);
   TilesPush p;
   p.head = by.if_named(SlotRef::input(Lines, 0)), p.quick = by.if_named(out(LineRecords)), p.rooms = by.if_named(SlotRef::own(Rooms)), p.asked = by.if_named(out(LineAsked));
   p.lists = by.address(out(LineListsOf)), p.bases = p.lists + kBasesAt, p.ends = p.lists + kEndsAt;
@@ -155,9 +156,10 @@ void record_tiles(RecordContext& c) {
   const auto run = [&](Pipeline k, U x, U y = 1) { e->dispatch(c.pipelines[k], &p, sizeof p, x, y); };
   switch (c.template_index) {
     case Set: run(CsSet, std::min(groups, kFold), over(groups, kFold)); break;
+    case Count: run(CsCount, std::min(rooms, kFold), over(rooms, kFold)); break;
     case Scan: run(CsScan, over(size.tiles, kBlock)); break;
     case Bases: run(CsBases, 1); break;
-    case Fill: run(CsFill, std::min(groups, kFold), over(groups, kFold)); break;
+    case Fill: run(CsFill, std::min(rooms, kFold), over(rooms, kFold)); break;
     case Order: run(CsOrder, size.of[0], size.of[1]); break;
     default: break;
   }

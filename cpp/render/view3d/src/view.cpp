@@ -1154,7 +1154,9 @@ Bytes queues(const SizeContext& c, bool apple, bool shaded, Sizes& s, Bytes tran
 Bytes edges_at(const FrameData& f, bool lit) { return ((lit ? numbered_records(f) + lit_step::bytes(f) : whole_records(f)) + 15) & ~Bytes(15); }
 // The air of a view of one step, behind its uniforms and before the tiles listed there. Of such a view every tile that it
 // resolves is listed: first those that have something in the air, which alone are worth the kernel that asks for it.
-AirPicture air_picture(const FrameData& f, U width, U height) { return {width, height, raster_step::target_of(f, width, height).margin}; }
+AirPicture air_picture(const FrameData& f, U width, U height, bool lines = true) { return {width, height, raster_step::target_of(f, width, height).margin, lines}; }
+// One of a pair's views (shutter.h) has none of the frame's lines: they are laid over what is looked up in it (lines_tiles.h).
+bool draws_lines(const Node& view) { return view.kind->id != kWideLit && view.kind->id != kWideMaterialLit; }
 Bytes air_of(const FrameData& f, U width, U height) { return air_bytes(*f.source, air_picture(f, width, height)); }
 Bytes tile_bytes(const void* context, U width, U height, TileResolve choice) {
   const auto listed = listed_tiles(context, choice).size();
@@ -1301,7 +1303,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
   };
   const auto tiles = listed_tiles(c.frame, choice);
   if (const Bytes air = air_of(f, c.width, c.height)) {
-    const auto picture = air_picture(f, c.width, c.height);
+    const auto picture = air_picture(f, c.width, c.height, draws_lines(*c.nodes.front()));
     put_air(*f.source, picture, k, v.air_draw, v.air_look, U(table_words(f) - body_words(f)), behind.first(air));
     behind = behind.subspan(air), written += air;
     const auto split = air_tiles(*f.source, picture, k, tiles);
@@ -1745,7 +1747,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         };
         if (air) {
           const U k = c.nodes.front()->params[2].u;
-          const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height), k, tiles);
+          const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height, draws_lines(*c.nodes.front())), k, tiles);
           const Bytes first = air_of(f, c.width, c.height);
           draw(split.some, first, air, false);
           draw(split.none, first + listed_bytes(split.some.size()), 0, false);
