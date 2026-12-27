@@ -106,9 +106,14 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
       if (stands[i]) kept.push_back(words[i]);
     auto lie = keep_pictures(keep->store, kept, keep->room);
     out->residents_ = std::move(lie.set), out->resident_ = std::move(lie.places);
-    // The others go with the frame. The store has them from here on, or the one thread that writes all frames would draw them.
+    // The others go with the frame. Blurred ones are drawn here, and the store has them for the one thread that writes all
+    // frames, which would draw them else; where the frames under way together take little of what it holds (soft.h).
+    std::map<ir::Hash, const PictureWords*> blurred;
+    size_t bytes = 0;
     for (const PaintsWith& w : words)
-      if (!out->resident_.contains(w.words->name)) w.words->make();
+      if (!out->resident_.contains(w.words->name) && dynamic_cast<const Later<Cells>*>(w.words.get()) && blurred.try_emplace(w.words->name, w.words.get()).second) bytes += w.words->words * 4;
+    if (bytes <= size_t(8) << 20)
+      for (const auto& [name, of] : blurred) of->make();
   }
   out->outlines_ = std::move(outlines);
   out->reuse_ = std::move(reuse);

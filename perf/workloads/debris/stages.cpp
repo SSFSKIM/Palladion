@@ -17,7 +17,7 @@
 //       and per frame the pool's threads' time, the writing of what the passes read, the placing and the encoding of
 //       commands. `held`: the same with every frame described and prepared before the clock starts, so without those stages.
 //       `passes`: the GPU time of each pass, with a pair of timestamps round every one, in program order. TIMELINE names a
-//       file that gets a line a submission, in the order they were made: when it was handed over (this machine's clock, ns),
+//       file that gets a line a submission, in the order they were made (of a ladder a file each, .rate, .held and .passes): when it had been handed over (this machine's clock, ns),
 //       from when to when the card had it (the card's), and its segments: frame, unit, round, and p for one made for a product.
 //   pld-frame-stages table COUNT STEPS
 //       No package and no engine: the least that placing COUNT moving copies costs a processor, from a table of their places,
@@ -391,7 +391,8 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   loop::EngineOptions options;
   options.poolThreads = g.pool;
   if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = true; };
-  source::rate::GpuTimes times(device);
+  const char* const lines = std::getenv("TIMELINE");
+  source::rate::GpuTimes times(device, lines != nullptr);
   times.hook(options);
   std::optional<source::rate::PassTimes> spent;
   if (passes) spent.emplace(device, 32), spent->hook(options);
@@ -459,7 +460,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     require(delivered.at.size() == n, "a frame is missing");
     if (!measured) return delivered.steady();
     const auto now = engine.recordTimes();
-    times.finish(std::getenv("TIMELINE"));
+    times.finish(lines ? lines + (g.mode == "ladder" ? "." + mode : std::string()) : std::string());
     add("frames", double(n)), add("pool", double(engine.poolThreads())), add("window", double(window));
     add("frame_ms", delivered.steady()), add("first_ms", delivered.at.front()), add("whole_ms", wall / n);
     add("gpu_busy", double(times.busy()) / 1e6 / wall), add("gpu_ms", double(times.busy()) / 1e6 / n);
