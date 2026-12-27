@@ -37,9 +37,9 @@ def spread(points: np.ndarray, faces: np.ndarray, count: int) -> np.ndarray:
     return points[f[:, 0]] * (1 - u - v) + points[f[:, 1]] * u + points[f[:, 2]] * v
 
 
-def at_rest(points: np.ndarray, faces: np.ndarray, below: float = np.inf) -> np.ndarray:
+def at_rest(points: np.ndarray, faces: np.ndarray, lean: float = LEAN, below: float = np.inf) -> np.ndarray:
     """The turn that lays flat what it would come to rest on: of the planes that touch it from below with its middle above them,
-    the one with the widest foot, within ``LEAN`` of level. Nothing touches it that is higher than ``below``, of its height."""
+    the one with the widest foot, within ``lean`` of level. Nothing touches it that is higher than ``below``, of its height."""
     from scipy.spatial import ConvexHull, QhullError
 
     try:
@@ -49,7 +49,7 @@ def at_rest(points: np.ndarray, faces: np.ndarray, below: float = np.inf) -> np.
     middle, size = spread(points, faces, 20_000).mean(0), float(np.ptp(points[:, 1]))
     corners, best, turn, tried = points[hull.vertices], 0.0, np.eye(3), []
     for n, d in zip(hull.equations[:, :3], hull.equations[:, 3]):
-        if n[1] > -np.cos(np.radians(LEAN)) or any(n @ t > 0.9995 for t in tried):
+        if n[1] > -np.cos(np.radians(lean)) or any(n @ t > 0.9995 for t in tried):
             continue
         tried.append(n)
         on = corners[corners @ n + d > -0.012 * size]
@@ -69,8 +69,9 @@ def at_rest(points: np.ndarray, faces: np.ndarray, below: float = np.inf) -> np.
 
 
 def on_feet(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    """The same for what stands on its feet and has something held out that it could also lean on, a wing or its tail."""
-    return at_rest(points, faces, 0.15)
+    """The same for what stands on its feet and has something held out that it could also lean on, a wing or its tail: it was drawn from about its
+    own height, so that there is little to put right."""
+    return at_rest(points, faces, 10.0, 0.1)
 
 
 def thinnest(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
