@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "corpus.h"
+#include "frame_light.h"   // eval::kDaylight
 #include "k5d_clip_fixtures.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/scene_cache.h"
