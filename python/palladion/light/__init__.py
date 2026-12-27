@@ -1233,13 +1233,15 @@ def _same(n) -> tuple | None:
 
 
 def _painted(root) -> dict:
-    """Which of the nodes under it is painted when, the first of all 0, by where they begin. One that lies beside another (`Node.order_by`), a cup in a hand,
-    has its place there, whenever it does."""
+    """Which of the nodes under it is painted when, the first of all 0, by where they begin: in the renderer's order (`cpp/eval/include/palladion/eval/paint_order.h`). One that lies
+    beside another (`Node.order_by`), a cup in a hand, has its place there, whenever it does, and those on one side of it are among themselves as siblings are."""
+    still = lambda v: 0 if isinstance(v, Expr) else float(v)  # noqa: E731
+    in_order = lambda nodes: sorted(nodes, key=lambda n: tuple(still(n.base(k)) for k in ("z_index", "paint_rank")))  # noqa: E731
     beside: dict = {}  # a host's id -> the nodes that lie right behind it, and right before it
     apart, stack = {}, [root]
     while stack:
         node = stack.pop()
-        stack.extend(node.children)
+        stack.extend(reversed(node.children))
         if node.order_by and (at := _beside(node)) is not None:
             beside.setdefault(id(at[0]), ([], []))[not at[1]].append(node)
             apart[id(node)] = node
@@ -1248,13 +1250,12 @@ def _painted(root) -> dict:
         node, itself = stack.pop()
         if id(node) in out:
             continue
-        behind, over = beside.get(id(node), ((), ()))
+        behind, over = map(in_order, beside.get(id(node), ((), ())))
         if behind and not itself:
             stack += [(node, True), *((n, False) for n in reversed(behind))]
             continue
         out[id(node)] = len(out)
-        its = sorted(node.children, key=lambda c: tuple(0 if isinstance(v, Expr) else float(v) for v in (c.base("z_index"), c.base("paint_rank"))))
-        stack += [(n, False) for n in reversed([*(c for c in its if id(c) not in apart), *over])]
+        stack += [(n, False) for n in reversed([*(c for c in in_order(node.children) if id(c) not in apart), *over])]
     return out
 
 

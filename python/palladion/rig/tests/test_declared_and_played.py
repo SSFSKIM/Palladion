@@ -13,6 +13,7 @@ import palladion as P
 from palladion.core.tests.test_dash_bytes import versionless
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401
 from palladion.rig.passing import MISSES
+from palladion.rig.reads import now
 from palladion.rig.stances import composed
 
 from .test_figure import place, values, watched
@@ -127,6 +128,26 @@ def two_limbs_and_a_side() -> Way:
     return Way(g, stands, drawn)
 
 
+def by_a_turn_of_the_head() -> Way:
+    """No bone tells of it, and an eye is elsewhere there."""
+    g, says = figure().mark({"eye": (.1, 3.1)}, on="head"), {"eye": (.2, 3.15)}
+    g.drawn("tilts", says, made_for={"head": .4})
+    face = {"straight": [(-.1, 2.9), (.3, 2.9), (.25, 3.4)], "tilts": [(-.1, 2.85), (.3, 3.0), (.05, 3.45)]}
+    return Way(g, {"tilts": {**{j: STANDS[j] for j in ("hips", "chest", "head")}, **says}}, put(g, face, "head", "face"))
+
+
+ELBOWS = {"left": (.45, 1.95), "right": (.45, 2.05)}  # where the drawings of a bent arm have the button on it
+
+
+def two_arms_with_a_mark_each(good=None) -> Way:
+    g = figure()
+    for a in ELBOWS:
+        g.mark({f"{a} button": (.33, 1.8)}, on=f"{a} elbow")
+    for a, at in ELBOWS.items():
+        g.drawn(f"{a} up", {f"{a} button": at}, made_for={f"{a} elbow": 1.5}, good=good)
+    return Way(g, {f"{a} up": {**{j: {**STANDS, **ARMS}[j] for j in ("hips", "chest", "right foot")}, f"{a} button": at} for a, at in ELBOWS.items()}, {})
+
+
 WAYS: dict[str, Callable[[], Way]] = {
     "places, on a chain": by_places,
     "places, on a way through joints": lambda: by_places("head chest hips right knee"),
@@ -143,6 +164,8 @@ WAYS: dict[str, Callable[[], Way]] = {
     "on a joint, called as it": on_a_joint,
     "a side": from_a_side,
     "two limbs, and a side": two_limbs_and_a_side,
+    "a turn that no bone shows": by_a_turn_of_the_head,
+    "two arms, and a mark on each": two_arms_with_a_mark_each,
 }
 
 
@@ -240,7 +263,7 @@ def test_declared_so_and_played_in_every_way(pld_ir, tmp_path, name) -> None:  #
     def shown(stance, stands, part):
         def check(f) -> None:
             stands_so(f, way, stands, at)
-            assert much(f, g, part)[stance] == 1.0 if g._staged[part].part.apart is not None else place(f, dots[part][g._choosers[part].names.index(stance)])[0] == 1.0
+            assert much(f, g, part)[stance] == 1.0 if g._staged[part].part.apart is not None else place(f, dots[part][g._choosers[part].names.index(stance)])[0] == pytest.approx(1.0, abs=1e-9)
         return check
 
     then(at_rest)
@@ -307,6 +330,60 @@ TURN = "turn"
 ])
 def test_one_account_of_what_there_is_of_each(own, words, out) -> None:
     assert np.allclose([float(v) if not hasattr(v, "const") else v.const for v in composed(own, words)], out)
+
+
+@pytest.mark.parametrize("good, held", [((.95, .55), (.575, .125, .30)), ((.95, .55), (.3, .125, .575)), ((.2, .9), (.45, .4, .15)), ((None, None), (.35, .33, .32))])
+def test_of_three_that_are_held_one_is_seen(pld_ir, tmp_path, good, held) -> None:  # noqa: F811
+    """Said to be good for different shares, each of three may be better than the next, round and round: nothing moves, and nothing changes."""
+    g = figure()
+    for n, says, so_far in zip(("sit", "bend"), (SEATED, BENDS), good):
+        g.drawn(n, says, good=so_far)
+    put(g, COATS, "back")
+    s = P.Scene(fps=24)
+    s.add(g)
+    s.wait(.25)
+    s.play(P.Act(g, {.25: {"coat": dict(zip(COATS, held))}}))
+    s.wait(1)
+    shown = [tuple(much(f, g, "coat").items()) for f in values(s, tmp_path, pld_ir)[20:]]
+    assert len(set(shown)) == 1, shown
+
+
+def test_what_one_arm_does_moves_no_mark_of_the_other(pld_ir, tmp_path) -> None:  # noqa: F811
+    way, s = two_arms_with_a_mark_each(), P.Scene(fps=24)
+    g = way.g.set_pose({"left elbow": .5})
+    s.add(g)
+    at = watched(s, g["left button"], g["right button"])
+    s.play(P.Act(g, {1.0: {"left elbow": .5, "right elbow": 1.5}}))
+    left, right = (np.array([place(f, k) for f in values(s, tmp_path, pld_ir)]) for k in at)
+    assert np.ptp(left, axis=0).max() < 1e-9 and np.allclose(right[-1], ELBOWS["right"], atol=1e-6)
+
+
+def test_a_stance_that_nothing_tells_moves_no_mark() -> None:
+    g = figure().mark({"eye": (.1, 3.1)}, on="head")
+    with pytest.raises(ValueError, match=r"'eye' is elsewhere there, .* nothing tells when .*made_for="):
+        g.drawn("winks", {"chest": STANDS["chest"], "head": STANDS["head"], "eye": (.2, 3.15)})
+    assert not g._declared and now(list(g["eye"].get_center()[:2]), "the eye") == pytest.approx([.1, 3.1])
+
+
+def test_a_stance_is_what_was_said_when_it_was_declared() -> None:
+    says = {n: np.array(p, float) for n, p in SEATED.items()}
+    g = figure().drawn("sit", says)
+    says["head"][0] += 1
+    g.mark({"button": (0, 2.2)}, on="chest")
+    assert g._stances["sit"].rest["head"] == SEATED["head"] and g._declared["sit"].places["head"] == SEATED["head"]
+
+
+def test_what_follows_a_value_is_carried_and_ends_no_drawing(pld_ir, tmp_path) -> None:  # noqa: F811
+    """On the head, beside a coat of two drawings that goes up to it: a hat, and what moves on it by itself."""
+    v, g, s = P.ValueTracker(0.0), figure().drawn("sit", SEATED), P.Scene(fps=24)
+    put(g, {n: COATS[n] for n in ("stand", "sit")}, "back")
+    moves = [P.Dot((.1, 3.2 + v.value, 0), key="dot"), P.Dot(key="moved").move_to((.2, 3.2 + v.value, 0)), P.Polygon((0, 3, 0), (.2, 3, 0), (.1, 3.2 + v.value, 0), key="grows")]
+    g.add(P.VGroup(shape([(-.1, 2.9), (.3, 2.9), (.1, 3.4)], "hat"), *moves), on="head")
+    assert [[p.h.node.key for _, p in e.over] for e in g._ends.values()] == [["hat"], ["hat"]]
+    s.add(g)
+    s.play(v.animate.set_value(.3), run_time=.5)
+    first, *_, last = values(s, tmp_path, pld_ir)
+    assert place(last, "moved") - place(first, "moved") == pytest.approx((0, .3))
 
 
 def test_a_part_lies_where_it_was_given_and_is_its_chains() -> None:

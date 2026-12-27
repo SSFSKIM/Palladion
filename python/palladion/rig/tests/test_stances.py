@@ -303,6 +303,24 @@ def test_what_is_painted_beside_another_throws_its_shadow_from_there() -> None:
     assert of() == [b, c, a]
 
 
+@pytest.mark.parametrize("behind", [False, True])
+@pytest.mark.parametrize("said, order", [({}, "abc"), ({"a": (1, 0), "b": (2, 0)}, "cab"), ({"a": (0, 2), "b": (0, 1)}, "cba"), ({"b": (-1, 9)}, "bac")])
+def test_those_beside_one_are_among_themselves_as_siblings_are(behind, said, order) -> None:
+    from palladion.core import Group
+    from palladion.light import _painted
+
+    root, host, holds, *them = (Group() for _ in range(6))
+    named = dict(zip("abc", them))
+    root.add(host, holds)
+    holds.add(named["a"], named["b"])
+    root.add(named["c"])
+    for n, node in named.items():
+        node.paint_order = node.beside(host, behind=behind)
+        node.z_index, node.paint_rank = said.get(n, (0, 0))
+    at = _painted(root)
+    assert "".join(sorted(named, key=lambda n: at[id(named[n])])) == order and all((at[id(n)] < at[id(host)]) is behind for n in them)
+
+
 def test_a_foot_steps_and_never_goes_into_the_ground(pld_ir, tmp_path) -> None:  # noqa: F811
     g = sitter("sit")
     far = {n: (x + 1.2 * (n in ("knee", "foot", "toe")), y) for n, (x, y) in SEATED.items()}

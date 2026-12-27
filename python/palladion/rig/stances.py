@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 from functools import reduce
-from typing import Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -44,7 +44,7 @@ SOON = .2
 class Stance:
     """`rest`: where each joint and mark of the figure is in the drawings of this stance; `turn`: how far what hangs from each joint is turned there
     from how the figure's own drawing has it; `off`: how far a mark is out of its place on what carries it; `told`: the joints and marks whose places were said, the others being where these carry them; `by`: which
-    of them say how near the figure is to it; `good`: up to which share of the way to the next its drawings are good. Of one from another side
+    of them say how near the figure is to it; `good`: up to which share of the way to the next its drawings are good; `ends`: the joints at the end of a limb, or a head, whose turn was said, which no bone shows. Of one from another side
     (`views.Views`), `view`: how the figure is turned there, `flat`: where its joints are in the plane in which it is posed, and `out`: how far out of where they are seen the drawing has them."""
 
     name: object
@@ -57,6 +57,7 @@ class Stance:
     view: float | None = None
     flat: Mapping[str, tuple[float, float]] | None = None
     out: Mapping[str, tuple[float, float]] = field(default_factory=dict)
+    ends: frozenset = frozenset()
 
     @property
     def stands(self) -> Mapping[str, tuple[float, float]]:
@@ -77,10 +78,11 @@ def _carried(at, on: Mapping[str, float], places: Mapping, turn: Mapping, s: Ske
 
 
 def stance(name, s: Skeleton, said: Mapping[str, Sequence[float]], marks: Mapping[str, tuple], by=None, good=None, legs: Sequence[tuple[str, str, str]] = (),
-           posed: Mapping[str, Placed] | None = None) -> Stance:
+           posed: Mapping[str, Placed] | None = None, turned_to: Iterable[str] = ()) -> Stance:
     """`said`: the places that a drawing shows; `marks`: of each of the figure's marks its place at rest and what it is on, with shares; `legs`: the hip, the knee and
     the ankle of each. A foot lies flat where nothing that hangs from it says otherwise, over its toes where these alone are told, and a knee that isn't told is where a leg of these bones has it. A head stays level.
-    `posed`: how all of the figure stands in the pose that the drawings were made for; then `said` has the joints that are elsewhere than there, and the rest is as it stands."""
+    `posed`: how all of the figure stands in the pose that the drawings were made for; then `said` has the joints that are elsewhere than there, and the rest is as it stands;
+    `turned_to`: the joints whose turn that pose says."""
     if odd := next((n for n in said if n not in s.rest and n not in marks), None):
         raise ValueError(f"drawn({name!r}): {odd!r} is no joint and no mark of the figure: {_near(odd, (*s.rest, *marks))}")
     told = {n: (float(p[0]), float(p[1])) for n, p in said.items()}
@@ -134,7 +136,7 @@ def stance(name, s: Skeleton, said: Mapping[str, Sequence[float]], marks: Mappin
     by = (by,) if isinstance(by, str) else None if by is None else tuple(by)
     if odd := next((n for n in by or () if n not in s.rest), None):
         raise ValueError(f"drawn({name!r}, made_for=...): {odd!r} is no joint of the figure: {_near(odd, s.rest)}")
-    return Stance(name, rest, turn, stands | frozenset(told), by, good, off)
+    return Stance(name, rest, turn, stands | frozenset(told), by, good, off, ends=frozenset(j for j in turned_to if not any(s.bone(n) != (0, 0) for n in kids[j])))
 
 
 def _moved(s: Skeleton, posed: Mapping[str, Placed]) -> frozenset:
@@ -235,10 +237,10 @@ def _turned(v, a: float) -> np.ndarray:
 
 class Between:
     """How far a figure is on the way from the stance `a` (0) to `b` (1): of each bone that differs, `bones[(from, to)]`, how much a unit of it aside and up tells,
-    as what carries the whole figure is turned, and `less`, what they come to at `a`."""
+    as what carries the whole figure is turned; of each end of a limb whose turn was said and differs, `turns[joint]`, how much a radian tells; and `less`, what they come to at `a`."""
 
     def __init__(self, s: Skeleton, a: Stance, b: Stance, loose: Iterable[str] = (), views: tuple[float, float] = (0.0, 0.0)):
-        self.root, self.bones, self.less = s.root, {}, 0.0
+        self.root, self.bones, self.turns, self.less = s.root, {}, {}, 0.0
         both = [st for st in (a, b) if st.name is not None]
         by = None if all(st.by is None for st in both) else {n for st in both for n in st.by or st.told}
         told = frozenset.intersection(*(st.told for st in both))
@@ -255,6 +257,11 @@ class Between:
                 self.bones[p, j] = d
                 whole += float(d @ d)
                 self.less += float(d @ u)
+            if j in a.ends | b.ends:  # a hand, a head: what lies on it goes as far as if it were as long as the bone that carries it
+                long, first, second = math.hypot(*s.bone(j)), *(st.turn[j] - st.turn[s.root] for st in (a, b))
+                if abs(second - first) > 1e-9:
+                    self.turns[j] = long * long * (second - first)
+                    whole, self.less = whole + self.turns[j] * (second - first), self.less + self.turns[j] * first
         # A turn counts as well, by as much as a figure is wide that is as tall.
         first, second = (v * AROUND * float(np.ptp(list(s.rest.values()), axis=0).max()) for v in views)
         self.view = 0.0
@@ -263,26 +270,34 @@ class Between:
             self.view, self.alternatives = (second - first) * (second - first) / (views[1] - views[0]), True
         self.alike = not whole > 0
         if not self.alike:
-            self.bones, self.less, self.view = {k: d / whole for k, d in self.bones.items()}, self.less / whole, self.view / whole
+            self.bones, self.turns = ({k: d / whole for k, d in each.items()} for each in (self.bones, self.turns))
+            self.less, self.view = self.less / whole, self.view / whole
 
-    def told(self, places: Mapping[str, tuple], turn, view=0.0, m=X):
-        """The share, 0 to 1, where the joints are at `places`, what carries the figure is turned by `turn` in their plane, and the figure is turned to `view`."""
+    def told(self, places: Mapping[str, tuple], turned: Callable[[str], object], view=0.0, m=X):
+        """The share, 0 to 1, where the joints are at `places`, what hangs from the joint `j` is `turned(j)` in their plane, and the figure is turned to `view`."""
         along = across = 0.0
         for (p, j), (dx, dy) in self.bones.items():
             x, y = places[j][0] - places[p][0], places[j][1] - places[p][1]
             along, across = along + float(dx) * x + float(dy) * y, across + float(dx) * y - float(dy) * x
-        v = m.cos(turn) * along + m.sin(turn) * across + self.view * view - self.less
+        turn = turned(self.root)
+        v = m.cos(turn) * along + m.sin(turn) * across
+        for j, much in self.turns.items():
+            v = v + much * (turned(j) - turn)
+        v = v + self.view * view - self.less
         return np.clip(v, 0.0, 1.0) if m is np else X.clip(v, 0.0, 1.0)
 
 
-def _features(s: Skeleton, st: Stance, bones: Sequence[tuple], view: float) -> np.ndarray:
-    return np.concatenate([*(_turned(np.subtract(st.stands[j], st.stands[p]), -st.turn[s.root]) for p, j in bones), [view * AROUND * float(np.ptp(list(s.rest.values()), axis=0).max())]])
+def _features(s: Skeleton, st: Stance, bones: Sequence[tuple], view: float, ends: Sequence[str] = ()) -> np.ndarray:
+    size = float(np.ptp(list(s.rest.values()), axis=0).max())
+    return np.concatenate([*(_turned(np.subtract(st.stands[j], st.stands[p]), -st.turn[s.root]) for p, j in bones),
+                           [math.hypot(*s.bone(j)) * (st.turn[j] - st.turn[s.root]) for j in ends], [view * AROUND * size]])
 
 
 def neighbours(s: Skeleton, stances: Sequence[Stance], views: Sequence[float] | None = None) -> list[tuple[int, int]]:
     """Which of several stances go over into one another: two that have no third between them, nearer to the middle of their way than they are."""
     shown = [j for j in s.order if s.parent[j] is not None and any(j in st.told for st in stances)]
-    f = np.array([_features(s, st, [(s.parent[j], j) for j in shown], view) for st, view in zip(stances, views or [0.0] * len(stances))])
+    ends = [j for j in shown if any(j in st.ends for st in stances)]
+    f = np.array([_features(s, st, [(s.parent[j], j) for j in shown], view, ends) for st, view in zip(stances, views or [0.0] * len(stances))])
     out = []
     for i in range(len(stances)):
         for k in range(i + 1, len(stances)):
@@ -326,7 +341,7 @@ class Chooser:
         views = [0.0 if rig._views is None else rig._views.of(st) for st in self.stances]
         n, between = len(names), lambda i, k: Between(s, self.stances[i], self.stances[k], rig._loose, (views[i], views[k]))
         self.between = {(i, k): between(i, k) for i, k in neighbours(s, self.stances, views)}
-        #: With which others each of them shares the figure.
+        #: With which others each of them shares the figure: those that say where the same joints are. Of these, with it, there is one whole.
         self.among = [[k for k in range(n) if k != i and (not beside or between(*sorted((i, k))).alternatives)] for i in range(n)]
         for (i, k), b in list(self.between.items()):
             if b.alike and not beside:
@@ -364,22 +379,30 @@ class Chooser:
 
     def write(self, rig, words: Sequence[Mapping[object, object]] = ()) -> None:
         """Its values follow the figure. `words`: how much its poses say of each stance, by name, the last of them over those before."""
-        places, turn, view = rig._stands_now()
+        places, turned, view = rig._stands_now()
         n, words = len(self.names), [[word.get(name, 0.0) for name in self.names] for word in words]
-        far = {p: b.told(places, turn, view) for p, b in self.between.items()}
+        far = {p: b.told(places, turned, view) for p, b in self.between.items()}
+
+        def account(these: tuple, way) -> dict:
+            """Of each of these stances, which are each other's alternatives, its part, where `way(u)` is how far the figure is said to be on the ways."""
+            on = dict.fromkeys(these, 1.0)
+            for (i, k), u in far.items():
+                if i in on and k in on:
+                    u = way(u)
+                    on[i], on[k] = X.minimum(on[i], 1.0 - u), X.minimum(on[k], u)
+            if len(on) > 2:  # Of two that don't go over into one another only the nearer counts, so that all that do count know the way to each other; on the way between two they are 1 together.
+                others = {i: [k for k in self.among[i] if k in on] for i in on}
+                # By a trace each counts all the same, so that of two that are as near there is half of each.
+                on = {i: X.maximum(v - reduce(X.maximum, [on[k] for k in others[i] if not {(i, k), (k, i)} & self.between.keys()], 0.0), 0.0) + 1e-6 * v for i, v in on.items()}
+                whole = {i: sum((w for k, w in on.items() if k == i or k in others[i]), 0.0) for i in on}
+                on = {i: X.where(whole[i] > 1e-9, v / X.maximum(whole[i], 1e-9), float(i == 0)) for i, v in on.items()}
+            return on
 
         def parts(way) -> list:
-            """Of each stance its part, where `way(u)` is how far the figure is said to be on the ways."""
-            on = [1.0] * n
-            for (i, k), u in far.items():
-                u = way(u)
-                on[i], on[k] = X.minimum(on[i], 1.0 - u), X.minimum(on[k], u)
-            if n > 2:  # Of two that don't go over into one another only the nearer counts, so that all that do count know the way to each other; on the way between two they are 1 together.
-                # By a trace each counts all the same, so that of two that are as near there is half of each.
-                on = [X.maximum(v - reduce(X.maximum, [on[k] for k in self.among[i] if not {(i, k), (k, i)} & self.between.keys()], 0.0), 0.0) + 1e-6 * v for i, v in enumerate(on)]
-                whole = [sum((w for k, w in enumerate(on) if k == i or k in self.among[i]), 0.0) for i in range(n)]
-                on = [X.where(w > 1e-9, v / X.maximum(w, 1e-9), float(i == 0)) for i, (v, w) in enumerate(zip(on, whole))]
-            return composed(on, words)
+            """Of each stance its part. What speaks of the one arm alone shares the figure with none that speaks of the other, and there is as much of its own drawing for the one as if the other weren't there."""
+            groups = [tuple(sorted((i, *self.among[i]))) for i in range(n)]
+            accounts = {these: account(these, way) for these in dict.fromkeys(groups)}
+            return composed([accounts[these][i] for i, these in enumerate(groups)], words)
 
         for v, raw, shape in zip(self.parts, parts(lambda u: u), parts(eased)):
             write(v.node, "value", (fold(X.lift(raw)), fold(X.lift(shape))))
@@ -387,27 +410,27 @@ class Chooser:
         shown, over = self.shown.node, self.over.node
         past = lambda i, k: near[k] / X.maximum(near[i] + near[k], 1e-6) - self.changes_at(i, k)  # how far beyond the change from the one to the other  # noqa: E731
 
-        def after(before, holds: float = PAST):
-            """Which is seen next, where that one was, which `holds` for so much longer."""
+        # The one that stands against all the others: of each, how far it is past the change to the one that has the most on it, and that for which this is least. Two that are said to be good for
+        # different shares may each be better than the next of three, round and round, so it is one choice among all, and no pair is asked alone.
+        short = [reduce(X.maximum, [past(i, k) for k in range(n) if k != i]) for i in range(n)]
+        best, least = X.lift(0.0), short[0]
+        for i, v in enumerate(short[1:], 1):
+            less = v < least
+            best, least = X.where(less, float(i), best), X.where(less, v, least)
+
+        def after(before):
+            """Which is seen next, where that one was: the best, once it is past the change by so much that a figure that hovers there doesn't have it go to and fro."""
             out = before
             for i in range(n):
-                to, farthest = X.lift(float(i)), X.lift(0.0)
+                to = X.lift(float(i))
                 for k in range(n):
-                    if k == i:
-                        continue
-                    beyond = past(i, k) - holds * min(1.0, 2 * (1 - self.changes_at(i, k)))
-                    goes = beyond > farthest
-                    to, farthest = X.where(goes, float(k), to), X.where(goes, beyond, farthest)
+                    if k != i:
+                        holds = PAST * min(1.0, 2 * (1 - self.changes_at(i, k)))
+                        to = X.where(X.eq(best, float(k)) & (past(i, k) > holds) & (short[i] - least > holds), float(k), to)
                 out = X.where(X.eq(before, float(i)), to, out)
             return out
 
-        # The film begins with the one that would be seen if the figure had come to stand so from anywhere: the nearest, and from there by the same rule.
-        first, best = near[0], X.lift(0.0)
-        for i, v in enumerate(near[1:], 1):
-            more = v > first
-            best, first = X.where(more, float(i), best), X.where(more, v, first)
-        for _ in range(min(n - 1, 2) if any(st.good is not None for st in self.stances) else 0):
-            best = after(best, 0.0)
+        # The film begins with the one that would be seen if the figure had come to stand so from anywhere.
         write(self.comes.node, "value", (fold(best), 0.0))
 
         def was(value) -> tuple:

@@ -23,7 +23,7 @@ from .chain import Chain
 from .bend import Bendable
 from .drawn import Drawings
 from .meets import Lies, _picture, rows
-from .parts import Bent, bend, dots, map_of, outline_of, outlines
+from .parts import Bent, NoOutline, bend, dots, map_of, outline_of, outlines
 from .places import GROUND
 from .passing import Joined, Laid, Mixture, Over, Side, _painted, as_outline, cut, going_over
 from .posed import Posed
@@ -31,7 +31,7 @@ from .pose import TURN
 from .reads import Pair, now, write
 from .skeleton import SIDES, Moves, Placed, Reach, _near
 from .skin import Added, OnJoint
-from .stances import AROUND, Chooser, Stance, _features, _round, _turned, halfway, of_stance, own_stance, pose_of, stance
+from .stances import AROUND, Between, Chooser, Stance, _features, _round, _turned, halfway, of_stance, own_stance, pose_of, stance
 from .trunk import Trunk
 from .under import End, Under, hidden_end, squares_of
 from .views import DOWN, FACES, Views
@@ -149,13 +149,17 @@ class Stages:
         if places is None:
             raise ValueError(f"drawn({name!r}): say where the joints are in these drawings, `{{\"hips\": (0, .5), ...}}`, or for which pose they were made, `made_for={{\"right elbow\": 1.8}}`")
         there = {**self.skeleton.rest, **self._marks}
-        places = {a: p for n, p in places.items() for a in ([n] if n in there or f"left {n}" not in there else [f"left {n}", f"right {n}"])}
+        # As they are now: the caller's own lists may go on to say another drawing.
+        places = {a: (float(p[0]), float(p[1])) for n, p in places.items() for a in ([n] if n in there or f"left {n}" not in there else [f"left {n}", f"right {n}"])}
         if turn is not None:
             self._drawn_from(name, places, turn, good)
         self._declared[name] = Declared(places, pose, by, good, turn)
         self._forget_stances()
         try:
-            poses = {n: self._pose_in(n) for n in self._stances}
+            poses, st = {n: self._pose_in(n) for n in self._stances}, self._stances[name]
+            if turn is None and (moved := [m for m, by in st.off.items() if math.hypot(*by) > 1e-9]) and self._as_drawn(st):
+                raise ValueError(f"drawn({name!r}): {moved[0]!r} is elsewhere there, and the figure stands as in its own drawing, so nothing tells when it goes there: say where the joints are "
+                                 "that are elsewhere, or how far one is turned, `made_for={\"head\": .3}`")
         except Exception:
             del self._declared[name]
             self._forget_stances()
@@ -176,7 +180,8 @@ class Stages:
             marks, s, self._solved = self._marks_on(), self.skeleton, {}
             for n, d in self._declared.items():
                 posed = None if d.pose is None else s.placed(Moves.said(d.pose), np)
-                self._solved[n] = self._views.stance(n, marks) if d.turn is not None else stance(n, s, d.places, marks, d.by, d.good, legs, posed)
+                self._solved[n] = self._views.stance(n, marks) if d.turn is not None else stance(
+                    n, s, d.places, marks, d.by, d.good, legs, posed, () if d.pose is None else [j for j, what in d.pose if what == "turn"])
         return self._solved
 
     def _forget_stances(self) -> None:
@@ -240,7 +245,7 @@ class Stages:
             self._controls.view = self._views.own
             self._facing = self._own(Pair(self.skeleton.profile, 0.0))
             self._flat = {j: (self._own(Pair(*at)), self._own(ValueTracker(0.0))) for j, at in self.skeleton.rest.items()}
-        self._views.tell(name, turn, {n: (float(p[0]), float(p[1])) for n, p in places.items()}, good)
+        self._views.tell(name, turn, places, good)
 
     def _marks_on(self) -> dict:
         return {n: (m.at, m.by) for n, m in self._marks.items()}
@@ -596,10 +601,13 @@ class Stages:
             self._bend([(h, d) for h, d, _ in e.paths], e.under, put=write)
 
     def _painted_there(self, part: Mobject) -> list[Laid]:
-        """What a part shows that is put on a joint whole, where it is now."""
+        """What a part shows that is put on a joint whole, where it is now. What goes by a value of its own has no one outline that a drawing under it could end by, and is carried as it is."""
         out = []
         for h in outlines(part):
-            (verbs, points), (M, t) = outline_of(h), map_of(h, self)
+            try:
+                (verbs, points), (M, t) = outline_of(h), map_of(h, self)
+            except NoOutline:
+                continue
             points = points @ M.T + t
             out.append(Laid(h, Bendable(verbs, points, np.ones(1, np.uint32), np.zeros((len(points), 3))), (M, t)))
         return out
@@ -623,15 +631,20 @@ class Stages:
     def _among(self, seen: bool) -> Chooser:
         """How near the figure is to each of the stances it is posed in, which may speak of different joints, or to each of the sides it is `seen` from."""
         if seen not in self._stands:
-            self._stands[seen] = Chooser(self, (None, *(n for n, st in self._stances.items() if (st.view is not None) is seen)), beside=not seen)
+            its = [n for n, st in self._stances.items() if (st.view is not None) is seen and (seen or not self._as_drawn(st))]
+            self._stands[seen] = Chooser(self, (None, *its), beside=not seen)
         return self._stands[seen]
 
+    def _as_drawn(self, st: Stance) -> bool:
+        """Whether the figure stands in a stance as in its own drawing, by all that tells how near it is to that one."""
+        return Between(self.skeleton, self._stance(None), st, self._loose).alike
+
     def _stands_now(self) -> tuple:
-        """Where its joints are in the plane in which it is posed, how far what carries it is turned there, and to where the figure is turned."""
+        """Where its joints are in the plane in which it is posed, how far what hangs from a joint is turned there, and to where the figure is turned."""
         s = self.skeleton
         if self._views is None:
-            return ({j: tuple(self._places[j].node.read("translation", i) for i in (0, 1)) for j in s.rest}, self._places[s.root].node.read("angle"), 0.0)
-        return {j: tuple(at.node.read("value", i) for i in (0, 1)) for j, (at, _) in self._flat.items()}, self._flat[s.root][1].node.read("value", 0), self._turned_to()
+            return {j: tuple(self._places[j].node.read("translation", i) for i in (0, 1)) for j in s.rest}, lambda j: self._places[j].node.read("angle"), 0.0
+        return {j: tuple(at.node.read("value", i) for i in (0, 1)) for j, (at, _) in self._flat.items()}, lambda j: self._flat[j][1].node.read("value", 0), self._turned_to()
 
     # -- seen from other sides ---------------------------------------------------------------
     def _turned_to(self):
