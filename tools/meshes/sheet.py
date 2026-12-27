@@ -20,6 +20,9 @@ for f in map(Path, sys.argv[1:]):
     if len(ims) == 1:  # the close view alone, anew
         continue
     ims[1].save(f / "whole.jpg", quality=92)
+    if len(ims) == 2:  # not turned: the mark that both are there
+        ims[1].resize((320, 180)).save(f / "round.jpg")
+        continue
     w, h = ims[0].size
     cut = [im.crop((w // 8, 0, w - w // 8, h)).resize((w // 2, round(h * 2 / 3)), Image.LANCZOS) for im in ims[2:8]]
     page = Image.new("RGB", (min(3, len(cut)) * cut[0].width, -(-len(cut) // 3) * cut[0].height))
