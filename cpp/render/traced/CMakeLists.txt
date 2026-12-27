@@ -14,6 +14,12 @@ target_include_directories(pld_render_traced_frames_gpu_test PRIVATE "${CMAKE_SO
 pld_test(pld_render_arrived_gpu_test SOURCES tests/arrived_gpu_test.cpp DEPS pld_render_traced pld_render_sky pld_sky_check_shaders pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_reference
   pld_loop_check_shaders pld_motion_composite pld_exprnodes pld_gpu_testkit pld_gpu_trace LABELS gpu)
 target_include_directories(pld_render_arrived_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests" "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
+# The same of a package's frames, with each pass's time. Run by hand (tests/arrived_main.cpp).
+add_executable(pld-arrived tests/arrived_main.cpp)
+target_link_libraries(pld-arrived PRIVATE pld_render_traced pld_package_source pld_render_sky pld_sky_check_shaders pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_reference
+  pld_loop_check_shaders pld_motion_composite pld_exprnodes pld_gpu_testkit pld_gpu_trace GTest::gtest)
+target_include_directories(pld-arrived PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests" "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
+set_target_properties(pld-arrived PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_render_traced_frames_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")

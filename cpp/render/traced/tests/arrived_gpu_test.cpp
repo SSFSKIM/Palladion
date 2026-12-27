@@ -5,9 +5,7 @@
 #include <cstring>
 #include <numbers>
 
-#include "../../sky/tests/world.h"
-#include "palladion/render/traced/traced.h"
-#include "palladion/render/view3d/arrived.h"
+#include "arrived_here.h"
 #include "surfaces_here.h"
 
 namespace palladion::render::traced::test {
@@ -15,7 +13,6 @@ namespace {
 using namespace graph;
 namespace tk = gpu::testkit;
 using U = std::uint32_t;
-using A = std::uint64_t;
 using V = std::array<float, 3>;
 
 #define PLD_ARRIVED_OPEN(dev)                       \
@@ -87,105 +84,13 @@ V radiance(U w) {
   return {float(w & 511) * unit, float(w >> 9 & 511) * unit, float(w >> 18 & 511) * unit};
 }
 
-constexpr char kRead[] = "check.read_arrived", kWords[] = "check.arrived";
-void register_reader(Registry& r) {
-  std::string why;
-  NodeKind k;
-  k.id = kRead, k.stage = Stage::Frame, k.conversion = Conversion::Ingest;
-  PortDecl in;
-  in.name = "arrived";
-  k.inputs = {in};
-  Raster raster;
-  raster.grid = Grid::frame();
-  k.output = fixed({Domain::DisplayLinear, Structure::PerPixel, Coverage::None, raster});
-  ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
-  Component words;
-  words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = view3d::kArrivedBytes, words.memory = gpu::Memory::Readback;
-  ASSERT_TRUE(r.add_form({kWords, {words}, ""}, &why)) << why;
-  Implementation i;
-  i.kind = kRead, i.id = "read", i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kWords, "", {{view3d::kArrivedForm}}};
-  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
-    Fragment f;
-    f.passes.push_back({"read back", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::input(0, 0, view3d::ArrivedPlaces), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(), gpu::Access::Write, gpu::kStageCopy}}, {}, {}});
-    return f;
-  };
-  static const auto bytes = [](const SizeContext& c) { return view3d::kArrivedBytes * view3d::arrived_places(c.width, c.height, 1); };  // the most
-  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{bytes(c)}}; };
-  i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
-  i.exec.record = [](RecordContext& c) { c.list.copy(c.pass, 0, 0, c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse].slot].bytes); };
-  ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
-  ASSERT_TRUE(r.prefer(kRead, gpu::DeviceClass::VulkanCore, {"read"}, &why)) << why;
-}
-
-struct World {
-  gpu::Device& d;
-  std::shared_ptr<const RegistrySnapshot> registry;
-  std::shared_ptr<const Pipelines> pipelines;
-  view3d::TestStore store;
-  LocalCapacityTable capacities;
-  U width = 320, height = 180;
-
-  explicit World(gpu::Device& device) : d(device), store(device) {
-    Registry r;
-    register_today_kinds(r);
-    exprnodes::register_kind(r), exprnodes::register_tape(r);
-    register_engine_forms(r), register_graph_tuning(r);
-    view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
-    rays::register_rays(r);
-    register_arrived(r);
-    register_reader(r);
-    std::string why;
-    registry = r.freeze(&why);
-    EXPECT_TRUE(registry) << why;
-    pipelines = Pipelines::begin(*registry, d, nullptr, &why, 0);
-    EXPECT_TRUE(pipelines) << why;
-  }
-
+struct World : ArrivedWorld {
+  using ArrivedWorld::ArrivedWorld;
   void operator()(const Seen& seen, const Arrived& how, Places& out) {
-    const auto desc = seen.made();
-    auto p = builtin_preset("preview", *registry);
-    ASSERT_TRUE(p);
-    p->settings->output_width = width, p->settings->output_height = height, p->settings->shutter_steps = 1, p->settings->samples_3d = 4;
-    std::string why;
-    const auto preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
-    ASSERT_TRUE(preset) << why;
-    const auto settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
-    const regions::ResourceFn resources = [](const ir::Hash& h) { return meshes()(h); };
-    const Things things = Things::of(desc, [&](const ir::Hash& h) { return meshes()(h).size(); });
-    GraphBuilder b(*registry);
-    const NodeRef surfaces = b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(0)}, {{}});
-    b.picture(b.add(kRead, {}, {{Input::of(add_arrived(b, *desc, things, {}, Input::of(surfaces), 0, how))}}));
-    const auto built = b.build();
-    ASSERT_TRUE(built.graph) << built.errors.at(0).message;
-    const Canonical canon = canonical(*built.graph);
-    const Lowered lowered = lower(canon.shape, *preset, *registry);
-    ASSERT_TRUE(lowered.plan) << lowered.error;
-    regions::Producers producers;
-    const auto view = std::make_shared<const view3d::FrameData>(desc, *settings, resources, store);
-    producers.view = view;
-    producers.rays = std::make_shared<const rays::FrameData>(things.all(), view->residents(), [&](U draw) { return rays::FrameData::Mesh{view->mesh(draw), view->mesh(draw).place}; });
-    const regions::FrameContext data(desc, *settings, resources, producers);
-    InstanceContext ctx;
-    ctx.graph = &*built.graph, ctx.canonical = &canon, ctx.plan = lowered.plan.get();
-    ctx.registry = registry, ctx.preset = &*preset, ctx.capacities = &capacities;
-    ctx.pipelines = pipelines, ctx.device = &d, ctx.frame = data.context();
-    for (U attempt = 1;; ++attempt) {
-      ASSERT_LT(attempt, 9u);
-      LocalResolver resolver(d, d.derivedBudget());
-      ctx.resolver = &resolver;
-      Instantiated made = instantiate(ctx);
-      ASSERT_TRUE(made.instance) << made.error;
-      out = {};
-      bool again = false;
-      ASSERT_NO_FATAL_FAILURE(sky::test::run(d, *made.instance, ctx, capacities, out.bytes, again));
-      if (!again) break;
-    }
+    out = {};
+    ASSERT_NO_FATAL_FAILURE(ArrivedWorld::operator()(seen.made(), [](const ir::Hash& h) { return meshes()(h); }, how, out.bytes));
     out.across = (width + how.cell - 1) / how.cell, out.down = (height + how.cell - 1) / how.cell;
-    const std::size_t places = view3d::arrived_places(width, height, how.cell);
-    ASSERT_GE(out.bytes.size(), places * view3d::kArrivedBytes);
-    out.bytes.resize(places * view3d::kArrivedBytes);
-    for (std::size_t k = 0; k < places; ++k) {
+    for (std::size_t k = 0; k < out.bytes.size() / view3d::kArrivedBytes; ++k) {
       std::array<U, 12> w;
       std::memcpy(w.data(), out.bytes.data() + k * sizeof w, sizeof w);
       out.of.push_back({w[3] >> 25, radiance(w[0]), radiance(w[1]), sky::test::of_half(std::uint16_t(w[2])), sky::test::of_half(std::uint16_t(w[2] >> 16))});
