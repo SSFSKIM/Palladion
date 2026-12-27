@@ -1487,6 +1487,28 @@ TEST_F(LinesOnTheGpu, ThatAreAwayInTheMiddleOfTheShutter) {
   EXPECT_LT(o.mean, 6);
 }
 
+/// In eight steps too, where a row that goes far across itself is held to a few of its widths, and so is seen about the middle alone, and the one beside it is not
+/// there for the first of them: what the one shows as the shutter opens has no other end.
+TEST_F(LinesOnTheGpu, WhoseRowsAreHeldAndNotAllThere) {
+  Shot s, alone;
+  s.steps = alone.steps = 8;
+  Strand l{.px = 2};
+  l.from = {seen_at(s.shape, 40, 20, 9), seen_at(s.shape, 80, 20, 9), seen_at(s.shape, 120, 20, 9)}, l.to = l.from;
+  l.to[0] = seen_at(s.shape, 40, 70, 9), l.most_smear = 1;
+  l.away = {{2, 2}, {-1, .25}, {2, 2}};
+  s.strands = {l}, l.away = {{2, 2}, {-1, 2}, {2, 2}}, alone.strands = {l};
+  std::vector<std::uint8_t> with, without;
+  ASSERT_NO_FATAL_FAILURE(draw(s, with));
+  ASSERT_NO_FATAL_FAILURE(draw(alone, without));
+  // Nothing lies outside of what the three rows go over.
+  const std::size_t wide = with.size() / (std::size_t(s.shape.width) * s.shape.height);
+  int strays = 0;
+  for (U y = 0; y < s.shape.height; ++y)
+    for (U x = 0; x < s.shape.width; ++x)
+      if (x < 34 || x > 126 || y < 14 || y > 76) strays = std::max(strays, std::abs(int(with[(std::size_t(y) * s.shape.width + x) * wide]) - int(without[(std::size_t(y) * s.shape.width + x) * wide])));
+  EXPECT_LE(strays, 1);
+}
+
 /// The camera goes along them and past them: what lay before it as the shutter opened is behind it as it closes. And lines that turn
 /// round within the shutter, by way of a point.
 TEST_F(LinesOnTheGpu, ThatTheCameraPassesAndThatTurnRound) {

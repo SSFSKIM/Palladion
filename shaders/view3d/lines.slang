@@ -112,10 +112,6 @@ struct Drawn {
         }
         return is;
     }
-    bool ever(uint copy, uint row, uint step) {
-        float3 p;
-        return parts() ? there(copy, row) != 0u : seen(copy, row, step, p);
-    }
     // At a time of the shutter, 0 to 1: straight on through the two steps next to it.
     bool at(uint copy, uint row, float time, out float3 p) {
         const uint steps = head->given;
@@ -154,9 +150,7 @@ struct Drawn {
         return finite(w * scale) ? max(w * scale, 0.0) : 0.0;
     }
     bool follows(uint row) { return row != 0u && row < d->rows && look(LINE_LINE, row, 0.0) == look(LINE_LINE, row - 1u, 0.0); }  // the row before it on its line
-    bool joined(uint copy, uint row, uint step) {  // to the row before it, which is there
-        return (d->flags & LINE_DOTS) == 0u && follows(row) && ever(copy, row - 1u, step);
-    }
+    bool joined(uint row) { return (d->flags & LINE_DOTS) == 0u && follows(row); }  // to the row before it, where both are there
     bool whole(uint first, uint last) { return !follows(first) && !follows(last + 1u); }  // these are all rows of their line
 };
 float squared(float2 v) { return dot(v, v); }
@@ -215,11 +209,8 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     c = clamp(c, 0.0, 65504.0), o.light = max(o.light, 0.0);
     o.color = {packHalf2(c.r, c.g), packHalf2(c.b, min(c.a, 1.0))};
     o.blur = blur;
-    const uint now = givenAt(h, 0.5 + blur * (middle - 0.5));
-    const bool begins = !there || !l.joined(copy, row, now);
-    // Whether the next is joined to it says whether it ends its line.
-    const bool ends = !there || row + 1u >= d->rows || !l.joined(copy, row + 1u, now) || !l.ever(copy, row + 1u, now);
-    o.first = begins ? i + 1u : 0u, o.last = ends ? i : LINE_NONE;
+    // Whether its neighbours are there they say themselves (linesScan): each is seen at moments of its own.
+    o.first = !there || !l.joined(row) ? i + 1u : 0u, o.last = !there || !l.joined(row + 1u) ? i : LINE_NONE;
     o.arc = {0u, 0u};
     linePoints(h)[i] = o;
 }
@@ -243,7 +234,9 @@ void linesScan(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         if (level == 0u) {
             const LinePoint p = linePoints(h)[i];
             s.first = p.first, s.last = p.last;
-            if (p.first == 0u) {
+            if (p.last == LINE_NONE && linePoints(h)[i + 1u].width < 0.0) s.last = i;
+            if (p.first == 0u && linePoints(h)[i - 1u].width < 0.0) s.first = i + 1u;
+            if (s.first == 0u) {
                 const LinePoint before = linePoints(h)[i - 1u];
                 const float near = lineCamera(h, i / h->points).near;
                 s.arc = {in256ths(pieceLength(h, v3(before.p0), v3(p.p0), near)), in256ths(pieceLength(h, v3(before.p1), v3(p.p1), near))};
