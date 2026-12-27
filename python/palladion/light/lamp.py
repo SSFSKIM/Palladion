@@ -120,6 +120,9 @@ _NOT_OF = {
 for _kind, _others in (("near", ("picture", "sky")), ("far", ("picture", "sky")), ("panel", ("picture", "sky")), ("picture", ("sky",)), ("sky", ("picture",))):
     for _other in _others:
         _NOT_OF[_kind][_other] = f"a lamp is what it was made as: {({'picture': 'one that is a picture is ' + _PICTURE, 'sky': 'a sky is ' + _SKY})[_other]}"
+    if _kind != "picture":
+        _NOT_OF[_kind]["gap"] = "gap= is of what is drawn and shines, how far it stands before its wall: `P.Lamp(picture=sign, away=ground.wall(-1.1), gap=.15)`"
+_GAP = "how far a picture that shines stands before its wall"
 ONE_PLACE = ("where a picture that shines stands is said once: how far before the drawing by front=, in what by away=ground.wall(...), or on what "
              "by `lamp.stand_on(ground)`, as by `screen.stand_on(ground)`")
 DRAWN_ALONE = f"a lamp is a picture of what is drawn, {_PICTURE}, and not of a solid. What gives light to solids is {PANEL}"
@@ -166,8 +169,9 @@ class Lamp(Dot):
     `P.Lamp(picture=screen)` is what is drawn there: a television, a neon sign, a fire, a lit window shines on the drawings it is given to by
     its colours, its size and its place, as they are at each moment, and many times brighter than it is drawn, as what glows is: with
     `strength=1` as a screen in a dark room. It stands `front` before the picture, 0 unless you say, on the ground it is said to `stand_on`,
-    or in a surface, `away=ground.wall(-1.1)`. It is the drawing itself and no copy: move and fade that, and add it to the scene; what is
-    never on the scene shines unseen.
+    or at a wall, `away=ground.wall(-1.1)`. There it hangs a little before the wall and lights that round itself, a thin neon tube close to it and a
+    television at most .1 of a unit; `gap` says how far, and `gap=0` is in the wall, which stays dark. It is the drawing itself and no copy: move and fade
+    that, and add it to the scene; what is never on the scene shines unseen.
 
     `P.Lamp(sky=("#c9d6e6", "#8f9aa6"))` is light from all round, from above and from the horizon, as far as nothing stands in its way; one colour
     for both, or by ways, `sky=[(P.UP, "#5a78b8"), (P.LEFT, "#ff9a5a")]`, mixed between.
@@ -188,7 +192,7 @@ class Lamp(Dot):
     before. What draws it with a place of its own, a `P.Layer` or a figure, turns and sizes that further."""
 
     def __init__(self, at=None, *, direction=None, picture=None, sky=None, size=None, aim=None, color=None, strength=None, power=None, illuminance=None,
-                 front=None, reach=None, through=None, behind=None, away=None, soft=None, angular_size=None, casts_shadows=None,
+                 front=None, reach=None, through=None, behind=None, away=None, gap=None, soft=None, angular_size=None, casts_shadows=None,
                  specular=None, diffuse=None, only=None, exclude=None, key: str | None = None, **later):
         for word in later:
             if word in ("radius", "angle"):
@@ -197,7 +201,7 @@ class Lamp(Dot):
             raise TypeError(f"Lamp.__init__() got an unexpected keyword argument {word!r}")
         said = {name: v for name, v in (("direction", direction), ("picture", picture), ("sky", sky), ("size", size), ("aim", aim), ("strength", strength), ("power", power),
                                         ("illuminance", illuminance), ("front", front), ("reach", reach), ("through", through),
-                                        ("behind", behind), ("away", away), ("soft", soft), ("angular_size", angular_size),
+                                        ("behind", behind), ("away", away), ("gap", gap), ("soft", soft), ("angular_size", angular_size),
                                         ("casts_shadows", casts_shadows), ("specular", specular),
                                         ("diffuse", diffuse), ("only", only), ("exclude", exclude)) if v is not None}
         if at is None and size is not None and direction is None and picture is None and sky is None:
@@ -246,6 +250,9 @@ class Lamp(Dot):
                 self._front = Front(0.0)
                 self._hang(0.0 if front is None else front)
                 values.append(self._front)
+                if gap is not None:
+                    self._gap = ValueTracker(_number(_GAP, gap))
+                    values.append(self._gap)
                 self.node.shows = shows
             else:
                 self._sky_ways, self._sky_colors, self._sky_form = _sky_of(sky)
@@ -312,6 +319,7 @@ class Lamp(Dot):
     illuminance = _word("illuminance", "In lux what it gives a surface that faces it, a panel at what it is aimed at: a tracker, where it was "
                                        "said so; else None.")
     front = _word("front", "How far a lamp for drawings is before the picture, a tracker.")
+    gap = _word("gap", "How far before the wall at which it stands a picture shines, a tracker; None where nobody said it: by how wide its lines are.")
     reach = _word("reach", "How far from a lamp for drawings its light is half as strong, a tracker; 0: as strong everywhere.")
     direction = _word("direction", "Where the light of a lamp far away comes from, its own turn included: a point, and as a tracker is, "
                                    "`sun.direction.animate.set_value((.3, .5, .7))`, on the shortest way round.")
@@ -352,7 +360,7 @@ class Lamp(Dot):
             raise AttributeError("a lamp that is at a place has no direction: it shines to all sides, `lamp.animate.shift(...)` moves it"
                                  if self._kind == "near" else _NOT_OF[self._kind]["direction"])
         values = () if name == "aim" and not self.__dict__.get("_aimed") else self._values_of(name)
-        if name in ("strength", *_UNITS, *_SHARES, "front", "reach", "soft"):
+        if name in ("strength", *_UNITS, *_SHARES, "front", "gap", "reach", "soft"):
             return values[0] if values else None
         now = [t.value for t in values]
         if name == "sky":
@@ -395,7 +403,7 @@ class Lamp(Dot):
             values = tuple(t for some in (held.get("_sky_ways", ()), held.get("_sky_colors", ())) for them in some for t in them)
             return tuple(self._vs.view(vars(t).get("_real", t)) for t in values) if is_view(self) else values
         values = ((held["_much"],) if name == held["_unit"] else
-                  (held["_" + name],) if held.get("_" + name) is not None and name in ("strength", *_SHARES, "front", "reach", "soft") else
+                  (held["_" + name],) if held.get("_" + name) is not None and name in ("strength", *_SHARES, "front", "gap", "reach", "soft") else
                   held.get({"direction": "_toward", "size": "_sides", "aim": "_aim"}.get(name), ()))
         return tuple(self._vs.view(vars(t).get("_real", t)) for t in values) if is_view(self) else values
 
@@ -430,12 +438,13 @@ class Lamp(Dot):
             _guard_edit(self)
             self._aimed = False
             return
-        if name == "soft" and self._soft is None:
+        if name in ("soft", "gap") and self.__dict__.get("_" + name) is None:
             if whole:
-                raise FilmHolds("how soft the edges of this lamp's shadows are nobody has said, and the film holds that: say soft= where it is made")
+                raise FilmHolds("how soft the edges of this lamp's shadows are nobody has said, and the film holds that: say soft= where it is made" if name == "soft" else
+                                "how far this picture stands before its wall nobody has said, and the film holds that: say gap= where the lamp is made")
             _guard_edit(self)
-            self._soft = ValueTracker(self._taken(name, value)[0])
-            self.node.add(self._soft.node)
+            setattr(self, "_" + name, tracker := ValueTracker(self._taken(name, value)[0]))
+            self.node.add(tracker.node)
             return
         if name == "front" and isinstance(value, Under):
             if whole:
@@ -487,6 +496,8 @@ class Lamp(Dot):
             return (0.0,)
         if name == "front":
             return (_number("how far a lamp is before the picture", value, None),)
+        if name == "gap":
+            return (_number(_GAP, value),)
         return (_number(f"a lamp's {name}", value),)
 
     def _hang(self, front) -> None:
@@ -664,6 +675,8 @@ class Shows:
     handle: Mobject
     members: tuple
     away: Surface | None = None
+    #: How wide its lines are, and where its middle is, as it was drawn when it first was given to something to light (`given.drawn_so`).
+    drawn: tuple | None = None
 
     def under(self, memo: dict) -> Shows:
         """It on a copy that `memo` made: of what was copied with it, also where the group that it was given wasn't, `picture=P.VGroup(red, blue)`."""
@@ -672,7 +685,7 @@ class Shows:
         def again(m):
             return memo.get(id(m), m) if id(m) in memo or not copied(m) else Group(*map(again, m._submobjects))
 
-        return Shows(again(self.handle), tuple(memo.get(id(m), m) for m in self.members if id(m) in memo or not copied(m)), self.away)
+        return Shows(again(self.handle), tuple(memo.get(id(m), m) for m in self.members if id(m) in memo or not copied(m)), self.away, self.drawn)
 
     def middle(self) -> tuple:
         from palladion.rig.reads import as_it_begins

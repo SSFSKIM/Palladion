@@ -18,9 +18,9 @@ from collections import Counter
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Group, WideGiver, WideLight, WideStopper
+from palladion.core import Group, Path, WideGiver, WideLight, WideStopper
 from palladion.core.scene import SceneInvalid
-from palladion.ground import Eye, Space
+from palladion.ground import Eye, Plane, Space
 from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import add, linear_of, mul, standing
 from palladion.mobject.style import is_solid
@@ -29,6 +29,7 @@ from palladion.paint import node as _paint
 from palladion.rig.reads import as_it_begins
 
 from . import _box, _empty, _goes_with, _paint_of, _seen, _size_of
+from . import form as F
 from .ground import STILL, Floor, OnSurface, Sheet, _now, _sheet, _shows, applied, maps_of
 from .lamp import DRAWN_ALONE, ONE_PLACE, Lamp, _linear
 
@@ -40,6 +41,9 @@ FACTOR = 4.0
 SHINES = 16.0
 #: How much of the light the parts of a room send back that aren't drawn, where one of its walls is.
 CLOSED = .5
+#: How far before its wall what shines hangs by itself, of how wide its lines are, and at most: so a neon tube keeps its shape in a halo about as wide as it
+#: is, and a television has a rim of light round it.
+OFF, GAP = .2, .1
 #: Into how many ways a horizon of one colour is cut.
 ROUND = 8
 
@@ -99,6 +103,40 @@ def _ever(nodes, after: dict, named=()) -> list:
                 had.add(id(x))
                 out.append(x)
     return out
+
+
+def drawn_so(picture) -> tuple | None:
+    """How wide the lines of a drawing are, twice its area by how long its outlines are, with where its middle is; None of one that has no outlines of its own."""
+    area, around, places = 0.0, 0.0, []
+    for m in picture.get_family():
+        node = m.node
+        if not isinstance(node, Path) or isinstance(node.points, tuple):
+            continue
+        try:
+            m = _paint._scene_from_local(node)
+        except (NotImplementedError, ValueError):  # it follows a value
+            m = _paint._scene_from_local(node, placed=False)
+        m = np.reshape(m, (3, 2))
+        lines = [np.vstack([p, p[:1]]) @ m[:2] + m[2] for p in F.flattened(node.verbs, node.points)]
+        if not lines:
+            continue
+        places += lines
+        filled = not _never(node, "fill_opacity")
+        if not filled and (width := node.base("stroke_width")) and not is_expr(width):  # its line alone
+            long = sum(float(np.hypot(*np.diff(p[:-1], axis=0).T).sum()) for p in lines)
+            area, around = area + long * float(width), around + 2 * long
+        else:
+            area += abs(sum(float(p[:-1, 0] @ p[1:, 1] - p[1:, 0] @ p[:-1, 1]) for p in lines)) / 2
+            around += sum(float(np.hypot(*np.diff(p, axis=0).T).sum()) for p in lines)
+    if not area:
+        return None
+    p = np.vstack(places)
+    return 2 * area / around, tuple(map(float, (p.min(0) + p.max(0)) / 2))
+
+
+def _never(node, name: str) -> bool:
+    v = node.base(name)
+    return not is_expr(v) and float(v) == 0 and not node.clips(name)
 
 
 def _pictured(lamp: Lamp, after: dict, there: set) -> tuple:
@@ -374,7 +412,33 @@ def _space_of(lamp: Lamp, sheets: dict) -> Space | None:
     return None if lamp.over is None else lamp.over.ground.space()
 
 
-def _stands(lamp: Lamp, sheets: dict, room: Room) -> tuple:
+def _stands(lamp: Lamp, sheets: dict, room: Room, eye) -> tuple:
+    """The plane that a picture shines in, as a row, as a room sees it: the one it stands in, or, where that is a wall's, one a little before that. It is drawn
+    where it was, by the `eye` that sees it."""
+    *n, r = row = _stands_at(lamp, sheets, room)
+
+    def gap_to(wall: Plane):
+        if lamp.gap is not None:
+            return _value(lamp._gap)
+        wide, middle = lamp.node.shows.drawn or (math.inf, (eye.x, eye.y))
+        return min(GAP, OFF * wide * (1 - eye.k * wall.drawn(eye, *middle)[2]))  # farther off, more is drawn as wide
+
+    if (away := lamp.node.shows.away) is not None:
+        return (*n, fold(add(r, mul(-1.0, gap_to(away.plane)))))
+    if any(map(is_expr, n)):
+        return row  # it turns, and lies along no wall
+    for wall in {_plane_key(f): f.surface.plane for f in room.floors if not f.surface.is_level}.values():
+        if wall.n @ n < 1 - 1e-6:
+            continue
+        gap, before = gap_to(wall), add(wall.r, mul(-1.0, r))
+        if any(map(is_expr, (gap, before))):
+            r = fold(X.where(abs(before) < gap, add(wall.r, mul(-1.0, gap)), r))
+        elif abs(before) < gap:
+            r = wall.r - gap
+    return *n, r
+
+
+def _stands_at(lamp: Lamp, sheets: dict, room: Room) -> tuple:
     """The plane that a picture stands in, as a row, as a room sees it."""
     if (away := lamp.node.shows.away) is not None:
         return away.plane.row
@@ -470,7 +534,8 @@ def _light(room: Room, lamps: tuple, pictures: dict, shown: dict, after: dict, t
         if lamp._kind == "sky":
             gives.append(_sky(lamp, room, numbers))
             continue
-        sheet = room.sheet(_stands(lamp, shown, room), (_space_of(lamp, shown) or room.space).eye.rows)
+        eye = (_space_of(lamp, shown) or room.space).eye
+        sheet = room.sheet(_stands(lamp, shown, room, eye), eye.rows)
         gives.append(WideGiver("picture", (numbers.put(mul(SHINES, _much(lamp))),), pictures[id(lamp)], sheet))
     light = room.lights[key] = WideLight(numbers, gives, _stoppers(room, after, there), factor=factor, closed=room.closed)
     room.group.add(light)

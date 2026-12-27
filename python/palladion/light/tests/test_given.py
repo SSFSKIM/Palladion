@@ -11,7 +11,7 @@ from palladion import light as module
 from palladion.core import nodes as N
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr
-from palladion.light.given import CLOSED, FACTOR, ROUND
+from palladion.light.given import CLOSED, FACTOR, GAP, OFF, ROUND
 from palladion.light.tests.test_ground import FLOOR, WALL, marks, pane, scene_of, value
 
 RUG = "#a03a34"
@@ -163,7 +163,66 @@ def test_a_picture_shines_from_where_it_is_said_to_stand(given) -> None:
         by, = light.gives
         assert by.kind == "picture" and by.nodes == (lamp.picture.node,) and by.at == (1,) and number(light, 1) == 16 * lamp.strength.base and light.closed == 0
         plane = marks(by.stands)[0]
-        assert plane == pytest.approx((0, 0, 1, -z)) and not light.stoppers
+        assert plane == pytest.approx((0, 0, 1, -z - (GAP if lamp.away else 0))) and not light.stoppers
+
+
+def before_the_wall(given, picture, ground, wall=None, moving=None, **said) -> list:
+    """How far before a lit wall a picture shines, at each of some values."""
+    lamp, wall = P.Lamp(picture=picture, **said), wall or ground.wall(-1.1)
+    shape = pane(14, 5.1, color=WALL).move_to((0, 1.45, 0)).set_light(lamp, form=wall)
+    scene = P.Scene()
+    scene.add(shape, picture)
+    light, = given(scene, shape)
+    by, = of_kind(light, "picture")
+    n, r = wall.plane.n, wall.plane.r
+    rows = [marks(by.stands, {moving.node: v} if moving else {}) for v in ((0, .5) if moving else (0,))]
+    assert all(np.allclose(row[0][:3], n) for row in rows)
+    return [r - row[0][3] for row in rows]
+
+
+def test_what_shines_hangs_a_little_before_its_wall(given) -> None:
+    ground = P.Ground(-2.6, horizon=.9)
+    at = ground.wall(-1.1)
+    far = 1 + -ground.drawn(0, -1.1)[2] / 10  # how much larger what is drawn there is than it is drawn
+    ring = lambda width: P.Circle(.8, stroke_width=width).move_to((2, 1.8, 0))  # noqa: E731
+    assert before_the_wall(given, ring(2), ground, away=at) == pytest.approx([OFF * .02 * far], rel=.01)
+    assert before_the_wall(given, pane(3, .03), ground, away=at) == pytest.approx([OFF * .03 / 1.01 * far], rel=1e-3)
+    assert before_the_wall(given, pane(2.8, 1.8), ground, away=at) == pytest.approx([GAP])
+    assert before_the_wall(given, pane(2, 1), ground, away=at, gap=.25) == pytest.approx([.25])
+    assert before_the_wall(given, pane(2, 1), ground, away=at, gap=0) == pytest.approx([0])
+    much = P.ValueTracker(0)
+    assert before_the_wall(given, pane(2, 1), ground, away=at, gap=much.value, moving=much) == pytest.approx([0, .5])
+    side = ground.wall((3, -1.1), 60 * P.DEGREES)
+    assert before_the_wall(given, pane(3, 2), ground, wall=side, away=side) == pytest.approx([GAP])
+
+
+def test_it_hangs_so_however_it_came_to_the_wall_and_else_stands_where_it_does(given) -> None:
+    ground, foot = P.Ground(-2.6, horizon=.9), P.Dot((0, -1.1, 0))
+    z = ground.drawn(0, -1.1)[2]
+    assert before_the_wall(given, pane(2, 1), ground, front=z) == pytest.approx([GAP])
+    assert before_the_wall(given, pane(2, 1), ground, front=ground.under(foot)) == pytest.approx([GAP])
+    assert before_the_wall(given, pane(2, 1), ground, front=z, gap=0) == pytest.approx([0])
+    assert before_the_wall(given, pane(2, 1), ground, front=z + 1) == pytest.approx([1])
+    assert before_the_wall(given, pane(2, 1), ground, front=z - 1) == pytest.approx([-1])  # behind it
+    assert before_the_wall(given, pane(2, 1), ground, front=z + 1, gap=.3) == pytest.approx([1])
+    comes = P.ValueTracker(0)
+    assert before_the_wall(given, pane(2, 1), ground, front=z + .5 - comes.value, moving=comes) == pytest.approx([.5, GAP])
+    lamp_shade = pane(1, 1).move_to((0, -.6, 0))
+    lamp_shade.stand_on(ground)
+    assert before_the_wall(given, lamp_shade, ground) == pytest.approx([GAP])
+
+
+def test_a_copied_and_a_scaled_room_has_its_sign_as_far_before_its_wall(given) -> None:
+    ground, sign = P.Ground(-2.6, horizon=.9), P.Circle(.8, stroke_width=2).move_to((2, 1.8, 0))
+    neon = P.Lamp(picture=sign, away=ground.wall(-1.1))
+    wall, floor, rug, _ = a_room(neon, ground=ground)
+    room = P.VGroup(wall, floor, rug, sign, neon)
+    other = room.copy().scale(.5).shift(8 * P.RIGHT)
+    scene = P.Scene()
+    scene.add(room, other)
+    scene.play(room.animate.scale(.7))
+    a, b = given(scene, wall, other[0])
+    assert marks(of_kind(a, "picture")[0].stands)[0] == pytest.approx(marks(of_kind(b, "picture")[0].stands)[0], rel=1e-9)
 
 
 def test_a_lamp_that_hangs_over_a_place_follows_it(given) -> None:
@@ -372,7 +431,7 @@ def test_a_palette_and_a_share_take_it_as_they_take_a_lamp(given) -> None:
     (dict(picture=1), "a picture of something drawn"), (dict(picture="screen", size=(2, 1)), "not built yet"), (dict(picture="screen", color=P.RED), "the picture's colours"),
     (dict(picture="screen", reach=2), "how large it is drawn"), (dict(picture="screen", away=2), "front= says"), (dict(picture="screen", through="pane"), "casts="),
     (dict(picture="screen", direction=(0, 1, 0)), "one of the four"), (dict(sky="#fff", front=1), "stands nowhere"), (dict(sky="#fff", soft=.1), "no border"),
-    (dict(sky="#fff", power=3), "strength="), (dict(sky=("#fff", "#eee", "#ddd")), "a pair"), (dict(sky=[(P.ORIGIN, "#fff")]), "not \\(0, 0, 0\\)")])
+    (dict(sky="#fff", power=3), "strength="), (dict(sky="#fff", gap=.1), "before its wall"), (dict(at=(0, 0), gap=.1), "before its wall"), (dict(picture="screen", gap=-1), "gap|before its wall"), (dict(sky=("#fff", "#eee", "#ddd")), "a pair"), (dict(sky=[(P.ORIGIN, "#fff")]), "not \\(0, 0, 0\\)")])
 def test_words_that_are_not_of_it_are_refused(words, why) -> None:
     words = {k: pane() if v in ("screen", "pane") and isinstance(v, str) else v for k, v in words.items()}
     with pytest.raises((TypeError, ValueError), match=why):
@@ -416,6 +475,8 @@ def test_what_it_was_made_as_it_stays() -> None:
         day.stand_on(P.Ground(-2, horizon=1))
     with pytest.raises(ValueError, match="lights solids"):
         day.mirror_in(pane())
+    tv.gap = .2
+    assert tv.gap is not None and day.gap is None and sun.gap is None
     assert day.picture is None and tv.sky is None and sun.sky is None and tv.reach is None
 
 

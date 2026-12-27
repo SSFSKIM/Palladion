@@ -857,6 +857,11 @@ def light_bodies(bodies: list[Body], said: dict, light: Light, grain: float, bru
     _ANY = True
     figure, others = object(), tuple((on.body.nodes[on.k], on) for on in others)
     lamps, wide = (tuple(lamp for lamp in light.lamps if lamp.wide is of) for of in (False, True))
+    for lamp in wide:
+        if lamp.picture is not None and lamp.node.shows.drawn is None:
+            from .given import drawn_so
+
+            lamp.node.shows.drawn = drawn_so(lamp.picture)
     for body in bodies:
         sunk = _sunk(body, [said[id(p.node)][0] for p in body.placed])
         for k, (node, place, *_) in enumerate(body.placed):
