@@ -4,11 +4,14 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
+from palladion.core import Group
+from palladion.mobject.owner import Owner
 from palladion.three_d import roundness, shapes
 
 
-def _sides(scene, *things) -> list:
-    """How many triangles each of `things` is handed over as."""
+def _sides(scene, *things, **at) -> list:
+    """How many triangles each of `things` is handed over as, of the film or of the frame `at` a time alone."""
     got, refine = [], roundness.refine
 
     def look(compiler):
@@ -17,7 +20,7 @@ def _sides(scene, *things) -> list:
 
     roundness.refine = look
     try:
-        scene.to_wire()
+        scene.to_wire(**at)
     finally:
         roundness.refine = refine
     return got
@@ -92,3 +95,67 @@ def test_an_object_that_a_script_moves_by_a_value():
     s.add(ball)
     s.play(t.animate.set_value(3))
     assert _sides(s, ball)[0] > len(shapes.sphere(32)[1])
+
+
+def _seen(*things) -> P.Scene:
+    s = P.Scene(camera=P.Camera(distance=5))
+    s.add(*things)
+    return s
+
+
+def test_what_grows_is_cut_for_the_largest_that_it_is():
+    want, = _sides(_seen(big := P.Sphere(radius=1)), big)
+    least = len(shapes.sphere(32)[1])
+    assert want > 4 * least
+    seed, held, back = (P.Sphere(radius=.01) for _ in range(3))
+    s = _seen(seed, group := Owner(Group(), held), back)
+    s.play(seed.animate.scale(100), group.animate.scale(100), back.animate(rate_func=P.there_and_back).scale(100))
+    film = _sides(s, seed, held, back)
+    assert min(film) >= .9 * want
+    assert _sides(s, seed, held, back, at=0) == film
+    k = P.ValueTracker(1)
+    follows = P.Sphere(radius=.01).scale(k.value)
+    s = _seen(follows)
+    s.play(k.animate.set_value(100))
+    assert _sides(s, follows)[0] >= .9 * want
+
+
+@pytest.mark.parametrize("size", [100, lambda r: 100 * r.number, lambda r: 10 * X.time() * r.s, lambda r: P.stops({0: 1, 10: 100})])
+def test_copies_are_cut_for_the_largest_of_them(size):
+    want, = _sides(_seen(big := P.Sphere(radius=1)), big)
+    seed = P.Sphere(radius=.01)
+    s = _seen(P.Copies(seed, P.Rows(place=np.eye(3)[:2], s=[1, 10], size=size)))
+    s.wait(10)
+    film, = _sides(s, seed)
+    assert film >= .9 * want and _sides(s, seed, at=0) == [film]
+
+
+def test_copies_on_what_grows_grow_with_it():
+    want, = _sides(_seen(big := P.Sphere(radius=1)), big)
+    stud, ball = P.Sphere(radius=.01), P.Sphere()
+    s = _seen(ball, P.Copies(stud, P.Rows.on(ball, 5)))
+    assert _sides(s, stud)[0] == len(stud.node.mesh[1]) // 3
+    s.play(ball.animate.scale(100))
+    assert _sides(s, stud)[0] >= .9 * want
+
+
+def test_a_curve_keeps_the_points_that_it_was_made_with():
+    points = np.array([(0, 0, 0), (.05, .02, 0), (.1, 0, .03)])
+    ways = P.Curve3D((tuple(p) for p in points.copy()), thickness=.01), P.Curve3D(points, thickness=.01), P.Curve3D(points.copy(), thickness=.01)
+    points += 1
+    s = P.Scene(camera=P.Camera(distance=.3))
+    s.add(*ways)
+    got, refine = [], roundness.refine
+
+    def look(compiler):
+        refine(compiler)
+        got[:] = [w.node.mesh[0] for w in ways]
+
+    roundness.refine = look
+    try:
+        s.to_wire()
+    finally:
+        roundness.refine = refine
+    assert len(got[2]) > len(ways[2].node.mesh[0])
+    np.testing.assert_array_equal(got[0], got[2])
+    np.testing.assert_array_equal(got[1], got[2])

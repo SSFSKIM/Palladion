@@ -54,7 +54,8 @@ A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1)
 | bent (`bent_by`) | the copies take the bends of the thing, as copies in a bent group do |
 
 - **A group's parts** move each by itself: the matrix is chosen by the row's part. Up to 64 parts; more are refused until parts that stand still to one another are taken together as the scene is compiled.
-- **In `P.Copies`** the place is wanted in the copies' own space. The rows say where in the scene, so the copies' node stands in a group, and its place column is the row's place taken back through that group's world matrix. So it holds in any nesting, and a move of the copies alone does nothing.
+- **In `P.Copies`** the place is wanted in the copies' own space, and the rows say where in the scene. So as the scene is compiled the copies' node takes, in place of what the script did to it, the inverse of the world matrix of what holds it (a turn, a lean and a size, which any such matrix has), and its own space is the scene. So it holds in any nesting, mirrored or stretched unevenly too, and a move of the copies alone does nothing. A copy of the copies made together with the thing lies on the copy of the thing.
+- **On a round thing** (a cylinder, a sphere, a bevel) a row lies on the round surface itself and not on the triangle it was chosen by, since the mesh is made again with more of them as the scene is compiled: half way from the triangle to the planes at its corners, by the shares, which is exact for what is curved evenly and for 24 sides a ten-thousandth of the radius off.
 
 ## Where it caps, and later
 
