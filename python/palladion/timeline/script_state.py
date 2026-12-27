@@ -1294,7 +1294,7 @@ class ScriptState:
         if this is None or order is None:
             return []
         begins = self._seconds(this, order)[0]
-        return [(leaf.item, begins - at) for leaf in acting if leaf is not this and not self._ended(leaf, this, order) and (at := self._seconds(leaf, order)[0]) < begins]
+        return [(leaf.item, begins - at) for leaf in acting if leaf is not this and (at := self._seconds(leaf, order)[0]) < begins and not self._ended(leaf, this, order)]
 
     @contextlib.contextmanager
     def meanwhile(self, seconds: float, nodes: set):
