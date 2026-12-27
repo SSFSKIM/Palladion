@@ -1141,12 +1141,12 @@ struct CardsTo {
     uint4 rank;  // ~0: none
     float4 of[4];
     __init() { rank = uint4(~0u); [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = float4(0, 0, 0, 1); }
-    [mutating] void keep(uint r, float4 light) {
+    [mutating] void keep(uint r, float4 light = float4(0, 0, 0, 1)) {
         if (any(rank == r)) return;
         const bool4 free = rank == ~0u;
         const bool4 take = bool4(free.x, free.y && !free.x, free.z && !free.y, free.w && !free.z);
         rank = select(take, uint4(r), rank);
-        [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = take[i] ? light : of[i];
+        if (kMayLean) [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = take[i] ? light : of[i];
     }
     float4 upTo(uint r) {
         const uint4 key = select(rank <= r, rank + 1u, uint4(0u));
@@ -1154,13 +1154,45 @@ struct CardsTo {
         const float4 found = nearest == key.x ? of[0] : nearest == key.y ? of[1] : nearest == key.z ? of[2] : of[3];
         return nearest == 0u ? float4(0, 0, 0, 1) : found;
     }
-    // Find the next card behind the glass and each solid sample at the same time as accumulating the light
-    // before it. Where a card can lean only one that shows here counts. Read its filtered picture just once.
+    // With parallel cards the bin alone tells us each stop. Keep the walk over a deep stack to four
+    // comparisons at once and read no further once the last stop is reached or no light gets through.
+    [mutating] void upright(CardPlaces places, uint2 xy, CardWord word, float near, out uint glass, out uint4 solid) {
+        Cards* cards = places.cards;
+        const uint2 pixel = xy - g.p->margin;
+        glass = near > 0.0 ? places.next(cardRankOf(cards, 0u, near)) : kRankMask;
+        if (near > 0.0) keep(glass);
+        for (uint j = 0; j < 4u; ++j) {
+            const float z = loadMS(cardsRef()->depth, int2(xy), int(j));
+            solid[j] = z > 0.0 ? places.next(cardRank(cards, 0u, z)) : word.until();
+            keep(solid[j]);
+        }
+        float4 sum = float4(0, 0, 0, 1);
+        bool4 open = rank != ~0u;
+        CardBits bits = CardBits(cards, pixel);
+        while (any(open) && word.word != 0u && sum.w > 1.0 / 1024.0 && bits.more()) {
+            const uint k = bits.next();
+            if (k >= word.until()) break;
+            const bool4 here = open & (rank <= k);
+            [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = here[i] ? sum : of[i];
+            open = open & !here;
+            if (!any(open)) break;
+            CardReader card = CardReader(cards, k);
+            const float4 v = card.time(cards, pixel, 0.5, word.still());
+            sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
+        }
+        [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = open[i] ? sum : of[i];
+    }
+    // Where a card can lean only one that shows here counts. Find the next such card behind the glass
+    // and each sample while accumulating the light before it: read its filtered picture just once.
     [mutating] void walk(uint2 xy, uint tile, float near, out uint glass, out uint4 solid) {
         Cards* cards = cardsOf();
         const CardWord word = CardWord(cards->tiles[tile]);
         const uint2 pixel = xy - g.p->margin;
         const CardPlaces places = CardPlaces(cards, pixel, word);
+        if (!kMayLean) {
+            upright(places, xy, word, near, glass, solid);
+            return;
+        }
         uint2 key[5];
         uint stop[5];
         float4 before[5];
@@ -1178,21 +1210,16 @@ struct CardsTo {
         CardBits bits = CardBits(cards, pixel);
         while (open != 0u && word.word != 0u && bits.more()) {
             const bool clear = sum.w > 1.0 / 1024.0;
-            if (!kMayLean && !clear) break;
             const uint k = bits.next();
             if (k >= word.until()) break;
             uint here = 0u;
             [ForceUnroll] for (uint j = 0; j < 5u; ++j)
                 if ((open & (1u << j)) != 0u && places.under(k, key[j])) here |= 1u << j;
-            // Only a leaning stack needs the picture to tell where to stop. Else the last stop needs no read
-            // and, once no more light gets through, the remaining stops come straight from the bin.
+            // Past the cutoff the picture matters only where a stop still needs its coverage.
             if (!clear && here == 0u) continue;
-            float4 v = float4(0);
-            if (kMayLean || here != open) {
-                CardReader card = CardReader(cards, k);
-                v = card.time(cards, pixel, 0.5, word.still());
-            }
-            if (kMayLean && all(v == 0.0)) continue;
+            CardReader card = CardReader(cards, k);
+            const float4 v = card.time(cards, pixel, 0.5, word.still());
+            if (all(v == 0.0)) continue;
             [ForceUnroll] for (uint j = 0; j < 5u; ++j) {
                 if ((here & (1u << j)) == 0u) continue;
                 stop[j] = k;
@@ -1204,7 +1231,6 @@ struct CardsTo {
         // Keep the first four distinct ranks in sample order, glass first, not the order in which the cards were seen.
         for (uint j = near > 0.0 ? 0u : 1u; j < 5u; ++j) {
             const bool left = (open & (1u << j)) != 0u;
-            if (left && !kMayLean) stop[j] = places.next(key[j].x);
             keep(stop[j], left ? sum : before[j]);
         }
         glass = near > 0.0 ? stop[0] : kRankMask;
