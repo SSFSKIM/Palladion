@@ -76,6 +76,11 @@ struct Given {
     double low = 0, high = 0;
   };
   std::vector<Held> held;
+  /// What it runs once for is a call that gives rows, each number of which it writes for itself: what it takes is told of a call and not of a
+  /// pixel, and a run keeps all that it writes (Outcome::writes).
+  bool call = false;
+  /// Of such a one, the output that need not be set (says()): the second coordinate of its writes; -1: none.
+  std::int32_t maybe = -1;
   static constexpr double kMostExtent = 32768;  // of a texture or a picture on any device, in texels
 
   bool is_engines(const std::string& file) const {
@@ -92,6 +97,10 @@ std::vector<Fault> scan(const Module& module, const Given& given);
 /// Which leaves of its pushed block a module reads, by any way it may take; of one that scan() found nothing in.
 std::vector<bool> pushed_leaves_read(const Module& module, const Given& given);
 
+/// Whether an output that a call writes at the second coordinate `at` is ever anything but 0 or a value never set, for all that the code
+/// says: an author who begins a row with `{}` says nothing of it.
+bool says(const Module& module, std::uint32_t at);
+
 /// What one pixel or texel can take at most, each loop going round as often as its text allows. Every loop has to be counted
 /// by a step in one direction towards a limit with a greatest value, whatever the shader is given and reads: such a shader
 /// ends. Of a module that scan() found nothing in.
@@ -101,6 +110,9 @@ struct Work {
   /// and a second on an M2 Pro, which draws no wider a frame than 3840 with it; the second is minutes.
   static constexpr double kMostRounds = 1 << 20, kAdvised = 1.3e6, kMost = 1e9;
   static constexpr double kReadAsOperations = 50;
+  /// The same of a call that gives rows, which is one thread: what it does it does one after another, at about 1e9 a second, whatever else
+  /// the card does beside it.
+  static constexpr double kAdvisedCall = 1e7, kMostCall = 1e8, kWriteAsOperations = 24;
 
   std::uint64_t operations = 0;  // on one number, in additions
   std::uint64_t reads = 0;       // of a texel, or of the few a sampler joins
@@ -130,6 +142,14 @@ struct RunResource {
 };
 
 struct Outcome {
+  /// One of a call that gives rows.
+  struct Write {
+    std::array<std::uint32_t, 2> at{};
+    std::array<std::uint32_t, 4> bits{};
+    std::array<std::optional<Fault>, 4> odd;  // as below
+    std::uint32_t instruction = 0;            // Runner::place
+  };
+  std::vector<Write> writes;  // in order, where Given::call
   bool stored = false;
   std::array<std::uint32_t, 2> at{};      // the texel written
   std::array<std::uint32_t, 4> bits{};
@@ -151,6 +171,8 @@ class Runner {
   /// The same out of an allowance that it shares with what it reads: each step takes one off `left` as it is run, and the one that
   /// takes the last doesn't.
   Outcome within(std::uint64_t& left, std::span<const std::uint32_t> push, std::array<std::uint32_t, 3> thread, std::span<const RunResource> resources);
+  /// The author's line that an instruction stands in or follows.
+  Place place(std::uint32_t instruction) const { return fault_at(instruction, {}).at; }
 
  private:
   struct Leaf {
@@ -170,6 +192,8 @@ class Runner {
 
   const Module& m_;
   std::vector<bool> engines_;  // by the id of a file's name
+  const bool call_;            // Given's
+  const std::int32_t maybe_;
   std::vector<std::uint32_t> reg_;        // by id, where its leaves lie
   std::vector<std::uint32_t> memory_of_;  // by a variable's id, likewise in memory
   std::vector<std::uint32_t> function_;   // by id, a function's first instruction

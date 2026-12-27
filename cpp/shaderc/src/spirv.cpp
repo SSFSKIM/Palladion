@@ -190,6 +190,15 @@ struct Scalar {
   bool never() const { return may == kNever; }
 };
 
+/// The second coordinate of a write where the code has it as a constant.
+std::optional<std::uint32_t> written_at(const Module& m, std::uint32_t id) {
+  if (const auto& c = m.constants[id]; c.size() == 2) return c[1];
+  if (m.where[id] < 0) return std::nullopt;
+  const Instruction& i = m.instructions[std::size_t(m.where[id])];
+  if (i.op != spv::OpCompositeConstruct || i.count != 2 || m.constants[m.operands(i)[1]].empty()) return std::nullopt;
+  return m.constants[m.operands(i)[1]][0];
+}
+
 class Scan {
  public:
   Scan(const Module& m, const Given& g) : m_(m), g_(g), values_(m.where.size()), memory_(m.where.size()), pointers_(m.where.size()) {}
@@ -507,7 +516,10 @@ class Scan {
         for (std::size_t k = from; k < o.size(); ++k) number(o[k]);
         return is(Set(m_.types[i.type].leaves, kNumber));
       }
-      case OpImageWrite: return number(o[1]), number(o[2]), false;  // what it returns
+      case OpImageWrite:  // what it returns
+        number(o[1]);
+        if (g_.maybe < 0 || written_at(m_, o[1]) != std::uint32_t(g_.maybe)) number(o[2]);
+        return false;
       case OpImageQuerySizeLod: return number(o[1]), is(Set(m_.types[i.type].leaves, kNumber));
       case OpImageQuerySize:
       case OpImageQueryLevels: return is(Set(m_.types[i.type].leaves, kNumber));
@@ -579,6 +591,53 @@ class Scan {
 };
 
 }  // namespace
+
+bool says(const Module& m, std::uint32_t at) {
+  using namespace spv;
+  std::set<std::pair<std::uint32_t, std::uint32_t>> had;
+  const auto something = [&](auto&& self, std::uint32_t id, std::uint32_t leaf) -> bool {
+    if (!had.insert({id, leaf}).second) return false;
+    if (const auto& c = m.constants[id]; !c.empty()) return leaf >= c.size() || c[leaf];
+    if (m.where[id] < 0) return true;
+    const Instruction& i = m.instructions[std::size_t(m.where[id])];
+    const auto o = m.operands(i);
+    switch (Op(i.op)) {
+      case OpUndef: return false;
+      case OpCopyObject:
+      case OpBitcast: return self(self, o[0], leaf);
+      case OpPhi:
+        for (std::size_t k = 0; k + 1 < o.size(); k += 2)
+          if (self(self, o[k], leaf)) return true;
+        return false;
+      case OpSelect: return self(self, o[1], leaf) || self(self, o[2], leaf);
+      case OpConstantComposite:  // of one that was never set
+      case OpCompositeConstruct:
+        for (const std::uint32_t k : o) {
+          const std::uint32_t n = m.types[m.type_of[k]].leaves;
+          if (leaf < n) return self(self, k, leaf);
+          leaf -= n;
+        }
+        return true;
+      case OpCompositeExtract: {
+        std::uint32_t type = m.type_of[o[0]];
+        for (const std::uint32_t k : o.subspan(1)) {
+          const Type& t = m.types[type];
+          if (t.kind == Type::Struct) {
+            for (std::uint32_t j = 0; j < k; ++j) leaf += m.types[t.members[j]].leaves;
+            type = t.members[k];
+          } else {
+            leaf += k * m.types[t.of].leaves, type = t.of;
+          }
+        }
+        return self(self, o[0], leaf);
+      }
+      default: return true;
+    }
+  };
+  for (const Instruction& i : m.instructions)
+    if (i.op == OpImageWrite && written_at(m, m.operands(i)[1]) == at && something(something, m.operands(i)[2], 0)) return true;
+  return false;
+}
 
 std::vector<Fault> scan(const Module& m, const Given& given) { return Scan(m, given).run(); }
 

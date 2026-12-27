@@ -511,7 +511,7 @@ void RunnerOps::standard(std::uint32_t f) {
   }
 }
 
-Runner::Runner(const Module& m, const Given& given) : m_(m), engines_(m.strings.size()), reg_(m.where.size()), memory_of_(m.where.size()), function_(m.where.size()) {
+Runner::Runner(const Module& m, const Given& given) : m_(m), engines_(m.strings.size()), call_(given.call), maybe_(given.maybe), reg_(m.where.size()), memory_of_(m.where.size()), function_(m.where.size()) {
   for (std::size_t k = 0; k < m.strings.size(); ++k)
     engines_[k] = given.is_engines(m.strings[k]);
   std::uint32_t regs = 0, last = 0;
@@ -751,10 +751,13 @@ Outcome Runner::within(std::uint64_t& left, std::span<const std::uint32_t> push,
         case OpImageWrite: {
           x.out.stored = true;
           x.out.at = {x.word(o[1], 0), x.word(o[1], 1)};
+          const bool may = maybe_ >= 0 && x.out.at[1] == std::uint32_t(maybe_);  // an output that need not be set
+          if (may) x.strict = false;
           const std::uint32_t n = x.leaves(o[2]);
           const bool real = (x.type_of(o[2]).kind == Type::Vector ? m_.types[x.type_of(o[2]).of] : x.type_of(o[2])).kind == Type::Float;
           for (std::uint32_t k = 0; k < 4; ++k) {
             const Leaf l = k < n ? x.read(o[2], k) : Leaf{};
+            x.unset = 0;
             x.out.bits[k] = l.v;
             x.out.odd[k].reset();
             if (!real || !odd_bits(l.v)) continue;
@@ -764,6 +767,7 @@ Outcome Runner::within(std::uint64_t& left, std::span<const std::uint32_t> push,
               x.out.odd[k] = fault_at(l.from - 1, born(b.op, b.op == OpExtInst ? m_.words[b.at + 1] : 0, std::isnan(as_float(l.v))));
             }
           }
+          if (call_) x.out.writes.push_back({x.out.at, x.out.bits, x.out.odd, pc});
           break;
         }
         case OpImageQuerySizeLod:

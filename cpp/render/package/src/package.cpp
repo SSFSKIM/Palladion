@@ -60,6 +60,7 @@ const char* kernel_of(S::ShaderPoint p, bool half, bool repeats) {
   if (p == S::ShaderPoint::AlongRay) return "along_ray.v1";
   if (p == S::ShaderPoint::Matter) return shaderc::matter_kernel();
   if (p == S::ShaderPoint::Paint) return "paint.v1";
+  if (p == S::ShaderPoint::DataRow) return "data_row.v1";
   if (repeats) return p != S::ShaderPoint::DataTexel ? "frame_passes" : half ? "data_passes.half" : "data_passes";
   return p == S::ShaderPoint::FrameEffect ? "frame_effect" : p == S::ShaderPoint::FrameFilter ? "frame_filter" : half ? "data_texel.half" : "data_texel";
 }
@@ -123,7 +124,7 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container) {
         x.passes = std::make_shared<PassRules>(std::span(b->code()->data(), b->code()->size()), *own, x.name);
       }
       // The code of a kernel of it; null where it has none.
-      const auto module_of = [&](const std::string& kernel, bool surface) -> std::shared_ptr<const gpu::ShaderModule> {
+      const auto module_of = [&](const std::string& kernel, std::array<std::uint32_t, 2> group) -> std::shared_ptr<const gpu::ShaderModule> {
         auto module = std::make_shared<gpu::ShaderModule>();
         std::string entry;
         std::vector<std::uint8_t> id;
@@ -145,15 +146,15 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container) {
         module->noContract = true;
         gpu::ShaderEntry e;
         e.name = entry;
-        e.threads[0] = e.threads[1] = 8;
-        if (surface) e.threads[0] = 64, e.threads[1] = 1;
+        e.threads[0] = group[0], e.threads[1] = group[1];
         module->entries = {e};
         return module;
       };
       const std::string kernel = kernel_of(x.point, of_half, row->passes());
-      x.module = module_of(kernel, eval::on_surface(x.point));
+      constexpr std::array<std::uint32_t, 2> kPoints{64, 1};  // of a surface
+      x.module = module_of(kernel, eval::on_surface(x.point) ? kPoints : x.point == S::ShaderPoint::DataRow ? std::array<std::uint32_t, 2>{shaderc::kRowsGroup, 1} : std::array<std::uint32_t, 2>{8, 8});
       if (!x.module) throw std::runtime_error("the package holds no " + kernel + " of \"" + x.name + "\"; build it again");
-      if (x.point == S::ShaderPoint::PaintedSurface) x.place = module_of(eval::kPlaceKernel, true);
+      if (x.point == S::ShaderPoint::PaintedSurface) x.place = module_of(eval::kPlaceKernel, kPoints);
       out->shaders_.push_back(std::move(x));
     }
   }

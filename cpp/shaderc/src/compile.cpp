@@ -176,6 +176,9 @@ class Job {
       for (std::sregex_iterator i(f->text.begin(), f->text.end(), engine), end; i != end; ++i)  // its name may be in quotes, which `code` lacks
         if (const auto at = std::size_t(i->position()); code[at] == 'i')
           ok = say("imports a module of palladion.graph, the engine's own; a package's shader imports palladion.shader", f->path, line_at(code, at));
+      static const std::regex ours("\\b[pP]ld[A-Z]\\w*");
+      for (std::sregex_iterator i(code.begin(), code.end(), ours), end; q_.rows && i != end; ++i)
+        ok = say("uses " + i->str() + ", a name of the engine's own: rows.put(i, row) writes a row, and Params' Points and Eye are read as they are", f->path, line_at(code, std::size_t(i->position())));
       for (std::sregex_iterator i(code.begin(), code.end(), word), end; i != end; ++i)
         ok = say("uses " + i->str() + ", which can make one backend's code another's; a package's shader is one text for both", f->path, line_at(code, std::size_t(i->position())));
     }
@@ -222,6 +225,10 @@ class Job {
     if (q_.matter) {
       point_ = kMatter;
       return is("IMatter") || say(q_.type_name + " is no IMatter, which what a body is made of is");
+    }
+    if (q_.rows) {
+      point_ = kDataRow;
+      return is("IDataRow") || say(q_.type_name + " is no IDataRow, which the rows of a table are made by");
     }
     if (q_.paint) {
       point_ = kPaint;
@@ -282,6 +289,19 @@ class Job {
       }
       const std::string of = full_name(t);
       constexpr const char* kinds = "a field is float, int, uint, bool, a vector or matrix of them, an array of those, a Tex2D, a Tex2DUint, a Sampler, or numbers on a grid, a Field1, Field2 or Field3, or a function of the script's: a Formula1 to Formula4";
+      if (const bool points = of == "Points" || of == "shader.Points"; points || of == "Eye" || of == "shader.Eye") {
+        f->type = points ? kPoints : kEye;
+        if (point_ != kDataRow) refuse("only what gives rows, an IDataRow, reads that");
+        else if (elements > 1 || t != v->getType()) refuse("it is a field of its own, not an array's");
+        else if (v->getUserAttributeCount()) refuse("[Color] and [Range] are for numbers");
+        else if (points && std::ranges::count(out_->fields, std::uint8_t(kPoints), &wire::FieldT::type) == kMostPoints) refuse("a shader reads the points of " + std::to_string(kMostPoints) + " meshes at the most");
+        out_->fields.push_back(std::move(f)), tables_.emplace_back();
+        continue;
+      }
+      if (point_ == kDataRow && !std::regex_match(of, std::regex("(vector<|matrix<)?(float|int|uint|bool)(,.*>)?"))) {
+        refuse("what gives rows reads float, int, uint, bool, vectors, matrices and arrays of them, Points and the Eye so far, and no textures, grids or functions of the script's");
+        continue;
+      }
       if (std::smatch grid; std::regex_match(of, grid, std::regex("(?:shader\\.)?Field([123])<\\s*(float|vector<float,\\s*([234])>)\\s*>"))) {
         f->type = std::uint8_t(kField1 + (grid[1].str()[0] - '1'));
         f->size = std::uint8_t(grid[3].matched ? grid[3].str()[0] - '0' : 1);
@@ -353,6 +373,7 @@ class Job {
       }
       out_->fields.push_back(std::move(f)), tables_.push_back(table);
     }
+    if (point_ == kDataRow) ok = outputs() && ok;
     for (const auto& g : q_.formulas) {
       if (std::ranges::none_of(formulas_, [&](const FormulaField& f) { return f.name == g->field; })) {
         const auto is = std::ranges::find(out_->fields, g->field, [](const auto& f) { return f->name; });
@@ -368,18 +389,47 @@ class Job {
     return ok;
   }
 
-  // The first line in which a field's name stands before its end: where Params declares it, or near enough.
-  std::uint32_t field_line(const std::string& name) const {
+  /// The columns that a call gives numbers for: the fields of Row.
+  bool outputs() {
+    TypeReflection* row = layout_->findTypeByName((q_.type_name + ".Row").c_str());
+    if (!row || row->getKind() != TypeReflection::Kind::Struct) return say(q_.type_name + "'s Row is no struct");
+    bool ok = row->getFieldCount() || say(q_.type_name + "'s Row has no field; each is a column of the table");
+    for (unsigned k = 0; k < row->getFieldCount(); ++k) {
+      slang::VariableReflection* v = row->getFieldByIndex(k);
+      TypeReflection* t = v->getType();
+      auto f = std::make_unique<wire::FieldT>();
+      f->name = v->getName() ? v->getName() : "";
+      const auto refuse = [&](const std::string& why) { ok = say("Row's field \"" + f->name + "\" is a " + full_name(t) + "; " + why, main_, field_line(f->name, "Row")); };
+      using K = TypeReflection::Kind;
+      const auto scalar = t->getScalarType();
+      if ((t->getKind() != K::Scalar && t->getKind() != K::Vector) || (scalar != TypeReflection::Float32 && scalar != TypeReflection::Int32 && scalar != TypeReflection::UInt32)) {
+        refuse("a column holds float, int or uint, 1 to 4 to a row; " + std::string(scalar == TypeReflection::Bool ? "say yes and no as a uint, 1 and 0" : "give several fields, a column each"));
+        continue;
+      }
+      f->type = scalar == TypeReflection::Float32 ? kFloat : scalar == TypeReflection::Int32 ? kInt : kUint;
+      f->size = std::uint8_t(t->getKind() == K::Scalar ? 1 : t->getElementCount());
+      if (f->name == kThere && (f->type != kUint || f->size != 1)) refuse("`there` says which rows there are: uint there");
+      if (v->getUserAttributeCount()) refuse("[Color] and [Range] are for Params; what a column means and lies between is said in the script");
+      out_->outputs.push_back(std::move(f));
+    }
+    return ok;
+  }
+
+  // The first line in which a field's name stands before its end: where Params declares it, or near enough. `in`: past the first struct of
+  // that name.
+  std::uint32_t field_line(const std::string& name, const std::string& in = {}) const {
     const std::string code = code_of(q_.files[0]->text);
     std::smatch found;
-    return std::regex_search(code, found, std::regex("\\b" + name + "\\s*(\\[[^\\]]*\\]\\s*)*[;,=]")) ? line_at(code, std::size_t(found.position(0))) : declared_;
+    auto from = code.begin();
+    if (!in.empty() && std::regex_search(code, found, std::regex("\\bstruct\\s+" + in + "\\b"))) from += found.position(0);
+    return std::regex_search(from, code.end(), found, std::regex("\\b" + name + "\\s*(\\[[^\\]]*\\]\\s*)*[;,=]")) ? line_at(code, std::size_t(from - code.begin() + found.position(0))) : declared_;
   }
 
   /// The wrapper round the type, linked. Null after its message.
   enum class Of { Near, Far, Passes, Place, PlaceFar, Asker };
   ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
     const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker, in_place = far && !in_place_.empty();
-    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, {}, {}};
+    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, &out_->outputs, out_->says_there, {}, {}};
     formula_code(kernel, formulas_, q_.formulas, marked);
     const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
     static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker"};
@@ -644,7 +694,7 @@ class Job {
     }
     const auto counting = repeats_ ? linked(Of::Passes) : nullptr;
     const auto pushed = linked(Of::Near);
-    const bool later = block.painted;  // once it is known what of its light it looks at, as that alone lies there
+    const bool later = block.painted || block.rows;  // of rows once it is known whether it says which are there; of a painted surface once it is known what of its light it looks at, as that alone lies there
     auto shipping = !block.far ? pushed : pushed && !later ? linked_far() : nullptr;
     if (!pushed || (!shipping && !later) || (repeats_ && !counting)) return;
     out_->kernel = kernel_name(point_, format_, repeats_);
@@ -669,7 +719,7 @@ class Job {
       const Given with = given(block);
       const std::vector<Fault> faults = scan(*m, with);
       for (const Fault& f : faults) fault(f);
-      if (faults.empty() && (block.surface || block.paint) && !reads(*m, with, block)) return;
+      if (faults.empty() && (block.surface || block.paint || block.rows) && !reads(*m, with, block)) return;
       if (faults.empty() && later) {
         if (!(shipping = linked_far())) return;
         if (q_.metal) metal.emplace(*this, shipping, kMetal);
@@ -859,10 +909,24 @@ class Job {
     return !o.bits[0] || say("has a `reads` of " + std::to_string(o.bits[0]) + "; a paint's is 0");
   }
 
+  /// How many rows a call gives, and whether the type says itself which of those it puts are there.
+  bool reads_run(const Module& m, const Given& with, const Block& block) {
+    std::vector<std::uint32_t> push(block.leaves());
+    push[kRowsAsks] = 1;
+    const Outcome o = Runner(m, with).run(push, {0, 0, 0}, {}, 1000);
+    if (!o.stored) return say("does not say how many rows a call gives: static const uint run = 1;");
+    constexpr std::uint32_t kMostRun = 1 << 16;
+    if (!o.bits[0] || o.bits[0] > kMostRun) return say("has a `run` of " + std::to_string(std::int32_t(o.bits[0])) + "; a call gives 1 to " + std::to_string(kMostRun) + " rows");
+    out_->run = o.bits[0];
+    out_->says_there = with.maybe >= 0 && says(m, std::uint32_t(with.maybe));
+    return true;
+  }
+
   /// What a surface's shader says it reads of the mesh and how many lamps it names, and that its code reads no more: a point
   /// lacks the rest.
   bool reads(const Module& m, const Given& with, const Block& block) {
     if (block.paint) return reads_stroke(m, with, block);
+    if (block.rows) return reads_run(m, with, block);
     std::vector<std::uint32_t> push(block.leaves());
     push[kPointAsks] = 1;
     const Outcome o = Runner(m, with).run(push, {0, 0, 0}, {}, 1000);
@@ -925,7 +989,7 @@ class Job {
     Given g{b.handles_from(), b.leaves(), {}, {}};  // with the output and the frame
     for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
     // The wrapper's words but the seed are pixels, or passes; and two extents in one word, which are unpacked to 16 bits.
-    for (std::uint32_t k = 0; !b.surface && !b.space && !b.inside && !b.paint && k < b.wrapper_words(); ++k) {
+    for (std::uint32_t k = 0; !b.surface && !b.space && !b.inside && !b.paint && !b.rows && k < b.wrapper_words(); ++k) {
       if (k == 6 || (b.repeats && k >= kOwnExtent && k <= kBeforeExtent)) continue;
       const bool pass = b.repeats && k >= kPassIndex;
       g.held.push_back({k, Type::Int, pass, k == kPassCount && pass ? 1.0 : 0.0, pass ? double(kMostPasses) : Given::kMostExtent});
@@ -933,6 +997,14 @@ class Job {
     if (b.space)
       for (const auto& [k, low] : {std::pair{kRayNear, 0.0}, {kRayFar, 0.0}, {kRayWidth, 0.0}, {kRaySpread, 0.0}, {kRayOpening, 0.0}, {kRaySharp, 1e-6}, {kRayFirst, 0.0}})
         g.held.push_back({k, Type::Float, false, low, k == kRayFirst ? 1.0 : 1e38});
+    if (b.rows) {
+      constexpr double kMost = 1 << 24;  // of a table's rows
+      g.held.push_back({kRowsCall, Type::Int, false, 0, kMost}), g.held.push_back({kRowsCalls, Type::Int, false, 1, kMost});
+      for (std::uint32_t k = 0; k < kMostPoints; ++k) g.held.push_back({kRowsCounts + k, Type::Int, false, 0, 2147483647});
+      const auto there = std::ranges::find(out_->outputs, kThere, &wire::FieldT::name);
+      if (there != out_->outputs.end()) g.maybe = std::int32_t(there - out_->outputs.begin());
+      g.call = true;
+    }
     if (b.inside) g.held.push_back({kInWidth, Type::Float, false, 0, 1e38});
     ranges(g, b.wrapper_words());
     return g;
@@ -1060,6 +1132,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   slang::IModule* engine = published ? session_->loadModule("palladion/graph/rounding", why.writeRef()) : nullptr;
   if (engine) engine = session_->loadModule("palladion/graph/material_points", why.writeRef());
   if (engine) engine = session_->loadModule("palladion/graph/found_points", why.writeRef());
+  if (engine) engine = session_->loadModule("palladion/graph/made_rows", why.writeRef());
   if (!engine) throw std::runtime_error("the engine's shader modules do not compile: " + blob_text(why));
   // One shader through to both targets, so that what the compiler loads when it first needs it is there for every child.
   wire::CompileT warm;

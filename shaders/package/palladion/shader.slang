@@ -3,7 +3,7 @@
 //
 // An author writes a type that implements one of the interfaces below; the engine calls it. For all of them:
 //  - `Params` is a struct of numbers, vectors, matrices, arrays of them, Tex2D and Sampler handles, and numbers on a grid
-//    (Field1, Field2, Field3), in any order. The
+//    (Field1, Field2, Field3), in any order. What gives rows (IDataRow) has posed Points and the Eye there. The
 //    scene gives each field its value, by its name; one that moves is animated there, so a shader never sees the time.
 //    [Color] marks a colour: an author gives it as any other colour, and it arrives as the point's own colours are. On a
 //    Tex2D it says that the picture holds colours, which arrive likewise, and not numbers, which arrive as stored.
@@ -1126,6 +1126,134 @@ static const float kNoEnd = 1e30;
 public interface IMatter {
     associatedtype Params;
     static Matter at(Params p, InsidePoint at, uint seed);
+}
+
+// ---- Rows of a table: lines and shapes that follow a body, an actor's face, the eye that looks -----------------------------
+
+// What P.ShaderRows makes a table of: numbers for things drawn from its rows, worked out from the posed points of a mesh, from the
+// eye that looks and from values of the scene, at every moment anew. A crease of ink where a cheek is pushed up:
+//
+//     struct Crease : IDataRow {
+//         struct Params { Points skin; Eye eye; [Range(0, 1)] float smile; int first; }
+//         struct Row { float3 place; float width; uint there; }
+//         static const uint run = 32;                       // one call gives the 32 points of one line
+//         static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
+//             for (int i = 0; i < run; ++i) {
+//                 const PosedPoint q = p.skin.at(p.first + 32 * int(at.run) + i);
+//                 const float side = dot(q.normal, -p.eye.ray(p.eye.seen(q.place).xy).towards);
+//                 if (side < 0.1) continue;                 // turned away: not put, and so not there
+//                 Row row;
+//                 row.place = q.place + 0.001 * q.normal;
+//                 row.width = p.smile * sin(3.1416 * float(i) / float(run - 1));
+//                 rows.put(i, row);
+//             }
+//         }
+//     };
+//
+//  - A call gives `run` rows that follow one another and knows of no other call. The calls are at.runs in number, as many as the
+//    script's count of rows needs.
+//  - `Row` has float, int and uint alone, each 1 to 4 wide. What each means (a place, a colour, a width) and what it lies between
+//    is said in the script, and a value past that is held to it.
+//  - A row that is not put is not there. A type that may leave one out has a `uint there` among its Row, which the engine sets: 1
+//    where a row was put, 0 where not. Set it yourself where a row is put and only sometimes shows. A row keeps its number when
+//    others go, so what is one stroke over time stays one.
+//  - Whole numbers are exact to 2^24.
+//  - One call is one thread of the GPU: it may take long, a walk of hundreds of steps, but a large array of its own makes all of
+//    them slow. Put each row as soon as it is known.
+public interface IDataRow {
+    associatedtype Params;
+    associatedtype Row;
+    static const uint run;  // 1 for a rule that gives each row by itself: at.run is then the row, and rows.put(row) puts it
+    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed);
+}
+
+public struct RunPlace {
+    public uint run;   // which call this is, from 0
+    public uint runs;  // of how many
+}
+
+public struct Rows<T> {
+    internal uint first;
+    [mutating] public void put(int i, T row) { PldRows.put<T>(first, i, row); }  // row `i` of this call, from 0; put again, the later counts
+    [mutating] public void put(T row) { PldRows.put<T>(first, 0, row); }
+}
+
+// The points of a mesh as they are drawn at this moment, after everything that moves it, by the author's own numbers.
+public struct Points {
+    public uint count;
+    internal int which;
+    // Point `i` in the space that the rows stand in (P.ShaderRows' frame). One past the end gives the last, one below 0 the first.
+    public PosedPoint at(int i) { return PldRows.point(which, i); }
+    // The same in the mesh's own space.
+    public PosedPoint local(int i) { return PldRows.own(which, i); }
+}
+public struct PosedPoint {
+    public float3 place;
+    public float3 normal;  // of length 1
+}
+
+// The eye that looks at what is drawn from the rows: the view's own, found by the engine. Rows that read it are worked out for
+// each view.
+public struct Eye {
+    internal uint none;
+    // Where a place is seen: x to the right and y up from the middle of the frame, in half heights of it, so that a circle is one;
+    // and z, the metres before the eye along the way it looks. Behind the eye z is 0 or less, and x and y say nothing.
+    public float3 seen(float3 place) {
+        const float4 at = float4(place, 1.0);
+        return float3(float2(dot(PldRows.eye(0), at), dot(PldRows.eye(1), at)) / max(dot(PldRows.eye(3), at), 1e-6), dot(PldRows.eye(2), at));
+    }
+    // The line of sight through a place of the frame, given as `seen` gives it: seen(ray.from + s * ray.towards).xy is `at` again,
+    // for any s above 0. Of a parallel view, whose lines of sight all go one way, it starts at the depth 0.
+    public EyeRay ray(float2 at) {
+        const float4 x = PldRows.eye(0), y = PldRows.eye(1), depth = PldRows.eye(2), w = PldRows.eye(3), from = PldRows.eye(4);
+        EyeRay o;
+        if (from.w != 0.0) {
+            const float3 way = cross(x.xyz - at.x * w.xyz, y.xyz - at.y * w.xyz);
+            o.from = from.xyz;
+            o.towards = normalize(dot(way, depth.xyz) < 0.0 ? -way : way);
+        } else {
+            const float3 b = cross(y.xyz, depth.xyz);
+            o.from = ((at.x - x.w) * b + (at.y - y.w) * cross(depth.xyz, x.xyz) - depth.w * cross(x.xyz, y.xyz)) / dot(x.xyz, b);
+            o.towards = from.xyz;
+        }
+        return o;
+    }
+}
+public struct EyeRay {
+    public float3 from;
+    public float3 towards;  // of length 1
+}
+
+// For the engine: what the three read and write is in the kernel round the author's type, which this module is linked with, as a
+// formula's code is (PldFormulas).
+public interface IPldRows {
+    static PosedPoint point(int which, int i);
+    static PosedPoint own(int which, int i);
+    static float4 eye(int row);  // 0 to 3: the rows of its projection; 4: where it is
+    static void put<T>(uint first, int i, T row);
+}
+public struct PldNoRows : IPldRows {
+    public static PosedPoint point(int which, int i) { return {}; }
+    public static PosedPoint own(int which, int i) { return {}; }
+    public static float4 eye(int row) { return 0.0; }
+    public static void put<T>(uint first, int i, T row) {}
+}
+public extern struct PldRows : IPldRows = PldNoRows;
+public Points pldPoints(int which, uint count) {
+    Points p;
+    p.count = count;
+    p.which = which;
+    return p;
+}
+public Eye pldEye() {
+    Eye e;
+    e.none = 0u;
+    return e;
+}
+public Rows<T> pldRowsFrom<T>(uint first) {
+    Rows<T> r;
+    r.first = first;
+    return r;
 }
 
 // ---- For the engine: a packed material read again ------------------------------------------------------------------
