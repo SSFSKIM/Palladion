@@ -156,10 +156,11 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
         out += [*sent, *mirrored(what)]
         if fill is None or sent:
             return out
+        around = (fb.LightKind.Fill, fb.LightKind.Sky)  # a set's own sky is light from all round as well
         for n in out:
-            if n.light_kind == fb.LightKind.Fill:
+            if n.light_kind in around:
                 n.illuminance = n.illuminance * fill
-        return out if fill != 0 else [n for n in out if n.light_kind != fb.LightKind.Fill]
+        return out if fill != 0 else [n for n in out if n.light_kind not in around]
     if not (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0) or stated - LAMPS or lit is None:
         return [*sent, *mirrored()]
     automatic = N.Light(kind="fill", key=KEY + "fill")
