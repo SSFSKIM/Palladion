@@ -125,11 +125,11 @@ void give(uint i, float3 speed, float3 spin) {  // metres a second squared; of t
         const float v = round(q[k] / kUnit);
         if (v == 0) continue;
         if (abs(v) <= share) {
-            InterlockedAdd(G.sums[13 * i + k], int(v));
+            InterlockedAdd(G.sums[kSums * i + k], int(v));
         } else {  // in two parts, and so no sum runs over
             const float high = floor(clamp(v / 65536, -share, share));
-            InterlockedAdd(G.sums[13 * i + k], int(clamp(v - high * 65536, 0, 65535)));
-            InterlockedAdd(G.sums[13 * i + 6 + k], int(high));
+            InterlockedAdd(G.sums[kSums * i + k], int(clamp(v - high * 65536, 0, 65535)));
+            InterlockedAdd(G.sums[kSums * i + 6 + k], int(high));
         }
     }
 }

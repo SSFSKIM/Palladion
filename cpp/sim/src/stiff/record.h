@@ -27,7 +27,7 @@ struct Motion {
   V3 X{};
   std::array<float, 4> Q{1, 0, 0, 0};
   V3 u{}, d{}, v{}, w{};
-  float S = 0, quiet = 0;
+  float S = 0, into = 0, step = 0, quiet = 0;
 };
 struct Pose {
   float r[9], go, fast;
@@ -55,7 +55,7 @@ struct Tie {
   float K, Sa, Sb;
 };
 static_assert(sizeof(Joint) == 60 && sizeof(Tie) == 36);
-static_assert(sizeof(Body) == 52 && sizeof(Shape) == 100 && sizeof(Motion) == 84 && sizeof(Pose) == 68 && sizeof(Touch) == 44 && sizeof(Led) == 140);
+static_assert(sizeof(Body) == 52 && sizeof(Shape) == 100 && sizeof(Motion) == 92 && sizeof(Pose) == 68 && sizeof(Touch) == 44 && sizeof(Led) == 140);
 
 struct Scene {
   std::uint64_t bodies, hits0, hits1, count, before, poses, sums, stirred, near, among, strayed, pairs, table, placed, holds, held;

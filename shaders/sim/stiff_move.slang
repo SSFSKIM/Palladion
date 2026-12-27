@@ -46,7 +46,7 @@ void stiffBegin(uint i : SV_DispatchThreadID) {
     } else if (role != 0 && howOf(i) == 3 && P.last != 0) {  // thrown as the step begins
         const Led l = G.led[role - 1];
         for (int k = 0; k < 4; k++) m.Q[k] = l.q0[k];
-        m.X = l.x0, m.u = to(0), m.d = to(0), m.v = l.v0, m.S = 0, m.quiet = 0;
+        m.X = l.x0, m.u = to(0), m.d = to(0), m.v = l.v0, m.S = 0, m.quiet = 0, m.step = 0;
         m.w = to(2 * times(float4(l.q0[0], -l.q0[1], -l.q0[2], -l.q0[3]), float4(l.r0[0], l.r0[1], l.r0[2], l.r0[3])).yzw);
     } else if (b.im == 0) m.v = to(0), m.w = to(0);
     else if ((G.wake != 0 && P.last != 0) || (role != 0 && (any(of(G.led[role - 1].push) != 0) || any(of(G.led[role - 1].twist) != 0)))) m.quiet = min(m.quiet, .5 * kRest);  // `last`: the step's first period
@@ -65,7 +65,7 @@ void stiffBegin(uint i : SV_DispatchThreadID) {
     p.low = to(c - e), p.high = to(c + e);
     if (away || !all(abs(c) < 1e6)) p.low = to(kFar), p.high = to(-kFar);  // not there, or no number: near nothing
     G.poses[i] = p;
-    for (uint k = 0; k < 13; k++) G.sums[13 * i + k] = 0;
+    for (uint k = 0; k < kSums; k++) G.sums[kSums * i + k] = 0;
     G.stirred[i] = 0, G.among[i] = 0, G.near[i] = 0;
 }
 
@@ -83,18 +83,21 @@ void stiffWiden(uint i : SV_DispatchThreadID) {
 [numthreads(64, 1, 1)]
 void stiffMove(uint i : SV_DispatchThreadID) {
     if (i >= G.bodyN || halted()) return;
-    int* sum = G.sums + 13 * i;
+    int* sum = G.sums + kSums * i;
     float got[6];
     for (uint k = 0; k < 6; k++) got[k] = (float(sum[k]) + 65536.0 * float(sum[6 + k])) * kUnit;
-    const float S = float(sum[12]) * kRate;
+    const float S = float(sum[12]) * kRate, into = float(sum[13]) * kRate;
     const bool stirred = G.stirred[i] != 0;
-    for (uint k = 0; k < 13; k++) if (sum[k] != 0) sum[k] = 0;
+    for (uint k = 0; k < kSums; k++) if (sum[k] != 0) sum[k] = 0;
     if (stirred) G.stirred[i] = 0;
     Motion m = G.bodies[i];
     const Body b = G.body[i];
     const uint role = G.roles[i], how = howOf(i);
     const float h = G.dt;
     if (how == 2 || (b.im == 0 && how == 0)) return;
+    // Its speed is that between two steps, and so what pushes it does so from the middle of the last one to that of this one.
+    const float push = .5 * (min(m.step, 2 * h) + h);
+    m.step = h;
     if (how == 1) {
         if (all(of(m.v) == 0) && all(of(m.w) == 0)) return;
         m.u = to(of(m.u) + of(m.v) * h);
@@ -110,16 +113,16 @@ void stiffMove(uint i : SV_DispatchThreadID) {
             InterlockedMin(G.count[HARD], P.at);
             return;
         }
-        m.S = S;
+        m.S = S, m.into = into;
         float3 a = float3(got[0], got[1], got[2]) + (woken ? float3(0) : of(G.gravity)), t = float3(got[3], got[4], got[5]) / reach;
         if (role != 0) {
             a += of(G.led[role - 1].push) * b.im;
             float3 l = back(G.poses[i].r, of(G.led[role - 1].twist));
             t += (l + turned(-of(m.d), l)) * of(b.ii);
         }
-        const float3 v = of(m.v) + a * h, w0 = of(m.w), I = of(b.i), II = of(b.ii);
+        const float3 v = of(m.v) + a * push, w0 = of(m.w), I = of(b.i), II = of(b.ii);
         // What a free top does, by its middle in the step.
-        const float3 w1 = w0 - cross(w0, I * w0) * II * (h / 2), w = w0 + (t - cross(w1, I * w1) * II) * h;
+        const float3 w1 = w0 - cross(w0, I * w0) * II * (push / 2), w = w0 + (t - cross(w1, I * w1) * II) * push;
         m.v = to(v), m.w = to(w), m.u = to(of(m.u) + v * h);
         const float fast = max(length(v), length(w) * reach);
         m.quiet = fast < kSlow && !(stirred && G.straight > 0) ? m.quiet + h : 0;  // what a cloth touches has no rest
