@@ -792,11 +792,13 @@ class Build {
       const PlanNode& n = ctx_.plan->nodes[i];
       if (!n.context) continue;
       const std::string of = who(i) + " is of context " + std::to_string(n.context);
-      if (n.context > ctx_.contexts.size() || !ctx_.contexts[n.context - 1].frame)
+      if (n.context > ctx_.contexts.size() || (!n.frame && !ctx_.contexts[n.context - 1].frame))
         return refuse(Refusal::Kind::Defect, i, of + ", which the instance is given no data of");
       const InstanceContext::Context& c = ctx_.contexts[n.context - 1];
-      if (n.frame && !c.frame_at)
-        return refuse(Refusal::Kind::Defect, i, of + " and frame " + std::to_string(n.frame) + ", and it gives no neighbour's data");
+      if (n.frame) {  // whose picture there may be of another size: a view on a surface is as large as it is seen
+        if (!c.frame_at) return refuse(Refusal::Kind::Defect, i, of + " and frame " + std::to_string(n.frame) + ", and it gives no neighbour's data");
+        continue;
+      }
       const std::array<std::uint32_t, 2> own = gnode(i)->extent;
       if ((c.width && c.width != (own[0] ? own[0] : width_)) || (c.height && c.height != (own[1] ? own[1] : height_)))
         return refuse(Refusal::Kind::Defect, i, of + ", whose pictures are " + std::to_string(c.width) + "x" + std::to_string(c.height) +

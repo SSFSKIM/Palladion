@@ -233,6 +233,84 @@ TEST_F(Neighbours, AViewInAFrameIsDrawnByItself) {
   for (const std::int64_t f : {0, 4, 8}) EXPECT_EQ(drawn(shown, {f}).at(0), all[std::size_t(f)]) << f;
 }
 
+/// A wall in 3D that shows another scene in motion as its colour, from frame `from` to `to` of 9: what a frame's record sees is made
+/// from a picture of that frame's own. It turns, or a frame that doesn't show it would be the one before.
+Scene with_wall(int from, int to) {
+  eval::test::Package seen;
+  seen.t().root = seen.frames(9);
+  under_a_lamp(seen);
+  seen.tween(seen.mesh(0), P::Translation, seen.t().root, constant({-1, 0, 0}), constant({1, 0, 0}));
+  const Scene other = opened(seen);
+  if (!other) return nullptr;
+  eval::test::Package p;
+  std::vector<U> each;
+  for (int f = 0; f < 9; ++f) each.push_back(p.frames(1));
+  p.t().root = p.seq(each);
+  under_a_lamp(p);
+  p.tween(p.mesh(0), P::Translation, p.t().root, constant({-1.5, 0, 0}), constant({-.5, 0, 0}));
+  const auto& bytes = other->container().file;
+  schema::ViewT v;
+  v.shot = std::make_unique<schema::ResourceRef>(p.ref({bytes.begin(), bytes.end()}));
+  v.size = std::make_unique<schema::Vec2>(16. / 9, 1);
+  flatbuffers::FlatBufferBuilder fb;
+  const std::vector<double> places{0, -.6, 0, 2, -.6, 0, 2, .6, 0, 0, .6, 0}, normals{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, uvs{0, 0, 1, 0, 1, 1, 0, 1};
+  const std::vector<U> at{0, 1, 2, 0, 2, 3};
+  fb.Finish(schema::CreateMeshDataDirect(fb, &places, &normals, &uvs, &at));
+  schema::MeshResourceT m;
+  m.data = std::make_unique<schema::ResourceRef>(p.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
+  const U wall = p.mesh(0);
+  schema::SurfaceT& surface = *p.pkg->composition->nodes[wall]->kind.AsSurface();
+  surface.source.Set(std::move(m));
+  p.base(wall, P::BaseColor, constant({1, 1, 1}));
+  for (int f = 0; f < 9; ++f) {
+    const auto shown = constant({f >= from && f < to ? 1. : 0.});
+    p.tween(wall, P::Visible, each[std::size_t(f)], shown, shown);
+  }
+  auto map = std::make_unique<schema::SurfaceMapT>();
+  map->kind = schema::SurfaceMapKind::Color;
+  map->paint = std::make_unique<schema::PaintUseT>();
+  const U view = p.view(std::move(v));
+  p.tween(view, P::SampleTime, p.t().root, constant({0}), constant({.15}));
+  map->paint->node = p.video_paint(view);
+  surface.maps.push_back(std::move(map));
+  return opened(p);
+}
+
+TEST_F(Neighbours, AViewOnASurfaceIsSeenInTheFramesBesideItToo) {
+  for (const auto& [from, to] : {std::pair{0, 9}, {3, 5}}) {
+    SCOPED_TRACE(from);
+    const Scene scene = with_wall(from, to);
+    ASSERT_TRUE(scene);
+    std::map<std::string, U> works;
+    const auto all = drawn(scene, frames(0, 9), Positions::Frames, &works);
+    ASSERT_EQ(all.size(), 9u);
+    EXPECT_EQ(works["engine.map"], U(to - from)) << "one of each frame's, for all that read it";
+    // Frames 2 and 5 show no wall and are told what their neighbours see of it.
+    for (const std::int64_t f : {0, 2, 3, 5, 8}) EXPECT_EQ(drawn(scene, {f}).at(0), all[std::size_t(f)]) << f;
+  }
+  // Such a frame under the one of another shot, whose own pictures come after those beside it.
+  const Scene one = with_wall(3, 5), two = with_wall(0, 9);
+  ASSERT_TRUE(one && two);
+  const auto shot = [&](const char* name, const Scene& scene) {
+    return Shot{.name = name, .duration = 9, .frames = {}, .keys = {}, .open = [scene] { return std::make_shared<SceneWorkers>(scene); }, .scene = {}};
+  };
+  {
+    graph::Registry r(*registry);
+    if (!registry->kind(loop::kMix)) loop::register_mix(r);
+    registry = r.freeze();
+    begin();
+  }
+  const auto a = drawn(one, {2}), b = drawn(two, {4});
+  const auto mixed = drawn([&](const auto& store) {
+    return std::make_shared<FilmSource>(std::vector{shot("one", one), shot("two", two)}, FilmSource::With{.registry = registry, .preset = preset, .store = store, .roots = roots},
+                                        std::vector{Passage{0, {{Mix::Frame{0, 2}, Mix::Frame{1, 4}, {}, 1, 2}}}});
+  });
+  ASSERT_EQ(mixed.size(), 1u);
+  int most = 0;  // the mean of both, as they are encoded
+  for (std::size_t k = 0; k < mixed[0].size(); ++k) most = std::max(most, std::abs(2 * int(mixed[0][k]) - int(a.at(0)[k]) - int(b.at(0)[k])));
+  EXPECT_LE(most, 2);
+}
+
 // Its cache name would say nothing of the frames beside it.
 TEST_F(Neighbours, AFrameThatIsNamedAsOneThatSharesNothingMayHaveNoRecord) {
   eval::test::Package flat;

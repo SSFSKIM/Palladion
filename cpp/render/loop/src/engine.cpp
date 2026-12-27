@@ -2960,8 +2960,8 @@ graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d)
   c.registry = j.registry;
   c.preset = d.preset ? d.preset.get() : j.preset.get();
   c.render_epoch = j.renderEpoch;
-  for (std::size_t i = 0; i < d.contexts.size(); ++i) {
-    const auto& context = d.contexts[i];
+  for (std::size_t i = 0; i < std::max(d.contexts.size(), d.neighbours.size()); ++i) {
+    const auto context = i < d.contexts.size() ? d.contexts[i] : nullptr;
     const void* data = context ? context->context() : nullptr;
     std::function<const void*(std::int32_t)> beside;  // the description outlives the context
     if (i < d.neighbours.size() && !d.neighbours[i].empty())
@@ -2971,7 +2971,7 @@ graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d)
       };
     if (!i) c.frame = data, c.frame_at = std::move(beside);
     else if (context) c.contexts.push_back({data, std::move(beside), context->settings.output_width, context->settings.output_height});
-    else c.contexts.emplace_back();
+    else c.contexts.push_back({nullptr, std::move(beside)});
   }
   if (!d.others.empty())  // the description outlives the context
     c.node_frame = [&others = d.others](const ir::Hash& node) -> const void* {

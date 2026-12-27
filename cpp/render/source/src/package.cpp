@@ -554,10 +554,12 @@ std::shared_ptr<loop::Described> FrameMaker::beside(const loop::Described& own,
     return out;
   }
   std::vector<std::shared_ptr<const loop::ResidentSet>> residents{own.residents};
-  auto& data = out->neighbours.emplace_back();
+  auto& data = out->neighbours;
   for (std::size_t k = 0; k < near.size(); ++k) {
     if (std::ranges::none_of(out->graph->nodes(), [&](const graph::Node& n) { return n.frame == near[k].offset; })) continue;
-    data.emplace(near[k].offset, frames[k]->contexts.at(0));
+    const auto& theirs = frames[k]->contexts;  // its own, and those of the views on its surfaces, which its record sees
+    data.resize(std::max(data.size(), theirs.size()));
+    for (std::size_t c = 0; c < theirs.size(); ++c) data[c].emplace(near[k].offset, theirs[c]);
     out->others.insert(frames[k]->others.begin(), frames[k]->others.end());
     if (std::ranges::find(residents, frames[k]->residents) == residents.end()) residents.push_back(frames[k]->residents);
   }
