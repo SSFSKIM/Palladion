@@ -303,6 +303,40 @@ TEST(WideLight, TheUnseenRoomTakesTheAngleAndNotTheArea) {
   EXPECT_NEAR(draw(.001),away*angle(.001)/angle(1.),.004);
 }
 
+TEST(WideLight, AWallTakesTheSkyEvenlyAlongItsFoot) {
+  Room s;
+  const Plane ground{0,1,0,2.6}, wall{0,0,1,7.5};
+  const auto boards=s.card(-8,-4.6,8,-1.1,{}), plaster=s.card(-8,-1.1,8,4.6,{});
+  s.lit(boards,s.plane(ground,false,.1,.9),{.54,.42,.29});
+  s.lit(plaster,s.plane(wall,false,.1,.9),{.62,.60,.64});
+  s.surface({boards},{1},s.plane(ground,true,.1,.9));
+  s.surface({plaster},{1},s.plane(wall,true,.1,.9));
+  S::WideSkyT sky;
+  const auto way=[&](double x,double y,double z,double gray) {
+    sky.ways.push_back(s.value(x));
+    for (double v : {y,z,gray,gray,gray}) s.value(v);
+  };
+  way(0,1,0,.6);
+  for(int i=0;i<8;++i) {
+    const double a=i*std::numbers::pi/4;
+    way(std::cos(a),0,std::sin(a),.27);
+  }
+  way(0,-1,0,.135);
+  s.give(std::move(sky));
+  s.w.closed=.5;
+  s.finish_room();
+  auto shot=shoot(s,960,540);
+  // Neighbouring floor points see virtually the same half of the sky.
+  // The wall must not turn into a dashed line, one dash per emitter cell.
+  double worst=0;
+  for(int y=345;y<=349;++y) for(int x=100;x<=850;++x) {
+    const auto diff=shot.at(x,y)[0]-shot.at(x+17,y)[0];
+    worst=std::max(worst,std::abs(diff)*255);
+  }
+  std::printf("sky along the corner, largest local step %.3f codes\n",worst);
+  EXPECT_LT(worst,1.);
+}
+
 TEST(WideLight, AShareOfTheSkyOnly) {
   Room s;
   const auto p=s.lit(s.card(-3,-2,3,2,{}),s.plane({0,0,1,0},false));
