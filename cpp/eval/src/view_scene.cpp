@@ -141,7 +141,7 @@ std::vector<char> seen_of(const Tree& t, std::uint32_t node) {
     if (const S::View* v = view_of(t.comp, i)) all.push_back({i, showing(t, i), seen_by_view(t, *v), i == node});
   const auto sees = [&](const Other& a, const Other& b) {
     for (std::uint32_t i = 0; i < t.count; ++i)
-      if (a.seen[i] && b.showing[i]) return true;
+      if (a.seen[i] && b.showing[i] && draws(t.node(i))) return true;  // the paint below a drawing shows nothing without it
     return false;
   };
   for (bool more = true; more;) {
