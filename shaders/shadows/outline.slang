@@ -391,14 +391,15 @@ void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     write(between, p, packLess(less, known));
 }
 
-// The filter of shared_rays.slang over the differences, three times as wide: they have no edge of their own to keep.
-static const float kWider = 3.0;
+// A mean of the differences over half an edge's width to each side, which have no edge of their own to keep, and over so many
+// pixels at most.
+static const float kWider = .5, kFarLess = 9.0;
 float3 gatherLess<let down : bool>(int2 p, Plane m, float3 reach, bool mine, out float3 known) {
     const int2 way = down ? int2(0, 1) : int2(1, 0);
     float3 all = 0.0, sum = 0.0;
-    float side = 1.0;
-    const Reach r = reachOf(reach * kWider, side);
-    for (int t = -4; t <= 4; ++t) {
+    const float3 wide = clamp(reach * kWider, 1.0, kFarLess);
+    const int far = int(ceil(max(wide.x, max(wide.y, wide.z)) - .5));
+    for (int t = -far; t <= far; ++t) {
         const int2 q = p + way * t;
         if (any(q < 0) || any(q >= int2(size()))) continue;
         float w = 1.0;
@@ -408,7 +409,7 @@ float3 gatherLess<let down : bool>(int2 p, Plane m, float3 reach, bool mine, out
         }
         float3 is;
         const float3 v = lessOf(down ? read(between, q) : read(light, q), is);
-        const float3 f = is * (t == 0 ? float3(2.0) : weightAt(r, abs(t)));
+        const float3 f = is * saturate(wide + .5 - float(abs(t)));
         sum += v * f, all += f;
     }
     known = select(all > 0.0, float3(1.0), float3(0.0));
@@ -502,6 +503,25 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                 base[k] = sumOf(o, d, 0.0);
                 slope[k] = float2(o->w[2] + 2.0 * o->w[5] * q.x + o->w[6] * q.y, o->w[3] + o->w[6] * q.x + 2.0 * o->w[7] * q.y);
             }
+            // Of a round lamp the cells are a little off, .006 at most, which shows in the dark. By a straight edge the part is known:
+            // so how far off they are for the straight edge that the outline is nearly is taken from them.
+            float3 edge[4] = { float3(0.0), float3(0.0), float3(0.0), float3(0.0) };  // its slope, and its sum at the middle
+            float straight = 0.0;
+            bool whole = round;
+            if (round) [ForceUnroll] for (uint k = 0; k < 4; ++k) {
+                Outline* o = outlineAt(about.knot[k], j);
+                const float3 bent = float3(o->w[5], o->w[6], o->w[7]);
+                float2 to = 0.0;
+                [ForceUnroll] for (uint turn = 0; turn < 3; ++turn) {
+                    const float2 s2 = slope[k] + float2(2.0 * bent.x * to.x + bent.y * to.y, bent.y * to.x + 2.0 * bent.z * to.y);
+                    const float v = base[k] + dot(slope[k], to) + bent.x * to.x * to.x + bent.y * to.x * to.y + bent.z * to.y * to.y;
+                    edge[k] = float3(s2, v - dot(s2, to));
+                    to -= s2 * (v / max(dot(s2, s2), 1e-12));
+                    to /= max(length(to), 1.0);
+                }
+                const float t = clamp(edge[k].z / max(length(edge[k].xy), 1e-9), -1.0, 1.0);
+                straight += about.near[k] * o->trust * (.5 + (t * sqrt(1.0 - t * t) + asin(t)) * .318309886);
+            }
             float sent = 0.0, lit = 0.0;
             for (uint c = 0; c < kCells * kCells; ++c) {
                 const float2 square = (float2(c % kCells, c / kCells) + .5) * (2.0 / float(kCells)) - 1.0;
@@ -511,6 +531,7 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                 const float3 way = towards(l, spot.at, on, normal, far, weight);
                 if (!(weight > 0.0)) continue;
                 const float2 to = onLamp(l, spot.at, way, far);
+                whole = whole && length(to - on) < .05;  // the horizon cuts none of it
                 float part = 0.0;
                 [ForceUnroll] for (uint k = 0; k < 4; ++k) {
                     const float near = about.near[k];
@@ -520,10 +541,11 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                     const float v = base[k] + dot(slope[k], to) + bent.x * to.x * to.x + bent.y * to.x * to.y + bent.z * to.y * to.y;
                     const float2 s2 = slope[k] + float2(2.0 * bent.x * to.x + bent.y * to.y, bent.y * to.x + 2.0 * bent.z * to.y);
                     part += near * o->trust * litPart(v, float2(dot(s2, by[0]), dot(s2, by[1])), 1.0 / float(kCells));
+                    if (round) straight -= near * o->trust * litPart(edge[k].z + dot(edge[k].xy, on), float2(dot(edge[k].xy, by[0]), dot(edge[k].xy, by[1])), 1.0 / float(kCells)) / float(kCells * kCells);
                 }
                 lit += weight * part / all, sent += weight;
             }
-            if (sent > 0.0) result[j] = lerp(result[j], saturate(lit / sent + less[j]), saturate(all));
+            if (sent > 0.0) result[j] = lerp(result[j], saturate(lit / sent + (whole ? straight / all : 0.0) + less[j]), saturate(all));
         }
         keepLight(p, s.index, packLight(result, kept >> 30));
     }
