@@ -174,7 +174,8 @@ class Lamp(Dot):
     that, and add it to the scene; what is never on the scene shines unseen.
 
     `P.Lamp(sky=("#c9d6e6", "#8f9aa6"))` is light from all round, from above and from the horizon, as far as nothing stands in its way; one colour
-    for both, or by ways, `sky=[(P.UP, "#5a78b8"), (P.LEFT, "#ff9a5a")]`, mixed between.
+    for both, or by ways, `sky=[(P.UP, "#5a78b8"), (P.LEFT, "#ff9a5a")]`, mixed between. Even one way takes a list,
+    `sky=[(P.UP, "#5a78b8")]`: a bare pair is two colours, since a direction can also be an RGB triple.
 
     What it lights casts shadows, the softer the larger the lamp is; `casts_shadows=False` leaves them out, for the whole film. In
     them is what the lit things throw back, and under lamps far away alone a little daylight too: under a panel alone they are deep, and
@@ -356,6 +357,8 @@ class Lamp(Dot):
         if name == "away":
             shows = self.node.__dict__.get("shows")
             return next((s.away for s in self._screens), None if shows is None else shows.away)
+        if name == "front" and self._kind == "picture" and self.node.shows.away is not None:
+            raise ValueError(ONE_PLACE)
         if name == "direction" and not self.far:
             raise AttributeError("a lamp that is at a place has no direction: it shines to all sides, `lamp.animate.shift(...)` moves it"
                                  if self._kind == "near" else _NOT_OF[self._kind]["direction"])
@@ -721,8 +724,6 @@ def _sky_parts(value) -> tuple:
 
     colour = lambda v: tuple(_one_color("a sky", v))[:3]  # noqa: E731
     several = type(value) in (tuple, list) and not is_way(value)
-    if several and len(value) == 2 and is_way(value[0]) and not is_way(value[1]) and not (type(value[1]) in (tuple, list) and is_way(value[1][0])):
-        value = [value]  # one way with its colour
     if several and value and all(type(v) in (tuple, list) and len(v) == 2 and is_way(v[0]) for v in value):
         ways = [tuple(fold(c) for c in as_point(v, "a way of a sky")) for v, _ in value]
         if any(not any(map(is_expr, v)) and not any(v) for v in ways):

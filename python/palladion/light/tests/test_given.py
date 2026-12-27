@@ -502,3 +502,47 @@ def test_solids_are_not_lit_by_one() -> None:
     scene.add(P.Sphere(), P.Lamp(sky="#fff"))
     with pytest.raises(SceneInvalid, match="a sky lights drawings alone"):
         scene.to_wire()
+
+
+def test_a_copy_that_leaves_after_the_first_frame_takes_who_stands_there(given) -> None:
+    ground, sky = P.Ground(-2.6, horizon=.9), P.Lamp(sky="#445566")
+    floor = pane(8, 3).move_to((0, -2.7, 0)).set_light(sky, form=ground)
+    girl = pane(.8, 2).move_to((-2, -1.6, 0)).stand_on(ground).set_light(sky)
+    room = P.VGroup(floor, girl)
+    other = room.copy()
+    scene = P.Scene()
+    scene.add(room, other)
+    scene.play(other.animate.shift(5 * P.RIGHT))
+    a, b, c, d = given(scene, floor, girl, other[0], other[1])
+    assert a is b and c is d and a is not c
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_picture_lamp_needs_one_place_to_stand(reverse) -> None:
+    ground = P.Ground(-2.6, horizon=.9)
+    a, b = pane().stand_on(ground), pane().stand_on(ground.level(1))
+    picture = P.VGroup(b, a) if reverse else P.VGroup(a, b)
+    girl = pane().set_light(P.Lamp(picture=picture))
+    scene = P.Scene()
+    scene.add(picture, girl)
+    with pytest.raises(SceneInvalid, match="picture=.*stand_on"):
+        scene.to_wire()
+
+
+def test_the_first_of_two_sky_colours_can_be_an_rgb_triple(given) -> None:
+    girl = pane().set_light(P.Lamp(sky=((.2, .4, .8), "#ff9900")))
+    scene = P.Scene()
+    scene.add(girl)
+    light, = given(scene, girl)
+    sky, = of_kind(light, "sky")
+    assert len(sky.at) == ROUND + 2
+    assert [number(light, sky.at[0] + k) for k in range(3, 6)] == pytest.approx([((c + .055) / 1.055) ** 2.4 for c in (.2, .4, .8)])
+    girl.set_light(P.Lamp(sky=[(P.UP, "#ff9900")]))
+    light, = given(scene, girl)
+    assert len(of_kind(light, "sky")[0].at) != ROUND + 2
+
+
+def test_a_picture_on_a_wall_cannot_animate_a_second_front() -> None:
+    lamp = P.Lamp(picture=pane(), away=P.Ground(-2.6, horizon=.9).wall(-1.1))
+    with pytest.raises(ValueError, match="said once"):
+        lamp.front.animate.set_value(1)

@@ -1436,8 +1436,17 @@ def _in_spaces(core, nodes: list, *tops) -> tuple[list, dict, dict]:
             by_lamp.setdefault(id(lamp), (lamp, []))[1].append(node)
     laid = {id(node) for node in nodes if isinstance(node.lit.form, OnSurface)}
     hung = [some for some in by_lamp.values() if not some[0].far and some[0].over is not None or any(isinstance(s.away, Surface) for s in some[0]._screens)]
-    shine = {id(lamp): (lamp, said) for node in nodes for lamp in node.lit.wide if lamp._kind == "picture"
-             if (said := next((m.node.__dict__["stood"] for m in lamp.picture.get_family() if m.node is not None and m.node.__dict__.get("stood") is not None), None)) is not None}
+    shine: dict = {}
+    pictures = {id(lamp): lamp for node in nodes for lamp in node.lit.wide if lamp._kind == "picture"}
+    for key, lamp in pictures.items():
+        # One stand_on call gives the whole drawing one sheet. Even on the
+        # same ground, separately placed feet can give two different depths.
+        places = {id(s): s for m in lamp.picture.get_family() if m.node is not None and (s := m.node.__dict__.get("stood")) is not None}
+        if len(places) > 1:
+            raise SceneInvalid("P.Lamp(picture=...) shines from one plane: use stand_on once on the whole picture, "
+                               "or a separate lamp for each place it stands", lamp.node.site)
+        if places:
+            shine[key] = lamp, next(iter(places.values()))
     if not laid and not hung and not shine and not any(node.__dict__.get("stood") is not None for node in nodes):
         return [], {}, {}
     order: dict = {}
@@ -1492,7 +1501,8 @@ def _stands_in(node, sheets: dict, floors: list, stands: Callable) -> Sheet | No
     if (key := ("said", id(said))) not in sheets:
         space, lies = said.on.ground.space(), maps_of(node)[2]
         # A copy of a room and of who stands in it have gone the same way since they were lit.
-        floor = min((f for f in floors if alike(f.space, space)), key=lambda f: (elsewhere(f), round(float(np.abs(np.subtract(f.goes, lies)).max()), 6), not f.surface.is_level),
+        floor = min((f for f in floors if alike(f.space, space)),
+                    key=lambda f: (elsewhere(f), f.node.lit.home is not node.lit.home, round(float(np.abs(np.subtract(f.goes, lies)).max()), 6), not f.surface.is_level),
                     default=Floor(None, space))
         sheets[key] = Sheet(floor, stands(Thing(said.drawing, np.array(said.began) if said.began else _some(node))), floors)
     return sheets[key]
