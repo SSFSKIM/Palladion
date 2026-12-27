@@ -236,16 +236,16 @@ class Recording:
             for k, v in (more or {}).items():
                 tape.output(("bone", k), v)
         self.program, self.meshes, self.bones = tape.program(), list(meshes), [*bones, *(more or ())]
-        self.leans = self._leaning(list(bones))
+        #: Which of the bones lean and which change their size, for any of some sets of what may be told; what never does is a plain place and turn.
+        self.leans, self.grows = self._leaning(list(bones))
         self.joints = {n: len(K.meshes[n].joints) + bool(K.meshes[n].loose.any()) for n in meshes}
 
-    def _leaning(self, bones) -> list:
-        """The bones that lean for any of some sets of what may be told; what never does is a plain place, turn and size."""
+    def _leaning(self, bones) -> tuple[list, list]:
         if not bones:
-            return []
+            return [], []
         rng, n = numpy.random.default_rng(3), 12
         out = self.program.run({k: rng.uniform(-.2, 1, n) for k in self.program.inputs}, n)
-        return [b for b in bones if numpy.abs(out["bone", b][:, 10:]).max() > 1e-7]
+        return tuple([b for b in bones if numpy.abs(out["bone", b][:, of] - usual).max() > 1e-7] for of, usual in ((slice(10, 13), 0.0), (slice(7, 10), 1.0)))
 
     def _places(self, name):
         """Where an output's numbers lie; those that are known get a place of their own."""
