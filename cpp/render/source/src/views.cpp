@@ -34,7 +34,7 @@ std::shared_ptr<const scene::FrameDescription> part_of(const scene::FrameDescrip
   const scene::View& own = *frame.view;
   if (middle == own.middle && size == own.frame_size) return std::make_shared<const scene::FrameDescription>(frame);
   auto view = std::make_shared<scene::View>(own);
-  view->frame_size = size, view->middle = middle;
+  view->frame_size = size, view->middle = middle, view->whole = own.whole ? own.whole : frame.view;
   const double by = double(size[1]) / own.frame_size[1];
   for (scene::CameraStep& c : view->steps) {
     c.vertical_fov = float(2 * std::atan(std::tan(double(c.vertical_fov) / 2) * by));

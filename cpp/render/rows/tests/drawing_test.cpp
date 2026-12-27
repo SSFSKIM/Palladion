@@ -75,6 +75,20 @@ TEST(Drawing, OnlyTheActualReaderAndViewDistinguishTheInk) {
   EXPECT_NE(centred.hash, t.get().hash);
 }
 
+TEST(Drawing, OfAPartOfAViewTheMakerIsToldWhereTheWholeOneSeesIt) {
+  Ink t;
+  t.made->eye = true;
+  const auto whole = t.get();
+  auto part = std::make_shared<scene::View>(*t.view);
+  part->whole = t.view;
+  part->steps[0].vertical_fov = .5f, part->steps[0].shift = {.25f, -1};
+  t.frame.view = part;
+  const auto drawn = t.get();
+  ASSERT_EQ(drawn.eyes.size(), 1u);
+  EXPECT_EQ(drawn.eyes[0], whole.eyes[0]);
+  EXPECT_EQ(drawn.hash, whole.hash);
+}
+
 TEST(Drawing, SelectedPosesAreBoundByGroupAndByAddressWithinTheGroup) {
   Ink t;
   t.pose(1);

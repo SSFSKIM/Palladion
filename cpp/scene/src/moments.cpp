@@ -520,12 +520,17 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
   const auto named = [](const Hash& of) { return list_root("palladion.scene.middle.v1", 1, {&of, 1}); };
   auto out = std::make_shared<FrameDescription>(two);
   if (two.view->steps.size() == 2) {
-    auto view = std::make_shared<View>(*two.view);
-    const EyeBetween eye(view->steps);
-    CameraStep middle = eye.lens(8);
-    middle.view_from_world = narrow(reversed(eye.world_from_view(8)));
-    view->steps.insert(view->steps.begin() + 1, middle);
-    view->hash = named(two.view->hash);
+    const auto of = [&](const View& v) {
+      auto view = std::make_shared<View>(v);
+      const EyeBetween eye(view->steps);
+      CameraStep middle = eye.lens(8);
+      middle.view_from_world = narrow(reversed(eye.world_from_view(8)));
+      view->steps.insert(view->steps.begin() + 1, middle);
+      view->hash = named(v.hash);
+      return view;
+    };
+    auto view = of(*two.view);
+    if (view->whole) view->whole = of(*view->whole);
     out->view = std::move(view);
   }
   if (two.scene3) {
