@@ -454,6 +454,11 @@ bool lit_evenly(const scene::Scene3& s, std::span<const Density* const> of, U fi
   return true;
 }
 std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<const Density* const> of, U first, U last) {
+  // A change of coordinates can carry a walk to another view, not to another shader input.
+  for (const Density* a : of)
+    if (a->shader && a->shader->moments() > 1)
+      for (U k = first + 1; k <= last; ++k)
+        if (a->shader->values_at(k) != a->shader->values_at(first)) return {};
   // Whatever the picture's size, since the graph asks before that is known.
   const AirPicture p{U(std::lround(4096. * d.view->frame_size[0] / d.view->frame_size[1])), 4096};
   const U to = (first + last + 1) / 2;

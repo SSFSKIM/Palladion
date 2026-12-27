@@ -583,6 +583,11 @@ Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
     e.count(c.lamps);
     for (const std::uint32_t l : c.lamps) e.u32(l);
   }
+  if (!c.later.empty()) {
+    e.count(c.later);
+    for (const auto& row : c.later)
+      for (const std::uint32_t v : row) e.u32(v);
+  }
   return e.done();
 }
 

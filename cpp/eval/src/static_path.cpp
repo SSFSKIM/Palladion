@@ -269,6 +269,13 @@ bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
   using P = S::PropertyId;
   const NodePrep& p = nodes[step.node];
   const bool property = step.kind == Kind::Property;
+  if (p.at_hit && step.property == P::ShaderElement) return false;
+  // The user's Gradient gathers shader numbers at the user's own time. A material that also needs
+  // a map, an implicit inside, a scale or a texture at opening still gathers those there.
+  if (step.kind == Kind::Gradient && (p.kind == S::NodeKind::Surface || p.kind == S::NodeKind::Density) &&
+      p.maps.empty() && p.inside < 0 && !p.shader_values.empty() &&
+      std::ranges::all_of(p.shader_values, [&](std::uint32_t i) { return nodes[i].at_hit; }))
+    return false;
   if (is_shader(p.kind) || p.kind == S::NodeKind::FrameFinish || p.kind == S::NodeKind::Footage) return property;
   if (p.kind == S::NodeKind::Surface &&
       (step.kind == Kind::Paint || step.kind == Kind::Gradient ||
