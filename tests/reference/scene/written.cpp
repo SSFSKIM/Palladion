@@ -505,6 +505,16 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   if (!counted && of_surface && kind != Kind::Matter)
     for (const File& f : files)
       if (std::regex_search(f.text, std::regex("\\.\\s*pixel\\b"))) throw Refused("a shader that asks how wide a pixel is, built before a point said how many of its changes go to one");
+  // Palladion's own field colours leave a line off ground that is flat over a pixel of the frame, and are told of a 1024th of it.
+  std::vector<File> texts = files;
+  if (!makes)
+    for (File& f : texts)
+      if (f.text.find("struct NumberColours {") != std::string::npos) {
+        const std::string flat = "smoothstep(1e-5, 1e-4, change / lines)";
+        const std::size_t at = f.text.find(flat);
+        if (at == std::string::npos) throw Refused("a field's colours whose lines leave flat ground out in another way");
+        f.text.replace(at, flat.size(), "smoothstep(1e-5, 1e-4, " + std::to_string(PaintedPlace::kFiner) + " * change / lines)");
+      }
   std::string caller = "import palladion.shader;\nimport \"" + files[0].path + "\";\n";
   caller += kGiven;
   if (makes) caller += kTexelCaller;

@@ -9,7 +9,7 @@
 //   resolve_stage(*build, d);                       // 5. tracks on solved times
 //   //   K3/K9: lay out key poses
 //   bake_stage(*build, d, threads);                 // 7. the bakes: stateful domains and captured outlines
-//   light_stage(*build, d, threads);                //    and the light that its surfaces send on
+//   light_stage(*build, d, threads);                //    how it goes from frame to frame, and the light that its surfaces send on
 //   //   K9: check every named blob
 //   entity_stage(*build, d);                        //    the entity table (FD5)
 //   build->finish(d);                               // 8. the .pldn bytes
@@ -177,8 +177,9 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0,
                 eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr);
 
-/// The light that the scene's surfaces send on (cpp/eval's sent_light.h), measured on the package with every other bake where a light of
-/// the scene, or what shines, asks for it; writes `baked.sent_light`, and to `baked.given` that of the views that are lit apart. After
+/// How a 3D scene goes from frame to frame (cpp/eval's watch.h), and the light that its surfaces send on (sent_light.h), measured on the
+/// package with every other bake where a light of the scene, or what shines, asks for it; writes `baked.jumps` and `baked.sent_light`, and
+/// to `baked.given` those of the views that are lit apart. After
 /// the shaders' compile: `answers` says what the surfaces that wear one are like, and without it each is its one BaseColor. `blobs`:
 /// where the bytes of the package's blobs are, for a mesh whose points are in them. `kept_light`, where given, holds what was measured
 /// before (sent_light_kept.h). The bytes depend on neither `threads` nor that.

@@ -459,6 +459,8 @@ def test_a_copy_copies_arrays_nested_in_its_nodes_fields() -> None:
     from palladion.core import Surface
 
     m = Mobject(Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]]))
+    assert m.copy().node.mesh[0] is m.node.mesh[0] and not m.node.mesh[0].flags.writeable  # nobody writes to it
+    m.node.mesh = tuple(a.copy() for a in m.node.mesh)
     c = m.copy()
     c.node.mesh[0][0] = 7
     assert m.node.mesh[0][0] == 0
