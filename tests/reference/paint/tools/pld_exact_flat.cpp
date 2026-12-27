@@ -13,6 +13,7 @@
 #include <iostream>
 #include <thread>
 
+#include "../../scene/clips.h"
 #include "../../scene/paints.h"
 #include "../../tools/cli.h"
 #include "palladion/eval/opened_package.h"
@@ -57,6 +58,7 @@ int main(int argc, char** argv) {
     }
     const scene::ShaderPaints paints(threads);
     const Views views(opened);
+    const scene::Clips clips(scene::Clips::usual_blobs());
     if (frame >= evaluator->duration()) throw std::runtime_error("the scene has " + std::to_string(evaluator->duration()) + " frames");
     std::vector<std::uint8_t> only;
     if (!only_path.empty()) {

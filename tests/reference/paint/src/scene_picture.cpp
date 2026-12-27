@@ -160,6 +160,7 @@ std::array<double, 3> background_of(const S::Composition& c, const eval::Evaluat
 }
 
 CodeOfPaints paint_code;  // what code_of_paints was given
+PicturesOfFootage footage_pictures;
 
 // The packages whose views may be shown, by their containers, each view opened when it is first met.
 struct Openable {
@@ -985,6 +986,29 @@ struct Maker {
     p.bright = bright(light_of(i));
     return p;
   }
+  std::shared_ptr<const Pixels> pixels_of(std::uint32_t i, const ir::Hash& hash) const {
+    const S::ImageData& data = image_data(i, hash);
+    if (!data.pixels()) refuse(i, "painted with a picture of numbers");
+    auto image = std::make_shared<Pixels>();
+    image->width = int(data.width());
+    image->height = int(data.height());
+    image->rgba.assign(data.pixels()->begin(), data.pixels()->end());
+    return image;
+  }
+  // The picture that a file's or a clip's footage stands at as the shutter opens, which holds through it.
+  std::shared_ptr<const Pixels> shown_of(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own) const {
+    if (!footage_pictures) refuse(i, "a video's frame");
+    ir::Hash name = used.image;
+    const std::int64_t opens = evaluator.grid().frame_start(evaluator.grid().frame_at(scene.time));
+    if (scene.time != opens) {
+      const eval::EvaluatedScene then = evaluator.evaluate(opens);
+      const auto& paints = then.nodes[i].paints;
+      const auto& at = own == S::PropertyId::StrokeColor ? paints->stroke : paints->fill;
+      if (!at || at->footage != used.footage) refuse(i, "a video under light, over the shutter");
+      name = at->image;
+    }
+    return footage_pictures(package, used.footage, name);
+  }
   std::optional<Paint> imaged(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m) const {
     if (used.footage != kNone && node(used.footage).kind_as_Footage()->view() != nullptr) return viewed(i, used, own, m);
     if (of == Of::Card) refuse(i, "painted with an image, on a card");
@@ -995,22 +1019,15 @@ struct Maker {
       if (own == S::PropertyId::StrokeColor) refuse(i, "a stroke with an image whose plane is seen edge on");
       return std::nullopt;  // and so is a fill
     }
-    const auto bytes = evaluator.resource(used.image);
-    if (!bytes) refuse(i, "its image is not in the package");
-    const S::ImageData& data = *flatbuffers::GetRoot<S::ImageData>(bytes->data());
-    if (!data.pixels()) refuse(i, "painted with a picture of numbers");
-    auto image = std::make_shared<Pixels>();
-    image->width = int(data.width());
-    image->height = int(data.height());
+    const std::shared_ptr<const Pixels> image = used.footage != kNone ? shown_of(i, used, own) : pixels_of(i, used.image);
     if (image->width < 1 || image->height < 1) return std::nullopt;
-    image->rgba.assign(data.pixels()->begin(), data.pixels()->end());
     Paint p;
     p.kind = Paint::Kind::Image;
     const auto& v = scene.nodes[i][own];
     p.color = {v[0], v[1], v[2], 1};
-    p.image = std::move(image);
+    p.image = image;
     // It fills (0, 0) to (1, 1), its first row along y = 1.
-    p.to_gradient = times(flipped(double(data.width()), double(data.height())), *back);
+    p.to_gradient = times(flipped(double(image->width), double(image->height)), *back);
     p.fade = used.alpha;
     p.bright = bright(light_of(i));
     p.tinted = used.tinted;
@@ -1618,6 +1635,7 @@ void refuse_finish(const ir::Container& package, const eval::EvaluatedScene& at)
 }
 
 void code_of_paints(CodeOfPaints gives) { paint_code = std::move(gives); }
+void pictures_of_footage(PicturesOfFootage gives) { footage_pictures = std::move(gives); }
 
 Views::Views(std::shared_ptr<const eval::OpenedPackage> package) {
   std::scoped_lock lock(openable.mutex);

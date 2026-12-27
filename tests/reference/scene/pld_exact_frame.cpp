@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "../tools/cli.h"
+#include "clips.h"
 #include "effects.h"
 #include "frame.h"
 #include "package.h"
@@ -102,7 +103,7 @@ std::string joined(const std::vector<std::string>& v) {
 }
 
 /// A frame before its finish, as files: what the numbers are of in `about.txt`.
-void write_unfinished(const std::string& dir, const std::array<int, 2>& whole, const scene::Unfinished& u, const scene::Finish& finish, const scene::Output& output, const std::string& look, scene::Primaries primaries, const std::vector<float>& fixed, std::size_t effects, std::int64_t opens) {
+void write_unfinished(const std::string& dir, const std::array<int, 2>& whole, const scene::Unfinished& u, const scene::Finish& finish, const scene::Output& output, const std::string& look, scene::Primaries primaries, const std::vector<float>& fixed, std::size_t effects, std::int64_t opens, const std::string& package) {
   std::filesystem::create_directories(dir);
   const auto put = [&](const char* name, const std::vector<float>& v) {
     const std::string path = dir + "/" + name + ".f32";
@@ -114,7 +115,7 @@ void write_unfinished(const std::string& dir, const std::array<int, 2>& whole, c
   put("value", u.value), put("value_error", u.value_error), put("taken", u.taken), put("taken_error", u.taken_error), put("bloom", u.bloom), put("bloom_error", u.bloom_error);
   put("halation", u.halation), put("halation_error", u.halation_error), put("glare", u.glare), put("glare_error", u.glare_error), put("fixed", fixed);
   char about[512];
-  std::snprintf(about, sizeof about, "width %d\nof_height %d\ncells %d\nhalf_tan %.17g\noutput %s\nbends %d\nlook %s\nprimaries %s\neffects %zu\nopens %lld\n", whole[0], whole[1], u.cells, u.half_tan, output.rec2020 ? "pq" : "srgb", int(output.bends), look.c_str(), primaries == scene::Primaries::Srgb ? "srgb" : "rec2020", effects, (long long)opens);
+  std::snprintf(about, sizeof about, "width %d\nof_height %d\ncells %d\nhalf_tan %.17g\noutput %s\nbends %d\nlook %s\nprimaries %s\neffects %zu\nopens %lld\npackage %s\n", whole[0], whole[1], u.cells, u.half_tan, output.rec2020 ? "pq" : "srgb", int(output.bends), look.c_str(), primaries == scene::Primaries::Srgb ? "srgb" : "rec2020", effects, (long long)opens, package.c_str());
   const std::string text = about + scene::written_out(finish);
   write_raw(dir + "/about.txt", text.data(), text.size());
 }
@@ -138,13 +139,13 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
   const auto text = reference::read_file(from + "/unfinished/about.txt");
   const std::string about(text.begin(), text.end());
   std::istringstream in(about);
-  std::string word, look, primaries, screen;
+  std::string word, look, primaries, screen, drawn_from;
   bool bends = true;
   scene::Unfinished u;
   int height = 0;
   std::size_t effects = 0;
   std::int64_t opens = 0;
-  if (!(in >> word >> u.width >> word >> height >> word >> u.cells >> word >> u.half_tan >> word >> screen >> word >> bends >> word >> look >> word >> primaries >> word >> effects >> word >> opens)) throw std::runtime_error("no about.txt of a frame before its finish");
+  if (!(in >> word >> u.width >> word >> height >> word >> u.cells >> word >> u.half_tan >> word >> screen >> word >> bends >> word >> look >> word >> primaries >> word >> effects >> word >> opens >> word >> drawn_from)) throw std::runtime_error("no about.txt of a frame before its finish");
   const scene::Finish finish = scene::read_finish(about.substr(std::size_t(in.tellg())));
   const auto get = [&](const char* name) {
     const std::string path = from + "/unfinished/" + name + ".f32";
@@ -163,13 +164,15 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
   u.height = height;
   if (u.width <= 0 || height <= 0 || std::size_t(height) * std::size_t(u.width) != pixels || u.cells != scene::cells_for(height)) throw std::runtime_error("these are not the parts of one whole frame");
   const scene::Output output = screen == "pq" ? scene::Output::pq(bends) : scene::Output{.bends = bends};
+  std::shared_ptr<const eval::OpenedPackage> opened;  // what its effects read lies in it
   scene::EffectsAt by;
   if (effects) {
     if (package.empty()) throw Refused("the parts of a frame that the package's own shaders change: name the package beside --finish-of");
     ir::Diagnostics said;
-    const auto opened = eval::OpenedPackage::open(reference::read_file(package), said);
+    opened = eval::OpenedPackage::open(reference::read_file(package), said);
     const eval::SceneEvaluator* evaluator = opened ? opened->evaluator(said) : nullptr;
     if (!evaluator) throw std::runtime_error(package + " is no package that opens");
+    if (opened->container().package_hash.hex() != drawn_from) throw std::runtime_error(package + " is another package than the parts were drawn from");
     by = scene::effects_of(opened->container(), *evaluator, opens, u.width, height, threads);
     if (by.names.size() != effects) throw std::runtime_error("another package than the parts were drawn from");
   }
@@ -324,6 +327,7 @@ int run(int argc, char** argv) {
   if (!evaluator) refuse_with(said);
   const scene::ShaderPaints paints(ask.threads);
   const reference::Views views(package);
+  const scene::Clips clips(scene::Clips::usual_blobs());
   if (frame >= evaluator->duration()) throw std::invalid_argument("the scene has " + std::to_string(evaluator->duration()) + " frames");
 
   if (crop[2] && (crop[0] < 0 || crop[1] < 0 || crop[0] + crop[2] > ask.width || crop[1] + crop[3] > ask.height))
@@ -706,7 +710,7 @@ int run(int argc, char** argv) {
     }
     pixels = std::size_t(crop[2]) * std::size_t(crop[3]), ask.width = crop[2], ask.height = crop[3];
   }
-  if (finish) write_unfinished(out + "/unfinished", whole, *unfinished, *finish, output, looks[0].name(), choices.primaries, fixed, effects.names.size(), opens);
+  if (finish) write_unfinished(out + "/unfinished", whole, *unfinished, *finish, output, looks[0].name(), choices.primaries, fixed, effects.names.size(), opens, package->container().package_hash.hex());
   std::size_t broken = 0;
   const std::string whole_out = out;
   for (std::size_t l = 0; l < looks.size(); ++l) {
