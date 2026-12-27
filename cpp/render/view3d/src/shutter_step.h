@@ -59,7 +59,7 @@ struct Push {
   Address picture = 0, drawn = 0;
 };
 struct OverlayPush { Address to = 0, pixels = 0, tiles = 0; };
-inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64;  // flags
+inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64, kLined = 128;  // flags
 // The pixels that are drawn after the others (shutter.slang's list, askPlaces and fileLate), and where a list's dispatch is.
 inline constexpr Address kPixelHead = 48, kLateTiles = 16, kPlaces = 32;
 constexpr Address pixels_bytes(U width, U height, Address tiles = 0) { return kPixelHead + (Address(width) * height + tiles) * 4; }
@@ -248,5 +248,5 @@ void register_shutter_glass(graph::Registry&);
 // engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, const ShutterOptions&);
 // engine.shutter.lookup's two members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
-graph::Executable lookup_executable(bool shapes, const ShutterOptions&, std::uint32_t bits = 0, bool lined = false);
+graph::Executable lookup_executable(bool shapes, const ShutterOptions&, std::uint32_t bits = 0);
 }  // namespace palladion::render::view3d

@@ -32,6 +32,7 @@
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lines.h"
+#include "palladion/render/view3d/solids.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
@@ -431,7 +432,7 @@ bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kWideDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
          kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
          kind == kLitMaterials || kind == kWideLitMaterials || kind == kThroughMaterials || kind == kWideThroughMaterials ||
-         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterLined || kind == kShutterGlass || kind == kShutterMaterialGlass ||
+         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kSolidTiles || kind == kSolids || kind == kShutterGlass || kind == kShutterMaterialGlass ||
          kind == kFrontSurfaces || kind == kBodies || kind == kCloudShapes || kind == kCloudsGrown || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind == kClean || kind == kLitClean || kind == kMaterialLitClean ||
          kind.starts_with(kKeySurfaces);
@@ -1183,7 +1184,9 @@ Bytes edges_at(const FrameData& f, bool lit) { return ((lit ? numbered_records(f
 // The air of a view of one step, behind its uniforms and before the tiles listed there. Of such a view every tile that it
 // resolves is listed: first those that have a body in the air and those that have something else there, which alone are worth
 // the kernels that ask for it.
-AirPicture air_picture(const FrameData& f, U width, U height) { return {width, height, raster_step::target_of(f, width, height).margin}; }
+AirPicture air_picture(const FrameData& f, U width, U height, bool lines = true) { return {width, height, raster_step::target_of(f, width, height).margin, lines}; }
+// One of a pair's views (shutter.h) has none of the frame's lines: they are laid over what is looked up in it (lines_tiles.h).
+bool draws_lines(const Node& view) { return view.kind->id != kWideLit && view.kind->id != kWideMaterialLit; }
 Bytes air_of(const FrameData& f, U width, U height) { return air_bytes(*f.source, air_picture(f, width, height)); }
 Bytes tile_bytes(const void* context, U width, U height, TileResolve choice) {
   const auto listed = listed_tiles(context, choice).size();
@@ -1331,7 +1334,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
   };
   const auto tiles = listed_tiles(c.frame, choice);
   if (const Bytes air = air_of(f, c.width, c.height)) {
-    const auto picture = air_picture(f, c.width, c.height);
+    const auto picture = air_picture(f, c.width, c.height, draws_lines(*c.nodes.front()));
     put_air(*f.source, picture, k, v.air_draw, v.air_look, U(table_words(f) - body_words(f)), behind.first(air));
     behind = behind.subspan(air), written += air;
     const auto split = air_tiles(*f.source, picture, k, tiles);
@@ -1812,7 +1815,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         };
         if (air) {
           const U k = c.nodes.front()->params[2].u;
-          const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height), k, tiles);
+          const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height, draws_lines(*c.nodes.front())), k, tiles);
           draw(split.bodies, 2 * part, false), draw(split.some, part, false), draw(split.none, 0, false);
         } else {
           draw(tiles, 0, true);
