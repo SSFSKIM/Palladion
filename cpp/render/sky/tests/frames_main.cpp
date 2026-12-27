@@ -65,7 +65,7 @@ int main(int argc, char** argv) try {
   std::FILE* out = to == "-" ? nullptr : std::fopen(to.c_str(), "wb");
   require(to == "-" || out, "cannot write " + to);
   bool written = true;
-  sky::test::FramesAsk ask{width, height, steps, group, argc > 8 ? U(std::stoul(argv[8])) : 0, argc > 9 ? U(std::stoul(argv[9])) : 0, steps > 1, {}};
+  sky::test::FramesAsk ask{width, height, steps, group, argc > 8 ? U(std::stoul(argv[8])) : 0, argc > 9 ? U(std::stoul(argv[9])) : 0, steps > 1 && device->deviceClass() == gpu::DeviceClass::VulkanCore, {}};  // the arms' branch: a Mac draws every step
   ask.beside = !std::getenv("BESIDE") || std::string_view(std::getenv("BESIDE")) != "0";
   if (argc > 10 && std::string(argv[10]) != "-") ask.edges = std::stof(argv[10]);
   if (argc > 11 && std::string(argv[11]) != "-") ask.overflow = U(std::stoul(argv[11]));
