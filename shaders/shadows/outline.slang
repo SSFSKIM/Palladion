@@ -259,6 +259,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     for (uint j = 0; j < f->lamps; ++j) {
         const CastLamp l = castLamp(f, kMoments / 2u, j);
         Outline o = {};
+        if (j == 0u) o.claimed = lamps;  // where the others of the group may still read it
         if ((lamps >> j & 1u) == 0u || !some || !(widths[j] > 0.0) || !hasOutline(l) || !everFaces(f, j, middle)) {
             if (at == 0u) *outlineAt(knot, j) = o;
             continue;
