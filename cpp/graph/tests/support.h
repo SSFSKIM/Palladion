@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -143,9 +144,10 @@ class HoldingDevice final : public CountingDevice {
     const std::lock_guard l(m_);
     return made_;
   }
-  std::multiset<std::string> await_held(std::size_t n) {  // those held, once there are `n`
+  std::multiset<std::string> await_held(std::size_t n) {  // those held, once there are `n`: a failure if they don't come
     std::unique_lock l(m_);
-    cv_.wait(l, [&] { return held_.size() >= n; });
+    if (!cv_.wait_for(l, std::chrono::seconds(60), [&] { return held_.size() >= n; }))
+      ADD_FAILURE() << "of " << n << " pipelines " << held_.size() << " are being made after a minute";
     return held_;
   }
   std::shared_ptr<gpu::Pipeline> computePipeline(const gpu::ComputePipelineDesc& d) override {

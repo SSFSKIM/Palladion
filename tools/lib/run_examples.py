@@ -35,7 +35,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ARTIFACT_CAP = 64 * 2**20  # bytes --out may hold when the job ends
+ARTIFACT_CAP = 128 * 2**20  # bytes --out may hold when the job ends
 KEPT = ("report.json", "requests.json", "frames.json", "picks.json", "*.pldn", "*.lint.json", "*.layout.json", "*.sheet.png",
         "*.sheet.png.json")  # of a run's output directory; never a raw frame
 

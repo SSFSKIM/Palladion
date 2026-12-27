@@ -4,7 +4,8 @@ Builds each `scene.py` of examples/ and perf/c11/library with `--rehearse --lint
 audio) and holds what lint says to corpus.toml, both ways: a finding not listed there fails, and so
 does a listed one no scene gives, one entry to a finding. Any error-level finding fails, listed
 or not, and on a full run so does an entry whose scene is gone. Each scene's layout dump is held to
-its published schema (../schema/layout-1.schema.json).
+its published schema (../schema/layout-1.schema.json). A scene whose figure's files aren't on this machine
+(PALLADION_FIGURES; they are not in the repository) is named and not judged.
 
     python3 cpp/daemon/lint/tests/corpus.py [--out DIR] [--jobs N] [SCENE_DIR ...]
 
@@ -75,6 +76,8 @@ def run(scene: str, scratch: Path) -> dict:
                        capture_output=True, text=True, timeout=600)
     row = {"scene": scene, "status": p.returncode}
     lint = out / "scene.lint.json"
+    if p.returncode and "FileNotFoundError: no figure is called" in p.stderr:
+        return {**row, "absent": p.stderr[p.stderr.rindex("no figure is called"):].split(":")[0]}
     if p.returncode or not lint.is_file():
         return {**row, "failed": p.stderr[-2000:]}
     jobs = {j["job"]: j for j in json.loads((out / "report.json").read_text())["jobs"]}
@@ -92,7 +95,8 @@ def judge(rows: list[dict], listed: list[dict]) -> list[str]:
     """What is wrong with the scenes' `rows` beside the entries `listed`: each finding a script does
     not accept answers for one entry, and each entry for one finding."""
     bad: list[str] = []
-    left = list(listed)
+    absent = {r["scene"] for r in rows if "absent" in r}
+    left = [k for k in listed if k["scene"] not in absent]
     for r in rows:
         if "failed" in r:
             bad.append(f"{r['scene']}: exit {r['status']}\n{r['failed']}")
@@ -121,10 +125,13 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="lint-corpus-") as scratch, ThreadPoolExecutor(a.jobs) as pool:
         rows = list(pool.map(lambda s: run(s, Path(scratch)), scenes))
     bad = judge(rows, listed)
-    ran = [r for r in rows if "failed" not in r]
+    ran = [r for r in rows if "failed" not in r and "absent" not in r]
     print(f"{len(ran)} of {len(rows)} scenes, {sum(r['seconds'] for r in ran):.0f} s of film: "
           f"{sum(len(r['findings']) for r in ran)} findings, {len(listed)} listed; lint took "
           f"{sum(r['lint_s'] for r in ran):.2f} s, at most {max((r['lint_s'] for r in ran), default=0):.2f} s")
+    for x in rows:
+        if "absent" in x:
+            print(f"{x['scene']}: not run: {x['absent']} on this machine")
     for line in bad:
         print(line)
     if a.out:

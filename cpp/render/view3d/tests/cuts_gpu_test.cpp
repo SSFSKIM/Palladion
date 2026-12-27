@@ -155,7 +155,7 @@ class Films {
  public:
   explicit Films(gpu::Device& d, U width, U height) : width(width), height(height), dev_(d), store_(d), reg_(registry(false)) {
     std::string why;
-    pl_ = Pipelines::warm(*reg_, d, nullptr, &why);
+    pl_ = Pipelines::begin(*reg_, d, nullptr, &why, 0);
     EXPECT_TRUE(pl_) << why;
   }
   struct How {
