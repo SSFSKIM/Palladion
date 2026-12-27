@@ -717,9 +717,15 @@ class Figure(Hands, Posable, SpaceHandle):
             lost = sorted((u, what) for what, u in self._taken_from(hand, takes, late, start, when))
             if fitted and has is None and moments and any(k[0] == "holds" and k[1][0].hands[k[1][1] - 1][1] == hand for k in start) and not any(v > .5 and isinstance(g.at, Follows) for g, v in of(start, "on").items()):
                 lost.insert(0, (0.0, None))  # that was while others acted
+            told_so = None
             for t, after in zip([-math.inf, *moments], [*moments, math.inf]):
                 says = plain.get(t, {})
                 got = [what for at, h, what in takes if at == t and h == hand]
+                if own := {k: v for k, v in says.items() if k[0] == hand}:
+                    if own == told_so and fitted and not got and has is None and any(isinstance(g.at, Follows) for g, v in of(says, "on").items() if v > .5):
+                        for k in own:  # it has hold of that, just so: said again, it stays there
+                            del says[k]
+                    told_so = own
                 takes_it = None if not got or got[-1] is None else holding.holding(got[-1].of)
                 again, has = takes_it is not None and takes_it is has, takes_it if got else has
                 if t > -math.inf:
@@ -1274,6 +1280,15 @@ class Figure(Hands, Posable, SpaceHandle):
                 by = np.asarray(self._place_here(goal, comes), float) - self._place_here(hip, comes)
                 plain[at] = {**plain.get(at, {}), (hand, ("on", hip)): 1.0, **{(hand, ("by", hip, i)): float(v) for i, v in enumerate(by)}}
 
+    def _has_by(self, t, thing) -> bool:
+        """Whether a hand has a thing at a pose of this act, whoever's: as its takes until then leave it, or as it is at the act's line."""
+        its = holding.held(thing) if hasattr(thing, "get_center") else None
+        last = {h: what for u, h, what in sorted(self._all_takes, key=lambda e: e[0]) if u <= t}
+        if any(what is not None and holding.holding(what.of) is holding.holding(thing) for what in last.values()):
+            return True
+        who = its is not None and its.hands and its.who_now()
+        return bool(who) and not (its.hands[who - 1][0]() is self._itself and its.hands[who - 1][1] in last)
+
     def _taken_from(self, hand, takes, late, start, when) -> list:
         """When other hands take things, its own and those of other figures in the same play: `[(the thing's `holding`, the second)]`."""
         out = [(holding.holding(what.of), late(h, t)) for t, h, what in takes if h != hand and what is not None]
@@ -1317,7 +1332,7 @@ class Figure(Hands, Posable, SpaceHandle):
         there = own(self._goal_now(goal or Goal(thing), by_then) if goal is not None or there is None else holding.moved(there, whole.middle()))
         chain, was, ahead = F.chains.get(hand), None, self._foresees(plain, start, through)
         clings = takes is None and "hold" in told and on is not None and isinstance(on.at, Follows)  # it has hold of what it doesn't carry
-        stays = clings and (hand, t) not in self._shared and not (thing in self._shared.values() or (its := holding.held(thing) if hasattr(thing, "get_center") else None) is not None and its.hands and its.who_now())
+        stays = clings and (hand, t) not in self._shared and thing not in self._shared.values() and not self._has_by(t, thing)
         ways = ("pinch",) if pinches else ("palm",) if told or says.get((hand, ("with", "palm")), 0.0) > .5 else grasp.WAYS
         free = 0.0 if lies or chain is not None and hand not in F.wrists or on is None else grasp.HELD_SO if any((hand, (w, 0)) in says for w in ("fingers", "palm")) else 1.0
         leans = {(hand, ("leans", i)): 0.0 for i in range(3)} if hand in c.hands else {}
@@ -1339,7 +1354,7 @@ class Figure(Hands, Posable, SpaceHandle):
         if soon is not None:  # it is on what it takes later, and has it so then
             until = min((u for u, h, what in self._all_takes if u > soon and (h == hand) != (what is not None and holding.holding(what.of) is holding.holding(thing))), default=math.inf)
         carries = takes is not None or soon is not None
-        later = self._used(hand, thing, shape, t, until, plain, start, ahead, late, by_then, there if free == 1.0 else None) if carries and on is not None and free else None
+        later = self._used(hand, thing, shape, t, until if carries else t, plain, start, ahead, late, by_then, there if free == 1.0 else None) if (carries or clings) and on is not None and free else None
         to = next((to for u, to in sorted(((u, to) for (h, u), to in self._out_to.items() if h == hand and t < u <= until), key=lambda e: e[0])), None) if carries else None
         gives = to is not None or carries and any(o is holding.holding(thing) and t < u <= until + 1e-6 for o, u in self._taken_from(hand, self._all_takes, late, self._began, self._when))
         what = usual.what(gives=gives, takes=giver is not None or carries and (its := holding.held(thing)) is not None and its.hands and (who := its.who_now()) and (its.hands[who - 1][0]() is not self._itself or its.hands[who - 1][1] != hand), uses=any(h == hand and t < u <= until for h, u in self._tips))

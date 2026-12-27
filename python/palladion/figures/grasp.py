@@ -36,10 +36,12 @@ STRAIGHTENED, HIGHEST, COMES_UP, LOW, BENT_SO, ILL_SO = .35, .55, .3, .15, .3, 1
 HOOKS, ASIDE = (.3, .6), (-.5, -.25, 0.0, .25, .5)
 #: What counts: the forces that hold a thing; how well skin rubs; the hand's own turn and the bend of its wrist, by their squares; a finger or a thumb that touches nothing; and one that has to be opened for what lies beside the thing.
 EFFORT, RUBS, TURNED, BENT, IDLE, OPENED = .22, .5, .55, 1.5, (.06, .3), (.25, .8)
+#: The same of a usual hold, which has them where they were: one that hangs in the air beside a thing doesn't look as if it held that.
+HANGS_BY = .2, .3
 #: And a finger or a thumb that is through a ring, or in a cup, unless it hangs there or was told to be.
 IN_IT = .15, .3
-#: One that is in what a cup, a bowl or a jar has in it, if it is upright: that is for what is drunk from it.
-IN_CUP = 1.2
+#: One that is in what a cup, a bowl or a jar has in it, if it is upright: that is for what is drunk from it. Its flesh is lower than its bones, by so much of how thick it is.
+IN_CUP, LOWER = 1.2, .6
 #: And a hand that is over it, as a lid is, as much of it as is.
 OVER_CUP = .8
 #: And one that has it from above its rim, as much of the hand as is higher.
@@ -62,7 +64,7 @@ HANGS = .3
 #: How many turns of a hand are tried in one go.
 AT_ONCE = 5
 #: How ill a usual hold may fit a thing, and what it may cost with the force that it takes, so that nothing else is looked for; and of how many that is reckoned.
-USUAL, RECKONED = (1.5, 5.0), 10
+USUAL, RECKONED = (1.5, 5.0), 20
 #: What it costs that a hand is at a place of a thing that it is to stay off; that a place which works, a hammer's face, a knife's point, a cup's rim, is not on the side of its thumb or its fingertips; and that what has its
 #: weight at the end that works isn't held at the other one.
 LEAVES, WORKS, FAR_END = 2.5, .8, 7.0
@@ -587,10 +589,11 @@ def _dear(task, one, hand, angles: dict, idle: bool = True) -> float:
         spots, thick = one.of_thing(np.concatenate(_spots(j[None]), 1)), hand.flesh[f][1]
         off = task.field(spots)
         far = float(off.min()) - thick
-        cost += idle * IDLE[f == "thumb"] * min(max(far, 0.0) / (.3 * thick), 1.0)
+        cost += (IDLE if idle else HANGS_BY)[f == "thumb"] * min(max(far, 0.0) / (.3 * thick), 1.0)
         if not task.told and not (hangs and f != "thumb"):
-            deep = np.clip(np.where(off > 0, task.field.within(spots), 0.0)[0] / thick, 0.0, 1.0)
-            cost += IN_IT[f == "thumb"] * float(deep.max())
+            within = np.where(off > 0, task.field.within(spots), -np.inf)[0] / thick
+            cost += IN_IT[f == "thumb"] * float(np.clip(within, 0.0, 1.0).max())
+            deep = np.clip(within + LOWER, 0.0, 1.0)
             if (in_it := deep > .3).any():
                 p, far_ = spots[0][in_it], 3 * _long(hand) * task.down * (-1 if task.stays else 1)
                 cost += IN_CUP * float((deep[in_it] * (task.field.through(p, p + far_) & ~task.field.through(p, p - far_))).max())

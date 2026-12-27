@@ -518,3 +518,29 @@ def test_a_tool_springs_back_from_what_it_hit_and_a_fist_stays(tool, file):
         high.append(there[2])
     rises = high[1] - high[0]
     assert .02 < rises < .10 if tool else abs(rises) < .005, high
+
+
+def test_a_hand_that_is_told_again_to_have_hold_of_a_thing_stays_on_it(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    block = P.Box(.14, .14, .07).move_to((.12, -.38, 1.0))
+    s.add(girl, block)
+    girl[L]
+    so = {L: {"at": block, "hold": 1}}
+    s.play(P.Act(girl, {.6: so, 1.8: {"head": {"nod": .1}}, 2.4: so, 3.2: {"head": {"nod": 0}}}))
+    at = spots(values(s, tmp_path, pld_ir), girl, L)[round(1.5 * FPS):]
+    assert np.ptp(at, 0).max() < .01, np.ptp(at, 0)
+
+
+def test_a_second_hand_that_joins_in_the_same_act_bears_the_thing_too(file, monkeypatch):
+    """It has the thing with the other's hand and doesn't lean on it, as it would on what stays."""
+    seen, was = [], stage.grasp.found
+    monkeypatch.setattr(stage, "_kept", lambda what, by, make, texts=(): make())
+    monkeypatch.setattr(stage.grasp, "found", lambda *a, **k: seen.append((a[15], a[14])) or was(*a, **k))
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    cup = P.Cylinder(radius=.035, height=.09).move_to((-.1, -.38, 1.0))
+    s.add(girl, cup)
+    s.play(P.Act(girl, {.6: {R: {"at": cup, "holds": cup}}, 1.4: {L: {"at": cup, "hold": 1}}}))
+    assert not seen[-1][0] and seen[-1][1] is not None  # and where the arm has it easily counts
+    seen.clear()
+    s.play(P.Act(girl, {.6: {R: {"at": (-.1, -.38, 1.0), "holds": None}, L: None}, 1.6: {L: {"at": cup, "hold": 1}}}))
+    assert seen[-1][0]
