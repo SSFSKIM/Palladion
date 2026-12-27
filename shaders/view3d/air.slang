@@ -21,6 +21,8 @@ struct AirHead {
     uint own;               // the number that stands for the air's own shown light among the draws
     uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is
     uint bodies;            // the word of the view's table from which on it has its bodies' products
+    uint table;             // from here to its tiles' bits, in words
+    uint none[3];
 };
 struct AirLayer {
     float3 colour;  // light, but of an AIR_SHOWN one
@@ -413,7 +415,7 @@ uint airTile(AirHead* air, float2 place) {
     const uint2 at = min(uint2(max(place, 0.0)) / AIR_TILE, uint2(air->across, air->down) - 1u);
     return at.y * air->across + at.x;
 }
-uint* airBits(AirHead* air) { return (uint*)((AirRow*)((AirLayer*)(air + 1) + air->layers) + air->layers); }
+uint* airBits(AirHead* air) { return (uint*)air + air->table; }
 
 // What lies there in all.
 struct AirSum {
@@ -658,3 +660,15 @@ void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float4 s, inout S 
         todo = todo && !those, lined = false;
     }
 }
+
+// The air while a shutter is open (air.h's AirShutter): `moments` heads, each with its layers and rows, `stride` words from one to the next, the k-th at
+// (k + 1/2) / moments of the shutter. All have one table of tiles, with what any of them has there, and `needs` words from here on is what each layer
+// asks of whoever sums over the shutter.
+struct AirShutter { uint moments, stride, layers, needs; };
+struct AirNeed {
+    float way;   // how far it goes in the picture while the shutter is open, px, at the most
+    float soft;  // and within how many px it changes there, at the least
+};
+AirHead* airMoment(AirShutter* air, uint k) { return (AirHead*)((uint*)(air + 1) + k * air->stride); }
+AirHead* airMomentAt(AirShutter* air, float t) { return airMoment(air, min(uint(max(t, 0.0) * float(air->moments)), air->moments - 1u)); }
+AirNeed* airNeeds(AirShutter* air) { return (AirNeed*)((uint*)air + air->needs); }

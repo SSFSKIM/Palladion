@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -19,6 +20,14 @@ struct AirHead {
   float scale[2], first[2];
   float depth[2], half[2];
   std::uint32_t perspective, own, look, bodies;
+  std::uint32_t table, none[3];
+};
+// Of a shutter (air.slang): a frame's air at `moments` instants.
+struct AirShutter {
+  std::uint32_t moments, stride, layers, needs;
+};
+struct AirNeed {
+  float way, soft;
 };
 struct AirLayer {
   float colour[3];
@@ -28,7 +37,7 @@ struct AirLayer {
 struct AirRow {
   float p[3], at, px[3], inv, py[3], pad0, d[3], pad1;
 };
-static_assert(sizeof(AirHead) == 64 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
+static_assert(sizeof(AirHead) == 80 && sizeof(AirShutter) == 16 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
 inline constexpr std::uint32_t kAirTile = 16;  // px
 }  // namespace abi
 
@@ -102,6 +111,29 @@ std::uint64_t air_bytes(const scene::FrameDescription&, const AirPicture&);
 /// The air at a step of the shutter. `own`, `look`: PreparedView's air_draw and air_look. `bodies`: from which word of the
 /// view's table its bodies' products follow, two words each.
 void put_air(const scene::FrameDescription&, const AirPicture&, std::uint32_t step, std::uint32_t own, std::uint32_t look, std::uint32_t bodies, std::span<std::byte> to);
+/// By how many px of the picture a layer spreads that lies between these distances along the view, through a lens.
+using AirSpread = std::function<double(double near, double far)>;
+/// The air of a frame whose shutter is open, for whoever asks at any moment of it and up to any distance (air.slang, AirShutter): one block of as many
+/// instants, 8 to 64, as nothing of it but its bodies goes farther between two of them than it is soft. The k-th is at (k + 1/2) / moments() of the
+/// shutter. Between the description's steps the camera and what moves are mixed, so that it is the same block for a frame of two steps, three or eight.
+/// A body keeps the walk of the step in whose part of the shutter an instant lies. All instants share one table of the picture's tiles, which holds what
+/// any of them has there. Empty where nothing is in the air: a frame's lines aren't in it.
+class AirShutter {
+ public:
+  static constexpr std::uint32_t kLeastMoments = 8, kMostMoments = 64;
+  AirShutter(const scene::FrameDescription&, const AirPicture&);
+  std::uint32_t moments() const { return moments_; }
+  std::uint64_t bytes() const;  // a multiple of 16
+  /// As put_air. `spread`: how much wider than itself the tiles take each layer, through a lens; none: as it is.
+  void put(std::uint32_t own, std::uint32_t look, std::uint32_t bodies, std::span<std::byte> to, const AirSpread& spread = {}) const;
+
+ private:
+  std::uint64_t stride() const;
+  const scene::FrameDescription* frame_;
+  AirPicture picture_;
+  std::uint32_t layers_ = 0, moments_ = kLeastMoments;
+  std::vector<abi::AirNeed> needs_;  // of each layer
+};
 /// The picture's tiles of 8 px, by their place in its rows, in order: those whose air may hold a body at this step (a walked
 /// cloud), those where it may hold something else, and the others. `among`: these alone, unless there are none.
 struct AirTiles {
