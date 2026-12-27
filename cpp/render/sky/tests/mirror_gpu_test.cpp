@@ -88,6 +88,8 @@ struct Room : eval::test::Rows {
     for (const P of : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, of, constant({.3, .3, .3}));
     base(sky, P::Illuminance, constant({.6}));
   }
+  /// That sky seen straight, where nothing else stands: a view of itself draws none.
+  void behind_all() { block({0, 0, -30}, {40, 40, .1}, {0, 0, 0}, 0, 1, {.18, .18, .18}); }
   /// A sky that is a picture, with the light that comes along each way.
   template <typename Of>
   void sky(Of of, std::uint32_t high = 128) {
@@ -194,7 +196,7 @@ constexpr std::size_t kAbove = std::size_t(kWide) * (kHigh * 3 / 5) * 4;  // wha
 TEST(MirrorGpu, AnEdgeInAFlatMirrorIsAsCleanAsOneSeenStraight) {
   PLD_MIRROR_OPEN(dev);
   Room room(false), behind(false);
-  room.grey(), behind.grey();
+  room.grey(), behind.grey(), behind.behind_all();
   room.floor(.02), room.block({-.8, -.1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
   behind.block({-.8, 2 * Room::kFloor + .1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
   const auto shown = room.open(), there = behind.open();
@@ -214,7 +216,7 @@ TEST(MirrorGpu, AnEdgeInAFlatMirrorIsAsCleanAsOneSeenStraight) {
 TEST(MirrorGpu, AMirrorShowsAPaneAndWhatIsBehindIt) {
   PLD_MIRROR_OPEN(dev);
   Room room(false), behind(false);
-  room.grey(), behind.grey();
+  room.grey(), behind.grey(), behind.behind_all();
   room.floor(.02);
   for (const auto& [to, up] : {std::pair{&room, -.1}, std::pair{&behind, 2 * Room::kFloor + .1}}) {
     const auto pane = to->block({-.6, up, .4}, {.5, .3, .02}, {0, 0, 0}, 0, 1, {.05, .3, .5});
