@@ -474,8 +474,9 @@ static const float kWider = .5, kFarLess = 9.0;
 float3 gatherLess<let down : bool>(int2 p, Plane m, float3 reach, bool mine, out float3 known) {
     const int2 way = down ? int2(0, 1) : int2(1, 0);
     float3 all = 0.0, sum = 0.0;
-    const float3 wide = clamp(reach * kWider, 1.0, kFarLess);
-    const int far = int(ceil(max(wide.x, max(wide.y, wide.z)) - .5));
+    // An edge without end on a plane seen from its side is no number: a loop to it would never end.
+    const float3 wide = select(reach * kWider > 1.0, min(reach * kWider, kFarLess), float3(1.0));
+    const int far = clamp(int(ceil(max(wide.x, max(wide.y, wide.z)) - .5)), 1, int(kFarLess));
     for (int t = -far; t <= far; ++t) {
         const int2 q = p + way * t;
         if (any(q < 0) || any(q >= int2(size())) || g.tiles[nearAt(uint2(q) / 8u)] == 0u) continue;  // csLess wrote the near tiles
