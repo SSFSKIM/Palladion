@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <stdexcept>
 
 #include "palladion/render/regions/context.h"
@@ -64,7 +65,7 @@ std::vector<U> things(const void* frame, const view3d::FrameData& view, const Ca
       if (as.looks && at != scene.copies.end()) {
         own.first = at->first, own.rows = at->rows, own.work = U(std::ranges::find(works, as.looks->hash, [](const auto& w) { return w->hash; }) - works.begin());
         const rows::Layout of = rows::layout_of(*as.looks);
-        for (std::size_t k = 0; k < as.own.size(); ++k)
+        for (std::size_t k = 0; k < std::size(own.own); ++k)  // a ray asks no row for its opacity, the fifth
           if (as.own[k] != eval::kNone) own.own[k] = U(of.kept.at(as.own[k]));
       }
       put(own);
