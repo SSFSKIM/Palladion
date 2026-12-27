@@ -97,8 +97,14 @@ int main(int argc, char** argv) try {
   std::vector<Warm> warm;
   for (const Arm& a : arms) {
     Options o;
+<<<<<<< HEAD
     o.members = a.members, o.front_from = 0, o.steps_everywhere = true;
     if (const char* parts = std::getenv("PLD_N5_PARTS")) o.front_parts = uint32_t(std::stoul(parts));
+||||||| merged common ancestors
+    o.members = a.members, o.front_from = 0;
+=======
+    o.members = a.members, o.front_from = 0, o.exact = std::getenv("PLD_N5_EXACT") != nullptr;
+>>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
     auto reg = test::registry(o);
     auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
     if (!pipelines) throw std::runtime_error(why);
@@ -191,7 +197,7 @@ int main(int argc, char** argv) try {
         write_streams(l, *s->drawn, std::as_writable_bytes(std::span(t)), std::as_writable_bytes(std::span(w)), std::as_writable_bytes(std::span(p)));
         return t;
       }();
-      for (const TileList* of : {&l.edged, &l.few, &l.many, &l.drawn})
+      for (const TileList* of : {&l.edged, &l.few, &l.many, &l.drawn, &l.lit, &l.brush})
         for (uint32_t i = 0; i < of->count; ++i) {
           const uint32_t* r = view.words.data() + list[of->first + 2 * i + 1];
           const uint32_t* e = r + (r[1] & 1 ? 10 : 2);

@@ -106,6 +106,9 @@ struct PortDecl {
   /// element's ids is refused when it is lowered, and on the Step axis an undeclared element's ids are bound to nothing.
   /// A port that reads other frames reads no ids (they are frame-local) and declares none but `All`.
   IdsRead ids_reads = IdsRead::All;
+  /// What it reads follows from the node's parameters and only says who makes it: it never enters the node's hash. Two nodes
+  /// of one hash are the same bytes, whether what they need of it comes through the port or from elsewhere.
+  bool derived = false;
 };
 
 /// The input types a node's kind computes its output type from: per port, per element, the producer's type (none for

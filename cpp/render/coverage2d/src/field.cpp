@@ -140,7 +140,7 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, int width, int heig
 }
 
 Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, int high, const CpuResources& resources,
-                 SoftStore& store, Placed& to, bool points, std::shared_ptr<const LayerView> layer) {
+                 SoftStore& store, Placed& to, bool points, std::shared_ptr<const LayerView> layer, bool under_a_form) {
   // One on a plane is painted as it lies there, in its frame at rest.
   const scene::OnPlane* const plane = draw.rest ? draw.rest->plane.get() : nullptr;
   const scene::Draw2& d = plane ? *plane->of : draw;
@@ -151,7 +151,7 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
   uint32_t at = 0;
   if (d.rest && d.shader) throw std::invalid_argument("coverage2d: a shader's paint at rest");
   if (d.rest && (d.paint != scene::PaintKind::Solid || d.edge) && d.color[3] * d.opacity != 0) {
-    at = to.nets.add(*d.rest, px, width, height);
+    at = to.nets.add(*d.rest, px, width, height, d.form || under_a_form, &store.nets());
     if (!at) return {{}, d.entity, BLEND_PLUS << 4};  // it stays in the records, and paints nothing
     net = &to.nets.placed[at - 1];
     if (plane) flat.frame = net->frame, flat.box = net->box;
@@ -164,14 +164,14 @@ Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, in
   if (d.edge) points = false;  // its share is the same at the four
   // What lies under a form's lights is painted as a draw of its own: on the plane too, by its own net or none.
   const auto under = [&](scene::Draw2 surface) {
-    if (!plane) return paint_draw(surface, px, width, height, resources, store, to);
+    if (!plane) return paint_draw(surface, px, width, height, resources, store, to, false, nullptr, true);
     auto on = std::make_shared<scene::OnPlane>(*plane);
     on->of = std::make_shared<const scene::Draw2>(std::move(surface));
     auto rest = std::make_shared<scene::Rest>(*draw.rest);
     rest->plane = std::move(on);
     scene::Draw2 there = draw;
     there.rest = std::move(rest);
-    return paint_draw(there, picture, wide, high, resources, store, to);
+    return paint_draw(there, picture, wide, high, resources, store, to, false, nullptr, true);
   };
   Paint p = d.shader ? paint_shader(d, *d.shader, px, width, height, resources, to.pictures)
             : d.form    ? paint_form(d, px, width, height, resources, store, to, net, under)

@@ -56,7 +56,7 @@ from . import manim_math as mm
 from . import cuts
 from .cuts import CutsMixin
 from .effects import EffectsMixin
-from .membership import follow, link, linked, reading
+from .membership import CHANGES, follow, link, linked, reading
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -71,6 +71,11 @@ def shown_base(value):
     from palladion.expr import Expr, where
 
     return where(value, 1., 0.) if isinstance(value, Expr) else float(value)
+
+
+def lamp_of(m) -> bool | None:
+    """Of a handle on a light, whether that stands somewhere, as a panel does and a sun or a fill doesn't; None of anything else."""
+    return m.node.size is not None if type(m.node).__name__ == "Light" else None
 
 
 class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
@@ -176,6 +181,10 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
 
     # -- the four primitives (Z4) ------------------------------------------------------
     def _point_groups(self, anchors: bool) -> list:
+        if (lit := lamp_of(self)) is not None:  # nobody sees a lamp: of a panel a group's box has the place, and of a sun, which is nowhere, nothing
+            from .frame import map_points
+
+            return map_points(self.node, np.zeros((1, 3)), None) if lit else []
         raise TypeError(f"{type(self).__name__} wraps a {self.node.type_name} node whose extent is the build's: "
                         "Python cannot read it")
 
@@ -408,6 +417,15 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         from .world import make_flat
 
         return make_flat(self, "unfix_from_frame")
+
+    def stand_on(self, ground, at=None, *, foot=None) -> Mobject:
+        """Says what the drawing stands on, `girl.stand_on(ground)`, a `P.Ground(...)` or a `ground.level(1.1)`: it stays where it is
+        drawn, and its shadow, and the light that falls on it, go by where that is on the ground. `foot`: what of it touches the ground,
+        a place or an object of it, `foot=shoe`, or two, `foot=(left, right)`, followed at every moment, as for one who walks up the
+        picture; its lowest places as the film begins, if not said."""
+        from palladion.ground import stand
+
+        return stand(self, ground, at, foot)
 
     def at_distance(self, distance, seen_at=None, motion_blur: bool | None = None, *, bottom=None, top=None) -> Mobject:
         """Stands the drawing in the world, `distance` units ahead of where the camera first stood: `hills.at_distance(60)`.
@@ -1033,6 +1051,8 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     if _QUIET[0]:
         return
     at_line.stop(handle)
+    for told in CHANGES:
+        told()
     held = handle.__dict__
     if "_taken_by" not in held and ((node := held.get("node")) is None or id(node) not in _MARKED_NODES):
         taken = None  # as `_marked` finds of a node that never was

@@ -1158,8 +1158,9 @@ class _Before:
     scaled. Each capture that another step of the instant reaches is taken instead from a copy,
     kept off stage, of what it reads as the instant finds it."""
 
-    def __init__(self, compiler, cuts, now, interval, live):
+    def __init__(self, compiler, cuts, now, interval, live, lent=frozenset()):
         self.compiler, self.cuts, self.now, self.interval = compiler, cuts, now, interval
+        self.lent = lent  # the things in figures' hands that take another shape (`shapes.Shapes.lent`)
         self.live = live  # {(id(node), property)}: the live places this instant edits, or a later one of its frame
         self.copies, self.earlier = {}, False  # whether it is what played before that reads the copies
         self._clear: dict[int, set] = {}  # id(clip or None) -> what no step of the instant but that clip reaches
@@ -1258,6 +1259,8 @@ class _Before:
         else:
             above, n = r.frame is None or r.frame is not r.node, r.node
             while n is not None and above and n is not r.frame:  # a matrix is captured whole, whatever part is read
+                if self.lent and id(vars(n).get("_lent")) in self.lent:
+                    return True
                 parts.append((n, _PLACE))
                 n = n.parent
             if r.drawing is not None:  # of one outline of the node, whichever it shows
@@ -1590,9 +1593,9 @@ class Maps:
                                      for iv in core._intervals):
             compiler._frames(need=False)  # what starts at a cue can leave a step of about a frame none
         cuts = _Cuts(compiler)
-        outlines, around = {}, ()  # and the changes of shape whose ends go by what they change
+        outlines, around, lent = {}, (), frozenset()  # and the changes of shape whose ends go by what they change
         if (shapes := compiler.__dict__.get("shapes")) is not None:
-            outlines, around = shapes.captured(), shapes.round
+            outlines, around, lent = shapes.captured(), shapes.round, shapes.lent()
         for iv, edits, clips in self._in_order(compiler, cuts, around):
             moves, made = {}, []
             for _, c, writer, fn, mode in edits:
@@ -1610,7 +1613,7 @@ class Maps:
             if cuts.instant(iv) or id(iv) in around:
                 live = {(id(c.node), c.prop) for x, es in self.edits.values()
                         if x is iv or cuts.follows(x, iv) for _, c, *_ in es}
-                before = _Before(compiler, cuts, now, iv, live)
+                before = _Before(compiler, cuts, now, iv, live, lent)
                 made = [(node, prop, before.expr(expr), *rest) for node, prop, expr, *rest in made]
                 for _, clip in clips:
                     before.take(clip)

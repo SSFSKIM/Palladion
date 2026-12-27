@@ -13,6 +13,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
+#include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
@@ -49,6 +50,7 @@
 namespace palladion::render::source {
 namespace {
 
+<<<<<<< HEAD
 // A preset must also choose the makers added later, not just those registered with the base overlay.
 void prefer_coverage(graph::Registry& r, const char* kind) {
   std::string why;
@@ -57,6 +59,11 @@ void prefer_coverage(graph::Registry& r, const char* kind) {
 }
 
 void register_overlay(graph::Registry& r, const std::string& name, bool layers, bool cards) {
+||||||| merged common ancestors
+void register_overlay(graph::Registry& r, const std::string& name, bool layers, bool cards) {
+=======
+void register_overlay(graph::Registry& r, const std::string& name, bool layers, bool cards, bool soft) {
+>>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
   overlay2d::Options today;
   today.line = name == overlay2d::kGroup;
   overlay2d::register_overlay2d(r, today);
@@ -68,7 +75,9 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
   coverage2d::register_coverage2d(r, n5);
   if (layers || cards) coverage2d::register_layer2d(r, n5);
   if (layers) coverage2d::register_parts2d(r, n5);
+  if (soft) coverage2d::register_soft2d(r, n5);
   if (cards) coverage2d::register_cards2d(r, n5);
+<<<<<<< HEAD
   const std::pair<const char*, bool> kinds[] = {{coverage2d::kKind, true}, {coverage2d::kLayerKind, layers || cards}, {coverage2d::kPartsKind, layers}, {coverage2d::kCardsKind, cards}};
   for (const auto& [kind, there] : kinds)
     if (there) prefer_coverage(r, kind);
@@ -77,6 +86,21 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
 bool reads_cards(const graph::RegistrySnapshot& r) {
   const auto kinds = r.implemented_kinds();
   return std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end();
+||||||| merged common ancestors
+  std::string why;
+  for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  for (const auto& [kind, there] : {std::pair{coverage2d::kLayerKind, layers || cards}, {coverage2d::kPartsKind, layers}, {coverage2d::kCardsKind, cards}})
+    if (there)
+      if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+=======
+  std::string why;
+  for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  for (const auto& [kind, there] : {std::pair{coverage2d::kLayerKind, layers || cards}, {coverage2d::kPartsKind, layers}, {coverage2d::kSoftKind, soft}, {coverage2d::kCardsKind, cards}})
+    if (there)
+      if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+>>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
 }
 
 void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) {
@@ -125,7 +149,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   }
   const view3d::ShutterOptions shutter{.under = parts.under, .cards = cards};
   if (parts.two_views) register_two_views(r, shutter);
-  register_overlay(r, parts.overlay, parts.layers, cards);
+  register_overlay(r, parts.overlay, parts.layers, cards, parts.soft);
   if (parts.outputs) {
     parts.outputs(r);
   } else {

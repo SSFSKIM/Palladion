@@ -117,9 +117,9 @@ TEST(Reads, ACycleNamesItsNodes) {
   const ir::Diagnostics d = refused(s);
   ASSERT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
   const std::string m = messages(d);
-  EXPECT_NE(m.find("(node " + std::to_string(a) + ")"), std::string::npos) << m;
-  EXPECT_NE(m.find("(node " + std::to_string(b) + ")"), std::string::npos) << m;
-  EXPECT_EQ(m.find("(node " + std::to_string(c) + ")"), std::string::npos) << m;
+  EXPECT_NE(m.find("(node " + std::to_string(a) + ", scene.py:"), std::string::npos) << m;
+  EXPECT_NE(m.find("(node " + std::to_string(b) + ", scene.py:"), std::string::npos) << m;
+  EXPECT_EQ(m.find("(node " + std::to_string(c) + ","), std::string::npos) << m;
   // A node reading its own world through its translation is a cycle too.
   Package w;
   const auto n = w.group();
@@ -1550,8 +1550,8 @@ TEST(ExprPaths, APathReadingItsOwnBoxIsACycleAndItsOwnWorldIsNot) {
   const ir::Diagnostics d = refused(s);
   ASSERT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
   const std::string m = messages(d);
-  EXPECT_NE(m.find("(node " + std::to_string(p) + ")"), std::string::npos) << m;
-  EXPECT_EQ(m.find("(node " + std::to_string(other) + ")"), std::string::npos) << m;
+  EXPECT_NE(m.find("(node " + std::to_string(p) + ", scene.py:"), std::string::npos) << m;
+  EXPECT_EQ(m.find("(node " + std::to_string(other) + ","), std::string::npos) << m;
 
   Package w;
   w.t().root = w.frames(10);

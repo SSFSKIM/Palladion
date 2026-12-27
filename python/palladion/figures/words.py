@@ -10,6 +10,8 @@ import warnings
 from typing import Callable, Mapping
 
 from palladion.rig.face import EXPRESSIONS
+from palladion.rig.grips import CURLS, GRIPS, HANDS
+from palladion.rig.holding import Thing, lay
 from palladion.rig.pose import Controls, Pose, _number, _told
 from palladion.rig.skeleton import SIDES, _near
 
@@ -60,21 +62,6 @@ MOUTHS: dict[str, dict] = {
     "kk": {"jawOpen": .20, "mouthLowerDown": .22},
 }
 
-#: How a hand is held: the curl of each finger's three joints in radians, from the palm out, and how far the thumb lies across the palm and
-#: how it curls. `spread`: the fingers apart, in radians each.
-HANDS: dict[str, dict] = {
-    "relaxed": dict(index=(.22, .30, .18), middle=(.30, .36, .22), ring=(.38, .42, .25), pinky=(.44, .46, .28), thumb=(.25, .15, .15), spread=.02),
-    "flat": dict(index=(0, 0, 0), middle=(0, 0, 0), ring=(0, 0, 0), pinky=(0, 0, 0), thumb=(.05, 0, 0), spread=0.0),
-    "open": dict(index=(-.12, .05, .03), middle=(-.08, .05, .03), ring=(-.08, .06, .04), pinky=(-.10, .08, .05), thumb=(-.25, -.05, -.05), spread=.16),
-    "fist": dict(index=(1.35, 1.55, .95), middle=(1.40, 1.60, .95), ring=(1.42, 1.60, .95), pinky=(1.42, 1.55, .95), thumb=(.75, .55, .75), spread=-.02),
-    "point": dict(index=(.02, .05, .04), middle=(1.25, 1.50, .9), ring=(1.35, 1.55, .9), pinky=(1.38, 1.50, .9), thumb=(.65, .45, .55), spread=0.0),
-    "pinch": dict(index=(.55, .68, .53), middle=(.66, .78, .42), ring=(.62, .72, .40), pinky=(.52, .62, .35), thumb=(.70, .10, 0), spread=.02),
-    "hold": dict(index=(.62, .78, .45), middle=(.70, .82, .48), ring=(.74, .85, .50), pinky=(.76, .85, .50), thumb=(.70, .20, .35), spread=.02),
-}
-
-#: What of a hand is put on a place: `{"at": cup, "with": "pinch"}`.
-GRIPS = ("palm", "fingers", "pinch", "wrist")
-
 #: The numbers of a joint of the body: turned to its left, raised, tilted to its right, and out of its place to its left, forward and up.
 JOINT = ("turn", "nod", "tilt", "x", "y", "z")
 BODY = ("hips", "chest", "neck", "head")
@@ -92,8 +79,11 @@ class Follows:
 
     def __init__(self, of, by=(0.0, 0.0, 0.0)):
         self.of, self.by = getattr(of, "_real", of) if hasattr(of, "get_center") else tuple(of), by
+        if hasattr(self.of, "_looked_at"):  # a whole figure is met by its head, and goes on being so wherever that goes
+            self.of = self.of._looked_at()
         if hasattr(self.of, "_stays"):
-            self.of.figure._part(self.of.name, True)  # at hand should the two look at each other
+            for still in ("looks", True):  # at hand should the two look at each other
+                self.of.figure._part(self.of.name, still)
 
     def __call__(self, t):
         from palladion import expr as X
@@ -126,6 +116,7 @@ class Goal:
     being on wherever that goes, or what gives a point for seconds. `on`: the limb that is put there, if it isn't looked at."""
 
     passes = False  # whether a hand only comes by it, on its way round a thing
+    lay = None  # of a place on a thing in a hand, how that lay when it was said (`rig.holding.lay`)
     wide = 0.0  # of something looked at, how far from its middle the eyes wander on it, in the scene's units
 
     def __init__(self, at, on: str | None = None):
@@ -181,10 +172,6 @@ def _way(name: str, v, side: str | None):
     return v / np.linalg.norm(v)
 
 
-#: What of a hand's fingers a pose says by itself, over how the hand is held: each finger's curl, 1 as in a fist, and how far they are apart.
-CURLS = ("thumb", "index", "middle", "ring", "pinky", "spread")
-
-
 class SolidControls(Controls):
     """What the poses of a solid figure may speak of. `own`: the names of the rig's own controls, for the last correction. `words`: numbers of
     the face that this figure alone has. `has`: the face controls that its card gives a meaning, if not all: a pose that says another of them, or
@@ -205,17 +192,17 @@ class SolidControls(Controls):
             self.pairs["hands"] = self.hands
         self.sees = sees  # whether it has eyes and a head to look with
         #: Limbs that are put somewhere.
-        self.more = dict(limbs or {})  # those that this figure alone has, and whether the end of each is a bone that turns
+        self.more = dict(limbs or {})  # those that this figure alone has, and what the end of each does (`limbs.Limb.ends`)
         if both := self.more.keys() & {*self.hands, *self.feet, *BODY, *self.places, *self.drawings, "gaze", "face", "hands"}:
             raise ValueError(f"the card calls a limb {sorted(both)[0]!r}, which poses have as something else")
         self.limbs = (*self.hands, *self.feet, *self.more)
 
     def names(self):
         n = self.numbers["face"]
-        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *self.more, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, *(k for k in n if " " not in k), *SIDED, "look"]
+        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *self.more, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, "startled", *(k for k in n if " " not in k), *SIDED, "look"]
 
     def named(self, name):
-        if name in ("face", "gaze"):
+        if name in ("face", "gaze", "startled"):
             return (*self.parts["face"], "face") if name == "face" else (name,)
         if name in self.pairs or name in self.drawings:
             return self.pairs.get(name, (name,))
@@ -267,6 +254,8 @@ class SolidControls(Controls):
                 out["head", name] = number(name, v)
             elif name == "gaze":
                 out["gaze", "at"] = self._gaze(v if says.get("blink") is not False else {**(v if isinstance(v, Mapping) else {"at": v}), "blink": False})
+            elif name == "startled":  # no state but something that happens, at the pose's moment (`looks.startled`)
+                out["gaze", "startled"] = number(name, v)
             elif name in self.limbs or name == "hands":
                 for h in self.pairs.get(name, (name,)):
                     out |= self._limb(h, v, number)
@@ -308,16 +297,18 @@ class SolidControls(Controls):
             raise ValueError("gaze: this figure has no eyes that its card names ([eyes]: a `bone`, or `left` and `right`), so it looks at nothing; turn its head")
         if v is None or not isinstance(v, Mapping):
             v = {"at": v}
-        self._parts("gaze", v, ("at", "by", "head", "blink"))
+        self._parts("gaze", v, ("at", "by", "head", "body", "blink"))
         head = v.get("head", .45)
         if isinstance(head, str) and head != "still":
             raise ValueError(f"gaze: how much of the way the head goes is a number, 0 to 1, or 'still', where it stays as it is, not {head!r}")
+        if v.get("body") not in (None, "still"):
+            raise ValueError(f"gaze: chest, hips and feet come round with a look as far as it asks for that, or stay as they are, 'still', not {v['body']!r}")
         at = v.get("at")
         if v.get("by") is not None:
             if at is None or isinstance(at, str):
                 raise ValueError("gaze: `by` is how far beside a thing or a point of the scene it looks, so say what it looks `at`")
             at = Follows(at, tuple(float(x) for x in v["by"])) if hasattr(at, "get_center") else tuple(a + b for a, b in zip(at, v["by"], strict=True))
-        return (None if at is None else self._seen(at), None if head == "still" else float(head), bool(v.get("blink", True)))
+        return (None if at is None else self._seen(at), share := None if head == "still" else float(head), bool(v.get("blink", True)), None if v.get("body") else share)
 
     @staticmethod
     def _seen(at):
@@ -346,9 +337,12 @@ class SolidControls(Controls):
         out = {}
         if isinstance(v, str):
             return self._drawing(name, v, number)
-        v = dict(v)
+        v = {"at": None} if v is None else dict(v)
+        if v.get("at", "") is None:  # it is let go: where it is when nothing is said of it (`Figure.on_goals`)
+            v.pop("at"), v.pop("by", None)
+            out[name, ("off",)] = 1.0
         if name not in self.hands:
-            self._parts(name, v, ("at", "by", "holds", *(("turn", "nod", "tilt") if self.more.get(name, True) else ()), *(("bends",) if name in self.more else ())))
+            self._parts(name, v, ("at", "by", "holds", *(("with",) if "with" in v and not isinstance(v["with"], str) else ()), *(("aims",) if self.more.get(name) == "hand" else ()), *(("turn", "nod", "tilt") if self.more.get(name, True) else ()), *(("fingers", "palm") if self.more.get(name) == "hand" else ()), *(("bends",) if name in self.more else ())))
         if "bends" in v:
             out |= {(name, ("bends", i)): x for i, x in enumerate(_way(f"{name}: bends", v.pop("bends"), name.split(" ")[0]))}
         for k in ("fingers", "palm"):
@@ -356,16 +350,22 @@ class SolidControls(Controls):
                 out |= {(name, (k, i)): x for i, x in enumerate(_way(f"{name}: {k}", v.pop(k), name.split(" ")[0]))}
         by = v.pop("by", None)
         if (part := v.pop("with", None)) is not None:
-            if part not in GRIPS:
-                raise ValueError(f"{name}: what of it is put there is one of {', '.join(GRIPS)}, not {part!r}")
-            out |= {(name, ("with", k)): float(k == part) for k in GRIPS if k != "palm"}
+            if not isinstance(part, str):  # a place on what the hand has
+                out[name, ("tip", tip := Goal(part))] = 1.0
+                tip.lay = lay(tip.at)
+            elif part not in GRIPS:
+                raise ValueError(f"{name}: what is put there is one of {', '.join(GRIPS)}, or of what the hand has a place on that, a point of the scene where it is now or a part of it, not {part!r}")
+            else:
+                out |= {(name, ("with", k)): float(k == part) for k in GRIPS}
+        if (way := v.pop("aims", None)) is not None:
+            out |= {(name, ("aims", i)): x for i, x in enumerate(_way(f"{name}: aims", way, name.split(" ")[0]))}
         if "at" in v:
             out |= self._put(name, v.pop("at"), by, number)
         if "holds" in v:
             thing = v.pop("holds")
             if thing is not None and not hasattr(thing, "live"):
                 raise ValueError(f"{name}: what it holds is a thing of the scene, or None for nothing any longer, not {thing!r}")
-            out[name, ("holds", None if thing is None else Follows(thing))] = 1.0
+            out[name, ("holds", None if thing is None else Follows(Thing(thing).of))] = 1.0
         for k in ("turn", "nod", "tilt"):
             if k in v:
                 out[name, k] = number(name, v.pop(k))
@@ -396,7 +396,7 @@ class SolidControls(Controls):
                     goal = Goal(other(what[1].at) if isinstance(what[1].at, str) else what[1].at)
                     goal.on = what[1].on and other(what[1].on)
                     what = what[0], goal, *what[2:]
-                back = back or what[0] in ("by", "fingers", "palm", "bends") and what[-1] == 0
+                back = back or what[0] in ("by", "fingers", "palm", "bends", "aims") and what[-1] == 0
             out[other(name), what] = -v if back else v
         return out
 
@@ -406,7 +406,9 @@ class SolidControls(Controls):
             return super().value_at_rest(control)
         return 1.0 if isinstance(what, tuple) and what[0] == "scale" else 0.0
 
-    def pose(self, says=None, figure=None, /, **more):
+    def pose(self, says=None, figure=None, beside=None, /, **more):
+        if beside is not None:
+            raise TypeError(f"a pose is said as one thing; what goes beside it is for a stance that a figure is drawn in, and {says!r} is none")
         return Pose(self.told({**(says or {}), **more}), self, figure)
 
 

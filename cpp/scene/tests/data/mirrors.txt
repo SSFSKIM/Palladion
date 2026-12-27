@@ -139,13 +139,27 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # C3 maps (schema 76): a path's paint step waits for the values of the shaders that paint it, by the same list
 # (NodePrep::shader_values), which varies.cpp takes through gradient_follows, those under a form's lights too (paint_uses_under, as
 # each_paint has them); they move and thin no path.
+# C2 read (schema 81): and for the picture by which what is flat shades it, as a paint that is such a picture does, but for a Content
+# step at the SoftPicture itself, which waits for what the forms in the picture cover and not for their light; varies.cpp and still.cpp
+# have that step's waits from PictureWaits as any other's, and presence.cpp the Gradient steps of the lit shapes in it, which it
+# doesn't wait for; what holds its user is asked for its own size too.
+# C2 read (coloured glass): a picture of glass before a lamp follows the own colour of a lit shape in it, a property step that
+# varies.cpp follows through the graph as the paint's Opacity beside it.
+# C2 read (ground): a sheet's marks and placement and the further blurs of its picture are waits of the Gradient
+# step. PictureWaits carries them to varies.cpp as it does a caster's form, placement and first picture.
 # C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
+<<<<<<< HEAD
 # C5 (schema 82): a Surface's paint waits for the values of its Inside and of that one's Matter, as for its own Shader's; varies.cpp
 # follows them by the same graph.
 # The cards' sheets and far lamps (a far one's Translation is waited for wherever it stands) and the insides' values, joined and read
 # together: presence.cpp takes the graph's own waits, varies.cpp and still.cpp have the lights' and lamps' through PictureWaits, which
 # holds each wait of the graph, and a surface's inner values through gradient_follows, since NodePrep::shader_values has them.
 read_graph	59835390a66ee939b5dd923183311e07
+||||||| merged common ancestors
+read_graph	6269c606e107f7388e236e4caf0a0d49
+=======
+read_graph	5d4285367e7dd9f7e1eb66e1ebbe023f
+>>>>>>> d7780de4f5bce207f539a3547509991009eb2beb
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

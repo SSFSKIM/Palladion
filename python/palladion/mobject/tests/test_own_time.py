@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import struct
 import subprocess
 from fractions import Fraction
 from pathlib import Path
@@ -14,6 +15,7 @@ import palladion as P
 from palladion import expr as X
 from palladion.animation.tests.golden import Evaluated
 from palladion.core.tests.test_lights import package
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 
 FPS = 10
@@ -611,6 +613,200 @@ def test_what_is_put_beside_a_part_goes_by_what_the_part_reads_in_its_time(pld_i
     s.play(k.animate(rate_func=P.linear).set_value(1.), run_time=1)
     s.wait(1)
     assert near(places(pld_ir, s), 2 * (T % .5)) and near(places(pld_ir, s, "beside"), 2 * (T % .5))
+
+
+# -- motion blur of one thing -----------------------------------------------------------------------------------------------------
+
+def _alone(her):
+    return her, her
+
+
+def _grouped_with(her):
+    return P.VGroup(P.Dot(key="beside"), her), her
+
+
+def _a_figures(her):
+    g = P.Rig(joints={"a": (0, 0), "b": (0, -1), "c": (0, -2)}, chains={"arm": "a b c"}, key="her")
+    return g.add(her, on="arm"), g
+
+
+@pytest.mark.parametrize("how, casts", [(_alone, {}), (_grouped_with, {}), (_a_figures, {}), (_alone, {"shadow": True}), (_alone, {"glow": True})])
+def test_motion_blur_of_one_thing_holds_all_that_moves_besides_within_each_frame(how, casts) -> None:
+    whole, her = how(P.Square(key="her" if how is not _a_figures else "part", fill_opacity=1, **casts))
+    s = scene(whole, other := P.Dot(key="other"), held := P.Layer(P.Dot(), frames_held=2, key="held"), P.Dot(key="still"))
+    assert her.set_motion_blur() is her
+    s.play(*(m.animate.shift(P.RIGHT) for m in (whole, other, held)))
+    comp = package(s).Composition()
+    nodes = [comp.Nodes(i) for i in range(comp.NodesLength())]
+    held = {n.Key().decode(): n.ShownFrame() is not None for n in nodes if n.Key()}
+    assert not held["her"] and held["other"] and held["held"] and not held["still"]
+    around = [n for n in nodes if n.ShownFrame() is not None]
+    assert len(around) == (3 if how is _grouped_with else 2) and s.core.shutter_angle == 180
+    her.set_motion_blur(None)
+    assert package(s).Composition().NodesLength() and s.core.shutter_angle == 0
+
+
+def _through(pld_ir, s, frame: int, angle: int, steps: int = 4) -> list[dict]:
+    """What an open shutter sees: for each of its moments the matrix (its last two the place) of each thing with a key that is drawn, in the order they are drawn."""
+    (pld_ir.tmp / "t.wire").write_bytes(s.to_wire())
+
+    def run(*a):
+        return json.loads(subprocess.run([pld_ir.exe, *a], check=True, capture_output=True, text=True).stdout)
+
+    run("build", str(pld_ir.tmp / "t.wire"), "-o", str(pld_ir.tmp / "t.pldn"))
+    keys = [None] + [n.get("key") for n in run("dump", str(pld_ir.tmp / "t.pldn"))["composition"]["nodes"]]
+    shown = run("snapshot", str(pld_ir.tmp / "t.pldn"), "--frame", str(frame), "--shutter-angle", str(angle), "--steps", str(steps))["overlay"]["steps"]
+    out = [{keys[d["entity"]]: np.array([struct.unpack(">f", bytes.fromhex(v[4:]))[0] for v in d["transform"]["m"]])
+            for d in step["draws"] if keys[d["entity"]]} for step in shown]
+    return out * steps if len(out) == 1 else out  # said once where all are the same
+
+
+def _in_a_layer(her, other, **words):
+    return (w := P.Layer(P.Dot(key="under"), her, other, **words)), lambda s: s.play(w.animate(rate_func=P.linear).shift(2 * P.RIGHT))
+
+
+def _in_a_plain_group(her, other):
+    return (w := P.VGroup(P.Dot(key="under"), her, other)), lambda s: s.play(w.animate(rate_func=P.linear).shift(2 * P.RIGHT))
+
+
+def _in_one_that_turns_and_grows(her, other):
+    return (w := P.Layer(her, other).shift(P.UP).rotate(.4).scale(1.5)), lambda s: s.play(w.animate(rate_func=P.linear).scale(2).rotate(1).shift(P.RIGHT))
+
+
+def _in_one_that_grows_from_nothing(her, other):
+    return (w := P.Layer(her, other)), lambda s: s.play(P.GrowFromCenter(w))
+
+
+def _in_one_in_another(her, other):
+    inner = P.Layer(her, other).rotate(.3)
+    outer = P.Layer(P.Dot(key="outer"), P.VGroup(inner)).scale(.7)
+    return outer, lambda s: s.play(inner.animate.shift(P.UP).rotate(.5), outer.animate.shift(P.LEFT).scale(1.3))
+
+
+def _in_one_that_a_value_moves(her, other):
+    return P.Layer(her, other).shift(P.time() * P.RIGHT).rotate(P.time()), lambda s: s.wait(1)
+
+
+def _drawn_by_z_index(her, other):
+    other.set_z_index(-1)
+    return _in_a_layer(her, other)
+
+
+def _on_a_figure(her, other):
+    g = P.Rig(joints={"a": (0, 0), "b": (0, -1), "c": (0, -2)}, chains={"arm": "a b c"}, key="figure")
+    g.add(other, on="b")
+    g.add(her, on="c")
+    return g, lambda s: s.play(P.Act(g, {.8: {"b": 1, "c": -.5}}, within=float("inf")), g.animate.shift(P.RIGHT))
+
+
+def _slower(her, other):
+    return P.Layer(P.VGroup(her, other).shift(P.time() * P.UP), speed=.5), lambda s: s.wait(1)
+
+
+def _in_rounds(her, other):
+    return P.Layer(her.shift(P.time() * P.UP), other.shift(P.time() * P.LEFT), loop=.4, delay=.1), lambda s: s.wait(1)
+
+
+def _by_a_time_of_its_own_in_one_that_moves(her, other):
+    w = P.Layer(P.Layer(her.shift(P.time() * P.UP), time=lambda t: 3 * t), other)
+    return w, lambda s: s.play(w.animate(rate_func=P.linear).shift(P.RIGHT))
+
+
+@pytest.mark.parametrize("angle", [360, 180, 90])
+@pytest.mark.parametrize("held", [_in_a_layer, _in_a_plain_group, _in_one_that_turns_and_grows, _in_one_that_grows_from_nothing, _in_one_in_another,
+                                  _in_one_that_a_value_moves, _drawn_by_z_index, _on_a_figure, _slower, _in_rounds, _by_a_time_of_its_own_in_one_that_moves],
+                         ids=lambda f: f.__name__.strip("_"))
+def test_what_is_beside_a_smeared_thing_stands_as_the_frame_begins_whatever_holds_them(pld_ir, held, angle) -> None:
+    """The smeared one goes through its frame as with an open shutter of `angle` for all, and where that is less than another's, by that much."""
+    def film(blurred: bool) -> P.Scene:
+        her, other = P.Dot(key="her").shift(.3 * P.RIGHT), P.Dot(key="other", radius=.2).shift(P.UP)
+        wide = P.Dot(key="wide").shift(3 * P.DOWN)
+        whole, plays = held(her, other)
+        s = scene(whole, wide)
+        if blurred:
+            her.set_motion_blur(angle), wide.set_motion_blur(360)
+        plays(s)
+        return s
+
+    plain, blurred = film(False), film(True)
+    for f in (0, 3, 4, 7):
+        got, still, smeared = _through(pld_ir, blurred, f, 360), _through(pld_ir, plain, f, 360, 1)[0], _through(pld_ir, plain, f, angle)
+        for step, moving in zip(got, smeared, strict=True):
+            assert list(step) == list(still), f
+            for key, m in step.items():
+                np.testing.assert_allclose(m, moving[key] if key == "her" else still[key], atol=1e-5, err_msg=f"{key} in frame {f}")
+
+
+def test_what_goes_by_the_time_goes_on_evenly_through_frames_in_a_slower_layer(pld_ir) -> None:
+    s = scene(P.Layer(P.Dot(key="a").shift(X.time() * P.RIGHT).set_motion_blur(180), speed=.5), P.Dot().set_motion_blur(360))
+    s.wait(1)
+    at = [step["a"][4] for f in range(4) for step in _through(pld_ir, s, f, 360)]
+    np.testing.assert_allclose(at, [.05 * (f + .5 * (k + .5) / 4) for f in range(4) for k in range(4)], atol=1e-6)
+
+
+def test_what_is_drawn_on_twos_is_held_through_an_open_shutter(pld_ir) -> None:
+    s = scene(P.Layer(P.Dot(key="her").set_motion_blur(), P.Dot(key="other").shift(X.time() * P.UP), frames_held=2))
+    s.wait(1)
+    for step in _through(pld_ir, s, 5, 180):
+        np.testing.assert_allclose(step["other"][5], .4, atol=1e-6)
+
+
+def test_what_stands_where_a_part_of_it_does_goes_with_all_it_holds() -> None:
+    lead, her = P.Dot(key="lead"), P.Dot(key="her").set_motion_blur()
+    s = scene(lead, w := P.Layer(her, P.Dot(key="other")))
+    w.always.next_to(lead, P.UP)
+    s.play(lead.animate.shift(P.RIGHT))
+    comp = package(s).Composition()
+    held = {n.Key().decode(): n.ShownFrame() is not None for n in map(comp.Nodes, range(comp.NodesLength())) if n.Key()}
+    assert held["lead"] and not held["her"]
+
+
+def test_two_angles_in_one_layer_with_a_time_of_its_own_are_refused_by_name() -> None:
+    s = scene(P.Layer(P.Dot(key="a").set_motion_blur(90), P.Dot(key="b").set_motion_blur(180), speed=.5))
+    s.wait(1)
+    with pytest.raises(NotImplementedError, match="by 90 and by 180 degrees|by 180 and by 90 degrees"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("role", ["clip", "mask"])
+def test_the_part_a_thing_has_in_what_holds_it_is_its_outermost_groups(pld_ir, role) -> None:
+    """A layer has one clip and one mask, whatever goes round them, and a clip is an outline."""
+    dot, by = P.Dot(key="her").set_motion_blur(), P.Square(fill_opacity=1, key="by")
+    s = scene(w := P.Layer(dot, P.Dot(key="other"), **{role: by}))
+    s.play(w.animate.shift(P.RIGHT), by.animate.scale(.5))
+    comp = package(s).Composition()
+    nodes = [comp.Nodes(i) for i in range(comp.NodesLength())]
+    of = [n for n in nodes if n.Part() == {"clip": fb.Part.Clip, "mask": fb.Part.Mask}[role]]
+    assert len(of) == 1 and (role == "mask" or of[0].Key() == b"by")
+    assert len(places(pld_ir, s, "her")) == FPS
+
+
+@pytest.mark.parametrize("whose", ["her", "other"])
+def test_a_shadow_on_the_ground_is_of_what_is_drawn(pld_ir, whose) -> None:
+    her, other = P.Layer(P.Square(fill_opacity=1, key="her")).set_motion_blur(), P.Layer(P.Square(fill_opacity=1, key="other"), P.Dot())
+    s = scene(her, other, P.CastShadow({"her": her, "other": other}[whose], ground=-1))
+    s.play(her.animate.shift(P.RIGHT), other.animate.shift(P.RIGHT))
+    assert len(places(pld_ir, s, "her")) == len(places(pld_ir, s, "other"))
+
+
+def test_a_run_opens_the_shutter_by_the_widest_and_the_others_go_through_less_of_it() -> None:
+    from palladion.runner import Runner
+
+    a, b = P.Dot(key="a").set_motion_blur(90), P.Dot(key="b").set_motion_blur(360)
+    s = scene(a, b)
+    s.play(a.animate.shift(P.UP), b.animate.shift(P.UP))
+    comp = package(s).Composition()
+    own = {n.Key().decode(): n.OwnTime() is not None for n in map(comp.Nodes, range(comp.NodesLength())) if n.Key()}
+    assert own == {"a": True, "b": False}
+    assert Runner(Path("."), "s", Path("."), core=s.core).opened() == (360, 0)
+    assert Runner(Path("."), "s", Path("."), shutter=(45, 0), core=s.core).opened() == (45, 0)
+    for bad, error in ((400, ValueError), ("180", ValueError)):
+        with pytest.raises(error, match="degrees"):
+            a.set_motion_blur(bad)
+    with pytest.raises(NotImplementedError, match="before the first play"):
+        a.animate.set_motion_blur()
+    with pytest.raises(NotImplementedError, match="--shutter-angle"):
+        P.Sphere().set_motion_blur()
 
 
 # -- what is refused -----------------------------------------------------------------------------------------------------------
