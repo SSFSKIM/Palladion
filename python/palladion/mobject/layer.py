@@ -22,6 +22,7 @@ from palladion.ir import schema_fb as fb
 
 from . import effects
 from . import stepping as _stepping
+from .animate import FLOWS
 from .handle import Mobject
 from .membership import _PROBE, _affine, last_held, owner_of
 from .own_time import OwnTimeMixin, held, seen
@@ -169,6 +170,9 @@ class Layer(OwnTimeMixin, Owner):
         if old is not None:
             old.node.group_part = fb.Part.Content
             old._parents.pop(id(self), None)
+        for h in new.get_family() if FLOWS[0] and new is not None and part == fb.Part.Mask else ():
+            if h.node is not None and (course := h.node.__dict__.get("course")) is not None:
+                course.masks(self.node)
         return self
 
     def _edited(self, what: str) -> None:

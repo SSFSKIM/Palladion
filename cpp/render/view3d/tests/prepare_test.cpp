@@ -166,6 +166,36 @@ TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
   }
 }
 
+// A scale's colours are held once for all that it colours alike, beside the images, and a view without one has nothing of it.
+TEST(View3dPrepare, AScaleIsHeldOnceAndByItsStops) {
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  const auto stops = scene::make_stop_list({{0, {1, 0, 0, 1}}, {.5f, {0, 1, 0, 1}}, {1, {1, 1, 1, 1}}}, schema::Interpolation::Linear, false);
+  scene::Draw3 d;
+  d.model = {identity};
+  d.color_by = scene::ValueColor{schema::SurfaceValue::Z, -2, 6, stops};
+  d.color_by->scale = scene::ValueColor::Scale{false, false, {}, {-2, 2, 6}};
+  b.draw3(d);
+  d.color_by->value = schema::SurfaceValue::X;  // another number: the same colours
+  b.draw3(d);
+  d.color_by->scale->none = {1, 0, 1};
+  b.draw3(d);
+  b.overlay_step({});
+  const auto desc = b.finish();
+  ASSERT_FALSE(scene::validate_description(*desc, 2).has_errors());
+  const auto p = prepare_view(*desc, preset(), {});
+  ASSERT_EQ(p.images.size(), 3u);
+  EXPECT_NE(p.images[0].scale, 0u);
+  EXPECT_EQ(p.images[0].scale, p.images[1].scale);
+  EXPECT_NE(p.images[0].scale, p.images[2].scale);
+  EXPECT_EQ(p.record_count, 1 + 2 * 2 + 3u);  // six entries each, four to a record, and a record for what each draw has on it
+  for (uint32_t i = 0; i < 3; ++i) EXPECT_FALSE(p.list->flags[i] & kFlagColoured) << i;
+  const auto entry = [&](uint32_t e) { return std::span(p.records[p.images[0].scale + e / 4].mvp + 4 * (e % 4), 4); };
+  EXPECT_EQ(entry(0)[0], 3);
+  EXPECT_EQ(entry(4)[0], 2);
+  EXPECT_EQ(entry(4)[2], 1);
+}
+
 // What lies in the air is seen where a surface at its place is, a moved lens and a margin or not: the line of sight of that
 // pixel goes through its middle at its depth, and the pixel's tile asks for it.
 TEST(View3dPrepare, TheAirIsSeenWhereASurfaceThereIs) {
@@ -875,7 +905,7 @@ TEST(View3dPrepare, RefusesAGradientAndABlendModeOnACard) {
   g->to = {1, 0};
   graded.gradient = g;
   blended.blend = schema::BlendMode::Plus;
-  for (const auto& [draw, says] : {std::pair{graded, "a gradient on a card"}, {blended, "a blend mode on a card"}}) {
+  for (const auto& [draw, says] : {std::pair{graded, "tier1.cards[0].draws[0]: only a card's picture has"}, {blended, "a blend mode"}}) {
     scene::DescriptionBuilder b;
     b.view(ortho());
     b.card({identity}, RadiometricDomain::DisplayReferred, {draw});

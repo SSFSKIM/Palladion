@@ -57,13 +57,11 @@ struct Span {
   static Span between(std::int64_t a, std::int64_t b) { return a < b ? Span{a, b} : Span{b, a}; }
 };
 
-// What a transform, paint and geometry step reads of its node's properties (varies.cpp, presence.cpp): the
-// evaluator's own lists, a Glyph's Choice besides for its transform, and static_path.cpp's for its geometry, restated.
+// What a transform, paint and geometry step reads of its node's properties (varies.cpp, presence.cpp), besides, for a
+// transform and a geometry step, its Choice.
+using eval::kGeometryProps;
 using eval::kPaintProps;
 using eval::kTransformProps;
-inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
-                                                   S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                                   S::PropertyId::Geometry, S::PropertyId::Choice, S::PropertyId::SampleTime};
 
 /// D19 at open (carry.cpp): the nodes under the view group, its read nodes, and whether the decision
 /// holds for the package. With it on, D5's pass carries two flags down the tree where it carried one:
@@ -628,7 +626,7 @@ struct OpenedScene::Impl {
   detail::EvaluatedScene resident;
   std::int64_t resident_time = 0;
 
-  // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), lights, and Densities.
+  // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), lights, Densities and Lines.
   detail::Parts3 parts3;
   std::vector<std::uint32_t> card_roots;
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
@@ -636,6 +634,7 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> cutters;
   std::vector<std::uint32_t> joints;  // the first of each body that several Surfaces bound, ascending
   std::vector<std::uint32_t> densities;
+  std::vector<std::uint32_t> lines;
   /// Of those that are Clouds: its rows, and the cloud of them at the age 1, for one whose rows never change, else null; where all of it ever is, if its Age isn't 1 for good or its node says so; and of rows that move by samples
   /// alone, from where each has come, which is where it was first.
   struct CloudUse {
@@ -657,6 +656,8 @@ struct OpenedScene::Impl {
   std::vector<OpenedScene::View> views;
   /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
+  /// Varying steps that gather numeric shader inputs on a surface or volume, in evaluation order.
+  std::vector<std::uint32_t> shading_steps;
 
   // Paint order (D6). A mover is a node whose ZIndex, PaintRank or Order step can vary; every other
   // node keeps the resident scene's place at every instant, beside another node included
@@ -797,7 +798,7 @@ struct OpenedScene::Impl {
   /// Per node: a draw in view (D18) whose records its own transform and paint steps do not
   /// rewrite: they mark it moved, and its writer keeps its records unless a property step ran on
   /// it or an ancestor below the view group, or an Opacity or Visible step on the group or above,
-  /// since they were written (Kept). Not a lattice, a curve cut to the view, or a node with a
+  /// since they were written (Kept). Not a lattice, a curve a frame may cut to the view, or a node with a
   /// layout pose or travel on its chain below the group (each reads what moves), and none that may stand beside another
   /// node (Node.order_by), itself or by what holds it: what fades it changes with its place.
   std::vector<char> moves_only;

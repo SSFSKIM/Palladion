@@ -91,9 +91,9 @@ struct Room : eval::test::Rows {
 constexpr V kGlow{.6, .12, .06};
 using Picture = std::vector<std::uint8_t>;
 constexpr std::uint32_t kWide = 320, kHigh = 180;
-Picture picture(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& scene, const std::string& mirror = {}) {
+Picture picture(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& scene, const std::string& mirror = {}, std::uint32_t wide = kWide, std::uint32_t high = kHigh) {
   Picture out;
-  FramesAsk ask{.width = kWide, .height = kHigh, .deliver = [&](std::uint32_t, std::span<const std::uint8_t> b) { out.assign(b.begin(), b.end()); }};
+  FramesAsk ask{.width = wide, .height = high, .deliver = [&](std::uint32_t, std::span<const std::uint8_t> b) { out.assign(b.begin(), b.end()); }};
   ask.mirror = mirror;
   const FramesMade made = make_frames(d, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
   EXPECT_EQ(made.failure, "");
@@ -208,6 +208,51 @@ TEST(MirrorGpu, FewRaysShowWhatManyDo) {
     EXPECT_LE(f, fine) << how;
     EXPECT_LE(p, patch) << how;
     EXPECT_LE(w, worst) << how;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Of a larger picture one place in several pixels sends rays, and those between take theirs of the places about them. Where a thing
+// stands on what mirrors it, some of those have met it close by and some have met nothing: no place's own pixel stands out for that.
+TEST(MirrorGpu, NoPixelStandsOutFromAllAboutIt) {
+  PLD_MIRROR_OPEN(dev);
+  Room room;
+  room.floor(.22);
+  for (int k = 0; k < 5; ++k) room.block({-2. + k, Room::kFloor + .15, .6 * (k % 2)}, {.12, .15, .12}, {.02, .02, .02}, 0, .9);
+  const auto scene = room.open();
+  ASSERT_TRUE(scene);
+  constexpr std::uint32_t kWider = 1440, kHigher = 810;
+  const Picture p = picture(*dev, scene, {}, kWider, kHigher);
+  ASSERT_EQ(p.size(), std::size_t(kWider) * kHigher * 4);
+  const auto grey = [&](std::size_t x, std::size_t y) { const auto* q = &p[4 * (y * kWider + x)]; return int(q[0]) + q[1] + q[2]; };
+  std::uint32_t dots = 0;
+  for (std::size_t y = 1; y + 1 < kHigher; ++y)
+    for (std::size_t x = 1; x + 1 < kWider; ++x) {
+      int least = 999, most = -999;
+      for (int k = 0; k < 9; ++k)
+        if (k != 4) {
+          const int by = grey(x + std::size_t(k % 3) - 1, y + std::size_t(k / 3) - 1) - grey(x, y);
+          least = std::min(least, by), most = std::max(most, by);
+        }
+      dots += least > 24 || most < -24;  // eight codes a channel
+    }
+  std::printf("[mirror] %u pixels stand out from all eight about them\n", dots);
+  EXPECT_LE(dots, 3u);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Every pixel shows something polished, and those at an edge two or more of them, each with rays of its own: more than one surface a
+// pixel. A metal; and what has nothing matte, as water has not.
+TEST(MirrorGpu, AFrameFullOfPolishedThingsIsDrawn) {
+  PLD_MIRROR_OPEN(dev);
+  for (const bool metal : {true, false}) {
+    const V colour = metal ? V{.9, .8, .6} : V{0, 0, 0};
+    Room room;
+    room.block({0, 0, 0}, {40, 40, .1}, colour, metal, .03);
+    for (int k = 0; k < 15; ++k) room.block({-2. + k % 5, -1. + k / 5, .5 + .1 * (k % 3)}, {.3, .3, .3}, colour, metal, .03);
+    const auto scene = room.open();
+    ASSERT_TRUE(scene);
+    EXPECT_EQ(picture(*dev, scene).size(), std::size_t(kWide) * kHigh * 4) << (metal ? "metal" : "nothing matte");
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

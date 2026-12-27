@@ -40,6 +40,16 @@ severity = "warning"
 summary = "The scene's lamps cast shadows, or things stand in the way of its sky, its environment or its fill, and the renderer that made this picture draws no shadow: only the frame loop does, on a device that traces rays, as a render host's NVIDIA GPU and a Mac's own do. Without shadows all of a lamp's light arrives, and all of the light from all round. A film of the scene made on such a device shows the shadows that are missing here."
 fix = "Judge the light on a picture that the frame loop drew on a device that traces rays. A scene that is to look the same everywhere states casts_shadows=False on its lamps, its sky and its environment, and has no fill (fill_light=0)."
 
+[GLOW_LIGHTS_NOTHING]
+severity = "info"
+summary = "A surface shines and lights nothing round it: what surfaces send on is measured where some light of the scene throws shadows, or where the scene states none. The message names the first one."
+fix = "Where it should light what stands around it, have a lamp or the sky throw shadows (casts_shadows=True); beside lamps alone, P.Scene(fill_light=1) does it as well. With lights_others=0 on what shines, nothing is said."
+
+[SHADER_LOOKS_NOT_DRAWN]
+severity = "warning"
+summary = "A surface wears a shader of the scene's own, and the device that made this picture can't run it there yet, as a Mac can't. The surface has its true shape, light and shadows, and one plain colour in the place of what the shader draws: the surface's own color=, or the mean of the material's colours. A film of the scene made on a render host shows the shader."
+fix = "Judge the material on a picture from a render host with an NVIDIA GPU. For a preview nearer to it, give the surface a color= beside its material."
+
 [COPIES_INVALID]
 severity = "error"
 summary = "Copies of an object cannot be made as stated: the table is none, a column for the place, the turn, the size, which is shown or which child is copied is of another kind or width than that needs, there is nothing to copy, or several things and no column that says which. The message names the node and the column."
@@ -75,6 +85,11 @@ severity = "error"
 summary = "A table of rows does not hold together: no rows, a column without a name or with another's, values of another length than its rows, a value that is not finite, a row or a column that is read and does not exist, or a column that is worked out from itself. The message names the table and the column."
 fix = "Give each column one value a row, all finite, under a name of its own; name the row that another table is read at; and work out in the script what follows from a column's own values, as constants or samples."
 
+[INSIDE_INVALID]
+severity = "error"
+summary = "What a body is made of inside is said by what can't say it: a surface that bounds no body names it, a node is no inside or its shader is none of what a body is made of, a value of it is none of color, way and light, or how a surface's own space lies in its body at rest is no map that can be turned round."
+fix = "Give `inside=` a colour, a P.Matter or a P.ShaderMatter, on a surface that is closed; and make a thing of sizes above 0."
+
 [CUT_INVALID]
 severity = "error"
 summary = "Something is cut open by what is no cutter, by one it names twice, or by one whose shape is none of the four: a half space, a box, a ball, a cylinder."
@@ -94,6 +109,11 @@ fix = "Take closed=True away, or turn the surface's faces round, counter-clockwi
 severity = "error"
 summary = "Light or mist in the air was given what it cannot have: a halo without a core, a cone that covers, a height that is below 0 or no number, or a field of another kind of it. Or a renderer was asked for it that draws none."
 fix = "Give what the message asks for; and draw a film that has a glow, a haze or a cloud with the frame loop, which is the default."
+
+[LINES_INVALID]
+severity = "error"
+summary = "Lines in space were given what they cannot have: a table that is none, or of more than 2^20 rows; no place; a column that there is not, or of another kind or width than what it is for; dots that are closed; a brightness by the row on lines that are drawn and send no light; or a limit to their smear that is below 0 or no number. The message names the node and the column. Or a renderer was asked for them that draws none."
+fix = "Give a table of at most 2^20 rows with a place (3 numbers a row), and each other column in the kind and width that the message asks for; and draw a film that has lines in space with the frame loop, which is the default."
 
 [RIG_INVALID]
 severity = "error"

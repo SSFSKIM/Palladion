@@ -63,15 +63,19 @@ TEST(Package, Times) {
   const source::Brought brought = source::brought_by(scene);
   const U steps = number(4, 1);
   parts.overlay = "coverage2d";  // as a film has it
+  parts.mirrors = !std::getenv("QUICK");  // as --light quick
   parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
+  const bool compiled = std::ranges::any_of(brought.formulas->surfaces(), [](const auto& s) { return s.error.empty() && !s.tape_error.empty(); });  // as the daemon has it
   const char* const named = std::getenv("PLD_PRESET");
   const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     choose(preset, group);
+    if (compiled) s.expr_evaluator = schema::ExprEvaluator::Kernel;
     const char* const mirror = std::getenv("MIRROR");
     const char* const edges = std::getenv("EDGES");
     for (auto& line : preset.class_preferences) {
+      if (compiled && line->implementations == std::vector{std::string(graph::expr_group(schema::ExprEvaluator::Tape))}) line->implementations = {std::string(graph::expr_group(s.expr_evaluator))};
       if (edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(std::strtof(edges, nullptr))};
       if (mirror && (line->node == kSkyMirror || line->node == kMirrorRays)) line->implementations = {mirror};
       if (line->node != graph::kRecord) continue;
@@ -80,11 +84,6 @@ TEST(Package, Times) {
     }
   };
   loop::EngineJob job = source::make_job(*dev, ir::Hash{}, named ? named : "preview", change, parts);
-  if (const auto shaders = source::brought_by(scene).shaders) {
-    job.registry = source::add_shaders(*job.registry, shaders);
-    job.preset = source::make_preset(named ? named : "preview", *job.registry, *dev, change);
-    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, *dev, job.pipelines.get());
-  }
   if (scene->may_finish()) {
     job.registry = source::add_finish(*job.registry);
     job.preset = source::make_preset("preview", *job.registry, *dev, change);

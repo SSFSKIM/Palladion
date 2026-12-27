@@ -51,7 +51,7 @@ void csMeter(uint3 t : SV_DispatchThreadID) {
             light = float3(0.0);
             [loop] for (uint k = 0; k < stored.lights; ++k) {
                 const Parts at = stored.place(k);
-                light += shareOfLight(shares, k) * (at.ow.xyz + fromLight(at.s.xyz));
+                light += shareOfLight(shares, k) * (at.ow.xyz + fromLight(at.s.xyz));  // what is shown is linear sRGB, and so what this measures
             }
         } else {
             const Parts at = wholeOf(view, xy);

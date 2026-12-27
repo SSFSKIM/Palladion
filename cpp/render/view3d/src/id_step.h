@@ -18,8 +18,8 @@ constexpr std::uint64_t left_bytes(std::uint32_t width, std::uint32_t height) { 
 
 namespace palladion::render::view3d::id_step {
 
-/// Whether a class's opaque raster holds triangle numbers and kernels shade from them. On Apple, where that has not been
-/// timed, fragments shade.
+/// Whether the ordinary opaque raster holds triangle numbers and kernels shade from them. On Apple only the lit
+/// view and the one reading card pictures do; the other views keep colours.
 constexpr bool shades(gpu::DeviceClass c) { return c == gpu::DeviceClass::VulkanCore; }
 
 /// raster_step's slots, with the numbers (R32Uint at 4x, 0 where nothing is drawn) where the colour was, and the
@@ -31,7 +31,7 @@ inline constexpr std::uint32_t kIds = raster_step::kColor, kAddresses = raster_s
 /// from its row of the table `meshes`, which has as many bytes.
 struct Own {
   std::uint32_t step = 0, records = 1, addresses = kAddresses, meshes = raster_step::kMeshes;
-  bool pictures = false;  // of cards, a list of the view's own (view.cpp), whose addresses and draws' arguments follow
+  std::optional<std::uint32_t> pictures = {};  // of cards, a list of the view's own at this port (view.cpp), whose addresses and draws' arguments follow
 };
 graph::PassTemplate addresses_pass(const graph::NodeShape& view, const Own& = {});
 gpu::ComputePipelineDesc addresses_pipeline();

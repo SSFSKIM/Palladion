@@ -701,6 +701,13 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   });
   put("card-content-v3", leaves_pre("palladion.scene.card-content.v3", q_leaves({w.a, w.b})),
       [&](Bytes* b) { return card_content_hash(w.card.content->draws, {}, b); });
+  {  // its groups before them, as an overlay step's
+    const std::array groups = {DrawGroup{.first = 0, .last = 2, .mask_first = 1, .mask = MaskKind::Alpha, .opacity = 0.5f}};
+    Pre p("palladion.scene.card-groups.v1");
+    p.u64(1).u32(0).u32(2).u32(1).u8(1).u8(0).u8(0).u8(0).f32(0.5f);
+    p.hash(card_content_hash(w.card.content->draws));
+    put("card-content-v3-groups", p, [&](Bytes* b) { return card_content_hash(w.card.content->draws, groups, b); });
+  }
   put("card", card_pre(w.card), [&](Bytes* b) { return card_leaf(w.card, b); });
   Card still = w.card;
   still.still = true;
@@ -1070,6 +1077,22 @@ TEST(SceneHashes, ColoursOfVerticesAndOfAFormulaAreHashed) {
   Draw3 other = d;
   other.color_by->output = 4;
   EXPECT_NE(draw3_hash(d), draw3_hash(other));
+}
+
+/// And a scale is told from a palette's table, and by its spacing and what has no value.
+TEST(SceneHashes, AScalesReadingIsHashed) {
+  World w;
+  Draw3 d = w.k;
+  d.color_by = ValueColor{S::SurfaceValue::X, 1, 10, make_stop_list({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}, S::Interpolation::OkLab, false)};
+  Draw3 even = d, ratio = d, other = d, falls = d, moved = d;
+  even.color_by->scale = ValueColor::Scale{false, false, {}, {1, 10}};
+  ratio.color_by->scale = ValueColor::Scale{true, false, {}, {1, 10}};
+  other.color_by->scale = ValueColor::Scale{false, false, {1, 0, 0}, {1, 10}};
+  falls.color_by->scale = ValueColor::Scale{false, true, {}, {1, 10}};
+  moved.color_by->scale = ValueColor::Scale{false, false, {}, {1, 11}};
+  const std::array all{draw3_hash(d), draw3_hash(even), draw3_hash(ratio), draw3_hash(other), draw3_hash(falls), draw3_hash(moved)};
+  for (std::size_t i = 0; i < all.size(); ++i)
+    for (std::size_t k = 0; k < i; ++k) EXPECT_NE(all[i], all[k]) << i << " " << k;
 }
 
 /// So do the lines on one.

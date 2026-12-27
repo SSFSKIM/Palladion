@@ -39,6 +39,8 @@ struct AirPicture {
 /// developed.slang's number, 0 where the air holds none. By the preset's view transform. One that has no formula there
 /// (ACES) is taken for the default look.
 std::uint32_t air_look(const scene::FrameDescription&, const schema::PresetSettingsT&);
+/// Whether a view of the frame asks what lies before a thing: light and mist, or lines (lines.h).
+inline bool asks_air(const scene::FrameDescription& d) { return d.scene3 && !(d.scene3->densities.empty() && d.scene3->lines.empty()); }
 inline constexpr std::uint32_t kBodySide = 8;  // texels of a tile
 inline constexpr std::uint64_t kBodyTileBytes = kBodySide * kBodySide * 32;
 /// Where in the picture of a view a body may show, and between which distances: the same for whoever walks through it and for
@@ -94,10 +96,10 @@ std::uint64_t air_bytes(const scene::FrameDescription&, const AirPicture&);
 /// The air at a step of the shutter. `own`, `look`: PreparedView's air_draw and air_look. `bodies`: from which word of the
 /// view's table its bodies' products follow, two words each.
 void put_air(const scene::FrameDescription&, const AirPicture&, std::uint32_t step, std::uint32_t own, std::uint32_t look, std::uint32_t bodies, std::span<std::byte> to);
-/// The picture's tiles of 8 px, by their place in its rows, in order: those whose air may hold something at this step,
-/// and the others. `among`: these alone, unless there are none.
+/// The picture's tiles of 8 px, by their place in its rows, in order: those whose air may hold a body at this step (a walked
+/// cloud), those where it may hold something else, and the others. `among`: these alone, unless there are none.
 struct AirTiles {
-  std::vector<std::uint32_t> some, none;
+  std::vector<std::uint32_t> bodies, some, none;
 };
 AirTiles air_tiles(const scene::FrameDescription&, const AirPicture&, std::uint32_t step, std::span<const std::uint32_t> among);
 

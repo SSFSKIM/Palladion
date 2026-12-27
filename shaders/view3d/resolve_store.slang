@@ -14,8 +14,14 @@ uint finishSample(uint start, int2 p, uint s, Acc a, uint layers) {
     // In a pixel by area what no sample sees lies behind the same things as the sample nearest to it.
     const uint edge = gRes.outEdge.Load(p);
     const uint turns = (edge & kByArea) != 0u && areaShares(recordAt(edge)).nearest == s ? 2u : 1u;
+#ifdef VIEW_AIR
+    const LineWalk walk = gWalk;  // which endSample ends
+#endif
     [loop] for (uint turn = 0; turn < turns; ++turn) {
         Acc its = a;
+#ifdef VIEW_AIR
+        gWalk = walk;
+#endif
         const uint4 w = endSample(its, p, turn == 0u ? s : kAreaFifth);
         for (uint k = 0; k < 4; ++k) groupWords[start + (turn == 0u ? 4 * s : 20u) + k] = w[k];
         if (turn == 0u) acc = its;

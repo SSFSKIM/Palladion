@@ -254,9 +254,8 @@ enum class Layers { TileMemory, Lists };
 // Full-extent producer: cuts within the resolve bound dispatch work,
 // not pool storage. Oversized bindings require the separate band chain
 // across view and composite; this implementation refuses them by name.
-// First in each group: .opaque, eligible only when neither meshes nor
-// glyphs can build a list. The general member still accepts every view, and
-// with `cards` (Vulkan alone) those whose cards are read as pictures.
+// With `cards`, a view that reads pictures is shaded from triangle numbers (Metal's .pictures member,
+// Vulkan's list member). Without pictures, .opaque takes views where no mesh or glyph can build a list.
 /// kClean and its implementation, for vulkan_core; before register_lit_kind, which then has the same of engine.lit3d.
 void register_clean(graph::Registry&, ViewStorage storage = ViewStorage::Stored, bool cards = true);
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,

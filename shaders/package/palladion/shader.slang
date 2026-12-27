@@ -18,6 +18,7 @@
 //  - A pattern finer than a pixel has to fade to its mean, or it shimmers when it moves:
 //        lerp(mean, pattern, resolved(period, max(length(at.positionX), length(at.positionY))))
 //  - Colours are linear light in the sRGB primaries, but for a paint's, which are sRGB-encoded.
+//  - A build says what it would advise of a shader. A file that has a line `// advice: off` is as its author wants it.
 module shader;
 #include "palladion/light_colour.slang"
 
@@ -95,6 +96,11 @@ public float3 linear(float3 encoded) {
 // at(place) takes a place in the axes' own units, metres or degrees as the scene has them, and mixes the samples round it;
 // past the ends it goes on as the scene says. sample(index) is a sample itself. Both are of the frame's own moment. What
 // is steep (a colour, how much a gas glows) is worked out from the mixed numbers, not mixed itself.
+//
+// mean(place, width) is the mean over a cell that wide, in the axes' units: what a pixel wants that covers many places, or
+// they glitter as the camera moves. mean(place, right, down) takes the two sides of a cell that is longer than wide, as a
+// pixel of a floor far away is: how the place changes to the next pixel to the right and to the next one below. A field that
+// a shader makes has smaller copies of itself for it; of any other a few places are read, enough for a cell of four by four of them.
 public interface IFieldValue { static This of(float4 v); }
 public extension float : IFieldValue { public static float of(float4 v) { return v.x; } }
 public extension float2 : IFieldValue { public static float2 of(float4 v) { return v.xy; } }
@@ -106,6 +112,7 @@ public struct Field1<T : IFieldValue> {
     public __init(FieldGrid grid) { this.grid = grid; }  // for the engine
     public T at(float place) { return T.of(grid.at<1>(float3(place, 0.0, 0.0))); }
     public T sample(int index) { return T.of(grid.sample<1>(int3(index, 0, 0))); }
+    public T mean(float place, float width) { return T.of(grid.mean<1>(float2(place, 0.0), float2(width, 0.0), float2(0.0))); }
     public property int count { get { return grid.count.x; } }
     public property float first { get { return grid.first.x; } }  // the place of sample 0
     public property float step { get { return grid.step.x; } }    // from one to the next
@@ -115,6 +122,8 @@ public struct Field2<T : IFieldValue> {
     public __init(FieldGrid grid) { this.grid = grid; }
     public T at(float2 place) { return T.of(grid.at<2>(float3(place, 0.0))); }
     public T sample(int2 index) { return T.of(grid.sample<2>(int3(index, 0))); }
+    public T mean(float2 place, float width) { return T.of(grid.mean<2>(place, float2(width, 0.0), float2(0.0, width))); }
+    public T mean(float2 place, float2 right, float2 down) { return T.of(grid.mean<2>(place, right, down)); }
     public property int2 count { get { return grid.count.xy; } }
     public property float2 first { get { return grid.first.xy; } }
     public property float2 step { get { return grid.step.xy; } }
@@ -154,7 +163,7 @@ public struct FieldGrid {
     }
 
     static const uint kMixed = 1u, kCubic = 2u, kFollowed = 3u;  // of the two lowest bits
-    static const uint kNearest = 4u, kLight = 8u, kEncoded = 16u;
+    static const uint kNearest = 4u, kLight = 8u, kEncoded = 16u, kCopied = 1u << 11;
     static const uint kNumbers = 0u;
 
     // Sample `i` of `n` along an axis, whose ends are the scene's to say: 0 keeps the end's, 1 runs back, 2 starts again.
@@ -196,6 +205,54 @@ public struct FieldGrid {
             o = between(o, between(u, v, w.y), w.z);
         }
         return o;
+    }
+    // The same in level `l` of a texture's smaller copies (cpp/eval's tables.h GridCopies), 0 the numbers themselves.
+    static int before(int n, int l) {
+        const int whole = 2 << int(firstbithigh(uint(max(n - 1, 1))));
+        return whole - (2 * whole >> l);
+    }
+    float4 copied<let D : int>(Tex2D t, float2 place, uint kind, int l) {
+        const int2 n = ((count.xy - 1) >> l) + 1;
+        const int2 corner = l == 0 ? int2(0) : count.x >= count.y ? int2(before(count.x, l), count.y) : int2(count.x, before(count.y, l));
+        const float2 q = (clamp(place, -1e9, 1e9) + 0.5) / float(1 << l) - 0.5;
+        const float2 low = floor((kind & kNearest) != 0u ? q + 0.5 : q), w = q - low;
+        const uint pastX = form >> 5 & 3u, pastY = form >> 7 & 3u;
+        const int2 a = corner + int2(within(int(low.x), n.x, pastX), D > 1 ? within(int(low.y), n.y, pastY) : 0);
+        const float4 v = weighed(t.Load(int3(a, 0)), kind);
+        if ((kind & kNearest) != 0u) return v;
+        const int2 b = corner + int2(within(int(low.x) + 1, n.x, pastX), D > 1 ? within(int(low.y) + 1, n.y, pastY) : 0);
+        float4 o = between(v, weighed(t.Load(int3(b.x, a.y, 0)), kind), w.x);
+        if (D > 1) o = between(o, between(weighed(t.Load(int3(a.x, b.y, 0)), kind), weighed(t.Load(int3(b, 0)), kind), w.x), w.y);
+        return o;
+    }
+    static const int kMostProbes = 8, kSide = 4;
+    [ForceInline] float4 mean<let D : int>(float2 place, float2 right, float2 down) {
+        const float2 q = (place - first.xy) / step.xy, r = right / step.xy, d = down / step.xy;
+        const float x = length(r), y = length(d), longer = max(x, y);
+        if (!(longer > 1.0)) return at<D>(float3(place, 0.0));
+        float4 all = 0.0;
+        if ((form & kCopied) == 0u) {
+            const int across = clamp(int(ceil(x)), 1, kSide), below = clamp(int(ceil(y)), 1, kSide);
+            for (int j = 0; j < kSide && j < below; ++j)
+                for (int i = 0; i < kSide && i < across; ++i)
+                    all += weighed(atSamples<D>(float3(q + r * ((float(i) + 0.5) / float(across) - 0.5) + d * ((float(j) + 0.5) / float(below) - 0.5), 0.0)), form);
+            all /= float(across * below);
+            if ((form & kLight) != 0u) all.rgb /= all.a > 0.0 ? all.a : 1.0;
+            return all;
+        }
+        // Probes one after another along the longer side, each as wide as the other.
+        const float shorter = D > 1 ? max(min(x, y), 1.0) : longer;
+        const float2 along = x >= y ? r : d;
+        const int probes = clamp(int(ceil(longer / shorter - 0.1)), 1, kMostProbes);
+        const int last = int(firstbithigh(uint(max(count.x, count.y) - 1))) + 1;
+        const float level = clamp(log2(max(shorter, longer / float(probes))), 0.0, float(last));
+        const int low = min(int(level), last - 1);
+        const float w = (form & kNearest) != 0u ? floor(level - float(low) + 0.5) : level - float(low);
+        for (int i = 0; i < kMostProbes && i < probes; ++i) {
+            const float2 p = q + along * ((float(i) + 0.5) / float(probes) - 0.5);
+            all += between(copied<D>(now, p, form, low), copied<D>(now, p, form, low + 1), w);
+        }
+        return told(all / float(probes));
     }
     float4 told(float4 v) {
         if ((form & kLight) != 0u) v.rgb /= v.a > 0.0 ? v.a : 1.0;
@@ -597,6 +654,12 @@ public struct Material {
         return m;
     }
 
+    // For the engine: with what a body sends inside, where it is cut open, on top.
+    public Material shiningBy(float3 more) {
+        Material m = this;
+        m.radiance += more;
+        return m;
+    }
     // For the engine: the 16 bytes a surface's material is handed on in, as light: turned to its primaries, and only then held
     // to what each can be; `exposure` times its radiance.
     public uint4 packed(float exposure) {
@@ -824,6 +887,85 @@ public struct LightPlace {
 public float3 ontoSurface(PlacePoint at, float3 middle, float step) {
     const float3 out = normalize(at.normal);
     return middle + out * (rint(dot(at.own - middle, out) / step) * step);
+}
+
+// ---- What a body is made of, inside ---------------------------------------------------------------------------------
+
+// What a solid is made of below its skin, place by place: the rings of a log, the layers of the ground, rust that eats its way in
+// from the rim. Everything that gets below the skin asks the one function: a cut face, a surface that was carved out of it, and
+// with a way the light that goes through it.
+//
+//     struct Rust : IMatter {
+//         struct Params { [Color] float3 iron, rust; float deep; }
+//         static Matter at(Params p, InsidePoint at, uint seed) {
+//             const float edge = p.deep * (0.6 + 0.8 * noise(seed, 20.0 * at.place, 20.0 * at.width, 4));
+//             return Matter(lerp(p.rust, p.iron, smoothstep(0.8 * edge, 1.2 * edge, at.depth)));
+//         }
+//     };
+//
+// A place asked for is one of the body at rest, before it was moved, bent or grew: so layers bend with a body that bends. What
+// moves through a body goes by at.seconds, or by a value of Params that moves.
+public struct InsidePoint {
+    public float3 place;   // in the body's own space at rest, in metres: of a solid from its middle, along its own axes
+    public float width;    // how wide what is asked for is there, a pixel or a step on the way, in metres: detail finer than that should
+                           // fade, as noise(seed, k * at.place, k * at.width, octaves) does. 0 where the exact line is asked for
+    public float seconds;  // the body's time, which is the film's for one that has none of its own
+    public float depth;    // how far below its skin, in metres at rest; 0 on it. Worked out only for a type that reads it
+}
+
+// What it is made of there. What a type never says stays as it is stated for the whole body: a type that says a colour alone is
+// opaque, unless the body states a way.
+public struct Matter {
+    internal float3 ofColor, ofWay, ofLight;
+    // Which of them the type says: apart, so that the build finds out which it can say at all.
+    internal bool colorSaid, waySaid, lightSaid;
+
+    // What a thick piece of it sends back of even light, by channel, 0 to 1. It alone says how much of the light goes on at each
+    // meeting: 0 is glass, which only swallows, and near 1 is milk.
+    public property float3 color {
+        get { return ofColor; }
+        set { ofColor = newValue; colorSaid = true; }
+    }
+    // How far light goes in it before it meets something, by channel, in metres of the body at rest: 0 is opaque, and there is no end
+    // to it where there is nothing, as in 1.0 / density.
+    public property float3 way {
+        get { return ofWay; }
+        set { ofWay = newValue; waySaid = true; }
+    }
+    // Light that it sends itself: of what is opaque in cd/m2 from its face, of what has a way so much from each metre of it.
+    public property float3 light {
+        get { return ofLight; }
+        set { ofLight = newValue; lightSaid = true; }
+    }
+
+    public __init() {
+        ofColor = ofWay = ofLight = 0.0;
+        colorSaid = waySaid = lightSaid = false;
+    }
+    public __init(float3 color) {
+        ofColor = color, ofWay = ofLight = 0.0;
+        colorSaid = true, waySaid = lightSaid = false;
+    }
+    public __init(float3 color, float3 way) {
+        ofColor = color, ofWay = way, ofLight = 0.0;
+        colorSaid = waySaid = true, lightSaid = false;
+    }
+    public __init(float3 color, float3 way, float3 light) {
+        ofColor = color, ofWay = way, ofLight = light;
+        colorSaid = waySaid = lightSaid = true;
+    }
+
+    // For the engine: with what is stated for the whole body where the type says nothing, and all of it held to what it can be.
+    public Matter over(float3 color, float3 way, float3 light) {
+        return Matter(saturate(colorSaid ? ofColor : color), min(waySaid ? ofWay : way, kNoEnd), lightSaid ? ofLight : max(light, 0.0));
+    }
+    public property bool saysWay { get { return waySaid; } }
+}
+static const float kNoEnd = 1e30;
+
+public interface IMatter {
+    associatedtype Params;
+    static Matter at(Params p, InsidePoint at, uint seed);
 }
 
 // ---- For the engine: a packed material read again ------------------------------------------------------------------

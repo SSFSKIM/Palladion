@@ -76,6 +76,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import UNPLACED, Camera, ExprPath, Group, Node, Shader, Table
+from palladion.core.nodes import outline_exprs, replace_outline_exprs
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp, PropertyId
@@ -285,11 +286,14 @@ def emit(scene, compiler=None) -> None:
     Runs inside `compile.wire`'s transaction, after the compile; puts nothing in while the
     camera has not moved. Refuses, first, anything on the group the camera's calls did not
     write and any read of it but the zoom."""
-    from palladion.mobject import inset
+    from palladion.mobject import inset, stage
 
     root = scene.core.root
     fixed = scene.core.in_frame = _in_frame.sides(root)
-    frames = inset.place(scene, compiler)  # of the views that show a part of the picture: each beside the group
+    frames, others = inset.place(scene, compiler)  # of the views that show a part of the picture: each beside the group; of a stage
+    for f in others:
+        f.parent = root
+        root.children.append(f)
     g = scene.__dict__.get("_view")
     if g is None:
         if not fixed and not frames:
@@ -306,6 +310,7 @@ def emit(scene, compiler=None) -> None:
     if fixed:
         _holds(root, fixed)
         if not changed and not frames and in_world(root) is not None:  # flat things lie over the 3D ones as it is
+            inset.leave_out(root, fixed)
             _elide(root, g)
             _paint_last(root, fixed)
             return
@@ -319,12 +324,13 @@ def emit(scene, compiler=None) -> None:
         raise ValueError("internal: the scene's root states nothing (it is the identity, with stroke scale 1), and "
                          "the view group hangs directly from it")
     # What sees layers in the world is a camera beside the picture, not in it.
+    stages = [*stage.spaces(root), *others]
     cameras = [c for c in root.children if isinstance(c, Camera)] if layers else []
     _screen_only(root, changed, cameras=not cameras)
     cameras += [c for c in root.children if c is scene.core.finish]  # nor is what is done to the whole of it
     g.stroke_scale = stroke_scale_of(g)
     effects = [c for c in root.children if isinstance(c, Shader)]  # done to the picture, not in it
-    apart = {id(c) for c in (*fixed, *cameras, *effects)}
+    apart = {id(c) for c in (*fixed, *cameras, *effects, *stages)}
     content = [c for c in root.children if id(c) not in apart]
     for c in content:
         c.parent = g
@@ -332,7 +338,7 @@ def emit(scene, compiler=None) -> None:
     g.parent = root
     for f in frames:
         f.parent = root
-    root.children[:] = [g, *frames, *cameras, *effects, *fixed]
+    root.children[:] = [g, *frames, *cameras, *effects, *fixed, *stages]
     _choose_frames(root, g)
     scene.core.view_group = g  # the package's mark (`Composition.view_group`), rolled back with the compile
 
@@ -370,13 +376,14 @@ def _elide(root: Node, g: Node) -> None:
 
 
 def in_world(root: Node, itself: bool = False, cameras: bool = True) -> tuple | None:
-    """The first node under `root` (or `root` too) that is not screen 2D content, and what it is. `cameras`: a camera is
-    not."""
-    from palladion.core import Density, Light, Surface
+    """The first node under `root` (or `root` too) that is not screen 2D content, and what it is; none of a stage beside it.
+    `cameras`: a camera is not."""
+    from palladion.core import Density, Light, Lines, Surface
 
-    kinds = {Surface: "a Surface", Light: "a Light", Density: "light or mist in the air",
+    kinds = {Surface: "a Surface", Light: "a Light", Density: "light or mist in the air", Lines: "lines in space",
              **({Camera: "a Camera"} if cameras else {})}
-    for n in _subtree(root):
+    stages = {id(c) for c in root.children if isinstance(c, Group) and c.space is not None}  # beside it, each a scene of its own
+    for n in _subtree(root) if not stages else [root, *(x for c in root.children if id(c) not in stages for x in _subtree(c))]:
         if n is root and not itself:
             continue
         what = next((w for k, w in kinds.items() if isinstance(n, k)), None)
@@ -647,9 +654,12 @@ def _choose_frames(root: Node, g: Node) -> None:
     replace_reads(root, leaf)
 
 
+_NO_VALUES = frozenset(("parent", "children", "points", "components", "terms", "drawings"))  # the outline's: `outline_exprs`
+
+
 def _held(n: Node) -> list:
-    """A node's geometry and layout members (`points`, `layout_item`, ...), by name."""
-    return [(k, v) for k, v in vars(n).items() if not k.startswith("_") and k not in ("parent", "children")]
+    """A node's layout members (`layout_item`, ...), by name."""
+    return [(k, v) for k, v in vars(n).items() if not k.startswith("_") and k not in _NO_VALUES]
 
 
 def _fields(c) -> tuple:
@@ -658,8 +668,8 @@ def _fields(c) -> tuple:
 
 def _exprs_of(n: Node) -> list:
     """The expressions in any value `n` holds: its properties, geometry, layout members, clips and a table's columns."""
-    return _exprs([list(n.stated_properties().values()), [v for _, v in _held(n)], [_fields(c) for c in n.clips()],
-                   n.expressions() if isinstance(n, Table) else ()], [])
+    return _exprs([list(n.stated_properties().values()), outline_exprs(n), [v for _, v in _held(n)],
+                   [_fields(c) for c in n.clips()], n.expressions() if isinstance(n, Table) else ()], [])
 
 
 def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = None,
@@ -695,12 +705,15 @@ def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = N
             if numbers:
                 framed = {k: tuple(map(fold, v)) if v is not props[k] and type(v) is tuple else v for k, v in framed.items()}
             n.replace_stated_properties(framed)
+        if any(e.op == X.Op.Read or e.args for e in outline_exprs(n)):
+            was = getattr(n, "points", None)
+            replace_outline_exprs(n, chosen)
+            if numbers and type(n) is ExprPath and n.points is not was and not any(isinstance(fold(e), X.Expr) for e in n.points):
+                n.points_in_numbers = np.array([fold(e) for e in n.points])
         for attr, v in _held(n):
             nv = chosen(v)
             if nv is not v:
                 setattr(n, attr, nv)
-                if numbers and attr == "points" and type(n) is ExprPath and not any(isinstance(fold(e), X.Expr) for e in nv):
-                    n.points_in_numbers = np.array([fold(e) for e in nv])
         for c in n.clips():
             was = _fields(c)
             nv = chosen(was)

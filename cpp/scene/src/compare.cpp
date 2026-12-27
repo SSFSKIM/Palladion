@@ -126,7 +126,55 @@ std::vector<std::uint8_t> pack_step(const S::OverlayStepT& step) {
   return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
 }
 
+template <class Table, class T>
+std::vector<std::uint8_t> packed(const std::unique_ptr<T>& t) {
+  if (!t) return {};
+  flatbuffers::FlatBufferBuilder b;
+  b.ForceDefaults(true);
+  b.Finish(Table::Pack(b, t.get()));
+  return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+}
+
+template <class Table, class T>
+std::string first_of(const char* what, const std::vector<std::unique_ptr<T>>& a, const std::vector<std::unique_ptr<T>>& b) {
+  if (a.size() != b.size()) return std::string("the number of ") + what + "s, " + std::to_string(a.size()) + " and " + std::to_string(b.size());
+  for (std::size_t k = 0; k < a.size(); ++k)
+    if (packed<Table>(a[k]) != packed<Table>(b[k])) return std::string(what) + " " + std::to_string(k);
+  return {};
+}
+
+/// Which part of the two snapshots differs first.
+std::string where(const std::vector<std::uint8_t>& mine, std::span<const std::uint8_t> want) {
+  std::unique_ptr<S::FrameSnapshotT> a(flatbuffers::GetRoot<S::FrameSnapshot>(mine.data())->UnPack());
+  std::unique_ptr<S::FrameSnapshotT> b(flatbuffers::GetRoot<S::FrameSnapshot>(want.data())->UnPack());
+  if (packed<S::ViewSection>(a->view) != packed<S::ViewSection>(b->view)) return "the view";
+  if (!a->tier1 != !b->tier1) return "whether there is 3D";
+  if (a->tier1) {
+    const S::Tier1SectionT &x = *a->tier1, &y = *b->tier1;
+    for (std::string s : {first_of<S::Lamp>("lamp", x.lamps, y.lamps), first_of<S::Tier1Draw>("3D draw", x.draws, y.draws),
+                          first_of<S::InWorldCard>("card", x.cards, y.cards)})
+      if (!s.empty()) return s;
+    if (packed<S::SkyLight>(x.sky) != packed<S::SkyLight>(y.sky)) return "the sky";
+    if (packed<S::FillLight>(x.fill) != packed<S::FillLight>(y.fill)) return "the fill";
+    if (packed<S::SentAround>(x.sent) != packed<S::SentAround>(y.sent)) return "what surfaces send on";
+    if (packed<S::Tier1Section>(a->tier1) != packed<S::Tier1Section>(b->tier1)) return "the 3D, but for its lamps, draws, cards, sky, fill and sent light";
+  }
+  if (packed<S::OverlaySection>(a->overlay) != packed<S::OverlaySection>(b->overlay)) return "the overlay";
+  if (packed<S::WorldSection>(a->world) != packed<S::WorldSection>(b->world)) return "the layers in the world";
+  if (packed<S::FinishSection>(a->finish) != packed<S::FinishSection>(b->finish)) return "the finish";
+  return "something else";
+}
+
 }  // namespace
+
+std::vector<std::uint8_t> with_all_light(std::span<const std::uint8_t> snapshot) {
+  std::unique_ptr<S::FrameSnapshotT> s(flatbuffers::GetRoot<S::FrameSnapshot>(snapshot.data())->UnPack());
+  if (s->tier1) s->tier1->fill.reset(), s->tier1->sent.reset();
+  flatbuffers::FlatBufferBuilder b(snapshot.size());
+  b.ForceDefaults(true);  // as every snapshot is written
+  b.Finish(S::FrameSnapshot::Pack(b, s.get()));
+  return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+}
 
 Comparison compare_with_production(const FrameDescription& got, std::span<const std::uint8_t> want,
                                    std::uint32_t steps, std::span<const std::uint32_t> view_depth) {
@@ -137,7 +185,7 @@ Comparison compare_with_production(const FrameDescription& got, std::span<const 
   });
   if (!in_view) {  // nothing composed: byte for byte
     if (!std::equal(mine.begin(), mine.end(), want.begin(), want.end()))
-      out.difference = "the description's bytes differ from the snapshot's";
+      out.difference = "the description's bytes differ from the snapshot's: " + where(mine, want);
     return out;
   }
   std::unique_ptr<S::FrameSnapshotT> a(flatbuffers::GetRoot<S::FrameSnapshot>(mine.data())->UnPack());

@@ -12,16 +12,58 @@ bool filmed() { return gRes.entities == nullptr && gRes.entity.x != 0xffffffffu;
 #include "film_over.slang"
 #endif
 
+#if defined(VIEW_IDS) && (defined(VIEW_AIR) || defined(VIEW_CARDS))
+// Over a pixel's words the lines, the farther of their two pictures first, and what is flat behind, between and before them. A pixel with
+// a list has them among its layers (lines_over.slang). `left`: of what each sample had, what all that lets through. False where there is
+// none. What is flat has one place here that asks for it: each is a kernel's worth of code, and three of them took a compiler most of an hour.
+// `light`, `drawn`: the pixel's lines, of no area for none; the air before the second is gLineAir.
+#ifdef VIEW_AIR
+bool laidOver(int2 p, LineSpot light, LineSpot drawn, inout uint4 words[4], out float4 left) {
+#else
+bool laidOver(int2 p, inout uint4 words[4], out float4 left) {
+#endif
+    left = 1.0;
+    bool some = false;
+#ifdef VIEW_AIR
+    const uint far = light.area > 0.0 && (drawn.area <= 0.0 || light.z <= drawn.z) ? 0u : 1u;
+    [loop] for (uint k = 0; k < 3; ++k) {
+        const uint which = (k ^ far) & 1u;
+        LineSpot l = drawn;
+        if (which == 0u) l = light;
+        if (k < 2u && l.area <= 0.0) continue;
+#ifdef VIEW_CARDS
+        float4 those;
+        flatTo = k < 2u ? l.z : 2.0;
+        if (flatsOver(p, words, those)) some = true;
+        left *= those, flatFrom = flatTo;
+#endif
+        if (k < 2u) lineOver(which, l, p, words, left), some = true;
+    }
+#ifdef VIEW_CARDS
+    flatFrom = -1.0;  // for the next pixel of this thread
+#endif
+#else
+    some = flatsOver(p, words, left);
+#endif
+    return some;
+}
+#endif
+
 void resolvePixel(int2 p, bool alone = false) {
     uint4 words[4];
     uint front = kNoDraw;
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
+#if defined(VIEW_AIR) || defined(VIEW_CARDS)
+    float4 left;
 #ifdef VIEW_AIR
-    wordsInAir(p, words);
+    LineSpot light = (LineSpot)0, drawn = (LineSpot)0;
+    if (alone && !linesLater()) light = lineAt(0u, p), drawn = lineAt(1u, p);
+    wordsInAir(p, words, drawn.area > 0.0 ? drawn.away : 0.0);
+    if (alone) laidOver(p, light, drawn, words, left);
+#else
+    if (alone) laidOver(p, words, left);
 #endif
-#ifdef VIEW_CARDS
-    if (alone) flatsOver(p, words);
 #endif
 #ifndef VIEW_OPAQUE_ONLY
     if (filmed())
@@ -198,34 +240,67 @@ void csTilePixels(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane
     visit(int2(p), p.x < width && p.y >= (gRes.width & 0xffffu) && p.y < gRes.width >> 16, lane);
 }
 
-// Same chunk and cost, one dispatch, of whole rows from firstRow to width. Only small group limits need another
-// iteration.
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csPixelsLimited(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
-    const uint width = gScene.step[0].size.x, stride = 8u * gScene.step[0].size.z;
-    for (uint y = 8u * gid.y + gRes.firstRow; y < gRes.width; y += stride)
-        for (uint x = 8u * gid.x; x < width; x += stride) {
-            const uint2 p = uint2(x, y) + at.xy;
-            visit(int2(p), p.x < width && p.y < gRes.width, lane);
-            GroupMemoryBarrierWithGroupSync();
-        }
-}
-
 #ifdef VIEW_CARDS
 // Before the resolve: where a pixel has a list, its cards join it. The push block is csPixels'.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csJoinCards(uint3 t : SV_DispatchThreadID) {
+#ifdef VIEW_CARD_ROWS
+    t.y += gRes.firstRow;
+    if (t.y >= (gRes.width & 0x7fffffffu)) return;
+#endif
     const uint2 p = t.xy;
     const uint2 size = gScene.step[0].size.xy;
     if (any(p >= size)) return;
     const uint cells = cellCount(size), cell = cellOf(p, size.x), links = gRes.heads[cells + cell];
-    // In a view whose edges are drawn by area they make one: what lies over a pixel comes after its areas are known. csPixels folds them itself
-    // where there is none.
-    if (links == 0u && gRes.firstRow == 0u) return;
+    // With width's top bit they make one, in a view whose edges are drawn by area: what lies over a pixel comes after its areas are known.
+    // csPixels folds them itself where there is none.
+    if (links == 0u && gRes.width >> 31u == 0u) return;
     const uint more = flatsJoin(int2(p), cell, links);
     if (more != 0u) gRes.heads[cells + cell] = links + more;
+}
+// After a resolve that knows of no cards, engine.lit3d's, and the edges cleaned: over what is stored of each pixel without a list,
+// with the frame's lines, which lie before some of them and behind others (kLinesLater).
+// What no sample sees of a pixel by area lies behind the same things as the sample nearest to it.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csCardsOver(uint3 t : SV_DispatchThreadID) {
+#ifdef VIEW_CARD_ROWS
+    t.y += gRes.firstRow;
+    if (t.y >= gRes.width) return;
+#endif
+    const int2 p = int2(t.xy);
+    const uint2 size = gScene.step[0].size.xy;
+    if (any(t.xy >= size) || gRes.heads[cellCount(size) + cellOf(t.xy, size.x)] != 0u) return;
+#ifdef VIEW_AIR
+    gWalk.count = gWalk.met = 0u;  // endSample's
+    LineSpot light = (LineSpot)0, drawn = (LineSpot)0;
+    if (linesLater()) light = lineAt(0u, p), drawn = lineAt(1u, p);
+    if (!flatsNear(p) && !(light.area > 0.0 || drawn.area > 0.0)) return;
+#else
+    if (!flatsNear(p)) return;
+#endif
+#ifdef VIEW_AIR
+    if (drawn.area > 0.0 && viewAir()->layers != 0u) gLineAir = airSum(viewAir(), float2(p) + 0.5, drawn.away);
+#endif
+    const uint edge = gRes.outEdge.Load(p);
+    const bool byArea = (edge & kByArea) != 0u;
+    uint4 words[4], samples[4];
+    [loop] for (uint turn = byArea ? 0u : 1u; turn < 2u; ++turn) {
+        const bool fifth = byArea && turn == 1u;
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+            Acc acc = emptyAcc();
+            samples[s] = words[s], words[s] = endSample(acc, p, fifth ? kAreaFifth : s);
+        }
+        float4 left;
+#ifdef VIEW_AIR
+        if (!laidOver(p, light, drawn, words, left)) return;
+#else
+        if (!laidOver(p, words, left)) return;
+#endif
+    }
+    if (byArea) storeAreas(samples, words[areaShares(recordAt(edge)).nearest], edge, p, kNoDraw);
+    else storePixel(words, p, kNoDraw, true);
 }
 #endif
 #endif

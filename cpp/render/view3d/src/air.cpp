@@ -382,6 +382,11 @@ double least_of(std::span<const Density* const> of) {
   return std::ranges::any_of(of, [](const Density* c) { return c->shader && !c->boxed; }) ? kEverywhere : kInside;
 }
 std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<const Density* const> of, U first, U last) {
+  // A change of coordinates can carry a walk to another view, not to another shader input.
+  for (const Density* a : of)
+    if (a->shader && a->shader->moments() > 1)
+      for (U k = first + 1; k <= last; ++k)
+        if (a->shader->values_at(k) != a->shader->values_at(first)) return {};
   // Whatever the picture's size, since the graph asks before that is known.
   const AirPicture p{U(std::lround(4096. * d.view->frame_size[0] / d.view->frame_size[1])), 4096};
   const U to = (first + last + 1) / 2;
@@ -676,12 +681,12 @@ U air_look(const scene::FrameDescription& d, const schema::PresetSettingsT& s) {
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
   const auto n = d.scene3 ? layers_of(*d.scene3) : 0;
-  if (!n) return 0;
+  if (!asks_air(d)) return 0;
   return (sizeof(abi::AirHead) + n * (sizeof(abi::AirLayer) + sizeof(abi::AirRow)) + bit_words(*d.scene3, p) * sizeof(U) + 15) & ~std::uint64_t(15);
 }
 
 void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U own, U look, U table, std::span<std::byte> to) {
-  if (!d.scene3 || d.scene3->densities.empty()) return;
+  if (!asks_air(d)) return;
   const scene::Scene3& s = *d.scene3;
   if (to.size() < air_bytes(d, p)) throw std::invalid_argument("view3d: no room for the air");
   const auto order = in_order(s);
@@ -760,10 +765,10 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
 
 AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step, std::span<const U> among) {
   const U across = tiles(p.width), columns = (p.width + 7) / 8, rows = (p.height + 7) / 8;
-  std::vector<bool> has(std::size_t(across) * tiles(p.height));
+  std::vector<bool> has(std::size_t(across) * tiles(p.height)), walked(has.size());
   const Sight e = sight(at_step(d.view->steps, step), p);
   for (const BodyArea& a : body_areas(d, p, step))
-    for (std::size_t t = 0; t < has.size(); ++t) has[t] = has[t] || a.shows[t];
+    for (std::size_t t = 0; t < walked.size(); ++t) walked[t] = walked[t] || a.shows[t];
   for (const Density& a : d.scene3->densities) {
     if (is_walked(a)) continue;
     Map m = placed(a, d.scene3->origin, step);
@@ -772,7 +777,11 @@ AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step
     for (U y = t.y0; y < t.y1; ++y) std::fill_n(has.begin() + std::ptrdiff_t(y * across + t.x0), t.x1 - t.x0, true);
   }
   AirTiles out;
-  const auto put = [&](U x, U y) { (has[y / 2 * across + x / 2] ? out.some : out.none).push_back(y * columns + x); };
+  const auto put = [&](U x, U y) {
+    const std::size_t t = y / 2 * across + x / 2;
+    (walked[t] ? out.bodies : has[t] ? out.some : out.none).push_back(y * columns + x);
+  };
+  if (!d.scene3->lines.empty()) has.assign(has.size(), true);  // where they are is known on the GPU alone
   if (among.empty())
     for (U y = 0; y < rows; ++y)
       for (U x = 0; x < columns; ++x) put(x, y);

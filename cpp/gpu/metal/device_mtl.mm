@@ -419,6 +419,8 @@ public:
     ListStructures<MtlStructure> structures;                // the objects its commands name
     id<MTLCommandBuffer> built;                             // open between Build passes: `cmd` is nil meanwhile
     id<MTLAccelerationStructureCommandEncoder> building;    // a Build pass's
+    id<MTLFence> buildsFence;                               // what each of those leaves for the next; the list's own, for
+                                                            // `built` holds nothing that it names
     Turn turn;
 };
 
@@ -1570,6 +1572,28 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
     return lib;
 }
 
+// A library's function, with the pipeline's values for its module's constants.
+MTL4FunctionDescriptor* functionOf(id<MTLLibrary> lib, const ShaderModule& m, const std::string& entry, const Constants& of) {
+    MTL4LibraryFunctionDescriptor* fd = [MTL4LibraryFunctionDescriptor new];
+    fd.library = lib, fd.name = str(entry);
+    if (m.constants.empty()) return fd;  // one that reads any is specialised, though every value be the module's own
+    MTLFunctionConstantValues* values = [MTLFunctionConstantValues new];
+    for (const ConstantValue& c : of) {
+        const auto it = std::ranges::find(m.constants, c.name, &ShaderConstant::name);
+        if (it == m.constants.end()) continue;  // the core has refused it
+        const bool on = c.value != 0;
+        switch (it->type) {
+            case ShaderConstant::Type::Bool: [values setConstantValue:&on type:MTLDataTypeBool atIndex:it->id]; break;
+            case ShaderConstant::Type::Uint: [values setConstantValue:&c.value type:MTLDataTypeUInt atIndex:it->id]; break;
+            case ShaderConstant::Type::Int: [values setConstantValue:&c.value type:MTLDataTypeInt atIndex:it->id]; break;
+            case ShaderConstant::Type::Float: [values setConstantValue:&c.value type:MTLDataTypeFloat atIndex:it->id]; break;
+        }
+    }
+    MTL4SpecializedFunctionDescriptor* sd = [MTL4SpecializedFunctionDescriptor new];
+    sd.functionDescriptor = fd, sd.constantValues = values;
+    return sd;
+}
+
 uint32_t entrySlots(const ShaderEntry& e) { return e.pushMask ? e.pushMask : 1u << e.pushIndex; }
 
 std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc& d, std::string& error) {
@@ -1586,12 +1610,9 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
         error = "compute pipeline '" + d.label + "': " + error;
         return nullptr;
     }
-    MTL4LibraryFunctionDescriptor* fd = [MTL4LibraryFunctionDescriptor new];
-    fd.library = lib;
-    fd.name = str(d.entry);
     MTL4ComputePipelineDescriptor* pd = [MTL4ComputePipelineDescriptor new];
     pd.label = str(d.label);
-    pd.computeFunctionDescriptor = fd;
+    pd.computeFunctionDescriptor = functionOf(lib, mod, d.entry, d.constants);
     NSError* err = nil;
     bool hit = false;
     if (serializer) {
@@ -1607,6 +1628,12 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
     ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
     if (!s) {
         error = "compute pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
+        return nullptr;
+    }
+    // A kernel of many registers may be given fewer lanes a group than the GPU's most.
+    if (const uint64_t lanes = uint64_t(e->threads[0]) * e->threads[1] * e->threads[2]; lanes > s.maxTotalThreadsPerThreadgroup) {
+        error = "compute pipeline '" + d.label + "': its groups have " + std::to_string(lanes) + " threads, and this GPU gives it at most " +
+                std::to_string(s.maxTotalThreadsPerThreadgroup);
         return nullptr;
     }
     auto p = std::make_shared<MtlPipe>();
@@ -1635,14 +1662,8 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
     }
     MTL4RenderPipelineDescriptor* pd = [MTL4RenderPipelineDescriptor new];
     pd.label = str(d.label);
-    MTL4LibraryFunctionDescriptor* vf = [MTL4LibraryFunctionDescriptor new];
-    vf.library = lib, vf.name = str(d.vertex);
-    pd.vertexFunctionDescriptor = vf;
-    if (!d.fragment.empty()) {
-        MTL4LibraryFunctionDescriptor* ff = [MTL4LibraryFunctionDescriptor new];
-        ff.library = lib, ff.name = str(d.fragment);
-        pd.fragmentFunctionDescriptor = ff;
-    }
+    pd.vertexFunctionDescriptor = functionOf(lib, mod, d.vertex, d.constants);
+    if (!d.fragment.empty()) pd.fragmentFunctionDescriptor = functionOf(lib, mod, d.fragment, d.constants);
     pd.rasterSampleCount = std::max(1u, d.samples);
     pd.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
     static const MTLBlendFactor bf[] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSourceAlpha,
@@ -1710,11 +1731,9 @@ std::shared_ptr<Pipeline> MtlBackend::tilePipeline(const TilePipelineDesc& d, st
         error = what + ": " + error;
         return nullptr;
     }
-    MTL4LibraryFunctionDescriptor* fd = [MTL4LibraryFunctionDescriptor new];
-    fd.library = lib, fd.name = str(d.entry);
     MTL4TileRenderPipelineDescriptor* pd = [MTL4TileRenderPipelineDescriptor new];
     pd.label = str(d.label);
-    pd.tileFunctionDescriptor = fd;
+    pd.tileFunctionDescriptor = functionOf(lib, mod, d.entry, d.constants);
     pd.rasterSampleCount = d.samples;
     pd.threadgroupSizeMatchesTileSize = YES;
     for (size_t i = 0; i < d.colors.size(); ++i) pd.colorAttachments[i].pixelFormat = toMtl(d.colors[i]);
@@ -2318,7 +2337,8 @@ StructureSizes MtlBackend::structureSizes(const StructureDesc& d) const {
                                                        : bottomDescriptor(d, nullptr)];
     // What it takes of its heap.
     const uint64_t placed = [device heapAccelerationStructureSizeAndAlignWithSize:z.accelerationStructureSize].size;
-    return {placed, z.buildScratchBufferSize, d.refit ? z.refitScratchBufferSize : 0, {}};
+    // A refit is a build here (buildBottom), and takes the scratch of one.
+    return {placed, z.buildScratchBufferSize, d.refit ? z.buildScratchBufferSize : 0, {}};
 }
 
 // Made with no lock held, then published; a thread that lost the race lets its own go.
@@ -2379,12 +2399,15 @@ id<MTLAccelerationStructureCommandEncoder> MtlList::buildEncoder() {
     }
     countEncoder();
     building = [built accelerationStructureCommandEncoder];
-    // A Build pass after another: all of that one first, whatever stage Metal builds a structure in.
-    constexpr MTLStages all = MTLStageAccelerationStructure | MTLStageDispatch | MTLStageBlit;
-    if (!first) [building barrierAfterQueueStages:all beforeStages:all];
+    // A Build pass after another: all of that one first.
+    if (!first) [building waitForFence:buildsFence];
     return building;
 }
 void MtlList::endBuildEncoder() {
+    if (building) {
+        if (!buildsFence) buildsFence = [b.device newFence];
+        [building updateFence:buildsFence];
+    }
     [building endEncoding];
     building = nil;
 }
@@ -2401,29 +2424,24 @@ void MtlList::endBuilds() {
 
 void MtlList::buildBottom(std::span<const BottomView> builds) {
     Pool pool;
-    std::vector<std::pair<const MtlStructure*, const MtlStructure*>> objects;  // into, from
+    std::vector<const MtlStructure*> objects;
     for (const BottomView& v : builds) {
-        objects.push_back({structure(v.into), v.from ? structure(*v.from) : nullptr});
-        if (!objects.back().first || (v.from && !objects.back().second)) return;  // noted: the core refuses the recording
+        objects.push_back(structure(v.into));
+        if (!objects.back()) return;  // noted: the core refuses the recording
     }
+    // What a frame refits (`from`) is built anew: no way of refitting on this queue was found that never leaves a structure
+    // with holes that rays go through. Seven refitted from one, on the mini's M2 Pro with macOS 27.0, in runs of
+    // SceneRaysGpu.TheLoopsFramesMeetWhatEachMeetsAlone: copied and then refitted in place, 40 of 1,693 failed with fences between
+    // the encoders, 19 of 1,488 with an event's signal and wait, 52 of 2,000 with an encoder for each; refitted straight into their
+    // own places behind a fence, none of 2,723, and then one of another test's, in a single run of its suite. Built anew none of
+    // 1,704 did. At 1080p and 8 steps a formula's surface takes 17 to 26 ms so, and 10 refitted.
     id<MTLAccelerationStructureCommandEncoder> e = buildEncoder();
-    // A refit is in place, after a copy where the structure goes elsewhere: Metal's own refit into another structure
-    // gave, in one frame out of three and whatever the barriers, structures that rays go through (the mini's M2 Pro,
-    // macOS 27.0, seven refitted from one).
-    bool copied = false;
-    for (const auto& [into, from] : objects)
-        if (from && from != into) [e copyAccelerationStructure:from->object toAccelerationStructure:into->object], copied = true;
-    if (copied) endBuildEncoder(), e = buildEncoder();
     for (size_t i = 0; i < builds.size(); ++i) {
         const BottomView& v = builds[i];
-        const auto [into, from] = objects[i];
-        MTLAccelerationStructureDescriptor* d = bottomDescriptor(*v.desc, &v.triangles);
-        id<MTLBuffer> scratch = bufferOf(v.scratch.slot.buffer);
-        const uint64_t at = v.scratch.slot.offset + v.scratch.offset;
-        if (from)
-            [e refitAccelerationStructure:into->object descriptor:d destination:into->object scratchBuffer:scratch scratchBufferOffset:at];
-        else
-            [e buildAccelerationStructure:into->object descriptor:d scratchBuffer:scratch scratchBufferOffset:at];
+        [e buildAccelerationStructure:objects[i]->object
+                           descriptor:bottomDescriptor(*v.desc, &v.triangles)
+                        scratchBuffer:bufferOf(v.scratch.slot.buffer)
+                  scratchBufferOffset:v.scratch.slot.offset + v.scratch.offset];
     }
 }
 
