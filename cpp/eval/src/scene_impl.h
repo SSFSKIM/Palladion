@@ -618,6 +618,7 @@ struct NodePrep : SourcePrep {
     /// may be absent, and what a node below it has by the row. No frame paints what is below it but through it. One of solids
     /// has `rows` too, of where the copies stand, where something reads a box that holds them.
     bool flat = false;
+    bool moves = false;  // where they are, how large and which show may change
     std::shared_ptr<const RowColumns> rows;
     std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
     struct Own {

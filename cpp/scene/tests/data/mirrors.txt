@@ -95,7 +95,8 @@ frame_snapshot.cpp	c6d15ffd67fd976a53c2b12479013879
 # read graph, varies.cpp and presence.cpp alike; and its Age and its rows are read at the opening like all of a Density.
 # C5 read (schema 81): what a bend reads of time is in surface_time, whatever the surface's source: varies.cpp takes it so too.
 # C5 (schema 82): RestSize and InsideShare are read at the opening like the rest of a Surface's look; varies.cpp asks read_at_opening.
-static_path.cpp	51965664f6e2642d418efa58403a0256
+# C5 (schema 84): what a SurfaceMark is laid with (its paint, its coat, its depth among marks) is read at the opening as a Surface's look is.
+static_path.cpp	916eee60bafce9d7ca8e36c044b8a4c0
 # PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 # C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a
