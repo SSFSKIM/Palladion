@@ -57,6 +57,8 @@ int main(int argc, char** argv) try {
   options.guard = mode == "guard", options.validation = options.guard || std::getenv("PLD_VALIDATION"), options.poison = mode == "poison", options.rays = true;
   if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = asked;
   if (const char* name = std::getenv("ADAPTER")) options.adapter = name;  // llvmpipe: a processor's, for a picture where no GPU is free
+  // The most that frames may hold, where one frame needs more than the half of the card they get by themselves.
+  if (const char* mb = std::getenv("FRAME_MB")) options.budgets.frame = std::uint64_t(std::stoul(mb)) << 20;
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   if (!device->facts().rays.enabled) std::cerr << "a frame with light from all round will be refused: " << gpu::rayRefusal(device->facts()) << '\n';
