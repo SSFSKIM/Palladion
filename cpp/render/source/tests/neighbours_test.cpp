@@ -251,7 +251,7 @@ Scene with_wall(int from, int to) {
   const auto& bytes = other->container().file;
   schema::ViewT v;
   v.shot = std::make_unique<schema::ResourceRef>(p.ref({bytes.begin(), bytes.end()}));
-  v.size = std::make_unique<schema::Vec2>(16. / 9, 1);
+  v.size = std::make_unique<schema::Vec2>(8. * 16 / 9, 8);
   flatbuffers::FlatBufferBuilder fb;
   const std::vector<double> places{0, -.6, 0, 2, -.6, 0, 2, .6, 0, 0, .6, 0}, normals{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, uvs{0, 0, 1, 0, 1, 1, 0, 1};
   const std::vector<U> at{0, 1, 2, 0, 2, 3};
@@ -270,6 +270,7 @@ Scene with_wall(int from, int to) {
   map->kind = schema::SurfaceMapKind::Color;
   map->paint = std::make_unique<schema::PaintUseT>();
   const U view = p.view(std::move(v));
+  p.base(view, P::SampleTime, constant({0}));
   p.tween(view, P::SampleTime, p.t().root, constant({0}), constant({.15}));
   map->paint->node = p.video_paint(view);
   surface.maps.push_back(std::move(map));
@@ -284,7 +285,7 @@ TEST_F(Neighbours, AViewOnASurfaceIsSeenInTheFramesBesideItToo) {
     std::map<std::string, U> works;
     const auto all = drawn(scene, frames(0, 9), Positions::Frames, &works);
     ASSERT_EQ(all.size(), 9u);
-    EXPECT_EQ(works["engine.map"], U(to - from)) << "one of each frame's, for all that read it";
+    EXPECT_EQ(works["pictures.map"], U(to - from)) << "one of each frame's, for all that read it";
     // Frames 2 and 5 show no wall and are told what their neighbours see of it.
     for (const std::int64_t f : {0, 2, 3, 5, 8}) EXPECT_EQ(drawn(scene, {f}).at(0), all[std::size_t(f)]) << f;
   }
