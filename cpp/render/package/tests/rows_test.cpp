@@ -65,6 +65,7 @@ struct Gaps : IDataRow {
     struct Row { float3 place; int nth; };
     static const uint run = 2;
     static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
+        rows = {};  // whatever value of it, a call puts its own rows
         for (int i = 0; i < run; ++i)
             if (at.run != 4321u || i == 0) rows.put(i, { float3(float(at.run), 1.0, 2.0), i });
     }

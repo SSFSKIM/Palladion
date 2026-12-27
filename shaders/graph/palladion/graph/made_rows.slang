@@ -29,7 +29,7 @@ public PosedPoint posedPoint(PointsInput* p, int i, bool own) {
     if (p->count == 0u) return o;
     uint at = uint(clamp(i, 0, int(p->count) - 1));
     if (p->engineOf != 0) at = ((uint*)p->engineOf)[at];
-    const uint64_t from = p->positions + uint64_t(at * p->stride);
+    const uint64_t from = p->positions + uint64_t(at) * uint64_t(p->stride);
     o.place = packed3(from);
     o.normal = packed3(from + 12);
     if (own) return o;

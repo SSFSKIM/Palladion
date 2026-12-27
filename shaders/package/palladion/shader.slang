@@ -1206,9 +1206,9 @@ public struct RunPlace {
 }
 
 public struct Rows<T> {
-    internal uint first;
-    [mutating] public void put(int i, T row) { PldRows.put<T>(first, i, row); }  // row `i` of this call, from 0; put again, the later counts
-    [mutating] public void put(T row) { PldRows.put<T>(first, 0, row); }
+    internal uint none;
+    [mutating] public void put(int i, T row) { PldRows.put<T>(i, row); }  // row `i` of this call, from 0; put again, the later counts
+    [mutating] public void put(T row) { PldRows.put<T>(0, row); }
 }
 
 // The points of a mesh as they are drawn at this moment, after everything that moves it, by the author's own numbers.
@@ -1263,13 +1263,13 @@ public interface IPldRows {
     static PosedPoint point(int which, int i);
     static PosedPoint own(int which, int i);
     static float4 eye(int row);  // 0 to 3: the rows of its projection; 4: where it is
-    static void put<T>(uint first, int i, T row);
+    static void put<T>(int i, T row);  // row `i` of the call that runs, whatever value of Rows it is called on
 }
 public struct PldNoRows : IPldRows {
     public static PosedPoint point(int which, int i) { return {}; }
     public static PosedPoint own(int which, int i) { return {}; }
     public static float4 eye(int row) { return 0.0; }
-    public static void put<T>(uint first, int i, T row) {}
+    public static void put<T>(int i, T row) {}
 }
 public extern struct PldRows : IPldRows = PldNoRows;
 public Points pldPoints(int which, uint count) {
@@ -1283,9 +1283,9 @@ public Eye pldEye() {
     e.none = 0u;
     return e;
 }
-public Rows<T> pldRowsFrom<T>(uint first) {
+public Rows<T> pldRows<T>() {
     Rows<T> r;
-    r.first = first;
+    r.none = 0u;
     return r;
 }
 
