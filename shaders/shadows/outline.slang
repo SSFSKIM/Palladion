@@ -333,6 +333,11 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             const float less = max(float(min(shone, all - shone)) / float(all), .02);
             o.counts = 1.0;
             o.trust = saturate(2.0 - 8.0 * float(groupWrong) / float(all) / less);
+            // An edge far sharper on the surface than one of its width, or that no lamp's point moves, is a chance of few rays.
+            const float2 middle = float2(fittedSum[kNearSums + 1u], fittedSum[kNearSums + 2u]) / max(fittedSum[kNearSums], 1e-9);
+            const float2 bends = float2(2.0 * w[5] * middle.x + w[6] * middle.y, w[6] * middle.x + 2.0 * w[7] * middle.y), over = float2(w[2], w[3]) + bends;
+            const float wants = length(float2(dot(over, mx), dot(over, my))), has = length(float2(o.w[0] + dot(bends, mx), o.w[1] + dot(bends, my)));
+            o.trust *= saturate(2.0 - .4 * has / max(wants, 1e-9));
             *outlineAt(knot, j) = o;
         }
         GroupMemoryBarrierWithGroupSync();
@@ -547,7 +552,7 @@ float partBy(Seen o, CastLamp l, Spot spot) {
         straight = .5 + (t * sqrt(1.0 - t * t) + asin(t)) * .318309886;
     }
     // Cells of the lamp, a side: a cell whose edge is straight is exact, so few do where the outline is.
-    const uint cells = abs(o.bent.x) + abs(o.bent.y) + abs(o.bent.z) < .1 * length(o.on) ? 4u : 6u;
+    const uint cells = abs(o.bent.x) + abs(o.bent.y) + abs(o.bent.z) < .05 * length(o.on) ? 5u : 8u;
     const float each = 1.0 / float(cells);
     float sent = 0.0, lit = 0.0;
     for (uint c = 0; c < cells * cells; ++c) {
