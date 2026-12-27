@@ -48,20 +48,13 @@ std::vector<std::shared_ptr<const eval::RowWork>> copies_works_of(const scene::S
   return out;
 }
 
-ir::Hash Package::name(const eval::RowPlan::Value& f) {
-  std::vector<std::uint8_t> bytes = eval::serialize(*f.graph);
-  for (const std::uint32_t o : f.outputs)
-    for (int k = 0; k < 4; ++k) bytes.push_back(std::uint8_t(o >> (8 * k)));
-  return ir::blake3(bytes);
-}
-
 std::shared_ptr<const Package> Package::open(std::span<const std::shared_ptr<const eval::RowAsk>> asks) {
   auto p = std::make_shared<Package>();
   for (const auto& ask : asks)
     for (const eval::RowPlan::Value& v : ask->plan.values) {
       if (v.of != Of::Formula) continue;
       p->levels_ = std::max(p->levels_, v.after + 1);
-      auto [at, first] = p->kernels_.try_emplace(name(v));
+      auto [at, first] = p->kernels_.try_emplace(v.name);
       if (!first) continue;
       Kernel& k = at->second;
       auto l = expr::lower_rows(*v.graph, v.outputs, k.error);
@@ -96,8 +89,8 @@ std::shared_ptr<const Package> Package::join(std::span<const std::shared_ptr<con
   return out;
 }
 
-const Package::Kernel* Package::find(const ir::Hash& graph) const {
-  const auto found = kernels_.find(graph);
+const Package::Kernel* Package::find(const ir::Hash& formula) const {
+  const auto found = kernels_.find(formula);
   return found == kernels_.end() ? nullptr : &found->second;
 }
 
