@@ -679,6 +679,13 @@ struct Planes {
         s.left *= saturate(left);
         many = 0u;
     }
+    // Lays what is open where nothing more can come between, as `settle`, but by means alone; a tile where that isn't enough is
+    // marked, for the looks to lay it anew. They are in kernels of their own: here all tiles would pay for their registers.
+    [mutating] void lay(inout Laid s, uint k, bool last, uint tile) {
+        if (many == 0u || !(last || beside(k) == 1u)) return;
+        if (many > 1u && asks()) markTile(tile), s.left = float3(0.0f), many = 0u;
+        else layAll(s);
+    }
     // Tells the tile's lanes of all of it.
     void publish<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint slot) {
         const float2 q = float2(pixel);

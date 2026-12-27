@@ -5,7 +5,7 @@ static const bool kHasPlanes = false;
 
 #define LAY(NAME, TURNS, BLURS, SMEARS)         \
     [shader("compute")] [numthreads(256, 1, 1)] \
-    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { layTile<TURNS, BLURS, SMEARS, false>(group, lane); }
+    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { layTile<TURNS, BLURS, SMEARS, false, false>(group, lane); }
 
 LAY(lay, false, false, false)
 LAY(layTurned, true, false, false)

@@ -25,7 +25,7 @@ namespace palladion::render::world2d {
 inline constexpr char kGroup[] = "world2d";
 inline constexpr char kCopyForm[] = "world2d.copy.v1";
 inline constexpr char kPlaneForm[] = "world2d.plane.v1", kPlanePass[] = "planes2d.lay", kHalvePass[] = "planes2d.halve", kLensPlanePass[] = "lens2d.plane";
-inline constexpr char kFindPass[] = "world2d.find", kLayPass[] = "world2d.lay", kOverPass[] = "world2d.over";
+inline constexpr char kFindPass[] = "world2d.find", kLayPass[] = "world2d.lay", kMeetPass[] = "world2d.meet", kOverPass[] = "world2d.over";
 inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.gather", "lens2d.tiles"};
 
 /// What the frame's graph reads (graph::build_today).

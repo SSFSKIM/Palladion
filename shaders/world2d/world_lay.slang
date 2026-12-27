@@ -136,7 +136,22 @@ void find(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 }
 
 // The planes' words are behind the layers', one for each in every tile.
-uint* planeWords(uint tile) { return g.seen + (across() * ((g.height + kTile - 1u) / kTile)) * wordsEach() + tile * g.planes; }
+uint allTiles() { return across() * ((g.height + kTile - 1u) / kTile); }
+uint* planeWords(uint tile) { return g.seen + allTiles() * wordsEach() + tile * g.planes; }
+// Behind those the tiles whose planes ask for looks: three numbers of groups to dispatch, how many tiles, which, and of every tile
+// whether it is among them.
+static const uint kMeetColumns = 64u, MEET_COUNT = 3u, MEET_TILES = 4u;
+uint* meets() { return planeWords(allTiles()); }
+void markTile(uint tile) {
+    uint* m = meets();
+    uint before, at;
+    if (m[MEET_TILES + allTiles() + tile] != 0u) return;
+    InterlockedOr(m[MEET_TILES + allTiles() + tile], 1u, before);
+    if (before != 0u) return;
+    InterlockedAdd(m[MEET_COUNT], 1u, at);
+    m[MEET_TILES + at] = tile;
+    InterlockedMax(m[1], at / kMeetColumns + 1u);
+}
 // ---- Laying down --------------------------------------------------------------------------------------------------
 
 // What moves hides at an instant what it hides then, so averaging each layer over the shutter by itself would let the
@@ -188,10 +203,11 @@ struct Laid {
 
 #include "world_planes.slang"
 
-void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES : bool>(uint3 group, uint lane) {
-    const uint slot = group.y * g.columns + group.x;
-    if (slot >= g.count) return;
-    const uint tile = g.begin + slot, each = wordsEach();
+// MEETS: the tiles alone that `lay` has marked, whose planes meet or have edges over one another (world_planes.slang): by looks.
+void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES : bool, let MEETS : bool>(uint3 group, uint lane) {
+    const uint slot = group.y * (MEETS ? kMeetColumns : g.columns) + group.x;
+    if (slot >= (MEETS ? meets()[MEET_COUNT] : g.count)) return;
+    const uint tile = MEETS ? meets()[MEET_TILES + slot] : g.begin + slot, each = wordsEach();
     const uint2 corner = kTile * uint2(tile % across(), tile / across()), pixel = corner + uint2(lane & 15u, lane >> 4);
     const bool inside = pixel.x < g.width && pixel.y < g.height;
     if (!SMEARS && !PLANES && !inside) return;  // else the tile's lanes do some of it together
@@ -240,7 +256,8 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
         }
         if (PLANES) {
             planes.ready<SMEARS>(turn && last ? -1 : int(top), corner, lane, inside);
-            planes.settle<TURNS, BLURS, SMEARS>(s, top, last, lane);
+            if (MEETS) planes.settle<TURNS, BLURS, SMEARS>(s, top, last, lane);
+            else planes.lay(s, top, last, tile);
             if (last) break;
         }
         const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
