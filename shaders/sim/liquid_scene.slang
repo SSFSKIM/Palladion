@@ -274,11 +274,11 @@ bool openAt(uint o, uint g, float3 x, out float v) {
     return true;
 }
 float3 speedAt(uint o, float3 x, uint mask) {
-    if (mask == 0) {
-        float3 v;
-        if (openAt(o, 0, x, v.x) && openAt(o, 1, x, v.y) && openAt(o, 2, x, v.z)) return v;
-    }
-    return float3(at(o, 0, x, mask, 0, 0), at(o, 1, x, mask, 0, 0), at(o, 2, x, mask, 0, 0));
+    float3 v = 0;
+    bool open = mask == 0;
+    for (uint g = 0; g < 3 && open; g++) open = openAt(o, g, x, v[g]);
+    if (!open) for (uint g = 0; g < 3; g++) v[g] = at(o, g, x, mask, 0, 0);
+    return v;
 }
 /// The shapes that come near a place: those of its brick, or where there is none of all.
 uint nearOf(uint o, float3 x) {
@@ -294,18 +294,22 @@ float3 carried(uint mask, float3 x, uint from, uint into, float reach) {
     const float3 v = speedOf(k, from, x);
     return x + .5 * t * (v + speedOf(k, into, x + t * v));
 }
+/// How far what lies at a place goes within `s` seconds by the grid's speeds, as they were at the step's part 0; its third order (Ralston's).
+float3 went(uint o, float3 x, float s, uint k, uint mask, float reach) {
+    float3 v = 0, by = 0;
+    for (int i = 0; i < 3; i++) {
+        v = speedAt(o, carried(mask, x + v * (s * (i == 2 ? .75 : .5)), k, 0, reach), mask);
+        by += v * (float(i + 2) / 9);
+    }
+    return by * s;
+}
 /// From a place at one of the step's parts to where the liquid there goes in the next one, or came from (n = -1). No wall is crossed. Speeds are
 /// those of the step's beginning, in the half `o`; or `flies` it by its own.
 float3 stepped(uint o, float3 x, uint k, int n, uint mask, bool flies, float3 own, inout bool met) {
     const float s = G.dt / float(max(G.steps, 1)), reach = 4 * G.h, skin = .02 * G.h;
     const uint into = uint(int(k) + n);
     float3 by = own * s;
-    if (!flies) {
-        const float3 a = speedAt(o, carried(mask, x, k, 0, reach), mask);
-        const float3 b = speedAt(o, carried(mask, x + a * (n * s * .5), k, 0, reach), mask);
-        const float3 c = speedAt(o, carried(mask, x + b * (n * s * .75), k, 0, reach), mask);
-        by = (a * (2. / 9) + b * (3. / 9) + c * (4. / 9)) * (n * s);
-    }
+    if (!flies) by = went(o, x, n * s, k, mask, reach);
     float3 end = x + by;
     if (mask == 0 || wallFar(mask, into, end) > length(by) + G.h) return end;
     float3 y = outside(mask, into, carried(mask, x, k, into, reach));
@@ -344,9 +348,7 @@ float3 gone(uint o, float3 x, int n, uint mask, bool flies, float3 own, inout bo
     }
     if (mask == 0) {
         const float s = n * G.dt;
-        if (flies) return x + own * s;
-        const float3 a = speedAt(o, x, 0), b = speedAt(o, x + a * (s * .5), 0), c = speedAt(o, x + b * (s * .75), 0);
-        return x + (a * (2. / 9) + b * (3. / 9) + c * (4. / 9)) * s;
+        return x + (flies ? own * s : went(o, x, s, 0, 0, 0));
     }
     const uint parts = clamp(G.steps, 1, 32);
     for (uint k = 0; k < parts; k++) x = stepped(o, x, n > 0 ? k : parts - k, n, mask, flies, own, met);

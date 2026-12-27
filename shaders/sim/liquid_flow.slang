@@ -143,7 +143,7 @@ void lqFilm(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         G.u0[me] = w + v * max(0, 1 - G.dt * G.sigma * kHolds / (G.h * G.h) / max(abs(v), 1e-9));
         return;
     }
-    const float pull = G.sigma * max(1 - G.wets, 0) * (1 - up * up);
+    const float pull = G.sigma * max(1 - G.wets, 0) * max(1 - up * up, 0);
     v += clamp(G.dt * pull / (t * G.h), 0, sqrt(2 * pull / t)) * wet;
     G.u0[me] = w + v / (1 + G.dt * 3 * max(G.drag, 1e-6) / (t * t));
 }

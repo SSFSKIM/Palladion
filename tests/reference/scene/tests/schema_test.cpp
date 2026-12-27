@@ -49,8 +49,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"ColorScale", {"stops", "interpolation", "spacing"}},
       {"SampledMesh", {"mesh", "samples", "sample_step", "between", "values",
                        "uv_area"}},  // for an engine's smaller copies of images
-      {"ShapeSample", {"points", "low", "high", "fastest"}},
-      {"ShapeMesh", {"points", "indices", "vertices", "shares", "uvs", "colors",
+      {"ShapeSample", {"points", "low", "high", "fastest", "mesh", "count", "triangles"}},
+      {"ShapeMesh", {"points", "indices", "vertices", "shares", "uvs", "colors", "bare",
                      "numbers"}},  // of what reads its points, which no picture does
       {"SkinnedMesh", {"mesh", "skin", "rig", "part", "slot"}},
       // By eval/rig.h and eval/skin.h.

@@ -2,7 +2,10 @@
 #include "palladion/sim/liquid.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <numeric>
 #include <stdexcept>
@@ -177,7 +180,10 @@ struct Kernels {
 };
 Kernels kernels_on(gpu::Device& d) {
   const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
+    const auto from = std::chrono::steady_clock::now();
     auto p = d.computePipeline({std::move(m), entry, std::string("sim.") + entry});
+    static const bool each = std::getenv("PLD_SIM_EACH") != nullptr;  // as card.h has it
+    if (each) std::fprintf(stderr, "sim.%s: made in %.2f s\n", entry, std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
     if (!p) throw std::runtime_error(std::string("the card made no pipeline of the liquid's kernel ") + entry);
     return p;
   };
