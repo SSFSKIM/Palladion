@@ -119,4 +119,4 @@
 #     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 version = 86
-fingerprint = "aacc14b3ae7b2b3d166da434799799a3efb6b9c17d45e32bcec0555ab0d60dc7"
+fingerprint = "dee43b4c0377b04568d28d1eac30ab64bd97693cf654f4601541bd2d5ab40028"
