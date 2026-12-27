@@ -785,8 +785,8 @@ struct Reader::Kept {
     std::map<std::uint32_t, std::shared_ptr<const ShapeAt>> samples;  // those beside that instant
     std::vector<std::uint8_t> divided;                                // the skin whose last stage divides faces, with that worked out
   };
-  std::map<std::uint32_t, Moved> moves;  // by node
-  std::shared_ptr<const Shape> moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, const Choices& choices);
+  std::map<std::pair<std::uint32_t, bool>, Moved> moves;  // by node, and whether it is a shader that asks: at instants of its own
+  std::shared_ptr<const Shape> moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, const Choices& choices, bool asked = false);
   std::map<ir::Hash, std::shared_ptr<const Image>> images;
   Shaders::Kept shaders;
   std::map<std::uint32_t, std::shared_ptr<const SkyPicture>> skies;  // by node
@@ -823,9 +823,9 @@ struct Reader::Kept {
   std::shared_ptr<const Laid> overlay, fixed;
 };
 
-std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, const Choices& choices) {
+std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, const Choices& choices, bool asked) {
   const schema::Surface& surface = *package.package()->composition()->nodes()->Get(node)->kind_as_Surface();
-  Moved& kept = moves[node];
+  Moved& kept = moves[{node, asked}];
   const bool bends = now.bent != nullptr;
   if (kept.shape && (bends ? kept.bent == *now.bent : kept.along == now.along)) return kept.shape;
   const auto bytes = evaluator.resource(now.resource);
@@ -1357,6 +1357,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const std::optional<Place> back = back_of(in);
         const eval::RowTables& tables = *kept_->rows;
         const std::uint32_t rows = nodes.Get(c.table())->kind_as_Table()->rows();
+        if (std::ranges::any_of(*nodes.Get(c.table())->kind_as_Table()->columns(), [](const schema::Column* k) { return k->source() == schema::ColumnSource::Made; })) {
+          refuse("copies whose rows a shader makes");
+          break;
+        }
         if (!back) {
           refuse("copies that are pressed flat");
           break;
@@ -1570,6 +1574,74 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     if (eval::holds_eye(box, now.nodes[node].world, from)) out.around_the_eye.insert(world.bodies[b].node);
   }
   if (eye < 0 && !(world.bodies.empty() && world.air.empty() && lined.empty())) throw std::runtime_error("a scene with surfaces and no camera");
+  /// Where a node stands as copy `row` of `copies` has it, or by itself; none where that copy isn't there.
+  const auto stands_as = [&](std::uint32_t i, const eval::EvaluatedScene& at, const eval::RowTables::Instant& when, std::uint32_t copies, std::uint32_t row) -> std::optional<Place> {
+    const Place own = Place::of(at.nodes[i].world);
+    if (below[i].copies == ~0u) return own;
+    if (below[i].copies != copies) throw Refused("rows that a shader makes of a thing that is copied elsewhere");
+    const Place in = Place::of(at.nodes[copies].world);
+    const std::optional<Place> back = back_of(in);
+    if (!back) throw Refused("lines whose copies are pressed flat");
+    return copied(i, row, in, after(*back, own), when);
+  };
+  /// The rows that Shader node `maker` makes at an instant, for what stands in copy `row` of `copies`.
+  const auto made_rows = [&](std::uint32_t maker, std::uint32_t count, const eval::EvaluatedScene& at, const eval::RowTables::Instant& when, std::uint32_t copies, std::uint32_t row) -> Code::MadeRows {
+    const schema::Shader& shader = *nodes.Get(maker)->kind_as_Shader();
+    if (shader.point() != schema::ShaderPoint::DataRow) throw Refused("rows that a shader of another kind makes");
+    Shaders shaders{*package.package(), at.nodes, at.nodes, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
+    const schema::BakedShader& b = shaders.built(shader);
+    const Code::MadeRows none{.there = std::vector<std::uint8_t>(count), .of = {}};
+    const std::optional<Place> frame = shader.frame() == eval::kNone ? std::optional(Place{}) : stands_as(shader.frame(), at, when, copies, row);
+    if (!frame) return none;
+    const std::optional<Place> back = back_of(*frame);
+    if (!back) throw Refused("rows that a shader makes in the space of a thing that is pressed flat");
+    Code::Seen seen;
+    for (const schema::ShaderField* f : *b.fields()) {
+      if (f->type() != schema::ShaderFieldType::Points) continue;
+      const schema::ShaderPoints* points = nullptr;
+      if (shader.points())
+        for (const schema::ShaderPoints* p : *shader.points())
+          if (p->field()->str() == f->name()->str()) points = p;
+      if (!points) throw std::runtime_error(shader.type_name()->str() + "." + f->name()->str() + ": no mesh");
+      const schema::Surface& surface = *nodes.Get(points->surface())->kind_as_Surface();
+      if (!surface.source_as_SampledMesh() && !surface.source_as_SkinnedMesh()) throw Refused("rows that a shader makes of a mesh whose points do not move");
+      const std::optional<Place> stands = stands_as(points->surface(), at, when, copies, row);
+      if (!stands) return none;
+      const Place to = after(*back, *stands);
+      const eval::NodeGeometry& geometry = at.nodes[points->surface()].geometry;
+      const std::shared_ptr<const Shape> shape = kept_->moved(package, evaluator, points->surface(), geometry, choices, true);
+      const auto bytes = evaluator.resource(geometry.resource);
+      const schema::ShapeMesh& mesh = *flatbuffers::GetRoot<schema::ShapeMesh>(bytes->data());
+      const auto *named = mesh.vertices(), *numbers = mesh.numbers();
+      std::vector<float>& all = seen.points.emplace_back(std::size_t(mesh.points()) * 12);
+      std::vector<bool> had(mesh.points());
+      for (std::uint32_t v = 0; v < (named && named->size() ? named->size() : mesh.points()); ++v) {
+        const std::uint32_t point = named && named->size() ? named->Get(v) : v;
+        if (std::exchange(had[point], true)) continue;  // one that lies in several faces of their own has one answer (rows-from-performance)
+        const Vec p = shape->points[v], n = shape->normals[v], q = to.point(p), m = to.normal(n);
+        const std::array<Vec, 4> said{q, dot(m, m) > 0 ? unit(m) : m, p, n};
+        float* o = &all[std::size_t(numbers && numbers->size() ? numbers->Get(point) : point) * 12];
+        for (const Vec& s : said) *o++ = float(s.x), *o++ = float(s.y), *o++ = float(s.z);
+      }
+    }
+    {
+      const eval::EvaluatedNode& c = at.nodes[std::size_t(eye)];
+      const Place stands = Place::of(c.world);
+      const double height = world.camera.perspective ? 2 * std::tan(c[PropertyId::VerticalFov][0] / 2) : c[PropertyId::OrthoHeight][0];
+      // A place q of the space lies at F q + o; along a way w of the camera's, w . (F q + o - c).
+      const auto along = [&](const Vec& w) { return std::array<double, 4>{dot(w, frame->x), dot(w, frame->y), dot(w, frame->z), dot(w, frame->at - stands.at)}; };
+      const std::array<double, 4> x = along(stands.x), y = along(stands.y), deep = along(-stands.z);
+      const std::array<double, 4> w = world.camera.perspective ? deep : std::array<double, 4>{0, 0, 0, 1};
+      for (std::size_t k = 0; k < 4; ++k) {
+        seen.eye[k] = float(2 * (x[k] / height + c[PropertyId::LensShift][0] / scene.frame_size()->y() * w[k]));
+        seen.eye[4 + k] = float(2 * (y[k] / height + c[PropertyId::LensShift][1] / scene.frame_size()->y() * w[k]));
+        seen.eye[8 + k] = float(deep[k]), seen.eye[12 + k] = float(w[k]);
+      }
+      const Vec from = world.camera.perspective ? back->point(stands.at) : unit(back->direction(-stands.z));
+      seen.eye[16] = float(from.x), seen.eye[17] = float(from.y), seen.eye[18] = float(from.z), seen.eye[19] = world.camera.perspective;
+    }
+    return shaders.code(maker).rows(shaders.values(maker), seen, shaders.seed(shader), count, b.run(), choices.threads);
+  };
   for (const std::uint32_t i : lined) {
     const schema::Lines& of = *nodes.Get(i)->kind_as_Lines();
     const eval::RowTables& tables = *kept_->rows;
@@ -1615,6 +1687,25 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     if (held)
       for (const double t : {middle, double((*shutter)[0]), double((*shutter)[1])}) moments.push_back(moment(nearer(t)));
 
+    // What a shader makes of the rows at each of these moments; of what sees the eye, for each copy by itself.
+    const schema::Table& table = *nodes.Get(of.table())->kind_as_Table();
+    std::map<std::tuple<std::uint32_t, std::size_t, std::uint32_t>, Code::MadeRows> makes;
+    // Of the column as `m` has it for the copy: false where the row is not there.
+    const auto value = [&](std::uint32_t column, std::uint32_t row, std::size_t m, std::uint32_t copy, std::span<double> to) {
+      const schema::Column& c = *table.columns()->Get(column);
+      if (c.source() != schema::ColumnSource::Made) return tables.value(of.table(), column, row, moments[m].at, to);
+      const auto [it, fresh] = makes.try_emplace({c.maker(), m, copies == ~0u ? 0 : copy});
+      if (fresh) it->second = made_rows(c.maker(), rows, *moments[m].scene, moments[m].at, copies, copy);
+      if (!it->second.there[row]) return false;
+      const std::size_t width = c.width();
+      for (std::size_t k = 0; k < width; ++k) {
+        const double v = it->second.of.at(c.output()).at(width * row + k);
+        to[k] = std::clamp(c.kind() == schema::ColumnKind::Whole ? std::nearbyint(v) : v, c.least()->Get(std::uint32_t(k)), c.greatest()->Get(std::uint32_t(k)));
+      }
+      return true;
+    };
+    const auto is_made = [&](std::uint32_t column) { return table.columns()->Get(column)->source() == schema::ColumnSource::Made; };
+
     struct Pose {
       bool there = false;
       Vec world;
@@ -1622,14 +1713,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     };
     std::uint32_t number = 0;  // of the node's lines, its copies' too
     for (std::uint32_t copy = 0; copy < (copies == ~0u ? 1 : nodes.Get(nodes.Get(copies)->kind_as_Copies()->table())->kind_as_Table()->rows()); ++copy) {
-      const auto stands = [&](const Moment& m) -> std::optional<Place> {
-        const Place own = Place::of(m.scene->nodes[i].world);
-        if (copies == ~0u) return own;
-        const Place in = Place::of(m.scene->nodes[copies].world);
-        const std::optional<Place> back = back_of(in);
-        if (!back) throw Refused("lines whose copies are pressed flat");
-        return copied(i, copy, in, after(*back, own), m.at);
-      };
+      const auto stands = [&](const Moment& m) { return stands_as(i, *m.scene, m.at, copies, copy); };
       std::vector<std::vector<Pose>> poses;
       double grown = 1;
       for (const Moment& m : moments) {
@@ -1639,8 +1723,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         for (std::uint32_t row = 0; row < rows && place; ++row) {
           std::array<double, 3> at{};
           double shown = 1;
-          if (!tables.value(of.table(), of.place(), row, m.at, at)) continue;
-          if (of.shown() != eval::kNone && (!tables.value(of.table(), of.shown(), row, m.at, {&shown, 1}) || shown == 0)) continue;
+          const std::size_t nth = std::size_t(&m - moments.data());
+          if (!value(of.place(), row, nth, copy, at)) continue;
+          if (of.shown() != eval::kNone && (!value(of.shown(), row, nth, copy, {&shown, 1}) || shown == 0)) continue;
           Pose& p = all[row];
           p.there = true, p.world = place->point({at[0], at[1], at[2]});
           const Vec in = p.world - m.camera.place.at;
@@ -1651,8 +1736,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         poses.push_back(std::move(all));
       }
       const std::vector<Pose>& here = poses[0];
-      // What a row says as the shutter opens, or now of one that comes in while it is open.
-      const auto says = [&](std::uint32_t column, std::uint32_t row, std::span<double> to) { return column == eval::kNone || tables.value(of.table(), column, row, opened, to) || tables.value(of.table(), column, row, instant, to); };
+      // What a row says as the shutter opens, or now of one that comes in while it is open; what a shader makes, as its place.
+      const auto says = [&](std::uint32_t column, std::uint32_t row, std::span<double> to) { return column == eval::kNone || (is_made(column) ? value(column, row, 0, copy, to) : tables.value(of.table(), column, row, opened, to) || tables.value(of.table(), column, row, instant, to)); };
       const auto line_of = [&](std::uint32_t row) {
         double v = 0;
         says(of.line(), row, {&v, 1});
@@ -1702,8 +1787,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const std::uint32_t many = last - first + 1, start_row = first;
         first = last + 1;
         double from = moves[PropertyId::TrimStart][0], to = moves[PropertyId::TrimEnd][0];
-        if (of.start() != eval::kNone) tables.value(of.table(), of.start(), start_row, moments[0].at, {&from, 1});
-        if (of.end() != eval::kNone) tables.value(of.table(), of.end(), start_row, moments[0].at, {&to, 1});
+        if (of.start() != eval::kNone) value(of.start(), start_row, 0, copy, {&from, 1});
+        if (of.end() != eval::kNone) value(of.end(), start_row, 0, copy, {&to, 1});
         from = std::clamp(from, 0.0, 1.0), to = std::clamp(to, 0.0, 1.0);
         if (!(to > from)) continue;
         Line line = made;

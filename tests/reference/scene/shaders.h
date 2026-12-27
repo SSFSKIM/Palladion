@@ -55,14 +55,14 @@ struct Shaders {
     const schema::Baked* baked = package.baked();
     if (!baked || !baked->shaders() || !baked->shader_build()) throw Refused("a shader that the package does not hold built");
     for (const schema::BakedShader* b : *baked->shaders())
-      if (b->source()->index() == shader.source()->index() && b->type_name()->str() == shader.type_name()->str()) return *b;
+      if (b->source()->index() == shader.source()->index() && b->type_name()->str() == shader.type_name()->str() && eval::key_of(b->formula_key()) == eval::key_of(shader.formula_key())) return *b;
     throw std::runtime_error(shader.type_name()->str() + ": a shader that was not built");
   }
 
   /// Whether a shader's own numbers are those of the instant at which a point is shaded: a surface's or a volume's; a drawing's paint, a texture and
   /// an effect keep the frame's.
   static bool follows(schema::ShaderPoint p) {
-    return p == schema::ShaderPoint::SurfaceMaterial || p == schema::ShaderPoint::PaintedSurface || p == schema::ShaderPoint::Matter || p == schema::ShaderPoint::AlongRay;
+    return p == schema::ShaderPoint::SurfaceMaterial || p == schema::ShaderPoint::PaintedSurface || p == schema::ShaderPoint::Matter || p == schema::ShaderPoint::AlongRay || p == schema::ShaderPoint::DataRow;
   }
 
   /// What the ShaderValue `i` gives a shader of the kind `p` as it is asked about now.
@@ -122,9 +122,11 @@ struct Shaders {
     std::shared_ptr<const Code>& code = kept.codes[{s.source()->index(), type}];
     if (code) return *code;
     using Type = Code::Field::Type;
-    std::vector<Code::Field> fields;
-    if (b.fields())
-      for (const schema::ShaderField* f : *b.fields()) {
+    if (s.formulas() && s.formulas()->size()) throw Refused("a shader that asks a formula of the scene's");
+    std::vector<Code::Field> fields, row;
+    const auto put = [](std::vector<Code::Field>& to, const auto* all) {
+      if (!all) return;
+      for (const schema::ShaderField* f : *all) {
         if (f->name()->str().find('.') != std::string::npos) continue;  // of a Matter: what it looks at beside its Params
         unsigned axes = 0;
         const Type is = [&] {
@@ -139,11 +141,15 @@ struct Shaders {
             case schema::ShaderFieldType::Field1: axes = 1; return Type::Grid;
             case schema::ShaderFieldType::Field2: axes = 2; return Type::Grid;
             case schema::ShaderFieldType::Field3: axes = 3; return Type::Grid;
+            case schema::ShaderFieldType::Points: return Type::Points;
+            case schema::ShaderFieldType::Eye: return Type::Eye;
           }
           throw Refused("a shader with a field of a kind this renderer does not know");
         }();
-        fields.push_back({is, f->name()->str(), f->size(), f->elements(), axes});
+        to.push_back({is, f->name()->str(), f->size(), f->elements(), axes});
       }
+    };
+    put(fields, b.fields()), put(row, b.outputs());
     using Kind = Code::Kind;
     Kind kind = Kind::Material;
     Code::Texel texel;
@@ -152,13 +158,14 @@ struct Shaders {
     if (s.point() == schema::ShaderPoint::FrameEffect) kind = Kind::Frame;
     if (s.point() == schema::ShaderPoint::FrameFilter) kind = b.passes() ? Kind::FramePasses : Kind::FrameFilter;
     if (s.point() == schema::ShaderPoint::Paint) kind = Kind::Paint;
+    if (s.point() == schema::ShaderPoint::DataRow) kind = Kind::Rows;
     if (s.point() == schema::ShaderPoint::DataTexel) {
       kind = b.passes() ? Kind::Passes : Kind::Texel;
       texel = texel_of(s.format());
     }
     std::vector<Code::File> texts;
     for (const schema::ShaderFile* f : files) texts.push_back({f->path()->str(), f->text()->str()});
-    code = std::make_shared<const Code>(flatbuffers::GetRoot<schema::ShaderSource>(module.data())->files()->Get(0)->text()->str(), texts, type, fields, kind, texel);
+    code = std::make_shared<const Code>(flatbuffers::GetRoot<schema::ShaderSource>(module.data())->files()->Get(0)->text()->str(), texts, type, fields, kind, texel, row);
     return *code;
   }
 
@@ -259,6 +266,7 @@ struct Shaders {
       const std::string name = f->name()->str();
       if (name.find('.') != std::string::npos) continue;
       const bool on_grid = f->type() == schema::ShaderFieldType::Field1 || f->type() == schema::ShaderFieldType::Field2 || f->type() == schema::ShaderFieldType::Field3;
+      if (f->type() == schema::ShaderFieldType::Points || f->type() == schema::ShaderFieldType::Eye) continue;  // Code::Seen
       const bool numbers = !(on_grid || f->type() == schema::ShaderFieldType::Texture || f->type() == schema::ShaderFieldType::TextureUint || f->type() == schema::ShaderFieldType::Sampler);
       if (rest_of && !numbers) continue;
       if (on_grid || f->type() == schema::ShaderFieldType::Texture || f->type() == schema::ShaderFieldType::TextureUint) {

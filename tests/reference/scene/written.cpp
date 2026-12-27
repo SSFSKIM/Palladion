@@ -57,6 +57,17 @@ struct PaintWords {
   float at[2], at_x[2], at_y[2], box[2], box_x[2], box_y[2];
   std::uint32_t seed;
 };
+struct RowWords {
+  std::uint32_t run, runs, seed, asks;  // 1: how many rows a call gives
+};
+/// What a call that makes rows reads and writes.
+struct RowsBeside {
+  const float* eye;
+  const float* const* points;
+  const std::uint32_t* counts;
+  void* rows;            // room for the author's own
+  std::uint32_t *put, *words;  // which were put, and one more, that one past the call's was; and then their numbers, as many words to a row as its fields have
+};
 struct MadeWords {
   std::uint32_t v[4];
 };
@@ -134,6 +145,42 @@ FramePoint place(Told* t) {
     if (all(t.extent == t.frame)) return FramePoint(int2(t.xy), int2(t.extent), t.height);
     return FramePoint(int2(t.xy), int2(t.extent), int2(t.frame), t.height);
 }
+)";
+// In place of the module's, whose own ways to a card's memory nothing here has.
+constexpr const char* kPoints = R"(public struct Points {
+    public uint count;
+    internal float* exact;
+    PosedPoint read(int i, int from) {
+        PosedPoint o = {};
+        if (count == 0u) return o;
+        const int k = 12 * clamp(i, 0, int(count) - 1) + from;
+        o.place = float3(exact[k], exact[k + 1], exact[k + 2]);
+        o.normal = float3(exact[k + 3], exact[k + 4], exact[k + 5]);
+        return o;
+    }
+    public PosedPoint at(int i) { return read(i, 0); }
+    public PosedPoint local(int i) { return read(i, 6); }
+}
+public Points exact_points(float* of, uint count) { Points p; p.count = count; p.exact = of; return p; }
+)";
+constexpr const char* kRowsOut = R"(public struct Rows<T> {
+    internal T* exact;
+    internal uint* marks;
+    internal uint most;
+    [mutating] public void put(int i, T row) {
+        if (i < 0 || uint(i) >= most) { marks[most] = 1u; return; }
+        exact[i] = row; marks[i] = 1u;
+    }
+    [mutating] public void put(T row) { put(0, row); }
+}
+public Rows<T> exact_rows<T>(T* rows, uint* marks, uint most) { Rows<T> r; r.exact = rows; r.marks = marks; r.most = most; return r; }
+)";
+constexpr const char* kEye = R"(
+public Eye exact_eye(float* of) { Eye e; e.exact = of; return e; }
+)";
+constexpr const char* kRowsCaller = R"(
+struct Told { uint run, runs, seed, asks; };
+struct Answered { uint4 v; };
 )";
 constexpr const char* kPaintCaller = R"(
 struct Told { float2 at, at_x, at_y, box, box_x, box_y; uint seed; };
@@ -485,11 +532,11 @@ std::string Code::compiler() {
   return version;
 }
 
-Code::Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, Kind kind, Texel texel)
-    : fields_(std::move(fields)), kind_(kind), texel_(texel) {
+Code::Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, Kind kind, Texel texel, std::vector<Field> row)
+    : fields_(std::move(fields)), row_(std::move(row)), kind_(kind), texel_(texel) {
   if (files.empty()) throw std::runtime_error("a shader without a file");
   const bool painted = kind == Kind::Painted, makes = kind == Kind::Texel || kind == Kind::Passes;
-  const bool frame = kind == Kind::Frame || kind == Kind::FrameFilter || kind == Kind::FramePasses, paint = kind == Kind::Paint, of_surface = !makes && !frame && !paint;
+  const bool frame = kind == Kind::Frame || kind == Kind::FrameFilter || kind == Kind::FramePasses, paint = kind == Kind::Paint, rows = kind == Kind::Rows, of_surface = !makes && !frame && !paint && !rows;
   if (makes && (texel.channels == 3 || texel.channels < 1 || texel.channels > 4 || (texel.whole && texel.half))) throw std::runtime_error("a texture of texels that there are none of");
   // Numbers on a grid are read by our own reading of the page, and what the engine packs them into is none of ours.
   std::string text = module;
@@ -499,6 +546,24 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
     const std::size_t from = text.find("public struct FieldGrid {"), to = from == std::string::npos ? from : text.find("\n}", from);
     if (to == std::string::npos) throw Refused("a shader that reads numbers on a grid, by a module that keeps them in another way");
     text.replace(from, to + 2 - from, kGrid);
+  }
+  if (rows) {
+    const auto other = [] { return Refused("a shader that makes rows, by a module that gives them in another way"); };
+    const auto in_place = [&](const std::string& begins, const std::string& ours) {
+      const std::size_t from = text.find(begins), to = from == std::string::npos ? from : text.find("\n}", from);
+      if (to == std::string::npos) throw other();
+      text.replace(from, to + 2 - from, ours);
+    };
+    in_place("public struct Points {", kPoints), in_place("public struct Rows<T> {", kRowsOut);
+    in_place("public Points pldPoints(", ""), in_place("public Eye pldEye(", kEye), in_place("public Rows<T> pldRowsFrom<T>(", "");
+    const std::size_t eye = text.find("public struct Eye {"), end = eye == std::string::npos ? eye : text.find("\n}", eye);
+    if (end == std::string::npos) throw other();
+    std::string own = text.substr(eye, end - eye);
+    const std::size_t none = own.find("internal uint none;");
+    if (none == std::string::npos) throw other();
+    own.replace(none, 19, "internal float* exact;\n    float4 exact_row(int k) { return float4(exact[4 * k], exact[4 * k + 1], exact[4 * k + 2], exact[4 * k + 3]); }");
+    for (std::size_t at; (at = own.find("PldRows.eye(")) != std::string::npos;) own.replace(at, 12, "exact_row(");
+    text.replace(eye, end - eye, own);
   }
   // Before a point had `steps`, how wide its pixel is followed from its changes alone, which are a 1024th here.
   const bool counted = module.find("float steps;") != std::string::npos;
@@ -520,6 +585,7 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   if (makes) caller += kTexelCaller;
   else if (frame) caller += kFrameCaller;
   else if (paint) caller += kPaintCaller;
+  else if (rows) caller += kRowsCaller + ("struct Beside { float* eye; float** points; uint* counts; " + type + ".Row* rows; uint* put; uint* words; };\n");
   else {
     std::string surface = kCaller;
     const auto lacks = [&](const char* field, const char* line) {
@@ -536,8 +602,16 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   if (kind == Kind::Passes || kind == Kind::FramePasses)
     caller += "int2 sized<T : IPassSize>(T.Params p, Pass pass, int2 extent) { return T.size(p, pass, extent); }\n";
   caller += "export __extern_cpp void exact_call(Given* g, Told* t, Answered* o) {\n    " + type + ".Params p;\n";
-  std::size_t word = 0, textures = 0, samplers = 0;
+  std::size_t word = 0, textures = 0, samplers = 0, meshes = 0;
+  if (rows) caller += "    if (t.asks == 1u) { o.v = uint4(uint(" + type + "::run), 0u, 0u, 0u); return; }\n    Beside* beside = (Beside*)g.beside;\n";
   for (const Field& f : fields_) {
+    if (f.type == Field::Type::Points || f.type == Field::Type::Eye) {
+      const std::string k = std::to_string(meshes);
+      if (!rows || f.elements != 1) throw Refused("a shader that is given the points of a mesh or the eye, and makes no rows");
+      caller += "    p." + f.name + " = " + (f.type == Field::Type::Eye ? "exact_eye(beside.eye)" : "exact_points(beside.points[" + k + "], beside.counts[" + k + "])") + ";\n";
+      meshes += f.type == Field::Type::Points;
+      continue;
+    }
     if (f.type == Field::Type::Grid) {
       if (f.elements != 1 || f.axes < 1 || f.axes > 3) throw std::runtime_error(type + "." + f.name + ": a grid that there is none of");
       const auto three = [&](const char* name, const char* as) {
@@ -590,6 +664,16 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
               (kind == Kind::Frame         ? "t.colour, "
                : kind == Kind::FrameFilter ? "FrameIn(((Tex2D*)g.beside)[1], int2(t.xy), int2(t.extent), t.reach), "
                                            : "Pass(int(t.index), int(t.count)), Picture(((Tex2D*)g.beside)[0], int2(t.before)), Picture(((Tex2D*)g.beside)[1], int2(t.frame)), ") + "t.seed));\n}\n";
+  } else if (rows) {
+    std::size_t each = 0;
+    for (const Field& f : row_) each += f.size;
+    caller += "    RunPlace at;\n    at.run = t.run; at.runs = t.runs;\n    const uint most = uint(" + type + "::run);\n    Rows<" + type + ".Row> rows = exact_rows<" + type +
+              ".Row>(beside.rows, beside.put, most);\n    " + type + "::eval(p, at, rows, t.seed);\n    for (uint i = 0u; i < most; ++i) {\n        if (beside.put[i] == 0u) continue;\n        const " + type +
+              ".Row row = beside.rows[i];\n        uint* w = beside.words + " + std::to_string(each) + "u * i;\n";
+    std::size_t k = 0;
+    for (const Field& f : row_)
+      for (unsigned j = 0; j < f.size; ++j) caller += "        w[" + std::to_string(k++) + "] = asuint(row." + f.name + (f.size > 1 ? std::string(".") + "xyzw"[j] : "") + ");\n";
+    caller += "    }\n}\n";
   } else if (paint)
     caller += "    o.v = asuint(" + type + ".eval(p, PaintPoint(t.at, t.at_x, t.at_y, t.box, t.box_x, t.box_y), t.seed));\n}\n";
   else if (painted)
@@ -618,7 +702,7 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   write(where / "module" / "palladion" / "shader.slang", text + (of_surface ? kReads : "") + (painted ? kReadsPainted : ""));
   // What the module includes for its packing, which nothing here calls: an answer's fields are read as they are given.
   write(where / "module" / "palladion" / "light_colour.slang", "float3 toLight(float3 c) { return c; }\n");
-  write(where / "round.cpp", "#include \"" + (slang() / "include" / "slang-cpp-prelude.h").string() + "\"\n#include <cstring>\n#define TOLD " + std::to_string(makes ? sizeof(TexelWords) : frame ? sizeof(FrameWords) : paint ? sizeof(PaintWords) : sizeof(ToldWords)) + "\n#define ANSWERED " + std::to_string(of_surface ? sizeof(AnsweredWords) : sizeof(MadeWords)) + "\n" + kRound);
+  write(where / "round.cpp", "#include \"" + (slang() / "include" / "slang-cpp-prelude.h").string() + "\"\n#include <cstring>\n#define TOLD " + std::to_string(makes ? sizeof(TexelWords) : frame ? sizeof(FrameWords) : paint ? sizeof(PaintWords) : rows ? sizeof(RowWords) : sizeof(ToldWords)) + "\n#define ANSWERED " + std::to_string(of_surface ? sizeof(AnsweredWords) : sizeof(MadeWords)) + "\n" + kRound);
   std::string said;
   const auto made = [&](const std::string& call) {
     write(where / "call.slang", call);
@@ -666,7 +750,7 @@ void Code::hold(Held& out, Values values) const {
       out.words.push_back(grid->weighed);
       out.reads_by(std::make_unique<const Gridded>(grid, true)), out.reads_by(std::make_unique<const Gridded>(grid, false));
     } else if (f.type == Field::Type::Sampler) samplers += f.elements;
-    else
+    else if (f.type != Field::Type::Points && f.type != Field::Type::Eye)
       for (unsigned k = 0; k < f.size * f.elements; ++k) {
         if (at == values.numbers.size()) throw std::runtime_error("a shader given fewer numbers than it has");
         const double v = values.numbers[at++];
@@ -692,6 +776,62 @@ std::unique_ptr<const Written> Code::with(Values values, const Matter& matter) c
   if (kind_ != Kind::Matter) throw std::runtime_error("a shader that says nothing of the inside of a body");
   auto out = std::make_unique<AskedWithin<Held>>();
   hold(out->held, std::move(values)), out->matter = matter;
+  return out;
+}
+
+Code::MadeRows Code::rows(Values values, const Seen& seen, std::uint32_t seed, std::uint32_t count, std::uint32_t run, int threads) const {
+  if (kind_ != Kind::Rows) throw std::runtime_error("a shader that makes no rows");
+  Held held;
+  hold(held, std::move(values));
+  RowWords ask{.run = 0, .runs = 0, .seed = seed, .asks = 1};
+  MadeWords says{};
+  held.ask(nullptr, &ask, &says);
+  if (says.v[0] != run || !run || count % run) throw std::runtime_error("a shader that gives other rows at a call than its package says");
+  std::vector<const float*> points;
+  std::vector<std::uint32_t> counts;
+  for (const auto& p : seen.points) points.push_back(p.data()), counts.push_back(std::uint32_t(p.size() / 12));
+  if (std::size_t(std::ranges::count_if(fields_, [](const Field& f) { return f.type == Field::Type::Points; })) != points.size()) throw std::runtime_error("a shader given the points of other meshes than it has");
+  std::size_t each = 0;
+  for (const Field& f : row_) each += f.size;
+  MadeRows out;
+  out.there.resize(count);
+  for (const Field& f : row_) out.of.emplace_back(std::size_t(f.size) * count);
+  const std::uint32_t runs = count / run;
+  std::atomic<std::uint32_t> next = 0;
+  std::atomic<bool> past = false, none = false;
+  std::vector<std::jthread> pool;
+  for (int n = 0; n < std::clamp(threads, 1, int(std::min(runs, 1024u))); ++n)
+    pool.emplace_back([&] {
+      std::vector<double> room(std::size_t(run) * (2 * row_.size() + 2));  // a field takes 16 bytes at most
+      std::vector<std::uint32_t> put(run + 1), words(each * run);
+      const RowsBeside beside{seen.eye.data(), points.data(), counts.data(), room.data(), put.data(), words.data()};
+      for (std::uint32_t k; (k = next++) < runs;) {
+        std::ranges::fill(put, 0);
+        RowWords t{.run = k, .runs = runs, .seed = seed, .asks = 0};
+        MadeWords o{};
+        held.ask(&beside, &t, &o);
+        if (put[run]) past = true;
+        for (std::uint32_t i = 0; i < run; ++i) {
+          if (!put[i]) continue;
+          const std::uint32_t row = k * run + i, *w = &words[each * i];
+          const auto number = [](Field::Type type, std::uint32_t bits) { return type == Field::Type::Float ? double(std::bit_cast<float>(bits)) : type == Field::Type::Int ? double(std::int32_t(bits)) : double(bits); };
+          bool there = true;
+          for (std::size_t f = 0, at = 0; f < row_.size(); at += row_[f++].size)
+            if (row_[f].name == "there") there = w[at] != 0;
+          if (!there) continue;
+          out.there[row] = 1;
+          for (std::size_t f = 0; f < row_.size(); ++f)
+            for (unsigned j = 0; j < row_[f].size; ++j) {
+              const double v = number(row_[f].type, *w++);
+              if (!std::isfinite(v)) none = true;
+              out.of[f][std::size_t(row_[f].size) * row + j] = v;
+            }
+        }
+      }
+    });
+  pool.clear();
+  if (past) throw Refused("a shader that puts a row past those of its call");
+  if (none) throw Refused("a shader that makes rows with what is no number");
   return out;
 }
 

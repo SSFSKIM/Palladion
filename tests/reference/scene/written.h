@@ -138,13 +138,14 @@ class Painter {
 class Code {
  public:
   /// What calls it: a surface's material, a painted surface, what makes a texture, what makes one in several passes, what a body is made of;
-  /// what changes a frame's pixel from its own colour, from those round it too, or in several passes from all; and a shape's paint.
-  enum class Kind : std::uint8_t { Material, Painted, Texel, Passes, Matter, Frame, FrameFilter, FramePasses, Paint };
+  /// what changes a frame's pixel from its own colour, from those round it too, or in several passes from all; a shape's paint; and what makes
+  /// rows of a table.
+  enum class Kind : std::uint8_t { Material, Painted, Texel, Passes, Matter, Frame, FrameFilter, FramePasses, Paint, Rows };
   struct File {
     std::string path, text;  // the path as an import finds it
   };
   struct Field {
-    enum class Type : std::uint8_t { Float, Int, Uint, Bool, Texture, Whole, Sampler, Grid } type = Type::Float;  // Whole: a texture of whole numbers
+    enum class Type : std::uint8_t { Float, Int, Uint, Bool, Texture, Whole, Sampler, Grid, Points, Eye } type = Type::Float;  // Whole: a texture of whole numbers; the last two only of what makes rows
     std::string name;
     unsigned size = 1, elements = 1;
     unsigned axes = 0;  // of a Grid
@@ -170,7 +171,8 @@ class Code {
     bool whole = false, half = false;
   };
   /// `module`: the text of palladion.shader. Of `files` the first holds the type. Throws Refused with what slangc says.
-  Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, Kind kind, Texel texel);
+  /// `row`: of what makes rows, the fields of its Row.
+  Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, Kind kind, Texel texel, std::vector<Field> row = {});
   Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, Kind kind = Kind::Material) : Code(module, files, type, std::move(fields), kind, Texel{}) {}
   ~Code();
   Code(const Code&) = delete;
@@ -184,6 +186,19 @@ class Code {
   /// how many pixels away it reads. An answer that is no number stays none.
   Pixels over(Values values, std::uint32_t seed, const Pixels& frame, double units, int reach, int threads) const;
   std::unique_ptr<const Painter> painter(Values values, std::uint32_t seed) const;  // of a Paint
+  /// What rows are made of beside values. Of each Points field, in their order, twelve numbers a point: its place and normal in the space of the
+  /// rows, and the two in the mesh's own. And the rows of the eye: x, y, depth and w of a place (x, y, z, 1) of that space, x and y in half
+  /// heights of the frame; and where the eye is, with a 1, or with a 0 the way that a parallel view looks.
+  struct Seen {
+    std::vector<std::vector<float>> points;
+    std::array<float, 20> eye{};
+  };
+  struct MadeRows {
+    std::vector<std::uint8_t> there;         // by row
+    std::vector<std::vector<double>> of;     // by field of Row: its numbers, row after row; those of a row that isn't there say nothing
+  };
+  /// `count` rows, of a Rows. `run`: how many the package says that a call gives.
+  MadeRows rows(Values values, const Seen& seen, std::uint32_t seed, std::uint32_t count, std::uint32_t run, int threads) const;
   /// Whose C++ it is.
   static std::string compiler();
 
@@ -191,7 +206,7 @@ class Code {
   struct Library;
   struct Held;
   void hold(Held& to, Values values) const;
-  std::vector<Field> fields_;
+  std::vector<Field> fields_, row_;
   Kind kind_;
   Texel texel_;
   bool sizes_ = false;  // its passes have sizes of their own
