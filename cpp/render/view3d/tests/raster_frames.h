@@ -438,21 +438,23 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
   if (settings) *settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
 }
 
-/// Every pixel may be an edge: the stored view needs no second attempt under that preset.
+/// Every pixel may be an edge: the stored view needs no second attempt under that preset. Its records come after the
+/// tiles' light.
 inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPreset& preset, LocalCapacityTable& capacities) {
   const std::string view = ask.view.empty() ? view_implementation(d.deviceClass(), CountLinks::Granted) : ask.view;
+  const auto all = [](A width, A height) { return graph::light_records(width, height) + width * height; };
   for (const std::string& member : {view, view + ".opaque", view + ".tile", view + ".pictures"})
-    capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
+    capacities.learn({"engine.view3d", member, "edges", preset.key}, all(ask.width, ask.height));
   if (ask.lit) {
     const A pixels = A(ask.width) * ask.height;
-    for (const std::string& member : {lit_implementation(d.deviceClass()), lit_implementation(d.deviceClass()) + ".opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
+    for (const std::string& member : {lit_implementation(d.deviceClass()), lit_implementation(d.deviceClass()) + ".opaque"}) capacities.learn({kLit, member, "edges", preset.key}, all(ask.width, ask.height));
     for (const char* kind : {kSurfaces, kDrawnSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
   }
   if (ask.wide) {
     const A pixels = A(ask.width + 256) * (ask.height + 256);
-    capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, pixels);
+    capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, all(ask.width + 256, ask.height + 256));
     for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
-    capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, pixels);
+    capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, all(ask.width + 256, ask.height + 256));
   }
   for (const auto& [name, records] : ask.pools) {
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);

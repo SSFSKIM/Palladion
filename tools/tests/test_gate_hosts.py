@@ -2359,7 +2359,7 @@ run = 'test -f "{flag}"'
     (bindir / "gh").write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$GH_LOG"\n')
     (bindir / "gh").chmod(0o755)
     gh_log = tmp_path / "gh.log"
-    env = {**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(gh_log)}
+    env = {**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(gh_log), "PALLADION_GATE_RECONNECT_S": "120"}
 
     def post(*more):
         gh_log.write_text("")
