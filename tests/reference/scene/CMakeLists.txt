@@ -28,10 +28,19 @@ target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_PACKAGE_MO
 # What the package can hold against what this renderer knows of: a second's work, wherever the schema or the SDK changes.
 add_test(NAME pld_reference_scene_schema COMMAND pld_reference_scene_test --gtest_filter=ExactSceneSchema.*)
 set_tests_properties(pld_reference_scene_schema PROPERTIES LABELS "reference;exact-reads")
+# Under a sanitizer each test walks its way once with few points, and its figures are left to the release build (tests/conftest.py).
+set(_judged)
+set(_plain)
+set(_sanitized 0)
+if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
+  set(_judged -O)
+  set(_plain --assert=plain)
+  set(_sanitized 1)
+endif()
 add_test(NAME pld_exact_frame_python
-  COMMAND "${PALLADION_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+  COMMAND "${PALLADION_PYTHON3}" ${_judged} -m pytest -q ${_plain} --durations=10 "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 set_tests_properties(pld_exact_frame_python PROPERTIES LABELS "reference;exact-reads" TIMEOUT 2400  # 840 s on a loaded machine, the solids cut open and the air 320 of them
-  ENVIRONMENT "PLD_IR=$<TARGET_FILE:pld-ir>;PLD_EXACT_FRAME=$<TARGET_FILE:pld-exact-frame>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python:${CMAKE_SOURCE_DIR}/python/palladion_materializer/src")
+  ENVIRONMENT "PLD_IR=$<TARGET_FILE:pld-ir>;PLD_EXACT_FRAME=$<TARGET_FILE:pld-exact-frame>;PLD_SANITIZED=${_sanitized};PALLADION_BUILD=${CMAKE_BINARY_DIR};PYTHONPATH=${CMAKE_SOURCE_DIR}/python:${CMAKE_SOURCE_DIR}/python/palladion_materializer/src")
 # It takes nothing of the engine's renderer: neither a header nor a library.
 add_test(NAME pld_exact_frame_apart
   COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/apart.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
