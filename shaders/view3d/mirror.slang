@@ -933,11 +933,11 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, bool lone, float3 sha
                 if (step == 1u && forks > 1u) o.round /= float(forks), fork = o, after = u, lit = before = light;
             }
             if (step == 1u && forks > 1u) u = probe(after, n);
-            says.sure = says.sure && alone(gloss.width);
             float3 to;
             float density;
             float3 counts;
             const Scattering gloss = o.worn.gloss(o.m.s, u, counts);
+            says.sure = says.sure && alone(gloss.width);
             const float seenBy = min(sqrt(gloss.width * gloss.width + o.wide), 1.0);
             if (!wayOf(mirrorsOf(gloss, o.m.flat), gloss, u.next(), to, share, density)) break;
             share *= counts / o.mirrors;
