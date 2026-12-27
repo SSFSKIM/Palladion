@@ -883,6 +883,7 @@ Kept keptOf(Heard h, float times) {
     o.off = packHalf2(sqrt(differs / max(count, 1.0)) * by, count), o.near = packHalf2(h.close / max(h.weight, 1e-9), h.sendsClose / max(h.sends, 1e-9));
     return o;
 }
+#ifndef SENDS_ONLY  // gather.slang takes what stands above: how a way is taken, and what comes along it
 groupshared uint groupRest, groupAsked;
 // The passes after the first go over the tiles of 8 x 8 where something asks.
 uint2 tileAt(uint3 group, uint3 thread) {
@@ -1714,3 +1715,4 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (at == 0u && groupRest != 0u) InterlockedMax(g.own[kRest], groupRest);
 }
+#endif  // SENDS_ONLY

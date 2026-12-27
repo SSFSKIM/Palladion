@@ -64,6 +64,11 @@ inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
 inline constexpr char kMirrorForm[] = "mirrored.v4";
 enum MirrorComponent : std::uint32_t { MirrorLight, MirrorRest, MirrorNear };
 inline constexpr std::uint32_t kMirrorBytes = 8;
+/// All the light that comes to a view's surfaces other than from their lamps, for each one's own normal and eye (arrived.h, whose places it is
+/// read from): in the place of what the two above say, but for what is mirrored by what is polished. Of the same port as those.
+///   pixels  8 bytes  matte and gloss, nine bits a colour and five of their exponent: the first surfaces' by rows, then the others' by Surface::index
+inline constexpr char kArrivedSeenForm[] = "arrived_seen.v1";
+inline constexpr std::uint32_t kArrivedSeenBytes = 8;
 inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 8;  // lamps a node, nodes a frame
 /// arrives.slang's.
 struct LampShares {

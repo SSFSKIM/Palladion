@@ -1,5 +1,5 @@
 # cpp/render/sky/ — owner C5 (3D light): how much of the light from all round arrives at what a view shows.
-pld_library(pld_render_sky SOURCES src/frame.cpp src/node.cpp src/mirror.cpp
+pld_library(pld_render_sky SOURCES src/frame.cpp src/node.cpp src/sends.cpp src/mirror.cpp src/gather.cpp
   PUBLIC_DEPS pld_graph pld_scene pld_view3d pld_render_rays DEPS pld_sky_shaders pld_mirror_shaders pld_render_met pld_rows pld_render_context pld_render_shadows pld_exprnodes pld_shapes)
 # A package's frames with it, or with the exact light beside: run by hand (tests/frames_main.cpp).
 add_executable(pld-sky-frames tests/frames_main.cpp)

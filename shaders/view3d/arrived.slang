@@ -20,7 +20,8 @@
 // one up to the plane.
 #pragma once
 #include "surfaces.slang"
-#include "../sky/parts.slang"
+#include "palladion/radiance_word.slang"
+#include "sky/parts.slang"
 
 static const uint kArrivedSide = 4u, kArrivedWays = kArrivedSide * kArrivedSide, kArrivedWords = 12u;
 static const float kArrivedGlossy = .25;
@@ -131,16 +132,6 @@ float standsFor(Arrived a, float3 apart, float3 axis, float3 other, float off) {
 //   3  the lobe's way: nine bits an axis; then seven bits of `top`, the cells' brightest number, by halves of a stop from 2^-32 up; and
 //      seven for who keeps it: which pixel of its own the place is, 1 and on, or 0: there is none
 //   4  the cells, two in a word: the square root over `top`'s, 5, 6 and 5 bits
-uint packRadiance(float3 c) {
-    c = clamp(c, 0.0, 65408.0);
-    const float top = max(max(c.r, c.g), c.b);
-    int e = top > 0.0 ? max(int(asuint(top) >> 23) - 127, -16) + 1 : -15;
-    if (uint(top * asfloat(uint(9 - e + 127) << 23) + .5) == 512u) ++e;
-    const uint3 m = uint3(c * asfloat(uint(9 - e + 127) << 23) + .5);
-    return m.x | m.y << 9 | m.z << 18 | uint(e + 15) << 27;
-}
-float3 radianceOf(uint w) { return float3(uint3(w, w >> 9, w >> 18) & 511u) * asfloat(uint(int(w >> 27) - 24 + 127) << 23); }
-
 void packArrived(Arrived a, uint pixel, out uint w[kArrivedWords]) {
     float top = 0.0;
     for (uint c = 0u; c < kArrivedWays; ++c) top = max(top, max(max(a.way[c].r, a.way[c].g), a.way[c].b));
