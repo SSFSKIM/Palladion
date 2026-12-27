@@ -20,6 +20,7 @@ Both are asked of the expressions, on numbers (`Move._kinds`, `_Moved`), not of 
 
 from __future__ import annotations
 
+import itertools
 import math
 import random
 from dataclasses import dataclass, replace
@@ -38,6 +39,7 @@ from .composition import _called, _is_live, _reads_live
 from .presence import _read_targets, _subtree
 from .view import carry_marks
 
+_SUMS = {X.Op.Add, X.Op.Sub, X.Op.Mul, X.Op.Div, X.Op.Neg}
 _CLOCK = (.08, .3, .5, .7, .92, 1.)  # where a move is tried: the members of a lagged one start apart
 
 
@@ -111,16 +113,60 @@ class _Some:
 
 
 # -- what the same move already moves ------------------------------------------------------------
-def goes_by(exprs) -> bool:
-    """Whether anything live has a part in `exprs`, on numbers: what a placement took off its value may still name it."""
-    if not _reads_live(exprs):
-        return False
-    for seed in range(2):
-        some, other = _Some(seed), _Some(seed + 2)
-        a, b = (_numbers(exprs, lambda e, live=live: (live if _is_live(e) else some).leaf(e)) for live in (some, other))
-        if _apart(a, b).any():
-            return True
-    return False
+class _Sum:
+    """What is left of a value, from how it is written: a placement cancels the driver, and a quarter turn leaves 6e-17
+    of it, which is rounding. An expression is a sum of products here. What is no sum, product or number is one thing
+    with a share, whatever numbers it comes to: a value held at 0 or below still follows that value."""
+
+    ROUNDING, TERMS = 1e-14, 64
+
+    def __init__(self):
+        self.of, self.things = {}, []  # id(e) -> (e, {what is multiplied, as places in `things`: its share}), a number at ()
+
+    def left(self, v):
+        """`v`, or what it comes to once nothing live has a share in it."""
+        if not isinstance(v, X.Expr):
+            return v
+        terms = self._terms(v)
+        if _reads_live([self.things[i] for k in terms for i in k]):
+            return v
+        return sum((math.prod((self.things[i] for i in k), start=share) for k, share in terms.items()), 0.)
+
+    def _terms(self, e) -> dict:
+        stack = [e]
+        while stack:
+            if id(x := stack[-1]) in self.of:
+                stack.pop()
+            elif x.op in _SUMS and (todo := [a for a in x.args if id(a) not in self.of]):
+                stack.extend(todo)
+            else:
+                terms = {(): float(x)} if not (x.has_time or x.has_param or x.has_loop) else self._written(x)
+                if terms is None:
+                    terms = {(len(self.things),): 1.}
+                    self.things.append(x)
+                self.of[id(x)] = x, {k: v for k, v in terms.items() if not k or not abs(v) < self.ROUNDING}
+        return self.of[id(e)][1]
+
+    def _written(self, e) -> dict | None:
+        """`e` in the terms of its operands; None where it is one thing."""
+        if e.op not in _SUMS:
+            return None
+        a, b = (self.of[id(x)][1] for x in (e.args[0], e.args[-1]))
+        out = {}
+        if e.op == X.Op.Neg:
+            return {k: -v for k, v in a.items()}
+        if e.op == X.Op.Div:
+            return {k: v / b[()] for k, v in a.items()} if b.keys() == {()} and b[()] else None
+        if e.op == X.Op.Mul and len(a) * len(b) <= self.TERMS:
+            for (k, v), (m, w) in itertools.product(a.items(), b.items()):
+                key = tuple(sorted(k + m))
+                out[key] = out.get(key, 0.) + v * w
+            return out
+        if e.op in (X.Op.Add, X.Op.Sub) and len(a) + len(b) <= self.TERMS:
+            for k in {**a, **b}:
+                v, w = a.get(k, 0.), b.get(k, 0.) * (1. if e.op == X.Op.Add else -1.)
+                out[k] = v + w if not k or abs(v + w) > 100 * self.ROUNDING * abs(v) else 0.
+            return out
 
 
 class _Moved:
@@ -1555,7 +1601,7 @@ class Maps:
                 given = {i + 1: X.lift(_components(now if n is node and p == prop else n.base(p))[k])
                          for i, (n, p, k) in enumerate(inputs)}
                 now = tuple(X.substitute(expr, given))
-            self.left[key] = not goes_by([v for v in now if isinstance(v, X.Expr)])
+            self.left[key] = not _reads_live([v for v in map(_Sum().left, now) if isinstance(v, X.Expr)])
         return self.left[key]
 
     def leave_out(self, change, interval) -> tuple:

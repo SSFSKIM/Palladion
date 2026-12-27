@@ -36,11 +36,12 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import sys
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from fractions import Fraction
-from functools import cached_property, cmp_to_key
+from functools import cached_property, cmp_to_key, partial
 
 from palladion import expr as X
 from palladion.claims import nodes_of
@@ -51,7 +52,7 @@ from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp, NodeKind
 
-from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, held, played
+from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, _lasts, held, played
 from .carried import Carriers
 from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
@@ -309,12 +310,31 @@ class Compiler(PresenceMixin):
         return _needs_solve(self.root_item) and solve.tool() is not None
 
     def _solve_now(self) -> None:
-        """Step 3 of the compile: the solve of the timing table as it stands. Where no order
-        depends on it, ask only to check what is held to a moment and the groups' ends, and leave
-        the on-time compile alone."""
-        ordering = _needs_solve(self.root_item)
+        """Step 3 of the compile: the solve of the timing table. What is held to a share of how long something lasts goes, once
+        that is solved, by the frames it takes then, till a solve leaves those as they were."""
+        shared = [p for p in self.pinned if getattr(p.point, "_shares", ())]
+        written = len(self.core._constraints)
+        waits = self._solve_table(bool(shared))
+        for _ in range(8 if shared else 0):  # two are enough, but where what lasts so long is itself held to the share
+            self.__dict__["_shared"] = self.model_frames() or {}
+            at = {id(p): int(self.point(p.point)[1]) for p in shared}
+            if all(p.offset == at[id(p)] and p.constraint.lo == p.constraint.hi for p in shared):
+                break
+            del self.core._constraints[written:]  # what the solve that was had added
+            self.slips.clear()
+            for p in self.pinned:
+                p.offset = at.get(id(p), p.offset)
+                p.constraint.lo = p.constraint.hi = T.Flicks(p.offset)
+            waits = self._solve_table(True)
+        if waits:
+            late_cues.warn(self, self._solved)
+
+    def _solve_table(self, ordering: bool) -> bool:
+        """The solve of the timing table as it stands. Where no order depends on it, ask only to check what is held to a
+        moment and the groups' ends, and leave the on-time compile alone. Whether something waits past its moment."""
+        ordering = ordering or _needs_solve(self.root_item)
         if not ordering and not self.pinned and not group_ends.could_hold(self):
-            return
+            return False
         warn = False
         try:
             if not ordering:
@@ -323,13 +343,13 @@ class Compiler(PresenceMixin):
                     group_ends.settle(self, got)
                 elif self.for_build:
                     raise solve.NoSolverAnswered(solve.why_missing())
-                return
+                return False
             self.__dict__["_asked_solve"] = True
             got = self._read_solve(self.core.timing_wire)
         except solve.SolveRefused as error:
             if not ordering and not self.pinned:  # asked for the groups' ends alone: the build says it
                 self.__dict__.pop("_solve_refused", None)
-                return
+                return False
             if not self.pinned or error.code not in ("TIMING_CONFLICT", "GRID_INFEASIBLE"):
                 raise
             late_cues.recover(self, error)
@@ -340,11 +360,10 @@ class Compiler(PresenceMixin):
             settled = group_ends.settle(self, got)
             if settled is not got:
                 got = self._read_solve(self.core.timing_wire)
-            if warn:
-                late_cues.warn(self, got)
             self.__dict__["_model_solved"] = {k: got.intervals[i] for k, i in self._interval_indices().items()}
         elif self.for_build:
             raise solve.NoSolverAnswered(solve.why_missing())
+        return warn and got is not None
 
     @property
     def order_route(self) -> str:
@@ -1216,7 +1235,10 @@ class Compiler(PresenceMixin):
                 if point is None:
                     continue
                 anchor, offset = self.point(point, it.site)
-                pin = self.core.constrain(anchor, edge, lo=offset, hi=offset, label=f"{type(it).__name__}.{what}",
+                most = offset
+                if getattr(point, "_shares", ()):  # till `_solve_now` knows how long what it has a share of lasts
+                    offset, most = (self.core.frame_offset(n + (getattr(point, "offset", None) or 0)) for n in point._reach(self.core.frame))
+                pin = self.core.constrain(anchor, edge, lo=offset, hi=most, label=f"{type(it).__name__}.{what}",
                                           site=it.site)
                 self.pinned.append(late_cues.Pin(it, point, what, pin, int(offset)))
 
@@ -1243,12 +1265,25 @@ class Compiler(PresenceMixin):
                                      "write the members in a Sequential or Parallel")
                 raise ValueError(f"{p!r}: anchored to an item that is not in this scene's timeline: put the item in "
                                  "the timeline, or anchor to one that is")
-            return (iv.start if p.which == "start" else iv.end), T.to_flicks(p.later)
+            return (iv.start if p.which == "start" else iv.end), self.after(p)
         n = self.own(p.narration)
         if id(n) not in self.intervals:
             raise ValueError(f"{p!r}: narration {n.asset_id!r} is not in this scene's timeline; add it, "
                              "so the speech plays where its words are cued")
-        return self.intervals[id(n)].start, p.offset + T.to_flicks(p.later)
+        return self.intervals[id(n)].start, p.offset + self.after(p)
+
+    def after(self, p) -> int:
+        """How many Flicks a point is later than the edge or the word it names. A share of how long something lasts is one of
+        the frames that takes, once they are known."""
+        if not p._shares:
+            return T.to_flicks(p.later)
+        spans = self.__dict__.get("_shared") or self.model_frames() or {}
+
+        def took(item):
+            span = spans.get(id(item))  # none of what shares the clock of a group, or never plays
+            return _lasts(item)[0] if span is None else Fraction((span[1] - span[0]) * self.core.frame, T.FLICKS_PER_SECOND)
+
+        return p._reach(self.core.frame, took)[0]
 
     def anchor_key(self, p, site=None, item=None) -> tuple:
         """A point's instant as the tree names it, by what persists: an item's interval and
@@ -2941,29 +2976,77 @@ class Compiler(PresenceMixin):
         self.__dict__["_leaves_emitting"] = True  # `live` is declared before this
         self.suspending = [pair for _, pair in self._suspending()]
         self._covered_holds: set[tuple] = set()  # (node id, property, holding item id) supplied by a writer
-        for a, iv in self.leaves:
-            self.current = a
-            a.emit(self, iv)
-        changes = {id(a): self.carriers.changes(a, a.changes()) for *_, a, _ in self.remapped}  # each member asked once
-        for *_, a, _ in self.remapped:
-            self._record_changes(a, changes[id(a)])
+        steps = [((a,), lambda a=a, iv=iv: a.emit(self, iv)) for a, iv in self.leaves]
+        changes = {}
+
+        def asked() -> dict:  # each member once
+            if not changes:
+                changes.update((id(a), self.carriers.changes(a, a.changes())) for *_, a, _ in self.remapped)
+                for *_, a, _ in self.remapped:
+                    self._record_changes(a, changes[id(a)])
+            return changes
+
+        def member(g, k, span, a, iv):
+            for c in asked()[id(a)]:
+                # it ends on its finish, not on the last sample of the group's clock
+                self.change(replace(c, value=g.member_value(k, span, c), finish=_finish_of(c), tween=None,
+                                    destination=None), iv)
+
         runs: dict[int, tuple] = {}
         for g, k, span, a, iv in self.remapped:
             if id(a) in self.fold_of:
                 group, token, index = self.fold_of[id(a)]
                 runs.setdefault(token, (group, []))[1].append((index, a, iv))
                 continue
-            self.current = a
-            for c in changes[id(a)]:
-                # it ends on its finish, not on the last sample of the group's clock
-                self.change(replace(c, value=g.member_value(k, span, c), finish=_finish_of(c), tween=None,
-                                    destination=None), iv)
+            steps.append(((a,), partial(member, g, k, span, a, iv)))
         for group, run in runs.values():
-            self._emit_folded(group, run, changes)
+            steps.append((tuple(a for _, a, _ in run), lambda group=group, run=run: self._emit_folded(group, run, asked())))
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval
-            self.current = a
-            a._write_clips(self, iv)
+            steps.append(((a,), lambda a=a, iv=iv: a._write_clips(self, iv)))
+        for items, write in self._in_turn(steps):
+            self.current = items[0]
+            write()
         self.current = None
+
+    def _in_turn(self, steps: list):
+        """`steps`, `(items, what writes them)`, as listed, but for a move of what follows a value: that is written before
+        any of the same object that the film plays after it, which is written by what the move left (`Maps.took_off`)."""
+        def subjects(items) -> dict:
+            return {id(n): n for a in items for n in a.subjects()}
+
+        def moves(items) -> set:
+            todo, props = list(items), set()
+            while todo:
+                a = todo.pop()
+                props.update(p for p in TRANSFORM if mapped.maps(a, p))
+                todo.extend(getattr(a, "animations", ()))
+            return {i for i, n in subjects(items).items() if any(resumes_binding(n, p) for p in props)} if props else set()
+
+        play = {id(x): i for i, x in enumerate(self._root_children()[0])}  # each play of the root begins as the last is over
+
+        def nth(items) -> int:
+            return play.get(id(self.root_child(items[0])), 0)
+
+        live = sorted(((nth(items), k, items, of) for k, (items, _) in enumerate(steps) if k and (of := moves(items))),
+                      key=lambda x: x[:2], reverse=True)
+        done = set()
+
+        def write(k):
+            if k in done:
+                return
+            done.add(k)
+            while live and live[-1][1] in done:
+                live.pop()
+            items = steps[k][0]
+            if live and live[-1][0] <= (here := nth(items)):
+                its = subjects(items).keys()
+                for _, j, first, of in list(itertools.takewhile(lambda x: x[0] <= here, reversed(live))):
+                    if j not in done and of & its and any(self.before(x, a) for x in first for a in items):
+                        yield from write(j)
+            yield steps[k]
+
+        for k in range(len(steps)):
+            yield from write(k)
 
 
 def _seconds(x) -> str:

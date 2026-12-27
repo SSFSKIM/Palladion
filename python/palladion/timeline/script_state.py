@@ -1286,7 +1286,8 @@ class ScriptState:
 
         item = getattr(point, "narration", None) or point.item
         since = 0 if order is None else order.since(item, getattr(point, "which", "start"))
-        return (since + (getattr(point, "offset", None) or 0)) / FLICKS_PER_SECOND + float(point.later)
+        return (since + (getattr(point, "offset", None) or 0)) / FLICKS_PER_SECOND + (
+            float(point.later) if order is None or not point._shares else point._reach(order.core.frame)[0] / FLICKS_PER_SECOND)
 
     @staticmethod
     def _since(leaf, order) -> float:
