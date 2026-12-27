@@ -20,6 +20,10 @@ STILL = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 class CantLay(NotImplementedError):
     """What `as_one` can't bend yet: `what` says which of the object, `instead` the form that does it."""
 
+    def __init__(self, what: str, instead: str = "Fade from the one to the other, `P.FadeTransform(a, b)`"):
+        super().__init__(f"{what}. {instead}")
+        self.what, self.instead = what, instead
+
 
 def through(m, points) -> np.ndarray:
     """Places through a map, six numbers as an `Affine2d` has them."""
@@ -41,11 +45,13 @@ class Line(NamedTuple):
 
 class Piece:
     """A node of the drawing. `kids`: what it holds, back to front, its clip and its mask apart; `map`: from its own coordinates to the drawing's; `line`: what a leaf draws;
-    `wide`: its stroke's width there; `value(prop)`: a property as the change finds it."""
+    `wide`: its stroke's width there; `value(prop)`: a property as the change finds it, and `paint(prop)` as it goes on while that runs (`Drawn.live`)."""
+
+    live: Callable | None = None
 
     def __init__(self, node, map_, thick: float, number: Callable, line_of: Callable):
         self.node, self.map, self.thick = node, map_, thick
-        self.value = lambda prop: number(node, prop)
+        self.number, self.value = number, lambda prop: number(node, prop)
         self.kids: list[Piece] = []
         self.clip = self.mask = None
         self.line: Line | None = None
@@ -54,6 +60,7 @@ class Piece:
             return
         if isinstance(node, N.DRAWS):
             self.line = line_of(node)
+        if self.line is not None:
             self.wide = float(self.value("stroke_width")[0]) * thick
             self.points = through(map_, self.line.points)
         shown = []
@@ -64,7 +71,7 @@ class Piece:
                 continue
             kid = Piece(c, gradients._through(map_, placed(c, number)), thick * float(number(c, "stroke_scale")[0]), number, line_of)
             if c.group_part == fb.Part.Clip:
-                self.clip = kid
+                self.clip = kid if kid.line is not None else None
             elif c.group_part == fb.Part.Mask:
                 self.mask = kid
             else:
@@ -74,6 +81,9 @@ class Piece:
     @staticmethod
     def _number(number, node, prop) -> float:
         return float(number(node, prop)[0])
+
+    def paint(self, prop: str) -> tuple:
+        return (None if self.live is None else self.live(self.node, prop)) or self.value(prop)
 
     def leaves(self) -> list["Piece"]:
         out = [self] if self.line is not None else []
@@ -92,6 +102,7 @@ class Piece:
             out *= 1 - top[..., 3:]
             out += top
         out *= float(self.value("opacity")[0]) * float(self.value("layer_opacity")[0])
+        out[..., :3] *= float(self.value("brightness")[0])
         if self.clip is not None:
             out *= cover(self.clip.line.verbs, self.clip.points, low, cell, size, self.clip.node.fill_rule)[..., None]
         if self.mask is not None:
@@ -149,15 +160,15 @@ class Piece:
                 out = out[:, 3:] * np.array([*self.value(f"{part}_color"), 1.0])
             return out
         if isinstance(paint, N._Gradient):
-            (x0, y0, r0), (x1, y1, r1) = paint.base("start"), paint.base("end")
+            (x0, y0, r0), (x1, y1, r1) = self.number(paint, "start"), self.number(paint, "end")
             if isinstance(paint, N.LinearGradient):
                 d = np.array([x1 - x0, y1 - y0])
                 t = (q - (x0, y0)) @ d / max(float(d @ d), 1e-12)
             else:
                 t = (np.linalg.norm(q - (x1, y1), axis=1) - r0) / max(r1 - r0, 1e-12)
             stops = [] if (its := paint.stop_list()) is None else its.children
-            at = np.array([float(c.base("offset")) for c in stops])
-            colours = np.array([[*c.base("fill_color"), 1.0] for c in stops], float) * np.array([[float(c.base("opacity"))] for c in stops])
+            at = np.array([self.number(c, "offset")[0] for c in stops])
+            colours = np.array([[*self.number(c, "fill_color"), 1.0] for c in stops], float) * np.array([[self.number(c, "opacity")[0]] for c in stops])
             return np.stack([np.interp(t, at, colours[:, k]) for k in range(4)], 1)
         return np.full((len(points), 4), (.5, .5, .5, 1.0))
 
@@ -217,11 +228,16 @@ def stroked(line: Line, points: np.ndarray, wide: float, low, cell: float, size)
 
 
 class Drawn:
-    """What several nodes draw together, `tops` pairs of a node and the map from its parent's coordinates to the drawing's."""
+    """What several nodes draw together, `tops` pairs of a node and the map from its parent's coordinates to the drawing's. `live(node, prop)`: what goes on changing meanwhile, or None. `after`: the same drawing as something paints it
+    meanwhile, and how far that has come."""
 
-    def __init__(self, tops: Sequence[tuple], number: Callable, line_of: Callable):
+    after: tuple | None = None
+
+    def __init__(self, tops: Sequence[tuple], number: Callable, line_of: Callable, live: Callable | None = None):
         self.tops = [Piece(n, gradients._through(m, placed(n, number)), thick * float(number(n, "stroke_scale")[0]), number, line_of) for n, m, thick in tops]
         self.leaves = [p for t in self.tops for p in t.leaves()]
+        for p in self.leaves:
+            p.live = live
         inked = [p for p in self.leaves if len(p.points)]
         if not inked:
             raise CantLay("it draws nothing")
@@ -247,11 +263,15 @@ def copied(p: Piece, line: Callable, rest: N.RestMesh | None, grows, clips: bool
     node = p.node
 
     def painted(g, part: str, of: str) -> None:
-        v = p.value(f"{of}_color")
-        setattr(g, f"{part}_color", v)
-        setattr(g, f"{part}_opacity", p.value(f"{of}_opacity")[0])
+        setattr(g, f"{part}_color", p.paint(f"{of}_color"))
+        setattr(g, f"{part}_opacity", p.paint(f"{of}_opacity")[0])
         if (use := getattr(node, f"{of}_paint")) is not None:
             paint = use.node.copy()
+            for a, b in zip(_all(use.node), _all(paint), strict=True):
+                for prop in _MOVES if isinstance(use.node, N._Gradient) else ():
+                    if hasattr(type(a), prop):
+                        v = (None if p.live is None else p.live(a, prop)) or p.number(a, prop)
+                        setattr(b, prop, v if len(v) > 1 else v[0])
             g.add(paint)
             g.rest = rest
             setattr(g, f"{part}_paint", N.PaintUse(paint, p.place(use), "rest"))
@@ -267,14 +287,14 @@ def copied(p: Piece, line: Callable, rest: N.RestMesh | None, grows, clips: bool
             painted(stroke, "fill", "stroke")
             stroke.stroke_width, stroke.stroke_opacity = 0.0, 0.0
             g = N.Group(type_name=node.type_name)
-            g.add(*([fill] if p.value("fill_opacity")[0] or node.fill_paint is not None else []), stroke)
+            g.add(*([fill] if p.paint("fill_opacity") != (0.0,) or node.fill_paint is not None else []), stroke)
         else:
             painted(g, "stroke", "stroke")
-            g.stroke_width = p.wide * grows
+            g.stroke_width = p.paint("stroke_width")[0] * p.thick * grows
     else:
         g = N.Group(type_name=node.type_name)
     g.isolate, g.blend, g.mask_kind = node.isolate, node.blend, node.mask_kind
-    g.opacity, g.layer_opacity = p.value("opacity")[0], p.value("layer_opacity")[0]
+    g.opacity, g.layer_opacity, g.brightness = p.value("opacity")[0], p.value("layer_opacity")[0], p.value("brightness")[0]
     for x, what in ((p.clip, fb.Part.Clip), (p.mask, fb.Part.Mask)):
         if x is not None and (m := copied(x, line, rest, grows, True)) is not None:
             m.group_part = what
@@ -283,12 +303,42 @@ def copied(p: Piece, line: Callable, rest: N.RestMesh | None, grows, clips: bool
     return g
 
 
+_MOVES = ("fill_color", "opacity", "offset", "start", "end")  # what of a gradient something can change
+
+
+def _all(node) -> list:
+    return [node, *(n for c in node.children for n in _all(c))]
+
+
 def base(node, prop: str) -> tuple:
     v = node.base(prop)
     return v if isinstance(v, tuple) else (v,)
 
 
 def line_of(node) -> Line:
-    if type(node) is not N.Path:
-        raise CantLay(f"a {type(node).__name__}")
-    return Line(np.asarray(node.verbs), np.asarray(node.points, float).reshape(-1, 2), node.widths)
+    if type(node) is N.Glyph or isinstance(node, N.Glyph):
+        raise CantLay("it holds letters, whose outlines only the build has", "Leave out as_one= and it goes letter by letter, or fade from one to the other, `P.FadeTransform(a, b)`")
+    if type(node) not in (N.Path, N.ExprPath, N.LinearPath):
+        raise CantLay(f"it holds a {node.type_name}, whose outline is computed as the film runs", "Give it a drawing that stands, or fade from one to the other, `P.FadeTransform(a, b)`")
+    return Line(np.asarray(node.verbs), np.array(outline(node), float).reshape(-1, 2), getattr(node, "widths", None))
+
+
+def outline(node) -> list:
+    """The points of an outline that follows nothing."""
+    from palladion.expr import reads_in
+    from palladion.rig.reads import as_it_begins
+
+    values = node.points
+    if isinstance(node, N.Path):
+        return values
+    if any(reads_in([v for v in values if isinstance(v, Expr)])):
+        raise CantLay(f"the outline of its {node.type_name} follows a value", "Give a copy that stands, or fade from one to the other, `P.FadeTransform(a, b)`")
+    values = [as_it_begins(v) if isinstance(v, Expr) else float(v) for v in values]
+    if isinstance(node, N.ExprPath):
+        return values
+    at, out = 0, 0
+    for m, its in node.terms:
+        n = len(its)
+        out = out + np.asarray(m, float) @ np.reshape(values[at:at + n], (-1, 2))
+        at += n
+    return out

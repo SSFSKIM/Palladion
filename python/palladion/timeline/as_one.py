@@ -1,0 +1,615 @@
+"""One object that goes over into another as one shape, inside one compile (`Transform(a, b, as_one=True)`; `palladion.morph.as_one`
+bends the drawings).
+
+The object that is on the screen afterwards draws it: `a` for a `Transform`, `b` for a `ReplacementTransform`. The first of its
+nodes holds, beside what it drew, **the stage** (`as_one.stage.stage`), and under a `Transform` **what it lands as**, a copy of
+`b`'s nodes. Which of the three is seen goes by the `choice` of their leaves, so that the box of the object is that of what is seen:
+its own leaves until the change begins, the stage while it runs, the copy from its end on, or its own again. A `Turn` says so of
+each leaf, among the pairs of the changes that go part by part, so that one can follow the other.
+
+What the object does meanwhile it does itself: the stage moves, turns and fades with the node that holds it, and its paints read
+those of the leaves they are copies of, which go on being painted while they are not seen.
+
+**In numbers.** The two drawings are bent before the film runs, so the shapes, the turns and the sizes of both are to be known where the
+change begins; where they stand need not be. What isn't is refused by name (`CantLay`)."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from functools import reduce
+from types import SimpleNamespace
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.core import Group, Tracker
+from palladion.core import nodes as N
+from palladion.expr import Expr
+from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import effects
+from palladion.morph.family import End
+from palladion.paint import node as gradients
+
+from .animation import Change
+from .shapes import PAINT, Pair, Shape, _above, _Drawn, _held_way, _ratio, _said, _subtree, settled, shares
+
+#: What of the node that holds the stage works on that by itself.
+_LIVE = {"opacity": (1.0,), "layer_opacity": (1.0,), "brightness": (1.0,), "stroke_scale": (1.0,)}
+_FADE = "Fade from the one to the other, `P.FadeTransform(a, b)`"
+#: How far the two may be from one shape before an author is told where they are.
+FAR_APART = .55
+
+
+@dataclass(eq=False)
+class Turn(Pair):
+    """A leaf that shows its drawing `choice` while the change runs, `after` when it is over, and `before` until any begins."""
+
+    after: int = 0
+    before: int | None = None
+    painted: set = field(default_factory=set)  # (id(an animation), what of it) that it has already
+    turn = True
+
+    def paint(self, item, again, leaf, prop: str, node, whole: bool) -> None:
+        """What `item` writes on `leaf`, or on `node` of its gradient, on this one of the whole too: once, whichever leaf that is of; a colour on
+        every stop of a gradient; and with `whole` an opacity on what has one."""
+        color = prop.endswith("_color")
+        if node is leaf:
+            part = prop.split("_")[0] if color else None
+        elif color and isinstance(node, N.GradientStop):
+            part = next((p for p in gradients.PARTS if (use := getattr(leaf, f"{p}_paint", None)) is not None and node in _subtree(use.node)), None)
+        else:
+            return
+        what = f"{part}_color" if part else prop
+        if (id(item), what) in self.painted:
+            return
+        self.painted.add((id(item), what))
+        on = self.node
+        if whole and what in ("fill_opacity", "stroke_opacity") and on.base(what) == 0:
+            return
+        if part and isinstance(use := getattr(getattr(on, f"{part}_paint", None), "node", None), N._Gradient):
+            for stop in use.stop_list().children:
+                again(stop, "fill_color")
+        elif hasattr(type(on), what):
+            again(on, what)
+
+
+def nothing(node) -> float:
+    """The `choice` by which a node draws nothing."""
+    return -1.0 if isinstance(node, N.Glyph) and N.own_drawing(node) != 1 else 0.0
+
+
+def _draws(tops) -> list:
+    return [n for top in tops for n in _subtree(top) if isinstance(n, N.DRAWS)]
+
+
+@dataclass(eq=False)
+class One(Shape):
+    """One such change. `handle`: the object that draws it; `tops`: the outermost nodes of the two; `room`: what holds the stage
+    and what it lands as, in the scene's directions; `copies`: `id(a node of the target) -> its copy`."""
+
+    one = True
+    handle: object = None
+    tops: tuple = ()
+    room: Group | None = None
+    landed: Group | None = None
+    copies: dict = field(default_factory=dict)
+    wraps: list = field(default_factory=list)
+    reads: list = field(default_factory=list)  # what the stage reads that may be nowhere on the screen
+    instead: object = None  # what stands for a leaf of its own that draws nothing any more
+    turns: list = field(default_factory=list)
+    leaves: tuple = ()
+    seen: list = field(default_factory=list)  # `id(a leaf of either) -> the drawing it shows` as the change begins
+    built: bool = False
+    stage: object = None  # a leaf of the stage
+
+    # -- what the others ask (`Shape`) ---------------------------------------------------------------
+    def at(self, p, index: int = 0):
+        return settled(self.by._progress(p, 0, 1, None))
+
+    @property
+    def staggered(self) -> bool:
+        return False
+
+    def goes(self, node) -> set:
+        return {0, 1} if node in self.nodes else set()
+
+    @property
+    def lands(self) -> bool:
+        """Whether the object is the other one when it is over."""
+        return self.stays and self.last(0) == 1.0
+
+    def taken(self, k: int) -> list:
+        return self.leaves[k]
+
+    def edge(self, r, copies: dict, pick):
+        """A side of the object's box on its way, from that of the one drawing to that of the other, for a read `r` of the box of what holds it."""
+        sides = []
+        for k in (0, 1):
+            own = k == (0 if self.drawer == "source" else 1)
+            its = []
+            for n in self.leaves[k]:
+                if (seen := self.seen[k].get(id(n))) is not None:
+                    n = n if own else self.copies.get(id(n), n)
+                    its.append(copies.get(id(n), n).read_box(r.channel.removesuffix("_box"), r.component, captured=r.captured, frame=r.frame, drawing=seen))
+            if not its:
+                return None
+            sides.append(reduce(pick, its))
+        went = self.at(self.progress.read("value", 0, captured=r.captured))
+        if self.drawer == "target" and r.component % 3 < 2:  # the source stays where it is
+            if r.frame is not None:
+                return None
+            u, v, *_ = shares(went, self.by._path_arc())
+            x, y = self.apart
+            u, v = 1.0 - u, -v
+            sides[0] = sides[0] + (u * x - v * y if r.component % 3 == 0 else u * y + v * x)
+        return (1.0 - went) * sides[0] + went * sides[1]
+
+    def refuse_part(self, item) -> DiagnosticError:
+        return DiagnosticError(
+            "MANIM_FORM_UNSUPPORTED",
+            f"{_said(item)} acts on a part of {self.handle!r} that {_said(self.item)} took over as one shape: it has the parts of "
+            f"{self.by.target_mobject!r} from then on. Act on the whole, or write `ReplacementTransform(x, y, as_one=True)` there "
+            "and act on the parts of y", *item.site[:2])
+
+    # -- planning --------------------------------------------------------------------------------------
+    def plan(self) -> None:
+        S, c, item = self.shapes, self.shapes.compiler, self.item
+        for k, h in enumerate((self.by.mobject, self.by.target_mobject)):
+            if h.node is None and not h.submobjects:
+                raise self._refusal(k, f"it draws nothing. {_FADE}")
+        self.tops = tuple(tuple(m.node for m in c.lens.at(item, h).tree._carriers()) for h in (self.by.mobject, self.by.target_mobject))
+        self.leaves = tuple(_draws(t) for t in self.tops)
+        mine = 0 if self.drawer == "source" else 1
+        for n in {id(n): n for n in (*self.leaves[0], *self.leaves[1])}.values():
+            self._refuse_amid(n)
+        host = self.tops[mine][0]
+        c._enroll(host)
+        self.room = Group(type_name="AsOne")
+        self.room.site, self.room._of_a_play = item.site, True
+        host.add(self.room)
+        self.nodes = self.tops[mine]
+        self.seen = [{id(n): k for n in its if (k := S.drawing(n, item)) is not None and k != nothing(n)} for its in self.leaves]
+        for n in self.nodes:
+            S._movers.setdefault(id(n), []).append(self)
+        for n in self.leaves[mine]:
+            if (seen := S.drawing(n, item)) != nothing(n):
+                self._turn(n, nothing(n), nothing(n) if self.lands else S.own(n) if seen is None else seen, own=True)
+        if self.lands:
+            self._land()
+        self._by_choice()
+        S._at_once(self)
+        S._casting(self)
+        S.all.append(self)
+
+    def _refuse_amid(self, leaf) -> None:
+        """What is on its way part by part has no outline before the build."""
+        S = self.shapes
+        for p in S._of.get(id(leaf), ()):
+            if not p.turn and S.began(p.shape.item, self.item) and not S.over(p.shape.item, self.item):
+                raise DiagnosticError(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{_said(self.item)} takes over as one shape what {_said(p.shape.item)} still changes, part by part. Give the first one "
+                    "as_one=True too, or start this one when that is over", *self.item.site[:2])
+
+    def _turn(self, node, choice: float, after: float, own: bool = False, of=None) -> Turn:
+        end = End(of)
+        if isinstance(node, N._Path2D):
+            node.switched = True
+        t = Turn(end, end, node, int(choice), None, 0, own, self._goes_with, self, after=int(after), before=self.shapes.own(node) if own else int(nothing(node)))
+        self.shapes._place(t)
+        self.turns.append(t)
+        return t
+
+    @property
+    def _goes_with(self) -> tuple:
+        """What an animation of the whole writes on, that a leaf which came with the change has too."""
+        its = self.leaves[0] if self.stays else ()
+        return (its[-1], its[-1]) if its else ()
+
+    def _land(self) -> None:
+        """A copy of the target's nodes under the object's, for when the change is over."""
+        from palladion.mobject.collection import VGroup, projection
+
+        S, handles = self.shapes, {id(h.node): h for h in self.by.target_mobject.get_family() if h.node is not None}
+        self.landed = Group(type_name="Landed")
+        shown = []
+        for top in self.tops[1]:
+            copy = top.copy()
+            for a, b in zip(_subtree(top), _subtree(copy), strict=True):
+                self.copies[id(a)] = b
+                if isinstance(a, N.DRAWS):
+                    if (seen := S.drawing(a, self.item)) == nothing(a):
+                        b.choice = nothing(a)
+                        continue
+                    after = S.own(a) if seen is None else seen
+                    turn = self._turn(b, nothing(a), 1.0 if after is None else float(after), of=handles.get(id(a)))
+                    for leaf in {id(n): n for n in self.leaves[0]}.values():
+                        S._parts.setdefault(id(leaf), []).append(turn)
+                    drawn = _Drawn(b)
+                    drawn._shows = handles.get(id(a))
+                    shown.append(drawn)
+            outer, inner = Group(type_name="Placed"), Group(type_name="Placed")
+            self.landed.add(outer)
+            outer.add(inner)
+            inner.add(copy)
+            self.wraps.append((outer, inner))
+        self.room.add(self.landed)
+        if not shown:
+            raise self._refusal(1, f"it draws nothing. {_FADE}")
+        self.instead = shown[0].node
+        S._versions.setdefault(id(self.handle), []).append(self._version(projection(VGroup(), shown)))
+
+    def _version(self, landed):
+        from .shapes import _Version
+
+        held = self.shapes.compiler.owners.held(self.item, self.handle)
+        return _Version(self, (False, False), ((landed, True),), len(held.edges) if held is not None else 0)
+
+    # -- in numbers --------------------------------------------------------------------------------------
+    def number(self, node, prop: str) -> tuple:
+        """What a property is as the change begins."""
+        got = self._numbers.get((id(node), prop), ())
+        if not got:
+            if (id(node), prop) in self._numbers:
+                return ()  # it follows itself
+            self._numbers[id(node), prop] = ()
+            S = self.shapes
+            got = S._held(node, prop, self.item, S._starting(node, (prop,), self.item)) or self._amid(node, prop, S._first(self.item)) \
+                or self._follows(node, prop)
+            if got is None:
+                from palladion.morph.as_one.drawn import CantLay
+
+                raise CantLay(f"the {prop} of its {node.type_name} is not known where the change begins, for it follows a value or something else "
+                              "moves it then", "Start the change when that is over, or give it a copy that stands")
+            self._numbers[id(node), prop] = got
+        return got
+
+    def _follows(self, node, prop: str) -> tuple | None:
+        """The same of what follows other properties, whose numbers are known."""
+        if node.clips(prop):
+            return None
+        base = node.base(prop)
+
+        def leaf(e):
+            r = e.owner
+            if e.op != X.Op.Read or r.channel != "property" or r.captured:
+                return None
+            its = self.number(r.node, r.node.property_names()[r.property])
+            return its[r.component] if its else None
+
+        try:
+            values = X.replace_leaves(tuple(map(X.lift, base if isinstance(base, tuple) else (base,))), leaf)
+            return tuple(float(X._evaluate(X.lift(v))) for v in values)
+        except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError):
+            return None
+
+    def _amid(self, node, prop: str, frame) -> tuple | None:
+        """The same on a frame while other animations change it."""
+        c = self.shapes.compiler
+        base = node.base(prop)
+        base = base if isinstance(base, tuple) else (base,)
+        if frame is None or any(isinstance(x, Expr) for x in base):
+            return None
+        value, its = tuple(map(float, base)), []
+        for clip in node.clips(prop):
+            if (span := c._interval_frames(clip.interval, c._solved)) is None or clip.additive or clip.release or clip.kind not in ("tween", "progress"):
+                return None
+            its.append((*span, clip))
+        for a, b, clip in sorted(its, key=lambda x: x[:2]):
+            if a > frame or a == frame and b > a:
+                continue
+            p = 1.0 if frame >= b else (frame - a) / (b - a)
+            try:
+                if clip.kind == "tween":
+                    r = p if clip.rate is None else float(X._evaluate(X.substitute((X.lift(clip.rate),), {0: p})[0]))
+                    starts, ends = (x if isinstance(x, tuple) else (x,) * len(value) for x in (clip.start, clip.end))
+                    starts = [v if isinstance(s, N.FromCurrent) else float(X._evaluate(X.lift(s))) for s, v in zip(starts, value)]
+                    value = tuple((1 - r) * s + r * float(X._evaluate(X.lift(e))) for s, e in zip(starts, ends, strict=True))
+                else:
+                    value = tuple(float(X._evaluate(x)) for x in X.substitute(tuple(map(X.lift, clip.expr)), {0: p, **{i + 1: v for i, v in enumerate(value)}}))
+            except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError):  # it reads what no number stands for
+                return None
+        return value
+
+    def _line(self, node):
+        """What outline a leaf draws as the change begins; None: none."""
+        from palladion.morph.as_one.drawn import CantLay, line_of
+
+        S = self.shapes
+        seen, own = S.drawing(node, self.item), S.own(node)
+        if seen is not None and seen == nothing(node):
+            return None
+        if node.type_name == "Unpaired" or seen != own and seen is not None:
+            raise CantLay("an earlier change of shape, part by part, left it with an outline that only the build has",
+                          "Give that one as_one=True too, or write it `ReplacementTransform(x, y)` and go on from y")
+        if vars(node).get("lit") is not None:
+            raise CantLay(f"its {node.type_name} has light on it", f"Take that off, `a.set_light(None)`, or {_FADE[0].lower()}{_FADE[1:]}")
+        for part in ("fill", "stroke"):
+            use = getattr(node, f"{part}_paint", None)
+            if use is not None and not isinstance(use.node, N._Gradient) and not (isinstance(use.node, N.ImagePaint) and use.node.pixels is not None):
+                raise CantLay(f"its {node.type_name} is painted by a film or a shader", _FADE)
+        line = line_of(node)
+        if hasattr(type(node), "trim_start") and (self.number(node, "trim_start")[0], self.number(node, "trim_end")[0]) != (0.0, 1.0):
+            raise CantLay(f"its {node.type_name} is drawn in part only", "Start the change when it is drawn whole")
+        return line
+
+    def _later(self, node, prop: str) -> bool:
+        """Whether something changes a property once this has begun."""
+        c, begins = self.shapes.compiler, self.shapes._first(self.item)
+        for clip in node.clips(prop):
+            span = c._interval_frames(clip.interval, c._solved) if begins is not None else None
+            if span is None or span[1] > begins:
+                return True
+        return False
+
+    def _live(self, node, prop: str) -> tuple | None:
+        node = self.copies.get(id(node), node)
+        if not self._later(node, prop):
+            return None
+        self.reads.append(node)
+        return tuple(node.read(prop, k) for k in range(getattr(type(node), prop).components))
+
+    # -- where the two stand --------------------------------------------------------------------------------
+    def _around(self, node) -> tuple:
+        """How what holds a node turns and sizes it: a map without a place."""
+        from palladion.morph.as_one.drawn import STILL, placed
+        from palladion.rig.reads import is_scene
+
+        m, n = STILL, node.parent
+        while n is not None and not is_scene(n):
+            m = gradients._through(placed(n, lambda n, prop: (0.0, 0.0, 0.0) if prop == "translation" else self.number(n, prop)), m)
+            n = n.parent
+        return m
+
+    def _strokes(self, node) -> float:
+        """By how much what holds a node widens its strokes."""
+        return math.prod((float(self.number(n, "stroke_scale")[0]) for n in _above(node.parent) if n is not None and n.parent is not None), start=1.0)
+
+    def _origin(self, node) -> tuple:
+        """Where a node's own origin stands in the scene, in numbers or as the change finds it."""
+        from palladion.morph.as_one.drawn import placed, through
+        from palladion.rig.reads import is_scene
+
+        p, n = None, node
+        S = self.shapes
+        while n is not None and not is_scene(n):
+            beside = S._beginning(n, self.item)
+            t = S._held(n, "translation", self.item, beside)
+            if t is None or "translation" in S.compiler.followed(n, self.item):
+                return tuple(node.read_world(12 + k, captured=True) for k in (0, 1))
+            p = np.array(t[:2]) if p is None else through(placed(n, lambda n, prop, t=t: t if prop == "translation" else self.number(n, prop)), p)[0]
+            n = n.parent
+        return (0.0, 0.0) if p is None else tuple(map(float, p))
+
+    def _side(self, k: int):
+        """One of the two as a drawing, in the scene's directions and sizes, told from where the origin of its first node stands."""
+        from palladion.morph.as_one.drawn import CantLay, Drawn
+
+        tops, holds = self.tops[k], k == (0 if self.drawer == "source" else 1)
+        self._refuse_casts(k)
+        host = self.tops[0 if self.drawer == "source" else 1][0]
+        arounds, rel = [self._around(t) for t in tops], [(0.0, 0.0)]
+        for t in tops[1:]:
+            if t.parent is not tops[0].parent:
+                raise CantLay("its parts lie in different groups", "Give both ends as one group")
+            d = np.array(self.number(t, "translation")[:2]) - self.number(tops[0], "translation")[:2]
+            rel.append(tuple(d @ np.reshape(arounds[0][:4], (2, 2))))
+        shown = {}
+        for t in tops:
+            share = 1.0 if holds else _ratio(self.shapes._shown(t.parent, self.item), self.shapes._shown(host, self.item))
+            if isinstance(share, Expr):
+                raise CantLay("it fades as the change begins", "Start the change when that is over")
+            shown[id(t)] = share
+
+        def number(node, prop: str) -> tuple:
+            if id(node) in shown:
+                if prop == "translation":
+                    return 0.0, 0.0, 0.0
+                if holds and prop in _LIVE:
+                    return _LIVE[prop]
+                if prop == "opacity":
+                    return (self.number(node, prop)[0] * shown[id(node)],)
+            return self.number(node, prop)
+
+        strokes = [self._strokes(t) * (float(self.number(t, "stroke_scale")[0]) if holds else 1.0) for t in tops]
+        its = [(t, (*m[:4], *at), w) for t, m, at, w in zip(tops, arounds, rel, strokes, strict=True)]
+        drawn = Drawn(its, number, self._line, self._live)
+        drawn.after = self._painted(drawn, lambda to: Drawn(its, lambda node, prop: to.get((id(node), prop)) or number(node, prop), self._line))
+        return SimpleNamespace(drawn=drawn, arounds=arounds, rel=rel, shown=shown, strokes=strokes)
+
+    def _painted(self, drawn, again) -> tuple | None:
+        """The drawing as something paints it while the change runs, and how far that has come; None: nothing does."""
+        from palladion.morph.as_one.drawn import _all
+
+        c, whole = self.shapes.compiler, self.clock.interval
+        got = c._solved_pair(whole, whole)
+        to, most = {}, (1e-6, None)
+        for p in drawn.leaves if got is not None else ():
+            uses = [n for part in ("fill", "stroke") if (use := getattr(p.node, f"{part}_paint", None)) is not None for n in _all(use.node)]
+            for n, prop in ((n, prop) for n in (p.node, *uses) for prop in (*PAINT, "opacity") if hasattr(type(n), prop)):
+                on = self.copies.get(id(n), n)
+                if n is not p.node and prop == "stroke_color" or not self._later(on, prop) or (last := self._amid(on, prop, got[0][1])) is None:
+                    continue
+                first = self.number(n, prop)
+                to[id(n), prop] = last
+                k = max(range(len(last)), key=lambda k: abs(last[k] - first[k]))
+                if abs(last[k] - first[k]) > most[0]:
+                    most = abs(last[k] - first[k]), (on, prop, k, first[k], last[k])
+        if most[1] is None:
+            return None
+        on, prop, k, a, b = most[1]
+        self.reads.append(on)
+        return again(to), X.clip((on.read(prop, k) - a) / (b - a), 0.0, 1.0)
+
+    def _refuse_casts(self, k: int) -> None:
+        from palladion.morph.as_one.drawn import CantLay
+
+        whole = (self.by.mobject, self.by.target_mobject)[k]
+        for h in whole.get_family():
+            if h is not whole and h.node is not None and h.node not in self.tops[k] and effects.cast_by(h):
+                raise CantLay(f"a part of it, {h!r}, casts a shadow or a glow of its own", "Give that to the whole object")
+
+    def _refusal(self, k: int, said) -> DiagnosticError:
+        h = (self.by.mobject, self.by.target_mobject)[k]
+        return DiagnosticError("MANIM_FORM_UNSUPPORTED", f"{_said(self.item)} takes {self.by.mobject!r} over into {self.by.target_mobject!r} as one shape, "
+                                                         f"which can't be done yet with {h!r}: {said}.", *self.item.site[:2])
+
+    # -- writing ------------------------------------------------------------------------------------------
+    def write(self) -> None:
+        S, c = self.shapes, self.shapes.compiler
+        self._refuse_parts()
+        c.tween(self.progress, "value", start=(0.0, 0.0), to=(1.0, 0.0), during=self.clock)
+        moved = len(S._moved)
+        self.build()
+        c.current = self.item
+        S._way(self)
+        S._stay_behind(moved)
+        if self.by._repaints:
+            S._cast(self)
+
+    def _refuse_parts(self) -> None:
+        """Refuses what acts on a part of the object while it is one shape, and, of a `Transform`, from then on."""
+        S, c, item = self.shapes, self.shapes.compiler, self.item
+        ends = self.stays
+        for w in self._partly():
+            if w is item or c._holds(w, item) or c._holds(item, w) or S.over(w, item) or not ends and S.over(item, w):
+                continue
+            if S.over(item, w):
+                raise self.refuse_part(w)
+            raise DiagnosticError(
+                "MANIM_FORM_UNSUPPORTED",
+                f"{_said(w)} acts on a part of {self.handle!r} while {_said(item)} takes it over as one shape, which has no parts on its way. Act on "
+                "the whole meanwhile, or on the part before or after", *w.site[:2])
+
+    def _partly(self) -> list:
+        """The animations that write on some of the object's nodes and are not of the whole of it."""
+        c, tops, out = self.shapes.compiler, set(map(id, self.nodes)), {}
+        its = [n for t in self.nodes for n in _subtree(t) if n not in self.nodes or len(self.nodes) > 1]
+        inside = {id(n) for n in _subtree(self.room)}
+        for n in its:
+            if id(n) in inside:
+                continue
+            for prop in n.property_names().values():
+                for w in c.writers(n, prop):
+                    out.setdefault(id(w), w)
+        return [w for w in out.values() if getattr(w, "mobjects", ()) and not tops <= {
+            id(m.node) for h in w.mobjects for m in h.get_family()}]
+
+    def build(self) -> None:
+        """Lays the two on each other and draws what is under way."""
+        from palladion.morph.as_one.drawn import CantLay
+
+        if self.built:
+            return
+        self.built, self._numbers = True, {}
+        k = 0
+        try:
+            first = self._side(0)
+            k = 1
+            self._freeze()
+            second = self._side(1)
+            self._build(first, second)
+        except CantLay as e:
+            raise self._refusal(k, e) from None
+
+    def _build(self, first, second) -> None:
+        from palladion.morph.as_one.stage import Curve, stage
+
+        S = self.shapes
+        curve = Curve(first.drawn, second.drawn, self._marks(first, second))
+        mine, holds = (first, 0) if self.drawer == "source" else (second, 1)
+        self.middles = curve.middles
+        host = self.tops[holds][0]
+        self._straight(host, mine)
+        if not S._brief(self):
+            made = stage(first.drawn, second.drawn, curve, self.at(self.moving), at=curve.middles[holds])
+            self.into.add(made)
+            r = self.last(0)
+            for n in _draws([made]):
+                n.site = self.item.site
+                self._turn(n, 1.0, 0.0 if r == 1.0 or r == 0.0 or not self.stays else 1.0)
+                self.stage = n
+        if self.lands:
+            self._settle(second)
+        self._by_choice()
+
+    def _by_choice(self) -> None:
+        """What is in the room is there or not by its leaves' `choice`, whatever puts the object on the screen or takes it off."""
+        for n in _subtree(self.room):
+            n._by_choice = True
+
+    def _straight(self, host, side) -> None:
+        """Gives the room for the stage the scene's own directions and sizes, whatever holds it."""
+        from palladion.morph.as_one.drawn import placed
+
+        here = gradients._through(side.arounds[0], placed(host, lambda n, prop: (0.0, 0.0, 0.0) if prop == "translation" else self.number(n, prop)))
+        self.into = self.room
+        if (w := side.strokes[0]) != 1.0:
+            self.room.stroke_scale = 1.0 / w
+        if inner := _lay_out(self.room, np.linalg.inv(np.reshape(here[:4], (2, 2)))):
+            kids, self.room.children = list(self.room.children), []
+            for n in kids:
+                n.parent = None
+            inner.add(*kids)
+            self.room.add(inner)
+            self.into = inner
+
+    def _freeze(self) -> None:
+        """Gives what the object lands as the numbers the target has as the change begins."""
+        for top in self.tops[1] if self.lands else ():
+            for a in _subtree(top):
+                for prop in a.property_names().values():
+                    base = a.base(prop)
+                    if prop != "choice" and (prop, a) != ("translation", top) and (a.clips(prop) or any(
+                            isinstance(x, Expr) for x in (base if isinstance(base, tuple) else (base,)))):
+                        v = self.number(a, prop)
+                        setattr(self.copies[id(a)], prop, v if len(v) > 1 else v[0])
+
+    def _settle(self, side) -> None:
+        """Puts what the object lands as where the stage ends."""
+        self.landed.translation = (*map(float, self.middles[0] - self.middles[1]), 0.0)
+        for top, (outer, inner), m, at, w in zip(self.tops[1], self.wraps, side.arounds, side.rel, side.strokes, strict=True):
+            outer.translation, outer.stroke_scale, outer.opacity = (*at, 0.0), w, side.shown[id(top)]
+            _lay_out(outer, np.reshape(m[:4], (2, 2)), inner)
+            self.copies[id(top)].translation = (0.0, 0.0, 0.0)
+
+    def way(self, lay: bool) -> tuple:
+        """`Shapes._apart`, of the middles the two drawings are told by."""
+        if not lay:
+            return (math.inf, math.inf), False
+        ends = [tuple(o + float(m) for o, m in zip(self._origin(tops[0]), middle)) for tops, middle in zip(self.tops, self.middles)]
+        known = [not any(isinstance(x, Expr) for x in e) for e in ends]
+        if all(known):
+            apart = tuple(b - a for a, b in zip(*ends))
+            return (None if max(map(abs, apart)) < 1e-9 else apart), True
+        S, held = self.shapes, self.went or _held_way(self)
+        S.ways[id(held)] = held
+        S.compiler.change(Change(held, "value", lambda p, cur: tuple(b - a for a, b in zip(*ends, strict=True))), S._instant(self))
+        return tuple(held.read("value", i) for i in range(2)), known[1]
+
+    # -- what an author knows of the two ----------------------------------------------------------------------
+    def _marks(self, first, second) -> list:
+        return []
+
+
+def _lay_out(outer, m: np.ndarray, inner=None):
+    """Gives a group the map `m`, whose rows say where x and y go; where that takes two, `inner` the first of them, or a new one, which is given back."""
+    if np.allclose(m, np.eye(2), atol=1e-12):
+        return None
+    u, s, v = np.linalg.svd(m.T)
+    if np.linalg.det(u) < 0:
+        u, s = u * (1, -1), s * (1, -1)
+    if np.linalg.det(v) < 0:
+        v, s = v * [[1], [-1]], s * (1, -1)
+    turn = lambda q: math.atan2(q[1, 0], q[0, 0])  # noqa: E731
+    if abs(abs(s[0]) - abs(s[1])) < 1e-12 * abs(s[0]):  # as large each way
+        outer.angle, outer.scale = turn(u @ v if s[1] > 0 else u @ np.diag((1, -1)) @ v @ np.diag((1, -1))), (float(s[0]), float(s[1]), 1.0)
+        return None
+    inner = inner or Group(type_name="Placed")
+    outer.angle, outer.scale, inner.angle = turn(u), (float(s[0]), float(s[1]), 1.0), turn(v)
+    return inner
+
+
+__all__ = ["One", "Turn"]

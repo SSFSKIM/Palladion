@@ -791,7 +791,7 @@ class Scene:
 
 def _picks(node: N.Node | None, choice: int | None) -> int:
     """How the package names the drawing of `node` that its `choice` shows: not at all where it has one alone."""
-    several = getattr(node, "drawings", ()) or isinstance(node, (N.Glyph, N.PathSwitch))
+    several = getattr(node, "drawings", ()) or getattr(node, "switched", False) or isinstance(node, (N.Glyph, N.PathSwitch))
     return int(choice) if several and choice is not None else _NONE
 
 
@@ -1227,7 +1227,7 @@ class _Emitter:
             fb.GroupStart(b)
             return fb.NodeKind.Group, fb.GroupEnd(b)
         if (source := self.source(n)) is not None:
-            if n.drawings:
+            if n.drawings or n.switched:
                 source = self.switched(n, source)
             return self.path2d(*source, n)
         if isinstance(n, N.StepTrail):

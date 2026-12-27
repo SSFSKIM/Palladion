@@ -35,6 +35,18 @@ def _wears_its_fill(item) -> None:
             say_fill(source, line, filled)  # what it has said, or is made with, may say otherwise
 
 
+def _as_one(item, as_one: bool | None, same) -> None:
+    """Whether the two of `item` go as one shape, and what is the same in both."""
+    what = type(item).__name__
+    if as_one not in (None, True, False):
+        raise TypeError(f"{what}: as_one= is True or False, not {as_one!r}")
+    if as_one is False and len(same):
+        raise ValueError(f"{what}: same= says what is the same in two drawings that go as one shape: leave out as_one=False")
+    item.as_one, item.same = True if len(same) else as_one, tuple(same)
+    if item.as_one and item.lag_ratio:
+        raise ValueError(f"{what}: one shape has no parts that go one after the other: leave out lag_ratio=, or as_one=")
+
+
 class ReplacementTransform(Morphing):
     """Morphs `mobject` into `target_mobject` and leaves the target in its place.
 
@@ -47,7 +59,8 @@ class ReplacementTransform(Morphing):
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  reverse_rate_function: bool = False, name: str | None = None, remover: bool = False,
-                 suspend_mobject_updating: bool | None = None, introducer: bool = False, key: str | None = None):
+                 suspend_mobject_updating: bool | None = None, introducer: bool = False, key: str | None = None,
+                 as_one: bool | None = None, same=()):
         if remover:  # Manim removes the source, then cannot find it to replace (Scene.replace)
             raise ValueError(f"{type(self).__name__}: remover=True takes the source off before the target replaces "
                              "it, which Manim refuses (Could not find it in scene)")
@@ -56,6 +69,7 @@ class ReplacementTransform(Morphing):
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
+        _as_one(self, as_one, same)
         _wears_its_fill(self)
 
     # Bars into other bars draw what is between the two themselves (`Bars._draw_change`).
@@ -129,12 +143,13 @@ class Transform(Morphing):
                  path_arc_centers=None, replace_mobject_with_target_in_scene: bool = False, run_time=1.0,
                  rate_func=smooth, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
                  name: str | None = None, remover: bool = False, suspend_mobject_updating: bool | None = None,
-                 introducer: bool = False, key: str | None = None):
+                 introducer: bool = False, key: str | None = None, as_one: bool | None = None, same=()):
         super().__init__(mobject, target_mobject, path_func=path_func, path_arc=path_arc,
                          path_arc_axis=path_arc_axis, path_arc_centers=path_arc_centers, run_time=run_time,
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
+        _as_one(self, as_one, same)
         _wears_its_fill(self)
 
     @property

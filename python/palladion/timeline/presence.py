@@ -401,7 +401,7 @@ class PresenceMixin:
         inner_sources: set[int] = set()  # replacements' sources drawn inside an owner (the build captures them)
 
         def add(n: Node, ev: _Event) -> None:
-            if n.type_name == "Unpaired":
+            if n.type_name == "Unpaired" or vars(n).get("_by_choice"):
                 return  # what a change of shape draws beside a leaf goes by the leaf (`Shapes.plan`)
             nodes[id(n)] = n
             events.setdefault(id(n), _Presence()).events.append(ev)
@@ -821,7 +821,7 @@ class PresenceMixin:
         # choice (`Shapes.plan`).
         for oid in frame_only:
             for c in nodes[oid].children:
-                if id(c) not in own and id(c) not in self.present and c.type_name != "Unpaired":
+                if id(c) not in own and id(c) not in self.present and c.type_name != "Unpaired" and not vars(c).get("_by_choice"):
                     c.visible = 0.0
         # Keep proof of a sole departure for live owner reads (no return).
         departures = self.__dict__["_tree_departures"] = {}
