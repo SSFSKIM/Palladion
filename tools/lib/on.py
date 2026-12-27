@@ -249,7 +249,8 @@ EPOCH_ENV = "PALLADION_GATE_EPOCH"  # and its attempt at the run (tools/lib/gate
 #   only a remote node's own (`gate.py exec ... --run-id <id>` on its command line);
 # - run tag (macOS only, where no environment can be read; empty on Linux, where the run id
 #   decides alone): the <tag> of a `--socket /tmp/pld-run-<tag>/...` argument, which a
-#   daemon a gate job started carries (tools/lib/gate.py runtime_dir).
+#   daemon a gate job started carries (tools/lib/gate.py runtime_dir), and for a daemon's shader
+#   compiler that daemon's.
 PROCS_SH = " ".join(line.strip() for line in r"""
 procs_under() { local root=$1 p c n r t _s _b;
   if [ -d /proc/self ]; then
@@ -278,12 +279,15 @@ procs_under() { local root=$1 p c n r t _s _b;
     while IFS=$'\t' read -r p n c; do [ -n "$p" ] || continue; n=${n//[$'\r']/ };
       a=$(ps -ww -o command= -p "$p" 2>/dev/null);
       t=$(printf '%s\n' "$a" | grep -o -- '--socket /tmp/pld-run-[0-9a-f]\{12\}/' | head -n 1);
+      q=$p; while [ -z "$t" ] && [ "$n" = pld-shaderc ] && q=$(ps -o ppid= -p "$q" 2>/dev/null) && [ "$((q))" -gt 1 ]; do q=$((q));
+        t=$(ps -ww -o command= -p "$q" 2>/dev/null | grep -o -- '--socket /tmp/pld-run-[0-9a-f]\{12\}/' | head -n 1); done;
       r=$(printf '%s\n' "$a" | sed -n 's|.*/gate\.py exec .* --run-id \([A-Za-z0-9._-]*\).*|\1|p' | head -n 1);
       t=${t#--socket /tmp/pld-run-}; printf 'proc\t%s\t%s\t%s\t%s\t%s\n' "$p" "$n" "$c" "$r" "${t%/}";
     done <<< "$_l";
   fi; echo scan-ok; }
 """.strip().splitlines()) + "\n"
 DAEMON = "palladiond"
+COMPILER = "pld-shaderc"  # which a daemon starts and keeps for ten minutes after its last shader
 
 
 def run_tag(run_id: str) -> str:
@@ -297,22 +301,22 @@ def own(line: str, run_id: str | None) -> bool:
     """A `proc` line (procs_under) of a process gate run `run_id` started (any node of it, or
     of an earlier attempt that --resume continues): its environment carries the run id
     (Linux, where it decides alone), or, with no run id to read (macOS), a palladiond whose
-    socket is in the run's runtime directory."""
+    socket is in the run's runtime directory, or the shader compiler that such a daemon keeps."""
     f = (line.split("\t") + [""] * 6)[:6]
     if not run_id:
         return False
     if f[4]:  # the environment says which run it is (Linux): that alone decides
         return f[4] == run_id
     # else only a daemon whose socket is in the run's runtime directory (macOS shows no environment)
-    return f[2] == DAEMON and f[5] != "" and f[5] == run_tag(run_id)
+    return f[2] in (DAEMON, COMPILER) and f[5] != "" and f[5] == run_tag(run_id)
 
 
 def not_own_filter(run_id: str | None) -> str:
     """A shell pipeline stage keeping the `procs_under` lines that are not gate run `run_id`'s
     own (`own`, in awk: strings compared as strings), and every line that is not a process."""
     return (f"awk -F'\\t' -v id={shlex.quote(run_id or '')} -v tag={shlex.quote(run_tag(run_id) if run_id else '')} "
-            f"-v d={DAEMON} " + shlex.quote(
-                '$1 != "proc" || id == "" || ($5 != "" ? "x" $5 != "x" id : ($3 != d || $6 == "" || "x" $6 != "x" tag))'))
+            f"-v d={DAEMON} -v c={COMPILER} " + shlex.quote(
+                '$1 != "proc" || id == "" || ($5 != "" ? "x" $5 != "x" id : (($3 != d && $3 != c) || $6 == "" || "x" $6 != "x" tag))'))
 
 
 def describe_procs(lines: list[str]) -> str:
