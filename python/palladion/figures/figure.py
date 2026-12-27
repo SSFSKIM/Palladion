@@ -63,15 +63,18 @@ ALONG = .55, .45
 #: Of one who walks and looks back over its shoulder, whose feet go on: how much of the hips' way the chest goes for them, and how much they go themselves.
 OVER_ITS_SHOULDER = .50, .22
 #: How far a head is turned on its shoulders before the chest gives way to it, whatever that is doing, and how much of what is more than that it takes.
-WRY = .75, .55
+WRY = 1.02, .55
 #: What of a turn that is more than a head's own the trunk takes: from what angle on, in radians, and by how much of each further one, the chest, and the hips of one
 #: that stands with its feet free to turn on their balls.
 COMES = (.85, .18), (.92, .68)
+#: The same of one who stands, whose neck does it: how much of any look, from what angle on, in radians, and how much of each further one, the chest on its hips, and the hips. Of 20,000 moments of people who stand and look about in CMU's
+#: recordings the head is up to 57 degrees round on the chest; with the head 60 and 90 degrees round from the feet the chest is 13 and 35 round, the hips 6 and 15.
+STANDS_AND_LOOKS = (.08, 1.0, .38), (.07, 1.25, .42)
 #: How the feet go with hips that turn: from what angle on and how much of it, the foot behind, which turns on its ball, and the one that it turns to; and how far the heel comes up.
 PIVOTS, HEEL = ((.10, .85), (.35, .55)), .75
 #: From how far round, in radians, and over how much more, it takes a step instead: the foot that it turns to is lifted and goes round the other one, as far as the hips turn and
 #: `ONE_FOOT` at most. What is left of the turn the foot behind goes round that one, in a second step; of how small a rest it is none. How much of the hips' turn each is turned by at last.
-STEPS, ONE_FOOT, SECOND, ROUND = (.22, .20), .72, (.06, .16), .92
+STEPS, ONE_FOOT, SECOND, ROUND = (.62, .20), .72, (.06, .16), .92
 #: What share of a turn each of the two steps takes, how much sooner than its middle the first one is, and what share the weight takes to go to the other foot for it and back.
 ONE_STEP, FIRST_STEP, ONE_OVER = .42, .21, .58
 #: How high a foot is lifted for that at most, in legs, how far its tip hangs, in radians, how far the hips go over the foot that stays and how far down.
@@ -84,6 +87,8 @@ ON_KNEE = .32, .34
 ARM_SWINGS, LIMB_SWINGS = Spring(.95, .32, limit=.45, inertia=1.5), Spring(.80, .32, limit=.60, inertia=2.0)
 #: How much further a head comes round, as a share of its share, to a thing that it goes on looking at, and in how many seconds: at first a look is the eyes'.
 STAYS_ON, STAYS_IN = .5, 1.4
+#: From how far round, in radians, no head goes on to what it goes on looking at, and within how much less it does so less and less.
+IN_THE_CORNER = 2.1, .9
 #: How far from the eyes, by how far the mouth is from them, a thing is for which no head nods, and from where on one does: over a cup at one's own lips one looks with the eyes alone.
 AT_LIPS = 1.6, 2.8
 #: How much shorter than it hangs an arm is that is held in, and where the hand goes then: forward and out, in arms.
@@ -1821,10 +1826,13 @@ class Figure:
         return {w[1:]: v for (name, w), v in values.items() if name == "gaze" and isinstance(w, tuple) and w[0] == which}
 
     @staticmethod
-    def _stays_on(values, goal, share, which="stays"):
-        """The share of a look that the head has by now: the longer it looks at a thing, the more. `which`: "stayed" is the body's, where that stays behind as the head goes on."""
+    def _stays_on(values, goal, share, which="stays", aside=0.0):
+        """The share of a look that the head has by now: the longer it looks at a thing, the more, but at one far round `aside`, where the eyes stay in their corners. `which`: "stayed" is the body's, where that stays behind as the head goes on."""
         held = values.get(("gaze", (which, goal)), values.get(("gaze", ("stays", goal))))
-        return share if held is None else np.minimum(share * (1.0 + STAYS_ON * np.clip(held, 0.0, 1.0)), max(share, 1.0))
+        if held is None:
+            return share
+        more = np.minimum(share * (1.0 + STAYS_ON * np.clip(held, 0.0, 1.0)), max(share, 1.0))
+        return share + (more - share) * np.clip((IN_THE_CORNER[0] - np.abs(aside)) / IN_THE_CORNER[1], 0.0, 1.0)
 
     def _off_lips(self, goal, S, values):
         """How much a head nods to what it looks at: not to what is at its own lips."""
@@ -1878,12 +1886,14 @@ class Figure:
             held = np.maximum(held, np.clip(on, 0.0, 1.0))
         turns_, rows = "foot" in self.card.body and "hips" in self.card.body, []
         for (g, share), w in (body or goals or {(None, 0.0): 1.0}).items():
-            wish = head[:, 0] if g is None else self._turns_there(0.0, self._stays_on(values, g, share, "stayed"), seen[g][0], seen[g][2], self.reach[0])
+            wish = head[:, 0] if g is None else self._turns_there(0.0, self._stays_on(values, g, share, "stayed", seen[g][0]), seen[g][0], seen[g][2], self.reach[0])
             far, way = np.abs(wish), wish / np.sqrt(wish * wish + .01)
             near, hips = np.minimum(far, TURNS), COMES[1][1] * _past(far, COMES[1][0])
+            hips = hips + stands * (STANDS_AND_LOOKS[1][0] * far + STANDS_AND_LOOKS[1][2] * _past(far, STANDS_AND_LOOKS[1][1]) - hips)
             if g is not None and turns_:
                 hips = hips + self._at_its_heels(g, S, values) * (_up_to(hips, STAYS_PUT) - hips)
-            chest = way * (ALONG[0] * near * near / (near + ALONG[1]) + (1 - .2 * held) * COMES[0][1] * _past(far, COMES[0][0]) + OVER_ITS_SHOULDER[0] * (1 - stands) * hips)
+            chest = ALONG[0] * near * near / (near + ALONG[1]) + (1 - .2 * held) * COMES[0][1] * _past(far, COMES[0][0]) + OVER_ITS_SHOULDER[0] * (1 - stands) * hips
+            chest = way * (chest + stands * ((1 - .2 * held) * (STANDS_AND_LOOKS[0][0] * far + STANDS_AND_LOOKS[0][2] * _past(far, STANDS_AND_LOOKS[0][1])) - chest))
             rows.append((w, chest, way * hips * (stands * (1 - .4 * held) if turns_ else 0.0), way * hips * (1 - .4 * held)))
         if not goes or "chest" not in self.card.body:
             return seen, 0.0, None
@@ -1999,7 +2009,7 @@ class Figure:
                 a, b, _ = self._asks(S, g, values, 1.0)
                 off = a - asks + came
                 a = asks - came + np.arctan2(np.sin(off), np.cos(off))  # the same way round as the trunk went
-                share = self._stays_on(values, g, share)
+                share = self._stays_on(values, g, share, "stays", asks)
                 a = self._turns_there(head[:, 0], share, a, there, self.reach[0])
                 b = self._turns_there(head[:, 1], share, _within(b, *NODS_TO), there * self._off_lips(g, S, values), (self.reach[2], self.reach[1]))
             yaw, pitch = yaw + w * a, pitch + w * b

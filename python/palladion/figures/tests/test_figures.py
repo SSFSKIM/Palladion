@@ -677,7 +677,7 @@ def test_feet_go_with_hips_that_turn(figure):
     looks_ = lambda at: figure.act({0: {"gaze": (0, -3, 1.4)}, .4: {"gaze": {"at": at, "head": 1}}, 3: {"gaze": (0, -3, 1.4)}}, alive=0, seconds=6)  # noqa: E731
     S = looks_((3, -.9, 1.4)).state([2.9])
     assert all(np.allclose(ball(S, side), ball(still, side), atol=.012) for side in (0, 1))
-    assert _yaw(figure, S, feet[1][1])[0] > .02 and high(S, 1)[0] > .0005
+    assert _yaw(figure, S, feet[1][1])[0] > .02 and high(S, 1)[0] > .0002
     t = np.arange(0, 6, 1 / 60)
     for x in (1.0, -1.0):
         S, first = looks_((x, 3, 1.4)).state(t), 0 if x > 0 else 1
@@ -760,6 +760,20 @@ def test_a_head_that_shakes_at_somebody_shakes(figure):
         rest, aside, other, again = _yaw(figure, S, figure.card.body["head"][-1][0])
         assert rest - aside > .3 and other - rest > .3 and abs(again - rest) < .06
         assert np.ptp(_yaw(figure, S, figure.card.body["chest"])) < .03
+
+
+def test_the_neck_does_most_of_a_look_aside_and_hips_the_least(figure):
+    """As recordings of people have it who stand and look about: chest 13 and 35 degrees round, hips 6 and 15 with the head 60 and 90 round; and the feet stay for what is beside one."""
+    c = figure.card
+    turned_ = {}
+    for far in (30, 60, 100):
+        a = np.radians(far)
+        S = figure.act({0: {"gaze": {"at": (3 * np.sin(a), -3 * np.cos(a), 1.5), "head": .7}}}, alive=0).state([3.0])
+        turned_[far] = [np.degrees(_yaw(figure, S, b)[0]) for b in (c.body["head"][-1][0], c.body["chest"], c.body["hips"], c.side(c.body["foot"], "left"), c.side(c.body["foot"], "right"))]
+    assert turned_[30][1] < 6 and turned_[60][1] < 18 and 20 < turned_[100][1] < 42
+    assert turned_[60][2] < 8 and 6 < turned_[100][2] < 20
+    assert turned_[60][0] - turned_[60][1] > 38 and turned_[100][0] > 75
+    assert max(abs(v) for v in turned_[100][3:]) < 8
 
 
 def test_a_look_may_leave_the_body_as_it_stands(figure):
