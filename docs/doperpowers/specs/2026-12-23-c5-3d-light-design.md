@@ -167,7 +167,7 @@ The keys (0.45 and 1.74 a view) come on top unless they are one pass with `L3`'s
 | gearbox | 1.6 (full side) | 6.4 (full side) |
 | everything moves: rays at every pixel | 3.4 | 12.7 |
 
-*Still over a stretch, not over the scene* (2026-12-23). In an explainer most things fade in, move once and rest within one scene, so a rule that calls a thing moving for the whole scene if it ever changes would leave nothing still. The scene's time is therefore cut where things start and stop changing, stretches that would be too short are joined, and a key view belongs to one stretch. At such a cut the light on other things passes from one estimate to another: the rule there is that no step can be seen, not that no byte changes.
+*Still over a stretch, not over the scene* (2026-12-23). In many shots most objects move over one interval and rest for the remainder of the scene, so a rule that calls a thing moving for the whole scene if it ever changes would leave nothing still. The scene's time is therefore cut where things start and stop changing, stretches that would be too short are joined, and a key view belongs to one stretch. At such a cut the light on other things passes from one estimate to another: the rule there is that no step can be seen, not that no byte changes.
 
 The key views' side is a value of the preset, half by default: the error grows from 0.28 to 0.36 (OKLab times 100, 2 being just visible) and the crawl stays. What is stored is one number each for the three sky colours and the fill, as 16-bit floats, so that the colours can change for nothing. On an M2 Pro a key view takes 68 ms at 1080p, so a preview there takes fewer lines. A machine without rays draws the lamps and the fill undarkened, with a note to the author.
 
