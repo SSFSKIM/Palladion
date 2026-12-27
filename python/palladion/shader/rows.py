@@ -10,6 +10,7 @@ import numpy as np
 from palladion import rows as host
 from palladion.core import BentSurface, Node, Surface, Tracker
 from palladion.core.tables import KINDS
+from palladion.mobject import along
 from palladion.mobject.handle import Mobject, is_view
 
 from .effects import _field_names, _Shader
@@ -105,7 +106,10 @@ class ShaderRows(_Shader):
     `line`: which line each row is of, a whole number a row. A row is one point of one line for the whole film: where a drawing
     goes over from one line to another, give both rows of their own and let `there` choose.
 
-    `frame`: the thing in whose space the shader works, else the scene's. The `Lines` that draws the rows goes along with it.
+    `frame`: the thing in whose space the shader works, else the scene's. The `Lines` that draws the rows goes along with it, and
+    it need not be seen. A mesh given to a `Points` has to be: its points are those it is drawn with, so for as long as the lines are
+    drawn it stays in the scene, neither hidden nor at opacity 0, or it is refused, also where it is the `frame` or a part of that.
+
     Only the frame's own drawing knows the values: no script can ask one."""
 
     _draws_nothing = "ShaderRows draws nothing by itself: add P.Lines(rows)"
@@ -137,6 +141,7 @@ class ShaderRows(_Shader):
         super().__init__(file, type_name, None, {k: v for k, v in given.items() if k not in points}, key=key, data_row=True,
                          points=dict(sorted(points.items())), frame=frame)
         self.__dict__["_field_names"] |= points.keys()
+        along.ANY[0] = True  # whoever draws the rows, `P.Lines` or a node of the core
         self.__dict__["rows"] = _table(count, range, {} if kinds is None else kinds, self.node, line)
 
     def __getitem__(self, name):

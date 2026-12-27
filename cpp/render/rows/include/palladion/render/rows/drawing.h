@@ -23,6 +23,7 @@ struct Drawing {
   std::vector<Source> sources;                  // by Points field
   std::vector<scene::RowEye> eyes;              // none, one, or layout.steps
   Layout layout;                               // kept indexed by output; UINT64_MAX for unrequested
+  std::uint32_t place = 0;                     // a missing write here breaks the line, even without a presence column
 };
 
 struct Drawings {

@@ -10,6 +10,7 @@ import palladion as P
 from palladion.figures import vrm
 from palladion.figures.tests.test_figures import small
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 
 from .test_effects import NUMBERS, Wire
 
@@ -318,6 +319,37 @@ def test_lines_say_when_a_made_output_would_be_taken_for_a_stroke_property(file,
     rows = P.ShaderRows(file, "Ink", count=2, range={"place": PLACE, name: span})
     with pytest.raises(ValueError, match=rf"Lines.*{name}.*{option}"):
         P.Lines(rows)
+
+
+def test_lines_take_the_shader_rows_themselves_and_not_the_table_inside(file):
+    ink = P.ShaderRows(file, "Path", count=2, **TIP, amount=1)
+    with pytest.raises(TypeError, match=r"Lines.*P\.ShaderRows.*P\.Lines\(ink\).*ink\.rows"):
+        P.Lines(ink.rows, place="tip")
+
+
+@pytest.mark.parametrize("made", [False, True])
+def test_the_number_of_a_line_is_exact_as_the_engine_holds_it(file, made):
+    def lines(*ids):
+        return P.Lines(P.ShaderRows(file, "Ink", count=len(ids), range={"place": PLACE}, line=ids) if made else
+                       P.Rows(place=np.zeros((len(ids), 3)), line=ids))
+
+    with pytest.raises(ValueError, match="Lines.*'line'.*16777217.*row 2.*return_inverse"):
+        lines(16777216, 16777216, 16777217, 16777217)
+    for ids in ((16777215, 16777216), (16777216, 16777218)):  # one past 2 ** 24 that a float has is a number like any other
+        assert lines(*ids).node.by["line"] == "line"
+    if not made:
+        with pytest.raises(ValueError, match="Lines.*'line'"):
+            lines(2**53, 2**53 + 1)
+
+
+def test_a_part_of_lines_through_another_column_of_the_same_shader_is_of_another_curve(file):
+    ink = P.ShaderRows(file, "Ink", count=2, range={"place": PLACE, "tip": PLACE}, kinds={"tip": "place"})
+    a, b = P.Lines(ink, color=P.RED), P.Lines(ink, place="tip")
+    with pytest.raises(DiagnosticError, match="another curve"):
+        a.animate.pointwise_become_partial(b, 0, .5)
+    a.animate.pointwise_become_partial(P.Lines(ink, stroke_width=9), 0, .5)  # the same points, however they look
+    a.pointwise_become_partial(b, 0, .5)
+    assert a.node.by["place"] == "tip" and a.rows is ink and a.get_color() == P.RED
 
 
 def test_the_maker_is_not_drawable(file):

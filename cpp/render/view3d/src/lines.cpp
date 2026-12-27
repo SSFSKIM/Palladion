@@ -274,7 +274,8 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
   }
   const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));  // prepare.cpp's
   const auto work = [&](const std::shared_ptr<const eval::RowWork>& w) {
-    if (!w || w->ask->plan.wanted.empty()) return UINT32_MAX;
+    // Placing makes matrices and picks the child even of rows that nothing is wanted of.
+    if (!w || (!w->ask->placing && w->ask->plan.wanted.empty())) return UINT32_MAX;
     const auto it = std::ranges::find(out->works, w->hash, [](const auto& x) { return x->hash; });
     if (it == out->works.end()) out->works.push_back(w);
     return U(std::ranges::find(out->works, w->hash, [](const auto& x) { return x->hash; }) - out->works.begin());

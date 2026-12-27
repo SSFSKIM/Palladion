@@ -18,6 +18,9 @@ from __future__ import annotations
 import operator
 import sys
 
+import numpy as np
+
+from palladion import expr as X
 from palladion.core import Tracker
 
 from .handle import Mobject, is_view
@@ -196,4 +199,43 @@ class ComplexValue:
         return f"ComplexValue({self.real!r}, {self.imag!r})"
 
 
-__all__ = ["ValueTracker", "ComplexValueTracker", "ComplexValue"]
+def at_opening(value):
+    """`value` as it is when the frame's shutter opens: one number in a frame, whatever the shutter.
+
+    A shader's numbers follow each instant at which it is shaded, so what has to be one choice
+    through a frame is said here, and what goes on from it stays live:
+
+        moment = P.at_opening(X.floor(X.time() / every))
+        P.ShaderMaterial(..., since=X.time() - moment * every)
+
+    A material already takes the time of each surface that wears it, including for its holds.
+    Give a number, an expression, or a point or tuple of them. Hold the time-dependent part
+    outside a formula's parameters or a loop's variables, or hold the completed sum."""
+    if isinstance(value, np.ndarray):
+        out = np.empty(value.shape, dtype=object)
+        for i, v in np.ndenumerate(value):
+            out[i] = at_opening(v)
+        return out.view(type(value)) if value.ndim else out.item()
+    if isinstance(value, (tuple, list)):
+        return type(value)(at_opening(v) for v in value)
+    if isinstance(value, (int, float, np.number, np.bool_)):
+        return value
+    if not isinstance(value, X.Expr):  # a tracker or a colour handed back as it is would go on changing
+        raise TypeError(f"at_opening: a number, an expression, or a point or tuple of them, not {type(value).__name__}"
+                        + (": write `at_opening(x.value)`" if isinstance(value, ValueTracker) else ""))
+    if value.has_param:
+        raise ValueError("at_opening: a value of a formula's parameter is not one number in a frame; hold the part "
+                         "that goes by the time, as in `u * P.at_opening(t)`")
+    if value.has_loop:
+        raise ValueError("at_opening: a loop variable is not one number in a frame; hold the completed result instead")
+    if not value.has_time:
+        return value
+    truth = value.type == X.Type.Bool
+    held = Tracker(label="at_opening")
+    held.at_opening = True
+    held.value = (X.where(value, 1.0, 0.0) if truth else value, 0.0)
+    out = held.read("value", 0)
+    return out > 0.5 if truth else out
+
+
+__all__ = ["ValueTracker", "ComplexValueTracker", "ComplexValue", "at_opening"]

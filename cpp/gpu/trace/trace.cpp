@@ -2,9 +2,12 @@
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
+#include "sharing.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -245,9 +248,20 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t madeUnderLock[16] = {};  // allocations asked for by a thread holding a lock of the layer's, by MemKind
     std::vector<TraceDevice::IndexedDraw> indexedDraws;  // every indexed draw recorded, in the order recorded
     std::map<std::string, uint64_t> commands;            // draws and dispatches recorded, by pipeline
-    std::vector<TraceDevice::QueueHead> queueHeads;
+    std::vector<TraceDevice::QueueHead> queueHeads, begins;
     uint64_t freedUnderLock = 0;      // frees made by a thread holding a lock of the layer's
     std::shared_ptr<TraceDevice::AtClose> atClose;  // raiseAtClose
+    TraceDevice::Sharing sharing;
+    void judgePlaced(const detail::Placed& r) override {
+        const SharingVerdict v = judgeSharing(r, [this](const TextureDesc& d) { return std::max(footprint(d).bytes, textureBytes(d)); });
+        if (!v.fault.empty() && r.mutation == Mutation::None) {
+            std::fprintf(stderr, "[palladion] recording %llu: %s\n", static_cast<unsigned long long>(r.recording), v.fault.c_str());
+            std::abort();
+        }
+        std::lock_guard<std::mutex> l(m);
+        ++sharing.recordings, sharing.pairs += v.pairs;
+        if (!v.fault.empty()) ++sharing.faults, sharing.last = v.fault;
+    }
     uint64_t violations = 0;
     std::string lastViolation;
     bool named(uint64_t object, const char* what);  // under m: counts a violation if an active list names `object`
@@ -561,6 +575,8 @@ struct TraceList final : detail::NativeList {
         for (const detail::Command& c : po.lowered)
             if (c.kind == detail::Command::Barrier && c.barrier.queue)
                 b_->queueHeads.push_back({recording_, po.pass, {po.dead.begin(), po.dead.end()}});
+        for (const detail::Command& c : po.lowered)
+            if (c.kind == detail::Command::Barrier && c.barrier.begins) b_->begins.push_back({recording_, po.pass, po.begins});
     }
     void dispatch(Pipeline& p, const void* push, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override {
         given(p);
@@ -905,6 +921,10 @@ std::vector<TraceDevice::QueueHead> TraceDevice::queueHeads() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->queueHeads;
 }
+std::vector<TraceDevice::QueueHead> TraceDevice::begins() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->begins;
+}
 
 std::optional<ResidentUsage> TraceDevice::usageOf(const ResidentRange& range) const {
     std::lock_guard<std::mutex> l(backend_->m);
@@ -938,6 +958,11 @@ uint64_t TraceDevice::nativeListsAlive() const {
 uint64_t TraceDevice::placedTextures() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->placed.size();
+}
+
+TraceDevice::Sharing TraceDevice::sharing() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->sharing;
 }
 
 uint64_t TraceDevice::lifetimeViolations() const {

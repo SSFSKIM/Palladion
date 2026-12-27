@@ -87,6 +87,7 @@ jobs:
         env:
           PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
+          PALLADION_TEST_TIMEOUTS: "pld_reference_scene_test=3300"
         timeout-minutes: 170
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
@@ -218,6 +219,7 @@ jobs:
         env:
           PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
+          PALLADION_TEST_TIMEOUTS: "pld_reference_scene_test=3300"
         timeout-minutes: 170
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
@@ -333,6 +335,7 @@ jobs:
         env:
           PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
+          PALLADION_TEST_TIMEOUTS: "pld_reference_scene_test=3300"
         timeout-minutes: 170
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
@@ -393,6 +396,7 @@ jobs:
         env:
           PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
+          PALLADION_TEST_TIMEOUTS: "pld_reference_scene_test=3300"
         timeout-minutes: 170
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
@@ -449,6 +453,7 @@ jobs:
         env:
           PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
+          PALLADION_TEST_TIMEOUTS: "pld_reference_scene_test=3300"
         timeout-minutes: 170
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true

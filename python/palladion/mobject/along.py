@@ -1,22 +1,26 @@
 """Lines that a shader draws in the space of another thing go along with it (`P.ShaderRows(frame=actor)`, `P.Lines(ink)`).
 
 What the shader gives lies in the thing's own coordinates. The lines are an object of their own all the same: they come and go
-by themselves, and stand in the scene whether or not the thing is seen. So they are no part of it. When the timeline is compiled
-(`place`), as for what a hand holds (`figures.holding`), they are laid into groups that stand as the thing and all that it lies in
-do, one for each, which read place, turn, lean and size as those are at every moment. Nothing is taken apart into a place, a turn
-and a size again, so a turned thing in a stretched one leans as it does. The lines' own place, turn and size are inside of that.
+by themselves, and stand in the scene whether or not the thing is seen; a mesh whose points the shader reads has to be drawn all the
+same. So they are no part of it. When the timeline is compiled (`place`), as for what a hand holds (`figures.holding`), they are laid
+into groups that stand as the thing and all that it lies in do, one for each, which read place, turn, lean and size as those are at
+every moment. Nothing is taken apart into a place, a turn and a size again, so a turned thing in a stretched one leans as it does. The
+lines' own place, turn and size are inside of that. Lines may go along with lines, which are laid before them, in whatever order the
+scene has the two.
 
 An edit of a group that holds both moves the thing, and the lines by it (`left_out`). A copy of both is of its own (`makers`, `copied`):
 its lines are made by a shader with controls of its own, from the copies of what they were made from."""
 
 from __future__ import annotations
 
+from graphlib import CycleError, TopologicalSorter
+
 from palladion.core import PLACING, Group, Node, Shader
 from palladion.core.scene import SceneInvalid
 from palladion.core.tables import Copies, Lines
 from palladion.ir import schema_fb as fb
 
-ANY = [False]  # whether this process has made any such lines: one that has none pays nothing
+ANY = [False]  # whether this process has made any `ShaderRows`: one that has none pays nothing
 _FOR = "_stands_for"  # of a node of the script's shadows: the node of the object that it is one of
 
 
@@ -36,12 +40,25 @@ def _up(node) -> list[Node]:
     return out
 
 
+def _carriers(frame: Node) -> list[Node]:
+    """What takes lines along that go along with `frame`: that and all it lies in, and of lines among those what they go along with."""
+    out, todo = {}, [frame]
+    while todo:
+        for n in _up(todo.pop()):
+            if id(n) in out:
+                break
+            out[id(n)] = n
+            if (m := maker_of(n)) is not None:
+                todo.append(m.frame)
+    return list(out.values())
+
+
 def left_out(family: list) -> frozenset:
     """The ids of the lines that go along with others of `family`, the handles that an edit or a read of an object reaches: it is
     made without them, for they come with those, and where they are only the frame knows."""
     lines = [(h, m) for h in family if (m := maker_of(h.node)) is not None]
     ids = {id(vars(h.node).get(_FOR, h.node)) for h in family if h.node is not None} if lines else set()
-    return frozenset(id(h) for h, m in lines if any(id(n) in ids for n in _up(m.frame) if n is not h.node))
+    return frozenset(id(h) for h, m in lines if any(id(n) in ids for n in _carriers(m.frame) if n is not h.node))
 
 
 # -- in the film -------------------------------------------------------------------------------------------------------------------
@@ -76,17 +93,36 @@ def place(compiler) -> None:
         stack.extend(n.children)
         if (m := maker_of(n)) is not None and _up(m.frame)[-1] is root:  # else the wire says that it is not in the scene
             found.append((n, m.frame))
-    for lines, frame in found:
+    for lines, frame in _in_order(found):
         _lay(compiler.core, lines, frame)
+
+
+def _refuse(lines: Lines, frame: Node, why: str):
+    raise SceneInvalid(f"{_named(lines)} goes along with {_named(frame)}, {why}", lines.site)
+
+
+def _in_order(found: list) -> list:
+    """Each of `found`, lines and what they go along with, after the lines that take it somewhere: those among what it goes along
+    with and what it lies in. The others stay in the order they have."""
+    at, after = {id(lines): k for k, (lines, _) in enumerate(found)}, {}
+    for k, (lines, frame) in enumerate(found):
+        over = _up(frame)
+        if any(n is lines for n in over):
+            _refuse(lines, frame, "which lies in it: add the two to the scene side by side")
+        after[k] = dict.fromkeys(at[id(n)] for n in (*over, *_up(lines.parent)) if id(n) in at)
+    try:
+        return [found[k] for k in TopologicalSorter(after).static_order()]
+    except CycleError as e:
+        ring = [found[k] for k in e.args[1][:0:-1]]  # each goes by the next one
+        _refuse(*ring[0], "and they go in a circle, each by where the next one is: " + ", ".join(_named(lines) for lines, _ in ring) +
+                ". Add them to the scene side by side, and make the rows of one with another frame=")
 
 
 def _lay(core, lines: Lines, frame: Node) -> None:
     def refuse(why: str):
-        raise SceneInvalid(f"{_named(lines)} goes along with {_named(frame)}, {why}", lines.site)
+        _refuse(lines, frame, why)
 
     over, around = _up(frame), _up(lines.parent)
-    if any(n is lines for n in over):
-        refuse("which lies in it: add the two to the scene side by side")
     held = {id(n) for n in around}
     way = [n for n in over if id(n) not in held][::-1]  # what holds the thing and not the lines, outermost first
     both = next(id(n) for n in over if id(n) in held)

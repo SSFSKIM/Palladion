@@ -242,6 +242,7 @@ TEST_F(Edges, ASmallSolidOfManyTrianglesKeepsItsLight) {
   if (IsSkipped()) return;
   for (const float contrast : {16.f, 2.f}) {
     const auto now = lights(contrast);
+    if (IsSkipped()) return;
     for (U row = 0; row < radii.size(); ++row) {
       std::printf("[edges] %-9s balls of %.1f pixels: %.3f of the light that the samples have\n", edge_group(contrast).c_str(), 2 * radii[row], now[row] / samples[row]);
       EXPECT_NEAR(now[row] / samples[row], 1, .1) << radii[row] << " pixels, " << edge_group(contrast);

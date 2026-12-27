@@ -47,6 +47,9 @@ struct alignas(8) RowsColumn {
   std::uint32_t stride = 0;   // bytes from one row to the next, a multiple of 4 that holds the output's numbers
   float least[4] = {};        // by number of it, what a value is held between as it is written, whole ones too
   float greatest[4] = {};
+  /// What each number of a row that isn't put holds, or that is put as not there. Of a type without `there` the build has tried
+  /// some calls and not all, so whoever draws from such a column gives it no number here and knows the gap by that.
+  float absent = 0;
 };
 static_assert(sizeof(RowsColumn) == 48);
 
@@ -79,7 +82,7 @@ std::vector<graph::Count> rows_counts(const Shader& shader, std::uint32_t rows);
 std::uint64_t rows_table_bytes(const Shader& shader);
 
 /// Records the calls [begin, end) of a run into a compute pass that is open; `end` 0: all of them. `pipeline` is that of the
-/// shader's module (rows_pipeline). A row that no call puts holds zeros in every column, so a pass writes each row of its
+/// shader's module (rows_pipeline). A row that no call puts holds each column's `absent`, so a pass writes each row of its
 /// calls whole. Nothing where `table` is empty, as in a recording that has stopped. Throws std::logic_error where supported()
 /// says no.
 void record(gpu::PassEncoder& encoder, gpu::Pipeline* pipeline, const Package& package, const RowsRun& run, const graph::TableRow& table,

@@ -55,7 +55,7 @@ struct Graph {
 };
 
 constexpr uint32_t kVkWrites = vk::ShaderStorageWrite | vk::ColorAttachmentWrite | vk::DepthStencilWrite | vk::TransferWrite |
-                               vk::StructureWrite;
+                               vk::StructureWrite | vk::TransitionWrite;
 
 // sync, "synchronization-pipeline-stages-order": the graphics primitive pipeline's stages "with the logical ordering of
 // the stages matching the order specified here" (those the layer records). DRAW_INDIRECT precedes them in the list,
@@ -90,7 +90,7 @@ uint32_t andLater(Api api, uint32_t mask) {
 // "all write accesses"; sync, VkAccessFlagBits2). The masks are widened so when read.
 constexpr uint32_t kAllStages = vk::DrawIndirect | vk::VertexShader | vk::FragmentShader | vk::EarlyFragmentTests |
                                 vk::LateFragmentTests | vk::ColorAttachmentOutput | vk::ComputeShader | vk::Copy |
-                                vk::Clear | vk::IndexInput | vk::StructureBuild | vk::AllCommands;
+                                vk::Clear | vk::IndexInput | vk::StructureBuild | vk::Transition | vk::AllCommands;
 uint32_t stagesOf(Api api, uint32_t mask) { return api == Api::Vulkan && (mask & vk::AllCommands) ? kAllStages : mask; }
 uint32_t accessOf(Api api, uint32_t mask) {
     if (api != Api::Vulkan) return mask;

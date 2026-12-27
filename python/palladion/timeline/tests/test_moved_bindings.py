@@ -680,6 +680,32 @@ def test_a_placement_that_the_film_plays_first_is_first_wherever_the_script_writ
         assert center(ev, "d", frame) == pytest.approx((1, 1, 0), abs=1e-6), frame
 
 
+def test_an_authors_animation_may_keep_its_own_subjects(pld_ir):
+    from palladion.timeline.animation import Animation
+
+    class Cut(Animation):
+        introducer, remover = False, True
+
+        def __init__(self, *mobjects):
+            super().__init__(P.Group(*mobjects), run_time=0)
+            self.subjects = mobjects
+
+        def introduces(self):
+            return ()
+
+        def removes(self):
+            return self.subjects
+
+    v = P.ValueTracker(-2.)
+    d, other = P.Dot((v.value, 0, 0), key="d"), P.Square()
+    s = P.Scene(fps=10)
+    s.add(d, v, other)
+    s.play(d.animate.move_to(P.RIGHT))
+    s.play(Cut(other), d.animate.shift(P.UP))
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "d", len(ev.frames) - 1) == pytest.approx((1, 1, 0), abs=1e-6)
+
+
 LATER = {
     "shift": lambda b, whole, now: whole.animate(**now).shift((.5, .25, 0)),
     "move_to": lambda b, whole, now: whole.animate(**now).move_to((-1, .5, 0)),

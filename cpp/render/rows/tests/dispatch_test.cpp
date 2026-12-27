@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <bit>
+#include <cmath>
 #include <cstring>
 
 #include "../src/arguments.h"
@@ -102,6 +103,9 @@ TEST(MadeRows, StepInEachRequestedColumnAndPoseInFieldOrder) {
   EXPECT_EQ(second.normal_to_row[5], 8);
   ASSERT_EQ(run.columns.size(), 3u);
   EXPECT_EQ(run.columns[0].base, 0x8000u + 96);
+  // A write missed by the build trial must break the strip, not pull it to the origin.
+  EXPECT_TRUE(std::isnan(run.columns[0].absent));
+  EXPECT_EQ(run.columns[2].absent, 0.f);
   EXPECT_EQ(run.columns[0].stride, 12u);
   EXPECT_EQ(run.columns[0].least[2], -3);
   EXPECT_EQ(run.columns[0].greatest[1], 8);

@@ -116,7 +116,8 @@ bool flatsNear(int2 p) {
 }
 // All of them over the pixel's samples. Where their records are not in order they are folded by their depth at the pixel's middle; of equal
 // depth the one whose record comes first is in front. The nearest eight are kept in order and folded; where light still comes through,
-// the next eight behind them, and so on. Where two of them cross between the samples, each sample has that by itself, by its own depths.
+// the next eight behind them, and so on. Where two of them cross between the samples, or another may be before the one that closes the pixel
+// at its middle, each sample has that by itself, by its own depths.
 // Whether any shows; `left` is what they let through at each sample.
 bool flatsOver(int2 p, inout uint4 words[4], out float4 left) {
     left = 1.0;
@@ -133,15 +134,19 @@ bool flatsOver(int2 p, inout uint4 words[4], out float4 left) {
     uint coming = 0u, last = 0u;  // how many of these are still to come
     float lastDepth = 2.0;
     Flat before;
-    bool first = true, behind = true;  // there may be others behind these
+    bool first = true, behind = true;  // there may be others behind these,
+    float slope = 0.0, ninth = -1.0;   // the first of them there, and the most that the depth of any of them gains by a pixel
+    bool again = false;                // from the nearest on, at sample `at`
     [loop] for (;;) {  // what one of them shows is long to say, and said in one place
         Flat f;
         if (ordered) {
             if (fold.open == 0u || !bits.more()) break;
             f = flatAt(bits.next(), p, ground);
         } else {
+            if (again) samples = 1u << at, coming = 0u, last = 0u, lastDepth = 2.0, first = true, behind = true, again = false;
             if (coming == 0u && behind && (fold.open & samples) != 0u) {
                 uint count = 0u;
+                slope = 0.0, ninth = -1.0;
                 [ForceUnroll] for (uint i = 0; i < kFlatMost; ++i) depth[i] = -1.0, which[i] = 0xFFFFFFFFu;
                 FlatBits all = FlatBits(draws, p);
                 while (all.more()) {
@@ -150,34 +155,38 @@ bool flatsOver(int2 p, inout uint4 words[4], out float4 left) {
                     float z = one.depth(at);
                     if ((one.samples & samples) == 0u || !(z < lastDepth || (z == lastDepth && k > last))) continue;
                     ++count;
+                    slope = max(slope, max(abs(one.z.y), abs(one.z.z)));
                     [ForceUnroll] for (uint i = 0; i < kFlatMost; ++i)
                         if (z > depth[i] || (z == depth[i] && k < which[i])) {
                             const float d = depth[i];
                             const uint w = which[i];
                             depth[i] = z, which[i] = k, z = d, k = w;
                         }
+                    ninth = max(ninth, z);
                 }
                 coming = min(count, kFlatMost), behind = count > kFlatMost;
             }
-            bool again = false;
             if (coming == 0u || (fold.open & samples) == 0u) {
                 if (at >= 3u) break;
                 again = true, ++at;
-            } else {
-                f = flatAt(which[0], p, ground);
-                if (at == 4u && !first) {
-                    [ForceUnroll] for (uint s = 0; s < 4; ++s) again = again || f.depth(s) > before.depth(s);
-                    if (again) fold = FlatFold(), at = 0u;
-                }
-            }
-            if (again) {
-                samples = 1u << at, coming = 0u, last = 0u, lastDepth = 2.0, first = true, behind = true;
                 continue;
+            }
+            f = flatAt(which[0], p, ground);
+            if (at == 4u && !first) {
+                [ForceUnroll] for (uint s = 0; s < 4; ++s) again = again || f.depth(s) > before.depth(s) || (f.depth(s) == before.depth(s) && which[0] < last);
+                if (again) {
+                    fold = FlatFold(), at = 0u;
+                    continue;
+                }
             }
             before = f, first = false, lastDepth = depth[0], last = which[0], --coming;
             [ForceUnroll] for (uint i = 1; i < kFlatMost; ++i) depth[i - 1u] = depth[i], which[i - 1u] = which[i];
         }
         fold.under(f, samples);
+        // What closes the pixel at its middle must be before the others at the samples too. Each plane gains or loses at most half the
+        // greatest slope there (the offsets of a sample add up to half a pixel).
+        if (!ordered && at == 4u && fold.open == 0u && (coming != 0u || behind) && slope != 0.0 && lastDepth <= (coming != 0u ? depth[0] : ninth) + slope)
+            fold = FlatFold(), at = 0u, again = true;
     }
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         if ((fold.changed >> s & 1u) == 0u) continue;

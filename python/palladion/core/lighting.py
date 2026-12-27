@@ -114,6 +114,9 @@ def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
     return None
 
 
+LAMPS = frozenset((fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball))  # what light comes from, and not from all round
+
+
 def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, frames=None, named: str | None = None,
                   film: str | None = None, clean: bool = False) -> list[N.Node]:
     """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root; none where
@@ -125,18 +128,17 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     from palladion.core import default_light
 
     stated = {n.light_kind for n, _ in order if isinstance(n, N.Light)}
-    lamps = {fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}
     if named is not None or not stated:
         name = named or film or ("clean" if clean else default_light.DEFAULT)
         what = default_light.FIGURE if not (named or film or clean) and any(n.KIND == fb.NodeKind.Rig for n, _ in order) else default_light.SETS[name]
-        out = default_light.lamps(order, what, frames, around=not stated - lamps)
+        out = default_light.lamps(order, what, frames, around=not stated - LAMPS)
         if fill is None:
             return out
         for n in out:
             if n.light_kind == fb.LightKind.Fill:
                 n.illuminance = n.illuminance * fill
         return out if fill != 0 else [n for n in out if n.light_kind != fb.LightKind.Fill]
-    if not (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0) or stated - lamps or (lit := first_lit(order)) is None:
+    if not (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0) or stated - LAMPS or (lit := first_lit(order)) is None:
         return []
     automatic = N.Light(kind="fill", key=KEY + "fill")
     if fill is not None:

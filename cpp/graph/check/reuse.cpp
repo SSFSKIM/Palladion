@@ -136,6 +136,7 @@ bool Flight::instantiate() {
   ctx_.contexts = subject_.contexts;
   ctx_.render_epoch = bench_.render_epoch;
   ctx_.reuse_scratch = bench_.reuse_scratch;
+  ctx_.placed_by_lifetime = bench_.placed_by_lifetime;
   ctx_.lifetime_fill = bench_.lifetime_fill;
   made_ = graph::instantiate(ctx_);
   if (!made_.instance) return fail("not instantiated: " + made_.error);

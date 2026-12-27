@@ -768,22 +768,33 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                                                           : n.embedding() == schema::Embedding::PlanarInWorld;
     if (shows_in_3d(kind(i)) || (card[i] && draws(i))) solid.emplace(space[i], i);
   }
-  // Per node: a node with 3D content at or below it, or -1; one below it that is a surface or a card of its own, or -1;
-  // its clip and its mask; whether it shows as one with its draws blending among themselves alone, whatever blend mode it
-  // has itself, and whether it lies inside one that does.
-  std::vector<std::int64_t> solid_in(count, -1), apart_in(count, -1), clip(count, -1), mask(count, -1);
+  // Per node: a node with 3D content at or below it, or -1; one at or below it that draws; of one on a card, one below it
+  // that is drawn and not on that card: a surface, a card of its own or what goes to the screen, but nothing that only
+  // pictures show; its clip and its mask; whether it shows as one with its draws blending among themselves alone, whatever
+  // blend mode it has itself, and whether it lies inside one that does.
+  std::vector<std::int64_t> solid_in(count, -1), drawn_in(count, -1), apart_in(count, -1), clip(count, -1), mask(count, -1);
   std::vector<char> alone(count, 0), inside(count, 0), layered(count, 0);
   const std::vector<char> skewed = skewed_nodes(*comp);
   for (std::uint32_t i = count; i-- > 0;) {
     const std::int32_t up = parent(i);
     if (shows_in_3d(kind(i)) || (card[i] && draws(i))) solid_in[i] = i;
-    if (up < 0 || solid_in[i] < 0) continue;
-    solid_in[std::size_t(up)] = solid_in[i];
-    if (shows_in_3d(kind(i)) || nodes->Get(i)->embedding() == schema::Embedding::PlanarInWorld) apart_in[std::size_t(up)] = i;
+    if (shows_in_3d(kind(i)) || draws(i)) drawn_in[i] = i;
+    if (up < 0) continue;
+    if (solid_in[i] >= 0) solid_in[std::size_t(up)] = solid_in[i];
+    if (drawn_in[i] < 0 || nodes->Get(i)->part() == schema::Part::Source) continue;
+    drawn_in[std::size_t(up)] = drawn_in[i];
+    const schema::Embedding own = nodes->Get(i)->embedding();
+    if (shows_in_3d(kind(i)) || own == schema::Embedding::PlanarInWorld) apart_in[std::size_t(up)] = i;
+    else if (own != schema::Embedding::Inherit) apart_in[std::size_t(up)] = drawn_in[i];
     else if (apart_in[i] >= 0) apart_in[std::size_t(up)] = apart_in[i];
   }
   // What no 2D picture of a node and what is below it can hold, or -1: on a card what is not drawn on that card.
   const auto unheld = [&](std::uint32_t i) { return card[i] ? apart_in[i] : solid_in[i]; };
+  const auto holds_it = [&](std::uint32_t i) {
+    const std::uint32_t n = std::uint32_t(unheld(i));
+    return shows_in_3d(kind(n)) || card[n] ? "holds 3D content, " + name(n) + ", which no 2D picture can hold"
+                                           : "holds " + name(n) + ", which is drawn on the screen and not on its card, whose picture can't hold it";
+  };
   for (std::uint32_t i = 0; i < count; ++i)
     if (const auto* props = nodes->Get(i)->properties())
       for (const schema::Property* p : *props)
@@ -809,8 +820,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         refuse(ir::code("GROUP_INVALID"), i, name(i) + ", a source for pictures, lies under " + name(std::uint32_t(up)) +
                                                  "; it is a root, or a child of a Group, FlexContainer or GridContainer");
       else if (unheld(i) >= 0)
-        refuse(ir::code("GROUP_UNSUPPORTED"), i, name(i) + ", a source for pictures, holds 3D content, " +
-                                                     name(std::uint32_t(unheld(i))) + ", which no 2D picture can hold");
+        refuse(ir::code("GROUP_UNSUPPORTED"), i, name(i) + ", a source for pictures, " + holds_it(i));
       continue;
     }
     const bool clips = n.part() == schema::Part::Clip;
@@ -857,8 +867,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!shows_in_2d(kind(i)))
       refuse(ir::code("GROUP_INVALID"), i, what + "and draws nothing in 2D");
     else if (unheld(i) >= 0)
-      refuse(ir::code("GROUP_UNSUPPORTED"), i,
-             what + "and holds 3D content, " + name(std::uint32_t(unheld(i))) + ", which no 2D picture can hold");
+      refuse(ir::code("GROUP_UNSUPPORTED"), i, what + "and " + holds_it(i));
   }
   const std::vector<Ordered> ordered = ordered_nodes(*comp);
   // One that may stand beside another is inside no more than that one's place is, and what lies in it by itself or it.
@@ -1015,8 +1024,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       } else {
         look_into(source);
         if (unheld(source) >= 0)
-          refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " is the picture of " + name(source) + ", which holds 3D content, " +
-                                                       name(std::uint32_t(unheld(source))) + "; no 2D picture can hold it");
+          refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " is the picture of " + name(source) + ", which " + holds_it(source));
         else if (lattice[source] >= 0)
           refuse(ir::code("PAINT_UNSUPPORTED"), i,
                  name(i) + " is the picture of " + name(source) + ", which holds LatticeLines, " +
@@ -1172,8 +1180,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     else if (n.embedding() == schema::Embedding::PlanarInWorld)
       refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "and is a card in the world, which lies on nothing that it could blend with; what is on it may");
     else if (unheld(i) >= 0)
-      refuse(ir::code("BLEND_UNSUPPORTED"), i,
-             what + "and holds 3D content, " + name(std::uint32_t(unheld(i))) + ", which no 2D picture can hold");
+      refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "and " + holds_it(i));
     else if (!card[i] && solid.contains(space[i]) && n.blend() != schema::BlendMode::Plus && !inside[i])
       refuse(ir::code("BLEND_UNSUPPORTED"), i,
              what + "in a scene with 3D content, " + name(solid.at(space[i])) +

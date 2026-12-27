@@ -1,7 +1,7 @@
 // What a call that gives rows takes of a GPU, against what the builder counted for it: the numbers behind rows_cost() in
 // ../src/rows.cpp. A call is one thread, so a dispatch lasts as long as its longest, and then by what all of them do. By hand, in no gate:
 //   rows-cost write <file>   compiles the types below, where the compiler is
-//   rows-cost time <file>    times them, on a quiet GPU under tools/measure (--hold-clocks on NVIDIA)
+//   rows-cost time <file> [calls]   times them, each at up to so many calls, on a quiet GPU under tools/measure (--hold-clocks on NVIDIA)
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -79,7 +79,7 @@ struct Push {
   std::uint32_t first, calls, runs, seed;
 };
 
-int time(const char* path) {
+int time(const char* path, std::uint32_t most) {
   std::ifstream in(path, std::ios::binary);
   const std::string bytes((std::istreambuf_iterator<char>(in)), {});
   std::string why;
@@ -106,7 +106,7 @@ int time(const char* path) {
     if (!pipe) return std::printf("no pipeline of %s\n", c.name), 1;
     const double operations = double(reply->compiled->operations), reads = double(reply->compiled->texture_reads);
     for (const std::uint32_t calls : {1u, 32u, 1024u, 32768u, 1048576u}) {
-      if (operations * calls > 6e11) continue;
+      if (calls > most || operations * calls > 6e11) continue;
       Graph g;
       const std::uint32_t out = g.bytes(12ull * calls), values = g.bytes(64, gpu::Memory::Stream), mesh = g.bytes(24ull * kPoints, gpu::Memory::Stream), told = g.bytes(1024, gpu::Memory::Stream);
       g.g.slots[told].recorded = true;
@@ -165,6 +165,6 @@ int time(const char* path) {
 int main(int argc, char** argv) {
   using namespace palladion::graph::check;
   if (argc == 3 && std::string(argv[1]) == "write") return write(argv[2]);
-  if (argc == 3 && std::string(argv[1]) == "time") return time(argv[2]);
-  return std::printf("rows-cost write|time <file>\n"), 2;
+  if (argc >= 3 && std::string(argv[1]) == "time") return time(argv[2], argc > 3 ? std::uint32_t(std::stoul(argv[3])) : 1u << 20);
+  return std::printf("rows-cost write|time <file> [calls]\n"), 2;
 }

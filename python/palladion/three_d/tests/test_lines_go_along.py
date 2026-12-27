@@ -6,6 +6,7 @@ the place of the made ones (`_constant`), put there once the lines are laid with
 import json
 import os
 import subprocess
+from itertools import permutations
 from pathlib import Path
 
 import numpy as np
@@ -68,8 +69,11 @@ def _constant(place, frames: list):
     """As `place`, and what the shaders made is constant then. The lines and the `frames` they go along with have labels to be found by."""
     def placed(compiler) -> None:
         place(compiler)
-        for n in [n for n in _below(compiler.core.root) if isinstance(n, Lines) and n.table.makers()]:
-            frame, n.label = n.table.makers()[0].frame, f"lines {len(frames)}"
+        lines = [n for n in _below(compiler.core.root) if isinstance(n, Lines) and n.table.makers()]
+        for k, n in enumerate(lines):
+            n.label = f"lines {k}"
+        for n in lines:
+            frame = n.table.makers()[0].frame
             frame.label = frame.label or f"thing {len(frames)}"
             frames.append(frame.label)
             n.table = Table(2)
@@ -177,6 +181,65 @@ def test_a_group_of_both_is_as_large_as_the_thing_and_stands_beside_others(ink, 
         s.to_wire()
 
 
+@pytest.mark.parametrize("order", list(permutations(range(3))), ids=str)
+def test_lines_that_go_along_with_lines_do_so_in_any_order(ink, tmp_path, order):
+    s, a = P.Scene(fps=10), cloth()
+    a.rotate(.4, axis=AXIS)
+    first = ink(a).shift(P.UP)
+    second = ink(a, first)
+    things = a, first, second
+    s.add(*(things[k] for k in order))
+    s.play(a.animate.shift(P.RIGHT))
+    s.play(first.animate.shift(P.UP))
+    film = Film(s, tmp_path)
+    one, two = (0, 1) if order.index(1) < order.index(2) else (1, 0)  # which of the film's lines each of them is
+    np.testing.assert_allclose(film.lines[two][0], film.lines[one][0], atol=1e-9)
+    own = np.eye(4)
+    own[1, 3] = 1
+    np.testing.assert_allclose(film.lines[one][0][:11], film.things[one][0][:11] @ own, atol=1e-9)
+    assert not np.allclose(film.lines[one][0][10], film.lines[one][0][-1])
+
+
+@pytest.mark.parametrize("held", ["all", "without the first"])
+def test_a_group_with_lines_of_lines_is_moved_once_and_copied(ink, tmp_path, held):
+    s, a = P.Scene(fps=10), cloth()
+    first = ink(a)
+    second = ink(a, first)
+    whole = P.Group(second, *([first] if held == "all" else []), a).shift(P.UP)
+    assert first.node.is_unplaced() and second.node.is_unplaced()
+    s.add(*([] if held == "all" else [first]), whole)
+    s.play(whole.animate.shift(P.RIGHT))
+    if held == "all":
+        other = whole.copy()
+        assert other[0].rows.node.frame is other[1].node and other[1].rows.node.frame is other[2].node
+        s.add(other)
+        s.play(other.animate.shift(P.RIGHT))
+    film = Film(s, tmp_path)
+    for k in range(len(film.lines)):
+        film.goes_along(k)
+
+
+def test_lines_that_go_along_with_one_another_are_refused(ink):
+    s, a = P.Scene(), cloth()
+    first = ink(a)
+    second = ink(a, first)
+    second.node.add(a.node)
+    s.add(first, second)
+    s.wait(1)
+    with pytest.raises(ValueError, match="Lines .*goes along with.*in a circle"):
+        s.to_wire()
+
+
+def test_who_wraps_the_table_by_hand_has_the_same_film(ink, tmp_path):
+    along.ANY[0] = False  # as in a process that never made a P.Lines
+    s, a = P.Scene(fps=10), cloth()
+    rows = P.ShaderRows(tmp_path / "ink.slang", "Crease", count=2, range={"place": ((-1,) * 3, (1,) * 3), "weight": (0, 1)},
+                        skin=a, frame=a, smile=0)
+    s.add(a, P.Mobject(Lines(rows.rows.table, place="place")))
+    s.play(a.animate.shift(P.UP))
+    Film(s, tmp_path).goes_along()
+
+
 def test_an_owner_of_both_carries_them_once(ink, tmp_path):
     s, a = P.Scene(fps=10), cloth()
     whole = owner(a, ink(a)).rotate(.3, axis=AXIS, about_point=P.ORIGIN).shift(P.UP)
@@ -211,8 +274,9 @@ def test_the_place_of_their_own_is_in_the_space_of_the_thing(ink, tmp_path):
 
 def test_they_come_and_go_by_themselves_and_show_nothing_else(ink, actor, tmp_path):
     for a in (cloth(), actor()):
-        s, l = P.Scene(fps=10), ink(a)
-        s.add(a)
+        s, skin = P.Scene(fps=10), cloth()
+        l = ink(skin, a)  # a mesh whose points are read has to be drawn; what they go along with needn't be
+        s.add(a, skin)
         s.play(a.animate.shift(P.UP), run_time=.5)
         s.play(P.FadeIn(l), run_time=.5)
         s.play(P.FadeOut(a), run_time=.5)

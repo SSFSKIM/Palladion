@@ -559,7 +559,7 @@ public interface IPassSize {
 
 // ---- A 2D paint --------------------------------------------------------------------------------------------------------
 
-// A point of a shape. ...X and ...Y are the change to the next pixel to the right and below. The engine also asks for
+// A point of a shape. ...X and ...Y are the change over the area that the answer is for, to the right and below. The engine also asks for
 // points outside the shape, and may keep what it gets and move or scale it with the shape.
 public struct PaintPoint {
     public float2 position, positionX, positionY;  // in the shape's own coordinates, y up
@@ -569,6 +569,7 @@ public struct PaintPoint {
     // pixel to the right and below. All 0 on a fill.
     public float along, length, width, across;
     public float2 alongStep, acrossStep;
+    public float steps;                            // for the engine: how many of ...X and ...Y go to a pixel
 
     // For the engine: of a fill.
     public __init(float2 position, float2 positionX, float2 positionY, float2 box, float2 boxX, float2 boxY) {
@@ -580,21 +581,27 @@ public struct PaintPoint {
         this.boxY = boxY;
         this.along = this.length = this.width = this.across = 0.0;
         this.alongStep = this.acrossStep = float2(0.0);
+        this.steps = 1.0;
     }
-    // The side of the area that a pixel covers, in the units of `position`: what a pattern is compared with, resolved(period, at.step).
+    // The side of the area that the answer is for, in the units of `position`: what a pattern is compared with, resolved(period, at.step).
+    // A part of a pixel, since a pixel is asked at several places.
     public property float step {
         get { return sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); }  // `length` is a stroke's here
     }
-    // A picture that fills the box upright, filtered to what the pixel covers.
+    // The side of a whole pixel: a line two pixels wide is 2.0 * at.pixel.
+    public property float pixel { get { return steps * step; } }
+    // A picture that fills the box upright, filtered to what the answer is for.
     public float4 sample(Tex2D texture, Sampler sampler) {
         return texture.SampleGrad(sampler, float2(box.x, 1.0 - box.y), float2(boxX.x, -boxX.y), float2(boxY.x, -boxY.y));
     }
 }
-public static const uint kReadsStroke = 16u;
+public static const uint kReadsStroke = 32u;
 
 // The colour is sRGB-encoded and premultiplied, 0 to 1; the shape's opacity is the engine's to apply. [Color] fields arrive
 // sRGB-encoded too, and so do a [Color] Tex2D's and a column's of colours: linear() and encoded() lead to light and back.
-// `reads` is kReadsStroke or 0; a paint that asks for the first is refused until strokes tell it.
+// A pixel is asked at four of its places, and at sixteen where they or the pixels beside it say that an edge goes by; the picture is
+// their mean. `reads` is 0, or kAskedOnce for a paint that draws its own edges a pixel wide and is asked in the middle of each alone;
+// one that asks for kReadsStroke is refused until strokes tell it.
 public interface IPaint {
     associatedtype Params;
     static const uint reads;
@@ -608,7 +615,7 @@ public static const uint kReadsUv = 1u;
 public static const uint kReadsUv2 = 2u;
 public static const uint kReadsColor = 4u;
 public static const uint kReadsValue = 8u;
-// Of a painted surface whose code draws its own edges a pixel wide, by `at.pixel` or an Amount: it is asked at one place a pixel. Else
+// Of a painted surface or a paint whose code draws its own edges a pixel wide, by `at.pixel` or an Amount: it is asked at one place a pixel. Else
 // where its answers change within a pixel it is asked at up to 16 of its places, and the picture is their mean.
 public static const uint kAskedOnce = 16u;
 
@@ -1199,9 +1206,9 @@ public struct RunPlace {
 }
 
 public struct Rows<T> {
-    internal uint first;
-    [mutating] public void put(int i, T row) { PldRows.put<T>(first, i, row); }  // row `i` of this call, from 0; put again, the later counts
-    [mutating] public void put(T row) { PldRows.put<T>(first, 0, row); }
+    internal uint none;
+    [mutating] public void put(int i, T row) { PldRows.put<T>(i, row); }  // row `i` of this call, from 0; put again, the later counts
+    [mutating] public void put(T row) { PldRows.put<T>(0, row); }
 }
 
 // The points of a mesh as they are drawn at this moment, after everything that moves it, by the author's own numbers.
@@ -1256,13 +1263,13 @@ public interface IPldRows {
     static PosedPoint point(int which, int i);
     static PosedPoint own(int which, int i);
     static float4 eye(int row);  // 0 to 3: the rows of its projection; 4: where it is
-    static void put<T>(uint first, int i, T row);
+    static void put<T>(int i, T row);  // row `i` of the call that runs, whatever value of Rows it is called on
 }
 public struct PldNoRows : IPldRows {
     public static PosedPoint point(int which, int i) { return {}; }
     public static PosedPoint own(int which, int i) { return {}; }
     public static float4 eye(int row) { return 0.0; }
-    public static void put<T>(uint first, int i, T row) {}
+    public static void put<T>(int i, T row) {}
 }
 public extern struct PldRows : IPldRows = PldNoRows;
 public Points pldPoints(int which, uint count) {
@@ -1276,9 +1283,9 @@ public Eye pldEye() {
     e.none = 0u;
     return e;
 }
-public Rows<T> pldRowsFrom<T>(uint first) {
+public Rows<T> pldRows<T>() {
     Rows<T> r;
-    r.first = first;
+    r.none = 0u;
     return r;
 }
 

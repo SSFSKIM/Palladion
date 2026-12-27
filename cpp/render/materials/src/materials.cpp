@@ -999,8 +999,9 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   if (!d.fields().empty()) std::memcpy(to + l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear), d.fields().data(), d.fields().size() * sizeof(FrameData::Field));
   for (const auto& call : d.calls()) {
     std::byte* at = to + l.values + call.values * sizeof(U);
-    std::memcpy(at, call.of->words.data(), call.of->words.size() * sizeof(U));
-    at += call.of->words.size() * sizeof(U);
+    const auto& words = call.of->words_at(k);
+    std::memcpy(at, words.data(), words.size() * sizeof(U));
+    at += words.size() * sizeof(U);
     std::size_t texture = 0, sampler = 0;
     if (const auto* fields = row_of(d, call.code).fields())
       for (const S::ShaderField* field : *fields) {

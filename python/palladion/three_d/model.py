@@ -127,7 +127,7 @@ class _Named:
         def about(m) -> str:
             if not isinstance(m, ModelSurface):
                 return ""
-            said = [w for w in (m.material if m.material != m._name else None, "hidden" if m._hidden else None) if w]
+            said = [w for w in (m.material_name if m.material_name != m._name else None, "hidden" if m._hidden else None) if w]
             return f" ({', '.join(said)})" if said else ""
 
         return "\n".join("  " * (len(p) - 1) + p[-1] + about(m) for p, m in self._below())
@@ -135,18 +135,19 @@ class _Named:
     def made_of(self, material: str) -> Group:
         """Every part that wears the file's material of that name, as a group: `car.made_of("paint").set_color(P.RED)`."""
         worn = [m for m in self.get_family() if isinstance(m, ModelSurface)]
-        if found := [m for m in worn if m.material == material]:
+        if found := [m for m in worn if m.material_name == material]:
             return self.get_group_class()(*found)
-        names = sorted({m.material for m in worn if m.material is not None})
+        names = sorted({m.material_name for m in worn if m.material_name is not None})
         _refuse("MODEL_PART_UNKNOWN", f"no part is made of {material!r}: "
                 + (f"there is {_some(names, _near(material, names))}" if names else "the file names no materials"),
                 "Take a name that `print(model.parts())` shows in brackets, or a part by its own name.")
 
 
 class ModelSurface(_Named, _Closed):
-    """What a model draws in one material, whose name in the file is `material`."""
+    """What a model draws in one material, whose name in the file is `material_name`. `material` is the `ShaderMaterial` it is
+    given in its place, as on any surface."""
 
-    material: str | None = None
+    material_name: str | None = None
     _hidden = False  # in the file, by itself or by what it hangs from
 
 
@@ -167,6 +168,18 @@ class ModelPart(Deep, _Named, Owner):
     @closed.setter
     def closed(self, value) -> None:
         say_all_closed([m for m in self.get_family() if isinstance(m, ModelSurface)], value)
+
+    @property
+    def material(self):
+        """The `ShaderMaterial` that all of it is made of, or None. Setting one makes every surface in it of that."""
+        worn = [m.material for m in self.get_family() if isinstance(m, ModelSurface)]
+        return worn[0] if worn and all(m is worn[0] for m in worn) else None
+
+    @material.setter
+    def material(self, value) -> None:
+        for m in self.get_family():
+            if isinstance(m, ModelSurface):
+                m.material = value
 
 
 def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurface:
@@ -195,7 +208,7 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
             node.maps += (SurfaceMap("cut", PaintUse(laid[same], image.place), image.uv_set),)
             node.cut = m.cut
     made = ModelSurface(node)
-    made._name, made.material, made._hidden = name, m.name or None, hidden
+    made._name, made.material_name, made._hidden = name, m.name or None, hidden
     return made
 
 

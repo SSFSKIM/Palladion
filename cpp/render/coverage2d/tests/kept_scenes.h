@@ -151,6 +151,36 @@ class KeptScenes {
       if (i != 5) put(2, 40);
       out.push_back({"kept, about others " + std::to_string(i), frame(std::move(all), 150, 100, std::move(groups), i % 3 == 1 ? std::optional(scene::Vec3{.9f, .8f, .6f}) : std::nullopt), 150, 100});
     }
+    // Layers inside groups, as a shot of several planes has them that an iris opens on, or that fades or is masked: beside a
+    // draw of the frame's own, in a clip, under a mask of a layer, in a group of a mode, in one group and in one inside it.
+    for (uint32_t i = 0; i < 8; ++i) {
+      KeptScenes shot(110 + i);
+      std::vector<scene::Draw2> all;
+      const auto put = [&](float half, bool ground, uint32_t entity) {
+        all.push_back(layer(shot.content(half, 2, ground, entity == 3), even(1, i % 4 == 3 ? .2 : 0, false, shot.signed_(20), shot.signed_(20)), 1, entity, i == 5 ? .6f : 1));
+      };
+      put(120, true, 1);
+      const bool clipped = i % 2, masked = i >= 4;
+      if (clipped) {
+        scene::Draw2 d;
+        d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 1, 4}, {{-50.3f, -20}, {10, -41.5f}, {52, 3}, {8, 39}, {-44, 22}}));
+        d.transform = {1, 0, 0, 1, 0, 0}, d.color = {0, 0, 0, 1}, d.opacity = 1;
+        all.push_back(d);
+      }
+      put(120, true, 2);
+      const uint32_t inner = uint32_t(all.size());
+      put(60, false, 3);
+      all.push_back(shot.paints_.draw(40, false));
+      put(60, false, 4);
+      const uint32_t held = uint32_t(all.size());
+      if (masked) put(70, i % 2, 5);
+      const uint32_t last = uint32_t(all.size());
+      std::vector<scene::DrawGroup> groups{{.first = 1, .last = last, .mask_first = masked ? held : 0, .mask = !masked ? schema::MaskKind::None : i % 3 ? schema::MaskKind::Alpha : schema::MaskKind::Luminance,
+                                            .clipped = clipped, .isolate = i % 3 == 1, .opacity = i % 4 == 2 ? 1 : .7f}};
+      if (i % 3 != 2) groups.push_back({.first = inner, .last = held, .blend = i % 3 ? schema::BlendMode::Screen : schema::BlendMode::Normal, .opacity = .8f});
+      put(40, false, 6);
+      out.push_back({"kept, in groups " + std::to_string(i), frame(std::move(all), 150, 100, std::move(groups)), 150, 100});
+    }
     // A hundred of them on one another, half of what they show of nothing.
     KeptScenes many(78);
     std::vector<scene::Draw2> all;

@@ -1162,6 +1162,13 @@ struct ShaderCall {
   /// the field states. A colour as the scene gives it, sRGB-encoded. After all of them the words of the fields that are
   /// numbers on a grid (field_words), in that order too.
   std::vector<std::uint32_t> values;
+  /// A surface or volume whose numbers change as it is shaded: after the first instant, one row per further
+  /// instant. A single call still owns the code, seed and textures. Equal at every instant: no further rows.
+  std::vector<std::vector<std::uint32_t>> later;
+  std::size_t moments() const { return 1 + later.size(); }
+  const std::vector<std::uint32_t>& values_at(std::size_t moment) const {
+    return !moment || later.empty() ? values : later.at(moment - 1);
+  }
   /// The textures and the samplers, likewise.
   using Texture = FrameTexture;
   struct Sampler {
@@ -1294,7 +1301,7 @@ bool rows_move(const Draw3& d);
 /// Whether a surface has another shape at some step of the shutter: by its formula's leaves, by a field that a shader makes, or
 /// as a mesh whose points are given over time.
 bool shape_changes(const Draw3& d);
-/// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
+/// The number of distinct 3D shutter steps: the largest count among the shader moments and per-step vectors of the
 /// view and the 3D section, which the one encoding collapses to one entry when their steps are
 /// equal: the view's camera `steps`, every run's `steps` (each Draw3's `model`, and a kernel's `params`
 /// counted in slices of `leaf_count`), the places of the cutters that a draw names, every Card's `plane`, every Density's

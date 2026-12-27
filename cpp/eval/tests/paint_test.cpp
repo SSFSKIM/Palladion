@@ -170,6 +170,12 @@ TEST(Pictures, WhatAPictureCannotBeOfIsRefusedByName) {
     s.base(s.camera(), P::Translation, constant({0, -5, 0}));
     of(s, n, g);
   });
+  says("is drawn on the screen and not on its card", [&](Pkg& s, std::uint32_t n) {
+    const auto g = s.group(0, S::Embedding::PlanarInWorld);
+    square(s, g), square(s, s.group(g, S::Embedding::Screen));
+    s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    of(s, n, g);
+  });
   says("an inverse that is not tinted", [&](Pkg& s, std::uint32_t n) { of(s, n, square(s), false, true); });
   says("is blurred in OkLab", [&](Pkg& s, std::uint32_t n) {
     s.pkg->composition->nodes[of(s, n, square(s))]->kind.AsSoftPicture()->interpolation = S::Interpolation::OkLab;

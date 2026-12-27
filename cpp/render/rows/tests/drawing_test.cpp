@@ -50,6 +50,7 @@ TEST(Drawing, OnlyTheActualReaderAndViewDistinguishTheInk) {
   Ink t;
   const auto plain = t.get();
   ASSERT_EQ(plain.layout.kept.size(), 3u);
+  EXPECT_EQ(plain.place, 1u);
   EXPECT_EQ(plain.layout.kept, (std::vector<std::uint64_t>{UINT64_MAX, 0, 30}));
   EXPECT_EQ(plain.layout.words, 40u);
   t.line.values[scene::Lines::Width] = 0;

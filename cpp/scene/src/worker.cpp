@@ -518,8 +518,8 @@ struct Worker::State {
   State& operator=(const State&) = delete;
 
   static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false, bool cards = false,
-                                                             std::span<const ir::Hash> drawn = {});
-  std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&, bool layers);
+                                                             std::span<const ir::Hash> drawn = {}, Shade shade = Shade::AtSteps);
+  std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&, bool layers, Shade shade = Shade::AtSteps);
   /// The first of the frames that are alike with `frame` and follow one another up to it (OpenedScene::runs). What goes by a
   /// frame's number goes by this one's, so that they stay alike.
   std::int64_t first_alike(std::int64_t frame, const eval::Shutter& shutter) const;
@@ -918,7 +918,7 @@ std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t fra
   return s_->oracle(frame, shutter, false);
 }
 
-std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame, const eval::Shutter& shutter, bool layers) {
+std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame, const eval::Shutter& shutter, bool layers, Shade shade) {
   const eval::SceneEvaluator& ev = *o.evaluator;
   if (!shutter.fault().empty() || !ev.grid().frame_in_range(frame)) return nullptr;
   eval::FrameLayers stand(*o.e, frame, shutter, true);
@@ -943,6 +943,12 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
   ir::Diagnostics unsaid;  // by the frame itself
   if (!o.views.empty() && !bare) ctx.view = [&](std::uint32_t node, std::int64_t of) { return seen_in(node, of, shutter, layers, unsaid); };
   ctx.opening = [&] { return &opening_view; };
+  std::optional<EvaluatedScene> middle;
+  std::optional<Scene> at_middle;
+  if (shade == Shade::AtMiddle) ctx.shading = [&] {
+    middle.emplace(o.e->evaluate(eval::step_time(ev.grid(), frame, {3, shutter.angle}, 1)));
+    return &at_middle.emplace(*middle);
+  };
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   auto d = w.run(scene);
   if (d && !bare && lit_around(o, *d->scene3)) {
@@ -1027,13 +1033,21 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
   return out;
 }
 
+bool Worker::shading_varies(std::int64_t frame, const eval::Shutter& shutter) {
+  const auto& o = s_->o;
+  if (o.shading_steps.empty()) return false;
+  std::vector<std::uint32_t> changed;
+  o.varies->steps(o.e->grid.frame_start(frame), eval::last_instant(*o.e, frame, shutter), s_->scratch, changed);
+  return std::ranges::any_of(o.shading_steps, [&](std::uint32_t step) { return std::ranges::binary_search(changed, step); });
+}
+
 std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                         ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn) {
-  return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards, drawn);
+                                                         ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn, Shade shade) {
+  return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards, drawn, shade);
 }
 
 std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std::int64_t frame, const eval::Shutter& shutter,
-                                                                   ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn) {
+                                                                   ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn, Shade shade) {
   const OpenedScene::Impl& o = s.o;
   const eval::SceneEvaluator& ev = *o.evaluator;
   if (layers) o.begin_layers();
@@ -1136,6 +1150,12 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       };
     ctx.opens = stand ? stand->opens() : ev.grid().frame_start(frame);
     if (ctx.opens != times[0] && o.varies->opening_varies(ctx.opens, times[0])) ctx.opening = [&] { return s.open(ctx.opens); };
+    if (shade == Shade::AtMiddle) ctx.shading = [&] {
+      // The middle of three equal parts is also the middle of the whole. Never approximate a jump
+      // or a whole number from the neighbouring poses. No additional scene or render is needed.
+      const auto* at = s.advance(eval::step_time(ev.grid(), frame, {3, shutter.angle}, 1), m);
+      return at ? at : &resident;
+    };
     detail::Writer w(o, m, step, times, ctx);
     // The frame's block is the worker's until its next frame, whatever comes of this one, where records are in it.
     struct Last {
@@ -1245,7 +1265,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       }
       // Against the description's oracle (D4, D18): the same writer over the full evaluations with
       // nothing kept, equal byte for byte (its digest) and entity for entity.
-      const auto oracle = s.oracle(frame, shutter, layers);
+      const auto oracle = s.oracle(frame, shutter, layers, shade);
       if (!oracle) defect(frame, shutter.steps, "the description's oracle refused a frame the worker described");
       if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter.steps, d);
     }

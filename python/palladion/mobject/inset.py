@@ -21,6 +21,7 @@ from palladion.paint.videos import Playing, _finite
 
 from . import stage as _stage
 from .handle import Mobject, family_nodes, is_view
+from .membership import everything
 from .shot import Shot, shot
 from .stage import Stage
 from .tracker import ValueTracker
@@ -320,17 +321,14 @@ def _framed(seeing: Seeing, box) -> tuple:
 # -- before the scene is handed over ------------------------------------------------------------------------------------
 def _all(handles) -> list[View]:
     """The views among what a scene holds, and those that stand on the stages which these show."""
-    out, seen, left = [], set(), list(handles)
-    while left:
-        for m in left.pop().get_family():
-            if id(m) in seen:
-                continue
-            seen.add(id(m))
-            if isinstance(m, View):
-                out.append(m)
-                if (stage := m._stage()) is not None:
-                    left.append(stage)
-    return out
+    found = {id(m): m for m in everything(handles) if isinstance(m, View)}
+    todo = list(found.values())
+    while todo:
+        if (stage := todo.pop()._stage()) is not None:
+            new = [m for m in everything([stage]) if isinstance(m, View) and id(m) not in found]
+            found.update((id(m), m) for m in new)
+            todo += new
+    return list(found.values())
 
 
 def settle(scene, layers: bool) -> list[View]:
@@ -364,7 +362,7 @@ def faced(m, views: list, own):
     from palladion.three_d.facing import Facing
 
     words = [x for x in m.get_family() if isinstance(x, Facing)] or [m]
-    held = lambda things: {id(x) for t in things or () for x in t.get_family()}  # noqa: E731
+    held = lambda things: {id(x) for x in everything(things or ())}  # noqa: E731
     eyes = {}
     for v in views:
         if v._stage() is not stage or (camera := v._camera()) is None:

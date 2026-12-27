@@ -145,7 +145,7 @@ struct Drawn {
   std::vector<Way> ways;
 };
 constexpr double kGrid = 1. / 256;  // px: what the raster puts corners on
-constexpr U kRoom = 600'000;
+constexpr U kRoom = 1'000'000;
 void draw(gpu::Device& d, const Case& c, const Sheet& s, Drawn& out) {
   gpu::RenderPipelineDesc shapes;
   shapes.module = check::way_of_check(), shapes.vertex = "vsCheck", shapes.fragment = "fsCheck", shapes.label = "way_of.shape";

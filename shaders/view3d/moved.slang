@@ -19,7 +19,7 @@ struct MovedPush {
     float scale;     // of the way between the two ends, where the later one is short of the interval's
     float tolerance; // px between motions that count as one
     float2 depth;    // the raster's depth at a distance (view3d::raster_depth)
-    uint flags;      // 1: in perspective; from bit 1 on how many layers there are
+    uint flags;      // 1: in perspective; bits 1–2: layers; 8: changing paint bits follow chunk_draws
     uint count;      // of `chunks`; the copies' come after them
     [MayBeNullIn("csMoved csMovedShapes")]
     uint* tiles;     // the tiles that the view is drawn in, x | y << 16 after eight words, or null: all of them
@@ -33,6 +33,18 @@ struct MovedPush {
 };
 [[vk::push_constant]] ConstantBuffer<MovedPush> g;
 
+uint2 drawAndThing(uint triangle) {
+    const uint chunk = (triangle - 1u) >> (g.chunks[0] & 31u);
+    if (chunk < g.count) return uint2(g.chunks[1u + chunk]);
+    const Chunk copy = g.copies[chunk - g.count];
+    return uint2(copy.draw, thingOf(copy.draw, copy.place));
+}
+bool changesPaint(uint draw) {
+    const uint end = 1u + (g.chunks[0] >> 5u);  // after the surface chunks: the card draw, then the bitset
+    if (draw >= g.chunks[end]) return false;
+    return (g.chunks[end + 1u + (draw >> 5u)] & (1u << (draw & 31u))) != 0u;
+}
+
 float2 moved<let shapes : bool>(int2 xy, out bool changing) {
     changing = false;
     const uint2 k = g.k.Load(int3(xy, 0));
@@ -42,28 +54,26 @@ float2 moved<let shapes : bool>(int2 xy, out bool changing) {
     if (count != 0u) {
         float away = asfloat(k.x);
         uint triangle = g.s.Load(int3(xy, 0)).y;
+        const bool paint = (g.flags & 8u) != 0u;
         if (count > 1u) {
             const uint first = g.more.Load(int3(xy, 0));
             for (uint i = 0; i + 1u < count; ++i) {
                 const uint4 r = g.rest[first + i];
+                // Motion follows the nearest hit. Paint at any covered sample contributes to the view.
+                if (paint) changing = changing || changesPaint(drawAndThing(asfloat(r.x) < away ? triangle : r.w).x);
                 if (asfloat(r.x) < away) {
                     away = asfloat(r.x);
                     triangle = r.w;
                 }
             }
         }
-        const uint chunk = (triangle - 1u) >> (g.chunks[0] & 31u);
-        uint draw, thing;
-        if (chunk < g.count) {
-            thing = draw = g.chunks[1u + chunk];
-        } else {
-            const Chunk copy = g.copies[chunk - g.count];
-            draw = copy.draw, thing = thingOf(copy.draw, copy.place);
-        }
-        near = uint2(asuint(1.0 / max(away, 1e-6)), thing + 1u);
-        const DrawMotion d = g.draws[draw];
-        changing = shapes && changes(d);
-        if (changing) motion = shapeMotion(g.shapes, xy, drawCode(draw, false));
+        const uint2 hit = drawAndThing(triangle);
+        near = uint2(asuint(1.0 / max(away, 1e-6)), hit.y + 1u);
+        const DrawMotion d = g.draws[hit.x];
+        if (paint) changing = changing || changesPaint(hit.x);
+        const bool shape = shapes && changes(d);
+        changing = changing || shape;
+        if (shape) motion = shapeMotion(g.shapes, xy, drawCode(hit.x, false));
         else motion = motionOf(d, xy, g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / away : g.depth.y * away), g.scale);
         motion = resting(motion);
     }
@@ -86,7 +96,7 @@ void tile<let shapes : bool>(uint2 group, uint2 place, uint i) {
     if (changing) InterlockedOr(sharedFlags, kChanging);
     const uint at = group.y * tiles.x + group.x;
     distinct(i, ours, kMost, g.tolerance, g.own + at);
-    if (i == 0u && g.flags >> 1u > 1u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
+    if (i == 0u && (g.flags & 4u) != 0u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]

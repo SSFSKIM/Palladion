@@ -222,28 +222,35 @@ std::shared_ptr<const FieldSample> FieldPrep::sample(std::uint32_t column, std::
 
 namespace {
 
+std::uint32_t encoded(const ShaderPrep::Value& v, double given, bool& finite) {
+  if (v.bare) return eval::bare_bits(given);  // the formula may not come to it at this instant: what the shader makes of it is the trial's to tell
+  finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
+  if (v.held) given = std::isnan(given) ? v.low : std::clamp(given, v.low, v.high);  // the checker counted loops by it
+  return std::isfinite(given) ? eval::field_bits(v.type, given) : 0;
+}
+
 /// The calls of one instant, each made once.
 struct Calls {
   const ShaderPlan& plan;
   const PropertyAt& value;
   const Stated stated = {};
+  Shading* shading = nullptr;
   std::vector<std::shared_ptr<const ShaderCall>> made = std::vector<std::shared_ptr<const ShaderCall>>(plan.shaders.size());
 
   const std::shared_ptr<const ShaderCall>& operator()(std::uint32_t k) {
     if (made[k]) return made[k];
     const ShaderPrep& p = plan.shaders[k];
     auto c = std::make_shared<ShaderCall>(p.fixed);
+    const bool later = shading && shading->prep == &p;
     bool finite = true;
     for (const ShaderPrep::Value& v : p.values)
       for (std::uint32_t x = 0; x < v.size; ++x) {
-        double given = v.whose == ShaderPrep::Value::Way ? stated.way[x] : v.whose == ShaderPrep::Value::Light ? stated.light[x] : v.whose == ShaderPrep::Value::Rest ? stated.rest[4 * v.row + x] : value(v.node, S::PropertyId::ShaderElement, v.row + x);
-        if (v.bare) {  // the formula may not come to it at this instant: what the shader makes of it is the trial's to tell
-          c->values.push_back(eval::bare_bits(given));
+        if (later && v.whose == ShaderPrep::Value::Scene) {
+          c->values.push_back(0);  // taken at the hit, not the opening
           continue;
         }
-        finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
-        if (v.held) given = std::isnan(given) ? v.low : std::clamp(given, v.low, v.high);  // the checker counted loops by it
-        c->values.push_back(std::isfinite(given) ? eval::field_bits(v.type, given) : 0);
+        const double given = v.whose == ShaderPrep::Value::Way ? stated.way[x] : v.whose == ShaderPrep::Value::Light ? stated.light[x] : v.whose == ShaderPrep::Value::Rest ? stated.rest[4 * v.row + x] : value(v.node, S::PropertyId::ShaderElement, v.row + x);
+        c->values.push_back(encoded(v, given, finite));
       }
     for (std::size_t t = 0; t < p.made.size(); ++t)
       if (p.made[t] >= 0) c->textures[t].made = (*this)(std::uint32_t(p.made[t])), finite = finite && c->textures[t].made->finite;
@@ -258,7 +265,8 @@ struct Calls {
       if (!(c->reach > 0)) c->reach = 0;  // one zero
     }
     c->finite = finite;
-    seal(*c);
+    if (later) shading->call = c;
+    else seal(*c);
     return made[k] = std::move(c);
   }
 
@@ -325,8 +333,26 @@ std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan
   return out;
 }
 
-std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const Stated& stated) {
-  return Calls{plan, value, stated}(std::uint32_t(plan.place(node)));
+void Shading::take(std::size_t moment, const PropertyAt& value) {
+  auto& first = call->values;
+  auto& later = call->later;
+  if (!moment) later.clear();  // the writer can revisit the steps
+  else if (!later.empty()) later.push_back(first);
+  std::size_t word = 0;
+  for (const ShaderPrep::Value& v : prep->values)
+    for (std::uint32_t x = 0; x < v.size; ++x, ++word) {
+      if (v.whose != ShaderPrep::Value::Scene) continue;
+      const auto bits = encoded(v, value(v.node, S::PropertyId::ShaderElement, v.row + x), call->finite);
+      if (!moment) first[word] = bits;
+      else {
+        if (later.empty() && first[word] != bits) later.resize(moment, first);
+        if (!later.empty()) later.back()[word] = bits;
+      }
+    }
+}
+
+std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const Stated& stated, Shading* shading) {
+  return Calls{plan, value, stated, shading}(std::uint32_t(plan.place(node)));
 }
 
 void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
@@ -768,8 +794,8 @@ std::uint32_t reach_pixels(const ShaderCall& call, std::uint32_t height, double 
   return std::uint32_t(std::clamp(std::ceil(pixels - 1e-4), 0.0, 16384.0));  // the reach is a float: 3 pixels are 3 again
 }
 
-std::vector<std::uint32_t> params_words(const S::BakedShader& shader, const ShaderCall& call) {
-  std::vector<std::uint32_t> out = call.values;
+std::vector<std::uint32_t> params_words(const S::BakedShader& shader, const ShaderCall& call, std::size_t moment) {
+  std::vector<std::uint32_t> out = call.values_at(moment);
   std::size_t at = 0;
   if (!shader.fields()) return out;
   if (call.point == S::ShaderPoint::Paint) {  // works on sRGB-encoded colours: those of its fields stay as they are, and so do a column's

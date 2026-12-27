@@ -291,7 +291,8 @@ class Lines(Node):
 
     - `place`: where a row's point is, a "place" column 3 wide, in this node's space.
     - `line`: which line it belongs to, a "whole" column. Rows that follow one another and have the same number are one line.
-      None: all rows are one. A row that is not there, by the table's samples or by `shown`, parts its line in two.
+      None: all rows are one. A row that is not there, by the table's samples or by `shown`, parts its line in two. A number that
+      no 32-bit float is, such as 2 ** 24 + 1, is refused.
     - `shown`: at 0 the row is not there, a "number" or a "whole".
     - `width`: a "number" that multiplies stroke_width at that point; between two points it runs evenly.
     - `color`: a "color" (encoded) or a "light" (linear), 3 or 4 wide, that multiplies stroke_color or emission in linear light; the
@@ -343,11 +344,25 @@ class Lines(Node):
             raise ValueError("Lines(closed=True, dots=True): dots are joined to nothing, so there is no line to close")
         if isinstance(most_smear, Expr) or not math.isfinite(most_smear) or most_smear < 0:
             raise ValueError(f"Lines(most_smear={most_smear!r}): a finite number of its own widths, 0 for no limit")
+        if line is not None:
+            _exact_ids(table, line)
         super().__init__(*children, **kw)
         self.table = table
         self.by = dict(zip(self.COLUMNS, (place, line, width, color, light, shown, start, end, along), strict=True))
         self.dots, self.closed, self.covers, self.casts_shadows = bool(dots), bool(closed), bool(covers), bool(casts_shadows)
         self.width_in, self.cap, self.most_smear = LINE_WIDTHS[width_in], CAPS[cap], float(most_smear)
+
+
+def _exact_ids(table: Table, line: str) -> None:
+    """Refuses numbers of lines that the renderer, which holds each in a 32-bit float, would take for one another's."""
+    ids = next((c.values for c in table.columns if c.name == line), None)
+    if ids is None:
+        return
+    with np.errstate(over="ignore"):  # from 2 ** 53 on a column no longer has the author's own number
+        wrong = np.flatnonzero((ids.astype(np.float32) != ids).any(1) | (np.abs(ids) >= 2**53).any(1))
+    if wrong.size:
+        raise ValueError(f"Lines: {line!r} is {ids[wrong[0], 0]:.0f} in row {wrong[0]}, which a 32-bit float does not have, so that line "
+                         "would run into another. Number the lines from 0: np.unique(line, return_inverse=True)[1]")
 
 
 def of_copies(exprs, made: Mapping[int, Node]) -> tuple[Expr, ...]:

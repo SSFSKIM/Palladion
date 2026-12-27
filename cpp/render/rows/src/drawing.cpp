@@ -19,6 +19,7 @@ const Drawing& Drawings::find(const ir::Hash& hash) const {
 Drawing drawing_of(const scene::FrameDescription& frame, const scene::Lines& line) {
   Drawing out;
   out.made = line.made;
+  out.place = line.values[scene::Lines::Place];
   const auto& m = *line.made;
   auto& layout = out.layout;
   layout.rows = m.rows;
@@ -62,7 +63,7 @@ Drawing drawing_of(const scene::FrameDescription& frame, const scene::Lines& lin
   // Use the actual projection, not a view id, output size or colour. A crop changes this
   // projection; a resize at the same aspect ratio does not. No coordinates here are in pixels.
   scene::Encoder key("palladion.drawing.v1");
-  key.u32(layout.rows).u32(layout.steps).count(m.columns);
+  key.u32(layout.rows).u32(layout.steps).u32(out.place).count(m.columns);
   for (U i = 0; i < m.columns.size(); ++i) {
     const auto& c = m.columns[i];
     bool keep = false;

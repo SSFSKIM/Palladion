@@ -39,6 +39,9 @@ class ShaderVolume(InTheAir):
     is found from the script's directory. It says for a ray, from one distance to another, what light comes along it and how much
     of what lies behind comes through. Camera, solids in front and behind, glass, exposure, look, bloom and blur are the engine's.
 
+    Its numerical fields follow the instant at which the ray is asked for. Textures stay at the frame's opening;
+    `P.at_opening(value)` holds a number there too.
+
         nebula = P.ShaderVolume("nebula.slang", "Nebula", size=(4, 4, 2), density=.3, glow="#ff9a5c").move_to((0, 3, 1))
         scene.play(FadeIn(nebula))
         scene.play(nebula.animate.shift(P.RIGHT).set(density=1))
