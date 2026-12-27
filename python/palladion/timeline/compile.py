@@ -170,7 +170,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from palladion.rig import joined, sheet
             from palladion.theme import tokens
 
-            if bakes.made and at is not None:
+            if at is not None and bakes.moves(core.root):
                 raise NotImplementedError("the frames of a simulation follow from those before them, so the scene is written whole")
             light.place(core, compiler)
             tokens.place(scene)

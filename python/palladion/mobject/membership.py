@@ -74,6 +74,8 @@ def owner_of(handle):
     """The owner whose node holds `handle`'s node, or None (on the scene's root, or not
     placed). It agrees with `held`: both are the rule `settle` places nodes by."""
     n = handle.node
+    if HELD[0] and n is not None and (worn := n.__dict__.get("_worn")) is not None:  # what lay on a part of a figure and is taken from there (`rig.holding.Worn`)
+        return worn.worn
     p = None if n is None else n.parent
     return None if p is None else getattr(p, _OWNER, None)
 

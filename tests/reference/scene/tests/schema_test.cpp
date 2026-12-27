@@ -54,7 +54,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                      "numbers"}},  // of what reads its points, which no picture does
       {"SkinnedMesh", {"mesh", "skin", "rig", "part", "slot"}},
       // By eval/rig.h and eval/skin.h.
-      {"Rig", {"program", "inputs", "values", "readings"}},
+      {"Rig", {"program", "inputs", "values", "readings",
+               "rest"}},  // of a bake that brings a figure from its rest alone; in a picture that input is as `values` says
       {"SkinData", {"rest", "stages", "boxes", "margin"}},
       {"SkinStage", {"keys", "joints", "lattice", "smooth", "thickness", "shares", "divide"}},
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},

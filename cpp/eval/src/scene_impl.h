@@ -1079,7 +1079,7 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
     }
     for (const PaintPrep::CasterPrep& c : use.casters) {
       constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
-      constexpr S::PropertyId choice[] = {S::PropertyId::Choice};
+      constexpr S::PropertyId choice[] = {S::PropertyId::Choice}, fill[] = {S::PropertyId::FillOpacity};
       lies(c.node, c);
       if (c.common == std::int32_t(c.node)) place(c.node);
       for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
@@ -1090,6 +1090,7 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
         for (const auto& by : c.softer) each_taken(nodes, user, *by, values, points, place);
         continue;
       }
+      if (c.filled) values(c.node, Ids(fill));
       if (c.lies) points(use.ground->form);
       if (c.pieces) points(c.form);
       else nodes[c.node].any_source([&](const SourcePrep& s) {
@@ -1408,7 +1409,8 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
-  std::shared_ptr<const RowTables> rows;  // of a package with copies or lines in space
+  bool copies = false;                    // a package with copies or lines in space, or a cloud of points
+  std::shared_ptr<const RowTables> rows;  // of one, or of one in which a formula reads a row
   /// Of a package with copies whose rows are worked out here: `content` without what lies below them, whose box is the copies'.
   std::vector<std::vector<std::uint32_t>> uncopied;
   std::shared_ptr<const SentLight> sent;  // what the surfaces send on, where the build measured it

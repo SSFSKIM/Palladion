@@ -150,15 +150,21 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # C2 read (ground): a sheet's marks and placement and the further blurs of its picture are waits of the Gradient
 # step. PictureWaits carries them to varies.cpp as it does a caster's form, placement and first picture.
 # C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
+# C12 cards on the 52nd (schema 81): both of the above, a sheet's own places and each layer that a lamp, a caster and what they light
+# lie under with the turn of its plane, which PictureWaits carries as before.
 # C5 (schema 82): a Surface's paint waits for the values of its Inside and of that one's Matter, as for its own Shader's; varies.cpp
 # follows them by the same graph.
 # The cards' sheets and far lamps (a far one's Translation is waited for wherever it stands) and the insides' values, joined and read
 # together: presence.cpp takes the graph's own waits, varies.cpp and still.cpp have the lights' and lamps' through PictureWaits, which
 # holds each wait of the graph, and a surface's inner values through gradient_follows, since NodePrep::shader_values has them.
+# C2's figures with the 53rd (schema 86): the waits for a node's paints are one routine, takes_paints. A picture that shades a form waits
+# for what the forms in it cover and not for their lights, and has its own Content step for that; a caster waits for each blur of its
+# picture, for its own size, and for the marks of the sheet it stands in. All of them are waits of a Gradient or a Content step, which
+# PictureWaits carries to varies.cpp and still.cpp as it does the rest.
 # P3 (schemas 87 to 89; N1's read of it is owed): a scene with loose things has a read graph even where no node reads another, for whether
 # anything that a run reads is seen by the steps (check_bake_reads); a property may have a value of a table's named row, which changes as the
 # time goes (validate.cpp rows_that_move), and its step waits for where the table stands. A mesh of samples that a run gives is a mesh of samples.
-read_graph	4c7d7078b32e14de3a4ef440a2f63a8f
+read_graph	69a894ab11ee958627cf641735f364cb
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

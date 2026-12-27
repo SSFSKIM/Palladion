@@ -82,6 +82,17 @@ def _places(shoulder, balls=(), lines=(), toward=(0, 0, 0), back=(0, 0, 0)):
     return arms.Places.of([(np.array(shoulder, float), np.array((0, 0, -1.0)), np.array((0, 0, 1.0)), (2.5, 2.5), 0.0, 0.0, np.array(balls, float).reshape(-1, 4), np.array(lines, float).reshape(-1, 7), toward, back)], 1.0)
 
 
+@pytest.mark.parametrize("away", (0.0, 3.0))
+def test_a_handle_slides_through_the_hand_to_its_end(away, hand):
+    """A hammer whose end is out of reach where it lies is taken nearer to its head, and is had by the end where it hits."""
+    task, long = _task(P.Group(P.Cylinder(radius=.09, height=2.2, direction=(0, 1, 0)), P.Box(.7, .3, .3).shift((0, 1.1, 0))), hand, (0, 0, 1))
+    task.tips, task.what, task.slides = np.array([[.35, 1.1, 0]]) * long, usual.what(uses=True), True
+    row = lambda which, y: (np.array((-1.6, y, .5)) * long, np.array((0, 0, -1.0)), np.array((0, 0, 1.0)), (1.5 * long, 1.5 * long), 0.0, which, np.zeros((0, 4)), np.zeros((0, 7)), (0, 0, 0), (0, 0, 0))  # noqa: E731
+    task.later = arms.Places.of([row(0.0, away), row(1.0, 0.0)], 1.0)
+    *_, slid = grasp._as_usual(task, hand, grasp.WAYS, 1.0)
+    assert (slid is not None and np.linalg.norm(slid) > .3 * long) if away else (slid is None or np.linalg.norm(slid) < .3 * long)
+
+
 def test_an_arm_keeps_out_of_a_body_and_from_between_a_face_and_the_camera():
     """By the hand's own ways: the fingers along x, the palm to z; the shoulder is behind it and higher."""
     zero, one = np.zeros((1, 3)), np.eye(3)[None]
@@ -162,7 +173,7 @@ def test_an_elbow_that_went_out_by_itself_comes_home_and_one_that_was_told_stays
         s, girl = P.Scene(), P.Figure(file, alive=0)
         ball = P.Sphere(radius=.03).move_to((.25, -.3, 1.25))
         s.add(girl, ball)
-        s.play(P.Act(girl, {.8: {R: {"at": ball, "holds": ball}, **({"right elbow": "out"} if told else {})}, 1.6: {R: {"at": (.35, -.15, 1.35), "holds": None}}}))
+        s.play(P.Act(girl, {.8: {R: {"at": ball, "holds": ball}, **({"right elbow": "out"} if told else {})}, 1.6: {R: {"at": (.25, -.25, 1.35), "holds": None}}}))
         went = girl._starts([])
         s.play(P.Act(girl, {.8: {R: {"at": (-.2, -.4, 1.2)}}}))
         now = girl._starts([])
@@ -188,6 +199,38 @@ def test_what_is_given_is_held_out_between_the_two_below_their_faces(file):
     assert -.2 < x < .25 and y < -.1 and .8 < z < face - .25, (x, y, z)
     s.play(P.Act(girl, {.7: {R: {"at": mug, "holds": mug}}, 1.6: {R: {"at": (.3, -.3, 1.2)}}}), P.Act(boy, {1.2: {L: None}}))
     assert np.allclose(mug.get_center(), (.3, -.3, 1.2), atol=5e-3)
+
+
+def test_a_hand_gives_way_under_what_it_takes_over_and_the_other_comes_up(file):
+    """Not under what lies on a table; and both are where they were told to be a moment later."""
+    sinks, t = lambda act, hand: act._ways.get((hand, ("sinks",))), np.arange(0, 2.4, 1 / 60)  # noqa: E731
+    s, boy, girl, mug = _two(file)
+    takes = P.Act(boy, {.8: {L: {"at": mug, "holds": mug}}, 1.6: {L: {"gives": girl}}})
+    s.play(takes)
+    assert sinks(takes, L) is None
+    gets, lets = P.Act(girl, {.7: {R: {"at": mug, "holds": mug}}, 1.6: {R: {"at": (.3, -.3, 1.2)}}}), P.Act(boy, {1.2: {L: None}})
+    s.play(gets, lets)
+    down, up = sinks(gets, R)(t), sinks(lets, L)(t)
+    assert -.08 < down.min() < -.01 and down.max() < 1e-9 and .005 < up.max() < -down.min() and up.min() > -1e-9
+    assert .7 < t[down.argmin()] < t[up.argmax()] < 1.3 and abs(down[t > 1.5]).max() < 1e-9 > abs(up[t > 1.7]).max()
+    s, girl, mug = P.Scene(), P.Figure(file, alive=0), P.Cylinder(radius=.032, height=.09).move_to((-.2, -.36, 1.05))  # and from one of its own to the other
+    s.add(girl, mug)
+    act = P.Act(girl, {.7: {R: {"at": mug, "holds": mug}}, 1.4: {R: {"at": (0, -.36, 1.05)}}, 2.0: {L: {"at": mug, "holds": mug}}})
+    s.play(act)
+    assert sinks(act, L)(t).min() < -.01 < .005 < sinks(act, R)(np.arange(0, 3, 1 / 60)).max()
+
+
+def test_no_two_blows_are_alike_and_the_hand_that_steadies_the_thing_is_shaken(file):
+    s, girl, box = P.Scene(), P.Figure(file, alive=0), P.Box(.12, .1, .06).move_to((.05, -.36, .95))
+    s.add(girl, box)
+    at = (1.2, 2.2, 3.2)
+    s.play(act := P.Act(girl, {.4: {L: {"at": box, "hold": 1}}, **{t: {R: {"at": (-.05, -.36, 1.0), "hits": 1}} for t in at}, 4.0: {}}))
+    t, shaken = np.arange(0, 4, 1 / 60), act._ways[L, ("sinks",)]
+    assert all(shaken(np.array([u + .03]))[0] > .004 for u in at) and abs(shaken(t)[(t < 1.2) | (t > 3.4)]).max() < 1e-9 and (R, ("sinks",)) not in act._ways
+    S = girl.act({t: {R: {"at": (-.05, -.36, 1.0), "hits": 1}} for t in at}, alive=0).state(np.arange(0, 3.5, 1 / 60))
+    high = S.matrix(girl.plain.card.side(girl.plain.card.body["hand"], "right"))[:, 2, 3]
+    tops = [high[int((u - .6) * 60):int(u * 60)].max() for u in at]
+    assert tops[1] + .01 < tops[0] < tops[2] - .03
 
 
 def test_what_is_given_is_moved_by_the_givers_own_ways_and_where_they_stand_then(file):
@@ -308,3 +351,55 @@ def test_a_hand_is_drawn_back_beside_its_shoulder_for_a_blow(file):
     assert set(F._raised_for({t: F._controls.pose(p) for t, p in own.items()}, {}, F._place_now, F._to_scene)) == set(own)
     clap = {1.0: {h: {"at": (0, -.35, 1.2), "hits": 1} for h in (R, "left hand")}}
     assert set(F._raised_for({t: F._controls.pose(p) for t, p in clap.items()}, {}, F._place_now, F._to_scene)) == set(clap)
+
+
+def test_a_hand_goes_to_the_back_of_the_neck_past_its_shoulder(file):
+    """And back from there: out to its side and before it, never up behind the back."""
+    F = P.Figure(file, alive=0).plain
+    name, chest = F.hand("right").bone, F.rig.bones[F.card.body["chest"]]["rest"][:3, 3]
+    act = F.act({1.0: {R: {"at": "nape", "with": "fingers"}}, 2.4: {R: {"at": "right side"}}}, alive=0)
+    at = act.state(np.linspace(0, 2.6, 80)).matrix(name)[:, :3, 3]
+    low = at[:, 2] < chest[2] + .05
+    assert low.any() and (~low).any() and at[low, 1].max() < .10, at[low, 1].max()
+    assert act.state(np.array([1.2])).matrix(name)[0, 2, 3] > chest[2] + .1
+    assert at[:, 0].min() < at[0, 0] - .02
+
+
+def test_a_hand_is_drawn_back_from_a_blow_out_to_its_side_first(file):
+    """So that what it has doesn't pass before the face on its way up."""
+    F = P.Figure(file, alive=0).plain
+    down = {R: {"at": (-.02, -.35, 1.0), "hits": 1}}
+    at = F.act({1.0: down, 2.2: down}, alive=0).state(np.linspace(1.2, 1.85, 40)).matrix(F.hand("right").bone)[:, :3, 3]
+    out, up = ((at[:, i] - at[0, i]) / (at[-1, i] - at[0, i]) for i in (0, 2))
+    assert out[up > .5][0] > .75, (out, up)
+
+
+def test_a_body_goes_behind_what_its_hands_do(file):
+    """Who pushes goes ahead over one foot that is set back, who pulls sits back into it; both until the hand goes elsewhere, and with nothing said of it nobody does."""
+    F = P.Figure(file, alive=0).plain
+    hips = lambda A, t: A.state(np.array([t])).matrix(F.card.body["hips"])[0, :3, 3]  # noqa: E731
+    feet = lambda A, t: np.array([A.state(np.array([t])).matrix(F.card.side(F.card.body["foot"], s))[0, :3, 3] for s in ("left", "right")])  # noqa: E731
+    rail = {R: {"at": (-.15, -.38, 1.1)}, L: {"at": (.15, -.38, 1.1)}}
+    of = lambda **how: F.act({.5: rail, 1.3: {R: how, L: how}, 2.6: {R: None, L: None}}, alive=0)  # noqa: E731
+    still, push, pull, press = of(turn=0), of(pushes=.8), of(pulls=.8), of(pushes={"down": .8})
+    at = [hips(A, 2.0) - hips(still, 2.0) for A in (push, pull, press)]
+    assert at[0][1] < -.03 and at[1][1] > .04 and at[1][2] < -.03 and abs(at[2][1]) < .03 and at[2][2] < -.01
+    set_ = [np.abs(feet(A, 2.0) - feet(still, 2.0)).max(1) for A in (push, pull, press)]
+    assert min(set_[0]) < .02 < .15 < max(set_[0]) and min(set_[1]) < .02 < .12 < max(set_[1]) and max(set_[2]) < .02
+    assert all(np.abs(hips(A, 4.0) - hips(still, 4.0)).max() < 1e-3 for A in (push, pull, press))
+    with pytest.raises(ValueError, match="a way is one of"):
+        F.pose({R: {"pushes": {"over": 1}}})
+
+
+def test_a_hand_from_over_the_head_goes_round_the_face(file):
+    F = P.Figure(file, alive=0).plain
+    head = F.card.body["head"][-1][0]
+    F.__dict__["_room"] = head, np.asarray(F.rig.bones[head]["rest"], float)[:3, 3] + (0, 0, .1), np.array([.10, .12, .14])
+    A = F.act({.6: {R: {"at": (-.12, -.02, 2.1)}}, 1.6: {R: {"at": "chest"}}}, alive=0)
+    S = A.state(np.linspace(.6, 1.7, 40))
+    last, middle, half = F._room
+    hand, elbow = (S.matrix(F.card.side(F.card.body[k], "right"))[:, :3, 3] for k in ("hand", "forearm"))
+    head = F._goes(S, last, middle)
+    for k in (0.0, .5):  # neither the hand nor the lower arm
+        off = (hand + k * (elbow - hand) - head) / np.asarray(half)
+        assert np.linalg.norm(off, axis=1).min() > .95

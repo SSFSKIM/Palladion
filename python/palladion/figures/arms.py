@@ -7,7 +7,6 @@ an arm keeps out of its own body and face, out of the head of who is beside it, 
 from __future__ import annotations
 
 import os
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -22,6 +21,8 @@ EASY_BENT, EASY_ASIDE, EASY_ROLLED = .25, (.15, .40), .9
 BEHIND, BEHIND_TO = 6.0, (.45, .40, 1.2)
 #: What a hand's length more than the arm is long costs, one that the arm is in a body, and that it hides a face altogether.
 OUT_OF_REACH, IN_WAY, HIDES = 6.0, 2.5, 1.2
+#: And by the square, that it is so deep in a body that this shows; and how much thicker it is there than where it hides something.
+IN_BODY, FLESH = 12.0, 1.6
 #: That an elbow goes round from where it was in the pose before; and that who holds a thing out has the hand on the other's side of it.
 FROM_THERE, ON_THEIR_SIDE = .15, .8
 #: How thick an arm is, of how long the upper one is.
@@ -136,8 +137,9 @@ def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO, 
             if not (r > 0).any():
                 continue
             c = turn(places.balls[:, k, :3]) + at[:, None]
-            deep = (r[:, None, None] + thick[:, None]) * (r[:, None, None] > 0) - np.linalg.norm(spots - c[:, :, None, None], axis=-1)
-            cost = cost + IN_WAY * np.maximum(deep, 0.0).max(-1) / long
+            deep = (r[:, None, None] + FLESH * thick[:, None]) * (r[:, None, None] > 0) - np.linalg.norm(spots - c[:, :, None, None], axis=-1)
+            deep = np.maximum(deep, 0.0).max(-1) / long
+            cost = cost + IN_WAY * deep + IN_BODY * deep * deep
         for k in range(places.lines.shape[1]):
             r = places.lines[:, k, 6]
             if not (r > 0).any():
@@ -190,5 +192,7 @@ def each_cost(places: Places, long: float, at, L, clear: bool = True, some=ROUND
     parts = range(0, len(at), step)
     if len(parts) < 3:
         return np.concatenate([of(i) for i in parts], 1)
+    from concurrent.futures import ThreadPoolExecutor  # with it comes `queue`, which a script may have one of its own of
+
     with ThreadPoolExecutor(min(len(parts), os.cpu_count() or 1, 12)) as pool:
         return np.concatenate(list(pool.map(of, parts)), 1)
