@@ -492,6 +492,68 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
   EXPECT_FALSE(jumps_between(at, 9, 12));
 }
 
+// What a view shows is looked at as what the film's own camera sees is: an inset that looks at the far side of a wall has the light
+// there that it would have as the film's own, whichever frame it shows. Without it nobody looked there.
+TEST(SentLight, WhatAViewShowsIsLookedAtToo) {
+  enum class Of { TheWall, AnInset, AnInsetOfAMoment, ItsCamera };
+  // About how much comes at a place on the far side to a surface that faces away from the wall.
+  const auto beyond = [](Of of) -> std::array<double, 3> {
+    Package s;
+    const auto standing = [&](std::array<double, 3> at, std::array<double, 4> turn, std::uint32_t camera) { s.base(camera, P::Translation, constant({at[0], at[1], at[2]})), s.base(camera, P::Rotation, constant({turn[0], turn[1], turn[2], turn[3]})); };
+    const double h = std::sqrt(.5);
+    const std::array<double, 4> along{h, 0, 0, h}, back{0, h, h, 0};  // looks along +y, and along -y, both upright
+    const auto film = s.camera();
+    of == Of::ItsCamera ? standing({0, 8, 1}, back, film) : standing({0, -8, 1}, along, film);
+    const auto plate = [&](std::array<double, 3> color, std::vector<double> corners) {
+      const auto m = s.mesh(0);
+      s.pkg->composition->nodes[m]->kind.AsSurface()->source.AsMeshResource()->data = std::make_unique<S::ResourceRef>(s.ref(mesh_data(corners, {0, 1, 2, 0, 2, 3})));
+      s.base(m, P::BaseColor, constant({color[0], color[1], color[2]}));
+      return m;
+    };
+    plate({.7, .7, .7}, {-9, 0, -1, 9, 0, -1, 9, 0, 5, -9, 0, 5});       // the wall
+    plate({.7, .7, .7}, {-9, -9, -1, 9, -9, -1, 9, 0, -1, -9, 0, -1});  // before it a grey floor, beyond it a red one
+    plate({.8, .05, .05}, {-9, 0, -1, 9, 0, -1, 9, 9, -1, -9, 9, -1});
+    const auto sun = s.light();
+    s.base(sun, P::Illuminance, constant({8}));
+    automatic(s);
+    s.t().root = s.frames(40);
+    if (of == Of::AnInset || of == Of::AnInsetOfAMoment) {
+      const auto other = s.camera();
+      standing({0, 8, 1}, back, other);
+      S::ViewT v;
+      v.camera = other, v.size = std::make_unique<S::Vec2>(4, 3);
+      const auto shown = s.view(std::move(v));
+      if (of == Of::AnInsetOfAMoment) s.base(shown, P::SampleTime, constant({.2}));
+      const auto card = s.path(0, unit_square());
+      s.pkg->composition->nodes[card]->kind.AsPath2D()->fill_paint = std::make_unique<S::PaintUseT>();
+      s.pkg->composition->nodes[card]->kind.AsPath2D()->fill_paint->node = s.video_paint(shown);
+    }
+    const auto b = build(s);
+    EXPECT_TRUE(b) << (b ? "" : refusal(s));
+    std::string error;
+    const auto sent = b ? held_sent_light(*b->container, error) : nullptr;
+    EXPECT_TRUE(sent) << error;
+    std::array<double, 3> out{};
+    double all = 0;
+    for (std::size_t k = 0; sent && k < sent->places.size(); ++k) {
+      const auto& p = sent->places[k];
+      const double x = 0 - p[0], y = .5 - p[1], z = .5 - p[2], reach = 1 / (4.5 * 4.5 * double(sent->reaches[k]) * double(sent->reaches[k])), t = std::max(1 - (x * x + y * y + z * z) * reach, 0.), w = reach * t * t * t;
+      all += w;
+      for (std::size_t c = 0; c < 3; ++c) out[c] += w * double(sent->at(0, 0, k)[c][0] + sent->at(0, 0, k)[c][2]);  // of the sun, facing +y
+    }
+    for (double& x : out) x /= std::max(all, 1e-30);
+    return out;
+  };
+  const auto own = beyond(Of::ItsCamera), without = beyond(Of::TheWall);
+  ASSERT_GT(own[0], 3 * own[2]) << "red comes from the floor there";
+  EXPECT_LT(without[0], 2 * without[2]) << "and nobody saw it";
+  for (const Of of : {Of::AnInset, Of::AnInsetOfAMoment}) {
+    const auto got = beyond(of);
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(got[c], own[c], .25 * own[0]) << int(of) << ", " << c;
+    EXPECT_GT(got[0], 2.5 * got[2]) << int(of);
+  }
+}
+
 // What a thing sends on is where the thing is: at a jump it goes over from one frame to the next, and before and after it keeps still.
 // A lamp's light is sent back from the frame at which it comes on.
 TEST(SentLight, WhatIsSentOnJumpsWithTheThing) {

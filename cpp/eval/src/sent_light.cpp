@@ -21,6 +21,7 @@
 #include "frame_light.h"
 #include "rays.h"
 #include "scene_impl.h"
+#include "palladion/eval/view_scene.h"
 #include "palladion/ir/shape_block.h"
 
 namespace palladion::eval {
@@ -185,6 +186,8 @@ struct Eye {
   V3 from, ahead, across, down;
   bool lens = true, any = false;
   float exposure = 1;
+  float size = 1;     // how high its picture stands in the film's, at most 1: of an inset less
+  bool view = false;  // a view's, not the film's own
 };
 struct Sky3 { std::array<V3, 3> part; };
 /// What a shape has at a moment whose points are data over time (SampledMesh) or bent by a rig (SkinnedMesh).
@@ -208,6 +211,7 @@ struct Instant {
   std::vector<V3> much;  // of each light, by which its numbers count
   std::vector<std::pair<double, std::uint32_t>> shining;  // the chances up to each body that shines and its own
   Eye eye;
+  std::vector<Eye> others;  // of what views show of this moment
   std::size_t stamp = 0;                                  // of all that the numbers follow
   std::vector<Pose> poses;
 };
@@ -250,7 +254,6 @@ class Gatherer {
   Gatherer(const ir::Container& package, const SceneEvaluator& evaluator, unsigned threads, const ir::Blobs* blobs)
       : package_(package), evaluator_(evaluator), e_(impl_of(evaluator)), threads_(threads), blobs_(blobs) {
     const auto& nodes = *package.package()->composition()->nodes();
-    if (const auto* size = package.package()->composition()->frame_size(); size && size->y() > 0) aspect_ = size->x() / size->y();
     for (std::uint32_t i = 0; i < nodes.size(); ++i)
       if (nodes.Get(i)->kind_type() == S::NodeKind::Surface) surfaces_.push_back(i);
       else if (nodes.Get(i)->kind_type() == S::NodeKind::Light) lights_.push_back(i);
@@ -267,6 +270,34 @@ class Gatherer {
     strong_.resize(nodes.size(), 0);
     for (const std::uint32_t i : surfaces_)
       if (const NodePrep& p = e_.nodes[i]; !p.cut_by.empty() && (p.body || p.body_with != kNone)) ++bounding_[p.body ? i : p.body_with];
+  }
+
+  /// Finds the views of the scene by cameras of their own, and which of its frames each of them shows in a film of so many: told at
+  /// some of its frames, and a view of one frame alone by that one. Returns a frame of each that none of `looked` lies in.
+  std::vector<std::int64_t> find_views(std::int64_t frames, std::span<const std::int64_t> looked) {
+    const auto& comp = *package_.package()->composition();
+    std::vector<std::int64_t> out;
+    std::vector<std::uint32_t> timed;
+    for (const std::uint32_t i : views_shown(comp, std::nullopt)) {
+      const S::View& v = *view_of(comp, i);
+      if (v.shot() != kNone || v.camera() == kNone || (v.given() && v.given()->size())) continue;  // the scene's own, or measured by itself
+      const bool now = !e_.nodes[i].footage || e_.nodes[i].footage->own_clock;
+      views_.push_back({i, v.camera(), view_size(comp, v), now ? 0 : frames, now ? frames : -1});
+      if (!now) timed.push_back(std::uint32_t(views_.size() - 1));
+    }
+    if (timed.empty()) return out;
+    constexpr std::int64_t kTold = 64;
+    for (std::int64_t k = 0; k < std::min(frames, kTold); ++k) {
+      const EvaluatedScene now = evaluator_.evaluate(evaluator_.grid().frame_start(frames > kTold ? k * (frames - 1) / (kTold - 1) : k));
+      for (const std::uint32_t t : timed) {
+        View& v = views_[t];
+        const std::int64_t at = e_.nodes[v.node].footage->view_frame(now.nodes[v.node][P::SampleTime][0], evaluator_.grid(), frames);
+        v.first = std::min(v.first, at), v.last = std::max(v.last, at);
+      }
+    }
+    for (const std::uint32_t t : timed)
+      if (const View& v = views_[t]; std::ranges::none_of(looked, [&](std::int64_t f) { return f >= v.first && f <= v.last; })) out.push_back(v.first + (v.last - v.first) / 2);
+    return out;
   }
 
   std::vector<SentLight::Light> lights() const {
@@ -385,7 +416,14 @@ class Gatherer {
     if (e_.camera < 0) return out;
     const EvaluatedNode& cam = now.nodes[std::size_t(e_.camera)];
     if (!placed_) placed_ = true, origin_ = {std::round(cam.world[12]), std::round(cam.world[13]), std::round(cam.world[14])};
-    eye(cam, out.eye);
+    const std::array<double, 2> size = package_.package()->composition()->frame_size() ? std::array{package_.package()->composition()->frame_size()->x(), package_.package()->composition()->frame_size()->y()} : std::array{16., 9.};
+    eye(cam, std::uint32_t(e_.camera), size, out.eye);
+    for (const View& v : views_) {
+      if (frame < v.first || frame > v.last) continue;
+      Eye& of = out.others.emplace_back();
+      eye(now.nodes[v.camera], v.camera, v.frame, of);
+      of.view = true, of.size = float(std::clamp(v.frame[1] / size[1], .1, 1.));
+    }
     for (const std::uint32_t i : lamps_) lamp(now.nodes[i], i, out);
     std::array<V3, 3> sky{};
     for (const std::uint32_t i : lights_) {
@@ -552,7 +590,7 @@ class Gatherer {
   struct Watching {};
   /// Another that only watches, about the same origin.
   Gatherer(const Gatherer& of, Watching)
-      : package_(of.package_), evaluator_(of.evaluator_), e_(of.e_), threads_(1), blobs_(of.blobs_), watching_(true), aspect_(of.aspect_), placed_(of.placed_), origin_(of.origin_),
+      : package_(of.package_), evaluator_(of.evaluator_), e_(of.e_), threads_(1), blobs_(of.blobs_), watching_(true), placed_(of.placed_), origin_(of.origin_),
         surfaces_(of.surfaces_), lights_(of.lights_), lamps_(of.lamps_), shines_(of.shines_), strong_(of.strong_), bounding_(of.bounding_) {}
 
   Move move(const Mat4& m) const {
@@ -577,12 +615,12 @@ class Gatherer {
   }
   static V3 column(const Mat4& m, std::size_t c) { return {float(m[4 * c]), float(m[4 * c + 1]), float(m[4 * c + 2])}; }
 
-  void eye(const EvaluatedNode& cam, Eye& out) const {
-    const NodePrep& p = e_.nodes[std::size_t(e_.camera)];
+  void eye(const EvaluatedNode& cam, std::uint32_t node, const std::array<double, 2>& frame, Eye& out) const {
+    const NodePrep& p = e_.nodes[node];
     out.any = true, out.lens = p.projection == S::Projection::Perspective;
-    const float tall = float(out.lens ? 2 * std::tan(cam[P::VerticalFov][0] / 2) : cam[P::OrthoHeight][0]), wide = tall * float(aspect_);
+    const float tall = float(out.lens ? 2 * std::tan(cam[P::VerticalFov][0] / 2) : cam[P::OrthoHeight][0]), wide = tall * float(frame[0] / frame[1]);
     const V3 x = unit(column(cam.world, 0)), y = unit(column(cam.world, 1)), z = unit(column(cam.world, 2));
-    const double high = package_.package()->composition()->frame_size() ? package_.package()->composition()->frame_size()->y() : 1;
+    const double high = frame[1];
     out.from = {float(cam.world[12] - origin_[0]), float(cam.world[13] - origin_[1]), float(cam.world[14] - origin_[2])};
     out.across = x * wide, out.down = y * -tall;
     const V3 aside = x * float(cam[P::LensShift][0] / high * tall) + y * float(cam[P::LensShift][1] / high * tall);
@@ -1017,10 +1055,15 @@ class Gatherer {
     std::array<Shape, 2> shapes;
   };
   std::map<std::uint32_t, Watched> watched_;
-  double aspect_ = 16. / 9;
   bool placed_ = false;
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> surfaces_, lights_, lamps_, shines_;
+  struct View {
+    std::uint32_t node = 0, camera = 0;
+    std::array<double, 2> frame{};      // its size
+    std::int64_t first = 0, last = -1;  // the frames of the scene that it shows
+  };
+  std::vector<View> views_;
   std::vector<float> strong_;  // by node: the most that it shone so far
   std::map<const void*, HashOnce> held_;  // of its shapes and pictures
   std::map<std::uint32_t, std::size_t> bounding_;  // by the first Surface of a body that is cut: how many bound it
@@ -1409,7 +1452,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
     if (!got[i].any) continue;
     out.x.push_back(got[i].x), out.n.push_back(got[i].n), out.matte.push_back(got[i].is.matte), out.mirror.push_back(got[i].is.mirror), out.open.push_back(1), out.toward.push_back(got[i].n), out.exposure.push_back(eye.exposure);
     const V3 off = got[i].x - eye.from;
-    out.scale.push_back(eye.lens ? std::sqrt(dot(off, off) * dot(eye.down, eye.down)) : std::sqrt(dot(eye.down, eye.down)));
+    out.scale.push_back((eye.lens ? std::sqrt(dot(off, off) * dot(eye.down, eye.down)) : std::sqrt(dot(eye.down, eye.down))) / eye.size);
     out.free.insert(out.free.end(), free.begin() + std::ptrdiff_t(i * rays), free.begin() + std::ptrdiff_t((i + 1) * rays));
     out.ways.insert(out.ways.end(), ways.begin() + std::ptrdiff_t(i * rays), ways.begin() + std::ptrdiff_t((i + 1) * rays));
     out.sent.insert(out.sent.end(), sent.begin() + std::ptrdiff_t(i * lights), sent.begin() + std::ptrdiff_t((i + 1) * lights));
@@ -1840,16 +1883,22 @@ double lacks(const Places& places, const Numbers& numbers, const Seen& seen, con
 
 Bytes bytes_of(const Eye& e) {
   Bytes to;
-  const auto& [from, ahead, across, down, lens, any, exposure] = e;
+  const auto& [from, ahead, across, down, lens, any, exposure, size, view] = e;
   for (const V3 v : {from, across, down, ahead}) to.put(v);
-  to.put(std::uint8_t(lens)), to.put(std::uint8_t(any)), to.put(exposure);
+  to.put(std::uint8_t(lens)), to.put(std::uint8_t(any)), to.put(exposure), to.put(size), to.put(std::uint8_t(view));
   return to;
 }
 /// A state of the measuring, and what an instant that is looked at after it holds: the next state.
-ir::Hash on(const ir::Hash& state, const ir::Hash& instant, const Eye& eye, std::int64_t frame) {
-  Bytes to = bytes_of(eye);
+ir::Hash on(const ir::Hash& state, const ir::Hash& instant, std::span<const Eye> eyes, std::int64_t frame) {
+  Bytes to;
+  for (const Eye& e : eyes) to.put(ir::blake3(bytes_of(e).bytes).bytes);
   to.put(state.bytes), to.put(instant.bytes), to.put(frame);
   return ir::blake3(to.bytes);
+}
+std::vector<Eye> eyes_of(const Instant& in) {
+  std::vector<Eye> out{in.eye};
+  out.insert(out.end(), in.others.begin(), in.others.end());
+  return out;
 }
 bool alike(const Eye& a, const Eye& b) { return bytes_of(a).bytes == bytes_of(b).bytes; }
 
@@ -1912,14 +1961,21 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     Numbers numbers, half;  // of all its points; of every other one
   };
   float near = 1;  // how near things darken
+  /// `points` by the film's own camera, over all of its places in `eyes`, and besides by each view's as many as it has of the picture.
   const auto trace = [&](Moment& m, std::span<const Eye> eyes, std::uint32_t points) {
     gather.grow(m.in);
     took(times.gathered);
+    float own = 0, all = 0;
+    const auto part = [](const Eye& e) { return e.size * e.size; };
+    for (const Eye& e : eyes) all += part(e), own += e.view ? 0 : 1;
+    points = std::uint32_t(float(points) * all / std::max(own, 1.f));
     // Where most of the picture is empty more of it is looked at, until about as many points are seen.
     std::uint32_t from = 0;
     for (std::uint32_t round = 0, of = points; round < 3 && of; ++round) {
-      const std::uint32_t each_eye = of / std::uint32_t(eyes.size());
-      for (const Eye& eye : eyes) m.seen.add(look_about(m.in, eye, from, each_eye, options.rays, threads)), from += each_eye;
+      for (const Eye& eye : eyes) {
+        const std::uint32_t its = std::uint32_t(float(of) * part(eye) / all);
+        if (its) m.seen.add(look_about(m.in, eye, from, its, options.rays, threads)), from += its;
+      }
       const std::uint32_t seen = std::uint32_t(m.seen.size());
       of = seen * 4 >= points * 3 ? 0 : std::min(points * 8, std::uint32_t(std::uint64_t(points - seen) * from / std::max(seen, 16u)));
     }
@@ -1930,7 +1986,12 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   };
   std::vector<Moment> looks;
   const std::int64_t count = std::min<std::int64_t>(frames, kLooks);
-  for (std::int64_t k = 0; k < count; ++k) looks.push_back({gather.at(count > 1 ? k * (frames - 1) / (count - 1) : 0), {}, {}, {}});
+  std::vector<std::int64_t> looked;
+  for (std::int64_t k = 0; k < count; ++k) looked.push_back(count > 1 ? k * (frames - 1) / (count - 1) : 0);
+  const std::vector<std::int64_t> besides = gather.find_views(frames, looked);
+  looked.insert(looked.end(), besides.begin(), besides.end());
+  std::ranges::sort(looked), looked.erase(std::ranges::unique(looked).begin(), looked.end());
+  for (const std::int64_t f : looked) looks.push_back({gather.at(f), {}, {}, {}});
   if (!looks[0].in.eye.any) return out;
   std::vector<V3> much = looks[0].in.much;  // the most of each light, so that one which comes on later counts
   for (const Moment& m : looks)
@@ -1938,7 +1999,8 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   const bool still = std::ranges::all_of(looks, [&](const Moment& m) { return m.in.stamp == looks[0].in.stamp; });
   std::vector<Eye> eyes;
   for (const Moment& m : looks)
-    if (eyes.empty() || !alike(eyes.back(), m.in.eye)) eyes.push_back(m.in.eye);
+    for (const Eye& e : eyes_of(m.in))
+      if (std::ranges::none_of(eyes, [&](const Eye& x) { return alike(x, e); })) eyes.push_back(e);
 
   SceneWatch own;
   if (!options.watch && !still) own = gather.watch(frames), took(times.gathered);
@@ -1962,7 +2024,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     Instant in = gather.at(frame);
     if (!kept_light) return in;
     kept_light->keep(state, {frame, nullptr});
-    state = on(state, gather.digest(in), in.eye, frame);
+    state = on(state, gather.digest(in), eyes_of(in), frame);
     return in;
   };
   const auto whole = [&] {  // how far the way from a moment to the next has gone by each frame
@@ -1985,10 +2047,9 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     for (const V3 v : much) to.put(v);
     state = ir::blake3(to.bytes);
     if (still) {
-      state = on(state, gather.digest(looks[0].in), eyes[0], 0);
-      for (std::size_t k = 1; k < eyes.size(); ++k) state = on(state, {}, eyes[k], 0);
+      state = on(state, gather.digest(looks[0].in), eyes, 0);
     } else {
-      for (const Moment& m : looks) state = on(state, gather.digest(m.in), m.in.eye, m.in.frame);
+      for (const Moment& m : looks) state = on(state, gather.digest(m.in), eyes_of(m.in), m.in.frame);
       Bytes moved;
       moved.put(state.bytes), moved.all(watched.moved), state = ir::blake3(moved.bytes);
     }
@@ -2005,7 +2066,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
         return out;
       }
       const Instant in = gather.at(next->frame);
-      state = on(state, gather.digest(in), in.eye, next->frame);
+      state = on(state, gather.digest(in), eyes_of(in), next->frame);
     }
     state = first, gather.strong(strong);
     took(times.gathered);
@@ -2022,7 +2083,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     looks.resize(1);
     trace(looks[0], eyes, options.still);
   } else {
-    for (Moment& m : looks) trace(m, std::array{m.in.eye}, options.moving);
+    for (Moment& m : looks) trace(m, eyes_of(m.in), options.moving);
   }
 
   // Of all the instants together, one in so many: the places, as many as bring something, four times as many each time.
@@ -2121,7 +2182,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
         continue;
       }
       Moment middle{look_at(a + (b - a) / 2), {}, {}, {}};
-      trace(middle, std::array{middle.in.eye}, options.moving);
+      trace(middle, eyes_of(middle.in), options.moving);
       of_its_own(middle);
       if (worse(middle, way(kept[k], kept[k + 1], middle.in.frame)) > kNoStep)
         kept.insert(kept.begin() + std::ptrdiff_t(k) + 1, std::move(middle)), close.insert(close.begin() + std::ptrdiff_t(k) + 1, 1);
