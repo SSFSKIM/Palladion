@@ -1002,12 +1002,12 @@ def build_scene():
         size=np.array(shoot_sizes, float),
         tint=shoot_tints,
         turn=lambda r: quat_mul(
-            P.quaternion(
+            P.turn(
                 0.095 * X.sin(1.45 * t - 0.26 * r.place[0] - 0.19 * r.place[1])
                 + 0.045 * X.sin(2.35 * t + 0.41 * r.place[0] - 0.31 * r.place[1]),
                 wind_axis,
             ),
-            P.quaternion(r.yaw, P.OUT),
+            P.turn(r.yaw, P.OUT),
         ),
     )
     scene.add(P.Copies(
@@ -1045,8 +1045,8 @@ def build_scene():
         size=np.array(bund_sizes, float),
         tint=bund_tints,
         turn=lambda r: quat_mul(
-            P.quaternion(0.075 * X.sin(1.6 * t - 0.28 * r.place[0]), wind_axis),
-            P.quaternion(r.yaw, P.OUT),
+            P.turn(0.075 * X.sin(1.6 * t - 0.28 * r.place[0]), wind_axis),
+            P.turn(r.yaw, P.OUT),
         ),
     )
     scene.add(P.Copies(

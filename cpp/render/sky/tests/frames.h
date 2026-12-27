@@ -86,11 +86,10 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   loop::EngineJob job;
   job.registry = source::make_registry(device.deviceClass(), parts);
   if (parts.formulas) job.registry = source::add_kernels(*job.registry, parts.formulas);
-  if (parts.shaders) job.registry = source::add_shaders(*job.registry, parts.shaders);
-  job.renderEpoch = source::render_epoch(ir::blake3(std::span<const std::uint8_t>()), *job.registry, device);
   if (workers->scene->may_finish()) job.registry = source::add_finish(*job.registry);
   if (ask.measured) job.registry = source::add_meter(*job.registry);
-  if (parts.shaders) job.registry = source::add_shaders(*job.registry, parts.shaders);  // over the finish too
+  if (parts.shaders) job.registry = source::add_shaders(*job.registry, parts.shaders);  // once, over the finish too
+  job.renderEpoch = source::render_epoch(ir::blake3(std::span<const std::uint8_t>()), *job.registry, device);
   job.preset = source::make_preset(named ? named : "preview", *job.registry, device, change);
   // Only what its frames ask for: a test opens device after device, and the whole registry's take minutes on each.
   std::string why;
