@@ -151,14 +151,16 @@ Vec Fill::along(const Sent& sent, const Vec& to) {
   return {one(0), one(1), one(2)};
 }
 
-Vec Fill::even(const Sent* sent, double open, const Vec& toward, const Vec& color) const {
+Vec Fill::even(const Sent* sent, double open, const Vec& toward, const Vec& normal, const Vec& color) const {
   const auto one = [&](std::size_t c, double stated, double color) {
     // What stands near is of the same colour and sends light on too, over and over.
     const double lifted = 1 / (1 - 0.9 * std::clamp(color, 0.0, 1.0) * (1 - open)), keeps = open * lifted;
     double out = stated * keeps;
     if (sent) {
       const auto& [all, x, y, z, lacks] = (*sent)[c];
-      out += std::min(open / 0.1, 1.0) * std::max(all + lifted * (x * toward.x + y * toward.y + z * toward.z) - (1 - keeps) * lacks, 0.1 * keeps * all);
+      const double comes = all + lifted * (x * toward.x + y * toward.y + z * toward.z) - (1 - keeps) * lacks;
+      if (rule == Rule::Of52) out += std::min(open / 0.1, 1.0) * std::max(comes, 0.1 * keeps * all);
+      else out += std::min(open / 0.4, 1.0) * std::max(std::min(comes, lifted * std::max(all + x * normal.x + y * normal.y + z * normal.z, 0.0)), 0.0);
     }
     return out;
   };
@@ -998,7 +1000,7 @@ Vec Stage::filled(const Spot& s, std::uint64_t seed) const {
     }
     return out;
   };
-  const auto answer = [&](const Sums& a) { return fill.even(sent ? &*sent : nullptr, a.open / a.ways, s.frame.z - a.lost * (1.5 / a.ways), s.sends); };
+  const auto answer = [&](const Sums& a) { return fill.even(sent ? &*sent : nullptr, a.open / a.ways, s.frame.z - a.lost * (1.5 / a.ways), s.frame.z, s.sends); };
   constexpr std::uint32_t kFew = 4, kMost = 16;  // of half a million no more is asked
   const double on = std::exp2(-1.5), lot = Point(seed, 0).pair(3).a;
   std::uint32_t times = 0;
@@ -2182,7 +2184,7 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
       a.lamps[i] = {s.lamps[k][1] > 0 ? s.lamps[k][0] / s.lamps[k][1] : 0, lamps[k].facing, written(lamps[k].color * (lamps[k].falls / kPi)), lamps[k].middle};
     }
     a.together = strongest > 0 ? together / strongest : 0, a.shine = brightest > 0 ? y(s.highlight) / s.ways / brightest : 0;
-    const auto even = [&](double open, const Vec& toward) { return filled_ && !world_.all_light ? world_.fill.even(sent ? &*sent : nullptr, open, toward, sends) : Vec{}; };
+    const auto even = [&](double open, const Vec& toward) { return filled_ && !world_.all_light ? world_.fill.even(sent ? &*sent : nullptr, open, toward, n, sends) : Vec{}; };
     const Vec around = s.around / s.ways + even(s.open / s.ways, n - s.lost * (1.5 / s.ways)), bare = s.bare / s.ways + even(1, n);
     a.open = y(bare) > 0 ? y(around) / y(bare) : 1;
     a.around = written(around), a.rest = written(rest), a.unshaded = written(unshaded), a.highlight = written(s.highlight / s.ways);

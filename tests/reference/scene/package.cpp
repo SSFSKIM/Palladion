@@ -1634,7 +1634,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   if (weighed) world.sky_mirrored = sky_mirrored, world.fill_mirrored = fill_mirrored;
   if (choices.fill_reach) world.fill.reach = *choices.fill_reach;
   seen_within(world, out.around_the_eye);
-  world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
+  world.fill.whole = choices.fill_whole, world.fill.rule = choices.fill_rule, world.steps = choices.mirror_steps;
   return out;
 }
 
