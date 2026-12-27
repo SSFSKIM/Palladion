@@ -1,4 +1,4 @@
-"""Shadows on walls and grounds: the map through which each draws its object's picture."""
+"""Shadows on walls and grounds: the map through which each draws its object's picture, and how soft that is where."""
 
 import math
 
@@ -98,6 +98,77 @@ def test_a_scene_moved_as_one_keeps_its_shadow_where_it_falls(moved) -> None:
     assert np.allclose(seen(flat, (1, 2)), (1 - 1.2, .8))
 
 
+def across(M: np.ndarray, sigma, growth, horizon, x: float, y: float) -> np.ndarray:
+    """How wide a picture's blur is in the scene along the two axes of its source, whose matrix in the scene is `M`, at a place of that."""
+    u, v = np.linalg.solve(M[np.ix_((0, 1, 3), (0, 1, 3))], (x, y, 1))[:2]
+    much = (growth[0] + growth[1] * u + growth[2] * v) / (1 + horizon[0] * u + horizon[1] * v)
+    return np.linalg.norm(M[:3, :2], axis=0) * sigma * max(much, 0.0)
+
+
+def written(shadow, x: float, y: float) -> np.ndarray:
+    shadow._settle(shadow.source)
+    paint = shadow[0].node.fill_paint.node
+    told = lambda name, unset: base(paint, name) if name in paint.stated_properties() else unset  # noqa: E731
+    return across(world(paint.source), base(paint, "blur_sigma"), told("blur_growth", (1, 0, 0)), told("blur_horizon", (0, 0)), x, y)
+
+
+def test_on_the_ground_it_is_crisp_where_she_stands_and_softer_with_every_unit_it_has_come() -> None:
+    girl = P.Square(1, fill_opacity=1)
+    low, high = (P.CastShadow(girl, ground=-1, lean=lean, length=.4, **how) for lean, how in ((.3, {}), (2, {"soft": .1})))
+    for x, y, up in ((.4, -1, 0), (0, 0, 1), (-.5, 1, 2), (3, 3, 4)):
+        assert np.allclose(written(low, x, y), .04 * up * math.sqrt(1 + .09 + .16)), "a lamp's by itself"
+        assert np.allclose(written(high, x, y), .1 * up * math.sqrt(1 + 4 + .16)), "a low lamp's has come far"
+    assert np.allclose(written(low, 0, -2), 0), "what is under the ground has come no way"
+    girl.shift(2 * P.UP)  # she jumps
+    assert np.allclose(written(low, 0, 1), .08 * math.sqrt(1.25))
+    said = P.CastShadow(girl, ground=-1, blur=.3)
+    assert np.allclose(written(said, 0, 3), .3) and np.allclose(written(said, 0, 1), .15) and np.allclose(written(said, 0, -1), 0)
+
+
+def test_on_a_wall_it_is_as_soft_everywhere_and_softer_the_larger_it_is() -> None:
+    man = P.Square(1, fill_opacity=1)
+    shadow = P.CastShadow(man, P.ORIGIN, size=1.5)
+    for at in ((0, 0), (1, 3)):
+        assert np.allclose(written(shadow, *at) * 1.5, .04 * 5 * .5)
+    assert np.allclose(written(P.CastShadow(man, P.ORIGIN, size=1), 0, 0), 0), "where he touches the wall"
+    assert np.allclose(written(P.CastShadow(man, P.ORIGIN, size=2, blur=.3), 1, 1) * 2, .3)
+
+
+def test_a_ground_whose_depth_is_seen_has_it_narrower_toward_the_horizon() -> None:
+    girl, sun = P.Square(1, fill_opacity=1), {"lean": .5, "length": .6}
+    shadow = P.CastShadow(girl, ground=P.Ground(-2, horizon=1, eye=8), **sun)
+    for up in (0, 1, 2.5):
+        far = up * .6 * 8 / 3  # how far behind the picture it lies: the ground is drawn 3 / 8 as deep as it is, at the feet
+        assert np.allclose(written(shadow, .3, up - 2), .04 * math.hypot(up, .5 * up, far) * 8 / (8 + far))
+    table = P.CastShadow(girl, ground=P.Ground(-2, horizon=1, eye=8).level(.5), **sun)
+    assert np.allclose(seen(table, (0, -.5)), (.5, -.9)) and np.allclose(written(table, 0, -1.5), 0)
+    map_ = P.CastShadow(girl, ground=P.Ground(-2, tilt=30 * P.DEGREES), **sun)  # drawn half as deep as it is, and heights by the cosine
+    assert np.allclose(written(map_, 0, -1), .04 * math.hypot(1 / math.cos(math.pi / 6), .5, .6 / .5))
+    with pytest.raises(ValueError, match="On a wall behind him"):
+        P.CastShadow(girl, ground=P.Ground(-2, horizon=1).wall(-1))
+
+
+@pytest.mark.parametrize("held", ["by itself", "in a group", "in a layout"])
+def test_it_is_as_soft_however_he_is_turned_and_drawn(held, pld_ir) -> None:
+    from palladion.mobject.tests.test_figures_as_classes import evaluated
+
+    man, scene = P.Layer(P.Square(1, fill_opacity=1), key="man"), P.Scene(fps=10)
+    shadow = P.CastShadow(man, ground=-2, lean=.5, length=.3)
+    shadow[0].node.fill_paint.node.key = "paint"
+    scene.add(shadow, {"by itself": lambda: man, "in a group": lambda: P.VGroup(man, P.Dot()).scale(.6).rotate(.3), "in a layout": lambda: P.Flex(man, P.Dot())}[held]())
+    for play in man.animate.shift(P.UP).scale(1.7), man.animate.rotate(.7), man.animate.stretch(3, 0), shadow.soft.animate.set_value(.08):
+        scene.play(play, run_time=.2)
+    ev = evaluated(pld_ir, scene)
+    upright = next((str(n["id"]) for n in ev.nodes if n.get("type_name") == "Upright"), ev.ids["man"])
+    assert held == "by itself" and upright != ev.ids["man"] or held != "by itself"
+    for f, soft in [*((f, .04) for f in range(6)), (len(ev.frames) - 1, None)]:
+        M = np.array([float.fromhex(v) for v in ev.frames[f][upright]["world"]]).reshape(4, 4).T
+        got = [across(M, *(ev.prop("paint", name, f) for name in ("blur_sigma", "blur_growth")), (0, 0), 1, up - 2) for up in (0, 1, 3)]
+        assert np.allclose(got[0], 0) and np.allclose(got[2], 3 * got[1])
+        if soft is not None:
+            assert np.allclose(got[1], soft * math.sqrt(1 + .25 + .09)), f
+
+
 def pictured(scene, monkeypatch) -> list:
     """What the shadows of the scene are of, by type, as the package is written."""
     seen, was = [], effects.gather
@@ -123,12 +194,24 @@ def test_it_goes_on_with_what_the_object_turns_into(monkeypatch) -> None:
         scene.play(turn(man, other))
         scene.play((man if turn is P.Transform else other).animate.shift(P.LEFT), shadow.animate.set_color(P.RED))
         once = pictured(scene, monkeypatch)
-        assert sorted(once) == sorted(["Square", *then] * 2)
-        assert len(shadow.node.children) == 2 and scene.to_wire() == scene.to_wire()
+        assert sorted(once) == sorted(["Square", *then])
+        assert len(shadow.node.children) == 1 and scene.to_wire() == scene.to_wire()
     scene, man = P.Scene(), P.Square(1, fill_opacity=1)
     scene.add(P.CastShadow(man, P.ORIGIN), man)
     scene.play(P.TransformFromCopy(man, P.Circle(1)))
-    assert pictured(scene, monkeypatch) == ["Square"] * 2
+    assert pictured(scene, monkeypatch) == ["Square"]
+
+
+def test_a_copy_of_them_both_is_as_soft(pld_ir) -> None:
+    from palladion.mobject.tests.test_figures_as_classes import evaluated
+
+    man, scene = P.Square(2, fill_opacity=1), P.Scene(fps=10)
+    both = P.Layer(P.CastShadow(man, ground=-1), man.scale(1.5))
+    scene.add(both, both.copy())
+    scene.wait(.1)
+    ev = evaluated(pld_ir, scene)
+    said = [[ev.frames[0][str(n["id"])]["properties"][name] for name in ("blur_sigma", "blur_growth")] for n in ev.nodes if n["kind"]["type"] == "SoftPicture"]
+    assert len(said) == 2 and said[0] == said[1]
 
 
 def test_it_has_one_colour() -> None:
@@ -157,7 +240,7 @@ def test_it_follows_the_lamp_and_its_own_numbers() -> None:
     scene, floor = P.Scene(), P.Line()
     walk = P.CastShadow(man := P.Circle(1, fill_opacity=1), ground=floor)
     scene.add(floor, walk, man)
-    scene.play(walk.lean.animate.set_value(-.5), walk.length.animate.set_value(.1))
+    scene.play(walk.lean.animate.set_value(-.5), walk.length.animate.set_value(.1), walk.soft.animate.set_value(.1))
     assert scene.to_wire()
 
 

@@ -101,7 +101,7 @@ def test_a_figure_throws_an_outline_a_limb_that_bends_as_it_does(pld_ir, tmp_pat
 
     def look(pictures) -> None:
         outline, = {p.source for p in pictures}
-        assert len(pictures) == 2 and outline.parent is g.node and outline.group_part == fb.Part.Source
+        assert len(pictures) == 1 and outline.parent is g.node and outline.group_part == fb.Part.Source
         ways = {m._bent.how for m in g.get_family() if getattr(m, "_bent", None) is not None}
         assert len(ways) < 10 and len(paths(outline)) == len(ways) + 3  # arms, legs and the coat; two palms and the face's line
         assert alike(g.node, outline)

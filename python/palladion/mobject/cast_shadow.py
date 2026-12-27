@@ -91,7 +91,7 @@ class CastShadow(Layer):
         part = SVGShape(node, np.zeros((0, 3)), ())
         super().__init__(part, opacity=opacity, clip=clip, blend=blend, z_index=z_index, key=key)
         part.set_fill(effects._one_color("a shadow", color))
-        effects.throws(mobject, self)
+        effects._SHADOWS.add(self)
         x0, y0 = (fold(v) for v in tuple(offset)[:2])
         # The two add up, and what nobody said is none.
         soft = (_SOFT if blur is None else 0.0) if soft is None else soft
@@ -116,6 +116,15 @@ class CastShadow(Layer):
         p = (two - one) / 2
         self._lay(node, -p, two, (q0 + r0, q0 - r0), (1.0, 0.0, a, h), (x0 - a * g, g * (1 - h) + y0))
 
+    @property
+    def source(self):
+        """The node whose picture it is."""
+        return self[0].node.fill_paint.node.source
+
+    def _copied(self) -> None:
+        super()._copied()
+        effects._SHADOWS.add(self)
+
     def _soften(self, paint) -> None:
         """Writes how wide the blur of a picture of it is, by where in the scene its source is: `_wide` before `M` makes it a shadow,
         on a wall everywhere, on the ground `_HIGH` over it, and there in proportion to the height."""
@@ -134,7 +143,7 @@ class CastShadow(Layer):
 
     def _settle(self, *of) -> None:
         """As the package is written: there is a picture of each of the nodes `of`, the object's own and then what is drawn where the
-        object is not."""
+        object is not, and each is as soft as where that lies says."""
         for part in list(self):
             first = part.node
             old = first.fill_paint.node
@@ -149,6 +158,7 @@ class CastShadow(Layer):
                 new.angle, new.scale, new.translation = old.base("angle"), old.base("scale"), old.base("translation")
                 self._soften(new)
                 self.node.add(node)
+            self._soften(old)
 
     def _lay(self, node, turn, own, size, m, t) -> None:
         """Writes the map `m` (in columns) and `t` of the scene into the node: as its two turns and the sizes between them."""
@@ -161,4 +171,4 @@ class CastShadow(Layer):
             [0.0, 0.0, 1.0]], dtype=object))
         paint = node.fill_paint.node
         paint.angle, paint.scale, paint.translation = own, (*size, 1.0), (cos * x + sin * y, cos * y - sin * x, 0.0)
-        self._soften(paint)
+        paint.blur_sigma = self._wide, self._wide  # until `_settle`
