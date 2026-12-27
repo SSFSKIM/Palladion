@@ -638,11 +638,12 @@ class Shapes:
         """Refuses an object that changes its shape and gives its place to another from one instant on."""
         item = shape.item
         if shape.stays:
-            others = [(s, p.node) for p in shape.pairs if p.own for s in self._sources.get(id(p.node), ())]
+            its = {id(n): n for n in (shape.taken(0) if shape.one else [p.node for p in shape.pairs if p.own])}
+            others = [(s, n) for k, n in its.items() for s in self._sources.get(k, ())]
         elif shape.by._keeps_source():
             return
         else:
-            its = {id(n): n for p in shape.pairs if (n := leaf_of(p.source)) is not None}
+            its = {id(n): n for n in (shape.taken(0) if shape.one else [leaf_of(p.source) for p in shape.pairs]) if n is not None}
             for k in its:
                 self._sources.setdefault(k, []).append(shape)
             others = [(p.shape, n) for k, n in its.items() for p in self._of.get(k, ()) if p.shape.stays and p.own]
@@ -1377,7 +1378,7 @@ class Shapes:
         from palladion.mobject.lowering import _solve, member_frame
 
         item, c = shape.item, self.compiler
-        apart, stands = (None, False) if not shape.nodes or shape.staggered or self._brief(shape) else self._apart(shape)
+        apart, stands = (None, False) if not shape.nodes or shape.staggered or self._brief(shape) and not (shape.one and shape.lands) else self._apart(shape)
         what = type(item).__name__
         # What begins at this instant reads where the object stands, and so does what follows a part of it: `b` is put in
         # the other one's place first.

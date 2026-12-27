@@ -31,8 +31,8 @@ from palladion.rig.net import net
 from palladion.morph import laid as L
 from palladion.morph.laid import kept
 
-from .contour import TOLD, Silhouette, _within, means, pair
-from .drawn import Drawn, Piece, copied, cover
+from .contour import TOLD, Silhouette, _off, _within, means, most, pair
+from .drawn import Drawn, Piece, copied, cover, nothing_seen
 from .inside import Inside
 
 V = fb.PathVerb
@@ -88,6 +88,9 @@ class Curve:
         #: Where the two are weak as a pair, told about the middles of both, and why: "far", or "inside".
         self.weak = ("far", self.laid.apart[1]) if alike > ALIKE and not self.one else None
         self.sides = tuple(Silhouette(*x, slits=not self.one) for x in its)
+        for of, s in enumerate(self.sides):
+            if not s.outer:
+                raise nothing_seen(of)
         self.lines = pair(*self.sides, marks, AT if self.one else None)
         #: The rings of all lines, a row a place: x and y of each part.
         self.rings = [r for line in self.lines for r in np.split(line.parts.reshape(len(line.parts), -1), np.cumsum(line.counts)[:-1])]
@@ -222,20 +225,6 @@ class Way:
         return [np.array(xy(self.curve.parts(r, np)), float) for r in (0.0, .1, .22, .35, .5, .65, .78, .9, 1.0)]
 
 
-def _off(line: np.ndarray, points: np.ndarray) -> np.ndarray:
-    """How far points lie outside of a closed line, less than 0 within it."""
-    out = np.empty(len(points))
-    a, d = line, np.roll(line, -1, 0) - line
-    long = np.maximum((d ** 2).sum(1), 1e-300)
-    for at in range(0, len(points), 4096):
-        x = points[at:at + 4096]
-        s = a[None] - x[:, None]
-        u = np.clip(-(s * d[None]).sum(2) / long, 0, 1)
-        off = np.sqrt(((s + u[..., None] * d[None]) ** 2).sum(2)).min(1)
-        out[at:at + 4096] = np.where(_within(line, x), -off, off)
-    return out
-
-
 def xy(much: Sequence) -> list[tuple]:
     """The value of each column, each of `much` counting in x and in y."""
     return [x for v in much for x in ((v, 0.0), (0.0, v))]
@@ -286,7 +275,7 @@ class _Bent:
         self.shades = [_shades(side)]
         if drawing.after is not None:
             look = drawing.after[0](side.low, cell, side.look.shape[:2])
-            self.shades.append(_shades(SimpleNamespace(look=look, most=_most(look), low=side.low, cell=cell, gaps=side.gaps, _stand=side._stand)))
+            self.shades.append(_shades(SimpleNamespace(look=look, most=most(look), low=side.low, cell=cell, gaps=side.gaps, _stand=side._stand)))
         self.counts = range(len(AT)) if curve.one else [k for k in range(4) if k != 3 - of]  # which parts count while its gaps close
 
         def told(places):
@@ -403,7 +392,8 @@ def flat(p: Piece, cell: float) -> list[tuple]:
     out = [("fill", (verbs, q[:, :2], None if p.line.widths is None else q[:, 2]))]
     if p.wide > WIDE * cell and p.node.dash is None and float(p.value("stroke_opacity")[0]) > 0:
         rings = [r for x, closed in lines for r in around(x[:, :2], x[:, 2] * p.wide / 2, closed, p.node, OFF * cell)]
-        out.append(("stroke", (ring_verbs([len(r) for r in rings]), np.concatenate(rings), None)))
+        if rings:  # none round what has no length
+            out.append(("stroke", (ring_verbs([len(r) for r in rings]), np.concatenate(rings), None)))
     return out
 
 
@@ -470,11 +460,6 @@ def _shades(side) -> tuple:
     beside = _beside(side) if side.gaps else None
     far, place = _from_far(side, BLUR, beside)
     return far, _from_far(side, NEAR, beside)[0], beside, place
-
-
-def _most(look: np.ndarray) -> float:
-    there = look[..., 3][look[..., 3] > .02]
-    return float(np.quantile(there, .9)) if len(there) else 1.0
 
 
 def _from_far(side: Silhouette, much: float, beside: np.ndarray | None) -> tuple[np.ndarray, tuple]:

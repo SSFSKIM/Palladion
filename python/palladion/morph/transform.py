@@ -103,7 +103,7 @@ class ReplacementTransform(Morphing):
     _own_changes = _between = None
 
     def _set_up(self):
-        draw = None if type(self) is not ReplacementTransform or is_view(self.mobject) else getattr(
+        draw = None if type(self) is not ReplacementTransform or self.as_one or is_view(self.mobject) else getattr(
             self.mobject, "_draw_change", None)
         between, own, *self._places = (None if draw is None else draw(self)) or (None, None, {}, {})
         self.__dict__.update(_own_changes=own, _between=between, _changes_shape=own is None)

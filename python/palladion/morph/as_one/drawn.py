@@ -15,14 +15,20 @@ from palladion.rig.bend import cubics
 from palladion.rig.light import covered
 
 STILL = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+#: A drawing no larger than this, or no more of which is there anywhere, is nothing.
+TINY, SEEN = 1e-6, .02
 
 
 class CantLay(NotImplementedError):
     """What `as_one` can't bend yet: `what` says which of the object, `instead` the form that does it."""
 
-    def __init__(self, what: str, instead: str = "Fade from the one to the other, `P.FadeTransform(a, b)`"):
+    def __init__(self, what: str, instead: str = "Fade from the one to the other, `P.FadeTransform(a, b)`", of: int | None = None):
         super().__init__(f"{what}. {instead}")
-        self.what, self.instead = what, instead
+        self.of = of  # which of the two, where that is known
+
+
+def nothing_seen(of: int | None = None) -> CantLay:
+    return CantLay("nothing of it is seen as the change begins", "Fade the other one in or out by itself, `P.FadeIn(x)` or `P.FadeOut(x)`, or start when both have something to show", of)
 
 
 def through(m, points) -> np.ndarray:
@@ -269,10 +275,17 @@ class Drawn:
         self._values = values
         inked = [p for p in self.leaves if len(p.points)]
         if not inked:
-            raise CantLay("it draws nothing")
+            raise nothing_seen()
         low = np.min([p.points.min(0) - p.wide / 2 for p in inked], 0)
         high = np.max([p.points.max(0) + p.wide / 2 for p in inked], 0)
         self.box = (*low, *high)
+
+    def seen(self) -> "Drawn":
+        """Itself, if anything of it is seen."""
+        low, long = np.array(self.box[:2]), max(self.box[2] - self.box[0], self.box[3] - self.box[1])
+        if max(np.ptp(p.points, 0).max() for p in self.leaves if len(p.points)) < TINY or self(low, long / 256, (256, 256))[..., 3].max() <= SEEN:
+            raise nothing_seen()
+        return self
 
     def _net(self, rest: N.RestMesh, map_) -> Net:
         if id(rest) not in self.nets:
@@ -321,7 +334,8 @@ def copied(p: Piece, line: Callable, rest: Callable, grows, clips: bool = False)
             painted(stroke, "fill", "stroke")
             stroke.stroke_width, stroke.stroke_opacity = 0.0, 0.0
             g = N.Group(type_name=node.type_name)
-            g.add(*([fill] if p.paint("fill_opacity") != (0.0,) or node.fill_paint is not None else []), stroke)
+            much = p.paint("fill_opacity")[0]
+            g.add(*([fill] if isinstance(much, Expr) or much != 0 else []), stroke)
         else:
             painted(g, "stroke", "stroke")
             g.stroke_width = p.paint("stroke_width")[0] * p.thick * grows

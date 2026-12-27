@@ -416,6 +416,60 @@ def test_a_part_by_part_change_after_it_goes_from_the_parts_it_has_then(art, tmp
     assert np.allclose(x[-1], (0, 1), atol=.02)
 
 
+def disc(x=0.0, color="#c04030"):
+    return P.Circle(radius=.8, color=color, fill_opacity=1, stroke_width=0).shift([x, 0, 0])
+
+
+def test_a_fill_that_comes_meanwhile_is_under_a_line_that_had_none(art, tmp_path):
+    a = P.Circle(color="#c04030")
+    s = scene_of(a)
+    s.play(P.Transform(a, P.Square(fill_opacity=1, stroke_width=0), as_one=True), a.animate.set_fill(opacity=1), run_time=1, rate_func=P.linear)
+    look = Film(s, tmp_path).picture(6)
+    assert look[look.shape[0] // 2, look.shape[1] // 2, 0] > .1
+
+
+def test_what_fades_out_meanwhile_leaves_nothing(tmp_path):
+    a = disc()
+    s = scene_of(a)
+    s.play(P.Transform(a, P.Rectangle(height=.4, width=5, color="#000000", fill_opacity=1, stroke_width=0), as_one=True), a.animate.set_opacity(0),
+           run_time=1, rate_func=P.linear)
+    assert Film(s, tmp_path).picture(15)[..., :3].max() < .02  # black, over black
+
+
+def test_one_that_takes_no_time_is_there_at_once(tmp_path):
+    a = disc(-3)
+    s = scene_of(a)
+    s.wait(.2)
+    s.play(P.Transform(a, P.Square(fill_opacity=1).shift([3, 1, 0]), as_one=True, run_time=0))
+    s.wait(.2)
+    x = Film(s, tmp_path, at=middle(a))["at"]
+    assert np.allclose(x[2], (-3, 0), atol=1e-3) and np.allclose(x[-1], (3, 1), atol=1e-3)
+
+
+@pytest.mark.parametrize("one, two", [(True, True), (True, False), (False, True)])
+def test_an_object_goes_one_way_at_a_time(one, two):
+    a = disc(-3)
+    s = scene_of(a)
+    s.play(P.Transform(a, disc(3), as_one=one), P.ReplacementTransform(a, disc(), as_one=two))
+    with pytest.raises(DiagnosticError, match="one outline goes one way"):
+        s.to_wire()
+
+
+def test_marks_say_which_piece_goes_with_which(art):
+    a, b = P.VGroup(disc(-2), disc(2)), P.VGroup(disc(-2), disc(2))
+    places = lambda c: sorted(tuple(np.sign(e[:, 0].mean()) for e in line.ends) for line in c.lines)  # noqa: E731
+    assert places(Pair(a, b).curve) == [(-1, -1), (1, 1)]
+    assert places(Pair(a, b, [((-2, 0), (2, 0)), ((2, 0), (-2, 0))]).curve) == [(-1, 1), (1, -1)]
+
+
+def test_bars_go_as_one_where_it_is_said():
+    ax = P.Axes(x_range=(0, 4), y_range=(0, 2))
+    a, b = ax.plot_bars({1: 1., 2: 1.}), ax.plot_bars({1: 1., 2: 1.5, 3: 1.})
+    s = scene_of(ax, a)
+    s.play(P.ReplacementTransform(a, b, as_one=True))
+    assert b"OneShape" in s.to_wire()
+
+
 # -- what is said ------------------------------------------------------------------------------------------------
 def _part_after(art):
     a, b = ends(art)
@@ -459,6 +513,18 @@ def _nothing(art):
     return s
 
 
+def _all_clear(art):
+    s = scene_of(a := P.Circle(fill_opacity=0, stroke_opacity=0))
+    s.play(P.Transform(a, art(SHIP), as_one=True))
+    return s
+
+
+def _no_size(art):
+    s = scene_of(a := P.Circle())
+    s.play(P.Transform(a, P.Square().scale(0), as_one=True))
+    return s
+
+
 def _a_computed_curve(art):
     s = scene_of(a := P.FunctionGraph(lambda x: x * x))
     s.play(P.Transform(a, art(SHIP), as_one=True))
@@ -472,6 +538,8 @@ def _a_computed_curve(art):
     (_after_parts, "as_one=True too"),
     (_words, "FadeTransform"),
     (_nothing, "draws nothing"),
+    (_all_clear, "nothing of it is seen"),
+    (_no_size, "with <Square>: nothing of it is seen"),
     (_a_computed_curve, "computed as the film runs"),
 ])
 def test_what_cannot_be_is_refused_by_name_with_what_can(art, made, says):

@@ -48,6 +48,13 @@ class Gap(NamedTuple):
     within: list = []
 
 
+def most(look: np.ndarray) -> float:
+    """How much is there where a drawing is, 0 where nothing is."""
+    a = look[..., 3]
+    there = a[a > min(.02, .5 * float(a.max()))]
+    return float(np.quantile(there, .9)) if len(there) else 0.0
+
+
 class Silhouette:
     """A drawing as this looks at it. `middle`, `size`: what its coordinates are told by, here and in `Way`. `slits`: whether what reaches in from outside is a gap; else only a hole is."""
 
@@ -59,8 +66,7 @@ class Silhouette:
         self.cell = max(x1 - x0, y1 - y0) / (SQUARES - 24)
         self.low = np.array([(x0 + x1) / 2, (y0 + y1) / 2]) - SQUARES / 2 * self.cell
         self.look = drawing(self.low, self.cell, (SQUARES, SQUARES))
-        there = self.look[..., 3][self.look[..., 3] > .02]
-        self.most = float(np.quantile(there, .9)) if len(there) else 1.0
+        self.most = most(self.look)
         a = np.clip(self.look[..., 3] / self.most, 0, 1)
         k = GAPS / 2 * (SQUARES - 24)
         big = np.pad(a, 40)
@@ -400,13 +406,14 @@ OF_TWO, OF_ONE, WITHIN = (5.0, 1.0, 1.0, 0.0, 0.0, .025, .12), (1.0, .2, .7, 20.
 KNOWN, ROUND = 5.0, .06
 
 
-def _together(a: _Round, b: _Round, marks: Sequence[tuple] = (), costs: tuple = OF_TWO, n: int = 256) -> np.ndarray:
+def _together(a: _Round, b: _Round, marks: Sequence[tuple] = (), costs: tuple = OF_TWO, apart_by=0.0, n: int = 256) -> np.ndarray:
     """Two closed lines along together, once round: how far along each, a row for each step, both going on all the time. By the least sum of what the pairs cost. `marks`: places of the
-    two drawings known to be the same."""
+    two drawings known to be the same. `apart_by`: how far the second lies from the first, which is no difference between them."""
     from scipy import ndimage
 
     u = np.arange(n) / n
-    p, q = a.large(u), b.large(u)
+    p, q = a.large(u), b.large(u) - apart_by
+    marks = [(x, y - apart_by) for x, y in marks]
 
     def ways(x):
         t = np.roll(x, -2, 0) - np.roll(x, 2, 0)
@@ -471,13 +478,16 @@ def pair(first: Silhouette, second: Silhouette, marks: Sequence[tuple] = (), tol
     out, taken = [], (set(), set())
     known = [((np.asarray(a) - first.middle) * first.size / size, (np.asarray(b) - second.middle) * second.size / size) for a, b in marks]
     costs = OF_TWO if told is None else OF_ONE
+    said = {tuple(min(range(len(x)), key=lambda k: float(_off(x[k].line, p[None])[0])) for x, p in zip(rounds, m)) for m in known if all(rounds)}
+    for i, j in said:  # the pieces in which a mark lies go together
+        far[i, j] -= 100
     for i, j in zip(*linear_sum_assignment(far)):
         a, b = rounds[0][i], rounds[1][j]
-        if i and j and min(much[0][i], much[1][j]) < .15 * max(much[0][i], much[1][j]):
+        if i and j and (i, j) not in said and min(much[0][i], much[1][j]) < .15 * max(much[0][i], much[1][j]):
             continue
         taken[0].add(i)
         taken[1].add(j)
-        out.append(_line(a, b, _together(a, b, known, costs), size, told))
+        out.append(_line(a, b, _together(a, b, known, costs, middles[1][j] - middles[0][i] if (i, j) in said and (i or j) else 0.0), size, told))
     for of, (mine, its) in enumerate(zip(rounds, taken)):
         for k, r in enumerate(mine):
             if k in its:
@@ -521,6 +531,20 @@ def _with_holes(out: list[Line], first: Silhouette, second: Silhouette, size: fl
         out[k] = Line(tuple(np.vstack([x, y]) for x, y in zip(was.ends, ring.ends)), np.concatenate([was.parts, ring.parts]), (*was.counts, *ring.counts))
         for s, gap in ((first, g), (second, other[1])):
             s.gaps = [x for x in s.gaps if x is not gap]
+    return out
+
+
+def _off(line: np.ndarray, points: np.ndarray) -> np.ndarray:
+    """How far points lie outside of a closed line, less than 0 within it."""
+    out = np.empty(len(points))
+    a, d = line, np.roll(line, -1, 0) - line
+    long = np.maximum((d ** 2).sum(1), 1e-300)
+    for at in range(0, len(points), 4096):
+        x = points[at:at + 4096]
+        s = a[None] - x[:, None]
+        u = np.clip(-(s * d[None]).sum(2) / long, 0, 1)
+        off = np.sqrt(((s + u[..., None] * d[None]) ** 2).sum(2)).min(1)
+        out[at:at + 4096] = np.where(_within(line, x), -off, off)
     return out
 
 

@@ -466,7 +466,7 @@ class One(Shape):
 
         strokes = [self._strokes(t) * (float(self.number(t, "stroke_scale")[0]) if holds else 1.0) for t in tops]
         its = [(t, (*m[:4], *at), w) for t, m, at, w in zip(tops, arounds, rel, strokes, strict=True)]
-        drawn = Drawn(its, number, self._line, self._live, self._values)
+        drawn = Drawn(its, number, self._line, self._live, self._values).seen()
         drawn.after = self._painted(drawn, lambda to: Drawn(its, lambda node, prop: to.get((id(node), prop)) or number(node, prop), self._line))
         return SimpleNamespace(drawn=drawn, arounds=arounds, rel=rel, shown=shown, strokes=strokes)
 
@@ -569,7 +569,7 @@ class One(Shape):
             second = self._side(1)
             self._build(first, second)
         except CantLay as e:
-            raise self._refusal(k, e) from None
+            raise self._refusal(k if e.of is None else e.of, e) from None
 
     def _build(self, first, second) -> None:
         from palladion.morph.as_one.stage import Curve, stage

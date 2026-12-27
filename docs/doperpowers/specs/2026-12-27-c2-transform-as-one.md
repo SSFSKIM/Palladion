@@ -68,7 +68,7 @@ The first plan bent both drawings along `lay`'s flow and hid behind the common o
 
 ## Refused by name
 
-Each with the form that does it: light on a drawing (its form would have to change too); a text or formula, or a curve that is still computed, whose outlines only the build has; a drawing whose points or places inside it go by a value or a play where the change begins; one drawn in part only; a video or a shader as paint; an object out of the plane; a part's own shadow; a change that begins inside, or goes on from, a `Transform` part by part; `lag_ratio`; `same=` with a name that one of the two hasn't, or that is no part; an act on one part of an object while it is one shape, and after a `Transform(..., as_one=True)` from then on (`ReplacementTransform` leaves an object with parts).
+Each with the form that does it: light on a drawing (its form would have to change too); a text or formula, or a curve that is still computed, whose outlines only the build has; a drawing whose points or places inside it go by a value or a play where the change begins; one drawn in part only; a video or a shader as paint; an end of which nothing is seen; an object out of the plane; a part's own shadow; a change that begins inside, or goes on from, a `Transform` part by part; `lag_ratio`; `same=` with a name that one of the two hasn't, or that is no part; an act on one part of an object while it is one shape, and after a `Transform(..., as_one=True)` from then on (`ReplacementTransform` leaves an object with parts).
 
 ## The general primitive, and where it caps reach
 
@@ -76,6 +76,7 @@ Each with the form that does it: light on a drawing (its form would have to chan
 
 - It bends what has an outline. A leaf with a light, a text by its own node or a video each need their own answer here. The means that would take all of them at once is a **picture of any node, laid at rest on a net**: `SoftPicture` with the unit `Rest`, which the package refuses today. It would also make a drawing of a thousand shapes cost one picture while it changes. It costs sharpness (a picture is resampled) and a pass; so it belongs beside this and not in its place. Not built.
 - It is a map of the plane. Two poses in which a limb passes before the body are no such map; `same=` says that the hand is the hand, but an arm in front of a chest needs a layer of its own. A figure is for that.
+- Pieces that `same=` sends across each other pass through one another, with the paint of the one over the other up to a straight edge while they overlap.
 - Two curves that nearly touch may touch for a moment on their way (a letter R into a g). Keeping a curve a hair apart from itself is left out.
 
 ## Measured
