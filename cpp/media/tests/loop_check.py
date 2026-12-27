@@ -632,9 +632,13 @@ def main() -> int:
             return run("frame", packages["both"], "--preset", "preview", "--size", small, "--frame", "0", "--png", scratch / f"{name}.png",
                        env=its)
 
+        # How long a daemon may take over its set of pipelines: 944 s on an L4 whose driver had none of them, 312 s for a second
+        # daemon there. Pictures come in 4 to 5 s all the while.
+        SET_S = 1800
+
         # A picture waits for its own pipelines, so the last of a set may come after it.
         def until(log: Path, sets: int) -> tuple[int, int]:
-            for _ in range(30000):  # a driver that has none of them compiled has taken over 3 min
+            for _ in range(SET_S * 50):
                 if opened(log)[1] >= sets:
                     break
                 time.sleep(0.02)
@@ -718,7 +722,7 @@ def main() -> int:
         MASTERS = r"pipelines were ready in ([\d.]+) s, \d+ of them made: \w+, formulas by Kernel"
 
         def ready(log: Path) -> float:
-            for _ in range(30000):  # a driver that has none of them compiled has taken over 3 min
+            for _ in range(SET_S * 50):
                 if found := re.search(MASTERS, log.read_text()):
                     return float(found[1])
                 time.sleep(0.02)

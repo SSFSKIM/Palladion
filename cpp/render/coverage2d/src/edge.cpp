@@ -196,7 +196,8 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
   if (!places.empty() && places.back().half == half) places.clear();
   if (!std::isfinite(half)) return false;
   half = std::min(half, kWidest);
-  const double most = std::max(half, double(EDGE_LEAST));
+  const float hard = EDGE_LEAST * float(net && net->leans ? net->fine : 1);  // as wide as a pixel is, at most
+  const double most = std::max(half, double(hard));
 
   // The outline in pixels. What lies out of the frame by more than an edge reaches may be cut short.
   scene::Path32 decoded;
@@ -206,9 +207,24 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
   if (path->verbs.empty()) return false;
   std::vector<curve::Point> points;
   points.reserve(path->points.size());
-  for (const auto& p : path->points)
-    points.push_back({float(px[0] * p[0] + px[2] * p[1] + px[4]), float(px[1] * p[0] + px[3] * p[1] + px[5])});
-  if (std::ranges::any_of(points, [](const curve::Point& p) { return !(std::fabs(p.x) < 0x1p22f && std::fabs(p.y) < 0x1p22f); })) return false;
+  const auto fits = [](double x, double y) { return std::fabs(x) < 0x1p22 && std::fabs(y) < 0x1p22; };
+  for (const auto& p : path->points) {
+    const double x = px[0] * p[0] + px[2] * p[1] + px[4], y = px[1] * p[0] + px[3] * p[1] + px[5];
+    if (net && net->leans && !fits(x, y)) {
+      // Cut the original loops, not their rounded vertices: the winding may come from far beyond the frame.
+      decoded = clipped_edge(*path, px, width, height, most + 2);
+      path = &decoded;
+      if (path->verbs.empty()) return false;
+      points.clear();
+      for (const auto& q : path->points) points.push_back({q[0], q[1]});
+      break;
+    }
+    points.push_back({float(x), float(y)});
+  }
+  if (std::ranges::any_of(points, [&](const curve::Point& p) { return !fits(p.x, p.y); })) {
+    if (net && net->leans) throw std::invalid_argument("coverage2d: a soft edge too large for its plane");
+    return false;
+  }
   std::vector<curve::Verb> verbs(path->verbs.size());
   std::ranges::transform(path->verbs, verbs.begin(), [](uint8_t v) { return curve::Verb(v); });
   const float beside = float(most) + 2;
@@ -236,7 +252,7 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
   PlacedEdge out;
   auto& w = out.words;
   w.assign(EDGE_HEADER, 0);
-  if (const auto [at, strength] = place_grain(e.grain, net ? net->frame : px, resources, store, to.pictures); strength > 0)
+  if (const auto [at, strength] = place_grain(e.grain, net ? net->frame : px, resources, store, to.pictures, net); strength > 0)
     w[EDGE_GRAIN] = 1 + at * (PICTURE_WORDS / 4), w[EDGE_STRENGTH] = word(strength);
 
   // The cells, large enough that a soft edge, which many pieces reach, is not listed more finely than it is read.
@@ -249,7 +265,7 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
     for (const Segment& p : pieces) n += (std::fabs(p.x1 - p.x0) + more) * (std::fabs(p.y1 - p.y0) + more) / (cell * cell);
     return n;
   };
-  while (shift < 8 && work(shift) > 1 << 17) ++shift;
+  while (shift < (net && net->leans ? 16 : 8) && work(shift) > 1 << 17) ++shift;
   const auto [x0, y0, x1, y1] = over(shift);
   const int columns = x1 - x0 + 1, rows = y1 - y0 + 1, cell = 1 << shift;
   const size_t cells = size_t(columns) * rows;
@@ -261,7 +277,7 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
     for (int cy = 0; cy < rows; ++cy) {
       const std::span<float> row = std::span(reach).subspan(size_t(cy) * columns, size_t(columns));
       most_near(places, middle(x0, 0), middle(y0 + cy, 0), float(cell), float(by), row);
-      for (float& r : row) r = std::max(r, EDGE_LEAST) + float(by), r *= r;
+      for (float& r : row) r = std::max(r, hard) + float(by), r *= r;
     }
   }
 
@@ -359,14 +375,15 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
 }
 
 PlacedGrain place_grain(const scene::Grain& grain, const Affine2d& px, const CpuResources& resources, SoftStore& store,
-                        std::vector<PlacedPicture>& pictures) {
+                        std::vector<PlacedPicture>& pictures, const PlacedNet* net) {
+  const bool leans = net && net->leans;
   if (grain.image.is_zero()) return {};
   const Affine2d map = after(px, grain.place);
   // An image seen so small that a pixel holds several of its own has no grain left to break anything up with.
   const double wide = std::sqrt(std::fabs(map[0] * map[3] - map[1] * map[2]));
-  const float strength = float(std::min(grain.strength, 1.) * std::min(2 * wide, 1.));
+  const float strength = float(std::min(grain.strength, 1.) * (leans ? 1. : std::min(2 * wide, 1.)));  // on a plane that differs (grain_at)
   if (!(strength > 0)) return {};
-  auto of = place_image({grain.image, grain.wrap_u, grain.wrap_v}, false, map, resources, store.images());
+  auto of = place_image({grain.image, grain.wrap_u, grain.wrap_v}, false, map, resources, store.images(), leans, net && net->within);
   if (!of) return {};
   pictures.push_back(std::move(*of));
   return {uint32_t(pictures.size() - 1), strength};

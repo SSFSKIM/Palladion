@@ -238,6 +238,7 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
   {
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+    if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
     {
       Frames engine(*dev, workers);
       FramesAsk whole = ask;
@@ -329,6 +330,7 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   options.rays = true;
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   constexpr std::array<double, 3> kSky{120.81, 144.03, 161.44};  // tests/reference/film_look.py, of (.2, .3, .4) at EV100 0
   for (const auto [many, pictured] : {std::pair{false, false}, {true, false}, {true, true}}) {
     const auto scene = Film().even(many, pictured);
@@ -365,6 +367,7 @@ TEST(TracedFrames, ALampIsForSomeThingsAlone) {
   options.rays = true;
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   FramesAsk ask;
   ask.width = 160, ask.height = 90, ask.samples = 256;
   Pixels seen;
@@ -408,6 +411,7 @@ TEST(TracedFrames, EachPartOfALightHasItsOwnShare) {
   options.rays = true;
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   FramesAsk ask;
   ask.width = 160, ask.height = 90, ask.samples = 1024;
   Pixels seen;
@@ -441,6 +445,7 @@ TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   options.rays = true;
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   const auto scene = Film().glides();
   ASSERT_TRUE(scene);
   const auto workers = std::make_shared<source::SceneWorkers>(scene);
@@ -472,6 +477,7 @@ TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
   options.rays = true;
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   FramesAsk ask;
   ask.width = 160, ask.height = 90, ask.samples = 256;
   Pixels seen;

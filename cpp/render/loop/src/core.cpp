@@ -1661,6 +1661,7 @@ void Core::onDescribed(const Event& e) {
   Position& p = streams_[e.stream].positions[e.pos];
   p.describing = false;
   p.described = true;
+  p.pictures = std::max(e.pictures, 1u);
   if (!p.committed && !p.stopped) {
     p.wants = e.wants;
     std::ranges::sort(p.wants);
@@ -3834,7 +3835,7 @@ void Core::judge(Attempt& a) {
       return;
     }
   if (retry || reject) {
-    if (++a.retries > config_.retryLimit) {
+    if (++a.retries > config_.retryLimit * streams_[a.stream].positions[a.pos].pictures) {
       failJob(a, Failure::RetryLimit, "a frame retried past its bound");
       return;
     }
@@ -6177,7 +6178,8 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
         std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.alone) << 38 |
         std::uint64_t(p.bindWait != 0) << 39 |
         std::uint64_t(p.unwindWait) << 36 |
-        std::uint64_t(p.countedReplay) << 34 | std::uint64_t(p.reclaimWoke) << 32 | std::uint64_t(p.reclaimDeaf) << 33);
+        std::uint64_t(p.countedReplay) << 34 | std::uint64_t(p.reclaimWoke) << 32 | std::uint64_t(p.reclaimDeaf) << 33 |
+        std::uint64_t(p.pictures - 1) << 48);
     for (const Position& p : st.positions) {
       h(std::uint64_t(p.lostToWinner) ^ 0x10570000ull);
       h(p.bindWait);

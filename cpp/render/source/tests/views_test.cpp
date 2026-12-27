@@ -155,7 +155,6 @@ class Views : public ::testing::TestWithParam<const char*> {
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
     if (!device) GTEST_SKIP() << "no device";
-    if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
   struct Given final : loop::JobSource {
@@ -196,7 +195,10 @@ class Views : public ::testing::TestWithParam<const char*> {
     source->frames = frames(source->maker->blur());
     loop::EngineJob job;
     job.registry = registry, job.preset = preset;
-    job.pipelines = begin_pipelines(*registry, *preset, *device);
+    // Only what these frames ask for: the whole registry's take minutes on a new device.
+    std::string why;
+    job.pipelines = graph::Pipelines::begin(*registry, *device, nullptr, &why, 0, &*preset);
+    ASSERT_TRUE(job.pipelines) << why;
     job.renderEpoch = render_epoch({}, *registry, *device);
     job.spec.id = 1;
     job.spec.streams.push_back({U(source->frames.size()), 0});
@@ -205,7 +207,6 @@ class Views : public ::testing::TestWithParam<const char*> {
     raw.format = {size.width, size.height, {30, 1}};
     out.clear();
     raw.deliver = [&](U, std::span<const std::uint8_t> bytes) { return out.emplace_back(bytes.begin(), bytes.end()), true; };
-    std::string why;
     job.sinks.push_back(media::createLoopRawSink(raw, &why));
     ASSERT_TRUE(job.sinks.back()) << why;
     engine.add(std::move(job));
@@ -405,6 +406,47 @@ TEST_P(Views, OneThatLiesOverTheFinishIsShown) {
 
 // A scene that shows itself through a frame of its own in an inset (package.fbs View): the inset holds what the camera's group
 // holds, seen through that frame, over the background, without the caption and without itself.
+// A film's shot, or a memory: another scene's package in this one's, with its finish and its ground.
+TEST_P(Views, AnotherScenesPackageIsShownAsItsOwnFilmShowsIt) {
+  const auto other = [] {
+    eval::test::Package p;
+    p.t().root = p.frames(2);
+    p.pkg->composition->background = std::make_unique<schema::Vec3>(.3, .05, .1);
+    things(p, 0);
+    const U finish = p.picture_finish();
+    p.base(finish, P::Contrast, constant({1.4}));
+    p.base(finish, P::Saturation, constant({.3}));
+    return opened(p);
+  };
+  const Workers own = other();
+  const auto bytes = own->scene->container().file;
+  const auto around = [&](double scale) {
+    eval::test::Package p;
+    p.t().root = p.frames(2);
+    schema::ViewT v;
+    v.shot = std::make_unique<schema::ResourceRef>(p.ref({bytes.begin(), bytes.end()}));
+    v.size = std::make_unique<schema::Vec2>(kW, kH);
+    const U view = p.view(std::move(v));
+    p.base(view, P::SampleTime, constant({0}));
+    const U wall = square(p, 0, {0, 0}, {scale * kW / 2, scale * kH / 2}, {1, 1, 1});
+    p.paint_with(wall, true, p.video_paint(view), schema::PaintUnit::Box);
+    return opened(p);
+  };
+  std::vector<Picture> itself, shown, half, small;
+  ASSERT_NO_FATAL_FAILURE(draw({own}, {}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, itself));
+  const Workers full = around(1), part = around(.5);
+  ASSERT_NO_FATAL_FAILURE(draw({full}, {}, [&](const Blur& b) { return std::vector{described(full, 0, b)}; }, shown));
+  EXPECT_EQ(apart(itself.at(0), shown.at(0), 1), "");  // it is rounded once more on its way
+  ASSERT_NO_FATAL_FAILURE(draw({own}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, half));
+  ASSERT_NO_FATAL_FAILURE(draw({part}, {}, [&](const Blur& b) { return std::vector{described(part, 0, b)}; }, small));
+  Picture middle;
+  for (U y = kHigh / 4; y < 3 * kHigh / 4; ++y) {
+    const auto row = small.at(0).begin() + std::ptrdiff_t(y * kWide + kWide / 4) * 4;
+    middle.insert(middle.end(), row, row + kWide / 2 * 4);
+  }
+  EXPECT_EQ(apart(half.at(0), middle, 1), "");
+}
+
 TEST_P(Views, APackagesInsetShowsItsSceneThroughAFrameOfItsOwn) {
   constexpr std::array<double, 2> kAt{4, -2}, kHalf{2.4, 1.35};
   const auto scene = [&](bool view) {

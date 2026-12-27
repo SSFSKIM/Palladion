@@ -56,6 +56,7 @@ inline constexpr const char* kShutter = "engine.shutter";
 inline constexpr std::uint32_t kCodedDraws = 30720;
 
 struct FrameData;
+struct CardPictures;
 
 /// What the node needs beside the frame's view (regions::Producers::shutter): the margin of its two views, the least that
 /// holds what comes into the frame, as far as the draws' boxes tell; and each draw's motion in them, in px of such a view.
@@ -65,8 +66,14 @@ struct ShutterData {
   /// `glows`: a glow starts from the first view (glow.h), so that one shows what the whole shutter brings into the frame.
   explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false, bool glows = false);
   const std::shared_ptr<const FrameData> view;
+  std::shared_ptr<const CardPictures> shared_bits;  // only where the views' motions widen shared planes' boxes
   std::uint32_t margin = 0;
   std::vector<DrawMotion> motions[2];
+  /// Draws whose shader numbers differ between the views: one bit per draw for opaque and
+  /// transparent surfaces separately. Empty where that layer needs no second view for paint.
+  std::vector<std::uint32_t> paint[2];
+  /// Tiles swept by moving, changing glass in the second half. The first view can see none of it.
+  std::vector<std::uint32_t> swept;
   std::vector<std::uint32_t> changing;  // the draws whose shape changes, ascending: their motion is drawn (shape.slang)
   std::vector<DrawEnds> ends[2];        // theirs
   /// Of a frame with a step in the middle of its shutter (scene::with_middle), for one view there: `margin` is what that view
@@ -102,7 +109,8 @@ struct ShutterData {
 ///                   takes of the light behind it (`display` holds nothing where all of the layer is lit)
 ///   near            the nearest surface's depth, as draw_code.slang keeps it, and its draw's code; 0 where there is none;
 ///                   and at the edge of something solid before the layer -2 with a code
-///   tiles           {count, 1, 1, 0}, a dispatch's, then the tiles that have some of it, as their places in the rows
+///   tiles           {count, 1, 1, 0}, a dispatch's, then the tiles that have some of it, as their places in the rows;
+///                   bit 30: the paint may change, even where the first view lets everything through
 ///   ow to store     the pixels that have some of it, whole, as a stored view has them; nothing elsewhere
 ///
 /// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; the two products; the two views'

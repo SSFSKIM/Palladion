@@ -79,7 +79,7 @@ TEST(Footage, ASecondIsItsNearestFrame) {
 
 TEST(Footage, EveryPictureIsItsFramesInAnyOrderOnManyThreads) {
     Shown s;
-    const auto source = openFootage(*s.package, s.blobs);
+    const auto source = openFootage({&s.package, 1}, s.blobs);
     ASSERT_TRUE(source);
     const auto e = source->extent(s.clip.picture(5));
     ASSERT_TRUE(e);
@@ -135,7 +135,7 @@ TEST(Footage, APhonesFileIsUprightAndShowsTheFrameNearestInTime) {
         ASSERT_FALSE(file->even);
         ASSERT_EQ(file->turned, turned);
         Shown s(150, dir / "b.mov", uint8_t(turned), true);
-        const auto source = openFootage(*s.package, s.blobs);
+        const auto source = openFootage({&s.package, 1}, s.blobs);
         const auto e = source->extent(s.clip.picture(0));
         EXPECT_EQ(e->width, turned == 2 ? 34u : 18u);
         EXPECT_EQ(e->height, turned == 2 ? 18u : 34u);
@@ -164,7 +164,7 @@ TEST(Footage, APhonesFileIsUprightAndShowsTheFrameNearestInTime) {
 
 TEST(Footage, WhatCannotBeReadIsSaidWhenItIsAskedFor) {
     Shown s(151);
-    const auto source = openFootage(*s.package, s.blobs);
+    const auto source = openFootage({&s.package, 1}, s.blobs);
     ASSERT_TRUE(source);
     for (int i = 0; i < 2; ++i) try {
             source->pixels(s.clip.picture(2));
