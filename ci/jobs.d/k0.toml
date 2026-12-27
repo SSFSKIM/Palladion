@@ -9,17 +9,19 @@
 # checkout, the dependency install, the toolchain or the platform SDK
 # (tools/lib/check_build_deps.py): an incremental build trusts them, and a header
 # read from a system prefix compiles against another version than the lock's.
+# A build goes on past a fault (-k 0): the driver prints each as it comes (gate.py FAULT_RE), and one round names all
+# that a platform's own compiler finds.
 [[job]]
 name = "build"
 hosts = ["mac", "linux", "l4", "mac-hosted"]
-run = "cmake --preset release && cmake --build --preset release ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && tools/lib/py tools/lib/check_build_deps.py build/release"
+run = "cmake --preset release && cmake --build --preset release -- -k 0 ${PALLADION_BUILD_LOAD:+-l $PALLADION_BUILD_LOAD} && tools/lib/py tools/lib/check_build_deps.py build/release"
 groups = ["premerge"]
 timeout = 150  # a hosted runner that has nothing of it kept: 90 and more
 
 [[job]]
 name = "build-sanitize"
 hosts = ["mac", "linux", "mac-hosted"]
-run = "cmake --preset sanitize && cmake --build --preset sanitize ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && tools/lib/py tools/lib/check_build_deps.py build/sanitize"
+run = "cmake --preset sanitize && cmake --build --preset sanitize -- -k 0 ${PALLADION_BUILD_LOAD:+-l $PALLADION_BUILD_LOAD} && tools/lib/py tools/lib/check_build_deps.py build/sanitize"
 groups = ["premerge"]
 timeout = 150  # a hosted runner that has nothing of it kept: over 90
 

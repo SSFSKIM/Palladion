@@ -687,9 +687,10 @@ def write_status(d: Path, status: dict) -> None:
     os.replace(tmp, d / "status.json")
 
 
-# A line of a job's output that says a test of it did not pass: ctest's, a gtest case's, pytest's, a check
-# script's. The driver prints it as it comes (Faults); the node's verdict comes at its end, an hour later for some.
-FAULT_RE = re.compile(r"^\s*\d+/\d+ Test\s+#\d+: .*\*\*\*|^\[  FAILED  \] \S+ \(\d+ ms\)|^FAILED \S|^FAIL\b|^ERROR \S+::")
+# A line of a job's output that says a test of it did not pass (ctest's, a gtest case's, pytest's, a check
+# script's) or a step of its build (the compiler's, ninja's). The driver prints it as it comes (Faults); the node's verdict comes at its end, an hour later for some.
+FAULT_RE = re.compile(r"^\s*\d+/\d+ Test\s+#\d+: .*\*\*\*|^\[  FAILED  \] \S+ \(\d+ ms\)|^FAILED \S|^FAIL\b|^ERROR \S+::"
+                      r"|^FAILED: |^\S+:\d+:\d+: (?:fatal )?error: ")
 FAULTS_SHOWN = 20  # of one node
 
 
