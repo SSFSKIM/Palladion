@@ -6,3 +6,5 @@ pld_gpu_shader_library(pld_coverage2d_bin_shaders NO_CONTRACT
     coverage2d_pixels.slang coverage2d_lay.slang coverage2d_pack.slang coverage2d_pack_strips.slang coverage2d_tile_light.slang coverage2d_batch_light.slang coverage2d_fine_light.slang
     coverage2d_tile_folds_light.slang coverage2d_batch_folds_light.slang coverage2d_fine_folds_light.slang coverage2d_gather.slang
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/regions")
+pld_gpu_shader_library(pld_coverage2d_moving_trial_shaders NAMESPACE palladion::render::coverage2d::shaders::moving_trial
+  SOURCES coverage2d_moving_trial.slang coverage2d_moving_trial_ways.slang coverage2d_moving_trial_rest.slang)

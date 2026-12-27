@@ -2,51 +2,64 @@
 // shutter to the finished picture. Three ways in one program: each step at its middle; points with times of their own where
 // a border moves (moving.h); and more moments in the tiles that need them, which is the first way with more steps.
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h"
+#ifndef WAYS
+#define WAYS 0    // whether pieces have ways
+#endif
 #ifndef MOVING
-#define MOVING 0
+#define MOVING 0  // the kernel of the tiles in which something moves
 #endif
 
 struct Push {
   int* pieces;     // STRIDE words each: start and end in the middle of the step in 2^-10 px, then their ways
   uint* of;        // a piece's instance
   uint* inst;      // INST words each
-  uint* rows;      // a path-tile row's instance
-  uint* steps;     // by step: its first instance, how many, its level
+  uint* rows;      // a path-tile row's first path tile and how many
+  uint* head;      // HEAD words of the frame, then by step: its first instance, how many, its level, none
   uint* level;     // by tile: the level that draws it
   uint* pt;        // by path tile: pieces, cursor, winding, first
   int* segs;
   uint* sums;      // of blocks of path tiles
   uint* tiles;     // by step and tile: what it is
-  uint* lists;     // two of {groups x, y, z, tiles...}
+  uint* lists;     // two of {groups x, y, z, refused, tiles...}
   uint2* pixels;
   uint* picture;
-  uint width, height, pieceCount, ptCount, rowCount, stepCount, mixings, list, room;
-  float4 ground;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
+#define HEAD 16u
+#define gWidth g.head[0]
+#define gHeight g.head[1]
+#define gPieces g.head[2]
+#define gTiles g.head[3]
+#define gRows g.head[4]
+#define gSteps g.head[5]
+#define gMixings g.head[6]
+#define gRoom g.head[7]
 
-#if MOVING
+#if WAYS
 #define STRIDE 8u
 #else
 #define STRIDE 4u
 #endif
 #define INST 12u   // tx0, ty0, bw, bh, first path tile, flags, step, colour (2^-24)
 #define G 1024.0f
+#if WAYS && !MOVING && defined(DRAWS)
+#define STILL
+#endif
 static const uint kFlat = 1u<<30, kStill = 2u<<30, kMoving = 3u<<30, kWhat = 3u<<30;
-uint tilesX() { return (g.width+15u)/16u; }
-uint tilesY() { return (g.height+15u)/16u; }
+uint tilesX() { return (gWidth+15u)/16u; }
+uint tilesY() { return (gHeight+15u)/16u; }
 
 struct Piece {
   int4 m;   // about an origin
+#if WAYS && !defined(STILL)
   int4 w;
+#endif
 };
 Piece pieceAt(int* p, int2 origin) {
   Piece s;
   s.m = int4(p[0],p[1],p[2],p[3])-origin.xyxy;
-#if MOVING
+#if WAYS && !defined(STILL)
   s.w = int4(p[4],p[5],p[6],p[7]);
-#else
-  s.w = int4(0);
 #endif
   return s;
 }
@@ -61,7 +74,11 @@ Sweep sweepOf(Piece p, bool still) {
   s.m = float4(p.m);
   s.d = s.m.zw-s.m.xy;
   s.slope = s.d.y != 0.0f ? s.d.x/s.d.y : 0.0f;
+#if WAYS && !defined(STILL)
   const float4 w = still ? float4(0.0f) : float4(p.w);
+#else
+  const float4 w = float4(0.0f);
+#endif
   s.h = 0.5f*max(abs(w.xy),abs(w.zw))+(still ? 1.0f : 16.0f);
   const float a = s.d.x*w.y-s.d.y*w.x, b = s.d.x*w.w-s.d.y*w.z;
   s.wide = s.d.y != 0.0f ? 0.5f*max(abs(a),abs(b))/abs(s.d.y)+(still ? 1.0f : 16.0f*(1.0f+abs(s.slope))) : 1e9f;
@@ -88,20 +105,20 @@ float2 within(Sweep s, float y0, float y1) {
 [shader("compute")] [numthreads(64,1,1)]
 void clearTiles(uint3 id : SV_DispatchThreadID) {
   const uint i = 64u*64u*id.y+id.x;
-  for (uint k=0u; k<16u; ++k) if (16u*i+k < g.ptCount) for (uint j=0u; j<4u; ++j) g.pt[4u*(16u*i+k)+j] = 0u;
+  for (uint k=0u; k<16u; ++k) if (16u*i+k < gTiles) for (uint j=0u; j<4u; ++j) g.pt[4u*(16u*i+k)+j] = 0u;
   if (i == 0u) for (uint l=0u; l<2u; ++l) {
-    uint* list = g.lists+l*(4u+g.room);
+    uint* list = g.lists+l*(4u+gRoom);
     list[0] = 0u;
     list[1] = list[2] = 1u;
   }
 }
 void bin(uint i, bool place) {
-  const uint* in = g.inst+INST*g.of[i];
-  const int tx0 = int(in[0]), ty0 = int(in[1]), bw = int(in[2]), bh = int(in[3]);
-  const uint base = in[4], level = g.steps[4u*in[6]+2u];
+  uint* box = g.inst+INST*g.of[i];
+  const int tx0 = int(box[0]), ty0 = int(box[1]), bw = int(box[2]), bh = int(box[3]);
+  const uint base = box[4], level = g.head[HEAD+4u*box[6]+2u];
   int* from = g.pieces+STRIDE*i;
   const Piece p = pieceAt(from,int2(0));
-  const Sweep s = sweepOf(p,MOVING == 0);
+  const Sweep s = sweepOf(p,WAYS == 0);
   const float T = 16.0f*G;
   const int r0 = max(int(floor((min(s.m.y,s.m.w)-s.h.y)/T)),ty0), r1 = min(int(floor((max(s.m.y,s.m.w)+s.h.y)/T)),ty0+bh-1);
   for (int r=r0; r<=r1; ++r) {
@@ -137,18 +154,18 @@ void bin(uint i, bool place) {
 [shader("compute")] [numthreads(64,1,1)]
 void countPieces(uint3 id : SV_DispatchThreadID) {
   const uint i = 64u*64u*id.y+id.x;
-  if (i < g.pieceCount) bin(i,false);
+  if (i < gPieces) bin(i,false);
 }
 [shader("compute")] [numthreads(64,1,1)]
 void placePieces(uint3 id : SV_DispatchThreadID) {
   const uint i = 64u*64u*id.y+id.x;
-  if (i < g.pieceCount) bin(i,true);
+  if (i < gPieces) bin(i,true);
 }
 // A lane a row of a drawing's tiles: the windings add up along it.
 [shader("compute")] [numthreads(64,1,1)]
 void sumRows(uint3 id : SV_DispatchThreadID) {
   const uint i = 64u*64u*id.y+id.x;
-  if (i >= g.rowCount) return;
+  if (i >= gRows) return;
   const uint first = g.rows[2u*i], n = g.rows[2u*i+1u];
   uint w = 0u;
   for (uint c=0u; c<n; ++c) {
@@ -162,7 +179,7 @@ void sumBlocks(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   const uint block = 64u*group.y+group.x, i = 256u*block+lid;
   if (lid == 0u) sSum[0] = 0u;
   GroupMemoryBarrierWithGroupSync();
-  if (i < g.ptCount) InterlockedAdd(sSum[0],g.pt[4u*i]);
+  if (i < gTiles) InterlockedAdd(sSum[0],g.pt[4u*i]);
   GroupMemoryBarrierWithGroupSync();
   if (lid == 0u) g.sums[block] = sSum[0];
 }
@@ -175,7 +192,7 @@ void prefix(uint lid) {  // sSum becomes the sums before each
 }
 [shader("compute")] [numthreads(256,1,1)]
 void scanBlocks(uint lid : SV_GroupIndex) {
-  const uint blocks = (g.ptCount+255u)/256u;
+  const uint blocks = (gTiles+255u)/256u;
   uint carry = 0u;
   for (uint c=0u; c<blocks; c+=256u) {
     const uint v = c+lid < blocks ? g.sums[c+lid] : 0u;
@@ -188,40 +205,40 @@ void scanBlocks(uint lid : SV_GroupIndex) {
 }
 [shader("compute")] [numthreads(256,1,1)]
 void scanTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  const uint block = 64u*group.y+group.x, i = 256u*block+lid, v = i < g.ptCount ? g.pt[4u*i] : 0u;
+  const uint block = 64u*group.y+group.x, i = 256u*block+lid, v = i < gTiles ? g.pt[4u*i] : 0u;
   sSum[lid] = v;
   prefix(lid);
-  if (i < g.ptCount) g.pt[4u*i+3u] = g.sums[block]+sSum[lid]-v;
+  if (i < gTiles) g.pt[4u*i+3u] = g.sums[block]+sSum[lid]-v;
 }
 // What a tile of a step is, and the lists of those that have an edge.
 [shader("compute")] [numthreads(64,1,1)]
 void sortTiles(uint3 id : SV_DispatchThreadID) {
   const uint i = 64u*64u*id.y+id.x, n = tilesX()*tilesY(), v = i/n, tile = i%n;
-  if (v >= g.stepCount) return;
-  const uint* step = g.steps+4u*v;
+  if (v >= gSteps) return;
+  uint* step = g.head+HEAD+4u*v;
   if (g.level[tile] != step[2]) return;
   const int x = int(tile%tilesX()), y = int(tile/tilesX());
   uint what = kFlat|0xffffffu;
   bool edged = false, moving = false;
   for (uint j=step[1]; j-- > 0u; ) {
-    const uint* in = g.inst+INST*(step[0]+j);
-    const int c = x-int(in[0]), r = y-int(in[1]);
-    if (uint(c) >= in[2] || uint(r) >= in[3]) continue;
-    const uint* pt = g.pt+4u*(in[4]+uint(r)*in[2]+uint(c));
+    uint* box = g.inst+INST*(step[0]+j);
+    const int c = x-int(box[0]), r = y-int(box[1]);
+    if (uint(c) >= box[2] || uint(r) >= box[3]) continue;
+    uint* pt = g.pt+4u*(box[4]+uint(r)*box[2]+uint(c));
     if (pt[0] != 0u) {
       edged = true;
-      moving = moving || (in[5]&2u) != 0u;
-    } else if ((in[5]&1u) != 0u ? (pt[2]&1u) != 0u : pt[2] != 0u) {
+      moving = moving || (box[5]&2u) != 0u;
+    } else if ((box[5]&1u) != 0u ? (pt[2]&1u) != 0u : pt[2] != 0u) {
       what = kFlat|(step[0]+j);
       break;
     }
   }
   if (edged) {
-    uint* list = g.lists+(moving ? 4u+g.room : 0u);
+    uint* list = g.lists+(moving ? 4u+gRoom : 0u);
     uint at;
     InterlockedAdd(list[0],1u,at);
     list[4u+at] = i;
-    what = (moving ? kMoving : kStill)|(moving ? g.room+at : at);
+    what = (moving ? kMoving : kStill)|(moving ? gRoom+at : at);
   }
   g.tiles[i] = what;
 }
@@ -243,7 +260,7 @@ groupshared uint sList[256];
 
 uint sums4(uint v) { return v*0x01010101u+0x80808080u; }
 int digit(uint biased, uint c) { return int((biased>>(8u*c))&255u)-128; }
-uint3 colourOf(uint instance) { return instance == 0xffffffu ? uint3(g.ground.xyz*16777216.0f+0.5f) : uint3(g.inst[INST*instance+7u],g.inst[INST*instance+8u],g.inst[INST*instance+9u]); }
+uint3 colourOf(uint instance) { return instance == 0xffffffu ? uint3(g.head[8],g.head[9],g.head[10]) : uint3(g.inst[INST*instance+7u],g.inst[INST*instance+8u],g.inst[INST*instance+9u]); }
 float decoded(float c) { return c <= 0.04045f ? c/12.92f : pow((c+0.055f)/1.055f,2.4f); }
 float encoded(float l) { return l <= 0.0031308f ? 12.92f*l : 1.055f*pow(l,1.0f/2.4f)-0.055f; }
 uint2 packed(float3 c, bool light) { return uint2(f32tof16(c.x)|(f32tof16(c.y)<<16),f32tof16(c.z)|(light ? 0x40000000u : 0u)); }
@@ -374,27 +391,27 @@ int addMoving(inout Winding of, int4 mid, int4 way) {
 
 [shader("compute")] [numthreads(256,1,1)]
 void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  const uint* list = g.lists+(MOVING != 0 ? 4u+g.room : 0u);
+  uint* list = g.lists+(MOVING != 0 ? 4u+gRoom : 0u);
   const uint i = list[4u+group.x], n = tilesX()*tilesY(), v = i/n, tile = i%n;
-  const uint* step = g.steps+4u*v;
+  uint* step = g.head+HEAD+4u*v;
   const int2 at = int2(int(tile%tilesX()),int(tile/tilesX())), origin = at*(16*1024);
-  uint2* out = g.pixels+256u*(MOVING != 0 ? g.room+group.x : group.x);
+  uint2* out = g.pixels+256u*(MOVING != 0 ? gRoom+group.x : group.x);
   if (lid == 0u) {
     uint edged = 0u, entries = 0u, total = 0u;
     sCut = 0xffffffu;
     sBad = 0u;
     for (uint j=step[1]; j-- > 0u; ) {
-      const uint* in = g.inst+INST*(step[0]+j);
-      const int c = at.x-int(in[0]), r = at.y-int(in[1]);
-      if (uint(c) >= in[2] || uint(r) >= in[3]) continue;
-      const uint* pt = g.pt+4u*(in[4]+uint(r)*in[2]+uint(c));
+      uint* box = g.inst+INST*(step[0]+j);
+      const int c = at.x-int(box[0]), r = at.y-int(box[1]);
+      if (uint(c) >= box[2] || uint(r) >= box[3]) continue;
+      uint* pt = g.pt+4u*(box[4]+uint(r)*box[2]+uint(c));
       if (pt[0] == 0u) {
-        if ((in[5]&1u) != 0u ? (pt[2]&1u) == 0u : pt[2] == 0u) continue;
+        if ((box[5]&1u) != 0u ? (pt[2]&1u) == 0u : pt[2] == 0u) continue;
         sCut = step[0]+j;
         break;
       }
       if (edged == EDGED || total+pt[0] > SEGS) { sBad = 1u; break; }
-      sEntry[edged] = (step[0]+j)|((in[5]&1u)<<31);
+      sEntry[edged] = (step[0]+j)|((box[5]&1u)<<31);
       sFirst[edged] = total;
       sWhere[edged] = pt[3];
       sK[edged] = int(pt[2]);
@@ -407,7 +424,7 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   GroupMemoryBarrierWithGroupSync();
   if (sBad != 0u) {
-    if (lid == 0u) InterlockedAdd(g.lists[(MOVING != 0 ? 4u+g.room : 0u)+3u],1u);
+    if (lid == 0u) InterlockedAdd(g.lists[(MOVING != 0 ? 4u+gRoom : 0u)+3u],1u);
     out[lid] = uint2(0u);
     return;
   }
@@ -470,35 +487,33 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     }
   }
   GroupMemoryBarrierWithGroupSync();
-  // A lane a pixel: those that no edge meets are done.
+  // A lane a pixel, from the front: those that no edge meets are done. What a drawing covers all the time hides what is behind.
   {
     const uint r = lid>>4, c = lid&15u;
     const int2 corner = int2(int(c),int(r))<<10;
-    bool met = false, timed = false;
+    bool met = false, timed = false, found = false;
     uint front = sCut;
-    for (uint q=0u; q<edged; ++q) {
-      bool touched = false;
+    for (uint q=0u; q<edged && !timed; ++q) {
+      bool touched = false, swept = false;
       for (uint j=sFirst[q]; j<sFirst[q+1u]; ++j) {
         const uint span = sSpan[16u*j+r];
-        touched = touched || (c-(span&255u) < ((span>>8)&255u)-(span&255u) && (span&0xff00u) != 0u);
+        touched = touched || (c >= (span&255u) && c < ((span>>8)&255u));
 #if MOVING
-        if (!timed && c >= ((span>>16)&255u) && c < (span>>24)) timed = fast(sSeg[j],corner);
+        if (c >= ((span>>16)&255u) && c < (span>>24)) {
+          swept = true;
+          timed = timed || fast(sSeg[j],corner);
+        }
 #endif
       }
-      if (touched) met = true;
-      else if (!met && !timed) {
-        const int w = digit(uint(sWind[64u*q+4u*r+(c>>2)]),c&3u);
-        if ((sEntry[q]>>31) != 0u ? (w&1) != 0 : w != 0) { front = sEntry[q]&0xffffffu; if (MOVING == 0) break; }
-        if (front != sCut) break;
+      met = met || (touched && !found);
+      if (touched) continue;
+      const int w = digit(uint(sWind[64u*q+4u*r+(c>>2)]),c&3u);
+      if ((sEntry[q]>>31) != 0u ? (w&1) != 0 : w != 0) {
+        if (!found) front = sEntry[q]&0xffffffu;
+        found = true;
+        if (!swept) break;
       }
     }
-#if MOVING
-    // A piece of a drawing farther back may still come here in time: only what lies in front of all can end the walk.
-    if (!timed) for (uint j=0u; j<total && !timed; ++j) {
-      const uint span = sSpan[16u*j+r];
-      if (c >= ((span>>16)&255u) && c < (span>>24)) timed = fast(sSeg[j],corner);
-    }
-#endif
     if (timed || met) {
       uint slot;
       if (timed) { InterlockedAdd(sFront,1u,slot); sList[slot] = lid; }
@@ -533,14 +548,14 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       }
     }
     float3 light = float3(0.0f);
-    const uint per = 8u/g.mixings;
+    const uint per = 8u/gMixings;
     for (uint m=0u; m<8u; m+=per) {
       uint3 s = sum[m];
       for (uint j=1u; j<per; ++j) s += sum[m+j];
       const float3 e = float3(s)/(16777216.0f*8.0f*float(per));
       light += float3(decoded(e.x),decoded(e.y),decoded(e.z));
     }
-    out[pixel] = packed(light/float(g.mixings),true);
+    out[pixel] = packed(light/float(gMixings),true);
   }
 #endif
   for (uint k=lid; k<sBack; k+=256u) {
@@ -554,6 +569,8 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
         touched = touched || (c >= (span&255u) && c < ((span>>8)&255u));
       }
       touching += touched ? 1u : 0u;
+      const int w = digit(uint(sWind[64u*q+4u*r+(c>>2)]),c&3u);
+      if (!touched && ((sEntry[q]>>31) != 0u ? (w&1) != 0 : w != 0)) break;
     }
     uint2 left = uint2(~0u);
     uint3 sum = uint3(0u);
@@ -576,7 +593,7 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
           if (touching < 2u) a += areaOf(m)+float(by);
         }
         mask = w.covered(base,sEntry[q]>>31);
-        area = min(abs(a),1.0f);
+        area = (sEntry[q]>>31) != 0u && abs(a) > 1.0f ? max(2.0f-abs(a),0.0f) : min(abs(a),1.0f);
       }
       const uint3 colour = colourOf(q < edged ? sEntry[q]&0xffffffu : sCut);
       one += rest*area*float3(colour);
@@ -588,8 +605,6 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     out[pixel] = packed(touching >= 2u ? float3(sum)/(16777216.0f*64.0f) : one/16777216.0f,false);
   }
 }
-#if MOVING
-#endif
 
 // ------------------------------------------------------------------ the steps' mean
 [shader("compute")] [numthreads(16,16,1)]
@@ -615,9 +630,9 @@ void foldSteps(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint li
     sum += light;
   }
   sum /= float(many);
-  if (id.x < g.width && id.y < g.height) {
+  if (id.x < gWidth && id.y < gHeight) {
     const float3 e = float3(encoded(sum.x),encoded(sum.y),encoded(sum.z));
-    g.picture[2u*(id.y*g.width+id.x)] = uint(e.x*65535.0f+0.5f)|(uint(e.y*65535.0f+0.5f)<<16);
-    g.picture[2u*(id.y*g.width+id.x)+1u] = uint(e.z*65535.0f+0.5f);
+    g.picture[2u*(id.y*gWidth+id.x)] = uint(e.x*65535.0f+0.5f)|(uint(e.y*65535.0f+0.5f)<<16);
+    g.picture[2u*(id.y*gWidth+id.x)+1u] = uint(e.z*65535.0f+0.5f);
   }
 }
