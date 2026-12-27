@@ -108,6 +108,12 @@ STRETCH = .97, .02
 LEANS_TO = .09, .07, .05, .8
 #: How one stands with its weight on one leg: how far the hips are over it and how much lower, in lengths of a leg, and how they and the chest tilt, in radians.
 RESTS = .064, .014, .094, -.118
+#: What the body does for a hand that is held up, by how high that is over its shoulder, in arms: from where on and within how much more, first up to its head and then up to where the arm ends; and over which heights the chest stops to
+#: bow after the hand as after one lower down.
+HIGH, UP_FOR_IT = ((-.45, 1.4), (.5, .55)), (-.15, .5)
+#: How far chest and hips tilt away from it then, and bend back, at each of the two, in radians, the chest's with what it has from the hips; and how much of the chest's tilt the head keeps.
+#: Read off recordings of 22 people who signal, wave, reach for things and wipe windows, whose feet stand (the CMU Graphics Lab's motion capture), at the upper quartile: a hand held up as if it were meant.
+TILTS, ARCHES, HEAD_ALONG = ((.145, .16), (.035, .075)), ((.06, .13), (.015, .055)), .75
 #: How much longer a hand takes to a place on its own face, in seconds.
 TO_FACE = .22
 #: How an arm goes down that was held up, and comes up: how much shorter it is halfway than it would be, how much of its way out from the body it leaves, and how far it goes by the front, in arms; from how
@@ -341,7 +347,7 @@ class Figure:
         leans = None
         if goes and "hand" in c.body:
             lent, steps = self._goes_for(out, values, n, sits, steps)
-            leans = self._reaches(out, values, n)
+            leans = self._reaches(out, values, n, stands)
             if lent is not None:
                 leans = lent if leans is None else leans + lent
         if goes and self._controls.rests:
@@ -804,10 +810,11 @@ class Figure:
             self._shift(out, c["hips"], over - deep[:, None] * np.array([0.0, 0.0, 1.0]))
         return lean[:, None] * axis, steps
 
-    def _reaches(self, out, values, n):
+    def _reaches(self, out, values, n, stands=1.0):
         """What the body does for its hands: shoulder and chest go along wherever a hand goes, and set out before it; and the further away something of the
-        scene lies that it is put on, the more they go after it."""
-        S, c, chest, went = None, self.card.body, [], 0.0
+        scene lies that it is put on, the more they go after it. For a hand that is held up the whole body makes room: chest and hips tilt away from it and bend back,
+        the hips as far as it `stands`."""
+        S, c, chest, went, high = None, self.card.body, [], 0.0, []
         for side in ("right", "left"):
             limb, x = f"{side} hand", 1 if side == "left" else -1
             goals = [(w[1], v) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "on"]
@@ -833,6 +840,11 @@ class Figure:
             by = .33 * long * np.clip(total, 0.0, 1.0) * (far + np.sqrt(far * far + .012))
             by = (by / np.sqrt(1 + (by / .23) ** 2))[:, None] * T.unit(to + 1e-9 * hangs) + GOES * long * goes
             went = went + by
+            to = to + 0.0 * hangs
+            size = np.sqrt((to * to).sum(-1) + 1e-9) / long
+            palm = .2 * (1.0 - np.clip(np.asarray(values.get((limb, ("with", "wrist")), 0.0), float), 0.0, 1.0))  # what the hand is longer than the wrist
+            much, over = np.clip(total, 0.0, 1.0) * _eased(size, .4, .3) * (1.0 - _eased(size, .98 + palm, .08)), to[:, 2] / long  # who can't reach it goes after it with all it has
+            high.append((x, much * _eased(over, *UP_FOR_IT), *(much * _eased(over, *k) for k in HIGH)))
             if "shoulder" in c:  # as an arm is raised the shoulder goes up with it, and forward as it goes out before the body
                 at = np.einsum("nji,nj->ni", B, goes + all_[:, None] * hangs)
                 out_ = np.minimum((at * at).sum(-1), 1.0)
@@ -853,10 +865,18 @@ class Figure:
             return None
         much = [np.sqrt((v * v).sum(-1, keepdims=True) + 1e-12) for v in chest]
         chest = sum(chest) * sum(m * m for m in much) / sum(much) ** 2  # for two hands that go the same way it goes as far as for one
+        both = lambda k: 1.0 - functools.reduce(lambda a, b: a * b, [1.0 - h[k] for h in high])  # noqa: E731
+        aside, arch = ([sum(-h[0] * h[k] for h in high) for k in (2, 3)], [both(2), both(3)])  # two hands up tilt it neither way
+        tilt, back = ([sum(w * v for w, v in zip(of[k], by)) for k in (0, 1)] for of, by in ((TILTS, aside), (ARCHES, arch)))
+        hips = stands if "hips" in c and "foot" in c else 0.0
+        chest = chest * np.stack([1.0 - both(1), 1.0 - both(1), 1.0 + 0.0 * back[0]], 1) + np.stack([-(back[0] - hips * back[1]), tilt[0] - hips * tilt[1], 0.0 * back[0]], 1)
+        if "hips" in c and "foot" in c:
+            self._turn(out, c["hips"], _rolled(np.stack([-hips * back[1], hips * tilt[1], 0.0 * back[1]], 1)))
+            self._shift(out, c["hips"], -(self._hips_wide * np.abs(hips * tilt[1]))[:, None] * np.array([0.0, 0.0, 1.0]))  # the leg on that side is no longer than it is
         self._turn(out, c["chest"], _rolled(chest))
         if "hips" in c and "foot" in c:  # its weight goes after it, over the feet that stay
             self._shift(out, c["hips"], WEIGHT * went * np.array([1.0, 1.0, -.25]))
-        return chest
+        return chest * np.stack([1.0 + 0.0 * back[0], 1.0 - HEAD_ALONG * both(1), 1.0 + 0.0 * back[0]], 1)
 
     def goes_with(self, name: str) -> tuple:
         """The bone that a part's name means, and where that part is as the figure stands at rest."""
@@ -989,6 +1009,11 @@ class Figure:
         """Where a hand hangs by itself, from the shoulder and in lengths of the arm: `x` 1 for the left one."""
         by = np.array([.17 * x, -.10, -.97])
         return by / np.linalg.norm(by) * 1.10
+
+    @functools.cached_property
+    def _hips_wide(self) -> float:
+        """How far a leg begins from the middle, at most."""
+        return max((abs(float(self.rig.bones[self.card.side(self.card.body["leg"], s)]["rest"][0, 3])) for s in SIDES), default=0.0) if "leg" in self.card.body else 0.0
 
     def _limbs(self, out, values, n, sits=None, steps={}, hung=None):
         """`_limbs_so`, twice where each of two hands goes for the other one at some time: neither can be the first to know where the other is then, and after the first time both are known."""
@@ -2822,6 +2847,12 @@ def _evenly_round(places) -> list:
 def _above(v, soft):
     """As much as a number is above 0, which begins softly."""
     return .5 * (v + np.sqrt(v * v + soft * soft))
+
+
+def _eased(v, begins, within):
+    """How far a number has come from where something begins, within so much, from 0 to 1, soft at both ends."""
+    u = np.clip((v - begins) / within, 0.0, 1.0)
+    return u * u * (3.0 - 2.0 * u)
 
 
 def _over(v, low, high):
