@@ -126,7 +126,7 @@ bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out 
     const uint2 k = surfaces.k.Load(int3(p, 0));
     if (k.y >> 28 == 0u) return true;
     const uint2 s = surfaces.s.Load(int3(p, 0));
-    if (k.y >> 28 != 1u || (s.x >> 22 & 63u) != 15u) return false;  // several, or not all of the samples, or a point at one of them
+    if (k.y >> 28 != 1u || samplesCode(s.x) != 15u) return false;  // several, or not all of the samples, or a point at one of them
     Surface f;
     f.depth = asfloat(k.x), f.flat = fromOctahedral(k.y, 14), f.normal = fromOctahedral(s.x, 11);
     f.samples = f.seen = 15u, f.place = 0.5;

@@ -306,11 +306,11 @@ float3 towards(CastLamp l, float3 from, float2 on, float3 normal, out float far,
     return d;
 }
 
-RayDesc rayOf(float3 from, float3 way, float far) {
+RayDesc rayOf(float3 from, float3 way, float far, float begin = 0.0) {
     RayDesc r;
     r.Origin = from;
     r.Direction = way;
-    r.TMin = 0.0;
+    r.TMin = begin;
     r.TMax = far;
     return r;
 }
@@ -324,14 +324,14 @@ bool standsIn(ShadowFrame* f, uint inside, uint draw) {
 }
 // Whether anything opaque stands in a way, and how far off the nearest does: the nearest and not any, so that an edge's
 // width does not hang on how the structure is laid out. Where no width is asked for, not `near`, any is enough.
-// `inside`: what the lamp stands in is gone through.
-bool stopped<let near : bool>(CastScene scene, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, inout float hit) {
+// `inside`: what the lamp stands in is gone through. `begin`: from where on in its way it looks, here and below.
+bool stopped<let near : bool>(CastScene scene, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, inout float hit, float begin = 0.0) {
     const float end = max(far, 0.0);
-    float begin = 0.0;
+    if (!(begin <= end)) return false;
     __target_switch {
     case metal:
         if (inside == 0u) {
-            const float at = nearest<!near>(scene, rayOf(from, way, end), mask);
+            const float at = nearest<!near>(scene, rayOf(from, way, end, begin), mask);
             if (at < 0.0) return false;
             hit = at;
             return true;
@@ -349,7 +349,7 @@ bool stopped<let near : bool>(CastScene scene, ShadowFrame* f, uint inside, floa
         return false;
     default:
     {
-        RayDesc r = rayOf(from, way, end);
+        RayDesc r = rayOf(from, way, end, begin);
         for (uint through = 0; through < 64; ++through) {
             RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
             q.TraceRayInline(scene, near || inside != 0u ? RAY_FLAG_NONE : RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, mask, r);
@@ -376,9 +376,10 @@ bool nearGlass(ShadowFrame* f, float3 from, float3 way, float far) {
     return max(max(near.x, near.y), max(near.z, 0.0)) <= min(min(beyond.x, beyond.y), min(beyond.z, far));
 }
 // Whether it meets any of that: the query stops at the first triangle that is not opaque, and all of that scene are not.
-bool meetsGlass(CastScene glass, float3 from, float3 way, float far, uint mask) {
+bool meetsGlass(CastScene glass, float3 from, float3 way, float far, uint mask, float begin) {
+    if (!(begin <= far)) return false;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
+    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far, begin));
     return q.Proceed();
 }
 
@@ -386,13 +387,13 @@ bool meetsGlass(CastScene glass, float3 from, float3 way, float far, uint mask) 
 // meets, or where one of them ends it by the nearest such. Those things, and those with holes, lie in a scene of their own
 // (rays::Scenes). Most ways pass by them all, and asking costs as much as the other scene did: so their box first.
 // `wide`: how far the rays that share an answer are apart where they begin, and how much more at each metre.
-float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, float2 wide, inout float hit) {
+float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, float2 wide, inout float hit, float begin = 0.0) {
 #ifdef GLASS
     uint took = 0u;
-    if (!nearGlass(f, from, way, far)) return 1.0;
+    if (!nearGlass(f, from, way, far) || !(begin <= far)) return 1.0;
     float last = 0.0;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
+    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far, begin));
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const float t = q.CandidateTriangleRayT();
@@ -421,11 +422,11 @@ float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 wa
 
 #ifdef GLASS
 // The same of clear glass alone, whose draws' words all say what they take.
-float letByClear(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, inout float hit) {
-    if (!nearGlass(f, from, way, far)) return 1.0;
+float letByClear(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, inout float hit, float begin = 0.0) {
+    if (!nearGlass(f, from, way, far) || !(begin <= far)) return 1.0;
     uint took = 0u;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
+    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far, begin));
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex();
@@ -506,27 +507,26 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #else
     const bool solid = f->solid != 0u, sheer = true;
 #endif
-    float3 from = s.leaves(at, side);
+    const float3 from = s.leaves(at, side);
     const float3 dir = above(way, s.flat * side);
+    float begins = 0.0;
     if (side < 0.0 && s.own != 0u) {
         const float upTo = min(ownNear(s.own, at - s.at, s.off), far);
-        float begins = 0.0;
         if (what != Asks::Glass && solid) begins = pastOwn(scene, s.own, from, dir, upTo, mask);
 #ifdef GLASS
         if (what != Asks::Opaque && sheer) begins = max(begins, pastOwn(glass, s.own, from, dir, upTo, mask));
 #endif
-        from += dir * begins, far -= begins;
     }
     float hit = 0.0, v = 1.0;
     if (!open) v = 0.0;
-    else if (what != Asks::Glass && solid && stopped<near>(scene, f, l.inside, from, dir, far - s.off, mask, hit)) v = 0.0;
+    else if (what != Asks::Glass && solid && stopped<near>(scene, f, l.inside, from, dir, far - s.off, mask, hit, begins)) v = 0.0;
     else if (what != Asks::Opaque && sheer) {
         // Of the 64 points of a lamp neighbours are an eighth of its width apart.
         const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / max(far, 1e-12)));
-        v = letBy(glass, f, l.inside, from, dir, max(far - s.off, 0.0), mask, wide, hit);
+        v = letBy(glass, f, l.inside, from, dir, max(far - s.off, 0.0), mask, wide, hit, begins);
     }
 #ifndef GLASS
-    if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = o.glass || meetsGlass(glass, from, dir, max(far - s.off, 0.0), mask);
+    if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = o.glass || meetsGlass(glass, from, dir, max(far - s.off, 0.0), mask, begins);
 #endif
     if (o.sent == 0.0) o.first = v;
     else if (abs(v - o.first) > 1e-3) o.mixed = true;

@@ -6,21 +6,21 @@
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 
-[ForceInline] float metalNearest(RaytracingAccelerationStructure scene, float3 from, float3 way, float far, uint mask, bool first, bool solid) {
+[ForceInline] float metalNearest(RaytracingAccelerationStructure scene, float3 from, float3 way, float near, float far, uint mask, bool first, bool solid) {
     __target_switch {
     case metal:
         __requirePrelude(R"(
-float pld_nearest(raytracing::acceleration_structure<raytracing::instancing> scene, float3 from, float3 way, float far, uint mask, bool first, bool solid) {
+float pld_nearest(raytracing::acceleration_structure<raytracing::instancing> scene, float3 from, float3 way, float near, float far, uint mask, bool first, bool solid) {
     raytracing::intersector<raytracing::instancing> i;
     i.assume_geometry_type(raytracing::geometry_type::triangle);
     if (solid) i.set_opacity_cull_mode(raytracing::opacity_cull_mode::non_opaque);
     else i.force_opacity(raytracing::forced_opacity::opaque);
     i.accept_any_intersection(first);
-    const auto hit = i.intersect(raytracing::ray(from, way, 0.0, far), scene, mask);
+    const auto hit = i.intersect(raytracing::ray(from, way, near, far), scene, mask);
     return hit.type == raytracing::intersection_type::none ? -1.0 : hit.distance;
 }
 )");
-        __intrinsic_asm "pld_nearest($0, $1, $2, $3, $4, $5, $6)";
+        __intrinsic_asm "pld_nearest($0, $1, $2, $3, $4, $5, $6, $7)";
     default: return -1.0;
     }
 }
@@ -66,7 +66,7 @@ float3 pld_nearest_thing(raytracing::acceleration_structure<raytracing::instanci
     }
     }
 }
-// How far a ray has gone, of `upTo`, once it is past what it meets first of the draw `whose`, 1 + its number, or of any where that is
+// From where on in its way a ray looks (its TMin: a place moved there would round to before what it is past), within `upTo`, to be past what it meets first of the draw `whose`, 1 + its number, or of any where that is
 // ~0u: of a surface whose rays begin on the side that isn't seen, itself and the triangles beside its own that stand up there. What
 // is another draw's ends it.
 [ForceInline] float pastOwn(CastScene scene, uint whose, float3 from, float3 way, float upTo, uint mask) {
@@ -81,7 +81,7 @@ float3 pld_nearest_thing(raytracing::acceleration_structure<raytracing::instanci
 }
 [ForceInline] float nearest<let first : bool, let solid : bool = false>(CastScene scene, RayDesc r, uint mask) {
     __target_switch {
-    case metal: return metalNearest(scene, r.Origin, r.Direction, r.TMax, mask, first, solid);
+    case metal: return metalNearest(scene, r.Origin, r.Direction, r.TMin, r.TMax, mask, first, solid);
     default:
         RayQuery<RAY_FLAG_NONE> q;
         q.TraceRayInline(scene, (first ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE) | (solid ? RAY_FLAG_CULL_NON_OPAQUE : RAY_FLAG_FORCE_OPAQUE), mask, r);

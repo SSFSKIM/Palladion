@@ -70,6 +70,9 @@ struct Lit {
     uint4* throughLooks;    // a record for each
     LitRound behind;        // `around` at the other side of the thin sheets that light goes through
 };
+static const uint kLitWords = 53u;  // of 8 bytes; and a FrontLit's: abi.h's, or the frame would write one place and this read another
+static const uint kFrontWords = 80u;
+static_assert(sizeof(Lit) == 8u * kLitWords, "abi.h has another size for Lit");
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {
     Round o = { float4(openSky(up), 1.0), { float4(kAllOpen, 0, 0, 0), 0.0 }, float3(0, 0, 1) };
@@ -116,6 +119,7 @@ struct FrontLit {
     LitRound around[2];
     LitRound behind[2];
 };
+static_assert(sizeof(FrontLit) == 8u * kFrontWords, "abi.h has another size for FrontLit");
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 static const uint kManyLit = 1u << 12;  // of Lit::kinds: the opaque surfaces', and the next bit the FrontLit's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }

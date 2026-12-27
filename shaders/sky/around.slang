@@ -397,7 +397,9 @@ uint drawOf(Surface s) { return drawIn(after(g.frame) + g.frame->draws, s.triang
 bool ofItsOwn(uint draw) { return draw >> 31 != 0u || (g.frame->flags & kFront) != 0u; }
 
 typedef Start Spot;
-static uint sOwn;  // of the surface that asks, where behind(): 1 + its draw, or kOfCopies
+static uint sOwn;    // of the surface that asks, where behind(): 1 + its draw, or kOfCopies;
+static float sPast;  // and how far off, in a way, its own triangles are gone past
+bool ownBefore(uint draw, float t) { return behind() && t < sPast && (sOwn == kOfCopies || draw + 1u == sOwn); }
 // Where a ray from a place in the pixel begins: at a sheet's other side, whose surface is turned over, past its own.
 float3 beginsAt(Spot s, float2 pixel) {
     if (!behind()) return s.start(pixel);
@@ -998,6 +1000,7 @@ Layers layersTo(CastScene scene, float3 from, float3 way, float end, float reach
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end) {
             const float t = q.CandidateTriangleRayT();
+            if (ownBefore(q.CandidateInstanceID() + q.CandidateGeometryIndex(), t)) continue;
             const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
             if (take != 0u) add(l, t, take, reach);
         }
@@ -1027,36 +1030,48 @@ void letPast(Layers l, float reach, inout Met o) {
 #endif
 // How far a way is asked: without a sky no further than a fill counts.
 float farthest() { return noSky() ? g.frame->reach : 1e6; }
-// All of it in one traversal.
+// All of it in one traversal; and another from there, where that ends at what is gone past.
 Met meetAtOnce(CastScene scene, float3 from, float3 way) {
-    const RayDesc r = rayOf(from, way, farthest());
+    RayDesc r = rayOf(from, way, farthest());
     Met o;
     o.through = 1.0, o.far = 1e9, o.near = 1e9;
     const float reach = g.frame->reach;
 #ifdef GLASS
     // Layers count only before what blocks, which is known last: a few wait for it, and past those the way is asked again.
     Layers l = noLayers();
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
-    while (q.Proceed())
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            const float t = q.CandidateTriangleRayT();
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
-            if (take == 0u) continue;
-            if (take >= kTakesAll) {  // it blocks, as a wall does
-                q.CommitNonOpaqueTriangleHit();
-                continue;
-            }
-            add(l, t, take, reach);
-            o.near = min(o.near, t);
-        }
-#else
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
-    q.Proceed();
 #endif
-    o.blocked = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-    if (o.blocked) o.far = q.CommittedRayT(), o.near = min(o.near, o.far);
+    for (uint k = 0u; k < 8u; ++k) {
+#ifdef GLASS
+        RayQuery<RAY_FLAG_NONE> q;
+        q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
+        while (q.Proceed())
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+                const float t = q.CandidateTriangleRayT();
+                if (ownBefore(q.CandidateInstanceID() + q.CandidateGeometryIndex(), t)) continue;
+                const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
+                if (take == 0u) continue;
+                if (take >= kTakesAll) {  // it blocks, as a wall does
+                    q.CommitNonOpaqueTriangleHit();
+                    continue;
+                }
+                add(l, t, take, reach);
+                o.near = min(o.near, t);
+            }
+#else
+        RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+        q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
+        q.Proceed();
+#endif
+        o.blocked = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+        if (!o.blocked) break;
+        const float met = q.CommittedRayT();
+        if (!ownBefore(q.CommittedInstanceID() + q.CommittedGeometryIndex(), met)) {
+            o.far = met, o.near = min(o.near, met);
+            break;
+        }
+        o.blocked = false;
+        r.TMin = max(asfloat(asuint(met) + 2u), 1e-30);
+    }
     o.fill = leaves(o.far, reach);
 #ifdef GLASS
     if (l.count > 4u) l = layersTo(scene, from, way, o.far, reach);
@@ -1068,7 +1083,8 @@ Met meetAtOnce(CastScene scene, float3 from, float3 way) {
 // What is opaque first, by an intersector, which is a Mac's faster way (rays/nearest.slang); then the translucent before it,
 // one by one, where the way comes by any. An RTX card takes 3 to 11 % longer over a sky by this than by one traversal.
 Met meetInTwo(CastScene scene, float3 from, float3 way) {
-    const RayDesc r = rayOf(from, way, farthest());
+    RayDesc r = rayOf(from, way, farthest());
+    if (behind()) r.TMin = pastOwn(scene, sOwn, from, way, min(sPast, r.TMax), g.frame->mask);
     Met o;
     o.through = 1.0, o.far = 1e9, o.near = 1e9;
     const float reach = g.frame->reach;
@@ -1084,6 +1100,7 @@ Met meetInTwo(CastScene scene, float3 from, float3 way) {
         while (q.Proceed()) {
             if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
             const float t = q.CandidateTriangleRayT();
+            if (ownBefore(q.CandidateInstanceID() + q.CandidateGeometryIndex(), t)) continue;
             const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
             if (take == 0u) continue;
             if (take >= kTakesAll) {  // it blocks, as a wall does
@@ -1148,8 +1165,8 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         o.under = plus(o.under, says, a.weight);
         return;
     }
-    float3 from = beginsAt(s, float2(a.x, a.y));
-    if (behind()) from += way * pastOwn(g.scene, sOwn, from, way, ownNear(sOwn, from - s.at, s.off), g.frame->mask);
+    const float3 from = beginsAt(s, float2(a.x, a.y));
+    if (behind()) sPast = ownNear(sOwn, from - s.at, s.off);
     const float3 band = bands(way.z);
     const float reach = g.frame->reach;
     o.sum.asked += band, o.sum.whole += 1.0;

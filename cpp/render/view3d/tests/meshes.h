@@ -23,6 +23,7 @@ using U = std::uint32_t;
 struct Meshes {
   std::map<ir::Hash, std::vector<std::uint8_t>> bytes;
   ir::Hash cube, fan, hills;
+  ir::Hash arch;   // of eighty flat strips: 1.2 of an angle each way of the top of a circle about y, a unit long each way
   ir::Hash fence;  // two rows of upright bars that run away from who stands between them: at 7.9 and -7.9, from .34 to 63 deep
   // Beside them, a ring given as a formula of u, v and one leaf: its graph, its x, y and z.
   ir::Hash ring;
@@ -69,6 +70,15 @@ struct Meshes {
       for (U i = 0; i < 3; ++i) at.push_back(3 * k + i);
     }
     fan = add(p, {}, at);
+    p.clear(), at.clear();
+    for (U k = 0; k <= 80; ++k) {
+      const double a = 1.2 * (k / 40. - 1);
+      for (const double y : {-1., 1.})
+        for (const double v : {std::sin(a), y, std::cos(a)}) p.push_back(v);
+      if (k < 80)
+        for (U q : {0, 3, 1, 0, 2, 3}) at.push_back(2 * k + q);
+    }
+    arch = add(p, {}, at);
     p.clear(), at.clear();
     constexpr U side = 121;
     for (U y = 0; y < side; ++y)

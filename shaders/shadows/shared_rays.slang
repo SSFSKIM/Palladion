@@ -346,10 +346,10 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
 #else
                     const uint mask = f->mask;
 #endif
-                    float3 begins = then.leaves(from, side);
+                    const float3 leaves = then.leaves(from, side);
                     const float3 dir = above(way, then.flat * side);
-                    if (side < 0.0 && then.own != 0u) begins += dir * pastOwn(g.glass, then.own, begins, dir, min(ownNear(then.own, from - then.at, then.off), far), mask);
-                    past += weight * letByClear(g.glass, f, at.inside, begins, dir, max(far - then.off, 0.0), mask, hit);
+                    const float begins = side < 0.0 && then.own != 0u ? pastOwn(g.glass, then.own, leaves, dir, min(ownNear(then.own, from - then.at, then.off), far), mask) : 0.0;
+                    past += weight * letByClear(g.glass, f, at.inside, leaves, dir, max(far - then.off, 0.0), mask, hit, begins);
                     sent += weight;
                 }
                 if (sent <= 0.0) continue;

@@ -32,11 +32,12 @@ struct Box {
   bool endless = false;  // the frame knows no box about it
   bool casts = true;
   bool sheet = false;    // some light goes through it
+  bool arch = false;     // no box, but an arch over it
 };
 const Box kFloor{{0, 0, -.5f}, {60, 60, .5f}};
 scene::Draw3 draw_of(const Box& b) {
   scene::Draw3 w;
-  w.mesh = meshes().cube;
+  w.mesh = b.arch ? meshes().arch : meshes().cube;
   w.model = {scene::Mat4{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0], b.at[1], b.at[2], 1}};
   w.domain = b.lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
   w.material.base_color = {.5f, .5f, .5f, b.opacity};
@@ -315,6 +316,48 @@ TEST(SkyGpu, WhatArrivesAtASheetsOtherSide) {
   std::vector<Arrives> got;
   ASSERT_NO_FATAL_FAILURE(w(frame({kFloor}, from(10, 4), {from(10, 4)}), resources(), got));
   for (const Arrives& a : got) ASSERT_EQ(a[0] + a[1] + a[2], 0);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A sheet of many flat strips that is hollow on its other side: a strip's rays there begin on its plane, and are past the strips
+// beside it, which stand up over that. Else some of them end there, and dark dots run along the strips.
+TEST(SkyGpu, TheOtherSideOfABentSheetIsClean) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  w.behind = true;
+  const double radius = .6;
+  std::vector<Arrives> got;
+  for (const bool glass : {false, true}) {  // the kernels that ask of what is translucent ask otherwise
+    Box arch{{0, 0, 0}, {float(radius), 50, float(radius)}, false, 1, true, false, true, true, true};
+    std::vector<Box> boxes{arch};
+    if (glass) boxes.push_back({{40, 0, -30}, {1, 1, 1}, false, .5f});
+    ASSERT_NO_FATAL_FAILURE(w(frame(boxes, from(10, 1.5f), {from(10, 1.5f)}), resources(), got));
+    const double pixel = 1.5 / w.height;
+    double mean = 0, worst = 0, uneven = 0;
+    U columns = 0;
+    for (U x = 0; x < w.width; ++x) {
+      const double angle = std::asin(std::clamp((x + .5 - w.width / 2.) * pixel / radius, -1., 1.));
+      if (std::abs(angle) > 1.1) continue;
+      const Arrives e = summed({}, [&](V, V way) {
+        const double a = std::atan2(way[0], way[2]), end = std::remainder(angle + M_PI - 2 * a, 2 * M_PI);
+        return std::abs(end) < 1.2 ? 2 * radius * std::cos(a) / std::hypot(way[0], way[2]) : INFINITY;
+      });
+      Arrives low, high;
+      low.fill(9), high.fill(0);
+      for (U y = 2; y < w.height; ++y) {
+        const Arrives& g = got[std::size_t(y) * w.width + x];
+        for (int k = 0; k < 4; ++k) low[k] = std::min(low[k], g[k]), high[k] = std::max(high[k], g[k]);
+        mean += (g[3] - e[3]) / w.height, worst = std::max<double>(worst, std::abs(g[3] - e[3]));
+      }
+      for (int k = 0; k < 4; ++k) uneven = std::max<double>(uneven, high[k] - low[k]);
+      ++columns;
+    }
+    std::printf("[sky] behind a bent sheet%s: fill %+.4f off in the middle, at most %.3f; along a strip at most %.3f apart, of %u columns\n", glass ? ", glass about" : "", mean / columns, worst, uneven, columns);
+    EXPECT_GT(columns, 100u);
+    EXPECT_LT(std::abs(mean) / columns, .01);
+    EXPECT_LT(worst, .08);
+    EXPECT_LT(uneven, .08);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

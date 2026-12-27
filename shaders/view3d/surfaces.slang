@@ -73,8 +73,9 @@ uint packSamples(uint samples, uint at) {  // the mean's: the samples; a sample'
     const uint i = (at - 1u) & 3u, below = (1u << i) - 1u;
     return at == 0u ? samples : 32u | i << 3 | samples & below | samples >> 1 & 7u & ~below;
 }
+uint samplesCode(uint x) { return x >> 22 & 63u; }  // of s.x; 15: the mean of all four
 uint2 unpackSamples(uint x) {  // the samples, and `at`
-    const uint code = x >> 22 & 63u, i = code >> 3 & 3u, below = (1u << i) - 1u;
+    const uint code = samplesCode(x), i = code >> 3 & 3u, below = (1u << i) - 1u;
     return code < 32u ? uint2(code, 0u) : uint2(code & below | 1u << i | (code & 7u & ~below) << 1, 1u + i);
 }
 uint2 packK(float depth, float3 flat, uint count) { return uint2(asuint(depth), octahedral(flat, 14) | count << 28); }
