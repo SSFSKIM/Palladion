@@ -35,7 +35,7 @@ struct Frame {
     o.fused_ids = true;
     return o;
   }
-  explicit Frame(DeviceClass cls = DeviceClass::VulkanCore) : w(false, cls, options()) {
+  explicit Frame(DeviceClass cls = DeviceClass::VulkanCore) : w(false, cls, options(), false) {  // the graph's own reuse is measured
     GraphBuilder x(*w.snapshot());
     const NodeRef f = x.add("t.fill", den1());
     const NodeRef na = x.add("t.tint_shared", tint(0.1f), {{Input::of(f)}});
