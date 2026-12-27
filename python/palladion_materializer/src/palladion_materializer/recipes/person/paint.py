@@ -74,19 +74,23 @@ def _ground(picture: np.ndarray) -> np.ndarray:
     return lab(np.concatenate([picture[:8].reshape(-1, 3), picture[:h, :8].reshape(-1, 3), picture[:h, -8:].reshape(-1, 3)]) / 255)
 
 
-def unlit(picture: np.ndarray | None, own: np.ndarray | None) -> np.ndarray | None:
-    """A picture of somebody without its light, by the same one that has none (``light.py``); as it is where there is none, or one of somebody else."""
+def unlit(picture: np.ndarray | None, own: np.ndarray | None) -> tuple[np.ndarray | None, str]:
+    """A picture of somebody without its light, by the same one that has none (``light.py``), and what was done, in words; as it is where there is none,
+    or one of somebody else."""
     if picture is None or own is None:
-        return picture
+        return picture, ""
     from PIL import Image
 
     if own.shape != picture.shape:
         own = np.asarray(Image.fromarray(own).resize(picture.shape[1::-1], Image.Resampling.LANCZOS))
     seen, own, ground = lab(picture / 255), lab(own / 255), np.median(_ground(picture), 0)
     its = np.linalg.norm(seen - ground, axis=2) > 10
-    if its.sum() < 5000 or light.same(seen, own, its) < light.SAME:
-        return picture
-    return np.round(255 * rgb(light.out_of(seen, own, its, np.zeros(its.shape), ground))).astype("u1")
+    if its.sum() < 5000:
+        return picture, "its light and shade stay in it: too little stands out of its ground"
+    if not (alike := light.same(seen, own, its)) >= light.SAME:
+        return picture, light.LEFT.format(alike)
+    new = light.out_of(seen, own, its, np.zeros(its.shape), ground)
+    return np.round(255 * rgb(new)).astype("u1"), light.TAKEN.format(*light.much(seen, new, its))
 
 
 def as_in_picture(s: Surface, v: View, picture: np.ndarray, to: np.ndarray, log=lambda *_: None) -> Surface:

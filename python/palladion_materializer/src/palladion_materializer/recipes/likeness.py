@@ -388,12 +388,11 @@ class Shown:
         its = _taken(np.where(ends > 1, 1.0, 0.0), xy) > .9
         its &= ((xy > 0) & (xy < v.shape[::-1])).all(2)
         self.same = light.same(picture, unlit, its)
-        if self.same < light.SAME:
+        if not self.same >= light.SAME:
             return
         smooth = _taken(_soft(np.maximum(v.gloss, v.metal), 4) / (_soft(v.on * 1.0, 4) + 1e-3), xy)
         new = light.out_of(picture, unlit, its, smooth, ground)
-        off = np.abs(_soft((picture - new)[..., 0], 4)[its])
-        self.lit = float(off.mean()), float(np.percentile(off, 99))
+        self.lit = light.much(picture, new, its)
         self.sharp = _sharp(new)
         self.there = _taken(self.sharp, at, 3) * v.on[..., None]
 
@@ -730,9 +729,9 @@ def painted(s: Solid, worn: np.ndarray, picture: np.ndarray, matter: Matter | No
     if len(hid):
         led_by += f"; the hues of what it hides are {np.percentile(stray, 95):.0f} at most (but for a twentieth) from both the picture's and its own"
     if picked.lit:
-        led_by += "; light and shade of {:.0f} in the mean and {:.0f} at most were taken out of the picture first".format(*picked.lit)
+        led_by += "; " + light.TAKEN.format(*picked.lit)
     elif unlit is not None:
-        led_by += f"; its light and shade stay in it: the picture without light shows something else (the same to {picked.same:.2f} of 1)"
+        led_by += "; " + light.LEFT.format(picked.same)
     if alike < SURELY:
         return im, f"{led_by}; the picture itself isn't laid on, the two being alike to {alike:.2f} of 1"
     said = f"laid on {np.mean(picked.holds[v.on] > .5):.0%} of what it shows, parts moved by {bent.mean():.1f} points in the mean, {bent.max():.0f} at most"

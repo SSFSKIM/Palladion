@@ -43,7 +43,8 @@ class Models:
                  self.root / "venv/.palladion": hashlib.sha256(Path(__file__).with_name("requirements.txt").read_bytes()).hexdigest()}
         for mark, wanted in there.items():
             if not mark.exists() or mark.read_text().strip() != wanted:
-                raise RuntimeError(f"{mark.relative_to(self.root)} is not there, or is of another version: palladion-materializer card setup")
+                raise RuntimeError(f"the machine with the card lacks what {model} needs ({mark.relative_to(self.root)} is not there, or is of another version): "
+                                   f"palladion-materializer card setup {model}")
         return made_with(model)
 
     def run(self, job: dict, folder: Path, until: float) -> list[str]:
@@ -62,9 +63,9 @@ class Models:
     def _input(self, folder: Path, i: int, end: str) -> str:
         """The job's input where ComfyUI looks for one; its name there."""
         (self.root / "in").mkdir(exist_ok=True)
-        for old in (self.root / "in").iterdir():
-            if time.time() - old.stat().st_mtime > 86400:
-                old.unlink()
+        for old in (self.root / "in").iterdir():  # ComfyUI has a folder of its own there
+            if old.is_file() and time.time() - old.stat().st_mtime > 86400:
+                old.unlink(missing_ok=True)
         shutil.copyfile(folder / "in" / str(i), self.root / "in" / f"{folder.name}-{i}{end}")
         return f"{folder.name}-{i}{end}"
 

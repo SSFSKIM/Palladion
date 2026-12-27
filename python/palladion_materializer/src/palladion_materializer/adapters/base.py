@@ -21,6 +21,8 @@ adapter only talks to its provider and says what a reply means:
   ``Found`` (job ids), ``NotCreated`` (proof), or ``None`` (nothing known). An
   adapter whose provider has no such path returns ``None`` (class ``"none"``).
 - ``reserve_estimate(call) -> Cost``: what to reserve, at the catalogue rate.
+- ``lacks(model) -> str | None``, which an adapter needn't have: why this model can't be had there now, in the words of
+  whoever has to change that. Asked when a call is about to be made, before anything is reserved.
 - ``capabilities() -> {(provider, model): ModelSpec}``: what each model accepts
   (registered into ``formats``' table for validation) and how it behaves.
 """
@@ -229,9 +231,8 @@ class OutcomeUnknown(Exception):
 
 
 class Adapter(Protocol):
-    """An adapter may have three more, which the core asks for by name: ``lacking() -> str | None``, what is missing here before it can call at all
-    (asked before anything is reserved, and before an open row is touched); ``lost(view) -> str``, what a person does about a call that ``recover``
-    can't find; ``named(job) -> ids``, those of a job that a person found at the provider (``ValueError`` where it knows none)."""
+    """An adapter may have two more for a call that ``recover`` can't find: ``lost(view) -> str``, what a person does about it; and ``named(job) -> ids``,
+    those of a job that a person found at the provider (``ValueError`` where it knows none)."""
 
     provider: str
     account: str  # the ledger's spend account: the configured label, else a key fingerprint

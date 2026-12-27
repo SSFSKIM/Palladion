@@ -230,15 +230,48 @@ def test_a_thing_that_was_made_before_gets_a_picture_of_its_own_by_a_renewal_tha
     assert [i["role"] for i in read_lock(lock).assets["people/nurse"]["inputs"]] == ["mesh", "picture"]
 
 
+def longer(**more):
+    """The chain, with a step more, whose result the recipe can do without."""
+    picked, mesh, last = chain(version=2, **more)
+    step = {k: picked[k] for k in ("for", "asked", "tier")}
+    unlit = {**image("people/nurse/unlit"), **step, "conditioning": [asset("people/nurse/picture", "base")], "approve": "on-delivery"}
+    last["inputs"] = [*last["inputs"], asset("people/nurse/picture", "picture"), asset("people/nurse/unlit", "unlit")]
+    return manifest(picked, mesh, unlit, last)
+
+
+def test_a_thing_that_stands_is_made_again_on_what_is_there_without_the_step_that_its_chain_got_since(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    paid = len(env.calls())
+    m.write_bytes(dump_bytes(longer()))
+    got = outcomes(env.materialize(m, lock, "people/nurse", extra=("--regenerate",)))["people/nurse"]
+    assert got["outcome"] == "candidate" and "without people/nurse/unlit" in got["message"] and "--renew people/nurse" in got["message"], got
+    approve(env, lock, "people/nurse")
+    assert [i["role"] for i in read_lock(lock).assets["people/nurse"]["inputs"]] == ["mesh", "picture"]
+    assert outcomes(env.materialize(m, lock))["people/nurse"]["outcome"] == "locked" and len(env.calls()) == paid
+    m.write_bytes(dump_bytes(longer(form={**FORM, "extent": ["0.5", "0.4", "1.9"]})))  # and it is kept as it is as well
+    assert outcomes(env.materialize(m, lock))["people/nurse"]["outcome"] == "stale"
+    p = env.cli("accept", "--lock-dir", lock, "--manifest", m, "people/nurse", "--by", "owner")
+    assert outcomes(p)["people/nurse"]["outcome"] == "accepted", p.stdout + p.stderr
+    outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))
+    approve(env, lock, "people/nurse")
+    assert [i["role"] for i in read_lock(lock).assets["people/nurse"]["inputs"]] == ["mesh", "picture", "unlit"] and len(env.calls()) == paid + 1
+
+
+def test_a_thing_that_was_never_made_waits_for_every_step(env):
+    m, lock = env.checkout("a", longer())
+    env.materialize(m, lock)
+    approve(env, lock, "people/nurse/picture")
+    env.materialize(m, lock, "people/nurse/mesh")
+    got = outcomes(env.materialize(m, lock, "people/nurse", extra=("--regenerate",)))["people/nurse"]
+    assert got["outcome"] == "waiting" and "people/nurse/unlit" in got["message"], got
+
+
 def test_a_step_that_a_chain_got_since_is_all_that_a_renewal_buys(env):
     m, lock = env.checkout("a", manifest(*chain()))
     finished(env, m, lock)
     was, paid = read_lock(lock).assets, len(env.calls())
-    picked, mesh, last = chain(version=2)
-    step = {k: picked[k] for k in ("for", "asked", "tier")}
-    unlit = {**image("people/nurse/unlit"), **step, "conditioning": [asset("people/nurse/picture", "base")], "approve": "on-delivery"}
-    last["inputs"] = [*last["inputs"], asset("people/nurse/picture", "picture"), asset("people/nurse/unlit", "unlit")]
-    m.write_bytes(dump_bytes(manifest(picked, mesh, unlit, last)))
+    m.write_bytes(dump_bytes(longer()))
     assert outcomes(env.materialize(m, lock))["people/nurse"]["outcome"] == "locked" and len(env.calls()) == paid
     assert outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))["people/nurse"]["outcome"] == "candidate"
     approve(env, lock, "people/nurse")

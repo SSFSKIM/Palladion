@@ -63,7 +63,10 @@ def make(job: Job) -> dict:
     if there is None:
         return _as_figure(job, "no face was found on the body")
     pictures = {r: _picture(job, r) for r in ("near_picture", "picture")}
-    own = {r: paint.unlit(p, _picture(job, u)) for (r, p), u in zip(pictures.items(), ("near_unlit", "unlit"))}  # and their colours without light
+    own, light = {}, []  # and their colours without light
+    for role, its_unlit, called in (("picture", "unlit", "of the whole"), ("near_picture", "near_unlit", "of the head")):
+        own[role], how = paint.unlit(pictures[role], _picture(job, its_unlit))
+        light += [f"{called}, {how}"] if how else []
     shown = None
     if (p := pictures["near_picture"]) is not None and (seen := detect.face(p)) is not None:
         its, seen = paint.together(its, p, seen)
@@ -126,7 +129,8 @@ def make(job: Job) -> dict:
     (job.out / "card.toml").write_text(bodies.toml(card, "Measured on this person: a line in metres is where it is at rest, x to its left, y behind it, z up."))
     return {"main": "figure.glb",
             "files": [{"path": "figure.glb", "role": "model", "media_type": "model/gltf-binary"}, {"path": "card.toml", "role": "card", "media_type": "application/toml"}],
-            "tools": {**thing.tools(), "ai-edge-litert": version("ai-edge-litert"), "marks": "sha256:" + detect.FILES["face"].sha256, "face": "; ".join(said)}}
+            "tools": {**thing.tools(), "ai-edge-litert": version("ai-edge-litert"), "marks": "sha256:" + detect.FILES["face"].sha256, "face": "; ".join(said),
+                      **({"picture": "; ".join(light)} if light else {})}}
 
 
 def faced(close: Surface, its: marks.Marks, shown: tuple | None, log, fine: bool = True, keeps: bool = False) -> tuple[head.Head, within.Within, Surface | None]:

@@ -85,7 +85,7 @@ def test_whoever_picks_a_picture_is_told_what_is_bought_of_it(film):
     doc["requests"][1]["spec"] = {"provider": "hi3d", "model": "hi3dv3.0", "resolution": "2048quality"}
     (d / "cast.json").write_bytes(dump_bytes(doc))
     for _ in range(2):  # as they are drawn, and whenever they still wait
-        assert "  from the one you take hi3d makes people/nurse/mesh, for 0.90 USD in all" in run("riemann.py").stderr.splitlines()
+        assert "  from the one you take hi3d makes people/nurse/mesh, for 0.90 USD in all; but HI3D_ACCESS_KEY and HI3D_SECRET_KEY are not set here" in run("riemann.py").stderr
 
 
 def test_the_assets_script_has_all_of_them_made(film):

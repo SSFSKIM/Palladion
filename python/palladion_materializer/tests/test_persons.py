@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from PIL import Image
 from test_figures_made import form, rig
+from test_recipes import png
 
 from palladion_materializer import bodies, recipes
 from palladion_materializer.formats.recipes import DEFAULT, FACE_LEAST
@@ -133,8 +134,16 @@ def test_a_person_has_a_face_that_acts_on_the_body_of_a_rigger(tmp_path, monkeyp
         return marks.Marks(at, its.sure, its.wide * k, its.pixels, its.view)
 
     monkeypatch.setattr(marks, "found", found)
-    done = job(tmp_path, "person", [["mesh", "body.glb"], ["near", "near.glb"]], form("person", limits={"triangles": 40000, "picture": 512}))
+    monkeypatch.setattr(detect, "face", lambda picture: None)
+    y, x = np.mgrid[:200, :150]
+    who = np.where(((x - 75) ** 2 + (y - 110) ** 2 < 55 ** 2)[..., None], np.where((x // 12 % 2)[..., None] == 1, (150, 95, 70), (60, 40, 90)), 215).astype("u1")
+    for name, c in {"seen": who, "unlit": who // 2 + 40, "another": np.where(who == 215, 215, 128 + 60 * (y[..., None] // 9 % 2)).astype("u1")}.items():
+        (tmp_path / f"{name}.png").write_bytes(png(c))
+    pictures = [["picture", "seen.png"], ["near_picture", "seen.png"], ["unlit", "unlit.png"], ["near_unlit", "another.png"]]
+    done = job(tmp_path, "person", [["mesh", "body.glb"], ["near", "near.glb"], *pictures], form("person", limits={"triangles": 40000, "picture": 512}))
     assert done["ok"], done
+    whole, head = done["tools"]["picture"].split("; of the head, ")
+    assert whole.startswith("of the whole, light and shade of") and "shows something else" in head  # a refusal is said, for each picture
     path = tmp_path / "out" / "figure.glb"
     m = measure(path, "files")
     assert m["triangles"] <= 40000 and told and abs(float(m["extent"][2]) - 1.68) < 2e-3

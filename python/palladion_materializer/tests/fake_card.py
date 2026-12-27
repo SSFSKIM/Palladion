@@ -10,9 +10,7 @@ from pathlib import Path
 
 class Models:
     def __init__(self, root, card_gb):
-        self.root, self.card_gb = Path(root), card_gb
-        with open(self.root / "loaded", "a") as f:
-            f.write(f"{os.getpid()} {card_gb}\n")
+        self.root, self.card_gb, self.loaded = Path(root), card_gb, False
 
     def pids(self):
         return []
@@ -21,10 +19,16 @@ class Models:
         pass
 
     def made_with(self, model):
+        if (self.root / f"lacks {model}").exists():
+            raise RuntimeError(f"the machine lacks {model}: card setup {model}")
         return {"stood in for": model}
 
     def run(self, job, folder, until):
         said = job["spec"].get("prompt", "")
+        if not self.loaded:
+            self.loaded = True
+            with open(self.root / "loaded", "a") as f:
+                f.write(f"{os.getpid()} {self.card_gb}\n")
         with open(self.root / "ran", "a") as f:
             f.write(json.dumps({"id": folder.name, "worker": os.getpid(), "seed": job["seed"], "size": job.get("size")}) + "\n")
         time.sleep(3 if "slowly" in said else 0.2)

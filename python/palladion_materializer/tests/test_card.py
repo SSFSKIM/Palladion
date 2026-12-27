@@ -222,6 +222,23 @@ def test_an_old_failure_still_says_what_it_cost(tmp_path):
     assert Jobs(str(tmp_path)).state("pldn-old")["seconds"] == 9 and not (folder / "in").exists()
 
 
+def test_yesterdays_inputs_go_and_a_folder_beside_them_stays(tmp_path, monkeypatch):
+    """ComfyUI makes a folder of its own where it looks for inputs: a day later every mesh failed on it."""
+    import importlib
+    import os
+
+    from palladion_materializer import card as there
+
+    monkeypatch.syspath_prepend(str(Path(there.__file__).parent))
+    old = (tmp_path / "in/3d", tmp_path / "in/pldn-old-0.png", tmp_path / "job/in/0")
+    for at in old:
+        at.parent.mkdir(parents=True, exist_ok=True)
+        at.mkdir() if at.name == "3d" else at.write_bytes(b"x")
+        os.utime(at, (0, 0))
+    assert importlib.import_module("models").Models(tmp_path, 6)._input(tmp_path / "job", 0, ".png") == "job-0.png"
+    assert sorted(p.name for p in (tmp_path / "in").iterdir()) == ["3d", "job-0.png"]
+
+
 def test_a_machine_that_cant_be_reached_loses_nothing(card):
     m, lock = card.checkout("a", manifest(picture()))
     assert card.materialize(m, lock, faults="card:sent=kill").returncode == -9
@@ -230,6 +247,26 @@ def test_a_machine_that_cant_be_reached_loses_nothing(card):
     assert got.returncode == 1 and [r["state"] for r in card.rows()][0] in ("UNKNOWN", "UNKNOWN_PENDING_RECONCILE"), got.stdout
     (card.home / "config.json").write_text(json.dumps({"card": card.told}))
     assert outcomes(card.materialize(m, lock))["a/picture"]["outcome"] == "candidate" and len(card.ran()) == 1
+
+
+def test_a_model_that_the_machine_lacks_is_told_before_anything_is_sent(card, monkeypatch):
+    from palladion_materializer import card as there
+
+    m, lock = card.checkout("a", manifest(picture(attempt_cap={"draft": 1})))
+    card.folder.mkdir()
+    (card.folder / "lacks flux-2-klein-4b").touch()
+    got = card.materialize(m, lock)
+    said = outcomes(got)["a/picture"]
+    assert got.returncode == 1 and said["outcome"] == "refused" and "card setup flux-2-klein-4b" in said["message"], said
+    assert not card.rows() and not card.ran()
+    (card.folder / "lacks flux-2-klein-4b").unlink()
+    assert outcomes(card.materialize(m, lock))["a/picture"]["outcome"] == "candidate"  # the one that its cap allows
+    card.approve(lock, "a/picture", card.rows()[0]["blob"])
+    (card.folder / "lacks flux-2-klein-4b").touch()
+    assert outcomes(card.materialize(m, lock))["a/picture"]["outcome"] == "locked"  # what stands is asked for nowhere
+    monkeypatch.delenv("PALLADION_CARD_MODELS", raising=False)
+    monkeypatch.syspath_prepend(str(Path(there.__file__).parent))
+    assert Jobs(str(card.folder)).has("marigold-v2-albedo")["lacks"].endswith("card setup marigold-v2-albedo")  # the real ones say which
 
 
 def test_without_a_machine_a_scene_builds_and_nothing_is_asked(tmp_path):

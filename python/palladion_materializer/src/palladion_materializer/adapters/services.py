@@ -83,12 +83,14 @@ class _Service:
 
     @property
     def account(self) -> str:
-        """The ledger's: the label that was given, else a fingerprint of the key, which only the local ledger holds."""
+        """The ledger's: the label that was given, else a fingerprint of the key, which only the local ledger holds. Without a key it is nobody's."""
         held = [self.secret(k) for k in self.KEYS]
-        return self._label or f"{self.provider}:" + (hashlib.sha256("\n".join(held).encode()).hexdigest()[:12] if all(held) else "no key")
+        if not all(held):
+            return f"{self.provider}:no key"
+        return self._label or f"{self.provider}:{hashlib.sha256(chr(10).join(held).encode()).hexdigest()[:12]}"
 
-    def lacking(self) -> str | None:
-        """What is missing here before this service can be asked anything, in words that say how it is given."""
+    def lacks(self, model: str) -> str | None:
+        """Which key is missing here, by its name, and how it is given."""
         if names := [k for k in self.KEYS if not self.secret(k)]:
             return (f"{' and '.join(names)} {'are' if len(names) > 1 else 'is'} not set here: in the environment, or as a file of that name in the folder "
                     "that PALLADION_SECRETS or \"secrets\" in config.json says")
