@@ -16,11 +16,13 @@
 
 #include "choose.h"
 #include "exact.h"
+#include "palladion/gpu/fills.h"
 #include "palladion/graph/neighbours.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/sky/mirror.h"
+#include "palladion/render/loop/tally_view.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/lit.h"
@@ -41,12 +43,14 @@ struct FramesAsk {
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
   bool measured = false;  // engine.meter's numbers in the pictures' place (view3d/meter.h)
+  std::function<void(loop::EngineOptions&)> engine{};  // what else to set
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
   double seconds = 0;             // from the job's start to its end
   std::vector<ir::Hash> bytes;    // of each frame
   std::uint32_t key_lights = 0;   // key views lit
+  std::uint64_t retries = 0, lost = 0;  // frames whose own pools were too small; lost with what they read of another's
   std::uint64_t room = 0;         // bytes of the frame pool that the largest of the frames took, all of its units
   std::uint64_t shared = 0;       // and of the queue's memory, which frames in flight share
   std::uint64_t least = ~0ull;    // of both together, what the frame took that took the least
@@ -131,6 +135,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     if (again) out.again_at.push_back(at);
     capacities = i.capacities;
   };
+  if (ask.engine) ask.engine(options);
   loop::Engine engine(device, options);
   graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false, ask.film};
   roots.measured = ask.measured;
@@ -163,8 +168,23 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   }
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   lent.request_stop(), lent.join();
+  engine.read([&](const loop::Core& c) {
+    for (const auto& [id, a] : c.attemptRecords()) out.lost += a.cause == loop::Cause::LostSource;
+    out.retries = loop::counters(c).retries;
+  });
   if (engine.failure(1) != loop::Failure::None) out.failure = engine.failureText(1);
   return out;
+}
+
+/// Whether these frames show memory that nobody wrote, on a device opened with `fills.on` (palladion/gpu/fills.h).
+inline gpu::FillsJudged judge_frames(const gpu::Fills& fills, gpu::Device& device, const std::shared_ptr<source::SceneWorkers>& workers, const std::vector<std::int64_t>& frames, const FramesAsk& ask) {
+  return fills.judge([&] {
+    const FramesMade made = make_frames(device, workers, frames, ask);
+    if (!made.failure.empty()) throw std::runtime_error(made.failure);
+    std::string all;
+    for (const ir::Hash& h : made.bytes) all += h.hex();
+    return all;
+  });
 }
 
 }  // namespace palladion::render::sky::test

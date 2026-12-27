@@ -3,8 +3,8 @@
 // texel are neither written nor read back. The picture is held in binary32 in both, so the bytes are the same.
 //
 // The including kernel declares its push block `g`: compose_step.slang's fields, the view's (samples, records, ow, s,
-// edge), the overlay's (`overlay` and `overlayTiles`, overlay_record.slang), the conversion's rows without their chroma
-// offsets (`yRow`, `cbRow` with cr's first in w, `crRest`), and two words of packed halves: `extent`, the picture's
+// edge), the overlay's (`overlay` and `overlayTiles`, overlay_record.slang), the conversion's rows (`yRow`, `chromaRows`),
+// and two words of packed halves: `extent`, the picture's
 // width and height, and `chunk`, the first row pair (or row) and how many.
 //
 // With FUSED_RASTER (raster_bytes.slang, raster_planes.slang) the view is not stored at all: `ow` is the four samples of
@@ -45,16 +45,16 @@ uint low(uint v) { return v & 0xffffu; }
 uint high(uint v) { return v >> 16; }
 uint2 source() { return uint2(low(g.extent), high(g.extent)); }
 uint2 even() { return (source() + 1u) & ~1u; }
-// Both chroma rows end in the format's zero, 128 for 8 bits and 512 for 10 (abi::fused_rows holds the matrix to it),
-// which makes room for an address.
+// The chroma offset and half-range are fixed by the format (abi::fused_rows checks them), not the primaries.
 VideoRows videoRows(float zero = 128.0) {
+    const float reach = zero == 128.0 ? 112.0 : 448.0;
 #ifdef FUSED_FINISHED
     Finish* f = (Finish*)g.finish;
-    const VideoRows rows = { float4(f.yRow[0], f.yRow[1], f.yRow[2], f.yRow[3]), float4(f.cbRow[0], f.cbRow[1], f.cbRow[2], zero),
-                             float4(f.cbRow[3], f.crRest[0], f.crRest[1], zero) };
+    const float4 yRow = { f.yRow[0], f.yRow[1], f.yRow[2], f.yRow[3] }, chroma = { f.chromaRows[0], f.chromaRows[1], f.chromaRows[2], f.chromaRows[3] };
 #else
-    const VideoRows rows = { g.yRow, float4(g.cbRow.xyz, zero), float4(g.cbRow.w, g.crRest, zero) };
+    const float4 yRow = g.yRow, chroma = g.chromaRows;
 #endif
+    const VideoRows rows = { yRow, float4(chroma.xy, reach, zero), float4(reach, chroma.zw, zero) };
     return rows;
 }
 
@@ -188,6 +188,7 @@ struct StoredSquare<let AS : int> : ISquare {
         storedAt(view(), origin + at, stored);
         return stored.light(j, stored.shares(over(at)), share);
     }
+    float4 front(uint2 at) { return float4(0); }
     void join(uint2 at, float3 picture) { keep(at, underOverlay(picture, over(at))); }
 };
 ShadedPicture storedSquare<let AS : int>(uint2 group, uint2 at, uint i) {

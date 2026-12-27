@@ -104,6 +104,7 @@ struct StoredPlaces : IPlaces {
         const float2 sbc = unpackHalf2(v.w);
         return placeWith(float4(unpackHalf2(v.x), unpackHalf2(v.y)), float3(unpackHalf2(v.z), sbc.x), sbc.y);
     }
+    bool one() { return false; }
     // What each counts for under the overlay.
     AreaShares shares(OverlayRec ov) {
         if (lights == 5u) return areasUnder(areaShares(samples), ov.b, ov.a);

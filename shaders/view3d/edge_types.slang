@@ -24,7 +24,8 @@ struct EdgeFrame {
 struct EdgeRing {
     uint* sides;   // three for each, by number in the mesh; or kRingEnd and which of the mesh's ends it is. Null for a formula's surface,
     uint across;   // whose cells of two triangles lie in rows of so many,
-    uint cells;    // so many in all. Of a mesh: with which others it stands, and one, or 0; and which of those it is
+    uint cells;    // so many in all, twice, and one more where the domain runs backwards (the triangles' corners the other way round).
+                   // Of a mesh: with which others it stands, and one, or 0; and which of those it is
 };
 static const uint kRingEnd = 1u << 31u;
 EdgeRing* ringsOf(EdgeFrame* f) { return (EdgeRing*)(f + 1); }
