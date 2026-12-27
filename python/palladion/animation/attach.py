@@ -85,6 +85,18 @@ def from_the_start(h) -> tuple | None:
     return to, its, site
 
 
+def goes_by_itself(node) -> str | None:
+    """What moves `node`, or what it is in, whatever the script says of it: "cloth", "many" (each of many copies, a rope's rods too),
+    "loose" (a thing of a `P.Loose`); None where nothing does."""
+    if vars(node).get("cloth") is not None:
+        return "cloth"
+    while node is not None:
+        if (loose := vars(node).get("loose")) is not None:
+            return "loose" if loose.copied is None else "many"
+        node = node.parent
+    return None
+
+
 def attached(h, to) -> Attach:
     """The item of `h.attach_to(to)`, or of `h.detach()` (None), at its line."""
     from palladion.expr import call_site

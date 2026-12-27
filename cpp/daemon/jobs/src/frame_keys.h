@@ -58,9 +58,10 @@ struct Shown {
 };
 Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&, const render::source::Blur&);
 // What a picture is cached and drawn once by: `own` itself, unless it is made from the frames beside it (graph/neighbours.h).
-// Then by those too, in the places of graph::kRecordOffsets, one outside the scene (null), or that shares nothing, as the
-// frame itself. So the picture of a still stretch has one name but for its ends. Where they differ the name has the frame's
-// number in its scene too, modulo graph::kRecordSets, which says what rays each of them brings.
+// Then by those too, in the places of graph::kRecordOffsets, one that it may not read (null, graph::frames_beside), or that
+// shares nothing, as the frame itself. So the picture of a still stretch has one name, but for the frames at its ends that read
+// what moves there. Where they differ the name has the frame's number in its scene too, modulo graph::kRecordSets, which says
+// what rays each of them brings.
 using Near = std::array<const Shown*, palladion::graph::kRecordOffsets.size()>;
 ir::Hash named(const Shown& own, const Near&, std::int64_t frame);
 
@@ -92,6 +93,7 @@ struct PackageFacts {
   bool draws_3d = false;
   std::string unfinished = {};            // the first simulation that isn't worked out to its end, and how far it is; "": none
   std::string draft = {};                 // the first that is a draft (Bake.draft); "": none
+  std::vector<std::int64_t> jumps = {};   // eval/watch.h
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand
@@ -135,8 +137,9 @@ Layers3D layers_3d(const schema::ScenePackage&);
 // itself, and is known, by its name, once those it is made from are told as well.
 class PlannedFrames {
  public:
-  PlannedFrames(std::size_t frames, render::source::Brought by)
-      : brought(std::move(by)), keys_(frames), shown_(frames), told_(frames), state_(frames) {}
+  // `jumps`: the package's (eval/watch.h).
+  PlannedFrames(std::size_t frames, render::source::Brought by, std::span<const std::int64_t> jumps)
+      : brought(std::move(by)), jumps_(jumps.begin(), jumps.end()), keys_(frames), shown_(frames), told_(frames), state_(frames) {}
   const render::source::Brought brought;  // render/source's brought_by
   // The name of every frame; one that is not known() is not to be read.
   std::span<const ir::Hash> keys() const { return keys_; }
@@ -156,6 +159,7 @@ class PlannedFrames {
   void name(std::size_t frame);  // if all of it is told
 
   enum : std::uint8_t { kUnknown, kTelling, kKnown };
+  const std::vector<std::int64_t> jumps_;
   std::vector<ir::Hash> keys_;
   std::vector<Shown> shown_;
   std::vector<std::atomic<std::uint8_t>> told_, state_;  // of shown_, of keys_
