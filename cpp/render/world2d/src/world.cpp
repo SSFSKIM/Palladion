@@ -11,6 +11,7 @@
 #include "palladion/render/coverage2d/paint.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/pictures.h"
+#include "pixel_looks.h"
 
 namespace palladion::render::world2d {
 namespace {
@@ -665,6 +666,8 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
   out->table.insert(out->table.end(), make.parts.begin(), make.parts.end());
   out->planes_at = std::uint32_t(out->table.size());
   out->table.insert(out->table.end(), make.planes.begin(), make.planes.end());
+  if (!make.planes.empty())
+    for (const float v : kPixelLooks) out->table.push_back(std::bit_cast<std::uint32_t>(v));
   if (out->table.empty()) out->table.push_back(0);
   return out;
 }

@@ -837,7 +837,7 @@ struct Planes {
             AtLook of;
             const bool looked = begin + slot < count;
             if (looked) {
-                of.words = words, of.slot = slot, of.pixel = sSum[slot].xy, of.many = uint(sSum[slot].z), of.look = pixelLook(lane % looks);
+                of.words = words, of.slot = slot, of.pixel = sSum[slot].xy, of.many = uint(sSum[slot].z), of.look = PixelLook((float*)planeOf(g.planes), lane % looks);  // behind the planes' records
                 of.alike = WaveActiveMin(slot) == WaveActiveMax(slot);
                 if (looks == 16u) of.look.lens = float2(0.0f), of.look.moment = 0.5f;
                 of.read();
