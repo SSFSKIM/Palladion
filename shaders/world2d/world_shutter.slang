@@ -128,9 +128,9 @@ Path pathOf<M : IMoves>(M m, float2 corner, float grain, uint which = 0u, uint m
     return p;
 }
 
-// The tile's lanes read what their pixels share, of one layer or of neighbours that move alike.
-void readShared<M : IMoves>(M m, Path p, uint lane) {
-    GroupMemoryBarrierWithGroupSync();  // the layer before may still be read from
+// The tile's lanes read what their pixels share, of one layer or of neighbours that move alike. No lane may still read what was
+// shared before.
+void readHere<M : IMoves>(M m, Path p, uint lane) {
     const float2 side = float2(-p.ahead.y, p.ahead.x);
     for (uint i = lane; i < p.rows * p.cols; i += 256u) {
         const uint row = i / p.cols, col = i % p.cols;
@@ -158,6 +158,11 @@ void readShared<M : IMoves>(M m, Path p, uint lane) {
         for (uint b = 1u; b <= p.blocks; ++b) sum += sSum[first + b], sSum[first + b] = sum;
     }
     GroupMemoryBarrierWithGroupSync();
+}
+
+void readShared<M : IMoves>(M m, Path p, uint lane) {
+    GroupMemoryBarrierWithGroupSync();
+    readHere(m, p, lane);
 }
 
 // A half of the shutter as a pixel sees it: straight, from one place along the movement to another.
