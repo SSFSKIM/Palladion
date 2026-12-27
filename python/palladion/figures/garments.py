@@ -524,6 +524,7 @@ class Worn:
     unseen: dict  # skins that are made for it: their arrays, and what is said of them
     draft: bool = False
     drawn_in: np.ndarray | None = None  # by how much each point of that mesh is drawn in under it
+    fills: str | None = None  # a skin that is seen with that mesh, where the figure has none under it
 
     def __deepcopy__(self, memo):
         return self
@@ -746,8 +747,8 @@ def dressed(plain, name: str, says: dict, spaced, meshes, beside=()) -> Worn:
     if not whole:
         if levels:
             raise NotImplementedError(f"the garment {name!r} of {plain.name!r} is a part of {mesh!r}, whose faces are divided: make it a mesh of its own")
-        g, keep, guide, meets, draft, drawn_in = _made_anew(plain, name, mesh, part, beside, spaced, unseen, legs, hands, meshes)
-        return Worn(name, mesh, keep, g, (guide, None, 0), meets, unseen, draft, drawn_in)
+        g, keep, guide, meets, draft, drawn_in, fills = _made_anew(plain, name, mesh, part, beside, spaced, unseen, legs, hands, meshes)
+        return Worn(name, mesh, keep, g, (guide, None, 0), meets, unseen, draft, drawn_in, fills)
     guide = _hidden(K, unseen, f"cloth: {mesh}, as its guide", _bared(file, mesh))
     P, F, uv = _as_it_stands(file, guide, levels)
     spacing, draft = spaced(_area(P, F))
@@ -772,9 +773,9 @@ def _sampled(P, F, spacing) -> np.ndarray:
     return Q[np.unique(np.floor(Q / (.7 * spacing)).astype(np.int64), axis=0, return_index=True)[1]]
 
 
-def _beside(plain, mesh: str, meshes, near, facing, wall, spacing: float, hands, unseen: dict, holds: list | None = None, joins=lambda got: False) -> list:
+def _beside(plain, mesh: str, meshes, near, facing, wall, spacing: float, hands, unseen: dict, holds: list | None = None, joins=lambda got: False, but=()) -> list:
     """What a garment meets of the figure's other meshes and of its hands: `near` are its points and `facing` how they face, `wall` places on it. `holds` takes what it may be held by.
-    `joins` is asked of each whether it is a part of something else that is met."""
+    `joins` is asked of each whether it is a part of something else that is met. `but`: bones of arms that it doesn't meet."""
     from scipy.spatial import cKDTree
 
     file, card, B, K, out = plain.file, plain.card, plain.rig.bones, plain.file.skins, []
@@ -791,7 +792,7 @@ def _beside(plain, mesh: str, meshes, near, facing, wall, spacing: float, hands,
         close = off < .04
         if close.any() and np.median(((some[close] - near[at[close]]) * facing[at[close]]).sum(1)) > 0:
             continue  # it lies over the garment
-        if (got := _met(file, other, max(spacing, .008), but=(B, hands))) is None:
+        if (got := _met(file, other, max(spacing, .008), but=(B, {*hands, *but}))) is None:
             continue
         got = _given_way(got, wall)
         if other not in file.apart and joins(got):
@@ -803,7 +804,7 @@ def _beside(plain, mesh: str, meshes, near, facing, wall, spacing: float, hands,
         if holds is not None and close.any():
             Q, T, _ = _as_it_stands(file, n, 0)
             holds.append((Q, T, _led_by(K.unseen[n], B, ends)))
-    for hand in sorted(hands):
+    for hand in sorted(set(hands) - set(but)):
         if (got := _mitten(plain, hand, dict.fromkeys((mesh, *meshes)), max(.6 * spacing, .008))) is not None:
             got = _given_way(got, wall)
             if not joins(got):
@@ -818,9 +819,30 @@ def _shares_of(m, names: list) -> np.ndarray:
     return out / np.maximum(out.sum(1, keepdims=True), 1e-9)
 
 
+def _as_the_legs(file, mesh: str, uv: np.ndarray, wall: np.ndarray, legs: np.ndarray, size: np.ndarray) -> np.ndarray:
+    """Which triangles have the colour of what is on the legs and not the garment's own; none where the two are no two colours."""
+    own = file.looks.get(mesh, {}).get("picture", f"{mesh}/color")
+    if own not in file.pictures or not legs.any() or not wall.any():
+        return np.zeros(len(uv), bool)
+    p = file.pictures[own]
+    at = np.einsum("ck,nkx->ncx", np.array([(4, 1, 1), (1, 4, 1), (1, 1, 4), (2, 2, 2)]) / 6, uv) % 1
+    c = p[np.minimum((at[..., 1] * p.shape[0]).astype(int), p.shape[0] - 1), np.minimum((at[..., 0] * p.shape[1]).astype(int), p.shape[1] - 1), :3].astype(float).mean(1)
+
+    def middle(on):
+        order = np.argsort(c[on], 0)
+        so_far = np.cumsum(size[on][order], 0)
+        return np.array([c[on][order[np.searchsorted(so_far[:, k], so_far[-1, k] / 2), k], k] for k in range(3)])
+
+    a, b = middle(legs), middle(wall)
+    off = lambda q, on: np.average(np.linalg.norm(c[on] - q, axis=1), weights=size[on])  # noqa: E731
+    if np.linalg.norm(a - b) < 1.5 * max(off(a, legs), off(b, wall)):
+        return np.zeros(len(uv), bool)
+    return np.linalg.norm(c - a, axis=1) < .5 * np.linalg.norm(c - b, axis=1)
+
+
 def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, unseen: dict, legs, hands, meshes) -> tuple:
     """A garment that is a part of the figure's one skin (`tailored`): it, which triangles of the skin stay, the name of what holds it, what it meets, whether
-    it is a draft, and by how much the skin's points are drawn in under it."""
+    it is a draft, by how much the skin's points are drawn in under it, and the name of what is drawn under it besides."""
     file, card, B, K = plain.file, plain.card, plain.rig.bones, plain.file.skins
     m, s = K.meshes[mesh], skin_of(file, mesh)
     P, F, uv = s.rest, _faces(s.mesh[0]), _corner_uv(s.mesh[0])
@@ -851,6 +873,10 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
             raise ValueError(f"{plain.name!r} wears no skirt or gown: nothing of {mesh!r} goes round both its legs at once")
         levels = forms.Levels(P, S, mine, unsure, stands, under, room)
         form, skirt = forms.caped(levels, mine), False
+    open_ = np.zeros(len(F), bool)
+    if skirt and part is not None:  # what most of its legs is called
+        much = np.bincount(of[form.limbs], size[form.limbs], len(named)) / max(size[form.limbs].sum(), 1e-12)
+        open_ = forms.opened(form, P, F, S, np.isin(of, np.flatnonzero(much > .3)) & ~mine | _as_the_legs(file, mesh, uv, form.wall & form.gone, form.limbs, size))
     names = list(dict.fromkeys([*m.meta["groups"], *U.meta["groups"], *(g for n in meshes for g in K.meshes[n].meta["groups"]), *sorted(hands)]))
     W, never = _shares_of(m, names), _under(names, B, legs)
     arms = _under(names, B, {card.side(card.body[b], s) for b in ("arm", "forearm", "hand") if isinstance(card.body.get(b), str) for s in ("left", "right")})
@@ -858,9 +884,9 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
     spacing = float(np.median(np.linalg.norm(Q[T[:, 0]] - Q[T[:, 1]], axis=1)))
     volume = any(q.get("volume") for q in m.meta["stages"] if q["kind"] == "skin")
 
-    def hidden(role, Q, T, w):
+    def hidden(role, Q, T, w, uv=None):
         w = np.where(w < .01, 0, w)
-        return _hidden(K, unseen, role, mesh_data(dict(points=Q, normals=_facing(Q, T), faces=T, uv=np.zeros((3 * len(T), 2)), bones=np.tile(np.arange(len(names)), (len(Q), 1)), weights=w, keys=[]), names.__getitem__, mesh, volume))
+        return _hidden(K, unseen, role, mesh_data(dict(points=Q, normals=_facing(Q, T), faces=T, uv=np.zeros((3 * len(T), 2)) if uv is None else uv, bones=np.tile(np.arange(len(names)), (len(Q), 1)), weights=w, keys=[]), names.__getitem__, mesh, volume))
 
     # What is under it is as it is drawn, where it is, and goes with the same bones.
     own = []
@@ -872,14 +898,18 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
             own.append((Q, T, _shares_of(Mesh("", *got), names)))
         return meets
 
-    if skirt:
-        S = plain.state()
-        for hand in sorted(hands):  # as it hangs, which its mitten is shaped by
-            near = [_led_by(K.meshes[n], B, {hand}) > .5 for n in (mesh, *meshes)]
-            near = np.concatenate([record._moved(K.meshes[n].own[0] if K.meshes[n].own else None, K.points(n, S, "cage")[0])[on] for n, on in zip((mesh, *meshes), near, strict=True) if on.any()] or [P[:0]])
-            if len(near):
-                forms.yields(form, near, levels.middle)
-    meets = _beside(plain, mesh, meshes, Q, _facing(Q, T), _sampled(Q, T, spacing), spacing, hands, unseen, joins=joins)
+    # A hand that hangs against a skirt swings into it with every step, and would gather it up: the skirt hangs as if that arm were not there.
+    against, state, lies = set(), plain.state(), Onto(Q, T, .006)
+    for hand in sorted(hands) if skirt else ():
+        near = [_led_by(K.meshes[n], B, {hand}) > .5 for n in (mesh, *meshes)]
+        near = np.concatenate([record._moved(K.meshes[n].own[0] if K.meshes[n].own else None, K.points(n, state, "cage")[0])[on] for n, on in zip((mesh, *meshes), near, strict=True) if on.any()] or [P[:0]])
+        on, share = lies(near)
+        if (np.linalg.norm((share[..., None] * Q[T[on]]).sum(1) - near, axis=1) < THICK).any():
+            against.add(hand)
+    if against:
+        against |= {card.side(card.body["forearm"], side) for side in ("left", "right") if isinstance(card.body.get("forearm"), str) and card.side(card.body["hand"], side) in against}
+        forms.without(form, P, W @ _under(names, B, against) > .5)
+    meets = _beside(plain, mesh, meshes, Q, _facing(Q, T), _sampled(Q, T, spacing), spacing, hands, unseen, joins=joins, but=against)
     V, G = forms.skin(form.cells, form.body, 1.8)
     e = even(V, G, max(.8 * spacing, .01), rounds=2)
     left = F[~gone]
@@ -897,12 +927,32 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
     high = ((P - (share[..., None] * e.points[e.faces[on]]).sum(1)) * out).sum(1)
     if skirt:
         far = np.clip((P[:, 2] - form.low) / .06, 0, 1) * np.clip((form.high - P[:, 2]) / .03, 0, 1) * (W @ arms < .5)
+        far[np.unique(F[open_])] = 0
     else:
         on, share = Onto(g.points, g.faces, .006)(P)
         way = P - (share[..., None] * g.points[g.faces[on]]).sum(1)
         far = (np.linalg.norm(way, axis=1) < .1) & ((way * _facing(g.points, g.faces)[g.faces[on, 0]]).sum(1) < 0)
     drawn_in = -(np.clip(high + UNDER_IT, 0, .04) * far)[:, None] * out
-    return g, ~gone, hidden(f"cloth: {name}, as its guide", Q, T, held), [(hidden(f"cloth: under {name}", e.points, e.faces, w), None, 0), *meets], draft, drawn_in
+    # And where the figure has none under it, what a glance under the hem would find missing: the legs' own next colours, drawn on up to the waist.
+    fills = None
+    if skirt and len(left):
+        from scipy.spatial import cKDTree
+
+        c, lower = e.points[e.faces].mean(1), P[left][..., 2].mean(1) < form.high
+        lower &= (W @ np.isin(names, list(legs)))[left].max(1) > .5
+        on, share = Onto(P, left, .006)(c)
+        way = np.linalg.norm((share[..., None] * P[left[on]]).sum(1) - c, axis=1)
+        some = (c[:, 2] > form.low - .1) & (c[:, 2] < form.high) & ((w @ arms)[e.faces].max(1) < .1)
+        bare = some & (way > .015)
+        if lower.any() and bare.any():
+            some &= cKDTree(c[bare]).query(c)[0] < .05  # as far as it goes in under what is there
+            T_, its = e.faces[some], left[lower]
+            on, _ = Onto(P, its, .006)(c[some])
+            share = nearest_on(e.points[T_], *(P[its[on]][:, None, k] for k in range(3)))
+            used, T_ = np.unique(T_, return_inverse=True)
+            T_ = T_.reshape(-1, 3)
+            fills = hidden(f"cloth: legs under {name}", (e.points - 1.5 * UNDER_IT * N)[used], T_, w[used], (share[..., None] * uv[~gone][lower][on][:, None]).sum(2).reshape(-1, 2))
+    return g, ~gone, hidden(f"cloth: {name}, as its guide", Q, T, held), [(hidden(f"cloth: under {name}", e.points, e.faces, w), None, 0), *meets], draft, drawn_in, fills
 
 
 def put_on(node, worn: Worn, bent, says: dict, solids=()) -> None:

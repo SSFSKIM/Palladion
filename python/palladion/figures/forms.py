@@ -22,6 +22,8 @@ _THIN = .014
 _SLIT = .025
 #: And half as wide as a strip is that is none of it.
 _STRIP = .018
+#: A place in the middle of a garment that is not of it by its maker's names, and is no opening either, in m2.
+_HOLE = .01
 #: How often a sheet is smoothed.
 _SOFT = 60
 
@@ -358,21 +360,53 @@ def joined(form: Form, P: np.ndarray, F: np.ndarray) -> bool:
     return meets
 
 
-def yields(form: Form, hand: np.ndarray, middle: np.ndarray, deep: float = .06, along: float = .2) -> None:
-    """Makes the body under a skirt narrower where a hand comes to that swings beside it, `hand` some places on it as it hangs: it goes so `deep` towards
-    the middle and so far `along`, forwards and back. The skirt gives way to it there, and must not be pressed between the two."""
-    from scipy import ndimage
+def without(form: Form, P: np.ndarray, some: np.ndarray) -> None:
+    """Takes out of the body what lies nearest to some of the skin's points."""
+    from scipy.spatial import cKDTree
 
-    cells, side = form.cells, np.sign(hand[:, 0].mean() - middle[0])
-    i, far = cells.of(hand), (hand[:, 0] - middle[0]) * side
-    room = np.full(cells.shape[1:], 1.0)  # how wide it may be on that side, by the place forwards and the height
-    np.minimum.at(room, (i[:, 1], i[:, 2]), far - deep)
-    room = ndimage.minimum_filter(room, (2 * int(along / CELL) + 1, 3), mode="nearest")
-    for axis in (0, 1):  # and no more than aslant from there on
-        n = int(.15 / CELL)
-        room = np.min([np.roll(np.pad(room, n, constant_values=1.0), k, axis)[n:-n, n:-n] + abs(k) * CELL * .7 for k in range(-n, n + 1)], 0)
-    x = (cells.low[0] + CELL * np.arange(cells.shape[0]) - middle[0]) * side
-    form.body &= ~((x[:, None, None] > np.maximum(room, .03)) & form.filled)
+    i = np.stack(np.nonzero(form.body), 1)
+    out = i[some[cKDTree(P).query(form.cells.low + CELL * i, workers=4)[1]]]
+    form.body[out[:, 0], out[:, 1], out[:, 2]] = False
+    form.body = _lumps(form.body)
+
+
+def opened(form: Form, P: np.ndarray, F: np.ndarray, S: np.ndarray, named: np.ndarray, least: float = .015) -> np.ndarray:
+    """An open coat goes round both legs together with what it leaves free in front: that is of the legs, stays theirs, and what hangs ends beside it. `named`: which of the
+    triangles are called what the legs are, or look so; `S`: the triangles by what hangs together. Which triangles are left free; the form is changed to that."""
+    from scipy import ndimage
+    from scipy.spatial import cKDTree
+
+    c, size, w = P[F].mean(1), areas(P, F), np.flatnonzero(form.wall & form.gone)
+    free = np.zeros(len(F), bool)
+    if not named[w].any():
+        return free
+    near = cKDTree(c[w]).query_ball_point(c[w], .04)  # the names' borders are ragged
+    share = named[w]
+    for _ in range(3):
+        share = np.array([size[w[n]] @ (share[n] > .5) / size[w[n]].sum() for n in near])
+    some = w[share > .5]
+    if len(some):
+        of = edges_of(S, int(S.max()) + 1)[1]
+        legs = np.zeros(of.max() + 1, bool)
+        legs[of[form.limbs]] = True
+        whose = pieces(S[some], of[some], np.zeros(len(legs), bool))
+        low, high = np.full(whose.max() + 1, np.inf), np.full(whose.max() + 1, -np.inf)
+        np.minimum.at(low, whose, c[some][:, 2]), np.maximum.at(high, whose, c[some][:, 2])
+        # It goes on into a leg, and up a good part of the garment: what is called so at a hem alone is seen under that.
+        some = some[((np.bincount(whose, size[some]) > least) & (np.bincount(whose, legs[of[some]].any(1)) > 0) & (high - low > .4 * (form.high - form.low)))[whose]]
+    if not len(some):
+        return free
+    off, _ = cKDTree(c[some]).query(c)
+    free[some] = True
+    free |= named & form.gone & (off < .04)
+    form.wall &= ~free
+    form.gone &= ~free
+    at, clear = np.ones(form.cells.shape, bool), np.ones(form.cells.shape, bool)
+    for a, on in ((at, free), (clear, form.wall & form.gone)):
+        i = form.cells.of(c[on])
+        a[i[:, 0], i[:, 1], i[:, 2]] = False
+    form.body |= form.filled & (ndimage.distance_transform_edt(at) * CELL < .04) & (ndimage.distance_transform_edt(clear) * CELL > .015)
+    return free
 
 
 def _lumps(a, least: float = 1e-4):
@@ -460,6 +494,14 @@ def sheet(form: Form, P, F, top: float | None = None, off: float = .004) -> tupl
         far = np.maximum(far, V[:, 2] - top + off)
     deep = way(way(far >= off, 2 * _STRIP) >= _STRIP, 2 * _STRIP)
     far = np.where(deep > 1.3 * _STRIP, np.maximum(far, 1.2 * off), far)
+    # A place inside it that is no larger than this is no opening of a garment: there it lay on what is under it.
+    out = far >= off
+    E, of, _ = edges_of(G, len(V))
+    whose = pieces(G, of, ~out[E].any(1))
+    small = out[G].any(1) & (np.bincount(whose, areas(V, G))[whose] < _HOLE)
+    filled = np.zeros(len(V), bool)
+    filled[G[small]] = True
+    far, bare = np.where(filled, np.minimum(far, .8 * off), far), bare | filled & out
     far = np.clip(far, 0, 2 * off)
     for _ in range(8):  # its rim has no steps
         far = .5 * far + .5 * (M @ far)

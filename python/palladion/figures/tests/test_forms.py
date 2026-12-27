@@ -121,9 +121,34 @@ def test_two_trouser_legs_are_no_skirt():
     assert forms.skirted(levels(V, F), 1.4) is None
 
 
-def wearer(*more, names=lambda w: w, **cloth):
+def test_an_open_coat_ends_beside_what_it_leaves_free():
+    V, F = turned([(0, z, .2) for z in np.linspace(.02, 1.0, 50)])
+    F = F[np.abs(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 2]) < 1e-9]
+    c, S = V[F].mean(1), sewn_up(V, F)
+    front = lambda wide: np.abs(np.arctan2(c[:, 0], -c[:, 1])) < wide  # noqa: E731
+    legs = c[:, 2] < .4
+
+    def form():
+        cells = forms.Cells.about(V, forms.CELL)
+        x, y = (cells.low[k] + forms.CELL * np.arange(cells.shape[k]) for k in (0, 1))
+        disc = np.broadcast_to((np.hypot(x[:, None], y) < .2)[..., None], cells.shape).copy()
+        return forms.Form(cells, disc, ~legs, np.zeros(cells.shape, bool), legs, ~legs, .4, .95)
+
+    noise = np.random.default_rng(1).random(len(F)) < .2
+    f = form()
+    free = forms.opened(f, V, F, S, legs | (front(.6) != noise))
+    assert free[~legs & front(.45)].mean() > .97 and not free[~front(.9)].any() and not (f.wall & free).any() and f.wall[~legs & ~front(.9)].all()
+    k = f.cells.of(np.array([(0, -.19, .7), (0, .19, .7)]))
+    assert f.body[tuple(k[0])] and not f.body[tuple(k[1])]
+    for named in (legs | (c[:, 2] < .55), legs | front(.6) & (c[:, 2] > .5), legs | noise):  # a hem alone, what reaches no leg, names that are wrong
+        assert not forms.opened(f := form(), V, F, S, named).any() and f.wall[~legs].all()
+
+
+def wearer(*more, names=lambda w: w, without=None, **cloth):
     """A figure whose one skin is a body and what is given."""
     V, F, whose = one(*((SKIN, b) for b in body()), *more)
+    if without is not None:
+        F, whose = F[~without], whose[~without]
     whose = names(whose)
 
     def change(made, m):
@@ -176,6 +201,21 @@ def test_the_cloth_is_the_maker_s_outside_and_goes_with_no_leg():
     A = K.mesh(w.meets[0][0])
     low = A.points[A.points[:, 2] < .7]
     assert (low[:, 0] > .05).any() and (low[:, 0] < -.05).any() and np.linalg.norm(low[:, :2], axis=1).max() < .16
+
+
+def test_where_the_figure_has_no_legs_under_it_some_are_drawn():
+    V, F, whose = one(*((SKIN, b) for b in body()), (SKIRT, skirt()))
+    c = V[F].mean(1)
+    gap = (whose == SKIN) & (c[:, 2] > .55) & (c[:, 2] < .8)
+    plain, V, F, whose = wearer((SKIRT, skirt()), without=gap)
+    f = P.Figure(plain)
+    w = f._clothes["skirt"]
+    m = plain.file.skins.mesh(w.fills)
+    for x in (.09, -.09):
+        at = np.linalg.norm(m.points[:, :2] - (x, 0), axis=1) < .07
+        assert m.points[at][:, 2].min() < .56 and m.points[at][:, 2].max() > .75
+    assert np.linalg.norm(m.points[:, :2], axis=1).max() < .16 and (np.abs(np.asarray(m.uv)[:, 1] - .345) > .05).all()  # of the colour that the legs have at their ends
+    assert any(s.visible and s.key != "skirt" and s.bent.skin is not None for s in f._drawn)
 
 
 def test_it_is_the_same_each_time():
