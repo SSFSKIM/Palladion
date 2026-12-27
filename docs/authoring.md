@@ -855,6 +855,7 @@ P.run(scene)
 - While it plays: `lake.animate.set(speed=0)` stops it softly and `speed=1` goes on from there; `lake.animate.set(time=3.2)` runs to that second of the file. `lake.set(time=4 + 2*x.value)` shows the second that a value says, so a diagram and a film can move as one.
 - Its sound plays with it, fades with it and is silent while it is off screen. `gain=-12` lays it under a voice, `sound=False` leaves it out. It is heard at its own speed alone; the build says where that leaves it out.
 - **On a thing:** `P.Box(4, .1, 2.2, color=P.VideoPaint("film/lake.mov"))` is a screen in a 3D scene, `P.Circle(fill_color=P.VideoPaint(...), fill_opacity=1)` a round window. It takes `trim`, `speed`, `loop`, `delay` and `time` and is silent.
+- **Something cut out** shows what is behind it. A video with an alpha is read as it is: ProRes 4444, WebM, HEVC with alpha, PNG or Animation. For one without, `matte="dancer_matte.mp4"` is a second video of the same size, white where the dancer is and black where not. If the edge has a dark rim, the colours were multiplied by the alpha: `premultiplied=True`. The same words go into a `P.VideoPaint`, where `alpha_cutoff=.5` makes real holes, so that the thing has a cut-out's shadow.
 
 ### A picture in the picture
 
@@ -901,6 +902,7 @@ P.run(scene)
   ```
 
   Its things are played as any are, and `cell.add(x)` puts another there. `P.View(cell, camera=other)` sees it from elsewhere, and of a flat one `P.View(window)` shows the part that a window lies on which stands there too.
+- **On a thing:** `P.Box(3.2, .1, 1.8, color=P.BLACK, emission=P.ViewPaint(P.Camera(look_at=door, distance=6)))` is a monitor that shines with what that camera sees, `color=P.ViewPaint(...)` a picture that the room lights, and `P.Circle(fill_color=P.ViewPaint(leaf), fill_opacity=1)` a round window. It takes what `P.View` takes, `ratio=16/9` for its picture's proportions, and lies on the thing as an `ImagePaint` does. It doesn't show what wears it. A shader reads one as a texture, `P.ShaderPaint("glass.slang", "Rain", behind=P.ViewPaint())`. The light that such a screen throws on the things round it is that of a middle grey so far.
 - A view holds neither itself nor the scene's bloom, grain and effects, nor what `fix_in_frame()` holds.
 
 ### A generated shot
@@ -1735,7 +1737,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | show a video, draw over it, stop it, run it by a value | `lake = P.VideoMobject("lake.mov", width=14)`, `lake.animate.set(speed=0)`: [above](#your-own-video) |
 | play a video on a screen in 3D, or in a shape | `color=P.VideoPaint("lake.mov")`: [above](#your-own-video) |
-| magnify a part, show a second camera's picture, compare two moments, look inside a thing | `P.View(window, width=4)`, `P.View(P.Camera(...))`, `P.View(time=8, speed=0)`, `P.View(P.Stage(...))`: [above](#a-picture-in-the-picture) |
+| magnify a part, show a second camera's picture, compare two moments, look inside a thing | `P.View(window, width=4)`, `P.View(P.Camera(...))`, `P.View(time=8, speed=0)`, `P.View(P.Stage(...))`, on a wall or a monitor `P.ViewPaint(...)`: [above](#a-picture-in-the-picture) |
 | fill the frame with a generated clip | `scene.play(scene.video("dawn", "a lake at dawn", duration_s=6))`: [above](#a-generated-shot) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |
