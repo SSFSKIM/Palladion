@@ -175,6 +175,34 @@ struct CutterShapes {
 struct CutterPlace {
   float rows[3][4];  // from the draw's own space to the cutter's; one that takes nothing at the step is a half space far off
 };
+struct MarkList {
+  std::uint32_t count, sheet;
+  float glass;
+  std::uint32_t tree, pad[8];
+};
+// Which of many marks may reach a place (shaders/view3d/mark_tree.slang).
+struct MarkTree {
+  std::uint32_t always, own, scene;
+  float spread_own, spread_scene;
+  std::uint32_t pad[7];
+};
+struct MarkNode {
+  float lo[3];
+  std::uint32_t steps, boxes[12], child[8];
+};
+static_assert(sizeof(MarkTree) == 48 && sizeof(MarkNode) == 96);
+// What is painted onto a surface (shaders/view3d/marks.slang).
+inline constexpr std::uint32_t kMarkColours = 1, kMarkMetals = 2, kMarkRoughens = 4, kMarkGlows = 8, kMarkCoats = 16, kMarkSheer = 32, kMarkMultiplies = 64,
+                               kMarkShades = 128, kMarkPictured = 256, kMarkFromScene = 512, kMarkFront = 1024, kMarkBack = 2048, kMarkCoatRoughens = 4096;
+struct MarkLook {
+  float color[3], opacity, emission[3], metalness, roughness, coat, coat_roughness;
+  std::uint32_t bits;
+};
+struct MarkShape {
+  float half[2], near, far, soft, full, none;
+  std::uint32_t pad[5];
+};
+static_assert(sizeof(MarkList) == 48 && sizeof(MarkLook) == 48 && sizeof(MarkShape) == 48);
 static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48 && sizeof(SurfaceSheet) == 48 && sizeof(CutterShapes) == 48 && sizeof(CutterPlace) == 48);
 // shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
 struct RayImage {
@@ -189,10 +217,22 @@ static_assert(sizeof(RayImage) == 80);
 struct RayCuts {
   std::uint32_t count, shape[4];
   std::uint32_t next;  // what is left of the surface takes this: a draw's word without cutters
-  std::uint32_t pad[2];
+  std::uint32_t marks, first;  // so many RayMarks, from so many bytes behind this on
+  float pane;
+  std::uint32_t tree, pad[2];  // a MarkTree of theirs, so many bytes behind this
   CutterPlace places[4];
 };
-static_assert(sizeof(RayCuts) == 224);
+static_assert(sizeof(RayCuts) == 240);
+struct RayMark {
+  CutterPlace to;
+  MarkShape shape;
+  SurfaceImage image;
+  std::uint64_t mesh;
+  std::uint32_t indices, bits;  // 1: it has an image; 2: on a sheet; 4: from the scene; 8, 16: on its front, its back
+  float opacity;
+  std::uint32_t pad[3];
+};
+static_assert(sizeof(RayMark) == 176);
 
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.

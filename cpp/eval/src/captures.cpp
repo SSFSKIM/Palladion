@@ -103,6 +103,13 @@ std::int32_t constant_choice(const Graph& graph, S::Value type, const void* v) {
 
 // ------------------------------------------------------------------ the clip graph
 
+std::int64_t moment_of(const S::TimeAnchor& at, const S::ScenePackage& pkg, std::span<const S::SolvedInterval> solved) {
+  if (at.kind() == S::TimeAnchorKind::Cue)
+    return FrameGrid(pkg.frame_rate()->num(), pkg.frame_rate()->den()).nearest_frame(pkg.composition()->cues()->Get(at.index())->time());
+  if (at.kind() == S::TimeAnchorKind::SceneStart || at.index() >= solved.size()) return 0;
+  return at.kind() == S::TimeAnchorKind::IntervalStart ? solved[at.index()].start() : solved[at.index()].end();
+}
+
 ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph steps,
                      std::span<const S::SolvedInterval> solved, std::span<const Predecessor> predecessors)
     : steps_(std::move(steps)) {
@@ -139,13 +146,8 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
     Layer& l = layers_.emplace_back();
     l.node = i;
     for (const S::WorldLayer* e : *n.world()) {
-      const S::TimeAnchor& at = *e->laid_out_at();  // checked at validation, as its index is
-      std::int64_t moment = 0;
-      if (at.kind() == S::TimeAnchorKind::Cue)
-        moment = FrameGrid(pkg.frame_rate()->num(), pkg.frame_rate()->den()).nearest_frame(comp.cues()->Get(at.index())->time());
-      else if (at.kind() != S::TimeAnchorKind::SceneStart && at.index() < solved.size())
-        moment = at.kind() == S::TimeAnchorKind::IntervalStart ? solved[at.index()].start() : solved[at.index()].end();
-      l.entries.push_back({moment, e->as_seen(), e->plane() != S::LayerPlane::Upright});
+      l.entries.push_back({moment_of(*e->laid_out_at(), pkg, solved),  // checked at validation, as its index is
+                           e->as_seen(), e->plane() != S::LayerPlane::Upright});
     }
     std::int32_t base = 0;
     if (const auto* props = n.properties())
@@ -1860,7 +1862,16 @@ SceneEvaluator::Impl::CasterIn SceneEvaluator::Impl::caster_in(std::uint32_t cas
     return place_between(from.plane, {o[0] * x + o[2] * y + o[4], o[1] * x + o[3] * y + o[5]}, 0, to.plane, to.own);
   };
   const auto at = place_by(*two, caster, scene, {}), zero = place(0, 0), x = place(1, 0), y = place(0, 1);
-  return {{x[0] - zero[0], x[1] - zero[1], y[0] - zero[0], y[1] - zero[1], at[0], at[1]}, at[2]};
+  // The space above it, by itself: its own size may be nothing.
+  std::array<double, 6> above{1, 0, 0, 1, 0, 0};
+  double own = 1;
+  if (caster == from.space) {  // which holds the part
+    const auto m = affine2(local_in(scene, caster, {}));
+    own = std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]));
+  } else if (const std::uint32_t up = std::uint32_t(nodes[caster].parent); up != from.space) {
+    above = affine2(relative(scene, up, from.space, {}));
+  }
+  return {{x[0] - zero[0], x[1] - zero[1], y[0] - zero[0], y[1] - zero[1], at[0], at[1]}, at[2], size_between(from.plane, above, to.plane, to.own) / own};
 }
 
 SceneEvaluator::Impl::LampIn SceneEvaluator::Impl::lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under,

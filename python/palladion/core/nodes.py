@@ -30,6 +30,7 @@ from typing import ClassVar
 import numpy as np
 
 from palladion.core import meshes
+from palladion.core.pictures import Unread
 from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
 from palladion.expr import Expr, Op, SampledTable, call_site, lift, maximum, param, read, reads_in, time, trace
@@ -556,6 +557,7 @@ class Node:
     waits = False
     # Of a picture of another object laid beside it (`mobject/effects.py`): "shadow", "glow" or "blur".
     casts: str | None = None
+    smears = 0  # of what is drawn as an open shutter sees it, and nothing else with it: how many degrees that is open (`mobject.own_time`)
     settled = False  # whether a layout itself says where it goes when all of the layout is moved (`LabelColumn`)
     # What is stated of where its numbers or its picture are from, each with a column of a Table (`palladion/claims.py`).
     claims: tuple = ()
@@ -609,12 +611,12 @@ class Node:
         and a scene that copies nothing emits what it did before."""
         site = call_site()
         stack, out = [(self, None)], None
-        made, naming, readers = {}, [], []
+        made, naming, readers, simulated = {}, [], [], []
         while stack:  # iterative: a deep tree copies without a frame per level
             n, parent = stack.pop()
             c = object.__new__(type(n))
             for k, v in vars(n).items():
-                if k not in ("parent", "children", "_clips", "_tracked"):  # its reads (`ValueTracker`) are of this one
+                if k not in ("parent", "children", "_clips", "_tracked", "loose"):  # its reads (`ValueTracker`) are of this one, and it alone is loose
                     setattr(c, k, _copied_value(v))
             c.key, c.site, c.parent, c.children, c._clips = None, site, parent, [], []
             if keep_clip is not None:
@@ -628,6 +630,7 @@ class Node:
                 naming.append(c)
             if c.READS:
                 readers.append(c)
+            simulated += [(c, name) for name in ("cloth", "smoke", "piece") if vars(c).get(name) is not None]
             stack.extend((ch, c) for ch in reversed(n.children))
         for c in naming:
             for name in c.NAMES:
@@ -642,7 +645,9 @@ class Node:
                 elif named is not None and (new := made.get(id(named))) is not None:
                     setattr(c, name, new)
             if isinstance(c, FormPaint):
-                c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form)) for by in c.casters)
+                c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form), picture=made.get(id(by.picture), by.picture),
+                                                  lamp=made.get(id(by.lamp), by.lamp), stands=made.get(id(by.stands), by.stands),
+                                                  softer=tuple(made.get(id(p), p) for p in by.softer)) for by in c.casters)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
             if c.cut_by:  # by the copy of a cutter copied with it
@@ -651,6 +656,9 @@ class Node:
                 c.world = tuple(replace(entry, on=made.get(id(entry.on), entry.on)) for entry in c.world)
         for c in readers:
             c.copied(made)
+        for c, name in simulated:
+            from .bakes import among
+            setattr(c, name, among(vars(c)[name], made))
         return out
 
     def written(self, stated: dict) -> dict:
@@ -1323,26 +1331,38 @@ class SoftPicture(_Paint):
 
 class ImagePaint(_Paint):
     """An image as a paint, from (0, 0) to (1, 1) of its own space, upright: `pixels` is height by width by 4, 8 bits
-    of encoded sRGB and straight alpha, the first row the top one. `wrap`: what lies past its edges across and along, two
-    of SPREADS; its translation, angle and scale move it before a use's place. `footage` (`core/footage.py`): the video
-    whose frame it shows instead of `pixels`, which are None then."""
+    of encoded sRGB and straight alpha, the first row the top one; or an `Unread` of them (`core/pictures.py`), whose file is
+    read when they are asked for. `wrap`: what lies past its edges across and along, two of SPREADS; its translation, angle
+    and scale move it before a use's place. `trims`: the package has it without its empty margin (`core/pictures.py`), and its uses
+    lie by what is left. `footage` (`core/footage.py`): the video whose frame it shows instead of
+    `pixels`, which are None then."""
 
     KIND = fb.NodeKind.ImagePaint
     NAMES = ("footage",)
 
     def __init__(self, pixels, *children: Node, pixelated: bool = False, tinted: bool = False,
-                 wrap: tuple[str, str] = ("pad", "pad"), footage: Node | None = None, **kw):
+                 wrap: tuple[str, str] = ("pad", "pad"), footage: Node | None = None, trims: bool = False, **kw):
         super().__init__(*children, **kw)
-        self.wrap, self.footage = tuple(SPREADS[w] for w in wrap), footage
+        self.wrap, self.footage, self.trims = tuple(SPREADS[w] for w in wrap), footage, bool(trims) and footage is None
         if footage is not None:
             if pixels is not None:
                 raise ValueError("a paint shows an image or a video, one of the two")
             self.pixels, self.pixelated, self.tinted = None, bool(pixelated), bool(tinted)
             return
-        pixels = np.asarray(pixels)
-        if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4 or not pixels.size:
-            raise ValueError(f"an image is height by width by 4 bytes, not {pixels.shape} of {pixels.dtype}")
-        self.pixels, self.pixelated, self.tinted = np.ascontiguousarray(pixels), bool(pixelated), bool(tinted)
+        if not isinstance(pixels, Unread):
+            pixels = np.asarray(pixels)
+            if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4 or not pixels.size:
+                raise ValueError(f"an image is height by width by 4 bytes, not {pixels.shape} of {pixels.dtype}")
+            pixels = np.ascontiguousarray(pixels)
+        self.pixels, self.pixelated, self.tinted = pixels, bool(pixelated), bool(tinted)
+
+    @property
+    def pixels(self) -> np.ndarray | None:
+        return self.unread.pixels if self.unread is not None else self._pixels
+
+    @pixels.setter
+    def pixels(self, pixels) -> None:
+        self.unread, self._pixels = (pixels, None) if isinstance(pixels, Unread) else (None, pixels)
 
 
 class FormPiece:
@@ -1359,7 +1379,7 @@ class FormPiece:
         self.size, self.place, self.low, self.high = size, place, float(low), float(high)
 
 
-FORM_SHAPES = {"capsule": fb.FormShape.Capsule, "swell": fb.FormShape.Swell, "picture": fb.FormShape.Picture}
+FORM_SHAPES = {"capsule": fb.FormShape.Capsule, "swell": fb.FormShape.Swell, "picture": fb.FormShape.Picture, "plane": fb.FormShape.Plane}
 
 
 class Form(_Paint):
@@ -1395,13 +1415,25 @@ class FormLamp(_Paint):
 class FormCaster:
     """What takes the lamps from a FormPaint (package.fbs FormCaster): the capsules of `form`, in `node`'s coordinates, or without
     one those of the form that `node`'s fill is lit by; `up` is added to their heights, which are over what they lie on where
-    it `lies`. `filled`: it is there as far as its fill is."""
+    it `lies`. `filled`: it is there as far as its fill is. Or a `picture` of `node`, tinted: a flat thing that takes them by what it
+    covers, `height` over `node`'s plane, or over whatever it is moved before where it `lies`, with a shadow no longer than `far` where that
+    isn't 0, both in the units of what `node` stands in, whatever its own scale is; as an `inverse` it takes what the picture leaves. Its
+    `node` may be what is painted, or hold it. With a `lamp` it takes that one alone, and wholly unless it is a `shadow`.
+    `stands` is its sheet (a Plane), `softer` its further pictures in order of increasing blur."""
 
     node: Node
     form: Form | None = None
     up: float = 0.0
     filled: bool = False
     lies: bool = False
+    picture: SoftPicture | None = None
+    height: float = 0.0
+    far: float = 0.0
+    inverse: bool = False
+    lamp: FormLamp | None = None
+    stands: Form | None = None
+    softer: tuple[SoftPicture, ...] = ()
+    shadow: bool = False
 
 
 class FormPaint(_Paint):
@@ -1414,20 +1446,21 @@ class FormPaint(_Paint):
     what its softness gains by each unit it has gone; `ground`: a Form that a caster lies on, None for `form`."""
 
     KIND = fb.NodeKind.FormPaint
-    NAMES = ("form", "strokes", "base_paint", "ground")
+    NAMES = ("form", "strokes", "base_paint", "ground", "stands")
     fill_color = Prop(P.FillColor, 3)
     shade = Prop(P.Shade, 3)
 
     def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0,
                  base: PaintUse | None = None, shade_sheen: float = 0.0, casters: Iterable[FormCaster] = (),
-                 shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), ground: Form | None = None, torn: float = 0.0, **kw):
+                 shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), ground: Form | None = None, torn: float = 0.0,
+                 stands: Form | None = None, **kw):
         super().__init__(*children, **kw)
-        self.casters, self.shadow, self.ground = tuple(casters), shadow, ground
+        self.casters, self.shadow, self.ground, self.stands = tuple(casters), shadow, ground, stands
         self.form, self.strokes, self.reach, self.share, self.torn = form, strokes, float(reach), float(share), float(torn)
         self.base_paint, self.shade_sheen = base, float(shade_sheen)
 
     def named(self) -> list[Node]:
-        return super().named() + [n for c in self.casters for n in (c.node, c.form) if n is not None]
+        return super().named() + [n for c in self.casters for n in (c.node, c.form, c.picture, c.lamp, c.stands, *c.softer) if n is not None]
 
 
 class FormLight(Node):
@@ -2770,6 +2803,68 @@ class Camera(Node):
         self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
 
 
+@dataclass(frozen=True, eq=False)
+class LaidOn:
+    """How `on`, a surface, stood as a mark was laid on it, in the space of what holds both: `way` has the columns of its map, three
+    numbers each, the last its place (package.fbs LaidOn)."""
+
+    on: Node
+    way: tuple[float, ...]
+
+
+@dataclass(frozen=True, eq=False)
+class TakenAlong:
+    """From `start` to `end`, points of the timing, a mark goes with the surfaces `on`, by what moves them all: as it moves itself, or as
+    `by` does, a mark, or by `way` where that is at one moment (package.fbs TakenAlong)."""
+
+    start: object
+    end: object
+    on: tuple[Node, ...]
+    way: object = None  # a 4 x 4 matrix
+    by: Node | None = None
+
+
+class SurfaceMark(Node):
+    """Something painted onto surfaces, which draws nothing itself (package.fbs SurfaceMark). Its picture lies in x and y of its node,
+    `size` wide and high about the origin, and what it is painted on faces +z; without a size it has no edge and no picture. It counts
+    where z lies from `near` to `far`, whole on what leans by up to `full` radians from +z and not at all from `none` on.
+
+    `on`: the nodes whose surfaces it lies on, with what is below them; None: every surface. `laid_at`: the moment (`timing.TimePoint`)
+    from which on it goes along with them; None: the scene's start. `maps` has the image of its colour. What of its look isn't stated
+    is plain paint's, or, of one that is `sheer`, that of what is below. `goes_along`: it sticks, and what places it, the rows of a
+    Copies, goes along with what it lies on by itself, so nothing is remembered of when it was laid."""
+
+    KIND = fb.NodeKind.SurfaceMark
+    NAMES = ("maps", "on")
+    SIDES = {"front": fb.MarkSides.Front, "back": fb.MarkSides.Back, "both": fb.MarkSides.Both}
+    in_space = True
+    base_color = Prop(P.BaseColor, 3)
+    metalness = Prop(P.Metalness, 1)
+    roughness = Prop(P.Roughness, 1)
+    emission = Prop(P.Emission, 3)
+    coat = Prop(P.Coat, 1)
+    coat_roughness = Prop(P.CoatRoughness, 1)
+    maps: tuple[SurfaceMap, ...] = ()
+    shader: Node | None = None
+    goes_along: bool = False
+    by_row: tuple | None = None  # of one that says no place of its own: the line that made it (three_d/marks.py)
+    laid_at: object = None
+    laid_on: tuple[LaidOn, ...] = ()  # of those that the moment doesn't say
+    taken: tuple[TakenAlong, ...] = ()
+    # What the words on images and qualities (three_d/images.py) ask of a surface: its picture's places are the mark's own.
+    mesh, uvs, sides_stated, color_by = None, (), True, None
+
+    def __init__(self, *children: Node, on=None, size=None, near: float = -math.inf, far: float = math.inf, full: float = math.pi / 3,
+                 none: float = 4 * math.pi / 9, soft: float = 0.0, sticks: bool = True, sheer: bool = False, sides: str = "front", **kw):
+        if sides not in self.SIDES:
+            raise ValueError(f"SurfaceMark(sides={sides!r}): one of {', '.join(map(repr, self.SIDES))}")
+        super().__init__(*children, **kw)
+        self.on = _things("on", on, "SurfaceMark")
+        self.size = None if size is None else (float(size[0]), float(size[1]))
+        self.near, self.far, self.full, self.none, self.soft = map(float, (near, far, full, none, soft))
+        self.sticks, self.sheer, self.sides = bool(sticks), bool(sheer), sides
+
+
 class Cutter(Node):
     """Takes away what lies inside it from the solids whose nodes name it in `cut_by` (package.fbs Cutter), and draws nothing:
     all with z over 0, or a cube, a ball or a cylinder one unit across about its middle, wherever its node stands."""
@@ -2791,6 +2886,7 @@ class CutterPlace(Group):
 
     mesh: tuple | None = None
     color_by = None
+    sides_stated = False
 
     @classmethod
     def of(cls, node: Node) -> None:
@@ -2821,8 +2917,8 @@ def thrown(value) -> float:
     return out
 
 
-def _things(what: str, things) -> tuple[Node, ...] | None:
-    """The nodes that a lamp's `what` lists: one, or several."""
+def _things(what: str, things, of: str = "Light") -> tuple[Node, ...] | None:
+    """The nodes that `what` of an `of`, a lamp or a mark, lists: one, or several."""
     if things is None:
         return None
     try:
@@ -2830,10 +2926,10 @@ def _things(what: str, things) -> tuple[Node, ...] | None:
     except TypeError:
         nodes = (things,)
     if not nodes:
-        raise ValueError(f"Light({what}=[]) lists nothing: leave it out where it is every thing")
+        raise ValueError(f"{of}({what}=[]) lists nothing: leave it out where it is every thing")
     for n in nodes:
         if not isinstance(n, Node):
-            raise TypeError(f"Light({what}=…) lists nodes, not {type(n).__name__}")
+            raise TypeError(f"{of}({what}=…) lists nodes, not {type(n).__name__}")
     return tuple(dict.fromkeys(nodes))
 
 
@@ -3035,7 +3131,8 @@ class Light(Node):
 
 
 DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze": fb.DensityKind.Haze, "cone": fb.DensityKind.Cone,
-                 "shaft": fb.DensityKind.Shaft, "cloud": fb.DensityKind.Cloud, "point": fb.DensityKind.Point, "shader": fb.DensityKind.Shader}
+                 "shaft": fb.DensityKind.Shaft, "cloud": fb.DensityKind.Cloud, "point": fb.DensityKind.Point, "shader": fb.DensityKind.Shader,
+                 "smoke": fb.DensityKind.Gas}
 
 
 @dataclass(frozen=True)
@@ -3078,6 +3175,8 @@ class Density(Node):
     - "cloud": a ball of mist for each row of `table`, by the columns that CloudLook names, with the heads and the edges that
       `cloud`, a CloudLook, says. The scene's light falls on it. `detail` as of "shader", and `box` too: where all of it ever is, or
       None, and the engine finds that. Its `age` is how far its life has come: 0 nothing of it yet, 1 full grown, 2 gone.
+    - "smoke": what the engine works out of `smoke`, a bakes.Smoke, and of the Vents among its children. It lies in the scene and the node
+      where it comes out. `detail` as of "shader".
 
     `strength` is of a light how much of its colour is added where one looks through its middle, times `opacity`; of a mist
     how many times as thick it is as one that hides `opacity` of what lies behind its middle; of a haze how thick a metre of
@@ -3090,9 +3189,10 @@ class Density(Node):
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
     strength, age = Prop(P.Strength, 1), Prop(P.Age, 1)
     maps, color_by, color_scale, shader = (), None, None, None  # what else a surface's colour may come from
+    sample_step = 0  # of smoke, flicks: its run says it (`bakes.settle`)
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,
-                 height: float | None = None, color=None, shader=None, box=None, detail: float = 1, cloud: CloudLook | None = None, table: Node | None = None, **kw):
+                 height: float | None = None, color=None, shader=None, box=None, detail: float = 1, cloud: CloudLook | None = None, table: Node | None = None, smoke=None, **kw):
         if kind not in DENSITY_KINDS:
             raise ValueError(f"Density(kind={kind!r}): it is one of {', '.join(map(repr, DENSITY_KINDS))}")
         for what, stated, of in (("core", core, ("halo", "cone", "shaft")), ("height", height, ("haze",))):
@@ -3105,8 +3205,8 @@ class Density(Node):
             if stated > 1 and kind in ("cone", "shaft"):
                 raise ValueError(f"Density(kind={kind!r}, {what}={stated!r}): up to 1")
         super().__init__(*children, **kw)
-        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind in ("haze", "cloud", "shader")
-        self.cloud, self.table = cloud, table
+        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind in ("haze", "cloud", "shader", "smoke")
+        self.cloud, self.table, self.smoke = cloud, table, smoke
         self.shader, self.box, self.detail = shader, box, float(detail)
         self.core, self.height = None if core is None else float(core), None if height is None else float(height)
         if color is not None:

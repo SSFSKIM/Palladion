@@ -50,7 +50,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Lines
-from palladion.core.nodes import CAPS, JOINS, Cutter, CutterPlace, _Path2D
+from palladion.core.nodes import CAPS, JOINS, Cutter, CutterPlace, SurfaceMark, _Path2D
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import (BLACK, Color, LiveColor, ManimColor, _computed, _live, exact_srgb, is_color,
                                     srgb_to_linear)
@@ -280,7 +280,7 @@ def is_solid(handle) -> bool:
 
 def refuse_solids(handle, method: str) -> None:
     for m in drawn(handle):
-        if is_solid(m):
+        if is_solid(m) and not (method == "set_z_index" and isinstance(m.node, SurfaceMark)):  # which lie on one another by that
             raise NotImplementedError(
                 f"{method}: {m!r} stands in space, and there what is nearer the camera hides what is behind it. "
                 "Move it nearer the camera or away from it")
@@ -823,14 +823,16 @@ class StyleMixin:
         return self
 
     def fade_to(self, color, alpha: float, family: bool = True):
+        from palladion.paint.images import ImagePaint
+
         _guard_family(self, family)
         if self._has_own_points():
             now = self.get_color()
-            if isinstance(now, Paint) and not isinstance(now, Gradient):
+            if isinstance(now, Paint) and not isinstance(now, Gradient) and type(now) is not ImagePaint:
                 raise NotImplementedError(f"fade_to on {self!r}, which is painted with {now!r}: lay a shape of the colour over "
                                           "it, as transparent as the picture is to stay")
             before = _gradients.lies(self.node) if isinstance(now, Gradient) else {}
-            self.set_color(faded(now, _color(color), alpha) if isinstance(now, Gradient) else
+            self.set_color(faded(now, _color(color), alpha) if isinstance(now, Gradient) else now.faded(_color(color), alpha) if isinstance(now, Paint) else
                            _computed(mm.interpolate_color(now, _color(color), alpha)), family=False)
             _gradients.lie(self.node, before)
         if family:

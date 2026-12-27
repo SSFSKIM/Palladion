@@ -60,6 +60,51 @@ void open_cloud(OpenedScene::Impl& o, std::uint32_t i) {
   o.clouds.emplace(i, std::move(use));
 }
 
+/// Where each surface was as a mark that sticks to it was laid, and what moved both since (Impl::laid): by the scene at those moments alone,
+/// of which nothing is kept but the places asked for.
+void lay_marks(OpenedScene::Impl& o) {
+  const eval::SceneEvaluator::Impl& e = *o.e;
+  using Asked = std::pair<std::uint32_t, std::uint32_t>;  // a node, and what holds it
+  std::map<std::int64_t, std::map<Asked, eval::Mat4>> asked;
+  const auto each = [&](const auto& at) {
+    for (const std::uint32_t i : o.parts3.nodes)
+      for (const std::uint32_t k : e.nodes[i].marks) {
+        const auto& mark = e.marks[k];
+        if (!mark.sticks) continue;
+        const std::uint32_t both = detail::holds_both(e, mark.node, i);
+        // A mark that isn't in what is copied lies on the copies where the Copies' own space has them.
+        const std::int32_t copies = e.nodes[mark.node].copied == e.nodes[i].copied ? -1 : e.nodes[i].copied;
+        const auto stated = [](const std::array<double, 12>& w) { return eval::Mat4{w[0], w[1], w[2], 0, w[3], w[4], w[5], 0, w[6], w[7], w[8], 0, w[9], w[10], w[11], 1}; };
+        const auto said = std::ranges::lower_bound(mark.laid, i, {}, [](const auto& l) { return l.first; });
+        eval::Mat4 way = copies < 0 && said != mark.laid.end() && said->first == i ? stated(said->second) : at(mark.laid_at, copies >= 0 ? std::uint32_t(copies) : i, both);
+        std::vector<OpenedScene::Impl::Lain> lain{{std::numeric_limits<std::int64_t>::min(), false, way}};
+        for (const auto& t : mark.taken) {
+          if (!std::ranges::binary_search(t.on, i)) continue;
+          if (t.way) {
+            way = eval::multiply(stated(*t.way), way);
+          } else {
+            const std::uint32_t over = detail::holds_both(e, t.by, i);
+            const eval::Mat4 still = eval::inverse(at(t.since, t.by, over));
+            if (t.by == mark.node) lain.push_back({t.since, true, eval::multiply(still, way)});
+            way = eval::multiply(eval::multiply(at(std::max(t.until - 1, t.since), t.by, over), still), way);  // before what else is done at its end
+          }
+          lain.push_back({t.until, false, way});
+        }
+        std::ranges::stable_sort(lain, {}, &OpenedScene::Impl::Lain::since);
+        o.laid.insert_or_assign(std::pair{k, i}, std::move(lain));
+      }
+  };
+  each([&](std::int64_t t, std::uint32_t node, std::uint32_t above) {
+    asked[t].try_emplace({node, above});
+    return eval::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  });
+  for (auto& [t, places] : asked) {
+    const eval::EvaluatedScene then = e.evaluate(t);
+    for (auto& [of, way] : places) way = detail::among(e, [&](std::uint32_t j) -> const eval::Mat4& { return then.nodes[j].local; }, of.first, of.second);
+  }
+  each([&](std::int64_t t, std::uint32_t node, std::uint32_t above) { return asked.at(t).at({node, above}); });
+}
+
 /// The paint order's skeleton, its segments and the tables its movers are placed by (Impl::paint_list), laid out as
 /// eval::paint_in_order walks the resident scene, its `moves` nodes cut out. Beside a node no frame paints (a Source, or
 /// what stands beside a node of one) nothing is laid: a mover's list there is Impl::kNoTable.
@@ -181,6 +226,100 @@ class Skeleton {
   std::map<std::pair<std::uint32_t, bool>, Side> sides_;
   std::uint32_t segment_ = 0, gaps_ = 0;
 };
+
+/// Whether every edge of `mesh` has a triangle on either side: points in one place are one, as along the seam of an image.
+bool closed(const schema::MeshData& mesh) {
+  std::map<std::array<float, 3>, std::uint32_t> places;
+  std::vector<std::uint32_t> of(mesh.positions()->size() / 3);
+  for (std::uint32_t k = 0; k < of.size(); ++k) {
+    const auto x = [&](std::uint32_t c) { return float(mesh.positions()->Get(3 * k + c) + 0.f); };  // -0 is 0
+    of[k] = places.try_emplace({x(0), x(1), x(2)}, k).first->second;
+  }
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;
+  for (std::uint32_t k = 0; k + 2 < mesh.indices()->size(); k += 3) {
+    const std::uint32_t v[3] = {of[mesh.indices()->Get(k)], of[mesh.indices()->Get(k + 1)], of[mesh.indices()->Get(k + 2)]};
+    if (v[0] == v[1] || v[1] == v[2] || v[2] == v[0]) continue;
+    for (int c = 0; c < 3; ++c) edges.push_back(std::minmax({v[c], v[(c + 1) % 3]}));
+  }
+  std::ranges::sort(edges);
+  for (std::size_t k = 0; k < edges.size();) {
+    const std::size_t first = k;
+    while (k < edges.size() && edges[k] == edges[first]) ++k;
+    if ((k - first) % 2) return false;
+  }
+  return !edges.empty();
+}
+
+/// Of a mesh that is seen from all sides; null of a sheet that has a back.
+std::shared_ptr<const Facing> facing(const schema::MeshData& mesh, bool double_sided) {
+  // A line of sight goes in and out of a closed solid. A sheet is met once, and one that has a back without light is not a lamp all round.
+  const bool solid = closed(mesh);
+  if (!solid && !double_sided) return nullptr;
+  auto to = std::make_shared<Facing>();
+  using V = std::array<double, 3>;
+  const auto at = [&](std::uint32_t k) { return V{mesh.positions()->Get(3 * k), mesh.positions()->Get(3 * k + 1), mesh.positions()->Get(3 * k + 2)}; };
+  V low{INFINITY, INFINITY, INFINITY}, high{-INFINITY, -INFINITY, -INFINITY};
+  // Those that look nearly one way, or against it, are one: a fortieth of the way round at most.
+  constexpr int kCells = 24;
+  std::map<std::array<int, 2>, V> cells;
+  for (std::uint32_t k = 0; k + 2 < mesh.indices()->size(); k += 3) {
+    const V a = at(mesh.indices()->Get(k)), b = at(mesh.indices()->Get(k + 1)), c = at(mesh.indices()->Get(k + 2));
+    V u, v;
+    for (std::size_t x = 0; x < 3; ++x) u[x] = b[x] - a[x], v[x] = c[x] - a[x], low[x] = std::min({low[x], a[x], b[x], c[x]}), high[x] = std::max({high[x], a[x], b[x], c[x]});
+    const double half = solid ? .25 : .5;
+    V n{half * (u[1] * v[2] - u[2] * v[1]), half * (u[2] * v[0] - u[0] * v[2]), half * (u[0] * v[1] - u[1] * v[0])};
+    const double all = std::abs(n[0]) + std::abs(n[1]) + std::abs(n[2]);
+    if (!(all > 0) || !std::isfinite(all)) continue;
+    if (n[2] < 0 || (n[2] == 0 && (n[1] < 0 || (n[1] == 0 && n[0] < 0))))
+      for (double& x : n) x = -x;
+    V& cell = cells[{int(std::lround(kCells * n[0] / all)), int(std::lround(kCells * n[1] / all))}];
+    for (std::size_t x = 0; x < 3; ++x) cell[x] += n[x];
+  }
+  if (cells.empty()) return nullptr;
+  for (const auto& [_, n] : cells) to->faces.push_back({float(n[0]), float(n[1]), float(n[2])});
+  // The foremost along each of 98 ways, some 20 degrees apart.
+  std::set<std::uint32_t> rim;
+  for (int way = 0; way < 125; ++way) {
+    const V w{way % 5 - 2., way / 5 % 5 - 2., way / 25 - 2.};
+    if (std::max({std::abs(w[0]), std::abs(w[1]), std::abs(w[2])}) < 2) continue;
+    double most = -INFINITY;
+    std::uint32_t found = 0;
+    for (const std::uint32_t k : *mesh.indices()) {
+      const V p = at(k);
+      if (const double far = w[0] * p[0] + w[1] * p[1] + w[2] * p[2]; far > most) most = far, found = k;
+    }
+    rim.insert(found);
+  }
+  for (const std::uint32_t k : rim) {
+    const V p = at(k);
+    to->rim.push_back({float(p[0] - .5 * (low[0] + high[0])), float(p[1] - .5 * (low[1] + high[1])), float(p[2] - .5 * (low[2] + high[2]))});
+  }
+  return to;
+}
+
+/// OpenedScene::Impl::shining. `changes`: by node, whether its emission does.
+std::vector<std::shared_ptr<const Facing>> shining(const OpenedScene::Impl& o, const std::vector<char>& changes) {
+  const eval::SceneEvaluator::Impl& e = *o.e;
+  std::vector<std::shared_ptr<const Facing>> to(e.nodes.size());
+  const auto round = std::make_shared<const Facing>();
+  std::map<std::pair<const void*, bool>, std::shared_ptr<const Facing>> known;  // by mesh
+  for (const std::uint32_t i : o.parts3.nodes) {
+    const eval::NodePrep& p = e.nodes[i];
+    const auto& light = o.resident.nodes[i][schema::PropertyId::Emission];
+    if (!changes[i] && !(std::max({light[0], light[1], light[2]}) > 1)) continue;
+    if (p.domain == schema::RadiometricDomain::DisplayReferred || p.shader >= 0 || p.copied >= 0 || std::ranges::any_of(p.maps, [](const auto& m) { return m.kind == schema::SurfaceMapKind::Emission || m.kind == schema::SurfaceMapKind::Cut; })) continue;
+    if (p.geometry.kind != eval::NodeGeometry::Kind::Mesh || p.bend) {
+      to[i] = round;
+      continue;
+    }
+    const auto bytes = o.evaluator->resource(p.geometry.resource);
+    if (!bytes) continue;
+    const auto [found, first] = known.try_emplace({bytes->data(), p.double_sided});
+    if (first) found->second = facing(*flatbuffers::GetRoot<schema::MeshData>(bytes->data()), p.double_sided);
+    to[i] = found->second;
+  }
+  return to;
+}
 
 }  // namespace
 
@@ -399,6 +538,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.space_lines) o.lines.push_back(i);
     if (p.density.cloud) open_cloud(o, i);
   }
+  lay_marks(o);
   std::vector<char> ages(o.clouds.empty() ? 0 : count, 0);  // whose Age isn't 1 for good
   for (const auto& [i, cloud] : o.clouds) ages[i] = o.resident.nodes[i][schema::PropertyId::Age][0] != 1;
   for (std::uint32_t s = 0; !o.clouds.empty() && s < e.order.size(); ++s)
@@ -407,9 +547,29 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (ages[i] && !cloud.always && cloud.cloud) cloud.always = cloud_box(*cloud.puffs);
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
-  for (const std::uint32_t i : o.parts3.nodes)
+  o.shining.assign(count, nullptr);
+  if (e.finish >= 0) {
+    std::vector<char> glows(count, 0), spreads(1, 0);  // whose emission changes, and whether what the finish spreads does
+    for (std::uint32_t s = 0; s < e.order.size(); ++s) {
+      const detail::EvalStep& step = e.order[s];
+      if (step.kind != detail::EvalStep::Kind::Property) continue;
+      using P = schema::PropertyId;
+      if (step.property == P::Emission && !glows[step.node]) glows[step.node] = o.varies->step_ever(s);
+      if (std::int32_t(step.node) == e.finish && (step.property == P::Bloom || step.property == P::Halation || step.property == P::Glare) && o.varies->step_ever(s)) spreads[0] = 1;
+    }
+    const auto& finish = o.resident.nodes[std::size_t(e.finish)];
+    if (spreads[0] || finish[schema::PropertyId::Bloom][0] > 0 || finish[schema::PropertyId::Halation][0] > 0 || finish[schema::PropertyId::Glare][0] > 0) o.shining = shining(o, glows);
+    for (std::size_t i = 0; i < count; ++i)
+      if (o.shining[i]) drawn_varying[i] = 1;  // each frame's own: from far away a small one is drawn otherwise
+  }
+  for (const std::uint32_t i : o.parts3.nodes) {
     if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];
+    for (const std::uint32_t m : e.nodes[i].marks) {
+      for (std::int32_t up = std::int32_t(e.marks[m].node); up >= 0; up = e.nodes[std::size_t(up)].parent) drawn_varying[i] |= varying[std::size_t(up)];
+    }
+  }
   o.parts3.part(drawn_varying);
+  for (const auto& p : o.parts3.parts) o.shining_parts.push_back(std::any_of(o.parts3.nodes.begin() + p.begin, o.parts3.nodes.begin() + p.end, [&](std::uint32_t i) { return o.shining[i] != nullptr; }));
   o.varies->index_presence(o.resident, &o.parts3);
   o.card_times = std::make_shared<const std::vector<detail::StillTimes>>(detail::card_times(o));
   o.stages.presence_ms = ms_since(t);
@@ -762,6 +922,15 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       o.owned.push_back(i);
     }
   detail::check_place(o.place, o.owned.size());
+  if (!e.layers.empty()) {
+    o.layer_place.assign(count, -1);
+    std::vector<std::uint32_t> steps;
+    o.varies->layer_steps(steps);
+    for (std::uint32_t s : steps)
+      if (std::int32_t& place = o.layer_place[e.order[s].node]; place < 0)
+        place = std::int32_t(o.layer_owned.size()), o.layer_owned.push_back(e.order[s].node);
+    detail::check_place(o.layer_place, o.layer_owned.size());
+  }
   o.resident.in_frame.clear();  // the scene maps' framed products: published empty (D6)
   o.resident_set = o.empty_generation();
   o.stages.records_ms = ms_since(t);

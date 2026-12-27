@@ -130,7 +130,7 @@ def _without_columns(root: Expr, table: Table, at) -> Expr:
 def _over_time(table: Table, c, component: int, at) -> Expr | float:
     if isinstance(at, Expr):
         _refuse(f"rows[...].{c.name}: samples are read of a row that a whole number names, not an expression.")
-    y, slope = [], []
+    y, slope, turns = [], [], []
     for s in table.samples:  # a row that is not there stays where it last was
         k = at if s.rows is None else int(np.searchsorted(s.rows, at))
         there = s.rows is None or k < len(s.rows) and s.rows[k] == at
@@ -139,12 +139,17 @@ def _over_time(table: Table, c, component: int, at) -> Expr | float:
             if name is not None and not (out is slope and c.kind == "turn"):
                 got = s.values[name].reshape(s.count, n, width)[:, k, component] if there else np.full(s.count, np.nan)
                 out.extend(got.astype(float))
+                if c.kind == "turn":
+                    turns.append(s.values[name].reshape(s.count, n, width)[:, k] if there else np.full((s.count, width), np.nan))
     y = np.array(y)
     known = np.flatnonzero(np.isfinite(y))
     if not len(known):
         _refuse(f"rows[{at}].{c.name}: that row is there at no moment.")
     held = known[np.clip(np.searchsorted(known, np.arange(len(y)), "right") - 1, 0, None)]
     y, last = y[held], len(y) - 1
+    if turns and last:  # a turn and its opposite are one: each the way that is nearer to the one before
+        q = np.concatenate(turns)[held]
+        y = y * np.cumprod(np.concatenate([[1.], np.where((q[1:] * q[:-1]).sum(1) < 0, -1., 1.)]))
     if last == 0:
         return float(y[0])
     x = table.read("value") * (FLICKS_PER_SECOND / table.step)
@@ -184,6 +189,17 @@ class Row:
         """A number of its own from 0 to 1, another for every name: `r.random("tilt")`. The first rows of a longer table have
         the same ones."""
         return self._read(self._rows._random(name))
+
+    @property
+    def image(self):
+        """`row.image(picture)`: what `_image` says, but for rows that have a column of that name, which it then is."""
+        return self.__getattr__("image") if "image" in self._rows.columns() else self._image
+
+    def _image(self, picture, *, alpha: bool = False):
+        """The colour that `picture`, a file, an array of pixels or an `ImagePaint`, has at the row's own u and v, as it would lie on
+        the thing: `r.image("spots.png")`. `alpha=True`: how opaque it is there, from 0 to 1. Of rows on a thing (`Rows.on`)."""
+        name = self._rows._pictured(picture, alpha)
+        return self._read(name) if alpha else LiveColor([self._read(name, k) for k in range(3)])
 
     def _read(self, name, component: int = 0) -> Expr:
         read = self._rows.table.cell(name, component, row=self._at)
@@ -290,6 +306,20 @@ class Rows(AlongSamples):
         from palladion.three_d.strewn import on
 
         return on(thing, count, gap=gap, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=seed, source=source, unit=unit, **columns)
+
+    @staticmethod
+    def inside(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, seed: int = 0, source=None, unit=None, **columns) -> Rows:
+        """Rows that are inside a closed thing, spread evenly through its volume, and go along with it as it moves, turns, grows and bends:
+
+            seeds = P.Copies(P.Sphere(radius=.03), P.Rows.inside(fruit, 90, gap=.08, where=lambda r: r.depth > .1))
+
+        `thing`, `gap`, `where`, `up`, `along` and `seed` are as in `Rows.on`, but that there is no "u" or "v" to lie along; by itself each is
+        turned any way. Surfaces that only together shut a room are one closed thing, and what lies within two is filled once. `at=points` takes points
+        of the scene that lie within it. A row has `place`, `turn`, `chance`, `r.random(...)`, `grown`, `part`, `own` and `depth`, how far
+        below the skin it is as the thing stands at this line."""
+        from palladion.three_d.strewn import inside
+
+        return inside(thing, count, gap=gap, where=where, at=at, up=up, along=along, seed=seed, source=source, unit=unit, **columns)
 
     def _make(self, count, numbers, columns: dict, sampled, source, unit) -> None:
         given = dict(columns)
@@ -465,6 +495,10 @@ class Rows(AlongSamples):
         if all(c.name != column for c in self.table.columns):
             self.table.constant(column, chances(self.count, self._seed, name)[:, None], "number")
         return column
+
+    def _pictured(self, picture, alpha: bool) -> str:
+        _refuse("r.image(...): a picture is read where a row lies on a thing, by the thing's u and v, and these rows lie on none.",
+                "Make them by P.Rows.on(thing, ...), or read the array where the columns are made: tint=pixels[y, x] / 255.")
 
     def _by_name(self, name: str) -> str:
         """The column that a row reads by `name`."""

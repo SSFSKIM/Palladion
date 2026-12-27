@@ -407,6 +407,7 @@ std::string loop_only(const schema::ScenePackage& package) {
       return it(i, " is painted by a gradient or a picture");
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
     if (const auto* s = n.kind_as_Surface(); s && s->bend()) return it(i, " is bent");
+    if (n.kind_as_SurfaceMark()) return it(i, " is painted onto surfaces");
     if (n.kind_as_Density()) return it(i, " is light or mist in the air");
     if (n.kind_as_Lines()) return it(i, " is lines in space");
     if (const auto* s = n.kind_as_Surface(); s && s->shader() != 0xFFFFFFFFu) return it(i, " wears a shader");
@@ -559,6 +560,13 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
   if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
     out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";
   out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);
+  if (const auto* nodes = scene.composition() ? scene.composition()->nodes() : nullptr)
+    for (const schema::Node* n : *nodes)
+      if (const schema::Bake* b = n->kind_as_Bake()) {
+        const std::string called = n->type_name() ? n->type_name()->str() : "a simulation";
+        if (b->draft() && out.draft.empty()) out.draft = called;
+        if (b->done() <= b->steps() && out.unfinished.empty()) out.unfinished = called + " is worked out to sample " + std::to_string(b->done()) + " of " + std::to_string(b->steps() + 1);
+      }
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

@@ -118,6 +118,11 @@ constexpr PropertyInfo kRows[] = {
     {P::Age, "age", 1, {1}},
     {P::RestSize, "rest_size", 3, {1, 1, 1}},
     {P::InsideShare, "inside_share", 1, {1}},
+    {P::Velocity, "velocity", 3, {0, 0, 0}},
+    {P::Gusts, "gusts", 1, {0}},
+    {P::Slack, "slack", 1, {0}},
+    {P::Heat, "heat", 1, {0}},
+    {P::Outward, "outward", 1, {0}},
     {P::Translucency, "translucency", 1, {0}},
     {P::TranslucentColor, "translucent_color", 3, {1, 1, 1}},
 };

@@ -24,6 +24,13 @@ std::array<std::uint32_t, kCloudColumns> cloud_columns(const schema::CloudOf& cl
 /// The same of 2D nodes, whose every copy is a draw of its own in the frame's description.
 inline constexpr std::uint32_t kMostFlatCopies = 1u << 18;
 
+/// The same of what is painted onto surfaces, whose every row is a mark of its own there.
+inline constexpr std::uint32_t kMostMarks = 1u << 16;
+
+/// By node: whether it is a Copies of SurfaceMarks alone, whose rows say where each lies on what stands elsewhere. Its rows are
+/// worked out on the processor too.
+std::vector<char> mark_copies(const schema::Composition& comp);
+
 /// By node: whether it is a Copies of 2D nodes, one without a Surface below it. Its rows are worked out on the processor,
 /// each copy's draws written one after another at the Copies' own place in the paint order.
 std::vector<char> flat_copies(const schema::Composition& comp);

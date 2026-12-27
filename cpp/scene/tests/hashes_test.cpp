@@ -18,6 +18,7 @@
 
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/leaf4.h"
+#include "palladion/scene/pictures.h"
 #include "palladion/scene/rest.h"
 
 namespace palladion::scene {
@@ -391,12 +392,25 @@ Pre form_use_pre(const FormUse& f) {
     if (f.casters.empty()) return;
     p.u64(f.casters.size());
     for (const FormCaster& c : f.casters) {
-      p.hash(ir::blake3(form_pre(*c.form).bytes()));
+      p.hash(c.picture ? Hash{} : ir::blake3(form_pre(*c.form).bytes()));
       for (double v : c.place) p.f64(v);
       p.f64(c.rise).f64(c.alpha);
+      if (!c.picture) continue;
+      p.hash(ir::blake3(soft_picture_pre(*c.picture->soft).bytes()));
+      for (double v : c.picture->place) p.f64(v);
+      p.u8(std::uint8_t(c.lies | c.inverse << 1 | c.over_all << 2 | bool(c.stands) << 3 | c.shadow << 4)).u32(std::uint32_t(c.lamp)).f64(c.far);
+      if (!c.stands) continue;
+      for (double v : *c.stands) p.f64(v);
+      p.u64(c.softer.size());
+      for (const auto& level : c.softer) {
+        p.hash(ir::blake3(soft_picture_pre(*level->soft).bytes()));
+        for (double v : level->place) p.f64(v);
+      }
     }
     p.f64(f.shadow_reach).f64(f.shadow_softness).f64(f.shadow_lift).f64(f.shadow_spread);
     for (const FormLight& l : f.lights) p.f64(l.shadowed);
+    if (std::any_of(f.casters.begin(), f.casters.end(), [](const FormCaster& c) { return c.lamp >= 0; }))
+      for (const FormLight& l : f.lights) p.u32(l.which);
   };
   if (!f.surface) return shadow(), p;
   Draw2 under;  // a draw with nothing but that paint
@@ -680,6 +694,16 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   FormUse torn = *w.o.form;
   torn.torn = 0.75;
   put("form-use-torn", form_use_pre(torn), [&](Bytes* b) { return form_use_hash(torn, b); });
+  FormUse flat = *w.o.form;
+  auto shown = std::make_shared<PictureUse>(*w.p.picture);
+  shown->tinted = true;
+  flat.casters.push_back({nullptr, {0.8, 0.1, -0.1, 0.9, 0.2, 1.0 / 7}, 0.3, 0.625, shown, true, 0.4});
+  put("form-use-flat", form_use_pre(flat), [&](Bytes* b) { return form_use_hash(flat, b); });
+  FormUse window = flat;
+  window.casters.push_back(flat.casters.back());
+  window.casters.back().inverse = true, window.casters.back().lamp = 1;
+  window.lights.push_back(window.lights.back()), window.lights.back().which = 1;
+  put("form-use-window", form_use_pre(window), [&](Bytes* b) { return form_use_hash(window, b); });
   put("rest-net", rest_net_pre(*w.f.rest->net), [&](Bytes* b) { return rest_net_hash(*w.f.rest->net, b); });
   put("rest", rest_pre(*w.f.rest), [&](Bytes* b) { return rest_hash(*w.f.rest, b); });
   put("soft-picture", soft_picture_pre(*w.p.picture->soft), [&](Bytes* b) { return soft_picture_hash(*w.p.picture->soft, b); });
@@ -812,6 +836,44 @@ TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {
     EXPECT_EQ(hex(draw2_encoding(*d)), hex(encoding(*d)));
   }
   EXPECT_EQ(w.b.geometry.hash, path32_hash(kVerbs, kPoints));
+}
+
+TEST(SceneHashes, SheetsAndTheirBlurLevels) {
+  const World w;
+  FormUse f = *w.o.form;
+  f.form = make_form(0, {{.shape = FormPiece::Shape::Plane, .from = {0, 0, 1, -0.25}, .to = {0, 0, 0.1, 0}}});
+  ASSERT_EQ(f.form->pieces.size(), 1u);  // the offset of a plane isn't a radius
+  FormCaster& c = f.casters.emplace_back();
+  auto shown = std::make_shared<PictureUse>(*w.p.picture);
+  shown->soft = make_soft_picture(shown->soft->content, {0.3, 0.3}, S::Interpolation::Encoded, true).picture;
+  shown->tinted = true;
+  c.picture = shown, c.lamp = 0, c.shadow = true;
+  std::array<double, 20> sheet{0, 0, 1, -1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0.9, 0.02, 0.04, 0.75};
+  c.stands = std::make_shared<const std::array<double, 20>>(sheet);
+  const auto softer = [&](double sigma) {
+    auto use = std::make_shared<PictureUse>(*c.picture);
+    auto soft = std::make_shared<SoftPicture>(*use->soft);
+    soft->sigma = {sigma, sigma};
+    soft->hash = soft_picture_hash(*soft);
+    use->soft = soft;
+    return use;
+  };
+  c.softer = {softer(0.6), softer(1.2)};
+  Bytes bytes;
+  const Hash first = form_use_hash(f, &bytes);
+  EXPECT_EQ(hex(bytes), hex(form_use_pre(f).bytes()));
+  c.shadow = false;
+  EXPECT_NE(first, form_use_hash(f));
+  c.shadow = true;
+  c.softer[1] = softer(1.3);
+  EXPECT_NE(first, form_use_hash(f));
+  c.softer[1] = softer(1.2);
+  for (std::size_t k = 0; k < sheet.size(); ++k) {
+    auto changed = sheet;
+    changed[k] += 0.01;
+    c.stands = std::make_shared<const std::array<double, 20>>(changed);
+    EXPECT_NE(first, form_use_hash(f)) << k;
+  }
 }
 
 /// A draw's fill rule, its paint's kind, its blend mode and whether its paint lies at rest share two bytes of its hash:
@@ -1131,6 +1193,64 @@ TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
   for (const std::size_t c : {0, 1, 2, 3}) another([c](SurfaceLines& l) { l.color[c] += .05f; });
   another([](SurfaceLines& l) { l.width = .03f; });
   for (const std::size_t end : {0, 1}) another([end](SurfaceLines& l) { l.part[end] = .5f; });
+}
+
+/// So is all that is said of what lies painted on a draw, and where it lies.
+TEST(SceneHashes, AMarkIsHashedWhole) {
+  Draw3 d = World().m;
+  Mark mark;
+  mark.color = {.5f, .2f, .1f}, mark.size = {1, 2}, mark.near = -1, mark.far = 1, mark.full = .5f, mark.none = .2f;
+  mark.image = SurfaceMap{};
+  const CutterPlace here{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+  const auto of = [&](const Mark& m) {
+    Draw3 x = d;
+    x.marks = {{std::make_shared<const Mark>(m), {here}, false}};
+    return x;
+  };
+  std::set<Hash> seen{draw3_hash(d), draw3_hash(of(mark))};
+  const auto another = [&](auto change) {
+    Mark m = mark;
+    change(m);
+    EXPECT_TRUE(seen.insert(draw3_hash(of(m))).second) << seen.size();
+  };
+  for (const std::size_t c : {0, 1, 2}) another([c](Mark& m) { m.color[c] += .1f; }), another([c](Mark& m) { m.emission[c] += .1f; });
+  another([](Mark& m) { m.opacity = .5f; });
+  another([](Mark& m) { m.metalness = 1; });
+  another([](Mark& m) { m.roughness = .3f; });
+  another([](Mark& m) { m.coat = 1; });
+  another([](Mark& m) { m.coat_roughness = .3f; });
+  for (bool Mark::*b : {&Mark::colors, &Mark::metals, &Mark::roughens, &Mark::glows, &Mark::coats, &Mark::sheer, &Mark::multiplies, &Mark::shades, &Mark::coat_roughens}) another([b](Mark& m) { m.*b = !(m.*b); });
+  another([](Mark& m) { m.sides = S::MarkSides::Both; });
+  for (const std::size_t c : {0, 1}) another([c](Mark& m) { m.size[c] = 5; });
+  for (float Mark::*v : {&Mark::near, &Mark::far, &Mark::soft, &Mark::full, &Mark::none}) another([v](Mark& m) { m.*v += .125f; });
+  another([](Mark& m) { m.image.reset(); });
+  another([](Mark& m) { m.image->to_image[4] = .5f; });
+  another([](Mark& m) { m.image->alpha = !m.image->alpha; });
+  another([](Mark& m) { m.image->pixelated = !m.image->pixelated; });
+  const auto elsewhere = [&](auto change) {
+    Draw3 x = of(mark);
+    change(x);
+    EXPECT_TRUE(seen.insert(draw3_hash(x)).second);
+  };
+  elsewhere([](Draw3& x) { x.marks[0].into[0][9] = 1e-9; });
+  elsewhere([](Draw3& x) { x.marks[0].into.push_back(x.marks[0].into[0]); });
+  elsewhere([](Draw3& x) { x.marks[0].from_scene = true; });
+  elsewhere([](Draw3& x) { x.marks.push_back(x.marks[0]); });
+  elsewhere([](Draw3& x) { x.sheet = true; });
+  elsewhere([](Draw3& x) { x.shared_fade = .5f; });
+  // However many there are, what is written has the length that was made room for.
+  for (const bool pictured : {false, true}) {
+    if (!pictured) mark.image.reset();
+    else mark.image = SurfaceMap{};
+    Draw3 x = of(mark);
+    for (std::size_t n = 1; n <= 64; ++n) {
+      const std::size_t room = draw3_length(x);
+      std::vector<std::uint8_t> out(room + 64, 0xA5);
+      put_draw3(x, out.data());
+      EXPECT_TRUE(std::all_of(out.begin() + std::ptrdiff_t(room), out.end(), [](std::uint8_t b) { return b == 0xA5; })) << n;
+      x.marks.push_back(x.marks[0]);
+    }
+  }
 }
 
 /// Every field of a cut, and where a cutter stands, makes another scene; one that nothing names too, and a scene without a
