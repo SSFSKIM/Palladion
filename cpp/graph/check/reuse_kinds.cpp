@@ -290,6 +290,7 @@ ReuseWorld reuse_world(const Exec& base, bool submit_waits, std::string* error) 
   w.bench.settle = base.settle;
   w.bench.submit_waits = submit_waits;
   w.bench.reuse_scratch = base.reuse_scratch;
+  w.bench.placed_by_lifetime = base.placed_by_lifetime;
   w.bench.lifetime_fill = base.lifetime_fill;
   return w;
 }

@@ -24,14 +24,16 @@ double distance(const Triangle& t, double x, double y) {  // of its middle
 }
 }  // namespace
 
-uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height) {
-  for (const auto& [hash, map, at] : known_)
-    if (hash == rest.hash && map == px) return at;
+uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, size_t pixels) {
+  for (const auto& [hash, map, w, h, count, at] : known_)
+    if (hash == rest.hash && map == px && w == width && h == height && count == pixels) return at;
   const auto known = [&](uint32_t at) {
-    known_.emplace_back(rest.hash, px, at);
+    known_.emplace_back(rest.hash, px, width, height, pixels, at);
     return at;
   };
   if (!rest.net || rest.corners.size() != rest.net->places.size()) throw std::invalid_argument("coverage2d: a net without its corners");
+  const auto too_many = [] { throw std::length_error("coverage2d: too many words in a net"); };
+  if (rest.net->triangles.size() / 3 > UINT32_MAX / TRIANGLE_WORDS) too_many();
   const scene::Affine2d to = maps::after(px, rest.place);
   std::vector<std::array<double, 2>> corners(rest.corners.size());
   for (size_t i = 0; i < corners.size(); ++i) {
@@ -105,9 +107,32 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   // What lies outside of the net goes on for a while past it.
   net.box = maps::widened(maps::mapped(net.frame, seen), 64, 64);
 
-  const int shift = now < 200. * double(all.size()) ? 3 : 4, kCell = 1 << shift;
+  int shift = now < 200. * double(all.size()) ? 3 : 4;
+  if (pixels) {
+    // Bound both the cells and the pairs. Even a net folded over itself many times costs the picture and the triangles.
+    const double budget = double(std::clamp<size_t>(pixels / 32, 256, 1 << 17));
+    const auto work = [&](int s) {
+      const double cell = 1 << s;
+      const auto across = [&](double a, double b, int end) {
+        return std::floor(std::clamp(b, 0., double(end - 1)) / cell) - std::floor(std::clamp(a, 0., double(end - 1)) / cell) + 1;
+      };
+      if (across(own[0], own[2], width) * across(own[1], own[3], height) > budget) return true;
+      double left = 4 * (budget + double(all.size()));
+      for (const auto& t : all) {
+        const auto span = [&](size_t k, int end) {
+          const auto [a, b] = std::minmax({t.at[0][k], t.at[1][k], t.at[2][k]});
+          return across(a - 2, b + 2, end);
+        };
+        left -= span(0, width) * span(1, height);
+        if (left < 0) return true;
+      }
+      return false;
+    };
+    while (shift < 20 && work(shift)) ++shift;
+  }
+  const int kCell = 1 << shift;
   const auto cells = [&](double from, double to, int end) {  // the cells over a stretch, of those of the frame
-    const int most = (end + kCell - 1) / kCell - 1;
+    const int most = (end - 1) / kCell;
     const int a = int(std::clamp(std::floor(from / kCell), 0., double(most))), b = int(std::clamp(std::floor(to / kCell), 0., double(most)));
     return std::array{a, b};
   };
@@ -115,6 +140,8 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   const auto [y0, y1] = cells(own[1], own[3], height);
   const uint32_t columns = uint32_t(x1 - x0 + 1), rows = uint32_t(y1 - y0 + 1);
   const size_t cell_count = size_t(columns) * rows;
+  if (cell_count > (UINT32_MAX - NET_HEADER) / 2) too_many();
+  const size_t list = NET_HEADER + 2 * cell_count;
   // The triangles that a place in a cell can lie in, up to the slack: pairs by triangle, then the cells' lists in one.
   static thread_local std::vector<std::array<uint32_t, 2>> pairs;
   size_t many = 0;  // of them, so far
@@ -140,7 +167,9 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
     for (int cy = cy0; cy <= cy1; ++cy) {
       const uint32_t first = uint32_t(cy - y0) * columns - uint32_t(x0);
       const double a = row[0] + down[0] * (cy - cy0), b = row[1] + down[1] * (cy - cy0), c = row[2] + down[2] * (cy - cy0);
-      if (pairs.size() < many + size_t(cx1 - cx0) + 2) pairs.resize(2 * many + size_t(cx1 - cx0) + 1024);
+      const size_t end = many + size_t(cx1 - cx0 + 1);
+      if (end > UINT32_MAX - list) too_many();
+      if (pairs.size() < end) pairs.resize(std::min(end + many + 1024, UINT32_MAX - list));
       for (int cx = cx0; cx <= cx1; ++cx) {
         const double n = cx - cx0;
         const bool in = (a + step[0] * n >= 0) & (b + step[1] * n >= 0) & (c + step[2] * n >= 0);
@@ -179,7 +208,8 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   for (const auto& [cell, i] : named)
     if (number[i] == UINT32_MAX) number[i] = used++;
   auto& w = net.words;
-  const size_t list = NET_HEADER + 2 * cell_count, triangles = (list + many + 3) / 4 * 4;
+  const size_t triangles = (list + many + 3) / 4 * 4;
+  if (triangles + size_t(used) * TRIANGLE_WORDS > UINT32_MAX) too_many();
   w.assign(triangles + size_t(used) * TRIANGLE_WORDS, 0);
   w[NET_CORNER] = uint32_t(x0 * kCell), w[NET_CORNER + 1] = uint32_t(y0 * kCell), w[NET_COLUMNS] = columns, w[NET_ROWS] = rows, w[NET_SHIFT] = uint32_t(shift);
   w[NET_LIST] = uint32_t(list), w[NET_TRIANGLES] = uint32_t(triangles), w[NET_FOLDED] = turns[0] > 0 && turns[1] > 0 ? turns[1] <= turns[0] ? NET_FOLDS_BACK : NET_FOLDS_ON : 0;

@@ -6,11 +6,11 @@
 
 namespace palladion::media {
 
-CutRule CutRule::at(Rate rate) {
+CutRule CutRule::at(Rate rate, bool dear) {
     const double fps = double(rate.num) / rate.den;
     CutRule r;
-    r.window = std::max<int64_t>(1, std::llround(2 * fps));
-    r.longest = 4 * r.window;
+    r.window = std::max<int64_t>(1, std::llround((dear ? .5 : 2) * fps));
+    r.longest = (dear ? 2 : 4) * r.window;
     return r;
 }
 

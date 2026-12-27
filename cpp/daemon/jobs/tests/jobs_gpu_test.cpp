@@ -612,10 +612,10 @@ TEST(JobsGpu, APickFindsWhatStandsInTheWorldWhereTheCameraSeesIt) {
 }
 
 // A triangle that a rectangle lights, which no pass but the lit view's draws light of, and which casts a shadow.
-std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false, bool moves = false, bool bright = false) {
+std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false, bool moves = false, bool bright = false, int frames = 0) {
   using P = S::PropertyId;
   et::Package p;
-  p.t().root = p.frames(moves ? 3 : 2);
+  p.t().root = p.frames(frames ? frames : moves ? 3 : 2);
   const auto camera = p.camera(), mesh = p.mesh(0), panel = p.light(0, S::LightKind::Rectangle);
   p.base(camera, P::VerticalFov, et::constant({2 * std::atan(4.0 / 20)}));
   p.base(camera, P::Translation, et::constant({0, 0, 20}));
@@ -689,17 +689,17 @@ std::vector<std::uint8_t> traded_squares() {
 // Frames that look the same share a key, a picture and what the loop keeps for it. Whose pixels they are is each frame's own.
 // All the light of a frame (RenderSettings.light_samples) is the loop's to draw, in pictures alone; each count of samples is a picture of
 // its own, and what isn't followed yet is named, with no other picture in its place.
-bool traces_rays() {
+bool follows_light() {
   if (!have_loop_device()) return false;
   palladion::gpu::DeviceOptions o;
   if (const char* name = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = name;
   o.rays = true;
   const auto device = palladion::gpu::Device::create(o);
-  return device && device->facts().rays.enabled;
+  return device && device->facts().rays.enabled && device->deviceClass() == palladion::gpu::DeviceClass::VulkanCore;
 }
 
 TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
-  if (!traces_rays()) GTEST_SKIP() << "the device traces no rays";
+  if (!follows_light()) GTEST_SKIP() << "all the light is followed on Vulkan alone, by a device that traces rays";
   Daemon daemon;
   const fs::path plain = daemon.dir / "plain.pldn", mist = daemon.dir / "mist.pldn", out = daemon.dir / "picture.png";
   const std::string plain_hash = write_package(plain, lit_by_a_panel(false, true)), mist_hash = write_package(mist, lit_by_a_panel(true));
@@ -757,7 +757,7 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
 }
 
 TEST(JobsGpu, AVideoWithAllTheLight) {
-  if (!traces_rays()) GTEST_SKIP() << "the device traces no rays";
+  if (!follows_light()) GTEST_SKIP() << "all the light is followed on Vulkan alone, by a device that traces rays";
   Daemon daemon;
   const fs::path moves = daemon.dir / "moves.pldn", rests = daemon.dir / "rests.pldn";
   const std::string moves_hash = write_package(moves, lit_by_a_panel(false, true, true)), rests_hash = write_package(rests, lit_by_a_panel(false, true));
@@ -766,11 +766,11 @@ TEST(JobsGpu, AVideoWithAllTheLight) {
   };
   std::set<std::string> keys;
   for (const auto& [pkg, hash, drawn] : {std::tuple{moves, moves_hash, 3u}, std::tuple{rests, rests_hash, 1u}})
-    for (const std::string sink : {"readback", "hardware"}) {
+    for (const auto& [sink, bits] : std::vector<std::pair<std::string, std::uint8_t>>{{"readback", 8}, {"hardware", 8}, {"hardware", 10}}) {
       for (const std::uint32_t samples : {16u, 1024u}) {
-        SCOPED_TRACE(pkg.filename().string() + ", " + sink + ", " + std::to_string(samples));
+        SCOPED_TRACE(pkg.filename().string() + ", " + sink + ", " + std::to_string(bits) + " bits, " + std::to_string(samples));
         flatbuffers::FlatBufferBuilder b;
-        b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), settings(b, samples), sink.c_str()));
+        b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), settings(b, samples), sink.c_str(), "", false, 0, 0, bits));
         const W::ChunkPlanReply* plan = nullptr;
         try {
           plan = daemon.call<W::ChunkPlanReply>("chunk_plan", b);
@@ -787,7 +787,7 @@ TEST(JobsGpu, AVideoWithAllTheLight) {
         fs::create_directories(made);
         flatbuffers::FlatBufferBuilder e;
         const std::vector specs{W::CreateChunkSpecDirect(e, 0, frames, key.c_str())};
-        e.Finish(W::CreateChunkEncodeRequestDirect(e, schema_id(), pkg.c_str(), hash.c_str(), settings(e, samples), sink.c_str(), epoch.c_str(), &specs, made.c_str()));
+        e.Finish(W::CreateChunkEncodeRequestDirect(e, schema_id(), pkg.c_str(), hash.c_str(), settings(e, samples), sink.c_str(), epoch.c_str(), &specs, made.c_str(), "", true, false, "", 0, bits));
         const auto* r = daemon.call<W::ChunkEncodeReply>("chunk_encode", e);
         ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
         EXPECT_EQ(r->frames(), std::uint64_t(frames));
@@ -798,6 +798,17 @@ TEST(JobsGpu, AVideoWithAllTheLight) {
         EXPECT_GT(bytes, 100u);
       }
     }
+
+  // Cut by the second, as each frame of it is dear; the ordinary one is a single chunk.
+  const fs::path longer = daemon.dir / "longer.pldn";
+  const std::string longer_hash = write_package(longer, lit_by_a_panel(false, true, true, false, 240));
+  for (const std::uint32_t samples : {0u, 16u}) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), longer.c_str(), longer_hash.c_str(), settings(b, samples), "readback"));
+    const auto* plan = daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+    ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+    EXPECT_EQ(plan->chunks()->size(), samples ? 240 * plan->rate_den() / plan->rate_num() : 1u) << plan->rate_num() << "/" << plan->rate_den();
+  }
 }
 
 // A polished block beside a red one, under a sky that what stands in its way shuts out: the metal mirrors the red.
