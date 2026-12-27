@@ -1377,11 +1377,13 @@ struct Posed {
   U target;
 };
 static_assert(sizeof(Posed) == 32);
+// Whether one view stands in the middle: where nothing is in it, too, but lines or the air.
+bool posed(const ShutterData& s) { return s.view->view3d.steps3d == 3; }
 Address rows_in(const ShutterData& s) { return (sizeof(Posed) + 4 * s.poses.draws.size() + 15) / 16 * 16; }
 constexpr U kAtRest = 1u << 24, kBends = 255u << 24;  // poses.slang's
 constexpr U kMostPoses = 254;
 Address ends_in(const ShutterData& s, U view) {
-  if (!s.poses.draws.empty()) return rows_in(s) + s.poses.rows.size() * sizeof(PoseRows);
+  if (posed(s)) return rows_in(s) + s.poses.rows.size() * sizeof(PoseRows);
   return s.motions[view].size() * sizeof(DrawMotion);
 }
 Address motion_bytes(const ShutterData& s, U view) {
@@ -1394,7 +1396,7 @@ void put_motions(const ShutterData& s, U view, std::array<U, 2> extent, std::spa
     widen(m.clip, s.view->width, s.view->height, extent, s.margin);
     m.extent = extent[0] | extent[1] << 16;
   }
-  if (!s.poses.draws.empty()) {
+  if (posed(s)) {
     const Posed head{U(rows_in(s)), U(ends_in(s, view)), tolerance(s.view->height), U(s.poses.draws.size()), s.view->width + 2 * s.margin, s.view->height + 2 * s.margin, range_of(s.view->source->view->steps.at(1 % s.view->source->view->steps.size())), extent[1] << 16 | extent[0]};
     std::memcpy(to.data(), &head, sizeof head);
     std::vector<U> sets(s.poses.draws.size());

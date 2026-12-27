@@ -33,6 +33,7 @@ struct FramesAsk {
   std::string group{};  // choose.h's; or "exact.<rays>" (exact.h)
   std::uint32_t workers = 0, window = 0;        // 0: the engine's
   bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
+  bool one_view = false;  // and from one in the middle of the shutter
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver{};
   std::optional<float> edges{};  // one of view.h's kEdgeContrasts; else the engine's
   float angle = 180;  // of a film's shutter
@@ -60,7 +61,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
   parts.mirrors = !std::getenv("QUICK");  // as --light quick
-  parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
+  parts.lit = true, parts.two_views = ask.film, parts.middle = ask.one_view, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
   if (ask.pictures) parts.overlay = "coverage2d";
   const char* const named = std::getenv("PLD_PRESET");
   if (many)

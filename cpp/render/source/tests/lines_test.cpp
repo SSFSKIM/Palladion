@@ -624,7 +624,7 @@ struct Solids {
   struct Tile {
     float least, most, farthest;
     U veiled;
-    float lean;
+    float lean, jump;
   };
   struct Asked {
     U word;
@@ -738,7 +738,7 @@ class LinesOnTheGpu : public ::testing::Test {
       const auto desc = workers->describe(0, blur_of(*preset, *registry, false, reads_layers(*preset) ? Kept::All : Kept::None, true), d);
       ASSERT_TRUE(desc) << eval::test::messages(d);
       from_one = desc->scene3 && desc->scene3->middle;
-      if (!from_one) std::printf("  not from one view: %s\n", desc->not_one.empty() ? "nothing in it moves" : desc->not_one.c_str());
+      if (!from_one && !s.strands.empty()) std::printf("  not from one view: %s\n", desc->not_one.empty() ? "nothing in it moves" : desc->not_one.c_str());
     }
     const std::uint64_t errors = device->errorCount();
     loop::Engine engine(*device, {});
