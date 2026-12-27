@@ -1,5 +1,5 @@
 // way_of.slang on a GPU: of every fragment of a surface that changes its shape, drawn four samples a pixel by shape.slang's own
-// vertices, what wayOf says of its triangle and pixel against what the raster gave the fragment.
+// vertices, what wayOf says of its triangle against what the raster gave the fragment, at the place of the pixel that it gave it for.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -47,7 +47,7 @@ struct List {
   U room, pad = 0;
 };
 struct Fragment {
-  V4 pos, from, to;
+  V4 here, from, to;
   U pixel[2], triangle, covered;
 };
 static_assert(sizeof(Fragment) == 64);
@@ -130,6 +130,7 @@ Sheet sheet(const Case& c) {
       s.indices.insert(s.indices.end(), {a, b, d, d, b, e});
     }
   for (int i = 0; i < 16; ++i) s.ends.clip[i] = float(clip[0].m[i]);
+  s.ends.extent = c.width | c.height << 16;
   for (int e = 0; e < 2; ++e)
     for (int col = 0; col < 4; ++col) {
       const double* v = clip[1 + e].m.data() + 4 * col;
@@ -144,7 +145,7 @@ struct Drawn {
   std::vector<Way> ways;
 };
 constexpr double kGrid = 1. / 256;  // px: what the raster puts corners on
-constexpr U kRoom = 600'000;
+constexpr U kRoom = 1'000'000;
 void draw(gpu::Device& d, const Case& c, const Sheet& s, Drawn& out) {
   gpu::RenderPipelineDesc shapes;
   shapes.module = check::way_of_check(), shapes.vertex = "vsCheck", shapes.fragment = "fsCheck", shapes.label = "way_of.shape";
@@ -273,8 +274,8 @@ Apart apart(const D4& a, const D4& b, double x, double y, double width) {
 }
 
 // The raster puts a triangle's corners on a grid of 1/256 px and interpolates from there, so what it gives a pixel is what the
-// surface has at a place near the centre: as far away as a step of the grid, times the corners' shares of the centre, which
-// grow where it lies outside the triangle. That is all it may differ by from wayOf, which knows no grid, but for the rounding
+// surface has at a place near the one it says, which the triangle covers: as far away as a step of the grid, times the corners'
+// shares of that place. That is all it may differ by from wayOf, which knows no grid, but for the rounding
 // of floats. A triangle seen from its edge makes many pixels of that step, and others nearly none, so one number for all
 // triangles would be too loose for most of them. From the same in double wayOf may differ by a quarter of it.
 TEST(WayOf, IsWhatTheRasterGives) {
@@ -306,19 +307,19 @@ TEST(WayOf, IsWhatTheRasterGives) {
     for (std::size_t i = 0; i < got.fragments.size(); ++i) {
       const Fragment& f = got.fragments[i];
       const Way& w = got.ways[i];
-      const double x = f.pixel[0] + .5, y = f.pixel[1] + .5;
+      const double x = double(f.here[0]) / f.here[2], y = double(f.here[1]) / f.here[2];
       const Exact truth(c, s, f.triangle);
       const auto shares = truth.shares(x, y);
-      outside += std::ranges::any_of(shares, [](double by) { return by < 0; }), behind += truth.behind, gone += truth.gone;
+      outside += std::ranges::any_of(truth.shares(f.pixel[0] + .5, f.pixel[1] + .5), [](double by) { return by < 0; }), behind += truth.behind, gone += truth.gone;
       const D4 now = placed(wide(w.now), c);
       here = std::max({here, std::fabs(now[0] / now[2] - x), std::fabs(now[1] / now[2] - y)});
-      // How far from the centre the raster's place may lie: a corner's grid step, by the corners' shares of the place on the screen.
+      // How far from there the raster's place may lie: a corner's grid step, by the corners' shares of the place on the screen.
       double all = 0, reach = 0;
       for (int k = 0; k < 3; ++k) all += shares[k] * truth.ends[2][k][2], reach += std::fabs(shares[k] * truth.ends[2][k][2]);
       reach = truth.behind ? kGrid : reach / all * kGrid;
       for (int end : {0, 1, 2}) {
         const D4 sure = truth.at(end, x, y), mine = end == 2 ? now : wide(end ? w.to : w.from);
-        const D4 its = end == 2 ? D4{x * sure[2], y * sure[2], sure[2], f.pos[2] * sure[2]} : wide(end ? f.to : f.from);  // the raster has divided it
+        const D4 its = wide(end == 2 ? f.here : end ? f.to : f.from);
         past += sure[2] <= 1e-3;
         if (!(reach > 0 && reach < .125)) {
           ++edge;

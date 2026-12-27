@@ -256,7 +256,7 @@ struct World {
     settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
     preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
     ASSERT_TRUE(preset) << why;
-    pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+    pipelines = Pipelines::begin(*registry, d, nullptr, &why, 0);
     ASSERT_TRUE(pipelines) << why;
   }
 
@@ -275,6 +275,7 @@ struct World {
             bool output = false) const {
     Casters::Choice choice;
     choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+    choice.between = desc->scene3->middle;
     const auto casters = Casters::of(desc, steps, moments, choice);
     ASSERT_TRUE(casters);
     m.casters = casters;

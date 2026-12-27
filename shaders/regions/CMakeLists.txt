@@ -67,7 +67,7 @@ file(CONFIGURE OUTPUT "${_gen}/shutter_given_posed.slang" CONTENT
 file(CONFIGURE OUTPUT "${_gen}/shutter_given_posed_one.slang" CONTENT
   "#define GIVEN\n#define POSED\n#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 # The kernels for cards where none leans.
-foreach(_name shutter shutter_one shutter_shown)
+foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one)
   file(CONFIGURE OUTPUT "${_gen}/${_name}_upright.slang" CONTENT "#define UPRIGHT\n#include \"${_name}.slang\"\n")
 endforeach()
 # Their picture's kernels again, for the tiles that no overlay has anything in.
@@ -83,10 +83,16 @@ foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one 
 endforeach()
 file(CONFIGURE OUTPUT "${_gen}/shutter_motion.slang" CONTENT
   "#define MOTION\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+# What lines in space ask of the views, by what light those have.
+foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one)
+  file(CONFIGURE OUTPUT "${_gen}/${_name}_lines.slang" CONTENT "#define THREADS\n#include \"${_name}.slang\"\n")
+  list(APPEND _threads "${_gen}/${_name}_lines.slang")
+endforeach()
 pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
   SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang" "${_gen}/shutter_shown.slang" "${_gen}/shutter_given.slang" "${_gen}/shutter_given_one.slang"
           "${_gen}/shutter_motion.slang" "${_gen}/shutter_bare.slang" "${_gen}/shutter_one_bare.slang" "${_gen}/shutter_shown_bare.slang" "${_gen}/shutter_given_bare.slang"
-          "${_gen}/shutter_given_one_bare.slang" "${_gen}/shutter_upright.slang" "${_gen}/shutter_one_upright.slang" "${_gen}/shutter_shown_upright.slang" ${_codes} shutter_tiles.slang
+          "${_gen}/shutter_given_one_bare.slang" "${_gen}/shutter_upright.slang" "${_gen}/shutter_one_upright.slang" "${_gen}/shutter_shown_upright.slang"
+          "${_gen}/shutter_given_upright.slang" "${_gen}/shutter_given_one_upright.slang" ${_codes} ${_threads} shutter_tiles.slang
           "${_gen}/shutter_posed.slang" "${_gen}/shutter_posed_one.slang" "${_gen}/shutter_posed_bare.slang" "${_gen}/shutter_posed_one_bare.slang" "${_gen}/shutter_posed_shown.slang" "${_gen}/shutter_posed_shown_bare.slang" "${_gen}/shutter_tiles_posed.slang"
           "${_gen}/shutter_given_posed.slang" "${_gen}/shutter_given_posed_one.slang" "${_gen}/shutter_given_posed_bare.slang" "${_gen}/shutter_given_posed_one_bare.slang"
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d" "${CMAKE_SOURCE_DIR}/shaders/common")

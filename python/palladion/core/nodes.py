@@ -166,6 +166,8 @@ class LightColor(Prop):
         from palladion.expr import where
         from palladion.theme.colors import Color, LiveColor, color, srgb_to_linear
 
+        if (light := getattr(value, "light", None)) is not None:  # `P.color_of`: as it is, past white and what a screen has
+            return light
         if isinstance(value, LiveColor):
             return tuple(where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4) if isinstance(c, Expr) else
                          srgb_to_linear((c,))[0] for c in value)
@@ -248,7 +250,8 @@ class ReadTarget:
     channel ("property", "world", "anchor_box", "points_box", "seen"), the property id for
     the property channel, a component, whether it is captured at the start of
     the clip whose expression holds it, and the node whose coordinates a world or box
-    read answers in (Read.frame: `node` or an ancestor, by identity; None, the world)."""
+    read answers in (Read.frame: `node` or an ancestor, by identity; None, the world). `drawing`: a box over the outline
+    that this value of the node's Choice shows, whatever it holds, and of the node alone (Read.drawing)."""
 
     node: object
     channel: str
@@ -256,10 +259,11 @@ class ReadTarget:
     component: int
     captured: bool
     frame: object = None
+    drawing: int | None = None
 
     def _key(self) -> tuple:
         return (id(self.node), self.channel, self.property, self.component, self.captured,
-                None if self.frame is None else id(self.frame))
+                None if self.frame is None else id(self.frame), self.drawing)
 
     def __eq__(self, other) -> bool:
         return (isinstance(other, ReadTarget) and other.node is self.node and other.frame is self.frame
@@ -484,9 +488,14 @@ class OwnTime:
         vars(node)[self.name] = e
 
 
+_SHARED = frozenset((float, int, str, bool, type(None), Expr))
+
+
 def _copied_value(v):
-    """`v` with its containers and arrays new, nested ones included; anything else
+    """`v` with its containers and arrays new, nested ones included, and its captured outlines; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
+    if type(v) in _SHARED:
+        return v
     if isinstance(v, np.ndarray):
         return v.copy() if v.flags.writeable else v  # one nobody writes (a picture's pixels) is shared
     if isinstance(v, list):
@@ -496,8 +505,8 @@ def _copied_value(v):
     if isinstance(v, set):
         return set(v)
     if isinstance(v, tuple) and type(v) is tuple:
-        return tuple(_copied_value(x) for x in v)
-    return v
+        return tuple([_copied_value(x) for x in v])
+    return replace(v) if isinstance(v, Captured) else v
 
 
 class Node:
@@ -587,7 +596,7 @@ class Node:
         `key=None`), no parent and by default no clips. Its site is where `copy()` was called.
         For a capture in the same scene, `keep_clip` selects clips to copy throughout
         the subtree. They keep their intervals and reads but have new clip records.
-        Nodes it only names (a Morph's source and target) are shared, not copied, and a
+        Nodes it only names (a change of shape's ends) are shared, not copied, and a
         base that reads another node still reads that node; but a node drawn beside one that
         is copied with it (`beside`) is drawn beside that copy.
 
@@ -867,8 +876,10 @@ class Node:
         bake's call (`_STEPPING`), refused by name: the frame's value is `current`'s."""
         if _ANY and (call := _STEPPING.get()) is not None:
             call.reached(self, prop, "reads the base of")
-        p = self._prop(prop)
-        v = self._props.get(p.pid, UNSET[p.pid])
+        p = _PROPS.get((type(self), prop)) or self._prop(prop)
+        v = self._props.get(p.pid)
+        if v is None:
+            v = UNSET[p.pid]
         if isinstance(v, FromCurrent):
             return v
         return v[0] if p.components == 1 else Components(v)
@@ -908,8 +919,11 @@ class Node:
         does not state it: the same object until the next write, which replaces it, so a
         later write of equal numbers is told apart from it by identity. `base` gives the
         value as a new object, and the unset value where this gives None."""
-        p = self._prop(prop)
-        return self._props.get(p.pid)
+        return self._props.get((_PROPS.get((type(self), prop)) or self._prop(prop)).pid)
+
+    def stored_place(self) -> list:
+        """`stored` of each property that says where the node stands and how it is turned and sized."""
+        return [self._props.get(pid) for pid in _PLACED]
 
     def stated_properties(self) -> dict[str, object]:
         """The properties the node states (authored on it), by name, each as `stored` gives it: a new
@@ -946,6 +960,10 @@ class Node:
     def drop_clip(self, clip: Clip) -> None:
         """Takes off `clip`, one of the node's own."""
         self._clips = [c for c in self._clips if c is not clip]
+
+    def put_clip_for(self, clip: Clip) -> None:
+        """Puts the clip that was written last where `clip`, one of the node's own, was, and takes that off."""
+        self._clips = [self._clips[-1] if c is clip else c for c in self._clips[:-1]]
 
     @classmethod
     def property_names(cls) -> Mapping[int, str]:
@@ -987,13 +1005,15 @@ class Node:
             raise ValueError("a world transform has 16 elements")
         return read(ReadTarget(self, "world", P.Translation, int(element), bool(captured), frame))
 
-    def read_box(self, which: str, component: int, *, captured: bool = False, frame: Node | None = None) -> Expr:
+    def read_box(self, which: str, component: int, *, captured: bool = False, frame: Node | None = None,
+                 drawing: int | None = None) -> Expr:
         """Component (0-2 min x, y, z; 3-5 max) of the box over the anchors
         (`which="anchor"`) or every control point (`"points"`) of the node and its
-        descendants, in world coordinates, or in `frame`'s (this node or an ancestor)."""
+        descendants, in world coordinates, or in `frame`'s (this node or an ancestor). `drawing`: of the outline that
+        value of its `choice` shows, and of the node alone."""
         if which not in ("anchor", "points") or not 0 <= component < 6:
             raise ValueError('read_box("anchor" | "points", component 0-5)')
-        return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame))
+        return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame, drawing))
 
     def read_seen(self, component: int, *, captured: bool = False, through: Node | None = None) -> Expr:
         """Where the camera sees the node: components 0-5 its map from the layout to the frame, 6 how far ahead of the eye
@@ -1107,6 +1127,16 @@ class Node:
 
 class Group(Node):
     KIND = fb.NodeKind.Group
+    # Of a place beside the scene, which only views show (package.fbs Space): `Space`. None for any other group.
+    space = None
+
+
+class Space:
+    """What makes a group a place beside the scene. `background`: what lies behind it, sRGB, or None for the scene's.
+    `camera`: the node that it is first seen by, where there is one: the default lamps stand by it."""
+
+    def __init__(self, background=None, camera=None):
+        self.background, self.camera = background, camera
 
 
 class _Shape(Node):
@@ -1497,6 +1527,8 @@ class _Path2D(_Shape):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     dash_offset = Prop(P.DashOffset, 1)
+    choice = Prop(P.Choice, 1)  # of a node with several drawings (`PathSwitch`, `draw`): which it shows, from 1
+    drawings: tuple = ()  # outlines captured in the build, after its own (`draw`)
     NAMES = ("fill_paint", "stroke_paint", "rest", "edge")
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None
@@ -1553,6 +1585,8 @@ POINTS_TAKEN = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo
 def _path_verbs(verbs) -> np.ndarray:
     """Verbs as bytes. Each entry as given, compared in its own type before the narrowing (256 is not MoveTo, 1.99 not
     LineTo): real integral values only, no bool; and the first of them a MoveTo."""
+    if type(verbs) is list and not verbs:
+        return np.zeros(0, np.uint8)
     items = verbs if isinstance(verbs, np.ndarray) or np.ndim(verbs) == 0 else list(verbs)
     raw = np.asarray(items)
     if raw.dtype.kind not in "iuf" or (
@@ -1695,8 +1729,6 @@ class PathSwitch(_Path2D):
     alternate is a Path, ExprPath, LinearPath, ParametricCurve or SampledCurve that stands in no tree: only its outline
     counts. A choice holds for whole frames: set it at instants, or step it (`Node.step`)."""
 
-    choice = Prop(P.Choice, 1)
-
     def __init__(self, alternates: Sequence[_Path2D], *children: Node, **kw):
         super().__init__(*children, **kw)
         self.alternates = tuple(alternates)
@@ -1727,21 +1759,120 @@ class PathSwitch(_Path2D):
                      if isinstance(v, tuple) for x in v)
 
 
-class Morph(_Path2D):
-    """A morph (C3 AD8) from `source`'s geometry and style at the start of `during`
-    to `target`'s at its end, aligned at build by `rule` ("manim" or "topology");
-    `morph_progress` interpolates them, along an arc of `path_arc` radians."""
+@dataclass(frozen=True, eq=False)
+class OutlineEnd:
+    """An outline a change of shape goes from or to (package.fbs OutlineEnd): what `node` draws, by the drawing `choice`
+    picks whatever its Choice holds then (None: the one it holds), at the start of the capture's interval, or with
+    `at_end` where it ends. `point`: the middle of its anchor box; the scene's origin where `node` is None. `move`, two
+    expressions read at the start: it is taken that much less, in the scene, since the drawing node's own place goes there."""
 
-    morph_progress = Prop(P.MorphProgress, 1)
+    node: Node | None
+    choice: int | None = None
+    at_end: bool = False
+    point: bool = False
+    move: tuple = ()
 
-    def __init__(self, source: Node, target: Node, *children: Node, during, path_arc: float = 0.0,
-                 rule: str = "manim", **kw):
-        super().__init__(*children, **kw)
-        if not isinstance(source, Node) or not isinstance(target, Node):
-            raise TypeError("a morph's source and target are nodes")
-        self.source, self.target, self.during = source, target, during
-        self.path_arc = float(path_arc)
-        self.rule = {"manim": fb.MorphRule.Manim, "topology": fb.MorphRule.Topology}[rule]
+
+@dataclass(eq=False)
+class Captured:
+    """An outline the build captures and pairs from two others, which a node draws by its Choice (package.fbs
+    OutlineCapture; `Node.draw`): c0 of the one and c1 of the other, two complex numbers given as four
+    expressions `(re c0, im c0, re c1, im c1)`, in the coordinates of the node that draws it. `turned` where the imaginary
+    parts are not 0 (an arc). `look`, how the outline is drawn, (fill_rule, join, cap, miter_limit); None: as the node's own.
+    `place`: a node that stands where the one that draws it stood when the outline was taken; None: that one itself."""
+
+    source: OutlineEnd
+    target: OutlineEnd
+    during: object
+    mix: tuple
+    turned: bool = False
+    rule: int = fb.MorphRule.Manim
+    look: tuple | None = None
+    site: tuple | None = None
+    place: Node | None = None
+
+
+def own_drawing(node: Node) -> int | None:
+    """The value of `choice` that shows what the node draws before it is given any other: 1 for a path, 0 for a glyph (its
+    own item); None for one that has several of its own (a `PathSwitch`, a glyph with alternates)."""
+    if isinstance(node, Glyph):
+        return None if node.alternates else 1 if _as_path(node) else 0
+    return None if isinstance(node, PathSwitch) else 1
+
+
+def _as_path(glyph: Glyph) -> bool:
+    """Whether the glyph is written as a path: its equation is a locked page of TeX's, whose ink Python has."""
+    return "_tex_page" in vars(glyph.parent or glyph)
+
+
+DRAWS: tuple = ()  # the kinds of node that draw captured outlines beside their own (`draw`)
+
+
+def draw(node: Node, captured: Captured) -> int:
+    """Gives `node` one more drawing, and the value of its `choice` that shows it. A node of one drawing shows that by
+    `own_drawing` from then on."""
+    if not isinstance(node, DRAWS):
+        raise TypeError(f"a {type(node).__name__} draws no other outline than its own")
+    if own_drawing(node) == 1 and not node.drawings and node.stored("choice") is None:
+        node.choice = 1.0
+    node.drawings = (*node.drawings, captured)
+    return _drawings_of_its_own(node) + len(node.drawings)
+
+
+def choice_of(node: Node, k: int) -> int:
+    """The value of `choice` that shows the `k`th of `node.drawings`."""
+    return _drawings_of_its_own(node) + k + 1
+
+
+def _drawings_of_its_own(node: Node) -> int:
+    return len(node.alternates) if isinstance(node, (Glyph, PathSwitch)) and not own_drawing(node) else 1
+
+
+def undraw(node: Node) -> None:
+    """Takes the last of the outlines that were given to `node` (`draw`)."""
+    node.drawings = node.drawings[:-1]
+    if not node.drawings and own_drawing(node) == 1:
+        node._props.pop(P.Choice, None)
+
+
+def redrawn(node: Node) -> bool:
+    """Whether the node ends the film with another outline than the one it was made with."""
+    if not getattr(node, "drawings", ()):
+        return False
+    steps = [c.end for c in node._clips if c.prop.pid == P.Choice]
+    return bool(steps) and steps[-1] not in (own_drawing(node), (own_drawing(node),))
+
+
+def outline_exprs(node: Node, drawing: int | None = None) -> tuple:
+    """The expressions the node's outline is computed from, whichever of its drawings they are for; `drawing`: those of the
+    outline that this value of its `choice` shows."""
+    out = [x for v in (getattr(node, "points", None), getattr(node, "components", None)) if isinstance(v, tuple) for x in v]
+    captured = getattr(node, "drawings", ())
+    if drawing is not None:
+        captured = captured[max(k := drawing - _drawings_of_its_own(node) - 1, 0):max(k + 1, 0)]
+    for d in captured:
+        out += (*d.mix, *d.source.move, *d.target.move)
+    return tuple(x for x in out if isinstance(x, Expr))
+
+
+def replace_outline_exprs(node: Node, new: Callable) -> None:
+    """Puts `new(values)` in the place of each tuple of values the node's outline is computed from. Every expression and
+    number stays where it was in its tuple."""
+    if isinstance(node, (LinearPath, RestMesh)):
+        node.terms = tuple((m, new(values)) for m, values in node.terms)
+    elif isinstance(node, MappedPath):
+        node.map = new(node.map)
+        node.keep = None if node.keep is None else new((node.keep,))[0]
+    elif isinstance(node, PathSwitch):
+        for a in node.alternates:
+            replace_outline_exprs(a, new)
+    else:
+        for name in ("points", "components"):
+            if isinstance(v := getattr(node, name, None), tuple):
+                setattr(node, name, new(v))
+    if getattr(node, "drawings", ()):
+        for d in node.drawings:
+            d.mix, d.source, d.target = new(d.mix), *(replace(e, move=new(e.move)) for e in (d.source, d.target))
 
 
 class StepTrail(_Path2D):
@@ -1903,6 +2034,7 @@ class Glyph(_Shape):
     choice = Prop(P.Choice, 1)
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
+    drawings: tuple = ()  # outlines captured in the build, chosen past the items (`draw`)
 
     def __init__(self, source_range: tuple[int, int] | None, ordinal: int = 0, *children: Node,
                  alternates=(), trim_mode: str = "proportion", **kw):
@@ -1947,7 +2079,7 @@ class Glyph(_Shape):
                 "expression that gives an integer from the clip's start)")
 
     def tween(self, prop: str, **kw) -> Clip:
-        if prop == "choice":
+        if prop == "choice" and not (isinstance(to := kw.get("to"), float) and kw.get("start") == to):
             raise ValueError(self._STEPPED.format("tween"))
         return super().tween(prop, **kw)
 
@@ -1955,6 +2087,9 @@ class Glyph(_Shape):
         if prop == "choice":
             raise ValueError(self._STEPPED.format("spring"))
         return super().spring(prop, **kw)
+
+
+DRAWS = (Path, ExprPath, LinearPath, MappedPath, PathSwitch, ParametricCurve, SampledCurve, Glyph)
 
 
 class Tracker(Node):
@@ -2357,7 +2492,8 @@ class Surface(Node):
     something has `closed_box`, the box round the whole in its own space: the lowest corner's numbers, then the highest's.
 
     `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
-    `lights_others`: how much its emission lights other things, over what is seen of it. 0 (or False): it is only seen.
+    `lights_others`: how much its emission lights other things, over what is seen of it. 0 (or False): it is only seen. So it is
+    too in a scene whose lights all throw no shadows (GLOW_LIGHTS_NOTHING): where one of them throws some, or none is stated, it lights others.
 
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
     child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's
@@ -2368,6 +2504,9 @@ class Surface(Node):
     multiply `base_color`, and the opacity the surface's own, unless that is 1. `values`: a number for each position, which
     a `color_by` of "vertex" colours it by.
 
+    `color_scale`: the `ColorScale` (core/scales.py) that gives the colours of the numbers of `color_by`, in place of its own.
+    With `holes` some of a mesh's `values` may be none (nan), for a scale that has a colour for that.
+
     `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
     over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are.
 
@@ -2375,9 +2514,10 @@ class Surface(Node):
     all of its look; `base_color` is then the one colour that the light sent back onto its neighbours has."""
 
     KIND = fb.NodeKind.Surface
-    NAMES = ("maps", "shader")
+    NAMES = ("maps", "shader", "color_scale", "inside")
     maps: tuple[SurfaceMap, ...] = ()
     shader: Node | None = None
+    color_scale: Node | None = None
     cut = 0.0
     closed_box: tuple = ()
     sides_stated = False  # the author said how many sides it has: no look of it changes that
@@ -2399,6 +2539,12 @@ class Surface(Node):
     # is asked then (`meshes.BoundsBody`).
     closed: bool | Callable = False
     skin = None  # what it bounds a body together with (`bodies.Skin`)
+    inside: Node | None = None  # what the body is made of below it (`core/shaders.py` Inside)
+    # How its points lie in the body as it was made, in metres (`bodies.at_rest`): a solid's `made`, its place, turn and size by its
+    # constructor, of which one that is part of another (`inner`) counts all and any other the size alone; or `rest`, a matrix.
+    made: tuple | None = None
+    inner = False
+    rest = None
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
@@ -2415,7 +2561,7 @@ class Surface(Node):
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
                  mesh: tuple | None = None, double_sided: bool = False, shuts: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, lights_others: float = 1, resolution=None, uvs=None, uvs2=None,
-                 tangents=None, values=None, colors=None, **kw):
+                 tangents=None, values=None, colors=None, holes: bool = False, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -2456,7 +2602,7 @@ class Surface(Node):
             points = meshes.numbers(positions, "positions", 3, "x, y, z for each position")
             corners = meshes.triangles(indices, len(points))
             n = np.zeros(0)  # none: flat
-            skin = [None if a is None else meshes.per_vertex(a, what, each, len(points))
+            skin = [None if a is None else meshes.per_vertex(a, what, each, len(points), holes and what == "values")
                     for a, what, each in ((uvs, "uvs", 2), (uvs2, "uvs2", 2), (tangents, "tangents", 4),
                                           (None if values is None else np.reshape(values, (-1, 1)), "values", 1),
                                           (colors, "colors", 4 if np.shape(colors)[-1:] == (4,) else 3))]
@@ -2480,8 +2626,13 @@ class Surface(Node):
 
         return bodies.of(self) is not None
 
+    def made_inside(self, of) -> None:
+        """Says what its body is made of inside, an `Inside`, in the place of a colour stated for its cut faces."""
+        self.inside = of
+        self._props.pop(P.CutColor, None)
+
     def says_body(self) -> bool:
-        """Whether the package says so: of what a Cutter acts on, and of what has a colour for its cut faces. The bytes of
+        """Whether the package says so: of what a Cutter acts on, and of what says what it is made of inside. The bytes of
         a scene without either stay what they are, and nothing is asked of its meshes."""
         if self.body:
             return True
@@ -2490,7 +2641,7 @@ class Surface(Node):
         n = self
         while n is not None and not n.cut_by:
             n = n.parent
-        return (n is not None or P.CutColor in self._props) and self.alone()
+        return (n is not None or P.CutColor in self._props or self.inside is not None) and self.alone()
 
     @property
     def resolution(self) -> tuple[int, int]:
@@ -2635,7 +2786,7 @@ class CutterPlace(Group):
 
 _SURFACE_ALONE = frozenset(("maps", "cut", "whole", "uvs", "uvs2", "tangents", "values", "colors", "body", "closed", "skin", "double_sided",
                             "shuts", "closed_box", "sides_stated",
-                            "color_by", "lines", "casts_shadows", "components", "samples", "u_range", "v_range"))
+                            "color_by", "color_scale", "lines", "casts_shadows", "components", "samples", "u_range", "v_range"))
 
 
 # What an author calls each kind of light.
@@ -2920,7 +3071,7 @@ class Density(Node):
     NAMES = ("table",)
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
     strength, age = Prop(P.Strength, 1), Prop(P.Age, 1)
-    maps, color_by, shader = (), None, None  # what else a surface's colour may come from
+    maps, color_by, color_scale, shader = (), None, None, None  # what else a surface's colour may come from
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,
                  height: float | None = None, color=None, shader=None, box=None, detail: float = 1, cloud: CloudLook | None = None, table: Node | None = None, **kw):
@@ -2961,6 +3112,8 @@ class Density(Node):
 
 
 def _array(values, dtype, what: str) -> np.ndarray:
+    if type(values) is list and not values:  # a path as it is made
+        return np.zeros(0, dtype)
     a = meshes.as_array(values, 2)
     if a.dtype.kind not in "iufcmb":  # numbers (of time, too) and bools
         raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
@@ -2984,7 +3137,7 @@ def _markers(markers) -> tuple[int, ...]:
     return out
 
 
-__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "MappedPath", "PathSwitch", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
+__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "MappedPath", "PathSwitch", "OutlineEnd", "Captured", "DRAWS", "draw", "choice_of", "redrawn", "outline_exprs", "replace_outline_exprs", "Dash", "ParametricCurve", "SampledCurve", "Text",
            "Equation", "TextStyle", "Glyph", "Tracker", "Name", "NamePlace", "Names", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
            "SurfaceKeywordWarning", "Camera",
            "Light", "SurfaceLines", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]

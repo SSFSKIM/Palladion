@@ -82,21 +82,32 @@ struct View {
   float scene[3];
   U pad2 = 0;
   U heads = 0, copies = 0, through = 0, none = 0;
-  U lists = 0, room = 0, listed = 0, pad3 = 0;
+  U lists = 0, room = 0, listed = 0, deeps = 0;
 };
 static_assert(sizeof(View) == 112);
 struct Look {
   float own[3][4]{};  // its last column the surface's own colour
-  U values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each
-  U cut = 0;                               // kCut, kInsideGiven
+  U values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each; of a
+                                        // Matter's face its metal and its roughness, sixteen each
+  U cut = 0;                            // kCut, kInsideGiven, kInsideLit
 };
 static_assert(sizeof(Look) == 64);
 struct Run {
   U first, count;
 };
-struct Inside {  // rows: from a place in the view's space to the one in the space of the body that a cut face belongs to
-  float own[3][4];
+struct Inside {  // of a cut face; found_point.slang's
+  float own[3][4];     // rows: from a place in the view's space to the one in the space of the body that it belongs to
+  float light[4] = {};  // what the body is said to send inside
 };
+// skin_depth.slang's SkinOf, of a draw's look.
+struct Deep {
+  float rest[3][4]{};  // from the body's own space to the one that its skin is in, in metres
+  float size[3]{};     // what both are multiplied by, along the axes there
+  U pad = 0;
+  Bytes skin = 0;      // where it lies; 0: the look asks nothing, or is a skin itself
+  Bytes pad2 = 0;
+};
+static_assert(sizeof(Deep) == 80);
 struct Code {
   U reads, shift, runs, slabs;
 };
@@ -106,6 +117,7 @@ struct Slab {
 // The points' pool gives blocks of 32 words; and of 64 where painted surfaces' have up to 51, so that the most that one group asks
 // for, 256 points, stays within what a guarded pool may be asked for (gpu.h, kBumpInFlight).
 constexpr U kRunPoints = 64, kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8, kPainted = 1u << 31, kLampsFrom = 8;
+using eval::kReadsDepth;
 constexpr U block_words(bool lit) { return lit ? 64 : 32; }
 constexpr Bytes most_blocks(U words, bool lit) { return 4 * kRunPoints * words / block_words(lit); }  // of one request
 /// Code::reads of a shader.
@@ -185,9 +197,10 @@ const S::BakedShader& row_of(const FrameData& d, U code) { return *d.shaders().p
 
 // What a point takes, as cpp/render/package's cost has it; finding it and storing what comes of it is some hundreds of operations.
 constexpr Bytes kPointOperations = 500;
+constexpr Bytes kDepthOperations = 20'000;  // provisional: of one that asks how deep it lies, the way through a skin's tree
 Bytes point_ps(const FrameData& d, U code, gpu::DeviceClass cls) {
   const S::BakedShader& row = row_of(d, code);
-  const long double fs = (long double)(row.operations() + kPointOperations) * package::operation_price(cls).value() + (long double)row.texture_reads() * package::read_price().value();
+  const long double fs = (long double)(row.operations() + kPointOperations + (d.deep() && (row.reads() & kReadsDepth) ? kDepthOperations : 0)) * package::operation_price(cls).value() + (long double)row.texture_reads() * package::read_price().value();
   return Bytes(std::min<long double>(fs / 1000 + 1, 1e18L));
 }
 std::string too_dear(const FrameData& d, U code) {
@@ -198,6 +211,7 @@ std::string too_dear(const FrameData& d, U code) {
 // How a frame's work lies.
 struct Layout {
   Bytes view, tables, looks, values, runs, points;  // in Work
+  Bytes deeps = 0;         // likewise, a Deep for each look of a draw, where one asks
   Bytes fits = 0;          // likewise, words
   Bytes slabs = 0;         // where they begin among what is uploaded, and after them csFitted's; in Slabs, at 0
   U run_room = 0;                                          // of each code, in runs
@@ -250,7 +264,8 @@ Layout layout(const FrameData& d, U places, Bytes blocks, Bytes runs, Bytes rest
   l.heads_at = U(align(l.codes_at + 2 * looks, 4));  // after the looks' materials the lamps that they name; a head has an address in it
   l.insides_at = U(l.heads_at + looks * (sizeof(view3d::abi::ImageHead) / sizeof(U)));  // and of cut faces their Insides
   l.wears_at = U(l.insides_at + looks * sizeof(Inside) / sizeof(U));
-  l.looks = align(l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear) + d.fields().size() * sizeof(FrameData::Field), 16);
+  l.deeps = align(l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear) + d.fields().size() * sizeof(FrameData::Field), 16);
+  l.looks = l.deeps + (d.deep() ? looks * sizeof(Deep) : 0);
   l.values = l.looks + looks * sizeof(Look);
   l.runs = align(l.values + d.value_words() * sizeof(U), 16);
   l.places = places, l.stride = (d.own_words() + 3) & ~3u;  // a handle lies on 8 bytes
@@ -310,8 +325,8 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   if (!lit && d.painted()) s.error = "a painted surface, and the node of its shader is not told what light arrives";
   else if (lit) s.error = lit_step::refusal(c, d.view());
   if (!s.error.empty()) return s;
-  if (textures(node).size() != d.made().size()) {
-    s.error = "the graph has " + std::to_string(textures(node).size()) + " textures for the surfaces' shaders, and their frame " + std::to_string(d.made().size());
+  if (textures(node).size() != d.made_inputs()) {
+    s.error = "the graph has " + std::to_string(textures(node).size()) + " textures for the surfaces' shaders, and their frame " + std::to_string(d.made_inputs());
     return s;
   }
   const Sizes view = id_step::sizes(c);
@@ -595,7 +610,7 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   const auto& origin = f.source->scene3->origin;
   for (std::size_t a = 0; a < 3; ++a) v.scene[a] = float(origin[a]);
   v.heads = l.heads_at - U(kTables + 4 * l.codes.size()), v.copies = l.copy_first(), v.through = through(*c.nodes.front());
-  v.lists = U((l.lists - l.points) / sizeof(U)), v.room = l.list_room, v.listed = U((kHead - l.view) / sizeof(U) + l.codes.size() + kTold);
+  v.lists = U((l.lists - l.points) / sizeof(U)), v.room = l.list_room, v.listed = U((kHead - l.view) / sizeof(U) + l.codes.size() + kTold), v.deeps = d.deep() ? U((l.deeps - l.view) / sizeof(U)) : 0;
   put(l.view, v);
   const auto word = [&](U at, U value) { put(l.tables + at * sizeof(U), value); };
   word(0, U(l.codes.size())), word(1, l.codes_at), word(2, l.heads_at), word(3, l.run_room), word(4, l.copy_first()), word(5, l.list_room), word(6, U((l.lists - l.points) / sizeof(U)));
@@ -639,27 +654,45 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
         for (int a = 0; a < 3; ++a) at += double(out.own[r][a]) * (origin[std::size_t(a)] - pose.at[std::size_t(a)]);
         in.own[r][3] = float(at);
       }
+      if (body.cut_light) std::ranges::copy(*body.cut_light, in.light);
       put(l.tables + l.insides_at * sizeof(U) + i * sizeof in, in);
     }
     const bool given = draw.inside_of && body.cut_color;
-    for (std::size_t c = 0; c < 3; ++c) out.own[c][3] = given ? (*body.cut_color)[c] : body.material.base_color[c];
-    out.cut = draw.inside_of ? given ? 3 : 1 : 0;
+    // What a Matter leaves unsaid is as its face has it without one, also where images or a value colour the skin.
+    const bool matter = call.of->of->point == S::ShaderPoint::Matter;
+    for (std::size_t c = 0; c < 3; ++c) out.own[c][3] = given ? (*body.cut_color)[c] : (matter ? draw : body).material.base_color[c];
+    out.cut = draw.inside_of ? 1 | (given ? 2 : 0) | (body.cut_light ? 4 : 0) : 0;  // material_points.slang's
     out.values = U((l.values - l.looks) / sizeof(U)) + call.values, out.code = call.code, out.lamps = named;
+    if (matter) {
+      const auto part = [](float v) { return U(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535)); };
+      out.lamps = part(draw.material.metalness) | part(draw.material.roughness) << 16;
+    }
     put(l.looks + i * sizeof out, out);
+    if (const auto& skin = d.skins()[i]) {
+      Deep deep;
+      const scene::Draw3::InBody lies = body.in_body.value_or(scene::Draw3::InBody{});
+      for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t c = 0; c < 4; ++c) deep.rest[r][c] = float(lies.place[4 * r + c]);
+      std::ranges::copy(lies.size, deep.size);
+      deep.skin = f.residents()->address(*skin);
+      put(l.deeps + i * sizeof deep, deep);
+    }
   }
   if (!d.wears().empty()) std::memcpy(to + l.tables + l.wears_at * sizeof(U), d.wears().data(), d.wears().size() * sizeof(FrameData::Wear));
   if (!d.fields().empty()) std::memcpy(to + l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear), d.fields().data(), d.fields().size() * sizeof(FrameData::Field));
   for (const auto& call : d.calls()) {
     std::byte* at = to + l.values + call.values * sizeof(U);
-    std::memcpy(at, call.of->words.data(), call.of->words.size() * sizeof(U));
-    at += call.of->words.size() * sizeof(U);
+    const auto& words = call.of->words_at(k);
+    std::memcpy(at, words.data(), words.size() * sizeof(U));
+    at += words.size() * sizeof(U);
     std::size_t texture = 0, sampler = 0;
     if (const auto* fields = row_of(d, call.code).fields())
       for (const S::ShaderField* field : *fields) {
         if (field->type() <= S::ShaderFieldType::Bool) continue;
         if (eval::grid_axes(field->type())) {
           for (U k = 0; k < scene::kFieldTextures; ++k, at += sizeof(Bytes)) {
-            const Bytes handle = d.shaders().residents()->handle(std::uint32_t(call.of->images[texture++]));
+            const std::int64_t place = call.of->images[texture++];
+            const Bytes handle = place < 0 ? 0 : d.shaders().residents()->handle(std::uint32_t(place));
             std::memcpy(at, &handle, sizeof handle);
           }
           continue;
@@ -743,7 +776,7 @@ void record(RecordContext& c, const Impl& im) {
     if (view3d::glass_step::draw(c, *e, {draws, draws, draws}, push, kListUses, node.params[2].u)) e->end();
     return;
   }
-  if (const auto& held = d.shaders().residents(); at == Shade && held && held->size() && held->pin(c).size() != held->size()) return;  // whose handles lie in Work; refused
+  if (const auto& held = d.shaders().residents(); at == Shade && held && held->size() && held->pin(c).size() != held->size()) return;  // whose handles and addresses lie in Work; refused
   auto* e = c.open();
   if (!e) return;
   const Bytes work = e->address(c.uses[0][0]);
@@ -917,7 +950,31 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 }  // namespace
 
-FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders) : view_(std::move(view)), shaders_(std::move(shaders)) {
+std::vector<ir::Hash> skins_of(const scene::FrameDescription& d) {
+  std::vector<ir::Hash> all;
+  if (d.scene3)
+    d.scene3->each_draw([&](U, const scene::Draw3& draw) {
+      if (!draw.skin.is_zero() && std::ranges::find(all, draw.skin) == all.end()) all.push_back(draw.skin);
+    });
+  return all;
+}
+
+loop::ResidentRequest skins_request(std::vector<ir::Hash> skins, const view3d::ResourceFn& resources) {
+  struct Loader final : loop::ResidentLoader {
+    view3d::ResourceFn resources;
+    loop::ResidentLayout measure(const ir::Hash& skin) const override {
+      const std::size_t bytes = resources(skin).size();
+      if (!bytes) throw std::runtime_error("the skin " + skin.hex() + " of a body that is cut was not brought with its frame");
+      return {.bytes = bytes};
+    }
+    void write(const ir::Hash& skin, const loop::ResidentLayout& layout, std::span<std::byte> to) const override { std::memcpy(to.data(), resources(skin).data(), layout.bytes); }
+  };
+  auto loader = std::make_shared<Loader>();
+  loader->resources = resources;
+  return {"materials.skin", 1, gpu::ResidentUsage::Bytes, std::move(skins), std::move(loader)};
+}
+
+FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders, std::size_t skins_at) : view_(std::move(view)), shaders_(std::move(shaders)) {
   if (!view_ || !shaders_) throw std::invalid_argument("the surfaces' shaders need their view's and their package's data");
   std::map<ir::Hash, U> call_of;
   for (const auto& c : scene::material_calls(*view_->source->scene3)) {
@@ -934,21 +991,28 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
       for (const S::ShaderField* f : *fields) {
         if (f->type() <= S::ShaderFieldType::Bool) continue;
         if (eval::grid_axes(f->type())) {
-          texture += scene::kFieldTextures, value_words_ += 2 * scene::kFieldTextures;
+          for (U k = 0; k < scene::kFieldTextures; ++k, ++texture, value_words_ += 2) {
+            if (call->images[texture] >= 0) continue;
+            if (!call->of->again(texture)) ++inputs_;
+            made_.push_back({value_words_, inputs_ - 1});
+          }
           continue;
         }
-        if (f->type() != S::ShaderFieldType::Sampler && call->images[texture++] < 0) made_.push_back({value_words_, U(made_.size())});
+        if (f->type() != S::ShaderFieldType::Sampler && call->images[texture++] < 0) made_.push_back({value_words_, inputs_++});
         value_words_ += 2;
       }
   }
   if (codes_.size() > kMostCodes) throw std::invalid_argument("the frame's surfaces wear " + std::to_string(codes_.size()) + " different shaders; one frame has at most " + std::to_string(kMostCodes));
+  const std::vector<ir::Hash> skins = skins_of(*view_->source);
   view_->source->scene3->each_draw([&](U i, const scene::Draw3& draw) {
     if (!draw.shader) return;
     looks_.push_back({i, call_of.at(draw.shader->hash)});
+    auto& skin = skins_.emplace_back();
+    if (!draw.skin.is_zero()) skin = view_->residents()->place(view_->first_also() + skins_at + std::size_t(std::ranges::find(skins, draw.skin) - skins.begin())), deep_ = true;
     Wear& w = wears_.emplace_back();
     if (!draw.copied) return;
     copied_ = true;
-    w.own = std::ranges::any_of(draw.copied->own, [](U k) { return k != UINT32_MAX; });
+    w.own = U(std::ranges::any_of(draw.copied->own, [](U k) { return k != UINT32_MAX; })) | U(draw.shader->point == S::ShaderPoint::Matter) << 1;
     const U call = looks_.back().call;
     w.words = (call + 1 < calls_.size() ? calls_[call + 1].values : value_words_) - calls_[call].values;
     w.first = U(fields_.size()), w.count = U(draw.copied->params.size());
@@ -971,7 +1035,7 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
   for (Wear& w : wears_) w.first += U(wears_.size());  // they lie after these
 }
 
-void add_materials(Registry& r, std::shared_ptr<const package::Package> package) {
+void add_materials(Registry& r, std::shared_ptr<const package::Package> package, bool cards) {
   const auto wears = [](const package::Shader& s) { return eval::on_surface(s.point); };
   if (!package || !r.kind(view3d::kMaterials) || std::ranges::none_of(package->shaders(), wears)) return;
   constexpr gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
@@ -1035,7 +1099,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
     std::string error;
     if (!r.add_implementation(std::move(i), &error) || !r.prefer(kind, cls, {"materials.points"}, &error)) throw std::logic_error("add_materials: " + error);
   }
-  view3d::register_material_lit(r);
+  view3d::register_material_lit(r, view3d::ViewStorage::Stored, view3d::TileResolve::PerFrame, cards);
 }
 
 }  // namespace palladion::render::materials

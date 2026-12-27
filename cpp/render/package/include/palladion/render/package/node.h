@@ -36,12 +36,17 @@ void register_kinds(graph::Registry& r);
 /// for it.
 void add_shaders(graph::Registry& r, std::shared_ptr<const Package> package);
 
+/// The forms of what its kinds make for others to read.
+std::vector<std::string> texel_forms();
+void ensure_texel_forms(graph::Registry& r);  // who reads them may be registered before who makes them
+
 /// What an operation and a texel's read are held to take of a device of this class: what a pass that runs a package's shader is
 /// planned by.
 graph::Cost::Fs operation_price(gpu::DeviceClass);
 graph::Cost::Fs read_price();
 
-/// The pictures a frame's shaders read, for the store: with whatever else the frame reads, in one request.
+/// The pictures and the samples of fields that a frame's shaders and formula surfaces read, those of its views from other times
+/// (scene::Around) too, for the store: with whatever else the frame reads, in one request.
 std::vector<loop::ResidentRequest> pictures(const scene::FrameDescription& d, const Package& package, const ResourceFn& resources);
 
 /// The prepared state of one frame (regions::Producers::shaders).
@@ -51,6 +56,10 @@ class FrameData {
     std::shared_ptr<const scene::ShaderCall> of;
     std::uint32_t shader = 0;              // its place in the package
     std::vector<std::uint32_t> words;      // its numbers as the kernel takes them (scene::params_words), one unused at the end where their count is odd
+    std::vector<std::vector<std::uint32_t>> later;  // only when its numbers change within the shutter
+    const std::vector<std::uint32_t>& words_at(std::size_t moment) const {
+      return !moment || later.empty() ? words : later.at(moment - 1);
+    }
     std::vector<std::int64_t> images;      // by its textures: the place in the resident set, or -1 for one a shader makes
     std::vector<std::uint64_t> samplers;   // handles
     std::shared_ptr<const Passes> passes;  // null for a shader that runs once
@@ -64,11 +73,14 @@ class FrameData {
   const Package& package() const { return *package_; }
   const loop::ResidentSet* residents() const { return residents_.get(); }
   double frame_height() const { return frame_height_; }
+  /// Where a sample that a surface's formula reads is in the resident set.
+  std::size_t place(const scene::FieldSample& sample) const { return samples_.at(sample.hash); }
 
  private:
   std::shared_ptr<const Package> package_;
   std::shared_ptr<const loop::ResidentSet> residents_;
   std::map<ir::Hash, Call> calls_;
+  std::map<ir::Hash, std::size_t> samples_;
   double frame_height_ = 8;
 };
 

@@ -37,7 +37,7 @@ struct MovedPush {
     float tolerance; // px between motions that count as one
 #endif
     float2 depth;    // the raster's depth at a distance (view3d::raster_depth)
-    uint flags;      // 1: in perspective; from bit 1 on how many layers there are
+    uint flags;      // 1: in perspective; bits 1–2: layers; 8: changing paint bits follow chunk_draws
     uint count;      // of `chunks`; the copies' come after them
     [MayBeNullIn("csMoved csMovedShapes")]
     uint* tiles;     // the tiles that the view is drawn in, x | y << 16 after eight words, or null: all of them
@@ -64,14 +64,35 @@ uint2 sizeOf() { return g.posed->size; }
 uint2 sizeOf() { return g.size; }
 #endif
 
-// The nearest of a pixel's surfaces: its triangle's number, less one, and how far away it is. False where there is none. POSED: `samples` are those of
-// all surfaces that are of its thing.
 uint bitsOf() { return g.chunks[0] & 31u; }  // of a triangle's number, within its chunk
 #ifdef POSED
 float depthAt(float away) { return g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / max(away, 1e-6) : g.depth.y * away); }
 uint drawAt(uint chunk) { return chunk < g.count ? g.chunks[1u + chunk] : g.copies[chunk - g.count].draw; }
 uint setAt(uint id) { return setsOf(g.posed)[drawAt((id - 1u) >> bitsOf())]; }
+#else
+uint2 drawAndThing(uint triangle) {  // `triangle`: its number, less one
+    const uint chunk = triangle >> bitsOf();
+    if (chunk < g.count) return uint2(g.chunks[1u + chunk]);
+    const Chunk copy = g.copies[chunk - g.count];
+    return uint2(copy.draw, thingOf(copy.draw, copy.place));
+}
+bool changesPaint(uint draw) {
+    const uint end = 1u + (g.chunks[0] >> 5u);  // after the surface chunks: the card draw, then the bitset
+    if (draw >= g.chunks[end]) return false;
+    return (g.chunks[end + 1u + (draw >> 5u)] & (1u << (draw & 31u))) != 0u;
+}
+// Motion follows the nearest hit. Paint at any covered sample contributes to the view.
+bool paintChanges(int2 xy) {
+    const uint count = g.k.Load(int3(xy, 0)).y >> 28;
+    bool any = count != 0u && changesPaint(drawAndThing(g.s.Load(int3(xy, 0)).y - 1u).x);
+    if (count < 2u) return any;
+    const uint first = g.more.Load(int3(xy, 0));
+    for (uint i = 0; i + 1u < count && !any; ++i) any = changesPaint(drawAndThing(g.rest[first + i].w - 1u).x);
+    return any;
+}
 #endif
+// The nearest of a pixel's surfaces: its triangle's number, less one, and how far away it is. False where there is none. POSED: `samples` are those of
+// all surfaces that are of its thing.
 bool nearestAt(int2 xy, out uint triangle, out float away, out uint samples) {
     const uint2 k = g.k.Load(int3(xy, 0));
     const uint count = k.y >> 28;
@@ -109,9 +130,8 @@ float2 moved<let shapes : bool>(int2 xy, out bool changing, uint i = 0u) {
     uint triangle, samples;
     float away;
     if (nearestAt(xy, triangle, away, samples)) {
-        const uint chunk = triangle >> bitsOf();
 #ifdef POSED
-        const uint draw = drawAt(chunk), set = setsOf(g.posed)[draw];
+        const uint draw = drawAt(triangle >> bitsOf()), set = setsOf(g.posed)[draw];
         const float depth = depthAt(away);
         bool curved;
         float2 from;
@@ -123,21 +143,17 @@ float2 moved<let shapes : bool>(int2 xy, out bool changing, uint i = 0u) {
         }
         motion = wayOver(g.posed, set, float2(xy) + 0.5, depth, ways, depths, g.ways, curved, from);
         if (curved) InterlockedOr(sharedBent[i / 32u], 1u << (i % 32u));
+        if (samples != 15u) InterlockedOr(sharedSplit[i / 32u], 1u << (i % 32u));
         sharedSet[i] = set;
         sharedDepth[i] = bends(set) ? asfloat(packed(from)) : depth;
         near = keepShown(depth, samples, set);
 #else
-        uint draw, thing;
-        if (chunk < g.count) {
-            thing = draw = g.chunks[1u + chunk];
-        } else {
-            const Chunk copy = g.copies[chunk - g.count];
-            draw = copy.draw, thing = thingOf(copy.draw, copy.place);
-        }
-        near = uint2(asuint(1.0 / max(away, 1e-6)), thing + 1u);
-        const DrawMotion d = g.draws[draw];
-        changing = shapes && changes(d);
-        if (changing) motion = shapeMotion(g.shapes, xy, drawCode(draw, false));
+        const uint2 hit = drawAndThing(triangle);
+        near = uint2(asuint(1.0 / max(away, 1e-6)), hit.y + 1u);
+        const DrawMotion d = g.draws[hit.x];
+        const bool shape = shapes && changes(d);
+        changing = shape || ((g.flags & 8u) != 0u && paintChanges(xy));
+        if (shape) motion = shapeMotion(g.shapes, xy, drawCode(hit.x, false));
         else motion = motionOf(d, xy, g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / away : g.depth.y * away), g.scale);
 #endif
         motion = resting(motion);
@@ -162,7 +178,7 @@ void tile<let shapes : bool>(uint2 group, uint2 place, uint i) {
     if (i == 0u) sharedFlags = 0u;
     sharedMotion[i] = 0u;
 #ifdef POSED
-    if (i < 8u) sharedBent[i] = 0u;
+    if (i < 8u) sharedBent[i] = sharedSplit[i] = 0u;
     GroupMemoryBarrierWithGroupSync();
 #endif
     bool changing = false;
@@ -174,10 +190,11 @@ void tile<let shapes : bool>(uint2 group, uint2 place, uint i) {
     const uint at = group.y * tiles.x + group.x;
 #ifdef POSED
     listThings(i, ours, (sharedBent[i / 32u] >> (i % 32u) & 1u) != 0u, float2(group) * 16.0 + 8.0, g.posed, g.own + at);
-    if (i == 0u && g.flags >> 1u > 1u) g.own[2u * tiles.x * tiles.y + at].n = 0u;  // motion.slang's csGlassMotion fills it
+    keepBlocks(i, ours, (Block*)(g.own + 3u * tiles.x * tiles.y) + kBlocks * at);
+    if (i == 0u && (g.flags & 4u) != 0u) g.own[2u * tiles.x * tiles.y + at].n = 0u;  // motion.slang's csGlassMotion fills it
 #else
     distinct(i, ours, kMost, g.tolerance, g.own + at);
-    if (i == 0u && g.flags >> 1u > 1u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
+    if (i == 0u && (g.flags & 4u) != 0u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
 #endif
 }
 [shader("compute")]

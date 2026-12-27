@@ -170,6 +170,12 @@ TEST(Pictures, WhatAPictureCannotBeOfIsRefusedByName) {
     s.base(s.camera(), P::Translation, constant({0, -5, 0}));
     of(s, n, g);
   });
+  says("is drawn on the screen and not on its card", [&](Pkg& s, std::uint32_t n) {
+    const auto g = s.group(0, S::Embedding::PlanarInWorld);
+    square(s, g), square(s, s.group(g, S::Embedding::Screen));
+    s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    of(s, n, g);
+  });
   says("an inverse that is not tinted", [&](Pkg& s, std::uint32_t n) { of(s, n, square(s), false, true); });
   says("is blurred in OkLab", [&](Pkg& s, std::uint32_t n) {
     s.pkg->composition->nodes[of(s, n, square(s))]->kind.AsSoftPicture()->interpolation = S::Interpolation::OkLab;
@@ -182,7 +188,7 @@ TEST(Pictures, WhatAPictureCannotBeOfIsRefusedByName) {
     const auto p = s.soft_picture(square(s), {1, 1});
     s.paint_with(s.whole_picture(0, p), false, p);
   });
-  says("on an in-world card", [&](Pkg& s, std::uint32_t) {
+  says("", [&](Pkg& s, std::uint32_t) {
     const auto card = s.path(0, unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
     s.base(s.camera(), P::Translation, constant({0, -5, 0}));
     s.paint_with(card, true, s.soft_picture(square(s), {1, 1}));
@@ -609,6 +615,11 @@ TEST(AtRest, WhatDoesNotFitTogetherIsRefusedByName) {
     u.Set(std::move(w));
     s.clip(n, P::Geometry, iv, std::move(u));
   });
+  says("a change of shape moves its points and not its net's", [](Pkg& s, std::uint32_t n, std::uint32_t) {
+    const auto during = s.frames(4);
+    s.become(n, {s.path(0, unit_square())}, during);
+    s.t().root = during;
+  });
   says("lies under a RestMesh, which holds nothing", [](Pkg& s, std::uint32_t, std::uint32_t net) { s.path(net, unit_square()); });
   says("its unit is User", [](Pkg& s, std::uint32_t n, std::uint32_t) { s.paint_with(n, true, s.soft_picture(s.path(0, unit_square()), {1, 1}), S::PaintUnit::Rest); });
   says("its mesh is missing", [&](Pkg& s, std::uint32_t, std::uint32_t net) { mesh(s, net).mesh = nullptr; });
@@ -765,6 +776,107 @@ TEST(Pictures, APictureIsCarriedFromItsSourceToItsUser) {
   EXPECT_NE(messages(d).find("holds no SoftPicture"), std::string::npos);
 }
 
+E read(Package& s, std::uint32_t node, C channel, std::uint32_t component) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  r->component = component;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+// A card is a sheet of its own: its content's place is that on the card, and what stands off it has its place in the scene,
+// with all that is above both of them. That may be known last, as where it reads another node.
+TEST(Pictures, OnACardAPictureOfWhatStandsOffItHasItsPlaceInTheScene) {
+  Package s;
+  const auto stage = s.group(), card = s.group(stage, S::Embedding::PlanarInWorld);
+  const auto of = square(s, stage), user = square(s, card), late = square(s);
+  s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+  s.base(card, P::Translation, constant({50, 60, 0}));  // no part of it
+  s.base(of, P::Translation, constant({0, 2, 0}));
+  s.base(user, P::Translation, constant({1, 0, 0}));
+  s.pkg->composition->nodes[stage]->properties.clear();
+  s.base(stage, P::Translation, expr({read(s, late, C::AnchorBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.paint_with(user, true, s.soft_picture(of, {0, 0}), S::PaintUnit::User);
+  s.t().root = s.frames(2);
+  s.tween(late, P::Translation, s.frames(1), constant({0, 0, 0}), constant({7, 0, 0}));
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (const int frame : {0, 1}) {
+    const auto x = at(e->evaluate(frame * s.frame).nodes[user].paints->fill->place, 0, 0);
+    EXPECT_NEAR(x[0], (frame ? 8 : 1) - 1, 1e-12) << frame;
+    EXPECT_NEAR(x[1], 2, 1e-12) << frame;
+  }
+}
+
+// So with what lights a form there and what shades it, off the card or on another one, which has its place on that.
+TEST(Forms, OnACardWhatStandsOffItHasItsPlaceInTheScene) {
+  Package s;
+  const auto stage = s.group(), card = s.group(stage, S::Embedding::PlanarInWorld), other = s.group(stage, S::Embedding::PlanarInWorld);
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto user = square(s, card), off = s.group(stage), there = s.group(other), late = square(s);
+  s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+  s.base(card, P::Translation, constant({50, 60, 7})), s.base(other, P::Translation, constant({-50, 60, 9}));  // no part of it
+  s.base(user, P::Translation, constant({1, 0, 0})), s.base(user, P::Scale, constant({2, 2, 1}));
+  s.base(off, P::Translation, constant({0, 2, 0.5})), s.base(there, P::Translation, constant({3, 1, 0.25}));
+  s.pkg->composition->nodes[stage]->properties.clear();
+  s.base(stage, P::Translation, expr({read(s, late, C::AnchorBox, 3).id, zero.id, zero.id}));
+  const auto bones = s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}});
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {1, 0, 0});
+  for (const auto by : {off, there}) {
+    s.base(s.form_light(paint, s.form_lamp({0, 0, 2}, by), s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
+    s.cast(paint, by, bones);
+  }
+  s.paint_with(user, true, paint);
+  s.t().root = s.frames(2);
+  s.tween(late, P::Translation, s.frames(1), constant({0, 0, 0}), constant({7, 0, 0}));
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (const int frame : {0, 1}) {
+    const auto scene = e->evaluate(frame * s.frame);
+    const auto& f = *scene.nodes[user].paints->fill->form;
+    ASSERT_TRUE(f.casters.size() == 2 && f.lights.size() == 2) << frame;
+    const std::array<std::array<double, 3>, 2> want{{{((frame ? 8 : 1) - 1) / 2., 1, 0.25}, {1, 0.5, 0.125}}};
+    for (std::size_t k = 0; k < 2; ++k) {
+      EXPECT_NEAR(f.casters[k].place[4], want[k][0], 1e-12) << frame << ", " << k;
+      EXPECT_NEAR(f.casters[k].place[5], want[k][1], 1e-12) << frame << ", " << k;
+      EXPECT_NEAR(f.casters[k].rise, want[k][2], 1e-12) << frame << ", " << k;
+      for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(f.lights[k].lamp[c], want[k][c] + (c == 2 ? 1 : 0), 1e-12) << frame << ", " << k;
+    }
+  }
+}
+
+// A far lamp that is a card of its own has no place there, but a direction all the same, which may follow anything.
+TEST(Forms, AFarLampThatIsACardGivesItsDirection) {
+  Package s;
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto card = s.group(0, S::Embedding::PlanarInWorld), user = square(s, card), lamp = s.form_lamp({0, 0, 2}, 0, S::FormLampKind::Far);
+  s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+  s.pkg->composition->nodes[lamp]->embedding = S::Embedding::PlanarInWorld;
+  s.pkg->composition->nodes[lamp]->properties.clear();
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {1, 0, 0});
+  s.form_light(paint, lamp, s.stop_list(red_to_blue()));
+  s.paint_with(user, true, paint);
+  const auto late = square(s);  // after all that the paint waits for otherwise
+  s.base(lamp, P::Translation, expr({read(s, late, C::AnchorBox, 3).id, zero.id, one.id}));
+  s.t().root = s.frames(2);
+  s.tween(late, P::Translation, s.frames(1), constant({0, 0, 0}), constant({7, 0, 0}));
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (const int frame : {0, 1}) {
+    const auto scene = e->evaluate(frame * s.frame);
+    const auto& to = scene.nodes[user].paints->fill->form->lights.at(0).lamp;
+    EXPECT_NEAR(to[0] / to[2], frame ? 8 : 1, 1e-12) << frame;
+    EXPECT_NEAR(to[1] / to[2], 0, 1e-12) << frame;
+  }
+}
+
 // Its own transform moves it from there in the user's coordinates, and may change while neither of them does: a shadow
 // that grows as the lamp comes nearer.
 TEST(Pictures, APictureMovesByItself) {
@@ -863,19 +975,6 @@ TEST(Paints, ADegenerateGradientIsAPlainColourOrNothing) {
       << "a place without an inverse";
 }
 
-/// A Morph of `source` into `target` over `interval`.
-std::uint32_t morph(Package& s, std::uint32_t source, std::uint32_t target, std::uint32_t interval) {
-  S::MorphT m;
-  m.source = source;
-  m.target = target;
-  m.interval = interval;
-  S::Path2DT p;
-  p.source.Set(std::move(m));
-  S::NodeKindUnion k;
-  k.Set(std::move(p));
-  return s.add(std::move(k), 0, "Morph");
-}
-
 TEST(Paints, ABoxFollowsItsUsersShapeAndTwoUsersShareOneDefinition) {
   constexpr std::int64_t kFrames = 11;
   Package s;
@@ -884,8 +983,9 @@ TEST(Paints, ABoxFollowsItsUsersShapeAndTwoUsersShareOneDefinition) {
   shown(s, wide);
   const auto run = s.frames(kFrames - 1);
   s.t().root = s.seq({run, s.frames(1)});
-  const auto m = morph(s, small, wide, run);
-  s.tween(m, P::MorphProgress, run, constant({0}), constant({1}));
+  const auto m = s.mixture(0, small, wide, run);
+  shown(s, m);
+  s.tween(m, P::Value, run, constant({0, 0}), constant({1, 0}));
   const auto shared = s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0});
   for (const auto n : {small, wide}) s.base(n, P::Visible, constant({0}));
   s.paint_with(m, true, shared, S::PaintUnit::Box);
@@ -897,7 +997,7 @@ TEST(Paints, ABoxFollowsItsUsersShapeAndTwoUsersShareOneDefinition) {
     ASSERT_EQ(d.size(), 2u);
     const S::GradientPaint &a = *gradient_in(d[0]), &b = *gradient_in(d[1]);
     EXPECT_EQ(place_of(a), (Six{2, 0, 0, 2, -1, -1}));  // the still user's box
-    // The morphing one's box is the box of the points it draws in this frame.
+    // The changing one's box is the box of the points it draws in this frame.
     const auto* path = d[1]->geometry_as_InlinePath();
     if (path) {
       float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
@@ -1008,15 +1108,6 @@ TEST(Paints, AnAnimatedDefinitionChangesItsUsersDraws) {
       EXPECT_EQ(without(moving[f]), without(moving[0]));
     }
   }
-}
-
-E read(Package& s, std::uint32_t node, C channel, std::uint32_t component) {
-  auto r = std::make_unique<S::ReadT>();
-  r->node = node;
-  r->channel = channel;
-  r->component = component;
-  s.pkg->composition->reads.push_back(std::move(r));
-  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
 }
 
 TEST(Footage, WhatCannotBeShownIsRefusedByName) {
@@ -1169,8 +1260,6 @@ TEST(Paints, WhatCannotBeDrawnIsRefusedByName) {
          const auto a = square(s);
          s.paint_with(a, true, linear(s), S::PaintUnit::User, Six{1, 0, 0, 1, std::nan(""), 0});
        }},
-      {"a gradient on a card", "PAINT_UNSUPPORTED", "in-world card",
-       [&](Package& s) { const auto a = square(s, s.group(0, S::Embedding::PlanarInWorld)); s.paint_with(a, true, linear(s)); }},
       {"a shader of the frame", "PAINT_INVALID", "which is no IPaint but a FrameEffect",
        [&](Package& s) { s.paint_with(square(s), true, s.shader(S::ShaderPoint::FrameEffect, "Look")); }},
       {"a shader in the box", "PAINT_INVALID", "its unit is User",
@@ -1184,8 +1273,13 @@ TEST(Paints, WhatCannotBeDrawnIsRefusedByName) {
        [&](Package& s) { const auto a = square(s, s.group(0, S::Embedding::PlanarInWorld)); s.paint_with(a, true, s.shader(S::ShaderPoint::Paint, "Hatch")); }},
       {"a blend of a stop list", "BLEND_UNSUPPORTED", "draws nothing in 2D",
        [&](Package& s) { blend(s, s.stop_list({}), S::BlendMode::Screen); }},
-      {"a blend on a card", "BLEND_UNSUPPORTED", "in-world card",
-       [&](Package& s) { blend(s, square(s, s.group(0, S::Embedding::PlanarInWorld)), S::BlendMode::Plus); }},
+      {"a blend over a surface on a card", "BLEND_UNSUPPORTED", "holds 3D content",
+       [&](Package& s) {
+         const auto g = s.group(s.group(0, S::Embedding::PlanarInWorld));
+         blend(s, g, S::BlendMode::Plus), square(s, g), s.mesh(g);
+       }},
+      {"a card that blends", "BLEND_UNSUPPORTED", "is a card in the world",
+       [&](Package& s) { const auto g = s.group(0, S::Embedding::PlanarInWorld); blend(s, g, S::BlendMode::Multiply), square(s, g); }},
       {"a blend beside 3D", "BLEND_UNSUPPORTED", "3D content",
        [&](Package& s) { s.mesh(0); blend(s, square(s), S::BlendMode::Screen); }},
       {"a stop's place on a path", "PACKAGE_INVALID", "a GradientStop's place",

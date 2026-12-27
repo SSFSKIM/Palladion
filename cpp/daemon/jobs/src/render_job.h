@@ -54,8 +54,8 @@ struct Gpu {
 // and on a Mac, whose system keeps a program's by itself.
 std::string kept_pipelines();
 // Takes away the files below it that were longest not used, once they are more than `most` bytes in all, down to three
-// quarters of that.
-void let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most);
+// quarters of that. How many went.
+std::size_t let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most);
 
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
@@ -189,6 +189,10 @@ struct PackageFacts;  // frame_keys.h
 void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
 /// JobError where a package's lens is open before 3D, before the present renderer draws it: that one has no lens.
 void refuse_open_lens(const PackageFacts&);
+/// Whether the loop's device runs a package's shaders on surfaces. Opens the device.
+bool loop_draws_materials();
+/// And one where a surface has a plain look in the place of its shader's.
+void tell_looks(const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
 void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink

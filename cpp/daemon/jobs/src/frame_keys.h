@@ -87,6 +87,7 @@ struct PackageFacts {
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
   std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
   std::string casts = {};                 // the first lamp that shows less without shadows (lamp_that_casts below); "": none
+  std::string wears = {};                 // the first surface that wears a shader (wears_a_shader below); "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
   bool opens_lens = false;                // opens_lens below, of one with something in 3D
@@ -109,6 +110,9 @@ bool opens_lens(const schema::ScenePackage&);
 // Its loop_only, where it has something in 3D too. The present renderer would draw such a package, and all of it sharp: it is refused where
 // that one is asked by name (refuse_open_lens).
 inline constexpr char kOpensLens[] = "a camera's lens is open before what is in 3D, which only the frame loop draws";
+// The first surface whose look a shader of the package gives, or that of its inside, as "node 3 ('vase') wears a shader": it has a plain look where
+// the loop's device runs none on a surface (tell_looks).
+std::string wears_a_shader(const schema::ScenePackage&);
 // Of what a package is the loop's alone here, "" where it is not. The one place that decides it for shadows, which the loop
 // draws only on a device that traces rays, and `traces_rays` is asked only of a package that has some. There the loop draws
 // it by default on every platform, and what it refuses of it stops: the present renderer would leave the shadows out. Any

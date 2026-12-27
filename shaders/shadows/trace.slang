@@ -154,7 +154,7 @@ Spot spotThen(ShadowFrame* f, Spot s, uint moment) {
         float4 rows[3];
         if (s.mover >= kCopied) {
             CopiedPlaces* places = placesOf(f);
-            if (!copyCarried(copies(), places, s.mover & ~kCopied, places->then[moment], rows)) return s;
+            if (!copyCarried(copies(), places, s.mover & ~kCopied, moment, rows)) return s;
         } else {
             float4* at = (float4*)(uint64_t(f) + uint64_t(f->moves)) + 1u + 3u * (kMoments * (s.mover - 1u) + moment);
             rows[0] = at[0], rows[1] = at[1], rows[2] = at[2];

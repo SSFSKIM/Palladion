@@ -667,7 +667,7 @@ void carried(uint draw, uint triangle, inout float3 at, inout float3 flat) {
     if (draw < of->draws) {
         float4* its = (float4*)(after(g.frame) + g.frame->carry) + 3u * draw;
         row[0] = its[0], row[1] = its[1], row[2] = its[2];
-    } else if (of->copies == nullptr || !copyCarried(of->copies, placesOf(of), copyOf(of->copies, placesOf(of), triangle), of->places.then[0], row)) {
+    } else if (of->copies == nullptr || !copyCarried(of->copies, placesOf(of), copyOf(of->copies, placesOf(of), triangle), 0u, row)) {
         return;
     }
     const float3x3 turn = float3x3(row[0].xyz, row[1].xyz, row[2].xyz);

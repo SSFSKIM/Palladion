@@ -34,7 +34,7 @@
 // When. The shutter has kMoments moments, and a ray belongs to one: its mask is 1 << moment. Moment m shows the scene
 // as the frame's step moment_step(m, steps) does; or, of a frame described at two steps, where the two tell that things
 // are at the moment's own middle (`Choice::between`, scene/moments.h), but for what changes its shape, whose shapes there
-// are two of. What stands still in the shutter is there once, for every ray; what moves is there once for each place it
+// are two of. Copies are between the three steps of a frame with its middle by the parabola through them, as the look-up has their corners. What stands still in the shutter is there once, for every ray; what moves is there once for each place it
 // takes. Without blur a ray may use any mask but 0.
 //
 // Nodes, all of data and all Shared, so that a frame or a worker reads what another built:
@@ -92,6 +92,10 @@ constexpr std::uint32_t moment_step(std::uint32_t m, std::uint32_t steps, std::u
 /// The steps that moments show, ascending, each once.
 std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t moments = kMoments);
 
+/// Of the parabola through the three steps of a frame that has its middle, at a quarter, a half and three quarters of the shutter, how much
+/// of `step`'s value a moment has. copied.slang has the same.
+double share_between(std::uint32_t moment, std::uint32_t moments, std::uint32_t step);
+
 /// Where a draw is at every moment, as `Choice::between` has it.
 class Places {
  public:
@@ -117,14 +121,18 @@ static_assert(sizeof(Placed) == 56);
 
 /// The copies of one draw at one of their steps, as the same stream holds them after those, for csCopies.
 struct CopiesOf {
-  float space[12], below[12];     // from where the rows' matrices lead to the scene; from the mesh to where they begin
-  std::uint32_t matrices, which;  // words in the product of engine.rows, of that step (rows::Layout)
+  // From where the rows' matrices lead to the scene; from the mesh to where they begin. Between the steps of a frame that has its middle
+  // it stands by the sum of all three, whose shares are in `space` already.
+  float space[3][12], below[3][12];
+  std::uint32_t parts;            // how many of them it is the sum of: 1, or 3, the middle first
+  std::uint32_t matrices[3];      // words in the product of engine.rows, of those steps (rows::Layout)
+  std::uint32_t which;            // and which child each row shows
   std::uint32_t rows, child;
   std::uint32_t first;            // its first instance, which others may have with it: of a row, at most one of them shows
   std::uint32_t index, what;      // Placed's
   std::uint32_t work;             // of Casters::works
 };
-static_assert(sizeof(CopiesOf) == 128);
+static_assert(sizeof(CopiesOf) == 332);
 
 /// A formula surface's points in the product that has them.
 struct Sheet {

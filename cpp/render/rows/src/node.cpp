@@ -90,13 +90,14 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
   p.units.assign(levels + 2, 0);
   const auto& placing = w.ask->placing;
   // A stored place that is also read by formulas stands twice: as it is, and from where it is counted.
-  const bool counted = placing && placing->place != kNone && placing->origin != std::array<double, 3>{};
+  const U place = placing ? placing->place : w.ask->counted == kNone ? kNone : plan.wanted[w.ask->counted];
+  const bool counted = place != kNone && (placing ? placing->origin : w.ask->origin) != std::array<double, 3>{};
   std::vector<U> at;
   Bytes words = 0;
   const auto region = [&](const eval::RowPlan::Value& v) { return std::exchange(words, words + Bytes(w.steps) * v.rows * v.width); };
   std::vector<Bytes> places;
   for (const auto& v : plan.values) places.push_back(region(v));
-  const Bytes relative = counted ? region(plan.values[placing->place]) : 0;
+  const Bytes relative = counted ? region(plan.values[place]) : 0;
   p.values = words;
   if (words > UINT32_MAX || p.out.words > UINT32_MAX) {
     p.error = "engine.rows: " + std::to_string(std::max(words, p.out.words)) + " values for all rows at all steps, over 2^32";
@@ -139,12 +140,12 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
         r.job[expr::kRowsHere] = 1, r.job[expr::kRowsItself] = at[v.itself], r.job[expr::kRowsItselfStride] = plan.values[v.itself].rows;
       r.main = groups(v.rows);
       p.formulas.push_back({kernel, v.after, r});
-      p.formulas.back().record.pad = k;  // whose it is, until the sort is done
+      p.formulas.back().record.textures = k;  // whose it is, until the sort is done
       continue;
     }
     stored(v, at[k], true);
   }
-  if (counted) stored(plan.values[placing->place], U(relative), false);
+  if (counted) stored(plan.values[place], U(relative), false);
 
   std::ranges::stable_sort(p.formulas, {}, [](const Prepared::Formula& f) { return std::pair(f.after, f.kernel->structure); });
   for (U level = 0, k = 0; level <= levels; ++level) {
@@ -159,7 +160,7 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
   for (const float f : w.leaves) p.stream.push_back(std::bit_cast<U>(f));
   for (std::size_t f = 0; f < p.formulas.size(); ++f) {
     exprnodes::Record& r = p.formulas[f].record;
-    const auto& v = plan.values[std::exchange(r.pad, 0)];
+    const auto& v = plan.values[std::exchange(r.textures, 0)];
     r.leaves = leaves_at + leaves[std::size_t(&v - plan.values.data())].second;
     r.aux = U(p.stream.size());
     for (const float c : p.formulas[f].kernel->lowered->constants) p.stream.push_back(std::bit_cast<U>(c));
@@ -182,7 +183,7 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
   } else {
     for (std::size_t k = 0; k < plan.wanted.size(); ++k) {
       const auto& v = plan.values[plan.wanted[k]];
-      const Keep x{U(p.units.back()), at[plan.wanted[k]], U(p.out.kept[k]), U(Bytes(w.steps) * v.rows * v.width)};
+      const Keep x{U(p.units.back()), counted && k == w.ask->counted ? U(relative) : at[plan.wanted[k]], U(p.out.kept[k]), U(Bytes(w.steps) * v.rows * v.width)};
       p.units.back() += groups(x.words);
       p.keeps.push_back(x);
       put(p.stream, x);
@@ -305,7 +306,7 @@ void record(RecordContext& c, const Impl& im) {
       while (to < p.levels[pass] && p.formulas[to].kernel->structure == p.formulas[k].kernel->structure) ++to;
       const Bytes from = std::max<Bytes>(begin, p.formulas[k].record.first[0]);
       const Bytes until = std::min<Bytes>(end, to < p.levels[pass] ? p.formulas[to].record.first[0] : p.units[pass]);
-      if (from < until) send(c.pipelines[Kernels + im.kernel_of.at(p.formulas[k].kernel->lowered->structure)], exprnodes::ExprPush{in, in, in, values, values, U(from), U(until), k, to - k}, until - from);
+      if (from < until) send(c.pipelines[Kernels + im.kernel_of.at(p.formulas[k].kernel->lowered->structure)], exprnodes::ExprPush{.job = in, .leaves = in, .aux = in, .uv = values, .out = values, .unit_base = U(from), .unit_end = U(until), .first = k, .count = to - k}, until - from);
       k = to;
     }
   } else if (begin < end) {

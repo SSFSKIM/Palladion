@@ -21,8 +21,8 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/look.h"
 #include "palladion/render/package/package.h"
-#include "palladion/render/view3d/lit.h"
 #include "palladion/render/traced/traced.h"
+#include "palladion/render/view3d/lit.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -107,8 +107,11 @@ LoopGpu& loop_gpu() {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = kept_pipelines();
-  // A build's whole set is 161 MB on an L4, and two builds share most of theirs.
-  if (!o.pipelineCache.empty()) let_go_of_old(o.pipelineCache, std::uintmax_t(2) << 30);
+  // A preview's set is 1.4 GB on an L4, a master's more and the 2D functions' and packages' own come to it: a limit that one build's
+  // sets don't fit under has each new daemon compile for minutes what the last one threw out. Two builds share most of theirs.
+  if (!o.pipelineCache.empty())
+    if (const std::size_t went = let_go_of_old(o.pipelineCache, std::uintmax_t(8) << 30))
+      std::fprintf(stderr, "palladiond: %zu kept pipelines longest not used were let go: %s had more than 8 GB\n", went, o.pipelineCache.c_str());
   o.rays = true;  // where it has them
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
@@ -133,6 +136,14 @@ bool loop_traces_rays() {
   try {
     return loop_gpu().device->facts().rays.enabled;
   } catch (const JobError&) {  // no device: the present renderer draws, or says why not
+    return false;
+  }
+}
+
+bool loop_draws_materials() {
+  try {
+    return loop_gpu().device->deviceClass() != gpu::DeviceClass::AppleTile;
+  } catch (const JobError&) {
     return false;
   }
 }
@@ -169,13 +180,14 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
 }
 
 // Whether what stands still in a space that moves is kept as a picture, which the preset decides and the size it is asked
-// for, not the job. At 1080p a video that keeps some is faster, up to 2.5 times, and one that keeps none within 2%. At 4K the frames that make the pictures take 6 to 8 GB and it
-// is slower; and a preview is the exact drawing, in half the time that a picture with its layers takes
+// for, not the job. A finished video that keeps some is faster, up to 2.5 times, and one that keeps none within 3%. A
+// preview is the exact drawing, in half the time that a picture with its layers takes
 // (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
 bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
-  constexpr std::uint64_t kMostPixels = 1920 * 1088;
-  return device.deviceClass() == gpu::DeviceClass::VulkanCore && overlay_of(s) == render::coverage2d::kGroup &&
-         preset_name(s) == "master-1080p" && std::uint64_t(s->width()) * s->height() <= kMostPixels;
+  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || overlay_of(s) != render::coverage2d::kGroup) return false;
+  const std::string preset = preset_name(s);
+  const std::uint64_t most = preset == "master-1080p" ? 1920 * 1088 : preset == "master-4k" ? 4096 * 2176 : 0;
+  return most && std::uint64_t(s->width()) * s->height() <= most;
 }
 
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
@@ -438,8 +450,8 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
   render_epoch = source::render_epoch(build_id(q), *drawing.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
-  // Layers in the world are Vulkan's, by N5's 2D function; elsewhere a frame that shows one is refused by name.
-  const bool worlds = g.device->deviceClass() == gpu::DeviceClass::VulkanCore && preset->group("engine.overlay2d") == render::coverage2d::kGroup;
+  // Layers in the world are drawn by N5's 2D function; under today's a frame that shows one is refused by name.
+  const bool worlds = preset->group("engine.overlay2d") == render::coverage2d::kGroup;
   blur = source::blur_of(*preset, *drawing.registry, how.only_3d,
                          source::keeps_layers(*preset) ? source::Kept::All : worlds ? source::Kept::Worlds : source::Kept::None, how.two_views);
   if (samples) blur.all_light = true, blur.beside = false;  // as they are drawn, and so are their keys
@@ -486,6 +498,11 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       set_moving_places(*p.settings, settings);
       set_output(*p.settings, settings);
       set_edges(p, settings, shows_.opens_lens);
+      if (!kernels_) return;
+      p.settings->expr_evaluator = schema::ExprEvaluator::Kernel;
+      for (const auto& line : p.class_preferences)
+        if (line->node == graph::kExprSurface || line->implementations == std::vector{std::string(graph::expr_group(schema::ExprEvaluator::Tape))})
+          line->implementations = {std::string(graph::expr_group(p.settings->expr_evaluator))};
     });
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());
@@ -549,9 +566,13 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, how, world, false, quick) : drawing;
   out.registry = by.plain, out.preset = own ? preset_on(*by.plain) : preset;
   out.kept = blur.kept;
-  if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !brought.formulas->surfaces().empty()) {
+  // The interpreter has neither textures nor the registers for all that a field takes: a scene with a formula it can't run is
+  // drawn by the kernels, whatever its preset says.
+  const auto& formulas = brought.formulas->surfaces();
+  kernels_ = std::ranges::any_of(formulas, [](const auto& s) { return s.error.empty() && !s.tape_error.empty(); });
+  if ((kernels_ || preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel) && !formulas.empty()) {
     out.registry = source::add_kernels(*by.registry, brought.formulas);
-    out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
+    out.preset = preset_on(*out.registry);  // the same key, but of such a scene: a preset names the kernels' group, whichever scene's
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
     when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
@@ -560,6 +581,11 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     lap("formulas");
   }
   out.epoch = render::package::render_epoch(render_epoch, brought.shaders.get());
+  if (kernels_ && preset->table.settings->expr_evaluator != schema::ExprEvaluator::Kernel) {  // another evaluator than the preset's: frames of their own
+    std::vector<std::uint8_t> all(out.epoch.bytes.begin(), out.epoch.bytes.end());
+    all.push_back('k');
+    out.epoch = ir::blake3(all);
+  }
   if (brought.finish || brought.shaders || brought.measured || brought.layers) {
     const auto with = [&](std::shared_ptr<const graph::RegistrySnapshot> registry) {
       if (brought.finish) registry = source::add_finish(*registry);

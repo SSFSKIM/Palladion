@@ -46,11 +46,12 @@ struct Copies {
   }
 
   /// What copied.slang reads the places by: those of a view at step `now`, and at up to eight others.
-  abi::CopiedPlaces seen_at(std::uint32_t now, std::span<const std::uint32_t> then) const;
+  /// `between`: `then` are the three steps of a frame that has its middle, and the kernel asks for moments of the shutter (rays.h's share_between).
+  abi::CopiedPlaces seen_at(std::uint32_t now, std::span<const std::uint32_t> then, bool between = false) const;
 
   std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0, steps = 1;
-  std::vector<std::shared_ptr<const eval::RowWork>> works;  // each once, in the order of the draws (rows::works_of)
+  std::vector<std::shared_ptr<const eval::RowWork>> works;  // each once, in the order of the draws (rows::copies_works_of)
   struct Draw {
     abi::CopyDraw draw;   // without its addresses
     std::uint32_t work;   // whose rows
@@ -70,7 +71,8 @@ graph::NodeRef add_copies(graph::GraphBuilder&, const scene::FrameDescription&, 
 /// Declares the kind and its form.
 void register_copies_kind(graph::Registry&);
 void register_copies(graph::Registry&);
-/// What a view's list of surfaces is made of: engine.expr_surface's products, one for each group, and then engine.copies'.
+/// What a view's list of surfaces is made of: engine.expr_surface's products, one for each group, then engine.lines' and then
+/// engine.copies'.
 std::vector<std::string> surface_forms();
 void ensure_surface_forms(graph::Registry&);
 

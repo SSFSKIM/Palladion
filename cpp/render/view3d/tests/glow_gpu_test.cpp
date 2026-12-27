@@ -18,11 +18,12 @@ constexpr U kWidth = 640, kHeight = 360, kMoments = 32;
 struct Box {
   scene::Vec3 at, half, way{};
   scene::Vec4 colour{0, 0, 0, 1};
-  float emits = 0;
+  float emits = 0, slope = 0;
 };
 struct Shot {
   std::vector<Box> boxes;
   bool overlay = false;
+  std::vector<Box> cards{};  // rectangles, which are read as pictures
 };
 
 // `times`: of the shutter.
@@ -44,6 +45,17 @@ std::shared_ptr<const scene::FrameDescription> frame(const Meshes& meshes, const
     d.translucent = box.colour[3] < 1;
     b.draw3(d);
   }
+  for (const Box& c : shot.cards) {
+    const float x = c.half[0], y = c.half[1];
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32(std::vector<std::uint8_t>{0, 1, 1, 1, 4}, std::vector<scene::Vec2>{{-x, -y}, {x, -y}, {x, y}, {-x, y}}));
+    d.transform = {1, 0, 0, 1, 0, 0};
+    d.color = c.colour, d.opacity = 1;
+    std::vector<scene::Mat4> plane;
+    for (const float t : times) plane.push_back({1, 0, c.slope, 0, 0, 1, 0, 0, 0, 0, 1, 0, c.at[0] + c.way[0] * t, c.at[1] + c.way[1] * t, c.at[2] + c.way[2] * t, 1});
+    if (c.way == scene::Vec3{}) plane.resize(1);
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, 0, true);
+  }
   if (shot.overlay) b.overlay_step({scene::Draw2{}});
   return b.finish();
 }
@@ -62,7 +74,7 @@ struct Drawer {
     std::string why;
     reg = r.freeze(&why);
     EXPECT_TRUE(reg) << why;
-    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
   }
   // The picture in light, three numbers a pixel.
@@ -70,7 +82,7 @@ struct Drawer {
     const bool two = times.size() > 1;
     auto desc = frame(meshes, shot, times);
     if (one && two) desc = scene::with_middle(*desc);
-    Ask ask{.width = kWidth, .height = kHeight, .steps = U(times.size()), .two_views = two, .wide = two, .lit = true};
+    Ask ask{.width = kWidth, .height = kHeight, .steps = U(times.size()), .two_views = two, .wide = two, .lit = true, .cards = shot.cards.empty() ? Ask::Cards::Paths : Ask::Cards::Pictures};
     ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen, auto) {
       std::optional<NodeRef> source;
       if (f.spreads() || f.veils()) {
@@ -170,6 +182,75 @@ TEST_P(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
       {"a pane that glows before a wall that moves", {{wall, {{1, .5f, 1}, {.8f, .5f, .05f}, {}, {.02f, .02f, .02f, .98f}, 4}}}},
       {"a lamp behind a pane", {{{{-1.5f, .5f, 0}, {.4f, .4f, .15f}, {3, 0, 0}, kBlack, 4}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
   }, kMoments, GetParam() ? .6 : .1);  // one view has nothing of a lamp that is hidden in the middle of the shutter (.58), nor how large one was before it went away (.16)
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Cards that are read as pictures are in no view of a frame that moves: one hides a lamp in its turn, whether that moves or not,
+// one lets a part of it through, and one glows itself, as what is drawn does: from white on.
+TEST(GlowGpu, CardsHideWhatGlowsInTheirTurn) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  loop::Finish bloom;
+  bloom.bloom = 1, bloom.bloom_from = .1f;
+  as_its_moments(draw, bloom, {
+      {"a card passes before a lamp that stands", {{{{0, .5f, 0}, {.5f, .5f, .1f}, {}, kBlack, 4}}, false, {{{-2.5f, .5f, 1}, {1, 1.5f, 0}, {4, 0, 0}, kBlack}}}},
+      {"a lamp crosses behind a card that is seen through, and before another", {{{{-2.5f, .5f, 0}, {.4f, .4f, .15f}, {4, 0, 0}, kBlack, 4}}, false, {{{0, .5f, 1}, {.8f, 1.5f, 0}, {}, {0, 0, 0, .5f}}, {{1, .5f, -1}, {3, 2, 0}, {.5f, 0, 0}, kBlack}}}},
+  });
+  bloom.exposure = 4;
+  as_its_moments(draw, bloom, {
+      {"a card that glows, partly behind a post", {{{{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}, false, {{{-2, .5f, 0}, {.8f, .5f, 0}, {3, 0, 0}, {1, .9f, .7f, 1}}}}},
+  });
+  loop::Finish veil;
+  veil.glare = .02f;
+  as_its_moments(draw, veil, {
+      {"a card passes before an arc", {{{{0, .5f, 0}, {.3f, .3f, .1f}, {}, kBlack, 900}}, false, {{{-2.5f, .5f, 1}, {1, 1.5f, 0}, {4, 0, 0}, kBlack}}}},
+  }, 16, .15);
+  veil.glare = .1f, veil.bloom = 1, veil.bloom_from = 80, veil.exposure = 40;  // less than that is lost in the picture's steps of a code
+  as_its_moments(draw, veil, {
+      {"a card whose veil begins before its bloom", {{{{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}, false, {{{-2, .5f, 0}, {.8f, .5f, 0}, {3, 0, 0}, {1, .9f, .7f, 1}}}}},
+  }, 16, .15);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A bright stripe travels one pixel a moment. Moving its way along by a pixel must not switch its glow off.
+TEST(GlowGpu, AThinStripeGlowsAtEveryPhase) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  loop::Finish bloom;
+  bloom.bloom = 1, bloom.bloom_from = .1f, bloom.exposure = 4;
+  const float px = 18 * std::tan(.45f) / kHeight;
+  for (U axis : {0u, 1u}) {
+    std::array<double, 4> sum{};
+    for (U phase = 0; phase < 4; ++phase) {
+      Box stripe{{0, 0, 0}, {}, {}, {1, 1, 1, 1}};
+      const float along = axis ? -px : px;
+      stripe.at[axis] = (float(phase) - 7.5f) * along;
+      stripe.half[axis] = .5f * px, stripe.half[1 - axis] = 80 * px;
+      stripe.way[axis] = 16 * along;
+      const auto with = draw.blurred({{}, false, {stripe}}, bloom);
+      for (U y = 0; y < kHeight; ++y)
+        for (U x = 0; x < kWidth; ++x)
+          if (std::abs(int(axis ? y : x) - int(axis ? kHeight : kWidth) / 2 - int(phase)) > 12)
+            sum[phase] += with[3 * (y * kWidth + x)];  // light outside its way
+    }
+    std::printf("[glow] stripe along %u: %.3f %.3f %.3f %.3f\n", axis, sum[0], sum[1], sum[2], sum[3]);
+    EXPECT_GT(std::ranges::min(sum), .85 * std::ranges::max(sum)) << axis;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(GlowGpu, ALeaningCardTravelsWithTheLampItHides) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  loop::Finish bloom;
+  bloom.bloom = 1, bloom.bloom_from = .1f;
+  const Shot shot{{{{-2, 0, 0}, {.2f, .2f, .05f}, {4, 0, 0}, kBlack, 4}}, false, {{{-2, 0, .6f}, {1.4f, 1, 0}, {4, 0, 0}, kBlack, 0, -.8f}}};
+  const auto bare = draw.blurred(shot, {});
+  EXPECT_EQ(*std::ranges::max_element(bare), 0.);
+  EXPECT_EQ(apart(draw.blurred(shot, bloom), bare).most, 0.);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

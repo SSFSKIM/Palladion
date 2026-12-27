@@ -3,6 +3,7 @@
 import gc
 import weakref
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,9 +13,11 @@ from palladion.core.invocation import building
 from palladion.ir import container, schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout import Flex
+from palladion.mobject import cuts, inset, stage, world
 from palladion.runner.tests import test_speech as speech
 from palladion.tex import tex_lock
 from palladion.tex.tests.test_external import equation, lock_sample, project  # noqa: F401
+from palladion.water import sea
 from palladion_materializer.blobstore import BlobStore
 from palladion_materializer.formats import write_tex
 
@@ -98,18 +101,31 @@ def recorded_tex(monkeypatch):
     monkeypatch.setattr(tex_lock, "_compile_one", lambda *a: data)
 
 
-def test_write_wire_publishes_cold_ink_but_inspection_does_not(project, recorded_tex):
+@pytest.mark.parametrize("part", [lambda eq: eq, lambda eq: eq[1]], ids=["equation", "part"])
+@pytest.mark.parametrize("beside", ["nothing", "things elsewhere", "a view", "a view of it", "a stage"])
+def test_write_wire_publishes_cold_ink_but_inspection_does_not(project, recorded_tex, monkeypatch, part, beside):
+    # whether a process has made views, stages, layers in the world, cuts and seas is its own to know, so that no other test decides here
+    for of, name in ((inset, "_ANY"), (stage, "_ANY"), (world, "_ANY"), (cuts, "ANY")):
+        monkeypatch.setattr(of, name, [beside != "nothing"])
+    monkeypatch.setattr(sea, "_ALL", [SimpleNamespace(_place=lambda *a, **k: None, _taken_away=lambda: None)] if beside != "nothing" else [])
     script, _ = project
     scene = scene_for((script.with_name("selected.py"), BlobStore(script.parent / "selected-blobs")))
-    scene.timeline = P.Write(equation()[1])
+    ink = part(equation())
+    if beside == "a view":
+        scene.add(P.View(P.Rectangle(width=4, height=2.25), width=3))
+    elif beside == "a view of it":
+        scene.add(P.View(P.Rectangle(width=4, height=2.25), width=3, only=[ink]))
+    elif beside == "a stage":
+        scene.add(P.View(P.Stage(P.Circle(), equation()), width=3))
+    scene.timeline = P.Write(ink)
     with pytest.raises(DiagnosticError, match="UNMATERIALIZED_EXTERNAL_TEX"):
         scene.to_wire()
     assert not scene.lock_dir.exists()
     path = script.parent / "wire"
-    scene.write_wire(path)
+    _, again = scene.write_wire(path), scene.to_wire()  # on one line, which a camera that the scene is given then names as its own
     assert not script.with_suffix(".lock").exists() and not project[1].root.exists()
     assert scene.blob_store.root.exists()
-    assert path.read_bytes() == scene.to_wire()
+    assert path.read_bytes() == again
 
 
 @pytest.mark.parametrize("start", [lambda s: s.to_wire(for_build=True), lambda s: s.to_wire(), lambda s: s.construct()],

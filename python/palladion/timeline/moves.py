@@ -95,7 +95,7 @@ class _Anywhere(_Moved):
             return SimpleNamespace(value=lambda p, cur: [None if w else x for w, x in zip(which, cur, strict=True)])
 
         super().__init__({i: (n, {p: goes(w) for p, w in does.items()}) for i, (n, does) in (moved or {}).items()},
-                         base, lambda r: [r.node], (), seed)
+                         base, (), seed)
 
     def prop(self, node, name) -> tuple:
         key = id(node), name
@@ -188,10 +188,11 @@ class Edit:
 
     @property
     def returns(self) -> bool:
-        """Whether it leaves its nodes as it found them, as an accent and an entrance do."""
+        """Whether it leaves its nodes as it found them, as an accent and an entrance do. What comes in another's place
+        (the way of a `ReplacementTransform`, which only adds) is where it belongs then: what holds it takes it along."""
         if "returns" not in self._kinds:
-            self._kinds["returns"] = not any(self._does(self.nodes[n], p, (1.,)).any() for n, p in self.values
-                                             if n not in self.back and n not in self.until)
+            self._kinds["returns"] = not self.adds and not any(
+                self._does(self.nodes[n], p, (1.,)).any() for n, p in self.values if n not in self.back and n not in self.until)
         return self._kinds["returns"]
 
     @property
@@ -925,7 +926,7 @@ class Moves:
 
         def over(e):
             if id(e.interval) not in held:
-                held[id(e.interval)] = _Held(compiler, e.interval, e.item.site)
+                held[id(e.interval)] = _Held(compiler, e.interval, e.item.site, e.nodes.values())
             return held[id(e.interval)]
 
         def capture(e, x, leaf=None):
@@ -1163,10 +1164,10 @@ def _runs(edits, in_turn) -> list:
 
 class _Held:
     """What moves that start after the first ones, or end before the last, read: taken over their own interval, and
-    held from its end."""
+    held from its end. `moves`: the nodes they move."""
 
-    def __init__(self, compiler, interval, site):
-        self.compiler, self.interval, self.site = compiler, interval, site
+    def __init__(self, compiler, interval, site, moves=()):
+        self.compiler, self.interval, self.site, self.moves = compiler, interval, site, tuple(moves)
         self.reads, self.of = [], {}
 
     def read(self, x):
@@ -1175,6 +1176,7 @@ class _Held:
             if i % 2 == 0:
                 self.tracker = Tracker()
                 self.tracker.site = self.site
+                self.tracker._moves = self.moves  # how they stand is what it holds, and follows nothing (`Lens.check_live`)
             self.reads.append((self.tracker, x))
             self.of[id(x)] = self.tracker.read("value", i % 2)
         return self.of[id(x)]

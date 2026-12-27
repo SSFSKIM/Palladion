@@ -194,8 +194,7 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
         if (scene::rows_move(w) || by_place) out.any = out.copies = true;
         continue;
       }
-      const bool by_shape = (w.kind == scene::Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count) ||
-                            (w.kind == scene::Draw3::Kind::Shape && w.shape->at.size() > 1);
+      const bool by_shape = scene::shape_changes(w);
       if (by_shape) out.shapes.push_back(first + k);
       else if (by_place) out.draws.push_back(first + k);
       out.any |= by_place || by_shape;
@@ -239,8 +238,9 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   std::memcpy(to, of.data(), of.size() * 4), to += aligned(of.size() * 4);
   if (m.copies) {
     std::uint32_t then[kMoments];
-    for (std::uint32_t k = 0; k < kMoments; ++k) then[k] = rays::moment_step(k, steps);
-    const auto places = copies->seen_at(step, then);
+    const bool between = d.scene3->middle && steps == 3;  // as their instances are (rays.h)
+    for (std::uint32_t k = 0; k < kMoments; ++k) then[k] = between ? k : rays::moment_step(k, steps);
+    const auto places = copies->seen_at(step, std::span(then).first(between ? 3 : kMoments), between);
     std::memcpy(to, &places, sizeof places);
   }
   return after_bytes(taken, m, chunks.size());

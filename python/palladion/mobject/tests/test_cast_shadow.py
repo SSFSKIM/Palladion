@@ -28,10 +28,11 @@ def ev(e) -> float:
         return e.value
     if e.op == Op.Read:
         o = e.owner
+        to = np.eye(4) if o.frame is None else np.linalg.inv(world(o.frame))
         if o.channel == "world":
-            return world(o.node).T.flat[o.component]
-        if o.channel.endswith("_box"):
-            return float(AT[id(o.node)].get_center()[o.component % 3])  # its middle, for both ends of a box
+            return (to @ world(o.node)).T.flat[o.component]
+        if o.channel.endswith("_box"):  # its middle, for both ends of a box
+            return float((to @ [*AT[id(o.node)].get_center(), 1])[o.component % 3])
         prop = next(k for c in type(o.node).__mro__ for k, p in vars(c).items() if getattr(p, "pid", None) == o.property)
         base = o.node.base(prop)
         return ev(base[o.component] if isinstance(base, tuple) else base)
@@ -98,6 +99,39 @@ def test_a_scene_moved_as_one_keeps_its_shadow_where_it_falls(moved) -> None:
     assert np.allclose(seen(flat, (1, 2)), (1 - 1.2, .8))
 
 
+def test_on_a_card_it_falls_as_on_the_flat_drawing_however_the_card_stands(monkeypatch) -> None:
+    def drawn(*card):
+        man, lamp, floor = P.Square(1, fill_opacity=1), P.Dot((2, 1, 0)), P.Line((-3, -1, 0), (3, -1, 0))
+        shadows = [P.CastShadow(man, (0, 0, 0), size=2), P.CastShadow(man, lamp, size=1.5), P.CastShadow(man, ground=floor)]
+        for x in (lamp, floor):
+            AT[id(x.node)] = x
+        held = P.VGroup(floor, P.VGroup(*shadows).shift(P.UP), man, lamp).shift(P.RIGHT)
+        scene = P.Scene(camera=P.Camera(look_at=(0, 0, 0), distance=9)) if card else P.Scene()
+        if card:
+            held = P.InWorld(held)
+            for how in card:
+                how(held)
+        scene.add(held)
+        out, was = [], effects.gather
+
+        def gather(core):
+            out.extend([base(n, name) for name in ("rotation", "angle", "skew", "scale")] +
+                       [base(n.fill_paint.node, name) for name in ("angle", "scale", "translation", "blur_sigma")]
+                       for shadow in shadows for n in [shadow[0].node])
+            was(core)
+
+        monkeypatch.setattr(effects, "gather", gather)
+        assert scene.to_wire()
+        monkeypatch.setattr(effects, "gather", was)
+        return out
+
+    flat = drawn()
+    assert len(flat) == 3
+    for how in ([lambda c: c.shift(3 * P.RIGHT)], [lambda c: c.scale(1.5), lambda c: c.rotate(1.2, axis=P.RIGHT), lambda c: c.shift((3, 1, 2))]):
+        for one, other in zip(flat, drawn(*how), strict=True):
+            assert all(np.allclose(a, b, atol=1e-9) for a, b in zip(one, other, strict=True))
+
+
 def pictured(scene, monkeypatch) -> list:
     """What the shadows of the scene are of, by type, as the package is written."""
     seen, was = [], effects.gather
@@ -116,14 +150,14 @@ def pictured(scene, monkeypatch) -> list:
 
 
 def test_it_goes_on_with_what_the_object_turns_into(monkeypatch) -> None:
-    for turn, then in ((P.Transform, []), (P.ReplacementTransform, ["Circle"])):
+    for turn, then in ((P.Transform, []), (P.ReplacementTransform, ["Circle"])):  # a `Transform` changes the man himself
         scene, man, other = P.Scene(), P.Square(1, fill_opacity=1), P.Circle(1)
         shadow = P.CastShadow(man, P.ORIGIN)
         scene.add(shadow, man)
         scene.play(turn(man, other))
         scene.play((man if turn is P.Transform else other).animate.shift(P.LEFT), shadow.animate.set_color(P.RED))
         once = pictured(scene, monkeypatch)
-        assert sorted(once) == sorted(["Square", "Morph", *then] * 2)
+        assert sorted(once) == sorted(["Square", *then] * 2)
         assert len(shadow.node.children) == 2 and scene.to_wire() == scene.to_wire()
     scene, man = P.Scene(), P.Square(1, fill_opacity=1)
     scene.add(P.CastShadow(man, P.ORIGIN), man)

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <stdexcept>
 #include <variant>
 
 #include "palladion/shaders/pld_view3d_exact_shaders.h"
@@ -19,7 +20,8 @@ Module of(const Module& plain) {
       {view_opaque(), view_opaque_images()}, {view_coded(), view_coded_images()}, {view_under(), view_under_images()},
       {view_see(), view_see_images()}, {view_glass_see(), view_glass_see_images()}, {view_lit_see(), view_lit_see_images()},
       {view_lit_materials_see(), view_lit_materials_see_images()}, {view_lit_materials_see_air(), view_lit_materials_see_air_images()},
-      {view_lit_see_metal(), view_lit_see_metal_images()},
+      {view_lit_see_metal(), view_lit_see_metal_images()}, {view_see_metal(), view_see_metal_images()},
+      {view_shade_cards_metal(), view_shade_cards_metal_images()},
       {view_tile_draw(), view_tile_draw_images()},
       {view_lit_materials(), view_lit_materials_images()}, {view_opaque_lit_materials(), view_opaque_lit_materials_images()},
       {view_lit_materials_around(), view_lit_materials_around_images()}, {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_images()},
@@ -31,8 +33,8 @@ Module of(const Module& plain) {
       {view_opaque_lit_around(), view_opaque_lit_around_images()}, {view_opaque_lit_around_suns(), view_opaque_lit_around_suns_images()},
       {view_lit_left(), view_lit_left_images()}, {view_lit_left_around(), view_lit_left_around_images()},
       {view_lit_left_materials(), view_lit_left_materials_images()}, {view_lit_left_materials_around(), view_lit_left_materials_around_images()},
-      {view_see_air(), view_see_air_images()}, {view_shade_air(), view_shade_air_images()}, {view_shade_cards_air(), view_shade_cards_air_images()},
-      {view_lit_air(), view_lit_air_images()}, {view_opaque_lit_air(), view_opaque_lit_air_images()}, {view_lit_see_air(), view_lit_see_air_images()},
+      {view_see_air(), view_see_air_images()}, {view_shade_air(), view_shade_air_images()}, {view_shade_cards_air(), view_shade_cards_air_images()}, {view_shade_cards_metal_air(), view_shade_cards_metal_air_images()},
+      {view_lit_air(), view_lit_air_images()}, {view_opaque_lit_air(), view_opaque_lit_air_images()}, {view_lit_see_air(), view_lit_see_air_images()}, {view_lit_see_metal_air(), view_lit_see_metal_air_images()},
       {view_lit_around_air(), view_lit_around_air_images()}, {view_opaque_lit_around_air(), view_opaque_lit_around_air_images()},
       {view_opaque_shade_air(), view_opaque_shade_air_images()},
       {view_lit_materials_air(), view_lit_materials_air_images()}, {view_opaque_lit_materials_air(), view_opaque_lit_materials_air_images()},
@@ -49,17 +51,27 @@ Module in_air(const Module& plain) {
   using namespace shaders;
   static const auto pairs = std::to_array<std::array<Module, 2>>({
       {view_see(), view_see_air()}, {view_cards(), view_cards_air()}, {view_shade(), view_shade_air()}, {view_shade_cards(), view_shade_cards_air()},
-      {view_opaque_shade(), view_opaque_shade_air()}, {view_lit(), view_lit_air()}, {view_opaque_lit(), view_opaque_lit_air()},
-      {view_lit_see(), view_lit_see_air()}, {view_lit_materials_see(), view_lit_materials_see_air()}, {view_lit_cards(), view_lit_cards_air()}, {view_lit_around(), view_lit_around_air()},
+      {view_shade_cards_metal(), view_shade_cards_metal_air()}, {view_opaque_shade(), view_opaque_shade_air()}, {view_lit(), view_lit_air()}, {view_opaque_lit(), view_opaque_lit_air()},
+      {view_lit_see(), view_lit_see_air()}, {view_lit_materials_see(), view_lit_materials_see_air()}, {view_lit_cards(), view_lit_cards_air()},
+      {view_lit_see_metal(), view_lit_see_metal_air()}, {view_lit_cards_metal(), view_lit_cards_metal_air()}, {view_lit_around(), view_lit_around_air()},
       {view_opaque_lit_around(), view_opaque_lit_around_air()}, {view_lit_materials(), view_lit_materials_air()},
       {view_opaque_lit_materials(), view_opaque_lit_materials_air()}, {view_lit_materials_around(), view_lit_materials_around_air()},
-      {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_air()},
+      {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_air()}, {view_shaded_lists(), view_shaded_lists_air()},
+      {view_shaded_tail_32(), view_shaded_tail_32_air()}, {view_shaded_tail_128(), view_shaded_tail_128_air()},
+      {view_shaded_tail_512(), view_shaded_tail_512_air()}, {view_shaded_tail_4096(), view_shaded_tail_4096_air()},
+      {view_shaded_tail_parallel32(), view_shaded_tail_parallel32_air()}, {view_shaded_tail_parallel128(), view_shaded_tail_parallel128_air()},
       // The air is asked by one kernel for any lamps, which leaves no pixel to another.
       {view_lit_suns(), view_lit_air()}, {view_opaque_lit_suns(), view_opaque_lit_air()}, {view_lit_around_suns(), view_lit_around_air()},
       {view_opaque_lit_around_suns(), view_opaque_lit_around_air()},
   });
   const auto it = std::ranges::find(pairs, plain, [](const auto& p) { return p[0]; });
   return it == pairs.end() ? nullptr : (*it)[1];
+}
+
+/// Of a module that shades and has no form that asks the air: whether nothing is missing for that.
+bool plain_there_too(const Module& m) {
+  using namespace shaders;
+  return m == view_lit_left() || m == view_lit_left_around() || m == view_lit_left_materials() || m == view_lit_left_materials_around();  // the air's kernels leave no pixel to these
 }
 
 template <class Twin>
@@ -84,7 +96,27 @@ void doubled(graph::Executable& x, Twin&& own, std::span<const std::array<Module
 
 void with_images(graph::Executable& x, std::span<const std::array<Module, 2>> more) { doubled(x, of, more, ".images"); }
 
-void with_air(graph::Executable& x, std::span<const std::array<Module, 2>> more) { doubled(x, in_air, more, ".air"); }
+void with_air(graph::Executable& x, std::span<const std::array<Module, 2>> more) {
+  constexpr const char* kBodies = "kAirBodies";  // air.slang
+  const std::size_t own = x.pipelines.size();
+  for (std::size_t i = 0; i < own; ++i)
+    std::visit([](const auto& d) {
+      if (of(d.module) && !in_air(d.module) && !plain_there_too(d.module)) throw std::logic_error(d.label + " shades and has no form that asks the air");
+    }, x.pipelines[i]);
+  doubled(x, in_air, more, ".air");
+  for (std::size_t i = own; i < 2 * own; ++i) {
+    auto with = x.pipelines[i];
+    const auto of = [&](auto& p, bool bodies) {
+      std::visit([&](auto& d) {
+        if (std::ranges::find(d.module->constants, kBodies, &gpu::ShaderConstant::name) == d.module->constants.end()) return;
+        d.constants = {{kBodies, bodies}};
+        if (bodies) d.label += ".bodies";
+      }, p);
+    };
+    of(x.pipelines[i], false), of(with, true);
+    x.pipelines.push_back(std::move(with));
+  }
+}
 
 void without_images(graph::Executable& x) {
   x.pipelines.resize(x.pipelines.size() / 2);

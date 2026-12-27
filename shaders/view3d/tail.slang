@@ -5,12 +5,16 @@
 // width is its ticket offset in words. The true width lives in step.
 groupshared uint groupWords[TAIL_LIMIT];
 #ifdef VIEW_PLACES
+#if TAIL_LIMIT <= 512
+#define TAIL_KEY 7  // the samples go beside the place in the permutation
+#else
 #define TAIL_KEY 8
+#endif
 #else
 #define TAIL_KEY 5
 #endif
 #if TAIL_LIMIT <= 512
-// At most 18 KiB including the permutation.
+// At most 16 KiB including the permutation: Metal's shader validation takes as much again, and a group has 32.
 groupshared uint tailKeys[TAIL_KEY * TAIL_LIMIT];
 #else
 // Only for the largest class: the permutation alone is 16 KiB.
@@ -60,7 +64,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane == 0) groupWords[0] = head;
 #endif
     uint extent = tailExtent(count);
-    Acc acc = emptyAcc();
+    Acc acc = startSample(p, lane);
     uint layers = 0;
     for (uint i = lane; i < extent; i += 32) {
         if (i < count) tailDepths(i, start);
