@@ -4,6 +4,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include "frame.h"
 #include "palladion/ir/light_colour.h"
@@ -48,7 +49,7 @@ static_assert(sizeof(Many) == 48 && sizeof(Gives) == 24 && sizeof(Thing) == 16);
 constexpr A kRow = 8 * (2 * kSets + 1);  // many.slang's ManyScenes
 constexpr A kHead = 64;  // bytes: many_rays.slang's kWorkHead
 
-enum class Of : U { Values, Work, Between, Heft, SeenBy, Pure, Report, Tiles, Owns, Table, K = Table + 5, S, More, Others, Light, Rest, Tables };
+enum class Of : U { Values, Work, Between, Filtered, Heft, SeenBy, Pure, Report, Tiles, Owns, Table, K = Table + 5, S, More, Others, Light, Rest, Tables };
 struct Used {
   Of what;
   gpu::Access access;
@@ -72,13 +73,20 @@ const std::vector<Step>& steps() {
         {"blocks", "csBlocks", 32, {{Values, Read}, {K, Read}, {Tables, ReadWrite}, {Pure, Read}}},
         {"plain", "csPlain", 8, with(seen, {{Work, ReadWrite}, {Owns, ReadWrite}, {Tables, Read}, {Light, Write}, {Heft, Write}, {Rest, Write}}), true},
         {"rest", "csRest", kList, with(seen, {{Tiles, Read, true}, {Work, ReadWrite}, {Tables, Read}, {Light, ReadWrite}, {Heft, Write}, {Rest, ReadWrite}}), true},
+        {"widths", "csWidths", kList, {{Values, Read}, {Tiles, Read, true}, {Work, ReadWrite}, {Tables, Read}}},
         {"alone", "csAlone", kList, with(seen, {{Tiles, Read, true}, {Work, ReadWrite}, {Owns, ReadWrite}, {Tables, Read}, {Light, Read}, {Heft, Read}, {Rest, Read}}), true},  // where a surface of a copy was
         {"own", "csOwn", kList, with(seen, {{Owns, Read, true}, {Work, ReadWrite}, {Tables, ReadWrite}, {Light, ReadWrite}, {Heft, ReadWrite}, {Rest, ReadWrite}}), true},
         {"across", "csAcross", kList, with(seen, {{Tiles, Read, true}, {Work, ReadWrite}, {Tables, Read}, {Light, Read}, {Heft, Read}, {Rest, Read}, {Between, Write}})},
-        {"down", "csDown", kList, with(seen, {{Tiles, Read, true}, {Work, ReadWrite}, {Tables, Read}, {Light, ReadWrite}, {Heft, Read}, {Rest, ReadWrite}, {Between, Read}})}};
+        {"down", "csDown", kList, with(seen, {{Tiles, Read, true}, {Work, ReadWrite}, {Tables, Read}, {Filtered, Write}, {Heft, Read}, {Rest, ReadWrite}, {Between, Read}})},
+        {"far_across", "csFarAcross", kList, with(seen, {{Tiles, Read, true}, {Work, Read}, {Tables, Read}, {Filtered, Read}, {Heft, Read}, {Between, Write}})},
+        {"far_down", "csFarDown", kList, with(seen, {{Tiles, Read, true}, {Work, Read}, {Tables, Read}, {Between, Read}, {Heft, Read}, {Filtered, Write}})},
+        {"shape", "csShape", kList, with(seen, {{Tiles, Read, true}, {Work, Read}, {Tables, Read}, {Filtered, Read}, {Heft, Read}, {Light, Write}})}};
   }();
   return all;
 }
+
+/// The passes from the filter's second on, whose `light` is what they write (many_rays.slang).
+bool filters(U step) { return std::string_view(steps()[step].name) == "down" || std::string_view(steps()[step].name).starts_with("far_"); }
 
 std::vector<SlotTemplate> slots() {
   const auto texture = [](const char* name, gpu::Format format) {
@@ -86,7 +94,7 @@ std::vector<SlotTemplate> slots() {
     s.format = format, s.usage = gpu::kTexSampled | gpu::kTexStorage;
     return s;
   };
-  return {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"work"}, texture("between", gpu::Format::RG32Uint), texture("heft", gpu::Format::R32Uint),
+  return {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"work"}, texture("between", gpu::Format::RG32Uint), texture("filtered", gpu::Format::RG32Uint), texture("heft", gpu::Format::R32Uint),
           texture("seen", gpu::Format::RGBA32Uint), texture("pure", gpu::Format::RGBA32Uint), {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"tiles"}, {"owns"},
           {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"scenes", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
 }
@@ -155,7 +163,7 @@ Work work_of(const SizeContext& c) {
   w.lists = (kHead + 4 * tiles + 15) / 16 * 16;
   w.stake = w.lists + 8 * own_room(c);
   w.edges = (w.stake + 65 * 4 * tiles + 15) / 16 * 16;
-  w.spare = w.edges + 16 * 4 * tiles;
+  w.spare = w.edges + 2 * 16 * 4 * tiles;
   w.end = w.spare + 16 * rest_room(c);
   return w;
 }
@@ -193,7 +201,7 @@ Sizes sizes(const SizeContext& c) {
   Sizes s;
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8);
   const Work w = work_of(c);
-  s.slots = {room_of(*c.nodes[0], c.frame).end, w.end, 0, 0, 0, 0, kHead, 16, 16, kRow, kRow, kRow, kRow, kRow};
+  s.slots = {room_of(*c.nodes[0], c.frame).end, w.end, 0, 0, 0, 0, 0, kHead, 16, 16, kRow, kRow, kRow, kRow, kRow};
   s.extents.resize(s.slots.size());
   for (const Of quarter : {Of::SeenBy, Of::Pure}) s.extents[U(quarter)] = {2 * ((c.width + 7) / 8), 2 * ((c.height + 7) / 8)};
   if (c.dispatch_limit && tiles > c.dispatch_limit) s.error = "many lamps: " + std::to_string(tiles) + " tiles of 8 x 8, past the " + std::to_string(c.dispatch_limit) + " that one dispatch covers here";
@@ -302,7 +310,7 @@ void upload(const CpuContext& c, const Rays& rays) {
   m.gives = U(at.gives), m.things = U(at.things), m.chunks = U(at.chunks);
   f.room = U(c.sizes.output_bytes[0][view3d::ManyRest] / 8);
   m.spare = U(c.sizes.slots[U(Of::Work)] - 16 * A(f.room));
-  m.edges = U(m.spare - 64 * tiles);
+  m.edges = U(m.spare - 2 * 64 * tiles);
   m.lists = U((kHead + 4 * tiles + 15) / 16 * 16);
   m.stake = U((A(m.edges) - 65 * 4 * tiles) / 16 * 16);
   f.list = (m.stake - m.lists) / 8;
@@ -330,7 +338,8 @@ void record(RecordContext& c) {
       case Of::Work: p.work = e->address(use); break;
       case Of::Tiles: p.tiles = e->address(use); break;
       case Of::Owns: p.owns = e->address(use); break;
-      case Of::Between: p.between = e->handle(use); break;
+      // The filter reads one of the two and writes the other, in its last turns under other names.
+      case Of::Between: case Of::Filtered: (s.uses[u].access == Read ? p.between : filters(at) ? p.light : p.between) = e->handle(use); break;
       case Of::Heft: p.heft = e->handle(use); break;
       case Of::SeenBy: p.seen = e->handle(use); break;
       case Of::Pure: p.pure = e->handle(use); break;
