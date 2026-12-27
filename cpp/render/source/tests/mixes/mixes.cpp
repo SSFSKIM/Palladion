@@ -7,6 +7,7 @@
 // but in "areas", which is a sharp frame as `--edges areas` asks for it.
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -18,6 +19,7 @@
 #include <thread>
 #include <vector>
 
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/eval/scene.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/media/loop_sinks.h"
@@ -108,8 +110,7 @@ Made make(Stage& s, const std::shared_ptr<source::SceneWorkers>& workers, const 
   gpu::Device& device = s.trace->device();
   Made made{.two_views = two_views};
   loop::EngineJob& job = made.job;
-  const bool worlds = device.deviceClass() == gpu::DeviceClass::VulkanCore;  // elsewhere a frame with a layer in the world is refused by name
-  Snapshot r = source::add_kernels(*s.base(two_views, worlds && b.world, worlds && b.planes), b.formulas);
+  Snapshot r = source::add_kernels(*s.base(two_views, b.world, b.planes), b.formulas);
   if (b.finish) r = source::add_finish(*r);
   if (b.layers) r = source::add_layers(*r);
   if (b.shaders) r = source::add_shaders(*r, b.shaders);
@@ -189,7 +190,9 @@ int main() try {
       ir::Diagnostics diagnostics;
       const auto scene = scene::OpenedScene::open_file(package, diagnostics);
       require(scene && !diagnostics.has_errors(), "no such package: " + package);
-      workers = std::make_shared<source::SceneWorkers>(scene), open = package;
+      source::Brought given;  // the store that check.py had the packages built with
+      if (const char* root = std::getenv("PALLADION_BLOB_ROOT")) given.blobs = daemon::jobs::blobs_at(root);
+      workers = std::make_shared<source::SceneWorkers>(scene, given), open = package;
     }
     std::optional<Made> made;
     for (std::int64_t frame; words >> frame;) {

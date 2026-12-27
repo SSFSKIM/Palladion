@@ -66,12 +66,13 @@ KINDS = "a shape", "a group", "a layout", "axes", "a text", "a solid"
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("seed", [0, 1, 2, 5])  # (5: a first move of a shape that takes no time)
 def test_it_goes_back_whatever_moved_it(film, kind, seed):
     rng = random.Random(f"{kind} {seed}")
     x, keys = some_things(kind)
     scene = P.Scene(fps=10)
     scene.add(x)
+    scene.wait(.1)  # so that a first move that takes no time doesn't have it elsewhere in the first frame
     home, moves = x.placement, [
         lambda: x.animate.shift(rng.uniform(-2, 2) * P.RIGHT + P.UP),
         lambda: x.animate.scale(rng.choice((.4, 1.7))),
@@ -83,8 +84,8 @@ def test_it_goes_back_whatever_moved_it(film, kind, seed):
     for move in rng.sample(moves[:-2] if kind in ("a layout", "axes") else moves, 4):
         try:
             scene.play(move())
-        except NotImplementedError:  # a placement in an area is refused after a turn of some kinds
-            continue
+        except (NotImplementedError, DiagnosticError) as e:  # a placement in an area is refused after a turn of some kinds
+            assert isinstance(e, NotImplementedError) or "is turned, not by a quarter turn" in str(e)
     scene.play(x.animate.set(placement=home))
     scene.wait(.2)
     ev = film(scene)

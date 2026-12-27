@@ -7,7 +7,7 @@ A line for each fault, the smallest mix first, and for those that have a faulty 
 engine refuses otherwise than things.py says (a null pointer pushed, a pass that names no slot, a kind without an
 implementation), and a frame in which nothing draws a thing it shows.
 Every mix stands under the light a scene has of itself, and once more under none, where lamp and sky are things too; drawings
-and layers in the world also in a flat scene whose camera moves, on Vulkan, which alone draws layers and keeps pictures. The
+and layers in the world also in a flat scene whose camera moves (without the still drawings on Metal, which keeps no pictures). The
 frames are 320x180, on Vulkan's trace device sharp, sharp with edges by areas, by the shutter's 8 steps, by 8 with two views,
 and as a film's are; on Metal's sharp and as a film's. What is computed is not looked at: no kernel runs. Needs palladion,
 palladiond, pld-shaderc, pld-ir and pld-mixes built in build/release.
@@ -82,6 +82,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="pld-mixes-", dir="/tmp") as folder, ThreadPoolExecutor(a.jobs) as pool:
         os.environ.setdefault("PALLADION_RUNTIME_DIR", folder)  # a daemon of its own, whose socket's path has to be short
         os.environ.setdefault("PALLADION_DAEMON_IDLE_EXIT", "60")
+        os.environ["PALLADION_BLOB_ROOT"] = str(Path(folder) / "blobs")
         plans = {}
         solid = [n for n in THINGS if n not in OF_FLAT]
         for scene, names in (("own", [n for n in solid if n not in LIGHTS]), ("none", solid), ("flat", FLAT)):
@@ -91,7 +92,7 @@ def main() -> int:
                     plans[f"{scene}-{i}"] = [LIGHTS[:1], *mixes] if scene == "none" else mixes
         built = dict(zip(plans, pool.map(lambda p: build(Path(folder), *p), plans.items())))
         tasks = [(built[name], on, steps, first, mixes[first:first + SHARE]) for name, mixes in plans.items() for on, all_ in SHUTTERS.items() for steps in all_
-                 for first in range(0, len(mixes), SHARE) if on == "vulkan" or not name.startswith("flat")]
+                 for first in range(0, len(mixes), SHARE) if on == "vulkan" or name != "flat-0"]  # the still drawings, which Vulkan alone keeps as a picture
         made = time.monotonic() - began
         rows = [row for part in pool.map(record, tasks) for row in part]
     bad: dict = {}
