@@ -37,7 +37,7 @@ Arriving throughArriving<let Longer : bool>(int2 p, Surface s, MaterialPoint at,
     Surface found;
     const TrianglesOf whose = {};
     if ((lit->kinds & kFrontLit << glass) != 0u && frontSurface(frontOf(lit)->surfaces[glass], lit->camera, whose, p, chunk.draw, s.samples, at.position, found))
-        return arrivingAt<Longer>(litOfFront(lit, glass), p, found, at, spot, uses, named, to, lamps, varied, fits);
+        lit = litOfFront(lit, glass), s = found;
     return arrivingAt<Longer>(lit, p, s, at, spot, uses, named, to, lamps, varied, fits);
 }
 #endif
