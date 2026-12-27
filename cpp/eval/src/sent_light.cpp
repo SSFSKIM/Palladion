@@ -843,7 +843,7 @@ class Gatherer {
     // Of what wears a shader this is what is known where that has no answer: the one colour that its light is said to have, and what a
     // Matter leaves as the body states it.
     if (p.shader >= 0) {
-      out.shader = true, out.shades = p.casts_shadows && !p.lets_through;
+      out.shader = true, out.shades = p.casts_shadows && !p.shader_lets_through;
       if (!left.light) out.glow = {};
       if (!left.matter) out.metal = 0, out.rough = 1;
     }

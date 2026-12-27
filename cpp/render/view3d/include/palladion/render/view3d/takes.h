@@ -23,10 +23,14 @@ struct Takes {
     std::uint32_t draw, next;  // `next`: the draw's word without its cutters
   };
   std::vector<Cut> cuts;  // the draws that cutters take part of away, ascending
+  /// The draws whose shader says it, ascending: a kernel that can't ask it takes nothing there, and one that can asks them
+  /// beside this (rays/asks.slang; scene::ShaderCall::lets_through).
+  std::vector<std::uint32_t> told;
   ir::Hash hash{};           // of it all, wherever the device has the images; zero where `words` is empty
 
-  /// Whether every word is at most `most`, and there is no image and no cutter.
+  /// Whether every word is at most `most`, and there is no image, no cutter and no shader.
   bool at_most(std::uint32_t most) const;
+  bool some(std::uint32_t draw) const;  // whether it may take any
   std::size_t bytes() const;  // the words and then the records, a multiple of 16
   /// Writes them at `at` from `base`, a multiple of 16, which the kernel names the records from, for a view of shutter step
   /// `step`. Of a frame's attempt alone, as FrameData::put_images: they hold the addresses of what it has loaded.

@@ -154,6 +154,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
   materials::add_space(r, shaders);
   materials::add_materials(r, shaders, reads_cards(base));
   if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r);
+  shadows::add_shaded(r, shaders, gpu::DeviceClass::VulkanCore);
   return r.freeze();
 }
 

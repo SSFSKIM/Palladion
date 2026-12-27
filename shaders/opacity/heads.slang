@@ -1,21 +1,33 @@
-// What a pass that follows rays is given while it writes what they go through, and while it reads what that takes
-// (shaders/rays/asks.slang, cpp/render/opacity/rounds.h).
+// What a pass that follows rays is given while it writes what they go through, and while it reads what that takes; and before
+// each such round none of its askers has asked (shaders/rays/asks.slang, cpp/render/opacity/rounds.h).
 #include "../rays/ray_asks.slang"
 
 struct HeadsPush {
     RayAsks* writes;
     RayAsks* reads;
     uint64_t values, lists, words;
-    uint keys, room, instances, pad;
+    uint keys, room;
+    uint across;  // threads of a row
+    uint first;   // of a frame's rounds: nothing is known of how many words were wanted
 };
 [[vk::push_constant]] ConstantBuffer<HeadsPush> gHeads;
 
 [shader("compute")]
-[numthreads(1, 1, 1)]
-void csHeads() {
+[numthreads(64, 1, 1)]
+void csHeads(uint3 id : SV_DispatchThreadID) {
+    uint* words = (uint*)gHeads.words;
+    const uint i = id.y * gHeads.across + id.x;
+    if (i >= kAsksHead + gHeads.keys) return;
+    if (i >= kAsksHead) {
+        words[i] = 0u;
+        return;
+    }
+    if (i != 0u) return;
+    words[1] = gHeads.first != 0u ? 0u : max(words[0], words[1]);
+    words[0] = 0u, words[2] = gHeads.room - kAsksHead - gHeads.keys, words[3] = 0u;
     RayAsks a;
-    a.values = gHeads.values, a.lists = (OpacityAsks*)gHeads.lists, a.words = (uint*)gHeads.words;
-    a.keys = gHeads.keys, a.room = gHeads.room, a.instances = gHeads.instances;
+    a.values = gHeads.values, a.lists = (OpacityAsks*)gHeads.lists, a.words = words;
+    a.keys = gHeads.keys, a.room = gHeads.room, a.instances = 0u;
     a.phase = kAsksWrite, *gHeads.writes = a;
     a.phase = kAsksRead, *gHeads.reads = a;
 }

@@ -5,6 +5,7 @@
 #include <string>
 
 #include "frame.h"
+#include "palladion/render/opacity/rounds.h"
 #include "palladion/render/rays/parts.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
@@ -183,7 +184,7 @@ bool behind(const Node& n, const void* frame) {
 // Whether some of what light goes through moves in the shutter. A surface that asks for itself then asks of that itself too:
 // two rays, of a half of the shutter each, say too little of where a pane has been.
 bool sheer_moves(const Movers& m, const view3d::Takes& taken) {
-  const auto of = [&](U draw) { return draw < taken.words.size() && taken.words[draw] != 0; };
+  const auto of = [&](U draw) { return taken.some(draw); };
   return m.copies || std::ranges::any_of(m.draws, of) || std::ranges::any_of(m.shapes, of);
 }
 U variant(const Node& n) { return U(some_glass(n)) + 2 * U(some_moves(n)); }  // of variants()
@@ -584,6 +585,16 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
   if (const std::vector<U> draws = answering(*d.scene3); !draws.empty()) answers = hash_of(draws.data(), draws.size() * sizeof(U));
   if (taken && taken->shares.size() != nodes.size()) throw std::invalid_argument("shadows: a second view of other lamps than the first");
   std::vector<NodeRef> out;
+  std::optional<opacity::Inputs> says;
+  // Of a node behind whose lamps' light shaders say what some things let by: the kind that asks them.
+  const auto add_node = [&](const char* kind, U node, std::vector<Value> params, std::vector<std::vector<Input>> inputs) {
+    const auto& told = scenes[node].told;
+    if (!told) return out.push_back(b.add(kind, std::move(params), std::move(inputs)));
+    if (!says) says = opacity::add_inputs(b, d);
+    inputs.insert(inputs.end(), {says->surfaces, says->rows, says->textures});
+    for (Value& v : opacity::params_of(d, *told)) params.push_back(std::move(v));
+    out.push_back(b.add(std::string(kind) + opacity::kShaded, std::move(params), std::move(inputs)));
+  };
   for (U node = 0; node < nodes.size(); ++node) {
     const std::vector<Input> asked = inputs_of(scenes[node]);
     const ir::Hash through = scenes[node].translucent ? reads.through : ir::Hash{};
@@ -591,11 +602,11 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
                               Value::u32(node * kNodeLamps), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(reads.moving), Value::boolean(through != ir::Hash{}),
                               Value::of(answers)};
     if (!changes_of.empty()) {
-      out.push_back(b.add(kLampChanges, std::move(params), {{Input::of(surfaces)}, {Input::of(changes_of[node])}, asked, copies}));
+      add_node(kLampChanges, node, std::move(params), {{Input::of(surfaces)}, {Input::of(changes_of[node])}, asked, copies});
       continue;
     }
     if (!taken) {
-      out.push_back(b.add(kLampSharesKind, std::move(params), {{Input::of(surfaces)}, asked, copies}));
+      add_node(kLampSharesKind, node, std::move(params), {{Input::of(surfaces)}, asked, copies});
       continue;
     }
     // Where each draw was, which the two views' own keys leave out.
@@ -609,7 +620,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
       places = hash_of(at.data(), at.size() * sizeof(scene::Mat4));
     }
     params.push_back(Value::u32(taken->step)), params.push_back(Value::of(places));
-    out.push_back(b.add(kLampSharesFromFirst, std::move(params), {{Input::of(surfaces)}, {Input::of(taken->surfaces)}, {Input::of(taken->shares[node])}, asked, copies}));
+    add_node(kLampSharesFromFirst, node, std::move(params), {{Input::of(surfaces)}, {Input::of(taken->surfaces)}, {Input::of(taken->shares[node])}, asked, copies});
   }
   return out;
 }
@@ -759,6 +770,39 @@ void register_shadows(Registry& r) {
   // A second view's is Vulkan's alone, as the shutter of two views is.
   for (const char* kind : {kLampSharesKind, kLampSharesFromFirst}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {first}, &error));
   require(r.prefer(kLampSharesKind, gpu::DeviceClass::AppleTile, {first}, &error));
+}
+
+void add_shaded(Registry& r, const std::shared_ptr<const package::Package>& package, gpu::DeviceClass cls) {
+  if (!package || !r.kind(kLampSharesKind) || std::ranges::none_of(package->shaders(), [](const package::Shader& s) { return s.opacity != nullptr; })) return;
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("shadows::add_shaded: " + error); };
+  const std::array modules{shaders::shared_rays_shaded(), shaders::shared_rays_shaded_moves(), shaders::changes_shaded()};
+  // `at`: the pipelines that ask what is translucent, and whose they are then.
+  const auto add = [&](const char* kind, const std::string& id, opacity::RoundsOf rounds, const std::vector<std::pair<std::size_t, U>>& at) {
+    const Implementation* of = r.implementation(kind, id);
+    if (!of) throw std::logic_error(std::string("shadows::add_shaded: no ") + kind + " by " + id);
+    Implementation i = *of;
+    for (const auto& [k, which] : at) i.exec.modules.push_back(std::get<gpu::ComputePipelineDesc>(i.exec.pipelines.at(k)).module = modules[which]);
+    require(r.add_implementation(opacity::shaded(std::move(i), package, cls, std::move(rounds)), &error));
+  };
+  const auto surfaces = [](const SizeContext& c, const Sizes&) { return std::max(A(c.width) * c.height + rest_room(c), own_room(c) * kNodeLamps); };
+  std::vector<std::pair<std::size_t, U>> first;
+  std::vector<std::string> follows;
+  for (std::size_t k = 0; k < steps().size(); ++k) {
+    if (!steps()[k].glass) continue;
+    follows.push_back(std::string("shadows.") + steps()[k].name);
+    for (const U moves : {0u, 1u}) first.push_back({moves * steps().size() + k, moves});
+  }
+  opacity::register_shaded_kind(r, kLampSharesKind);
+  for (const Rays& asked : kRays) add(kLampSharesKind, group_of(asked), {follows, U(Of::Values), kStep, U(slots().size()), 2, 1, surfaces}, first);
+  require(r.prefer(std::string(kLampSharesKind) + opacity::kShaded, cls, {group_of(kRays[0])}, &error));
+  if (cls != gpu::DeviceClass::VulkanCore) return;
+  opacity::register_shaded_kind(r, kLampSharesFromFirst);
+  for (const Rays& asked : kRays) add(kLampSharesFromFirst, group_of(asked), {{"shadows.own"}, second::Values, kStep, 4, 2, 1, surfaces}, {{2, 0}, {4, 1}});
+  require(r.prefer(std::string(kLampSharesFromFirst) + opacity::kShaded, cls, {group_of(kRays[0])}, &error));
+  opacity::register_shaded_kind(r, kLampChanges);
+  add(kLampChanges, "rays", {{"shadows.changes"}, changes::Values, kStep, 3, 2, 1, [](const SizeContext& c, const Sizes&) { return own_room(c); }}, {{3, 2}});
+  require(r.prefer(std::string(kLampChanges) + opacity::kShaded, cls, {"rays"}, &error));
 }
 
 }  // namespace palladion::render::shadows

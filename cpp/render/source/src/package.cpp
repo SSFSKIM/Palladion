@@ -31,6 +31,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/materials/materials.h"
+#include "palladion/render/opacity/rounds.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
@@ -767,7 +768,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::optional<graph::NodeRef> copied;  // of the frame's copies, once the graph has their node
   const auto add_casters = [&](graph::GraphBuilder& b) -> const std::vector<shadows::CastScenes>& {
     if (scenes.empty())
-      for (const rays::Scenes& s : casters) scenes.push_back(shadows::add_scenes(b, s)), scenes.back().copies = copied;
+      for (const rays::Scenes& s : casters) {
+        scenes.push_back(shadows::add_scenes(b, s)), scenes.back().copies = copied;
+        if (s.translucent && registry_->kind(std::string(shadows::kLampSharesKind) + opacity::kShaded) && opacity::asked(*s.translucent)) scenes.back().told = s.translucent;
+      }
     return scenes;
   };
   // Of shares that clouds have had their part of, those before that: what else is made of them is made of those.

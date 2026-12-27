@@ -29,6 +29,7 @@
 
 #include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
+#include "palladion/render/package/package.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/scene/description.h"
@@ -74,7 +75,8 @@ std::string group_of(const Rays&);  // "shared_rays.2.16"
 /// The rays::Scenes of one of these nodes as nodes of the graph; neither where nothing is in its lamps' way.
 struct CastScenes {
   std::optional<graph::NodeRef> opaque, translucent;
-  std::optional<graph::NodeRef> copies;  // of a frame with copies: the view's engine.copies, which says where each one stands
+  std::shared_ptr<const rays::Casters> told{};  // `translucent`'s, where shaders say what some of it lets by (opacity::asked) and the registry asks them (add_shaded)
+  std::optional<graph::NodeRef> copies{};  // of a frame with copies: the view's engine.copies, which says where each one stands
 };
 CastScenes add_scenes(graph::GraphBuilder&, const rays::Scenes&);
 /// What stands in the way of each of a frame's nodes (view3d::share_nodes): of lamps with the same things in their way it
@@ -147,5 +149,8 @@ std::vector<graph::NodeRef> add_placed_light(graph::GraphBuilder&, const scene::
 
 /// The kinds and their implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);
+/// The kinds beside those whose rays ask the shaders of `package` that say an opacity how much of a surface is there
+/// (opacity/rounds.h); nothing where none does.
+void add_shaded(graph::Registry&, const std::shared_ptr<const package::Package>& package, gpu::DeviceClass);
 
 }  // namespace palladion::render::shadows

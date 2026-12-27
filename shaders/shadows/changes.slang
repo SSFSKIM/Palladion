@@ -32,6 +32,11 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> gChanges;
 uint* copies() { return gChanges.copies; }
+#ifdef SHADED  // csChanges once more, where shaders say what some things let by (rays/asks.slang)
+ShadowFrame* frame() { return (ShadowFrame*)((RayAsks*)gChanges.frame)->values; }
+#else
+ShadowFrame* frame() { return gChanges.frame; }
+#endif
 static const uint kAsked = 16u, kFirst = 0x1824u;  // points of a lamp at each moment; and a bit for each of the four that are asked first
 
 bool passes(Moving m, float3 from, float3 way, float far) {
@@ -45,11 +50,12 @@ Surface surfaceOf(int2 p, uint k, uint more) {
     return unpackSurface(r.xy, r.zw, more + k - 1u);
 }
 
+#ifndef SHADED
 groupshared uint groupRest;
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csChanging(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
-    ShadowFrame* f = gChanges.frame;
+    ShadowFrame* f = frame();
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) gChanges.list[1] = gChanges.list[2] = 1u, gChanges.list[kOwnGiven] = f->list, gChanges.list[kOwnGiven + 1u] = f->room;
@@ -91,6 +97,7 @@ void csChanging(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (at == 0u && groupRest != 0u) InterlockedMax(gChanges.list[kOwnRest], groupRest);
 }
+#endif
 
 // Points over a lamp that are even where they are few: a spiral over a disc, a lattice over a square. `own`: a pixel's, 0 to 1, by which they
 // are turned or shifted: what sixteen can't tell of a slow change, a pixel's neighbours do (painted_points.slang, variedAt).
@@ -105,7 +112,10 @@ float2 pointOn(uint kind, uint k, float own) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csChanges(uint3 id : SV_DispatchThreadID) {
-    ShadowFrame* f = gChanges.frame;
+#ifdef SHADED
+    sAsks = (RayAsks*)gChanges.frame;
+#endif
+    ShadowFrame* f = frame();
     if (id.x >= min(gChanges.list[kOwnCount], f->list)) return;
     const uint at = gChanges.list[kOwnHead + 2u * id.x], what = gChanges.list[kOwnHead + 2u * id.x + 1u], k = what & 3u;
     const uint2 px = uint2(at & 0xffffu, at >> 16);
@@ -129,6 +139,9 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
                     if ((kFirst >> n & 1u) != 1u - part) continue;
                     CastPoint a = {};
                     a.lamp = pointOn(f->lamp[j].kind, n, own), a.moment = (float(m) + .5) / float(kMoments);
+#ifdef SHADED
+                    asking(id.x, (j * kMoments + m) * kAsked + n, kNodeLamps * kMoments * kAsked);
+#endif
                     ask<Asks::Both, false>(gChanges.scene, gChanges.glass, f, j, spot, a, o);
                 }
                 arrived[m] += o.arrived, sent[m] += o.sent;
@@ -136,6 +149,9 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
                 const float share = arrived[m] / sent[m];
                 low = min(low, share), high = max(high, share), moments += 1.0, sum += share, squares += share * share;
             }
+#ifdef SHADED
+            if (writesAsks() && sWaits) continue;  // what is not known yet may be much
+#endif
             if (high - low < .4) break;
         }
         const float more = high - low;
@@ -146,6 +162,9 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
         const GoesBy by = { mean - low, high - mean, turning, more >= .5 && low <= .02, more >= .5 && high >= .98 };
         word |= packed(by, j);
     }
+#ifdef SHADED
+    if (writesAsks()) return;
+#endif
     if (k == 0u) gChanges.first.Store(p, word);
     else if (s.index < f->room) gChanges.rest[s.index] = word;
 }
