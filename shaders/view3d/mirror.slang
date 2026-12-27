@@ -151,7 +151,8 @@ struct MirrorTable {
     uint* marks;         // Cells
     CellLight* cells;
     CellStop* stops;
-    CellLight* lit[2];   // the cells of the records of this moment's frame, which this node reads
+    CellLight* lit[4];   // the cells of the records of this moment's frame, which this node reads; where nothing moves, of those of other
+                         // moments that are the same
     uint64_t* rows;      // where the values are that copies have of their own look (met.slang)
 };
 struct Mirror {
@@ -974,7 +975,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, bool lone, float3 sha
 Cells cells() {
     Cells o;
     o.marks = table()->marks, o.kept = table()->cells, o.stops = table()->stops, o.size = g.frame->cells;
-    o.before[0] = table()->lit[0], o.before[1] = table()->lit[1];
+    for (uint k = 0u; k < 4u; ++k) o.before[k] = table()->lit[k];
     return o;
 }
 static const uint kFirstStops = 2u, kOwnStops = 2u;  // of a ray, that mark cells; what it would meet after them sends what things there do

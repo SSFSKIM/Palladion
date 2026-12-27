@@ -82,10 +82,10 @@ struct MirrorTable {
   A knots;                      // the round's, or 0
   A moved;
   A marks, cells, stops;
-  std::array<A, 2> lit;
+  std::array<A, 4> lit;
   A rows;
 };
-static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 152);
+static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 168);
 constexpr A kRay = 16, kKept = 20, kSide = 20, kTold = 32, kApart = 24, kPiece = 20, kSays = 8, kShown = 8;  // bytes of Ray, Kept, Side, Told, Apart, Piece, Says there, and of what one shows
 struct Push {
   A frame, shaded, own, rays, more, table, kept, sides, tiles;
@@ -411,7 +411,7 @@ void record(RecordContext& c, bool own) {
       for (U e = 0; e < n.inputs[port].size(); ++e) to.of.at(k++) = address(SlotRef::input(port, std::int32_t(e)));
   }
   if (n.inputs.size() > Told)
-    for (U e = 0; e < n.inputs[Told].size(); ++e) to.lit.at(e) = address(SlotRef::input(Told, std::int32_t(e), 1));
+    for (U e = 0; e < std::min(n.inputs[Told].size(), to.lit.size()); ++e) to.lit[e] = address(SlotRef::input(Told, std::int32_t(e), 1));
   const auto bytes_of = [&](U use) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + use].slot].bytes; };
   const bool lit = !n.inputs[Round].empty();
   if (!n.inputs[Materials].empty()) {
