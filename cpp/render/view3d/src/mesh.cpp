@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -237,20 +239,74 @@ class RingLoader final : public loop::ResidentLoader {
   const ResourceFn resources_;
 };
 
+class SeamLoader final : public loop::ResidentLoader {
+ public:
+  SeamLoader(ResourceFn resources, std::vector<Pieces> pieces) : resources_(std::move(resources)) {
+    for (Pieces& p : pieces) pieces_.emplace(p.name, std::move(p.meshes));
+  }
+  // The search is made here, since it says how long the answer is.
+  loop::ResidentLayout measure(const ir::Hash& id) const override {
+    std::vector<MeshCorners> each;
+    for (const ir::Hash& m : pieces_.at(id)) {
+      const auto& mesh = verified(resources_ ? resources_(m) : std::span<const std::uint8_t>{}, "view3d.mesh " + m.hex());
+      each.push_back({{mesh.positions()->data(), mesh.positions()->size()}, {mesh.indices()->data(), mesh.indices()->size()}});
+    }
+    auto found = seams_of(each);
+    loop::ResidentLayout out;
+    out.bytes = found.size() * sizeof(uint32_t);
+    std::lock_guard l(m_);
+    found_[id] = std::move(found);
+    return out;
+  }
+  void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> dst) const override {
+    std::lock_guard l(m_);
+    const auto& found = found_.at(id);
+    if (dst.size() != layout.bytes || dst.size() != std::as_bytes(std::span(found)).size()) throw std::invalid_argument("view3d.seams " + id.hex() + ": invalid destination");
+    std::memcpy(dst.data(), found.data(), dst.size());
+  }
+  const ResourceFn& resources() const { return resources_; }
+
+ private:
+  const ResourceFn resources_;
+  std::map<ir::Hash, std::vector<ir::Hash>> pieces_;
+  mutable std::mutex m_;
+  mutable std::map<ir::Hash, std::vector<uint32_t>> found_;
+};
+
+// A place's corner as the raster has it: narrowed, and with one zero.
+std::array<uint32_t, 3> corner_bits(std::span<const double> positions, uint32_t i) {
+  std::array<uint32_t, 3> p;
+  for (int k = 0; k < 3; ++k) p[size_t(k)] = std::bit_cast<uint32_t>(float(positions[3 * std::size_t(i) + size_t(k)]) + 0.f);
+  return p;
+}
+std::uint64_t mixed(std::uint64_t h) { return h ^= h >> 32, h *= 0x9e3779b97f4a7c15u, h ^ h >> 29; }
+// Whether the mesh ends somewhere, or may: the sum over its sides of a number that turns its sign with the side is zero where each meets
+// one that runs the other way.
+bool may_end(const MeshCorners& m) {
+  std::vector<std::uint64_t> of(m.positions.size() / 3);
+  for (uint32_t i = 0; i < of.size(); ++i) {
+    const auto p = corner_bits(m.positions, i);
+    of[i] = mixed(mixed(p[0] | std::uint64_t(p[1]) << 32) ^ p[2]);
+  }
+  std::uint64_t sum = 0;
+  for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3)
+    for (int k = 0; k < 3; ++k) {
+      const std::uint64_t a = of[m.indices[t + size_t(k)]], b = of[m.indices[t + size_t((k + 1) % 3)]];
+      sum += mixed(a ^ std::rotl(b, 21)) - mixed(b ^ std::rotl(a, 21));
+    }
+  return sum != 0;
+}
+
 }  // namespace
 
 std::vector<uint32_t> rings_of(std::span<const double> positions, std::span<const uint32_t> indices) {
-  // The corners by place, as the raster has them: narrowed, and with one zero.
+  // The corners by place.
   const std::size_t corners = positions.size() / 3;
-  const auto hash = [](std::uint64_t h) { return h ^= h >> 32, h *= 0x9e3779b97f4a7c15u, h ^ h >> 29; };
+  const auto hash = mixed;
   std::size_t room = 16;
   while (room < 2 * std::max(corners, indices.size())) room *= 2;
   std::vector<uint32_t> table(room, UINT32_MAX), place(corners);
-  const auto at = [&](uint32_t i) {
-    std::array<uint32_t, 3> p;
-    for (int k = 0; k < 3; ++k) p[k] = std::bit_cast<uint32_t>(float(positions[3 * std::size_t(i) + k]) + 0.f);
-    return p;
-  };
+  const auto at = [&](uint32_t i) { return corner_bits(positions, i); };
   for (uint32_t i = 0; i < corners; ++i) {
     const auto p = at(i);
     for (std::size_t h = hash(hash(p[0] | std::uint64_t(p[1]) << 32) ^ p[2]) & (room - 1);; h = (h + 1) & (room - 1)) {
@@ -278,9 +334,49 @@ std::vector<uint32_t> rings_of(std::span<const double> positions, std::span<cons
       break;
     }
   }
-  for (uint32_t& side : out) side /= 3;
+  uint32_t end = 0;
+  for (uint32_t side = 0; side < out.size(); ++side) out[side] = out[side] == side ? kRingEnd | end++ : out[side] / 3;
   return out;
 }
+
+std::vector<uint32_t> seams_of(std::span<const MeshCorners> pieces) {
+  std::vector<uint32_t> out(pieces.size());
+  // All that may end somewhere as one mesh, whose rings lead from piece to piece.
+  std::vector<double> positions;
+  std::vector<uint32_t> indices, of, first{0};  // the first triangle of each that takes part, and last the end
+  for (uint32_t i = 0; i < pieces.size(); ++i) {
+    if (!may_end(pieces[i])) continue;
+    if (positions.size() / 3 + pieces[i].positions.size() / 3 > UINT32_MAX / 2 || indices.size() + pieces[i].indices.size() > UINT32_MAX / 2) break;  // the others end as they do by themselves
+    const auto begin = uint32_t(positions.size() / 3);
+    positions.insert(positions.end(), pieces[i].positions.begin(), pieces[i].positions.end());
+    for (const uint32_t corner : pieces[i].indices) indices.push_back(begin + corner);
+    of.push_back(i), first.push_back(uint32_t(indices.size() / 3));
+  }
+  if (of.size() < 2) return out;
+  const auto all = rings_of(positions, indices);
+  for (std::size_t p = 0; p < of.size(); ++p) {
+    out[of[p]] = uint32_t(out.size());
+    const auto own = rings_of(pieces[of[p]].positions, pieces[of[p]].indices);
+    for (std::size_t side = 0; side < own.size(); ++side) {
+      if (own[side] < kRingEnd) continue;
+      const uint32_t across = all[3 * std::size_t(first[p]) + side];
+      if (across >= kRingEnd) {
+        out.insert(out.end(), {kRingEnd, 0});
+        continue;
+      }
+      const auto there = std::size_t(std::ranges::upper_bound(first, across) - first.begin()) - 1;
+      out.insert(out.end(), {of[there], across - first[there]});
+    }
+  }
+  return out;
+}
+
+loop::ResidentRequest mesh_seams(std::vector<Pieces> pieces, const ResourceFn& resources) {
+  std::vector<ir::Hash> names;
+  for (const Pieces& p : pieces) names.push_back(p.name);
+  return {kSeamLayout, 1, gpu::ResidentUsage::Bytes, std::move(names), std::make_shared<SeamLoader>(resources, std::move(pieces))};
+}
+loop::ResidentRequest seams_of(const loop::ResidentRequest& r, std::vector<Pieces> pieces) { return mesh_seams(std::move(pieces), dynamic_cast<const SeamLoader&>(*r.loader).resources()); }
 
 loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources) {
   return {kRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<RingLoader>(resources)};

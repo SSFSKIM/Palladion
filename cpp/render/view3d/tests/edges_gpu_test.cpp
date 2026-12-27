@@ -249,14 +249,17 @@ TEST_F(Edges, ASmallSolidOfManyTrianglesKeepsItsLight) {
 }
 
 // Who reads a pixel's light and not its picture reads the areas too: the meter, as the glow and the lens do. A bright sheet with leaning sides before
-// a dark ground, whose light is known at every pixel; and a pane that takes some of it, over half of the picture, and ends in the middle of pixels.
+// a dark ground, whose light is known at every pixel; and over half of the picture, ending in the middle of pixels, a pane that takes some of it
+// or a film that takes next to nothing and glows.
 TEST_F(Edges, TheirLightIsTheAreasToWhoeverReadsIt) {
-  const double px = 9. * 2 * std::tan(.5 * 50 * M_PI / 180) / kHeight;
+  const double px = 9. * 2 * std::tan(.5 * 45 * M_PI / 180) / kHeight;  // at z = 0, by a camera's own lens
   const auto at = [&](double x, double y, double z) { return Three{(x - kWidth / 2.) * px * (9 - z) / 9, (kHeight / 2. - y) * px * (9 - z) / 9, z}; };  // of a place in the picture
   const auto between = [](Three a, Three b) { return Three{b[0] - a[0], b[1] - a[1], b[2] - a[2]}; };
   using Point = std::array<double, 2>;
   const std::array<Point, 4> bright{{{40.3, 30.7}, {270.6, 52.2}, {52.1, 140.9}, {282.4, 162.4}}};
-  for (const bool pane : {false, true}) {
+  enum Over { Nothing, Pane, Film };
+  for (const Over over : {Nothing, Pane, Film}) {
+    const double through = over == Pane ? .5 : over == Film ? .99 : 1;
     Things t;
     t.domain = S::RadiometricDomain::SceneReferred;
     t.eye();
@@ -268,7 +271,10 @@ TEST_F(Edges, TheirLightIsTheAreasToWhoeverReadsIt) {
     glows(sheet({{{-20, -20}, {340, -20}, {-20, 200}, {340, 200}}}, -1), .05);
     glows(sheet(bright, 0), 6);
     constexpr double kPane = 161.37;
-    if (pane) sheet({{{-20, -20}, {kPane, -20}, {-20, 200}, {kPane, 200}}}, 1, .5);  // black
+    if (over) {
+      const U n = sheet({{{-20, -20}, {kPane, -20}, {-20, 200}, {kPane, 200}}}, 1, 1 - through);
+      if (over == Film) glows(n, 200);
+    }
     t.t().root = t.frames(1);
     const auto scene = t.open();
     ASSERT_TRUE(scene);
@@ -290,6 +296,7 @@ TEST_F(Edges, TheirLightIsTheAreasToWhoeverReadsIt) {
       if (IsSkipped()) return;
       const auto light_at = [&](U x, U y) { return double(unpack(&p[0][(std::size_t(y) * kWidth + x) * 4]).light); };
       ground = light_at(300, 10), sheet_light = light_at(200, 100);
+      const double laid = over ? light_at(30, 10) - through * ground : 0;  // what the film adds
       EXPECT_GT(sheet_light, 50 * ground);
       double sum = 0;
       U n = 0;
@@ -297,14 +304,13 @@ TEST_F(Edges, TheirLightIsTheAreasToWhoeverReadsIt) {
         for (U x = 1; x + 1 < kWidth; ++x) {
           const double s = share(x, y);
           if (s == 0 || s == 1) continue;
-          // The pane, of whose own end the samples tell.
-          const bool under = pane && x + 1 < kPane, end = pane && !under && x < kPane;
-          if (end) continue;
-          const double off = light_at(x, y) / (under ? .5 : 1) / sheet_light - (s + (1 - s) * ground / sheet_light);
+          // Of the pane's and the film's own end the samples tell.
+          if (over && x < kPane && x + 1 > kPane) continue;
+          const double open = s * sheet_light + (1 - s) * ground, off = (light_at(x, y) - (over && x < kPane ? through * open + laid : open)) / sheet_light;
           sum += off * off, ++n;
         }
       rms[contrast > 0] = std::sqrt(sum / n);
-      std::printf("[edges] %-9s %s the light at %u pixels of an edge is off by %.4f of the sheet's\n", edge_group(contrast).c_str(), pane ? "half under a pane," : "", n, rms[contrast > 0]);
+      std::printf("[edges] %-9s %s the light at %u pixels of an edge is off by %.4f of the sheet's\n", edge_group(contrast).c_str(), over == Pane ? "half under a pane," : over == Film ? "half under a film," : "", n, rms[contrast > 0]);
     }
     EXPECT_LT(rms[1], .015);  // a 64th at most, of a pixel's places
     EXPECT_GT(rms[0], .06);

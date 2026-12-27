@@ -8,7 +8,8 @@ struct EdgeFrame {
     uint2* half;        // half planes over the 64 places, by the way they face and by how far the pixel's middle lies in
     float apart;        // from how much on what a pixel's samples show differs visibly (OKLab times 100)
     uint look;
-    uint triangles, pixels, unused;  // the pools' room
+    uint triangles, pixels;  // the pools' room
+    uint together;      // words from the end of this to the EdgeTogethers
     uint tables;        // words from the end of this
     float2 depth;       // Lit::depth's
     float pixel;        // SurfaceCamera::pixel, and
@@ -20,11 +21,31 @@ struct EdgeFrame {
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {
-    uint* sides;   // three for each, by number in the mesh: itself where a side is the surface's end. Null for a formula's surface,
+    uint* sides;   // three for each, by number in the mesh; or kRingEnd and which of the mesh's ends it is. Null for a formula's surface,
     uint across;   // whose cells of two triangles lie in rows of so many,
-    uint cells;    // so many in all
+    uint cells;    // so many in all. Of a mesh: with which others it stands, and one, or 0; and which of those it is
 };
+static const uint kRingEnd = 1u << 31u;
 EdgeRing* ringsOf(EdgeFrame* f) { return (EdgeRing*)(f + 1); }
+// Meshes that stand in one place, in which one that ends may go on in another (cpp's mesh_seams).
+struct EdgeTogether {
+    uint* seams;  // for each of them where its ends begin; and of each end two: the mesh across it, or kRingEnd, and the triangle
+    uint first;   // words from the end of EdgeFrame to the frame's number of each one's first triangle
+    uint pad;
+};
+// The triangle across an end; `id`, its own, where there is none.
+uint acrossEnd(EdgeFrame* f, EdgeRing ring, uint end, uint id) {
+    if (ring.across == 0u) return id;
+    uint* words = (uint*)(f + 1);
+    const EdgeTogether t = ((EdgeTogether*)(words + f->together))[ring.across - 1u];
+    const uint from = t.seams[ring.cells];
+    if (from == 0u) return id;
+    uint* at = t.seams + from + 2u * end;
+    const uint2 to = uint2(at[0], at[1]);
+    if (to.x == kRingEnd) return id;
+    const uint its = words[t.first + to.x];
+    return its == 0u ? id : its + to.y;  // it has no numbers
+}
 
 // Every list begins with the groups of the dispatch over it and how many it has: a pass writes the next one's while it
 // reads its own, which have to be in different memory for that. Cleared to zero before.

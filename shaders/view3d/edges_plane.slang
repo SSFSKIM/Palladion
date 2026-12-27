@@ -54,7 +54,8 @@ TriangleRead readOf(uint id) {
     }
     [ForceUnroll] for (uint k = 0; k < 3; ++k) r.p[k] = words3(mesh.vertices + 6u * at[k]);
     r.place = placedAt(run.places + (c.place - run.first), g.shaded->step);
-    r.beside = uint64_t(ring.sides) != 0u ? r.n.first + sides : besideInCells(id, r.n.own, ring, at.y - at.x == ring.across + 2u);
+    if (uint64_t(ring.sides) == 0u) r.beside = besideInCells(id, r.n.own, ring, at.y - at.x == ring.across + 2u);
+    else [ForceUnroll] for (uint k = 0; k < 3; ++k) r.beside[k] = sides[k] < kRingEnd ? r.n.first + sides[k] : acrossEnd(g.frame, ring, sides[k] & ~kRingEnd, id);
     return r;
 }
 

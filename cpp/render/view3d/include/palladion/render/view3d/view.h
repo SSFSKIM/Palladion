@@ -87,6 +87,13 @@ struct Residence {
   std::uint32_t chunks = kNowhere;     // the place of DrawSet::chunks
   std::vector<std::uint32_t> rings;    // per DrawSet::meshes, where which triangles lie beside each one is (edge_requests); empty: not asked for
   std::uint32_t half = kNowhere;       // and the other table that clean edges read
+  /// The meshes that stand in one place, each drawn once, in which one that ends may go on in another (mesh.h, mesh_seams).
+  struct Together {
+    std::uint32_t place = kNowhere;      // in `residents`
+    std::vector<std::uint32_t> draws;    // by their pieces' order
+  };
+  std::vector<Together> together;
+  std::vector<std::array<std::uint32_t, 2>> piece_of;  // per DrawSet::meshes: the place in `together` and one, 0 for none; and which piece
   struct Run {
     std::uint64_t serial = 0;          // scene::Run3::serial of the run that is kept; 0: none
     std::uint32_t place = kNowhere;    // its looks, and then its places

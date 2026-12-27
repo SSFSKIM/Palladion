@@ -213,11 +213,12 @@ struct Resolve {
 static_assert(sizeof(Resolve) == 120);
 
 // edge_types.slang: of the passes that clean the edges of a sharp view (edge_step.h). EdgeFrame follows the step's records;
-// then an EdgeRing for each mesh and each formula's surface, and the tables of the look.
+// then an EdgeRing for each mesh and each formula's surface, an EdgeTogether for each Residence::together and the number of the first
+// triangle of each draw in those, and the tables of the look.
 struct EdgeFrame {
   std::uint64_t half;
   float apart;
-  std::uint32_t look, triangles, pixels, unused, tables;
+  std::uint32_t look, triangles, pixels, together, tables;
   float depth[2], pixel, perspective;
   std::uint32_t shades;
   float exposure, peak;
@@ -229,6 +230,11 @@ struct EdgeRing {
   std::uint32_t across, cells;
 };
 static_assert(sizeof(EdgeRing) == 16);
+struct EdgeTogether {
+  std::uint64_t seams;
+  std::uint32_t first, pad;
+};
+static_assert(sizeof(EdgeTogether) == 16);
 struct EdgeCounts {
   std::uint32_t asked[2], room[2], cut, pad[3];  // of triangles and pixels
 };

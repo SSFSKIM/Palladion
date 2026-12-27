@@ -171,30 +171,88 @@ void find_place(Residence& r, std::uint32_t p) {
   if (r.residents->layout(p).texture.format != gpu::Format::Undefined) r.textures.emplace(std::pair{key.layout, key.content}, p);
   else if (key.layout == shapes::kFacesLayout) r.faces.emplace(key.content, p);
 }
-// What a frame reads beside its meshes: how many contents, and among them the first of the rings and the half planes.
+// What a frame reads beside its meshes: how many contents, and among them the first of the rings, of the seams and the half planes.
 struct Beside {
   std::size_t all = 0;
-  std::optional<std::size_t> rings, half;
+  std::optional<std::size_t> rings, seams, half;
+  std::vector<Residence::Together> together;
+  std::vector<std::array<std::uint32_t, 2>> piece_of;
 };
+// The scene's opaque meshes that stand in one place, each of them drawn once: two or more.
+std::vector<Pieces> together_in(const scene::Scene3& s, const std::vector<ir::Hash>& meshes, Beside& to) {
+  std::vector<std::uint32_t> times(meshes.size()), mesh_of(s.draw_count, UINT32_MAX);
+  s.each_draw([&](std::uint32_t i, const scene::Draw3& d) {
+    if (d.kind != scene::Draw3::Kind::Mesh) return;
+    const auto at = std::uint32_t(std::ranges::lower_bound(meshes, d.mesh) - meshes.begin());
+    times[at] += d.copied ? 2 : 1, mesh_of[i] = at;
+  });
+  std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> by_place;  // and among those of one number the place itself tells
+  std::vector<std::uint32_t> order;
+  std::vector<const scene::Draw3*> first;
+  const auto take = [&](std::uint32_t i, const scene::Draw3& d) {
+    if (mesh_of[i] == UINT32_MAX || times[mesh_of[i]] != 1 || scene::shows_sky(d)) return;
+    const auto bytes = std::as_bytes(std::span(d.model.begin(), d.model.end()));
+    auto& those = by_place[word(ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}))];
+    auto at = std::ranges::find_if(those, [&](std::uint32_t g) { return std::ranges::equal(first[g]->model, d.model); });
+    if (at == those.end()) {
+      those.push_back(std::uint32_t(to.together.size())), at = those.end() - 1;
+      to.together.emplace_back(), first.push_back(&d);
+    }
+    to.together[*at].draws.push_back(i);
+  };
+  for (const auto& p : s.runs)
+    for (std::uint32_t k = 0; k < p.run->opaque; ++k) take(p.first + k, p.run->draws[k]);
+  std::erase_if(to.together, [](const auto& t) { return t.draws.size() < 2; });
+  std::vector<Pieces> out;
+  to.piece_of.assign(meshes.size(), {0, 0});
+  for (const auto& t : to.together) {
+    Pieces p;
+    for (const std::uint32_t draw : t.draws) {
+      to.piece_of[mesh_of[draw]] = {std::uint32_t(out.size() + 1), std::uint32_t(p.meshes.size())};
+      p.meshes.push_back(meshes[mesh_of[draw]]);
+    }
+    p.name = ir::blake3({reinterpret_cast<const std::uint8_t*>(p.meshes.data()), p.meshes.size() * sizeof(ir::Hash)});
+    out.push_back(std::move(p));
+  }
+  return out;
+}
+// Whether they still stand together, but for those in runs that `same` says haven't changed.
+template <class Same>
+bool stand_together(const Residence& r, const scene::Scene3& s, const Same& same) {
+  if (r.together.empty()) return true;
+  std::vector<bool> changed(s.draw_count);
+  bool any = false;
+  for (std::size_t k = 0; k < s.runs.size(); ++k)
+    if (!same(k)) std::fill_n(changed.begin() + s.runs[k].first, s.runs[k].run->draws.size(), true), any = true;
+  if (!any) return true;
+  return std::ranges::all_of(r.together, [&](const auto& t) {
+    if (std::ranges::none_of(t.draws, [&](std::uint32_t d) { return changed[d]; })) return true;
+    const auto& there = s.draw(t.draws.front()).model;
+    return std::ranges::all_of(t.draws, [&](std::uint32_t d) { return std::ranges::equal(s.draw(d).model, there); });
+  });
+}
 // The rings are asked for without saying of which meshes (edge_requests): here they are given the frame's own, in its order.
-Beside beside_of(std::vector<loop::ResidentRequest>& also, const std::vector<ir::Hash>& meshes) {
+Beside beside_of(std::vector<loop::ResidentRequest>& also, const scene::Scene3& s, const std::vector<ir::Hash>& meshes) {
   Beside b;
   for (auto& r : also) {
     if (r.layout == kRingLayout) r.contents = meshes, b.rings = b.all;
+    if (r.layout == kSeamLayout) r = seams_of(r, together_in(s, meshes, b)), b.seams = b.all;
     if (r.layout == edge_step::kHalfLayout) b.half = b.all;
     b.all += r.contents.size();
   }
-  std::erase_if(also, [](const auto& r) { return r.layout == kRingLayout && r.contents.empty(); });
+  std::erase_if(also, [](const auto& r) { return (r.layout == kRingLayout || r.layout == kSeamLayout) && r.contents.empty(); });
   return b;
 }
 // Where everything is in `residents`, which was asked for the meshes and then for these.
-void find_places(Residence& r, const Beside& also) {
+void find_places(Residence& r, Beside also) {
   r.first_also = r.set->meshes.size(), r.also = also.all;
   for (std::size_t i = 0; i < r.first_also; ++i) r.meshes.push_back(r.residents->place(i));
   for (std::size_t i = r.first_also; i < r.first_also + also.all; ++i) find_place(r, r.residents->place(i));
   if (also.rings)
     for (std::size_t i = 0; i < r.first_also; ++i) r.rings.push_back(r.residents->place(r.first_also + *also.rings + i));
   if (also.half) r.half = r.residents->place(r.first_also + *also.half);
+  r.together = std::move(also.together), r.piece_of = std::move(also.piece_of);
+  for (std::size_t i = 0; i < r.together.size(); ++i) r.together[i].place = r.residents->place(r.first_also + *also.seams + i);
 }
 std::shared_ptr<const loop::ResidentSet> request(loop::ResidentStore& store, std::vector<ir::Hash> meshes, const ResourceFn& resources,
                                                  std::vector<loop::ResidentRequest> also) {
@@ -205,10 +263,10 @@ std::shared_ptr<Residence> residence_of(const scene::Scene3& s, std::uint32_t st
                                         std::vector<loop::ResidentRequest> also) {
   auto out = std::make_shared<Residence>();
   auto meshes = named_meshes(s);
-  const Beside more = beside_of(also, meshes);
+  Beside more = beside_of(also, s, meshes);
   out->residents = request(store, std::move(meshes), resources, std::move(also));
   out->set = DrawSet::of(s, steps3d, out->residents.get());
-  find_places(*out, more);
+  find_places(*out, std::move(more));
   return out;
 }
 }  // namespace
@@ -249,7 +307,7 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
       const scene::Run3& run = *s.runs[r].run;
       same = (still(run) && still(run) == (*it)->serials[r]) || list.holds(s.runs[r].first, run.draws);
     }
-    if (same) found = *it;
+    if (same && stand_together(*(*it)->residence, s, [&](std::size_t r) { return still(*s.runs[r].run) && still(*s.runs[r].run) == (*it)->serials[r]; })) found = *it;
   }
   std::vector<std::uint64_t> serials;
   serials.reserve(s.runs.size());
@@ -276,7 +334,7 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
     std::vector<ir::Hash> meshes;
     for (const DrawSet::Mesh& m : made->set->meshes) meshes.push_back(m.name);
     auto all = also;
-    const Beside more = beside_of(all, meshes);
+    Beside more = beside_of(all, s, meshes);
     const std::size_t chunks = meshes.size() + more.all;
     if (!made->set->chunks.empty()) all.push_back({kChunksLayout, 1, gpu::ResidentUsage::Bytes, {made->set->name}, std::make_shared<ChunkLoader>(made->set)});
     const auto loader = std::make_shared<RunLoader>();
@@ -292,7 +350,7 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
     const std::size_t first = chunks + !made->set->chunks.empty();
     if (!runs.contents.empty()) all.push_back(std::move(runs));
     made->residents = request(store, std::move(meshes), resources, std::move(all));
-    find_places(*made, more);
+    find_places(*made, std::move(more));
     if (!made->set->chunks.empty()) made->chunks = made->residents->place(chunks);
     for (Residence::Run& r : made->runs)
       if (r.serial) r.place = made->residents->place(first + r.place);
