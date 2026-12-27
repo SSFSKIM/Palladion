@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <mutex>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -92,11 +94,21 @@ KeyPlace place_of(const view3d::SurfaceCamera& camera) {
 }  // namespace
 
 std::vector<U> draws_there(const scene::Scene3& from, const scene::Scene3& there) {
+  std::vector<U> out(from.draw_count, kNotThere);
+  const auto entities = [](const scene::Scene3& s) {
+    std::vector<U> of;
+    of.reserve(s.draw_count);
+    s.each_draw([&](U, const scene::Draw3& d) { of.push_back(d.entity); });
+    return of;
+  };
+  if (entities(from) == entities(there)) {  // as nearly always
+    std::iota(out.begin(), out.end(), 0u);
+    return out;
+  }
   std::map<std::pair<U, U>, U> all;
   std::map<U, U> had;
   there.each_draw([&](U i, const scene::Draw3& d) { all.emplace(std::pair{d.entity, had[d.entity]++}, i); });
   had.clear();
-  std::vector<U> out(from.draw_count, kNotThere);
   from.each_draw([&](U i, const scene::Draw3& d) {
     if (const auto it = all.find({d.entity, had[d.entity]++}); it != all.end()) out[i] = it->second;
   });
@@ -110,30 +122,52 @@ static U way_there(const scene::Draw3& w, U step, const scene::Draw3& there) {
   return is == Is::Another ? 0 : copies_elsewhere(w, step, there) ? 2 : 1;
 }
 
-std::vector<Elsewhere> elsewhere(const scene::FrameDescription& d, U step, std::span<const Seen> keys) {
-  std::vector<Elsewhere> out;
+Places places_there(const scene::FrameDescription& d, U step, std::span<const Seen> keys) {
+  Places out;
+  const scene::Scene3& s = *d.scene3;
+  out.carried.reserve(keys.size() * s.draw_count);
   for (U k = 0; k < keys.size(); ++k) {
     const scene::Scene3& there = *keys[k].seen->scene3;
-    const std::vector<U> draw = draws_there(*d.scene3, there);
-    d.scene3->each_draw([&](U i, const scene::Draw3& w) {
+    const std::vector<U> draw = draws_there(s, there);
+    s.each_draw([&](U i, const scene::Draw3& w) {
+      Carried& carried = out.carried.emplace_back();
       if (draw[i] == kNotThere) return;
       const scene::Draw3& other = there.draw(draw[i]);
       const U way = way_there(w, step, other);
+      if (way == 1) carried.there = carry(pose_at(w, step), s.origin, other.model.at(0), there.origin, carried.row);
       if (way < 2) return;
-      Elsewhere& c = out.emplace_back();
+      carried.there = way, carried.number = U(out.elsewhere.size());
+      Elsewhere& c = out.elsewhere.emplace_back();
       c.key = k, c.draw = i, c.other = draw[i];
       const auto put = [](const scene::Mat4& m, float (&to)[3][4]) {
         for (std::size_t row = 0; row < 3; ++row)
           for (std::size_t at = 0; at < 4; ++at) to[row][at] = float(m[4 * at + row]);
       };
       const scene::Mat4 space = seen_from(other.model.at(0), there.origin);
-      if (way == 3) return void((put(seen_from(pose_at(w, step), d.scene3->origin), c.reshaped.here), put(space, c.reshaped.there)));
+      if (way == 3) return void((put(seen_from(pose_at(w, step), s.origin), c.reshaped.here), put(space, c.reshaped.there)));
       put(space, c.copied.space), put(other.copied->below.at(0), c.copied.below);
       c.copied.child = other.copied->child, c.copied.rows = rows::layout_of(*other.copied->places).rows;
       c.rows = other.copied->places;
     });
   }
   return out;
+}
+
+struct FrameData::Found {
+  std::mutex mutex;
+  struct Entry {
+    ir::Hash of;
+    U step;
+    std::shared_ptr<const Places> places;
+  };
+  std::vector<Entry> all;
+};
+std::shared_ptr<FrameData::Found> FrameData::begin() { return std::make_shared<Found>(); }
+std::shared_ptr<const Places> FrameData::places(const scene::FrameDescription& d, U step) const {
+  const std::lock_guard lock(found_->mutex);
+  for (const auto& e : found_->all)
+    if (e.of == d.digest && e.step == step) return e.places;
+  return found_->all.emplace_back(d.digest, step, std::make_shared<const Places>(places_there(d, step, keys))).places;
 }
 
 std::vector<U> reshaped_in(std::span<const Elsewhere> all) {
@@ -160,7 +194,8 @@ std::size_t finder_bytes(const view3d::FrameData& view, std::size_t keys) {
   return sizeof(Finder) + 4 * even(view3d::chunk_draws(view).size()) + keys * view.source->scene3->draw_count * sizeof(Carried);
 }
 
-void put_finder(const view3d::FrameData& view, U step, const view3d::SurfaceCamera& camera, std::span<const Seen> keys, std::byte* to) {
+void put_finder(const view3d::FrameData& view, U step, const view3d::SurfaceCamera& camera, const FrameData& from, std::byte* to) {
+  const std::span<const Seen> keys = from.keys;
   if (keys.size() > kMostKeys) throw std::invalid_argument("light from keys: more keys than one frame reads");
   const scene::Scene3& s = *view.source->scene3;
   const std::vector<U> chunks = view3d::chunk_draws(view);
@@ -169,9 +204,6 @@ void put_finder(const view3d::FrameData& view, U step, const view3d::SurfaceCame
   f.chunks = sizeof(Finder) / 4, f.carried = f.chunks + U(even(chunks.size()));
   std::memset(f.part, 0xff, sizeof f.part);
   const auto nodes = nodes_of(s);
-  std::vector<Carried> carried;
-  carried.reserve(keys.size() * s.draw_count);
-  U number = 0;
   for (std::size_t k = 0; k < keys.size(); ++k) {
     const scene::Scene3& there = *keys[k].seen->scene3;
     f.key[k] = place_of(view3d::surface_camera(keys[k].seen->view->steps.at(0), keys[k].width, keys[k].height));
@@ -185,17 +217,8 @@ void put_finder(const view3d::FrameData& view, U step, const view3d::SurfaceCame
           for (std::size_t i = 0; i < theirs[m].size(); ++i)
             if (there.lamps[theirs[m][i]].entity == s.lamps[nodes[n][j]].entity && there.lamps[theirs[m][i]].kind == s.lamps[nodes[n][j]].kind)
               part[n * view3d::kNodeLamps + j] = std::uint8_t(m * view3d::kNodeLamps + i);
-    const std::vector<U> draw = draws_there(s, there);
-    s.each_draw([&](U i, const scene::Draw3& w) {
-      Carried& c = carried.emplace_back();
-      if (draw[i] == kNotThere) return;
-      const scene::Draw3& other = there.draw(draw[i]);
-      const U way = way_there(w, step, other);
-      if (way == 0) return;
-      if (way > 1) return void((c.there = way, c.number = number++));
-      c.there = carry(pose_at(w, step), s.origin, other.model.at(0), there.origin, c.row);
-    });
   }
+  const std::vector<Carried>& carried = from.places(*view.source, step)->carried;
   std::memcpy(to, &f, sizeof f);
   std::memset(to + 4 * f.chunks, 0, 4 * even(chunks.size()));
   std::memcpy(to + 4 * f.chunks, chunks.data(), 4 * chunks.size());

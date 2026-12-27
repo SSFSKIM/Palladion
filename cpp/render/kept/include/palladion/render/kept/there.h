@@ -26,20 +26,6 @@ struct Seen {
   std::uint32_t width = 0, height = 0;
   std::shared_ptr<const view3d::FrameData> view;  // its own: where its corners are
 };
-/// Of a view that reads keys (regions::Producers::kept). Of a span `keys` are the one that its picture is not of, that one, and
-/// then the instants between them at which it asks, whose own data `between` has in the same order.
-struct FrameData {
-  struct Level {
-    std::uint32_t before = 0, after = 0;  // of `keys`
-    std::uint32_t map = kNoMap;           // 0 or 1: which of the two their span's map is of; kNoMap: one key alone answers
-    float weight = 0;                     // how far to the second
-    bool operator==(const Level&) const = default;
-  };
-  std::vector<Seen> keys;
-  std::vector<Level> levels;  // the coarsest first
-  std::vector<std::shared_ptr<const regions::FrameContext>> between;
-};
-
 // there.slang's.
 struct KeyPlace {
   view3d::SurfaceCamera camera;
@@ -92,11 +78,38 @@ struct Elsewhere {
 std::vector<std::uint32_t> draws_there(const scene::Scene3& from, const scene::Scene3& there);
 inline constexpr std::uint32_t kNotThere = 0xFFFFFFFFu;
 
-std::vector<Elsewhere> elsewhere(const scene::FrameDescription&, std::uint32_t step, std::span<const Seen> keys);
+/// Where a picture's draws are in the keys.
+struct Places {
+  std::vector<Carried> carried;  // by key, and then by draw
+  std::vector<Elsewhere> elsewhere;
+};
+Places places_there(const scene::FrameDescription&, std::uint32_t step, std::span<const Seen> keys);
 /// Whose rows those are, each once.
 std::vector<std::shared_ptr<const eval::RowWork>> works_there(std::span<const Elsewhere>);
 /// Of which keys corners are read, ascending; where there are any, the picture's own are too.
 std::vector<std::uint32_t> reshaped_in(std::span<const Elsewhere>);
+
+/// Of a view that reads keys (regions::Producers::kept). Of a span `keys` are the one that its picture is not of, that one, and
+/// then the instants between them at which it asks, whose own data `between` has in the same order.
+struct FrameData {
+  struct Level {
+    std::uint32_t before = 0, after = 0;  // of `keys`
+    std::uint32_t map = kNoMap;           // 0 or 1: which of the two their span's map is of; kNoMap: one key alone answers
+    float weight = 0;                     // how far to the second
+    bool operator==(const Level&) const = default;
+  };
+  std::vector<Seen> keys;
+  std::vector<Level> levels;  // the coarsest first
+  std::vector<std::shared_ptr<const regions::FrameContext>> between;
+
+  /// Of a picture of `d` at `step` that reads them, found once for all who ask.
+  std::shared_ptr<const Places> places(const scene::FrameDescription& d, std::uint32_t step) const;
+
+ private:
+  struct Found;
+  std::shared_ptr<Found> found_ = begin();
+  static std::shared_ptr<Found> begin();
+};
 
 /// uint4 a pixel of a key's first component, for lamps in so many nodes.
 constexpr std::uint32_t stride_of(std::uint32_t nodes) { return nodes <= 2 ? 1 : 1 + (nodes - 2 + 3) / 4; }
@@ -106,6 +119,6 @@ std::vector<std::vector<std::uint32_t>> nodes_of(const scene::Scene3&);
 /// What a kernel finds places by, from a picture of `d` at `step`, seen by `camera`, in the keys: Finder and what comes after it,
 /// to `to`. finder_bytes of it, a multiple of 16.
 std::size_t finder_bytes(const view3d::FrameData&, std::size_t keys);
-void put_finder(const view3d::FrameData&, std::uint32_t step, const view3d::SurfaceCamera& camera, std::span<const Seen> keys, std::byte* to);
+void put_finder(const view3d::FrameData&, std::uint32_t step, const view3d::SurfaceCamera& camera, const FrameData& keys, std::byte* to);
 
 }  // namespace palladion::render::kept
