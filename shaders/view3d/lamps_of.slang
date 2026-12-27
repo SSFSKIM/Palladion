@@ -119,9 +119,9 @@ uint sharesPlace(Lit* lit, uint lamp) { return lamp < 8u ? lampPlace(lit->shares
 LampShareAt sharesOf(Lit* lit, uint place) { return shareOf(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place); }
 // Of what a surface `at` of pixel `p` scatters (x) and mirrors (y) of a lamp's light how much arrives; 1 of one that does not cast.
 bool castsShares(Lit* lit, uint lamp) { return (lit->kinds & kManyLit) != 0u || sharesPlace(lit, lamp) != 0u; }
+float2 knownShare(ManyKnown known, Surface at, uint lamp) { return !at.lit ? 1.0 : hasLamp(known.lamps, lamp) ? known.share(lamp) : 0.0; }
 float2 manyShareAt(Lit* lit, uint lamp, int2 p, Surface at) {
-    const ManyKnown known = manyAt(lit->many, *lit->camera, p, at, surfacePoint(lit->camera, p, at));
-    return !at.lit ? 1.0 : hasLamp(known.lamps, lamp) ? known.share(lamp) : 0.0;
+    return knownShare(manyAt(lit->many, *lit->camera, p, at, surfacePoint(lit->camera, p, at)), at, lamp);
 }
 float2 shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
     if ((lit->kinds & kManyLit) != 0u) return manyShareAt(lit, lamp, p, at);

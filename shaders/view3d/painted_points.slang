@@ -24,6 +24,28 @@ Scattering seenFrom(Look d, float3 at, float3 normal, float3 from, Footprint tur
     return s;
 }
 
+// A surface as it mirrors, and its lobe.
+struct Mirroring {
+    Scattering s;
+    Lobe lobe;
+};
+// Of the first `count` of a surface and it at the pixels next to it, across and down.
+void mirroringOf(Lit* lit, Surface s, MaterialPoint at, LitSpot spot, uint count, out Mirroring own, out Mirroring x, out Mirroring y) {
+    own = x = y = (Mirroring)0;
+    const Look d = lookOf(chunkOf(SHADED, s.triangle));
+    // As wide in the highlight as the pixel's own normals lie apart (widthInPixel): what is polished and bent holds still.
+    const Footprint turns = { at.positionX, at.positionY, at.normalX, at.normalY };
+    [loop] for (uint i = 0u; i < count; ++i) {
+        const float3 aside = i == 0u ? 0.0 : i == 1u ? at.positionX : at.positionY, turned = spot.normal + (i == 1u ? at.normalX : at.normalY);
+        Mirroring m;
+        m.s = seenFrom(d, spot.position + aside, i == 0u ? spot.normal : normalize(turned), at.position + aside, turns);
+        m.lobe = mirrorOf(lit, m.s);
+        if (i == 0u) own = m;
+        if (i == 1u) x = m;
+        if (i == 2u) y = m;
+    }
+}
+
 // All that arrives at surface `s` of pixel `p`, whose shader's point is `at`; `named`: the places of the lamps that its shader
 // names among the frame's, kNoLamp for one that gives no light now. What `uses` has no bit of is left 0.
 // Those lamps, of which the point has `lamps`, go to `to` at once. Where `spot` is a stated place, all of it but the light from all
@@ -35,62 +57,94 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
     Arriving o = nothingArrives();
     // Of all lamps: 1 is what the strongest alone gives a surface square to it.
     if (spot.stated) at.normalX = at.normalY = 0.0;
+    // As lamps that give no light now, until each is found.
+    for (uint j = 0u; j < lamps; ++j) writeArrivingLamp(arrivingLamp(to, uses, j), Amount(0.0), 0.0, -spot.normal, -1.0);
+    const bool together = (uses & kUsesTogether) != 0u, rests = (uses & kUsesRest) != 0u, shines = (uses & kUsesShine) != 0u;
+    const uint mirrors = shines ? 3u : (uses & kUsesHighlight) != 0u ? 1u : 0u;
+    Mirroring own, x, y;  // the surface there, and at the next pixels
+    if (mirrors != 0u) mirroringOf(lit, s, at, spot, mirrors, own, x, y);
+    const bool many = (lit->kinds & kManyLit) != 0u;
+    ManyKnown known = {};
+    if (many) known = manyAt(lit->many, *lit->camera, p, s, surfacePoint(lit->camera, p, s));
     Near near = nearOf(lit);
     float strongest = 0.0;
-    uint2 mine = 0u;   // a bit for each lamp that is named
     float3 sum = 0.0;  // of the light by its luminance, and its slope
     const uint2 forIt = lampsFor(lit, drawOf(SHADED, s.triangle));
-    const PixelOn pixel = pixelOn(lit, at.position, s.flat);
+    const PixelOn pixel = pixelOn(lit, spot.position, s.flat);
+    // One loop, and in it each lamp's form and its share are asked in one place, for whatever reads them: these are most of the
+    // kernel, and every place they stand at is as much again for a driver to compile.
     for (uint k = 0u; k < lit->lamps; ++k) {
-        const uint4 which = uint4(named, named >> 8, named >> 16, named >> 24) & 255u;
-        if (!hasLamp(forIt, k)) {  // as one that gives no light now
-            [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
-                if (j < lamps && which[j] == k) writeArrivingLamp(arrivingLamp(to, uses, j), Amount(0.0), 0.0, -spot.normal, -1.0);
-            continue;
-        }
+        if (!hasLamp(forIt, k)) continue;
         const Lamp lamp = lampsOf(lit)[k];
-        const float3 from = spot.from(lamp), way = toLampFrom(lamp, from), light = matteLight(lamp, from, way, pixel);
-        const float strong = lightLuminance(light), facing = dot(spot.normal, way), falls = lightLuminance(matteLight(lamp, from, spot.normal, pixel));
+        const float3 from = spot.from(lamp), way = toLampFrom(lamp, from);
+        // What a white matte surface that faces it sends of it, and what one does that lies as this.
+        float3 light = 0.0, falling = 0.0;
+        [loop] for (uint i = 0u; i < 2u; ++i) {
+            const float3 v = matteLight(lamp, from, i == 0u ? way : spot.normal, pixel);
+            if (i != 0u) falling = v;
+            else light = v;
+            if (!(lightLuminance(v) > 0.0)) break;  // a panel seen from behind
+        }
+        const float strong = lightLuminance(light), falls = lightLuminance(falling);
         strongest = max(strongest, strong);
-        const bool named_here = any(which == k);
-        if (named_here) mine |= lampBit(k);
+        const bool named_here = any((uint4(named, named >> 8, named >> 16, named >> 24) & 255u) == k);
         if (!named_here) o.unshaded += light;
-        // The varied one is found here for all that reads it below, `together` or not.
-        if (!named_here && !(Longer && k == varied.lamp) && (falls <= 0.0 || (uses & kUsesTogether) == 0u)) continue;
-        // None of a lamp that sends nothing this way, such as a panel seen from behind: its shares are 1, as of all that is not asked.
-        Amount share = strong > 0.0 ? lampShare<Longer>(lit, p, s, spot, near, k, fits) : Amount(0.0);
-        const bool varies = Longer && k == varied.lamp;
+        // What this mirrors of it, and by how much that changes to the next pixels.
+        float3 gleam = 0.0;
+        float here = 0.0, toX = 0.0, toY = 0.0;
+        [loop] for (uint i = 0u; i < mirrors; ++i) {
+            Mirroring m = own;
+            if (i == 1u) m = x;
+            if (i == 2u) m = y;
+            if (spot.stated) m.s.position = from;
+            const float3 back = lampLight<kLitLamps>(m.s, m.lobe, lamp, pixel).mirroredPart();
+            const float much = lightLuminance(back);
+            if (i == 0u) gleam = back, here = much;
+            if (i == 1u) toX = much - here;
+            if (i == 2u) toY = much - here;
+            if (!(here > 0.0)) break;
+        }
+        const bool varies = Longer && k == varied.lamp;  // found here for all that reads it, `together` or not
+        const bool scattered = strong > 0.0 && (named_here || varies || falls > 0.0 && together), mirrored = shines && here > 0.0 && !varies;
+        const bool rest = rests && !named_here && falls > 0.0;
+        if (!(scattered || mirrored || rest || here > 0.0 || varies || named_here)) continue;
+        const float2 kept = spot.arrives(lit, known, p, s, k);
+        // Its shares with their slopes, of what is scattered and of what is mirrored, which are alike where the lamps are few.
+        // None of a lamp that sends nothing this way.
+        Amount share = Amount(0.0), back = Amount(0.0);
+        bool second = !scattered;
+        if (scattered || mirrored) [loop] for (;;) {
+            const Amount v = lampShare<Longer>(lit, p, s, spot, near, k, second, second ? kept.y : kept.x, fits);
+            if (!second) share = v;
+            if (second || !many) back = v;
+            if (second || !many || !mirrored) break;
+            second = true;
+        }
+        float2 alone = kept;
         if (varies) {  // the mean says how long it gives which; its slope is theirs
             varied.goesFrom(share.value);
-            varied.share = share = Amount(varied.low, share.slope);
+            varied.share = share = back = Amount(varied.low, share.slope);
+            alone = varied.low;
+            varied.rest = rest ? falling * varied.more() : 0.0, varied.highlight = gleam * varied.more();
+            varied.shine = Amount(here, float2(toX, toY)) * varied.more();
         }
         if (falls > 0.0) {
-            const float2 turns = float2(dot(at.normalX, way), dot(at.normalY, way)) * (facing > 0.0 ? strong : 0.0);
+            const float2 turns = float2(dot(at.normalX, way), dot(at.normalY, way)) * (dot(spot.normal, way) > 0.0 ? strong : 0.0);
             sum += float3(falls * share.value, falls * share.slope + turns * share.value);
             if (varies) varied.together = Amount(falls, turns) * varied.more();
         }
+        if (rest) o.rest += falling * alone.x;
+        o.highlight += gleam * alone.y;
+        o.shine = o.shine + Amount(here, float2(toX, toY)) * back;
         if (!named_here) continue;
-        [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
-            if (j < lamps && which[j] == k) writeArrivingLamp(arrivingLamp(to, uses, j), share, light, way, dot(spot.normal, way));
+        for (uint j = 0u; j < lamps; ++j)
+            if ((named >> (8u * j) & 255u) == k) writeArrivingLamp(arrivingLamp(to, uses, j), share, light, way, dot(spot.normal, way));
     }
-    [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
-        if (j < lamps && (named >> (8u * j) & 255u) == kNoLamp) writeArrivingLamp(arrivingLamp(to, uses, j), Amount(0.0), 0.0, -spot.normal, -1.0);
     const float one = strongest > 0.0 ? 1.0 / strongest : 0.0;
     o.together = Amount(sum.x * one, sum.yz * one), varied.together = varied.together * one;
+    o.shine = o.shine * one, varied.shine = varied.shine * one;
     if ((uses & kUsesOpen) != 0u) o.open = openness<Longer>(lit, p, s, near, fits);
     if ((uses & kUsesAround) != 0u) o.around = aroundLight(lit, p, s, at.normal);
-    if ((uses & (kUsesRest | kUsesHighlight | kUsesShine)) == 0u) return o;
-    const Look d = lookOf(chunkOf(SHADED, s.triangle));
-    // As wide in the highlight as the pixel's own normals lie apart (widthInPixel): what is polished and bent holds still.
-    const Footprint turns = { at.positionX, at.positionY, at.normalX, at.normalY };
-    const Scattering own = seenFrom(d, spot.position, spot.normal, at.position, turns);
-    if ((uses & kUsesRest) != 0u) o.rest = restLight(lit, p, s, spot, mine, own, varied);
-    if ((uses & kUsesHighlight) != 0u) o.highlight = highlight(lit, p, s, spot, own, varied);
-    if ((uses & kUsesShine) != 0u && one > 0.0) {
-        const Scattering x = seenFrom(d, spot.position + at.positionX, normalize(spot.normal + at.normalX), at.position + at.positionX, turns),
-                         y = seenFrom(d, spot.position + at.positionY, normalize(spot.normal + at.normalY), at.position + at.positionY, turns);
-        o.shine = shine<Longer>(lit, p, s, spot, near, own, x, y, varied, fits) * one, varied.shine = varied.shine * one;
-    }
     return o;
 }
 
