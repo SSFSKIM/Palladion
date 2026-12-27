@@ -297,9 +297,12 @@ struct ShapedPlan {
 /// The plan's memo, by PlanKey, with a key in front of it: the graph's order key (Graph::order_key) with the preset key,
 /// the tuning's hash and the registry's content hash. A graph whose order key it holds is served without the canonical
 /// walk; on a miss the walk runs and the plan is looked up by the shape's hash, so graphs built in other orders share
-/// one plan. Thread-safe.
+/// one plan. Thread-safe. `most`: it holds the plans of so many built graphs, those that were asked for last, for one that
+/// lives as long as a daemon; 0: of all. A plan reads neither the frame nor the device beyond its class, which the preset key
+/// holds, so one memo serves every job of a process.
 class PlanMemo {
  public:
+  explicit PlanMemo(std::size_t most = 0) : most_(most) {}
   ShapedPlan get(const Graph& graph, const ResolvedPreset& preset, const RegistrySnapshot& registry);
   Lowered get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
   std::size_t size() const;
@@ -310,7 +313,13 @@ class PlanMemo {
  private:
   mutable std::mutex m_;
   std::map<PlanKey, std::shared_ptr<const Plan>> plans_;
-  std::map<PlanKey, ShapedPlan> ordered_;  // PlanKey::shape holds the order key here
+  struct Ordered {
+    ShapedPlan plan;
+    std::uint64_t asked = 0;  // when it was last, by asked_
+  };
+  std::map<PlanKey, Ordered> ordered_;  // PlanKey::shape holds the order key here
+  const std::size_t most_;
+  std::uint64_t asked_ = 0;
   std::uint64_t hits_ = 0, misses_ = 0, order_hits_ = 0;
 };
 
