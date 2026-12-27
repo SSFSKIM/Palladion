@@ -243,7 +243,10 @@ TEST(MirrorGpu, AMirrorShowsAPaneAndWhatIsBehindIt) {
     if (kind.pixels < 100 || w[0] == w[2]) continue;
     ++seen;
     std::printf("[mirror] %3d %3d %3d on %u pixels: off by", w[0], w[1], w[2], kind.pixels);
-    for (const double off : kind.off) std::printf(" %.2f", off / kind.pixels), EXPECT_LE(std::abs(off / kind.pixels), 2.);
+    for (const double off : kind.off) {
+      std::printf(" %.2f", off / kind.pixels);
+      EXPECT_LE(std::abs(off / kind.pixels), 2.);
+    }
     std::printf("\n");
   }
   EXPECT_GE(seen, 3u);
