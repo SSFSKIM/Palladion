@@ -35,6 +35,7 @@ U nodes_for(U n) {
   const U whole = n / full, rest = n % full;
   return 1 + whole * nodes_for(full) + (rest > 1 ? nodes_for(rest) : 0);
 }
+constexpr double kSteepest = 4;  // less leaves long marks unbounded, more has every place ask as far as one of them needs
 bool always(const scene::DrawMark& m) { return !(m.mark->size[0] > 0); }  // it has no edge
 
 // The box round what a mark can paint within `room`, in the space that its places are told in; and how much farther than round a place it
@@ -72,7 +73,8 @@ Box reach_of(const scene::DrawMark& m, const Box& room, const scene::Vec3d& orig
       if (std::abs(by) * long_[r] < 1e-12) continue;
       from += std::min(by * (lo[r] - w[r]), by * (hi[r] - w[r])), to += std::max(by * (lo[r] - w[r]), by * (hi[r] - w[r]));
     }
-    slope[c] = std::max(1., far);
+    // The place asked is in the room, or as far out as the middle of a pixel that the thing's edge goes through.
+    slope[c] = from > room.lo[c] || to < room.hi[c] ? std::max(1., far) : 1;
     out.lo[c] = std::max(out.lo[c], from), out.hi[c] = std::min(out.hi[c], to);
   }
   // A long one that leans goes through a thin thing at a short stretch of itself: each of its sides holds an axis by what the others leave.
@@ -85,7 +87,7 @@ Box reach_of(const scene::DrawMark& m, const Box& room, const scene::Vec3d& orig
         for (std::size_t o = 0; o < 3; ++o)
           if (o != c) least -= std::max(a[r][o] * out.lo[o], a[r][o] * out.hi[o]), top -= std::min(a[r][o] * out.lo[o], a[r][o] * out.hi[o]), s += std::abs(a[r][o]) * slope[o];
         s /= std::abs(a[r][c]);
-        if (s > std::max(4., slope[c])) continue;
+        if (s > std::max(kSteepest, slope[c])) continue;
         const double x = least / a[r][c], y = top / a[r][c];
         if (std::min(x, y) <= out.lo[c] && std::max(x, y) >= out.hi[c]) continue;
         out.lo[c] = std::max(out.lo[c], std::min(x, y)), out.hi[c] = std::min(out.hi[c], std::max(x, y)), slope[c] = std::max(slope[c], s);
