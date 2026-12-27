@@ -29,6 +29,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "lit_step.h"
 #include "tile_step.h"
+#include "light_step.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/bodies.h"
@@ -984,16 +985,18 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     f.passes.insert(f.passes.begin() + at, std::make_move_iterator(passes.begin()), std::make_move_iterator(passes.end()));
     for (auto& name : edge_step::capacities()) f.capacities.push_back(std::move(name));
   }
+  std::ranges::find(f.passes, "resolve", &PassTemplate::name)->uses.push_back(light_step::raised(cs));
+  f.passes.insert(f.passes.begin(), light_step::clear());
   return f;
 }
 
 constexpr U kListRole = 6;  // the short lists' place in Fragment::capacities
 
-// One edge record at most per pixel. The graph may ask for the layout
+// One edge record at most per pixel, after those of the tiles' light. The graph may ask for the layout
 // before there is any view work; no CPU preparation or resident read here.
 Bytes edge_records(const SizeContext& c, U capacity, bool lit) {
-  const Bytes pixels = Bytes(c.width) * c.height;
-  return std::min(pixels, c.learned[capacity].value_or(lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16)));
+  const Bytes pixels = Bytes(c.width) * c.height, tiles = light_records(c.width, c.height);
+  return std::clamp(c.learned[capacity].value_or(tiles + (lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16))), tiles + 1, tiles + pixels);
 }
 
 const Count& count_of(const Sizes& s, std::string_view name) { return *std::ranges::find(s.counts, name, &Count::name); }
@@ -1366,7 +1369,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
     std::memcpy(c.stream[slot].data(), data.data(), data.size_bytes());
     written += data.size_bytes();
   };
-  SampleReport samples{{0, U(c.sizes.output_bytes[0][3] / 4)}, 0, 0};
+  SampleReport samples{light_step::pool(c.width, c.height, c.sizes.output_bytes[0][3]), 0, 0};
   if (lists) {
     Report report{{0, pool_words(c.sizes, Nodes)}, samples.samples, 0, 0, {}};
     const auto q = pages(c.sizes);
@@ -1738,6 +1741,7 @@ void cards_over(RecordContext& c, bool lines) {
 }
 
 void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, bool materials, bool airy, TileResolve choice, Threads threads, U edges) {
+  if (c.template_index-- == 0) return light_step::record_clear(c, c.width, c.height);
   const U step = c.nodes.front()->params[2].u;
   const bool pictures = shaded && lists && reads_pictures(*c.nodes.front()), lines = airy && lists;
   if (const U from = edges_from(lists, lit, pictures, lines); edges && c.template_index >= from) {
@@ -2390,7 +2394,7 @@ bool sizes(const SizeContext& c, U width, U height, U views, const Own& o, Sizes
   return true;
 }
 
-void upload(const CpuContext& c, U views, const Own& o, U sample_words) {
+void upload(const CpuContext& c, U views, const Own& o, gpu::BumpCounterWords samples) {
   const auto& v = frame(c.frame).view3d;
   std::uint64_t written = 0;
   const auto put = [&](Slot s, auto data) {
@@ -2399,8 +2403,7 @@ void upload(const CpuContext& c, U views, const Own& o, U sample_words) {
     std::memcpy(to.data(), data.data(), data.size_bytes());
     written += data.size_bytes();
   };
-  // Where no pixel keeps its samples the header's own pool for them stays empty.
-  Header header{{0, pool_words(c.sizes, o(Nodes))}, {0, sample_words ? sample_words : 16}, 0, 0, {}};
+  Header header{{0, pool_words(c.sizes, o(Nodes))}, samples, 0, 0, {}};
   const auto q = pages(c.sizes);
   for (U i = 0; i < 4; ++i) header.queues[i].capacity = 2 * q.deep.tickets[i];
   header.lists.capacity = 2 * q.lists.tickets;

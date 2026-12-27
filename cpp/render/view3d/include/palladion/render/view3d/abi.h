@@ -231,7 +231,7 @@ struct EdgeFrame {
   float depth[2], pixel, perspective;
   std::uint32_t shades;
   float exposure, peak;
-  std::uint32_t pad;
+  std::uint32_t width;
 };
 static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {

@@ -20,6 +20,7 @@
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "images_step.h"
+#include "light_step.h"
 #include "tile_step.h"
 
 namespace palladion::render::view3d::tile_step {
@@ -105,9 +106,11 @@ Fragment plan(const NodeShape& view, ViewStorage storage) {
     layers.uses.push_back({.slot = SlotRef::output(Port::Ids), .access = Write, .stages = tile, .accumulate = true});
   }
   parts::use_surfaces(layers, view, v | fr);
+  layers.uses.push_back(light_step::raised(tile));
   layers.tile_width = kTileWidth, layers.tile_height = kTileHeight;
   layers.cost = parts::raster_cost(true, "triangles");
-  f.passes = {{"initialize pools", gpu::PassKind::Copy, 0, Axis::None, {own(Initial, Read, copy), own(Counters, Write, copy)}, {}, {}},
+  f.passes = {light_step::clear(),
+              {"initialize pools", gpu::PassKind::Copy, 0, Axis::None, {own(Initial, Read, copy), own(Counters, Write, copy)}, {}, {}},
               std::move(layers),
               {"report", gpu::PassKind::Copy, 0, Axis::None, {own(Counters, Read, copy), own(Slot::Readback, Write, copy)}, {}, {}}};
   f.judged = {{"view pools", {Slot::Readback}}};
@@ -179,7 +182,7 @@ void upload(const CpuContext& c) {
     for (Stripe& s : band.stripes) s.nodes.capacity = U(split.stripe);
     band.shared.nodes.capacity = U(split.shared);
   }
-  report.samples.capacity = edge_words(c.sizes);
+  report.samples = light_step::pool(c.width, c.height, c.sizes.output_bytes[0][3]);
   put(Initial, std::as_bytes(std::span(&report, 1)).first(kReport));
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
@@ -221,7 +224,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 }
 
 void record(RecordContext& c) {
-  if (c.template_index != 1) {
+  if (c.template_index == 0) return light_step::record_clear(c, c.width, c.height);
+  if (c.template_index != 2) {
     c.list.copy(c.pass, 0, 0, kReport);
     return;
   }

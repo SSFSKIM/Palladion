@@ -7,11 +7,10 @@
 //
 // Include as "palladion/look_light.slang". It has no push block and no module state.
 #pragma once
+#include "palladion/look_most.slang"
 #include "palladion/looks.slang"
 
 static const uint LOOK_FILM = 0u, LOOK_VIVID = 1u, LOOK_SOFT = 2u;  // palladion.schema.Look
-// No light x gives a channel above this times x's largest, which are over other primaries (film the most, 2.63): what is dimmer than a level by it need not be asked.
-static const float LOOK_MOST = 2.7;
 
 // Light before the look in sRGB's primaries, which flat colours have, and back.
 float3 sceneInSrgb(float3 light) { return fromLight(light); }

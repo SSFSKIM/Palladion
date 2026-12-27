@@ -296,7 +296,7 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   const std::string impl = view_implementation(d.deviceClass(), CountLinks::Granted);
   const A pixels = A(width) * height;
   const bool small = pixels < 1'000'000;  // smaller pixels, more triangle edges in each
-  if (!capacities.size()) for (auto [role, n] : {std::pair{"nodes", pixels * (small ? 8 : 2)}, {"edges", pixels / (small ? 1 : 8)}, {"tail32", pixels / 4},
+  if (!capacities.size()) for (auto [role, n] : {std::pair{"nodes", pixels * (small ? 8 : 2)}, {"edges", light_records(width, height) + pixels / (small ? 1 : 8)}, {"tail32", pixels / 4},
                          {"tail128", small ? pixels / 8 : 4096}, {"lists", small ? pixels : pixels / 2}})
     capacities.learn({"engine.view3d", impl, role, resolved->key}, std::string_view(role) == "nodes" ? pixels / 4 : n);
   regions::Producers data;
