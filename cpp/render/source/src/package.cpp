@@ -254,10 +254,14 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
-  auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards, drawn_);
+  auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards, drawn_,
+                              blur.middle ? scene::Worker::Shade::AtMiddle : scene::Worker::Shade::AtSteps);
   if (!two || later.has_errors()) return nullptr;
   if (scene::cutters_slide(*two)) return nullptr;  // each step has cut faces of its own
   const bool still = scene::scene3_steps(*two) == 1;
+  // Equal quarters cannot prove a shader held through the exposure. The single-view mode already
+  // asked at its actual middle; a moving frame already has its two views.
+  if (still && !blur.middle && worker_.shading_varies(frame, blur.shutter)) return nullptr;
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
   // Between two moments of what a shader makes nothing is known.
   if (blur.middle && !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) {
@@ -1066,8 +1070,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   data.parts = kept.parts;
   if (refused_) data.on_processor = std::make_shared<coverage2d::ProcessorFrame>(refused_);
   const auto& nodes = result->graph->nodes();
+  // Of its own nodes: those of a view that it shows (of another context) were prepared with the view, whose scene may have what this
+  // one has nothing of.
   const bool in_3d = std::ranges::any_of(
-      nodes, [](const auto& n) { return view3d::reads_view(n.kind->id) || n.kind->id == traced::kLightSum; });
+      nodes, [](const auto& n) { return n.context == 0 && (view3d::reads_view(n.kind->id) || n.kind->id == traced::kLightSum); });
   // An overlay that moves within the shutter is several to the processors, and one submission's passes to the GPU.
   const bool moving = std::ranges::any_of(description->overlay, [&](const auto& step) { return step->hash != description->overlay[0]->hash; });
   const auto light = in_3d && !moving ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
@@ -1082,6 +1088,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     }
     std::vector<coverage2d::LayerName> parts;  // of kept layers
     for (const auto& node : nodes) {
+      if (node.context != 0) continue;
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
       if ((node.kind->id == "engine.overlay2d" || node.kind->id == coverage2d::kLayersKind) && !data.overlay && !data.coverage) {

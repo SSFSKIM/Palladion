@@ -112,5 +112,7 @@
 # 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 84: a surface whose points go on from where its source puts them: Surface.bend.
-version = 84
-fingerprint = "fb8b015d8567fdf172f971b0916e07ee5f1c316e3121979dcc408bdfe21cf181"
+# 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
+# 86: light through a thin sheet: Translucency and TranslucentColor with their images, and Surface.own_through.
+version = 86
+fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
