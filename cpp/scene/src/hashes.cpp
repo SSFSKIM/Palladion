@@ -219,7 +219,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   static_assert(sizeof(SurfaceLayers) == 32);  // no bytes between them
   if (d.layers) put(*d.layers);
   if (const auto& c = d.copied) {
-    put(c->places->hash), put(c->child), vec(c->below), byte((c->looks ? 1u : 0u) | (c->params.empty() ? 0u : 2u));
+    put(c->places->hash), put(c->child), vec(c->below), byte((c->looks ? 1u : 0u) | (c->params.empty() ? 0u : 2u) | (c->thins ? 4u : 0u));
     if (c->looks) put(c->looks->hash), put(c->own);
     if (!c->params.empty()) vec(c->params);
   }

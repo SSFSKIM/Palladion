@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from palladion.core import Copies as CopiesNode
 from palladion.core import Group
+from palladion.core.lighting import rows_as_it_starts
 from palladion.expr import call_site
 from palladion.mobject import bending
 from palladion.mobject.collection import Group as Collection
 from palladion.mobject.constant_points import mapped
 from palladion.mobject.cuts import refuse_copied
+from palladion.mobject.frame import solid
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import point
@@ -91,6 +95,38 @@ class Copy:
                 f"{self._number}, P.RED, P.BLUE), and by the thing that is copied, lambda r: P.Sphere(color=r.tint).")
 
 
+_THIN_FROM = 256  # rows: of fewer each is somebody's
+_COVERS = 0.5
+
+
+def _thick(things: list, rows: Rows) -> bool:
+    """Whether the copies stand so close that together they cover what they are on, as fur, grass, leaves and crowds do: then far ones
+    may be drawn fewer and larger (package.fbs Copies.thins). Of stars, birds and what else stands apart each stays itself."""
+    if len(rows) < _THIN_FROM or any(not solid(m.node) for m in things):
+        return False
+    names = [c.name for c in rows.table.columns]
+    sized = "size on it" if "size on it" in names else "size" if "size" in names and not rows.lies_on else None
+    try:
+        sides = [sorted(float(m.length_over_dim(k)) for k in range(3)) for m in things]
+    except (TypeError, ValueError):  # it follows a value
+        return False
+    size = rows_as_it_starts(rows.table, [sized])[0] if sized is not None else np.ones((1, 1))
+    place = rows.stood if rows.lies_on else rows_as_it_starts(rows.table, ["place"])[0] if "place" in names else None
+    if size is None or place is None or len(place) < 2:
+        return False
+    grid = place[:: len(place) // 1024 + 1]
+    low, wide = grid.min(0), float(np.ptp(grid, 0).max())
+    area = math.inf
+    for n in (64, 45, 32, 23, 16, 11, 8, 6, 4, 3, 2, 1):  # as finely as each cell that anything is in still has some
+        cells = np.unique(np.minimum(((grid - low) / max(wide, 1e-300) * n).astype(int), n - 1), axis=0)
+        if len(grid) >= 6 * len(cells):
+            across = max(len(np.unique(cells[:, [k for k in range(3) if k != out]], axis=0)) for out in range(3))
+            area = min(len(cells), 2 * across) * (wide / n) ** 2
+            break
+    each = np.mean([s[1] * s[2] for s in sides]) * float(np.mean(np.abs(size).mean(1) ** 2))
+    return len(rows) * each >= _COVERS * area
+
+
 class Copies(Owner):
     """`Copies(P.Model("rock.glb"), rocks)`: a thing of the 3D scene, or a drawing, once for each row of `rows`. Tens of thousands
     cost a script hardly more than one, and of solids a frame too.
@@ -138,6 +174,7 @@ class Copies(Owner):
         if rows.lies_on:  # they go by the thing, whatever is done to them (`strewn.stand`)
             node.by |= {w: rows._by_name(w) for w in ("place", "turn", "size")}
             node.lies_on = rows.lies_on
+        node.thins = _thick(things, rows)
         super().__init__(node, *(m if m.node is not None and not isinstance(m, Collection) else _One(Group(type_name="Thing"), m) for m in things))
 
     def __getitem__(self, number) -> Copy:

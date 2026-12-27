@@ -794,6 +794,27 @@ class _OfRows(_Start):
             r.known[column, component] = np.float64(v)
 
 
+def rows_as_it_starts(table, names, most: int = 1024) -> list[np.ndarray | None]:
+    """Of some rows of a table, evenly taken, what columns of these names hold as the scene starts, a row each; None of a column whose
+    values the script alone does not say. Rows that are not there are left out."""
+    some = np.unique(np.linspace(0, table.rows - 1, min(table.rows, most)).astype(int)) if table.rows else []
+    every, columns, out = [_OfRow(table, int(r)) for r in some], [c.name for c in table.columns], []
+    many = _OfRows(every) if every else None
+    try:
+        there = np.array([bool(r.there()) for r in every], bool)
+    except (_Unknown, RecursionError):
+        there = np.ones(len(every), bool)
+    for name in names:
+        at = columns.index(name)
+        try:
+            for k in range(table.columns[at].width if table.columns[at].formula is not None else 0):
+                many.tell(at, k)
+            out.append(np.array([[float(r.read(at, k)) for k in range(table.columns[at].width)] for r, t in zip(every, there, strict=True) if t]))
+        except (_Unknown, RecursionError):
+            out.append(None)
+    return out
+
+
 class _Rows:
     """The rows that a child of a Copies is drawn for as the scene starts, some of many: of each its values, how much larger a
     surface is there, and the way it stands, or None where the authored values do not say. `over`: where the Copies does."""

@@ -458,7 +458,7 @@ Writer::Rows3 Writer::rows3(const Scene& sc, std::uint32_t copies) const {
 std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const {
   const eval::NodePrep::CopiesPrep& c = *prep(rows.node).copies;
   auto out = std::make_shared<Copied>();
-  out->child = prep(i).child;
+  out->child = prep(i).child, out->thins = c.thins;
   constexpr std::array ids{P::BaseColor, P::Metalness, P::Roughness, P::Emission, P::Opacity};
   const std::int32_t shader = prep(i).shader;
   for (std::uint32_t k = 0; k < c.look_of.size(); ++k) {

@@ -1923,6 +1923,9 @@ table Copies {
   /// A Whole or a Number 1 wide: which child that is content, from 0, a Number to the nearest; one that is none of them,
   /// no copy. None: the first, which is then the only one.
   which:uint = 4294967295 (id: 5);
+  /// Its rows lie so close together that, seen from afar, an even part of them shows the same, each as much larger: a picture
+  /// may draw no copy narrower than about a pixel and the fewer of them for it. Never of what stands apart, as stars do.
+  thins:bool (id: 6);
 }
 
 enum LineWidth : ubyte {

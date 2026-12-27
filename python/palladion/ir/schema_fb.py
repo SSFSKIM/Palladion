@@ -11195,8 +11195,17 @@ class Copies(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # Its rows lie so close together that, seen from afar, an even part of them shows the same, each as much larger: a picture
+    # may draw no copy narrower than about a pixel and the fewer of them for it. Never of what stands apart, as stars do.
+    # Copies
+    def Thins(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def CopiesStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def CopiesAddTable(builder, table):
     builder.PrependUint32Slot(0, table, 0)
@@ -11215,6 +11224,9 @@ def CopiesAddShown(builder, shown):
 
 def CopiesAddWhich(builder, which):
     builder.PrependUint32Slot(5, which, 4294967295)
+
+def CopiesAddThins(builder, thins):
+    builder.PrependBoolSlot(6, thins, 0)
 
 def CopiesEnd(builder):
     return builder.EndObject()

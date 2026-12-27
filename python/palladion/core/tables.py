@@ -233,6 +233,7 @@ class Copies(Node):
     KIND = fb.NodeKind.Copies
     NAMES = ("table",)
     COLUMNS = ("place", "turn", "size", "shown", "which")
+    thins = False  # whether far copies may be fewer and larger (package.fbs)
     lies_on: tuple = ()  # the surfaces that its places are on, wherever it stands itself (three_d/strewn.py)
 
     def __init__(self, table: Table, *children: Node, place: str | None = None, turn: str | None = None, size: str | None = None,
@@ -401,6 +402,8 @@ def _write_copies(emitter, n: Copies) -> tuple[int, int]:
     fb.CopiesStart(b)
     fb.CopiesAddTable(b, emitter.node_index[id(n.table)])
     _write_columns(b, n, (fb.CopiesAddPlace, fb.CopiesAddTurn, fb.CopiesAddSize, fb.CopiesAddShown, fb.CopiesAddWhich))
+    if n.thins:
+        fb.CopiesAddThins(b, True)
     return n.KIND, fb.CopiesEnd(b)
 
 

@@ -113,5 +113,6 @@
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 84: a surface whose points go on from where its source puts them: Surface.bend.
 # 85: what is painted onto surfaces: SurfaceMark, MarkLay, MarkSides, MarkSource (Thrown, Along, Everywhere), LaidOn and TakenAlong.
-version = 85
+# 86: of what stands so close that far copies may be fewer and larger: Copies.thins.
+version = 86
 fingerprint = "2d60a8a5487477efd3141f3b9c0c006e82d4dabe0e2517da1b9e2b193da54f13"

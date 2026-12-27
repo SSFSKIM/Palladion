@@ -1361,7 +1361,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
       auto made = std::make_shared<NodePrep::CopiesPrep>();
-      made->table = c.table(), made->flat = flat_copies_[i] != 0;
+      made->table = c.table(), made->flat = flat_copies_[i] != 0, made->thins = c.thins();
       p.copies = std::move(made);  // rows() has the rest
       return true;
     }

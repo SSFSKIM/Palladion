@@ -634,6 +634,7 @@ struct Copied {
     bool operator==(const Param&) const = default;
   };
   std::vector<Param> params;  // by word
+  bool thins = false;  // far copies may be fewer and larger (package.fbs Copies)
 };
 
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, a kernel surface, or a mesh whose points are data over time.

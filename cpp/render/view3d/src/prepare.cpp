@@ -993,7 +993,8 @@ std::vector<abi::CopyStep> prepare_copies(const scene::FrameDescription& d, uint
   std::vector<abi::CopyStep> out(draws.size() * steps);
   for (uint32_t k = 0; k < steps; ++k) {
     const auto& cam = at_step(d.view->steps, k);
-    const M4 pv = mul(projection(cam, double(width) / height), of(cam.view_from_world));
+    const M4 lens = projection(cam, double(width) / height), pv = mul(lens, of(cam.view_from_world));
+    std::map<std::pair<ir::Hash, uint32_t>, regions::Box> wholes;  // of what one row shows, in all its draws
     for (size_t i = 0; i < draws.size(); ++i) {
       const scene::Draw3& draw = s.draw(draws[i].first);
       const M4 model = of(seen_from(at_step(draw.model, k), s.origin)), clip = mul(pv, model), below = of(at_step(draw.copied->below, k));
@@ -1011,6 +1012,19 @@ std::vector<abi::CopyStep> prepare_copies(const scene::FrameDescription& d, uint
       for (int row = 0; row < 3; ++row)
         for (int c = 0; c < 4; ++c)
           to.box[row][c] = float(there.at(row, c)), to.below[row][c] = float(below.at(row, c));
+      to.focal = float(lens.at(1, 1) * height / 2);
+      if (!draw.copied->thins) continue;
+      regions::Box& whole = wholes.try_emplace({draw.copied->places->hash, draw.copied->child}, regions::Box{{HUGE_VALF, HUGE_VALF, HUGE_VALF}, {-HUGE_VALF, -HUGE_VALF, -HUGE_VALF}}).first->second;
+      for (int row = 0; row < 3; ++row) {
+        const double wide = std::abs(there.at(row, 0)) + std::abs(there.at(row, 1)) + std::abs(there.at(row, 2));
+        whole.lo[row] = std::min(whole.lo[row], float(there.at(row, 3) - wide)), whole.hi[row] = std::max(whole.hi[row], float(there.at(row, 3) + wide));
+      }
+    }
+    for (size_t i = 0; i < draws.size(); ++i) {
+      const scene::Copied& c = *s.draw(draws[i].first).copied;
+      if (!c.thins) continue;
+      const regions::Box& whole = wholes.at({c.places->hash, c.child});
+      for (int row = 0; row < 3; ++row) out[i * steps + k].whole[row] = (whole.lo[row] + whole.hi[row]) / 2, out[i * steps + k].half[row] = (whole.hi[row] - whole.lo[row]) / 2;
     }
   }
   return out;

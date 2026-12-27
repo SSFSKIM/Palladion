@@ -30,12 +30,17 @@ struct Draw {
     uint own[5];      // of the first row, words in `values`: its colour, metalness, roughness, emission, opacity; kNone: it is the look's
     uint params, paramCount;  // what its shader is called with by the row, among the Params
     Look look;
+    uint thins, pad;  // far copies may be fewer and larger
 };
 struct Step {
     float4 clip[4];    // from the space its rows' matrices lead to, to clip space, by columns
     float4 box[3];     // a mesh's box in the copied thing's space: its half axes as columns, and its middle
     Place place;       // of that space
     float4 below[3];   // from the mesh's own space to the copied thing's, by rows
+    float3 whole;      // the middle of the box about all that is copied together, in the copied thing's space
+    float focal;       // how many pixels a unit has one unit away
+    float3 half;       // and half that box's size
+    float pad;
 };
 struct Head {
     uint draws, steps, units, bits;
@@ -121,6 +126,57 @@ bool seen(Step s, float4 r[3], float2 size, float2 reach) {
     return false;
 }
 
+// Many small copies from afar (package.fbs Copies.thins; after Cook and others, "Stochastic Simplification of Aggregate
+// Detail"): none is drawn narrower than kLeast. Where one would be, the rows whose number by chance is below a share are
+// drawn and no others, and each is the larger for it, so that together they cover as much: wider first, up to as wide as
+// long, then in both. The last of the share shrink away, so that none leaves at once as the camera goes. Which rows go is
+// the same for all that is copied by the table.
+static const float kLeast = 0.7;  // pixels, of the second longest side
+static const float kFew = 64.0;   // so many are always left, of a table that has them
+static const float kShrinks = 0.1;
+float chanceOf(uint row) {  // of 24 bits
+    uint v = row * 747796405u + 2891336453u;
+    v = ((v >> ((v >> 28) + 4)) ^ v) * 277803737u;
+    return float(((v >> 22) ^ v) >> 8) / 16777216.0;
+}
+// How much larger the row's copy is drawn along each axis of the copied thing's space; false: it is left out.
+bool drawnFor(Draw d, uint row, uint many, out float3 larger) {
+    larger = 1.0;
+    if (d.thins == 0) return true;
+    uint s = 0;
+    while (s < many && d.which[s * d.whichStride + row] != d.child) ++s;
+    if (s == many) return true;
+    const Step t = steps()[d.firstStep + s];
+    float4 r[3];
+    rowOf(d, s, row, r);
+    const float3 m = float3(dot(r[0], float4(t.whole, 1)), dot(r[1], float4(t.whole, 1)), dot(r[2], float4(t.whole, 1)));
+    const float away = t.clip[0].w * m.x + t.clip[1].w * m.y + t.clip[2].w * m.z + t.clip[3].w;
+    if (!(away > 0)) return true;
+    float3 side;  // in pixels
+    for (uint j = 0; j < 3; ++j) {
+        const float3 q = float3(r[0][j], r[1][j], r[2][j]);
+        const float3 w = float3(t.place.turn[0], t.place.turn[1], t.place.turn[2]) * q.x + float3(t.place.turn[3], t.place.turn[4], t.place.turn[5]) * q.y +
+                         float3(t.place.turn[6], t.place.turn[7], t.place.turn[8]) * q.z;
+        side[j] = 2.0 * t.half[j] * length(w) * t.focal / away;
+    }
+    const uint longest = side.x >= side.y && side.x >= side.z ? 0 : side.y >= side.z ? 1 : 2;
+    const float high = side[longest], wide = longest == 0 ? max(side.y, side.z) : longest == 1 ? max(side.x, side.z) : max(side.x, side.y);
+    if (!(wide > 0) || wide >= kLeast) return true;
+    const float slim = high / wide, wider = kLeast / wide;
+    const float share = max(wider <= slim ? 1.0 / wider : wide * high / (kLeast * kLeast), min(1.0, kFew / float(d.rows)));
+    if (share >= 1.0) return true;
+    const float last = kShrinks * share * (1.0 - share), chance = chanceOf(row);
+    if (chance >= share) return false;
+    const float grown = 1.0 / (share - 2.0 / 3.0 * last);  // the last cover a third of what they would
+    const float across = min(grown, slim), both = sqrt(grown / across) * saturate((share - chance) / last);
+    larger = across * both;
+    larger[longest] = both;
+    return true;
+}
+void enlarge(Step t, float3 larger, inout float4 r[3]) {  // about the middle of the box
+    for (uint k = 0; k < 3; ++k) r[k] = float4(r[k].xyz * larger, r[k].w + dot(r[k].xyz, t.whole * (1.0 - larger)));
+}
+
 groupshared uint gRows[2];
 [numthreads(64, 1, 1)]
 void copiesTest(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
@@ -132,10 +188,13 @@ void copiesTest(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         const Draw d = drawOfUnit(unit);
         const uint row = (unit - d.firstUnit) * 64 + thread.x;
         bool shown = false;
-        for (uint s = 0; row < d.rows && s < head.steps && !shown; ++s) {
+        float3 larger = 1.0;
+        const bool there = row < d.rows && drawnFor(d, row, head.steps, larger);
+        for (uint s = 0; there && s < head.steps && !shown; ++s) {
             if (d.which[s * d.whichStride + row] != d.child) continue;
             float4 r[3];
             rowOf(d, s, row, r);
+            enlarge(steps()[d.firstStep + s], larger, r);
             shown = seen(steps()[d.firstStep + s], r, float2(head.size), head.reach);
         }
         if (shown && looked(d, row)) InterlockedOr(gRows[thread.x / 32], 1u << (thread.x % 32));
@@ -198,6 +257,8 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     Place* places = (Place*)(gPush.out + head.placesAt);
     Place start = {};
     bool moves = false;
+    float3 larger;
+    drawnFor(d, row, head.steps, larger);
     for (uint s = 0; s < head.steps; ++s) {
         Place p = {};
         p.word = row << 2;
@@ -205,6 +266,7 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             const Step t = steps()[d.firstStep + s];
             float4 r[3];
             rowOf(d, s, row, r);
+            enlarge(t, larger, r);
             // The mesh's axes and origin, taken through `below`, the row's matrix and the draw's own place.
             float3 at[4];
             for (uint j = 0; j < 4; ++j) {

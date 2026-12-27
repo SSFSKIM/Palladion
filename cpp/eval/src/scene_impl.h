@@ -619,6 +619,7 @@ struct NodePrep : SourcePrep {
     /// has `rows` too, of where the copies stand, where something reads a box that holds them.
     bool flat = false;
     bool moves = false;  // where they are, how large and which show may change
+    bool thins = false;  // far ones may be fewer and larger
     std::shared_ptr<const RowColumns> rows;
     std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
     struct Own {
