@@ -152,6 +152,14 @@ Vec Fill::along(const Sent& sent, const Vec& to) {
   return {one(0), one(1), one(2)};
 }
 
+Vec Fill::along(const Sent& sent, const Vec& to, const Vec& n, double alpha) {
+  const auto one = [&](std::size_t c) {
+    const auto comes = [&](const Vec& way) { return std::max(sent[c][0] + sent[c][1] * way.x + sent[c][2] * way.y + sent[c][3] * way.z, 0.0); };
+    return std::min(comes(to), (2 - alpha) * comes(n));
+  };
+  return {one(0), one(1), one(2)};
+}
+
 Vec Fill::even(const Sent* sent, double open, const Vec& toward, const Vec& normal, const Vec& color) const {
   const auto one = [&](std::size_t c, double stated, double color) {
     // What stands near is of the same colour and sends light on too, over and over.
@@ -160,8 +168,8 @@ Vec Fill::even(const Sent* sent, double open, const Vec& toward, const Vec& norm
     if (sent) {
       const auto& [all, x, y, z, lacks] = (*sent)[c];
       const double comes = all + lifted * (x * toward.x + y * toward.y + z * toward.z) - (1 - keeps) * lacks;
-      if (rule == Rule::Of52) out += std::min(open / 0.1, 1.0) * std::max(comes, 0.1 * keeps * all);
-      else out += std::min(open / 0.4, 1.0) * std::max(std::min(comes, lifted * std::max(all + x * normal.x + y * normal.y + z * normal.z, 0.0)), 0.0);
+      if (rule == Rule::First) out += std::min(open / 0.1, 1.0) * std::max(comes, 0.1 * keeps * all);
+      else out += opened(open) * std::max(std::min(comes, lifted * std::max(all + x * normal.x + y * normal.y + z * normal.z, 0.0)), 0.0);
     }
     return out;
   };
@@ -1000,25 +1008,27 @@ struct Stage::Spot {
 
   /// Whether any part of it may send on what comes from `l`: a coat has a normal of its own, and a thread takes light all round.
   bool takes(const Vec& l) const { return l.z > 0 || round() || (coat && dot(coat->in.z, l) > 0); }
-  /// f (n·l) of what mirrors, part by part, each with the roughness of what sends it: a cloth, no mirror at any, has 1.
+  /// f (n·l) of what mirrors, part by part, each with the roughness of what sends it and its normal in `frame`: a cloth, no mirror at any, has 1
+  /// and none, and a thread has none.
   template <class F>
   void each_mirrored(const Vec& l, F&& part) const {
     if (puff) return;
-    if (hair) return part(roughness, hair->outside(l));
-    part(roughness, own_gloss(l));
+    if (hair) return part(roughness, hair->outside(l), nullptr);
+    constexpr Vec up{0, 0, 1};
+    part(roughness, own_gloss(l), &up);
     if (coat)
       if (const Vec c = coat->in.in(l); c.z > 0) {
         const double e = 1 - std::clamp(dot(coat->v, unit(coat->v + c)), 0.0, 1.0), e2 = e * e, sent = coat->much * coat->lobe().shape(coat->v, coat->nv, c) * (0.04 + 0.96 * (e2 * e2 * e));
-        part(coat->roughness, Vec{sent, sent, sent});
+        part(coat->roughness, Vec{sent, sent, sent}, &coat->in.z);
       }
-    if (cloth) part(1.0, sheen * cloth->density(l));
+    if (cloth) part(1.0, sheen * cloth->density(l), nullptr);
   }
   /// What of a glow from `l` that lights `k` times what it shows is mirrored, over what that is where it lights as it shows: whole
   /// in a polished part, and in one that is rough as on what is matte.
   Vec thrown(const Vec& l, double k) const {
     if (k == 1) return {1, 1, 1};
     Vec all, some;
-    each_mirrored(l, [&](double r, const Vec& sent) {
+    each_mirrored(l, [&](double r, const Vec& sent, const Vec*) {
       all += sent, some += sent * (1 + (k - 1) * as_matte(r));
     });
     const auto part = [](double of, double all) { return all > 0 ? of / all : 1; };
@@ -1028,7 +1038,7 @@ struct Stage::Spot {
     if (puff) return {};
     if (!coat && !cloth && !hair) return own_gloss(l);
     Vec out;
-    each_mirrored(l, [&](double, const Vec& sent) { out += sent; });
+    each_mirrored(l, [&](double, const Vec& sent, const Vec*) { out += sent; });
     return out;
   }
   /// The same of what it sends on evenly; or of what went into a thread and comes out of it.
@@ -1344,9 +1354,11 @@ Stage::Around Stage::around(const Spot& s, const Vec& way, bool lamps, bool matt
   return freed();
 }
 
-Vec Stage::filled(const Spot& s, std::uint64_t seed) const {
+Stage::Filled Stage::filled(const Spot& s, std::uint64_t seed) const {
   const Fill& fill = world_.fill;
-  if (world_.all_light || s.round() || !(largest(s.matte) > 0) || !fill.some()) return {};
+  if (!filled_ || world_.all_light || s.round() || !fill.some()) return {};
+  // The second rule asks it of what mirrors as well.
+  if (!(largest(s.matte) > 0) && !s.cloth && (fill.places.empty() || fill.rule == Fill::Rule::First)) return {};
   std::optional<Fill::Sent> sent;
   if (!fill.places.empty()) sent = fill.sent(s.at);
   // The answer is no sum over directions but follows from two of them: how much of even light arrives, and from where. From a few
@@ -1369,9 +1381,11 @@ Vec Stage::filled(const Spot& s, std::uint64_t seed) const {
     }
     return out;
   };
-  const auto answer = [&](const Sums& a) { 
+  const auto answer = [&](const Sums& a) {
     const auto toward = [&](std::size_t c) { return s.frame.z - a.lost[c] * (1.5 / a.ways); };
-    return fill.even(sent ? &*sent : nullptr, a.open / a.ways, {toward(0), toward(1), toward(2)}, s.frame.z, s.sends);
+    const Vec open = a.open / a.ways;
+    const std::array<Vec, 3> from{toward(0), toward(1), toward(2)};
+    return Filled{fill.even(sent ? &*sent : nullptr, open, from, s.frame.z, s.sends), s.cloth ? fill.even(nullptr, open, from, s.frame.z, s.sends) : Vec{}, {Fill::opened(open.x), Fill::opened(open.y), Fill::opened(open.z)}};
   };
   constexpr std::uint32_t kFew = 4, kMost = 16;  // of half a million no more is asked
   const double on = std::exp2(-1.5), lot = Point(seed, 0).pair(3).a;
@@ -1382,7 +1396,8 @@ Vec Stage::filled(const Spot& s, std::uint64_t seed) const {
   const std::uint32_t half = kFew << times;
   const Sums first = asked(2, 0, half, 2 * half), second = asked(2, half, 2 * half, 2 * half);
   const Sums both = first.with(second);
-  return answer(asked(1, 0, kFew, kFew)) + (answer(both) - (answer(first) + answer(second)) / 2) / often;
+  const Filled few = answer(asked(1, 0, kFew, kFew)), all = answer(both), one = answer(first), other = answer(second);
+  return {few.even + (all.even - (one.even + other.even) / 2) / often, few.stated + (all.stated - (one.stated + other.stated) / 2) / often, few.opened + (all.opened - (one.opened + other.opened) / 2) / often};
 }
 
 namespace {
@@ -2639,7 +2654,8 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
   const Vec fill = world_.fill.radiance, fill_mirrored = world_.fill_mirrored ? *world_.fill_mirrored : fill;
   std::optional<Fill::Sent> sent_there;
   if (!all && !world_.fill.places.empty()) sent_there = world_.fill.sent(s.at);
-  if (filled_ && !all) out += s.matte * filled(s, mix(bits_of(point.pair(even_pair)))) * s.shaded;
+  const Filled from_all = filled(s, mix(bits_of(point.pair(even_pair))));
+  out += s.matte * from_all.even * s.shaded;
   const Sky& sky_mirrored = world_.sky_mirrored ? *world_.sky_mirrored : world_.sky;
   const bool odd = s.odd();
   if (others && !glowing_.empty()) {
@@ -2655,7 +2671,18 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
   const Vec one{1, 1, 1};
   const auto arrives = [&](const Vec& l, double density, const Vec& gloss, std::uint32_t pair, std::uint32_t j, std::uint32_t of) {
     if (all) return gathered(s, l, density, gloss, point.part(j, of), own(pair)) * s.shaded;
-    const Vec straight = s.frame.out(l), sent = sent_there ? Fill::along(*sent_there, straight) : Vec{}, rest = one - gloss;
+    const Vec straight = s.frame.out(l), sent = sent_there && (s.round() || world_.fill.rule == Fill::Rule::First) ? Fill::along(*sent_there, straight) : Vec{}, rest = one - gloss;
+    // What of the light that is sent on comes to what mirrors, where `left` of the way's is left: to each part by its own width and normal,
+    // and to a cloth what a matte part gets.
+    const auto sent_to_gloss = [&](const Vec& left) {
+      if (!sent_there || s.round() || world_.fill.rule == Fill::Rule::First) return sent * left;
+      Vec parts, gets;
+      s.each_mirrored(l, [&](double roughness, const Vec& part, const Vec* n) {
+        parts += part, gets += part * (n ? Fill::along(*sent_there, straight, s.frame.out(*n), roughness * roughness) * from_all.opened * left : from_all.even - from_all.stated);
+      });
+      const auto over = [](double a, double b) { return b > 0 ? a / b : 0; };
+      return Vec{over(gets.x, parts.x), over(gets.y, parts.y), over(gets.z, parts.z)};
+    };
     // What a matte way brings: of the fill a flat surface's even part has its answer by itself.
     const auto dull = [&](const Around& a, const Vec& to) { return world_.sky.from(to) * a.sky + (s.round() ? (fill + sent) * a.fill : Vec{}); };
     if (uncast_ && largest(rest) > 0) {  // a matte way and a mirrored one may not go the same way
@@ -2663,12 +2690,12 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
       const Vec even = dull(m, m.to ? *m.to : straight) * s.shaded;
       if (!(largest(gloss) > 0)) return even;
       const Around g = around(s, s.way(l), !world_.lamps.empty());
-      return even * rest + (sky_mirrored.from(g.to ? *g.to : straight) * g.sky + (fill_mirrored + sent) * g.fill) * gloss * s.shaded + g.glint * gloss;
+      return even * rest + (sky_mirrored.from(g.to ? *g.to : straight) * g.sky + fill_mirrored * g.fill + sent_to_gloss(g.fill)) * gloss * s.shaded + g.glint * gloss;
     }
     const Around a = around(s, s.way(l), largest(gloss) > 0 && !world_.lamps.empty());
     const Vec to = a.to ? *a.to : straight, even = dull(a, to);
     if (!world_.sky_mirrored && !filled_) return even * s.shaded + a.glint * gloss;
-    return (even + (sky_mirrored.from(to) * a.sky + (fill_mirrored + sent) * a.fill - even) * gloss) * s.shaded + a.glint * gloss;
+    return (even + (sky_mirrored.from(to) * a.sky + fill_mirrored * a.fill + sent_to_gloss(a.fill) - even) * gloss) * s.shaded + a.glint * gloss;
   };
   const std::uint32_t mirrored = search.mirrored ? search.mirrored : search.ways;
   const auto arrives_mirrored = [&](const Vec& l, double density, std::uint32_t pair, std::uint32_t j) {

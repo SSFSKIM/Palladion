@@ -77,7 +77,7 @@ const char* kUsage =
     "  --look-of FILE        draws no scene: what --look shows of the light in FILE, in the camera's exposure, three numbers of 32 bits a place, as\n"
     "                        light of the screen in the file --out\n"
     "  --fill-reach METRES   how far off a thing darkens the fill (the package's, or 1.2)\n"
-    "  --fill-rule N         what even surfaces get of the light that is sent on, by the page for the 52nd or for the 53rd (52)\n"
+    "  --fill-rule N         what surfaces get of the light that is sent on, by the page as it is since 27 December 2026 (2), or before (1)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
@@ -312,8 +312,8 @@ int run(int argc, char** argv) {
     } else if (a == "--fill-whole") choices.fill_whole = true;
     else if (a == "--fill-rule") {
       const std::string of = next();
-      if (of != "52" && of != "53") throw std::invalid_argument("--fill-rule takes 52 or 53");
-      choices.fill_rule = of == "52" ? scene::Fill::Rule::Of52 : scene::Fill::Rule::Of53;
+      if (of != "1" && of != "2") throw std::invalid_argument("--fill-rule takes 1 or 2");
+      choices.fill_rule = of == "1" ? scene::Fill::Rule::First : scene::Fill::Rule::Second;
     }
     else if (a == "--places") ask.places = scene::sample_places(std::stoi(next()));
     else if (a == "--motion") motion = std::stoi(next());
@@ -850,7 +850,7 @@ int run(int argc, char** argv) {
     if (!flat && ask.look_at == scene::LookAt::Place) j.kv("shown_before_light", "keeps its part");  // root I4 with F and V, of 2026-12-25
     j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
     if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("color_past_range", "matte");
-    else if (!all.stages.empty()) j.kv("fill_rule", choices.fill_rule == scene::Fill::Rule::Of52 ? "measured 52" : "measured 53").kv("fill_reach", all.stages[0]->world().fill.reach).kv("fill_whole", choices.fill_whole).kv("sent_light_places", all.stages[0]->world().fill.places.size()).kv("color_past_range", "matte");
+    else if (!all.stages.empty()) j.kv("fill_rule", choices.fill_rule == scene::Fill::Rule::First ? "measured-1" : "measured-2").kv("fill_reach", all.stages[0]->world().fill.reach).kv("fill_whole", choices.fill_whole).kv("sent_light_places", all.stages[0]->world().fill.places.size()).kv("color_past_range", "matte");
     std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
     for (const auto& stage : all.stages)
       for (const scene::Body& b : stage->world().bodies) {
