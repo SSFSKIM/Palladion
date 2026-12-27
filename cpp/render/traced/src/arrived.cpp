@@ -103,11 +103,9 @@ void register_arrived(Registry& r) {
     require(r.add_form(std::move(form), &error));
   }
   if (!r.form(kept::kArrivedKeptForm)) require(r.add_form(kept::arrived_kept_form(), &error));
-  Raster raster;
-  raster.grid = Grid::frame();
   NodeKind kind;
   kind.id = kLightArrived, kind.stage = Stage::Data, kind.reuse = Reuse::Shared;
-  kind.output = fixed({Domain::Data, Structure::PerPixel, Coverage::None, raster});
+  kind.output = as_port(Surfaces);  // as large as the view, which may reach past the frame
   kind.params = params(*view), kind.inputs = ports(*view);
   for (const char* name : {"cell", "ways"}) {
     ParamDecl p;
