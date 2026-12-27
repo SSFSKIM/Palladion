@@ -22,7 +22,7 @@ SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", 
 # Those that light a surface in light from all round, for frames in which one has something over it or its gloss drawn out
 # (images.slang's SurfaceLayers): CMakeLists.txt and layers_step.cpp list them too.
 LAYERED = ["lit_around", "opaque_lit_around", "lit_left_around", "lit_materials_around", "opaque_lit_materials_around", "lit_left_materials_around", "lit_see", "lit_see_metal",
-           "lit_around_air", "opaque_lit_around_air", "lit_materials_around_air", "opaque_lit_materials_around_air", "lit_see_air"]
+           "lit_around_air", "opaque_lit_around_air", "lit_materials_around_air", "opaque_lit_materials_around_air", "lit_see_air", "lit_see_metal_air"]
 
 
 def replace(text, old, new):

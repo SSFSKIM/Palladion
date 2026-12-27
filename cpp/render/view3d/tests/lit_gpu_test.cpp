@@ -271,7 +271,7 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
   const Meshes meshes;
   Reader read(*dev);
   for (const auto& [name, scene, ask] : kCases) {
-    // What lies in the air is drawn on Vulkan alone.
+    // engine.view3d draws what lies in the air on Vulkan alone.
     if (scene.air && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     SCOPED_TRACE(name);
     std::vector<Pixel> today, lit;
@@ -351,8 +351,6 @@ TEST(LitGpu, APanelFarOffIsASun) {
   const Meshes meshes;
   Reader read(*dev);
   for (const auto& [name, scene, ask] : kCases) {
-    // What lies in the air is drawn on Vulkan alone.
-    if (scene.air && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     SCOPED_TRACE(name);
     const auto suns = describe(meshes, scene, ask.width, ask.height);
     const auto panels = panels_for(*suns);
@@ -549,8 +547,6 @@ TEST(LitGpu, LayersOfNothingChangeNothing) {
   const Meshes meshes;
   Reader plain(*dev), read(*dev, true);
   for (const auto& [name, scene, ask] : kCases) {
-    // What lies in the air is drawn on Vulkan alone.
-    if (scene.air && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     if (scene.steps > 1) continue;
     SCOPED_TRACE(name);
     const auto desc = describe(meshes, scene, ask.width, ask.height);
@@ -628,8 +624,6 @@ TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
   Reader read(*dev);
   double red[2]{}, blue[2]{};
   for (const auto& [name, scene, ask] : kCases) {
-    // What lies in the air is drawn on Vulkan alone.
-    if (scene.air && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     if (scene.translucent && !ask.margin) continue;  // what lies over it keeps its own light
     SCOPED_TRACE(name);
     const auto desc = describe(meshes, scene, ask.width, ask.height);

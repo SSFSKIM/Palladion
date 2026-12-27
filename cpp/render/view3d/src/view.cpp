@@ -2644,20 +2644,19 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
   const char* kind = materials ? kWideMaterialLit : kWideLit;
   std::string error;
   bool added = true;
-  for (const bool airy : {true, false}) {
-    auto wide = *r.implementation(materials ? kMaterialLit : kLit, airy ? "lit.surfaces.opaque.air" : "lit.surfaces.opaque");
-    wide.kind = kind, wide.id = airy ? "lit.surfaces.wide.air" : "lit.surfaces.wide", wide.group = "lit.surfaces.wide";
+  const auto wide_of = [&](const std::string& opaque, const std::string& id, bool airy) {
+    auto wide = *r.implementation(materials ? kMaterialLit : kLit, opaque + (airy ? ".air" : ""));
+    wide.kind = kind, wide.id = id + (airy ? ".air" : ""), wide.group = "lit.surfaces.wide";
     wide.forms.ids.clear();
     wide.forms.inputs.resize(materials ? lit_step::Materials + 2u : U(lit_step::Front));
     wide.exec.fits = nullptr;
     if (airy) wide.exec.fits = [](const FitContext& c) { return c.within("a frame with nothing in its air", !has_air(c), 0); };
     added = added && r.add_implementation(std::move(wide), &error);
-  }
+  };
+  for (const bool airy : {true, false}) wide_of("lit.surfaces.opaque", "lit.surfaces.wide", airy);
   if (!materials) {
-    auto wide = *r.implementation(kLit, "lit.surfaces.metal.opaque");
-    wide.kind = kind, wide.id = "lit.surfaces.wide.metal", wide.group = "lit.surfaces.wide";
-    wide.forms.ids.clear(), wide.forms.inputs.resize(lit_step::Front), wide.exec.fits = nullptr;
-    added = added && r.add_implementation(std::move(wide), &error) && r.prefer(kind, gpu::DeviceClass::AppleTile, {"lit.surfaces.wide"}, &error);
+    for (const bool airy : {true, false}) wide_of("lit.surfaces.metal.opaque", "lit.surfaces.wide.metal", airy);
+    added = added && r.prefer(kind, gpu::DeviceClass::AppleTile, {"lit.surfaces.wide"}, &error);
   }
   if (!added || !r.prefer(kind, gpu::DeviceClass::VulkanCore, {"lit.surfaces.wide"}, &error))
     throw std::logic_error("register_lit: " + error);

@@ -33,7 +33,7 @@ foreach(name opaque coded under see glass_see tile_draw shade_cards shaded_lists
 endforeach()
 set(_layered "")
 foreach(name lit_around opaque_lit_around lit_left_around lit_materials_around opaque_lit_materials_around lit_left_materials_around lit_see lit_see_metal
-             lit_around_air opaque_lit_around_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air)  # bind.py's LAYERED
+             lit_around_air opaque_lit_around_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_see_metal_air)  # bind.py's LAYERED
   list(APPEND _layered "${_gen}/view_${name}_layers.slang")
 endforeach()
 list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang" "${_gen}/card_moments.slang" "${_gen}/find_materials.slang" "${_gen}/find_painted.slang" "${_gen}/find_through.slang" "${_gen}/gather_painted.slang" "${_gen}/gather_through.slang" "${_gen}/merge_places.slang" "${_gen}/merge_through.slang" "${_gen}/worn_through.slang")
