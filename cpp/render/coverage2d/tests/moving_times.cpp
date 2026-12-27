@@ -3,7 +3,7 @@
 //
 //   pld-n5-moving-times LAPS WIDTHxHEIGHT FORMS.txt OUT
 //
-// FORMS.txt: how many moments and drawings; by drawing its colour, verbs and how many points; by moment the points of all, in px.
+// FORMS.txt: `ground` and its colour, if it isn't cream; how many moments and drawings; by drawing its colour, verbs and how many points; by moment the points of all, in px.
 // OUT-<way>.f32 gets each way's picture, RGB in encoded values, and OUT-exact.f32 the mean of 1,024 moments with exact areas,
 // where there is none yet. With 0 laps that is all, and no GPU is needed.
 #include <algorithm>
@@ -32,6 +32,10 @@ using U = uint32_t;
 constexpr int kSteps = 8;
 constexpr float kTile = 16;
 
+constexpr C4 kCream{uint32_t(.953 * 0x1p24), uint32_t(.902 * 0x1p24), uint32_t(.812 * 0x1p24), t0::kFixedOne};
+C4 fixed(const std::array<float, 3>& c) { return {uint32_t(c[0] * 0x1p24f), uint32_t(c[1] * 0x1p24f), uint32_t(c[2] * 0x1p24f), t0::kFixedOne}; }
+C4 ground = kCream;
+
 struct Forms {
   int moments = 0;
   struct Form {
@@ -58,6 +62,12 @@ Forms read(const char* name) {
   std::ifstream in(name);
   Forms out;
   size_t n = 0;
+  if (in.peek() == 'g') {
+    std::string word;
+    std::array<float, 3> c{};
+    in >> word >> c[0] >> c[1] >> c[2];
+    ground = fixed(c);
+  }
   if (!(in >> out.moments >> n)) throw std::runtime_error(std::string("cannot read ") + name);
   out.all.resize(n);
   for (auto& f : out.all) {
@@ -86,8 +96,6 @@ struct Frame {
   std::vector<U> of, inst, rows, head, level;
   U steps = 0;
 };
-constexpr C4 kGround{uint32_t(.953 * 0x1p24), uint32_t(.902 * 0x1p24), uint32_t(.812 * 0x1p24), t0::kFixedOne};
-C4 fixed(const std::array<float, 3>& c) { return {uint32_t(c[0] * 0x1p24f), uint32_t(c[1] * 0x1p24f), uint32_t(c[2] * 0x1p24f), t0::kFixedOne}; }
 
 struct Scene {
   Forms forms;
@@ -143,7 +151,7 @@ struct Scene {
   void finish(Frame& f, U mixings, U room, bool ways) const {
     f.head[0] = width, f.head[1] = height, f.head[2] = U(f.pieces.size() / (ways ? 8 : 4)), f.head[4] = U(f.rows.size() / 2), f.head[5] = f.steps;
     f.head[6] = mixings, f.head[7] = room;
-    for (size_t k = 0; k < 3; ++k) f.head[8 + k] = kGround[k];
+    for (size_t k = 0; k < 3; ++k) f.head[8 + k] = ground[k];
   }
 };
 
@@ -290,7 +298,7 @@ Off apart(const std::vector<float>& a, const std::vector<float>& b) {
     double w = 0, in = 0;
     for (size_t k = 0; k < 3; ++k) {
       w = std::max(w, 255 * std::fabs(double(a[i + k]) - b[i + k]));
-      in = std::max(in, std::fabs(b[i + k] - double(kGround[k]) * 0x1p-24));
+      in = std::max(in, std::fabs(b[i + k] - double(ground[k]) * 0x1p-24));
     }
     if (in < .002 && w < .5) continue;
     ++n, o.rms += w * w, o.most = std::max(o.most, w), o.over += w > 4;
@@ -329,7 +337,7 @@ int main(int argc, char** argv) try {
         list.draws.push_back({&paths[f], {}, {c[0], c[1], c[2], 1}, t0::FillRule::NonZero, U(f) + 1}), paints.push_back({{c[0], c[1], c[2], 1}, U(f) + 1});
       }
       Paints with(paints);
-      with.base = kGround;
+      with.base = ground;
       Output picture;
       Model(pool).render(list, picture, {}, kCurveTolerance, {}, &with);
       for (size_t i = 0; i < picture.pixels.size(); ++i) {
@@ -397,7 +405,7 @@ int main(int argc, char** argv) try {
   for (const int mixings : {8, 4}) {
     std::vector<double> sum(size_t(scene.width) * scene.height * 3);
     for (const auto& step : steps) {
-      const auto got = moving_step(int(scene.width), int(scene.height), step, kGround, mixings, pool);
+      const auto got = moving_step(int(scene.width), int(scene.height), step, ground, mixings, pool);
       for (size_t i = 0; i < got.light.size(); ++i)
         for (size_t k = 0; k < 3; ++k) sum[3 * i + k] += double(got.light[i][k]) * 0x1p-24;
     }
