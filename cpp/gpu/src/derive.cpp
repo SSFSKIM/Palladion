@@ -185,7 +185,10 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api, std::span<
                 const bool first = f.firstPass < 0;
                 if (first) f.firstPass = int32_t(p), f.firstSegment = int32_t(seg);
                 f.lastPass = int32_t(p);
-                if (f.segments.empty() || f.segments.back() != seg) f.segments.push_back(seg);
+                if (f.segments.empty() || f.segments.back() != seg) f.segments.push_back(seg), f.stages.emplace_back();
+                f.stages.back().all |= u.stages;
+                if (u.access != Access::Write) f.stages.back().reads |= u.stages;
+                if (u.access != Access::Read && (f.writes.empty() || f.writes.back() != p)) f.writes.push_back(p);
                 if (u.access == Access::ReadWrite && u.stages == kStageCompute) f.bumpHeader = true;
                 if (u.stages == 0) continue;  // a hand-off's use: its reader is outside the queue
                 const bool read = u.access != Access::Write, write = u.access != Access::Read;
