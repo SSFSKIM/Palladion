@@ -70,7 +70,7 @@ std::shared_ptr<const Solids> Solids::of(const std::shared_ptr<const scene::Fram
                                          const std::function<std::size_t(const ir::Hash&)>& bytes) {
   if (!d->scene3 || std::ranges::none_of(d->scene3->runs, [](const auto& p) { return p.run->clear; })) return nullptr;
   auto out = std::make_shared<Solids>();
-  std::vector<double> size;
+  std::vector<std::pair<bool, double>> gives;  // one with other faces at each moment flows: it gives way to all that holds it or lies in it; then the larger to the smaller
   d->scene3->each_draw([&](U i, const scene::Draw3& w) {
     if (!scene::bends(w) || !(w.material.base_color[3] > 0) || w.model.empty()) return;
     One one{.draw = i, .ior = w.clear->ior, .depth = w.clear->depth};
@@ -96,7 +96,7 @@ std::shared_ptr<const Solids> Solids::of(const std::shared_ptr<const scene::Fram
     }
     if (w.kind == scene::Draw3::Kind::Shape) box = double(w.shape->high[0] - w.shape->low[0]) * (w.shape->high[1] - w.shape->low[1]) * (w.shape->high[2] - w.shape->low[2]);
     if (!(one.depth > 0)) one.depth = 1;
-    size.push_back(box * det);
+    gives.emplace_back(w.kind == scene::Draw3::Kind::Shape && w.shape->slides, box * det);
     out->throws = out->throws || w.casts_shadows, out->whole = out->whole && w.material.base_color[3] >= 1;
     out->dull = out->dull || w.material.roughness * w.material.roughness > .00201f;
     out->all.push_back(one);
@@ -105,7 +105,7 @@ std::shared_ptr<const Solids> Solids::of(const std::shared_ptr<const scene::Fram
   if (out->all.size() > kMost) throw std::invalid_argument("CLEAR_UNSUPPORTED: " + std::to_string(out->all.size()) + " clear solids in one frame, and " + std::to_string(kMost) + " are the most");
   std::vector<U> order(out->all.size());
   for (U k = 0; k < order.size(); ++k) order[k] = k;
-  std::ranges::stable_sort(order, [&](U x, U y) { return size[x] > size[y]; });
+  std::ranges::stable_sort(order, [&](U x, U y) { return gives[x] > gives[y]; });
   for (U k = 0; k < order.size(); ++k) out->all[order[k]].rank = k;
   rays::Casters::Choice choice;  // not `between`: a way begins at what a view's own step shows
   choice.seen = true, choice.bytes = bytes;

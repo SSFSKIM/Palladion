@@ -1305,6 +1305,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           }
         }
         body.clear = clear_of(surface);
+        if (const schema::SampledMesh* of = surface.source_as_SampledMesh()) body.flows = !of->mesh();
         if (body.clear && !cut_by[i].empty()) not_drawn("clear body that a cutter cuts open");
         if (body.clear && grouped[i]) not_drawn("clear body in a group that shows as one picture");
         if (!drawn) break;

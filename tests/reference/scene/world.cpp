@@ -548,7 +548,7 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
       movers_.push_back(std::move(m));
       continue;
     }
-    Glass g{.mover = std::move(m), .index = body.clear->index, .alpha = std::pow(std::clamp(body.roughness, 0.0, 1.0), 2), .sheet = body.clear->thin, .opacity = std::clamp(body.opacity, 0.0, 1.0)};
+    Glass g{.mover = std::move(m), .index = body.clear->index, .alpha = std::pow(std::clamp(body.roughness, 0.0, 1.0), 2), .sheet = body.clear->thin, .flows = body.flows, .opacity = std::clamp(body.opacity, 0.0, 1.0)};
     const double much = std::fabs(body.place.determinant()), grown = std::cbrt(much);
     if (!(g.opacity > 0) || (!g.sheet && !(much > 0))) continue;  // it isn't there, or holds nothing
     if (g.opacity < 1) g.fades = fading++;
@@ -563,8 +563,9 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
     }
     glasses_.push_back(std::move(g));
   }
-  // The later in the scene before others as small.
+  // What flows behind all else; the later in the scene before others as small.
   std::stable_sort(glasses_.begin(), glasses_.end(), [&](const Glass& a, const Glass& b) {
+    if (a.flows != b.flows) return b.flows;
     return std::fabs(a.size - b.size) > 1e-9 * std::max(a.size, b.size) ? a.size < b.size : world_.bodies[a.mover.body].order() > world_.bodies[b.mover.body].order();
   });
   // Those that bound a body together are one, under the first of them where that is drawn.
