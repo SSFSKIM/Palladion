@@ -1227,6 +1227,14 @@ class Shapes:
                         f"`.at(first.start)`, or after it", *item.site[:2])
                 if shape.staggered and w.change.prop != "translation" and a < end and start < b:
                     shape.posed = True
+                    if a > start or any(self.began(item, s.item) and c._solved_pair(s.clock.interval, shape.clock.interval)[0][0] < end
+                                        for p in shape.pairs for s in (p.shape for p in self._of.get(id(p.node), ()) if p.shape is not shape)):
+                        raise DiagnosticError(
+                            "MANIM_FORM_UNSUPPORTED",
+                            f"{_said(w.item)} turns or sizes {_name(n)} while its parts go to the shape of another one after the other "
+                            f"({_said(item)}, lag_ratio=), and " + ("begins amid that, when there is no middle of the whole that it could go "
+                            "about" if a > start else "another change of its shape begins amid that") + ". Leave out lag_ratio, or start "
+                            "what turns or sizes it with that change", *w.item.site[:2])
 
     def _shared(self) -> None:
         """What an animation writes on a leaf that has a part with no partner it writes on that too, where it acts on what

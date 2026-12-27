@@ -191,6 +191,7 @@ class Piece:
         self.nothing = None  # the frame a change of shape leaves it as nothing
         self.born, self.whose = -1, None  # of one that a change drew beside its leaf: when, and the leaves of that object
         self.accents = []  # (its span, what goes there and back, to what)
+        self.ahead = []  # (first frame, last, how far): of one that goes to another shape in its own time, what its leaf's way is not
 
     def belongs(self, leaves):
         return self.whose is None or self.whose <= {id(x) for x in leaves}
@@ -207,7 +208,7 @@ class Piece:
         return next(f for s, f in reversed(self.outlines) if s <= k)(k)
 
     def drawn(self, k):
-        return self.place(k)(self.own(k))
+        return self.place(k)(self.own(k)) + next((far(k) for a, b, far in reversed(self.ahead) if a <= k < b), 0.)
 
     def place(self, k):
         return self.leaf.chain(k, without=self.stays_behind)
@@ -307,12 +308,13 @@ class Film:
         for side in sides:
             which = np.arange(n) * len(side) // n
             pairs.append([(side[i], j > 0 and which[j - 1] == i) for j, i in enumerate(which)])
-        way = 0. if lag and n > 1 else middle([p.drawn(s) for p in sides[1]], REACH) - middle([p.drawn(s) for p in sides[0]], REACH)
+        way = middle([p.drawn(s) for p in sides[1]], REACH) - middle([p.drawn(s) for p in sides[0]], REACH)
         looks = [[{q: np.asarray(p.seen(q, s, False) if copy and stays else p.look(q, s)) * (0. if copy and q.endswith("opacity") else 1.) for q in PROPS}
                   for p, copy in side] for side in pairs]
         outlines = [aligned(a.drawn(s), b.drawn(s)) for (a, _), (b, _) in zip(*pairs, strict=True)]
         if stays:
             self._stop(leaves, s)
+        of_leaf = {}  # which pair's way a leaf goes, where each has a time of its own: that of what it draws itself
         for j in range(n):
             (host, copy), other_copy = pairs[not stays][j], pairs[stays][j][1]
             place = host.place(s)
@@ -341,17 +343,24 @@ class Film:
                 piece = host
                 piece.outlines += [(s, between)] if stays else [(s, between), (span.end, piece.outlines[-1][1])]
                 piece.paint = piece.paint if stays else begins
-            last = piece
+            last, first = piece, of_leaf.setdefault(id(piece.leaf), j)
+            piece.ahead = [(a, min(b, s), far) for a, b, far in piece.ahead]
+            if lag and way and j != first:
+                piece.ahead.append((s, math.inf, lambda k, j=j, first=first: (
+                    shares(span.at(k, j, n, lag), arc)[1] - shares(span.at(k, first, n, lag), arc)[1]) * way))
             piece.nothing = span.end if stays and other_copy else None
             for x in PROPS:
                 if not any(c is piece and y == x and t.start <= s < t.end for c, y, t in self.colours):
                     self._write(piece, x, s, progress, looks[1][j][x])  # else the colour given then keeps it
         if way:
             hosts = leaves if stays else target
-            move = Move(frozenset(map(id, hosts)), span, (lambda k: shares(span.at(k), arc)[1] * way) if stays else (
-                lambda k: -shares(span.at(k), arc)[0] * way))
-            move.way = True
             for leaf in hosts:
+                def at(k, j=of_leaf.get(id(leaf), 0)):
+                    return span.at(k, j, n, lag)
+
+                move = Move(frozenset(map(id, hosts)), span, (lambda k, at=at: shares(at(k), arc)[1] * way) if stays else (
+                    lambda k, at=at: -shares(at(k), arc)[0] * way))
+                move.way = True
                 leaf.take(move)
 
     @staticmethod
@@ -666,8 +675,8 @@ def apart(got, want):
 
 
 def check(seed, pld_ir, tmp_path, kind=Script, **kw):
-    """The script, and the worst of its frames: `(points, paint, frame)`; none where it turns or sizes what goes to another
-    shape part by part, which is refused by name."""
+    """The script, and the worst of its frames: `(points, paint, frame)`; none where a turn or a size, or another change of its
+    shape, begins while its parts go to another shape one after the other, which is refused by name."""
     script = kind(seed, **kw)
     try:
         ev = golden.Evaluated(pld_ir, script.scene, tmp_path)
