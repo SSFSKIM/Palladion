@@ -76,7 +76,7 @@ def test_no_lamp_where_light_falls_on_nothing_or_none_is_wanted():
     assert keys(Camera()) == []
     assert keys(surface(domain="display"), Group(surface(), domain="display")) == []
     assert keys(surface(), default_lights=False) == []
-    assert keys(surface(), fill_light=0) == [KEY + far.name for far in SETS[DEFAULT].lamps]
+    assert keys(surface(), fill_light=0) == [*(KEY + far.name for far in SETS[DEFAULT].lamps), KEY + "fill"]  # of 0
 
 
 @pytest.mark.parametrize("name", sorted(SETS))
@@ -86,7 +86,8 @@ def test_a_light_by_its_name_stands_beside_lamps_of_one_s_own(name):
     assert alone[:len(lamp_keys)] == lamp_keys and len(alone) > len(lamp_keys)
     assert keys(surface(), Light(key="mine"), light=name) == ["mine", *alone]
     for kind in ("sky", "environment", "fill"):  # which says what comes from all round
-        assert keys(surface(), Light(kind=kind, key="mine"), light=name) == ["mine", *lamp_keys]
+        says = [KEY + "fill"] if kind != "fill" and not SETS[name].sent else []  # that surfaces send nothing on, which the sky wouldn't
+        assert keys(surface(), Light(kind=kind, key="mine"), light=name) == ["mine", *lamp_keys, *says]
     assert keys(Camera(), light=name) == [] == keys(surface(), light=name, default_lights=False)
 
 

@@ -125,9 +125,10 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     it holds nothing that light falls on. Those of the set `named` (`default_light.SETS`), whatever lamps are stated beside
     them, but nothing from all round where that is stated. With none named, and no lamp of any kind stated, shown or not, those
     of `film`, else `default_light.DEFAULT`'s, or where the scene is `clean`, the "clean" ones, and with a figure in it
-    `default_light.WITH_A_FIGURE`'s; beside a stated one an automatic fill at the most (DEFAULT_FILL, or where every one is a
-    `P.Lamp`, or where `fill` asks for it). `fill` is how many times as strong what comes from all round is, None as it is;
-    beside a stated sky, environment or fill, which stay as they are, how much of their light and the lamps' surfaces send on.
+    `default_light.WITH_A_FIGURE`'s. `fill`, or None where the scene doesn't say it, multiplies what surfaces send on and what comes
+    from all round with a set: the automatic fill that is written holds the number, 0 as well, whatever is stated beside it. With no
+    word there is one of 1 beside a set's lamps, of 0 beside those of a set that sends nothing on, and beside stated lamps with
+    nothing from all round as DEFAULT_FILL says, or where every one is a `P.Lamp`; and else none, which says nothing about it.
     `reflections`: what polished things mirror where nothing stands (`reflections.SAID`, or a light of its own), True for what the
     scene has by itself, before its `background`; with `any_lamps` False these alone. `frames()`: where the intervals of the
     timeline lie and how long it is, in seconds."""
@@ -145,29 +146,28 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     if not any_lamps:
         return mirrored()
     lit = first_lit(order)
-    sent = []  # what surfaces send on, by as much as is said for it
-    if stated - LAMPS and fill is not None and lit is not None:
-        sent = [N.Light(kind="fill", key=KEY + "fill")]
-        sent[0].illuminance, sent[0].site = fill, lit.site
+    said = any(n.automatic for n, _ in order if isinstance(n, N.Light))  # by an automatic fill of the scene's own
+
+    def sent(much: float | None) -> list[N.Node]:
+        if much is None or said or lit is None:
+            return []
+        automatic = N.Light(kind="fill", key=KEY + "fill")
+        automatic.illuminance, automatic.site = much, lit.site
+        return [automatic]
+
     if named is not None or not stated:
         figure = any(n.KIND == fb.NodeKind.Rig for n, _ in order)
         what = default_light.SETS[named or film or ("clean" if clean else default_light.WITH_A_FIGURE if figure else default_light.DEFAULT)]
-        out = default_light.lamps(order, what, frames, around=not stated - LAMPS)
-        out += [*sent, *mirrored(what)]
-        if fill is None or sent:
-            return out
-        around = (fb.LightKind.Fill, fb.LightKind.Sky)  # a set's own sky is light from all round as well
+        alone = not stated - LAMPS
+        out = default_light.lamps(order, what, frames, around=alone and fill != 0)
         for n in out:
-            if n.light_kind in around:
+            if fill is not None and n.light_kind in (fb.LightKind.Fill, fb.LightKind.Sky):  # a set's own sky is light from all round as well
                 n.illuminance = n.illuminance * fill
-        return out if fill != 0 else [n for n in out if n.light_kind not in around]
-    if not (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0) or stated - LAMPS or lit is None:
-        return [*sent, *mirrored()]
-    automatic = N.Light(kind="fill", key=KEY + "fill")
-    if fill is not None:
-        automatic.illuminance = fill
-    automatic.site = lit.site
-    return [automatic, *mirrored()]
+        much = fill if fill is not None else 0.0 if not what.sent else 1.0 if alone else None
+        return [*out, *sent(much), *mirrored(what)]
+    if fill is None and not stated - LAMPS and (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light))):
+        fill = 1.0
+    return [*sent(fill), *mirrored()]
 
 
 def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, frame: tuple[float, float] = (16.0, 9.0)) -> bool:

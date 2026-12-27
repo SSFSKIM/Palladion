@@ -498,7 +498,7 @@ def test_a_frame_alone_reads_the_surfaces_of_the_whole_scene():
 
 def test_no_fill_is_added_until_one_is_drawn_and_a_scene_can_do_without():
     lamp = lambda **kw: [t.Kind() for t, _ in written(surface(), Light(), **kw)]
-    assert lamp() == lamp(fill_light=0) == [fb.LightKind.Directional]
+    assert lamp() == [fb.LightKind.Directional]
     for no in (-1, "white", True, math.nan):
         with pytest.raises(ValueError, match="1 as it is and 0 for none"):
             Scene(fill_light=no)
@@ -510,9 +510,11 @@ def test_a_scene_says_how_strong_the_light_from_all_round_is():
                 if t.Kind() == fb.LightKind.Fill]
 
     whole = fills()
-    assert len(whole) == 2 and fills(fill_light=.5) == [.5 * v for v in whole] and fills(fill_light=0) == []
+    assert len(whole) == 2 and fills(fill_light=.5) == [.5 * v for v in whole] and fills(fill_light=0) == [0]
+    assert fills(light="clean")[-1] == 0 and fills(light="clean", fill_light=2)[-1] == 2  # it sends nothing on, but where it is asked for
     assert fills(Light(), fill_light=.5) == [.5] and fills(Light()) == []  # beside a lamp of one's own it is asked for
-    # Beside a sky or an environment it is what surfaces send on, which is there without a word where that one casts: 0 has to be written.
+    assert fills(Light(), fill_light=0) == [0] and fills(Light(kind="fill"), fill_light=2) == [1.0]  # an automatic fill of one's own is the word
+    # Whatever is said is written, 0 as well: beside a sky or an environment that casts it is there without a word.
     for kind in ("sky", "environment"):
         assert [fills(Light(kind=kind), fill_light=k) for k in (None, 0, .5)] == [[], [0], [.5]]
         assert fills(Light(kind=kind), fill_light=0, light="evening") == [0]
@@ -527,7 +529,7 @@ def test_with_a_fill_by_default_a_scene_of_suns_and_panels_gets_one(monkeypatch)
     monkeypatch.setattr(lighting, "DEFAULT_FILL", True)
     kinds = lambda *lamps, **kw: [t.Kind() for t, _ in written(surface(), *lamps, **kw)]
     assert kinds(Light()) == [fb.LightKind.Directional, fb.LightKind.Fill]
-    assert kinds(Light(), fill_light=0) == [fb.LightKind.Directional]
+    assert kinds(Light(), fill_light=0) == [fb.LightKind.Directional, fb.LightKind.Fill]
     assert kinds(Light(), Light(kind="environment")) == [fb.LightKind.Directional, fb.LightKind.Environment]
     assert kinds(Light(kind="sky")) == [fb.LightKind.Sky]
 

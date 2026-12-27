@@ -1519,6 +1519,7 @@ struct Seen {
 Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uint32_t points, std::uint32_t rays, unsigned threads) {
   const Tracer tracer(in);
   const std::size_t L = in.lamps.size(), lights = in.much.size(), around = in.filled ? lights - 1 : lights;
+  const float shut = std::getenv("PLD_SHUT") ? float(std::atof(std::getenv("PLD_SHUT"))) : 1.f;  // the trial's
   struct One {
     bool any = false;
     V3 x, n;
@@ -1620,7 +1621,9 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           }
           if (bounce == 0) free[std::size_t(i) * rays + k] = h.any() ? went + h.t : Extent::kFar, ways[std::size_t(i) * rays + k] = v;
           if (!h.any()) {
-            if (!bounce && around < lights) e[around] = e[around] + left;
+            // A thing that shuts a fill's way gives it back in its own colour: so much of it wherever it stands, and the rest where it is
+            // open to the fill itself, as its next way tells.
+            if (bounce < 2 && around < lights) e[around] = e[around] + left * (bounce ? 1 - shut : 1);
             e[L + 4] = e[L + 4] + left;
             if (bounce && v.z < 0) e[L + 2] = e[L + 2] + left;
             else if (bounce) e[L] = e[L] + left * v.z, e[L + 1] = e[L + 1] + left * (1 - v.z);
@@ -1644,7 +1647,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
             const float far = 1 - std::clamp(cosine, 0.f, 1.f), by = far * far * far * far * far;
             return (m.mirror * (1 - by) + V3{1, 1, 1} * (m.grazing * by)) * more;
           };
-          if (!bounce && around < lights) e[around] = e[around] + left * (evenly + once * more);
+          if (!bounce && around < lights) e[around] = e[around] + left * (evenly + once * more) * shut;
           for (std::size_t l = 0; l < L; ++l) {
             const Lamp& lamp = in.lamps[l];
             if (!lamp.lit || !tracer.lights(lamp.node, h)) continue;
@@ -2133,6 +2136,7 @@ bool alike(const Eye& a, const Eye& b) { return bytes_of(a).bytes == bytes_of(b)
 namespace {
 /// What of a package has to do with whether it is measured.
 struct Asks {
+  bool none = false;                    // it is said that surfaces send nothing on
   bool camera = false, around = false;  // a camera; an automatic fill, or a sky or an environment that casts shadows
   bool lit = false, casts = false;      // any light is stated; one that casts shadows
   std::optional<std::uint32_t> glows;   // the first surface that shines and lights others
@@ -2166,11 +2170,24 @@ struct Asks {
         const bool all_round = l->kind() == S::LightKind::Sky || l->kind() == S::LightKind::Environment, fill = l->kind() == S::LightKind::Fill;
         lit = true, casts = casts || (!fill && l->casts_shadows());
         around = around || (fill ? l->automatic() : all_round && l->casts_shadows());
+        none = none || fill_of_none(package, i);
       }
     }
+    around = around && !none;
   }
 };
 }  // namespace
+
+bool fill_of_none(const S::ScenePackage& package, std::uint32_t i) {
+  const S::Node& n = *package.composition()->nodes()->Get(i);
+  const S::Light* l = n.kind_as_Light();
+  if (!l || !l->automatic()) return false;
+  if (const auto* tracks = package.composition()->tracks(); tracks && std::ranges::any_of(*tracks, [&](const S::Track* t) { return t->node() == i && t->property() == P::Illuminance; })) return false;
+  return n.properties() && std::ranges::any_of(*n.properties(), [](const S::Property* p) {
+           const S::Constant* c = p->id() == P::Illuminance ? p->value_as_Constant() : nullptr;
+           return c && c->values() && c->values()->size() && c->values()->Get(0) == 0;
+         });
+}
 
 bool wants_sent_light(const S::ScenePackage& package) {
   const Asks asks(package);

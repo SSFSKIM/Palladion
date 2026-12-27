@@ -91,7 +91,9 @@ struct SentLightOptions {
   }* times = nullptr;
 };
 
-/// Whether a package asks for it: one with an automatic fill, or a sky or an environment that casts shadows; or with a surface that
+/// Whether node `i` is an automatic fill of 0 at every moment, which says that surfaces send nothing on.
+bool fill_of_none(const schema::ScenePackage& package, std::uint32_t i);
+/// Whether a package asks for it: one with an automatic fill but of 0, or a sky or an environment that casts shadows beside none of 0; or with a surface that
 /// shines, where some lamp casts shadows too or no light is stated at all. Where every light stated throws no shadow, what shines is
 /// only seen: what is measured is kept off by things, and a little glow would darken the light from all round of the whole scene, and
 /// have it drawn for the price of that.
