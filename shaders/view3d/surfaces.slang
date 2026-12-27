@@ -154,11 +154,11 @@ float3 lifted(float3 way, float3 flat, float off) {
     return back * by + flat * max(off - by * up, 0.0);
 }
 // How far off its surface a ray begins, or it would meet the triangle that it leaves: past what the floats of its place are
-// worth, past a tenth of the pixel, which is less than shows, and past `least`, what view3d::chunk_starts says of its thing.
-static const float kPlaceBits = 8.0 / 8388608.0;
-float rayBegins(SurfaceCamera c, float3 at, float depth, float3 across, float3 down, float least) {
+// worth, past Surface::lift of the pixel, and past `least`, what view3d::chunk_starts says of its thing.
+static const float kPlaceBits = 8.0 / 8388608.0;  // no less than two touching surfaces may be apart (tier1_depth.slang): of the depth, 2^-20
+float rayBegins(SurfaceCamera c, float3 at, float depth, float3 across, float3 down, float lift, float least) {
     const float3 large = max(abs(at), abs(c.origin));
-    return max(max(kPlaceBits * max(max(large.x, large.y), max(large.z, depth)), kAsidePixel * sqrt(min(dot(across, across), dot(down, down)))), least);
+    return max(max(kPlaceBits * max(max(large.x, large.y), max(large.z, depth)), lift * sqrt(min(dot(across, across), dot(down, down)))), least);
 }
 // One rule for all rays that a pixel's surface sends, to lamps, to the sky and into what it mirrors: they begin between the
 // places where the pixel's samples see it, and on the side that is seen `lifted` towards the eye, by rayBegins.
@@ -166,8 +166,8 @@ float rayBegins(SurfaceCamera c, float3 at, float depth, float3 across, float3 d
 // the light may be past a second sheet that touches this one, and draw a bright seam there. So these begin a fiftieth of a
 // pixel past the plane along its normal, and more by what a bent mesh's next triangle may stand up at that place: twice as far
 // as the smooth normal, `turns` off the flat one, has turned from the surface's point on.
-static const float kAsidePixel = .1, kPastPixel = .02;
-float bentUp(float3 aside, float3 turns) { return clamp(2.0 * dot(turns, aside), 0.0, 2.0 * kAsidePixel * length(aside)); }
+static const float kPastPixel = .02;  // past what touches: more than tier1_depth.slang's 1/256 of a pixel, and so is the least of Surface::lift, a tenth
+float bentUp(float3 aside, float3 turns) { return clamp(2.0 * dot(turns, aside), 0.0, .2 * length(aside)); }
 float3 leaving(float3 from, float side, float3 at, float3 flat, float3 normal, float3 lift, float past) {
     return side > 0.0 ? from + lift : from - flat * (past + bentUp(from - at, normal - flat));
 }
@@ -192,8 +192,8 @@ Start startOf(SurfaceCamera c, float2 px, Surface s, float3 normal, float least)
     if (c.perspective == 0.0) o.at += c.across * px.x + c.down * px.y;
     o.flat = s.flat, o.normal = normal, o.within = within(s);
     sides(c, way, s.depth, s.flat, o.across, o.down);
-    o.off = rayBegins(c, o.at, s.depth, o.across, o.down, least), o.lift = lifted(way, s.flat, o.off);
-    o.past = max(o.off * (kPastPixel / kAsidePixel), rayBegins(c, o.at, s.depth, 0.0, 0.0, least));
+    o.off = rayBegins(c, o.at, s.depth, o.across, o.down, s.lift, least), o.lift = lifted(way, s.flat, o.off);
+    o.past = rayBegins(c, o.at, s.depth, o.across, o.down, kPastPixel, least);
     return o;
 }
 // A pixel's side at the surface's distance.

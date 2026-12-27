@@ -314,7 +314,7 @@ Asking askingOf(uint2 p, Surface f) {
     const SurfaceCamera v = *camera();
     const float3 way = sight(v, float2(p) + f.place);
     sides(v, way, f.depth, f.flat, o.across, o.down);
-    o.at = s.position + lifted(way, f.flat, rayBegins(v, s.position, f.depth, o.across, o.down, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing])));
+    o.at = s.position + lifted(way, f.flat, rayBegins(v, s.position, f.depth, o.across, o.down, f.lift, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing])));
     if (f.samples != 15u) o.across = o.down = 0.0;
     return o;
 }
