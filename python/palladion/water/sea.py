@@ -25,9 +25,8 @@ from palladion.core import lighting
 from palladion.core import nodes as N
 from palladion.core.fields import Axis, SampledField
 from palladion.expr import trace
-from palladion.mobject.membership import reachable
+from palladion.mobject.membership import everything, reachable
 from palladion.mobject.tracker import ValueTracker, at_opening
-from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import fold, is_expr, point
 from palladion.shader import PaintedMaterial, ShaderField, ShaderMaterial, ShaderSampler, ShaderTexture
 from palladion.shader.source import PICTURES
@@ -578,14 +577,7 @@ def begin(scene) -> None:
     sees of water is the sky: a scene that says nothing about light has a clear one with a few clouds, and its sun."""
     if not _ALL:
         return
-    # An equation holds no sea, and may not be asked for its parts before it is set.
-    shown = [m for m in (*scene._handles, *scene._timeline_handles()) if not isinstance(m, Typeset)]
-    handles, stack = {}, list(shown)
-    while stack:
-        m = stack.pop()
-        if id(m) not in handles and not isinstance(m, Typeset):
-            handles[id(m)] = m
-            stack.extend(m._placed_members())
+    handles = {id(m): m for m in everything([*scene._handles, *scene._timeline_handles()])}
     here = [sea for sea in list(_ALL) if id(sea) in handles]
     if not here:
         return
