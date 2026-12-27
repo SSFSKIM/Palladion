@@ -436,3 +436,16 @@ def test_what_cannot_be_attached_so_says_why() -> None:
     s.play(P.Act(g, {.8: {R: {"at": cup, "holds": cup}}}))
     with pytest.raises(ValueError, match="lets go of it"):
         cup.detach()
+
+
+def test_a_plain_move_is_written_the_same_once_something_is_held(monkeypatch) -> None:
+    """In the scenes of whoever has a hand hold something, all else goes as it did."""
+    from palladion.mobject import lowering
+
+    out = []
+    for held in (False, True):
+        monkeypatch.setattr(lowering, "HELD", [held])
+        for of in (lambda x: x.shift((1, 0, 0)), lambda x: x.scale(2)):
+            P.Scene().add(dot := P.Dot())
+            out.append([(c.prop, c.form, c.silent) for c in of(dot.animate).changes()])
+    assert out[:2] == out[2:] and all(form is None for one in out for _, form, _ in one)

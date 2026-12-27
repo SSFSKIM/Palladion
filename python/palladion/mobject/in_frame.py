@@ -40,9 +40,9 @@ def fix(handle) -> None:
         raise NotImplementedError("`.animate.fix_in_frame()`: an object is held in the frame from a moment on, where it is seen "
                                   "then: write `mob.fix_in_frame()` on a line of its own")
     _guard_edit(handle)
-    if handle.__dict__.get("_stands") is not None:
-        handle._stands = None
-    handle.__dict__.pop("_copy_of", None)
+    if handle.__dict__.get("_in_the_world") is not None:
+        handle._in_the_world = None
+    handle.__dict__.pop("_copied_from", None)
     if handle.node is None:  # a group: what joins it later is held with it (`membership.link`)
         handle.__dict__[_MARK] = True
         for m in handle.submobjects:

@@ -148,6 +148,8 @@ def _scene_map(node, its: dict) -> tuple | None:
     """`(p -> (A, b, turn), whether that keeps the picture's plane)`: what a move does with a node, in the scene; None where its changes don't say."""
     if (form := next((c.form for c in its.values() if c.form is not None), None)) is not None:
         return form.at, form.plane
+    if (at := next((c.scene for c in its.values() if c.scene is not None), None)) is not None:
+        return at, True
     c = its.get("translation")
     if c is None or c.places or any(p in its for p in LINEAR):
         return None

@@ -11,6 +11,7 @@ value toward their targets.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import NamedTuple
 
 import numpy as np
@@ -309,9 +310,7 @@ def _placement_changes(v, node, r_of) -> list[Change]:
     if read is not None:
         _on_plane("`.animate`", v._real, node, m.A, m.b, at, call=_baked_call(v), captured=captured)
     if own is None:  # a move, or a size, that is itself however the node stands
-        if not HELD[0]:
-            return short
-        own = above = ()  # and a thing in a hand asks how what has it goes (`rig.together`)
+        return [replace(c, scene=at) for c in short] if HELD[0] else short  # which a thing in a hand asks (`rig.together`)
     return Form(node, at, short, own=own, above=above, plane=m.plane, captured=captured, chain=chain).changes()
 
 

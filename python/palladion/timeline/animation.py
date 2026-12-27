@@ -533,6 +533,8 @@ class Change:
     goes_on: object = None
     # It goes from wherever the property is: `current` may go on moving, as what was before the animation has it.
     takes: bool = False
+    # What the whole move does in the scene, `p -> (A, b, turn)` as `Form.at`, of one that has no form (`rig.together`).
+    scene: object = None
 
     def of(self, value: Callable) -> Change:
         """This change with another `value`: `dataclasses.replace`, for one of every member. What goes on after it does so no more."""

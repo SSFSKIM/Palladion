@@ -6,7 +6,7 @@ focuses and blurs. The package says it by entries on one node (package.fbs `Node
 moment whose camera it was laid out for. The camera's arithmetic is the engine's, here as everywhere; what follows a
 place on the screen reads it (`Node.read_seen`).
 
-- **What a handle holds**, on itself, so that a group has it too and a copy has its own: `_stands`, how it stands from the
+- **What a handle holds**, on itself, so that a group has it too and a copy has its own: `_in_the_world`, how it stands from the
   first frame, and `_distance`, a value like any other (`tracker.ValueTracker`), which `move_to_distance` sets, animates
   or lets follow another.
 - **What it was laid out at is what its distance is at the moment it was laid out for:** the record has no other place for
@@ -138,7 +138,7 @@ def _holder(h):
         for ref in vars(stack.pop()).get("_parents", {}).values():
             if (up := ref()) is None or id(up) in seen:
                 continue
-            if up.__dict__.get("_stands") is not None or "_restood" in up.__dict__:
+            if up.__dict__.get("_in_the_world") is not None or "_restood" in up.__dict__:
                 return up
             seen.add(id(up))
             stack.append(up)
@@ -182,7 +182,7 @@ def _came_to(scene, distance, method: str) -> float:
 
 def _told_behind(h, distance) -> None:
     """Warns of a number that puts `h` behind the camera."""
-    stands = h.__dict__.get("_stands")
+    stands = h.__dict__.get("_in_the_world")
     if (state := at_line.script()) is None or is_expr(distance) or (
             stands is not None and stands.from_there and "_restood" not in h.__dict__):
         return
@@ -230,7 +230,7 @@ def at_distance(h, distance, seen_at=None, motion_blur=None, bottom=None, top=No
         seen_at = state._scene()._plays[-1].end
     _ANY[0] = True
     in_frame.release(h)
-    h._stands = Standing(seen_at, motion_blur, call_site(), came, from_there)
+    h._in_the_world = Standing(seen_at, motion_blur, call_site(), came, from_there)
     _forget(h)
     if h.__dict__.get("_distance") is None:
         h._distance = ValueTracker(distance)
@@ -283,8 +283,8 @@ def make_flat(h, method: str):
     _fixed_only(h, method)
     in_frame.release(h)
     for m in h.get_family():
-        if "_stands" in m.__dict__:
-            m._stands = None
+        if "_in_the_world" in m.__dict__:
+            m._in_the_world = None
         _forget(m)
     return h
 
@@ -297,7 +297,7 @@ def _fixed_only(h, method: str) -> None:
 
 def _forget(h) -> None:
     """What `h` was a copy of says nothing any more of how it stands."""
-    for name in ("_restood", "_was", "_copy_of"):
+    for name in ("_restood", "_was", "_copied_from"):
         h.__dict__.pop(name, None)
 
 
@@ -311,7 +311,7 @@ def copied(handle, memo: dict) -> None:
     line = None if state is None else state._scene()._plays[-1].end
 
     def goes_on(m, new) -> None:
-        if state is not None and not (m._stands is not None and _same_point(m._stands.at, line)):
+        if state is not None and not (m._in_the_world is not None and _same_point(m._in_the_world.at, line)):
             new._was = _Was(m._distance, m.__dict__.get("_was"), line, new._distance.base)
 
     held = False
@@ -319,20 +319,20 @@ def copied(handle, memo: dict) -> None:
         new = memo.get(id(m))
         if new is None or new is m:
             continue
-        held = held or m.__dict__.get("_stands") is not None or "_restood" in m.__dict__
+        held = held or m.__dict__.get("_in_the_world") is not None or "_restood" in m.__dict__
         if state is not None and "_restood" in m.__dict__:
             _forget(new)
-            new._stands, new._copy_of = None, (repr(m), call_site())
+            new._in_the_world, new._copied_from = None, (repr(m), call_site())
         elif (tracker := m.__dict__.get("_distance")) is not None and new.__dict__.get("_distance") is not tracker:
             goes_on(m, new)
     new = memo.get(id(handle))
-    if held or new is None or new is handle or (whole := _holder(handle)) is None or whole.__dict__.get("_stands") is None:
+    if held or new is None or new is handle or (whole := _holder(handle)) is None or whole.__dict__.get("_in_the_world") is None:
         return
     if "_restood" in whole.__dict__:
-        new._copy_of = repr(whole), call_site()
+        new._copied_from = repr(whole), call_site()
         return
     now = whole._distance if state is None else state.state(whole._distance)
-    new._stands, new._distance = replace(whole._stands, inherited=True), ValueTracker(now.base)
+    new._in_the_world, new._distance = replace(whole._in_the_world, inherited=True), ValueTracker(now.base)
     goes_on(whole, new)
 
 
@@ -384,14 +384,14 @@ def _line(stands: str, method: str):
 
 def _outermost(h) -> list:
     """`h`, or the outermost parts of it, where they were given a way of standing."""
-    if h.__dict__.get("_stands") is not None or "_restood" in h.__dict__:
+    if h.__dict__.get("_in_the_world") is not None or "_restood" in h.__dict__:
         return [h]
     return [x for m in h.submobjects for x in _outermost(m)]
 
 
 def _is_flat(h) -> bool:
     """Whether `h` stands nowhere in the world as far as the script has come."""
-    return h.__dict__.get("_restood", WORLD if h.__dict__.get("_stands") is not None else FLAT) != WORLD
+    return h.__dict__.get("_restood", WORLD if h.__dict__.get("_in_the_world") is not None else FLAT) != WORLD
 
 
 def _move(h, distance):
@@ -470,7 +470,7 @@ class _Layer:
 
     @property
     def first(self) -> Standing | None:
-        return self.handle.__dict__.get("_stands")
+        return self.handle.__dict__.get("_in_the_world")
 
     @property
     def tracker(self):
@@ -518,7 +518,7 @@ def wanted(scene) -> bool:
     from .membership import reachable
 
     return _ANY[0] and (any(isinstance(it, Stand) and it.stands == WORLD for it in scene._timeline_items()) or any(
-        h.__dict__.get("_stands") is not None for h in reachable([*scene._handles, *scene._timeline_handles()])))
+        h.__dict__.get("_in_the_world") is not None for h in reachable([*scene._handles, *scene._timeline_handles()])))
 
 
 def place(compiler) -> None:
@@ -562,7 +562,7 @@ def _handles(compiler) -> list:
 def _layers(compiler) -> list:
     out, by = [], {}
     for h in _handles(compiler):
-        if h.__dict__.get("_stands") is not None and id(h) not in by:
+        if h.__dict__.get("_in_the_world") is not None and id(h) not in by:
             out.append(by.setdefault(id(h), _Layer(h)))
     for item, interval in compiler.stood_at:
         h = item.mobject
@@ -671,12 +671,12 @@ def _refuse_turned(compiler, layers: list, of: dict, pairs: list) -> None:
         target, old = getattr(it, "target_mobject", None), getattr(it, "mobjects", ())
         if target is None or not old or any(new is target for new, _ in pairs) or not isinstance(target, Mobject):
             continue
-        y = target if target.__dict__.get("_stands") is not None else _holder(target)
-        if y is None or y.__dict__.get("_stands") is None:
+        y = target if target.__dict__.get("_in_the_world") is not None else _holder(target)
+        if y is None or y.__dict__.get("_in_the_world") is None:
             continue
         x = standing(old[0]) or by.get(id(old[0]))
         if x is None or not _seen_alike(x, y, False):
-            refuse(old[0], target, getattr(it, "site", None) or y._stands.site)
+            refuse(old[0], target, getattr(it, "site", None) or y._in_the_world.site)
 
 
 def _seen_alike(x: _Layer, h, shown: bool) -> bool:
@@ -744,7 +744,7 @@ def _refuse_lost(handles: list, of: dict, root: Node, off) -> None:
     from .handle import family_nodes
 
     for h in handles:
-        if (made := h.__dict__.get("_copy_of")) is not None and any(
+        if (made := h.__dict__.get("_copied_from")) is not None and any(
                 _shown(n, root, off) and _layer_of(n, of) is None for n in family_nodes([h], "at_distance")):
             _refuse(f"{_said(h)} is a copy of {made[0]}, whose place before the camera a line after a play had changed, and does not "
                     "take that place over. Say where the copy stands: copy.at_distance(20), copy.fix_in_frame() or "

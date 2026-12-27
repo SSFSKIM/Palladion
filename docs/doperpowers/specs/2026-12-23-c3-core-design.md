@@ -107,7 +107,7 @@ Steps 1 to 3 are independent of each other, and 4 waits only for its number.
 | 1 to 3, the package's half of 4, overlapping moves, and rule 8 | On `main` with the 50th (#980) |
 | 4, the words for authors | Layouts whose lines go along with what moves are in the 51st (#988). The lean, by any turn, stretch and mirror, is built (`c3/core-lean`), order by a named object nearly so (`c3/core-beside`); both for the 52nd |
 | 5 | Built and proved on the 51st's first row (`c3/core-shape-50`); for the 52nd, with [its page](2026-12-24-c3-change-of-shape.md) |
-| 6 | Built on `c3/core-members` for the compile and for a script's reads; it waits for step 5. `attach_to` isn't begun |
+| 6 | Built on `c3/core-members` for the compile and for a script's reads; it waits for step 5. `attach_to` and `detach` are built on `c2/holds-next` (`C2-rigs`, `rig/attached.py`), for drawn and solid things, on things and on parts of figures; `upright=True` keeps a thing's own turn. Its distance from the camera isn't yet |
 | `frames_held` and a time of its own | In the 51st (`C2-rigs`, #994) |
 
 **Next in this part: an edit says what it is when it is made.** Today `x.animate.scale(2).shift(UP)` records what it does to the object's points or numbers, and the code that joins overlapping moves finds out what kind of move that was by trying it on numbers. Recorded as a map about a point, a displacement or a place to reach, the trying goes, and with it the refusals that exist only because the trial can't tell. It follows step 5, which changes the same records.

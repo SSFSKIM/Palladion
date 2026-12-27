@@ -1020,3 +1020,17 @@ def test_the_guides_scene_runs(measured, monkeypatch):  # noqa: F811
     exec(compile(text.split("```python\n")[1].split("```")[0], "guide.py", "exec"), {"__name__": "guide"})
     m = Model(ran[0].to_wire())
     assert sum(bool(m.comp.Nodes(i).WorldLength()) for i in range(m.comp.NodesLength())) == 6
+
+
+def test_a_drawn_figure_stands_in_the_world_and_beside_what_does() -> None:
+    """It has things of its own that it calls by like names."""
+    from palladion.rig.tests.test_figure import girl
+
+    s, g, tree = P.Scene(fps=24), girl(), P.Rectangle(width=1, height=3).move_to((3, 1, 0)).at_distance(12)
+    s.add(tree, g)
+    s.play(P.Act(g, {.3: {"head": .2}}))
+    s.to_wire()
+    s, g = P.Scene(fps=24), girl().at_distance(12)
+    s.add(g)
+    s.play(P.Act(g, {.3: {"right hand": {"at": (-1.2, 2.6)}}}))
+    s.to_wire()
