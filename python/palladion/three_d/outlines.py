@@ -8,6 +8,8 @@ from typing import NamedTuple
 
 import numpy as np
 
+from palladion.ir import builder
+
 from .shapes import OUTLINE_ERROR, PIXELS_PER_UNIT
 
 _CORNER = math.cos(math.radians(30))  # sides that turn by less are a curve cut up, as `Mesh`'s smooth normals take them
@@ -56,28 +58,35 @@ def straight(points, closed: bool) -> Line:
 def curved(cubics: np.ndarray, closed: bool, scale: float = 1.0) -> Line:
     """A run of cubics (k x 4 x 2), each cut into sides nowhere further from it than a tenth of a pixel of a 4K picture
     eight units high, drawn `scale` times its size."""
-    points, tangents = [], []
-    for c in cubics:
-        bend = np.linalg.norm(np.diff(c, 2, axis=0), axis=1).max() * 6
-        if np.linalg.norm(np.diff(c, axis=0), axis=1).max() <= 1e-9:
-            continue
-        n = min(_MOST_SIDES, max(1, math.ceil(math.sqrt(bend * scale * PIXELS_PER_UNIT / (8 * OUTLINE_ERROR)))))
-        t = np.linspace(0, 1, n + 1)[:, None]
-        s = 1 - t
-        p = s**3 * c[0] + 3 * s * s * t * c[1] + 3 * s * t * t * c[2] + t**3 * c[3]
-        p[0], p[-1] = c[0], c[3]
-        d = 3 * (s * s * (c[1] - c[0]) + 2 * s * t * (c[2] - c[1]) + t * t * (c[3] - c[2]))
-        flat = np.linalg.norm(d, axis=1) <= 1e-9 * np.linalg.norm(np.ptp(c, 0))
-        if flat.any():  # a handle of no length: the way to the next point of the curve
-            chord = np.diff(p, axis=0)
-            d[flat] = np.vstack([chord, chord[-1:]])[flat]
-        points.append(p)
-        tangents.append(_unit(d))
-    if not points:
+    cubics = np.asarray(cubics)
+    if len(cubics):
+        cubics = cubics[~(np.linalg.norm(np.diff(cubics, axis=1), axis=-1).max(1) <= 1e-9)]
+    if not len(cubics):
         return Line(np.zeros((0, 2)), np.zeros((0, 2)), np.zeros((0, 2)), closed)
-    p = np.vstack([q[:-1] for q in points] + [points[-1][-1:]])
-    leave = np.vstack([d[:-1] for d in tangents] + [tangents[-1][-1:]])
-    arrive = np.vstack([tangents[0][:1]] + [d[1:] for d in tangents])
+    bends = np.linalg.norm(np.diff(cubics, 2, axis=1), axis=-1).max(1) * 6
+    sides = np.array([min(_MOST_SIDES, max(1, math.ceil(math.sqrt(bend * scale * PIXELS_PER_UNIT / (8 * OUTLINE_ERROR))))) for bend in bends.tolist()])
+    # All the curves' points in one array, those where two of them meet twice.
+    last = np.cumsum(sides + 1) - 1
+    first = last - sides
+    even = {n: np.linspace(0, 1, n + 1) for n in set(sides.tolist())}
+    t = np.concatenate([even[n] for n in sides.tolist()])[:, None]
+    of = np.repeat(np.arange(len(cubics)), sides + 1)
+    c = [cubics[of, k] for k in range(4)]
+    s = 1 - t
+    p = s**3 * c[0] + 3 * s * s * t * c[1] + 3 * s * t * t * c[2] + t**3 * c[3]
+    p[first], p[last] = cubics[:, 0], cubics[:, 3]
+    d = 3 * (s * s * (c[1] - c[0]) + 2 * s * t * (c[2] - c[1]) + t * t * (c[3] - c[2]))
+    flat = np.linalg.norm(d, axis=1) <= 1e-9 * np.linalg.norm(np.ptp(cubics, 1), axis=-1)[of]
+    if flat.any():  # a handle of no length: the way to the next point of the curve
+        chord = np.empty_like(p)
+        chord[:-1] = p[1:] - p[:-1]
+        chord[last] = chord[last - 1]
+        d[flat] = chord[flat]
+    d = _unit(d)
+    ends, starts = np.ones(len(p), bool), np.ones(len(p), bool)
+    ends[last[:-1]] = starts[first[1:]] = False
+    arrive = d[starts]
+    p, leave = p[ends], d[ends]
     if closed:
         gap = np.linalg.norm(p[0] - p[-1]) > 1e-6
         if gap:  # closed by a straight side, as a fill closes it
@@ -95,6 +104,9 @@ def _needed(p: np.ndarray, corner: np.ndarray, error: float) -> np.ndarray:
     graph drawn by hundreds of short curves becomes no more sides than it is bent."""
     keep = corner.copy()
     keep[[0, len(p) // 3, 2 * len(p) // 3, -1]] = True  # a closed line without corners has three of them
+    if (compiled := builder.compiled("outline_needed")) is not None:
+        compiled(np.ascontiguousarray(p, float), keep, error, math.hypot)
+        return keep
     known = np.nonzero(keep)[0]
     todo = list(zip(known[:-1], known[1:]))
     while todo:
@@ -116,20 +128,29 @@ def area(p: np.ndarray) -> float:
     return float((p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1]).sum() / 2)
 
 
-def inside(point, p: np.ndarray) -> bool:
-    q = np.roll(p, -1, 0)
-    rows = (p[:, 1] > point[1]) != (q[:, 1] > point[1])
-    a, b = p[rows], q[rows]
-    x = a[:, 0] + (point[1] - a[:, 1]) / (b[:, 1] - a[:, 1]) * (b[:, 0] - a[:, 0])
-    return bool((x > point[0]).sum() % 2)
+def around(lines: list) -> list[list[int]]:
+    """For each closed line which of the others its first point lies in."""
+    x, y = np.array([line.points[0] for line in lines]).reshape(-1, 2).T
+    within = np.zeros((len(lines), len(lines)), bool)
+    for j, line in enumerate(lines):
+        p, q = line.points, np.roll(line.points, -1, 0)
+        i, k = np.nonzero((p[:, 1] > y[:, None]) != (q[:, 1] > y[:, None]))
+        a, b = p[k], q[k]
+        passes = a[:, 0] + (y[i] - a[:, 1]) / (b[:, 1] - a[:, 1]) * (b[:, 0] - a[:, 0]) > x[i]
+        within[:, j] = np.bincount(i[passes], minlength=len(lines)) % 2
+    np.fill_diagonal(within, False)
+    return [np.flatnonzero(row).tolist() for row in within]
 
 
 def crossing(loops: list) -> bool:
     """Whether any two sides of closed loops cross."""
     a = np.vstack(loops)
     b = np.vstack([np.roll(p, -1, 0) for p in loops])
-    lo, hi = np.minimum(a, b), np.maximum(a, b)
     size = float(np.ptp(a, 0).max())
+    tol = 1e-12 * size * size
+    if (compiled := builder.compiled("outline_crossing")) is not None:
+        return compiled(np.ascontiguousarray(a, float), np.ascontiguousarray(b, float), tol)
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
     for first in range(0, len(a), 256):  # in blocks, so that a long outline takes no gigabyte
         i = slice(first, first + 256)
         near = ((lo[i, None] < hi[None]) & (hi[i, None] > lo[None])).all(-1)
@@ -137,7 +158,6 @@ def crossing(loops: list) -> bool:
         r = r + first
         r, c = r[r < c], c[r < c]
         side = lambda p, q, s: (q[:, 0] - p[:, 0]) * (s[:, 1] - p[:, 1]) - (q[:, 1] - p[:, 1]) * (s[:, 0] - p[:, 0])  # noqa: E731
-        tol = 1e-12 * size * size
         s1, s2, s3, s4 = side(a[r], b[r], a[c]), side(a[r], b[r], b[c]), side(a[c], b[c], a[r]), side(a[c], b[c], b[r])
         if (((s1 > tol) & (s2 < -tol) | (s1 < -tol) & (s2 > tol)) & ((s3 > tol) & (s4 < -tol) | (s3 < -tol) & (s4 > tol))).any():
             return True
@@ -156,8 +176,7 @@ def apart(lines: list) -> list:
 def edges(found: list) -> list:
     """Of the closed lines of filled shapes, `(line, its shape, whether that is filled even-odd)`, those where what is
     filled, by any of them, ends. No two lines cross."""
-    around = [[j for j, (o, *_) in enumerate(found) if j != i and inside(line.points[0], o.points)]
-              for i, (line, *_) in enumerate(found)]
+    about = around([line for line, *_ in found])
     way = [1 if area(line.points) > 0 else -1 for line, *_ in found]
 
     def filled(shape, lines):
@@ -166,8 +185,8 @@ def edges(found: list) -> list:
 
     out = []
     for i, (line, shape, _) in enumerate(found):
-        others = {found[j][1] for j in around[i]} - {shape}
-        if filled(shape, around[i]) != filled(shape, [*around[i], i]) and not any(filled(k, around[i]) for k in others):
+        others = {found[j][1] for j in about[i]} - {shape}
+        if filled(shape, about[i]) != filled(shape, [*about[i], i]) and not any(filled(k, about[i]) for k in others):
             out.append(line)
     return out
 
@@ -175,7 +194,7 @@ def edges(found: list) -> list:
 def nested(lines: list) -> list[list[Line]]:
     """The filled pieces of closed lines: `[outside, hole, hole, ...]` each, material on the left of every line. What lies
     in a hole is a piece of its own."""
-    deep = [[j for j, o in enumerate(lines) if j != i and inside(line.points[0], o.points)] for i, line in enumerate(lines)]
+    deep = around(lines)
     pieces = {i: [line if area(line.points) > 0 else line.reversed()] for i, line in enumerate(lines) if len(deep[i]) % 2 == 0}
     for i, line in enumerate(lines):
         if len(deep[i]) % 2:
@@ -184,14 +203,21 @@ def nested(lines: list) -> list[list[Line]]:
     return list(pieces.values())
 
 
-def inset(line: Line, by: float) -> np.ndarray:
-    """The points of a closed line drawn in towards its left by `by`, each corner along the line that halves it."""
+def inwards(line: Line) -> tuple[np.ndarray, np.ndarray]:
+    """Where the points of a closed line go as it is drawn in towards its left, each along the line that halves its corner: how
+    far for a width of 1, as a way to be divided by a number."""
     p = line.points
     side = _unit(np.roll(p, -1, 0) - p)
     before = np.roll(side, 1, 0)
     left = lambda v: np.stack([-v[:, 1], v[:, 0]], 1)  # noqa: E731
     share = 1 + (side * before).sum(1, keepdims=True)
-    return p + by * (left(side) + left(before)) / np.maximum(share, 1e-3)
+    return left(side) + left(before), np.maximum(share, 1e-3)
+
+
+def inset(line: Line, by: float, ways: tuple | None = None) -> np.ndarray:
+    """The points of a closed line drawn in towards its left by `by`; `ways`: its `inwards`, where that is known."""
+    way, share = ways or inwards(line)
+    return line.points + by * way / share
 
 
 def fits(pieces: list, by: float) -> bool:
@@ -278,15 +304,17 @@ def _nearest(a, m) -> int:
     return int(k[np.lexsort((np.hypot(d[:, 0], d[:, 1]), angle))[0]])
 
 
-def _ears(p, ring: list) -> list:
+def _ears(p, ring: list):
     n = len(ring)
     ids = np.array(ring)
     q = p[ids]
+    size = float(np.ptp(q, 0).max())
+    tol = 1e-13 * size * size
+    if (compiled := builder.compiled("outline_ears")) is not None:
+        return ids[np.frombuffer(compiled(np.ascontiguousarray(q, float), tol), np.int64)]
     after, before = np.roll(np.arange(n), -1), np.roll(np.arange(n), 1)
     alive = np.ones(n, bool)
     turn = _cross(q[before], q, q[after])
-    size = float(np.ptp(q, 0).max())
-    tol = 1e-13 * size * size
     out, i, since, left = [], 0, 0, n
     while left > 3:
         a, c = before[i], after[i]
