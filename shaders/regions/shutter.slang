@@ -37,6 +37,10 @@ import palladion.gpu.push;
 #ifdef CODES
 #define BARE
 #endif
+// No card is read as a picture there: with one view a frame's cards are all in it, and so they are where something is in the air.
+#if defined(POSED) || defined(AIRED)
+#define NO_CARDS
+#endif
 #include "compose_step.slang"
 #include "../common/palladion/msaa.slang"
 #include "shutter_push.slang"
@@ -302,7 +306,7 @@ uint slotOf(uint view, uint layer, uint whole, uint tile) { return layer * tileC
 uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((layer * 2u + view) * 2u + whole) * tileCount() + tile; }
 #endif
 
-#if !defined(MOTION) && !defined(POSED)  // with one view a frame's cards are all in it
+#if !defined(MOTION) && !defined(NO_CARDS)
 // ---- the cards' part of a tile
 // The ranks (moment_cards.slang) of all that a tile's reads can meet in the views, the least and the most of them; and of the
 // cards that lean those behind something of it, and those behind all.
@@ -1302,7 +1306,7 @@ void linesPass(uint2 xy, float t, float lasts, float light, float share, ViewRef
 // of the lines is there then (`sent`). False: there are none.
 bool linesAmong(uint2 xy, LinedHere here, out float4 front, out float4 sent) {
     front = float4(0.0, 0.0, 0.0, 1.0), sent = float4(1.0);
-#if !defined(BARE) && !defined(POSED)  // with one view no card is read as a picture
+#if !defined(BARE) && !defined(NO_CARDS)
     LinedRef* ref = linedRef();
     if ((ref->flags & LINED_CARDS) == 0u) return false;
     Cards* cards = cardsOf();
@@ -1481,7 +1485,7 @@ Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
     return from;
 }
 #endif
-#if defined(MOTION) || defined(BARE) || defined(POSED)  // no tile that has some is bare; and with one view a frame's cards are all in it
+#if defined(MOTION) || defined(BARE) || defined(NO_CARDS)  // no tile that has some is bare
 static const bool kCards = false;
 Samples samplesAmong(uint2 xy, uint tile) { return samplesOf<false>(xy); }
 #else
@@ -2374,7 +2378,7 @@ void csHiddenGlass(uint3 id : SV_DispatchThreadID) { shadeListed<GLASS, true, ON
 [numthreads(256, 1, 1)]
 void csHiddenCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, true, ONE_READ>(g.counts, id.x); }
 #endif
-#ifndef POSED
+#ifndef NO_CARDS
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csCovered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<COVERED>(gid, lid, i); }
