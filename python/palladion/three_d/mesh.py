@@ -92,7 +92,7 @@ class Mesh(SurfaceHandle):
     @classmethod
     def from_samples(cls, fps, samples, faces, *, sliding: bool = False, time=None, exact: bool = False, normals: str = "smooth",
                      crease: float | None = None, uvs=None, vertex_colors=None, color=None, color_by=None, palette=None,
-                     color_range=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = False,
+                     color_range=None, opacity=None, metalness=0.0, roughness=ROUGHNESS, normal=None, occlusion=None, double_sided: bool = False,
                      casts_shadows: bool = True, material=None, key: str | None = None) -> Mesh:
         """A mesh that bends as data says: water, cloth, a simulation, a surface that was solved elsewhere.
         `Mesh.from_samples(24, points, faces)`: `points` are moments by points by x, y, z, `fps` moments a second from the
@@ -169,7 +169,7 @@ class Mesh(SurfaceHandle):
 
     @classmethod
     def flip_book(cls, fps, moments, *, time=None, exact: bool = False, normals: str = "smooth", crease: float | None = None, color=None,
-                  color_by=None, palette=None, color_range=None, opacity=None, metalness=0.0, roughness=0.5, double_sided: bool = False,
+                  color_by=None, palette=None, color_range=None, opacity=None, metalness=0.0, roughness=ROUGHNESS, double_sided: bool = False,
                   casts_shadows: bool = True, material=None, key: str | None = None, **over) -> Mesh:
         """A mesh that is another one at each moment, as water that parts and joins is, or what an artist sculpted anew for each:
         `Mesh.flip_book(24, [(points, faces), (points, faces), ...])`, `fps` moments a second from the scene's start on, or a generator

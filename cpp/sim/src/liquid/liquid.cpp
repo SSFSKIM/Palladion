@@ -264,7 +264,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     constant_->retire();
   }
 
-  void begin() override { given_ = {}, ready_ = begun_ = false, half_ = turn_ = 0, n_ = gone_ = 0, fastest_ = bias_ = 0; }
+  void begin() override { given_ = {}, ready_ = begun_ = fresh_ = false, half_ = turn_ = 0, n_ = gone_ = 0, fastest_ = bias_ = 0; }
 
   bool step(std::span<const std::uint8_t> bytes, const Stop&) override {
     LiquidGiven now = given_of(bytes);
@@ -858,7 +858,7 @@ class LiquidSolver final : public Solver, public LiquidState {
       for (std::int32_t i = 0; i < 512; ++i)
         if (const auto d = s.far.find({bricks[b].at[0] * 8 + (i & 7), bricks[b].at[1] * 8 + (i >> 3 & 7), bricks[b].at[2] * 8 + (i >> 6)}); d != s.far.end()) far[b * 512 + std::size_t(i)] = d->second;
     send(Phi0, 0, raw(far));
-    begun_ = true;
+    begun_ = fresh_ = true;
   }
   // What hangs on where things stand is made anew, as it was when the last step ended.
   void again() {
@@ -866,6 +866,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     for (std::uint32_t l = 0; l < lay_.levels; ++l) run(k_.beside, {.a = l, .b = 0}, by64(bricks_on(l)));
     order();
     walls(0);
+    if (std::exchange(fresh_, false)) into_walls(0);  // else each step has done so
     loosen();
     say(0);
     ready_ = true;
@@ -885,7 +886,7 @@ class LiquidSolver final : public Solver, public LiquidState {
   std::uint64_t work_ = 0;
 
   // The state, beside what is on the card.
-  bool begun_ = false, ready_ = false, moved_ = false;
+  bool begun_ = false, ready_ = false, moved_ = false, fresh_ = false;  // fresh: what lies in walls isn't known yet
   std::uint32_t half_ = 0, turn_ = 0, n_ = 0, gone_ = 0;  // particles; and of those what the last move let go
   Layout lay_, was_;
   double fastest_ = 0, bias_ = 0;

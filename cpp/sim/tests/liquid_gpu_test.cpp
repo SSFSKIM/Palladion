@@ -165,7 +165,14 @@ TEST(Liquid, ItStandsStillAndLevel) {
   const auto plan = plan_of(0, 8);
   go(f.at, *plan, *d);
   std::vector<Digest> digests;
-  const LiquidMesh m = drawn(f.at, *plan, digests).back();
+  const std::vector<LiquidMesh> all = drawn(f.at, *plan, digests);
+  for (const LiquidMesh* its : {&all.front(), &all.back()}) {  // from its first moment on it lies against the glass, a hair in it
+    double least = 1, most = 0;
+    for (const auto& p : its->points)
+      if (p.x[2] > .21 && p.x[2] < .25) least = std::min(least, double(std::hypot(p.x[0], p.x[1]))), most = std::max(most, double(std::hypot(p.x[0], p.x[1])));
+    EXPECT_NEAR(least, .05 + .1 * kCell, 1e-4), EXPECT_NEAR(most, .05 + .1 * kCell, 1e-4);
+  }
+  const LiquidMesh& m = all.back();
   EXPECT_NEAR(held(m), .5 + 1e3 * .1 * kCell * (M_PI * .05 * .05 + 2 * .5e-3 / .05), .015);  // it reaches a hair into what it wets
   double lo = 1e9, hi = -1e9, fast = 0;
   for (const auto& p : m.points) {

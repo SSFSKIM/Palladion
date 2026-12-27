@@ -266,6 +266,7 @@ float mixed(Eight e, uint g, out float3 slope, float none) {
     const float c0 = D.y * D.z - O.z * O.z, c1 = O.y * O.z - O.x * D.z, c2 = O.x * O.z - D.y * O.y, det = D.x * c0 + O.x * c1 + O.y * c2;
     const float c3 = O.x * O.y - D.x * O.z;
     float3 k = float3(c0 * r.x + c1 * r.y + c2 * r.z, c1 * r.x + (D.x * D.z - O.y * O.y) * r.y + c3 * r.z, c2 * r.x + c3 * r.y + (D.x * D.y - O.x * O.x) * r.z) / max(det, 1e-12);
+    k = clamp(k, -2 * (hi - lo), 2 * (hi - lo));  // two places that lie nearly in one line with it say little of how it leans
     // No further beyond what is about it than half of what that differs by.
     const float by = dot(k, e.f - mid), most = max(by > 0 ? hi + .5 * (hi - lo) - m : m - lo + .5 * (hi - lo), 0);
     const float part = abs(by) > most ? most / abs(by) : 1;

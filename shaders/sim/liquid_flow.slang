@@ -372,15 +372,25 @@ void lqMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     float3 x = x0;
     bool met = false;
     x = gone(0, x, 1, mask, fr >= .5, v, met);
-    if (fr >= .5 && met) v = (x - x0) / G.dt;
-    if (fr >= .5 && met && G.sigma > 0) {  // a drop on a wall: its rim holds on by as much as the liquid doesn't wet it, against all of its weight
+    if (fr >= .5 && met) {
         uint k;
         const float d = G.h / pow(G.ppc, 1. / 3);
         wallFar(mask, G.steps, x, k);
-        const float3 w = speedOf(k, G.steps, x), by = v - w;
-        v = w + by * max(0, 1 - G.dt * G.sigma * max(1 - G.wets, .1) / (d * d) / max(length(by), 1e-9));
+        const float3 w = speedOf(k, G.steps, x);
+        // As it went, but no faster than it came and the wall goes: what it was put out of a wall, or out of the wedge between two, is no speed.
+        const float most = length(v) + length(w);
+        v = (x - x0) / G.dt;
+        v *= min(1, most / max(length(v), 1e-9));
+        // A drop on a wall: its rim holds on by as much as the liquid doesn't wet it, against all of its weight.
+        const float3 by = v - w;
+        if (G.sigma > 0) v = w + by * max(0, 1 - G.dt * G.sigma * max(1 - G.wets, .1) / (d * d) / max(length(by), 1e-9));
     }
-    if (!(dot(v, v) < 1e8) || !(dot(x, x) < 1e10)) { InterlockedAdd(G.count[WRONG], 1); v = 0, x = x0; }
+    // Steps are a few cells long: what is told to go sixty-four was told by next to nothing, and goes on as it went.
+    if (!(length(v) * G.dt < 64 * G.h) || !(dot(x, x) < 1e10)) {
+        v = of(p.v), x = x0;
+        for (uint k = 0; k < 9; k++) p.c[k] = 0;
+        if (!(dot(v, v) < 1e8)) { InterlockedAdd(G.count[WRONG], 1); v = 0; }
+    }
     const bool lost = any(x < of(G.low)) || any(x > of(G.high));
     p.x = to(x), p.v = to(v);
     if (lost) p.free = 2, InterlockedAdd(G.count[GONE], 1);

@@ -1283,6 +1283,18 @@ bool all_finite(const auto& all) {
   });
 }
 
+/// How thick what a closed skin goes round is in the mean, metres.
+double thickness(const sim::GasShape& s) {
+  double area = 0, volume = 0;
+  for (const auto& f : s.faces) {
+    std::array<double, 3> a, b, c;
+    for (std::size_t i = 0; i < 3; ++i) a[i] = s.points[f[0]][i], b[i] = s.points[f[1]][i] - a[i], c[i] = s.points[f[2]][i] - a[i], a[i] -= s.points[s.faces[0][0]][i];
+    const std::array<double, 3> n{b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]};
+    area += std::hypot(n[0], n[1], n[2]) / 2, volume += (a[0] * n[0] + a[1] * n[1] + a[2] * n[2]) / 6;
+  }
+  return s.open || !(std::abs(volume) > 0) ? 1e9 : 2 * std::abs(volume) / area;
+}
+
 /// Of a thing that is flat above and lies still, as a floor or a slab, the box that stands for it: its middle and half its edges. A box costs
 /// nothing however large it is.
 std::optional<std::pair<V3, V3>> slab(const sim::ClothBody& b, double cell) {
@@ -1363,7 +1375,7 @@ std::unique_ptr<sim::Plan> liquid_run(const Setup& u, const S::LiquidSolver& sol
       const auto turned = back(first);
       if (!turned) refuse("fills or goes round " + called(u.comp, nodes[k]) + ", which has no size when it begins");
       from_start[k] = *turned;
-      s.kind = sim::GasShape::Kind::Mesh, s.points = std::move(its.points), s.faces = std::move(its.faces), s.open = its.open, s.cell = float(liquid.cell / 2);
+      s.kind = sim::GasShape::Kind::Mesh, s.points = std::move(its.points), s.faces = std::move(its.faces), s.open = its.open, s.cell = float(std::min(liquid.cell / 2, thickness(s) / 4));  // so that a thin wall's two skins lie where they are
     }
     liquid.shapes.push_back(std::move(s));
     if (body[k]) liquid.bodies.push_back(std::uint32_t(k));

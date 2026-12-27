@@ -55,51 +55,62 @@ void lqFree(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     parts(0)[i].free = fr;
     if (fr > .01) InterlockedAdd(G.tally[min(slotAt(0, 0, int3(floor(x / (4 * G.h)))), G.flows - 1)], 1);  // of a brick: how many
 }
+groupshared int gHow[512], gMass[512], gLean[1536], gMany[512];
+groupshared float3 gFrom[512];
 /// Where free ones are dense they are liquid again, and where no particle is left there is none. P.b 1: as it is drawn, into `work`: a skin
-/// about all that fly together.
+/// about all that fly together. Each particle of the brick and round it is brought to the places in its reach.
 [shader("compute")]
 [numthreads(8, 8, 8)]
 void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
     const uint slot = inRows(gid.xy);
     if (slot >= G.flows) return;
     const Brick b = bricks(0)[slot];
-    const uint k = slot * 512 + in8(int3(l)), how = fars(0)[k];
-    const float a = phi(0)[k];
-    float to_ = a;
-    const int3 c0 = (place(b) * 8 + int3(l)) >> 1;
-    const float3 x = placeP(b, int3(l));
-    if ((how & ALL_WALL) == 0) {
-        if (a > -.3 * G.h) {
-            uint some = 0;
-            for (int i = 0; i < 27; i++) if (b.nb[i] < G.flows) some |= G.tally[b.nb[i]];
-            if (some != 0) {
-                const float R = 1.5 * G.h, r1 = G.h * pow(.2387324 / G.ppc, 1. / 3);
-                const float3 from = (how & IN_WALL) != 0 ? outside(b.near, G.steps, x) : x;
-                int w = 0, m = 0;
-                int3 s = 0;
-                for (int i = 0; i < 64; i++) {  // the cells within reach: it lies in one half of its own
-                    const int3 c = c0 + int3(i & 3, i >> 2 & 3, i >> 4) - (1 - (int3(l) & 1)) - 1;
-                    const uint q = beside4(slot, c - place(b) * 4);
-                    if (q >= G.flows) continue;
-                    const uint e = q * 64 + in4(c);
-                    for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
-                        const Particle p = parts(0)[j];
-                        if (p.free < .01 || (P.b != 0 && G.key[j] != 0)) continue;  // one that flies alone is drawn as a ball
-                        const float3 d = of(p.x) - x;
-                        const float g = dot(d, d) / (R * R);
-                        if (g >= 1 || (b.near != 0 && parted(b.near, G.steps, from, of(p.x)))) continue;
-                        const float v = (1 - g) * (1 - g) * (1 - g);
-                        w += int(v * 65536), s += int3(round(d / R * v * 65536)), m += g < 1 / 2.25 ? 1 : 0;
-                    }
-                }
-                if (w > 0) {
-                    const float skin = length(float3(s)) / float(w) * R - r1 * (1 + .15 * min(1, m / 8.));
-                    if (P.b != 0 || float(m) > G.dense * 4.18879 * G.ppc) to_ = min(a, skin);
+    const uint li = in8(int3(l)), k = slot * 512 + li, how = fars(0)[k];
+    const float a = phi(0)[k], R = 1.5 * G.h;
+    const int3 base = place(b) * 8;
+    uint some = 0;
+    for (int i = 0; i < 27; i++) if (b.nb[i] < G.flows) some |= G.tally[b.nb[i]];
+    if (some != 0) {
+        const float3 x = placeP(b, int3(l));
+        gHow[li] = (how & ALL_WALL) != 0 || a <= -.3 * G.h ? 0 : b.near != 0 && (how & (NEAR | IN_WALL)) != 0 ? 2 : 1;
+        gFrom[li] = gHow[li] != 0 && (how & IN_WALL) != 0 ? outside(b.near, G.steps, x) : x;
+        gMass[li] = 0, gMany[li] = 0, gLean[3 * li] = 0, gLean[3 * li + 1] = 0, gLean[3 * li + 2] = 0;
+        GroupMemoryBarrierWithGroupSync();
+        const int3 c = int3(l) - 2;
+        const uint q = beside4(slot, c);
+        if (q < G.flows) {
+            const uint e = q * 64 + in4(c);
+            for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
+                const float free = parts(0)[j].free;
+                if (free < .01 || (P.b != 0 && G.key[j] != 0)) continue;  // one that flies alone is drawn as a ball
+                const float3 y = of(parts(0)[j].x), u = y / (.5 * G.h) - .5 - float3(base);
+                const int3 lo = max(int3(ceil(u - 3)), 0), hi = min(int3(floor(u + 3)), 7);
+                for (int z = lo.z; z <= hi.z; z++) for (int w = lo.y; w <= hi.y; w++) for (int v = lo.x; v <= hi.x; v++) {
+                    const uint to_ = in8(int3(v, w, z));
+                    const float3 d = (u - float3(v, w, z)) / 3;  // by its reach
+                    const float g = dot(d, d);
+                    if (g >= 1 || gHow[to_] == 0) continue;
+                    // No wall is between them where none is as near to the one as the other is.
+                    if (gHow[to_] == 2 && G.solid[slot * 512 + to_] < sqrt(g) * R && parted(b.near, G.steps, gFrom[to_], y)) continue;
+                    const float m = (1 - g) * (1 - g) * (1 - g) * 65536;
+                    const int3 by = int3(round(d * m));
+                    InterlockedAdd(gMass[to_], int(m)), InterlockedAdd(gLean[3 * to_], by.x), InterlockedAdd(gLean[3 * to_ + 1], by.y), InterlockedAdd(gLean[3 * to_ + 2], by.z);
+                    if (g < 1 / 2.25) InterlockedAdd(gMany[to_], 1);
                 }
             }
         }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    float to_ = a;
+    if ((how & ALL_WALL) == 0) {
+        if (some != 0 && gHow[li] != 0 && gMass[li] > 0) {
+            const float m = float(gMany[li]), r1 = G.h * pow(.2387324 / G.ppc, 1. / 3);
+            const float skin = length(float3(gLean[3 * li], gLean[3 * li + 1], gLean[3 * li + 2])) / float(gMass[li]) * R - r1 * (1 + .15 * min(1, m / 8.));
+            if (P.b != 0 || m > G.dense * 4.18879 * G.ppc) to_ = min(a, skin);
+        }
         if (a <= 0 && to_ == a) {
             uint any1 = 0;
+            const int3 c0 = (base + int3(l)) >> 1;
             for (int i = 0; i < 27 && any1 == 0; i++) {
                 const int3 c = c0 + int3(i % 3, i / 3 % 3, i / 9) - 1;
                 const uint q = beside4(slot, c - place(b) * 4);
