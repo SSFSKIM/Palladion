@@ -34,7 +34,9 @@ struct Pipelines {
 };
 /// The same over what it has drawn itself: of surfaces that touch (tier1_depth.slang), the last that is drawn stays. The
 /// depth is that of the nearest still, so that what touches is told from there and no row of things that each touch the next
-/// comes to more.
+/// comes to more. The GPU does it, and no search for faces in one plane before the frame, since a formula, a skin, a flow and
+/// copies put their surfaces there on the GPU, and the raster itself rounds. Copies are drawn after what stands once, whichever
+/// of them was added first.
 gpu::RenderPipelineDesc touching(gpu::RenderPipelineDesc);
 
 /// Each context is the form's own, its first node the view's.
