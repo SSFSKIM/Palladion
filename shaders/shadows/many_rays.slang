@@ -643,6 +643,16 @@ uint placeOn(uint k, uint2 p) {
     const float2 way = wayOf(k);
     return (abs(way.x) >= abs(way.y) ? p.x : p.y) & 7u;
 }
+// Which of a tile's lines that way it lies on. Lines next to one another ask other parts of the lamp: were they the same ones, all
+// would miss the same sliver of it, and where that alone is seen, at the foot of a wide edge, a whole tile would be dark.
+uint lineOf(uint k, uint2 p) {
+    const float2 way = wayOf(k);
+    const bool across = abs(way.x) >= abs(way.y);
+    const float slope = across ? way.y / way.x : way.x / way.y;
+    return uint(across ? int(p.y) - int(round(float(p.x) * slope)) : int(p.x) - int(round(float(p.y) * slope)));
+}
+// The k-th points of the four runs lie together on the lamp, so parts of different runs are as even as one run.
+uint runOf(uint line) { return 64u * (line & 3u) + 16u * (line >> 2 & 3u); }
 uint wayIn(uint word, uint slot) { return word >> (8u + 4u * slot) & 15u; }
 // Of what the tile's first shares differ by, the part that strips across the way tell.
 float unevenAcross(uint slot, uint k) {
@@ -1195,7 +1205,7 @@ void csOwn() {
             } else {
                 slots = slotsOf(t), light = ownLight(p, index);
                 const uint goes = what >> 2 & 3u;
-                set = goes <= 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
+                set = goes <= 1u ? 16u * (px.x & 3u) + runOf(px.y) : goes == 2u ? 16u * (px.y & 3u) + runOf(px.x) : 0u;
                 edgeWord = goes == 0u || goes == 3u ? part(m->edges)[4u * blockIndex(p >> 2) + 3u] : ~0u;
                 hefts = keptHeft(p, index);
             }
@@ -1212,7 +1222,7 @@ void csOwn() {
             const uint asks = min(max(raysOf(askedBy(what >> kRaysAt, j)), two ? raysOf(askedBy(what >> kRaysAt, j + 1u)) : 0u), 4u * f->own);
             uint lamp = shared ? drawn(slots.rest, skin, frac((float(asked) + bayer(uint2(p))) * .618034)) : slots.lamp(j);
             if (lamp < 64u) {
-                const CastPoint a = pointAt(f, pointsFor(castLamp(f, 0u, lamp)), ((way == kNoWay ? 16u * set : asks * placeOn(way, uint2(p))) + tried) & (kPoints - 1u), spot);
+                const CastPoint a = pointAt(f, pointsFor(castLamp(f, 0u, lamp)), ((way == kNoWay ? set : asks * placeOn(way, uint2(p)) + runOf(lineOf(way, uint2(p)))) + tried) & (kPoints - 1u), spot);
                 const float sentBefore = o.sent, arrivedBefore = o.arrived;
                 askOf<false>(lamp, spot, skin, a, o);
                 if (shared && o.sent > sentBefore) o.arrived = arrivedBefore + (o.arrived - arrivedBefore) / (o.sent - sentBefore), o.sent = sentBefore + 1.0;
