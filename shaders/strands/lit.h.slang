@@ -2,14 +2,13 @@
 #pragma once
 #include "lamp.h.slang"
 
-// Light that has come round lies on a cone about a strand: how much, its middle along the strand and how far it is spread there, and from which side.
-struct Held { float3 much, side; float middle, spread; };
+// Light that has come round lies on a cone about a strand: how much, its lobe along the strand (lobeOf), and from which side.
+struct Held { float3 much, side; Lobe lobe; };
 Held heldAt(float4 light, float4 way, float3 t) {
     const float square = clamp(way.w, 0.0, 1.0);
     Held o;
     o.much = light.rgb;
-    o.middle = clamp(dot(way.xyz, t), -0.98, 0.98);
-    o.spread = clamp(square - o.middle * o.middle, 0.0, 0.3333);
+    o.lobe = lobeOf(dot(way.xyz, t), square);
     o.side = (way.xyz - t * dot(way.xyz, t)) * rsqrt(max(1.0 - square, 0.02));
     return o;
 }
@@ -63,7 +62,7 @@ float3 lampLit(BodyOf c, StrandPlace p, LampSeen s, float4 own[3], bool casts, f
 // Of a lamp's light that has come round.
 float3 roundLit(StrandPlace p, float4 light, float4 way) {
     Held h = heldAt(light, way, p.t);
-    const float q = sqrt(1.0 - h.middle * h.middle), sure = min(length(h.side), 1.0), s2 = sure * sure;
+    const float middle = clamp(dot(way.xyz, p.t), -0.98, 0.98), q = sqrt(1.0 - middle * middle), sure = min(length(h.side), 1.0), s2 = sure * sure;
     const float3 to = h.side / max(sure, 1e-6);
     float whole = 0.0;
     float3 mean = 0.0;
@@ -71,14 +70,14 @@ float3 roundLit(StrandPlace p, float4 light, float4 way) {
     [ForceUnroll] for (uint k = 0; k < 6u; ++k) {
         const float3 d = p.e * six[k].x + p.b * six[k].y;
         const float x = dot(d, to), two = 2.0 * x * x - 1.0;
-        const float a = max(1.0 + 2.0 * sure * x + 2.0 * s2 * s2 * two + 2.0 * s2 * s2 * s2 * s2 * sure * x * (2.0 * two - 1.0), 0.0) / 6.0 * moreNear(p, d * q + p.t * h.middle);
+        const float a = max(1.0 + 2.0 * sure * x + 2.0 * s2 * s2 * two + 2.0 * s2 * s2 * s2 * s2 * sure * x * (2.0 * two - 1.0), 0.0) / 6.0 * moreNear(p, d * q + p.t * middle);
         whole += a, mean += d * a;
     }
     h.much *= whole, h.side = mean / max(whole, 1e-6);
     const Parts4 parts = partsOf(p.row, p.loss, p.e, h.side);
     StrandSeen wider = p.seen;
-    wider.along += min(uncut(h.spread), 30.0);
-    const float4 m = strandAlong(wider, h.middle);
+    wider.along += h.lobe.wide;
+    const float4 m = strandAlong(wider, h.lobe.middle);
     float3 sum = 0.0;
     [ForceUnroll] for (uint k = 0; k < 4u; ++k) sum += parts.of[k] * m[k];
     return sum * h.much / (2.0 * kStrandPi);

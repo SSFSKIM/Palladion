@@ -9,7 +9,7 @@ while read -r o v; do
   p=$H/packages/$o; [ -s $p/scene.pldn ] || { mkdir -p $p; env FPS=30 SECONDS=2 $v python3 ${SCRIPT:-scene.py} --build --out $p > $p/log 2>&1 || tail -5 $p/log; }
   for h in ${HEIGHTS:-1080}; do
     t=$(mktemp -d /tmp/fine-timed-XXXX)
-    timeout ${LIMIT:-280} $R/cpp/render/source/pld-first-3d $p/scene.pldn $t/out 30 ${COUNT:-24} $((h * 16 / 9)) $h 8 ${MODE:-passes} surface-given2 4 3 4 1 > $t/log 2>&1 || tail -5 $t/log | cut -c1-600
+    timeout ${LIMIT:-280} $R/bin/pld-first-3d $p/scene.pldn $t/out 30 ${COUNT:-24} $((h * 16 / 9)) $h 8 ${MODE:-passes} surface-given2 4 3 4 1 > $t/log 2>&1 || tail -5 $t/log | cut -c1-600
     python3 timed.py "$o $h" $t; rm -rf $t
   done
 done

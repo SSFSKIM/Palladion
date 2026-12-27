@@ -1,4 +1,4 @@
-"""A body of the study drawn by the engine: the same strands, solid, lamps, sky and camera.    N=rabbit2 [FPS=24] [EXPOSURE=stops] [COAT=0] [ONLY=0,2: these lamps] [CASTS=0] [SKY=0] [SECONDS=s ORBIT=degrees] python3 scene.py --at 0 ..."""
+"""A body of the study drawn by the engine: the same strands, solid, lamps, sky and camera.    N=rabbit2 [FPS=24] [EXPOSURE=stops] [FINISH=film] [COAT=0] [SOLID=0: the strands alone, on what isn't drawn] [ONLY=0,2: these lamps] [CASTS=0] [SKY=0] [SECONDS=s ORBIT=degrees] python3 scene.py --at 0 ..."""
 import os
 
 import numpy as np
@@ -19,7 +19,7 @@ scene = P.Scene(fps=int(E("FPS", "24")), camera=camera, background="#000000", lo
 def lamp(at, to, size, colour, lux, casts):
     one = Light(kind="rectangle", size=size, casts_shadows=casts)
     one.translation, one.color = tuple(map(float, at)), colour
-    return P.Mobject(one.aim(tuple(map(float, to)), illuminance=lux))
+    return P.Mobject(one.aim(tuple(map(float, to)), illuminance=lux / float(S.light(colour) @ [.2627, .6780, .0593])))  # the engine's lamp is lux times its colour
 
 
 for k, one in enumerate(z["lamps"]):
@@ -30,11 +30,16 @@ if np.any(z["sky"]) and E("SKY", "1") == "1":
     scene.add(P.Mobject(Light(kind="sky", color=up, horizon=side, ground=down, casts_shadows=True)))
 solid = None
 if len(z["f"]):
-    solid = P.Mesh(z["v"], z["f"], color="#%02x%02x%02x" % tuple(int(round(255 * float(v))) for v in S.shown(z["skin"])), roughness=1, specular=0)
-    scene.add(solid)
+    solid = P.Mesh(z["v"], z["f"], color="#%02x%02x%02x" % tuple(int(round(255 * float(v))) for v in S.shown(z["skin"])), roughness=float(E("SKIN_ROUGH", "1")), specular=0)
+    if E("SOLID", "1") == "1":
+        scene.add(solid)
+    elif E("SOLID") == "far":
+        scene.add(P.Mesh(z["v"] + (9, 9, 0), z["f"], color="#808080"))
 if E("COAT", "1") == "1":
     scene.add(P.Strands(z["p"], radius=z["r"], color=S.shown(z["root"]), tip_color=S.shown(z["tip"]), roughness=z["roughness"], scale_tilt=z["tilt"],
                         ground=None if solid is None or E("GROUND") == "0" else solid))
+if E("FINISH") != "film":
+    scene.camera.set(finish=None)
 if E("EXPOSURE"):
     scene.camera.set(exposure=float(E("EXPOSURE")))
 if E("SECONDS"):

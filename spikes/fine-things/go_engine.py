@@ -1,5 +1,5 @@
-"""go_engine.py SCENES [SECONDS]: the engine's stills (out/e_NAME.png, 960x540, LOOK_=vivid EXPOSURE=stops) against the exact pictures by paths, all light in both.
-The look is undone; what is over its shoulder is left out. The two units are one on the skin that no strand is near."""
+"""go_engine.py SCENES SECONDS STOPS,STOPS (what EXPOSURE each still had): the engine's stills (out/e_NAME.png, 960x540, LOOK_=vivid EXPOSURE=stops) against the exact pictures by paths, all light in both.
+The look is undone; what is over its shoulder is left out. What the engine shows of a light of 1 is 1 / 1.2."""
 import sys
 
 import numpy as np
@@ -40,8 +40,9 @@ for name in sys.argv[1].split(","):
     skin = ~near & (t[..., 3] > .999) & ~over
     Y = np.array([.2627, .6780, .0593])
     k = np.median((e @ Y)[skin] / (t[..., :3] @ Y)[skin]) if skin.sum() > 500 else float("nan")
+    print("  bare skin by colour", np.round([np.median((e[..., c] / t[..., c])[skin]) for c in range(3)], 4))
     print(name, "units: engine over exact on bare skin", round(k, 4), "of", skin.sum(), "px; over the look's straight part", round(float(over.mean()), 4), "samples", int(z["samples"]))
-    unit = float(sys.argv[3]) if len(sys.argv) > 3 else k
+    unit = 2 ** float(sys.argv[3].split(",")[sys.argv[1].split(",").index(name)]) / 1.2
     e = np.concatenate([e / unit, hair[..., None]], -1)
     t = np.concatenate([t[..., :3], hair[..., None]], -1)
     bad = over | ~np.isfinite(e).all(-1)
@@ -50,5 +51,7 @@ for name in sys.argv[1].split(","):
     print("  whole light where strands cover: engine", np.round((e[on][:, :3] * unit).mean(0), 4), "exact", np.round(t[on][:, :3].mean(0), 4))
     print("  strands, squares of 12 px:", beside(e, t))
     print("  grain of 1, 2, 4, 8 px: engine", np.round(grain(e), 3), "exact with its noise", np.round(grain(t), 3), "alike", np.round(alike(e, t), 2))
+    if not on.any():
+        continue
     x = scenes.expose(t)
     save(f"engine-{name}", np.concatenate([shown(e, x), shown(t, x)], 1), 93)
