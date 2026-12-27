@@ -322,6 +322,7 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
     out->prepared_.push_back(std::move(p));
     for (const Member& m : g.members) {
       const scene::Shape& shape = *s.draw(m.draw).shape;
+      // One that is the same as an earlier now may have another rest, being told other things: who draws it takes either's.
       if (!rests(shape) || (!shape.skinned() && !residents->has(shape.rest))) continue;
       if (const auto [at, fresh] = out->at_rest_.try_emplace(names.of(shape)); fresh) at->second = std::make_unique<AtRest>(), at->second->shape = at_rest(shape);
     }
