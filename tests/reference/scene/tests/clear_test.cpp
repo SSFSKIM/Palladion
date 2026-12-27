@@ -316,7 +316,7 @@ TEST(ExactClear, LightThrownThroughIt) {
   w.lamps = {sun}, w.thrown.many = 1 << 21, w.thrown.radius = 0.05;
   const Vec v = unit({0.6, 0, 0.8});
   w.camera = looking(v, 0.8);
-  const Body water = clear_of(box_of("water", {-3, -3, -1}, {3, 3, 0}), index), ground = matte(sheet_of("floor", {0, 0, -1}, 3), kOne * d);
+  const Body water = clear_of(box_of("water", {-3, -3, -1.5}, {3, 3, 0}), index), ground = matte(sheet_of("floor", {0, 0, -1}, 3), kOne * d);
   w.bodies = {water, ground};
   const double out = 1 - fresnel(v.z, index);
   expect(seen(Stage(w, 8), 1 << 14), kOne * ((1 - f) * d / (index * index) * out), "the floor of a pool", 2e-3);
