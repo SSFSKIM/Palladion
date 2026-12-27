@@ -12,6 +12,7 @@
 // begins. In a frame of many steps each step's view has the lines smeared over its own part, so that all of them together are
 // one even smear. Where the shutter is looked up in few views no view has them, and one picture has all of it (`whole`; lines_tiles.h).
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -81,7 +82,7 @@ static_assert(sizeof(LinesDrawn) == 40);
 
 /// The lines of a frame in a view of it. From the description alone, so that every node that asks has the same.
 struct ViewLines {
-  /// Null where the frame has none. Throws std::invalid_argument for lines that it cannot draw.
+  /// Null where the frame has none; strands are left out. Throws std::invalid_argument for lines that it cannot draw.
   /// `whole`: one picture of them has the whole shutter, for a frame whose solid things are looked up in few views (shutter.h). Else
   /// each of its steps has its own.
   static std::shared_ptr<const ViewLines> of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, bool whole = false);
@@ -102,8 +103,13 @@ struct ViewLines {
   /// Whether any is light, and whether any is shown as it is: a picture each.
   bool light = false, shown = false;
 };
-/// Whether the frame has lines.
-inline bool has_lines(const scene::FrameDescription& d) { return d.scene3 && !d.scene3->lines.empty(); }
+/// Whether the frame has lines that are no strands, which are ViewLines' whole; and whether it has strands (scene::Lines::strand).
+inline bool has_lines(const scene::FrameDescription& d) {
+  return d.scene3 && std::ranges::any_of(d.scene3->lines, [](const scene::Lines& l) { return !l.strand; });
+}
+inline bool has_strands(const scene::FrameDescription& d) {
+  return d.scene3 && std::ranges::any_of(d.scene3->lines, [](const scene::Lines& l) { return l.strand != 0; });
+}
 
 /// The node for the views of a frame that has lines, in pictures of this size.
 graph::NodeRef add_lines(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, bool whole = false);

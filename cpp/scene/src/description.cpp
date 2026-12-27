@@ -953,6 +953,20 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       for (const float v : l.color)
         if (!(v >= 0) || !std::isfinite(v)) in.fail(at + ".color", "is no light");
       if (l.copied && (!l.copied->places || !l.copied->places->ask->placing || l.copied->below.empty())) in.fail(at + ".copied", "copies without places");
+      if (!l.strand) {
+        if (l.values[Lines::Ground] != Lines::kNone || l.base_color != Vec3{} || l.roughness != 0 || l.specular != 0 || l.scale_tilt != 0 || l.casts_shadows || l.lamps)
+          in.fail(at + ".strand", "what strands alone have, on lines that are none");
+        continue;
+      }
+      if (l.strand < 2 || l.rows % l.strand) in.fail(at + ".strand", "its rows are no whole number of strands of 2 rows or more");
+      if (l.dots || l.closed || !l.covers || !l.in_space || l.domain == schema::RadiometricDomain::DisplayReferred || l.values[Lines::Line] != Lines::kNone ||
+          l.values[Lines::Light] != Lines::kNone || l.color_width == 4 || l.color != Vec3{})
+        in.fail(at + ".strand", "strands cover, are as wide as they are in space, and have no dots, no ends that meet, no lines beside them, and no light or opacity by the row");
+      for (const float v : l.base_color)
+        if (!(v >= 0) || !std::isfinite(v)) in.fail(at + ".base_color", "is no colour");
+      if (!std::isfinite(l.roughness)) in.fail(at + ".roughness", "is no number");
+      if (!(l.specular >= 0) || !std::isfinite(l.specular)) in.fail(at + ".specular", "is no share");
+      if (!(std::fabs(l.scale_tilt) < 1.5708f)) in.fail(at + ".scale_tilt", "is no angle of less than a quarter turn");
     }
     for (std::size_t k = 0; k < t.lamps.size(); ++k)  // which a snapshot has no place for
       for (const LampValue& v : t.lamps[k].value.values)

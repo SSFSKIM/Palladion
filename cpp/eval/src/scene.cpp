@@ -1254,6 +1254,7 @@ bool Preparer::node(std::uint32_t i) {
       made->table = l.table(), made->lines = &l;
       made->dots = l.dots(), made->closed = l.closed(), made->covers = l.covers(), made->in_space = l.width_in() == S::LineWidth::Space;
       made->cap = l.cap(), made->most_smear = float(l.most_smear());
+      made->strand = l.strand(), made->scale_tilt = float(l.scale_tilt()), made->casts_shadows = l.casts_shadows();
       p.space_lines = std::move(made);  // rows() has the rest
       e_.space_lines = true;
       return true;

@@ -484,7 +484,10 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     }
     case schema::PropertyId::LightSpecular:
     case schema::PropertyId::LightDiffuse: return kind != schema::NodeKind::Light;
-    case schema::PropertyId::Specular:
+    case schema::PropertyId::Specular: {
+      const schema::Lines* l = n.kind_as_Lines();
+      return kind != schema::NodeKind::Surface && !(l && l->strand());
+    }
     case schema::PropertyId::Coat:
     case schema::PropertyId::CoatRoughness:
     case schema::PropertyId::Anisotropy:
@@ -594,7 +597,8 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       continue;
     }
     if (id >= P::LightSpecular && id <= P::SheenRoughness) {
-      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), id >= P::Specular ? " is a Surface's" : " is a Light's", "");
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::Specular ? " is a Surface's or of strands" : id > P::Specular ? " is a Surface's" : " is a Light's", "");
       continue;
     }
     if (id == P::CutColor) {
