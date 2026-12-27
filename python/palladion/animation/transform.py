@@ -66,6 +66,7 @@ class CyclicReplace(ManimAnimation):
     an arc of `path_arc`; Manim's `Group(*mobjects)` is the subject."""
 
     _mapped_props = ("translation",)
+    EACH_ITS_OWN = True  # it moves each by a way of its own, and not the group (`timeline.carried`)
 
     def __init__(self, *mobjects, path_arc: float = 90 * C.DEGREES, **kwargs):
         _handles_only(mobjects, type(self).__name__)

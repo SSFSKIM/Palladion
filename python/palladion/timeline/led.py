@@ -14,6 +14,7 @@ from palladion.core import Group, Node
 from palladion.core.nodes import _Container
 from palladion.core.properties import PLACING
 from palladion.mobject.frame import is_live
+from palladion.mobject.membership import _is_root
 from palladion.mobject.values import is_expr
 
 
@@ -125,27 +126,49 @@ def whole(went: dict) -> frozenset:
     return frozenset(note for x in went.values() if x.node is None for note in vars(x).get("_follows", ()))
 
 
-def reads(exprs: list) -> tuple[dict, bool]:
-    """The nodes by which `exprs`, and what those go by in turn, change, with what holds and what is in each, by their ids; and
-    whether time does."""
-    from .presence import _above, _read_targets, _stated_exprs, _subtree
+def goes_by(nodes=(), exprs=(), *, said=None, hands=None, stands=None) -> tuple[dict, bool]:
+    """All that says where `nodes` stand and what `exprs` are, to the end, by its id: what holds each, what each follows, all that is
+    read of that, and what each goes along with; and whether time does. `said(n)`: what says the place of `n` (None: as it was
+    given); `hands(n)`: the nodes with which it goes along; `stands(r)`: those of which the read `r` is."""
+    from .presence import _read_targets, _stated_exprs, _subtree
 
-    by_time, out = False, {}
+    by_time, out, looks, nodes, exprs = False, {}, set(), list(nodes), list(exprs)
 
     def leaf(e):
         nonlocal by_time
         by_time = by_time or e.op == X.Op.Time
 
-    while exprs:
+    while nodes or exprs:
         X.replace_leaves(tuple(exprs), leaf)
-        its = {id(n): n for r in _read_targets(exprs) if not r.captured for n in (*_above(r.node), *_subtree(r.node)) if id(n) not in out}
-        out |= its
-        exprs = [e for n in its.values() for e in _stated_exprs(n)]
+        read = {id(n): n for r in _read_targets(exprs) if not r.captured for top in (stands(r) if stands else [r.node])
+                for n in _subtree(top) if id(n) not in looks}
+        looks |= read.keys()
+        exprs = []
+        for n in read.values():
+            place = {id(e) for e in _said(n)}
+            exprs += [e for e in _stated_exprs(n) if id(e) not in place]
+        new = {id(x): x for n in (*nodes, *read.values()) for x in above(n) if id(x) not in out}
+        out |= new
+        exprs += [e for x in new.values() for e in (said or _said)(x)]
+        nodes = [n for x in new.values() for n in hands(x) if id(n) not in out] if hands else []
     return out, by_time
+
+
+def above(n: Node) -> list[Node]:
+    """`n` and the nodes that hold it, the scene's root left out."""
+    out = []
+    while n is not None and not _is_root(n):
+        out.append(n)
+        n = n.parent
+    return out
+
+
+def _said(n: Node) -> list:
+    return [e for prop, es in n.authored_exprs() if prop in PLACING for e in es]
 
 
 def _placing(n: Node) -> list:
     return [v for b in map(n.base, PLACING) for v in (b if isinstance(b, tuple) else (b,))]
 
 
-__all__ = ["Lead", "Lines", "comers", "lead", "reads"]
+__all__ = ["Lead", "Lines", "above", "comers", "goes_by", "lead"]

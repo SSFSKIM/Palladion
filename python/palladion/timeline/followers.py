@@ -88,7 +88,6 @@ class Followers:
         self.compiler, self.members = compiler, compiler.lens.members
         self._shares: dict[int, object] = {}  # id of an item -> how far a read has gone over, 0 to 1
         self._stages: dict[tuple, list] = {}
-        self.gone: dict[int, list] = {}  # id of a node -> the changes that take its object off
         self._readers: dict[int, list] | None = None  # id of a node -> the nodes that read it
         self.windows: dict[int, tuple] = {}  # id of what shows a part of the picture (`P.View(window)`) -> which, middle and height
 
@@ -101,10 +100,6 @@ class Followers:
 
         if not self.members.moments:
             return self
-        for moment in self.members.moments:
-            for c in moment.changes:
-                for m in {id(m): m for s, _ in c.went for m in _family(s).values() if m.node is not None}.values():
-                    self.gone.setdefault(id(m.node), []).append(c)
         for n in self._nodes():
             new = {}
             for r in _read_targets(self._exprs(n)):
@@ -124,6 +119,29 @@ class Followers:
                     e.owner, "channel") and self._concerns(e.owner) else None)
                 self.compiler.extra_exprs += self.windows[id(n)]
         return self
+
+    @cached_property
+    def gone(self) -> dict[int, list]:
+        """The changes that take the object of a node off, by the id of that."""
+        out: dict[int, list] = {}
+        for c in (c for moment in self.members.moments for c in moment.changes):
+            for i in {id(m.node) for s, _ in c.went for m in _family(s).values() if m.node is not None}:
+                out.setdefault(i, []).append(c)
+        return out
+
+    def now(self, r: ReadTarget, item=None) -> list[ReadTarget]:
+        """The live read `r` of a box, by what it is of as `item` begins (None: at any time)."""
+        if r.captured or not r.channel.endswith("_box") or not self._concerns(r):
+            return [r]
+        try:
+            stages = self._stages_of(r.node, self._asked(r))
+        except FollowRefused:  # which `go_over` says, if anybody sees it
+            return [r]
+        when = None if item is None else self.compiler.lens.moment(item)
+        its = [boxes.get(id(r.node)) for change, boxes in stages if when is None or change is None or when.counts(change)]
+        its = [r, *(b.edge(r).owner for boxes in its for b in boxes or ())] if when is None else [
+            b.edge(r).owner for b in its[-1]] if its and its[-1] else [r]
+        return list(dict.fromkeys(its))
 
     # -- what is read --------------------------------------------------------------------------------------
     def _nodes(self) -> list[Node]:
@@ -161,7 +179,7 @@ class Followers:
             return None  # what draws the change reads its two ends
         if r.channel == "property":
             return self._paint(n, r)
-        h = r.group if isinstance(r, RoleBox) else self._handle(r.node)
+        h = self._asked(r)
         out = X.read(r)
         for change, its in self._stages_of(n, h):
             boxes = its.get(id(r.node))
@@ -181,6 +199,12 @@ class Followers:
             if now is not out:
                 out = self._over(change, out, now) if change is not None else now
         return None if out is X.read(r) else out
+
+    def _asked(self, r):
+        """The object whose box `r` reads."""
+        from palladion.mobject.animate import RoleBox
+
+        return r.group if isinstance(r, RoleBox) else self._handle(r.node)
 
     def _handle(self, node):
         if id(node) in self.compiler.seats.over:

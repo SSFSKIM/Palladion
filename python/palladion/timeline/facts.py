@@ -224,6 +224,8 @@ class Facts:
 
         seen = set()
         while h is not None and id(h) not in seen:  # one that gave its place away may have it back
+            if id(h) in self.members.left:
+                return None
             owner = self.members.within.get(id(h)) or (owner_of(h) if h.node is not None else None)
             if owner is not None:
                 return owner
