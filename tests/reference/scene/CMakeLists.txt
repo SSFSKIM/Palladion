@@ -63,7 +63,7 @@ endif()
 add_test(NAME pld_exact_frame_python
   COMMAND "${PALLADION_PYTHON3}" ${_judged} -m pytest -q ${_plain} --durations=10 "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 set_tests_properties(pld_exact_frame_python PROPERTIES LABELS "reference;exact-reads" TIMEOUT 4800  # 1,150 processor seconds, about two at once; the solids cut open and the air 250 of its 670 s
-  ENVIRONMENT "PLD_IR=$<TARGET_FILE:pld-ir>;PLD_EXACT_FRAME=$<TARGET_FILE:pld-exact-frame>;PLD_SANITIZED=${_sanitized};PALLADION_BUILD=${CMAKE_BINARY_DIR};PYTHONPATH=${CMAKE_SOURCE_DIR}/python:${CMAKE_SOURCE_DIR}/python/palladion_materializer/src")
+  ENVIRONMENT "PLD_IR=$<TARGET_FILE:pld-ir>;PALLADION_PLD_IR=$<TARGET_FILE:pld-ir>;PLD_EXACT_FRAME=$<TARGET_FILE:pld-exact-frame>;PLD_SANITIZED=${_sanitized};PALLADION_BUILD=${CMAKE_BINARY_DIR};PYTHONPATH=${CMAKE_SOURCE_DIR}/python:${CMAKE_SOURCE_DIR}/python/palladion_materializer/src")
 # It takes nothing of the engine's renderer: neither a header nor a library.
 add_test(NAME pld_exact_frame_apart
   COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/apart.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
