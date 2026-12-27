@@ -1,0 +1,117 @@
+// engine.light_arrived (traced.h): shaders/view3d/traced_arrived.slang's node.
+#include <algorithm>
+#include <stdexcept>
+
+#include "../../view3d/src/id_step.h"
+#include "../../view3d/src/images_step.h"
+#include "frame.h"
+#include "palladion/graph/forms.h"
+#include "palladion/render/rays/met.h"
+#include "palladion/render/view3d/arrived.h"
+#include "palladion/render/view3d/surfaces.h"
+#include "palladion/render/traced/traced.h"
+#include "palladion/shaders/pld_traced_shaders.h"
+
+namespace palladion::render::traced {
+namespace {
+using namespace graph;
+using namespace frame;
+using U = std::uint32_t;
+using A = std::uint64_t;
+using enum gpu::Access;
+
+enum : U { kCell = kParams, kWays };
+enum : U { Surfaces = kPorts };
+enum Pass : U { WriteAddresses, Find };
+
+struct Push {  // traced_arrived.slang's Finds
+  Reads frame;
+  A heard = 0, cells = 0, places = 0, k = 0, s = 0;
+  U cell = 0, ways = 0, first = 0, pad = 0;
+};
+static_assert(sizeof(Push) == shaders::push::traced_arrived::g::size && sizeof(Push) <= gpu::kPushBytes);
+
+// Of one dispatch, about: 15 to 30 ms of an L4.
+constexpr A kPaths = 4 << 20;
+
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
+  const NodeShape& n = nodes.front();
+  Fragment f;
+  f.cpu = true, f.slots = frame::slots();
+  PassTemplate find = follows("light.arrived", n);
+  for (const U part : {view3d::SurfacesK, view3d::SurfacesS}) find.uses.push_back({SlotRef::input(Surfaces, 0, part), Read, gpu::kStageCompute});
+  find.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
+  f.passes = {addresses_pass(n), std::move(find)};
+  return f;
+}
+std::vector<std::vector<A>> outputs(const SizeContext& c) { return {{view3d::kArrivedBytes * view3d::arrived_places(c.width, c.height, c.nodes[0]->params[kCell].u)}}; }
+
+void record(RecordContext& c) {
+  const Node& n = *c.nodes[0];
+  const auto pipelines = view3d::images_step::of_frame(c, !view_of(c.frame).view3d.images.empty());
+  if (c.template_index == WriteAddresses) return view3d::id_step::record_addresses(c, pipelines[0]);
+  gpu::PassEncoder* e = c.open();
+  if (!e) return;
+  Push p{reads(c, *e)};
+  p.places = address_of(c, *e, SlotRef::output());
+  p.k = address_of(c, *e, SlotRef::input(Surfaces, 0, view3d::SurfacesK), true), p.s = address_of(c, *e, SlotRef::input(Surfaces, 0, view3d::SurfacesS), true);
+  p.cell = n.params[kCell].u, p.ways = n.params[kWays].u;
+  const U side = 8 * p.cell, wide = (c.width + side - 1) / side, high = (c.height + side - 1) / side;
+  const U rows = U(std::max<A>(kPaths / (A(wide) * 64 * 2 * p.ways), 1));
+  for (; p.first < high; p.first += rows) e->dispatch(pipelines[n.params[kThrough].hash != ir::Hash{} ? 2 : 1], &p, sizeof p, wide, std::min(rows, high - p.first));
+  e->end();
+}
+
+}  // namespace
+
+NodeRef add_arrived(GraphBuilder& b, const scene::FrameDescription& d, const Things& things, const std::vector<Input>& formulas, const Input& surfaces, U step, const Arrived& how) {
+  if (scene::scene3_steps(d) != 1) throw std::invalid_argument("light that comes to places: of an instant, and not of an open shutter");
+  if (!things.seen || view3d::arrived_cell(8, 8, view3d::kArrivedBytes * view3d::arrived_places(8, 8, how.cell)) != how.cell || !how.ways) throw std::invalid_argument("light that comes to places: cells of 1, 2, 4 or 8 pixels, some ways, and a frame whose 3D shows a surface");
+  const auto scene = [&](const std::shared_ptr<const rays::Casters>& c) { return c ? std::vector{Input::of(rays::add_scene(b, *c))} : std::vector<Input>{}; };
+  return b.add(kLightArrived, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(step), Value::of(taken_by(*d.scene3).hash), Value::u32(how.cell), Value::u32(how.ways)},
+               {formulas, scene(things.seen), scene(things.casters.opaque), scene(things.casters.translucent), rays::met::add_looks(b, *d.scene3), {surfaces}});
+}
+
+void register_arrived(Registry& r) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_arrived: " + error); };
+  const NodeKind* view = r.kind("engine.view3d");
+  if (!view || !r.kind(rays::kSceneRays) || !r.kind(view3d::kSurfaces)) throw std::logic_error("register_arrived: after the view's kinds, its surfaces' and the rays'");
+  if (!r.form(view3d::kArrivedForm)) {
+    Form form{view3d::kArrivedForm, {Component{"places", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, view3d::kArrivedBytes}}, ""};
+    form.for_later = true;
+    require(r.add_form(std::move(form), &error));
+  }
+  Raster raster;
+  raster.grid = Grid::frame();
+  NodeKind kind;
+  kind.id = kLightArrived, kind.stage = Stage::Data, kind.reuse = Reuse::Shared;
+  kind.output = fixed({Domain::Data, Structure::PerPixel, Coverage::None, raster});
+  kind.params = params(*view), kind.inputs = ports(*view);
+  for (const char* name : {"cell", "ways"}) {
+    ParamDecl p;
+    p.name = name, p.type = ParamType::U32;
+    kind.params.push_back(p);
+  }
+  PortDecl surfaces;
+  surfaces.name = "surfaces", surfaces.structure = Structure::PerPixel, surfaces.list = true;
+  kind.inputs.push_back(std::move(surfaces));
+  require(r.add_kind(std::move(kind), &error));
+
+  Implementation i;
+  i.kind = kLightArrived, i.id = "traced.arrived";
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
+  i.forms = {view3d::kArrivedForm, "", frame::forms()}, i.forms.inputs.push_back({view3d::kSurfacesForm, view3d::kDrawnForm});
+  auto& x = i.exec;
+  const auto addresses = view3d::id_step::addresses_pipeline();
+  x.modules = {addresses.module, shaders::traced_arrived(), shaders::traced_arrived_glass()};
+  x.pipelines = {addresses, gpu::ComputePipelineDesc{x.modules[1], "csArrived", "traced.arrived"}, gpu::ComputePipelineDesc{x.modules[2], "csArrived", "traced.arrived.glass"}};
+  const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{shaders::traced_arrived(), shaders::traced_arrived_images()}, {shaders::traced_arrived_glass(), shaders::traced_arrived_glass_images()}};
+  view3d::images_step::with_images(x, pairs);
+  x.plan = plan, x.outputs = outputs, x.sizes = [](const SizeContext& c) { return frame::sizes(c); }, x.cpu = [](const CpuContext& c) { frame::put(c); }, x.record = record;
+  require(r.add_implementation(std::move(i), &error));
+  require(r.prefer(kLightArrived, gpu::DeviceClass::VulkanCore, {"traced.arrived"}, &error));
+}
+
+}  // namespace palladion::render::traced

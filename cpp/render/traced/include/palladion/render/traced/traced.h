@@ -1,7 +1,7 @@
 // All the light of a frame's 3D, by paths followed to their end (shaders/view3d/traced.slang): slow and right, the engine's
 // highest level. What lies over the 3D, the look and the outputs are any frame's, over a view in the form that they read.
 //
-// Three kinds.
+// Three kinds, and engine.light_arrived below.
 //   engine.light_sum   what the samples so far have found, for each quarter of a pixel: light and how much of the quarter shows
 //                      some, what is shown as written, and by how much each place may be off. Its input of its own kind is the sum
 //                      before it, whose places that are furthest off get its samples: about as many in all for every node, so that one takes
@@ -87,6 +87,19 @@ struct Things {
 /// them; `textures`: those that the surfaces' shaders make (graph::made_textures), one shader's after another's. `size`: the picture's. `view_transform`: the preset's, which may show the frame by another look than its own (ir::shown_by): grain is judged as that
 /// shows it. A finish's exposure is not in it: pictures that differ in that alone share their sums. The frame must show some surface.
 graph::NodeRef add_view(graph::GraphBuilder&, const scene::FrameDescription&, const Things&, const std::vector<graph::Input>& formulas, const std::vector<graph::Input>& textures, std::array<std::uint32_t, 2> size, std::string_view view_transform, std::uint32_t sums);
+/// The light that comes to a view's places other than from their lamps, by whole paths: a product in view3d/arrived.h's form, whose light is that of
+/// this module's pictures, with grain and right in the mean. Of an instant: a frame of one step. Things met that wear a shader have their look's plain
+/// colour so far, and a place its look's plain gloss.
+inline constexpr char kLightArrived[] = "engine.light_arrived";
+struct Arrived {
+  std::uint32_t cell = 4;   // one place in cells of so many pixels on a side: 1, 2, 4 or 8
+  std::uint32_t ways = 32;  // of each by the cosine, and as many by its lobe where it has one that is kept
+};
+/// `formulas`: as add_view's; `surfaces`: view3d::kSurfaces' product of the same view and `step`.
+graph::NodeRef add_arrived(graph::GraphBuilder&, const scene::FrameDescription&, const Things&, const std::vector<graph::Input>& formulas, const graph::Input& surfaces, std::uint32_t step, const Arrived& = {});
+/// Its kind and implementation; after the view's, its surfaces' and the rays' kinds.
+void register_arrived(graph::Registry&);
+
 /// How many rounds a node has whose surfaces wear shaders.
 std::uint32_t rounds(std::uint32_t width, std::uint32_t height);
 
