@@ -512,6 +512,10 @@ def test_a_scene_says_how_strong_the_light_from_all_round_is():
     whole = fills()
     assert len(whole) == 2 and fills(fill_light=.5) == [.5 * v for v in whole] and fills(fill_light=0) == []
     assert fills(Light(), fill_light=.5) == [.5] and fills(Light()) == []  # beside a lamp of one's own it is asked for
+    # Beside a sky or an environment it is what surfaces send on, which is there without a word where that one casts: 0 has to be written.
+    for kind in ("sky", "environment"):
+        assert [fills(Light(kind=kind), fill_light=k) for k in (None, 0, .5)] == [[], [0], [.5]]
+        assert fills(Light(kind=kind), fill_light=0, light="evening") == [0]
 
 
 def test_with_a_fill_by_default_a_scene_of_suns_and_panels_gets_one(monkeypatch):

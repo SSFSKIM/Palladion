@@ -125,7 +125,8 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     them, but nothing from all round where that is stated. With none named, and no lamp of any kind stated, shown or not, those
     of `film`, else `default_light.DEFAULT`'s, or where the scene is `clean`, the "clean" ones, and with a figure in it
     `default_light.WITH_A_FIGURE`'s; beside a stated one an automatic fill at the most (DEFAULT_FILL, or where every one is a
-    `P.Lamp`, or where `fill` asks for it). `fill` is how many times as strong what comes from all round is, None as it is.
+    `P.Lamp`, or where `fill` asks for it). `fill` is how many times as strong what comes from all round is, None as it is;
+    beside a stated sky, environment or fill, which stay as they are, how much of their light and the lamps' surfaces send on.
     `reflections`: what polished things mirror where nothing stands (`reflections.SAID`, or a light of its own), True for what the
     scene has by itself, before its `background`; with `any_lamps` False these alone. `frames()`: where the intervals of the
     timeline lie and how long it is, in seconds."""
@@ -142,19 +143,24 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     stated = {n.light_kind for n, _ in order if isinstance(n, N.Light)}
     if not any_lamps:
         return mirrored()
+    lit = first_lit(order)
+    sent = []  # what surfaces send on, by as much as is said for it
+    if stated - LAMPS and fill is not None and lit is not None:
+        sent = [N.Light(kind="fill", key=KEY + "fill")]
+        sent[0].illuminance, sent[0].site = fill, lit.site
     if named is not None or not stated:
         figure = any(n.KIND == fb.NodeKind.Rig for n, _ in order)
         what = default_light.SETS[named or film or ("clean" if clean else default_light.WITH_A_FIGURE if figure else default_light.DEFAULT)]
         out = default_light.lamps(order, what, frames, around=not stated - LAMPS)
-        out += mirrored(what)
-        if fill is None:
+        out += [*sent, *mirrored(what)]
+        if fill is None or sent:
             return out
         for n in out:
             if n.light_kind == fb.LightKind.Fill:
                 n.illuminance = n.illuminance * fill
         return out if fill != 0 else [n for n in out if n.light_kind != fb.LightKind.Fill]
-    if not (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0) or stated - LAMPS or (lit := first_lit(order)) is None:
-        return mirrored()
+    if not (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0) or stated - LAMPS or lit is None:
+        return [*sent, *mirrored()]
     automatic = N.Light(kind="fill", key=KEY + "fill")
     if fill is not None:
         automatic.illuminance = fill

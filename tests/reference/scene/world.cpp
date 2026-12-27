@@ -1451,7 +1451,15 @@ class Shining {
     double reach;    // as far as it is to its near side
   };
   Shining(const Lamp& l, const Vec& at) : lamp_(l), axis_({0, 0, 1}) {
-    if (l.kind == Lamp::Kind::Sun) {
+    if (l.kind == Lamp::Kind::Sun && l.wide > 0) {
+      // An even rectangle that faces the place from 1 away, upright: its sides are level and its other two go up.
+      const Vec side = unit(cross(std::abs(l.to.z) < 0.999 ? Vec{0, 0, 1} : Vec{0, 1, 0}, l.to));
+      const double a = std::tan(l.wide / 2), b = std::tan(l.high / 2), p = std::hypot(1, a), q = std::hypot(1, b);
+      Lamp seen;
+      seen.middle = l.to, seen.right = side * (2 * a), seen.up = cross(l.to, side) * (2 * b);
+      window_.emplace(Vec{}, seen), point_ = false, some_ = true;
+      radiance_ = l.lux / (2 * (a / p * std::atan(b / p) + b / q * std::atan(a / q)));  // `lux` on what faces it
+    } else if (l.kind == Lamp::Kind::Sun) {
       axis_ = Frame(l.to), half_ = l.across / 2, whole_ = 2 * std::pow(std::sin(half_ / 2), 2);  // 1 - cos(half)
       point_ = !(half_ > 1e-7), some_ = true;
       // Even over the disc, and `lux` on what faces it.
@@ -1481,7 +1489,7 @@ class Shining {
     if (window_) {
       const Vec q = window_->point(p);
       const double distance = length(q), density = window_->density(q);
-      return {window_->out(q) / distance, radiance_ / density, density, distance};
+      return {window_->out(q) / distance, radiance_ / density, density, lamp_.kind == Lamp::Kind::Sun ? 1e300 : distance};
     }
     const double c = p.a * whole_, side = point_ ? 0 : std::sqrt(c * (2 - c)), turn = 2 * kPi * p.b;
     return {axis_.out({side * std::cos(turn), side * std::sin(turn), 1 - (point_ ? 0 : c)}), light_, density_, lamp_.kind == Lamp::Kind::Sun ? 1e300 : near(side)};
@@ -1494,7 +1502,7 @@ class Shining {
       const double t = window_->z0 / down;
       const Vec q{t * dot(way, window_->x), t * dot(way, window_->y), window_->z0};
       if (!(q.x >= window_->x0 && q.x <= window_->x1 && q.y >= window_->y0 && q.y <= window_->y1)) return {};
-      return Way{way, radiance_, window_->density(q), t};
+      return Way{way, radiance_, window_->density(q), lamp_.kind == Lamp::Kind::Sun ? 1e300 : t};
     }
     const Vec w = axis_.in(way);
     if (lamp_.kind == Lamp::Kind::Sun) {

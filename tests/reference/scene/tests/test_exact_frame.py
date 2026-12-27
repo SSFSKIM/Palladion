@@ -286,6 +286,30 @@ def test_a_lid_under_a_sky(tmp_path):
     assert picture.max() < encoded(0.01) and record["fill_rule"] == "measured-2" and "sky_sent_on" not in record
 
 
+def test_a_window_far_away(tmp_path):
+    # Its lux on the sheet that faces it, as a sun's; and under a plate's edge, which the camera stands below, what of its width
+    # is past that edge, or of its height where the edge runs the other way.
+    wide, high = .3, .9
+    def window():
+        s = Light(kind="directional", key="window", angular_size=(wide, high), casts_shadows=True)
+        s.color, s.illuminance = (1.0, 1.0, 1.0), 2.0
+        return s
+
+    _, picture, _ = draw(tmp_path, sheet(), window(), camera())
+    assert np.allclose(picture, encoded(1 / math.pi), atol=2e-3)
+    c = camera()
+    c.translation, c.vertical_fov = (0, 0, .25), 2 * math.atan(1)  # a pixel in 8 is .0625 of the sheet
+    for corners, across in (([(0, -9, .5), (9, -9, .5), (9, 9, .5), (0, 9, .5)], wide), ([(-9, -9, .5), (9, -9, .5), (9, 0, .5), (-9, 0, .5)], high)):
+        plate = sheet("plate", positions=corners)
+        _, picture, _ = draw(tmp_path, sheet(), plate, window(), c, size=(8, 8), options=("--tolerance", ".1"))
+        row = picture[4, :, 0] if across == wide else picture[::-1, 4, 0]
+        ends = np.tan(np.array([wide, high]) / 2)[:: 1 if across == wide else -1]
+        x, y = np.meshgrid(*[(np.arange(400) + .5) / 200 * e - e for e in ends])  # places on it as if it stood a metre off
+        much = 1 / (1 + x * x + y * y) ** 2
+        want = np.array([much[x < (1 - (k + .5) / 4) * .25 / .5].sum() / much.sum() for k in range(8)]) / math.pi
+        assert np.allclose(row, np.where(want > .0031308, encoded(np.maximum(want, 1e-9)), 12.92 * want), atol=.02), (across, row)
+
+
 def test_the_daylight_of_an_automatic_fill(tmp_path):
     # In the open an even surface has it whole beside its sun: an eighth of what that gives, from all round, in a sky's colour.
     far = 2.0 / np.pi / 8 * np.array([.70, 1.036, 1.53])

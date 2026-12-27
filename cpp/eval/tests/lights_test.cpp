@@ -302,8 +302,9 @@ TEST(Lights, AGlowLightsOthersWhereSomeLightThrowsShadows) {
 // With suns alone an eighth of what they give comes from far off as well, in a clear sky's colour. Beside a fill that the author
 // states it does not: that is then all there is from far off.
 TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
-  std::array<double, 3> got[2]{};
-  for (const bool stated : {false, true}) {
+  std::array<double, 3> got[3]{};
+  for (const int more : {0, 1, 2}) {  // a stated fill; surroundings that are mirrored alone, which are none of the light
+    const bool stated = more == 1;
     Package s;
     s.camera();  // it sees one floor in the open, which gets nothing from itself
     s.base(1, P::Translation, constant({0, 0, 5}));
@@ -311,6 +312,10 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
     s.t().root = s.frames(1);
     s.base(s.light(), P::Illuminance, constant({8}));
     automatic(s);
+    if (more == 2) {
+      const auto room = s.light(0, K::Environment);
+      light_of(s, room).casts_shadows = true, s.base(room, P::LightDiffuse, constant({0}));
+    }
     if (stated) {
       const auto mine = s.light(0, K::Fill);
       s.base(mine, P::LightColor, constant({0.5, 0.25, 0.125}));
@@ -322,12 +327,13 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
     const S::Tier1Section& t = *root(bytes).tier1();
     ASSERT_EQ(t.fill() != nullptr, stated);
     if (stated) is_light(of(*t.fill()->values()->Get(0)), {1, .5, .25});
-    if (t.sent()) got[stated] = sent_at(*t.sent(), {0, 0, -5}, {0, 0, 1});
+    if (t.sent()) got[more] = sent_at(*t.sent(), {0, 0, -5}, {0, 0, 1});
   }
   const auto sky = ir::to_light(kDaylightColor);
   for (std::size_t k = 0; k < 3; ++k) {
     EXPECT_NEAR(got[0][k], kDaylight * 8 / std::numbers::pi * sky[k], 1e-3);
     EXPECT_NEAR(got[1][k], 0, 1e-6);
+    EXPECT_NEAR(got[2][k], got[0][k], 1e-6);
   }
 }
 

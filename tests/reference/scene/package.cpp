@@ -1068,8 +1068,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows(), .diffuse = matte, .specular = glint};
         switch (light.kind()) {
           case schema::LightKind::Directional:
-            if (light.width() != 0) refuse("lamp that is a window far away");
-            lamp.to = unit(place.z), lamp.lux = strength, lamp.across = light.angular_size();
+            lamp.to = unit(place.z), lamp.lux = strength, lamp.across = light.angular_size(), lamp.wide = light.width(), lamp.high = light.height();
             if (lamp.lux > 0) shines(lamp);
             break;
           case schema::LightKind::Rectangle:
@@ -1796,6 +1795,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   bool skies = false, casts = false, stated = false;
   for (const schema::Node* n : nodes)
     if (const schema::Light* l = n->kind_as_Light()) {
+      const auto nothing_matte = [](const schema::Property* p) {
+        const schema::Constant* c = p->value_as_Constant();
+        return p->id() == PropertyId::LightDiffuse && c && c->values() && c->values()->size() && c->values()->Get(0) <= 0;
+      };
+      if (n->properties() && std::any_of(n->properties()->begin(), n->properties()->end(), nothing_matte)) continue;  // mirrored alone
       const bool sky = l->kind() == schema::LightKind::Sky || l->kind() == schema::LightKind::Environment, fill = l->kind() == schema::LightKind::Fill;
       skies = skies || sky, casts = casts || (sky && l->casts_shadows()), stated = stated || (fill && !l->automatic());
       if (fill && l->automatic()) automatic = l;

@@ -246,7 +246,7 @@ std::vector<Light> blurred(std::span<const Light> had, std::uint32_t width, std:
     std::ranges::fill(line, std::array<double, 3>{});
     // By a pole a texel holds the mean over its height: how much sky a row covers grows from nothing there, and what the blur has at a
     // row's middle would count a spot overhead for a seventh too much, in each size again.
-    const std::uint32_t parts = y < 3 || y + 3 >= h ? 4 : 1;
+    const std::uint32_t near = std::min(y, h - 1 - y), parts = near < 3 ? 4 : near < 16 ? 2 : 1;
     for (std::uint32_t of = 0; of < parts * height; ++of) {
       const std::uint32_t j = of % height;
       const double at = down(y * parts + of / height, h * parts), z = std::cos(at), flat = std::sin(at);
