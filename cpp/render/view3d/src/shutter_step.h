@@ -157,12 +157,12 @@ inline bool one_light(const void* frame) { return lights_of(frame) == Lights::Li
 inline bool has_layer(const void* frame) {
   const auto& f = regions::FrameContext::from(frame);
   const auto& s = *f.description->scene3;
-  return cards_in_views(s, f.producers.view->pictures.get()) || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
+  return cards_in_views(s, f.producers.view->pictures.at(0)) || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
 }
 // The frame's cards that no view has. Null too where none of them shows anything: then no product is an input.
 inline const CardPictures* pictures_of(const void* frame) {
   const auto& of = regions::FrameContext::from(frame).producers;
-  const CardPictures* all = of.shutter && of.shutter->shared_bits ? of.shutter->shared_bits.get() : of.view->pictures.get();
+  const CardPictures* all = of.shutter && of.shutter->shared_bits ? of.shutter->shared_bits.get() : of.view->pictures.at(0);
   return all && all->products() ? all : nullptr;
 }
 inline constexpr Address kCardsRef = (1 + 2 * (kViews + 1)) * kOverlayRef;  // shutter.slang's, after kRefsEnd
