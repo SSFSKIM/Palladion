@@ -115,8 +115,9 @@ class Pose:
         like = float(np.corrcoef(a, b)[0, 1]) if both.sum() > 50 and b.std() > 1e-3 and a.std() > 1e-3 else 0.0
         return (same, like, where) if full else same + .5 * max(like, 0)
 
-    def best(self):
-        seen = {(y, p): self(y, p) for y in range(0, 360, 15) for p in (-10, 5, 20, 35)}
+    def best(self, middle=0, wide=180):
+        """`middle`, `wide`: only from this side of the file's front, and so far from it: a bear's outline from behind is much like its front's."""
+        seen = {(y, p): self(y, p) for y in range(0, 360, 15) if abs((y - middle + 180) % 360 - 180) <= wide for p in (-10, 5, 20, 35)}
         found = None
         for start in sorted(seen, key=seen.get, reverse=True)[:5]:
             now, much, step = np.array([*start, 0.0]), seen[start], 8.0
@@ -249,7 +250,7 @@ class Whole(glb.Glb):
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("file", type=Path), a.add_argument("picture", type=Path), a.add_argument("cut", type=Path), a.add_argument("out", type=Path)
-    a.add_argument("--up", type=float, default=0), a.add_argument("--fix")
+    a.add_argument("--up", type=float, default=0), a.add_argument("--fix"), a.add_argument("--around", default="0:180", help="the side of the file where its front is known to be, and how far from it to look, in degrees")
     a = a.parse_args()
     t0 = time.time()
     g = Whole(a.file)
@@ -273,7 +274,7 @@ def main():
         used = r.sum(2) > 0
         said |= dict(rough=[round(float(v) / 255, 2) for v in np.percentile(r[..., 1][used], (10, 50, 90))], metal=round(float(r[..., 2][used].mean()) / 255, 2))
     pose = Pose(P, F, luma, Image.open(a.picture).convert("RGB"), Image.open(a.cut).convert("L"))
-    way = np.array([float(v) for v in a.fix.split(",")]) if a.fix else pose.best()[1]
+    way = np.array([float(v) for v in a.fix.split(",")]) if a.fix else pose.best(*map(float, a.around.split(":")))[1]
     same, like, _ = pose(*way, full=True)
     _, _, (mid, far, at) = placed(P, turn(*way), pose.box, *pose.size)
     said |= dict(yaw=round(float(way[0]) % 360, 1), pitch=round(float(way[1]), 1), roll=round(float(way[2]), 1), outline=round(float(same), 3), colours_alike=round(like, 3))

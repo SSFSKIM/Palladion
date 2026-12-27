@@ -33,12 +33,15 @@ s.render.engine = "CYCLES"
 s.cycles.samples, s.cycles.use_denoising, s.cycles.use_adaptive_sampling = int(E("SAMPLES", "160")), True, True
 s.cycles.adaptive_threshold = .02
 s.render.resolution_x, s.render.resolution_y = wide, high
-prefs = bpy.context.preferences.addons["cycles"].preferences
-prefs.compute_device_type = "OPTIX"
-prefs.get_devices()
-for d in prefs.devices:
-    d.use = d.type == "OPTIX"
-s.cycles.device = "GPU"
+if E("THREADS"):  # on processors
+    s.cycles.device, s.render.threads_mode, s.render.threads = "CPU", "FIXED", int(E("THREADS"))
+else:
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    prefs.compute_device_type = "OPTIX"
+    prefs.get_devices()
+    for d in prefs.devices:
+        d.use = d.type == "OPTIX"
+    s.cycles.device = "GPU"
 s.cycles.denoiser = "OPENIMAGEDENOISE"
 s.render.image_settings.file_format, s.render.image_settings.color_depth = "OPEN_EXR", "32"
 s.view_settings.view_transform = "Raw"
@@ -200,16 +203,22 @@ s.camera, cam.data.angle, cam.data.clip_start = cam, 2 * math.atan(math.tan(FOV 
 
 
 def film(x):
-    """Our `film` look (AgX with more contrast), scene light to sRGB: shaders/common/palladion/look_light.slang up to white."""
+    """The engine's look `film`, version 2, on a screen as bright as white: shaders/common/palladion/looks.slang, filmLook, in numpy. Scene light over sRGB's primaries to sRGB."""
+    ease = lambda v: (u := np.clip(v, 0, 1)) * u * (3 - 2 * u)  # noqa: E731
     a = np.array([[.6274039, .32928303, .043313066], [.06909729, .9195404, .011362316], [.016391439, .08801331, .89559525]])
     i = np.array([[.85662715, .09512124, .048251606], [.13731897, .761242, .10143904], [.11189821, .07679942, .81130237]])
-    x = np.maximum(np.maximum(x @ a.T, 0) @ i.T, 1e-10)
-    t = np.clip((np.log2(x) + 12.969008) / (3.530991 + 12.969008), 0, 1)
-    y = .002857 + t * (-.1718 + t * (4.361 + t * (-28.72 + t * (92.06 + t * (-126.7 + t * (78.01 + t * -17.86))))))
-    v = np.clip(y, 0, 1) ** 1.2
-    v = v @ np.array([[1.141732, -.128736, -.012996], [-.038268, 1.051264, -.012996], [-.038268, -.128736, 1.167004]]).T
-    o = np.maximum(v @ np.array([[1.1271006, -.11060664, -.016493939], [-.14132976, 1.1578237, -.016493939], [-.14132976, -.11060664, 1.2519364]]).T, 0) ** 2.2
-    o = np.clip(o @ np.array([[1.660491, -.58764114, -.07284986], [-.12455047, 1.1328999, -.0083494226], [-.018150763, -.1005789, 1.1187297]]).T, 0, 1)
+    c = np.maximum(x, 0)
+    m = np.maximum(c.max(-1, keepdims=True), 1e-10)
+    t = np.clip((np.log2(np.maximum(np.concatenate([np.maximum(x @ a.T, 0) @ i.T, m], -1), 1e-10)) + 12.969008) / 16.499999, 0, 1)
+    v = np.maximum(.002857 + t * (-.1718 + t * (4.361 + t * (-28.72 + t * (92.06 + t * (-126.7 + t * (78.01 + t * -17.86)))))), 0) ** 1.2
+    o = np.maximum(v[..., :3] @ np.array([[1.2917107, -.25925184, -.032458848], [-.20503712, 1.237496, -.032458848], [-.20503712, -.25925184, 1.464289]]).T, 0) ** 2.2
+    was = np.clip(o @ np.array([[1.660491, -.58764114, -.07284986], [-.12455047, 1.1328999, -.0083494226], [-.018150763, -.1005789, 1.1187297]]).T, 0, 1)
+    top, far = np.maximum(v[..., 3:] ** 2.2, was.max(-1, keepdims=True)), np.maximum(m - 1, 0)
+    share, q, pale = (.75 - .25 * ease(far)) * ease((top - .12) / .43), c / m, 1 / (1 + .06 * far)
+    r, g, b = (np.sqrt(q[..., k : k + 1]) for k in range(3))
+    hue = np.where((g > r) & (r - b > 0), 2 - (r - b) / np.maximum(g - b, 1e-9), (g - b) / np.maximum(r - b, 1e-9))
+    skin = ease((hue - .06) / .3) * ease((1.3 - hue) / .8) * ease(b * 5)
+    o = np.clip(was + share * (1 - skin) * (top * (1 + (q - 1) * pale) - was), 0, 1)
     return np.where(o <= .0031308, o * 12.92, 1.055 * o ** (1 / 2.4) - .055)
 
 
