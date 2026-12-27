@@ -192,18 +192,19 @@ struct Runner {
     std::array<U, 13> s;
     const U pts = f.head[3], tiles = scene.tx() * scene.ty(), pixels = scene.width * scene.height;
     for (size_t i = 0; i < 6; ++i) up[i] = b.stream(in[i]), s[i] = b.scratch(in[i]);
-    const std::array<uint64_t, 7> sizes{16ull * pts, uint64_t(kSegs) * (ways ? 32 : 16), 4ull * (pts / 256 + 1), 4ull * tiles * f.steps, 8ull * (4 + kRoom), 2ull * 2048 * kRoom, 8ull * pixels};
+    const std::array<uint64_t, 7> sizes{16ull * pts, uint64_t(kSegs) * (ways ? 32 : 16), 4ull * (pts / 256 + 4), 4ull * tiles * f.steps, 8ull * (4 + kRoom), 2ull * 2048 * kRoom, 8ull * pixels};
     for (size_t i = 0; i < 7; ++i) s[6 + i] = b.scratch(sizes[i]);
-    const U out = b.readback(sizes[6]), told = b.readback(sizes[4]), last = b.readback(16);
+    const U out = b.readback(sizes[6]), told = b.readback(sizes[4]), last = b.readback(16), full = b.readback(4);
     std::vector<std::function<bool(gpu::List&, U)>> record;
     for (size_t i = 0; i < 6; ++i) b.copy(up[i], s[i]), record.push_back([n = in[i]](gpu::List& l, U p) { return l.copy(p, 0, 0, n); });
+    for (size_t i = 0; i < 7; ++i) b.fill(s[6 + i]), record.push_back([n = sizes[i]](gpu::List& l, U p) { return l.fill(p, 0, n, 0); });
     std::vector<U> marks;
     const auto mark = [&] { marks.push_back(b.timestamp()), record.push_back([](gpu::List& l, U p) { return l.timestamp(p); }); };
     // Every pass has every buffer: what is written by one is there for the next.
     const auto pass = [&](const std::string& kernel, U gx, U gy, int list = -1) {
       const U p = b.compute({});
       for (size_t i = 0; i < 13; ++i) {
-        const bool reads = i < 6;
+        const bool reads = i < 6 || (list >= 0 && i == 10);
         const U stages = kStageCompute | (list >= 0 && i == 10 ? kStageIndirect : 0u);
         b.g.uses.push_back({s[i], reads || (list >= 0 && i == 6) ? Access::Read : Access::ReadWrite, stages}), ++b.g.passes[p].useCount;
       }
@@ -242,6 +243,7 @@ struct Runner {
     b.copy(s[12], out), record.push_back([n = sizes[6]](gpu::List& l, U p) { return l.copy(p, 0, 0, n); });
     b.copy(s[10], told), record.push_back([n = sizes[4]](gpu::List& l, U p) { return l.copy(p, 0, 0, n); });
     b.copy(s[6], last), record.push_back([n = 16ull * (pts - 1)](gpu::List& l, U p) { return l.copy(p, n, 0, 16); });
+    b.copy(s[8], full), record.push_back([n = 4ull * ((pts + 255) / 256 + 1)](gpu::List& l, U p) { return l.copy(p, n, 0, 4); });
     const auto graph = b.build();
     auto frame = tk::admit(device, graph);
     if (!frame) throw std::runtime_error("not admitted");
@@ -261,13 +263,13 @@ struct Runner {
         return v;
       };
       const auto p = words(out), t = words(told), end = words(last);
-      got.still = t[0], got.moving = t[4 + kRoom], got.refused = t[3] + t[4 + kRoom + 3];
+      got.still = t[0], got.moving = t[4 + kRoom], got.refused = words(full)[0];
       if (end[3] + end[0] > kSegs) got.refused = ~0u;
       got.picture.resize(size_t(pixels) * 3);
       for (size_t i = 0; i < pixels; ++i) got.picture[3 * i] = float(p[2 * i] & 0xffff) / 65535, got.picture[3 * i + 1] = float(p[2 * i] >> 16) / 65535, got.picture[3 * i + 2] = float(p[2 * i + 1]) / 65535;
     });
     auto* l = rec->list(0);
-    if (!l) throw std::runtime_error("no list");
+    if (!l) throw std::runtime_error("no list: " + std::string(rec->refusal()));
     for (U p = 0; p < record.size(); ++p)
       if (!record[p](*l, p)) throw std::runtime_error("pass " + std::to_string(p) + ": " + std::string(rec->refusal()));
     if (!l->end()) throw std::runtime_error(std::string(rec->refusal()));

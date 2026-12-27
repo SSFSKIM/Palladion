@@ -18,9 +18,9 @@ struct Push {
   uint* level;     // by tile: the level that draws it
   uint* pt;        // by path tile: pieces, cursor, winding, first
   int* segs;
-  uint* sums;      // of blocks of path tiles
+  uint* sums;      // of blocks of path tiles; after them, how many tiles hold too much
   uint* tiles;     // by step and tile: what it is
-  uint* lists;     // two of {groups x, y, z, refused, tiles...}
+  uint* lists;     // two of {groups x, y, z, none, tiles...}
   uint2* pixels;
   uint* picture;
 };
@@ -110,6 +110,7 @@ void clearTiles(uint3 id : SV_DispatchThreadID) {
     uint* list = g.lists+l*(4u+gRoom);
     list[0] = 0u;
     list[1] = list[2] = 1u;
+    g.sums[(gTiles+255u)/256u+1u] = 0u;
   }
 }
 void bin(uint i, bool place) {
@@ -424,7 +425,7 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   GroupMemoryBarrierWithGroupSync();
   if (sBad != 0u) {
-    if (lid == 0u) InterlockedAdd(g.lists[(MOVING != 0 ? 4u+gRoom : 0u)+3u],1u);
+    if (lid == 0u) InterlockedAdd(g.sums[(gTiles+255u)/256u+1u],1u);
     out[lid] = uint2(0u);
     return;
   }
