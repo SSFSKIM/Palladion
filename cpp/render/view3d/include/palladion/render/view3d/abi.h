@@ -231,9 +231,10 @@ struct EdgeFrame {
   float apart;
   std::uint32_t look, pixels, together, tables, shades;
   float depth[2], pixel, perspective, exposure, peak;
+  std::uint32_t width, pad;
   float disc[2];
 };
-static_assert(sizeof(EdgeFrame) == 64);
+static_assert(sizeof(EdgeFrame) == 72);
 struct EdgeRing {
   std::uint64_t sides;
   std::uint32_t across, cells;
@@ -245,7 +246,7 @@ struct EdgeTogether {
 };
 static_assert(sizeof(EdgeTogether) == 16);
 struct EdgeCounts {
-  std::uint32_t asked, room, crowded, cut, pad[4];
+  std::uint32_t asked, room, pad[6];
 };
 static_assert(sizeof(EdgeCounts) == 32);
 struct Edges {

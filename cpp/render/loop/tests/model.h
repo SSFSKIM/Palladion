@@ -73,6 +73,7 @@ struct UnitPlan {
   // ReadbackHold); holds of one chunk share the charge. In the third form the chunk is the frame's part of that index,
   // which can be lent larger than its charge: the first hold charges the rest, or is refused where that has no room.
   std::vector<std::pair<std::uint32_t, std::uint64_t>> outputs{};
+  std::uint64_t share = 0;  // of `bytes`, its share of the queue's memory (gpu.h); in a world without the pool
 };
 
 struct PositionPlan {
@@ -93,6 +94,8 @@ struct PositionPlan {
   };
   std::optional<Hosting> hosting{};
   std::vector<RangeNeed> ranges;   // the resident ranges it needs, its set
+  std::uint64_t shape = 0;         // Event::shape
+  std::uint32_t enough = 0;        // Event::enough of its instance (0: not known)
   bool describedLate = false;      // its description ends at any point, not where it is asked for
   bool refuseBeforeRecordOnce = false;  // its first prepare is refused (short of its reservation)
   bool bindRefusedAfterGrowth = false;  // a growth granted in aggregate whose bind is refused (no arena of the kind)
@@ -113,6 +116,9 @@ struct JobPlan {
 };
 
 struct WorldConfig {
+  // A frame that isn't its stream's head begins only where fewer than this many of its class are unfinished nearer to
+  // their heads (0: not checked), whatever the core's own reckoning says.
+  std::uint32_t begunAtMost = 0;
   std::string name;
   Config core;
   std::vector<JobPlan> jobs;
@@ -159,6 +165,9 @@ struct WorldConfig {
   // Device::reclaim() does so when it runs; a reclaim thread's step does so at any moment (Action::ReclaimStep), before,
   // between or after the core's own. No other reclaim frees an idle chunk, the idle time apart.
   bool pooled = false;
+  // With shares of the queue's memory and no pool: a chunk of theirs counts whole against the frame limit, too, however small
+  // the shares that are left in it. That is what a share joining a larger chunk is lent.
+  bool sharesLend = false;
   // With nothing in flight the idle time may have passed, at any step: then it frees the idle chunks (each stands for
   // one larger than the floor a pool keeps). Off, the time never passes: fewer frees, the harder case for the loop.
   bool idlePoint = false;
@@ -264,6 +273,11 @@ struct Witness {
                 packRejections = 0, idleSettled = 0, failClosed = 0, countBeforeDelivery = 0, parkedPrepares = 0,
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
                 waitsPastBound = 0, copiesPastBound = 0, editsBehindTwo = 0,  // Config::mastersAhead
+                sharesTogether = 0,  // frames that held one chunk of the queue's memory at a time, at most
+                sharesApart = 0,     // shares asked for without a loan that got a chunk beside a larger one that stood
+                sharesOwn = 0,       // shares that joined one of their attempt's own frames' that didn't stand
+                sharesLent = 0,      // admissions that waited though their budget had room: a chunk was larger than its shares
+                heldByEnough = 0,  // positions described that waited, those before them enough (Event::enough)
                 transferCopies = 0, uncommittedCopies = 0, refusedCarriers = 0, revokedWhilePreparing = 0,
                 revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, doneOutstanding = 0,
                 donePendingNext = 0, trustedPastDone = 0, heldRefusals = 0, heldRecorded = 0,
@@ -290,7 +304,7 @@ struct Witness {
                 admittedBesideDeviceWait = 0, foreignReturns = 0, reopenedOnWait = 0, deviceNonWinner = 0, deviceRevokedRange = 0, productEvictions = 0, deviceWhileLone = 0,
                 freshAfterRevoke = 0, freshAfterCancel = 0, stoppedPastReader = 0,
                 lateTrust = 0, admitAfterCharge = 0, productWaits = 0, pinnedDuringPressure = 0,
-                keptPlacements = 0, placementRetries = 0, evictionOnly = 0, delayedCallbacks = 0, ownSteps = 0, idlePoints = 0,
+                keptPlacements = 0, placementRetries = 0, evictionOnly = 0, delayedCallbacks = 0, lateRooms = 0, ownSteps = 0, idlePoints = 0,
                 bindWakes = 0, deviceLosts = 0,
                 // A commit's check that ran while the core's stop of its job was queued (the stop came too late).
                 stoppedButCommitted = 0,
@@ -391,6 +405,7 @@ class World {
     bool toppedUp = false;    // holdReadback charged the rest of its lent readback chunk
     bool noLoan = false;
     Core::PositionKey position{};
+    std::uint64_t chunk = 0, share = 0, chunkSize = 0;  // of the queue's memory: which chunk, its share, beside `bytes`, and the chunk's size
     bool master = false;      // a master job's: charged to the master class's child budget too
     bool window = false;      // a growth's dry run was taken and its record has not come
     bool returned = false;    // a recording of it ended inside that window (a range came back)
@@ -564,12 +579,30 @@ class World {
   bool waitingForRetryAnswer = false;  // the first retry after the model saw the revoked range return
   std::uint64_t pendingDevice = 0;  // non-speculative free completing independently of reclaim
   std::uint64_t frameUsed = 0;
+  // The queue's memory (gpu.h, "The queue's memory"), of one kind: the chunk that new shares join, while a frame holds it.
+  // A budget is charged each chunk once, the largest share there.
+  std::uint64_t sharedChunk = 0, sharedBytes = 0, nextChunk = 0;
+  struct ShareAsk {  // an admission that waits
+    std::uint64_t share = 0;
+    bool noLoan = false;
+    AttemptId att = 0;
+  };
+  std::map<Req, ShareAsk> shareAsks;  // of roomWaiters
+  std::uint64_t chunkCharge(std::uint64_t chunk, bool master) const;
+  std::uint64_t sharesUsed(bool master) const;
+  std::uint64_t joins(const ShareAsk&) const;  // the chunk it joins: one of its attempt's own frames', else the one that stands; 0: a new one
+  bool lent(std::uint64_t bytes, const ShareAsk&) const;  // WorldConfig::sharesLend: no room for it in the pool
+  std::uint64_t added(std::uint64_t bytes, const ShareAsk&, bool master) const;  // what an admission of `bytes` charges a budget
+  bool shareFits(std::uint64_t bytes, const ShareAsk&, bool master) const;       // ... and whether its chain has room for it
+  std::string shareCheck(const Core&) const;
+  std::string sharesCovered(const Core&, const std::function<bool(AttemptId)>& inFlight, const std::function<bool(std::size_t)>& answered, bool child) const;
   // The third form: idle chunks, least recently used first; chunks whose free has started; open needs; room waiters'
   // retries; waiters the layer calls now (each its own action).
   std::vector<Part> idle3, freeing;
   std::map<NeedKey, Need> needs;
   std::map<Req, Wait3> waits3;
   std::vector<Req> ready;
+  std::map<Req, AttemptId> besideRoom;  // a Reclaim's: the winner whose room had come by then, and nobody had said so
   bool pressure = false;  // the device refused memory and no reclaim step has run since
   bool devicePressed() const;
   bool nothingInFlight() const;
@@ -642,6 +675,7 @@ class World {
   std::set<AttemptId> holdsDiscarded;
   std::set<JobId> editsLive;  // the edit jobs the core has been told of, until they are done
   bool quiet = false;         // the last of them is over and editQuietNs have not passed
+  std::set<AttemptId> attemptsBegun;  // that have asked for an instance
   std::map<std::uint32_t, std::uint32_t> begunTo;  // per stream: the last position described (what the core's own flags say)
   // Per start whose verdict has not come (stream, position): its attempt. And those with a clean round, which the core's own
   // flags say too, once it has heard.

@@ -266,7 +266,10 @@ TEST_F(Edges, TheirLightIsTheAreasToWhoeverReadsIt) {
     Things t;
     t.domain = S::RadiometricDomain::SceneReferred;
     t.eye();
-    const auto glows = [&](U n, double light) { t.base(n, P::Emission, constant({light, light, light})); };
+    const auto glows = [&](U n, double light) {
+      t.base(n, P::Emission, constant({light, light, light}));
+      t.pkg->composition->nodes[n]->kind.AsSurface()->lights_others = 0;  // or the ground's light would change beside the sheet
+    };
     const auto sheet = [&](const std::array<Point, 4>& p, double z, double opacity = 1) {
       const Three a = at(p[0][0], p[0][1], z);
       return t.sheet(a, between(a, at(p[1][0], p[1][1], z)), between(a, at(p[2][0], p[2][1], z)), {0, 0, 0}, opacity);

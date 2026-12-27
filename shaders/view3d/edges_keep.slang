@@ -18,6 +18,7 @@ float peakOfLook() { return g.frame->peak; }
 float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
 #include "finished.slang"
 #include "area_record.slang"
+#include "palladion/tile_light.slang"
 
 void put(inout uint4 places[2], uint s, uint2 its) {
     [ForceUnroll] for (uint k = 0; k < 4; ++k)
@@ -77,8 +78,10 @@ void csKeep(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     // As resolve_pixel.slang's storeEnd has it.
     const float4 ow = roundHalf4(mean.ow), s4 = float4(roundHalf3(mean.s.rgb), sent ? -roundHalf(mean.s.w) : roundHalf(mean.ow.w));
 
-    // What it shows beside the picture of its mean light: a look for each different light, and one for the mean.
+    // What it shows beside the picture of its mean light: a look for each different light, and one for the mean. And the most that any of them
+    // can show.
     float3 gap = 0.0;
+    float bright = 0.0;
     [loop] for (uint k = 0; k < 6u; ++k) {
         uint4 one = wordsOfPixel(ow, s4);
         float share = k == 5u ? -1.0 : areas.fifth;
@@ -90,7 +93,12 @@ void csKeep(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         }
         if (share != 0.0) gap += share * placePicture(partsOfWords(one), 1.0);
     }
-    [ForceUnroll] for (uint k = 0; k < 5; ++k) record[k] = words[k];
+    [ForceUnroll] for (uint k = 0; k < 5; ++k) {
+        const Parts v = partsOfWords(words[k]);
+        if (k == 4u ? areas.fifth > 0.0 : areas.own[min(k, 3u)] > 0.0) bright = max(bright, brightOf(v.ow.rgb, v.s.rgb));
+        record[k] = words[k];
+    }
+    raiseLight(g.store, uint2(p), g.frame->width, bright);
     record[kAreaPlaces] = places[0], record[kAreaPlaces + 1u] = places[1];
     record[kAreaGap] = uint4(asuint(gap), (told.w & 1023u) | kHasGap), record[kAreaLent] = 0u;
     g.ow.Store(p, ow), g.s.Store(p, s4), g.edge.Store(p, (its.base / 16u + 1u) | kByArea);
