@@ -56,6 +56,8 @@ class ModelSpec:
     # concurrency slot this long after it was sent, and a run waits this long on a job.
     max_processing_s: int | None = None
     poll_interval_s: float | None = None  # how often a running job is polled (the provider's pace)
+    # Whether a call waits until the job's id of the one before it is written down: where a lost job can be told from others only by when it began.
+    one_by_one: bool = False
 
 
 @dataclass(frozen=True)
@@ -227,6 +229,10 @@ class OutcomeUnknown(Exception):
 
 
 class Adapter(Protocol):
+    """An adapter may have three more, which the core asks for by name: ``lacking() -> str | None``, what is missing here before it can call at all
+    (asked before anything is reserved, and before an open row is touched); ``lost(view) -> str``, what a person does about a call that ``recover``
+    can't find; ``named(job) -> ids``, those of a job that a person found at the provider (``ValueError`` where it knows none)."""
+
     provider: str
     account: str  # the ledger's spend account: the configured label, else a key fingerprint
     account_label: str | None  # the configured "<provider>:<label>", the only form a lock entry carries

@@ -316,6 +316,8 @@ def _check_requests(
                 ck.integer(spec.get("duration_s"), f"{w}.spec.duration_s", lo=lo, hi=hi)
 
         _check_spec_fields(ck, f"{w}.spec", spec, model_caps)
+        if model_caps.priced_by and model_caps.priced_by not in spec:
+            raise ck.fail(f"{w}.spec", f"{model} costs by its {model_caps.priced_by}: say which ({', '.join(f'{k} {v} USD' for k, v in model_caps.prices.items())})")
         strict = model_caps.spec_fields is not None  # a model whose adapter's parameters are all known
         for t, params in r.get("renditions", {}).items() if kind != "speech" and strict else ():
             known = model_caps.allowed_renditions.get(t, {})

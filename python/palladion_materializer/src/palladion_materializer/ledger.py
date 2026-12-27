@@ -295,6 +295,7 @@ class Reservation:
     max_in_flight: int | None
     regenerate: bool = False
     max_processing_s: int | None = None
+    one_by_one: bool = False  # no call goes out while another of the account is on its way without its job's id
     takes: int = 1  # how many candidates there are to be to choose from
     extra: Mapping[str, Any] | None = None
     refused: frozenset[str] = frozenset()  # blobs that what is made from them can't use: they answer nothing, and another take is asked for
@@ -687,6 +688,8 @@ class Ledger:
                         busy += 1
                 if busy >= r.max_in_flight:
                     return Busy(busy)
+            if r.one_by_one and (sending := db.execute("SELECT COUNT(*) FROM attempts WHERE account=? AND state IN (?, ?)", (r.account, RESERVED, SUBMITTING)).fetchone()[0]):
+                return Busy(sending)
             if dry_run:
                 return Would(count + 1)
             at = now()
