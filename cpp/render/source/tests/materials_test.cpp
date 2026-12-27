@@ -252,7 +252,7 @@ struct MatterTold : IMatter {
         good = good && all(at.place >= p.low) && all(at.place <= p.high) && at.width > 0.3 * p.wide && at.width < 3.0 * p.wide;
         Matter m;
         if (good) m.color = p.base;
-        else m.light = 20.0;
+        else m.color = float3(0.0, 1.0, 0.0);  // no light: the build asks too, by cells of the body, and finds what glows
         return m;
     }
 };

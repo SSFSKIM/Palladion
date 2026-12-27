@@ -1938,12 +1938,19 @@ struct Asks {
       may_glow = may_glow || fields;
       return fields && std::ranges::none_of(*fields, [](const S::ShaderField* x) { return x->name()->string_view() == kInsideLightField; });
     };
+    // Whether an Inside has a light stated for all of it, a ShaderValue below it.
+    const auto states_light = [&](std::uint32_t inside) {
+      return std::ranges::any_of(*nodes, [&](const S::Node* n) {
+        const auto* v = n->kind_as_ShaderValue();
+        return v && n->parent() == std::int64_t(inside) && v->field() && v->field()->string_view() == "light";
+      });
+    };
     for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
       const S::Node& n = *nodes->Get(i);
       camera = camera || n.kind_type() == S::NodeKind::Camera;
       if (const S::Surface* f = n.kind_as_Surface(); !glows && f && f->lights_others() > 0 && n.domain() != S::RadiometricDomain::DisplayReferred) {
         const S::Inside* in = f->inside() < nodes->size() ? nodes->Get(f->inside())->kind_as_Inside() : nullptr;
-        if ((n.properties() && std::ranges::any_of(*n.properties(), [](const S::Property* p) { return p->id() == P::Emission; })) || sends(f->shader()) || (in && sends(in->shader()))) glows = i;
+        if ((n.properties() && std::ranges::any_of(*n.properties(), [](const S::Property* p) { return p->id() == P::Emission; })) || sends(f->shader()) || (in && (sends(in->shader()) || states_light(f->inside())))) glows = i;
       }
       if (const S::Light* l = n.kind_as_Light()) {
         const bool all_round = l->kind() == S::LightKind::Sky || l->kind() == S::LightKind::Environment, fill = l->kind() == S::LightKind::Fill;
