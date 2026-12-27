@@ -572,8 +572,10 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
                    rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), wears_a_shader(scene), /*sooner_by_present=*/{},
                    package.evaluator().draws_3d() || views_show_3d(package.container())};
   out.opens_lens = package.evaluator().draws_3d() && opens_lens(scene);
+  out.pictures = media::pictureFiles(package.container());
   eval::each_shot(package.container(), [&](const ir::Container& shot) {
     out.opens_lens = out.opens_lens || opens_lens(*shot.package());
+    for (media::PictureFile& f : media::pictureFiles(shot)) out.pictures.push_back(std::move(f));
     if (!out.wears.empty()) return;
     out.wears = wears_a_shader(*shot.package());
     if (!out.wears.empty()) out.wears = "in another scene that a view shows, " + out.wears;

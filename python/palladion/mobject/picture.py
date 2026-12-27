@@ -11,20 +11,24 @@ import hashlib
 import math
 import os
 import struct
+import threading
+import weakref
 from dataclasses import dataclass, replace
+from functools import cached_property
+from pathlib import Path
 
 import numpy as np
 
 from palladion import claims
 from palladion.core import ImagePaint, PaintUse
-from palladion.core.pictures import Unread, trimmed
+from palladion.core.pictures import File, Look, Unread, look, trimmed
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.paint import node as _gradients
 from palladion.paint.images import crop_of
 from palladion.paint.opaque import outline
 
-from .svg import PaintedShape, _file
+from .svg import PaintedShape, _file_of
 from .vmobject import VMobject
 
 _KINDS = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"), (b"RIFF", "webp"))
@@ -32,23 +36,67 @@ _KINDS = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"), (b"R
 
 @dataclass(frozen=True, eq=False)
 class _File:
-    """A picture's file, or a part of the picture (`_box`), its colours turned over where it is `inverted`."""
+    """A picture's file, or a part of the picture (`crop`), its colours turned over where it is `inverted`."""
 
     name: str
     data: bytes
     kind: str
     site: tuple
+    path: Path | None = None
     crop: tuple | None = None
     inverted: bool = False
+    whole: _File | None = None  # what it is a part of, with the same `data`
+
+    @cached_property
+    def digest(self) -> str:
+        return hashlib.sha256(self.data).hexdigest() if self.whole is None else self.whole.digest
+
+    @property
+    def file(self) -> File | None:
+        return None if self.inverted else File(self.digest, self.data, *(self.crop or (0, 0))[:2], self.name, self.path)
+
+    def showing(self, crop: tuple | None, inverted: bool) -> _File:
+        return replace(self, crop=crop, inverted=inverted, whole=self.whole or self)
+
+    def part(self, left: int, top: int, right: int, bottom: int) -> _File:
+        x, y = (self.crop or (0, 0))[:2]
+        return self.showing((x + left, y + top, right - left, bottom - top), self.inverted)
+
+    @staticmethod
+    def read(given) -> list[np.ndarray]:
+        return _read(given)
+
+    @staticmethod
+    def look(given) -> list[Look]:
+        return _looks(given)
+
+
+_OPEN: weakref.WeakValueDictionary = weakref.WeakValueDictionary()  # each file that something shows, by how it is on the disk: read once for all
+
+
+_OPENING = threading.Lock()
+
+
+def _version(path: Path, f) -> tuple:
+    st = os.fstat(f.fileno())
+    return str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
 def _found(given) -> _File:
-    name, data = _file(given)
-    kind = next((k for start, k in _KINDS if data.startswith(start)), None)
-    if kind is None:
-        raise ValueError(f"{name}: a picture is a PNG, a JPEG, a GIF or a WebP file"
-                         + ("; for an SVG file there is `P.SVGMobject`" if data.lstrip()[:1] == b"<" else ""))
-    return _File(name, data, kind, call_site())
+    name, path = _file_of(given)
+    with _OPENING, path.open("rb") as f:
+        while (whole := _OPEN.get(as_it_is := _version(path, f))) is None:
+            f.seek(0)
+            data = f.read()
+            if _version(path, f) != as_it_is:
+                continue  # somebody writes to it
+            kind = next((k for start, k in _KINDS if data.startswith(start)), None)
+            if kind is None:
+                raise ValueError(f"{name}: a picture is a PNG, a JPEG, a GIF or a WebP file"
+                                 + ("; for an SVG file there is `P.SVGMobject`" if data.lstrip()[:1] == b"<" else ""))
+            whole = _OPEN[as_it_is] = _File(name, data, kind, call_site(), path)
+            break
+    return replace(whole, name=name, site=call_site(), whole=whole)
 
 
 def _size(file: _File) -> tuple[int, int] | None:
@@ -87,25 +135,64 @@ def _read(files) -> list[np.ndarray]:
 
     from .typeset import measure_provider
 
-    who: dict[str, list[int]] = {}
-    for k, f in enumerate(files):
-        who.setdefault(hashlib.sha256(f.data).hexdigest(), []).append(k)
-    each, provider = [files[ks[0]] for ks in who.values()], measure_provider()
-
-    def read(places) -> list[np.ndarray]:
-        some = [each[k] for k in places]
-        made = provider.import_svgs([
-            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><image width="1" height="1" preserveAspectRatio="none" '
-            b'href="data:image/' + f.kind.encode() + b";base64," + base64.b64encode(f.data) + b'"/></svg>' for f in some])
-        return [_whole(f, picture) for f, picture in zip(some, made, strict=True)]
-
-    out, places = [None] * len(files), list(who.values())
-    for at, pixels in results.each_by_content("images", [f"{provider.build_id}-{name}" for name in who], read,
-                                              [4 * math.prod(_size(f) or (0, 0)) for f in each], keeps=bool(provider.build_id)):
+    who, provider = _by_content(files), measure_provider()
+    each, places, out = [files[ks[0]] for ks in who.values()], list(who.values()), [None] * len(files)
+    for at, pixels in results.each_by_content("images", [f"{provider.build_id}-{name}" for name in who], lambda some: _decoded(provider, [each[k] for k in some]),
+                                              [_room(f) for f in each], keeps=bool(provider.build_id)):
         for k in places[at]:
             out[k] = _part(pixels, files[k])
         pixels = None  # the whole of a sheet isn't held while others are read
     return out
+
+
+def _looks(files) -> list[Look]:
+    """What is to be seen of each. That alone is kept of them: their pixels are read by who draws them."""
+    from palladion import results
+
+    from .typeset import measure_provider
+
+    provider = measure_provider()
+
+    def seen(places) -> list[np.ndarray]:
+        some, out = [files[k] for k in places], [None] * len(places)
+        who = _by_content(some)
+        for ks, pixels in zip(who.values(), _decoded(provider, [some[ks[0]] for ks in who.values()]), strict=True):
+            for k in ks:
+                opaque, box = look(_part(pixels, some[k]))
+                out[k] = np.array([opaque, *(box or (0,) * 4)], np.int32)
+        return out
+
+    keys: dict[str, list[int]] = {}
+    for name, ks in _by_content(files).items():
+        for k in ks:
+            keys.setdefault(f"{provider.build_id}-{name}-{files[k].crop}", []).append(k)
+    out, places = [None] * len(files), list(keys.values())
+    first = [files[ks[0]] for ks in places]
+    for at, said in results.each_by_content("looks at images", list(keys), lambda some: seen([places[k][0] for k in some]), [_room(f) for f in first],
+                                            keeps=bool(provider.build_id), of=[f.digest for f in first]):
+        opaque, *box = said.tolist()
+        for k in places[at]:
+            out[k] = Look(bool(opaque), tuple(box) if any(box) else None)
+    return out
+
+
+def _by_content(files) -> dict[str, list[int]]:
+    """The places of those of one file, by what it holds."""
+    who: dict[str, list[int]] = {}
+    for k, f in enumerate(files):
+        who.setdefault(f.digest, []).append(k)
+    return who
+
+
+def _room(f: _File) -> int:
+    return 4 * math.prod(_size(f) or (0, 0))
+
+
+def _decoded(provider, files) -> list[np.ndarray]:
+    made = provider.import_svgs([
+        b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><image width="1" height="1" preserveAspectRatio="none" '
+        b'href="data:image/' + f.kind.encode() + b";base64," + base64.b64encode(f.data) + b'"/></svg>' for f in files])
+    return [_whole(f, picture) for f, picture in zip(files, made, strict=True)]
 
 
 def _whole(f: _File, picture) -> np.ndarray:
@@ -215,7 +302,7 @@ class ImageMobject(_Picture):
                 raise ValueError(f"crop={box}: the picture is {wide} by {high} pixels")
             wide, high, crop = w, h, box
         if pixels is None:
-            pixels = Unread((high, wide, 4), replace(file, crop=crop, inverted=bool(invert)), _read)
+            pixels = Unread((high, wide, 4), file.showing(crop, bool(invert)))
         else:
             if crop is not None:
                 pixels = pixels[top:top + high, left:left + wide].copy()
@@ -245,8 +332,12 @@ class ImageMobject(_Picture):
         if (right - left) * (bottom - top) >= wide * high:
             return
         use.node.whole = use.node.__dict__.get("whole", pixels)
-        use.node.pixels = np.ascontiguousarray(pixels[top:bottom, left:right])
-        use.node.pixels.flags.writeable, use.node.trims = False, False
+        if use.node.unread is not None:
+            use.node.pixels = use.node.unread.part(left, top, right, bottom)
+        else:
+            use.node.pixels = np.ascontiguousarray(pixels[top:bottom, left:right])
+            use.node.pixels.flags.writeable = False
+        use.node.trims = False
         self.node.fill_paint = PaintUse(use.node, _gradients._through(use.place, ((right - left) / wide, 0.0, 0.0, (bottom - top) / high, left / wide,
                                                                                   1 - bottom / high)), "user")
 
