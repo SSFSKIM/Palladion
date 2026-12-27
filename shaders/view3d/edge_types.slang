@@ -67,9 +67,7 @@ uint listed(EdgeList* list, uint more, uint per) {
 struct EdgeCounts {
     uint asked;    // the longest list of pixels,
     uint room;     // where there is room for so many;
-    uint crowded;  // of them, those with more triangles than one thread keeps,
-    uint cut;      // and those with more than a group does: they stay as their samples have them
-    uint pad[4];
+    uint pad[6];
 };
 
 // For each tile of the view which of its pixels, row after row, have samples that differ visibly, two words. Then the open

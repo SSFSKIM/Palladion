@@ -244,7 +244,7 @@ struct EdgeTogether {
 };
 static_assert(sizeof(EdgeTogether) == 16);
 struct EdgeCounts {
-  std::uint32_t asked, room, crowded, cut, pad[4];
+  std::uint32_t asked, room, pad[6];
 };
 static_assert(sizeof(EdgeCounts) == 32);
 struct Edges {

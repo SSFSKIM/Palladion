@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -125,17 +123,17 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   }
   all.push_back({"edges keep", gpu::PassKind::Compute, 0, Axis::None,
                  {node(o.records, Read), own(Kept, Read, cs | ind), out("store", ReadWrite), out("ow", ReadWrite), out("s", ReadWrite), out("edge", ReadWrite)}, {}, {}});
-  // Provisional: the L4's times of the spike (docs/doperpowers/ledgers/2026-12-24-3d-picture-study-4-edges.md), rounded up. A
-  // pass over a list is priced as if all of its pool were asked for.
+  // An L4's times at 1080p with 25,000 to 125,000 pixels to clean (docs/doperpowers/ledgers/2026-12-24-3d-picture-study-4-edges.md). A pass
+  // over a list is priced by its pool, which has a quarter more room than was asked for.
   using Price = Cost::Fs;
-  const auto fixed = Price::fs(5'000'000'000);
-  all[Apart].cost = Cost{fixed, {}, {{"pixels", Price::fs(100'000)}}};
-  all[FindOpen].cost = Cost{fixed, {}, {{"pixels", Price::fs(10'000)}}};
-  all[Pick].cost = Cost{fixed, {}, {{kRoom, Price::fs(200'000)}}};
-  all[Each].cost = Cost{fixed, {}, {{kRoom, Price::fs(3'000'000)}}};
-  all[EachCrowded].cost = Cost{fixed, {}, {{kRoom, Price::fs(500'000)}}};
-  all[Lend].cost = Cost{fixed, {}, {{kRoom, Price::fs(1'000'000)}}};
-  all[Keep].cost = Cost{fixed, {}, {{kRoom, Price::fs(500'000)}}};
+  const auto priced = [&](Pass p, std::uint64_t fixed, const char* per, std::uint64_t each) { all[p].cost = Cost{Price::fs(fixed), {}, {{per, Price::fs(each)}}}; };
+  priced(Apart, 5'000'000'000, "pixels", 40'000);
+  priced(FindOpen, 3'000'000'000, "pixels", 1'000);
+  priced(Pick, 5'000'000'000, kRoom, 300'000);
+  priced(Each, 20'000'000'000, kRoom, 2'500'000);
+  priced(EachCrowded, 70'000'000'000, kRoom, 10'000);  // some tens of pixels, and as many turns as the way to their last triangle has
+  priced(Lend, 20'000'000'000, kRoom, 600'000);
+  priced(Keep, 5'000'000'000, kRoom, 1'200'000);
   return all;
 }
 
@@ -202,8 +200,6 @@ void put_counts(const Sizes& s, std::byte* to) {
 void judge(Judgement& j, std::span<const std::byte> bytes, U first) {
   abi::EdgeCounts counts{};
   if (bytes.size() >= sizeof counts) std::memcpy(&counts, bytes.data(), sizeof counts);
-  if (std::getenv("PLD_EDGE_SAY"))
-    std::fprintf(stderr, "[edges] %u pixels, %u crowded, %u cut\n", counts.asked, counts.crowded, counts.cut);
   if (counts.asked > counts.room) j.overflowed(first, counts.asked);
   else j.needed(first, counts.asked);
 }
