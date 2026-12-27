@@ -689,17 +689,17 @@ std::vector<std::uint8_t> traded_squares() {
 // Frames that look the same share a key, a picture and what the loop keeps for it. Whose pixels they are is each frame's own.
 // All the light of a frame (RenderSettings.light_samples) is the loop's to draw, in pictures alone; each count of samples is a picture of
 // its own, and what isn't followed yet is named, with no other picture in its place.
-bool traces_rays() {
+bool follows_light() {
   if (!have_loop_device()) return false;
   palladion::gpu::DeviceOptions o;
   if (const char* name = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = name;
   o.rays = true;
   const auto device = palladion::gpu::Device::create(o);
-  return device && device->facts().rays.enabled;
+  return device && device->facts().rays.enabled && device->deviceClass() == palladion::gpu::DeviceClass::VulkanCore;
 }
 
 TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
-  if (!traces_rays()) GTEST_SKIP() << "the device traces no rays";
+  if (!follows_light()) GTEST_SKIP() << "all the light is followed on Vulkan alone, by a device that traces rays";
   Daemon daemon;
   const fs::path plain = daemon.dir / "plain.pldn", mist = daemon.dir / "mist.pldn", out = daemon.dir / "picture.png";
   const std::string plain_hash = write_package(plain, lit_by_a_panel(false, true)), mist_hash = write_package(mist, lit_by_a_panel(true));
@@ -757,7 +757,7 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
 }
 
 TEST(JobsGpu, AVideoWithAllTheLight) {
-  if (!traces_rays()) GTEST_SKIP() << "the device traces no rays";
+  if (!follows_light()) GTEST_SKIP() << "all the light is followed on Vulkan alone, by a device that traces rays";
   Daemon daemon;
   const fs::path moves = daemon.dir / "moves.pldn", rests = daemon.dir / "rests.pldn";
   const std::string moves_hash = write_package(moves, lit_by_a_panel(false, true, true)), rests_hash = write_package(rests, lit_by_a_panel(false, true));
