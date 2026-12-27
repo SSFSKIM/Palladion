@@ -152,6 +152,36 @@ TEST(Solid, AThinWallIsThere) {
   }
 }
 
+TEST(Solid, NoEdgeOfACrookedThingReachesOutOfIt) {
+  // A slab whose long sides go in waves, gently enough that no corner of them ends an edge.
+  StiffShape s;
+  s.kind = StiffShape::Kind::Mesh;
+  constexpr std::uint32_t kAlong = 48;
+  for (std::uint32_t i = 0; i <= kAlong; ++i) {
+    const double x = double(i) / kAlong, y = .04 * std::sin(4 * std::numbers::pi * x);
+    for (const double b : {-.12, .12})
+      for (const double z : {-.08, .08}) s.points.push_back({float(x), float(y + b), float(z)});
+  }
+  const auto four = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t d) { s.faces.push_back({a, b, c}), s.faces.push_back({a, c, d}); };
+  for (std::uint32_t i = 0; i < kAlong; ++i) {
+    const std::uint32_t p = 4 * i, q = p + 4;
+    four(p, p + 2, q + 2, q), four(p + 1, q + 1, q + 3, p + 3), four(p, q, q + 1, p + 1), four(p + 2, p + 3, q + 3, q + 2);
+  }
+  const std::uint32_t e = 4 * kAlong;
+  four(0, 1, 3, 2), four(e, e + 2, e + 3, e + 1);
+  const Solid solid = solid_of(s);
+  const auto far = stiff_far(s);
+  EXPECT_NEAR(solid.volume, .24 * .16, 1e-5);
+  for (const Part& p : solid.parts)
+    for (int k = 0; k <= 8; ++k) {
+      std::array<double, 3> at{};
+      for (std::size_t a = 0; a < 3; ++a)
+        for (std::size_t j = 0; j < 3; ++j) at[j] += solid.axes[a][j] * (p.c[a] + p.u[a] * k / 8.);
+      for (std::size_t j = 0; j < 3; ++j) at[j] += solid.middle[j];
+      EXPECT_LT(far(at) + p.r, .75 * solid.soft) << at[0] << " " << at[1] << " " << at[2];
+    }
+}
+
 TEST(Solid, WhatHasNoInsideHasNoWeight) {
   StiffShape s = block(.1, .1, .1, 0);
   s.faces.pop_back();

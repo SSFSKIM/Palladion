@@ -308,21 +308,46 @@ void edges_of(Skin& s, std::vector<Part>& out, std::vector<double>& bends) {
         }
       }
     }
-    double whole = 0;
-    for (std::size_t i = 0; i + 1 < along.size(); ++i) whole += len(sub(s.p[along[i + 1]], s.p[along[i]]));
+    std::vector<double> passed{0};  // until each of its corners
+    for (std::size_t i = 0; i + 1 < along.size(); ++i) passed.push_back(passed.back() + len(sub(s.p[along[i + 1]], s.p[along[i]])));
+    const double whole = passed.back();
     const int pieces = std::clamp(int(std::ceil(whole / apart)), closed ? 6 : 1, 64);
-    const double all = whole;
-    std::optional<Skin::Ball> last;
-    double passed = 0;
-    std::size_t i = 0;
-    for (int k = 0; k <= pieces; ++k) {
-      const double want = all * k / pieces;
-      while (i + 2 < along.size() && passed + len(sub(s.p[along[i + 1]], s.p[along[i]])) < want - 1e-6 * all) passed += len(sub(s.p[along[i + 1]], s.p[along[i]])), ++i;
+    struct Stop {
+      double want;
+      V at;
+      std::optional<Skin::Ball> ball;
+    };
+    const auto stop = [&](double want, bool end) {
+      const std::size_t i = std::min<std::size_t>(std::size_t(std::max<std::ptrdiff_t>(std::ranges::lower_bound(passed, want - 1e-6 * whole) - passed.begin(), 1)) - 1, along.size() - 2);
       const V &a = s.p[along[i]], &b = s.p[along[i + 1]];
-      const double t = std::clamp((want - passed) / len(sub(b, a)), 0., 1.);
-      const std::optional<Skin::Ball> me = !closed && (k == 0 || k == pieces) ? at_corner(k ? along.back() : along.front()) : s.put(add(a, sub(b, a), t), crease[std::minmax(along[i], along[i + 1])]);
-      if (last && me) line(out, last->c, me->c, std::min(last->r, me->r), 1e300);
-      last = me;
+      const double t = std::clamp((want - passed[i]) / std::max(passed[i + 1] - passed[i], 1e-300), 0., 1.);
+      V n = crease[std::minmax(along[i], along[i + 1])];
+      if (t > 1 - 1e-6 && i + 2 < along.size()) n = unit(add(n, crease[std::minmax(along[i + 1], along[i + 2])]));
+      const V at = add(a, sub(b, a), t);
+      return Stop{want, at, !closed && end ? at_corner(want > 0 ? along.back() : along.front()) : s.put(at, n)};
+    };
+    // Straight from stop to stop, unless the edge goes another way than that: then by where it is furthest off, or what stands for a
+    // crooked edge would reach out of the body.
+    const std::function<void(const Stop&, const Stop&, int)> join = [&](const Stop& from, const Stop& to, int deep) {
+      const V way = sub(to.at, from.at);
+      double most = .5 * s.soft, where = 0;
+      for (std::size_t i = 0; i < along.size() && deep < 6; ++i) {
+        if (passed[i] < from.want + 1e-3 * apart || passed[i] > to.want - 1e-3 * apart) continue;
+        const V d = sub(s.p[along[i]], from.at);
+        const double off = len(add(d, way, -std::clamp(dot(d, way) / std::max(dot(way, way), 1e-300), 0., 1.)));
+        if (off > most) most = off, where = passed[i];
+      }
+      if (where > 0) {
+        const Stop mid = stop(where, false);
+        join(from, mid, deep + 1), join(mid, to, deep + 1);
+      } else if (from.ball && to.ball) {
+        line(out, from.ball->c, to.ball->c, std::min(from.ball->r, to.ball->r), 1e300);
+      }
+    };
+    Stop last = stop(0, true);
+    for (int k = 1; k <= pieces; ++k) {
+      Stop me = stop(whole * k / pieces, k == pieces);
+      join(last, me, 0), last = std::move(me);
     }
   };
   for (const auto& [v, to] : next)

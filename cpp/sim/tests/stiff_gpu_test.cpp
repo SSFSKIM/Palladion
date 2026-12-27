@@ -616,6 +616,48 @@ TEST(Stiff, GlueBreaksWhereItHitsTooFast) {
   EXPECT_GT(all[2], std::max(all[1], 30));
 }
 
+TEST(Stiff, WhatBreaksGetsNoSpeedOfItsBreaking) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  // The blocks reach a hair into each other, as pieces with crooked breaks do: they meet as what held them breaks.
+  Stiff s = on_a_corner(glued(9, 20));
+  s.shapes[1] = box(.0505f, .0505f, .0505f);
+  const auto at = all_of(*stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; }), *d);
+  EXPECT_GT(broken(s, at.back()), 20);
+  for (const auto& now : at) {
+    double all = 0;
+    for (std::size_t i = 1; i < now.size(); ++i) {
+      const double v = std::hypot(now[i].speed[0], now[i].speed[1], now[i].speed[2]);
+      EXPECT_LT(v, 2 * 9 + 1) << "one that is hit goes twice as fast as what hits it at most";
+      all += v * v / 2;
+    }
+    EXPECT_LT(all, 27 * (9 * 9 / 2. + 9.81 * .3)) << "as much as they had, and fell";
+  }
+}
+
+TEST(Stiff, WhatHangsTogetherMayBeginInsideOfEachOther) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s;
+  s.shapes = {ball(.1f), rod(.01f, .02f)};
+  s.bodies.push_back({0, 2, .5f, .2f, 0, {{0, 0, 0}}, {}});
+  const auto tie = [&](std::uint32_t a, std::uint32_t b, StiffTie t) {
+    StiffJoint q;
+    q.a = a, q.b = b, q.ties = {t};
+    s.joints.push_back(q);
+  };
+  for (std::uint32_t k = 1; k <= 6; ++k) {  // from the ball's middle up
+    s.bodies.push_back({1, .05, .5f, .2f, 0, {{0, 0, .04f * float(k) - .02f}}, {}});
+    tie(k, k - 1, {{0, 0, -.02f}, {0, 0, k > 1 ? .02f : 0}});
+  }
+  tie(6, StiffJoint::kNoBody, {{0, 0, .02f}, {0, 0, .24f}});
+  s.steps = 30;
+  std::vector<StiffOverlap> into;
+  const auto at = all_of(*stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; }, &into), *d);
+  EXPECT_TRUE(into.empty());
+  for (const auto& now : at)
+    for (std::size_t i = 0; i < now.size(); ++i)
+      for (int k = 0; k < 3; ++k) EXPECT_NEAR(now[i].at[k], s.bodies[i].start.place[k], 2.5e-3) << i << ": a tie gives a little";
+}
+
 // Every access that a kernel makes, held to what it was given: Vulkan's validation layer, asked for by the environment, as it
 // takes minutes.
 TEST(Stiff, NoKernelReachesPastWhatItWasGiven) {

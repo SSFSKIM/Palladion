@@ -54,7 +54,7 @@ struct StiffTie {
 struct StiffJoint {
   static constexpr std::uint32_t kNoBody = 0xFFFFFFFF;
   std::uint32_t a = 0, b = kNoBody;  // kNoBody: the run's space itself
-  std::vector<StiffTie> ties;
+  std::vector<StiffTie> ties;  // none: they only don't touch each other
   float slack = 0;             // metres by which the places may part before they are held: a rope's length
   float most = 0;              // newtons that it bears; what takes more breaks it, once and for all. 0: nothing does
   std::array<float, 3> way{};  // in a's shape's space, square to a break: pressed together it bears more than pulled apart. 0 0 0: no matter which way

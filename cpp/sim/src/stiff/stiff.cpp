@@ -159,7 +159,6 @@ void joints_of(Fixed& f, const std::vector<Body>& bodies, std::vector<Joint>& jo
     const std::string who = "joint " + std::to_string(i);
     const bool two = q.b != StiffJoint::kNoBody;
     if (q.a >= bodies.size() || (two && q.b >= bodies.size()) || q.a == q.b) throw std::runtime_error(who + " holds a body that there is not, or one to itself");
-    if (q.ties.empty()) throw std::runtime_error(who + " holds its bodies at no place");
     if (!(q.slack >= 0) || !(q.most >= 0) || !(q.slows >= 0) || !(q.eases >= 0 && q.eases < 1) || !std::isfinite(q.slack + q.most + q.slows) || !(q.stiff > 0 && q.stiff <= 1)) throw std::runtime_error(who + " has a slack, a strength, a stiffness or a loss that is less than nothing, or eases wholly");
     const Body &a = bodies[q.a], &b = bodies[two ? q.b : q.a];
     const double ima = a.im, imb = two ? b.im : 0;
@@ -197,6 +196,31 @@ void joints_of(Fixed& f, const std::vector<Body>& bodies, std::vector<Joint>& jo
     std::uint32_t h = name_of(joints[i].low, joints[i].high) & std::uint32_t(names.size() - 1);
     while (names[h] && (joints[names[h] - 1].low != joints[i].low || joints[names[h] - 1].high != joints[i].high)) h = (h + 1) & std::uint32_t(names.size() - 1);
     joints[i].next = names[h], names[h] = i + 1;
+  }
+}
+
+std::vector<StiffOverlap> overlaps_of(const Fixed& f, const std::vector<std::uint32_t>& whole);
+/// Who hangs together, by joints that are no glue, and reaches into another of the same where they begin, touches that one never: a rope
+/// begins inside of the ball that it carries, as a thigh does in a hip. Joints with no ties say so.
+void hang_together(Fixed& f) {
+  std::vector<std::uint32_t> whole(f.stiff.bodies.size());
+  std::iota(whole.begin(), whole.end(), 0u);
+  const auto top = [&](std::uint32_t i) {
+    while (whole[i] != i) i = whole[i] = whole[whole[i]];
+    return i;
+  };
+  bool any = false;
+  for (const StiffJoint& q : f.stiff.joints)
+    if (q.a < whole.size() && q.b < whole.size() && f.stiff.bodies[q.a].mass > 0 && f.stiff.bodies[q.b].mass > 0 && q.way == V3{}) whole[top(q.a)] = top(q.b), any = true;
+  if (!any) return;
+  std::vector<std::uint32_t> many(whole.size(), 0);
+  for (std::uint32_t i = 0; i < whole.size(); ++i) ++many[whole[i] = top(i)];
+  for (std::uint32_t& i : whole)
+    if (many[i] == 1) i = ~0u;
+  for (const StiffOverlap& o : overlaps_of(f, whole)) {
+    StiffJoint q;
+    q.a = o.a, q.b = o.b;
+    f.stiff.joints.push_back(std::move(q));
   }
 }
 
@@ -284,6 +308,7 @@ Fixed fixed_of(Stiff s) {
   std::vector<Joint> joints;
   std::vector<Tie> ties;
   std::vector<std::uint32_t> names;
+  hang_together(out);
   joints_of(out, bodies, joints, ties, names);
   out.ties = std::uint32_t(ties.size()), out.names = std::uint32_t(names.size());
   out.at.body = put(out.constant, bodies), out.at.shapes = put(out.constant, shapes), out.at.parts = put(out.constant, parts), out.at.grids = put(out.constant, grids);
@@ -905,7 +930,8 @@ double far_from(const Solid& s, const V& x) {
     sum += v[at[0] + (c & 1) + std::size_t(wide[0]) * (at[1] + (c >> 1 & 1) + std::size_t(wide[1]) * (at[2] + (c >> 2 & 1)))] * (c & 1 ? f[0] : 1 - f[0]) * (c & 2 ? f[1] : 1 - f[1]) * (c & 4 ? f[2] : 1 - f[2]);
   return sum;
 }
-std::vector<StiffOverlap> overlaps_of(const Fixed& f) {
+/// `whole`: of each body, whose it is, where only those of the same are looked at, and none of ~0. Empty: all.
+std::vector<StiffOverlap> overlaps_of(const Fixed& f, const std::vector<std::uint32_t>& whole) {
   const std::size_t n = f.start.size();
   std::vector<std::uint32_t> order(n);
   std::iota(order.begin(), order.end(), 0u);
@@ -938,6 +964,7 @@ std::vector<StiffOverlap> overlaps_of(const Fixed& f) {
     std::erase_if(open, [&](std::uint32_t j) { return f.start[j].X[0] + reach(j) < low(i); });
     for (const std::uint32_t j : open) {
       if (!(f.stiff.bodies[i].mass > 0) && !(f.stiff.bodies[j].mass > 0)) continue;
+      if (!whole.empty() && (whole[i] == ~0u || whole[i] != whole[j])) continue;
       if (joined.contains(std::minmax(i, j))) continue;
       if (std::hypot(double(f.start[i].X[1]) - f.start[j].X[1], double(f.start[i].X[2]) - f.start[j].X[2]) > reach(i) + reach(j)) continue;
       const double deep = std::max(deep_in(i, j), deep_in(j, i));
@@ -953,7 +980,7 @@ std::vector<StiffOverlap> overlaps_of(const Fixed& f) {
 
 std::unique_ptr<Plan> stiff_plan(Stiff stiff, std::function<StiffGiven(std::uint32_t)> given, std::vector<StiffOverlap>* overlaps) {
   auto plan = std::make_unique<StiffPlan>(std::move(stiff), std::move(given));
-  if (overlaps) *overlaps = overlaps_of(plan->fixed());
+  if (overlaps) *overlaps = overlaps_of(plan->fixed(), {});
   return plan;
 }
 std::unique_ptr<StiffPartner> stiff_partner(const Plan& plan, gpu::Device& d, double straight, std::function<void()> grow) { return dynamic_cast<const StiffPlan&>(plan).partner(d, straight, std::move(grow)); }
