@@ -1615,10 +1615,11 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
   // `abreast_bytes` joined the tuning the same way.
   // `engine.view3d`'s stored view without its depth is another form of the registry (its part moved).
+  // So is the one that begins with the light of its tiles.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view e48cf65a8d51ec18 key e48cf65af5002531a4681a60667cdca9 aa3acfba2bb687c7",
-                     "today 3d at eight steps 3c994142d19a6c2e key 3c994142f5002531a4681a60667cdca9 f826a7d892acf392",
-                     "partial repeat cfa4b30f4604fb78 key cfa4b30ff5002531a4681a60667cdca9 e24d5fe4518d39f8",
+                     "moving overlay, one view e48cf65a8d51ec18 key e48cf65af5002531a4681a60d2db060e aa3acfba2bb687c7",
+                     "today 3d at eight steps 3c994142d19a6c2e key 3c994142f5002531a4681a60d2db060e f826a7d892acf392",
+                     "partial repeat cfa4b30f4604fb78 key cfa4b30ff5002531a4681a60d2db060e e24d5fe4518d39f8",
                      "other frames, still 373907566b37022b key 373907565368d06ea4681a60f848a93c 839c7032862f8dd7",
                  }));
 }

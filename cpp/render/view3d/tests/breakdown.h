@@ -181,7 +181,7 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
       } else {
         ASSERT_EQ(node.kind->id, "engine.view3d");
         step = node.params[2].u;
-        if (name == "addresses") stage = Opaque;  // what its shading reads
+        if (name == "clear light" || name == "addresses") stage = Opaque;  // a view's first pass, and what its shading reads
         else if (name == "opaque") {
           stage = Opaque;
           auto& work = meter.work(step);
