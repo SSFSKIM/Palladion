@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from palladion.three_d.shatter import Torn, _area, _closes, _eared, _ears, _volume, shatter, turned_in
+from palladion.three_d.shatter import Torn, _area, _closes, _eared, _ears, _volume, shatter, solids
 
 
 def box(n=1):
@@ -100,7 +100,8 @@ def test_a_ring_with_two_holes_is_filled_by_its_corners_alone():
 
 def test_a_small_part_of_a_large_thing_stays():
     p, f = box()
-    all_ = shatter(*joined((p, f), (p * 1e-4 + 2, f)), np.zeros((24, 3, 1)), scattered(p, 6), 0, .3)
+    whole = joined((p, f), (p * 1e-4 + 2, f))
+    all_ = shatter(*whole, np.zeros((24, 3, 1)), scattered(p, 6), 0, .3, 0, solids(*whole)[2])
     small = [s for s in all_ if s.points.min() > 1.9]
     assert len(small) == 1 and _volume(small[0].points) == pytest.approx(1e-12)
 
@@ -120,18 +121,46 @@ def test_each_part_goes_round_as_deep_as_it_lies():
     beside, back = (p + (3, 0, 0), f), lambda q: (q[0], q[1][:, ::-1])  # noqa: E731
     parts = [(p, f), back(inner(.1)), inner(.2), back(beside), inner(.3)]  # a box, its hollow, in that a ball that is turned right, one beside turned in; and a hollow told as a solid
     points, faces = joined(*parts)
-    turn, nothing = turned_in(points, faces)
-    assert turn.reshape(5, 12).tolist() == [[k] * 12 for k in (False, False, False, True, True)] and not nothing.any()
+    stays, turn, whose, sheet = solids(points, faces)
+    assert turn.reshape(5, 12).tolist() == [[k] * 12 for k in (False, False, False, True, True)] and stays.all() and not sheet.any()
+    whose = whose.reshape(5, 12)
+    assert np.ptp(whose, 1).max() == 0 and whose[0, 0] == whose[1, 0] and whose[2, 0] == whose[4, 0] and len(set(whose[:, 0])) == 3
     out = faces.copy()
     out[turn] = out[turn, ::-1]
     full = 1 - .8**3 + .6**3 + 1 - .4**3
     assert _volume(points[out]) == pytest.approx(full)
-    all_ = shatter(points, out, points[out], scattered(points, 12), .5, .3)
+    all_ = shatter(points, out, points[out], scattered(points, 12), .5, .3, 0, whose.reshape(-1))
     assert sum(_volume(s.points) for s in all_) == pytest.approx(full, rel=1e-3) and [k for k, s in enumerate(all_) if open_sides(s.points)] == []
     # In the box round a bent thing and not in the thing.
     L = turned([(1, 0), (1.3, 0), (1.3, .5), (1, .5)])
     L = L if _volume(L[0][L[1]]) > 0 else back(L)
-    assert not turned_in(*joined(L, (p * .2, f)))[0].any()
+    _, turn, whose, _ = solids(*joined(L, (p * .2, f)))
+    assert not turn.any() and len(set(whose)) == 2
+
+
+def test_what_two_solids_share_is_no_skin():
+    p, f = box()
+    q = p + (1, 0, 0)
+    points = np.concatenate([p, q[4:]])  # the second begins with the first one's last four corners
+    faces = np.concatenate([f, f + 4])
+    stays, turn, whose, sheet = solids(points, faces)
+    assert stays.sum() == 20 and not turn[stays].any() and len(set(whose[stays])) == 1 and not sheet.any()
+    assert _volume(points[faces[stays]]) == pytest.approx(2)
+    # A sheet with two sides beside a solid is told; one edge that two solids share leaves them two.
+    assert solids(*joined((p, f), (p * 1. + 3, np.array([[0, 1, 2], [0, 2, 1]]))))[3].tolist() == [False] * 12 + [True] * 2
+    r, g = joined((p, f), (p + (0, 1, 1), f))
+    g[g == 8], g[g == 12] = 3, 7
+    assert len(set(solids(r, g)[2])) == 2
+
+
+@pytest.mark.parametrize("rough", [0, .75])
+def test_two_that_reach_into_each_other_are_cut_each(rough):
+    p, f = box()
+    q = p * (.3, .3, 1.6) + (.35, .35, -.3)  # a post through a block
+    points, faces = joined((p, f), (q, f))
+    part = solids(points, faces)[2]
+    all_ = shatter(points, faces, points[faces], scattered(points, 14), rough, .15, 0, part)
+    assert sum(_volume(s.points) for s in all_) == pytest.approx(1 + .09 * 1.6, rel=1e-3) and [k for k, s in enumerate(all_) if open_sides(s.points)] == []
 
 
 @pytest.mark.parametrize("thin", [.01, .0004])

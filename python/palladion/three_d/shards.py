@@ -23,7 +23,7 @@ from .cloth import Cloth
 from .coloring import SurfaceHandle, grid_points, surface_look
 from .copies import Copies
 from .materials import worn_material
-from .shatter import _SKIN, Torn, _area, _volume, shatter, turned_in
+from .shatter import _SKIN, Torn, _area, _volume, shatter, solids
 from .solids import _refuse
 
 
@@ -58,7 +58,7 @@ class Shards(Group):
         rng = np.random.default_rng((int(seed), 5))
         size = np.ptp(what.points, 0).max()
         seeds, piece = _seeds(what, int(count), _places(at, what), rng)
-        cuts = what.points, what.faces, what.corners, seeds, float(rough), max(piece / 4, size / 160), int(seed)
+        cuts = what.points, what.faces, what.corners, seeds, float(rough), max(piece / 4, size / 160), int(seed), what.part
 
         def cut():
             return [(s.points, s.corners, s.of, s.seed, s.beside) for s in shatter(*cuts)]
@@ -66,7 +66,7 @@ class Shards(Group):
         try:
             cut = [shatterer.Shard(*s) for s in kept_by("shards", cuts, cut, shatterer.__file__)]
         except Torn as e:
-            _refuse(f"P.Shards({thing!r}): it can't be cut into pieces that fit: {e}. Its skin goes through itself somewhere: mend it there, or try another seed= or count=")
+            _refuse(f"P.Shards({thing!r}): it can't be cut into pieces that fit: {e}. Its skin may go through itself somewhere: mend it there, or try another seed= or count=")
         shards = [what.shard(s, inside) for s in cut]
         breaks: list[list[Break]] = [[] for _ in cut]
         beside: list[list] = [[] for _ in cut]
@@ -138,12 +138,13 @@ class _What:
         there, back = np.sort(sides[:, 0] * n + sides[:, 1]), np.sort(sides[:, 1] * n + sides[:, 0])
         if len(there) != len(back) or (there != back).any():
             _refuse(f"P.Shards({thing!r}): it has a rim and no inside, so there is nothing to break. Give it a thickness: a bowl is a P.SolidOfRevolution of a line with two sides, a pane a thin P.Box")
-        turn, nothing = turned_in(self.points, self.faces)
-        if nothing.any():
-            _refuse(f"P.Shards({thing!r}): {'a part of it' if not nothing.all() else 'it'} is a sheet with two sides and nothing between them. Give it a thickness")
+        stays, turn, self.part, sheet = solids(self.points, self.faces)
+        if sheet.any():
+            _refuse(f"P.Shards({thing!r}): {'a part of it' if not sheet.all() else 'it'} is a sheet with two sides and nothing between them. Give it a thickness")
         self.faces[turn], self.corners[turn] = self.faces[turn, ::-1], self.corners[turn, ::-1]
         self.corners[turn, :, :3] *= -1  # and what is round looks out too,
         self.corners[turn, :, 10] *= -1  # with its picture the same way round
+        self.faces, self.corners, self.part = self.faces[stays], self.corners[stays], self.part[stays]
 
     def _skin(self, thing, number: int, n: Surface, L: np.ndarray, t: np.ndarray):
         """Of each triangle the corners, and at each: normal 3, uv 2, uv2 2, tangent 4, colour 4, value 1, which surface 1."""

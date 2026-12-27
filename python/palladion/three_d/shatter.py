@@ -28,45 +28,65 @@ class Shard:
     beside: list[tuple[int, np.ndarray, float]] = field(default_factory=list)  # which other shard it breaks from, some places of the break, and its area
 
 
-def shatter(points: np.ndarray, faces: np.ndarray, corners: np.ndarray, seeds: np.ndarray, rough: float, fine: float, draw: int = 0) -> list[Shard]:
-    """`faces` go round a solid as seen from outside, and round its hollows from in there (`turned_in`). `corners`: triangles x 3 x k numbers that go
-    with the skin; `rough`: from 0, flat, to 1 how crooked the breaks are; `fine`: how long a triangle's side is at most where one is made. All lengths
-    in one unit. Where the pieces wouldn't fill what there was, the seeds move a little and it is cut again; Torn, if that doesn't mend it."""
-    points, seeds = np.asarray(points, float), np.asarray(seeds, float)
-    tris, corners = _finer(points[faces], np.asarray(corners, float), fine)
+def shatter(points: np.ndarray, faces: np.ndarray, corners: np.ndarray, seeds: np.ndarray, rough: float, fine: float, draw: int = 0, part: np.ndarray | None = None) -> list[Shard]:
+    """`faces` go round a solid as seen from outside, and round its hollows from in there; of several solids, which may reach into each other, `part` says
+    whose each is (`solids`). `corners`: triangles x 3 x k numbers that go with the skin; `rough`: from 0, flat, to 1 how crooked the breaks are; `fine`:
+    how long a triangle's side is at most where one is made. All lengths in one unit. Where the pieces wouldn't fill what there was, the seeds move a
+    little and it is cut again; Torn, if that doesn't mend it."""
+    points, seeds, corners = np.asarray(points, float), np.asarray(seeds, float), np.asarray(corners, float)
+    part = np.zeros(len(faces)) if part is None else np.asarray(part, float)
+    tris, corners = _finer(points[faces], np.concatenate([corners, np.repeat(part, 3).reshape(-1, 3, 1)], 2), fine)
+    corners, part = corners[..., :-1], np.rint(corners[:, 0, -1]).astype(int)
     bend, step = _Bend(points, seeds, rough, draw), .002 * _of_a_piece(points, seeds)
     for again in range(_TRIES):
         at = seeds + again * step * np.random.default_rng((draw, 78, again)).normal(size=seeds.shape) if again else seeds
         try:
-            return _shattered(tris, corners, at, fine, bend)
+            return _shattered(tris, corners, part, at, fine, bend)
         except Torn as e:
             why = e
     raise why
 
 
-def _shattered(tris, corners, seeds, fine, bend) -> list[Shard]:
+def _shattered(tris, corners, part, seeds, fine, bend) -> list[Shard]:
     from scipy.spatial import cKDTree
 
     all_ = np.concatenate([bend(tris.reshape(-1, 3)).reshape(-1, 3, 3), tris, corners], 2)  # bent, as it was, what goes with it
     seeds = bend(seeds)
     bend.nearest = cKDTree(seeds)
-    out, bents = [], []
+    out, bents, whose = [], [], []
     bent = all_[..., :3].copy()
+    each = [(k, some, _within_reach(bent[some].reshape(-1, 3), seeds)) for k in np.unique(part).tolist() for some in [np.flatnonzero(part == k)]]
     for i, beyond in enumerate(_neighbours(seeds)):
-        T, of = _Some(all_, bent, np.arange(len(all_)), all_[:0]), np.full(len(all_), _SKIN)
         beyond = sorted(beyond, key=lambda j: (float(((seeds[j] - seeds[i]) ** 2).sum()), j))
-        for j in beyond:
-            T, of = _cut(T, of, seeds[i], seeds[j], i, j, fine, bend)
-            if not len(T):
-                break
-        T = T.whole()
-        for some in _apart(T) if len(T) else ():
+        got = []
+        for k, some, near in each:  # each solid by itself: where two reach into each other their rims would cross
+            if not near[i]:
+                continue
+            T, of = _Some(all_, bent, some, all_[:0]), np.full(len(some), _SKIN)
+            for j in beyond if near.sum() > 1 else ():
+                T, of = _cut(T, of, seeds[i], seeds[j], i, j, fine, bend)
+                if not len(T):
+                    break
+            if len(T):
+                got.append((T.whole(), of, np.full(len(T), k)))
+        if not got:
+            continue
+        T, of, its = (np.concatenate(q) for q in zip(*got, strict=True))
+        for some in _apart(T):
             t = T[some]
             out.append(Shard(t[:, :, 3:6].copy(), t[:, :, 6:].copy(), of[some], i))
-            bents.append(t[:, :, :3])
+            bents.append(t[:, :, :3]), whose.append(its[some])
     _fills(out, tris)
-    _meet(out, bents, seeds)
+    _meet(out, bents, whose, seeds)
     return out
+
+
+def _within_reach(p, seeds) -> np.ndarray:
+    """Of the seeds, to which any place of the box round some others may be the nearest."""
+    low, high = p.min(0), p.max(0)
+    least = np.linalg.norm(np.maximum(np.maximum(low - seeds, seeds - high), 0), axis=1)
+    most = np.linalg.norm(np.maximum(seeds - low, high - seeds), axis=1)
+    return least <= most.min() * (1 + 1e-9)
 
 
 def _fills(out: list[Shard], tris: np.ndarray) -> None:
@@ -564,34 +584,59 @@ def _some_of(p, many):
     return p[np.linspace(0, len(p) - 1, min(many, len(p))).astype(int)]
 
 
-def turned_in(points, faces) -> tuple[np.ndarray, np.ndarray]:
-    """Of the triangles of a closed skin, which go the wrong way round: a part of it that hangs together shuts in a solid, unless it lies in another, then a
-    hollow, and in that one a solid again. And which are of a part that shuts nothing in."""
+def solids(points, faces) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """What a closed skin of triangles shuts in. A part of it that hangs together shuts in a solid, unless it lies in another, then a hollow of that, and in
+    that one a solid again. Of each triangle: whether it stays, as one between two solids that share it doesn't; whether it goes the wrong way round; which
+    solid's it is, one's hollows with its outside; and whether it is of a sheet that shuts nothing in."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
-    n, m = len(points), len(faces)
-    sides = np.concatenate([faces[:, [k, (k + 1) % 3]] for k in range(3)])
-    there, back, of = sides[:, 0] * n + sides[:, 1], sides[:, 1] * n + sides[:, 0], np.tile(np.arange(m), 3)
-    order = np.argsort(there, kind="stable")
-    first, many = (np.searchsorted(there[order], back, side) for side in ("left", "right"))
-    alone = many - first == 1  # where four meet, two solids touch
-    parts, part = connected_components(coo_matrix((np.ones(int(alone.sum())), (of[alone], of[order[first[alone]]])), (m, m)), directed=False)
-    by = np.argsort(part, kind="stable")
-    each = np.split(by, np.cumsum(np.bincount(part, minlength=parts))[:-1])
+    m, stays = len(faces), np.ones(len(faces), bool)
+    _, name = np.unique(np.sort(faces, 1), axis=0, return_inverse=True)
+    name, first = name.reshape(-1), np.argmin(faces, 1)
+    odd = faces[np.arange(m), (first + 1) % 3] > faces[np.arange(m), (first + 2) % 3]  # which way round it goes
+    both = np.minimum(*(np.bincount(name[way], minlength=name.max() + 1) for way in (odd, ~odd)))
+    left = {True: both.copy(), False: both}
+    for t in np.flatnonzero(both[name] > 0).tolist():
+        if (many := left[bool(odd[t])])[name[t]] > 0:
+            many[name[t]], stays[t] = many[name[t]] - 1, False
+
+    sides, of = np.concatenate([faces[:, [k, (k + 1) % 3]] for k in range(3)]), np.tile(np.arange(m), 3)
+
+    def joined(some, only_two):
+        its, n = of[some[of]], len(points)
+        (u, v), order = sides[some[of]].T, np.argsort(sides[some[of]] @ [n, 1], kind="stable")
+        there = (u * n + v)[order]
+        at, beyond = (np.searchsorted(there, v * n + u, side) for side in ("left", "right"))
+        good = beyond - at == 1 if only_two else beyond > at
+        return connected_components(coo_matrix((np.ones(int(good.sum())), (its[good], its[order[at[good]]])), (m, m)), directed=False)[1]
+
+    whole = joined(np.ones(m, bool), False)
+    nothing = ~np.isin(whole, whole[stays])
+    part, some = joined(stays, True), stays[of]  # where four meet two solids touch
+    rows = [np.column_stack([part[of], sides[:, k], sides[:, 1 - k]])[some] for k in (0, 1)]
+    if (rows[0][np.lexsort(rows[0].T)] != rows[1][np.lexsort(rows[1].T)]).any():
+        part = joined(stays, False)
+    each = [np.flatnonzero(stays & (part == k)) for k in np.unique(part[stays])] if stays.any() else []
     skins = [points[faces[q]] for q in each]
     volume = np.array([_volume(t) for t in skins])
-    low, high = (np.array([f(t.reshape(-1, 3), 0) for t in skins]) for f in (np.min, np.max))
-    nothing = np.abs(volume) <= 1e-10 * np.array([_area(t).sum() for t in skins]) * (high - low).max(1)
-    deep = np.zeros(parts, int)
-    for o in np.flatnonzero(~nothing) if parts > 1 else ():
-        within = np.flatnonzero((low >= low[o]).all(1) & (high <= high[o]).all(1) & (np.arange(parts) != o))
-        many = int(np.clip(2e7 // (len(skins[o]) * max(len(within), 1)), 3, 24))
-        for k in within:
+    low, high = (np.array([f(t.reshape(-1, 3), 0) for t in skins]).reshape(-1, 3) for f in (np.min, np.max))
+    flat = np.abs(volume) <= 1e-10 * np.array([_area(t).sum() for t in skins]) * (high - low).max(1, initial=0)
+    round_ = [[] for _ in skins]
+    for o in np.flatnonzero(~flat) if len(skins) > 1 else ():
+        inner = np.flatnonzero((low >= low[o]).all(1) & (high <= high[o]).all(1) & (np.arange(len(skins)) != o))
+        many = int(np.clip(2e7 // (len(skins[o]) * max(len(inner), 1)), 3, 24))
+        for k in inner:
             w = np.abs(_enclosed(_some_of(skins[k].reshape(-1, 3), many), skins[o]))
             w = w[np.abs(w - .5) > .2]  # of those that lie on it nothing is told
-            deep[k] += len(w) > 0 and bool((w > .5).all())
-    return ((volume < 0) != (deep % 2 == 1))[part], nothing[part]
+            if len(w) and (w > .5).all():
+                round_[k].append(o)
+    turned, whose, sheet = np.zeros(m, bool), np.zeros(m, int), nothing
+    for k, q in enumerate(each):
+        hollow = len(round_[k]) % 2 == 1
+        turned[q], sheet[q] = (volume[k] < 0) != hollow, flat[k]
+        whose[q] = min(round_[k], key=lambda o: (abs(volume[o]), o)) if hollow else k
+    return stays, turned, whose, sheet
 
 
 def _apart(T):
@@ -622,25 +667,30 @@ def _apart(T):
     return [np.sort(out[k]) for k in solid]
 
 
-def _meet(all_: list[Shard], bents: list[np.ndarray], seeds: np.ndarray) -> None:
+def _meet(all_: list[Shard], bents: list[np.ndarray], whose: list[np.ndarray], seeds: np.ndarray) -> None:
     """Who breaks from whom. All breaks between two seeds are one flat cut in the space that is bent, and what is seen of it from either side is the same:
     a triangle of one's is where the other's are round its middle."""
-    by: dict[int, list[int]] = {}
+    by: dict[tuple[int, int], dict[int, np.ndarray]] = {}  # of a seed and a solid, the pieces, and which of their triangles look at another seed's
     for k, s in enumerate(all_):
-        by.setdefault(s.seed, []).append(k)
-    for k, s in enumerate(all_):
-        for j in np.unique(s.of[s.of != _SKIN]).tolist():
-            beyond = [o for o in by.get(j, []) if (all_[o].of == s.seed).any()]
-            if not beyond or max(beyond) < k:
-                continue
-            t = s.points[s.of == j]
-            who = np.full(len(t), beyond[0])
-            if len(beyond) > 1:
-                who = _beside(bents[k][s.of == j], [bents[o][all_[o].of == s.seed] for o in beyond], seeds[j] - seeds[s.seed], beyond)
-            area = _area(t)
-            for o in np.unique(who[who > k]).tolist():
-                mine = who == o
-                s.beside.append((o, _spread(t[mine].mean(1), area[mine]), float(area[mine].sum())))
+        for part in np.unique(whose[k]).tolist():
+            by.setdefault((s.seed, part), {})[k] = np.where(whose[k] == part, s.of, _SKIN)
+    glue: dict[tuple[int, int], list] = {}
+    for (seed, part), pieces in by.items():
+        for k, of in pieces.items():
+            for j in np.unique(of[of != _SKIN]).tolist():
+                beyond = {o: its == seed for o, its in by.get((j, part), {}).items() if (its == seed).any()}
+                if not beyond or max(beyond) < k:
+                    continue
+                t = all_[k].points[of == j]
+                who = np.full(len(t), next(iter(beyond)))
+                if len(beyond) > 1:
+                    who = _beside(bents[k][of == j], [bents[o][its] for o, its in beyond.items()], seeds[j] - seeds[seed], list(beyond))
+                for o in np.unique(who[who > k]).tolist():
+                    glue.setdefault((k, o), []).append(t[who == o])
+    for (k, o), t in sorted(glue.items(), key=lambda q: q[0]):
+        t = np.concatenate(t)
+        area = _area(t)
+        all_[k].beside.append((o, _spread(t.mean(1), area), float(area.sum())))
 
 
 def _beside(mine, theirs, way, names):
