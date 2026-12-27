@@ -117,19 +117,14 @@ def _bodies(x) -> list:
 
 def _at_rest(m) -> np.ndarray:
     """From the points of `m`'s mesh to the object that it is a part of, as it was made, in metres."""
-    out = np.eye(4)
-    if (rest := getattr(m, "_rest", None)) is not None:
-        return rest
-    if (made := getattr(m, "_made", None)) is not None:
-        place, turn, size = made
-        if frame.is_live(*size) or m._inner and frame.is_live(*place, *turn):
-            _refuse(f"{_said(m)}.depth_at(...): its size follows a value, and of a shape given by triangles the depth is worked out for one "
-                    "size only: make it with numbers, and scale it by the value")
-        out[:3, :3] = np.diag([float(fold(v)) for v in size])
-        if m._inner:
-            out[:3, :3] = frame.quaternion_matrix([float(fold(c)) for c in turn]) @ out[:3, :3]
-            out[:3, 3] = [float(fold(c)) for c in place]
-    return out
+    try:
+        out, live = bodies.at_rest(m.node)
+    except ValueError:
+        live = True
+    if live is not None:
+        _refuse(f"{_said(m)}.depth_at(...): its size follows a value, and of a shape given by triangles the depth is worked out for one "
+                "size only: make it with numbers, and scale it by the value")
+    return np.eye(4) if out is None else out
 
 
 def _mesh(m) -> tuple:

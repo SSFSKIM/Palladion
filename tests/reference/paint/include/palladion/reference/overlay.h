@@ -9,6 +9,7 @@
 // that is over the tolerance the next level is drawn.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -29,6 +30,12 @@ struct OverlayImage {
   std::vector<std::uint8_t> level;  // the one its value is of
 };
 
+/// Four numbers that each place of a picture gives by its colour, whose means they are: of what a finish spreads (flat_frame.h).
+struct Given {
+  std::vector<double> mean, change;  // four a pixel: the mean over it, and by how much the last halving of chords and integrals changed that
+  std::vector<float> parts;          // of each of `cells` by `cells` parts of a pixel, row by row, four: what it has of the mean, so that they sum to it
+};
+
 /// What a picture is drawn on: nothing (an overlay over 3D), or the picture's own background, which is
 /// then its lowest drawing.
 enum class Ground : std::uint8_t { Nothing, Background };
@@ -44,6 +51,10 @@ class Overlay {
 
   /// The whole frame, or the pixels that `only` names (a byte each, not zero); the others are left at zero.
   OverlayImage draw(Ground ground, const std::uint8_t* only = nullptr) const;
+
+  /// What `gives` makes of the colour at each place, on the picture's background. `enough`: of each pixel, how large a last change is
+  /// small enough.
+  Given give(const std::function<Rgba(const Rgba&)>& gives, int cells, const std::vector<double>& enough, const std::uint8_t* only = nullptr) const;
 
   /// The composite at a point of the frame on nothing, and its alpha alone; nothing outside the frame.
   /// Thread-safe, and quick after the first call, which finds every pixel's edges. A curve is met as the chords of the finest level that `draw` uses at first (within

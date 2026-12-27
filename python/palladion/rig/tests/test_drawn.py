@@ -390,6 +390,40 @@ def test_named_drawings_that_change_places_are_held_until_their_moment(pld_ir, t
     assert [n for n, _ in runs(shown(s, d, tmp_path, pld_ir))] == [0, 1, 2, 3, 4, 5]
 
 
+def test_a_body_on_a_row_of_drawings_rises_with_the_head_that_a_rig_of_one_joint_has(pld_ir, tmp_path) -> None:  # noqa: F811
+    """A row is gone through in all the time between two poses, with marks as without, so that the drawing which is seen is the one the head is over."""
+    tops, s = {"lean": 0, "half": 1, "up": 2, "turned": 2}, P.Scene(fps=24)
+    body = Drawings({n: P.Rectangle(width=1, height=1 + y, fill_opacity=1).move_to((0, y / 2, 0)) for n, y in tops.items()}, along={"rise": (0, 1, 2, 3)},
+                    marks={n: {"left": (-.5, .5 + y), "right": (.5, .5 + y)} for n, y in tops.items()})
+    man = Rig(joints={"man": (0, 0)})
+    man.mark({"head": (0, 1)}, on="man")
+    s.add(body, man)
+    at = watched(s, body["left"], man["head"])
+    s.play(Act(body, {2.4: {"rise": 0}, 3: {"rise": .05}, 3.25: {"rise": 0}, 4.4: {"rise": 2}, 4.9: {"rise": 2}, 5.9: {"rise": 3}}),
+           Act(man, {3.1: {"head": {"at": (0, 1)}}, 4.4: {"head": {"at": (0, 3)}}}, push=.5))
+    f = values(s, tmp_path, pld_ir)
+    seen = [n for n, k in runs(shown(s, body, tmp_path, pld_ir)) for _ in range(k)]
+    assert (seen[60:88], seen[88:99], seen[99:120]) == (["lean"] * 28, ["half"] * 11, ["up"] * 21), runs(seen)
+    neck = [place(x, at[1])[1] - place(x, at[0])[1] for x in f]
+    assert .3 < min(neck) <= max(neck) < .7, (min(neck), max(neck))  # as it is drawn, half a unit
+
+
+def test_a_part_by_itself_is_on_its_way_all_the_time_and_a_figure_s_is_not() -> None:
+    """An arm that hangs between two marks of a body, and a head whose beard hangs from it: the body is moved by another act, so none of them stands while that goes."""
+    joints = {"hips": (0, 0), "neck": (0, 2), "elbow": (.6, 1.4), "hand": (1.2, 1.4)}
+    arm = lambda: Rig(joints={n: p for n, p in joints.items() if n != "hips"}, chains={"arm": "neck elbow hand"})  # noqa: E731
+    beard = lambda: Rig(joints={"head": (0, 0), "chin": (0, -1), "tip": (0, -2)}, chains={"beard": "head chin tip"}).add(head(along="turn"), on="beard", name="face")  # noqa: E731
+    whole = lambda: Rig(joints=joints, chains={"back": "hips neck", "arm": "neck elbow hand"}, sides=("arm",)).add(mouth(), on="neck", name="mouth")  # noqa: E731
+    waits = {}
+    for name, made, first, last in (
+            ("arm", arm, {"elbow": .5}, {"elbow": -.5}), ("hand", arm, {"hand": {"at": (1, 2)}}, {"hand": {"at": (.6, 1)}}), ("beard", beard, {"face": {"turn": .2}, "chin": .1}, {"face": {"turn": .9}, "chin": .4}),
+            ("row", lambda: head(along="turn"), {"turn": .2, "nose": (0, 0)}, {"turn": .9, "nose": (.1, 0)}), ("mouth", mouth, {"oh": .2}, {"oh": .9}),
+            ("figure", whole, {"left elbow": .5, "mouth": {"oh": .2}}, {"left elbow": -.5, "mouth": {"oh": .9}})):
+        ways = Act(made(), {1: first, 4: last}, push=0)._ways.values()
+        waits[name] = {abs(w(2) - w(1.2)) < 1e-9 for w in ways if w(4.5) != w(1.2)}
+    assert waits == {**dict.fromkeys(("arm", "hand", "beard", "row", "mouth"), {False}), "figure": {True}}
+
+
 def test_the_times_of_a_drawing_that_changes_are_not_those_of_the_joint_it_is_named_after() -> None:
     """A hand's drawings lie on the hand's joint and are named as it is: the change is at its moment, and the arm goes as an arm without them does."""
     def arm(*drawn):

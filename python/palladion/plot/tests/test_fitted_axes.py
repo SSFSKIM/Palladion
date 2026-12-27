@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 
 import numpy as np
 import pytest
@@ -84,9 +85,14 @@ def test_any_ranges_that_fit_are_clear_and_inside(seed) -> None:
         low = rng.choice((0., -size * rng.random(), size * rng.random(), -size))
         return low, low + size * rng.uniform(.1, 1)
     area = Area(-6, -3.5, -6 + rng.uniform(5, 12), -3.5 + rng.uniform(4, 7))
-    ax = P.Axes(rand_range(), rand_range(), within=area, numbers=True, tips=rng.random() < .5,
-                names=(rng.choice(("t", "seconds", None)), rng.choice(("grams left", "y", None))),
-                axis_config={"font_size": rng.choice((20, 28))})
+    ranges = rand_range(), rand_range()
+    try:
+        ax = P.Axes(*ranges, within=area, numbers=True, tips=rng.random() < .5,
+                    names=(rng.choice(("t", "seconds", None)), rng.choice(("grams left", "y", None))),
+                    axis_config={"font_size": rng.choice((20, 28))})
+    except ValueError as refused:  # numbers of many places, as those of a range of a few millionths, may have no room
+        assert re.search(r"the numbers \S+ and \S+ touch on an axis", str(refused)) and min(map(np.ptp, ranges)) < 1e-4, (refused, ranges)
+        return
     inside(ax, area)
     clear(ax)
     for axis in (ax.x_axis, ax.y_axis):
@@ -210,7 +216,7 @@ def test_numbers_are_written_as_their_values_need() -> None:
         return written(P.Axes(terms, (0, 1), within=Area(-6, -3, 6, 3), numbers=(True, False), **kw).x_axis)
 
     assert xs(2000, 2020, 10) == ["2000", "2010", "2020"]
-    assert xs(0, 40000, 20000) == ["0", "20,000", "40,000"]
+    assert xs(0, 40000, 20000) == ["0", "20{,}000", "40{,}000"]  # as TeX sets a comma between figures
     assert xs(0, .5, .25) == ["0.00", "0.25", "0.50"]
     assert xs(1.5, 4.5, 1) == ["1.5", "2.5", "3.5", "4.5"]
     assert xs(0, 6e-7, 3e-7) == ["0", r"3\times 10^{-7}", r"6\times 10^{-7}"]

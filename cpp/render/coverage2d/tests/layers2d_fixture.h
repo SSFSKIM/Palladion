@@ -167,6 +167,8 @@ inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const Dr
   empty.view(view);
   const auto frame = empty.finish();
   regions::Producers producers;
+  if (!store) store = std::make_shared<LayerStore>();
+  store->draw_on(w.device.deviceClass());
   producers.layers = LayerData::make(drawn->contents(), store);
   producers.coverage = FrameData::make(frame, nullptr, nullptr, nullptr, LightSteps::Cpu, nullptr, nullptr, nullptr, drawn);
   const regions::FrameContext context(frame, w.settings, resources, producers);

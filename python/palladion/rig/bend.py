@@ -249,6 +249,43 @@ def widths_cut(verbs, points, widths, shape: Bendable) -> np.ndarray:
     return np.concatenate(out).astype(np.float32)
 
 
+def as_drawn(points: np.ndarray, shape: Bendable, outline: np.ndarray, goes: np.ndarray) -> np.ndarray:
+    """How far the `points` of curves go, four each, that were cut as `shape` into an `outline` whose points go `goes`: the ends as that has them, and the handles so
+    that the curve is as near to all of its pieces as one can be."""
+    pieces, four = np.asarray(shape.pieces, int), four_of(shape.verbs).reshape(-1, 4)
+    last = np.cumsum(pieces) - 1
+    first, of = last - pieces + 1, np.repeat(np.arange(len(pieces)), pieces)
+    s = np.linspace(0, 1, 8)[1:-1]
+    basis = lambda t: np.stack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3], -1)  # noqa: E731
+    a, b = (_parts(pieces)[1] if shape.cuts is None else shape.cuts).T
+    on, wide = basis(a[:, None] + s * (b - a)[:, None]), (b - a)[:, None, None]  # places on each piece, along the curve it is of
+    ends = np.stack([goes[four[first, 0]], goes[four[last, 3]]], 1)
+    left = basis(s) @ goes[four] - on[:, :, [0, 3]] @ ends[of]
+    normal, right = np.zeros((len(pieces), 2, 2)), np.zeros((len(pieces), 2, 2))
+    inner = on[:, :, 1:3]
+    np.add.at(normal, of, wide * inner.transpose(0, 2, 1) @ inner)
+    np.add.at(right, of, wide * inner.transpose(0, 2, 1) @ left)
+    out = np.concatenate([ends[:, :1], np.linalg.solve(normal, right), ends[:, 1:]], axis=1)
+    quads = np.asarray(points, float).reshape(-1, 4, 2)
+    if len(quads) == len(pieces):
+        return out.reshape(-1, 2)
+    # One that only closes the outline may be in the one and not in the other.
+    at = np.concatenate([outline[four[first, 0]], outline[four[last, 3]]], axis=1)
+    return out[[int(np.abs(at - (*q[0], *q[3])).sum(1).argmin()) for q in quads]].reshape(-1, 2)
+
+
+def four_of(verbs) -> np.ndarray:
+    """Which points of an outline of cubics are the four of each."""
+    out, at = [], 0
+    for v in verbs:
+        if v == _V.CubicTo:
+            out += range(at - 1, at + 3)
+            at += 3
+        elif v == _V.MoveTo:
+            at += 1
+    return np.array(out, int)
+
+
 def bendables(outlines: Sequence[tuple], marks: Marks, *, reach: float | None = None, moves: Sequence[np.ndarray] | None = None,
               tolerance: float = TOLERANCE) -> list[Bendable]:
     """`bendable` of many outlines, (verbs, points) each, worked out together, which takes far less time than one by one."""

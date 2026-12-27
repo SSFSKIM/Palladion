@@ -38,10 +38,31 @@ scene::Draw2 lit(scene::FieldUse f) {  // its first row at the frame's top
   d.paint = scene::PaintKind::Field, d.field = scene::make_field(std::move(f));
   return d;
 }
-RestPlace first_of(std::span<const uint32_t> net, int x, int y) {
-  return RestPlaces(net, x, y).middle(0);
-}
+RestPlaces places_at(std::span<const uint32_t> net, int x, int y) { return {{float(x), float(y)}, false, net}; }
+RestPlace first_of(std::span<const uint32_t> net, int x, int y) { return places_at(net, x, y).middle(0).at; }
 double red(const auto& shot, int x, int y) { return shot[size_t(y * W + x)][0]; }
+
+TEST(Rest, ALongGroundTakesABoundedGrid) {
+  constexpr int side = 1 << 20;
+  const auto rest = grid(1, side / 2, [](Point p) { return Point{p[0] + side / 2, p[1] + side / 2}; });
+  Nets nets;
+  ASSERT_EQ(nets.add(*rest, {1, 0, 0, 1, 0, 0}, side, side, false, nullptr, 1920 * 1080), 1u);
+  const auto& w = nets.placed[0].words;
+  EXPECT_LT(w.size(), 1u << 20);
+  EXPECT_NEAR(first_of(w, side - 2, 1).x, side / 2 - 2, .01);
+}
+
+TEST(Rest, ANarrowDrawDoesNotShortenTheNextDrawsNet) {
+  const auto rest = grid(2, 64, [](Point p) { return Point{p[0] * (p[0] > 0 ? .5 : 1) + 64, p[1] + 64}; });
+  const scene::Affine2d map{1, 0, 0, 1, 0, 0};
+  Nets with, alone;
+  ASSERT_NE(with.add(*rest, map, 32, 128), 0u);
+  const auto wide = [&](Nets& nets) {
+    const auto n = nets.add(*rest, map, 128, 128);
+    return first_of(nets.placed.at(n - 1).words, 88, 24).x;
+  };
+  EXPECT_EQ(wide(with), wide(alone));
+}
 
 TEST(Rest, AnUnbentNetShowsWhatThePaintShowsWithoutOne) {
   Resources r;
@@ -145,9 +166,9 @@ TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
           if (least >= 0) want = Point{(1 - b - c) * q[0][0] + b * q[1][0] + c * q[2][0], (1 - b - c) * q[0][1] + b * q[1][1] + c * q[2][1]};
         }
         if (!want || close) continue;
-        const RestPlaces places(net.words, x, y);
+        const RestPlaces places = places_at(net.words, x, y);
         if (places.parts() > 1) continue;  // the test of a drawing that lies over itself
-        const auto got = places.middle(0);
+        const auto got = places.middle(0).at;
         ++inside;
         const Point there = at(net.frame, *want);
         far = std::max(far, std::hypot(got.x + .5 - there[0], got.y + .5 - there[1]));
@@ -367,7 +388,7 @@ TEST(Rest, WhereADrawingIsSqueezedAPixelHasTheMeanOfWhatItGoesOver) {
             const double q = std::cos(turn * std::numbers::pi / 180) * (px - 80) + std::sin(turn * std::numbers::pi / 180) * (py - 60);
             return std::fabs(q) < 20 / squeeze ? q * squeeze : q + std::copysign(20 - 20 / squeeze, q);
           };
-          const RestPlaces places(nets.placed[0].words, x, y);
+          const RestPlaces places = places_at(nets.placed[0].words, x, y);
           const double here = std::fabs(along(x + .5, y + .5));
           if (here > 30) { EXPECT_EQ(places.size(0), 1u); }
           if (here > 20 - squeeze) continue;

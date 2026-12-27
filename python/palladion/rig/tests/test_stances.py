@@ -87,6 +87,37 @@ def test_in_its_own_stance_a_drawing_is_as_it_was_drawn(pld_ir, tmp_path, on) ->
             assert np.linalg.norm(p - corner, axis=1).min() < 2e-4, (n, corner)
 
 
+@pytest.mark.parametrize("on, hangs", [("back", 0), ("back", 1), ("head chest hips right knee", None), (("chest", "hips", "right hip", "pocket", "belt", "head"), None)])
+def test_a_limb_that_is_elsewhere_on_the_body_in_a_stance_bends_nothing_there(pld_ir, tmp_path, on, hangs) -> None:  # noqa: F811
+    """The drawings of it show the hips where they are; and from there the body goes with them as ever. What is told of it is where it is told."""
+    s, says = P.Scene(fps=24), {"right hip": {"shift": (.1, .05)}, "back": .1}
+    g = P.Rig(joints={**STANDS, "tie": (-.12, 1.6), "end": (-.2, 1.3)}, chains=CHAINS | {"sash": "hips tie end"}, sides=("leg",), profile="right", alive=0)
+    g.mark({"pocket": (-.1, 1.4), "belt": (.1, 1.55)}, on="hips")
+    told = {**SEATED, "right hip": (-.75, .7), "left hip": (-.3, .75), "tie": (-.7, .95), "end": (-.9, .7), "pocket": (-.7, .72)}
+    g.drawn("sit", told)
+    line = [(x, y) for x, y in zip(np.linspace(-1.2, .3, 40), np.linspace(.75, .85, 40))]  # across the hips
+    corners = {"stand": COATS["stand"], "sit": [*line, (-.15, 2.0), (-.65, 2.0)]}
+    g.add(P.Drawings({n: P.Polygon(*((*c, 0) for c in cs), color=P.WHITE, fill_opacity=1, stroke_width=0) for n, cs in corners.items()}), on=on, name="coat",
+          **{} if hangs is None else {"hangs": hangs})
+    s.add(g)
+    s.play(P.Act(g, {.5: "sit"}))
+    s.wait(1.5)
+    s.play(P.Act(g, {.5: g.pose("sit", says)}))
+    s.wait(1.5)
+    coat = g._staged["coat"].part._ones["sit"]
+    (h := coat[0] if len(coat) else coat).node.key = "seated"
+    names = ["right hip", "left hip", "tie", "end", "pocket", "belt"]
+    frames, at = played(s, g, tmp_path, pld_ir, *names)
+    k = round(1.9 * 24)
+    for n in ("right hip", "left hip", "tie", "end", "pocket"):
+        assert np.allclose(at[n][k], told[n], atol=1e-5), n
+    assert np.allclose(at["belt"][k], g._stances["sit"].rest["belt"], atol=1e-5)
+    p, q = (np.array([float.fromhex(v) for v in f["seated"]["geometry"]["points"]]).reshape(-1, 2) for f in (frames[k], frames[-1]))
+    assert max(np.linalg.norm(p - c, axis=1).min() for c in corners["sit"]) < 1e-4
+    near = np.argmin(np.linalg.norm(p - told["right hip"], axis=1))
+    assert np.linalg.norm(q[near] - p[near]) > .04
+
+
 def test_both_drawings_are_one_shape_where_they_change_places(pld_ir, tmp_path) -> None:  # noqa: F811
     g = sitter("sit")
     s = P.Scene(fps=24)
@@ -142,6 +173,47 @@ def test_each_drawing_hangs_by_its_own_rest(pld_ir, tmp_path, drawn) -> None:  #
             p, q = points(f, of_two), points(f, of_one)
             assert max(far(p, dense(q)), far(q, dense(p))) < .01, (of_two, i)
         assert np.abs(points(frames[-1], of_one) - points(frames[0], of_one)).max() > .1, "and it does hang"
+
+
+#: A coat with a tab folded in at its side, which opens as she sits: points that lie close together in the one are far apart in the other.
+TAB = {"stand": [(-.35, .5), (.35, .5), (.35, 1.2), (.2, 1.25), (.35, 1.3), (.25, 2.7), (-.25, 2.7)],
+       "sit": [(-.85, .3), (.1, .25), (.53, .7), (.5, .8), (.1, .9), (-.15, 2.0), (-.65, 2.0)]}
+
+
+@pytest.mark.parametrize("coats, says", [(LONG["mixed"], {"right hip": 1.5, "back": -1.0}), (LONG["apart"], {"right hip": 1.5, "back": -1.0}), (TAB, "sit"), (None, {"right hip": 1.5, "back": -1.0})])
+def test_a_script_reads_a_coat_where_the_film_has_it(pld_ir, tmp_path, coats, says) -> None:  # noqa: F811
+    """What hangs bends much between the ends of its long sides, and of drawings that are mixed each point is its own in both."""
+    shape = lambda cs: P.Polygon(*((x, y, 0) for x, y in cs), color=P.WHITE, fill_opacity=1, stroke_width=0)  # noqa: E731
+    g = P.Rig(joints=STANDS, chains=CHAINS, sides=("leg",), profile="right", alive=0).drawn("sit", SEATED, made_for="left knee")
+    g.add(shape(LONG["mixed"]["stand"]) if coats is None else P.Drawings({n: shape(c) for n, c in coats.items()}), on="back", name="coat", hangs=1)
+    g.set_pose(g.pose(says))
+    h = g._bending[-1] if coats is None or g._staged["coat"].part.apart is None else next(o for o in g._staged["coat"].part._ones["stand"].get_family() if getattr(o, "_bent", None) is not None)
+    h.node.key = "coat"
+    edges = [(P.LEFT, 0), (P.DOWN, 1), (P.RIGHT, 0), (P.UP, 1)]
+    s, box = P.Scene(fps=24), [P.ValueTracker(0) for _ in edges]
+    for i, (v, (to, k)) in enumerate(zip(box, edges)):
+        v.set_value(h.live.get_critical_point(to)[k])
+        v.node.key = f"edge {i}"
+    s.add(g, *box)
+    s.wait(.1)
+    f = values(s, tmp_path, pld_ir)[-1]
+    number = float.fromhex
+    assert np.allclose([h.get_critical_point(to)[k] for to, k in edges], [number(f[f"edge {i}"]["properties"]["value"][0]) for i in range(4)], atol=1e-6)
+    p = np.array([number(v) for v in f["coat"]["geometry"]["points"]]).reshape(-1, 2)
+    corners = h.get_all_points()[::4, :2]
+    assert max(np.linalg.norm(p - c, axis=1).min() for c in corners) < 1e-6
+    if says == "sit":
+        assert max(np.linalg.norm(corners - c, axis=1).min() for c in coats["sit"]) < 1e-5
+
+
+def test_a_copy_of_a_figure_in_stances_takes_more_drawings() -> None:
+    g = sitter("sit")
+    other = g.copy()
+    hat = {n: P.Dot((x, y, 0), radius=.1) for n, (x, y) in {"stand": (0, 3.3), "sit": (-.4, 2.6)}.items()}
+    other.add(P.Drawings(hat), on="back", name="hat")
+    other.set_pose(other.pose("sit"))
+    one, two = (f.farthest({0: f.rest, 1: "sit"}) for f in (g, other))
+    assert [(f.time, f.nearest) for f in one] == [(f.time, f.nearest) for f in two] and np.allclose([f.far for f in one], [f.far for f in two])
 
 
 def test_what_is_seen_changes_once_and_does_not_hover(pld_ir, tmp_path) -> None:  # noqa: F811

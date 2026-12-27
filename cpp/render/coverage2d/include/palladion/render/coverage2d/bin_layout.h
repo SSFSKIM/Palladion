@@ -23,8 +23,10 @@
 #define G2_WHITE 8u               // a solid of opaque white
 // Tiles where it paints nothing, or hides all below, are told apart (paint_tiles.h): the words of its colour then are the
 // word, from the draws' start, where two bits a tile begin, sixteen tiles a word and each row its own; the first tile's
-// x | y << 16; and the tiles across and down, the same.
+// x | y << 16; and the tiles across and down, the same. The last word of a bent draw's colour, PAINT_BENT, is where its net's map of
+// creased tiles begins (CREASES_*), from the draws' start; 0: it has none.
 #define G2_TILED 64u
+#define G2_CREASES 14  // that word in a draw's
 #define G2_NOTHING 1u
 #define G2_WHOLE 2u
 #define G2_DX_WORDS 8     // tx0, ty0, bw, bh, verb base, path-tile base, row base, reserved
@@ -129,6 +131,7 @@
 #define H_SAMPLED 0x80000000u
 #define H_LIT 0x08000000u  // a single FORM_SIMPLE or FORM_BRUSH, with no edge
 #define H_BRUSH 0x04000000u
+#define H_CREASED 0x02000000u  // with a draw whose pixels may show more than one place at rest (CREASES_*, paint_layout.h)
 #define H_VALUE 0x40000000u
 #define H_KIND(word) (((word) >> 28) & 3u)  // edged, few, many or drawn (streams.h)
 // In R_STEPS: the record's entries, then for each edged one its own cover and
@@ -151,10 +154,12 @@
 // these one a group.
 #define V_KINDS 4
 #define V_VALUES (2 * V_KINDS)
+#define V_MANY 2
 #define V_DRAWN 3
 #define V_LIT (V_VALUES + 2)  // H_LIT tiles, from the far end of V_DRAWN's list
 #define V_BRUSH (V_LIT + 1)  // likewise from the far end of the drawn complex list
-#define V_ARGS (V_BRUSH + 1)
+#define V_CREASED (V_BRUSH + 1)  // H_CREASED tiles, from the far end of V_MANY's list, and those of them with complex pixels from that of its complex one
+#define V_ARGS (V_CREASED + 2)
 #define V_FIRST 40      // where the lists begin; the values' count is the word before
 #define V_LISTS 0       // two words a tile, V_VALUES + 1 lists of as many as the frame has
 #define V_RAW 1         // by cover: G2_RAW_WORDS

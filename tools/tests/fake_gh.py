@@ -49,8 +49,10 @@ def main(argv):
             print(json.dumps({"statuses": [{"context": c, "state": st}
                                            for c, st in s["statuses"].get(sha, {}).items()]}))
         elif "/check-runs" in path:
-            print(json.dumps({"check_runs": [{"name": n, "status": "completed", "conclusion": c, "started_at": "t"}
-                                             for n, c in s["checks"].get(sha, {}).items()]}))
+            # a name's conclusion, or its runs' one after another
+            print(json.dumps({"check_runs": [{"name": n, "status": "completed", "conclusion": c, "started_at": f"t{i}"}
+                                             for n, of in s["checks"].get(sha, {}).items()
+                                             for i, c in enumerate([of] if isinstance(of, str) else of)]}))
         else:
             sys.exit(f"fake gh: unsupported api {path}")
     elif argv[:2] == ["pr", "comment"]:

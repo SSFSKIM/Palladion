@@ -379,21 +379,30 @@ def as_advised(told, tmp_path):
     return eval(compile(str(told.value).split("`")[1], str(tmp_path / "scene.py"), "eval"), {"P": P})
 
 
-def test_a_card_says_that_it_takes_no_blur_at_the_line_that_asks(tmp_path) -> None:
-    """Of the card itself it was refused only as the run began, for a group nobody had made."""
+def test_on_a_card_in_the_world_a_shadow_falls_as_on_the_flat_drawing() -> None:
+    a, flat = (card(shadow=True, glow=True).set_blur(.1) for _ in range(2))
+    scene = P.Scene(camera=P.Camera(look_at=(0, 0, 0), distance=9))
+    sheet = P.InWorld(P.VGroup(a, P.Square(1)))
+    sheet.rotate(1.2, axis=P.RIGHT).rotate(.7, axis=P.OUT).shift((3, 1, 2))
+    scene.add(sheet)
+    scene.play(sheet.animate.rotate(1, axis=P.OUT))
+    assert len(a._laid_under) == len(flat._laid_under) and scene.to_wire() and scene.to_wire(at=.5)
+    assert effects._above(a.node) is None  # how the sheet stands does not count
+
+
+def test_a_card_says_that_it_takes_no_blur_at_the_line_that_asks() -> None:
+    """Of the card itself it was refused only as the run began, for a group nobody had made; what lies on it takes one."""
     def shape():
         return P.Rectangle(fill_opacity=1)
 
     for ask in (lambda: P.InWorld(shape()).set_blur(.3), lambda: P.InWorld(P.Layer(shape())).set_blur(.3),
-                lambda: P.InWorld(shape().set_blur(.3)), lambda: P.InWorld(P.Layer(shape().set_blur(.3))),
-                lambda: P.InWorld(P.VGroup(shape(), shape()))[0][1].set_blur(.3),
-                lambda: P.InWorld(shape()).animate.set_blur(.3)):
-        with pytest.raises(NotImplementedError, match=r"lies on a plane in the 3D world.*What is to look soft.*") as told:
+                lambda: P.InWorld(shape()).animate.set_blur(.3), lambda: P.InWorld(shape()).set_shadow()):
+        with pytest.raises(NotImplementedError, match=r"a card in the 3D world.*`P.InWorld\(P.Layer\(shape, (blur|shadow)="):
             ask()
-        assert isinstance(as_advised(told, tmp_path), P.Box)
-    with pytest.raises(NotImplementedError, match="lies on a plane in the 3D world.*flat on the screen$"):
-        P.InWorld(shape()).set_shadow()
-    assert P.InWorld(shape().set_shadow().set_shadow(False)).set_shadow(False) is not None
+    P.InWorld(P.VGroup(shape(), shape()))[0][1].set_blur(.3)
+    scene = P.Scene(camera=P.Camera(look_at=(0, 0, 0), distance=9))
+    scene.add(P.InWorld(shape().set_blur(.3)), P.InWorld(P.Layer(shape(), blur=.3)))
+    assert scene.to_wire()
 
 
 def test_solids_say_what_to_write_in_place_of_a_blur_and_it_works(pld_ir, tmp_path) -> None:

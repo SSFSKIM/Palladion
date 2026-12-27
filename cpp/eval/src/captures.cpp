@@ -1841,18 +1841,18 @@ std::optional<std::array<SceneEvaluator::Impl::Lying, 2>> SceneEvaluator::Impl::
   return std::array{*from, *to};
 }
 
-std::optional<std::array<SceneEvaluator::Impl::Lying, 2>> SceneEvaluator::Impl::two_of(std::uint32_t n, std::uint32_t part, std::optional<std::int32_t> common,
+std::optional<std::array<SceneEvaluator::Impl::Lying, 2>> SceneEvaluator::Impl::two_of(std::uint32_t n, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under,
                                                                                        const StepScene& scene) const {
-  if (!common) return lying(n, part, scene, {});
+  if (!under) return lying(n, part, scene, {});
   std::array<Lying, 2> two;  // on one plane, whatever moves it
   const std::array<std::uint32_t, 2> of{n, part};
-  for (std::size_t k = 0; k < 2; ++k) two[k].space = std::uint32_t(*common), two[k].own = affine2(relative(scene, of[k], std::uint32_t(*common), {}));
+  for (std::size_t k = 0; k < 2; ++k) two[k].space = (*under)[k], two[k].own = affine2(relative(scene, of[k], (*under)[k], {}));
   return two;
 }
 
-SceneEvaluator::Impl::CasterIn SceneEvaluator::Impl::caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::int32_t> common,
+SceneEvaluator::Impl::CasterIn SceneEvaluator::Impl::caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under,
                                                                const StepScene& scene) const {
-  const auto two = two_of(caster, part, common, scene);
+  const auto two = two_of(caster, part, under, scene);
   if (!two) return {.height = std::nan("")};
   const auto& [from, to] = *two;
   const auto place = [&](double x, double y) {
@@ -1872,15 +1872,15 @@ SceneEvaluator::Impl::CasterIn SceneEvaluator::Impl::caster_in(std::uint32_t cas
   return {{x[0] - zero[0], x[1] - zero[1], y[0] - zero[0], y[1] - zero[1], at[0], at[1]}, at[2], size_between(from.plane, above, to.plane, to.own) / own};
 }
 
-SceneEvaluator::Impl::LampIn SceneEvaluator::Impl::lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common,
+SceneEvaluator::Impl::LampIn SceneEvaluator::Impl::lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under,
                                                            const StepScene& scene) const {
-  const auto two = two_of(lamp, part, common, scene);
+  const auto two = two_of(lamp, part, under, scene);
   if (!two) return {{std::nan(""), std::nan(""), std::nan("")}};
   const auto& [from, to] = *two;
   if (!far) return {place_by(*two, lamp, scene, {}), size_between(from.plane, from.own, to.plane, to.own)};
   // The direction is in the coordinates of whom the lamp lies under.
   const std::uint32_t up = std::uint32_t(nodes[lamp].parent);
-  const std::array<double, 6> above = up == from.space ? std::array<double, 6>{1, 0, 0, 1, 0, 0} : affine2(relative(scene, up, from.space, {}));
+  const std::array<double, 6> above = up == from.space || lamp == from.space ? std::array<double, 6>{1, 0, 0, 1, 0, 0} : affine2(relative(scene, up, from.space, {}));
   const auto& d = scene.node(lamp)[S::PropertyId::Translation];
   return {direction_between(from.plane, above, {d[0], d[1], d[2]}, to.plane, to.own)};
 }

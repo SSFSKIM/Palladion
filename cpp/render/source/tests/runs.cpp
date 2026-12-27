@@ -24,6 +24,7 @@
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 
 namespace {
@@ -43,6 +44,8 @@ loop::EngineJob prepare(gpu::Device& d, U width, U height, const eval::Shutter& 
     preset.settings->output_height = height;
     preset.settings->shutter_steps = shutter.steps;
     preset.settings->shutter_angle = shutter.angle;
+    for (auto& line : preset.class_preferences)
+      if (view3d::cleans(line->node)) line->implementations.clear();  // edges by samples, as the daemon's where nobody asks (set_edges)
   };
   loop::EngineJob job = source::make_job(d, build, "preview", change, {.two_views = two_views, .overlay = overlay && *overlay ? overlay : coverage2d::kGroup});
   if (finish) {  // as the daemon's

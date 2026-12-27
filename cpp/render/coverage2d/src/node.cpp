@@ -38,7 +38,7 @@ static_assert(kMostLevels == 16);  // coverage2d_levels.slang's kMostBelow
 
 constexpr uint32_t kPipelines = 6;       // of plain steps
 constexpr uint32_t kPaintPipelines = 4;  // of the others: they write the ids or not as `base` says
-constexpr uint32_t kLevelPipelines = 7;  // more of the others'
+constexpr uint32_t kLevelPipelines = 9;  // more of the others'
 constexpr char kPrefillPass[] = "coverage2d.prefill";
 static_assert(sizeof(Y5) == 16 && regions::kOverlayTile == kTile);
 
@@ -153,12 +153,12 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
 uint64_t tiles_of(const TileLists& l) { return uint64_t(l.tiles_x) * ((l.height + kTile - 1) / kTile); }
 // Each tile is in one list of those that write its record, by whose counts the passes go on: empty if so.
 std::string lists_error(const TileLists& l) {
-  const uint64_t tiles = tiles_of(l), flat = uint64_t(l.empty.count) + l.flat.count, edged = uint64_t(l.edged.count) + l.few.count + l.many.count + l.drawn.count + l.lit.count + l.brush.count;
+  const uint64_t tiles = tiles_of(l), flat = uint64_t(l.empty.count) + l.flat.count, edged = uint64_t(l.edged.count) + l.few.count + l.many.count + l.drawn.count + l.lit.count + l.brush.count + l.creased.count;
   if (l.empty.first == 0 && flat + edged == tiles) return {};
   return "coverage2d: the lists hold " + std::to_string(flat) + " + " + std::to_string(edged) + " of " + std::to_string(tiles) + " tiles";
 }
 std::vector<Count> list_counts(const TileLists& l) {
-  const uint32_t edged = l.stored_tiles(), complex = l.complex.count + l.few_complex.count + l.many_complex.count + l.drawn_complex.count;
+  const uint32_t edged = l.stored_tiles(), complex = l.complex.count + l.few_complex.count + l.many_complex.count + l.drawn_complex.count + l.creased_complex.count;
   const ListWork &e = l.edged_work, &x = l.complex_work;
   return {{kTiles, tiles_of(l) + edged + complex, 1},
           {kEdgedTiles, edged, std::min(edged, 1u)},
@@ -234,9 +234,11 @@ uint64_t compose(gpu::PassEncoder& e, const RecordContext& c, const Options& o, 
   drawn_list("edged", l.plain ? 2 + ids : kPipelines + 2, l.edged);
   drawn_list("few", levels, l.few), drawn_list("many", levels + 1, l.many), drawn_list("drawn", levels + 3, l.drawn);
   drawn_list("lit", levels + 5, l.lit), drawn_list("brush", levels + 6, l.brush);
+  drawn_list("creased", levels + 7, l.creased);
   drawn_list("complex", l.plain ? 4 + ids : kPipelines + 3, l.complex, l.complex_work.worst.batches);
   drawn_list("few complex", levels + 2, l.few_complex, l.complex_work.worst.batches), drawn_list("many complex", levels + 2, l.many_complex, l.complex_work.worst.batches),
-      drawn_list("drawn complex", levels + 4, l.drawn_complex, l.complex_work.worst.batches);
+      drawn_list("drawn complex", levels + 4, l.drawn_complex, l.complex_work.worst.batches),
+      drawn_list("creased complex", levels + 8, l.creased_complex, l.complex_work.worst.batches);
   return at;
 }
 
@@ -541,7 +543,7 @@ static void add_records(Implementation& i, const Options& o) {
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
   for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged_ids", "coverage_complex_ids"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e) + ".paint"});
-  for (const char* e : {"coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush"})
+  for (const char* e : {"coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_creased", "coverage_creased_complex"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e)});
   i.exec.pipelines.push_back(places_kernel(i.exec.modules));
 }

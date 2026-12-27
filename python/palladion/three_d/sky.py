@@ -333,13 +333,30 @@ class ClearSky(SkyPicture):
         self._stood = self.node.angle
 
 
-def sky_of(said) -> Sky | None:
-    """What `P.Scene(sky=)` is given: a sky, the name of its picture, a colour, or several from overhead down to the horizon."""
+# The clear skies that go by a name: what is said to `ClearSky` for each.
+NAMED = {"clear": {}, "sunset": {"elevation": 3 * math.pi / 180}}
+
+
+def sky_of(said, light: str | None = None) -> Sky | None:
+    """What `P.Scene(sky=)` is given: a sky, a clear one's name, the name of its picture, a colour, or several from overhead
+    down to the horizon. `light`: the named light that is stated beside it."""
+    if isinstance(said, str) and said in NAMED:
+        said = ClearSky(**NAMED[said])
+    if isinstance(said, ClearSky) and light is not None:
+        raise ValueError(f"Scene(light={light!r}) beside a clear sky, which has its own sun: for another hour say its height, "
+                         f"`sky=P.ClearSky(elevation=8*P.DEGREES)`, or keep `light={light!r}` and give a colour as the sky")
     if said is None or isinstance(said, Sky):
         return said
     if isinstance(said, os.PathLike) or isinstance(said, str) and "." in said or isinstance(said, (tuple, list)) and len(said) > 1 and all(isinstance(c, str) for c in said):
         return SkyPicture(said)
-    return Sky(said)
+    try:
+        return Sky(said)
+    except ValueError as e:
+        if not isinstance(said, str) or said.startswith("#"):
+            raise
+        raise ValueError(f"Scene(sky={said!r}): there is no such sky, and no colour of that name either. By name there are "
+                         f"{' and '.join(repr(k) for k in NAMED)}; any hour is `sky=P.ClearSky(elevation=30*P.DEGREES)`, by the sun's height, with "
+                         "thin high clouds `clouds=.4`") from e
 
 
 __all__ = ["ClearSky", "Sky", "SkyPicture", "sky_of"]

@@ -62,7 +62,7 @@ struct Layers {
 [shader("compute")]
 [numthreads(64,1,1)]
 void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  if (refused(lid,B_CHUNK_WORDS)) return;
+  if (elsewhere(group.x) || refused(lid,B_CHUNK_WORDS)) return;
   const uint h = at(R_HELD,G2_HELD_WORDS,group.x,0u), tile = gWork[h], what = gWork[h+2u], n = what&0xffffu, layers = gWork[h+3u]&0xffffu;
   const uint steps = regOff(R_STEPS)+gWork[h+1u];
   if ((what&(H_LIT|H_BRUSH)) != 0u) {
@@ -161,13 +161,14 @@ void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     InterlockedAdd(g.cover[V_FIRST-1u],1u);
     return;
   }
+  const bool creased = (what&H_CREASED) != 0u;  // from the far end of lists that it can't be in, as whole forms above
   [unroll] for (uint k=0u; k<2u; ++k) {
     if (k == 1u && pixels == 0u) break;
-    const uint list = kind+k*V_KINDS;
+    const uint list = (creased ? V_MANY : kind)+k*V_KINDS, args = 3u*(creased ? V_CREASED+k : list);
     uint slot;
-    InterlockedAdd(g.cover[3u*list],1u,slot);
-    if (k == 1u) InterlockedMax(g.cover[3u*list+2u],(pixels+31u)/32u);  // a group for each 32 of its complex pixels
-    const uint w = cover_at(V_LISTS)+2u*(list*nt+slot);
+    InterlockedAdd(g.cover[args],1u,slot);
+    if (k == 1u) InterlockedMax(g.cover[args+2u],(pixels+31u)/32u);  // a group for each 32 of its complex pixels
+    const uint w = cover_at(V_LISTS)+2u*(creased ? (list+1u)*nt-1u-slot : list*nt+slot);
     g.cover[w] = tile;
     g.cover[w+1u] = sHead;
   }

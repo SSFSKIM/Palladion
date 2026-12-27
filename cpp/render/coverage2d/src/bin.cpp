@@ -435,6 +435,7 @@ struct Summary {
     const auto most = [&](float size) { return times(4,plus(sat(Wide(std::min(way/size,4e9f))),plus(path.lines,1))); };
     last.edges = std::min({all,met,most(16)});
     last.pixels = std::min(of ? of->pixels : times(256,last.edges),most(1));
+    b.edged += last.edges, b.edge_pixels += last.pixels;
   }
   void bin(const Draw& d, const PathWords& path, const Seen::Of* of) {
     const std::span<const U> w = path.words;
@@ -548,7 +549,7 @@ struct Summary {
 
   // What folding and the coverage of what it leaves can take (bin_layout.h), of draws whose extents are given. Only tiles
   // that are left with a level, a clip's edge or a painted draw take any of it. `paints` has the further ones behind.
-  void grouped(const GroupTable& t, std::span<const Paint> paints, std::span<const Extent> of, std::vector<uint8_t>& deep_tiles) {
+  void grouped(const GroupTable& t, std::span<const Paint> paints, std::span<const PlacedNet> nets, std::span<const Extent> of, std::vector<uint8_t>& deep_tiles) {
     // By group: how deep it lies, the levels open in it and in its mask, the tiles that its clips leave it, and over the
     // clips around its draws their sums.
     struct In {
@@ -559,10 +560,13 @@ struct Summary {
     const auto common = [](const Rect& a, const Rect& b) { return Rect{std::max(a.x,b.x),std::max(a.y,b.y),std::min(a.r,b.r),std::min(a.b,b.b)}; };
     const auto stays = staying(t,paints);
     std::vector<In> in(t.groups.size());
-    std::vector<int64_t> of_borders, of_levels;
+    std::vector<int64_t> of_borders, of_levels, of_steps;
     Difference borders(frame.r,frame.b,of_borders), levels(frame.r,frame.b,of_levels);  // and in `levels` the tiles of painted draws
+    Difference steps_of(frame.r,frame.b,of_steps);
+    const auto weight_of = [](const Paint& p) { return PAINT_DRAWN(p.what) ? kDrawnWeight : p.pictured() || (p.what & PAINT_RARE) ? kRareWeight : 1u; };
     U border_words = 0;
     std::vector<uint8_t> shown(seen ? frame.size() : 0);  // and of painted draws those where they can be seen
+    std::vector<uint64_t> seen_weight(seen ? frame.size() : 0);  // instead of `steps_of`
     for (size_t g=0; g<t.groups.size(); ++g) {
       const Group& it = t.groups[g];
       In now{0,1,frame,0,0};
@@ -593,11 +597,19 @@ struct Summary {
     for (U d=0; d<of.size(); ++d) {
       if (t.is_clip(d)) continue;
       bool painted = !paints[d].plain();
-      for (U i=t.paint[d], end = d+1 < of.size() ? t.paint[d+1] : U(paints.size()); i<end; ++i) painted |= !paints[i].plain();
+      U weight = weight_of(paints[d]);
+      for (U i=t.paint[d], end = d+1 < of.size() ? t.paint[d+1] : U(paints.size()); i<end; ++i) painted |= !paints[i].plain(), weight = std::max(weight,weight_of(paints[i]));  // one of them is drawn
       if (painted && !seen) levels.insert(of[d].box,1);
       if (painted && seen) each_run(d,[&](const Seen::Run& run) { std::fill_n(shown.begin()+ptrdiff_t(run.y*U(frame.r)+run.x),run.end-run.x,uint8_t(1)); });
+      if (!seen) steps_of.insert(of[d].box,weight);
+      else each_run(d,[&](const Seen::Run& run) { for (U x=run.x; x<run.end; ++x) seen_weight[size_t(run.y)*size_t(frame.r)+x] += weight; });
+      if (!paints[d].net || !nets[paints[d].net-1].creases) continue;
+      const auto creased = [&](int x, int y) { return nets[paints[d].net-1].creased_in(U(x),U(y),U(x),U(y)); };
+      const Rect& r = of[d].box;
+      if (seen) each_run(d,[&](const Seen::Run& run) { for (U x=run.x; x<run.end; ++x) seen_weight[size_t(run.y)*size_t(frame.r)+x] += creased(int(x),int(run.y)) ? kCreasedWeight : 0; });
+      else for (int y=r.y; y<r.b; ++y) for (int x=r.x; x<r.r; ++x) if (creased(x,y)) steps_of.insert({x,y,x+1,y+1},kCreasedWeight);
     }
-    for (Difference* d : {&borders,&levels,&clips}) d->sum();
+    for (Difference* d : {&borders,&levels,&clips,&steps_of}) d->sum();
     // The tiles that can be held, summed from the frame's corner.
     const size_t stride = size_t(frame.r)+1;
     std::vector<U> held(stride*(size_t(frame.b)+1));
@@ -614,6 +626,10 @@ struct Summary {
         some = true;
       }
       const size_t at = size_t(y)*stride+size_t(x);
+      if (some) {
+        const uint64_t weight = (seen ? seen_weight[own] : steps_of.at(x,y))+uint64_t(borders.at(x,y));
+        b.steps_weight += weight, b.max_steps_weight = std::max(b.max_steps_weight,weight);
+      }
       held[at+stride+1] = held[at+stride]+held[at+1]-held[at]+some;
     }
     const auto within = [&](const Rect& r) -> U {
@@ -707,7 +723,7 @@ struct Summary {
   }
 
   // The entries of a tile stay in `draws` once this has run.
-  void finish(const GroupTable& table, std::span<const Paint> paints, std::span<const Extent> extents) {
+  void finish(const GroupTable& table, std::span<const Paint> paints, std::span<const PlacedNet> nets, std::span<const Extent> extents) {
     auto& c = out.constants;
     U nd = c[C_ND] = U(out.draws.size()), nt = frame.size();
     draws.sum();
@@ -731,7 +747,7 @@ struct Summary {
     }
     b.max_path_segments = std::min(b.max_path_segments,b.max_tile_segments);
     varied(paints,extents);
-    if (out.folds) grouped(table,paints,extents,deep_tiles);
+    if (out.folds) grouped(table,paints,nets,extents,deep_tiles);
     // One group per scan, at most G2_MAX_BLOCKS steps.
     b.scan_blocks[0] = (nd+G2_BLOCK-1)/G2_BLOCK;
     b.scan_blocks[1] = (nt+G2_BLOCK-1)/G2_BLOCK;
@@ -874,7 +890,16 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
     to.insert(to.end(),told->words.begin(),told->words.end());
   }
   while (word()%4) to.push_back(0);
+  for (U i=0; i<u.rows; ++i) {
+    if (!(paints[i].what&PAINT_BENT)) continue;
+    const PlacedNet& net = placed.nets[paints[i].net-1];
+    const U at = net.creases ? table.nets[paints[i].net-1]+net.creases : 0;
+    if (i < nd) u.draws[i].paint.color[3] = std::bit_cast<float>(at);
+    else to[size_t(i-nd)*G2_DRAW_WORDS+G2_CREASES] = at;
+    u.creased |= at != 0;
+  }
 }
+static_assert(offsetof(Draw,paint) == 4*(G2_CREASES-3));
 const scene::Path32& square() {
   static const scene::Path32 unit{{0,1,1,1,4},{{0,0},{1,0},{1,1},{0,1}}};
   return unit;
@@ -1031,7 +1056,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (ref.kind == scene::GeometryRef::Kind::Generated && !src) throw std::invalid_argument("coverage2d: missing bin path");
     LastMap map;
     const size_t start = bits.size();
-    if (ref.kind == scene::GeometryRef::Kind::Whole || d->edge) {  // whole pixels, so it has no edge that shows
+    if (whole_pixels(*d)) {  // whole pixels, so it has no edge that shows
       if (!paint.whole()) continue;
       const auto [x0,y0,x1,y1] = paint.reach(drawn);
       map = {float(x1-x0),0,0,float(y1-y0),{},{float(x0),float(y0)}};
@@ -1224,7 +1249,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   u.paints = std::move(table);
   Summary& bounds = anew ? *anew : summary;
   bounds.rough = rough;
-  bounds.finish(groups,paints,extents);
+  bounds.finish(groups,paints,drawn.nets.placed,extents);
   if (seen) put_seen(u,*seen,bounds.deep);
   return u;
 } catch (Refused failure) {

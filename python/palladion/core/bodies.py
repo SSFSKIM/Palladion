@@ -118,6 +118,27 @@ def breaks(b: Body, scene) -> Surface | None:
     return None
 
 
+def at_rest(n: Surface) -> tuple:
+    """How the points of `n` lie in the body as it was made, in metres (package.fbs Surface.at_rest): `(matrix, sizes)`, a matrix of
+    numbers, or None where the two are one, and the sizes that multiply what it gives where those follow a value, else None."""
+    from palladion.mobject import frame
+    from palladion.mobject.values import fold
+
+    if n.rest is not None:
+        return n.rest, None
+    if n.made is None:
+        return None, None
+    place, turn, size = ([fold(v) for v in of] for of in n.made)
+    if not n.inner:
+        return (None, tuple(size)) if frame.is_live(*size) else (np.diag([*map(float, size), 1.0]), None)
+    if frame.is_live(*size, *place, *turn):
+        raise ValueError("its size follows a value, and it is one of several parts, each turned and placed in the whole")
+    out = np.eye(4)
+    out[:3, :3] = frame.quaternion_matrix(turn) @ np.diag(size)
+    out[:3, 3] = place
+    return out, None
+
+
 def is_cut(n: Node) -> bool:
     while n is not None and not n.cut_by:
         n = n.parent
@@ -126,12 +147,12 @@ def is_cut(n: Node) -> bool:
 
 def asked(n: Surface) -> list[Body]:
     """The bodies that the package is to speak of, by those of `n`'s skin: of what a Cutter acts on, all of it alike, and of
-    what has a colour for its cut faces."""
+    what says what it is made of inside."""
     beside = n.skin.beside(n)
-    if not any(P.CutColor in m._props for m in beside) and not any(m.cut_by for m in beside) and not is_cut(n):
+    if not any(P.CutColor in m._props or m.inside is not None for m in beside) and not any(m.cut_by for m in beside) and not is_cut(n):
         return []
     return [b for b in n.skin.bodies(n) if len({frozenset(map(id, m.cut_by)) for m in b.surfaces}) == 1
-            and (is_cut(b.surfaces[0]) or any(P.CutColor in m._props for m in b.surfaces))]
+            and (is_cut(b.surfaces[0]) or any(P.CutColor in m._props or m.inside is not None for m in b.surfaces))]
 
 
 def said(n: Surface, scene) -> dict:

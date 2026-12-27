@@ -7,6 +7,7 @@
 
 #include "around.h"
 #include "corpus.h"
+#include "palladion/ir/self_check.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/cutting.h"
 
@@ -16,11 +17,11 @@ namespace {
 /// A floor, a camera above it that looks down, and a sky.
 struct Room : Package {
   Spans span{*this, {}};
-  std::uint32_t eye, floor, sky;
-  Room() {
+  std::uint32_t eye, floor, sky = 0;
+  explicit Room(bool under_a_sky = true) {
     eye = camera();
     base(eye, P::Translation, constant({0, 0, 10}));
-    base(sky = light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
+    if (under_a_sky) base(sky = light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
     floor = thing(0, 0, 0, 20);
   }
   std::uint32_t thing(double x, double y, double z, double size = 1) {
@@ -82,6 +83,38 @@ TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
   }
 }
 
+// What glows lights the things beside it with no lamp, no sky and no fill in the scene, by what the build measured: light from all
+// round, which things keep off. `late`: from the frame on that it is there.
+TEST(SceneAround, AGlowAloneIsLightFromAllRound) {
+  for (const bool late : {false, true}) {
+    Room r(false);
+    const auto panel = r.thing(0, 0, 3, 4);
+    r.base(panel, P::Emission, constant({10, 5, 1}));
+    if (late) {
+      r.base(panel, P::Visible, constant({0}));
+      r.tween(panel, P::Visible, r.span(5, 0), constant({1}), constant({1}));
+    }
+    const auto o = r.open(10);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    for (const std::int64_t f : {0, 4, 5, 9}) {
+      ir::Diagnostics d;
+      const auto one = w.describe(f, {1}, d);
+      ASSERT_TRUE(one) << f << ": " << messages(d);
+      const bool lit = !late || f >= 5;
+      EXPECT_EQ(one->scene3->sent.places.empty(), !lit) << f;
+      ASSERT_EQ(one->around != nullptr, lit) << f;
+      if (lit) EXPECT_EQ(one->around->still.size(), 2u) << f;
+      const auto whole = w.describe_oracle(f, {1});
+      ASSERT_TRUE(whole) << f;
+      EXPECT_EQ(whole->digest, one->digest) << f;
+    }
+    // And with a shutter that opens before the panel is there.
+    ir::Diagnostics d;
+    EXPECT_TRUE(w.describe(5, {4, 180}, d)) << messages(d);
+  }
+}
+
 // What a light's own factors make of it: of a lamp the two stand beside its light, and its matte part is what an automatic fill
 // sends on; of a sky and a fill the matte part gets its light times the one, what is mirrored times the other, each less what
 // the room sends on of the first.
@@ -131,6 +164,24 @@ TEST(SceneAround, ALightsPartsAreItsLightTimesEach) {
       }
     }
   }
+}
+
+// A surface's gloss is what no snapshot holds: under the self-check such a frame is compared with the description's oracle alone.
+TEST(SceneAround, AFrameWithAGlossOfItsOwnIsDescribedUnderTheSelfCheck) {
+  ASSERT_TRUE(ir::self_check()) << "ctest sets it";
+  for (const P id : {P::Specular, P::Coat, P::Sheen})
+    for (const bool moves : {false, true}) {
+      Room r;
+      const auto as = [&](double v) { return id == P::Sheen ? constant({v, v, v}) : constant({v}); };
+      if (moves) r.tween(r.floor, id, r.span(0, 2), as(1), as(.25));
+      else r.base(r.floor, id, as(.25));
+      const auto o = r.open(3);
+      ASSERT_TRUE(o);
+      for (std::int64_t f = 0; f < 3; ++f) {
+        ir::Diagnostics d;
+        EXPECT_TRUE(Worker(o).describe(f, {}, d)) << messages(d);
+      }
+    }
 }
 
 // Of a scene that rests, one key view, whatever else its frames show.

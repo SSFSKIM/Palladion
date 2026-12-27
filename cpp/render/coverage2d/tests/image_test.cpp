@@ -161,6 +161,106 @@ TEST(Image, WhatIsFinerThanAPixelIsItsMean) {
       }
 }
 
+// A colour and a map of numbers made from the same bytes.
+TEST(Image, APlanesHatchAveragesLightAndItsGrainAveragesNumbers) {
+  Images images;
+  ImageStore store;
+  const auto hatch = images.add(128, 64, [](uint32_t x, uint32_t) {
+    const double v = x & 1;
+    return Pixel{v, v, v, 1};
+  });
+  const scene::Affine2d map{1, 0, 0, 1, 0, 0};
+  const auto numbers = place_image({hatch}, false, map, images.resources(), store, true);
+  ASSERT_TRUE(numbers);
+  scene::Draw2 d;
+  scene::PictureUse use;
+  use.image = hatch, use.place = map;
+  d.picture = std::make_shared<scene::PictureUse>(use), d.color = {1, 1, 1, 1}, d.opacity = 1;
+  PlacedNet plane;
+  plane.leans = true;
+  std::vector<PlacedPicture> placed;
+  paint_image(d, map, 128, 64, images.resources(), store, placed, &plane);
+  ASSERT_EQ(placed.size(), 1u);
+  for (float height : {1.f, 4.f, 5.5f}) {
+    PixelPlace p{};
+    p.leans = true, p.at = {63.5f, 31.5f, {8, 0, 0, height}};
+    EXPECT_NEAR(grain_at(*numbers, p)[0], .5, .003);
+    // Between two pixels that are as large as the picture's lies the mean of their codes, as flat; what one pixel sees of many is light.
+    EXPECT_NEAR(image_at(placed[0], {1, 1, 1, 1}, p)[0] * 0x1p-24 * 255, height == 1 ? 127.5 : 187.52, .5) << height;
+  }
+  // White at a third opacity beside opaque black: a quarter of white's light, at two thirds alpha.
+  use.image = images.add(128, 64, [](uint32_t x, uint32_t) { return x & 1 ? Pixel{1, 1, 1, 1. / 3} : Pixel{0, 0, 0, 1}; });
+  d.picture = std::make_shared<scene::PictureUse>(use);
+  paint_image(d, map, 128, 64, images.resources(), store, placed, &plane);
+  ASSERT_EQ(placed.size(), 2u);
+  PixelPlace p{};
+  p.leans = true, p.at = {63.5f, 31.5f, {8, 0, 0, 4}};
+  const auto c = image_at(placed[1], {1, 1, 1, 1}, p);
+  EXPECT_NEAR(c[3] * 0x1p-24, 2. / 3, .001);
+  EXPECT_NEAR(c[0] * 0x1p-24, .5371 * 2 / 3, .001);
+}
+
+// Seen large, what lies between an image's pixels is the same mix of their codes on a plane as flat.
+TEST(Image, BetweenItsPixelsAPlaneMixesAsFlat) {
+  Images images;
+  ImageStore store;
+  scene::PictureUse use;
+  use.image = images.add(16, 16, noise(5, true)), use.place = {1, 0, 0, 1, 0, 0};
+  scene::Draw2 d;
+  d.picture = std::make_shared<scene::PictureUse>(use), d.color = {1, 1, 1, 1}, d.opacity = 1;
+  PlacedNet plane;
+  plane.leans = true;
+  std::vector<PlacedPicture> placed;
+  paint_image(d, {9, 0, 0, 9, 0, 0}, 144, 144, images.resources(), store, placed);
+  paint_image(d, {9, 0, 0, 9, 0, 0}, 144, 144, images.resources(), store, placed, &plane);
+  ASSERT_EQ(placed.size(), 2u);
+  for (int y = 3; y < 144; y += 11)
+    for (int x = 2; x < 144; x += 7) {
+      PixelPlace p{};
+      p.at = {float(x), float(y), {1, 0, 0, 1}};
+      const auto flat = image_at(placed[0], {1, 1, 1, 1}, p);
+      p.leans = true;
+      const auto got = image_at(placed[1], {1, 1, 1, 1}, p);
+      for (std::size_t k = 0; k < 4; ++k) EXPECT_NEAR(got[k] * 0x1p-24, flat[k] * 0x1p-24, .004) << x << " " << y << " " << k;
+    }
+}
+
+TEST(Image, AStretchedPartOfABentPictureKeepsItsPixels) {
+  Images images;
+  ImageStore store;
+  scene::PictureUse use;
+  use.image = images.add(256, 256, [](uint32_t x, uint32_t) { return Pixel{double(x & 1), 0, 0, 1}; });
+  use.place = {1, 0, 0, 1, 0, 0}, use.pixelated = true;
+  scene::Draw2 d;
+  d.picture = std::make_shared<scene::PictureUse>(use), d.color = {1, 1, 1, 1}, d.opacity = 1;
+  PlacedNet plane;
+  plane.leans = true, plane.within = 1;
+  std::vector<PlacedPicture> placed;
+  paint_image(d, {.125, 0, 0, .125, 0, 0}, 32, 32, images.resources(), store, placed, &plane);
+  ASSERT_EQ(placed.size(), 1u);
+  // On this triangle each pixel spans an eighth of the mean frame's: one pixel of the image.
+  for (int x : {120, 121}) {
+    PixelPlace p{};
+    p.leans = true, p.at = {(x + .5f) / 8 - .5f, 16, {.125f, 0, 0, .125f}};
+    EXPECT_NEAR(image_at(placed[0], {1, 1, 1, 1}, p)[0] * 0x1p-24, x & 1, .002);
+  }
+}
+
+TEST(Image, SquarePixelsOnAPlaneDoNotJumpBetweenCopies) {
+  Images images;
+  ImageStore store;
+  const auto image = images.add(128, 128, [](uint32_t x, uint32_t) { return Pixel{double(x >= 64), 0, 0, 1}; });
+  const auto placed = place_image({image}, true, {1, 0, 0, 1, 0, 0}, images.resources(), store, true);
+  for (float side : {2.f, 4.f, 8.f}) {
+    const auto of = [&](float by) {
+      PixelPlace p{};
+      p.leans = true, p.at = {63.5f - .25f * side, 64, {by, 0, 0, by}};
+      return image_at(*placed, {1, 1, 1, 1}, p)[0] * 0x1p-24;
+    };
+    EXPECT_NEAR(of(side - .0001f), of(side + .0001f), .001) << side;
+  }
+}
+
 TEST(Image, NothingJumpsWhereTheReadersPartsChange) {
   Images images;
   ImageStore store;
@@ -177,6 +277,32 @@ TEST(Image, NothingJumpsWhereTheReadersPartsChange) {
 }
 
 // Of an image that repeats, or is mirrored, past its sides: at one to one its own pixels there.
+// Of numbers that a pixel sees 16 of one way, two that meet anywhere in it are told apart, each with its share: upright and on a plane.
+TEST(Image, TwoStrokesThatMeetBesideAPixelsMiddleAreToldApart) {
+  Images images;
+  ImageStore store;
+  const std::array<Pixel, 2> of{Pixel{40 / 255., 200 / 255., 80 / 255., 1}, Pixel{220 / 255., 60 / 255., 180 / 255., 1}};
+  for (const uint32_t meet : {122u, 124u, 126u, 128u, 130u, 132u, 134u}) {  // the pixel's are 120 to 136
+    const ImageSides numbers{images.add(256, 8, [&](uint32_t x, uint32_t) { return of[x >= meet]; }), schema::Spread::Pad, schema::Spread::Pad, true};
+    for (const bool leans : {false, true}) {
+      const auto placed = place_image(numbers, false, leans ? scene::Affine2d{1, 0, 0, 1, 0, 0} : scene::Affine2d{1. / 16, 0, 0, 1, .5, 0}, images.resources(), store, leans);
+      ASSERT_TRUE(placed);
+      PixelPlace place{};
+      place.leans = leans, place.at = leans ? RestPlace{127.5f, 3.5f, {16, 0, 0, 1}} : RestPlace{8, 3};
+      const auto mean = image_spread(*placed, place);
+      const TwoStrokes two = image_two(*placed, place, mean[0], mean[1]);
+      const bool turned = two.first[0] > two.second[0];
+      const double left = (mean[0] - of[1][0]) / (of[0][0] - of[1][0]);
+      EXPECT_NEAR(left, (meet - 120) / 16., .12) << meet << leans;  // a spline's, wider than the pixel
+      for (size_t k = 0; k < 3; ++k) {
+        EXPECT_NEAR(two.first[k], of[turned][k], 1e-6) << meet << leans;
+        EXPECT_NEAR(two.second[k], of[!turned][k], 1e-6) << meet << leans;
+      }
+      EXPECT_NEAR(turned ? 1 - two.share : two.share, left, 1e-5) << meet << leans;
+    }
+  }
+}
+
 TEST(Image, ItIsThereAgainOrMirroredPastItsEdges) {
   Images images;
   ImageStore store;

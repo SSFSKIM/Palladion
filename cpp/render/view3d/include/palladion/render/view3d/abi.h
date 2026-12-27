@@ -119,7 +119,7 @@ struct SortCards {
   std::uint64_t shaded, bins, runs;
   std::uint32_t card, product;
   std::uint32_t x0, y0, x1, y1;
-  std::uint32_t x, y, across, pad;
+  std::uint32_t x, y, across, apart;
 };
 static_assert(sizeof(SortCards) == 64);
 inline constexpr std::uint32_t kRunTiles = 16;  // the most tiles of one run
@@ -204,7 +204,7 @@ inline constexpr std::uint32_t kNear = 4;  // fragments.slang's
 inline constexpr std::uint32_t kPixelsSide = 8;
 // first_row: csResolve's first row, with its first group of eight columns in the high half;
 // csPixels' the same (and its end in width, columns and then rows);
-// csLimited's and csPixelsLimited's first row (and its end in width); a page's ticket capacity, of a tail or of lists.
+// a page's ticket capacity, of a tail or of lists.
 struct Resolve {
   std::uint64_t step, draws, heads, nodes, entities, report, store;
   std::uint32_t first_row, width;
@@ -217,8 +217,9 @@ static_assert(sizeof(Resolve) == 128);
 // lines_over.slang: the picture of a view's lines, of those that are light and of those that are shown as they are.
 struct LinesSeen {
   std::uint64_t light[2], more[2];  // handles
-  std::uint32_t pictures, pad;      // a bit for each that there is
+  std::uint32_t pictures, pad;      // a bit for each that there is; kLinesLater: the pass that lays cards over a lit view lays them too
 };
+inline constexpr std::uint32_t kLinesLater = 4;
 static_assert(sizeof(LinesSeen) == 40);
 
 // edge_types.slang: of the passes that clean the edges of a sharp view (edge_step.h). EdgeFrame follows the step's records;

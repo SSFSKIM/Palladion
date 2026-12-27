@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <span>
 
 namespace palladion::schema {
 struct ScenePackage;
@@ -13,12 +14,12 @@ struct ScenePackage;
 
 namespace palladion::media {
 
-// Null for a package without footage. Opens no file: one that cannot be read is said when its first picture is asked for.
-// The package may go; `blobs` is the store its files lie in (<blobs>/sha256/<2 hex>/<64 hex>).
+// Of a scene's package and of those that its views show. Null for packages without footage. Opens no file: one that cannot be
+// read is said when its first picture is asked for. The packages may go; `blobs` is the store its files lie in (<blobs>/sha256/<2 hex>/<64 hex>).
 //
 // Frames asked for in about their order are read by one decoder a stretch, a few stretches of a clip side by side, and each
 // is kept as it was decoded until some tens of later ones have come: what a renderer's threads ask for ahead of one another
 // is there, and who keeps the finished picture is the renderer's.
-std::shared_ptr<const ir::PictureSource> openFootage(const schema::ScenePackage&, const std::filesystem::path& blobs);
+std::shared_ptr<const ir::PictureSource> openFootage(std::span<const schema::ScenePackage* const>, const std::filesystem::path& blobs);
 
 }  // namespace palladion::media
