@@ -139,6 +139,20 @@ struct Film : eval::test::Rows {
     tween(glows, P::Translation, way, constant({-6, 0, 0}), constant({6, 0, 0}));
     return done();
   }
+  /// A sheet over a floor that turns while the shutter is open, as a thing does or by its own formula, under a sun that it turns to.
+  std::shared_ptr<const scene::OpenedScene> turns(bool formula) {
+    eye_above();
+    const auto sun = light();
+    base(sun, P::Illuminance, constant({4})), base(sun, P::Rotation, constant({0, std::sin(.7), 0, std::cos(.7)}));
+    block({0, 0, -4.5}, {12, 9, .5}, {.7, .7, .7});
+    const auto x = b.param(0) * 6.0 - 3.0, y = b.param(1) * 2.0 - 2.0, angle = b.time() * 100.0;
+    const U sheet = formula ? surface(0, x * eval::cos(angle), y, x * eval::sin(angle) * -1.0, 2) : surface(0, x, y, b.constant(0), 2);
+    pkg->composition->nodes[sheet]->kind.AsSurface()->double_sided = true;
+    base(sheet, P::BaseColor, constant({.8, .5, .3}));
+    if (!formula) base(sheet, P::Rotation, scene_expr({b.constant(0).id, eval::sin(angle * .5).id, b.constant(0).id, eval::cos(angle * .5).id}));
+    t().root = par({frames(2)});
+    return done();
+  }
   /// A lamp within a closed box over a floor, which it stands in or not.
   std::shared_ptr<const scene::OpenedScene> boxed(bool stands) {
     eye_above();
@@ -527,6 +541,49 @@ TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// How far two pictures of the same places are apart. The numbers of a path are its pixel's, so it goes the same way in both but where a rounding
+// turns it: noise, and a small one.
+void alike(const std::vector<std::uint8_t>& one, const std::vector<std::uint8_t>& other, const char* which) {
+  ASSERT_EQ(one.size(), other.size());
+  std::size_t off = 0;
+  double apart = 0, more = 0;
+  for (std::size_t at = 0; at < one.size(); ++at) {
+    const int by = int(other[at]) - int(one[at]);
+    apart += std::abs(by), more += by, off += std::abs(by) > 8;
+  }
+  const double codes = double(one.size());
+  std::printf("[traced] %s: %.4f codes apart, %.4f in the mean, %zu of %.0f by more than 8\n", which, apart / codes, more / codes, off, codes);
+  EXPECT_LT(apart / codes, .4);
+  EXPECT_LT(std::abs(more / codes), .05);
+  EXPECT_LT(off, one.size() / 300);
+}
+
+// A surface whose formula turns it is seen at each moment in the shape that it has there, as a thing that turns is seen where it stands.
+TEST(TracedFrames, AShapeThatChangesIsMetAsItIsAtEachMoment) {
+  const std::array scenes{Film().turns(false), Film().turns(true)};
+  ASSERT_TRUE(scenes[0] && scenes[1]);
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 256};
+  Pixels seen;
+  seen.keep(ask);
+  for (const U steps : {1u, 5u, 8u}) {
+    ask.steps = steps;
+    std::array<std::vector<std::uint8_t>, 2> pictures;
+    for (const bool formula : {false, true}) {
+      const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scenes[formula]), {0}, ask);
+      ASSERT_EQ(made.failure, "");
+      pictures[formula] = seen.bytes;
+    }
+    ASSERT_NO_FATAL_FAILURE(alike(pictures[0], pictures[1], ("a formula's turn beside a thing's, steps " + std::to_string(steps)).c_str()));
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // The copies of a thing that have a look of their own are met with it, as so many things would be.
 TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
   const std::array scenes{Film().three(false), Film().three(true)};
@@ -547,19 +604,7 @@ TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
     pictures[copies] = seen.bytes;
   }
   ASSERT_EQ(pictures[0].size(), std::size_t(ask.width) * ask.height * 4);
-  ASSERT_EQ(pictures[1].size(), pictures[0].size());
-  // The numbers of a path are its pixel's, so it goes the same way in both but where a rounding turns it: noise, and a small one.
-  std::size_t off = 0;
-  double apart = 0, more = 0;
-  for (std::size_t at = 0; at < pictures[0].size(); ++at) {
-    const int by = int(pictures[1][at]) - int(pictures[0][at]);
-    apart += std::abs(by), more += by, off += std::abs(by) > 8;
-  }
-  const double codes = double(pictures[0].size());
-  std::printf("[traced] copies beside things: %.4f codes apart, %.4f in the mean, %zu of %.0f by more than 8\n", apart / codes, more / codes, off, codes);
-  EXPECT_LT(apart / codes, .4);
-  EXPECT_LT(std::abs(more / codes), .05);
-  EXPECT_LT(off, pictures[0].size() / 300);
+  ASSERT_NO_FATAL_FAILURE(alike(pictures[0], pictures[1], "copies beside things"));
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

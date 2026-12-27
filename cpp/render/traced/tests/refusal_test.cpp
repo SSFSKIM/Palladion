@@ -154,7 +154,7 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
 
   const auto formula = [](Frame& f, std::vector<float> leaves) { f.draw.kind = Draw3::Kind::Kernel, f.draw.kernel = {named(9), {1, 2, 3}, 1, std::move(leaves), 5, 4, {0, 1, 0, 1}, 0, {}}; };
   drawn("a formula's surface", [&](Frame& f) { formula(f, {1}); });
-  refused("a surface that changes its shape while the shutter is open", [&](Frame& f) { formula(f, {1, 2}); });
+  drawn("a formula's surface that changes its shape while the shutter is open", [&](Frame& f) { formula(f, {1, 2}); });
   refused("lines on a surface", [&](Frame& f) { formula(f, {1}), f.draw.lines.emplace(); });
   const auto posed = [](Frame& f, std::size_t steps) {
     auto s = std::make_shared<scene::Shape>();
@@ -162,7 +162,7 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
     f.draw.kind = Draw3::Kind::Shape, f.draw.shape = s;
   };
   drawn("a mesh whose points are data over time", [&](Frame& f) { posed(f, 1); });
-  refused("a surface that changes its shape while the shutter is open", [&](Frame& f) { posed(f, 2); });
+  drawn("one that changes its shape while the shutter is open", [&](Frame& f) { posed(f, 2); });
 }
 
 TEST(AllLight, SaysOfEveryPartOfACopy) {

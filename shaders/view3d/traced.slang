@@ -34,6 +34,7 @@ import palladion.gpu.push;
 #define MET_THINGS g.frame->things
 #define MET_TAKES g.frame->takes
 #define MET_ROWS g.rows
+#define MET_STILL g.frame->still
 #include "view3d/met.slang"
 #include "view3d/traced_learned.slang"
 #ifdef ASKS
@@ -51,6 +52,8 @@ struct TracedMoment {
     float near, far;                   // along the camera's axis: what an eye sees lies between
     uint lamps;
     uint bit;                          // as the structures have it
+    uint later;                        // MET_STILL's
+    uint pad[3];
 };
 struct TracedFrame {
     uint seed;
@@ -61,7 +64,8 @@ struct TracedFrame {
     uint casting;          // for `casters`, by the first draw of a structure where the others of it are, both counted from here
     uint steps;            // how many of `moment` there are, each for as many samples
     float cell;            // how wide the cells are that paths learn by, in pixels at their distance
-    uint pad[2];
+    uint still;            // how many meshes have one shape for all moments
+    uint pad;
     float4 background;     // display-linear, as what is shown as written is: linear sRGB; all light is linear Rec. 2020 (light_colour.slang)
     TracedMoment moment[8];
 };
@@ -132,7 +136,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
 #endif
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return o;
     o.far = q.CommittedRayT(), o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4(), o.instance = q.CommittedInstanceIndex();
-    o.draw = drawOf(o.draw, q.CommittedGeometryIndex());
+    o.draw = drawOf(o.draw, q.CommittedGeometryIndex()), o.later = path.moment->later;
     return o;
 }
 uint casterOf(uint first, uint geometry) {
@@ -498,7 +502,6 @@ struct Waits {
     Walk walk;
     Hit hit;
     uint at, index, n;     // whose samples it follows: the list's entry, the pixel's place in it and the sample
-    uint pad;
 };
 struct Kept { uint4 words[16]; };  // as many as traced.cpp's kWaits: a float3 that begins inside of 16 bytes can't lie in memory as it is
 static const uint kWaits = 64u;

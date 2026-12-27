@@ -14,13 +14,11 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/today.h"
 #include "palladion/ir/look.h"
-#include "palladion/render/exprnodes/form.h"
 #include "palladion/render/light/lamps.h"
 #include "palladion/render/materials/asked.h"
 #include "palladion/render/rays/met.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
-#include "palladion/render/shapes/groups.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
@@ -61,16 +59,18 @@ struct Moment {
   float overhead[4], horizon[4], ground[4], mirrored[3][4];
   float near, far;
   U lamps, bit;  // the shutter's moment that a structure knows it by
+  U later;       // from the number of a mesh that is made for the frame to that of the same at this moment (id_step::Later)
+  U none[3];
 };
-static_assert(sizeof(Moment) == 176);
+static_assert(sizeof(Moment) == 192);
 struct Frame {
   U seed, lamps, lobes, takes, things, has, reach, casting, steps;
   float cell;
-  U none[2];
+  U still, none;
   float background[4];
   Moment moment[rays::kMoments];
 };
-static_assert(sizeof(Frame) == 64 + 8 * 176);
+static_assert(sizeof(Frame) == 64 + 8 * 192);
 constexpr U kLampCasts = 1u << 7;  // of a lamp's flags
 constexpr A kQuarters = 64, kSquare = 4;  // bytes of a pixel's records
 constexpr A kPlace = 12, kMore = 16, kInPieces = 8;  // and of eight by eight pixels'
@@ -137,6 +137,10 @@ const view3d::FrameData& view_of(const void* frame) {
   return *view;
 }
 std::vector<U> steps_of(const scene::FrameDescription& d) { return rays::moment_steps(U(scene::scene3_steps(d))); }
+// Those of them at which the kernel finds what is made for the frame: none where it has one shape for all.
+std::vector<U> shape_steps(const view3d::FrameData& view) {
+  return std::ranges::any_of(view.view3d.list->surfaces, [](const auto& s) { return s.steps() > 1; }) ? steps_of(*view.source) : std::vector<U>{};
+}
 
 // Which lamps light what and what is in their way, in light/reach.slang's form; none where every one has to do with all. What a lamp
 // stands in is not in its way.
@@ -271,7 +275,8 @@ Sizes sizes(const SizeContext& c, const materials::Asked* asked) {
   Sizes s;
   s.error = view.error;
   if (!s.error.empty()) return s;
-  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], view.slots[view3d::raster_step::kMeshes], places(*c.nodes[0], view_of(c.frame)).bytes, sizeof(A) * std::max<std::size_t>(c.nodes[0]->inputs[Rows].size(), 1),
+  const A later = id_step::later_bytes(view_of(c.frame), shape_steps(view_of(c.frame)).size());
+  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses] + later, view.slots[view3d::raster_step::kMeshes] + later, places(*c.nodes[0], view_of(c.frame)).bytes, sizeof(A) * std::max<std::size_t>(c.nodes[0]->inputs[Rows].size(), 1),
              places_of(c.width, c.height) * (kInPieces + kMore) + kPieces * kMore, kPieces * 64 * (kSquare + (c.nodes[0]->params[kShown].u ? 2 : 1) * kQuarters), kWork};
   if (c.dispatch_limit && std::max<A>((std::max(c.width, c.height) + 7) / 8, (places_of(c.width, c.height) + 63) / 64) > c.dispatch_limit) s.error = "all the light: a larger picture than one dispatch covers";
   else if (c.slot_bytes_limit && A(c.width) * c.height * kQuarters > c.slot_bytes_limit) s.error = "all the light: a slot exceeds the contiguous byte limit";
@@ -315,12 +320,15 @@ void put(const CpuContext& c, const materials::Asked* asked) {
   }
   const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));
   f.steps = U(steps.size());  // each has as many of the samples, however many of the moments show it
+  const id_step::Later later = id_step::later(view);
+  f.still = shape_steps(view).empty() ? ~0u : later.still;
   for (U k = 0; k < f.steps; ++k) {
     const U step = steps[k];
     Moment& moment = f.moment[k];
     U m = 0;
     while (rays::moment_step(m, all) != step) ++m;
     moment.camera = cameras[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4), moment.bit = 1u << m;
+    moment.later = later.first + k * later.each - later.still;
     const auto& sky = s.sky.at(step);
     const std::array<std::array<float, 3>, 3> matte{sky.overhead, sky.horizon, sky.ground};
     for (std::size_t i = 0; i < 3; ++i)
@@ -378,7 +386,7 @@ void record(RecordContext& c, const materials::Asked* asked) {
   if (pass == Clear) return void(c.list.fill(c.pass, 0, kWork, 0));
   const bool images = !view_of(c.frame).view3d.images.empty();
   const auto pipelines = asked ? c.pipelines : view3d::images_step::of_frame(c, images);
-  if (pass == WriteAddresses) return id_step::record_addresses(c, pipelines[0]);
+  if (pass == WriteAddresses) return id_step::record_addresses(c, pipelines[0], false, false, shape_steps(view_of(c.frame)));
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   const auto own = [&](U slot) { return address_of(c, *e, SlotRef::own(slot)); };
@@ -493,7 +501,6 @@ std::string refusal(const scene::FrameDescription& d) {
   if (const char* why = materials::Asked::refusal(s)) what.push_back(why);
   has(some([](const scene::Draw3& w) { return w.layers != nullptr; }), "a coat, a sheen or a gloss drawn out one way on a surface");
   has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
-  has(some([](const scene::Draw3& w) { return (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) || (w.kind == scene::Draw3::Kind::Shape && shapes::steps_of(*w.shape) > 1); }), "a surface that changes its shape while the shutter is open");
   has(some([](const scene::Draw3& w) { return w.copied && w.copied->own[4] != eval::kNone; }), "copies that have an opacity of their own");
   has(some([](const scene::Draw3& w) { return w.vertex_colors && w.translucent; }), "a see-through surface with a colour at each corner");  // whose opacity no ray asks
   has(some([](const scene::Draw3& w) { return w.material.throws != 1; }), "a glow that lights other things more or less than it shines");
