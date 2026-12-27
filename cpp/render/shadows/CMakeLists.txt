@@ -1,5 +1,5 @@
 # cpp/render/shadows/ — owner C5 (3D light): how much of each lamp arrives at what a view shows.
-pld_library(pld_render_shadows SOURCES src/frame.cpp src/node.cpp src/placed.cpp src/many.cpp
+pld_library(pld_render_shadows SOURCES src/frame.cpp src/node.cpp src/placed.cpp src/many.cpp src/clouds.cpp
   PUBLIC_DEPS pld_graph pld_scene pld_view3d pld_render_rays DEPS pld_shadows_shaders pld_render_context pld_light)
 target_include_directories(pld_render_shadows PUBLIC "${CMAKE_SOURCE_DIR}/cpp/render/kept/include")  # what a view's light goes on from
 # A package's own frames: their shares beside many rays', and what each pass costs. Run by hand (tests/shares_main.cpp).
@@ -11,7 +11,8 @@ set_target_properties(pld-lamp-shares PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMA
 set(_checks pld_render_shadows pld_shadows_check_shaders pld_render_rays pld_view3d pld_exprnodes pld_motion_composite pld_gpu_trace pld_gpu_testkit)
 pld_test(pld_render_shadows_test SOURCES tests/shadows_test.cpp DEPS ${_checks})
 pld_test(pld_render_shadows_gpu_test SOURCES tests/shadows_gpu_test.cpp DEPS ${_checks} pld_cuts LABELS gpu)
-foreach(test pld_render_shadows_test pld_render_shadows_gpu_test)
+pld_test(pld_render_shadows_clouds_gpu_test SOURCES tests/clouds_gpu_test.cpp DEPS ${_checks} LABELS gpu)
+foreach(test pld_render_shadows_test pld_render_shadows_gpu_test pld_render_shadows_clouds_gpu_test)
   target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
 endforeach()
 set_tests_properties(pld_render_shadows_gpu_test PROPERTIES TIMEOUT 1800)

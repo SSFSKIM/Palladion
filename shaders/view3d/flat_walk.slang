@@ -106,50 +106,9 @@ struct FlatFold {
     }
 };
 static const uint kFlatMost = 8u;
-// Folds them by their depth at sample `at`, or at the pixel's middle for 4, into `samples`; of equal depth the one whose
-// record comes first is in front. The nearest eight are kept in order and folded; where light still comes through, the
-// next eight behind them, and so on. False, and what is folded is of no use, where two of them cross between the samples.
-bool foldFlat(int2 p, FlatGround ground, uint at, uint samples, inout FlatFold fold) {
-    CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);
-    float lastDepth = 2.0;
-    uint last = 0u;
-    Flat before;
-    bool first = true;
-    for (;;) {
-        float depth[kFlatMost];
-        uint which[kFlatMost];
-        uint count = 0u;
-        [ForceUnroll] for (uint i = 0; i < kFlatMost; ++i) depth[i] = -1.0, which[i] = 0xFFFFFFFFu;
-        FlatBits bits = FlatBits(draws, p);
-        while (bits.more()) {
-            uint k = bits.next();
-            const Flat f = flatAt(k, p, ground);
-            float z = f.depth(at);
-            if ((f.samples & samples) == 0u || !(z < lastDepth || (z == lastDepth && k > last))) continue;
-            ++count;
-            [ForceUnroll] for (uint i = 0; i < kFlatMost; ++i)
-                if (z > depth[i] || (z == depth[i] && k < which[i])) {
-                    const float d = depth[i];
-                    const uint w = which[i];
-                    depth[i] = z, which[i] = k, z = d, k = w;
-                }
-        }
-        for (uint n = min(count, kFlatMost); n != 0u; --n) {
-            const Flat f = flatAt(which[0], p, ground);
-            if (at == 4u && !first) {
-                bool crossed = false;
-                [ForceUnroll] for (uint s = 0; s < 4; ++s) crossed = crossed || f.depth(s) > before.depth(s);
-                if (crossed) return false;
-            }
-            fold.under(f, samples);
-            if ((fold.open & samples) == 0u) return true;
-            before = f, first = false, lastDepth = depth[0], last = which[0];
-            [ForceUnroll] for (uint i = 1; i < kFlatMost; ++i) depth[i - 1u] = depth[i], which[i - 1u] = which[i];
-        }
-        if (count <= kFlatMost) return true;
-    }
-    return true;
-}
+// All of them over the pixel's samples. Where their records are not in order they are folded by their depth at the pixel's middle; of equal
+// depth the one whose record comes first is in front. The nearest eight are kept in order and folded; where light still comes through,
+// the next eight behind them, and so on. Where two of them cross between the samples, each sample has that by itself, by its own depths.
 void flatsOver(int2 p, inout uint4 words[4]) {
     CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);
     if (draws->words == 0u) return;
@@ -157,11 +116,58 @@ void flatsOver(int2 p, inout uint4 words[4]) {
     if (!bits.more()) return;
     const FlatGround ground = FlatGround(p);
     FlatFold fold = FlatFold();
-    if (bits.last() < draws->ordered) {  // their records are in order at every pixel
-        while (fold.open != 0u && bits.more()) fold.under(flatAt(bits.next(), p, ground), 15u);
-    } else if (!foldFlat(p, ground, 4u, 15u, fold)) {
-        fold = FlatFold();
-        for (uint s = 0; s < 4; ++s) foldFlat(p, ground, s, 1u << s, fold);
+    const bool ordered = bits.last() < draws->ordered;
+    uint at = 4u, samples = 15u;
+    float depth[kFlatMost];
+    uint which[kFlatMost];
+    uint left = 0u, last = 0u;  // how many of these are still to come
+    float lastDepth = 2.0;
+    Flat before;
+    bool first = true, behind = true;  // there may be others behind these
+    [loop] for (;;) {  // what one of them shows is long to say, and said in one place
+        Flat f;
+        if (ordered) {
+            if (fold.open == 0u || !bits.more()) break;
+            f = flatAt(bits.next(), p, ground);
+        } else {
+            if (left == 0u && behind && (fold.open & samples) != 0u) {
+                uint count = 0u;
+                [ForceUnroll] for (uint i = 0; i < kFlatMost; ++i) depth[i] = -1.0, which[i] = 0xFFFFFFFFu;
+                FlatBits all = FlatBits(draws, p);
+                while (all.more()) {
+                    uint k = all.next();
+                    const Flat one = flatAt(k, p, ground);
+                    float z = one.depth(at);
+                    if ((one.samples & samples) == 0u || !(z < lastDepth || (z == lastDepth && k > last))) continue;
+                    ++count;
+                    [ForceUnroll] for (uint i = 0; i < kFlatMost; ++i)
+                        if (z > depth[i] || (z == depth[i] && k < which[i])) {
+                            const float d = depth[i];
+                            const uint w = which[i];
+                            depth[i] = z, which[i] = k, z = d, k = w;
+                        }
+                }
+                left = min(count, kFlatMost), behind = count > kFlatMost;
+            }
+            bool again = false;
+            if (left == 0u || (fold.open & samples) == 0u) {
+                if (at >= 3u) break;
+                again = true, ++at;
+            } else {
+                f = flatAt(which[0], p, ground);
+                if (at == 4u && !first) {
+                    [ForceUnroll] for (uint s = 0; s < 4; ++s) again = again || f.depth(s) > before.depth(s);
+                    if (again) fold = FlatFold(), at = 0u;
+                }
+            }
+            if (again) {
+                samples = 1u << at, left = 0u, last = 0u, lastDepth = 2.0, first = true, behind = true;
+                continue;
+            }
+            before = f, first = false, lastDepth = depth[0], last = which[0], --left;
+            [ForceUnroll] for (uint i = 1; i < kFlatMost; ++i) depth[i - 1u] = depth[i], which[i - 1u] = which[i];
+        }
+        fold.under(f, samples);
     }
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         if ((fold.changed >> s & 1u) == 0u) continue;

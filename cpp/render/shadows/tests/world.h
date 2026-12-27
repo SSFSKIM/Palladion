@@ -297,6 +297,7 @@ struct World {
   std::optional<ResolvedPreset> preset;
   std::shared_ptr<const schema::PresetSettingsT> settings;
   std::function<void(InstanceContext&)> change;  // of a frame's context
+  std::function<void(Registry&)> more;           // what else the registry holds
   /// Of the last frame.
   std::vector<Seen> seen;
   std::vector<std::vector<float>> placed;  // of each of Ask::places, by lamp
@@ -320,6 +321,7 @@ struct World {
     register_shadows(r);
     ASSERT_NO_FATAL_FAILURE(register_check(r, ask));
     register_some_kept(r, ask->left);
+    if (more) more(r);
     std::string why;
     registry = r.freeze(&why);
     ASSERT_TRUE(registry) << why;
@@ -380,6 +382,11 @@ struct World {
     if (ask->changes)
       for (const NodeRef n : add_changes(b, *desc, surfaces, made, scenes, ask->step)) changes.push_back(Input::of(n));
     b.picture(b.add(kCheck, {Value::u32(0)}, {{Input::of(surfaces)}, asked, shares, placed_light, changes}));
+    drawn(b, desc, resources, std::move(formulas), casters);
+  }
+  /// A graph of a frame, its picture being one of `Seen`s.
+  void drawn(GraphBuilder& b, const std::shared_ptr<const scene::FrameDescription>& desc, const regions::ResourceFn& resources,
+             std::shared_ptr<const exprnodes::Package> formulas, const std::vector<std::shared_ptr<const rays::Casters>>& casters) {
     auto built = b.build();
     ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
     const Canonical canon = canonical(*built.graph);

@@ -26,30 +26,30 @@ void resolvePixel(int2 p, bool alone = false) {
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
 #ifdef VIEW_AIR
-    wordsInAir(p, words);
     // The lines, the farther of their two pictures first, and what is flat behind, between and before them. A pixel with a list
     // has them among its layers (lines_over.slang).
+    LineSpot light = (LineSpot)0, drawn = (LineSpot)0;
+    if (alone) light = lineAt(0u, p), drawn = lineAt(1u, p);
+    wordsInAir(p, words, drawn.area > 0.0 ? drawn.away : 0.0);
     if (alone) {
-        const LineSpot light = lineAt(0u, p), drawn = lineAt(1u, p);
         const uint far = light.area > 0.0 && (drawn.area <= 0.0 || light.z <= drawn.z) ? 0u : 1u;
-        [ForceUnroll] for (uint k = 0; k < 2; ++k) {
-            const uint which = k ^ far;
-            const LineSpot l = which == 0u ? light : drawn;
-            if (l.area <= 0.0) continue;
+        [loop] for (uint k = 0; k < 3; ++k) {
+            LineSpot l = drawn;
+            if (k == far) l = light;
+            if (k < 2u && l.area <= 0.0) continue;
 #ifdef VIEW_CARDS
-            flatTo = l.z;
+            flatTo = k < 2u ? l.z : 2.0;
             flatsOver(p, words);
-            flatFrom = l.z, flatTo = 2.0;
+            flatFrom = l.z;
 #endif
-            lineOver(which, l, p, words);
+            if (k < 2u) lineOver(k ^ far, l, p, words);
         }
-    }
-#endif
 #ifdef VIEW_CARDS
-    if (alone) flatsOver(p, words);
-#ifdef VIEW_AIR
-    flatFrom = -1.0;  // for the next pixel of this thread
+        flatFrom = -1.0;  // for the next pixel of this thread
 #endif
+    }
+#elif defined(VIEW_CARDS)
+    if (alone) flatsOver(p, words);
 #endif
 #ifndef VIEW_OPAQUE_ONLY
     if (filmed())

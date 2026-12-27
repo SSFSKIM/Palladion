@@ -646,7 +646,7 @@ public:
     void giveSet(CmdSet);
     // PALLADION_GPU_FIGURES=1 (watchdog.h, figuresAsked), where the driver has VK_KHR_pipeline_executable_properties.
     bool figuresOn = false;
-    void printFigures(VkPipeline, const std::string& name) const;
+    void printFigures(VkPipeline, const ShaderModule&, size_t code, const std::string& what, uint64_t ns) const;
     bool marksOn = false;  // PALLADION_MARKS=1, on a device that can (init)
     // Marks the work recorded into `s` so far. Only where marksOn: a caller asks first, so that no name is made for
     // nothing.
@@ -724,7 +724,7 @@ public:
     void countKept(const KeptPipeline& k) { cacheOffered += k.offered(), cacheHeld += k.held(), cacheRefused += k.refused(); }
     // Times the module's creation, the pipeline's and the driver's own figure for it.
     VkShaderModule timedModule(std::span<const uint8_t> code);
-    void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb, const std::string& name);
+    void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
     // Whether the pipeline cache had it, as far as the driver says.
     void countLookup(const VkPipelineCreationFeedback& fb) {
         const bool said = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
@@ -2184,16 +2184,34 @@ VkShaderModule VkBackend::timedModule(std::span<const uint8_t> code) {
     return sm;
 }
 
-void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb, const std::string& name) {
+// A pipeline's constants as the driver takes them, and what its file is called for them (KeptPipeline). Stays where it is made.
+struct Specialised {
+    std::vector<VkSpecializationMapEntry> entries;
+    std::vector<uint32_t> values;
+    VkSpecializationInfo info{};
+    std::string name;
+    Specialised(const ShaderModule& m, const Constants& of) {
+        for (const ConstantValue& c : of) {
+            const auto it = std::ranges::find(m.constants, c.name, &ShaderConstant::name);
+            if (it == m.constants.end()) continue;  // the core has refused it
+            entries.push_back({it->id, uint32_t(values.size() * sizeof(uint32_t)), sizeof(uint32_t)});
+            values.push_back(c.value), name += " " + c.name + "=" + std::to_string(c.value);
+        }
+        info = {uint32_t(entries.size()), entries.data(), values.size() * sizeof(uint32_t), values.data()};
+    }
+    Specialised(const Specialised&) = delete;
+    const VkSpecializationInfo* get() const { return entries.empty() ? nullptr : &info; }
+};
+
+void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb) {
     const uint64_t ns = nowNs() - t0;
-    if (figuresOn) std::fprintf(stderr, "[gpu][vulkan] made in %.1f ms: %s\n", double(ns) * 1e-6, name.c_str());
     const bool valid = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
     const bool hit = valid && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
     ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += ns;
     if (valid) driverNs += fb.duration;
 }
 
-void VkBackend::printFigures(VkPipeline p, const std::string& name) const {
+void VkBackend::printFigures(VkPipeline p, const ShaderModule& m, size_t code, const std::string& what, uint64_t ns) const {
     const auto parts = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutablePropertiesKHR"));
     const auto read = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutableStatisticsKHR"));
     if (!parts || !read) return;
@@ -2209,9 +2227,9 @@ void VkBackend::printFigures(VkPipeline p, const std::string& name) const {
         std::vector<VkPipelineExecutableStatisticKHR> all(k, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
         read(dev, &one, &k, all.data());
         std::ostringstream line;
-        line << "[gpu][vulkan] figures " << name;
+        line << "[gpu][vulkan] figures " << m.id << " " << what;
         if (n > 1) line << " (" << part[e].name << ")";
-        line << ":";
+        line << ": made in " << (ns + 500000) / 1000000 << " ms of " << code << " bytes;";
         for (const auto& x : all) {
             line << " " << x.name << "=";
             switch (x.format) {
@@ -2248,20 +2266,23 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     ci.stage.module = sm;
     ci.stage.pName = d.entry.c_str();
+    const Specialised special(m, d.constants);
+    ci.stage.pSpecializationInfo = special.get();
     ci.layout = layout;
     if (figuresOn) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     VkPipeline p = VK_NULL_HANDLE;
-    const KeptPipeline kept(dev, cacheDir, code, "compute " + d.entry, cache);
+    const std::string what = "compute " + d.entry + special.name;
+    const KeptPipeline kept(dev, cacheDir, code, what, cache);
     countKept(kept);
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateComputePipelines(dev, kept.cache(), 1, &ci, nullptr, &p);
-    countBuild(t0, fb, d.entry);
+    countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
-    if (figuresOn) printFigures(p, d.entry);
+    if (figuresOn) printFigures(p, m, code.size(), what, nowNs() - t0);
     countLookup(fb);
     kept.made();
     return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
@@ -2291,6 +2312,8 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = sm;
     stages[1].pName = d.fragment.c_str();
+    const Specialised special(m, d.constants);
+    stages[0].pSpecializationInfo = stages[1].pSpecializationInfo = special.get();
     VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -2362,17 +2385,18 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     for (const ColorTargetDesc& c : d.colors)
         what += " " + std::to_string(uint32_t(c.format)) + (c.blend ? " blend " : " over ") + std::to_string(uint32_t(c.src)) + " " +
                 std::to_string(uint32_t(c.dst)) + " " + std::to_string(c.writeMask);
+    what += special.name;
     const KeptPipeline kept(dev, cacheDir, code, what, cache);
     countKept(kept);
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateGraphicsPipelines(dev, kept.cache(), 1, &ci, nullptr, &p);
-    countBuild(t0, fb, d.label);
+    countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
         error = "render pipeline '" + d.label + "': vkCreateGraphicsPipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
-    if (figuresOn) printFigures(p, d.label);
+    if (figuresOn) printFigures(p, m, code.size(), what, nowNs() - t0);
     countLookup(fb);
     kept.made();
     return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
