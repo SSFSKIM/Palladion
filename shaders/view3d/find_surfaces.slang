@@ -53,6 +53,19 @@ Seen seenOf(uint id, Chunk chunk) {
     return o;
 }
 bool behind(Seen v) { return v.back; }
+// The triangle's point at a place in the picture. Between corners far off it is known no better than the floats that they stand
+// by: on land to the horizon some millimetres to any side of its own plane, where rays from it meet the land itself. The line
+// of sight meets the plane far nearer to the truth, and is asked where those floats are worth a hundredth of a pixel.
+float3 pointAt(Seen v, float2 px, float3 shares) {
+    const float3 at = v.place.point(v.t.point(shares)), most = max(max(abs(v.t.pa), abs(v.t.pb)), abs(v.t.pc)), stands = abs(v.place.at);
+    const SurfaceCamera camera = *(SurfaceCamera*)(g.shaded->step + 1);
+    const float depth = depthAt(at), far = max(max(length(v.place.x) * most.x, length(v.place.y) * most.y), max(length(v.place.z) * most.z, max(max(stands.x, stands.y), stands.z)));
+    const float worth = far / 2097152.0;
+    if (worth <= .01 * camera.pixel * (camera.perspective != 0.0 ? depth : 1.0)) return at;
+    const float3 way = sight(camera, px), from = camera.origin + (camera.perspective != 0.0 ? float3(0) : camera.across * px.x + camera.down * px.y);
+    const float met = dot(v.place.point(v.t.pa) - from, v.flat) / dot(way, v.flat);
+    return abs(met - depth) <= worth * 8.0 ? from + way * met : at;
+}
 // The shading normal, turned as sceneRadiance turns it.
 float3 normalOf(Seen v, float3 shares) {
     const float3 n = normalize(v.place.normal(v.t.normal(shares)));
@@ -96,7 +109,7 @@ bool findOne(int2 p) {
         if (id[s] != one && id[s] != 0u) return false;
     const Seen v = seenOf(one, chunkOf(g.shaded, one));
     const float3 w = v.t.shares(float2(p) + middle(covered), pictureSize());
-    g.k.Store(p, packK(depthAt(v.place.point(v.t.point(w))), v.flat, 1u));
+    g.k.Store(p, packK(depthAt(pointAt(v, float2(p) + middle(covered), w)), v.flat, 1u));
     g.s.Store(p, packS(normalOf(v, w), covered, 0u, v.lit, behind(v), one));
     return true;
 }
@@ -119,7 +132,7 @@ void find(int2 p) {
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if (id[s] == which) {
                 const float3 w = v.t.shares(float2(p) + kSurfaceSamples[s], pictureSize());
-                at[s] = v.place.point(v.t.point(w)), flat[s] = v.flat;
+                at[s] = pointAt(v, float2(p) + kSurfaceSamples[s], w), flat[s] = v.flat;
                 t.at += at[s], t.normal += normalOf(v, w), t.flat += v.flat;
                 t.samples |= 1u << s;
             }
