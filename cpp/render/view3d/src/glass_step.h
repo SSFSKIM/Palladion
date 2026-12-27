@@ -39,7 +39,8 @@ graph::PassTemplate build(gpu::DeviceClass, const graph::NodeShape& view, const 
 graph::PassTemplate films(gpu::DeviceClass, const graph::NodeShape& view, const Own&);
 /// The pools' sizes for a view on textures of this size, into `s`, whose counts are empty as yet; false with its error.
 bool sizes(const graph::SizeContext&, U width, U height, U views, const Own&, graph::Sizes& s);
-void upload(const graph::CpuContext&, U views, const Own&, U sample_words = 0);  // the pool's for the pixels that keep theirs
+/// `samples`: the pool of the pixels that keep theirs; where none does the header's own stays empty.
+void upload(const graph::CpuContext&, U views, const Own&, gpu::BumpCounterWords samples = {.capacity = 16});
 graph::Judgement judge(U views, std::span<const std::byte> report, bool samples = false);
 
 /// The pipelines: a mesh's and a card's fragments, the arguments', then a queue's each: four classes and the short lists.

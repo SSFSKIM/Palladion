@@ -65,6 +65,7 @@ TEST(Package, Times) {
   const U steps = number(4, 1);
   parts.mirrors = !std::getenv("QUICK");  // as --light quick
   parts.overlay = "coverage2d", parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
+  if (!scene->views().empty()) parts.overlay = "coverage2d.front", parts.layers = true;  // which show pictures, as the daemon's do
   const bool compiled = std::ranges::any_of(brought.formulas->surfaces(), [](const auto& s) { return s.error.empty() && !s.tape_error.empty(); });  // as the daemon has it
   const char* const named = std::getenv("PLD_PRESET");
   if (also_registered) parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r), also_registered(r); };
@@ -130,7 +131,12 @@ TEST(Package, Times) {
     ctx.graph = f->graph.get(), ctx.canonical = f->canonical.get(), ctx.plan = f->plan.get();
     ctx.registry = job.registry, ctx.preset = job.preset.get(), ctx.resolver = &resolver, ctx.capacities = &capacities;
     ctx.pipelines = job.pipelines, ctx.device = dev.get(), ctx.frame = f->contexts.front()->context();
-    ctx.frame_at = [&](std::int32_t offset) -> const void* { return f->neighbours.at(0).at(offset)->context(); };
+    const auto beside = [&](std::size_t of) {
+      return [&f, of](std::int32_t offset) -> const void* { return f->neighbours.at(of).at(offset)->context(); };
+    };
+    ctx.frame_at = beside(0);
+    for (std::size_t c = 1; c < std::max(f->contexts.size(), f->neighbours.size()); ++c)  // the views that it shows
+      ctx.contexts.push_back({c < f->contexts.size() ? f->contexts[c]->context() : nullptr, beside(c)});
     ctx.node_frame = [&](const ir::Hash& node) -> const void* {
       const auto it = f->others.find(node);
       return it == f->others.end() ? nullptr : it->second->context();

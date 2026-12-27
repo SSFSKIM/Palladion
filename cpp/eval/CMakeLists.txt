@@ -104,6 +104,7 @@ if(PALLADION_SANITIZE)
 else()
   set_tests_properties(pld_eval_lattice_lines_test PROPERTIES TIMEOUT 600)
 endif()
+pld_test_memory(pld_eval_lattice_lines_test 3)
 
 # C3 V7's moving regions drawn through the CPU mirror against their constant, polygon-clipped form.
 pld_test(pld_eval_region_render_test SOURCES tests/plot_region_render_test.cpp DEPS pld_ir_build pld_render_tier0_overlay)
