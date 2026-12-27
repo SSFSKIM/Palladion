@@ -1480,7 +1480,7 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
         }
         if (pass.name == "addresses") {  // before anything that reads them
           EXPECT_TRUE(vulkan);
-          EXPECT_EQ(site.tmpl, 0u);
+          EXPECT_EQ(site.tmpl, 1u);  // but for the words of the light of tiles, which are cleared first
           EXPECT_EQ(row, 0u);
           continue;
         }
