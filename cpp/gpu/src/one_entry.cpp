@@ -57,6 +57,8 @@ std::vector<uint8_t> withEntries(std::span<const uint8_t> spirv, std::span<const
         if (names && (names >= x.n || w[i + names] >= bound)) return {};
         if (tells(x.op) && (x.n < 2 || w[i + 1] >= bound)) return {};
         if (x.op == SpvOpDecorationGroup || x.op == SpvOpGroupDecorate || x.op == SpvOpGroupMemberDecorate) return {};
+        // A constant that is a kernel's size by its decoration alone: nothing of the kernel reads it.
+        if (x.op == SpvOpDecorate && x.n > 3 && w[i + 2] == SpvDecorationBuiltIn && w[i + 3] == SpvBuiltInWorkgroupSize) return {};
         if (x.op == SpvOpFunction) {
             if (functions.empty()) head = all.size();
             functions.push_back({all.size(), 0, w[i + 2], false});
