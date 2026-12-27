@@ -116,6 +116,11 @@ constexpr PropertyInfo kRows[] = {
     {P::MotionBlur, "motion_blur", 1, {1}},
     {P::ScaleRange, "scale_range", 2, {0, 1}},
     {P::Age, "age", 1, {1}},
+    {P::Velocity, "velocity", 3, {0, 0, 0}},
+    {P::Gusts, "gusts", 1, {0}},
+    {P::Slack, "slack", 1, {0}},
+    {P::Heat, "heat", 1, {0}},
+    {P::Outward, "outward", 1, {0}},
 };
 
 // Its place in kRows plus one, or 0: some ids have no property (package.fbs PropertyId).

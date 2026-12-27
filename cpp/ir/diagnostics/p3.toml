@@ -1,0 +1,26 @@
+# Simulations (P3): Bake and what acts on one.
+
+[BAKE_INVALID]
+severity = "error"
+summary = "A simulation is stated as it cannot be: something that it names is none or is of another kind, two of them give one thing its samples, a number of it is none that can be, or the mesh and the pattern of a cloth do not belong together. The message names the node and what is wrong."
+fix = "Correct what is named. P.Cloth(width=3, height=2, fabric=\"nylon\", pinned=P.LEFT) in a scene writes a valid one."
+
+[BAKE_NOT_DONE_YET]
+severity = "error"
+summary = "A simulation was asked for what no solver does yet, so the film would show another thing than the script says."
+fix = "Do without what the text names, or take the way beside it that the text gives."
+
+[BAKE_UNFINISHED]
+severity = "error"
+summary = "A film was asked for of a scene whose simulation is not worked out to its end: from there on what it moves would stand still."
+fix = "Run the script again: it goes on where the simulation was left, and makes the film when it is whole."
+
+[BAKE_DRAFT]
+severity = "error"
+summary = "A finished video was asked for of a scene whose simulation is a draft: its large shapes go as they will, and its folds are not the ones that the fabric makes."
+fix = "Run the script without --draft, which works the simulation out as it will be seen, and make the video of that. A video of the preview preset may be made of a draft."
+
+[BAKE_FAILED]
+severity = "error"
+summary = "A simulation could not be worked out: what it moves was torn away at a speed that nothing has, again and again, or there was no room to keep it. The text names the step."
+fix = "Look at the last moments that there are (they are in the preview): most often two pins pull one cloth apart, or what holds it jumps from one frame to the next. Where the cloth is balled up, it is mostly wrung by what turns it, or gathered into less room than it needs. If the card has no room, say a larger spacing= for the cloth."

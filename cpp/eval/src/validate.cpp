@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/eval/bakes.h"
 #include "palladion/eval/copies.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
@@ -514,7 +515,12 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness:
     case schema::PropertyId::LightShadowed: return kind != schema::NodeKind::FormLight;
-    case schema::PropertyId::Strength: return kind != schema::NodeKind::Density;
+    case schema::PropertyId::Strength: return kind != schema::NodeKind::Density && kind != schema::NodeKind::Pin && kind != schema::NodeKind::Vent;
+    case schema::PropertyId::Velocity: return kind != schema::NodeKind::Wind && kind != schema::NodeKind::Vent;
+    case schema::PropertyId::Heat:
+    case schema::PropertyId::Outward: return kind != schema::NodeKind::Vent;
+    case schema::PropertyId::Gusts: return kind != schema::NodeKind::Wind;
+    case schema::PropertyId::Slack: return kind != schema::NodeKind::Pin;
     case schema::PropertyId::ScaleRange: return kind != schema::NodeKind::ColorScale;
     case schema::PropertyId::MotionBlur: return kind != schema::NodeKind::Lines;
     case schema::PropertyId::Age: return kind != schema::NodeKind::Density || n.kind_as_Density()->kind() != schema::DensityKind::Cloud;
@@ -615,7 +621,11 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::Strength || id == P::ScaleRange) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::Strength ? " is a Density's" : " is a ColorScale's", "");
+             id == P::Strength ? " is a Density's, a Pin's or a Vent's" : " is a ColorScale's", "");
+      continue;
+    }
+    if (id == P::Velocity || id == P::Gusts || id == P::Slack || id == P::Heat || id == P::Outward) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), id == P::Slack ? " is a Pin's" : id == P::Gusts ? " is a Wind's" : id == P::Velocity ? " is a Wind's or a Vent's" : " is a Vent's", "");
       continue;
     }
     if (id == P::MotionBlur) {
@@ -1689,6 +1699,8 @@ bool check_cuts(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const K kind = n.kind_type();
     if (kind == K::Surface && by.size() > 4)
       refuse(i, " is cut by " + std::to_string(by.size()) + " Cutters; four can act on one surface", ir::code("CUT_UNSUPPORTED"));
+    if (const schema::Surface* s = n.kind_as_Surface(); s && s->source_as_SampledMesh() && (s->body() || s->body_with() != kNone))
+      refuse(i, " bounds a body and its points are given over time, and such a one can't be cut yet; one that is a sheet can", ir::code("CUT_UNSUPPORTED"));
     if (kind == K::Surface && copied[i]) refuse(i, " is copied for the rows of a table below a node that is cut, and copies can't be cut yet", ir::code("CUT_UNSUPPORTED"));
     if (const schema::Surface* s = n.kind_as_Surface(); s && s->source_as_SampledMesh())
       refuse(i, " is a mesh whose points are given over time below a node that is cut, and such a mesh can't be cut yet", ir::code("CUT_UNSUPPORTED"));
@@ -2852,6 +2864,10 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
       case schema::NodeKind::SampledField:
+      case schema::NodeKind::Wind:
+      case schema::NodeKind::Pin:
+      case schema::NodeKind::Vent:
+      case schema::NodeKind::Bake:
       case schema::NodeKind::Footage:
       case schema::NodeKind::Rig:
       case schema::NodeKind::FlexContainer:
@@ -3340,6 +3356,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_finish(pkg, diagnostics) && members;
   members = check_tables(pkg, diagnostics) && members;
   members = check_fields(pkg, diagnostics) && members;
+  members = check_bakes(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_outlines(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)
@@ -3379,6 +3396,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   to.through = std::move(*through);
   to.order = read_graph(pkg, graph, diagnostics);
   if (!to.order) return false;
+  if (!check_bake_reads(pkg, graph, *to.order, diagnostics)) return false;
   const std::vector<NodeFacts>& facts = to.through;
   bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);
   ok = check_own_times(pkg, graph, *to.order, diagnostics) && ok;
