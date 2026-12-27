@@ -565,7 +565,7 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   return eval::check_lamps(*package, diagnostics);
 }
 
-/// What the surfaces send on of the scene's light (sent_light.h), on the package with every other bake: writes `baked.sent_light`.
+/// What the surfaces send on of the scene's light (sent_light.h), on the package with every other bake, the last of them: writes `baked.sent_light`.
 bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
   if (!eval::wants_sent_light(build.view())) return true;
   const auto so_far = build.closed_so_far(diagnostics);
@@ -591,7 +591,7 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   return true;
 }
 
-/// The bodies that give off light (glows.h), on the package with every other bake: writes `baked.glows`.
+/// The bodies that give off light (glows.h), on the package with every other bake but the measured light's: writes `baked.glows`.
 bool glows(PackageBuild& build, Diagnostics& diagnostics) {
   if (!eval::wants_glows(build.view())) return true;
   const auto so_far = build.closed_so_far(diagnostics);
@@ -625,8 +625,8 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!morph_bakes(build, diagnostics)) return false;
   if (!color_ranges(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
+  if (!glows(build, diagnostics)) return false;  // which the measured light reads: what they send straight is counted apart there
   if (!sent_light(build, diagnostics, threads)) return false;
-  if (!glows(build, diagnostics)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.
