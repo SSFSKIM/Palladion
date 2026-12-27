@@ -148,6 +148,10 @@ Layers::Way Layers::way(std::uint32_t node) const {
   if (e.stands() == S::Stands::World) return Way::World;
   return e.stands() == S::Stands::Fixed || e.as_seen() ? Way::Flat : Way::Plain;
 }
+bool Layers::fixed(std::uint32_t node) const {
+  const auto it = entry_.find(node);
+  return it != entry_.end() && it->second != 0 && record(node, it->second - 1).stands() == S::Stands::Fixed;
+}
 bool Layers::any_in_world() const {
   return std::any_of(entry_.begin(), entry_.end(), [&](const auto& e) { return way(e.first) == Way::World; });
 }

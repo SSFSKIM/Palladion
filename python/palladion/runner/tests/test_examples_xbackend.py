@@ -162,7 +162,7 @@ def test_the_carrier_alone_over_a_replays_run_directories(monkeypatch, tmp_path,
     carried = (out / "xbackend" / "frames.bin").stat().st_size
     total = sum(f.stat().st_size for f in (tmp_path / "out").rglob("*") if f.is_file())
     assert f"s: carried {carried} bytes" in text
-    assert f"the node holds {total} bytes" in text and "cap of 64 MiB" in text and "FAIL" not in text
+    assert f"the node holds {total} bytes" in text and "cap of 128 MiB" in text and "FAIL" not in text
 
 
 def _sized(monkeypatch, made: dict) -> None:

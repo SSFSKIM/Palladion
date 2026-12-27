@@ -155,8 +155,8 @@ def test_what_cannot_be_is_refused():
         P.View(width=3, height=3)
     with pytest.raises(ValueError, match="bloom.*finished picture is the scene's"):
         P.View(P.Camera(bloom=1))
-    with pytest.raises(TypeError, match="P.View takes a P.Camera, or an object"):
-        P.View("shots/two.py")
+    with pytest.raises(TypeError, match="P.View takes a P.Camera, a P.Stage, an object"):
+        P.View(3)
     s = P.Scene()
     s.add(ball, P.View(P.Square(), width=3))
     s.wait(1)
@@ -233,6 +233,21 @@ def test_a_caption_fixed_to_the_frame_beside_layers(pld_ir):
     comp = composition(s)
     (_, v), = views(comp)
     assert comp.Nodes(v.Frame()).Parent() == comp.Nodes(comp.ViewGroup()).Parent()
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_a_caption_fixed_to_the_frame_beside_solids(pld_ir):
+    """No group tells what the camera moves there: it is left out by name, and shown where it is named."""
+    s = P.Scene(fps=60)
+    word = P.Dot((0, -3, 0), key="word").fix_in_frame()
+    s.add(P.Sphere(), word, P.View(width=3).to_corner(P.UR), P.View(only=word, width=3).to_corner(P.UL))
+    s.wait(1)
+    comp = composition(s)
+    at = next(i for i in range(comp.NodesLength()) if (comp.Nodes(i).Key() or b"").endswith(b"word"))
+    whole, named = (v.Sees() for _, v in views(comp))
+    assert comp.ViewGroup() == 0xFFFFFFFF
+    assert [whole.But(k) for k in range(whole.ButLength())] == [at] and whole.OnlyLength() == 0
+    assert named.ButLength() == 0 and at in [named.Only(k) for k in range(named.OnlyLength())]
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
 
