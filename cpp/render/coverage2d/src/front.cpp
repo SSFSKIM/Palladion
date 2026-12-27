@@ -166,7 +166,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   using enum gpu::Memory;
   constexpr auto Bytes = gpu::SlotKind::Bytes;
   const bool ids = shapes.front().ids;
-  const U layers = folds && !layer ? layers_of(shapes.front()) : 0, views = folds && !layer && what == What::Step ? views_of(shapes.front()) : 0;
+  const U layers = folds && !layer ? layers_of(shapes.front()) : 0, views = folds && !layer ? views_of(shapes.front()) : 0;
   Fragment f;
   f.cpu = true;
   f.slots = {{"constants", Bytes, Stream}, {"draws", Bytes, Stream}, {"paths", Bytes, Stream},
@@ -202,7 +202,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                         x.access, x.stages});
     }
     if (s.kernel == Edged && !layer) read_shaded(p, shapes.front());
-    if (s.kernel == Edged && (layers || views)) read_products(f, p, 0, layers, views);
+    if (s.kernel == Edged && (layers || views)) read_products(f, p, 0, layers, views, view_port(shapes.front().kind));
     f.passes.push_back(std::move(p));
   }
   PassTemplate p;
@@ -505,7 +505,7 @@ Sizes sizes_pictures(const SizeContext& c) {
     const auto of = picture_places(data).back();
     s.slots.assign(of.begin(), of.begin() + (all.folds() ? kOwn : U(Cover)));
     for (uint64_t& n : s.slots) n = std::max<uint64_t>(n, 16);
-    if (all.folds() && !all.names().empty()) s.slots.push_back(picture_table_bytes(all));
+    if (const size_t views = view_count(c.nodes); all.folds() && (views || !all.names().empty())) s.slots.push_back(picture_table_bytes(all, views));
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     if (const uint64_t largest = std::max(std::ranges::max(s.slots), all.tiles() * kTilePixels); largest > limit)
       s.error = "coverage2d: a buffer of " + std::to_string(largest) + " bytes; the device binds at most " + std::to_string(limit);
@@ -1015,7 +1015,7 @@ Implementation layers2d_member(const Options& o, bool folds) {
   i.kind = kLayersKind;
   i.id = folds ? "coverage2d.layers.groups" : "coverage2d.layers";
   i.group = kGroup;
-  i.forms = {kLayersForm, "", {{kLayerForm}, {regions::kShaderPaint}}};
+  i.forms = {kLayersForm, "", {{kLayerForm}, {regions::kShaderPaint}, regions::picture_forms()}};
   return front(std::move(i), o, folds, What::Pictures);
 }
 
