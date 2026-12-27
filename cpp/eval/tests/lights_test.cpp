@@ -958,6 +958,37 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
   EXPECT_LT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}, true), blue), 1e-6);
 }
 
+// The light inside a body is asked for as a glow of its skin is, whatever the skin wears: where something cuts the body, or what it stands
+// in, for nobody sees it else.
+TEST(SentLight, WhatShinesInsideABodyThatIsCutHasTheLightMeasured) {
+  const auto wanted = [](bool shines, bool cut, float lights = 1) {
+    Package s;
+    s.camera();
+    const auto group = s.group(), body = s.mesh(group);
+    s.resources.back() = mesh_data({0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}, {0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3});
+    auto& of = *s.pkg->composition->nodes[body]->kind.AsSurface();
+    of.body = true, of.lights_others = lights;
+    S::NodeKindUnion in, by;
+    in.Set(S::InsideT{}), by.Set(S::CutterT{});
+    of.inside = s.add(std::move(in), 0, "Inside");
+    const auto cutter = s.add(std::move(by), 0, "Cutter");
+    s.shader_value(of.inside, shines ? "light" : "color", {.2, .6, .1});
+    if (cut) s.pkg->composition->nodes[group]->cut_by = {cutter};
+    const auto lamp = s.light(0, K::Directional);
+    s.pkg->composition->nodes[lamp]->kind.AsLight()->casts_shadows = true;
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    EXPECT_TRUE(open) << messages(d);
+    return open && wants_sent_light(*open->package());
+  };
+  EXPECT_TRUE(wanted(true, true));
+  EXPECT_FALSE(wanted(false, true));
+  EXPECT_FALSE(wanted(true, false));
+  EXPECT_FALSE(wanted(true, true, 0));
+}
+
 // A body whose points are data over time sends light on, and is in its way, as the plain mesh that has the same points then; where it
 // moves, more than one moment is measured. Without its blobs it is left out, and the build goes on.
 TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {

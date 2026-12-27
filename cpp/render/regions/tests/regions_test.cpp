@@ -4,6 +4,7 @@
 #include <random>
 #include <type_traits>
 #include <algorithm>
+#include "palladion/eval/tables.h"
 #include "palladion/render/regions/regions.h"
 
 namespace palladion::render::regions {
@@ -64,6 +65,45 @@ TEST_F(Motion, VaryingOverlayDoesNotInvalidateHeldGeometry) {
   c = changes(frame, preset, {}, std::span<const Rect>(overlay));
   EXPECT_TRUE(c.backdrop.empty());
   EXPECT_EQ(c.composite, overlay);
+}
+
+TEST_F(Motion, WhatAStillSurfaceShowsMayChange) {
+  // Its shader's numbers are others at each step: as wide as it is.
+  auto call = std::make_shared<scene::ShaderCall>();
+  call->values = {0}, call->later = {{1}, {2}};
+  draws[1].shader = call;
+  hold(draws);
+  EXPECT_EQ(changes(frame, preset, {}).backdrop, full);
+  const Region own{{3, 1, 5, 6}};
+  const auto of_it = [&](size_t i, Region& out) {
+    EXPECT_EQ(i, 1u);
+    out = own;
+    return true;
+  };
+  EXPECT_EQ(changes(frame, preset, of_it).backdrop, own);
+  // So is what a cut that goes through it leaves.
+  draws[1].shader = nullptr, draws[1].cut_by = {0};
+  hold(draws);
+  scene3->cutters.resize(1), scene3->cutters[0].place.resize(1);
+  EXPECT_TRUE(changes(frame, preset, {}).backdrop.empty());
+  scene3->cutters[0].place.resize(3);
+  EXPECT_EQ(changes(frame, preset, {}).backdrop, full);
+  EXPECT_EQ(changes(frame, preset, of_it).backdrop, own);
+}
+
+TEST_F(Motion, WhatAStillCopysRowTellsItsShaderMayChange) {
+  // The call that all copies share holds, and so do their places; what each reads of its row is another number at each step.
+  auto call = std::make_shared<scene::ShaderCall>();
+  call->values = {0};
+  auto places = std::make_shared<eval::RowWork>(), numbers = std::make_shared<eval::RowWork>();
+  auto copied = std::make_shared<scene::Copied>();
+  copied->places = places, copied->numbers = numbers;
+  draws[1].shader = call, draws[1].copied = copied;
+  hold(draws);
+  EXPECT_TRUE(changes(frame, preset, {}).backdrop.empty());
+  numbers->steps = 3;
+  hold(draws);
+  EXPECT_EQ(changes(frame, preset, [](size_t, Region&) { return true; }).backdrop, full);  // where they stand is known on the GPU alone
 }
 
 TEST_F(Motion, CameraMotionIsIndependentOfResidentDraws) {

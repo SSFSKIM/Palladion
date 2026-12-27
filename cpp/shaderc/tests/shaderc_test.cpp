@@ -1462,7 +1462,7 @@ TEST(Shaderc, APaintCompilesForBothTargets) {
 
 TEST(Shaderc, APaintsColoursByAFormulaStayEncoded) {
   const auto says = [](const std::string& half) {
-    auto q = compile(paint("return abs(p.tint.at(at.box.x).x - " + half + ") < 0.001 ? 0.5 * p.x : 2.0;", "[Color] Formula1<float3> tint; float x;"));
+    auto q = compile(paint("return abs(p.tint.at(at.box.x).x - " + half + ") < 0.001 ? 0.5 * p.x : 2.0;", "[Color] Formula1<float3> tint; float x;"), "E");
     q.compile->paint = true;
     auto f = std::make_unique<wire::FormulaT>();
     f->field = "tint", f->takes = 1, f->gives = 3, f->body = "    return float4(0.5, 0.5, 0.5, 0.0);\n";

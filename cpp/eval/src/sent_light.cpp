@@ -957,7 +957,7 @@ class Gatherer {
     const RowTable* table = e_.rows ? e_.rows->table(c->table()) : nullptr;
     if (!table) return;
     struct Part {
-      std::uint32_t surface, look, child, color, glow, metal;
+      std::uint32_t surface, look, child, color, glow, metal, rough;
       Mat4 below;
       std::vector<std::pair<std::uint32_t, std::uint32_t>> own;  // the numbers of its shader that each copy has, and their columns
     };
@@ -968,7 +968,7 @@ class Gatherer {
       const bool shader = out.looks[l].shader;
       const Left left = shader ? left_by(std::uint32_t(e_.nodes[i].shader)) : Left{};
       const auto own = [&](P p, bool read) { return read ? e_.rows->own(i, p) : kNone; };
-      parts.push_back({i, l, e_.nodes[i].child, own(P::BaseColor, true), own(P::Emission, !shader || left.light), own(P::Metalness, !shader || left.matter), below, {}});
+      parts.push_back({i, l, e_.nodes[i].child, own(P::BaseColor, true), own(P::Emission, !shader || left.light), own(P::Metalness, !shader || left.matter), own(P::Roughness, !shader || left.matter), below, {}});
       if (out.looks[l].worn >= 0)
         for (const std::uint32_t v : e_.nodes[std::size_t(e_.nodes[i].shader)].children)
           if (const std::uint32_t column = e_.rows->own(v, P::ShaderElement); column != kNone) parts.back().own.push_back({v, column});
@@ -1004,6 +1004,7 @@ class Gatherer {
           if (!out.looks[look].unlit && !stood_for(p.surface)) other().glow = {float(own[0]), float(own[1]), float(own[2])}, strong_[p.surface] = std::max(strong_[p.surface], luminance(to_light(out.looks[look].glow)));
         }
         if (p.metal != kNone && e_.rows->value(c->table(), p.metal, row, at, {own.data(), 1})) other().metal = std::clamp(float(own[0]), 0.f, 1.f);
+        if (p.rough != kNone && e_.rows->value(c->table(), p.rough, row, at, {own.data(), 1})) other().rough = std::clamp(float(own[0]), 0.f, 1.f);
         if (!p.own.empty()) {
           std::vector<SurfaceAnswers::Own> all;
           for (const auto& [node, column] : p.own)
@@ -2234,11 +2235,20 @@ struct Asks {
   bool glow_counts() const { return casts || !lit; }
   explicit Asks(const S::ScenePackage& package) {
     const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+    std::set<std::uint32_t> shining;  // the Insides that say what light the body sends where it is cut open
+    for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i)
+      if (const S::ShaderValue* v = nodes->Get(i)->kind_as_ShaderValue(); v && v->field() && v->field()->string_view() == "light") shining.insert(std::uint32_t(nodes->Get(i)->parent()));
+    const auto is_cut = [&](std::int64_t n) {
+      for (std::size_t up = 0; n >= 0 && n < nodes->size() && up < nodes->size(); n = nodes->Get(std::uint32_t(n))->parent(), ++up)
+        if (const auto* by = nodes->Get(std::uint32_t(n))->cut_by(); by && by->size()) return true;
+      return false;
+    };
     for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
       const S::Node& n = *nodes->Get(i);
       camera = camera || n.kind_type() == S::NodeKind::Camera;
       if (const S::Surface* f = n.kind_as_Surface(); !glows && f && f->lights_others() > 0 && n.domain() != S::RadiometricDomain::DisplayReferred && n.properties())
         if (std::ranges::any_of(*n.properties(), [](const S::Property* p) { return p->id() == P::Emission; })) glows = i;
+      if (const S::Surface* f = n.kind_as_Surface(); !glows && f && f->lights_others() > 0 && n.domain() != S::RadiometricDomain::DisplayReferred && f->inside() < nodes->size() && nodes->Get(f->inside())->kind_as_Inside() && shining.contains(f->inside()) && is_cut(i)) glows = i;
       if (const S::Surface* f = n.kind_as_Surface()) wears = wears || (f->shader() != kNone && f->lights_others() > 0);
       if (const S::Light* l = n.kind_as_Light()) {
         const bool all_round = l->kind() == S::LightKind::Sky || l->kind() == S::LightKind::Environment, fill = l->kind() == S::LightKind::Fill;
