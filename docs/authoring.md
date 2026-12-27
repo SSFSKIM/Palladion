@@ -1396,7 +1396,7 @@ ink = P.ShaderMaterial("eyes.slang", "Eyes",
                        blink=girl.control("blink"), narrow=girl.control("left eye", "narrow"))
 ```
 
-In the painted surface use `at.position` with that frame, and `at.toEye` for the direction to the eye that sees this very spot, even in a second view. A lamp's `.arrives` lets a shadow cross the drawing. With motion blur, material parameters are currently held at the opening of the shutter: check fast movement with one step too.
+In the painted surface use `at.position` with that frame, and `at.toEye` for the direction to the eye that sees this very spot, even in a second view. A lamp's `.arrives` lets a shadow cross the drawing. **For a moving attachment, render with `--shutter-steps 1` for now.** A material currently holds its parameters at the opening of the shutter. On a walking figure that can leave a painted eye sharp and behind while the face blurs. For a mark that can stay in the coordinates of a single rigid surface, use `at.own` instead.
 
 - `P.frame_of(thing)` gives the local zero (`.origin`) and axes (`.x`, `.y`, `.z`) in the scene, including the scale and shear of its parents. `.point(xyz)` moves a place with it, `.vector(xyz)` an offset without the translation. Use a thing with its own frame, not a selection. Add the figure to the scene for its solved pose, even if hidden. A part follows its joint, not individual points of the skin.
 - `girl.control` gives a live number or one part's shape weight, not the final deformation. The common blink includes blinks the figure makes by itself and on a change of gaze. For a wink read `girl.control("eyeBlinkLeft")` separately. The same works with your own numbers, as in `crane.control("swing")`.
