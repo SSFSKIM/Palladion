@@ -128,7 +128,7 @@ struct Drawing : eval::test::Rows {
       if (p.card) {
         const U on = group(0, S::Embedding::PlanarInWorld), n = path(on, eval::test::unit_square());
         const D3 middle = p.at + .5 * (p.u + p.v);
-        if (p.paper) pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+        if (p.paper) pkg->composition->nodes[on]->domain = pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
         base(n, P::FillColor, constant({srgb(p.colour[0]), srgb(p.colour[1]), srgb(p.colour[2])})), base(n, P::StrokeOpacity, constant({0}));
         base(n, P::Scale, constant({p.u[0] / 2, p.v[1] / 2, 1})), base(n, P::FillOpacity, constant({p.alpha}));
         if (p.goes == D3{}) base(on, P::Translation, constant({middle[0], middle[1], middle[2]}));
