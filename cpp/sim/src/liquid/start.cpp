@@ -46,6 +46,73 @@ struct Walls {
   }
 };
 
+/// The largest hollow of a vessel that would hold water: a place at its bottom, and from where to where it is.
+struct Hollow {
+  D3 from{};
+  double bottom = 0, brim = 0;
+};
+Hollow hollow_of(const Walls& walls, std::uint32_t k) {
+  // From all round its box inwards, the lowest first: water in a place stands as high as the highest place of the lowest way out.
+  constexpr double kAcross = 64;
+  if (walls.at[k].scale == 0) throw std::runtime_error("the vessel that a liquid is to fill isn't there as it begins");
+  D3 low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
+  for (std::size_t c = 0; c < 8; ++c) {
+    const auto& b = walls.shapes.boxes[k];
+    const D3 x = gas::rows(walls.at[k].to, {b[c & 1][0], b[c >> 1 & 1][1], b[c >> 2 & 1][2]});
+    for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], x[a]), high[a] = std::max(high[a], x[a]);
+  }
+  const double e = std::max(walls.e, std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]}) / kAcross);
+  std::array<std::int32_t, 3> n;
+  for (std::size_t a = 0; a < 3; ++a) n[a] = std::int32_t(std::ceil((high[a] - low[a]) / e)) + 4, low[a] -= 2 * e;
+  const auto middle = [&](const Place& p) { return D3{low[0] + (p[0] + .5) * e, low[1] + (p[1] + .5) * e, low[2] + (p[2] + .5) * e}; };
+  const auto at = [&](const Place& p) { return std::size_t(p[0]) + std::size_t(n[0]) * (std::size_t(p[1]) + std::size_t(n[1]) * std::size_t(p[2])); };
+  std::vector<std::int32_t> stands(std::size_t(n[0]) * std::size_t(n[1]) * std::size_t(n[2]), INT32_MAX);
+  using Next = std::pair<std::int32_t, Place>;
+  std::priority_queue<Next, std::vector<Next>, std::greater<>> next;
+  Place p;
+  for (p[2] = 0; p[2] < n[2]; ++p[2])
+    for (p[1] = 0; p[1] < n[1]; ++p[1])
+      for (p[0] = 0; p[0] < n[0]; ++p[0])
+        if (p[0] == 0 || p[1] == 0 || p[2] == 0 || p[0] == n[0] - 1 || p[1] == n[1] - 1 || p[2] == n[2] - 1)
+          if (walls.far(middle(p)) > 0) stands[at(p)] = p[2], next.push({p[2], p});
+  const auto beside = [&](const Place& q, const auto& f) {
+    for (std::size_t a = 0; a < 3; ++a)
+      for (const std::int32_t by : {-1, 1}) {
+        Place r = q;
+        r[a] += by;
+        if (r[a] >= 0 && r[a] < n[a]) f(r);
+      }
+  };
+  while (!next.empty()) {
+    const auto [high_, q] = next.top();
+    next.pop();
+    beside(q, [&, high_ = high_, &q = q](const Place& r) {
+      if (stands[at(r)] != INT32_MAX || walls.far(middle(r)) <= 0 || walls.parted(middle(q), middle(r))) return;
+      stands[at(r)] = std::max(high_, r[2]), next.push({stands[at(r)], r});
+    });
+  }
+  // What stands higher than it lies is under water; what hangs together of that is a hollow.
+  std::vector<char> seen(stands.size(), 0);
+  Hollow best;
+  std::size_t most = 0;
+  for (p[2] = 0; p[2] < n[2]; ++p[2])
+    for (p[1] = 0; p[1] < n[1]; ++p[1])
+      for (p[0] = 0; p[0] < n[0]; ++p[0]) {
+        const auto wet = [&](const Place& q) { return stands[at(q)] != INT32_MAX && stands[at(q)] > q[2]; };
+        if (seen[at(p)] || !wet(p)) continue;
+        std::vector<Place> all{p};
+        seen[at(p)] = 1;
+        for (std::size_t i = 0; i < all.size(); ++i)
+          beside(Place(all[i]), [&](const Place& r) {
+            if (!seen[at(r)] && wet(r) && stands[at(r)] == stands[at(p)]) seen[at(r)] = 1, all.push_back(r);
+          });
+        if (all.size() <= most) continue;
+        most = all.size(), best = {middle(p), low[2] + p[2] * e, low[2] + (stands[at(p)] + .5) * e};  // the first is the lowest
+      }
+  if (most < 8) throw std::runtime_error("the vessel that a liquid is to fill has no hollow that holds one, as it stands when it begins, or its walls have a hole");
+  return best;
+}
+
 }  // namespace
 
 Start start_of(const Liquid& l, const gas::Shapes& shapes, std::span<const gas::Where> at, double sheet) {
@@ -64,7 +131,13 @@ Start start_of(const Liquid& l, const gas::Shapes& shapes, std::span<const gas::
       const auto& b = shapes.boxes[k];
       if (at[k].scale > 0) bottom = std::min(bottom, gas::rows(at[k].to, {b[c & 1][0], b[c >> 1 & 1][1], b[c >> 2 & 1][2]})[2]);
     }
-  for (const LiquidFill& f : l.fills) {
+  for (LiquidFill f : l.fills) {
+    if (f.vessel >= 0) {
+      if (std::uint32_t(f.vessel) >= l.shapes.size()) throw std::runtime_error("the liquid fills a vessel that there is not");
+      const Hollow h = hollow_of(walls, std::uint32_t(f.vessel));
+      for (std::size_t a = 0; a < 3; ++a) f.from[a] = float(h.from[a]);
+      if (f.litres <= 0) f.level = h.bottom + f.level * (h.brim - h.bottom);
+    }
     if (f.shape >= 0) {
       const std::uint32_t k = std::uint32_t(f.shape);
       if (k >= l.shapes.size() || at[k].scale == 0 || l.shapes[k].open) throw std::runtime_error("the liquid fills a shape that there is not, or that has no inside");

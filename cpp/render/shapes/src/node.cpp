@@ -23,7 +23,7 @@ struct Posed {
   float share, seconds;
   U vertices, first, of_point, of_share, starts, corners, value, way;
 };
-enum : U { kStraight = 0, kCarried = 1, kPoints = 2 };
+enum : U { kStraight = 0, kCarried = 1, kPoints = 2, kSlides = 3 };
 static_assert(sizeof(Posed) == 72);
 struct Push {
   Bytes records;
@@ -181,7 +181,7 @@ void record(RecordContext& c) {
         continue;
       }
       const Posed to{pins[r.block(of.shape.samples[at.from])], pins[r.block(of.shape.samples[at.to])], pins[place], out + of.offset + of.layout.vertices_at(k),
-                     at.share, of.shape.step, f.vertices, units, f.of_point, f.share, f.starts, f.corners, of.value, of.shape.carried ? kCarried : kStraight};
+                     at.share, of.shape.step, f.vertices, units, f.of_point, f.share, f.starts, f.corners, of.value, of.shape.slides ? kSlides : of.shape.carried ? kCarried : kStraight};
       std::memcpy(row.bytes.data() + records++ * sizeof to, &to, sizeof to);
       units += (f.vertices + kThreads - 1) / kThreads;
     }
@@ -246,9 +246,9 @@ std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::
   loop::ResidentRequest blocks;
   blocks.layout = kBlockLayout, blocks.version = 1;
   blocks.contents = samples;
-  if (!samples.empty()) blocks.loader = std::make_shared<BlockLoader>(std::move(blobs));
+  if (!samples.empty()) blocks.loader = std::make_shared<BlockLoader>(blobs);
   std::vector<loop::ResidentRequest> asked;
-  asked.push_back(faces_request(meshes, resources));
+  asked.push_back(faces_request(meshes, resources, blobs));
   if (!samples.empty()) asked.push_back(std::move(blocks));
   if (!shares.empty()) {
     loop::ResidentRequest r;

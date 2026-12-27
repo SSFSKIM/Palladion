@@ -56,7 +56,7 @@ inline bool same_shape(const scene::Shape& a, const scene::Shape& b) {
       if (!same(a.bent[a.at[k].from], b.bent[b.at[k].from]) || !same(a.bent[a.at[k].to], b.bent[b.at[k].to]) || a.at[k].share != b.at[k].share) return false;
     return true;
   }
-  if (a.mesh != b.mesh || a.at.size() != b.at.size() || a.step != b.step || a.carried != b.carried) return false;
+  if (a.mesh != b.mesh || a.at.size() != b.at.size() || a.step != b.step || a.carried != b.carried || a.slides != b.slides) return false;
   for (std::size_t k = 0; k < a.at.size(); ++k)
     if (a.samples[a.at[k].from] != b.samples[b.at[k].from] || a.samples[a.at[k].to] != b.samples[b.at[k].to] || a.at[k].share != b.at[k].share) return false;
   return true;
@@ -97,7 +97,7 @@ struct Words {
   void put(const void* from, std::size_t n) { bytes.insert(bytes.end(), static_cast<const std::uint8_t*>(from), static_cast<const std::uint8_t*>(from) + n); }
   void put(const scene::Shape& s, std::uint32_t value) {
     put(s.mesh.bytes.data(), 32);
-    const std::uint32_t counts[] = {s.points, s.vertices, s.triangles, steps_of(s), s.carried, value};
+    const std::uint32_t counts[] = {s.points, s.vertices, s.triangles, steps_of(s), std::uint32_t(s.carried) | std::uint32_t(s.slides) << 1, value};
     put(counts, sizeof counts), put(&s.step, sizeof s.step);
     if (s.skinned()) {
       put(s.skin.bytes.data(), 32);

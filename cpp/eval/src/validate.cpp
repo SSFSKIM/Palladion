@@ -1648,7 +1648,6 @@ bool check_shapes(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       locate(d.add(ir::code("SURFACE_MESH_INVALID"), "node " + std::to_string(i) + ", a mesh whose points are given over time, " + what), pkg, ctx);
       ok = false;
     };
-    if (!s->mesh()) refuse("names no mesh");
     if (!s->samples() || !s->samples()->size()) refuse("has no sample");
     if (s->sample_step() <= 0) refuse("has samples " + std::to_string(s->sample_step()) + " flicks apart");
     if (s->between() > schema::ShapeBetween::MAX) refuse("goes from one sample to the next in no way there is");
@@ -1663,6 +1662,11 @@ bool check_shapes(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     for (std::uint32_t k = 0; s->samples() && k < s->samples()->size(); ++k) {
       const schema::ShapeSample& at = *s->samples()->Get(k);
       const std::string which = "sample " + std::to_string(k) + " ";
+      if (s->mesh() ? at.mesh() != kNone || at.count() || at.triangles() : !at.count() || !at.triangles()) refuse(which + (s->mesh() ? "has faces of its own beside those of all" : "has no points or no faces"));
+      if (!s->mesh()) {
+        if (!pkg.blobs() || at.mesh() >= pkg.blobs()->size()) refuse(which + "has faces that are not in the package's blob table");
+        else if (const auto* role = pkg.blobs()->Get(at.mesh())->role(); !role || role->string_view() != "faces") refuse(which + "has faces in a blob of another role than \"faces\"");
+      }
       if (!pkg.blobs() || at.points() >= pkg.blobs()->size()) refuse(which + "is not in the package's blob table");
       else if (const auto* role = pkg.blobs()->Get(at.points())->role(); !role || role->string_view() != "shape") refuse(which + "is a blob of another role than \"shape\"");
       const auto below = [](double low, double high) { return std::isfinite(low) && std::isfinite(high) && low <= high; };

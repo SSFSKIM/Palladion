@@ -1383,7 +1383,12 @@ table ShapeSample {
   points:uint (id: 0);          // an index into ScenePackage.blobs
   low:Vec3 (id: 1);             // the box round its places
   high:Vec3 (id: 2);
-  fastest:Vec3 (id: 3);         // of Carried, no point goes faster along x, y and z here, units a second; absent: they stand
+  fastest:Vec3 (id: 3);         // of Carried, and of one with faces of its own, no point goes faster along x, y and z here, units a second; absent: they stand
+  /// Of a SampledMesh without a mesh, whose samples have faces of their own: an index into ScenePackage.blobs, whose file is a ShapeMesh
+  /// (resources.fbs) of so many points, each a vertex, and triangles, one at least: where nothing is there, one without a size.
+  mesh:uint = 4294967295 (id: 4);
+  count:uint (id: 5);
+  triangles:uint (id: 6);
 }
 
 /// What a point does between two samples. Carried: it is a point of the thing itself, and goes along the curve that has
@@ -1394,8 +1399,11 @@ enum ShapeBetween : ubyte { Carried = 0, Mixed = 1 }
 /// A mesh whose points are data over time: water, cloth, a skin, a simulation, a surface that was solved elsewhere. Where
 /// it lies along its samples is the node's SampleTime, which has to be there; before the first and
 /// after the last it holds still. A frame reads the samples round its moments and no other.
+/// Where each sample has faces of its own (a liquid, which parts and joins), no point of one is a point of the next: a frame shows
+/// the sample that is nearest to the middle of its shutter, the earlier of two as near, each point as far along its speed as the time is
+/// from there. `between` says nothing then.
 table SampledMesh {
-  mesh:ResourceRef (id: 0);     // a ShapeMesh
+  mesh:ResourceRef (id: 0);     // a ShapeMesh; absent: each sample has its own
   samples:[ShapeSample] (id: 1);  // one at least
   sample_step:long (id: 2);     // flicks from one sample to the next, over 0
   between:ShapeBetween (id: 3);
@@ -2009,7 +2017,7 @@ table Vent {
   unrest:double = 0.25 (id: 2);   // how much of its speed comes and goes
 }
 
-union BakeSolver { ClothSolver, GasSolver, StiffSolver }
+union BakeSolver { ClothSolver, GasSolver, StiffSolver, LiquidSolver }
 
 /// A simulation: something each of whose moments follows from the one before, worked out once and kept
 /// (docs/doperpowers/specs/2026-12-25-bakes.md). It draws nothing. What is drawn are the nodes that it gives, whose samples are as
@@ -2090,6 +2098,21 @@ table GasSolver {
   ground:bool (id: 8);            // nothing goes below z = 0 of its space
   warm:double = 300 (id: 9);      // the air: kelvin,
   viscosity:double = 0.000015 (id: 10);  // and square metres a second
+}
+
+/// Water, oil, milk: what runs, falls, splashes and comes to rest level. It goes round what BakeBody names. What it gives is a Surface of a
+/// SampledMesh whose samples have faces of their own, in the scene's space; it is closed, and reaches a hair into what it touches.
+table LiquidSolver {
+  cell:double (id: 0);            // metres: of its flow; its surface is kept twice as fine
+  weight:double = 1000 (id: 1);   // kilograms a cubic metre
+  tension:double (id: 2);         // newtons a metre: what pulls it into drops
+  fills:[LiquidFill] (id: 3);     // where it is as it begins
+}
+table LiquidFill {
+  of:uint (id: 0);                // a Surface
+  whole:bool (id: 1);             // all that lies in its skin; else its largest hollow that holds water as it stands, in which it lies level:
+  litres:double (id: 2);          // so much; or, where this is 0,
+  level:double (id: 3);           // so high, from the hollow's bottom, 0, to its brim, 1
 }
 
 /// Cloth: sheets whose every small piece answers to being stretched, sheared and bent as its fabric does.

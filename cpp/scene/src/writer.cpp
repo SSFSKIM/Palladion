@@ -508,6 +508,18 @@ static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<
   Shape out;
   out.mesh = p.geometry.resource, out.step = f32(double(of.step) / double(eval::kFlicksPerSecond)), out.carried = of.carried, out.uv_area = of.uv_area;
   if (p.shader >= 0) out.value = p.shape_value;
+  if (!of.own.empty()) {  // the one nearest to the shutter's middle, at each step as far along its speeds as that is from it
+    const double middle = along.size() == 2 ? (along[0] + along[1]) / 2 : along[along.size() / 2], seconds = double(of.step) / double(eval::kFlicksPerSecond);
+    const std::size_t k = of.nearest(middle);
+    const eval::NodePrep::ShapePrep::Own& own = of.own[k];
+    const auto at = [&](double x) { return Shape::At{0, 0, f32((x - double(k)) * seconds)}; };
+    out.mesh = own.mesh, out.samples = {of.blocks[k]}, out.slides = true, out.carried = false;
+    out.points = out.vertices = own.points, out.triangles = own.triangles;
+    const bool held = std::ranges::all_of(along, [&](double x) { return x == along[0]; });
+    for (const double x : held ? along.first(1) : along) out.at.push_back(at(x));
+    out.middle = at(middle);
+    return std::make_shared<const Shape>(std::move(out));
+  }
   out.rest = of.blocks.front();
   out.points = of.points, out.vertices = of.vertices, out.triangles = of.triangles;
   std::vector<std::size_t> which;  // of `samples`

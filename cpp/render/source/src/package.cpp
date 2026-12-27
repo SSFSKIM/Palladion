@@ -1024,6 +1024,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       std::erase_if(others, [&](const ir::Hash& m) { return std::ranges::binary_search(own, m); });
       if (!others.empty()) also.push_back(view3d::mesh_request(std::move(others), resources));
     }
+    if (samples) {  // the faces that samples have of their own: other ones at each view's time
+      std::vector<ir::Hash> faces = shapes::faces_named(*description->scene3, shapes::Named::Own);
+      if (description->around)
+        for (const scene::KeyView& k : description->around->keys) std::ranges::copy(shapes::faces_named(*k.seen->scene3, shapes::Named::Own), std::back_inserter(faces));
+      std::ranges::sort(faces);
+      faces.erase(std::ranges::unique(faces).begin(), faces.end());
+      if (!faces.empty()) also.push_back(shapes::faces_request(std::move(faces), resources, brought.blobs));
+    }
     if (auto skins = worn ? materials::skins_of(*description) : std::vector<ir::Hash>{}; !skins.empty()) {
       for (const auto& r : also) before_skins += r.contents.size();
       also.push_back(materials::skins_request(std::move(skins), resources));

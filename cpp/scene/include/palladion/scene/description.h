@@ -514,7 +514,7 @@ struct Shape {
     float share = 0;
     bool operator==(const At&) const = default;
   };
-  Hash mesh;                  // a ShapeMesh of the package's resources
+  Hash mesh;                  // a ShapeMesh of the package's resources; where `slides`, a blob's SHA-256
   std::vector<Hash> samples;  // the blocks (ir/shape_block.h) it reads: their blobs' SHA-256, each once
   std::vector<At> at;         // per shutter step, or one
   At middle;                  // of two steps, in the middle between them, for who shows it there (with_middle)
@@ -523,6 +523,9 @@ struct Shape {
   Hash rest;
   float step = 0;             // seconds from one sample to the next
   bool carried = false;       // schema::ShapeBetween::Carried
+  /// The one sample has faces of its own, and its points go along their speeds: `share` is then how many seconds from its moment it is,
+  /// before it below 0.
+  bool slides = false;
   float uv_area = 0;          // SampledMesh.uv_area
   std::uint32_t value = 0xFFFFFFFFu;  // which of the numbers at each point the draw's shader reads, which says itself whether it does
   /// Of a mesh that a rig bends: its skin, a SkinData of the package or derived (eval/skin.h), and what the skin's stages take, as

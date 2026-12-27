@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -35,8 +36,8 @@ Faces measured(const schema::ShapeMesh& m, U& normals) {
   };
   f.of_point = part(f.vertices, size_of(m.vertices()));
   f.share = part(f.vertices, size_of(m.shares()));
-  f.starts = part(std::uint64_t(normals) + 1);
-  f.corners = part(f.index_count);
+  f.starts = part(std::uint64_t(normals) + 1, !m.bare());
+  f.corners = part(f.index_count, !m.bare());
   f.uv = part(2ull * f.vertices, size_of(m.uvs()));
   f.color = part(4ull * f.vertices, size_of(m.colors()));
   if (words > UINT32_MAX / 4) throw std::runtime_error("SHAPE_INVALID: a mesh whose triangles and what lies on them take " + std::to_string(4 * words) + " bytes, over 4 GiB");
@@ -46,10 +47,11 @@ Faces measured(const schema::ShapeMesh& m, U& normals) {
 
 class Loader final : public loop::ResidentLoader {
  public:
-  explicit Loader(regions::ResourceFn resources) : resources_(std::move(resources)) {}
+  Loader(regions::ResourceFn resources, std::shared_ptr<const ir::Blobs> blobs) : resources_(std::move(resources)), blobs_(std::move(blobs)) {}
   loop::ResidentLayout measure(const ir::Hash& id) const override {
     U normals;
-    const Faces f = measured(mesh_in(bytes(id), id), normals);
+    const Bytes from = bytes(id);
+    const Faces f = measured(mesh_in(from.view, id), normals);
     loop::ResidentLayout out;
     out.bytes = 4ull * f.words;
     static_assert(sizeof f <= sizeof out.metadata);
@@ -58,7 +60,8 @@ class Loader final : public loop::ResidentLoader {
     return out;
   }
   void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
-    const schema::ShapeMesh& m = *flatbuffers::GetRoot<schema::ShapeMesh>(bytes(id).data());  // measure() has looked at it
+    const Bytes from = bytes(id);
+    const schema::ShapeMesh& m = *flatbuffers::GetRoot<schema::ShapeMesh>(from.view.data());  // measure() has looked at it
     U normals;
     const Faces f = measured(m, normals);
     if (to.size() != layout.bytes || layout.bytes != 4ull * f.words) throw std::invalid_argument("shapes.mesh " + id.hex() + ": invalid destination");
@@ -74,6 +77,7 @@ class Loader final : public loop::ResidentLoader {
         for (U k = 0; k < each; ++k) all[4ull * v + k] = m.colors()->Get(each * v + k);
       put(f.color, all.data(), all.size());
     }
+    if (m.bare()) return;
     // Every normal's corners, in the order of the triangles.
     const auto normal_of = [&](U corner) {
       const U vertex = m.indices()->Get(corner);
@@ -89,8 +93,18 @@ class Loader final : public loop::ResidentLoader {
   std::string name(const ir::Hash& id) const override { return "shapes.mesh " + id.hex(); }
 
  private:
-  std::span<const std::uint8_t> bytes(const ir::Hash& id) const { return resources_ ? resources_(id) : std::span<const std::uint8_t>{}; }
+  struct Bytes {
+    std::span<const std::uint8_t> view;
+    std::optional<ir::Blobs::Held> held;
+  };
+  Bytes bytes(const ir::Hash& id) const {
+    Bytes out;
+    if (resources_) out.view = resources_(id);
+    if (out.view.empty() && blobs_) out.held = blobs_->open(id, false), out.view = out.held->bytes;
+    return out;
+  }
   const regions::ResourceFn resources_;
+  const std::shared_ptr<const ir::Blobs> blobs_;
 };
 
 }  // namespace
@@ -103,21 +117,21 @@ Faces faces_of(const loop::ResidentLayout& l) {
   return f;
 }
 
-std::vector<ir::Hash> faces_named(const scene::Scene3& s) {
+std::vector<ir::Hash> faces_named(const scene::Scene3& s, Named which) {
   std::vector<ir::Hash> out;
   for (const auto& placed : s.runs)
     for (std::size_t i = 0; placed.run->sampled && i < placed.run->draws.size(); ++i)
-      if (const auto& d = placed.run->draws[i]; d.shape) out.push_back(d.shape->mesh);
+      if (const auto& d = placed.run->draws[i]; d.shape && (which == Named::All || (which == Named::Own) == d.shape->slides)) out.push_back(d.shape->mesh);
   std::ranges::sort(out);
   out.erase(std::ranges::unique(out).begin(), out.end());
   return out;
 }
 
-loop::ResidentRequest faces_request(std::vector<ir::Hash> meshes, const regions::ResourceFn& resources) {
+loop::ResidentRequest faces_request(std::vector<ir::Hash> meshes, const regions::ResourceFn& resources, std::shared_ptr<const ir::Blobs> blobs) {
   loop::ResidentRequest out;
   out.layout = kFacesLayout, out.version = 1;
   out.contents = std::move(meshes);
-  out.loader = std::make_shared<Loader>(resources);
+  out.loader = std::make_shared<Loader>(resources, std::move(blobs));
   return out;
 }
 

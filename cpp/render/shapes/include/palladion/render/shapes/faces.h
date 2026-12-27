@@ -3,10 +3,12 @@
 // and v. Its request alone, for who asks for it with what else a frame reads.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
 
+#include "palladion/ir/blobs.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/context.h"
@@ -30,8 +32,10 @@ Faces faces_of(const loop::ResidentLayout&);
 /// What is wrong with the bytes as a ShapeMesh, or empty.
 std::string faces_problem(std::span<const std::uint8_t> bytes);
 
-/// The ShapeMeshes of a scene's shapes, each once, ascending.
-std::vector<ir::Hash> faces_named(const scene::Scene3&);
-loop::ResidentRequest faces_request(std::vector<ir::Hash> meshes, const regions::ResourceFn& resources);
+/// The ShapeMeshes of a scene's shapes, each once, ascending: of all, or of those whose samples have faces of their own, which lie among
+/// the blobs, or of the others.
+enum class Named : std::uint8_t { All, Own, Lasting };
+std::vector<ir::Hash> faces_named(const scene::Scene3&, Named which = Named::All);
+loop::ResidentRequest faces_request(std::vector<ir::Hash> meshes, const regions::ResourceFn& resources, std::shared_ptr<const ir::Blobs> blobs);
 
 }  // namespace palladion::render::shapes

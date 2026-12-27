@@ -713,6 +713,11 @@ struct NodePrep : SourcePrep {
     std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
     std::vector<Bounds> boxes;
     std::vector<std::array<double, 3>> fastest;  // ShapeSample.fastest of each
+    struct Own {
+      ir::Hash mesh;  // the blob's SHA-256
+      std::uint32_t points = 0, triangles = 0;
+    };
+    std::vector<Own> own;          // of samples with faces of their own, whose `points`, `vertices` and `triangles` are the most of any
     std::int64_t step = 0;         // flicks
     bool carried = false;
     float uv_area = 0;             // SampledMesh.uv_area
@@ -721,6 +726,8 @@ struct NodePrep : SourcePrep {
     double along(double seconds) const;
     /// The box round it there: between two samples as far between their boxes, and wider by what their speeds carry it past.
     Bounds box(double along) const;
+    /// Of samples with faces of their own the one that is shown there: the nearest, the earlier of two as near.
+    std::size_t nearest(double along) const { return std::size_t(std::ceil(along - .5)); }
   };
   std::shared_ptr<const ShapePrep> shape;
   std::shared_ptr<const RigPrep> rig;    // of a Rig

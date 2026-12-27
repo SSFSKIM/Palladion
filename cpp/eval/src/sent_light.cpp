@@ -650,7 +650,15 @@ class Gatherer {
   }
   void make(const Pose& pose) const {
     const NodePrep& p = e_.nodes[pose.node];
-    const auto bytes = evaluator_.resource(p.geometry.resource);
+    const NodePrep::ShapePrep::Own* const own = p.shape && !p.shape->own.empty() ? &p.shape->own[p.shape->nearest(pose.along)] : nullptr;
+    std::optional<ir::Blobs::Held> faces;
+    if (own) try {
+        faces = blobs_->open(own->mesh);
+        if (!shape_mesh_problem(faces->bytes).empty()) return;
+      } catch (const std::runtime_error&) {
+        return;  // the build says by itself which blob is missing
+      }
+    const auto bytes = own ? std::optional(faces->bytes) : evaluator_.resource(p.geometry.resource);
     if (!bytes) return;
     const auto& m = *flatbuffers::GetRoot<S::ShapeMesh>(bytes->data());
     const std::size_t points = m.points(), vertices = m.vertices() && m.vertices()->size() ? m.vertices()->size() : points;
@@ -659,10 +667,10 @@ class Gatherer {
     const std::uint32_t value = p.color_by && p.color_by->value == S::SurfaceValue::Vertex && p.shape ? p.shape_value : kNone;
     if (p.shape) try {
         const NodePrep::ShapePrep& s = *p.shape;
-        const std::size_t first = std::min(std::size_t(pose.along), s.blocks.size() - 1), next = std::min(first + 1, s.blocks.size() - 1);
-        const double w = next > first ? pose.along - double(first) : 0, h = FrameGrid::seconds(s.step);
+        const std::size_t first = own ? s.nearest(pose.along) : std::min(std::size_t(pose.along), s.blocks.size() - 1), next = own ? first : std::min(first + 1, s.blocks.size() - 1);
+        const double w = own ? pose.along - double(first) : next > first ? pose.along - double(first) : 0, h = FrameGrid::seconds(s.step);
         std::string why;
-        const auto from = blobs_->open(s.blocks[first]), to = w > 0 ? blobs_->open(s.blocks[next]) : from;
+        const auto from = blobs_->open(s.blocks[first]), to = next > first && w > 0 ? blobs_->open(s.blocks[next]) : from;
         const auto a = ir::shape_head(from.bytes, from.bytes.size(), why), b = ir::shape_head(to.bytes, to.bytes.size(), why);
         if (!a || !b || a->points != points || b->points != points) return;
         if (value < 4) values.resize(points);
@@ -670,6 +678,7 @@ class Gatherer {
           const ir::ShapePoint x = ir::shape_point(*a, from.bytes.data(), i), y = w > 0 ? ir::shape_point(*b, to.bytes.data(), i) : x;
           const auto at = [&](std::size_t k) {  // shapes.slang's way between them
             const double u = x.place[k], v = y.place[k];
+            if (own) return float(u + x.speed[k] * w * h);
             if (!s.carried) return float(u + (v - u) * w);
             return float((2 * w * w * w - 3 * w * w + 1) * u + (w * w * w - 2 * w * w + w) * h * x.speed[k] + (3 * w * w - 2 * w * w * w) * v + (w * w * w - w * w) * h * y.speed[k]);
           };
