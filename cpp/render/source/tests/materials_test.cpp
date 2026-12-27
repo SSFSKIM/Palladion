@@ -414,6 +414,11 @@ struct MatterDeep : IMatter {
         return Matter(abs(at.depth - deep) < 1e-3 ? p.base : float3(1.0, 0.0, 1.0));
     }
 };
+// `rim` down to a depth of `edge`, and `base` below it, with nothing done about the step between them.
+struct MatterRim : IMatter {
+    struct Params { float3 base, rim; float edge; };
+    static Matter at(Params p, InsidePoint at, uint seed) { return Matter(at.depth < p.edge ? p.rim : p.base); }
+};
 // Its colour is the surface's own, and so is its light.
 struct MatterLeft : IMatter {
     struct Params { float none; };
@@ -877,9 +882,10 @@ struct Block {
   bool hollow = false, glows = false;
   bool missed = false;  // the plane passes above it
   bool tinted = false;  // by its corners, and nothing says what colour it has inside
+  double rim = -1;  // of one that is told its depth: how deep another colour goes, with a hard edge
 };
 std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const Block& ask = {}) {
-  const auto [hollow, glows, missed, tinted] = ask;
+  const auto [hollow, glows, missed, tinted, rim] = ask;
   return [=](eval::test::Package& s, U, U) {
     constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1, kHollow = 0.6;
     const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, missed ? 9 : 1.25};
@@ -928,7 +934,7 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
         s.shader_value(shader, "none", {0});
         s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
       } else if (has > Has::Inside) {
-        const U shader = s.shader(At::Matter, has == Has::Matter ? "MatterInside" : has == Has::Deep ? "MatterDeep" : "MatterLeft", kLook);
+        const U shader = s.shader(At::Matter, has == Has::Matter ? "MatterInside" : has == Has::Deep ? rim < 0 ? "MatterDeep" : "MatterRim" : "MatterLeft", kLook);
         s.pkg->composition->nodes[inside]->kind.AsInside()->shader = shader;
         if (has == Has::Left) {
           s.shader_value(shader, "none", {0});
@@ -937,7 +943,9 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
           body.at_rest = {2, 0, 0, 0, 3, 0, 0, 0, 0.25, 1, 0, 0};
           s.base(n, P::RestSize, constant({1, 1, 2}));  // so that x, y, z are 2x + 1, 3y, z / 2
           if (has == Has::Deep) {
-            s.shader_value(shader, "base", flesh), s.shader_value(shader, "middle", {1, 0, 0}), s.shader_value(shader, "half", {2, 2.1, .25}), s.shader_value(shader, "hollow", {hollow ? kHollow : 0});
+            s.shader_value(shader, "base", flesh);
+            if (rim >= 0) s.shader_value(shader, "rim", {root10(100), root10(900), root10(800)}), s.shader_value(shader, "edge", {rim});
+            else s.shader_value(shader, "middle", {1, 0, 0}), s.shader_value(shader, "half", {2, 2.1, .25}), s.shader_value(shader, "hollow", {hollow ? kHollow : 0});
             s.base(n, P::BaseColor, constant(skin)), s.base(n, P::Metalness, constant({0})), s.base(n, P::Roughness, constant({kRough}));
             return;
           }
@@ -990,6 +998,22 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     {
       SCOPED_TRACE("hollow");
       expect_alike(plain, deep);
+    }
+    // An edge by the depth has no steps: a pixel on it is asked at places of its own, each as deep as it lies.
+    if (!moves) {
+      Pictures hard, rim, core;
+      ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, hard, {.rim = 0.1}));
+      ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, rim, {.rim = 100}));
+      ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, core, {.rim = 0}));
+      const std::size_t each = hard.at(0).size() / (kWide * kHigh);
+      std::size_t mixed = 0, outside = 0;
+      for (std::size_t k = 0; k < hard[0].size(); k += each) {  // by its red, which the two have far apart
+        const int is = hard[0][k], a = rim.at(0).at(k), b = core.at(0).at(k);
+        mixed += std::min(std::abs(is - a), std::abs(is - b)) > 12 && std::abs(a - b) > 40, outside += is < std::min(a, b) - 12 || is > std::max(a, b) + 12;
+      }
+      std::printf("[edges] a rim inside: %zu pixels between its two colours\n", mixed);
+      EXPECT_GT(mixed, 60u);
+      EXPECT_EQ(outside, 0u);
     }
     // And what glows inside does beside a skin's shader that knows nothing of it, and beside a skin of the same stuff.
     Pictures inside, told, carved;

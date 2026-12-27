@@ -235,7 +235,7 @@ constexpr Bytes kPointOperations = 500;
 constexpr Bytes kDepthOperations = 20'000;  // provisional: of one that asks how deep it lies, the way through a skin's tree
 Bytes point_ps(const FrameData& d, U code, gpu::DeviceClass cls) {
   const S::BakedShader& row = row_of(d, code);
-  const long double fs = (long double)(row.operations() + kPointOperations + (d.deep() && (row.reads() & kReadsDepth) ? kDepthOperations : 0)) * package::operation_price(cls).value() + (long double)row.texture_reads() * package::read_price().value();
+  const long double fs = (long double)(row.operations() + kPointOperations + (d.deep() && (row.reads() & eval::kReadsDepth) ? kDepthOperations : 0)) * package::operation_price(cls).value() + (long double)row.texture_reads() * package::read_price().value();
   return Bytes(std::min<long double>(fs / 1000 + 1, 1e18L));
 }
 bool painted(const FrameData& d, U code) { return row_of(d, code).point() == S::ShaderPoint::PaintedSurface; }
