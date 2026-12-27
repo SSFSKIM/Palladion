@@ -28,6 +28,11 @@ SHIP = HEAD + '''<defs><linearGradient id="h" x1="0" y1="0" x2="0" y2="1"><stop 
 <path fill="url(#h)" d="M60 200 L345 200 C335 245 300 270 270 272 L130 272 C95 268 70 240 60 200 Z"/><circle cx="200" cy="245" r="9" fill="#ffd98a"/></svg>'''
 CLOUD = HEAD + '''<path fill="#cfdcf2" d="M80 230 C20 230 15 160 70 150 C60 90 130 70 160 105 C180 45 270 45 285 110 C340 95 385 140 360 185 C385 225 340 240 310 230 Z"/>
 <path fill="none" stroke="#7f95bf" stroke-width="5" stroke-linecap="round" d="M95 190 C100 170 130 165 145 180 M250 170 C270 150 310 155 315 180"/></svg>'''
+SUN = HEAD + '''<circle cx="200" cy="150" r="120" fill="#f7c531"/><circle cx="172" cy="130" r="12" fill="#3a2a10"/><circle cx="228" cy="130" r="12" fill="#3a2a10"/><circle cx="169" cy="126" r="3.5" fill="#fff"/>
+<circle cx="225" cy="126" r="3.5" fill="#fff"/><circle cx="148" cy="165" r="12" fill="#f59a5a"/></svg>'''
+OWL = HEAD + '''<path fill="#6b4a34" d="M120 70 L150 95 C180 80 220 80 250 95 L280 70 C292 120 300 180 280 230 C262 280 138 280 120 230 C100 180 108 120 120 70 Z"/><ellipse cx="160" cy="138" rx="14" ry="18" fill="#241509"/>
+<ellipse cx="240" cy="138" rx="14" ry="18" fill="#241509"/><circle cx="156" cy="130" r="4" fill="#fff"/><circle cx="236" cy="130" r="4" fill="#fff"/><path fill="#f0a030" d="M190 152 L210 152 L200 174 Z"/></svg>'''
+CYCLOPS = HEAD + '''<path fill="#6b4a34" d="M110 60 L290 60 L290 270 L110 270 Z"/><circle cx="185" cy="135" r="13" fill="#2a1a0c"/></svg>'''
 MARK = HEAD + '''<path fill="#1f6feb" fill-rule="evenodd" d="M200 25 A125 125 0 1 1 199.9 25 Z M200 75 A75 75 0 1 0 200.1 75 Z"/>
 <path fill="#ff7b39" d="M200 100 L216 135 L254 138 L225 162 L234 199 L200 179 L166 199 L175 162 L146 138 L184 135 Z"/></svg>'''
 
@@ -161,6 +166,26 @@ def test_its_outline_is_one_all_the_way_and_never_longer_than_at_an_end(name, re
     assert max(long) < 1.02 * max(long[0], long[-1])
 
 
+def sharpest(curve, r: float, wide: float = .02) -> float:
+    """The smallest radius of the outline under way, in sizes of the drawing, over so long a stretch."""
+    least = np.inf
+    for k, line in enumerate(curve.lines):
+        for p in np.split(curve.at(k, r) / curve.grows ** r, np.cumsum(line.counts)[:-1]):
+            size, s = np.sqrt(np.prod(np.ptp(p, 0))), np.r_[0, np.cumsum(np.linalg.norm(np.roll(p, -1, 0) - p, axis=1))]
+            u, h = np.arange(0, s[-1], .005 * size), wide * size / 2
+            x, y, z = (np.stack([np.interp(np.mod(u + d, s[-1]), s, np.r_[p[:, c], p[0, c]]) for c in (0, 1)], 1) for d in (-h, 0, h))
+            a, b = y - x, z - y
+            least = min(least, h / size / np.abs(np.arctan2(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0], (a * b).sum(1))).max())
+    return least
+
+
+@pytest.mark.parametrize("name, begins, ends", [("ship", .3, .65), ("mark", 0.0, .65)])
+def test_what_comes_or_goes_of_the_outline_is_round_and_never_a_nick(name, begins, ends, request):
+    curve = request.getfixturevalue(name).curve
+    for r in np.linspace(begins, ends, 15):  # after the corners of the one have gone, and before those of the other come: the ring has none
+        assert sharpest(curve, r) > .025
+
+
 @pytest.mark.parametrize("name", ["ship", "mark"])
 def test_nothing_is_seen_through_it_nor_beside_it(name, request):
     from scipy import ndimage
@@ -207,6 +232,24 @@ def test_what_is_painted_inside_lies_on_one_place_when_the_paint_goes_over(boys)
     on = boys.curve.met.much
     off = lambda x, y: float((np.abs(x - y).max(2) * on).sum() / on.sum())  # noqa: E731
     assert off(first, second) > .015 and off(a, b) < .003
+
+
+def test_a_detail_that_both_have_goes_to_its_place_and_is_never_gone(art):
+    pair = Pair(art(SUN), art(OWL))
+    eyes, *others = [d for d in pair.curve.details if d.closed], [d for d in pair.curve.details if not d.closed]
+    assert len(eyes) == 4 and others == [[]]  # two eyes, and what glints in each; the cheek and the beak have none
+    apart = []
+    for r in np.linspace(0, 1, 7):
+        look, _, (low, cell) = pair.seen(r)
+        dark = np.argwhere((look[..., :3].max(2) < .24) & (look[..., 3] > .98)) * cell
+        left, right = (dark[side] for side in (dark[:, 1] < dark[:, 1].mean(), dark[:, 1] >= dark[:, 1].mean()))
+        assert min(len(left), len(right)) * cell ** 2 > .05
+        apart.append(right[:, 1].mean() - left[:, 1].mean())
+    assert (np.diff(apart) > 0).all()
+
+
+def test_one_of_two_eyes_alone_goes_nowhere(art):
+    assert Pair(art(SUN), art(CYCLOPS)).curve.details == []
 
 
 def test_marks_make_one_thing_of_two_that_lie_far_apart(art):

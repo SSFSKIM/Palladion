@@ -1,12 +1,18 @@
-"""Two drawings of one thing halfway, where they fill one shape: how what is painted inside of the one is brought onto the same of the other."""
+"""What is painted inside of two drawings that go over into one another: how all of it is brought onto the same of the other halfway, of two drawings of one thing (`Inside`); and the
+details that both have, an eye, a mouth, which go to their place in the other and take its form (`details`)."""
 
 from __future__ import annotations
 
-from typing import Sequence
+import math
+from typing import NamedTuple, Sequence
 
 import numpy as np
 
-from .drawn import cover
+from palladion.ir import schema_fb as fb
+from palladion.morph.laid.outline import area
+
+from .contour import SMALL, _Round, _line, _off, _together, _within
+from .drawn import Drawn, Piece, cover, stroked
 
 #: On so many squares each way they are looked at; on how many times larger ones first; and how often at each.
 SQUARES, COARSE, OFTEN = 288, (8, 4, 2, 1), 80
@@ -161,4 +167,139 @@ class Inside:
                 for seen, s in zip(self.seen, (-.5, .5))]
 
 
-__all__ = ["Inside"]
+#: A detail is no larger than this share of all, nor longer than this in sizes of it. And two of them are the same where they lie, on the mean of the two drawings, no further apart than this, and differ
+#: no more in size, in how long they are for their width, and in colour; all four together, for one that is off in two of them is off. The next best is at least so much worse.
+LARGEST, LONGEST, NEAR, SIZES, FORMS, COLOURS, CLEAR = .1, .4, .3, 2.5, 3.0, .35, .08
+#: As alike in size, form and colour as this are two eyes of one face. They have two that are alike to go to, or none goes.
+TWINS = .25, .5, .08
+
+
+class Detail(NamedTuple):
+    """A detail of both drawings: its piece in each and the same places of its outline in each, in a row; and what is painted on it alone, by the numbers of the pieces."""
+
+    pieces: tuple[Piece, Piece]
+    ends: tuple[np.ndarray, np.ndarray]
+    closed: bool
+    on: tuple[list[int], list[int]]
+
+
+class _Seen(NamedTuple):
+    """A detail of one drawing."""
+
+    of: int  # which piece
+    line: np.ndarray
+    closed: bool
+    middle: np.ndarray
+    size: float
+    form: float
+    colour: np.ndarray
+    on: list
+
+
+def details(first: Drawn, second: Drawn, sides: Sequence, there) -> tuple[list[Detail], tuple[set, set]]:
+    """The details that both drawings have, from the back to the front, and which pieces of each go with them. `there(which, places)`: where places of the one lie in the other, when all of it has
+    gone over. Where there is any doubt it is none."""
+    from scipy.optimize import linear_sum_assignment
+
+    its = [_details(d, s) for d, s in zip((first, second), sides)]
+    out, gone = [], (set(), set())
+    if not all(its):
+        return out, gone
+    long = [math.sqrt(sum(map(area, s.outer))) for s in sides]
+    far = np.zeros((len(its[0]), len(its[1])))
+    for of in (0, 1):
+        at = there(of, np.array([x.middle for x in its[of]]))
+        d = np.linalg.norm(at[:, None] - np.array([x.middle for x in its[1 - of]])[None], axis=2) / long[1 - of]
+        far += (d if of == 0 else d.T) / 2
+    size, form = (np.log(np.array([[(getattr(b, k) / long[1]) / (getattr(a, k) / long[0]) if k == "size" else getattr(b, k) / getattr(a, k) for b in its[1]] for a in its[0]])) for k in ("size", "form"))
+    colour = np.array([[np.abs(a.colour - b.colour).max() for b in its[1]] for a in its[0]])
+    unlike = (far / NEAR) ** 2 + (size / math.log(SIZES)) ** 2 + (form / math.log(FORMS)) ** 2 + (colour / COLOURS) ** 2
+    unlike[[[a.closed != b.closed for b in its[1]] for a in its[0]]] = 9.0
+    alike = [np.array([[a.closed == b.closed and abs(math.log(a.size / b.size)) < TWINS[0] and abs(math.log(a.form / b.form)) < TWINS[1] and np.abs(a.colour - b.colour).max() < TWINS[2] for b in x] for a in x]) for x in its]
+    chosen = {(i, j) for i, j in zip(*linear_sum_assignment(np.minimum(unlike, 1.0))) if unlike[i, j] < 1}
+    for i, j in sorted(chosen):
+        if not all(any((k, m) in chosen for m in np.flatnonzero(alike[1][j])) for k in np.flatnonzero(alike[0][i])) or alike[0][i].sum() != alike[1][j].sum():
+            continue  # one of two eyes, and the other has nowhere to go
+        others = np.r_[np.delete(unlike[i], j), np.delete(unlike[:, j], i)]
+        if not len(others) or others.min() > unlike[i, j] + CLEAR:
+            a, b = its[0][i], its[1][j]
+            out.append((a, b, Detail((first.leaves[a.of], second.leaves[b.of]), _same_line(a, b), a.closed, (a.on, b.on))))
+    whole = {a.of for a, *_ in out}, {b.of for _, b, _ in out}
+    out = [d._replace(on=tuple([k for k in on if k not in w] for on, w in zip(d.on, whole))) for *_, d in sorted(out, key=lambda x: x[0].of)]
+    for d in out:
+        for of in (0, 1):
+            gone[of].update(d.on[of])
+    return out, tuple(g | w for g, w in zip(gone, whole))
+
+
+def _plain(top: Piece, plain: bool = True) -> list[tuple[Piece, bool]]:
+    """The pieces that draw, from the back to the front, and whether each is seen as it is painted."""
+    much = [float(top.value(p)[0]) for p in ("opacity", "layer_opacity", "brightness")]
+    plain = plain and much == [1.0, 1.0, 1.0] and top.clip is None and top.mask is None and top.node.blend == fb.BlendMode.Normal
+    return [*([(top, plain and not top.kids)] if top.line is not None and len(top.points) else []), *(x for k in top.kids for x in _plain(k, plain and top.line is None))]
+
+
+def _details(drawing: Drawn, side) -> list[_Seen]:
+    from .stage import flat
+
+    number = {id(p): k for k, p in enumerate(drawing.leaves)}
+    pieces = [x for t in drawing.tops for x in _plain(t)]
+    long = math.sqrt(sum(map(area, side.outer)))
+    rows, wide = side.look.shape[:2]
+    out = []
+    for k, (p, plain) in enumerate(pieces):
+        fill, stroke = float(p.value("fill_opacity")[0]), float(p.value("stroke_opacity")[0]) * (p.wide > 0)
+        node = p.node
+        if not plain or node.fill_paint is not None or node.stroke_paint is not None or node.dash is not None or p.line.widths is not None or not (fill or stroke):
+            continue
+        verbs, line, _ = flat(p, side.cell)[0][1]
+        if (verbs == fb.PathVerb.MoveTo).sum() != 1 or len(line) < 3:
+            continue
+        closed = fill > 0
+        if not closed and verbs[-1] == fb.PathVerb.Close:
+            continue
+        box = np.ptp(line, 0)
+        much = abs(area(line)) if closed else float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum()) ** 2
+        if max(box) > LONGEST * long or closed and not 1e-5 < much / long ** 2 < LARGEST:
+            continue
+        if not any(_off(ring, line).max() < -(p.wide / 2 + 3 * side.cell) for ring in side.outer):
+            continue
+        # it is seen all over, but for what lies on it alone
+        a = cover(verbs, line, side.low, side.cell, (wide, rows), node.fill_rule) if closed else stroked(p.line, p.points, p.wide, side.low, side.cell, (wide, rows))
+        on, whole = [], a > .98
+        for q, its in pieces[k + 1:]:
+            if closed and _within(line, q.points).all():
+                if not its or q.node.fill_paint is not None or q.node.stroke_paint is not None or q.line.widths is not None:
+                    whole[:] = False
+                on.append(number[id(q)])
+                b = np.maximum(cover(q.line.verbs, q.points, side.low, side.cell, (wide, rows)), stroked(q.line, q.points, q.wide, side.low, side.cell, (wide, rows)) if q.wide > 0 else 0)
+                from scipy import ndimage
+
+                whole &= ~(ndimage.maximum_filter(b, 3) > 0)
+        colour = np.array(p.value("fill_color" if closed else "stroke_color"), float)
+        if whole.sum() < 4 or np.abs(side.look[whole][:, :3] - colour * (fill if closed else stroke)).max(1).mean() > .02:
+            continue
+        low, high = line.min(0), line.max(0)
+        spread = np.sqrt(np.maximum(np.linalg.eigvalsh(np.cov(line.T)), 1e-12))
+        out.append(_Seen(number[id(p)], line, closed, (low + high) / 2, math.sqrt(much), float(spread[1] / max(spread[0], .05 * spread[1])), colour, on))
+    return out
+
+
+def _same_line(a: _Seen, b: _Seen) -> tuple[np.ndarray, np.ndarray]:
+    """The outlines of the two told by places that go together."""
+    p, q = ((x.line - x.middle) / x.size for x in (a, b))
+    if a.closed:
+        p, q = (x[::-1] if area(x) < 0 else x for x in (p, q))
+        one, two = _Round(p, SMALL), _Round(q, SMALL)
+        p, q = _line(one, two, _together(one, two), 1.0, (0.0, 1.0)).ends
+    else:
+        if np.linalg.norm(p[0] - q[0]) + np.linalg.norm(p[-1] - q[-1]) > np.linalg.norm(p[0] - q[-1]) + np.linalg.norm(p[-1] - q[0]):
+            q = q[::-1]
+        s, t = (np.r_[0, np.cumsum(np.linalg.norm(np.diff(x, axis=0), axis=1))] for x in (p, q))
+        s, t = s / s[-1], t / t[-1]
+        u = np.unique(np.round(np.r_[s, t], 6))
+        p, q = (np.stack([np.interp(u, w, x[:, c]) for c in (0, 1)], 1) for w, x in ((s, p), (t, q)))
+    return p * a.size + a.middle, q * b.size + b.middle
+
+
+__all__ = ["Detail", "Inside", "details"]
