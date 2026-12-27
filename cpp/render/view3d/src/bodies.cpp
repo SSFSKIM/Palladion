@@ -244,7 +244,7 @@ constexpr U kGroup3 = 4;
 constexpr U kGrids = 3;                         // each half as fine as the one before
 constexpr std::array kSpreads{4, 6, 6};         // over the finest's blocks, half of them of either kind; between these what goes through the air
 constexpr std::array<U, kGrids> kFirst{0, 6, 8};  // and over the coarser ones', before
-constexpr double kSideways = 12;                // optical depths
+constexpr double kSideways = 60;                // optical depths; against light worked out for each cloud by itself, more is nearer
 struct LightHead {
   Lamps lamps;
   U clouds, pad[3];
@@ -343,7 +343,7 @@ void light_cpu(const CpuContext& c) {
     r.texel = float(of.texel), r.metres = float(of.metres), r.size = of.width | of.height << 16, r.at = of.x | of.y << 16, r.work = U(of.work / 4);
     // Light that is thrown about gets sideways by about so many throws' ways, as it goes on.
     const double thick = scene.densities[lights.grids[of.grid].density].amount;
-    r.soft = float(std::clamp(kSideways / std::max(thick * of.metres * of.texel, 1e-9), 1., .2 * std::max(of.width, of.height)));
+    r.soft = float(std::clamp(kSideways / std::max(thick * of.metres * of.texel, 1e-9), 1., .3 * std::max(of.width, of.height)));
     std::memcpy(to, &r, sizeof r), to += sizeof r;
   }
 }
