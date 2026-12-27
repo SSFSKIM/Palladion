@@ -930,14 +930,17 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (std::ranges::none_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; })) casters.clear();
     }
     const bool clouds = registry_->kind(shadows::kLampSharesClouds) && shadows::clouds_cast(*description) && !preset.group(view3d::many_lamps(*description->scene3) ? shadows::kManyLampsClouds : shadows::kLampSharesClouds).empty();
+    std::array<float, 2> soft{};  // through the lens
+    if (roots.lens && !std::getenv("PLD_HARD"))  // trial
+      if (const auto discs = view3d::discs_of(description->view->steps[description->view->steps.size() / 2], settings.output_height)) soft = {float(discs->kr), float(discs->focus)};
     if (!casters.empty() || clouds)
-      roots.shares = [&, clouds](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
+      roots.shares = [&, clouds, soft](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
                                  const graph::TodayRoots::FirstView* first) {
         std::vector<graph::NodeRef> out;
         if (!casters.empty()) {
           const auto& in_way = add_casters(b);
           out = first ? shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, unclouded(first->shares), first->step, in_way, opacity)
-                      : shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
+                      : shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity, soft);
         }
         if (!clouds) return out;
         std::vector<graph::NodeRef> taken = shadows::add_clouds(b, *description, surfaces, out, step);
@@ -1064,7 +1067,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (painted) read = coverage2d::shaded_steps(*description, kept.layers.get(), kept.parts.get(), int(settings.output_width), int(settings.output_height), resources);
     else if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
     const graph::Views views = wide ? graph::Views::Two : graph::views_of(*description, roots);  // its roots know that below
-    if (roots.cards && !on_planes && layers_ && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && !roots.traced)
+    if (roots.cards && !on_planes && layers_ && !roots.lens  // through a lens they lie in the view, drawn from their paths
+        && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && !roots.traced)
       pictures = view3d::card_frames(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_, true, views, store_.get(),
                                        [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; });
     pictures.inputs(roots, card_parts, drawn);

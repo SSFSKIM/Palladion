@@ -20,7 +20,7 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kOpacity, kMoves, kSheer, kAnswers, kFrom };  // parameters
+enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kOpacity, kMoves, kSheer, kAnswers, kDiscs, kFocus, kFrom };  // parameters
 constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest;
 
 // shared_rays.slang's.
@@ -62,7 +62,7 @@ const std::vector<Step>& steps() {
     return std::vector<Step>{
         {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Seen, Write}, {Light, Write}, {Rest, Write}}), false, false, Edge},
         {"through", "csThrough", kList + 16, with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, true, Edge},
-        {"need", "csNeed", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}, {Edge, Write}}},
+        {"need", "csNeed", 64, {{Values, Read}, {Seen, Read}, {K, Read}, {Tiles, ReadWrite}, {Edge, Write}}},
         {"rest", "csRest", kList, rest, false, false, Seen},
         {"rest_through", "csRest", kList + 12, rest, true, true, Seen},
         {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}},
@@ -252,6 +252,7 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
   const float opacity = n.params[kOpacity].f[0];
   f.rays = opacity < .5f ? std::min(rays.shared, 2u) : rays.shared;
   f.own = std::clamp(U(std::ceil(float(rays.own) * opacity)), 4u, rays.own);
+  f.lens[0] = n.params[kDiscs].f[0], f.lens[1] = n.params[kFocus].f[0];
   put_points(f);
   f.solid = scenes == 2 || (scenes && !some_glass(n)), f.sheer = some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
@@ -562,7 +563,7 @@ struct Taken {
   U step;
 };
 std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const CastScenes> scenes, U step, bool whole,
-                         float opacity, const Taken* taken, std::span<const NodeRef> changes_of = {}) {
+                         float opacity, const Taken* taken, std::span<const NodeRef> changes_of = {}, std::array<float, 2> lens = {}) {
   if (view3d::many_lamps(*d.scene3)) {
     if (!changes_of.empty()) throw std::invalid_argument("shadows: what many lamps' shares go through within a shutter is not told");
     if (!whole && scene::scene3_steps(d) > kMoments) throw std::invalid_argument("shadows: a shutter of more plain steps than moments that rays tell apart");
@@ -589,7 +590,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     const ir::Hash through = scenes[node].translucent ? reads.through : ir::Hash{};
     std::vector<Value> params{Value::of(lamps_hash(d, {nodes[node], step, whole})), Value::of(through),
                               Value::u32(node * kNodeLamps), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(reads.moving), Value::boolean(through != ir::Hash{}),
-                              Value::of(answers)};
+                              Value::of(answers), Value::f32(lens[0]), Value::f32(lens[1])};
     if (!changes_of.empty()) {
       out.push_back(b.add(kLampChanges, std::move(params), {{Input::of(surfaces)}, {Input::of(changes_of[node])}, asked, copies}));
       continue;
@@ -636,8 +637,9 @@ CastScenes add_scenes(GraphBuilder& b, const rays::Scenes& casters) {
   if (casters.translucent) out.translucent = rays::add_scene(b, *casters.translucent);
   return out;
 }
-std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const CastScenes> scenes, U step, bool whole, float opacity) {
-  return add(b, d, surfaces, scenes, step, whole, opacity, nullptr);
+std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const CastScenes> scenes, U step, bool whole, float opacity,
+                                std::array<float, 2> lens) {
+  return add(b, d, surfaces, scenes, step, whole, opacity, nullptr, {}, lens);
 }
 std::vector<NodeRef> add_changes(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> shares, std::span<const CastScenes> scenes, U step) {
   if (shares.empty() || !(movers(d, step).any || lamps_move(d)) || answering(*d.scene3).empty()) return {};
@@ -672,6 +674,7 @@ void register_shadows(Registry& r) {
   param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("moves", ParamType::Hash);
   param("sheer", ParamType::Bool), k.params.back().shape = true;
   param("answers", ParamType::Hash);
+  param("discs", ParamType::F32), param("focus", ParamType::F32);
   k.output = as_port(0);  // as large as the surfaces
   // Its records lie where the surfaces' product has its own, which another making of the same surfaces may order in
   // another way: the two are read together, so this one is not kept for a frame that would make the surfaces again.
