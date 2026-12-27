@@ -770,7 +770,7 @@ JobReply build_job(const JobRequest& q) {
   o.threads = r.threads();
   o.blob_root = q.roots.blobs, o.kept_light = &kept_sent_light();
   std::vector<std::pair<std::string, double>> stage_seconds;
-  o.stage_seconds = &stage_seconds;
+  o.stage_seconds = &stage_seconds, o.drawn_here = r.drawn_here();
   const detail::HangReport hang(q.hung);
   std::optional<ir::BuiltPackage> built = build_package(q.resources[0], d, o);
   if (r.shader_files()) {

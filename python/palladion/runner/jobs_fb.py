@@ -399,8 +399,17 @@ class BuildRequest(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # The package is drawn by this machine and then gone, as that of a first picture is: it need not hold what another backend
+    # draws by, nor is anything wrong with that waited for. The build whose package stays says it.
+    # BuildRequest
+    def DrawnHere(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def BuildRequestStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def BuildRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -416,6 +425,9 @@ def BuildRequestAddShaderFiles(builder, shaderFiles):
 
 def BuildRequestStartShaderFilesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def BuildRequestAddDrawnHere(builder, drawnHere):
+    builder.PrependBoolSlot(4, drawnHere, 0)
 
 def BuildRequestEnd(builder):
     return builder.EndObject()

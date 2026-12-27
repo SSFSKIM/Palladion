@@ -15,7 +15,7 @@ table Compile {
   texel:bool;
   full:bool;           // a DataTexel's texture has 32 bits to a number, and not 16
   frame_height:double; // in the frame's units
-  metal:bool;          // beside the SPIR-V
+  metal:bool;          // Metal's text too
   material:bool;       // a surface's
   space:bool;          // something in space
   paint:bool;          // a shape's
@@ -23,6 +23,9 @@ table Compile {
   asks:uint = 1;       // then: which of the kernels that ask it are to be made, a bit for each of wrapper.h's kAskers
   seed:uint;           // and its random numbers' source, which is in the code (scene/hashes.h, shader_seed)
   formulas:[Formula];  // for each field of Params that is a formula and is given
+  /// Without it Metal's text alone is asked for: `codes`, `places` and what is wrong with it. A picture that this machine draws by Vulkan waits
+  /// for the SPIR-V and for nothing else, and the two together take no longer than one after the other in one answer.
+  spirv:bool = true;
 }
 
 table Field {

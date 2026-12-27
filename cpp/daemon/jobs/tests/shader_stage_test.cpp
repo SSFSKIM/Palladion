@@ -139,6 +139,26 @@ TEST(ShaderStage, AScenesShadersAreCompiledIntoItsPackage) {
   EXPECT_EQ(flatbuffers::GetRoot<S::ShaderSource>(module.data())->files()->Get(0)->text()->string_view(), palladion::shaderc::published_module());
 }
 
+TEST(ShaderStage, APackageThatIsDrawnHereAloneWaitsForNoMetal) {
+  Film f = film();
+  ir::Diagnostics d;
+  jobs::BuildOptions options;
+  options.drawn_here = true;
+  const auto built = jobs::build_package(f.s.wire(), d, options);
+  ASSERT_TRUE(built) << said(d);
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << said(d);
+  std::size_t spirv = 0, metal = 0;
+  for (const auto* b : *c->package()->baked()->shaders())
+    for (const auto* code : *b->codes()) ++(code->target() == S::ShaderTarget::Metal ? metal : spirv);
+  EXPECT_EQ(spirv, 3u);
+#ifdef __APPLE__
+  EXPECT_EQ(metal, 3u);  // a Mac draws by it
+#else
+  EXPECT_EQ(metal, 0u);
+#endif
+}
+
 TEST(ShaderStage, ABuildAsksNothingItHasAnswersFor) {
   Film f = film();
   ir::Diagnostics d;

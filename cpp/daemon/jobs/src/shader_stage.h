@@ -24,7 +24,9 @@ class ShaderStage {
  public:
   /// Asks for the compile of every shader of a validated scene, and goes on. An answer is kept by all that went into it, so
   /// a build whose shaders stand as they were asks nothing.
-  explicit ShaderStage(ir::PackageBuild& build);
+  /// Metal's text is asked for beside the SPIR-V, in a request of its own. `drawn_here`: on Linux write() doesn't wait for it, and the
+  /// package lacks it (BuildOptions).
+  explicit ShaderStage(ir::PackageBuild& build, bool drawn_here = false);
   ~ShaderStage();
 
   /// Waits for them, and writes what they made; and into each Shader node what its type decides: whether an effect is a
@@ -54,12 +56,14 @@ class ShaderStage {
     bool texel = false, full = false, material = false, paint = false, space = false, matter = false;
     std::uint32_t node = 0;  // the first that names it
     std::future<std::shared_ptr<const shaderc::wire::ReplyT>> reply;
-    std::shared_ptr<const shaderc::wire::ReplyT> got;
+    std::shared_ptr<const shaderc::wire::ReplyT> got, metal_got;  // the SPIR-V with all that is known of the shader; and Metal's text
+    std::shared_future<std::shared_ptr<const shaderc::wire::ReplyT>> metal;
   };
   class Answers;
   /// The source that a call in the built package is of, or null.
   const Source* source_of(const ir::Container& package, const scene::ShaderCall& call) const;
 
+  const bool waits_for_metal_;
   std::vector<Source> sources_;
   std::vector<ir::Hash> keys_;  // Shader.formula_key, by node
 };

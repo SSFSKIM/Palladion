@@ -15,6 +15,7 @@
 #include <fstream>
 #include <functional>
 #include <thread>
+#include <tuple>
 
 #include "edits.h"
 #include "palladion/shaderc/client.h"
@@ -1586,6 +1587,25 @@ TEST(ShadercEdits, WhatIsShippedDoesNotHangOnWhatWasKept) {
   for (const auto& f : std::filesystem::directory_iterator(x.folder_ + "/palladion/shells")) std::filesystem::resize_file(f.path(), std::filesystem::file_size(f.path()) / 2);
   const edits::Sample paint = edits::samples()[2];
   EXPECT_EQ(codes(x.own, paint, 3), codes(y.own, paint, 3));
+}
+
+TEST(ShadercEdits, MetalsTextAskedForAloneIsTheSame) {
+  const auto metal = [](const wire::CompiledT& c) {
+    std::vector<std::tuple<std::string, bool, std::vector<std::uint8_t>>> all;
+    for (const auto* of : {&c.codes, &c.places})
+      for (const auto& k : *of)
+        if (k->metal) all.emplace_back(k->kernel.empty() ? c.kernel : k->kernel, of == &c.places, k->code);
+    return all;
+  };
+  for (const edits::Sample& s : edits::samples()) {
+    auto both = edits::edited(s, 5, true), alone = edits::edited(s, 5, true);
+    alone.compile->spirv = false;
+    const auto a = client().ask(both), b = client().ask(alone);
+    ASSERT_EQ(said(a->compiled->messages), "") << s.name;
+    EXPECT_FALSE(metal(*a->compiled).empty()) << s.name;
+    EXPECT_EQ(metal(*a->compiled), metal(*b->compiled)) << s.name;
+    EXPECT_EQ(metal(*b->compiled).size(), b->compiled->codes.size() + b->compiled->places.size()) << s.name;
+  }
 }
 
 TEST(ShadercEdits, AFileOfManyShadersIsCheckedWhole) {

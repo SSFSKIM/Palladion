@@ -136,6 +136,8 @@ struct BuildOptions {
   std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
   /// What builds before this one measured of the light that surfaces send on, by what that read: same bytes, less waiting.
   eval::KeptSentLight* kept_light = nullptr;
+  /// Its shaders' code for the other backend is asked for and not waited for (jobs.fbs BuildRequest.drawn_here).
+  bool drawn_here = false;
 };
 /// The one that the daemon's build jobs share.
 eval::KeptSentLight& kept_sent_light();

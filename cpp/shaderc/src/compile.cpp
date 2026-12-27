@@ -32,6 +32,7 @@ using Slang::ComPtr;
 using slang::TypeReflection;
 
 constexpr const char* kWrapperFile = "pld_wrapper.slang";
+const std::string kMetalHead = "#pragma METAL fp contract(off)\n";
 /// How often a line of sight asks something in space that is no march: for whole, halves of it 14 times, and 6 more where it has no
 /// end (palladion.space, drawAlong).
 constexpr std::uint64_t kAskedRay = 21;
@@ -788,7 +789,42 @@ class Job {
     return words;
   }
 
+  /// Metal's text alone of each kernel (shaderc.fbs Compile.spirv). What is wrong with the shader otherwise is the other answer's to say.
+  void metal_only() {
+    const Block block = block_of(out_->fields, repeats_, point_);
+    if (block.painted || point_ == kMatter) {  // what it looks at decides what it is handed
+      const auto pushed = linked(Of::Near);
+      Fault why;
+      const auto m = pushed ? parse(words_of(emit(pushed, kShipped)), why) : std::nullopt;
+      if (!m) return;
+      const Given with = given(block);
+      if (!scanned(*m, with).empty()) return;
+      if (point_ == kMatter) looks_at(*m, with);
+      else if (!reads(*m, with, block)) return;
+    }
+    struct One {
+      std::vector<std::unique_ptr<wire::CodeT>>& to;
+      std::string kernel;
+      std::unique_ptr<Beside> text;
+    };
+    std::vector<One> all;
+    const auto from = [&](Of of, std::size_t asker = 0) { return std::make_unique<Beside>(*this, makes(of, kMetal, asker)); };
+    for (std::size_t a = 0; point_ == kMatter && a < std::size(kAskers); ++a)
+      if (q_.asks >> a & 1u) all.push_back({out_->codes, kAskers[a].kernel(), from(Of::Asker, a)});
+    if (point_ != kMatter) all.push_back({out_->codes, "", from(block.far ? Of::Far : Of::Near)});
+    if (placed_) all.push_back({out_->places, "", from(Of::PlaceFar)});
+    out_->kernel = point_ == kMatter ? kAskers[0].kernel() : kernel_name(point_, format_, repeats_);
+    for (One& x : all) {
+      const std::string& text = x.text->get();
+      if (text.empty()) return no_metal();
+      auto& c = *x.to.emplace_back(std::make_unique<wire::CodeT>());
+      const std::string code = kMetalHead + text;
+      c.metal = true, c.entry = kEntry, c.kernel = x.kernel, c.code.assign(code.begin(), code.end());
+    }
+  }
+
   void code() {
+    if (!q_.spirv) return metal_only();
     if (point_ == kMatter) return matter();
     const Block block = block_of(out_->fields, repeats_, point_);
     if (block.far && !block.surface && block.textures > block.most_textures()) {
@@ -863,7 +899,7 @@ class Job {
     if (placed_ && m) place(*place_near, *place_plain, place_part);
     if (metal) {
       if (const std::string& text = metal->get(); text.empty()) no_metal();
-      else push(true, "#pragma METAL fp contract(off)\n" + text);
+      else push(true, kMetalHead + text);
     }
   }
 
@@ -923,17 +959,8 @@ class Job {
     for (const Fault& f : all.advice) fault(f, false);
     out_->operations = all.operations, out_->texture_reads = all.reads;
     if (!all.faults.empty()) return;
-    const std::vector<bool> used = pushed_leaves_read(*m, with);
-    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0) | (used[kInColor] || used[kInColor + 1] || used[kInColor + 2] ? kUsesBase : 0) | (draws_by_place(*loops, with) ? kDrawsByPlace : 0);
-    if (used[kInPlace] || used[kInPlace + 1] || used[kInPlace + 2] || used[kInWidth]) {
-      out_->fields.push_back(std::make_unique<wire::FieldT>()), tables_.emplace_back();
-      out_->fields.back()->name = kRestField, out_->fields.back()->type = kFloat, out_->fields.back()->size = 4, out_->fields.back()->elements = 3;
-    }
-    for (const auto& f : kInsideFields) {
-      if (std::none_of(used.begin() + f.word, used.begin() + f.word + f.size, [](bool b) { return b; })) continue;
-      out_->fields.push_back(std::make_unique<wire::FieldT>()), tables_.emplace_back();
-      out_->fields.back()->name = f.name, out_->fields.back()->type = kFloat, out_->fields.back()->size = std::uint8_t(f.size);
-    }
+    looks_at(*m, with);
+    if (draws_by_place(*loops, with)) out_->reads |= kDrawsByPlace;
     out_->examined.assign(spirv.begin(), spirv.end());
     out_->kernel = kAskers[0].kernel();
     for (std::size_t a = 0; a < std::size(kAskers); ++a) {
@@ -949,8 +976,23 @@ class Job {
       else return;
       if (metal) {
         if (const std::string& text = metal->get(); text.empty()) no_metal();
-        else push(true, "#pragma METAL fp contract(off)\n" + text);
+        else push(true, kMetalHead + text);
       }
+    }
+  }
+
+  /// What a Matter's code looks at, by which the kernels that ask it are made: its `reads`, and among its fields what the engine tells of.
+  void looks_at(const Module& m, const Given& with) {
+    const std::vector<bool> used = pushed_leaves_read(m, with);
+    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0) | (used[kInColor] || used[kInColor + 1] || used[kInColor + 2] ? kUsesBase : 0);
+    if (used[kInPlace] || used[kInPlace + 1] || used[kInPlace + 2] || used[kInWidth]) {
+      out_->fields.push_back(std::make_unique<wire::FieldT>()), tables_.emplace_back();
+      out_->fields.back()->name = kRestField, out_->fields.back()->type = kFloat, out_->fields.back()->size = 4, out_->fields.back()->elements = 3;
+    }
+    for (const auto& f : kInsideFields) {
+      if (std::none_of(used.begin() + f.word, used.begin() + f.word + f.size, [](bool b) { return b; })) continue;
+      out_->fields.push_back(std::make_unique<wire::FieldT>()), tables_.emplace_back();
+      out_->fields.back()->name = f.name, out_->fields.back()->type = kFloat, out_->fields.back()->size = std::uint8_t(f.size);
     }
   }
 
@@ -986,7 +1028,7 @@ class Job {
     out_->examined_place.assign(spirv.begin(), spirv.end());
     if (metal) {
       if (const std::string& text = metal->get(); text.empty()) no_metal();
-      else push(true, "#pragma METAL fp contract(off)\n" + text);
+      else push(true, kMetalHead + text);
     }
   }
 

@@ -1,7 +1,7 @@
 // Where the time of one edit of a shader goes, stage by stage: `edit-times [runs] [--metal] [--only <words of a name>] [--file <path> <type>
 // <kind>]`, where nothing else runs (`devcloud run --alone`). For each shader of edits.h, or the one file, medians in ms of runs that
 // each have another number in the text: what whoever waits sees (wall) and what the processor spent on it, and below that the stages, which
-// lie side by side where each is a process of its own. `first`: the wall of a run before those, with no engine's part kept yet (shells.h), as
+// lie side by side where each is a process of its own; with --metal, when Metal's text has come, which a package that is kept waits for. `first`: the wall of a run before those, with no engine's part kept yet (shells.h), as
 // one that follows a change of what the shader reads of its point has it. By hand, in no gate; shaderc_test's bounds stand in its place there.
 #include <algorithm>
 #include <chrono>
@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <thread>
 
 #include "edits.h"
 
@@ -63,7 +64,7 @@ int main(int argc, char** argv) {
   std::printf("%-26s%9s%11s%9s%9s%11s%9s\n", "ms", "from", "wall", "", "processor", "optimiser", "words");
   for (const edits::Sample& s : all) {
     if (std::string(s.name).find(only) == std::string::npos) continue;
-    std::vector<double> wall, processor, trial;
+    std::vector<double> wall, processor, trial, metals;
     std::vector<std::pair<std::string, Stage>> stages;
     std::uint64_t steps = 0;
     double first = 0;
@@ -71,17 +72,26 @@ int main(int argc, char** argv) {
     for (int k = -1; k < runs; ++k) {
       auto q = edits::edited(s, k, metal);
       q.compile->type_name = type;
+      // As the build asks: Metal's text in a request of its own, beside the other.
+      auto of_metal = q;
+      if (metal) of_metal.compile->spirv = false;
+      q.compile->metal = false;
       const double began = now();
+      double metal_done = 0;
+      std::thread other;
+      if (metal) other = std::thread([&] { (void)client.ask(of_metal), metal_done = now(); });
       const auto r = client.ask(q);
       const double done = now();
+      if (metal) other.join();
       if (r->ended != wire::Ended::Well || !r->compiled || r->compiled->codes.empty()) {
         std::printf("%s: %s\n", s.name, r->ended == wire::Ended::OutOfTime ? "out of time" : "not compiled");
         if (r->compiled)
           for (const auto& m : r->compiled->messages) std::printf("  %s:%u: %s\n", m->file.c_str(), m->line, m->text.c_str());
         break;
       }
+      const double tries = now();
       const auto c = client.ask(edits::tried(*r->compiled, 0x3f000000u));
-      trial.push_back(now() - done);
+      trial.push_back(now() - tries);
       if (c->checked) {
         steps = c->checked->steps;
         if (k < 0)
@@ -92,6 +102,7 @@ int main(int argc, char** argv) {
         first = done - began, trial.clear();
         continue;
       }
+      if (metal) metals.push_back(metal_done - began);
       wall.push_back(done - began), processor.push_back(r->compiled->processor);
       for (const auto& x : r->compiled->stages) {
         auto at = std::find_if(stages.begin(), stages.end(), [&](const auto& had) { return had.first == x->name; });
@@ -108,6 +119,7 @@ int main(int argc, char** argv) {
       if (x.words) std::printf("%9u", x.words);
       std::printf("\n");
     }
+    if (metal) std::printf("  %-24s%9s%11.1f\n", "Metal's text, beside", "", median(metals));
     std::printf("  %-24s%9s%11.1f   %llu steps\n", "the trial, after", "", median(trial), static_cast<unsigned long long>(steps));
     std::fflush(stdout);
   }

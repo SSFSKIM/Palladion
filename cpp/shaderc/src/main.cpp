@@ -150,8 +150,14 @@ int main(int argc, char** argv) {
   };
   for (;;) {
     while (!waiting.empty() && running.size() < side_by_side) {
-      running.push_back(start(*compiler, waiting.front().first, std::move(waiting.front().second), 1));
-      waiting.erase(waiting.begin());
+      // What a picture may be waiting for before Metal's text, which a package that is kept waits for.
+      const auto first = [](const auto& w) {
+        const auto* c = flatbuffers::GetRoot<wire::Request>(w.second.data())->compile();
+        return !c || c->spirv();
+      };
+      const auto next = std::ranges::find_if(waiting, first), at = next == waiting.end() ? waiting.begin() : next;
+      running.push_back(start(*compiler, at->first, std::move(at->second), 1));
+      waiting.erase(at);
       if (running.back().pid < 0) end(1);
     }
     std::vector<pollfd> polled = {{kSocket, POLLIN, 0}};
