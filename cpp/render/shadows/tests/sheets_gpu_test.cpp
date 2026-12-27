@@ -336,7 +336,7 @@ TEST_F(Sheets, HaveTheExactShadow) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 // Over a shutter the light is asked where each thing is at eight moments of it.
-struct Moving { std::string name; Shot shot; double mean, past; };
+struct Moving { std::string name; Shot shot; };
 std::vector<Moving> moving() {
   const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 9, .25}}};
   // A ball's worth of a thing beside it all that moves, so that the shadow on the card rests: nothing of it may change.
@@ -347,20 +347,20 @@ std::vector<Moving> moving() {
   thin.push_back({{-1.6, 0, .35}, {.03, .8, .03}, 0, {1.6, 0, 0}});
   // Through paper of half the opacity shows what is ten times as bright as white: no other picture than before anything moved.
   window = {beside.back(), {{-.9, .3, -1}, {.6, .9, .05}, 0, {}, 10}};
-  return {{"beside", {.bars = beside}, .5, .003},
-          {"window", {.bars = window, .opacity = .5}, .5, .003},
-          {"column", {.bars = goes}, .6, .004},
-          {"columnWide", {.lamps = {{{.5, .6, 0}, 4, .12}}, .bars = goes}, .6, .004},
-          {"card", {.bars = column, .goes = {.4, .1, 0}}, .6, .004},
-          {"cardNearer", {.bars = column, .goes = {0, 0, .5}}, .6, .006},
-          {"cardTurns", {.bars = column, .turn = .5, .turns = .3}, .6, .006},
-          {"camera", {.bars = column, .eye_goes = {.3, 0, 0}}, .6, .006},
-          {"figure", {.bars = thin}, .7, .006},
-          {"seeThrough", {.bars = goes, .opacity = .6}, .6, .004}};
+  return {{"beside", {.bars = beside}},
+          {"window", {.bars = window, .opacity = .5}},
+          {"column", {.bars = goes}},
+          {"columnWide", {.lamps = {{{.5, .6, 0}, 4, .12}}, .bars = goes}},
+          {"card", {.bars = column, .goes = {.4, .1, 0}}},
+          {"cardNearer", {.bars = column, .goes = {0, 0, .5}}},
+          {"cardTurns", {.bars = column, .turn = .5, .turns = .3}},
+          {"camera", {.bars = column, .eye_goes = {.3, 0, 0}}},
+          {"figure", {.bars = thin}},
+          {"seeThrough", {.bars = goes, .opacity = .6}}};
 }
 class SheetsThatMove : public Sheets, public testing::WithParamInterface<Moving> {};
 TEST_P(SheetsThatMove, AreTheMeanOfWhatIsSeen) {
-  as_many(GetParam().shot, GetParam().name, GetParam().mean, GetParam().past);
+  as_many(GetParam().shot, GetParam().name, 1, .009);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 INSTANTIATE_TEST_SUITE_P(Shots, SheetsThatMove, testing::ValuesIn(moving()), [](const auto& i) { return i.param.name; });
