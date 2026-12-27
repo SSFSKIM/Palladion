@@ -6,6 +6,7 @@
 
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/scene/compose.h"
+#include "palladion/scene/pictures.h"
 
 namespace palladion::render::coverage2d {
 namespace {
