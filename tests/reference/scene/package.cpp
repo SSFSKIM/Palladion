@@ -605,6 +605,25 @@ Reader::~Reader() = default;
 
 namespace {
 Place after(const Place& a, const Place& b) { return {a.direction(b.x), a.direction(b.y), a.direction(b.z), a.point(b.at)}; }
+/// How large a view's frame lies on the picture it is laid on: its height as a share of that one's.
+double laid_size(const Choices& choices, double frame_height) {
+  if (!choices.laid) return 1;
+  const auto& m = *choices.laid;
+  return std::hypot(m[0], m[1]) * frame_height / choices.height;
+}
+/// The camera that sees in the picture's pixels what `camera` sees in the view's frame laid down there: rolled, its picture larger and moved.
+void lay(Camera& camera, const Choices& choices, double frame_height) {
+  if (!choices.laid) return;
+  const auto& m = *choices.laid;
+  const double scale = std::hypot(m[0], m[1]), large = laid_size(choices, frame_height), cosine = m[0] / scale, sine = -m[1] / scale;
+  if (std::fabs(m[2] - m[1]) > 1e-7 * scale || std::fabs(m[3] + m[0]) > 1e-7 * scale) throw Refused("a view of a scene with 3D that is mirrored, or stretched more one way than the other");
+  const Vec x = camera.place.x, y = camera.place.y;
+  camera.place.x = cosine * x - sine * y, camera.place.y = sine * x + cosine * y;
+  camera.height /= large;
+  const auto [across, up] = camera.shift;
+  camera.shift = {large * (cosine * across - sine * up) + (m[4] - 0.5 * choices.width) / choices.height, large * (sine * across + cosine * up) - (m[5] - 0.5 * choices.height) / choices.height};
+}
+
 }  // namespace
 
 Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
@@ -726,6 +745,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       c.near = e[PropertyId::NearClip][0], c.far = e[PropertyId::FarClip][0], c.ev100 = then[i][PropertyId::ExposureEv100][0];
       if (c.perspective) c.aperture = e[PropertyId::Aperture][0], c.focus = e[PropertyId::FocusDistance][0];
       for (std::size_t k = 0; k < 2; ++k) c.shift[k] = e[PropertyId::LensShift][k] / scene.frame_size()->y();
+      lay(c, choices, scene.frame_size()->y());
     }
     const bool surface_node = node.kind_type() == schema::NodeKind::Surface || node.kind_type() == schema::NodeKind::Lines;
     // What the opening's values are held of shows as it did then: a surface, and a card's drawings.
@@ -910,7 +930,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           if (choices.grid) throw Refused("--grid, of a surface with lines");
           const double height = scene.frame_size()->y();
           body.lines = SurfaceLines{.count = {l->u(), l->v()}, .from = e[PropertyId::TrimStart][0], .to = e[PropertyId::TrimEnd][0], .color = decode(vec(l->color())),
-                                    .opacity = l->opacity(), .width = l->width() / height, .pixel = 1.0 / choices.height};
+                                    .opacity = l->opacity(), .width = l->width() / height * laid_size(choices, height), .pixel = 1.0 / choices.height};
         }
         if (formula) formulas.push_back({i, world.bodies.size()});  // once the camera is known
         else {
@@ -1035,13 +1055,17 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     }
   };
   flat("overlay", over, [&] {
-    Drawing picture = screen_picture(package, evaluator, now, choices.width, choices.height);
+    const LaidDown down = choices.laid ? &*choices.laid : nullptr;
+    Drawing picture = screen_picture(package, evaluator, now, choices.width, choices.height, false, down);
     if (picture.draws.empty()) return;
     out.traced += picture.traced.size();
     if (!picture.traced.empty()) out.traced_departure = std::max(out.traced_departure, choices.height * 0x1p-16);
     const auto laid = [&](std::shared_ptr<const Laid>& kept, Drawing&& picture) -> std::shared_ptr<const Over> {
       if (picture.draws.empty()) return nullptr;
-      if (!kept || !(kept->picture() == picture)) kept = std::make_shared<const Laid>(std::move(picture), choices.threads);
+      if (!kept || !(kept->picture() == picture)) {
+        show_views({&picture, 1}, choices.open, choices.view_tolerance, nullptr, choices.threads);
+        kept = std::make_shared<const Laid>(std::move(picture), choices.threads);
+      }
       return kept;
     };
     if (choices.under_finish && scene.finish() < nodes.size() && nodes.Get(scene.finish())->kind_as_FrameFinish()) {
@@ -1061,7 +1085,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         }
       });
       // What is fixed to the frame ends at white; what lies under the finish does not.
-      Drawing above = std::exchange(picture, screen_picture(package, evaluator, now, choices.width, choices.height, true));
+      Drawing above = std::exchange(picture, screen_picture(package, evaluator, now, choices.width, choices.height, true, down));
       if (above.draws.size() != picture.draws.size()) throw std::logic_error("a picture that is not held at white has other drawings");
       above.draws.erase(above.draws.begin(), above.draws.begin() + std::ptrdiff_t(from)), picture.draws.resize(from);
       out.fixed = laid(kept_->fixed, std::move(above));
@@ -1161,6 +1185,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       Camera camera = world.camera;
       camera.place = Place::of(c.world), camera.height = camera.perspective ? 2 * std::tan(c[PropertyId::VerticalFov][0] / 2) : c[PropertyId::OrthoHeight][0];
       for (std::size_t k = 0; k < 2; ++k) camera.shift[k] = c[PropertyId::LensShift][k] / scene.frame_size()->y();
+      lay(camera, choices, scene.frame_size()->y());
       return {s, {t, s->reads}, camera};
     };
     const auto& shutter = choices.shutter;
@@ -1222,7 +1247,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         std::array<double, 4> color{1, 1, 1, 1};
         says(of.width(), row, {&width, 1}), says(of.light(), row, {&light, 1});
         if (of.color() != eval::kNone) says(of.color(), row, std::span(color).first(tables.width(of.table(), of.color())));
-        p.width = width * look[PropertyId::StrokeWidth][0] * look.stroke_scale * (in_picture ? 1 / scene.frame_size()->y() : grown);
+        p.width = width * look[PropertyId::StrokeWidth][0] * look.stroke_scale * (in_picture ? laid_size(choices, scene.frame_size()->y()) / scene.frame_size()->y() : grown);
         p.color = made.encoded ? decode(vec(color)) : vec(color), p.opacity = color[3] * opacity, p.much = light;
         const Pose& now_ = here[row];
         double x = now_.x, y = now_.y;

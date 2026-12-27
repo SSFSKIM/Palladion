@@ -69,7 +69,7 @@ Parted parted_picture(const ir::Container& package, const eval::SceneEvaluator& 
 /// is refused; so is Screen content in scene light. Its background is the scene's, for whoever wants it. `above_white`: under a
 /// finish (docs/doperpowers/specs/2026-12-26-c4-finish.md), where a brightness counts whole and light that is added is not held at white.
 Picture screen_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
-                       int width, int height, bool above_white = false);
+                       int width, int height, bool above_white = false, LaidDown laid = nullptr);
 
 /// An in-world card and what is drawn on it, down to the cards that lie on it (each its own). `picture` is in the
 /// card's plane: x to the right, y down, `pixels_per_unit` pixels to a unit of the card's own coordinates, and local

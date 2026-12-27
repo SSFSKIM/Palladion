@@ -1,4 +1,8 @@
 // pld-exact-frame: the defined picture of a package's frame, drawn slowly, with its error stated.
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <bit>
 #include <chrono>
 #include <cstdio>
@@ -24,6 +28,8 @@
 #include "palladion/reference/picture.h"
 #include "palladion/reference/scene_picture.h"
 
+extern char** environ;
+
 using namespace palladion;
 using namespace palladion::reference;
 
@@ -32,7 +38,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 29";
+constexpr const char* kRenderer = "exact-3d 29.1";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -88,6 +94,8 @@ const char* kUsage =
     "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
     "  --motion N            draws nothing: how far the corners of what is in the picture move over each of N frames,\n"
     "                        in pixels, whether or not something hides them (solids alone; what else moves is named)\n"
+    "  --view NODE           the scene that this Footage's view sees, in place of the package's own, and\n"
+    "  --laid A,B,C,D,E,F    where it lies: what takes its frame's units, y up from its middle, to pixels of a picture of --size\n"
     "  --unchecked           does not draw again with twice the instants, finer formulas or more mirrored steps: step_change stays empty\n"
     "  --card-paths          each drawing of a card lit by itself, as engines did until c12/card-pictures\n"
     "  --cards-mirror        every 2D thing in the world is a drawing, which surfaces mirror, and none an annotation, which\n"
@@ -204,6 +212,7 @@ int run(int argc, char** argv) {
   bool unchecked = false, linear = false, exact = false, held = false;
   int steps = 0, angle = 360, instants = 64, motion = 0;
   std::string surface;
+  std::optional<std::uint32_t> of_view;
   scene::Ask ask{.threads = int(std::max(1u, std::thread::hardware_concurrency() / 2))};
   scene::Choices choices;
   std::uint32_t most = 1048576;
@@ -261,6 +270,12 @@ int run(int argc, char** argv) {
     } else if (a == "--least") ask.least = std::max(16u, std::uint32_t(std::stoul(next())) / scene::kBatches), least_stated = true;
     else if (a == "--unchecked") unchecked = true;
     else if (a == "--only") only = next();
+    else if (a == "--view") of_view = std::uint32_t(std::stoul(next()));
+    else if (a == "--laid") {
+      std::array<double, 6> m{};
+      if (std::sscanf(next().c_str(), "%lf,%lf,%lf,%lf,%lf,%lf", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) != 6) throw std::invalid_argument("--laid takes six numbers");
+      choices.laid = m;
+    }
     else if (a == "--threads") ask.threads = std::stoi(next());
     else if (a == "--fill-reach") choices.fill_reach = std::stod(next());
     else if (a == "--shutter") {
@@ -321,13 +336,65 @@ int run(int argc, char** argv) {
     throw std::runtime_error(s);
   };
   ir::Diagnostics said;
-  const auto package = eval::OpenedPackage::open(reference::read_file(file), said);
+  std::shared_ptr<const eval::OpenedPackage> package = eval::OpenedPackage::open(reference::read_file(file), said);
+  if (package && of_view) package = eval::OpenedPackage::view(package, *of_view, said);
   if (!package) refuse_with(said);
   const eval::SceneEvaluator* evaluator = package->evaluator(said);
   if (!evaluator) refuse_with(said);
   const scene::ShaderPaints paints(ask.threads);
   const reference::Views views(package);
   const scene::Clips clips(scene::Clips::usual_blobs());
+  // A view with 3D in it is drawn by this program itself, called for it alone, in the pixels in which it shows.
+  std::vector<std::string> as_asked;
+  for (int i = 0; i < argc; ++i) {
+    const std::string a = argv[i];
+    static const std::set<std::string> with_value{"--frame", "--size", "--out", "--finish", "--output", "--tolerance", "--crop", "--only", "--view", "--laid", "--threads", "--leave-out"};
+    if (with_value.contains(a)) ++i;
+    else if (a != "--linear" && a != "--fronts") as_asked.push_back(a);
+  }
+  reference::views_drawn_by([&, as_asked](const reference::View& v, const reference::Open& open, int width, int height, double tolerance, const std::uint8_t* wanted, int threads, reference::FlatFrame& to) {
+    ir::Diagnostics why;
+    const eval::SceneEvaluator* of = v.scene->evaluator(why);
+    if (!of) refuse_with(why);
+    std::vector<std::int64_t> times{of->grid().frame_start(v.frame)};
+    for (const std::int64_t t : open.since) times.push_back(times.front() + t);
+    if (scene::is_flat(v.scene->container(), *of, times)) return false;
+    char name[] = "/tmp/pld-exact-view.XXXXXX";
+    if (!mkdtemp(name)) throw std::runtime_error("no directory to draw a view in");
+    const std::string dir = name;
+    struct Gone {
+      const std::string& dir;
+      ~Gone() { std::filesystem::remove_all(dir); }
+    } gone{dir};
+    const std::size_t count = std::size_t(width) * std::size_t(height);
+    write_raw(dir + "/only", wanted, count);
+    std::string laid;
+    for (const double m : v.laid) {
+      char n[40];
+      std::snprintf(n, sizeof n, "%s%.17g", laid.empty() ? "" : ",", m), laid += n;
+    }
+    std::vector<std::string> words = as_asked;
+    for (const std::string& w : {std::string("--frame"), std::to_string(v.frame), std::string("--size"), std::to_string(width) + "x" + std::to_string(height), std::string("--out"), dir, std::string("--only"), dir + "/only",
+                                 std::string("--view"), std::to_string(v.node), std::string("--laid"), laid, std::string("--tolerance"), std::to_string(tolerance), std::string("--threads"), std::to_string(threads)}) words.push_back(w);
+    std::vector<char*> args;
+    for (std::string& w : words) args.push_back(w.data());
+    args.push_back(nullptr);
+    pid_t child = 0;
+    int status = 0;
+    const std::string self = std::filesystem::exists("/proc/self/exe") ? std::filesystem::read_symlink("/proc/self/exe").string() : words[0];
+    if (posix_spawnp(&child, self.c_str(), nullptr, nullptr, args.data(), environ) != 0 || waitpid(child, &status, 0) != child) throw std::runtime_error("a view with 3D could not be drawn");
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 3) throw Refused("node " + std::to_string(v.node) + ": a view that holds what is said above");
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) throw std::runtime_error("a view with 3D was not drawn");
+    const auto get = [&](const std::string& file) {
+      const auto bytes = reference::read_file(dir + "/" + file);
+      if (bytes.size() != count * 3 * sizeof(float)) throw std::runtime_error("a view's " + file + " is of another size");
+      std::vector<float> all(count * 3);
+      std::memcpy(all.data(), bytes.data(), bytes.size());
+      return all;
+    };
+    to = {.width = width, .height = height, .rgb = get("picture.f32"), .bent = {}, .error = get("error.f32")};
+    return true;
+  });
   if (frame >= evaluator->duration()) throw std::invalid_argument("the scene has " + std::to_string(evaluator->duration()) + " frames");
 
   if (crop[2] && (crop[0] < 0 || crop[1] < 0 || crop[0] + crop[2] > ask.width || crop[1] + crop[3] > ask.height))
@@ -395,6 +462,10 @@ int run(int argc, char** argv) {
     for (int k = 0; k < many; ++k) times.push_back(opens + length * (2 * k + 1) / (2 * many));
     return times;
   };
+  if (exact)
+    for (const std::int64_t t : times_of(instants)) choices.open.since.push_back(t - opens);
+  else choices.open.shutter = {.steps = std::uint32_t(std::max(steps, 1)), .angle = std::uint32_t(angle)};
+  choices.view_tolerance = 0.4 * ask.tolerance;
   if (steps > 1 || exact) choices.shutter = {opens, opens + (evaluator->grid().frame_start(frame + 1) - opens) * angle / 360};
   // Every instant read and made ready; what of it all is told in `told`.
   struct Instants {
@@ -530,8 +601,8 @@ int run(int argc, char** argv) {
     }
     reference::FlatFrame drawn;
     if (layers || !exact)
-      drawn = reference::draw_flat(package->container(), *evaluator, frame, shutter, ask.width, ask.height, ask.tolerance, wanted, ask.threads);
-    else drawn = reference::draw_flat(package->container(), *evaluator, times_of(many), ask.width, ask.height, ask.tolerance, wanted, ask.threads);
+      drawn = reference::draw_flat(package->container(), *evaluator, frame, shutter, ask.width, ask.height, ask.tolerance, wanted, ask.threads, choices.laid ? &*choices.laid : nullptr);
+    else drawn = reference::draw_flat(package->container(), *evaluator, times_of(many), ask.width, ask.height, ask.tolerance, wanted, ask.threads, choices.laid ? &*choices.laid : nullptr);
     scene::Picture p{.width = ask.width, .height = ask.height, .value = drawn.rgb, .error = drawn.error};
     if (finish) {
       const auto u = std::make_shared<scene::Unfinished>();
