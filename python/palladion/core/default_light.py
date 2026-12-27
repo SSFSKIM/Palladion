@@ -424,6 +424,7 @@ def _behind_dense(at: np.ndarray, corners: np.ndarray) -> np.ndarray:
     return inside & (nearest[own[:, 0] * cells + own[:, 1]] > at[:, 2])
 
 
+@np.errstate(all="ignore")
 def _behind(at: np.ndarray, corners: np.ndarray, sides: np.ndarray) -> np.ndarray:
     """Of points, whether a triangle lies between each and the lamp; all as seen along the light: across, across, towards it."""
     out = np.zeros(len(at), bool)
@@ -446,10 +447,9 @@ def _behind(at: np.ndarray, corners: np.ndarray, sides: np.ndarray) -> np.ndarra
             near = near[(last[near] >= px) & (low[near] <= py) & (high[near] >= py)]
             if len(near):
                 a, b, c = corners[sides[near].T]
-                with np.errstate(all="ignore"):
-                    area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
-                    u = ((b[:, 0] - px) * (c[:, 1] - py) - (b[:, 1] - py) * (c[:, 0] - px)) / area
-                    v = ((c[:, 0] - px) * (a[:, 1] - py) - (c[:, 1] - py) * (a[:, 0] - px)) / area
-                    w = 1 - u - v
-                    out[k] = np.any((u >= 0) & (v >= 0) & (w >= 0) & (u * a[:, 2] + v * b[:, 2] + w * c[:, 2] > pz + slack))
+                area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+                u = ((b[:, 0] - px) * (c[:, 1] - py) - (b[:, 1] - py) * (c[:, 0] - px)) / area
+                v = ((c[:, 0] - px) * (a[:, 1] - py) - (c[:, 1] - py) * (a[:, 0] - px)) / area
+                w = 1 - u - v
+                out[k] = ((u >= 0) & (v >= 0) & (w >= 0) & (u * a[:, 2] + v * b[:, 2] + w * c[:, 2] > pz + slack)).any()
     return out

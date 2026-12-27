@@ -545,7 +545,7 @@ class SampledTable:
         if (axes := max(np.size(domain_min), np.size(domain_max))) > 1 or np.ndim(values) > 2:
             _refuse_grid(domain_min, domain_max, axes if axes > 1 else np.ndim(values))
         lo, hi = float(domain_min), float(domain_max)
-        vals = np.array(values, dtype=np.float64)
+        vals = np.asarray(values, dtype=np.float64)
         if vals.ndim == 1:
             vals = vals.reshape(-1, 1)
         if vals.ndim != 2 or vals.shape[0] < 2 or vals.shape[1] < 1:
@@ -553,14 +553,15 @@ class SampledTable:
         if not (lo < hi and math.isfinite(hi - lo)):
             raise ValueError(f"a sampled function's domain is finite with its minimum below its maximum and a finite "
                              f"width, not [{lo}, {hi}]")
-        if not np.isfinite(vals).all():
-            raise ValueError("a sampled function's samples are finite")
         with np.errstate(over="ignore", invalid="ignore"):
-            if not np.isfinite(np.diff(vals, axis=0)).all():
-                raise ValueError("a sampled function's neighbouring samples have a finite difference")
+            if not math.isfinite(vals.max() - vals.min()):  # else no two samples are further apart, and none is no number
+                if not np.isfinite(vals).all():
+                    raise ValueError("a sampled function's samples are finite")
+                if not np.isfinite(np.diff(vals, axis=0)).all():
+                    raise ValueError("a sampled function's neighbouring samples have a finite difference")
         data = sampled_function_bytes(lo, hi, vals, bool(corners))
-        # Read from a copy of the stored samples that no one can make writable.
-        vals = np.frombuffer(vals.astype("<f8").tobytes(), dtype="<f8").reshape(vals.shape)
+        # Read where the package's bytes hold them, which no one can make writable: written first, they are the last there.
+        vals = np.frombuffer(data, "<f8", offset=len(data) - vals.nbytes).reshape(vals.shape)
         for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("corners", bool(corners)), ("_values", vals),
                         ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
             object.__setattr__(self, name, v)

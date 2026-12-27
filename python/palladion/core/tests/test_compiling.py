@@ -313,6 +313,7 @@ def test_a_bad_group_site_changes_nothing() -> None:
 def test_nested_payloads_and_children_of_outside_nodes_come_back() -> None:
     s = scene()
     surf = Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]])
+    surf.mesh = tuple(a.copy() for a in surf.mesh)  # its own can't be written to
     s.add(surf)
     before = s.to_wire()
     extra = Group(key="extra")

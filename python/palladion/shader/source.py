@@ -36,7 +36,8 @@ def found(file, what: str, site: str) -> Path:
         raise FileNotFoundError(f"{what}: {e}") from None
 
 
-def _asked(text: str) -> list[str]:
+@functools.lru_cache(maxsize=64)
+def _asked(text: str) -> tuple[str, ...]:
     """The files a Slang text names, as paths; the engine's own module aside."""
     out = []
     for m in _TOKENS.finditer(text):
@@ -48,7 +49,7 @@ def _asked(text: str) -> list[str]:
         elif not name.startswith("palladion."):
             path = name.replace(".", "/") + ".slang"
             out += [path, path.replace("_", "-")] if "_" in path else [path]  # Slang looks for both
-    return out
+    return tuple(out)
 
 
 def closure(path: Path) -> tuple[tuple[str, str], ...]:
