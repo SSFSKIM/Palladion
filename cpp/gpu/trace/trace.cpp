@@ -140,13 +140,18 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::map<Serial, std::shared_ptr<const detail::SubmissionRec>> recs;
     // Memory: host bytes by allocation id. A freed allocation's id, address and bytes are reused by the next allocation
     // of the same size, as a real allocator recycles memory (the symbolic checker sees reuse through it).
+    // A new one is zero, and takes memory only where it is written: a frame reserves gigabytes of which a test writes little.
+    struct Free {
+        void operator()(std::byte* p) const { std::free(p); }
+    };
+    using HostBytes = std::unique_ptr<std::byte[], Free>;
     struct Mem {
-        std::unique_ptr<std::byte[]> bytes;
+        HostBytes bytes;
         uint64_t size = 0;
         detail::MemKind kind = detail::MemKind::Scratch;  // what the core asked for (TraceDevice::usageOf)
     };
     std::map<uint64_t, Mem> live;
-    std::multimap<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> freed;  // size -> id, bytes
+    std::multimap<uint64_t, std::pair<uint64_t, HostBytes>> freed;  // size -> id, bytes
     // Ids start far from any count: a list's check reads the ids it names out of the upper half of a pushed block's
     // words (TraceList::notePush), and two counts side by side make such a word too. Below bit 30, which placed
     // textures' own numbers and a storage handle's mark stay clear of once an id is shifted into an address.
@@ -191,7 +196,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         else freed.emplace(it->second.size, std::make_pair(id, std::move(it->second.bytes)));
         live.erase(it);
     }
-    std::map<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> quarantine;  // id: size, bytes
+    std::map<uint64_t, std::pair<uint64_t, HostBytes>> quarantine;  // id: size, bytes
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
     bool failNext = false, dropNext = false, throwNext = false;
@@ -379,7 +384,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             freed.erase(it);
         } else {
             id = ++nextId;
-            mem.bytes = std::make_unique<std::byte[]>(size);
+            mem.bytes.reset(static_cast<std::byte*>(std::calloc(size, 1)));
+            if (!mem.bytes) throw std::bad_alloc();
         }
         mem.size = size;
         mem.kind = kind;
