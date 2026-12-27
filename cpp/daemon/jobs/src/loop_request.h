@@ -178,9 +178,12 @@ class LoopRequest {
   // holds about a gigabyte at 1080p: more at once keep the GPU no busier, and wait for memory that the driver has to make.
   std::uint32_t window() const;
   // `of`, a source of frames with the first so many of their sums, as the source of them made one sum after another (source/sums.h).
-  // `has`: by frame, whether it has 3D.
+  // `has`: by frame, whether it has 3D. `whole`: SumsSource::With's.
   std::shared_ptr<render::source::SumsSource> by_sums(const Making&, std::function<std::shared_ptr<render::loop::JobSource>(std::uint32_t sums)> of,
-                                                      std::vector<bool> has, render::loop::Engine&) const;
+                                                      std::vector<bool> has, render::loop::Engine&, std::function<void(std::uint32_t frame, std::uint32_t sums)> whole = {}) const;
+  // The epoch that a finished picture is named by. With all the light it says how good that is to be, which is in no product's key: a
+  // better one goes on from where another ended.
+  ir::Hash shown_epoch() const;
   static std::uint32_t widest_window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::loop::JobSource>, std::uint32_t positions,
@@ -206,6 +209,22 @@ class LoopRequest {
   const For what_;
   const bool draws_3d_;
   const std::uint64_t errors_;
+};
+
+// How good frames with all of their light have become, of a request.
+class LightGrain {
+ public:
+  float worst = 0, samples = 0;  // of any: off by at most so many codes, and the most samples a pixel
+  void add(const render::source::SumsSource&, std::uint32_t frames);  // once they are given out
+  // Those that aren't what was asked for: how many, the furthest off and the fewest samples. `what`: a "picture" or a "frame".
+  void tell(ir::Diagnostics&, const render::traced::Enough& asked, const std::string& what) const;
+
+ private:
+  struct Left {
+    std::uint32_t frames = 0;
+    float worst = 0, samples = 0;
+  };
+  Left ended_, found_late_;
 };
 
 // What the environment sets for the frame loop, or nothing.

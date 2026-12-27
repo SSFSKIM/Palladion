@@ -26,12 +26,6 @@ namespace loop = palladion::render::loop;
 namespace source = palladion::render::source;
 using namespace std::chrono_literals;
 
-std::string tenth(double x) {
-  char t[32];
-  std::snprintf(t, sizeof t, "%.1f", x);
-  return t;
-}
-
 class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
@@ -41,13 +35,7 @@ class LoopPictures final : public PicturePath {
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
     for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});
     for (std::size_t i = 0; i < std::min(packages_.size(), a.files.size()); ++i) packages_[i].name = scene_name(a.files[i]);
-    // How good a picture is to be is in no product's key: a better one goes on from where that ended.
-    ir::Hash epoch = by_.render_epoch;
-    if (by_.light) {
-      const std::string text = epoch.hex() + " light within " + std::to_string(std::bit_cast<std::uint32_t>(by_.light.codes)) + " or by samples " + std::to_string(by_.light.samples);
-      epoch = ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
-    }
-    m_ = {epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,
+    m_ = {by_.shown_epoch(), by_.preset->key, by_.device, by_.preset->table.settings->output_width,
           by_.preset->table.settings->output_height};
   }
 
@@ -278,11 +266,9 @@ class LoopPictures final : public PicturePath {
     run.wait();  // the job calls nothing of this request's from here on; the engine lets go of it by itself
     if (thrown) std::rethrow_exception(thrown);
     run.refuse_failure();
-    for (std::uint32_t k = 0; from.sums && stats && k < count; ++k) {
-      const auto light = from.sums->state(k);
-      if (!light) continue;
-      stats->light_grain = std::max(stats->light_grain, light->worst), stats->light_samples = std::max(stats->light_samples, light->samples);
-      if (const auto met = from.sums->met(k); met != source::SumsSource::Met::Yes) (met == source::SumsSource::Met::Ended ? ended_ : found_late_).add(*light);
+    if (from.sums && stats) {
+      grain_.add(*from.sums, std::uint32_t(count));
+      stats->light_grain = grain_.worst, stats->light_samples = grain_.samples;
     }
   }
 
@@ -353,15 +339,7 @@ class LoopPictures final : public PicturePath {
         stats.readback_bytes += rgba8.size() * (entity_ ? 2 : 1);
       }, &stats);
     }
-    const auto left = [&](const Left& l, const char* why) {
-      if (!l.pictures) return;
-      const std::string codes = tenth(by_.light.codes) + " codes", samples = std::to_string(by_.light.samples) + " samples a pixel";
-      d.add(ir::code("LIGHT_GRAIN_LEFT"), std::to_string(l.pictures) + (l.pictures == 1 ? " picture was" : " pictures were") + " given out with places that are off by up to " + tenth(l.worst) + " codes, after " +
-                                              std::to_string(std::lround(l.samples)) + " samples a pixel" + (l.pictures == 1 ? "" : " at the least") + ", where " +
-                                              (by_.light.codes > 0 && by_.light.samples ? codes + " or " + samples : by_.light.codes > 0 ? codes : samples) + " were asked for: " + why);
-    };
-    left(ended_, "a picture of this size gets no more");
-    left(found_late_, "the last of them met light that none before had; asked for with less grain, it goes on from there");
+    grain_.tell(d, by_.light, "picture");
     by_.refuse_on_errors();
     by_.in_steps->tell(d);
     return stats;
@@ -378,13 +356,7 @@ class LoopPictures final : public PicturePath {
   const std::filesystem::path clips_;
   const bool entity_, opening_;
   const bool measured_;
-  // Pictures with all of their light that aren't what was asked for: how many, the furthest off and the fewest samples.
-  struct Left {
-    std::uint32_t pictures = 0;
-    float worst = 0, samples = 0;
-    void add(const render::traced::State& s) { samples = pictures++ ? std::min(samples, s.samples) : s.samples, worst = std::max(worst, s.worst); }
-  };
-  Left ended_, found_late_;
+  LightGrain grain_;
   LoopRequest by_;
   std::unique_lock<std::mutex> threads_{by_.g.threads_use, std::defer_lock};
   PictureMaker m_;

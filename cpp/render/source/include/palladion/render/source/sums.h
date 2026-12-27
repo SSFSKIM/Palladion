@@ -36,6 +36,8 @@ class SumsSource final : public loop::JobSource {
     std::function<loop::Engine::Standing(const loop::Described&)> standing{};
     /// What each sum of a frame says of itself as it is done, on the stream's thread.
     std::function<void(std::uint32_t frame, const traced::State&)> heard{};
+    /// Each frame once its picture is made, in their order, with its sums: the last of them is in the store then. On the stream's thread.
+    std::function<void(std::uint32_t frame, std::uint32_t sums)> whole{};
   };
   explicit SumsSource(With);
   /// Of the one stream of its job, which is open: the positions that it begins with.
@@ -73,6 +75,25 @@ class SumsSource final : public loop::JobSource {
   std::map<std::uint32_t, std::uint32_t> begun_;  // by frame
   std::map<std::uint32_t, traced::State> states_;
   std::function<void(loop::StreamMore)> more_;
+};
+
+// The same frames for a sink with surfaces of its own (loop::Sink::ring): it has one for every position, and so none for a sum. They are
+// drawn by a job beside that of their sums, each once its last sum is in the store (SumsSource::With::whole).
+class SummedSource final : public loop::JobSource {
+ public:
+  /// `of`: as SumsSource::With has it; `frames`: how many it is of; `extend`: Engine::extend for its stream, which is open and
+  /// begins with no position.
+  SummedSource(std::function<std::shared_ptr<loop::JobSource>(std::uint32_t sums)> of, std::uint32_t frames, std::function<void(loop::StreamMore)> extend);
+  void whole(std::uint32_t frame, std::uint32_t sums);
+  std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
+  std::uint32_t frames(std::uint32_t, std::uint32_t pos) const override { return counts_.at(pos); }
+
+ private:
+  const std::function<std::shared_ptr<loop::JobSource>(std::uint32_t)> of_;
+  const std::function<void(loop::StreamMore)> extend_;
+  std::vector<std::uint32_t> counts_;  // SumsSource::frames of a frame's picture
+  std::mutex m_;
+  std::vector<std::uint32_t> sums_;  // of each frame that is whole
 };
 
 }  // namespace palladion::render::source

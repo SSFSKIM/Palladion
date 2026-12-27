@@ -191,8 +191,7 @@ void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& f
   const auto light = all_light(s);
   if (light.samples > kMostLightSamples) throw JobError("light_samples: " + std::to_string(light.samples) + " samples a pixel are over the " + std::to_string(kMostLightSamples) + " that a picture takes");
   if (light.codes != 0 && !(light.codes >= .1f && light.codes <= 255)) throw JobError("light_grain: a picture is off by .1 to 255 codes");
-  if (light && (video || !by_loop))
-    throw JobError(std::string("ALL_LIGHT_UNSUPPORTED: ") + (video ? "all the light isn't followed yet in a video, only in pictures" : "all the light is followed by the frame loop alone"));
+  if (light && !by_loop) throw JobError("ALL_LIGHT_UNSUPPORTED: all the light is followed by the frame loop alone");
   if (const std::string overlay = overlay_name(s); !by_loop && !overlay.empty() && overlay != ipc::kTodaysOverlay)
     throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + ": the present renderer has one 2D function, " +
                    ipc::kTodaysOverlay + "; another is the frame loop's to draw with");

@@ -97,12 +97,19 @@ U SumsSource::frames(U, U pos) const {
 void SumsSource::told(U, U pos, std::span<const std::byte> words) {
   std::unique_lock l(m_);
   const At a = at_.at(pos);
-  if (!with_.has.at(a.frame)) return;
+  if (!with_.has.at(a.frame)) {
+    if (with_.whole) l.unlock(), with_.whole(a.frame, 1);
+    return;
+  }
   traced::State state;
   if (words.size() < sizeof state) throw std::logic_error("a sum told less than it has to");
   std::memcpy(&state, words.data(), sizeof state);
   if (with_.heard) with_.heard(a.frame, state);
-  if (a.sums) return void(states_[a.frame] = state);
+  if (a.sums) {
+    states_[a.frame] = state;
+    if (with_.whole) l.unlock(), with_.whole(a.frame, a.sums);
+    return;
+  }
   if (a.frame != frame_) return;  // its picture is on its way already
   if (words.size() < traced::told_bytes(state.parts)) throw std::logic_error("a sum told less than it has to");
   U good = 0;
@@ -119,6 +126,26 @@ void SumsSource::told(U, U pos, std::span<const std::byte> words) {
     at_.push_back({frame_, steps_++});
   }
   extend(std::move(l));
+}
+
+SummedSource::SummedSource(std::function<std::shared_ptr<loop::JobSource>(U)> of, U frames, std::function<void(loop::StreamMore)> extend)
+    : of_(std::move(of)), extend_(std::move(extend)) {
+  const auto first = of_(1);
+  for (U k = 0; k < frames; ++k) counts_.push_back(first->frames(0, k));
+}
+void SummedSource::whole(U frame, U sums) {
+  std::unique_lock l(m_);
+  if (frame != sums_.size()) throw std::logic_error("a frame of sums out of its order");
+  sums_.push_back(sums);
+  const U now = U(sums_.size());
+  l.unlock();
+  extend_({.positions = now, .last = now == counts_.size()});
+}
+std::shared_ptr<const loop::Described> SummedSource::describe(U stream, U pos) {
+  std::unique_lock l(m_);
+  const U sums = sums_.at(pos);
+  l.unlock();
+  return of_(sums)->describe(stream, pos);
 }
 
 }  // namespace palladion::render::source

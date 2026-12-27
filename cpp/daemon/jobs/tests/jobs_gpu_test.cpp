@@ -612,14 +612,15 @@ TEST(JobsGpu, APickFindsWhatStandsInTheWorldWhereTheCameraSeesIt) {
 }
 
 // A triangle that a rectangle lights, which no pass but the lit view's draws light of, and which casts a shadow.
-std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false) {
+std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false, bool moves = false) {
   using P = S::PropertyId;
   et::Package p;
-  p.t().root = p.frames(2);
+  p.t().root = p.frames(moves ? 3 : 2);
   const auto camera = p.camera(), mesh = p.mesh(0), panel = p.light(0, S::LightKind::Rectangle);
   p.base(camera, P::VerticalFov, et::constant({2 * std::atan(4.0 / 20)}));
   p.base(camera, P::Translation, et::constant({0, 0, 20}));
   p.base(mesh, P::Scale, et::constant({3, 3, 1}));
+  if (moves) p.tween(mesh, P::Translation, p.t().root, et::constant({0, 0, 0}), et::constant({1, 0, 0}));
   p.base(panel, P::Translation, et::constant({0, 0, 5}));
   p.base(panel, P::Power, et::constant({900}));
   auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
@@ -687,15 +688,17 @@ std::vector<std::uint8_t> traded_squares() {
 // Frames that look the same share a key, a picture and what the loop keeps for it. Whose pixels they are is each frame's own.
 // All the light of a frame (RenderSettings.light_samples) is the loop's to draw, in pictures alone; each count of samples is a picture of
 // its own, and what isn't followed yet is named, with no other picture in its place.
+bool traces_rays() {
+  if (!have_loop_device()) return false;
+  palladion::gpu::DeviceOptions o;
+  if (const char* name = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = name;
+  o.rays = true;
+  const auto device = palladion::gpu::Device::create(o);
+  return device && device->facts().rays.enabled;
+}
+
 TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
-  if (!have_loop_device()) GTEST_SKIP();
-  {
-    palladion::gpu::DeviceOptions o;
-    if (const char* name = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = name;
-    o.rays = true;
-    const auto device = palladion::gpu::Device::create(o);
-    if (!device || !device->facts().rays.enabled) GTEST_SKIP() << "the device traces no rays";
-  }
+  if (!traces_rays()) GTEST_SKIP() << "the device traces no rays";
   Daemon daemon;
   const fs::path plain = daemon.dir / "plain.pldn", mist = daemon.dir / "mist.pldn", out = daemon.dir / "picture.png";
   const std::string plain_hash = write_package(plain, lit_by_a_panel(false, true)), mist_hash = write_package(mist, lit_by_a_panel(true));
@@ -741,9 +744,50 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   expect_refused([&] { draw(mist, mist_hash, 16); }, "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with light or mist in the air");
   EXPECT_FALSE(fs::exists(out));
   expect_refused([&] { draw(plain, plain_hash, 16, "present"); }, "ALL_LIGHT_UNSUPPORTED");
-  flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), plain.c_str(), plain_hash.c_str(), settings(b, 16), "readback", "loop"));
-  expect_refused([&] { daemon.call<W::ChunkPlanReply>("chunk_plan", b); }, "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a video, only in pictures");
+}
+
+TEST(JobsGpu, AVideoWithAllTheLight) {
+  if (!traces_rays()) GTEST_SKIP() << "the device traces no rays";
+  Daemon daemon;
+  const fs::path moves = daemon.dir / "moves.pldn", rests = daemon.dir / "rests.pldn";
+  const std::string moves_hash = write_package(moves, lit_by_a_panel(false, true, true)), rests_hash = write_package(rests, lit_by_a_panel(false, true));
+  const auto settings = [](flatbuffers::FlatBufferBuilder& b, std::uint32_t samples) {
+    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr, samples);
+  };
+  std::set<std::string> keys;
+  for (const auto& [pkg, hash, drawn] : {std::tuple{moves, moves_hash, 3u}, std::tuple{rests, rests_hash, 1u}})
+    for (const std::string sink : {"readback", "hardware"}) {
+      for (const std::uint32_t samples : {16u, 1024u}) {
+        SCOPED_TRACE(pkg.filename().string() + ", " + sink + ", " + std::to_string(samples));
+        flatbuffers::FlatBufferBuilder b;
+        b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), settings(b, samples), sink.c_str()));
+        const W::ChunkPlanReply* plan = nullptr;
+        try {
+          plan = daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+        } catch (const std::exception& x) {
+          if (std::string(x.what()).find("no hardware sink") == std::string::npos || std::getenv("PALLADION_REQUIRE_HARDWARE_ENCODER")) throw;
+          continue;
+        }
+        ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+        ASSERT_EQ(plan->chunks()->size(), 1u);
+        const std::string epoch = plan->render_epoch()->str(), key = plan->chunks()->Get(0)->key()->str();
+        const std::int64_t frames = plan->chunks()->Get(0)->count();
+        EXPECT_TRUE(keys.insert(key).second) << "a chunk of another picture under the same name";
+        const fs::path made = daemon.dir / key;
+        fs::create_directories(made);
+        flatbuffers::FlatBufferBuilder e;
+        const std::vector specs{W::CreateChunkSpecDirect(e, 0, frames, key.c_str())};
+        e.Finish(W::CreateChunkEncodeRequestDirect(e, schema_id(), pkg.c_str(), hash.c_str(), settings(e, samples), sink.c_str(), epoch.c_str(), &specs, made.c_str()));
+        const auto* r = daemon.call<W::ChunkEncodeReply>("chunk_encode", e);
+        ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+        EXPECT_EQ(r->frames(), std::uint64_t(frames));
+        EXPECT_EQ(r->rendered(), drawn);
+        EXPECT_EQ(r->backend_errors(), 0u);
+        std::uintmax_t bytes = 0;
+        for (const auto& f : fs::recursive_directory_iterator(made)) bytes += f.is_regular_file() ? f.file_size() : 0;
+        EXPECT_GT(bytes, 100u);
+      }
+    }
 }
 
 // A polished block beside a red one, under a sky that what stands in its way shuts out: the metal mirrors the red.

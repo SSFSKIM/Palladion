@@ -70,6 +70,7 @@ std::string at(const ChunkAsk& a, const ChunkPackage& p) {
 }
 
 void require_drawable(const ChunkAsk& a, bool by_loop) {
+  if (all_light(a.settings) && (a.mixed || a.passages)) throw JobError("ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a film with passages between its shots");
   for (const ChunkPackage& p : a.packages) {
     try {
       detail::require_drawable(a.settings, p.facts.frame_size, by_loop, by_loop);
@@ -124,9 +125,9 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   const std::string overlay = overlay_name(a.settings);
   const bool its_overlay = !overlay.empty() && overlay != ipc::kTodaysOverlay;  // a 2D function asked for by name: the loop's or nobody's
   // What only the loop draws goes to it whether or not a frame cache is asked for, and of a film's shots those that hold it.
-  const bool needed = by.empty() && std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
+  const bool needed = by.empty() && (all_light(a.settings) || std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
     return !the_loops_alone(p.facts, [&] { return loop_traces_rays(); }).empty();
-  });
+  }));
   const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
   const bool sooner = !its_overlay && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
                       std::ranges::all_of(a.packages, [](const ChunkPackage& p) { return p.facts.sooner_by_present; });
@@ -137,7 +138,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   if (by_loop) {
     require_drawable(a, true);
     out.by = kLoop, out.bits = a.bits;
-    out.may_refuse = by.empty() && !loop_alone && !deep && !its_overlay;  // samples of 10 bits asked for are the loop's too
+    out.may_refuse = by.empty() && !loop_alone && !deep && !its_overlay && !all_light(a.settings);  // samples of 10 bits asked for are the loop's too
     try {
       out.path = loop_chunks(a);
       loop_makes_videos(true);

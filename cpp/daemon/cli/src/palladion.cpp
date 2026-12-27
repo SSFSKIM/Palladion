@@ -40,8 +40,8 @@
 // thousand is off by more than CODES of 255: 2 where nothing is said, which an eye doesn't find in a still. A picture takes seconds to
 // minutes; half the grain takes four times as long. With --light-samples it ends after N samples a pixel in the mean, however much
 // grain is left, or with both at whichever comes first. Fill lights, which stand for that light, are left out. A frame that
-// shows what isn't followed yet is refused by name (ALL_LIGHT_UNSUPPORTED). For render, frame, sheet and storyboard, by the frame loop on
-// Linux with a GPU that traces rays.
+// shows what isn't followed yet is refused by name (ALL_LIGHT_UNSUPPORTED). For render, frame, sheet,
+// storyboard, master and chunks, by the frame loop on Linux with a GPU that traces rays; a video takes as long as its pictures.
 //
 // render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
 // Each entry of frames.json names its frame, file, frame_key, render_key and BLAKE3 (with "same_as" for a
@@ -380,8 +380,8 @@ Args parse(int argc, char** argv) {
   }
   if (a.every > 0 && a.command != "storyboard") throw Usage("--every is for palladion storyboard");
   if ((a.light_samples || a.light_grain > 0) && !a.all_light) throw Usage("--light-grain and --light-samples are for --light all");
-  if (const std::string& c = a.command; a.all_light && c != "render" && c != "sheet" && c != "frame" && c != "keys" && c != "storyboard")
-    throw Usage("--light all is for pictures: palladion render, sheet, frame, keys and storyboard");
+  if (const std::string& c = a.command; a.all_light && c != "render" && c != "sheet" && c != "frame" && c != "keys" && c != "storyboard" && c != "master" && c != "chunks")
+    throw Usage("--light all is for pictures and videos: palladion render, sheet, frame, keys, storyboard, master and chunks");
   if (a.bits && a.command != "master" && a.command != "chunks") throw Usage("--bits is for palladion master and chunks");
   if (!a.output_transform.empty() && a.command != "master" && a.command != "chunks")
     throw Usage("--output-transform is for palladion master and chunks: every other picture is sRGB");
