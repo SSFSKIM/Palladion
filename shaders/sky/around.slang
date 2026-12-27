@@ -688,6 +688,13 @@ void carried(uint draw, uint triangle, inout float3 at, inout float3 flat) {
     if (dot(n, n) > 0.0) flat = normalize(n);
 }
 
+// What of an opening is left past what a moving thing takes of it. Each was rounded for itself, so where all is taken their
+// difference isn't none, and a room that a moving lid closes would have a veil of its sky: what is within that is nothing.
+static const float kRounded = 1.6e-3;
+Opens leftOf(Opens is, Opens less) {
+    const Opens o = plus(is, less, -1.0);
+    return times(o, saturate(o.a.x / clamp(less.a.x, 1e-9, kRounded) - 1.0));
+}
 struct Taken {
     float4 light;  // kWaits: nothing has it
     Opens opens;
@@ -719,7 +726,7 @@ Taken takenAt<let Quick : bool>(uint2 id, Surface s) {
         o.light = taken, o.opens = less;
     } else if ((f->flags & kOpen) != 0u) {
         o.even = !any(taken > 0.0);
-        o.light = max(float4(openSky(s.normal.z), 1.0) - taken, 0.0), o.opens = plus(allOpen(1.0), less, -1.0);
+        o.light = max(float4(openSky(s.normal.z), 1.0) - taken, 0.0), o.opens = leftOf(allOpen(1.0), less);
     } else {
         FromKey a = {}, b = {};
         if (f->keys != 0u) {
@@ -736,7 +743,7 @@ Taken takenAt<let Quick : bool>(uint2 id, Surface s) {
         const float t = !second ? 0.0 : !first ? 1.0 : cb / (ca + cb);
         const float u = (1.0 - t) / max(a.found, 1e-6), v = t / max(b.found, 1e-6);
         o.even = (!first || a.even) && (!second || b.even) && !any(taken > 0.0);
-        o.light = max(a.light * u + b.light * v - taken, 0.0), o.opens = plus(plus(times(a.opens, u), b.opens, v), less, -1.0);
+        o.light = max(a.light * u + b.light * v - taken, 0.0), o.opens = leftOf(plus(times(a.opens, u), b.opens, v), less);
     }
     return o;
 }
