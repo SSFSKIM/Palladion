@@ -1497,6 +1497,8 @@ class Shapes:
         at = c.core.beat(0, label="change of shape", site=shape.item.site)
         c.core.constrain(whole.start, at.start, lo=0, hi=0, label="change of shape", site=shape.item.site)
         c.item_of[id(at)] = shape.item
+        if self._in_a_hand(shape):  # what it reads is where the hand has the thing, whether or not its frame is known by then
+            self.round.add(id(at))
         if (got := c._solved_pair(whole, whole)) is not None:
             c.__dict__.setdefault("_span_frames", {})[id(at)] = (got[0][0], got[0][0])
         return at
