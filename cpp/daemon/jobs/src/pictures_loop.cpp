@@ -145,10 +145,10 @@ class LoopPictures final : public PicturePath {
     if (!out || !out->beside) return out;
     std::array<std::optional<Shown>, graph::kRecordOffsets.size()> read;
     Near near{};
+    const auto from = source::frames_beside(*scene(package)->scene, frame);
     for (std::size_t k = 0; k < near.size(); ++k) {
-      const std::int64_t at = frame + graph::kRecordOffsets[k];
-      if (at < 0 || at >= scene(package)->scene->duration()) continue;
-      if (!(read[k] = own(package, at, d, nullptr))) return std::nullopt;
+      if (from[k] == graph::kNoFrame) continue;
+      if (!(read[k] = own(package, from[k], d, nullptr))) return std::nullopt;
       near[k] = &*read[k];
     }
     out->key = named(*out, near, frame);
