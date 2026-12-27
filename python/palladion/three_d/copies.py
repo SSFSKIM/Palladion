@@ -111,18 +111,21 @@ def _thick(things: list, rows: Rows) -> bool:
     except (TypeError, ValueError):  # it follows a value
         return False
     size = rows_as_it_starts(rows.table, [sized])[0] if sized is not None else np.ones((1, 1))
-    place = rows.stood if rows.lies_on else rows_as_it_starts(rows.table, ["place"])[0] if "place" in names else None
+    place = rows.stood if rows.lies_on else rows.table.columns[names.index("place")].values if "place" in names else None
+    if place is None and "place" in names:
+        place = rows_as_it_starts(rows.table, ["place"])[0]
     if size is None or place is None or len(place) < 2:
         return False
-    grid = place[:: len(place) // 1024 + 1]
+    grid = place[:: len(place) // (1 << 18) + 1]
     low, wide = grid.min(0), float(np.ptp(grid, 0).max())
-    area = math.inf
-    for n in (64, 45, 32, 23, 16, 11, 8, 6, 4, 3, 2, 1):  # as finely as each cell that anything is in still has some
-        cells = np.unique(np.minimum(((grid - low) / max(wide, 1e-300) * n).astype(int), n - 1), axis=0)
+    area, n, at = math.inf, 1024, ((grid - low) * (1024 / max(wide, 1e-300))).astype(np.int64).clip(0, 1023)
+    while n:  # as finely as each cell that anything is in still has some
+        cells = np.unique(at[:, 0] << 20 | at[:, 1] << 10 | at[:, 2])
         if len(grid) >= 6 * len(cells):
-            across = max(len(np.unique(cells[:, [k for k in range(3) if k != out]], axis=0)) for out in range(3))
+            across = max(len(np.unique(cells & mask)) for mask in (0x3FFFFC00, 0x3FF003FF, 0xFFFFF))
             area = min(len(cells), 2 * across) * (wide / n) ** 2
             break
+        n, at = n // 2, at // 2
     each = np.mean([s[1] * s[2] for s in sides]) * float(np.mean(np.abs(size).mean(1) ** 2))
     return bool(len(rows) * each >= _COVERS * area)
 
