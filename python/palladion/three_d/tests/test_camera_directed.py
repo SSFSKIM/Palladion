@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+
 import numpy as np
 import pytest
 
@@ -229,12 +232,41 @@ def test_a_camera_that_stays_turns_evenly_however_far_each_thing_is(poses, a, b)
     assert turned == pytest.approx([0, 18.43, 45, 71.57, 90], abs=.1)
 
 
-def test_who_asks_for_a_lens_over_solids_is_told_what_to_do_instead() -> None:
-    for said in (lambda c: c.set(aperture=.2), lambda c: c.set(focus=10), lambda c: c.sharp_between(3, 8)):
-        s = scene()
-        said(s.camera)
-        with pytest.raises(DiagnosticError, match="have no lens yet. Put a picture that is soft already behind them"):
-            s.to_wire()
+@pytest.fixture
+def lenses(tmp_path, pld_ir):  # noqa: F811
+    """The lens of the camera on frames of a scene: how wide it is, and how far ahead what is sharp."""
+    def at(s, *frames):
+        (wire := tmp_path / "s.wire").write_bytes(s.to_wire())
+        subprocess.run([pld_ir, "build", str(wire), "-o", str(tmp_path / "s.pldn")], check=True, capture_output=True)
+        got = [json.loads(subprocess.run([pld_ir, "snapshot", str(tmp_path / "s.pldn"), "--frame", str(k)], check=True, capture_output=True,
+                                         text=True).stdout)["view"]["steps"][0] for k in frames]
+        return [(_number(c.get("aperture", 0)), _number(c.get("focus", 0))) for c in got]
+    return at
+
+
+def test_what_is_sharp_of_a_solid_is_the_side_that_the_camera_sees(lenses) -> None:
+    """As it moves, as another is taken, and of a flat box that stands across."""
+    s = scene(fps=10, at=(0, -10, 0), look_at=(0, 0, 0))
+    ball, box = P.Sphere(radius=.5), P.Box(4, .2, 3).shift((0, 6, 0))
+    s.add(ball, box)
+    s.camera.set(aperture=.2, focus=ball)
+    s.play(ball.animate(run_time=1, rate_func=P.linear).shift((3, 2, 1)))
+    s.play(s.camera.animate(run_time=1).set(focus=box, aperture=.05))
+    s.camera.focus = (0, 4, 0)
+    s.wait(.5)
+    assert lenses(s, 0, 5, 10, 20, 22) == [pytest.approx(v, abs=1e-5) for v in ((.2, 9.5), (.2, 10.5), (.2, 11.5), (.05, 15.9), (.05, 14))]
+
+
+def test_two_solids_are_sharp_with_all_between_them(lenses) -> None:
+    s = scene(at=(0, -10, 0), look_at=(0, 0, 0))
+    near, far = P.Sphere(radius=1).shift((0, -5, 0)), P.Sphere(radius=1).shift((2, 6, 0))
+    s.add(near, far)
+    s.camera.sharp_between(near, far)
+    s.wait(.2)
+    ((wide, sharp),) = lenses(s, 0)
+    assert sharp == pytest.approx(2 / (1 / 4 + 1 / 15), rel=1e-5)
+    px = 540 / np.tan(np.arctan(4 / 20)) * wide  # how wide a disc is, of 1080 lines, for each 1 / distance
+    assert [px * abs(1 / z - 1 / sharp) for z in (4, 15)] == pytest.approx([1, 1], rel=.01)
 
 
 @pytest.mark.parametrize("over", [(0, 1, .4), (0, .2, 1), (.05, 0, 1)])

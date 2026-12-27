@@ -27,6 +27,7 @@
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/shapes/shapes.h"
 #include "palladion/render/view3d/bodies.h"
+#include "palladion/render/view3d/lens.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -96,10 +97,10 @@ inline void register_overlay(Registry& r, bool tiled) {
 /// The production registry of an engine, with the surface kinds' two planes or their linear one, each written to
 /// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
 /// `shutter`: register_shutter's. `both_sorts`: with the view's member that sorts its lists the other way.
-/// `beside`: only the forms of the outputs beside sRGB, or all but those. `codes`: with shutter_codes, for one plane.
+/// `beside`: only the forms of the outputs beside sRGB, or all but those. `codes`: with shutter_codes, for one plane. `lens`: with engine.lens.
 inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool raster = true, bool tiled = false,
                                                        const ShutterOptions& shutter = {}, bool both_sorts = false,
-                                                       std::optional<bool> beside = {}, bool codes = false) {
+                                                       std::optional<bool> beside = {}, bool codes = false, bool lens = false) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
@@ -126,6 +127,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   register_surfaces_kind(r), register_surfaces(r);
   register_lit_kind(r), register_lit(r);
   register_shutter_lookup(r, with);
+  if (lens) register_lens(r);
   const auto add = [&](const Implementation& i) {
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;
     for (auto cls : i.classes) EXPECT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
@@ -349,6 +351,7 @@ struct Ask {
   bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
   bool wide = false;       // or by engine.shutter.lookup
   bool lit = false;        // the views are engine.lit3d's, all of the light arriving
+  bool lens = false;       // or, where the camera's lens is open, by engine.lens
   std::optional<float> behind{};  // and one view in the middle has the next surfaces behind its nearest ones (TodayRoots::behind)
   const char* transform = "AgX", *output = "sRGB";
   schema::MovingPlaces places = schema::MovingPlaces::resting;
@@ -484,10 +487,10 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   }
   const auto drawn = producers.drawn ? std::optional(producers.drawn->params()) : std::nullopt;
   producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store, std::vector<loop::ResidentRequest>{}, pictures);
-  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide, bool(ask.finish));
+  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide, bool(ask.finish), ask.lens ? U(std::ceil(lens_reach(*desc->view, ask.height))) : 0);
   TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
   roots.lit = ask.lit;
-  roots.behind = ask.behind;
+  roots.behind = ask.behind, roots.lens = ask.lens;
   roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return walk_of(*desc, body, step); };
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};

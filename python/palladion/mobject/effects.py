@@ -695,9 +695,8 @@ def _refuse_solid(h, kind: str, solid) -> None:
         raise NotImplementedError(f"{h!r}: a {kind} is of what is drawn in 2D")
     if kind == "blur":
         raise NotImplementedError(
-            f"{h!r}: solids have no lens yet, so none is drawn out of focus. Paint what lies behind the others soft: a card there, "
-            "`P.InWorld(P.Rectangle(width=40, height=24, stroke_width=0, fill_opacity=1, fill_color=P.RadialGradient(\"#5b7894\", "
-            "\"#1a2430\")))`, or one that wears a picture which is soft itself, `fill_color=P.ImagePaint(\"soft.png\")`")
+            f"{h!r}: a solid is blurred by the camera's lens, with all that lies as far from what is sharp: "
+            "`scene.camera.set(aperture=.1, focus=ball)`, and `scene.camera.animate.set(focus=another)` goes over to it")
     if kind == "glow":
         raise ValueError(f"{h!r} is several solids, and each glows by itself: `for solid in group: solid.set_glow()`")
     raise NotImplementedError(f"{h!r}: a solid's shadow is thrown by the scene's lamps, unless it says `casts_shadows=False`; "

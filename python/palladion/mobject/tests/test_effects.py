@@ -369,12 +369,11 @@ def test_a_card_says_that_it_takes_no_blur_at_the_line_that_asks() -> None:
     assert P.InWorld(shape().set_shadow().set_shadow(False)).set_shadow(False) is not None
 
 
-def test_solids_say_what_to_write_in_place_of_a_blur_and_it_works() -> None:
-    """A group of them named a layer, which refuses solids too."""
+def test_solids_say_what_to_write_in_place_of_a_blur() -> None:
     ball, box = P.Sphere(), P.Cube()
     group = P.Group(ball, P.Group(box))
     for solid in (ball, group):
-        with pytest.raises(NotImplementedError, match=r"solids have no lens yet.*Paint what lies behind the others soft") as told:
+        with pytest.raises(NotImplementedError, match=r"by the camera's lens.*scene.camera.set\(aperture=.1, focus=ball\)"):
             solid.set_blur(.2)
         with pytest.raises(NotImplementedError, match="thrown by the scene's lamps"):
             solid.set_shadow()
@@ -382,8 +381,3 @@ def test_solids_say_what_to_write_in_place_of_a_blur_and_it_works() -> None:
         P.Group(ball, box).set_glow()
     for solid in P.Group(ball, box):
         solid.set_glow()
-    card = eval(str(told.value).split("`")[1], {"P": P})
-    scene = P.Scene()
-    scene.add(group, card.shift(-6 * P.OUT))
-    scene.wait(1)
-    assert scene.to_wire()

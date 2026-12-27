@@ -160,8 +160,8 @@ class Camera(FrameCamera, Mobject):
     stay where they are on the screen. `aperture` opens the lens: what is not in `focus` is soft, the more the farther it is
     from there. 0 is all sharp, 0.1 is gentle, 0.4 strong: it is how large, in units of the frame, a far point of light
     becomes while the focus is at 20, and twice that at 10.
-    `focus` is what is sharp: an object, which is then followed, a point of the world, or a distance, counted as
-    `x.at_distance`'s is: 24 is where a thing `at_distance(24)` stands, however far the camera has travelled.
+    `focus` is what is sharp: an object, which is then followed (of a solid the side that the camera sees), a point of the world, or
+    a distance, counted as `x.at_distance`'s is: 24 is where a thing `at_distance(24)` stands, however far the camera has travelled.
     `sharp_between(near, far)` sets both, so that all from the one to the other is sharp and the rest as soft as it can be.
     `lens_shift=(0, 1)` shows what is 1 unit higher without turning, so that what stands upright stays so. In a scene of
     drawings the camera looks level along +y, and up is +z.
@@ -350,7 +350,7 @@ class Camera(FrameCamera, Mobject):
         travels. Until it is set, it is as far ahead of the camera as what is flat, and goes with it.""")
     aperture = property(lambda self: self._of_lens("aperture").value, lambda self, v: self.set(aperture=v), doc="""
         How much what is out of focus blurs: how large, in units of the frame, a far point of light becomes while the focus
-        is at 20. 0: all is sharp.""")
+        is at 20, and four times that at 5. It is how wide the lens is, in units of the world. 0: all is sharp.""")
     lens_shift = property(lambda self: tuple(self._of_lens(n).value for n in ("shift_x", "shift_y")),
                           lambda self, v: self.set(lens_shift=v), doc="""
         (aside, up): shows what is so many units farther there, without turning.""")
@@ -575,7 +575,17 @@ class Camera(FrameCamera, Mobject):
             if not is_expr(v) and v <= 0:
                 _refuse(f"{said}: the distance at which it is sharp, above 0; or an object, to have it sharp")
             return X.maximum(v - self._coming(), self.node.near)
-        return self._across(_seen_point(of))[2]
+        from palladion.mobject.style import is_solid
+
+        ahead = self._across(_seen_point(of))[2]
+        return X.maximum(ahead - self._before(of), self.node.near) if isinstance(of, Mobject) and is_solid(of) else ahead
+
+    def _before(self, solid):
+        """How much nearer than its middle the side of a solid is that the camera sees, which is what is to be sharp: as of a ball that
+        fills the box around it."""
+        aside, live = self._aside(), solid if is_view(solid) else solid.live
+        back = (self._axes() if aside is None else L.turned_aside(self._axes(), aside))[0]
+        return X.sqrt(sum((mul(b, 0.5 * live.length_over_dim(k)) ** 2 for k, b in enumerate(back)), 0.0))
 
     def _between_ends(self, near, far) -> list[tuple[ValueTracker, object]]:
         """What `sharp_between` gives the lens. By 1 / distance the focus is midway between the ends, and the blur of a point
@@ -1167,12 +1177,9 @@ class Camera(FrameCamera, Mobject):
 
         solid = in_world(root, cameras=False) is not None
         for name, site in self._said.items():
-            if name == "travel" and solid:
+            if solid and name in ("travel", "aperture", "focus", "sharp_between"):
                 continue
             word = f"camera.{name}(...)" if name in ("travel", "sharp_between") else f"camera.{name}"
-            if solid and name in ("aperture", "focus", "sharp_between"):
-                _refuse(f"{word} acts on drawings that have a distance, and this scene holds solids, which have no lens yet. Put a "
-                        "picture that is soft already behind them: `P.Box(16, .1, 9, color=P.ImagePaint(\"soft.png\"))`", site)
             _refuse(f"{word} acts on what stands in the world, and " + (
                 "of a 3D scene it is not built yet: it acts on drawings that have a distance" if solid else
                 "nothing in this scene does: give the drawings it is for a distance, `hills.at_distance(60)`; to move over a "
