@@ -676,6 +676,7 @@ class Job {
       }
       const auto loops = faults.empty() ? parse(words_of(plain.get()), why, true) : std::nullopt;
       if (loops) {
+        if (block.surface && draws_by_place(*loops, with)) out_->reads |= kDrawsByPlace;
         const Work all = work(*loops, with);
         for (const Fault& f : all.faults) fault(f);
         for (const Fault& f : all.advice) fault(f, false);
@@ -756,7 +757,7 @@ class Job {
     out_->operations = all.operations, out_->texture_reads = all.reads;
     if (!all.faults.empty()) return;
     const std::vector<bool> used = pushed_leaves_read(*m, with);
-    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0) | (used[kInColor] || used[kInColor + 1] || used[kInColor + 2] ? kUsesBase : 0);
+    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0) | (used[kInColor] || used[kInColor + 1] || used[kInColor + 2] ? kUsesBase : 0) | (draws_by_place(*loops, with) ? kDrawsByPlace : 0);
     if (used[kInPlace] || used[kInPlace + 1] || used[kInPlace + 2] || used[kInWidth]) {
       out_->fields.push_back(std::make_unique<wire::FieldT>()), tables_.emplace_back();
       out_->fields.back()->name = kRestField, out_->fields.back()->type = kFloat, out_->fields.back()->size = 4, out_->fields.back()->elements = 3;

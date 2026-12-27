@@ -604,6 +604,73 @@ std::vector<bool> pushed_leaves_read(const Module& m, const Given& given) {
   return read;
 }
 
+bool draws_by_place(const Module& m, const Given& given) {
+  using namespace spv;
+  const auto authors = [&](const Instruction& i) { return i.file && i.line && !given.is_engines(m.strings[i.file]); };
+  // Whether member `k` of the type is of where a point lies; shader.slang's MaterialPoint and InsidePoint.
+  const auto of_place = [&](std::uint32_t type, std::uint32_t k) {
+    if (m.types[type].kind == Type::Pointer) type = m.types[type].of;
+    const std::string& name = m.names[type];
+    return name == "MaterialPoint" ? k < 6 || (k >= 14 && k < 26) : name == "InsidePoint" && k == 0;
+  };
+  std::map<std::uint32_t, std::string> kit;  // the engine's functions, by id
+  std::uint32_t function = 0;
+  for (const Instruction& i : m.instructions) {
+    if (i.op == OpFunction) function = i.result;
+    if (i.op == OpFunctionEnd) function = 0;
+    if (function && i.file && i.line && given.is_engines(m.strings[i.file])) kit.try_emplace(function, m.names[function]);
+  }
+  const auto fades = [&](std::uint32_t id) {
+    const auto at = kit.find(id);
+    return at != kit.end() && (at->second.starts_with("noise") || at->second == "MaterialPoint.noise" || at->second == "MaterialPoint.uneven");
+  };
+  std::vector<bool> place(m.where.size(), false);
+  static const std::set<std::uint32_t> leaps = {GLSLstd450Round, GLSLstd450RoundEven, GLSLstd450Trunc, GLSLstd450FSign, GLSLstd450Floor, GLSLstd450Ceil, GLSLstd450Fract, GLSLstd450Step};
+  const std::size_t first = std::size_t(std::ranges::find(m.instructions, std::uint16_t(OpFunction), &Instruction::op) - m.instructions.begin());
+  for (bool more = true; std::exchange(more, false);)
+    for (const Instruction& i : std::span(m.instructions).subspan(first)) {
+      const auto o = m.operands(i);
+      const auto mark = [&](std::uint32_t id) { if (!place[id]) place[id] = more = true; };
+      const auto from = [&](std::size_t k) { return std::any_of(o.begin() + std::ptrdiff_t(std::min(k, o.size())), o.end(), [&](std::uint32_t id) { return id < place.size() && place[id]; }); };
+      switch (i.op) {
+        case OpAccessChain: case OpInBoundsAccessChain:
+          if (o.size() > 1 && !m.constants[o[1]].empty() && authors(i) && of_place(m.type_of[o[0]], m.constants[o[1]][0])) mark(i.result);
+          else if (place[o[0]]) mark(i.result);
+          break;
+        case OpCompositeExtract:
+          if ((authors(i) && of_place(m.type_of[o[0]], o[1])) || place[o[0]]) mark(i.result);
+          break;
+        case OpLoad: case OpCopyObject: case OpFNegate:
+          if (place[o[0]]) mark(i.result);
+          break;
+        case OpStore:
+          if (place[o[1]]) mark(o[0]);
+          break;
+        case OpVectorShuffle:
+          if (place[o[0]] || place[o[1]]) mark(i.result);
+          break;
+        case OpPhi: case OpDot: case OpSelect: case OpFAdd: case OpFSub: case OpFMul: case OpFDiv: case OpVectorTimesScalar: case OpMatrixTimesVector: case OpVectorTimesMatrix: case OpCompositeConstruct:
+          if (from(0)) mark(i.result);
+          break;
+        case OpFunctionCall:
+          if (from(1) && !fades(o[0])) return true;
+          break;
+        case OpImageSampleExplicitLod:
+          if (from(1) && !(o.size() > 2 && (o[2] & ImageOperandsGradMask))) return true;
+          break;
+        case OpExtInst:
+          if (!from(2)) break;
+          if (o[0] != m.standard || leaps.count(o[1])) return true;
+          mark(i.result);
+          break;
+        case OpBranch: case OpLoopMerge: case OpSelectionMerge: break;
+        default:
+          if (from(0)) return true;
+      }
+    }
+  return false;
+}
+
 std::vector<std::uint32_t> shipped(const Module& m, bool differ) {
   using namespace spv;
   static const std::set<std::uint32_t> talk = {OpLine, OpNoLine, OpString, OpSource, OpSourceContinued, OpSourceExtension, OpName, OpMemberName, OpModuleProcessed};

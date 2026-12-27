@@ -37,6 +37,22 @@ public typealias Sampler = DescriptorHandle<SamplerState>;
 // 1 where a pattern that repeats every `period` can be drawn by pixels `step` apart, 0 where it is as fine as they are.
 public float resolved(float period, float step) { return saturate(0.5 * period / max(step, 1e-30) - 1.0); }
 
+// Steps and what repeats, as a pixel sees them that covers `width` of `x`: the exact mean over it, so that an edge is a pixel wide, and what is
+// finer than pixels its mean. By x = length(at.place.xy) / year, a log's rings, `width` is at.width / year.
+//   past(edge, x, width): how much of it lies past the edge, step(edge, x).
+//   striped(x, share, width): the first `share` of each unit, frac(x) < share: stripes, contour lines, joints between tiles.
+//   rising(x, width): frac(x), which rises through each unit and falls back at once: what a ring's or a wave's own shape is made of,
+//       as smoothstep(0.3, 1.0, rising(x, width)).
+public float past(float edge, float x, float width) { return width > 0.0 ? saturate((x - edge) / width + 0.5) : step(edge, x); }
+public float striped(float x, float share, float width) {
+    const float from = x - 0.5 * width, a = from - floor(from), wide = max(width, 1e-5), b = a + wide, held = saturate(share);
+    return saturate((floor(b) * held + min(b - floor(b), held) - min(a, held)) / wide);
+}
+public float rising(float x, float width) {
+    const float from = x - 0.5 * width, a = from - floor(from), wide = max(width, 1e-5), b = a + wide, n = floor(b), left = b - n;
+    return n == 0.0 ? a + 0.5 * wide : saturate(0.5 * (n + left * left - a * a) / wide);
+}
+
 // A random number in [0, 1) for each cell of a grid, the same bits on every machine. `number` tells apart what draws from
 // one seed: let it be a value of Params, or two shapes with one paint have the same grain. A grain that looks alike at
 // every size has cells of the frame's units: int3(int2(floor(at.position / size)), 0).

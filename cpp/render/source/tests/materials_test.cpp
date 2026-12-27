@@ -429,6 +429,7 @@ struct Ask {
   bool two_views = false;  // a frame of several steps is blurred from two views of it
   bool rays = true;        // where the device has them
   std::shared_ptr<const shapes::testing::Blobs> blobs = nullptr;  // of the points that are data over time
+  materials::Often often = materials::Often::Every;
 };
 
 /// `corners`: with a colour and a value of each of its vertices, by which an engine's own surface is coloured too.
@@ -546,7 +547,7 @@ class Materials : public ::testing::Test {
   static void draw(const std::shared_ptr<const scene::OpenedScene>& scene, const Ask& ask, Pictures& out, std::string* refused = nullptr) {
     ASSERT_TRUE(scene);
     draw_frames(*device, scene, {.width = kWide, .height = kHigh, .steps = ask.steps, .frames = ask.frames, .dispatch_ns = ask.dispatch_ns,
-                                 .rays = ask.rays, .two_views = ask.two_views, .blobs = ask.blobs}, out, refused);
+                                 .rays = ask.rays, .two_views = ask.two_views, .blobs = ask.blobs, .often = ask.often}, out, refused);
   }
 
   static inline gpu::Device* device = nullptr;
@@ -725,6 +726,11 @@ TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {
     ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Board", values, +none)}, drawn));
     ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("BoardExactly", values, +none)}, exact));
     EXPECT_LE(apart(name, drawn, exact), rms) << name;
+    // A film asks for less: the edges between two areas stay as they are, and a thin line may have a gap here and there. A quick one more.
+    for (const auto& [often, more] : {std::pair{materials::Often::Film, 0.5}, {materials::Often::Quick, 6.5}}) {
+      ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Board", values, +none), .often = often}, drawn));
+      EXPECT_LE(apart(name + std::string(often == materials::Often::Film ? ", in a film" : ", quick"), drawn, exact), rms + more) << name;
+    }
     ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("ShinesBoard", values, +none)}, drawn));
     ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("ShinesBoardExactly", values, +none)}, exact));
     EXPECT_LE(apart(std::string(name) + ", lit", drawn, exact), rms) << name;

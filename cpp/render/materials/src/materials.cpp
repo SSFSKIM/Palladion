@@ -169,7 +169,7 @@ constexpr Bytes places_bytes(Bytes places) { return sizeof(shadows::LightPlacesH
 // bends.slang's.
 struct BendPush {
   Bytes shaded, points, view, looks, rest, others, asked, twice, slabs, runs;
-  U origin[2], looks, unused = 0;
+  U origin[2], asking, unused = 0;
   Bytes k, s, more;
 };
 static_assert(sizeof(BendPush) == view3d::shaders::push::bends::g::size && sizeof(BendPush) <= gpu::kPushBytes);
@@ -177,12 +177,12 @@ constexpr U kAgainPlaces = 16, kAgainWords = 3, kAgainRun = 16, kLooksTwice = 1,
 // cpp/shaderc/src/wrapper.cpp's, for painted_kernel() and surface_kernel().
 struct ShadePush {
   Bytes points, runs, looks, view, rest, slab, asked = 0;
-  U size = 0, looks = 0;
+  U size = 0, asking = 0;
   Bytes first = 0;
 };
 struct FoundPush {
   Bytes points, runs, looks, view, rest, slab, shaded, draws, surfaces, moved, asked = 0;
-  U size = 0, looks = 0;
+  U size = 0, asking = 0;
   Bytes k, s, more, first;
 };
 static_assert(sizeof(FoundPush) <= gpu::kPushBytes);
@@ -1001,8 +1001,11 @@ struct Impl {
   std::vector<std::int64_t> place;     // likewise of the kernel that states where its light is asked, or -1
   U rays = 0;                          // the first of shadows/placed.h's
   gpu::DeviceClass cls;
+  U asking = 0;  // Often's, as kLooksTwice and the rest say
 };
-U looks_of(const Impl&) { return (edge_mode(16) ? 0 : kLooksTwice) | (edge_mode(32) ? kLooksAll : 0) | (edge_mode(64) ? kFewPlaces : 0); }
+U asking_of(const Impl& im) { static const bool trial = std::getenv("PLD_EDGES"); if (!trial) return im.asking; return (edge_mode(16) ? 0 : kLooksTwice) | (edge_mode(32) ? kLooksAll : 0) | (edge_mode(64) ? kFewPlaces : 0); }
+// Of one shader, of whose `told` that is: one look is enough for what draws no line of its own.
+U asking_of(const Impl& im, U told) { return asking_of(im) & (told & eval::kDrawsByPlace ? ~0u : ~(kLooksTwice | kLooksAll)); }
 // The words of where the view's hits were moved to (moved_place.slang), or 0: what is seen through keeps its triangles' places, and
 // a view that moved none has a word alone.
 Bytes moved_of(gpu::PassEncoder& e, const RecordContext& c) {
@@ -1049,7 +1052,7 @@ void record(RecordContext& c, const Impl& im) {
   }
   if (at == ClearAsked) {
     const Bytes all = c.sizes.slots[Asked], kept = std::min(asked_cleared(c.width, c.height), all - sizeof(U));
-    c.list.fill(c.pass, 0, all - kept, kept);
+    c.list.fill(c.pass, kept, all - kept, 0);
     return;
   }
 
@@ -1240,7 +1243,7 @@ void record(RecordContext& c, const Impl& im) {
     const auto of_slot = [&](const SlotRef& slot) { return c.uses[std::size_t(std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot) - c.tmpl.uses.begin())][0]; };
     const auto seen = [&](U component) { return of_slot(SlotRef::input(Seen, 0, component)); };
     const BendPush push{e->address(of_slot(SlotRef::own(Addresses))) + (lit(node) ? lit_step::head_words(node) * sizeof(Bytes) : 0), work + l.points, reported() + l.view, work + l.looks, e->address(seen(view3d::SurfacesRest)),
-                        e->address(c.uses[2][view3d::MaterialsRest]), e->address(of_slot(SlotRef::own(Asked))), work + l.twice_at, e->address(c.uses[1][0]), work + l.again_runs, {c.width << 16, U(c.chunk.begin) | c.height << 16}, looks_of(im), U(edge_mode(128)),
+                        e->address(c.uses[2][view3d::MaterialsRest]), e->address(of_slot(SlotRef::own(Asked))), work + l.twice_at, e->address(c.uses[1][0]), work + l.again_runs, {c.width << 16, U(c.chunk.begin) | c.height << 16}, asking_of(im), U(edge_mode(128)),
                         e->handle(seen(view3d::SurfacesK)), e->handle(seen(view3d::SurfacesS)), e->handle(seen(view3d::SurfacesMore))};
     e->dispatch(c.pipelines[CsBends], &push, sizeof push, (c.width + 7) / 8, U(c.chunk.end - c.chunk.begin + 7) / 8);
   } else {
@@ -1271,10 +1274,10 @@ void record(RecordContext& c, const Impl& im) {
       const Bytes asked = repeats || l.twice.empty() || !l.twice[code].count ? 0 : address_of(SlotRef::own(Asked));
       gpu::Pipeline* const pipeline = c.pipelines[std::size_t(im.pipeline[std::size_t(place)])];
       if (of.reads & kPainted) {
-        const ShadePush push{work + l.points, runs, work + l.looks, reported() + l.view, target, slabs + record, asked, c.width | c.height << 16, looks_of(im), first};
+        const ShadePush push{work + l.points, runs, work + l.looks, reported() + l.view, target, slabs + record, asked, c.width | c.height << 16, asking_of(im, of.reads), first};
         e->dispatchIndirect(pipeline, &push, sizeof push, c.uses[2][0], record);
       } else {
-        found.runs = runs, found.slab = slabs + record, found.asked = asked, found.size = c.width | c.height << 16, found.looks = looks_of(im);
+        found.runs = runs, found.slab = slabs + record, found.asked = asked, found.size = c.width | c.height << 16, found.asking = asking_of(im, of.reads);
         e->dispatchIndirect(pipeline, &found, sizeof found, c.uses[2][0], record);
       }
     }
@@ -1309,6 +1312,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   if (last[FurtherRoom]) judged(last[PlacesRoom] ? 5 : 4, last[FurtherNeeded] > last[FurtherRoom], last[FurtherNeeded]);
   if (last[AgainRoom]) {
     const U again = *std::max_element(lists + codes, told.end());
+    if (std::getenv("PLD_AGAIN")) std::fprintf(stderr, "[again] %u of %u\n", again, last[AgainRoom]);  // TRIAL
     judged(4 + (last[PlacesRoom] != 0) + (last[FurtherRoom] != 0), again > last[AgainRoom], again);
   }
   if (last[RestNeeded]) j.overflowed(2, last[RestNeeded]);  // what it did need where it had the room, nobody counts
@@ -1408,6 +1412,9 @@ void register_tiles(Registry& r) {
   require(r.add_kind(std::move(k), &error));
 }
 
+std::string group_of(Often a) { return a == Often::Film ? "materials.points" : a == Often::Quick ? "materials.points.quick" : "materials.points.every"; }
+bool asks(std::string_view kind) { return kind == view3d::kMaterials || kind == view3d::kWideMaterials || kind == view3d::kLitMaterials || kind == view3d::kWideLitMaterials; }
+
 void add_materials(Registry& r, std::shared_ptr<const package::Package> package) {
   const auto wears = [](const package::Shader& s) { return eval::on_surface(s.point); };
   if (!package || !r.kind(view3d::kMaterials) || std::ranges::none_of(package->shaders(), wears)) return;
@@ -1421,7 +1428,6 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
     Impl im{package, std::vector<std::int64_t>(package->shaders().size(), -1), std::vector<std::int64_t>(package->shaders().size(), -1), 0, cls};
     Implementation i;
     i.kind = kind;
-    i.id = "materials.points";
     i.classes = {cls};
     std::vector<std::string> texels;
     for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
@@ -1478,10 +1484,16 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
     x.sizes = [](const SizeContext& c) { return sizes(c, cls); };
     x.fits = [](const FitContext& c) { return fits(c, cls); };
     x.cpu = [](const CpuContext& c) { cpu(c, cls); };
-    x.record = [shared = std::make_shared<const Impl>(std::move(im))](RecordContext& c) { record(c, *shared); };
     x.judge = judge;
     std::string error;
-    if (!r.add_implementation(std::move(i), &error) || !r.prefer(kind, cls, {"materials.points"}, &error)) throw std::logic_error("add_materials: " + error);
+    for (const Often often : {Often::Film, Often::Quick, Often::Every}) {
+      if (often != Often::Film && !asks(kind)) continue;
+      im.asking = often == Often::Every ? kLooksTwice | kLooksAll : often == Often::Quick ? kFewPlaces : kLooksTwice;
+      i.id = group_of(often);
+      x.record = [shared = std::make_shared<const Impl>(im)](RecordContext& c) { record(c, *shared); };
+      if (!r.add_implementation(i, &error)) throw std::logic_error("add_materials: " + error);
+    }
+    if (!r.prefer(kind, cls, {group_of(Often::Film)}, &error)) throw std::logic_error("add_materials: " + error);
   }
   view3d::register_material_lit(r);
 }

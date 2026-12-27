@@ -83,7 +83,7 @@ enum PaintWord : std::uint32_t { kPaintSeed = 12, kPaintAsks = 13, kPaintWords =
 /// doesn't say it, its way, its light and its colour; and one word that is always 1, which only code that can say a way looks at.
 enum InsideWord : std::uint32_t { kInPlace = 0, kInWidth = 3, kInSeconds, kInDepth, kInWay, kInLight = 9, kInColor = 12, kInOne = 15, kInsideWords };
 /// Of `reads` in what is baked (palladion/eval/shaders.h): it looks at the depth, it can say a way, and it can leave its colour unsaid.
-constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
+constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;
 /// What of it the kernels that are shipped are given with the values of Params, as fields after them, each only where the type looks at it.
 /// No field of Params has a dot. The colour comes with the look of the surface that asks.
 constexpr struct {

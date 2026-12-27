@@ -27,7 +27,7 @@ struct Bends {
     Slab* slabs;            // of what is asked again
     MaterialRun* runs;
     uint2 origin;           // px: a multiple of eight in x, y; from bit 16 on the picture's size
-    uint looks;             // kLooksTwice and the rest, of all of the frame's shaders
+    uint asking;            // kLooksTwice and the rest, of all of the frame's shaders
     uint unused;
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
@@ -168,7 +168,7 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
     const bool is = within(p);
     const uint count = is ? surfaceCount(surfaces, p) : 0u;
     if (count > 1u || (is && askedAt(p) != 0u)) gAny.or(1u);
-    if ((g.looks & kLooksTwice) != 0u)
+    if ((g.asking & kLooksTwice) != 0u)
         for (uint n = i; n < kAbout * kAbout; n += 64u) {
             const uint2 at = uint2(n % kAbout, n / kAbout);
             const int2 q = corner - int(kAlong) + int2(at);

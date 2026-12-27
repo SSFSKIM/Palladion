@@ -1536,7 +1536,7 @@ struct Rings : IMatter {
     struct Params { [Color] float3 early, late; [Range(0.001, 1)] float year; };
     static Matter at(Params p, InsidePoint at, uint seed) {
         const float far = length(at.place.xy) / p.year + noise(seed, 3.0 * at.place, 3.0 * at.width, 3);
-        return Matter(lerp(p.early, p.late, smoothstep(0.55, 0.95, frac(far))));
+        return Matter(lerp(p.early, p.late, smoothstep(0.3, 1.0, rising(far, at.width / p.year))));
     }
 };
 ```
@@ -1546,7 +1546,9 @@ wood = P.ShaderMatter("wood.slang", "Rings", early="#d9b27c", late="#9a6a3c", ye
 scene.play(wood.animate.set(year=.1))
 ```
 
-- **`at.place`** is the place in the body at rest, in metres from its middle, so what it is made of goes along as the body moves, turns and bends. `at.width` is how wide what is asked for is there: a pattern finer than that should fade, as `noise(seed, k * at.place, k * at.width, 5)` does by itself. `at.depth` is how deep it lies below the skin, for rust from the rim inwards: worked out only for a type that reads it, and 0 on the skin itself. `at.seconds` is the time, for what runs through a body.
+- **`at.place`** is the place in the body at rest, in metres from its middle, so what it is made of goes along as the body moves, turns and bends. `at.width` is how wide what is asked for is there: a pattern finer than that should fade, as `noise(seed, k * at.place, k * at.width, 5)` does by itself.
+- **Rings, layers, tiles, stripes and lines** are drawn by three words that know how wide a pixel is there, `width` in the units of `x`: `rising(x, width)` is `frac(x)`, `striped(x, share, width)` is `frac(x) < share`, and `past(edge, x, width)` is `x > edge`, each as its exact mean over the pixel. A bare `frac`, `step` or `if` leaves a staircase at every edge, and shimmers from afar.
+- **`at.depth`** is how deep it lies below the skin, for rust from the rim inwards: worked out only for a type that reads it, and 0 on the skin itself. `at.seconds` is the time, for what runs through a body.
 - **Return `Matter(colour)`** for what is opaque. `Matter m; m.color = ...; m.light = ...;` says light of its own too, 0 or more. What a type leaves unsaid is as the body states it.
 - It is for the inside of a body. As a surface's `material=` it is refused by name (`NOT_DRAWN_YET`): what a surface wears on its outside is a `P.ShaderMaterial`. So is `m.way`, how far light goes in it, which is for what is seen into.
 
