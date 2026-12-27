@@ -500,6 +500,9 @@ TEST(ExactScene, TheFillBesideAWall) {
   const auto off = [](const Vec& l) { return l.x > 0 ? 0.5 / l.x : 1e300; };
   const Vec sky = p.under(v, [&](const Vec& l) { return off(l) < 1e299 ? Vec{} : Vec{0.1, 0.2, 0.3}; });
   expect_everywhere(w, sky + of_fill(p, v, w.fill.radiance, [&](const Vec& l) { return off(l) < 1.2 ? off(l) / 2.4 : 1; }), "beside a wall", 0.05);
+  // And without a step at the reach: from .7 of it on evenly up to all, 1.23 of it away.
+  w.fill.rule = Fill::Rule::Third;
+  expect_everywhere(w, sky + of_fill(p, v, w.fill.radiance, [&](const Vec& l) { return std::clamp(0.35 + 0.65 * (off(l) / 1.2 - 0.7) / 0.5307688, std::min(off(l) / 2.4, 0.35), 1.0); }), "beside a wall, evenly", 0.05);
 }
 
 TEST(ExactScene, ALitSphere) {
@@ -574,6 +577,13 @@ Body pane(double z, const Vec& emission, double opacity) {
   return b;
 }
 
+/// One paint on each side of x = 0.
+struct Halves : Sheet {
+  Paint left, right;
+  Halves(Paint l, Paint r) : left(l), right(r) {}
+  Paint at(double x, double) const override { return x < 0 ? left : right; }
+};
+
 TEST(ExactScene, AStackOfGlass) {
   // Lit by nothing but themselves, given in no order: S and W by hand, tone-mapped once, over a display-referred ground.
   World w;
@@ -615,6 +625,14 @@ TEST(ExactScene, AStackOfGlass) {
     expect_code(one_code(w), part < 1 ? over : under, "at a slant, " + std::to_string(part) + " of the bound");
   }
   w.camera = looking({0, 0, 1}, 1e-6);
+  // A card lies before the solid that it touches, whichever came first; and behind it where they are further apart.
+  for (const std::uint32_t card : {0u, 2u})
+    for (const double deeper : {1.4e-7, 1.65e-7}) {
+      w.bodies = {pane(0.01, under, 1)}, w.bodies[0].node = 1;
+      w.cards = {{.name = "card", .node = card, .sheet = std::make_shared<Halves>(Paint{over, 1}, Paint{over, 1}), .box = {-9, -9, 9, 9}, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0.01 - deeper}}, .display_referred = true}};
+      expect_code(one_code(w), deeper < 1.5e-7 ? decode(over) : under, "a card a hair deeper, " + std::to_string(card));
+    }
+  w.cards.clear();
   // One-sided, seen from behind: not there.
   w.bodies = {pane(0.01, a, 1)};
   w.bodies[0].double_sided = false;
@@ -623,13 +641,6 @@ TEST(ExactScene, AStackOfGlass) {
   w.bodies[0].shape = turned;
   expect_code(one_code(w), w.background, "from behind");
 }
-
-/// One paint on each side of x = 0.
-struct Halves : Sheet {
-  Paint left, right;
-  Halves(Paint l, Paint r) : left(l), right(r) {}
-  Paint at(double x, double) const override { return x < 0 ? left : right; }
-};
 
 TEST(ExactScene, TheGlowOfWhatALampStandsIn) {
   // A square that glows about a ball in it: by eye it is as bright as it is, a matte floor has nothing of it, and a surface

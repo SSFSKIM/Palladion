@@ -203,6 +203,7 @@ void coverageBudget(WorldConfig& w) {
       {"edit-reserve/standing/2", {0, 1'000}},
       {"empty-after-refusal", {0, 1'000}},
       {"first-maker/two-jobs", {0, 1'000}},
+      {"growth-beside-kept-placement", {0, 1'000}},
       {"hosting/too-large", {0, 1'000}},
       {"joint/hold-ends/displaced", {0, 1'000}},
       {"joint/three-jobs", {0, 1'000}},
@@ -210,6 +211,7 @@ void coverageBudget(WorldConfig& w) {
       {"lead/edit-in-placement-turn", {0, 1'000}},
       {"lent-master-over-backlog", {200'000, 1'000}},
       {"non-winner-own-reclaim", {0, 1'000}},
+      {"one-chunk/lent", {300'000, 0}},
       {"pack-quarantine-retry", {400'000, 0}},
       {"parked-holder/pooled", {0, 1'000}},
       {"pool-lends-larger-chunk", {0, 1'000}},
@@ -416,6 +418,115 @@ TEST(Model, AStreamsFirstPositionStartsAlone) {
 TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone(false), Mutation::WindowOpensAtOnce, "window:"); }
 TEST(Mutant, WindowOpensAtSubmit) { expectRed(firstAlone(false), Mutation::WindowOpensAtSubmit, "window:"); }
 TEST(Mutant, WindowOpensAtRetry) { expectRed(firstAlone(false), Mutation::WindowOpensAtRetry, "window:"); }
+
+// enough (Event::enough): how many frames keep the GPU busy falls while more of them are under way, or rises again. A frame
+// begins only where fewer than that before it are unfinished; what is under way stays, and so does the winner's turn beside
+// an edit. A cut's frames are of another shape, which nothing has told of yet. The streams of a class share the count, of one job
+// (streams) or of two (jobs).
+WorldConfig enough(const std::string& what) {
+  const bool edit = what == "edit";
+  WorldConfig w = world("enough/" + what, edit ? 2 : 3);
+  w.core.firstAlone = !edit;  // the engine's: the first frame tells before others begin
+  w.core.untold = 1;
+  JobPlan j = job(1, edit ? 2 : 3, 1, 0, what == "falls" ? 2 : 3);
+  for (std::uint32_t p = 0; p < j.positions.size(); ++p) {
+    j.positions[p].enough = what == "cut" || edit || (p == 0) == (what == "falls") ? 3 : 1;
+    j.positions[p].shape = what == "cut" && p > 0;
+  }
+  if (what == "streams" || what == "jobs") {
+    j = job(1, 2, 1, 0, 2);
+    if (what == "streams") j.spec.streams.push_back(StreamSpec{1, 0});
+    else w.jobs.push_back(job(2, 1, 1, 0, 2));
+    w.core.untold = w.begunAtMost = 2;
+    w.core.firstAlone = false;
+  }
+  w.jobs.push_back(j);
+  if (edit) w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+TEST(Model, NoMoreFramesBeginThanKeepTheGpuBusy) {
+  for (const std::string what : {"falls", "rises", "cut", "edit", "streams", "jobs"}) {
+    SCOPED_TRACE(what);
+    const Result r = run(enough(what));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(r.witness.heldByEnough, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{what == "edit" || what == "jobs" ? "none;none;" : "none;"});
+  }
+}
+TEST(Mutant, EnoughForEachStream) { expectRed(enough("streams"), Mutation::EnoughForEachStream, "window:"); }
+TEST(Mutant, EnoughForEachJob) { expectRed(enough("jobs"), Mutation::EnoughForEachStream, "window:"); }
+TEST(Mutant, BeginsPastEnough) { expectRed(enough("rises"), Mutation::BeginsPastEnough, "window:"); }
+
+// one-chunk: the frames of a queue use one chunk in turn (gpu.h, "The queue's memory"), which a budget is charged once.
+//  - joined: three fit beside each other where each would have to go alone if it were charged for each.
+//  - larger, and on the masters' own budget beside an edit, edit: the first frame needs a larger one than those behind it hold.
+//    What they keep of the old goes only with the last of them.
+//  - product: a frame's product has a unit and a share of its own. tight, and on the masters' own budget child: these fit only
+//    since they use one chunk.
+//  - older: an edit's second frame needs the room of a master that its gate holds. The master's chunk is an old one, which the
+//    edit's first frame had replaced: nothing joins it, though it is as large as what the second asks for.
+//  - lent: a frame's product joins the larger chunk of a frame behind it and is left alone there. What the chunk is beyond its
+//    share keeps the frame's own unit out, so it begins again without loans.
+WorldConfig oneChunk(const std::string& what) {
+  const auto unit = [](std::uint64_t own, std::uint64_t share) {
+    UnitPlan u;
+    u.bytes = own + share, u.share = share;
+    return u;
+  };
+  const std::map<std::string, std::uint64_t> limits = {{"joined", 6}, {"larger", 9}, {"product", 9}, {"edit", 12},
+                                                       {"tight", 6},  {"child", 10}, {"older", 12},  {"lent", 12}};
+  const auto alone = [&](std::uint64_t reserve) {
+    WorldConfig w = world("one-chunk/" + what, limits.at(what));
+    if (reserve) w.core.reserveForm = ReserveForm::Standing, w.core.reserveBytes = reserve;
+    return w;
+  };
+  const auto frames = [&](std::vector<UnitPlan> plans) {
+    JobPlan j = job(1, std::uint32_t(plans.size()), 1, 0, 3);
+    for (std::uint32_t p = 0; p < plans.size(); ++p) j.positions[p].frame = plans[p];
+    return j;
+  };
+  const auto edit = [&](std::vector<UnitPlan> plans) {
+    JobPlan e = editJob(2, std::uint32_t(plans.size()), 1, true);
+    for (std::uint32_t p = 0; p < plans.size(); ++p) e.positions[p].frame = plans[p];
+    return e;
+  };
+  WorldConfig w = alone(what == "edit" || what == "child" ? 4 : 0);
+  if (what == "joined") w.jobs = {frames({unit(1, 3), unit(1, 3), unit(1, 3)})};
+  if (what == "larger") w.jobs = {frames({unit(1, 6), unit(1, 2), unit(1, 2)})};
+  if (what == "edit") w.jobs = {frames({unit(1, 6), unit(1, 2)}), edit({unit(1, 3)})};
+  if (what == "older") w.jobs = {frames({unit(1, 4)}), edit({unit(1, 6), unit(4, 4)})};
+  const bool tight = what == "tight" || what == "child", lent = what == "lent";
+  if (what == "product" || tight || lent) {
+    w.jobs = {frames(lent ? std::vector{unit(7, 4), unit(1, 6)} : tight ? std::vector{unit(1, 4)} : std::vector{unit(1, 5), unit(1, 2)})};
+    w.jobs[0].positions[0].reads = {kK};
+    w.products[kK] = unit(1, what == "product" ? 5 : 4);
+    w.sharesLend = lent;
+  }
+  return w;
+}
+TEST(Model, FramesUseOneChunkInTurn) {
+  for (const std::string what : {"joined", "larger", "product", "edit", "tight", "child", "older", "lent"}) {
+    SCOPED_TRACE(what);
+    WorldConfig w = oneChunk(what);
+    const bool longOne = what == "larger" || what == "edit" || what == "older" || what == "lent";
+    const Result r = run(longOne ? longWorld(w) : w);
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, longOne);
+    if (what != "older") EXPECT_GE(r.witness.sharesTogether, what == "joined" ? 3u : 2u);
+    if (what == "larger" || what == "older") EXPECT_GT(r.witness.revocations, 0u);
+    if (what == "lent") {
+      EXPECT_GT(r.witness.sharesLent, 0u);
+      EXPECT_GT(r.witness.noLoanAdmits, 0u);
+      EXPECT_GT(r.witness.sharesApart, 0u);
+      EXPECT_GT(r.witness.sharesOwn, 0u);
+    }
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{what == "edit" || what == "older" ? "none;none;" : "none;"});
+  }
+}
+TEST(Mutant, SharesCountedEach) { expectRed(oneChunk("joined"), Mutation::SharesCountedEach, "charge:"); }
+TEST(Mutant, SharesUncounted) { expectRed(oneChunk("larger"), Mutation::SharesUncounted, "cover"); }
+TEST(Mutant, OldChunksStand) { expectRed(oneChunk("older"), Mutation::OldChunksStand, "cover:"); }
 
 // frame-waits (Config::mastersAhead, the engine's setting): frames of 3 against a T_q of 4, so that T_q alone sends one
 // at a time. One waits behind the one that runs, and never two (three); a copy goes ahead likewise, one of 5 alone (copy);
@@ -2074,6 +2185,28 @@ TEST(NamedCase, PoolWaitIdleOtherSize) {
     if (thread) EXPECT_EQ(r.witness.poolFallbacks, 0u);
   }
 }
+// pool-room-said-late: the winner holds its product's frame and waits for its own, whose room an idle chunk of another size
+// takes. The layer's own thread frees that chunk and is slow to call. A reclaim of the core's in between frees nothing, and is
+// no proof that nothing comes: the ticket is registered again before its answer.
+WorldConfig roomSaidLate() {
+  WorldConfig w = world("pool-room-said-late", 5);
+  w.pooled = true;
+  w.core.reclaimThread = true;
+  w.initialIdle = {{0, 2}};
+  JobPlan j = job(1, 1, 3);
+  j.positions[0].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(NamedCase, PoolRoomSaidLate) {
+  const Result r = run(roomSaidLate());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.lateRooms, 0u);
+}
+TEST(Mutant, SkipRoomRecheck) { expectRed(roomSaidLate(), Mutation::SkipTicketRecheck, "room:"); }
 TEST(Mutant, NoReclaim) { expectRed(poolWaitIdleOtherSize(false), Mutation::NoReclaim, "return: stranded frame ticket"); }
 
 // ---- M2: what the edit gate holds (the first stopping point's review) ---------------------------------------------

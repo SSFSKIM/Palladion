@@ -208,28 +208,76 @@ Rgba by_rule(const Trapezoid& t, const Rule& q, F&& f) {
   }
   return sum;
 }
+// The least and the most of what was met.
+struct Span {
+  std::array<double, 4> least{INFINITY, INFINITY, INFINITY, INFINITY}, most{-INFINITY, -INFINITY, -INFINITY, -INFINITY};
+  void take(const Rgba& c) {
+    const std::array<double, 4> v{c.r, c.g, c.b, c.a};
+    for (std::size_t q = 0; q < 4; ++q) least[q] = std::min(least[q], v[q]), most[q] = std::max(most[q], v[q]);
+  }
+  double outside(const Rgba& c) const {
+    const std::array<double, 4> v{c.r, c.g, c.b, c.a};
+    double out = 0;
+    for (std::size_t q = 0; q < 4; ++q) out = std::max({out, least[q] - v[q], v[q] - most[q]});
+    return out;
+  }
+};
+// Boole's rule and Simpson's on the same 5 by 5 places, which reach the sides: a jump that runs along beside one, inside or
+// just past it, parts the two, where points inside alone would all lie on one side of it.
+template <class F>
+std::pair<Rgba, Rgba> closed_rules(const Trapezoid& t, F&& f, Span& met) {
+  constexpr std::array<double, 5> boole{7 / 90.0, 32 / 90.0, 12 / 90.0, 32 / 90.0, 7 / 90.0}, simpson{1 / 6.0, 0, 4 / 6.0, 0, 1 / 6.0};
+  Rgba fine, less;
+  const double h = t.y1 - t.y0;
+  for (std::size_t i = 0; i < 5; ++i) {
+    const double v = double(i) / 4, l = t.l0 + v * (t.l1 - t.l0), w = t.r0 + v * (t.r1 - t.r0) - l;
+    for (std::size_t k = 0; k < 5; ++k) {
+      const Rgba c = f(l + double(k) / 4 * w, t.y0 + v * h);
+      met.take(c);
+      fine = fine + (h * w * boole[i] * boole[k]) * c;
+      if (i % 2 == 0 && k % 2 == 0) less = less + (h * w * simpson[i] * simpson[k]) * c;
+    }
+  }
+  return {fine, less};
+}
 inline constexpr double kMostPeriods = 12;  // of stripes in a pixel; with more its error is not known
 
 // The trapezoid is cut where the two rules differ most, until what they differ by adds up to the
 // level's tolerance. Where no cutting resolves a paint (stripes without end about a radial gradient's
 // focus) the count of parts ends it, and the difference between levels says what is left.
 // `periods`: of the finest detail to the pixel's side; `points`: the fewer of the first two rules' along a side; `least`: in
-// how many parts each side is looked at whatever its length; `more`: how many it may be cut into, at level 0.
+// how many parts each side is looked at whatever its length; `more`: how many it may be cut into, at level 0; `closed`: by the
+// closed rules.
 template <class F>
-Rgba integral(const Trapezoid& whole, int level, F&& f, double periods, int points, double part_of, int least = 1, std::size_t more = 250) {
+Rgba integral(const Trapezoid& whole, int level, F&& f, double periods, int points, double part_of, int least = 1, std::size_t more = 250, bool closed = false) {
   struct Part {
     double off;
     Trapezoid t;
     Rgba value;
     bool operator<(const Part& o) const { return off < o.off; }
   };
+  std::vector<Part> parts;
+  bool cutting = false;
+  std::uint64_t probed = std::uint64_t(level) * 1009;
   // Once the whole has been cut there is a jump or a bend in it, for which few points do as well as many.
   const auto part = [&](const Trapezoid& t, int n) {
+    if (closed) {
+      Span met;
+      const auto [fine, less] = closed_rules(t, f, met);
+      double off = apart(fine, less);
+      // Code may have a stripe that both rules miss: places off their grid (Roberts' sequence) that show what they didn't meet part it again.
+      const int probes = cutting ? 4 : 12;
+      for (int k = 0; k < probes; ++k) {
+        const double at = double(++probed), u = at * 0.7548776662466927 + 0.31, v = at * 0.5698402909980532 + 0.17, fu = u - std::floor(u), fv = v - std::floor(v);
+        const double l = t.l0 + fv * (t.l1 - t.l0), r = t.r0 + fv * (t.r1 - t.r0);
+        off = std::max(off, t.area() * met.outside(f(l + fu * (r - l), t.y0 + fv * (t.y1 - t.y0))));
+      }
+      return Part{off, t, fine};
+    }
     const Rgba fine = by_rule(t, rule(n + 1), f);
     return Part{apart(fine, by_rule(t, rule(n), f)), t, fine};
   };
   const double enough = part_of * integral_tolerance(level);
-  std::vector<Part> parts;
   double off = 0;
   // Few points can agree on a stripe that they all miss: parts of a fifth of a period, before anything is compared.
   const auto parts_of = [&](double length) { return std::max(least, int(std::ceil(5 * std::min(periods, kMostPeriods) * std::min(length, 1.0)))); };
@@ -255,6 +303,7 @@ Rgba integral(const Trapezoid& whole, int level, F&& f, double periods, int poin
     if (off <= enough) return parts.front().value;
   }
   const std::size_t most = parts.size() + (more << std::min(level, 5));
+  cutting = true;
   while (off > enough && parts.size() < most) {
     std::pop_heap(parts.begin(), parts.end());
     const Part p = parts.back();
@@ -982,9 +1031,10 @@ struct Window {
             double periods = 0;
             int least = 1;  // where many cells go to the pixel, in each of which a border of light may lie at the same place
             for (const auto& [d, n] : w.detail)
-              if (std::binary_search(w.covering.begin(), w.covering.end(), d)) periods = std::max(periods, n), least = std::max(least, !pixels || !shaders[d].torn() ? 1 : shaders[d].squares() ? 3 + 2 * level : 2 + level);
+              if (std::binary_search(w.covering.begin(), w.covering.end(), d)) periods = std::max(periods, n), least = std::max(least, shaders[d].code() ? 2 + level : !pixels || !shaders[d].torn() ? 1 : shaders[d].squares() ? 3 + 2 * level : 2 + level);
             const bool known = periods <= kMostPeriods;
             if (!known) w.unresolved = true, periods = 2;  // its value need not take long
+            const bool code = std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].code(); });
             const bool squares = known && std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].squares(); });
             const Rgba part = constant(w.covering) && !w.varies ? t.area() * mix(0.25 * (t.l0 + t.l1 + t.r0 + t.r1), 0.5 * (s0 + s1))
                          : squares            ? by_squares(w, t, level, mix, periods, least)
@@ -992,7 +1042,7 @@ struct Window {
                                                   // What changes is itself of small cells, which a rule that asked for more would only find: halving them tells what is left.
                                                   // Each level looks at other places, so that what one misses the next finds.
                                                   ? integral(t, level, mix, 0, 1, 10 * w.loose * enough, 1 + std::min(level, 3), 12)
-                                                  : integral(t, level, mix, periods, points(level), w.loose * (periods > 0 && among() ? 20 * enough : w.near ? 5 * enough : enough), least);
+                                                  : integral(t, level, mix, periods, points(level), w.loose * (code ? 10 * enough : periods > 0 && among() ? 20 * enough : w.near ? 5 * enough : enough), least, 250, code);
             sum = sum + part;
             if (w.cells > 1) {
               const auto of = [&](double at) { return std::size_t(std::clamp(int(at * w.cells), 0, w.cells - 1)); };

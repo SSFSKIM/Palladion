@@ -40,12 +40,14 @@ struct Shaders {
     std::map<ir::Hash, std::shared_ptr<const Numbers>> numbers;
   };
   const schema::ScenePackage& package;
-  const std::vector<eval::EvaluatedNode>& nodes;
+  const std::vector<eval::EvaluatedNode>& nodes;  // as they stand while the shutter is open: what textures and grids hold
+  const std::vector<eval::EvaluatedNode>& instant;  // and at the instant itself: the numbers of what light meets (follows)
   const ir::Container& container;
   Kept& kept;
   std::map<ir::Hash, std::shared_ptr<const Image>>& images;
   Reading::Shaders& told;
   int threads;
+  std::map<std::uint32_t, std::array<double, 4>> of_row = {};  // what a ShaderValue gives the copy that is asked about, by node, in place of the instant's
 
   const schema::Shader& shader(std::uint32_t node) const { return *package.composition()->nodes()->Get(node)->kind_as_Shader(); }
   auto held(const schema::ResourceRef& r) const { return container.resource(r.index()); }
@@ -57,28 +59,40 @@ struct Shaders {
     throw std::runtime_error(shader.type_name()->str() + ": a shader that was not built");
   }
 
+  /// Whether a shader's own numbers are those of the instant at which a point is shaded: a surface's or a volume's; a drawing's paint, a texture and
+  /// an effect keep the frame's.
+  static bool follows(schema::ShaderPoint p) {
+    return p == schema::ShaderPoint::SurfaceMaterial || p == schema::ShaderPoint::PaintedSurface || p == schema::ShaderPoint::Matter || p == schema::ShaderPoint::AlongRay;
+  }
+
+  /// What the ShaderValue `i` gives a shader of the kind `p` as it is asked about now.
+  const double* given(std::uint32_t i, schema::ShaderPoint p) const {
+    const auto own = of_row.find(i);
+    return own != of_row.end() ? own->second.data() : &(follows(p) ? instant : nodes)[i][PropertyId::ShaderElement][0];
+  }
+
   /// What `node` says of a surface.
-  std::shared_ptr<const Written> written(std::uint32_t node) {
+  std::shared_ptr<const Written> written(std::uint32_t node, const Code::Values* rest_of = nullptr) {
     const schema::ShaderPoint point = shader(node).point();
     if (point != schema::ShaderPoint::PaintedSurface && point != schema::ShaderPoint::SurfaceMaterial) throw Refused("a surface whose shader is no material");
-    return code(node).with(values(node));
+    return code(node).with(values(node, rest_of));
   }
   /// What `node`, a Matter, says a body is made of. `matter` lacks the time and the seed.
-  std::shared_ptr<const Written> made_of(std::uint32_t node, Matter matter) {
+  std::shared_ptr<const Written> made_of(std::uint32_t node, Matter matter, const Code::Values* rest_of = nullptr) {
     const schema::Shader& s = shader(node);
     if (s.point() != schema::ShaderPoint::Matter) throw Refused("a body whose inside is a shader of another kind");
     if (built(s).reads() & eval::kGivesWay) throw Refused("a body that is seen into, by a shader that says how far light goes in it");
     const auto& all = *package.composition()->nodes();
     for (std::uint32_t i = node + 1; i < all.size(); ++i)
-      if (const schema::ShaderValue* v = all.Get(i)->kind_as_ShaderValue(); v && all.Get(i)->parent() == std::int64_t(node) && v->field()->str() == "at.seconds") matter.seconds = nodes[i][PropertyId::ShaderElement][0];
+      if (const schema::ShaderValue* v = all.Get(i)->kind_as_ShaderValue(); v && all.Get(i)->parent() == std::int64_t(node) && v->field()->str() == "at.seconds") matter.seconds = given(i, s.point())[0];
     matter.seed = seed(s);
-    return code(node).with(values(node), matter);
+    return code(node).with(values(node, rest_of), matter);
   }
 
   bool gives_way(std::uint32_t node) { return built(shader(node)).reads() & eval::kGivesWay; }
   bool asks_depth(std::uint32_t node) { return built(shader(node)).reads() & eval::kReadsDepth; }
 
-  /// One number for a shader: by the page, of its source's hash and its type's name, each word's length before it.
+  /// One number for a shader: by the page, of its type's name, each word's length before it. For the 52nd's packages of its source's hash as well.
   std::uint32_t seed(const schema::Shader& s) const {
     std::vector<std::uint8_t> bytes;
     const auto put = [&](const auto& what) { bytes.insert(bytes.end(), what.begin(), what.end()); };
@@ -86,7 +100,9 @@ struct Shaders {
       for (std::size_t k = 0; k < 8; ++k) bytes.push_back(std::uint8_t(std::uint64_t(what.size()) >> 8 * k));
       put(what);
     };
-    word("palladion.scene.shader-seed.v1"), put(ir::blake3(held(*s.source())).bytes), word(s.type_name()->str());
+    if (package.schema_version() > 80) word("palladion.scene.shader-seed.v2");
+    else word("palladion.scene.shader-seed.v1"), put(ir::blake3(held(*s.source())).bytes);
+    word(s.type_name()->str());
     const ir::Hash hash = ir::blake3(bytes);
     std::uint32_t seed = 0;
     for (std::size_t k = 0; k < 4; ++k) seed |= std::uint32_t(hash.bytes[k]) << 8 * k;
@@ -229,18 +245,22 @@ struct Shaders {
     return out;
   }
 
-  Code::Values values(std::uint32_t node) {
+  /// With `rest_of`, values that this gave of `node` before, its numbers alone are read again.
+  Code::Values values(std::uint32_t node, const Code::Values* rest_of = nullptr) {
     const auto& all = *package.composition()->nodes();
     const schema::Shader& s = shader(node);
     const schema::BakedShader& b = built(s);
     const std::string type = s.type_name()->str();
     const bool encoded = s.point() == schema::ShaderPoint::Paint;  // its colours arrive as they are stated, and not as light
     Code::Values values;
+    if (rest_of) values = *rest_of, values.numbers.clear();
     if (!b.fields()) return values;
     for (const schema::ShaderField* f : *b.fields()) {
       const std::string name = f->name()->str();
       if (name.find('.') != std::string::npos) continue;
       const bool on_grid = f->type() == schema::ShaderFieldType::Field1 || f->type() == schema::ShaderFieldType::Field2 || f->type() == schema::ShaderFieldType::Field3;
+      const bool numbers = !(on_grid || f->type() == schema::ShaderFieldType::Texture || f->type() == schema::ShaderFieldType::TextureUint || f->type() == schema::ShaderFieldType::Sampler);
+      if (rest_of && !numbers) continue;
       if (on_grid || f->type() == schema::ShaderFieldType::Texture || f->type() == schema::ShaderFieldType::TextureUint) {
         const schema::ShaderTexture* texture = nullptr;
         if (s.textures())
@@ -270,7 +290,7 @@ struct Shaders {
           if ((v->size() != f->size() && !clear) || v->element() >= f->elements()) throw std::runtime_error(type + "." + name + ": a value of another size than its field");
           ++met;
           for (std::size_t k = 0; k < f->size(); ++k) {
-            double x = nodes[i][PropertyId::ShaderElement][k];
+            double x = given(i, s.point())[k];
             if (f->color() && !encoded && k < 3) x = decode(x);
             if (f->range()) x = std::clamp(x, f->range()->x(), f->range()->y());
             values.numbers[first + v->element() * f->size() + k] = x;
