@@ -1,4 +1,3 @@
-//! targets spirv
 // The second view of a blurred frame takes the first one's light (cpp/render/shadows): each surface goes to where it stood
 // in the first view and takes what arrives at the up to four pixels about it there that lie on its plane. One that finds
 // none is listed, and csOwn asks for it.
@@ -8,7 +7,7 @@ import palladion.gpu.push;
 #include "trace.slang"
 #include "arrives.slang"
 
-// After the frame's values; frame.h's.
+// After the frame's values, so many bytes from them as their first point's pad0 says; frame.h's.
 struct Was {
     float4 place[3];       // rows: from a point to its pixel and its depth in the first view, the pixel times the depth where
     SurfaceCamera camera;  // it is in perspective
@@ -17,6 +16,7 @@ struct Was {
     uint pad0, pad1;
     CopiedPlaces copies;   // `then`: the first view's
 };
+CopiedPlaces* placesOf(Was* w) { return (CopiedPlaces*)(uint64_t(w) + 128u); }  // Metal takes no field's address
 struct FromFirst {
     ShadowFrame* frame;
     uint* own;           // shared_rays.slang's
@@ -24,7 +24,9 @@ struct FromFirst {
     uint4* others;       // Surfaces::rest
     uint4* wasOthers;
     uint* wasRest;
-    uint after;          // bytes from `frame` to Was
+    uint* turn;          // kTileHead words: of shared_rays.slang's `tiles` what csOwn takes, kTurn
+    [MayBeNull] uint* copies;  // the product of engine.copies, where copies move
+    uint firstRow;       // of tiles, where the device draws the picture in parts (rays/parts.h)
     uint wasRoom;        // records of `wasRest`
     DescriptorHandle<RWTexture2D<uint>> light;
     DescriptorHandle<Texture2D<uint>> wasLight;
@@ -33,8 +35,6 @@ struct FromFirst {
     DescriptorHandle<Texture2D<uint>> more;
     DescriptorHandle<Texture2D<uint2>> wasK;
     DescriptorHandle<Texture2D<uint>> wasMore;
-    uint* turn;          // kTileHead words: of shared_rays.slang's `tiles` what csOwn takes, kTurn
-    [MayBeNull] uint* copies;  // the product of engine.copies, where copies move
 };
 [[vk::push_constant]] ConstantBuffer<FromFirst> gFrom;
 
@@ -48,9 +48,10 @@ float3 pointOf(SurfaceCamera c, float2 px, float depth) {
 [numthreads(8, 8, 1)]
 void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     ShadowFrame* f = gFrom.frame;
-    Was* was = (Was*)(uint64_t(f) + uint64_t(gFrom.after));
+    Was* was = (Was*)(uint64_t(f) + uint64_t(asuint(f->point[0][0].pad0)));
     float4* carry = (float4*)(was + 1);
     uint* chunks = (uint*)(carry + 3u * was->draws);
+    id.y += 8u * gFrom.firstRow;
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {
@@ -76,7 +77,8 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                     if (draw < was->draws) rows[0] = carry[3u * draw], rows[1] = carry[3u * draw + 1u], rows[2] = carry[3u * draw + 2u];
                     else if (gFrom.copies != nullptr) {
                         float4 back[3];
-                        if (copyCarried(gFrom.copies, &was->copies, copyOf(gFrom.copies, &was->copies, s.triangle), was->copies.then[0], back)) rows = back;
+                        CopiedPlaces* places = placesOf(was);
+                        if (copyCarried(gFrom.copies, places, copyOf(gFrom.copies, places, s.triangle), places->then[0], back)) rows = back;
                     }
                     spot.at = turned(rows, spot.at) + float3(rows[0].w, rows[1].w, rows[2].w);
                     // Its plane by two ways along it, which any matrix takes with it.
