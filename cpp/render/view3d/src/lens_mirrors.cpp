@@ -190,7 +190,8 @@ void register_lens_mirrors(Registry& r) {
   Implementation i;
   i.kind = i.id = i.group = kLensMirrors;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kLensMirrorsForm, "", {surface_forms(), {kSurfacesForm, kDrawnForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kShutterForm}, {kStoredView}}};
+  i.forms = {kLensMirrorsForm, "", {surface_forms(), {kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm},
+                                   {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kShutterForm}, {kStoredView}}};
   auto& x = i.exec;
   const auto module = shaders::lens_mirrors();
   x.modules = {shaders::addresses(), module};

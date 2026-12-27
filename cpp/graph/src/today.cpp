@@ -459,13 +459,13 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const bool clean = roots.edges && steps == 3 && registry.kind(light_kind + ".clean");
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
       auto [shares, around] = arriving(seen, step, true, taken);
-      if (roots.lens && !lit_first && polished(false)) mirrors[0] = {surfaces, {Input::of(seen)}, shares, around, {}, {}, {}};
-      const bool cleaned = clean && !lit_first;
-      lit_first = true;
       shaded = shaded || !shares.empty() || !around.empty();
       std::vector<Input> made;
       if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2, true);
       auto mirror = mirrored(seen, shares, around, made, step, steps / 2, false);
+      if (roots.lens && !lit_first && polished(false)) mirrors[0] = {surfaces, {Input::of(seen)}, shares, around, mirror, {}, {}, {}};
+      const bool cleaned = clean && !lit_first;
+      lit_first = true;
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror)};
       if (!worn.empty()) of.resize(8), of.push_back(std::move(made)), of.push_back({});
       Params by{Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)};
@@ -482,7 +482,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       // Of the last of them, which is glass where there is some.
       if (roots.lens && !front[0].empty() && polished(true)) {
         const auto last = [&](const std::vector<Input>& of) { return std::vector<Input>(of.end() - std::ptrdiff_t(of.size() / front[0].size()), of.end()); };
-        mirrors[1] = {surfaces, last(front[0]), last(front[1]), last(front[2]), {}, {}, {}};
+        mirrors[1] = {surfaces, last(front[0]), last(front[1]), last(front[2]), {}, {}, {}, {}};
       }
       std::vector<Input> worn_through = through(true, what(step), seen, front, steps / 2, true);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, {}, {}, {}, std::move(front[0]), std::move(front[1]), std::move(front[2]), {light}};
