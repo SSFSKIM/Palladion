@@ -405,7 +405,9 @@ TEST(RasterOutputsGpu, TheFacesTurnedAwayAreTheSameWhoeverLeavesThemOut) {
         Ask ask = c.ask;
         ask.fused = way == std::string("fused");
         if (clear) ask.view = lists + (tile ? ".tile" : ""), ask.pools = {{"nodes", 1 << 20}};
-        for (std::size_t known = ~std::size_t(0); known != ask.pools.size();) {
+        U attempts = 0;
+        for (std::size_t known = ~std::size_t(0); known != ask.pools.size(); ++attempts) {
+          ASSERT_LT(attempts, 8u) << ask.pools.back().first << " " << ask.pools.back().second;
           known = ask.pools.size();
           Frame f;
           ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, desc, meshes, store, ask, f));
