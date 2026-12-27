@@ -711,6 +711,11 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const auto back = inverse(m);
   if (!back) return nothing();
   if (!std::ranges::all_of(m, [](double v) { return std::isfinite(v); })) return nothing();
+  if (!net) {  // seen from its edge: a line that covers less of a pixel than a code shows
+    const Box all = widened(*box, soft.sigma[0] * ir::kSoftReach, soft.sigma[1] * ir::kSoftReach);
+    constexpr double kThin = 0x1p-8;
+    if (widths(m[0], m[1], m[2], m[3])[1] * std::hypot(all[2] - all[0], all[3] - all[1]) < kThin) return everywhere();
+  }
 
   PlacedPicture at;
   auto& w = at.place;
@@ -751,9 +756,6 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     const double W = cells[2] - cells[0], H = cells[3] - cells[1];
     if (W >= kEmptyAround && H >= kEmptyAround) {  // else all of it is empty, or not in the frame
       if (W * H > 0x1p26 || W > 65535 || H > 65535) throw std::invalid_argument("coverage2d: a blurred picture of more than 2^26 cells in view");
-      CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
-      w[PICTURE_SIZE] = job.width | job.height << 16;
-      at.kept = store.later(std::move(job), resources), p.what |= PICTURE_KEPT;
       const Affine2d& t = to_cells;
       const double A = t[0] * t[0] + t[2] * t[2], B = t[0] * t[1] + t[2] * t[3], C = t[1] * t[1] + t[3] * t[3];
       const double most = (A + C) / 2 + std::hypot((A - C) / 2, B), turn = .5 * std::atan2(2 * B, A - C);
@@ -771,16 +773,22 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
       const double less = reads == 1 ? 0 : square / sum / (2 * reads * reads);  // half of what the reads' places vary by, in lengths
       const auto put = [&](size_t to, double v) { w[to] = real(std::fabs(v) < 0x1p-60 ? 0 : v); };
       w[PICTURE_READS] = uint32_t(reads), w[PICTURE_PER] = real(1 / sum), w[PICTURE_HALF] = real(half), w[PICTURE_FLAT] = real(flat);
+      bool near = true;
       for (size_t k = 0; k < 2; ++k) {
         const double step = (k ? ly : lx) / reads, from = .5 * (t[k] + t[k + 2]) + t[k + 4] - cells[k] - .5 * (reads - 1) * step - 1;
-        if (!(std::fabs(from) < 0x1p29)) throw std::invalid_argument("coverage2d: a picture placed too far away");
+        near = near && std::fabs(from) < 0x1p29;
         put(PICTURE_TURN + k, t[k]), put(PICTURE_TURN + 2 + k, t[k + 2]), put(PICTURE_STEP + k, step);
         put(PICTURE_FROM + k, from);
       }
       const auto part = [&](size_t k, double v) { w[PICTURE_SPREAD + k] = real(std::fabs(v) < 1e-6 ? 0 : std::clamp(v, -.7, .7)); };
       part(0, A / 24 - less * lx * lx), part(1, C / 24 - less * ly * ly), part(2, B / 12 - 2 * less * lx * ly);
-      // A pixel's reads lie within its own extent.
-      shows(widened(mapped(after(m, *inverse(down)), widened(cells, 1.5 - kEmptyAround, 1.5 - kEmptyAround)), 1, 1));
+      if (near) {  // else it lies far outside, or is seen so nearly from its edge that nothing of it is left
+        CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
+        w[PICTURE_SIZE] = job.width | job.height << 16;
+        at.kept = store.later(std::move(job), resources), p.what |= PICTURE_KEPT;
+        // A pixel's reads lie within its own extent.
+        shows(widened(mapped(after(m, *inverse(down)), widened(cells, 1.5 - kEmptyAround, 1.5 - kEmptyAround)), 1, 1));
+      }
     }
   }
   if (share < 1) {
