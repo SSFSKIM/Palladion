@@ -207,7 +207,7 @@ def _lead(h, state=None) -> _Lead | None:
     if not parts:
         return None
     if state is not None:
-        whole = [m for m in parts if m is h or all(_moves(item, h) for item in state.turned.get(id(m), ()))]
+        whole = [m for m in parts if m is h or all(_moves(item, h, made=state.made_for) for item in state.turned.get(id(m), ()))]
         # What came later was not turned with the whole, and what has gone is not what turns.
         times, members = {id(m): sum(len(state.turned.get(id(x), ())) for x in _up(m)) for m in whole}, state.facts.members
         gone = [m for m in whole if m is not h and members.name(m, state.facts) is not m]
@@ -220,7 +220,19 @@ def _lead(h, state=None) -> _Lead | None:
                                       "whole is turned is not known then: turn it by an angle, `rotate(angle)`")
         parts = whole
     part = h if any(m is h for m in parts) else parts[0]
+    if part is h and _changed(h, state):  # a play moves each part of it: one that it was made with, and that nothing else has turned
+        its = state.facts.members.acts(h, state.facts)
+        part = next((m for m in its if owner_of(m) is h and all(
+            _moves(item, h, made=state.made_for) for item in state.turned.get(id(m), ()))), None)
+        if part is None:
+            raise NotImplementedError(f"turn_to(...) of {h!r}: each part it has now came into it later, or has been turned by itself, and how "
+                                      "far the whole is turned is not known by that: turn it by an angle, `rotate(angle)`")
     return _Lead(part, _between(so_far(h), _lies(part)))
+
+
+def _changed(h, state) -> bool:
+    """Whether `h`, drawn as one, has other parts at this line than it was made with."""
+    return state is not None and h._owns_members() and state.facts.members.touches(h)
 
 
 def _up(h) -> list:
@@ -232,11 +244,11 @@ def _up(h) -> list:
     return out
 
 
-def _moves(item, *wholes) -> bool:
+def _moves(item, *wholes, made=lambda x: x) -> bool:
     """Whether what `item` turns, it turns with all of a thing, which `wholes` are, or what stood for it before a line gave it other
-    members (`timeline.regroup`)."""
+    members (`timeline.regroup`). `made`: the author's object, of one that stands for it."""
     its = {id(x) for h in wholes for x in (h, *vars(h).get("_stood", ()))}
-    return any(any(id(m) in its for m in x.get_family()) for x in getattr(item, "mobjects", ()) or ())
+    return any(any(id(m) in its or id(made(m)) in its for m in x.get_family()) for x in getattr(item, "mobjects", ()) or ())
 
 
 def _mirrored(h):
@@ -297,7 +309,7 @@ def _middle(h, way, edge, state):
     if _live(way) or way.q is None and abs(math.remainder(way.angle, math.tau)) <= _TOL:
         return h.get_critical_point(edge)
     back = _matrix(_back(_whole(way)))
-    if state is not None and h._owns_members() and state.facts.members.touches(h):  # a layer that has other parts by now
+    if _changed(h, state):
         from .collection import VGroup
 
         x = VGroup(*(state.copy_for(m, "turn_to", placing=True) for m in state.facts.members.acts(h, state.facts)))
@@ -362,6 +374,12 @@ def _told(h, to, edge) -> _Told | None:
     drawn = [m for m in h._carriers() if m.node is not None]
     flat = to.q is None and way.q is None and lead.rest.q is None and not any(
         solid(m.node) or spin._deep(m) or spin.tilted(m.node) for m in drawn)
+    if edge is not None and _changed(h, state):
+        if (M := state.along.where(part)) is None:
+            raise NotImplementedError(f"turn_to(...) of {h!r}: where it stands is not known at this line: turn it by an angle, "
+                                      "`rotate(angle)`")
+        own = np.linalg.solve(M[:, :3], np.asarray(_middle(h, way, edge, state), float) - M[:, 3]).tolist()
+        return _Told((named, h), lead, flat, False, own)
     own = _in_part(stands.node, _middle(h, way, edge, state)) if edge is not None and owner_of(part) is None else None
     was = linear_of(part.node), part.node.base("translation")
     if not flat:
@@ -392,13 +410,16 @@ def record(view, to, about_point=None, about_edge=None) -> None:
     again, told = views.builder.__dict__.get("_turned_again", ()), None
     if len(again) > len(given):  # on what the film draws by then in the place of the author's objects
         told = again[len(given)]._replace(wholes=(*again[len(given)].wholes, h))
-        if not any(m is told.lead.part for m in h._carriers()):
+        if not any(m is told.lead.part for m in h.get_family()):
             told = None
     if told is None and (told := _told(h, to, edge)) is None:
         return
     given.append(told)
     part, rest = told.lead
     before = [op for v in views.views.values() if v._real is part for op in v._ops]
+    if owner_of(part) is not None and told.own is not None and any(v._ops for v in views.views.values()):
+        raise NotImplementedError(f"`.animate` moves {h!r} before `turn_to(...)` in one chain, and what is in it has changed since it was "
+                                  "made: play one after the other")
     if any(op[0] == "affine" and op[3] is not None for op in before):
         raise NotImplementedError(f"`.animate` turns {h!r} before `turn_to(...)` in one chain, which says how it is turned in the "
                                   "end: leave the other turn out, or write it as an animation of its own")

@@ -122,6 +122,25 @@ def test_a_layer_whose_parts_changed_turns_about_the_middle_a_group_does(change,
         np.testing.assert_allclose(group[k], layer[k], atol=2e-5, err_msg=k)
 
 
+@pytest.mark.parametrize("line", [False, True])
+@pytest.mark.parametrize("kind", [P.VGroup, P.Layer])
+@pytest.mark.parametrize("change", [replaced, joined, joined_first, left])
+def test_the_script_says_where_the_film_has_what_was_turned(change, kind, line, pld_ir, tmp_path) -> None:
+    s, a, b, c = P.Scene(fps=10), tri("a"), tri("b", 1, 1), tri("c", -1, .5)
+    g = kind(a, b)
+    s.add(g)
+    s.wait(.1)
+    play(s, g.animate.rotate(.5))
+    change(s, g, a, b, c)
+    turn(s, g, 1.3, .5, ("turn_to", line))
+    turn(s, g, -.4, 1.3, ("turn_to", line))
+    its = {"b": b} if change is left else {"b": b, "c": c}
+    said = {k: np.asarray(x.get_center(), float)[:2] for k, x in its.items()}
+    s.wait(.1)
+    for k, x in drawn(s, its, pld_ir, tmp_path / "film").items():
+        np.testing.assert_allclose((x.min(0) + x.max(0)) / 2, said[k], atol=2e-5, err_msg=k)
+
+
 def test_a_group_whose_members_all_came_after_it_was_turned_is_refused_by_name() -> None:
     s, a, b, c, d = P.Scene(fps=10), tri("a"), tri("b", 1, 1), tri("c", -1, .5), tri("d", 0, 2)
     g = P.VGroup(a, b)
