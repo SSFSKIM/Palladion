@@ -181,7 +181,7 @@ The walk has the colour below at hand, so a blend mode on a draw is another line
 
 `screen` and `multiply` could follow, since they too only scale what is below and add to it: *out = colour + pass × below*, each channel by itself. For one value below that is exact. But the resolve pools the scene's samples by the overlay's one alpha and tone-maps the pool once, and a different pass for each channel would need three pools and three tone-maps, or a new rule. So they are refused by name over 3D until the resolve has such a rule. The other modes stay refused there.
 
-### 5. Blurred pictures and images live in the resident store, and the CPU makes them **[binding — host time, and `NX6`]**
+### 5. Blurred pictures and images that stand live in the resident store; those that change are drawn by the frame itself **[binding — host time, and `NX6`]**
 
 *Changed on 2026-12-23, when `B` was built.* The design had one node a nesting level draw and blur the missing pictures on the GPU, into `N3`'s kept entries. Measured, one CPU thread makes all of a target scene's pictures in 41 to 94 ms at 4K (3 to 4 ns a byte), once a shot; threads share that work, and a pan or a push makes none of the kept ones again. So there is no GPU maker, no node and no kept entry.
 
@@ -189,6 +189,13 @@ The walk has the colour below at hand, so a blend mode on a draw is another line
 - **Standing pictures are contents of the frame loop's resident store** (`C12` `N4`'s plan, "A second client"), written once and read by address. They lie in runs of half a megabyte on average, each ended at the latest by the picture that takes it past 1 MB, and one of half a megabyte or more lies alone, since a device range costs its driver about 0.15 ms whatever its size; the pictures' names say where a run ends, so an edit loads one run again, seldom two or three. They take at most half of the resident memory that the frame's 3D leaves, and the others go with the frame. Each run says about how long it takes to write (`writeNs`), by which the loop shares a cut's loads among its threads.
 - **A picture that its draw did not have in the frame before goes with the frame's upload,** as one that changes with every frame does. Both ways give the same bytes.
 - **A picture's place holds the addresses** and is written while the pass is recorded. The kernel makes no load more than when cells lay in the paint table.
+
+*Changed on 2026-12-26.* That measurement was of illustrations, whose pictures stand. In a film of figures the shadows and glows of what moves are other pictures in every frame: in the scholar's shot 18 a frame, which took the CPU 38 ms of one thread, 44 % of all that the frame loop's threads did, on a card that would have drawn the film six times as fast.
+
+- **What changes from frame to frame the frame draws for itself** (`engine.soft2d`, `drawn_soft.h`): the content on the picture's cells by the front passes and the kernels of groups and paints, all pictures of a node in each pass, then the blur's two passes. The host lays them out in 0.5 ms where it drew them in 38. A picture in another's content is drawn by a node before it.
+- **The cells are the CPU's to the bit.** The overlay between the passes holds sixteen bits a channel and not halves, every paint is asked for at every pixel, and the blur is integers. So it is free who makes a picture, and no name says it: the port by which a step reads these nodes is in no hash (`PortDecl::derived`). A picture that stands is the resident store's as before.
+- **Where a picture can show is told from its draws' boxes** and not from its cells, which nobody on the host may have; and it is told so whoever makes it, since that decides which pixels have one edge alone.
+- **Still made by the CPU:** a blur in linear light, whose cells are means in light; a blur of about a pixel, on the frame's own pixels; the points over 3D; and what the front passes refuse.
 
 On the L4 a frame of the landscape uploads 0.2 MB instead of 12, and `Anime_Girl` at 4K 0.07 instead of 35. The first frame after a cut waits for its pictures: 0.8 to 0.35 of the time that making and uploading them with the frame took, and less once the store splits its loads by time (the forty-ninth).
 

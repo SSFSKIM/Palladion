@@ -294,9 +294,6 @@ bool check_rigs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       if (!s->skin()) refuse(ir::code("SURFACE_MESH_INVALID"), i, "is a mesh that a rig bends and names no skin");
       if (!rig_at(s->rig())) refuse(ir::code("SURFACE_MESH_INVALID"), i, "is bent by node " + std::to_string(s->rig()) + ", which is no Rig");
       if (copied(i)) refuse(ir::code("NOT_DRAWN_YET"), i, "is a mesh that a rig bends below a Copies, and only meshes that keep their shape can be copied yet");
-      for (std::uint32_t k = 0; k < size_of(f->maps()); ++k)
-        if (f->maps()->Get(k)->kind() == S::SurfaceMapKind::Normal)
-          refuse(ir::code("NOT_DRAWN_YET"), i, "is a mesh that a rig bends and has a Normal image, whose directions on it no renderer works out yet");
     }
   }
   for (std::uint32_t r = 0; nodes && comp->reads() && r < comp->reads()->size(); ++r) {
