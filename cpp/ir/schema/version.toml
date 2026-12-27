@@ -112,4 +112,4 @@
 # 83: how a 3D scene goes from frame to frame: Baked.jumps; and SentLight.gone in place of `rests`.
 # 84: what comes to a place of the measured light by sixteen ways: SentLight.ways.
 version = 84
-fingerprint = "4949f7f5ce89035eb6319d75af772fad42d0e2b7c17358e146e6a603dce74eaa"
+fingerprint = "dee94856545aa39439283763ee1528489e7394af3d245bbcbbe8488670f4ebdc"
