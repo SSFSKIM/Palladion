@@ -45,7 +45,8 @@ elif E("BALLS"):
     it = P.Group(*(P.Sphere(radius=.16, color=c, roughness=r, metalness=m).move_to((x, 0, .16)) for x, c, r, m in ((-.36, "#808080", 1, 0), (0, "#c03020", .4, 0), (.36, "#d0a060", .3, 1))))
 else:
     it = P.Model(E("MESH"))
-it = P.Group(it).shift((0, 0, -PRESS))
+aloft = float(np.load(os.path.join(E("MADE"), "thing.npz"))["points"][:, 2].min()) * s if E("ALOFT") else 0  # a moment of a leap: `thing` would set it down
+it = P.Group(it).shift((0, 0, aloft - PRESS))
 scene.add(table, wall, it, *lamps, P.Mobject(Light(kind="fill", color="#20242c")))
 scene.camera.set(bloom=0, grain=0)
 turned = 0

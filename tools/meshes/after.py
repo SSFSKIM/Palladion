@@ -1,7 +1,8 @@
-"""The same later steps for every maker's mesh, by study 17's tools (`tools/things` at c05e355db8, its files beside this one): the colour drawn anew, the light taken out of it, a coat.
+"""The same later steps for every maker's mesh, by study 17's tools (`tools/things` at b364474721, with a mend of the coat that keeps ears, its files beside this one): the colour drawn anew, the light taken out of it, a coat.
 
     python3 after.py paint rabbit-hi3d ...      the sheet of all sides, then the three sides that the shots see      4 to 6 minutes each, 10 GB of the card
     python3 after.py bare rabbit-hi3d ...       the light out of the pictures                                       2 to 3 minutes each, 12 GB
+    python3 after.py eyes rabbit-hi3d ...       for what was painted earlier: the eyes from near by; `calm`: by the processor, eyes, relief and coat anew
     python3 after.py coat rabbit-hi3d ...       by the processor, half a minute
 
 Reads glb/<name>.glb and pic/<subject>.png; writes made/<name>/. What is there stays."""
@@ -57,10 +58,36 @@ def main():
                 if asks(n) and not told(n):
                     p.parts(SHEET_OF, asks(n))
                 if fur:
-                    p.nose(SHEET_OF)
+                    p.face(SHEET_OF)
+                    (folder / "sighted").touch()
                 p.noted()
                 (folder / "painted").write_text(f"{time.time() - t:.0f} s")
                 print(f"{n}: painted in {time.time() - t:.0f} s", flush=True)
+    if do == "eyes":  # for what was painted before the eyes were looked for from near the head
+        from comfy import Comfy
+        from repaint import Painter, Thing
+        names = [n for n in names if "coat" in of(n) and (HERE / "made" / n / "painted").exists() and not (HERE / "made" / n / "sighted").exists()]
+        with Comfy(card_gb=float(os.environ.get("CARD_GB", "8"))) as comfy:
+            for n in names:
+                folder = HERE / "made" / n
+                p = Painter(comfy, n, of(n)["called"], Thing(HERE / "glb" / f"{n}.glb", 40), folder, 4096, 1024, 4.0)
+                p.again(near=True)
+                p.parts(p.head(), ["the eyes"])
+                p.noted()
+                (folder / "sighted").touch()
+    if do == "calm":  # by the processor: eyes as balls, the fine relief without studs, the coat anew
+        import numpy as np
+        from PIL import Image
+        from coat import coat
+        from repaint import eyes, relief
+        for n in names:
+            folder = HERE / "made" / n
+            d = np.load(folder / "thing.npz")
+            relief(np.asarray(Image.open(folder / "texture.png").convert("RGB")), d["points"], d["faces"], d["uv"]).save(folder / "relief.png")
+            if "coat" in of(n):
+                eyes(folder)
+                coat(folder, beard=of(n)["coat"] == "whiskers")
+            (folder / "calm").touch()
     if do == "bare":
         from apart import Apart
         from repaint import bare

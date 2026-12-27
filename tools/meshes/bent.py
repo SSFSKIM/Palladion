@@ -139,6 +139,8 @@ def main():
     assert np.abs(d["points"][near] - (P @ C.T - mid) / tall).max() < .02 or True
     _, vertex = cKDTree((P @ C.T - mid) / tall).query(d["points"])
     _, hair = cKDTree(form).query(c["place"], 3, workers=4)
+    eyes = json.loads((made / "eyes.json").read_text()) if (made / "eyes.json").exists() else []
+    _, lids = cKDTree(d["points"]).query([e["at"] for e in eyes], 40) if eyes else (0, [])
     _, first, back = np.unique(np.round(form * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
     back = back.reshape(-1)
     whole = back[d["faces"]]
@@ -156,6 +158,9 @@ def main():
         out = dict(place=np.einsum("nij,nj->ni", g, c["place"]) + s, turn=times(as_quaternion(R), c["turn"]), size=c["size"], root=c["root"], tip=c["tip"], skin=np.einsum("nij,nj->ni", R, c["skin"]), points=body, normals=normals)
         np.savez(o / "coat.npz", **{k: np.asarray(v, np.float32) for k, v in out.items()})
         np.savez(o / "thing.npz", points=body.astype(np.float32), faces=d["faces"], normals=normals.astype(np.float32), uv=d["uv"])
+        if eyes:
+            went = [(G[k].mean(0) @ e["at"] + t[k].mean(0), right(G[k].mean(0)[None])[0] @ e["out"]) for e, k in zip(eyes, lids)]
+            (o / "eyes.json").write_text(json.dumps([e | dict(at=at.round(5).tolist(), out=way.round(5).tolist()) for e, (at, way) in zip(eyes, went)]))
         for x in ("parts.json", "texture.png", *(p.name for p in made.glob("part-*.png"))):
             if not (o / x).exists():
                 os.symlink(made / x, o / x)

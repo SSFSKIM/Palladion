@@ -18,15 +18,15 @@
  },
  "cacao": {
   "ROUGH": ".5",
-  "SHINE": "{\"wet\":.18}"
+  "SHINE": "{\"wet\":0.18}"
  },
  "diver": {
   "ROUGH": ".8",
-  "SHINE": "{\"metal\":.36,\"window\":.1}",
+  "SHINE": "{\"metal\":0.36,\"window\":0.1}",
   "METAL": "1"
  },
  "astronaut": {
   "ROUGH": ".72",
-  "SHINE": "{\"skin\":.45,\"hair\":.4}"
+  "SHINE": "{\"skin\":0.45,\"hair\":0.4}"
  }
 }
