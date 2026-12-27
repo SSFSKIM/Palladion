@@ -328,10 +328,16 @@ def test_a_program_is_its_seed():
     assert program(7) == program(7)
 
 
-@pytest.mark.parametrize("held", [False, True], ids=["", "where hands hold things"])
+@pytest.fixture(params=[False, True], ids=["", "where hands hold things"])
+def held(request):
+    """Whether a hand of this process has ever had something, which it stays for all the scenes after it."""
+    was, membership.HELD[0] = membership.HELD[0], request.param
+    yield
+    membership.HELD[0] = was
+
+
 @pytest.mark.parametrize("how", ["listed", "at the end of the one before", "beside a long one"])
 def test_a_long_play_is_ordered_without_comparing_every_pair(monkeypatch, how, held):
-    monkeypatch.setitem(membership.HELD, 0, held)  # which stays on for the rest of a process, once a hand has had something
     calls = 0
     before = Order.before
 
