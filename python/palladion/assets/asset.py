@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 
 from palladion.expr import call_site
@@ -46,7 +47,7 @@ class Asset(Step):
 
     def __init__(self, owner, kind: str, asset_id: str, words: str | None, *, height=None, width=None, depth=None, size=None,
                  body=None, wings=None, origin=None, front=None, parts=None, places=None, made_of=None, references=(), based_on=None, picture=None,
-                 mesh=None, library=None, turned=None, style=None, near=None, limits=None, takes=None, seed=None, tier="draft", attempt_cap=None):
+                 mesh=None, library=None, turned=None, style=None, near=None, limits=None, takes=None, seed=None, tier="draft", attempt_cap=None, made_by=None, unlit=False):
         site = call_site()
         self._called, self._site = asset_id, site
         if words is None and picture is None and mesh is None and library is None:
@@ -63,11 +64,19 @@ class Asset(Step):
                 near, limits = was["near"], was["limits"]
             body, wings, origin, front, parts, places, made_of, style = (was[k] if v is None else v for k, v in (
                 ("body", body), ("wings", wings), ("origin", origin), ("front", front), ("parts", parts), ("places", places), ("made_of", made_of), ("style", style)))
+            if made_by is None and mesh is library is None:
+                made_by, unlit = was["made_by"], unlit or was["unlit"]
             if isinstance(made_of, Mapping):  # the whole goes by the thing's own name
                 theirs, mine = (n.rsplit("/", 1)[-1] for n in (based_on.asset_id, asset_id))
                 made_of = {mine if k == theirs else k: v for k, v in made_of.items()}
         self._told = dict(height=height, width=width, depth=depth, size=size, near=near, limits=limits, body=body, wings=wings, origin=origin, front=front,
-                          parts=parts, places=places, made_of=made_of, style=style)
+                          parts=parts, places=places, made_of=made_of, style=style, made_by=made_by, unlit=unlit)
+        self.kind = kind
+        brought = None if mesh is library is None else "mesh=" if mesh is not None else "library="
+        if unlit and brought:
+            self._refuse(f"unlit=True with {brought}: that is a mesh already, and none is made of a picture")
+        made_by = _maker(self, owner, made_by, brought)
+        by = {**({"made_by": made_by} if made_by else {}), **({"unlit": True} if unlit else {})}
         if kind == "creature":
             if body not in chains.BODIES:
                 self._refuse(f"body={body!r}: say which kind of body it has, which its stand-in acts with before it is there: "
@@ -104,13 +113,15 @@ class Asset(Step):
                       ([references] if isinstance(references, (str, os.PathLike, _Generated)) else references)]
         given = {"picture": self._given(owner, picture, "picture"), "mesh": self._given(owner, mesh, "mesh"),
                  "base": None if based_on is None else self._picture_of(owner, based_on)}
+        if made_by is not None and given["picture"] is not None and given["picture"]["kind"] == "blob":
+            _taken(self, owner, made_by, given["picture"]["blob"])
         stands = chains.stands(kind, body, wings) if mesh is None and library is None else dict(chains.AS_IT_IS) if library is not None else {}
         if turned is not None:
             stands = {k: v for k, v in stands.items() if k != "faced"} | {"turned": chains.number(turned)}  # told, so not sought
         said = {"kind": kind, "body": body, "words": words, "style": style, "front": front, "references": references, "seed": seed, "library": library, **given, **({"wings": wings} if wings else {})}
         whole = {**said, "room": [None if v is None else chains.number(v) for v in (width, depth, height)],
                  "size": None if size is None else [chains.number(v) for v in size],
-                 "origin": origin, "parts": rows, "of": of, "limits": self.limits, "stands": stands}
+                 "origin": origin, "parts": rows, "of": of, "limits": self.limits, "stands": stands, **by}
 
         def asked(step: str, **its) -> dict:
             from palladion_materializer.formats.jsonio import canonical_bytes
@@ -120,14 +131,14 @@ class Asset(Step):
 
         requests = chains.steps(kind, asset_id, words=words or "", body=body, wings=wings, style=style, front=front, references=references, form=form,
                                 tier=tier, takes=chains.takes(tier, seed, attempt_cap) if takes is None else takes, seed=seed,
-                                attempt_cap=attempt_cap, stands=stands, library=library, asked=asked, **given)
+                                attempt_cap=attempt_cap, stands=stands, library=library, asked=asked, by=by, **given)
         for r in requests:
             owner._unique(r["id"])
             _encodable(r, asset_id, *site)
             if site[1] > 0:
                 r["origin"] = {"file": relpath(site[0]), "line": site[1]}
         _validated(owner, requests, asset_id, site)
-        self.kind, self.form, self.size = kind, form, tuple(extent)
+        self.form, self.size = form, tuple(extent)
         self.steps = [Step(owner, r, site) for r in requests[:-1]]
         super().__init__(owner, requests[-1], site)
         for s in self.steps:  # as the materializer has it: a thing is stale when one of its steps is
@@ -148,6 +159,9 @@ class Asset(Step):
         source = next((c["source"] for s in reversed(other.steps) for c in s.request.get("conditioning", ()) if c["role"] == "view_front"), None)
         if source is None:
             self._refuse(f"based_on={other.asset_id!r} was made from no picture")
+        for s in reversed(other.steps):  # what was done to it for the solid's sake alone
+            if s.asset_id == source.get("id") and s.asset_id in (f"{other.asset_id}/unlit", f"{other.asset_id}/shorn"):
+                source = s.request["conditioning"][0]["source"]
         if source["kind"] != "asset" or "scope" in source:
             return source
         return self._given(owner, next(g for g in other.scene.generated if g.asset_id == source["id"]), "based_on")
@@ -228,7 +242,9 @@ class Asset(Step):
         """How far it is: its size, its steps, what stands and what waits for a choice."""
         said = {"LOCKED": "there", "PLACEHOLDER": "not made yet", "STALE_CONDITIONING": "there, made before a change"}
         rows = [f"{s.asset_id}: {said.get(s.status.status, s.status.status)}" + (f" ({s.status.reason})" if s.status.reason else "")
-                for s in [*self.steps, self]]
+                + (f", {_dollars(costs)} at {s.request['spec']['provider']}" if not s.bound and (costs := _price(s)) else "") for s in [*self.steps, self]]
+        if costs := sum(_price(s) for s in self.steps if not s.bound):
+            rows.append(f"still to be bought: {_dollars(costs)}")
         if self.bound:
             w, d, h = (float(v) * self.scaled for v in self.entry["media"]["extent"])
             room = f"{w:.3g} wide, {d:.3g} deep, {h:.3g} high"
@@ -238,6 +254,63 @@ class Asset(Step):
             guess = f" ({sides} are a guess until it is there: size=(width, depth, height) says the room it has)" if self.guessed else ""
             room = f"a stand-in {w:.3g} wide, {d:.3g} deep, {h:.3g} high{guess}"
         return "\n".join([f"{self.asset_id}, a {self.kind}: {room}", *("  " + r for r in rows)])
+
+
+def _price(step: Step):
+    """What a step costs that is bought, in dollars; 0 for one that we make."""
+    from palladion_materializer.formats.capabilities import SERVICES, price
+
+    spec = step.request.get("spec", {})
+    caps = SERVICES.get((spec.get("provider"), spec.get("model")))
+    return Decimal(price(caps, spec)) if caps else Decimal(0)
+
+
+def _dollars(amount) -> str:
+    return f"${amount:.2f}"
+
+
+def _maker(asset, owner, made_by, brought: str | None) -> str | None:
+    """Who makes the solid, None for our own card: as this one says, else, for a person or a creature, as `palladion.json` says for the film."""
+    who = "made_by=" + repr(made_by)
+    if made_by is None:
+        if brought or asset.kind == "thing":
+            return None
+        from palladion_materializer.codes import MaterializerError
+        from palladion_materializer.formats.project import made_by as said, project_of_directory
+
+        try:
+            root = project_of_directory(Path(owner._lock_sources()[0]).parent).root
+        except MaterializerError:
+            return None  # there is no project yet; whoever makes anything says so
+        if (made_by := said(root)) is None:
+            return None
+        who = f'"made_by": "{made_by}" in {root / "palladion.json"}'
+    elif brought:
+        asset._refuse(f"{who} with {brought}: that is a mesh already, so nobody has to make one")
+    if made_by not in ("card", *chains.MAKERS):
+        asset._refuse(f"{who}: " + ", ".join(f'"{n}" ({_dollars(Decimal(_each(n)))} a mesh)' for n in chains.MAKERS) + ', or "card", our own, which costs nothing')
+    return None if made_by == "card" else made_by
+
+
+def _each(maker: str) -> str:
+    from palladion_materializer.formats.capabilities import price
+
+    return price(chains.maker(maker), chains.MAKERS[maker][0])
+
+
+def _taken(asset, owner, made_by: str, blob: str) -> None:
+    """Refuses a picture of the author's own that the maker wouldn't take, while it costs nothing."""
+    from palladion_materializer.codes import MaterializerError
+    from palladion_materializer.formats.capabilities import unfit
+
+    try:
+        at = owner._lock_sources()[1].path(blob)
+        with open(at, "rb") as f:
+            why = unfit(chains.maker(made_by), f.read(16), os.stat(at).st_size)
+    except (OSError, MaterializerError):
+        return  # it isn't here: the materializer looks once it has it
+    if why:
+        asset._refuse(f"picture=: {made_by} {why}")
 
 
 def _room(asset, kind: str, body, wings, one: dict, size) -> tuple[list[float], str, tuple]:

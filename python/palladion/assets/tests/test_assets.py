@@ -97,6 +97,81 @@ def test_wings_are_asked_for_by_their_number_and_drawn_open(scene):
             scene.creature("odd", "an odd one", body=body, wings=wings, height=1)
 
 
+def test_one_word_has_a_service_make_the_solid_and_says_what_that_costs(scene):
+    nurse = scene.person("nurse", "a night nurse", height=1.68, made_by="hi3d")
+    rows = {s.asset_id: s.request for s in (*nurse.steps, nurse)}
+    assert [rows[f"nurse/{n}"]["spec"]["model"] for n in ("near-mesh", "mesh")] == ["hi3dv3.0"] * 2
+    assert rows["nurse/posed"]["inputs"] == [{"role": r, "source": {"kind": "asset", "id": f"nurse/{n}"}} for r, n in (("mesh", "mesh"), ("picture", "picture"))]
+    assert rows["nurse/skeleton"]["conditioning"][0]["source"]["id"] == "nurse/posed"  # the bones stay ours
+    assert {i["role"]: i["source"]["id"] for i in rows["nurse"]["inputs"]}["near"] == "nurse/near-posed"
+    assert str(nurse).count("$0.90 at hi3d") == 2 and "still to be bought: $1.80" in str(nurse)
+    heron = scene.creature("heron", "a grey heron", body="bird", height=.95, made_by="tripo")
+    assert "still to be bought: $0.50" in str(heron) and next(s for s in heron.steps if s.asset_id == "heron/posed").request["recipe"]["parameters"] == {"front": "+x"}
+    old = scene.person("nurse-old", "now eighty", based_on=nurse)  # what isn't said is as the other has it
+    assert "$1.80" in str(old) and scene.requests[-1]["id"] == "nurse-old"
+    kept = {s.request["id"].split("/")[1]: s.request["conditioning"][0]["source"]["id"] for s in old.steps if s.request["kind"] == "mesh"}
+    assert kept == {"near-mesh": "nurse-old/near", "mesh": "nurse-old/picture"} and old.steps[0].request["conditioning"][0]["source"]["id"] == "nurse/picture"
+    validate_requests(scene.requests)
+
+
+def test_a_services_solid_keeps_its_colours_and_is_made_of_a_picture_without_whiskers(scene):
+    fox = scene.creature("fox", "a red fox", body="four-legged", height=.4, made_by="hi3d")
+    rows = {s.asset_id: s.request for s in (*fox.steps, fox)}
+    of = lambda r: [i["source"]["id"] for i in rows[r].get("conditioning", rows[r].get("inputs"))]  # noqa: E731
+    assert of("fox/shorn") == ["fox/picture"] and of("fox/mesh") == ["fox/shorn"] and of("fox/posed") == ["fox/mesh", "fox/shorn"]
+    assert [i["role"] for i in rows["fox"]["inputs"]] == ["mesh"] and "fox/unlit" not in rows  # nothing is laid on it
+    bare = scene.creature("bare", "a red fox", body="four-legged", height=.4, made_by="hi3d", unlit=True)  # the same without its light, to compare
+    rows = {s.asset_id: s.request for s in (*bare.steps, bare)}
+    assert of("bare/unlit") == ["bare/shorn"] and of("bare/mesh") == ["bare/unlit"] and of("bare/posed") == ["bare/mesh", "bare/unlit"]
+    old = scene.creature("old", "grey now", based_on=bare)
+    assert old.steps[0].request["conditioning"][0]["source"]["id"] == "bare/picture"  # not what was done to it for the solid alone
+    nurse = scene.person("nurse", "a night nurse", height=1.68, made_by="hi3d")
+    assert nurse.request["recipe"]["parameters"]["colours"] == "own" and [i["role"] for i in nurse.request["inputs"]] == ["mesh", "near", "near_picture"]
+    validate_requests(scene.requests)
+
+
+def test_without_the_word_nothing_is_bought_and_with_it_the_picture_stays(scene, home):
+    ours = scene.person("nurse", "a night nurse", height=1.68)
+    assert {s.request["spec"]["provider"] for s in ours.steps if "spec" in s.request} == {"open"} and "$" not in str(ours)
+    other = P.Scene()
+    other.lock_dir = home / "other.lock"
+    theirs = other.person("nurse", "a night nurse", height=1.68, made_by="tripo")
+    was, now = ({s.asset_id: s.request["asked"] for s in (*a.steps, a)} for a in (ours, theirs))
+    assert [k for k in was if was[k] != now.get(k, was[k])] == ["nurse/near-mesh", "nurse/mesh", "nurse"]  # and not the picture that was picked
+
+
+def test_the_film_says_it_once_for_its_persons_and_creatures(scene, home, film):
+    (home / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "film", "assets": "cast.py", "made_by": "hi3d"}))
+    cast(home, """
+        P.project.person("nurse", "a night nurse", height=1.68)
+        P.project.creature("heron", "a grey heron", body="bird", height=.95, made_by="card")
+        P.project.thing("jug", "a jug", height=.3)
+    """)
+    book = film._book(str(home / "ward.py"))
+    bought = {d.request["for"] for d in book._declared if d.request.get("spec", {}).get("provider") == "hi3d"}
+    assert bought == {"nurse"}
+    assert "$1.80" in str(scene.person("clerk", "a clerk", height=1.8))  # of a scene's own, too
+    (home / "jug.glb").write_bytes(boxes_glb([Box("jug", (0, 0, 0), (1, 1, 1))]))
+    assert "$" not in str(scene.person("statue", mesh=home / "jug.glb", height=1.8))
+    (home / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "film", "assets": "cast.py"}))
+    again = film._book(str(home / "ward.py"))
+    assert again.digest != book.digest and not any(d.request.get("spec", {}).get("provider") == "hi3d" for d in again._declared)
+    (home / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "film", "made_by": "meshy"}))
+    with pytest.raises(RequestRefused, match=r'"made_by": "meshy" in .*palladion.json: "hi3d" \(\$0.90 a mesh\), "tripo"'):
+        scene.person("porter", "a porter", height=1.8)
+
+
+def test_a_picture_that_a_service_wouldn_t_take_is_refused_at_the_line(scene, home):
+    (home / "big.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(20_000_001))
+    (home / "fox.webp").write_bytes(b"RIFF\0\0\0\0WEBPVP8 ")
+    for name, why in ("big.png", "20 MB at most"), ("fox.webp", "PNG or JPEG"):
+        with pytest.raises(RequestRefused, match=why):
+            scene.creature("fox", picture=home / name, body="four-legged", height=.4, made_by="tripo")
+    with pytest.raises(RequestRefused, match="made_by='hi3d' with mesh="):
+        scene.thing("jug", mesh=home / "big.png", height=.4, made_by="hi3d")
+    assert not scene.requests
+
+
 def test_the_room_alone_is_what_it_is_to_fit_into(scene):
     apple = scene.thing("apple", "an apple", size=(.08, .08, .09))
     assert apple.form["exact"] == "room" and "guess" not in str(apple)
