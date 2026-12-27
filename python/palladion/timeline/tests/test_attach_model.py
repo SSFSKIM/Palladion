@@ -166,9 +166,9 @@ class Film:
             self.frame += 1
         self.at.update(self.goes(goes, 1.))
 
-    def change(self, whole: str, how, shapes, late, lasts, *beside) -> None:
+    def change(self, whole: str, how, shapes, late, lasts, *beside, by_ones=False) -> None:
         """Gives each of `whole` another shape, or puts another in its place, at once or in a play, `beside` a move of one that has
-        nothing to do with it."""
+        nothing to do with it. `by_ones`: by an animation of each, the last first."""
         its, news, to = [self.names[x] for x in whole], [], {}
         for x, shape in zip(its, shapes, strict=True):
             self.new += 1
@@ -187,7 +187,10 @@ class Film:
         if how == "become":
             a.become(b)
         else:
-            self.scene.play((P.Transform if how == "T" else P.ReplacementTransform)(a, b), *(
+            kind, pairs = P.Transform if how == "T" else P.ReplacementTransform, [(a, b)]
+            if by_ones:
+                pairs = [(self.made[x], self.made[y]) for x, y in zip(its, news, strict=True)][::-1]
+            self.scene.play(*(kind(*pair) for pair in pairs), *(
                 self.edit(self.made[self.names[x]].animate, *how) for x, *how in beside), run_time=lasts / 10)
         there = dict(self.goes(moves, 1.))
         if how == "R":
@@ -261,7 +264,7 @@ class Film:
             late = how == "R" and r.random() < .3 and not any(map(self.holds, its))  # what was seen by itself joins no layer
             apart = [y for y in "hcdk" if y not in whole and not any(self.has_to_do(self.names[y], x) for x in its)]
             beside = [self.move(r.choice(apart))] if lasts and apart and r.random() < .5 else []
-            self.do("change", whole, how, [self.some() for _ in whole], late, lasts, *beside)
+            self.do("change", whole, how, [self.some() for _ in whole], late, lasts, *beside, by_ones=len(whole) > 1 and r.random() < .4)
         elif how == "two":
             other = r.choice([x for x in "hcdk" if x not in whole and not (whole[0] == "L" and x in "hk")])
             self.do("moved", self.move(whole), self.move(other), lasts=2)

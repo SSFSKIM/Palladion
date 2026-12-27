@@ -31,6 +31,7 @@ from palladion.mobject.values import fold, is_expr
 from palladion.mobject.world import stands_by
 
 from . import led
+from .holding import after
 from .led import Lead
 from .mapped import _apart, _numbers, ends_as_it_starts
 from .lens import _operands
@@ -89,25 +90,30 @@ class Carriers:
         c._frames(need=False)  # several lines of one frame are in turn, and which those are only the frames tell
         self._following = {id(n) for item in c.items if isinstance(item, Follows) for _, n, prop, value, _ in item._sets
                            if prop in PLACING and is_live(*(v.by if isinstance(v, From) else v for v in _components(value)))}
-        changes = {id(change.item): change for moment in lens.members.moments for change in moment.changes if change.went}
+        changes = [change for moment in lens.members.moments for change in moment.changes if change.went]
         events: list[tuple] = []
-        for change in changes.values():
-            lens._put(events, (change.item, lens.late(change.item)))
+        for item in {id(change.item): change.item for change in changes}.values():
+            lens._put(events, (item, lens.late(item)))
         for item in lines:
             lens._put(events, (item, False))
         for h, (to, its, site) in first:
             for n in _tops(h):
                 self._begin(now, n, h, its[0], its, site, None, False)
-        for item, late in events:
-            if "_attach" in vars(item):
-                self._goes(now, *(None if x is None else lens.at(item, x).tree for x in item._attach), item, item.site[:2])
-            elif isinstance(item, Follows):
-                self._lines.take(item)
-            elif item._reshapes is not None:
-                self._reshaped(now, item)
-            else:
-                self._replaced(now, changes[id(item)], late)
-                self._led(now, changes[id(item)], late)
+        while events:
+            at = [events.pop(0)]
+            while events and all(lens._order(x, events[0]) is None for x in at):
+                at.append(events.pop(0))
+            items = {(id(item), late) for item, late in at}
+            come = [change for change in changes if (id(change.item), lens.late(change.item)) in items]
+            self._change(now, come, [item for item, _ in at if item._reshapes is not None])
+            before = dict(now)
+            for change in come:
+                self._led(now, before, change, lens.late(change.item))
+            for item, _ in at:
+                if "_attach" in vars(item):
+                    self._goes(now, *(None if x is None else lens.at(item, x).tree for x in item._attach), item, item.site[:2])
+                elif isinstance(item, Follows):
+                    self._lines.take(item)
         for times in self.of.values():
             self._put_in(times)
         for h in c._declaring_handles():  # a shadow falls as it did, however that turns which goes along
@@ -136,41 +142,45 @@ class Carriers:
         if (got := now.pop(id(n), None)) is not None:
             got.until, got.until_late = item, late
 
-    def _replaced(self, now: dict, change, late: bool) -> None:
-        """What takes the place of something goes along as that did; and with what took the place of what it went along with. Where
-        both are replaced at once each goes there by itself, and the two go along from the end of that on."""
-        moment = next(m for m in self.compiler.lens.members.moments if any(c is change for c in m.changes))
-        goes = {id(got.own): got for got in now.values() if not isinstance(got.by, Lead)}
-        for got in goes.values():
-            by, its = self._instead(moment, got)
-            if (target := change.instead(got.own)) is not None:
-                went = next((went for went, those, _ in change.several if id(got.own) in those), ())
-                if id(got.by) in went:  # one thing stands for the two
-                    self._ends(now, got.drawn, change.item, late)
-                    continue
-                if any(i != id(got.by) and (i not in goes or goes[i].by is not got.by and id(goes[i].by) not in went) for i in went):
-                    raise AttachRefused(f"{_said(change.item)} puts {which(target)} in the place of {which(got.own)}, which goes along "
-                                        f"with {which(got.by)}, and of more that does not. Replace each by itself, or end that before "
-                                        "(`x.detach()`)", change.item.site)
-                both = by is not got.by or any(over and x is c.item for x, _, over, _ in got.turned for c in moment.changes)
-                for t in each(target):
-                    for n in _tops(t):
-                        if id(n) not in now:
-                            self._begin(now, n, t, by, its, got.site, change.item, late or both)
-                if both:
-                    self._ends(now, got.drawn, change.item, False)
-            elif by is not got.by and got.since is not change.item and change.instead(got.by) is not None and not any(
-                    c.went and c.instead(got.own) is not None for c in moment.changes):
-                if other := next((c for c in moment.changes if c is not change and id(got.by) in (c.over or {})), None):
-                    raise AttachRefused(
-                        f"{_said(other.item)} and {_said(change.item)} each put something in the place of {which(got.by)}, with which "
-                        f"{which(got.own)} goes along, and each goes its own way, so there is none for that to go. Replace it by a group "
-                        "of the two in one animation, or end that before (`x.detach()`)", change.item.site)
-                self._ends(now, got.drawn, change.item, late)
-                got.turned += [(change.item, got.its, False, True)] if late else []
-                self._begin(now, got.drawn, got.what, by, its, got.site, change.item, late).turned.append((change.item, its, True, False))
+    def _change(self, now: dict, changes: list, shaped: list) -> None:
+        """What `changes` and `shaped`, all that takes another's place or another shape at one moment, make of who goes along with
+        what (`holding.after`)."""
+        lens, held = self.compiler.lens, [got for got in now.values() if not isinstance(got.by, Lead)]
+        if not held:
+            return
+        ids = [(item, {i for h in lens.family(item, item._reshapes) if h.node is not None for i in (id(h), id(h.node))}) for item in shaped]
+        begins = []
+        for got, x in zip(held, after([(got.own, got.by, got.its) for got in held], changes, ids), strict=True):
+            if x.why is not None:
+                raise AttachRefused(f"{_said(x.why[1])} {x.why[0]}", x.why[1].site)
+            own = x.takes[0][1] if x.takes else next((item for item, i in ids if id(got.own) in i or id(got.drawn) in i), None)
+            if x.ends:
+                self._ends(now, got.drawn, next(c.item for c in changes if c.instead(got.own) is not None), any(
+                    lens.late(c.item) for c in changes if c.instead(got.own) is not None))
+                continue
+            if x.both:  # each goes there by itself, and from the end of that on they go along
+                self._ends(now, got.drawn, own, False)
+                since = x.by_what if lens.late(own) and not lens.late(x.by_what) else own
+                begins += [(x, got, n, h, since, True) for n, h in (
+                    [(n, d) for d, _ in x.takes for n in _tops(d)] or [(got.drawn, got.what)])]
+            elif x.takes:
+                begins += [(x, got, n, d, item, lens.late(item)) for d, item in x.takes for n in _tops(d)]
+            elif x.now is not got.by:
+                late = lens.late(x.by_what)
+                self._ends(now, got.drawn, x.by_what, late)
+                got.turned += [(x.by_what, got.its, False, True)] if late else []
+                begins.append((x, got, got.drawn, got.what, x.by_what, late))
+            elif x.by_what is not None:
+                got.turned.append((x.by_what, got.its, False, False))
             else:
-                got.its = its
+                got.its = x.its
+        there, goes = {id(got.drawn) for got in held}, {id(got.drawn) for got in held if any(c.instead(got.own) is not None for c in changes)}
+        for x, was, n, h, since, late in begins:
+            if x.takes and not x.both and id(n) in there and id(n) not in goes:
+                continue  # it goes along with something already
+            self._ends(now, n, since, late)
+            got = self._begin(now, n, h, x.now, x.its, was.site, since, late)
+            got.turned += [] if x.takes or x.both else [(x.by_what, x.its, True, False)]
 
     # -- in a group that follows something ----------------------------------------------------------------
     def _leading(self, lines: list) -> bool:
@@ -183,14 +193,15 @@ class Carriers:
         """The nodes that stand where a group's follow alone has what `node` draws, and go by `line`."""
         return [got.node for got, its in self._leads.get(id(node), ()) if any(x is line for x in its)]
 
-    def _led(self, now: dict, change, late: bool) -> None:
-        """What takes the place of a member of a group that follows something goes along from there on as the rest of that does."""
+    def _led(self, now: dict, before: dict, change, late: bool) -> None:
+        """What takes the place of a member of a group that follows something goes along from there on as the rest of that does.
+        `before`: what went along then."""
         lens = self.compiler.lens
         went = {id(x): x for s, _ in change.went for x in lens.family(change.item, s)}
         for t, its in led.comers(change, went):
             found = {}
             for x in its:
-                got = now[id(x.node)].by if id(x.node) in now else None
+                got = before[id(x.node)].by if id(x.node) in before else None
                 got = led.lead(x, went, self._lines) if not isinstance(got, Lead) else None if got.goes(went) else got
                 found.setdefault(None if got is None else got.by, got)
             if (got := next(filter(None, found.values()), None)) is None:
@@ -222,37 +233,21 @@ class Carriers:
                     self._begin(now, n, h, got, [got], change.item.site, change.item, late)
 
     def _moved(self, nodes: dict, item) -> bool:
-        """Whether something moves one of `nodes`, or may, once `item` has begun."""
-        c, ids = self.compiler, set(nodes)
+        """Whether something moves one of `nodes`, or may, once `item` has begun; or what ever takes the place of one."""
+        c, nodes, stack = self.compiler, dict(nodes), list(nodes.values())
+        while stack:
+            h, changes = c.lens.went.get(id(stack.pop()), (None, ()))
+            for m in (m for change in changes if (t := change.instead(h)) is not None for m in t.get_family() if m.node is not None):
+                if id(m.node) not in nodes:
+                    nodes[id(m.node)] = m.node
+                    stack.append(m.node)
+        ids = set(nodes)
         ids |= {id(x) for x in self._goes_by(list(nodes.values()), so_far=True)}
         view = c.s.__dict__.get("_view")
         return view is not None and id(view) in ids or any(
             id(n) in ids for h in c._declaring_handles() if vars(h).get("_updaters") for n in h.family_nodes()) or any(
             x.node is not None and id(x.node) in ids for play in c.items if not c.lens.over(play, item)
             for h in _operands(play) for x in c.lens.family(play, h))
-
-    @staticmethod
-    def _instead(moment, got: Carried) -> tuple:
-        """What stands for `by` and `its` of `got` after `moment`."""
-        def now(h) -> list:
-            target = next((t for c in moment.changes if c.went and (t := c.instead(h)) is not None), None)
-            return [h] if target is None else each(target)
-
-        by = holder(now(got.by)[0])
-        return (got.by, got.its) if by is None else (by, list({id(x): x for h in got.its for t in now(h) for x in _draws(t)}.values()))
-
-    def _reshaped(self, now: dict, item) -> None:
-        """What goes along with something goes the way of a change of its shape, and not along with what is drawn otherwise in its
-        place; one change of both takes each there itself."""
-        if not now:
-            return
-        its = {id(h.node) for h in self.compiler.lens.family(item, item._reshapes) if h.node is not None}
-        for got in [got for got in now.values() if id(got.by.node) in its]:
-            if id(got.drawn) in its:
-                self._ends(now, got.drawn, item, False)
-                self._begin(now, got.drawn, got.what, got.by, got.its, got.site, item, True)
-            else:
-                got.turned.append((item, got.its, False, False))
 
     @staticmethod
     def _refuse(h, by, why: str, site) -> None:
@@ -298,27 +293,50 @@ class Carriers:
         if not along:
             return changes
         self._refuse_turned(item, changes)
+        moved = {id(c.node) for c in changes if c.prop in PLACING}
+        if not any(moved & self._led_by(time.by.node, item).keys() for time in along.values()):
+            return changes  # what it does is their own
         edits: dict[int, Edit] = {}
         for c in changes:
             for by in c.by or (item,) if c.prop in PLACING else ():
                 edits.setdefault(id(by), Edit(item, None, 0, 1)).takes(c.node, c.prop, lambda p, *cur, c=c: c.value(p, cur), adds=c.adds)
-        stood = {i: [_Stood.on_the_way(self, edit, p) for p in (.3, .7)] for i, edit in edits.items()}
+        stood: dict[tuple, tuple] = {}
         return [c for c in changes if id(c.node) not in along or c.prop not in PLACING or not all(
-            self._has_it(item, c.node, along[id(c.node)], edits[id(by)], stood[id(by)]) for by in c.by or (item,))]
+            self._has_it(item, c.node, along[id(c.node)], edits[id(by)], stood) for by in c.by or (item,))]
 
-    @staticmethod
-    def _has_it(item, n: Node, time: Carried, edit: Edit, stood: list) -> bool:
-        """Whether `n` has what `edit` does to it by what it goes along with, as `time` says."""
-        mine = [edit.takes_to(n, was, p) for was, _, p in stood]
-        its = [_taken(time.by.node, was, now) for was, now, _ in stood]
-        if all(map(same_way, its, mine)):
-            return True
-        if all(same_way(m, np.identity(4)) for m in its):
+    def _has_it(self, item, n: Node, time: Carried, edit: Edit, stood: dict) -> bool:
+        """Whether `n` has all that `edit` does to it by what it goes along with, as `time` says. That is told from what the edit is
+        written by, in each span of its time (`Edit.spans`), wherever things stand."""
+        ways = [edit.nodes[i] for i in edit.nodes.keys() & self._led_by(time.by.node, item).keys()]
+        if not ways:
             return False
+        if (at := edit.spans([n, *ways])) is not None:
+            for p in at:
+                if (id(edit), p) not in stood:
+                    stood[id(edit), p] = _Stood.on_the_way(self, edit, p)
+            states = [stood[id(edit), p] for p in at]
+            its = [_taken(time.by.node, was, now) for was, now in states]
+            if all(same_way(m, edit.takes_to(n, was, p)) for m, (was, _), p in zip(its, states, at, strict=True)):
+                return True
+            if all(same_way(m, np.identity(4)) for m in its):
+                return False
         what = "" if any(id(x) in edit.nodes for x in _above(time.by.node)) else "what "
         raise AttachRefused(f"{_said(item)} moves {which(time.what)} and {what}{which(time.by)}, with which it goes along"
                             f"{what and ', goes by'}, each by a way of its own. Move the second and have the first go along, or end that "
                             "before (`x.detach()`)", item.site)
+
+    def _led_by(self, n: Node, item) -> dict[int, Node]:
+        """What says where `n` stands as `item` begins: it and what holds it, what those follow, and what they go along with."""
+        out, stack, lens = {}, [n], self.compiler.lens
+        while stack:
+            for x in _above(stack.pop()):
+                if id(x) in out:
+                    continue
+                out[id(x)] = x
+                stack += [t.by.node for t in self.of.get(id(x), ()) if self._now(t, item)]
+                said = [v for prop in PLACING for v in self._lines.now(x, prop, lambda line: self._begun(line, False, item)) if is_expr(v)]
+                stack += [m for read in led.reads(said)[0].values() for m in lens.stands(read, item)] if said else []
+        return out
 
     def _time(self, n: Node, item) -> Carried | None:
         """By which `n`, or what holds it, goes along with something as `item` begins."""
@@ -589,7 +607,7 @@ class _Stood(_Anywhere):
     once the edit has come to `p`: what it moves is there, what follows that too, and what goes along with one of them."""
 
     def __init__(self, carriers: Carriers, edit: Edit, p: float, was: _Stood | None = None):
-        super().__init__(int(p * 10), turned=True)
+        super().__init__(int(p * 1e6), turned=True)
         self.carriers, self.item, self.was, somewhere = carriers, edit.item, was, self.base
         self.some = self.some if was is None else was.some
         new = {} if was is None else {(i, prop): tuple(edit.at(edit.nodes[i], prop, was, p)) for i, prop in edit.values}
@@ -602,7 +620,7 @@ class _Stood(_Anywhere):
 
     @classmethod
     def on_the_way(cls, carriers, edit, p) -> tuple:
-        return (was := cls(carriers, edit, p)), cls(carriers, edit, p, was), p
+        return (was := cls(carriers, edit, p)), cls(carriers, edit, p, was)
 
     def read(self, r) -> tuple:
         its = self.carriers.compiler.lens.stands(r.node, self.item) if r.channel.endswith("_box") else [r.node]

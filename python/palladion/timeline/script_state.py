@@ -637,7 +637,8 @@ class ScriptState:
         self._made: dict[int, object] = {}  # id of a stand-in -> what it stands in for
         self.frames: dict[int, tuple] = {}  # id of an object drawn as one -> how it is placed, once asked (`_frame`)
         self.along = Along(self)  # what goes along with something (`x.attach_to(y)`)
-        self.witnesses: list[list] = []  # of the play at hand: `[such an object, a shape that goes with it, how that stood last]`
+        self.depths: dict[int, tuple] = {}  # of one whose parts were moved, and not it: `(k, d)`, by which its depths are `k z + d` by now
+        self.witnesses: list[list] = []  # of the play at hand: `[such an object, a shape that goes with it, how that stood last, how deep]`
         self.unknown: dict[int, _Unknown] = {}  # id(real) -> why its state is not known
         # id(layout container) -> why an item's is not. Its other items keep their slots, so
         # only a read of the container itself is refused for it.
@@ -984,8 +985,8 @@ class ScriptState:
         if [id(m) for m in its] == [id(m) for m in members_now(h)]:
             del views[id(h)]
             if h.node is not None and facts.by is not None and self.frames.get(id(h)) is not None and not any(
-                    shape is h for _, shape, _ in self.witnesses):
-                self.witnesses.append([h, h, self._own(h)])
+                    shape is h for _, shape, *_ in self.witnesses):
+                self.witnesses.append([h, h, self._own(h), self._deep(h)])
             return h
         if h.node is not None and h._owns_members():  # drawn as one: what is seen of it, part by part
             out = projection(h, its)
@@ -1059,7 +1060,7 @@ class ScriptState:
         order = Order(item, self._scene().core, self.assumed) if len(leaves) > 1 or holds else None
         for leaf in leaves:
             self._note_over(leaf.item, item)
-        self.along.begin(item, leaves)
+        self.along.begin(item, leaves, order)
         self.facts.play(leaves, order)
         for leaf, its in zip(leaves, self.facts.swaps):
             if its and self._brief(leaf, order or Order(item, self._scene().core)) is not True:
@@ -1163,6 +1164,14 @@ class ScriptState:
         linear = np.array(linear_part(pose["rotation"], pose["angle"][0], pose["skew"], pose["scale"]), float)[:2, :2]
         return np.array(pose["translation"][:2], float) + np.vstack([np.zeros(2), linear.T])
 
+    def _deep(self, h) -> tuple | None:
+        """`(how deep h's own origin lies in what holds it, its size that way)`; None where that is not known here."""
+        from palladion.mobject.values import fold, is_expr
+
+        by = self.memo.get(id(h.node), h.node)
+        out = fold(by.base("translation")[2]), fold(by.base("scale")[2])
+        return None if any(map(is_expr, out)) else tuple(map(float, out))
+
     def _frame(self, h):
         """`(A, t)`: how `h`, an object drawn as one, is placed in the scene at this line, in the plane; None where that is not
         known here. Kept from the first time it is asked, when all is as it was given: after that a play may move its parts in
@@ -1186,14 +1195,14 @@ class ScriptState:
         """Gives `out`, what stands for `h` to a play, a shape that goes with it and has no part in its box: one for the play."""
         from palladion.mobject.vmobject import VMobject
 
-        if (shape := next((shape for x, shape, _ in self.witnesses if x is h and shape is not h), None)) is not None:
+        if (shape := next((shape for x, shape, *_ in self.witnesses if x is h and shape is not h), None)) is not None:
             out._submobjects = [*out._submobjects, shape]
             return
         shape = VMobject()
         shape.set_points_as_corners([(0., 0., 0.), (1., 0., 0.), (0., 1., 0.), (0., 0., 0.)])
         vars(shape)["_in_no_box"] = True
         out._submobjects = [*out._submobjects, shape]
-        self.witnesses.append([h, shape, self._own(shape)])
+        self.witnesses.append([h, shape, self._own(shape), self._deep(shape)])
 
     def _went(self) -> None:
         """Has the objects drawn as one that the last leaves moved as a whole stand where those left them."""
@@ -1201,8 +1210,14 @@ class ScriptState:
 
         moved = {}
         for its in self.witnesses:
-            h, shape, was = its
-            now = its[2] = self._own(shape)
+            h, shape, was, depth = its
+            now, its[3] = self._own(shape), self._deep(shape)
+            its[2] = now
+            if None not in (depth, its[3]) and depth != its[3] and depth[1]:
+                (d, k), (to, size), (all_k, all_d) = depth, its[3], self.depths.get(id(h), (1.0, 0.0))
+                self.depths[id(h)] = size / k * all_k, size / k * (all_d - d) + to
+            elif None in (depth, its[3]):
+                now = None
             if was is None or now is None or np.abs(now - was).max() > 1e-12:
                 moved.setdefault(id(h), []).append((was, now))
         for k, its in moved.items():

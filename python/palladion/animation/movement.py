@@ -176,7 +176,8 @@ class MoveAlongPath(ManimAnimation):
                 raise NotImplementedError(f"{WALKS_WHOLE_PATH} (its {prop} when the move starts is not {whole})")
         if self.__dict__.get("_path_named") is not None:  # `self.path` stands for the path it was given
             for w in compiler.items:
-                if any(t is self.path for _, t in compiler.lens.swaps(w)) and not compiler.before(w, self):
+                if any(t is self.path for _, t in compiler.lens.swaps(w)) and not compiler.before(w, self) \
+                        and not compiler.before(self, w):
                     raise NotImplementedError(
                         f"TRANSFORM_POINTS: MoveAlongPath at {self.site[0]}:{self.site[1]} walks a path that another takes "
                         "the place of while it plays. Move along one of the two after that, or along a copy of it "

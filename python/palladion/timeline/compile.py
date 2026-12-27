@@ -2508,6 +2508,8 @@ class Compiler(PresenceMixin):
         while n is not None:
             chain.append(n)
             n = n.parent
+        if self.carriers.of:  # and what it goes along with, at any time
+            chain += self.carriers._goes_by([node])
         if any(p in _PLACE for x in chain for p in self.followed(x, item)):
             return True
         ids = {id(x) for x in chain}
