@@ -34,15 +34,26 @@ uint drawOfUnit(uint unit) {
 }
 
 Stands stands(CrowdDraw d, uint row, uint step) { return standsAt(d.matrices + step * d.matrixStride, row); }
-// The rows are known at steps that each stand in the middle of their share of the shutter.
-Leaf leafOf(CrowdDraw d, uint row, uint pose) {
+// The slice in which it leaps to another place, which begins with the step before that; 0: none.
+uint leapOf(CrowdDraw d, uint row) {
+    if (d.fourths == 0) return 0;
+    const Stands s = stands(d, row, 1);
+    const CrowdPose p = gPush.poses[d.firstPose];
+    const float size = max(max(length(s.x), length(s.y)), length(s.z)) * (length(p.across.xyz) + length(p.up.xyz));
+    return leapsAfter(stands(d, row, 0).at, s.at, stands(d, row, 2).at, size);
+}
+// The rows are known at steps that each stand in the middle of their share of the shutter. `leap`: leapOf's.
+Leaf leafOf(CrowdDraw d, uint row, uint pose, uint leap) {
     CrowdHead* head = gPush.head;
     Stands s = stands(d, row, 0);
     if (d.rowSteps > 1) {
         const float when = float(pose) / float(max(head->poses - 1, 1u));
         const float at = d.fourths != 0 ? 4.0 * when - 1.0 : when * float(d.rowSteps) - 0.5;
         const uint k = uint(clamp(floor(at), 0.0, float(d.rowSteps - 2)));
-        s = between(stands(d, row, k), stands(d, row, k + 1), at - float(k));
+        // Before the first step and after the last it goes on as between the two that no leap parts.
+        const uint from = leap == 1 && at < 0.0 ? 1 : leap == 2 && at > 2.0 ? 0 : k;
+        s = between(stands(d, row, from), stands(d, row, from + 1), at - float(from));
+        if (from != k) s.at += stands(d, row, 0).at + stands(d, row, 2).at - 2.0 * stands(d, row, 1).at;
     }
     const CrowdPose p = gPush.poses[d.firstPose + pose];
     float3 v[3];
@@ -111,12 +122,13 @@ void keyOfRow(uint3 group, uint3 thread) {
     Look look;
     if (!lookOf(d, wear.flags, row, look)) return;
     const CrowdHead head = *gPush.head;
+    const uint leap = leapOf(d, row);
     // Where it is over the whole shutter, and how far what is on it goes.
     float2 lo = 1e30, hi = -1e30, first[4], shift = 0;
     float nearest = 1e30, farthest = -1e30, size = 0, area = 0, longest = 0, deep = 0;
     bool finite = true;
     for (uint k = 0; k < head.poses; ++k) {
-        const Leaf l = leafOf(d, row, k);
+        const Leaf l = leafOf(d, row, k, leap);
         float2 at[4];
         for (uint c = 0; c < 4; ++c) {
             const float3 p = l.corner + ((c & 1) != 0 ? l.across : 0.0) + ((c & 2) != 0 ? l.up : 0.0);
@@ -132,11 +144,17 @@ void keyOfRow(uint3 group, uint3 thread) {
         size = min(length(a) / max(wear.u.w, 1.0), length(b) / max(wear.v.w, 1.0)), area = abs(a.x * b.y - a.y * b.x);
         longest = max(length(a), length(b)), deep = abs(l.across.z) + abs(l.up.z);
     }
-    if (!finite || !(farthest > head.near)) return;
+    if (!finite) return;
+    const bool opaque = (wear.flags & kCrowdOpaque) != 0;
     const bool crosses = nearest <= head.near;  // it reaches behind the camera
     if (crosses) lo = 0.0, hi = float2(head.size), area = float(head.size.x) * float(head.size.y);
-    if (any(hi < -1.0) || any(lo > float2(head.size) + 1.0)) return;
-    const Leaf middle = leafOf(d, row, head.poses / 2);
+    if (!(farthest > head.near) || any(hi < -1.0) || any(lo > float2(head.size) + 1.0)) {
+        // It is not in the picture as long as the shutter is open. An opaque one the view leaves out then as well: it has more round the picture, for what
+        // comes from there, and one that goes far would be looked for in all of it.
+        if (opaque) InterlockedOr(gTaken[thread.x / 32], 1u << thread.x % 32);
+        return;
+    }
+    const Leaf middle = leafOf(d, row, head.poses / 2, leap);
     if ((wear.flags & kCrowdOneSided) != 0) {  // corners that run on as the author's do from its front
         const float3 n = cross(middle.across, middle.up);
         if (!(dot(n, middle.corner) < 0)) return;
@@ -144,7 +162,6 @@ void keyOfRow(uint3 group, uint3 thread) {
     const float most = saturate(look.base.w) * wear.most;
     if (!(most * area > 1e-6)) return;
     const float distance = max(middle.corner.z + 0.5 * (middle.across.z + middle.up.z), head.near);
-    const bool opaque = (wear.flags & kCrowdOpaque) != 0;
     if (opaque) {
         // One that lamps light has one light, of its middle; the view has the larger ones, whose places it asks one by one.
         if (crosses || (wear.flags & kFlagDisplay) == 0 && longest > head.largest) return;
@@ -195,12 +212,12 @@ void crowdPieces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     if (grid == kCrowdGrids) return count(coarse);
     own->key = kCrowdNone;
     const CrowdDraw d = draws()[drawOfUnit(unit)];
-    const uint row = own->row - 64 * d.firstUnit, slices = coarse ? 1 : head.slices, last = head.poses - 1;
+    const uint row = own->row - 64 * d.firstUnit, slices = coarse ? 1 : head.slices, last = head.poses - 1, leap = leapOf(d, row);
     const float reach = 0.7 * (coarse ? float(head.coarse) : 1.0), side = float(crowdCell(grid, coarse));
     Swept way[kCrowdPoses - 1];
     float2 lo = 1e30, hi = -1e30;
     for (uint k = 0; k < slices; ++k) {
-        way[k] = sweptOver(gPush.head, leafOf(d, row, coarse ? 0 : min(k, last)), leafOf(d, row, coarse ? last : min(k + 1, last)), reach);
+        way[k] = sweptOver(gPush.head, leafOf(d, row, coarse ? 0 : min(k, last), leap), leafOf(d, row, coarse ? last : min(leap != 0 && k == leap ? k : k + 1, last), leap), reach);
         if (!way[k].any) continue;
         for (uint c = 0; c < 4; ++c) {
             const float2 at = sweptAt(way[k], bool2((c & 1) != 0, (c & 2) != 0));
@@ -210,7 +227,7 @@ void crowdPieces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint2 from = uint2(max(lo, 0.0) / side), until = uint2(ceil(clamp(hi, 0.0, float2(head.size)) / side));
     // One over the distance goes straight over the picture: at the middle of a square it is known where the copy itself isn't, and
     // below 0 its plane lies beyond all that is far.
-    const Leaf middle = leafOf(d, row, head.poses / 2);
+    const Leaf middle = leafOf(d, row, head.poses / 2, leap);
     const float3 n = cross(middle.across, middle.up);
     const float by = dot(n, middle.corner);
     for (uint y = from.y; y < until.y; ++y)
@@ -250,9 +267,10 @@ void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint flags = crowdWears(gPush.head)[index].flags, row = p.row - 64 * d.firstUnit;
     float* to = gPush.copies + i * crowdStride(head.poses);
     float2 lo = 1e30, hi = -1e30;
+    const uint leap = leapOf(d, row);
     Leaf middle = {};
     for (uint k = 0; k < head.poses; ++k) {
-        const Leaf l = leafOf(d, row, k);
+        const Leaf l = leafOf(d, row, k, leap);
         if (k == head.poses / 2) middle = l;
         [ForceUnroll] for (uint j = 0; j < 3; ++j) to[9 * k + j] = l.corner[j], to[9 * k + 3 + j] = l.across[j], to[9 * k + 6 + j] = l.up[j];
     }
@@ -265,7 +283,7 @@ void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     to = to + 9 * head.poses;
     [ForceUnroll] for (uint j = 0; j < 3; ++j) to[j] = tint[j], to[8 + j] = glow[j];
     to[3] = saturate(look.base.w), to[7] = saturate(look.params.x), to[11] = saturate(look.emission.w);
-    ((uint*)to)[4] = index | (shown ? kCrowdShown : 0), ((uint*)to)[5] = rank, ((uint*)to)[6] = cell;
+    ((uint*)to)[4] = index | leap << kCrowdLeaps | (shown ? kCrowdShown : 0), ((uint*)to)[5] = rank, ((uint*)to)[6] = cell;
     if (i >= fine) return;
     // How much of the picture its box takes, for the batches.
     for (uint c = 0; c < 4; ++c) {
@@ -290,7 +308,7 @@ void crowdArguments() {
     const uint fine = f->fine, coarse = f->coarse;
     f->all = uint4(6 * fine, head.slices, 0, 0);
     f->low = uint4(6 * coarse, 1, 0, 0);
-    f->drawn = uint4(6 * f->cards, 8, 0, 0);
+    f->drawn = uint4(3 * f->cards, 8, 0, 0);  // vsCards
     f->lit = uint4(min((f->seen + 63) / 64, 1024u), (f->seen + 65535) / 65536, 1, 0);
     // The nearest that have weight are drawn before all others where there are any. Where all of them together cover the picture
     // several times, those behind are drawn a part at a time, so that what is full by then costs nothing more.

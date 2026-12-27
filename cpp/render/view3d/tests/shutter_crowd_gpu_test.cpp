@@ -76,7 +76,7 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
       std::shared_ptr<const scene::FrameDescription> three;  // the opaque copies of a view are described in the middle too
       if (copies && (c.shot.opaque || c.shot.mixed)) {
         Shutter at = s;
-        at.steps = 3, at.from = .125f, at.to = .875f;
+        at.steps = 3, at.from = s.from + .125f * (s.to - s.from), at.to = s.from + .875f * (s.to - s.from);
         three = shutter_frame(meshes_, at, c.shot.width, c.shot.height);
       }
       desc = scene::scene3_steps(*desc) == 1 ? scene::middle_of_still(*desc) : scene::with_middle(*desc, three.get());
@@ -231,6 +231,7 @@ INSTANTIATE_TEST_SUITE_P(Cards, CopiesOverAShutter,
                                            // Of lamps' light, polished a little, turning by one radian and by three.
                                            Case{.name = "confetti", .shot = cards({.rows = 2000, .large = .1, .spin = 1, .shown = false, .light = true, .matte = true}), .largest = 4000, .over = 1.2}, Case{.name = "flutter", .shot = cards({.rows = 2000, .large = .1, .spin = 3, .shown = false, .light = true, .matte = true}), .largest = 4000, .over = 1.3},
                                            Case{.name = "wall", .shot = cards({.rows = 2000, .large = .1, .shift = .3, .from = 8, .wall = true}), .shutter = {.way = 0}, .over = 1.2}, Case{.name = "wall_slow", .shot = cards({.rows = 2000, .large = .1, .shift = .02, .from = 8, .wall = true}), .shutter = {.way = 0}, .over = 1.2},
+                                           Case{.name = "leaping", .shot = cards({.rows = 300, .large = .2, .leap = 1.5}), .over = 1.2},
                                            Case{.name = "small", .shot = cards({.rows = 4000, .large = .03}), .over = 1.2}, Case{.name = "cards_glass", .shot = cards({.rows = 400}), .shutter = {.glass = true}, .over = 1.2},
                                            // A card's edge hides what lets light through behind it by whole halves of a slice, and not by the share of the pixel that it covers.
                                            Case{.name = "mixed", .shot = {.rows = 1500, .large = .1, .light = true, .mixed = true, .matte = true}, .largest = 4000, .over = 1.45}, Case{.name = "mixed_glass", .shot = {.rows = 1500, .large = .1, .light = true, .mixed = true, .matte = true}, .shutter = {.glass = true}, .largest = 4000, .over = 1.45}),
@@ -239,7 +240,7 @@ INSTANTIATE_TEST_SUITE_P(Rooms, CopiesOverAShutter,
                          ::testing::Values(Case{"still", still(), {.way = 0}}, Case{"still_light", still(lit({.opacity = .7})), {.way = 0}}, Case{"still_glass", still(), {.way = 0, .glass = true}},
                                            Case{"moving", {}, {}}, Case{"over_things_at_rest", {}, {.way = 0}}, Case{"glass", {}, {.glass = true}}, Case{"cards", {}, {.cards = true}}, Case{.name = "gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5}, Case{.name = "clear_gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5, .clear = true},
                                            Case{.name = "overlays", .shutter = {.moving_overlay = true}}, Case{.name = "overlays_glass", .shutter = {.moving_overlay = true, .glass = true}}, Case{"light", lit({.opacity = .7, .gives = 5}), {}}, Case{"lamps", lit({.rows = 1500, .large = .1, .matte = true}), {}},
-                                           Case{"light_glass", lit({.gives = 5}), {.glass = true}}, Case{"both", {.rows = 80, .light = true}, {.glass = true}}, Case{"camera", {.shift = .1}, {.pan = true}},
+                                           Case{"light_glass", lit({.gives = 5}), {.glass = true}}, Case{"both", {.rows = 80, .light = true}, {.glass = true}}, Case{"camera", {.shift = .1}, {.pan = true}}, Case{.name = "leaping_leaves", .shot = {.rows = 150, .large = .25, .leap = 1.5}, .over = 1.2},
                                            Case{"floor_still", still({.rows = 400, .large = .3, .floor = 1.2}), {.way = 0}}, Case{.name = "floor", .shot = {.rows = 400, .large = .3, .shift = .2, .spin = .5, .floor = 1.2}, .shutter = {.way = 0}, .over = 1.05},
                                            Case{.name = "coarse", .shot = {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = .1, .lean = .05}, .shutter = {.glass = true}},
                                            Case{.name = "coarse_as_sharp", .shot = {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = .1, .lean = .05}, .shutter = {.glass = true}, .sharp = true},

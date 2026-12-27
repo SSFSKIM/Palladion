@@ -74,7 +74,7 @@ void crowdLight(uint3 id : SV_DispatchThreadID) {
     const uint at = gPush.seen[copy];
     float* look = gPush.copies + at * crowdStride(head.poses) + 9 * head.poses;
     const uint which = asuint(look[4]);
-    CrowdWear* wear = crowdWears(gPush.head) + (which & ~kCrowdShown);
+    CrowdWear* wear = crowdWears(gPush.head) + crowdDrawOf(which);
     const uint flags = wear->flags;
     const float3 tint = float3At(look), gives = float3At(look + 8);
     const uint thing = wear->draw;
@@ -89,7 +89,7 @@ void crowdLight(uint3 id : SV_DispatchThreadID) {
     if ((flags & kCrowdOpaque) != 0) {
         if (!isShown) {
             float turns = 1.0;
-            for (uint k = 0; k < head.slices; ++k) turns = min(turns, turnOf(leafAt(gPush.copies, head.poses, at, k), leafAt(gPush.copies, head.poses, at, k + 1)));
+            for (uint k = 0; k < head.slices; ++k) turns = min(turns, turnOf(leafAt(gPush.copies, head.poses, at, k), leafAfter(gPush.copies, head.poses, at, k)));
             // A glint of a rather smooth one lies within a tenth of a radian: a part is a sixteenth, or as short as there is room for.
             const uint parts = min(turns > 0.998 ? 1u : turns > 0.992 ? 2u : turns > 0.968 ? 4u : 8u, head.cardLight);
             uint* to = crowdCardLight(gPush.head, gPush.light, copy);
@@ -97,7 +97,7 @@ void crowdLight(uint3 id : SV_DispatchThreadID) {
             [loop] for (uint n = 0; n <= head.slices * parts; ++n) {
                 const uint k = min(n / parts, head.slices - 1u);
                 float3 one, more;
-                lightOf(between(leafAt(gPush.copies, head.poses, at, k), leafAt(gPush.copies, head.poses, at, k + 1), float(n - k * parts) / float(parts)), look, colour, thing, comes, one, more);
+                lightOf(between(leafAt(gPush.copies, head.poses, at, k), leafAfter(gPush.copies, head.poses, at, k), float(n - k * parts) / float(parts)), look, colour, thing, comes, one, more);
                 most = max(most, sent(to + kCrowdLightEach * n, one, apart ? more : more + gives, tint));
             }
         }
@@ -111,7 +111,7 @@ void crowdLight(uint3 id : SV_DispatchThreadID) {
     // of what lies about it, by how near, so that a glint counts for as long as it lasts. Each side of it has its own light.
     for (uint k = 0; !isShown && k < head.poses; ++k) {
         const uint next = min(k + 1, head.poses - 1);
-        const Leaf a = leafAt(gPush.copies, head.poses, at, k), b = leafAt(gPush.copies, head.poses, at, next);
+        const Leaf a = leafAt(gPush.copies, head.poses, at, k), b = next == k ? a : leafAfter(gPush.copies, head.poses, at, k);
         const float turns = turnOf(a, b);
         const uint parts = turns > 0.99 ? 1u : turns > 0.9 ? 2u : 4u;
         const bool same = areaOf(a) * areaOf(b) >= 0.0;

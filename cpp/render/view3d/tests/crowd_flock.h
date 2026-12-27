@@ -85,6 +85,8 @@ struct Shot {
   bool opaque = false, mixed = false;            // plain opaque cards; or of the two draws the second one alone
   bool matte = false;                            // what is light sends that of the lamps, by colours of its own
   bool wall = false;                             // they lie edge to edge in one plane, `from` away, and go together
+  double leap = 0;                               // each row is this much higher from a moment of its own in the shutter on; 0: none
+  U ticks() const { return leap != 0 ? 200 : 1; }  // steps of the table
   U width = 160, height = 96;
   U moments = 12, places = 3;                    // of the truth, in a slice and a side of a pixel
 };
@@ -134,7 +136,19 @@ struct Flock : table::Rows {
                             w[3] * q[2] + w[0] * q[1] - w[1] * q[0] + w[2] * q[3], w[3] * q[3] - w[0] * q[0] - w[1] * q[1] - w[2] * q[2]};
       turn.insert(turn.end(), q, q + 4), turn2.insert(turn2.end(), r2, r2 + 4);
     }
-    samples(table, {at, turn}), samples(table, {at2, turn2});
+    std::vector<double> leaps;
+    for (U r = 0; s.leap != 0 && r < s.rows; ++r) leaps.push_back(kOpens + kLong * (.5 + .5 * u(rng)));
+    for (U k = 0; k <= s.ticks(); ++k) {
+      const double f = double(k) / s.ticks();
+      std::vector<double> a = at, q = turn;
+      for (std::size_t i = 0; i < a.size(); ++i) a[i] += f * (at2[i] - at[i]) + (s.leap != 0 && i % 3 == 1 && f > leaps[i / 3] ? s.leap : 0);
+      for (std::size_t i = 0; i < q.size(); i += 4) {
+        double n = 0;
+        for (std::size_t j = i; j < i + 4; ++j) q[j] += f * (turn2[j] - turn[j]), n += q[j] * q[j];
+        for (std::size_t j = i; s.leap != 0 && j < i + 4; ++j) q[j] /= std::sqrt(n);
+      }
+      samples(table, {a, q});
+    }
     S::CopiesT c;
     c.table = table, c.place = 0, c.turn = 1, c.size = 2;
     S::NodeKindUnion k;
@@ -184,7 +198,7 @@ struct Flocked {
   /// The draws of `s`, those that are shown and those that are light; where they stand is said by the rows alone.
   std::vector<scene::Draw3> draws(const Shot& s, std::span<const float> when) const {
     std::vector<RowTables::Instant> at;
-    for (const float t : when) at.push_back({std::int64_t(std::llround(double(table::kStep) * (s.moves ? kOpens + kLong * double(t) : kOpens))), {}});
+    for (const float t : when) at.push_back({std::int64_t(std::llround(double(table::kStep) * s.ticks() * (s.moves ? kOpens + kLong * double(t) : kOpens))), {}});
     if (!s.moves) at.resize(1);
     const auto work = std::make_shared<const RowWork>(RowTables::work(tables, ask, at));
     const auto looks = std::make_shared<const RowWork>(RowTables::work(tables, kept, std::span(at).first(1)));

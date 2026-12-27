@@ -48,13 +48,17 @@ struct Varying {
 [shader("vertex")]
 Varying vsCards(uint vertex : SV_VertexID, uint sample : SV_InstanceID) {
     CrowdHead* head = gDraw.head;
-    const uint i = crowdFound(head)->fine + crowdFound(head)->coarse + vertex / 6, c = vertex % 6, e = c < 3 ? c : c == 3 ? 2 : c == 4 ? 1 : 3;
+    const uint i = crowdFound(head)->fine + crowdFound(head)->coarse + vertex / 3, c = vertex % 3;
     float* words = gDraw.copies + i * crowdStride(head->poses) + 9 * head->poses;
-    const Leaf from = leafAt(gDraw.copies, head->poses, i, gDraw.slice), to = leafAt(gDraw.copies, head->poses, i, gDraw.slice + 1);
     const float t = 0.5 * (float(sample >> 2) + (float(kMomentOf[sample & 3u]) + 0.5) / 4.0);  // of the slice
+    Leaf from = leafAt(gDraw.copies, head->poses, i, gDraw.slice), to = leafAt(gDraw.copies, head->poses, i, gDraw.slice + 1);
+    if (gDraw.slice != 0u && crowdLeapOf(asuint(words[4])) == gDraw.slice) {  // nobody knows when: in the middle
+        if (t < 0.5) to = from;
+        else from = to;
+    }
     const Leaf now = { lerp(from.corner, to.corner, t), lerp(from.across, to.across, t), lerp(from.up, to.up, t) };
     Varying o;
-    o.uv = float2((e & 1) != 0 ? 1.0 : 0.0, (e & 2) != 0 ? 1.0 : 0.0);
+    o.uv = float2(c == 1 ? 2.0 : 0.0, c == 2 ? 2.0 : 0.0);  // one triangle, half of which is the copy: hundreds of thousands are a few pixels large
     const float3 p = now.corner + now.across * o.uv.x + now.up * o.uv.y;
     const float2 size = float2(head->size), all = size * float2(4, 2);
     const float2 onto = p.xy * head->focal + p.z * (head->middle + 0.5 - kCrowdPlaces[sample & 3u] + size * float2(tileAt(sample)));  // px, times p.z
@@ -75,7 +79,7 @@ Varying vsCards(uint vertex : SV_VertexID, uint sample : SV_InstanceID) {
         const CrowdSent sent = mixOf(crowdSentAt(at), crowdSentAt(at + kCrowdLightEach), first * last >= 0.0 ? into : mine * last > 0.0 ? 1.0 : 0.0);
         o.by = sent.by, o.beside = sent.beside;
     }
-    o.what = uint2(asuint(words[4]) & ~kCrowdShown, sample);
+    o.what = uint2(crowdDrawOf(asuint(words[4])), sample);
     return o;
 }
 [shader("fragment")]
@@ -88,6 +92,7 @@ float4 fsCards(Varying i) : SV_Target0 {
     const float2 x = ddx(i.uv), y = ddy(i.uv);
     if ((flags & kCrowdPicture) != 0) c = float4(nonuniform(d->picture).SampleGrad(nonuniform(d->read), pictureAt(d->u, d->v, i.uv), pictureBy(d->u, d->v, x), pictureBy(d->u, d->v, y)).rgb, 1);
     if ((flags & kCrowdGlow) != 0) gives = nonuniform(d->glow).SampleGrad(nonuniform(d->readGlow), pictureAt(d->u2, d->v2, i.uv), pictureBy(d->u2, d->v2, x), pictureBy(d->u2, d->v2, y)).rgb;
+    if (any(i.uv > 1.0 + 1e-6)) discard;  // past it; two that lie edge to edge let nothing through
     const int2 at = int2(i.at.xy) - int2(head->size * tileAt(i.what.y));
     if (any(at < 0) || any(at >= int2(head->size))) discard;  // the picture beside it
     if ((gDraw.flags & kSolids) != 0u && !(i.at.z > gDraw.then.Load(int3(at + int2(head->size * uint2(gDraw.slice & 1u, gDraw.slice >> 1)), 0))[i.what.y >> 2])) discard;

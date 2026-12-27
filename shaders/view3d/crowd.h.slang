@@ -13,10 +13,13 @@ static const uint kCrowdBatches = 4;   // behind what is nearest and has weight
 static const uint kCrowdLevels = 16;   // depths of the coarse layer
 static const uint kCrowdBins = 256;    // of the copies' areas, in their order
 static const uint kCrowdLook = 12;     // words of a copy after its poses: what its colour is times, as it is stated (light, where it wears no picture), and
-                                       // how much of it shows; its draw and kCrowdShown, which of the copies seen it is, which piece, how much of a
+                                       // how much of it shows; its draw with kCrowdLeaps and kCrowdShown, which of the copies seen it is, which piece, how much of a
                                        // metal; what it gives off, or what the picture of that is times, and how rough it is
 static const uint kCrowdGrids = 5;     // each twice as wide as the one before (crowdCell)
 static const uint kCrowdShown = 0x80000000u;  // it is shown light
+static const uint kCrowdLeaps = 29u;          // from this bit on two: the slice in which it leaps to another place (row_stands.h.slang), 0: none
+uint crowdDrawOf(uint word) { return word & (1u << kCrowdLeaps) - 1u; }
+uint crowdLeapOf(uint word) { return word >> kCrowdLeaps & 3u; }
 
 static const float2 kCrowdPlaces[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };  // of a pixel, the raster's four
 
@@ -119,6 +122,11 @@ Leaf leafAt(float* copies, uint poses, uint i, uint pose) {
     Leaf l;
     l.corner = float3At(at), l.across = float3At(at + 3), l.up = float3At(at + 6);
     return l;
+}
+// Where it is as a slice closes: one that leaps in it stays till then where it was as it opened.
+Leaf leafAfter(float* copies, uint poses, uint i, uint slice) {
+    const uint leap = crowdLeapOf(((uint*)copies)[i * crowdStride(poses) + 9 * poses + 4]);
+    return leafAt(copies, poses, i, leap != 0u && leap == slice ? slice : slice + 1);
 }
 
 // ---- pieces

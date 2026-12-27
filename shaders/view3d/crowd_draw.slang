@@ -69,11 +69,11 @@ Varying vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     o.at = float4(0, 0, -1, 1);
     o.tint = float4(words[0], words[1], words[2], words[3]), o.glow = float3At(words + 8);
     const uint piece = asuint(words[6]);
-    o.what = uint4(asuint(words[4]) & ~kCrowdShown, coarse ? (i - found()->fine) * kCrowdLevels / found()->coarse : instance, piece, 0);
+    o.what = uint4(crowdDrawOf(asuint(words[4])), coarse ? (i - found()->fine) * kCrowdLevels / found()->coarse : instance, piece, 0);
     // Of the coarse layer's levels the k-th holds the copies from k N / kCrowdLevels on (crowdArguments).
     if (coarse) for (const uint n = found()->coarse; (o.what.y + 1) * n / kCrowdLevels <= i - found()->fine;) ++o.what.y;
     const uint last = head->poses - 1, p0 = coarse ? 0 : min(instance, last), p1 = coarse ? last : min(instance + 1, last);
-    const Leaf from = leafAt(gPush.copies, head->poses, i, p0), to = leafAt(gPush.copies, head->poses, i, p1);
+    const Leaf from = leafAt(gPush.copies, head->poses, i, p0), to = p1 == p0 + 1 ? leafAfter(gPush.copies, head->poses, i, p0) : leafAt(gPush.copies, head->poses, i, p1);
     if ((gPush.flags & kNearest) != 0) {
         const float side = max(dot(from.across, from.across), dot(from.up, from.up)) * head->focal * head->focal;
         if (o.tint.w * wears()[o.what.x].most < kWeight || side < kLeast * kLeast * from.corner.z * from.corner.z) return o;

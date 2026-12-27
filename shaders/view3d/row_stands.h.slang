@@ -12,6 +12,13 @@ Stands standsAt(float* matrices, uint row) {
     s.x = float3(a.x, b.x, c.x), s.y = float3(a.y, b.y, c.y), s.z = float3(a.z, b.z, c.z), s.at = float3(a.w, b.w, c.w);
     return s;
 }
+// A row that comes round again (falls through the floor and begins at the top, by `mod`) is at one place and then at another, and at none
+// in between: of three steps evenly apart 1 where it leaps after the first, 2 after the second, 0 where it goes. A leap is four times as far as
+// it goes from the other step to the next, and more than four times its `size`.
+uint leapsAfter(float3 a, float3 b, float3 c, float size) {
+    const float x = distance(a, b), y = distance(b, c), least = 4.0 * size;
+    return x > max(4.0 * y, least) ? 1u : y > max(4.0 * x, least) ? 2u : 0u;
+}
 // Between two of its places, or beyond them: it goes straight on, and turns evenly.
 Stands between(Stands a, Stands b, float f) {
     Stands o;
