@@ -222,6 +222,57 @@ def round_about(tris, at, way) -> float:
     return min(worst / max(.12 * size, 1e-12), 1.0)
 
 
+def rim_round(tris, at, many: int = 8) -> np.ndarray:
+    """Places of a round edge or wall that `at` is on, `many` x 3, itself the first and the others evenly round from it: of a cup's rim, wherever that has its handle. It alone where that is not round, or no wider than a tenth of the thing."""
+    tris, at = np.asarray(tris, float), np.asarray(at, float)
+    P = tris.reshape(-1, 3)
+    size, middle = float(np.ptp(P, 0).max()), weight(tris)[0]
+    for n in np.eye(3)[[2, 0, 1]]:  # upright as it lies by itself, or along another of its own ways
+        level = (at - middle) @ n
+        off = (tris - at) @ n + .02 * size * np.sign(level)  # cut a little on this side of an edge
+        crossed = (off.min(1) < 0) & (off.max(1) > 0)
+        if not crossed.any():
+            continue
+        ends = _cut_by(tris[crossed], off[crossed])
+        long = np.linalg.norm(ends[:, 1] - ends[:, 0], axis=1)
+        if not long.sum() > .3 * size:
+            continue
+        x = np.linalg.svd(n[None])[2][1:]  # two ways across
+        q, w = ((ends[:, :1] + (ends[:, 1:] - ends[:, :1]) * np.linspace(.05, .95, 7)[None, :, None]) @ x.T).reshape(-1, 2), np.repeat(long, 7)
+        if (c := _middle_of(q, w, at @ x.T)) is None or not np.linalg.norm(r := at - (c @ x + (at @ n) * n)) > .1 * size:
+            continue
+        a = np.linspace(0, 2 * np.pi, many, endpoint=False)[:, None]
+        round_ = at - r + r * np.cos(a) + np.cross(n, r) * np.sin(a)
+        lines = ends[:, [0, 1, 1]]
+        if all(np.linalg.norm(nearest(of, p) - p, axis=1).min() < much * size for p in round_ for of, much in ((tris, .02), (lines, .04))):
+            return round_
+    return at[None]
+
+
+def _cut_by(tris, d) -> np.ndarray:
+    """The lines, n x 2 x 3, in which triangles cross the plane from which their corners are `d` off, on both sides of it."""
+    alone = np.where((d > 0).sum(1) == 1, (d > 0).argmax(1), (d <= 0).argmax(1))  # the corner that is by itself on its side
+    i = np.arange(len(tris))
+    a, da = tris[i, alone], d[i, alone]
+    return np.stack([a + (tris[i, j] - a) * (da / (da - d[i, j]))[:, None] for j in ((alone + 1) % 3, (alone + 2) % 3)], 1)
+
+
+def _middle_of(q, w, at) -> np.ndarray | None:
+    """The middle of the circle that most of some places in a plane lie on, whatever else is there, a handle; None where `at` is not about as far from it, within a wall's thickness."""
+    some = np.random.default_rng(0).integers(len(q), size=(400, 3))
+    o, p, k = q[some[:, 0]], q[some[:, 1]] - q[some[:, 0]], q[some[:, 2]] - q[some[:, 0]]
+    turn, a, b = 2 * (p[:, 0] * k[:, 1] - p[:, 1] * k[:, 0]), (p * p).sum(1), (k * k).sum(1)
+    fine = np.abs(turn) > 1e-2 * np.sqrt(a * b)
+    o, p, k, a, b, turn = (v[fine] for v in (o, p, k, a, b, turn))
+    c = np.stack([a * k[:, 1] - b * p[:, 1], b * p[:, 0] - a * k[:, 0]], 1) / turn[:, None]
+    r, c = np.linalg.norm(c, axis=1), c + o
+    if not len(c):
+        return None
+    on = np.maximum(1 - np.abs(np.linalg.norm(q[None] - c[:, None], axis=2) / r[:, None] - 1) / .03, 0.0) @ w * (r < .6 * np.ptp(q, 0).max())  # a flat side is no part of a wide one
+    c, r = c[on.argmax()], r[on.argmax()]
+    return c if abs(np.linalg.norm(at - c) / r - 1) < .15 else None
+
+
 def of_bones(chains) -> np.ndarray:
     """The triangles of tubes round chains of places, `[(k x 3, how thick)]`, closed at their ends: a hand by its bones."""
     out, a = [], np.linspace(0, 2 * np.pi, 9)

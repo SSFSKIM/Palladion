@@ -238,7 +238,7 @@ def test_what_is_aimed_goes_round_so_that_the_arm_has_it_easy_and_it_stands_as_i
     at = np.array((-.15, -.38, 1.1))
     ring = P.Torus(.035, .012).move_to(at)
     s.add(girl, ring)
-    s.play(P.Act(girl, {.8: {R: {"at": ring, "holds": ring}}, 1.6: {R: {"at": "mouth", "with": tuple(at + (0, -.047, 0)), "aims": "back"}}}))
+    s.play(P.Act(girl, {.8: {R: {"at": ring, "holds": ring}}, 1.6: {R: {"at": tuple(girl["mouth"].get_center()), "with": tuple(at + (0, -.047, 0)), "aims": "back"}}}))
     turn = np.array([holding.turned(holding.holding(ring).now()[1], v) for v in np.eye(3)]).T
     assert np.allclose(turn @ (0, -1, 0), (0, 1, 0), atol=.03) and turn[2, 2] > .6
     F, S = girl.plain, girl._state_now()
@@ -347,3 +347,40 @@ def test_a_tool_is_drawn_back_by_itself_before_it_hits(file, pld_ir, tmp_path): 
         assert np.allclose(looks[round(2.2 * FPS)], to, atol=.02)
         want = np.cos(stage.WINDS) * to + np.sin(stage.WINDS) * np.array(back, float) if back else to
         assert np.allclose(looks[round(1.75 * FPS)], want, atol=.06), (raised, hit, looks[round(1.75 * FPS)], want)
+
+
+def test_any_place_on_a_round_rim_does_at_a_mouth(file):
+    """She drinks from the side of a mug that is handy, whichever was named; from a box, by the edge that was; and one that has it already, by which is best as she has it."""
+    for round_ in (True, False):
+        s, girl = P.Scene(), P.Figure(file, alive=0)
+        at = np.array((-.2, -.38, 1.1))
+        mug = (P.Cylinder(radius=.03, height=.09) if round_ else P.Box(.06, .06, .09)).move_to(at)
+        rim = at + (0, -.03, .045)  # the far side, which comes to her mouth only as the hand goes round behind it
+        s.add(girl, mug)
+        s.play(P.Act(girl, {.8: {R: {"at": mug, "holds": mug}}, 1.6: {R: {"at": "mouth", "with": tuple(rim), "aims": {"up": 1, "back": .5}}}}))
+        off = np.array(holding.moved(holding.back(holding.holding(mug).now()), tuple(float(v) for v in girl["mouth"].get_center())), float) - at
+        if not round_:
+            assert np.allclose(off, rim - at, atol=4e-3)
+            continue
+        assert abs(np.hypot(*off[:2]) - .03) < 4e-3 and abs(off[2] - .045) < 4e-3 and off[1] > -.028, off
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    mug = P.Cylinder(radius=.03, height=.09).move_to(at)
+    s.add(girl, mug)
+    s.play(P.Act(girl, {.8: {R: {"at": mug, "holds": mug}}}))
+    s.play(P.Act(girl, {.8: {R: {"at": "mouth", "with": tuple(rim), "aims": {"up": 1, "back": .5}}}}))
+    off = np.array(holding.moved(holding.back(holding.holding(mug).now()), tuple(float(v) for v in girl["mouth"].get_center())), float) - at
+    assert abs(np.hypot(*off[:2]) - .03) < 4e-3 and off[1] > -.028, off
+    up = lambda: holding.turned(holding.holding(mug).now()[1], (0.0, 0.0, 1.0))[2]  # noqa: E731
+    assert up() < .95
+    s.play(P.Act(girl, {.8: {R: {"at": (-.15, -.35, 1.15)}}}))
+    assert up() > .99 and np.allclose(mug.get_center(), (-.15, -.35, 1.15), atol=4e-3)  # and nobody goes on holding it tipped
+
+
+def test_the_places_round_a_rim_are_found_whatever_handle_it_has():
+    wall, handle = skin.of(P.Cylinder(radius=.03, height=.09)), skin.of(P.Torus(.025, .006).rotate(np.pi / 2, axis=(1, 0, 0)).shift((.04, 0, .02)))
+    mug, some = np.concatenate([wall, handle]), None
+    for at in ((0, .03, .045), (-.03, 0, .01)):
+        some = skin.rim_round(mug, at)
+        assert len(some) == 8 and np.allclose(some[0], at) and np.allclose(some.mean(0), (0, 0, at[2]), atol=1e-3)
+    assert len(skin.rim_round(skin.of(P.Box(.06, .06, .09)), (0, .03, .045))) == 1  # a square one has no other like it
+    assert len(skin.rim_round(skin.of(P.Cylinder(radius=.004, height=.2)), (0, .004, .1))) == 1  # and a pen's point is a point

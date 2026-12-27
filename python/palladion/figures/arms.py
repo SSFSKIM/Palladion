@@ -28,6 +28,8 @@ THICK = .16
 UPPER, LOWER, HAND = (.55, .8, 1.0), (.3, .6, .9), (.5, 1.1, 1.7)
 #: How many balls and lines at most a place has.
 BALLS, LINES = 16, 3
+#: What `Places` has a row of for each.
+OF_EACH = ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back", "other")
 
 
 @dataclass
@@ -44,22 +46,23 @@ class Places:
     lines: np.ndarray  # n x LINES x 7, a face, the way from it to the camera, and how large the face is
     toward: np.ndarray  # n x 3, the way to whom it is held out there, or nothing: the hand is on the other side of it
     back: np.ndarray  # n x 3, where the chest has its back; nothing for what has none
+    other: np.ndarray  # n, for which place on the thing this is, of several that would do as well wherever it is put, as a round rim's at a mouth: one of them counts, everywhere the same; -1 where it is for all
     side: float = 1.0  # a left arm's or a right one's, -1; 0 of a limb that has no such elbow
 
     @classmethod
     def of(cls, rows, side: float) -> "Places | None":
-        """From rows `(shoulder, out, up, (upper, lower), dear, which, balls, lines, toward, back)`."""
+        """From rows `(shoulder, out, up, (upper, lower), dear, which, balls, lines, toward, back)`, and `other` where that isn't 0."""
         if not rows:
             return None
         many = lambda v, n, k: np.concatenate([np.reshape(v, (-1, k))[:n], np.zeros((max(n - len(v), 0), k))])  # noqa: E731
-        a, b, c, d, e, f, g, h, i, j = zip(*rows)
-        return cls(*(np.array(v, float) for v in (a, b, c, d, e, f)), np.array([many(v, BALLS, 4) for v in g]), np.array([many(v, LINES, 7) for v in h]), np.array(i, float), np.array(j, float), side)
+        a, b, c, d, e, f, g, h, i, j, k = zip(*(row if len(row) == 11 else (*row, 0) for row in rows))
+        return cls(*(np.array(v, float) for v in (a, b, c, d, e, f)), np.array([many(v, BALLS, 4) for v in g]), np.array([many(v, LINES, 7) for v in h]), np.array(i, float), np.array(j, float), np.array(k, int), side)
 
     def __len__(self):
         return len(self.which)
 
     def __getitem__(self, i) -> "Places":
-        return replace(self, **{k: getattr(self, k)[i] for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back")})
+        return replace(self, **{k: getattr(self, k)[i] for k in OF_EACH})
 
     def turned(self, L) -> "Places":
         """The same for a hand that is another way round, `p @ L`."""
@@ -75,10 +78,10 @@ class Places:
         return replace(self, shoulder=self.shoulder - p, balls=balls, lines=lines)
 
     def rounded(self, digits: int = 7) -> "Places":
-        return replace(self, **{k: np.round(getattr(self, k), digits) for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back")})
+        return replace(self, **{k: np.round(getattr(self, k), digits) for k in OF_EACH})
 
     def bytes(self) -> bytes:
-        return b"".join(np.ascontiguousarray(getattr(self, k)).tobytes() for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back")) + str((self.balls.shape, self.side)).encode()
+        return b"".join(np.ascontiguousarray(getattr(self, k)).tobytes() for k in OF_EACH) + str((self.balls.shape, self.side)).encode()
 
 
 def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO, was: float | None = None) -> tuple:
@@ -170,11 +173,14 @@ def thing_in_way(points, balls, lines, long: float) -> float:
 def cost(places: Places | None, long: float, at, L, clear: bool = True, some=ROUND_TO) -> np.ndarray:
     """What it costs, for rows of places of a thing in the hand and turns of that, that the hand goes on having it so to all the places where it is brought. Who takes a cup to drink from it takes it as it will be held at the mouth.
     What a place costs however the hand has the thing isn't counted: beside it nothing else would be."""
-    if places is None or not len(at):
-        return np.zeros(len(at))
+    return np.zeros(len(at)) if places is None or not len(at) else each_cost(places, long, at, L, clear, some).min(0)
+
+
+def each_cost(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO) -> np.ndarray:
+    """The same for each place on the thing that would do as well (`Places.other`), a row for each."""
     out, step = [], max(int(40000 / max(len(places) * len(some), 1)), 1)
     for i in range(0, len(at), step):
         c, _ = ease(places, long, at[i:i + step], L[i:i + step], clear, some)
-        each = np.stack([c[:, mine].min(1) - places.dear[mine].min() for mine in (places.which == k for k in np.unique(places.which))])
-        out.append(.8 * each.max(0) + .2 * each.mean(0))
-    return np.concatenate(out)
+        each = np.stack([[c[:, mine & (places.other == k) | mine & (places.other < 0)].min(1) - places.dear[mine].min() for k in range(max(int(places.other.max()), 0) + 1)] for mine in (places.which == k for k in np.unique(places.which))], 1)
+        out.append(.8 * each.max(1) + .2 * each.mean(1))
+    return np.concatenate(out, 1)

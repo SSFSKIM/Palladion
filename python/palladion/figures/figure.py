@@ -99,6 +99,8 @@ THUMB = (.66, .24), (.45, .24), (.45, .24)
 GOES_UP = .25, .5
 #: How long a hand takes at most to what it hits, in seconds.
 STRIKES = .30
+#: What the rest of the body gives to a blow, back as the hand is drawn back and on as it hits: how far the chest nods, and turns with that shoulder; how far that is raised; and how long before the blow and after it.
+THROWS, THROWN = {("chest", "nod"): (.05, -.09), ("chest", "turn"): (.09, -.05), ("shoulder", "up"): (.30, 0.0)}, (.70, .24, .50)
 #: How much further the small jumps of resting eyes go for each radian that half of what is looked at is wide.
 ROAMS = 50.0
 
@@ -1651,8 +1653,13 @@ class Figure:
         place = place or self._place_now
         ways = self._onward(ways if told else self._by_how_far(ways, begins or {}, place, laden, gives), place, stops)
         ways = self._sits_down(ways)
-        ways, softly = _struck(ways, hits) if hits else (ways, {})
+        ways, softly = _struck(_thrown(ways, [(h, t) for h, t in hits if h in hands], self._has_joint), hits) if hits else (ways, {})
         return carried(ways, {*self._controls.limbs, *self.chains, "left elbow", "right elbow"}, hands, softly)
+
+    def _has_joint(self, name: str) -> bool:
+        """Whether a pose may turn a part of the body by this name."""
+        side, _, part = name.rpartition(" ")
+        return (part or name) in self.card.body and not (name == "chest" and self.chains and "arm" not in self.card.body)
 
     def _waits(self, ways, begins, laden, gives):
         """Limbs that aren't hands stay with what they have out for another until that one has it (`_by_how_far` sees to hands), unless a pose says when they set out."""
@@ -2515,6 +2522,32 @@ def round_box(p, q, middle, turn, half, clear=.085):
         i, j = np.unravel_index(int(np.argmin(far)), far.shape)
         best = np.stack([u[i], v[j]]) if np.isfinite(far[i, j]) else np.zeros((0, 3))
     return best @ np.asarray(turn, float).T + middle
+
+
+def _thrown(ways: dict, hits, has) -> dict:
+    """The ways of an act in which hands hit something, `(a hand, a second)`, with what the body gives to that besides what the poses say of it: no two blows are thrown alike."""
+    out, (sets_out, back, rests) = dict(ways), THROWN
+    for hand in dict.fromkeys(h for h, _ in hits):
+        side, at = hand.split(" ")[0], sorted(t for h, t in hits if h == hand)
+        for (part, way), (up, on) in THROWS.items():
+            c = (part if part == "chest" else f"{side} {part}", way)
+            if not has(c[0]):
+                continue
+            x = numpy.array([at[0] - sets_out, *(v for t in at for v in (t - back, t)), at[-1] + rests])
+            much = numpy.array([(1.0, .8, 1.15)[k % 3] for k in range(len(at))]) * (-1.0 if way == "turn" and side == "right" else 1.0)
+            y = numpy.array([0.0, *(v * m for m in much for v in (up, on)), 0.0])
+            keep = numpy.r_[True, numpy.diff(x) > .02]
+            blow, was = Way(x[keep], y[keep], numpy.zeros(int(keep.sum()))), out.get(c, Way(numpy.zeros(1), numpy.zeros(1), numpy.zeros(1)))
+            if type(was) is not Way:
+                continue
+            if x[0] < 0:
+                blow = Way(numpy.r_[0.0, blow.times[blow.times > 0]], numpy.r_[0.0, blow.values[blow.times > 0]], numpy.zeros(int((blow.times > 0).sum()) + 1))
+            t = numpy.union1d(was.times, blow.times)
+            y, m = was(t) + blow(t), sum((w(t + 1e-5) - w(t - 1e-5)) / 2e-5 for w in (was, blow))
+            m[numpy.r_[False, numpy.diff(y) == 0] | numpy.r_[numpy.diff(y) == 0, False]] = 0.0
+            m[0] = m[-1] = 0.0
+            out[c] = Way(t, y, m, was.first)
+    return out
 
 
 def _struck(ways: dict, hits) -> tuple:

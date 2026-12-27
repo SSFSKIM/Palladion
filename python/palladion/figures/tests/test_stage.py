@@ -153,6 +153,27 @@ def test_a_foothold_is_a_part_and_bears_a_hand(file):
     assert np.allclose(girl["left foothold"].get_center(), at, atol=1e-6)
 
 
+def test_a_figure_looks_into_the_camera_wherever_that_goes(file, pld_ir, tmp_path):  # noqa: F811
+    """As it looks at the place where the camera is in the end, and not to where it stood; and after a play in which that moved."""
+    heads = []
+    for said in ("camera", "place", "first"):
+        s = P.Scene(fps=FPS, camera=P.Camera(look_at=(0, 0, 1.4), distance=4, azimuth=-np.pi / 2, elevation=0))
+        girl, goes, first = P.Figure(file, alive=0), lambda: s.camera.animate(run_time=1.4).orbit(.7, .2), s.camera._stands_now()  # noqa: B023
+        s.add(girl)
+        girl["head"]
+        if said != "camera":
+            s.play(goes())
+            assert np.allclose(s.camera._stands_now(), 4 * np.array((np.cos(.2) * np.sin(.7), -np.cos(.2) * np.cos(.7), np.sin(.2))) + (0, 0, 1.4), atol=1e-4)
+        at = {"camera": s.camera, "place": s.camera, "first": tuple(first.tolist())}[said]
+        look = {"at": at, "head": 1, "body": "still"}
+        s.play(P.Act(girl, {.3: {"gaze": look}, 1.5: {"gaze": look, "brows": "up"}}), *([goes()] if said == "camera" else []))
+        s.wait(1)
+        (tmp_path / said).mkdir()
+        heads.append(np.array([float.fromhex(v) for v in values(s, tmp_path / said, pld_ir)[-1]["at head"]["world"]]))
+    assert np.allclose(heads[0], heads[1], atol=.03) and np.abs(heads[0] - heads[2]).max() > .3
+    assert stage.Goal(s.camera) == stage.Goal(s.camera)
+
+
 def test_a_way_is_said_by_words_that_are_known():
     from palladion.figures.words import _way
 

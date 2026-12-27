@@ -815,7 +815,7 @@ def _where(of):
     from .stage import goal_now
 
     if hasattr(of, "_looked_at"):
-        return np.asarray(now(tuple(of.get_center())[:3], "a place"), float)
+        return np.asarray(of._stands_now() if hasattr(of, "_stands_now") else now(tuple(of.get_center())[:3], "a place"), float)
     if isinstance(of, Mobject) or hasattr(of, "get_center"):
         return np.asarray(goal_now(Goal(of)), float)
     p = tuple(of)

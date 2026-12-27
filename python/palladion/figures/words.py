@@ -87,6 +87,7 @@ class Follows:
 
     def __init__(self, of, by=(0.0, 0.0, 0.0)):
         self.of, self.by = getattr(of, "_real", of) if hasattr(of, "get_center") else tuple(of), by
+        self.eye = self.of if hasattr(self.of, "_stands_now") else None  # a camera
         if hasattr(self.of, "_looked_at"):  # a whole figure is met by its head, and goes on being so wherever that goes
             self.of = self.of._looked_at()
         if hasattr(self.of, "_stays"):
@@ -110,6 +111,8 @@ class Follows:
         """Where it is at this line of the script."""
         from palladion.rig.reads import now
 
+        if self.eye is not None:
+            return self.beside(tuple(self.eye._stands_now()))
         return now(self.beside(tuple(self.of.get_center())[:3] if hasattr(self.of, "get_center") else self.of), "a place")
 
     def __eq__(self, other):

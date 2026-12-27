@@ -268,6 +268,19 @@ def test_a_hand_that_hits_is_there_at_that_very_second_and_fastest_then(file):
             assert (last > .8 * most and pace[k + 1:k + 5].max() < .05 * most) if how else last < .5 * most, (how, t, last, most)
 
 
+def test_the_body_gives_to_a_blow_and_what_a_pose_says_of_it_goes_on(file):
+    F = P.Figure(file, alive=0).plain
+    up, down = {"at": (-.3, -.25, 1.4)}, {"at": (-.2, -.35, 1.0)}
+    chest, rest = F.card.body["chest"], None
+    looks = lambda S: S.matrix(chest)[:, :3, :3] @ np.asarray(F.rig.bones[chest]["rest"], float)[:3, :3].T @ (0, -1.0, 0)  # noqa: E731
+    for says in ({}, {"chest": {"nod": -.3}}):
+        poses = lambda hits: {.4: dict(says), .7: {R: up}, 1.0: {R: {**down, **({"hits": 1} if hits else {})}}, 1.9: {R: up}}  # noqa: B023, E731
+        with_, rest = (F.act(poses(hits), alive=0) for hits in (True, False))
+        t = np.array([.1, .76, 1.0, 1.8])
+        by = np.arcsin(looks(with_.state(t))[:, 2]) - np.arcsin(looks(rest.state(t))[:, 2])
+        assert abs(by[0]) < 1e-6 and by[1] > .02 and by[2] < -.03 and abs(by[3]) < 1e-3, by
+
+
 def test_a_wrist_gives_more_to_the_little_finger_and_what_no_hold_can_help_hides_nothing(hand):
     side = 1.0 if hand.side == "left" else -1.0
     long = grasp._long(hand)
