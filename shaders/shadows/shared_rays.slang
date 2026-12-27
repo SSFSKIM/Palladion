@@ -331,7 +331,8 @@ void heads() {
     g.own[1] = g.own[2] = g.own[kOwnThrough + 1u] = g.own[kOwnThrough + 2u] = g.own[kKeeps + 1u] = g.own[kKeeps + 2u] = 1u;
     g.own[kOwnGiven] = g.frame->list, g.own[kOwnGiven + 1u] = g.frame->room;
 }
-// Of a view that goes on: the light that is there already. `spare` is that node's here, by rows.
+// Of a view that goes on: the light that is there already, and who is left to be asked. `spare` is that node's light here, by rows, and
+// `others` its record.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csBegin(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
@@ -339,6 +340,11 @@ void csBegin(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) heads();
+    const uint n = 64u * (id.y / 8u * tilesOf().x + id.x / 8u) + at, to = tileList(kLone + kFewRoom) + 4u * n;
+    if (4u * n < left().list() + tilesOf().x * tilesOf().y) {
+        const uint4 w = g.others[n];
+        g.tiles[to] = w.x, g.tiles[to + 1u] = w.y, g.tiles[to + 2u] = w.z, g.tiles[to + 3u] = w.w;
+    }
     if (all(id.xy < size())) {
         const Pixel x = pixelAt(int2(id.xy));
         if (x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
@@ -352,7 +358,8 @@ void csBegin(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
 void csGather(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     if (!theTile(group.xy, at, id.xy)) return;
     const uint w = left().wordOf(id.xy);
-    uint2 bits = uint2(g.tiles[w] | g.tiles[w + 2u] | g.tiles[w + 4u], g.tiles[w + 1u] | g.tiles[w + 3u] | g.tiles[w + 5u]);
+    uint* of = left().at;
+    const uint2 bits = uint2(of[w] | of[w + 2u] | of[w + 4u], of[w + 1u] | of[w + 3u] | of[w + 5u]);
     const uint many = countbits(bits.x) + countbits(bits.y);
     if (many > ((g.frame->knobs >> 8) != 0u ? g.frame->knobs >> 8 : 16u) || many > kFewRoom) {
         list(kWhole, id.xy);
