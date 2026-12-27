@@ -118,7 +118,7 @@ def scene_name(arg: str) -> str:
     return d.name
 
 
-ARTIFACT_CAP = 64 * 2**20  # bytes DIR may hold when the check ends
+ARTIFACT_CAP = 128 * 2**20  # bytes DIR may hold when the check ends: ARTIFACT_CAP_MIB of tools/lib/gate.py
 MARKER = ".palladion-replay-check"  # written into each artifact directory this script makes
 
 
