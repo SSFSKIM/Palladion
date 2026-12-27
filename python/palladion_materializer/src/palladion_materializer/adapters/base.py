@@ -145,6 +145,7 @@ class View:
 @dataclass(frozen=True)
 class Running:
     provider_ids: Mapping[str, str]
+    said: str = ""  # where it is, for whoever waits: "waits for the card, 2 before it"
 
 
 @dataclass(frozen=True)

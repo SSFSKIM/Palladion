@@ -88,6 +88,20 @@ def test_the_room_alone_is_what_it_is_to_fit_into(scene):
     validate_requests(scene.requests)
 
 
+def test_the_sides_that_nobody_said_are_half_as_long_and_what_stands_is_not_stale_by_that(home, scene):
+    tree = scene.thing("tree", "a birch", height=3.6, near=2)
+    assert tree.size == (1.8, 1.8, 3.6) and "width and depth are a guess" in str(tree)
+    assert scene.thing("table", "a table", width=1.2).size == (1.2, .6, .6)
+    scene = P.Scene()
+    scene.thing("tree", "a birch", height=3.6, near=2)
+    scene.requests[-1]["form"]["extent"] = ["3.6", "3.6", "3.6"]  # as it was guessed before
+    bound(home, scene.requests, home / "ward.lock", BlobStore(home / "blobs").put_bytes(boxes_glb([Box("tree", (-1, -1, 0), (1, 1, 3.6))])))
+    again = P.Scene()
+    again.lock_dir = home / "ward.lock"
+    tree = again.thing("tree", "a birch", height=3.6, near=2)
+    assert (tree.status.status, tree.status.newer, tree.scaled) == ("LOCKED", False, 1.0)
+
+
 def test_the_nearer_a_camera_comes_the_finer_it_may_be(scene):
     far, near = (scene.thing(n, "a jug", height=.3, near=m).limits for n, m in (("far", 6), ("near", .3)))
     assert far["triangles"] < 60_000 < near["triangles"] and far["picture"] < near["picture"] == 4096
@@ -306,6 +320,13 @@ def test_what_is_declared_is_what_the_script_says_now_whatever_python_kept_of_it
             spec.loader.get_code("cast")
             assert os.path.exists(cache_from_source(str(script)))
     assert P.project["kettle"].size[0] == .36
+
+
+def test_the_assets_script_alone_says_all_that_it_declares(home, film):
+    cast(home, 'P.project.thing("cup", "a cup", height=.1)\nP.project.image("sky", "a sky", model="openai/gpt-image-2.6-flare")')
+    film.write(str(home / "cast.py"), str(home / "all.json"))
+    doc = load_manifest(home / "all.json")
+    assert (doc["scene"], doc["declared"]["by"]) == ("cast", "cast") and [r["id"] for r in doc["requests"] if "for" not in r] == ["cup", "sky"]
 
 
 def test_the_films_own_assets_reach_the_materializer_with_what_this_scene_shows(home, film):
