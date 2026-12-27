@@ -24,8 +24,8 @@ struct World {
     float4 background;  // light
     uint planes;      // products: at last the planes' pictures
     uint planesAt;    // their records, in the table
-    DescriptorHandle<RWTexture2D<float4>> picture;
     uint* asked;      // what of the planes means don't tell
+    DescriptorHandle<RWTexture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<World> g;
 
