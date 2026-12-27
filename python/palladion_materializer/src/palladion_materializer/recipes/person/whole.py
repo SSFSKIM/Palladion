@@ -195,6 +195,10 @@ def bared(body: Surface, head: Surface, marks: Marks, cut: Cut, skin, log=lambda
     mean = mean_of(body.faces, len(p))
     for _ in range(3):
         gone = mean @ gone.astype(float) > 0
+    rest = ~gone & (up < .02)  # what hangs on it alone, under the cut, goes with it
+    f = body.faces[rest[body.faces].all(1)]
+    of = groups(len(p), f[:, [0, 1]].ravel(), f[:, [1, 2]].ravel())
+    gone |= rest & (far > 0) & (np.bincount(of, minlength=len(p))[of] < 600) & np.isin(of, of[rest & (mean @ gone.astype(float) > 0)])
     piece = groups(len(p), body.faces[:, [0, 1]].ravel(), body.faces[:, [1, 2]].ravel())
     loose = np.isin(piece, np.setdiff1d(piece[gone], piece[~gone]))
     over, under = np.flatnonzero(gone & (up > -.02)), gone & (up <= -.02) & ~loose
