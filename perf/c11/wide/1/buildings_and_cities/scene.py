@@ -215,7 +215,7 @@ def climbers(aside, up, swings=0.0):
                   high=lambda r: r.low + .30 * r.pace * now,
                   angle=lambda r: 2 * P.PI * r.high / iron.TURN + P.PI * r.flight,
                   place=lambda r: (iron.AXIS[0] + (1.05 + aside) * X.cos(r.angle), iron.AXIS[1] + (1.05 + aside) * X.sin(r.angle), r.high + up * r.size),
-                  turn=turn if swings else lambda r: P.quaternion(r.angle, P.OUT))
+                  turn=turn if swings else lambda r: P.turn(r.angle, P.OUT))
 
 
 people = [P.Copies(lambda r: P.Cylinder(.21, .72, color=r.tint, roughness=.8), climbers(0, 1.16)),
