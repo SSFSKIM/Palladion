@@ -8,6 +8,9 @@
 namespace palladion::reference {
 
 using area::Cut;
+using area::operator+;
+using area::operator*;
+using outline::Edge;
 
 struct Overlay::Impl : area::Window {
   using Window::Window;
@@ -22,7 +25,8 @@ const Picture& Overlay::picture() const { return impl_->picture; }
 
 namespace {
 // The pixels that `only` names at each level until `fine` says of a pixel and of its last change that it is: `take` is given
-// each value with its pixel and level. What `ask` puts into the work of a row holds for all of it. Tells which pixels are not sure.
+// each value with its pixel and level. What `ask` puts into the work of a row holds for all of it. Tells which pixels are
+// not sure, 1, and which were left out, 2.
 template <class Ask, class Take, class Fine>
 std::vector<std::uint8_t> by_levels(const area::Window& m, bool ground, const std::uint8_t* only, int cells, const double* loose, Ask&& ask, Take&& take, Fine&& fine) {
   const int width = m.picture.width, height = m.picture.height;
@@ -39,7 +43,7 @@ std::vector<std::uint8_t> by_levels(const area::Window& m, bool ground, const st
       area::Window::Work w(m);
       ask(w);
       std::vector<Rgba> line(static_cast<std::size_t>(width)), in(static_cast<std::size_t>(width) * parts);
-      m.row(w, k, j, ground, all ? nullptr : want, line.data(), [&](int i) { unsure[at + std::size_t(i)] = 1; }, parts > 0 ? in.data() : nullptr, loose != nullptr ? loose + at : nullptr);
+      m.row(w, k, j, ground, all ? nullptr : want, line.data(), [&](int i) { unsure[at + std::size_t(i)] = w.left_out ? 2 : 1; }, parts > 0 ? in.data() : nullptr, loose != nullptr ? loose + at : nullptr);
       for (std::size_t i = 0; i < std::size_t(width); ++i)
         if (all || want[i] != 0) take(at + i, k, line[i], in.data() + i * parts);
     });
@@ -57,6 +61,96 @@ std::vector<std::uint8_t> by_levels(const area::Window& m, bool ground, const st
   }
   return unsure;
 }
+
+// A pixel with a torn light too fine for it, as the mean of 4 by 4 parts of it, and each of those that isn't fine by two levels as that of
+// 4 by 4 of its own. What is read once for the pixel is read for the whole of it. The chords are the frame's at the levels 1 to 3, the
+// last of which leave less than 0.01 codes of a pixel.
+class Parted {
+ public:
+  Parted(const area::Window& of, bool ground, int i, int j) : of_(of), ground_(ground), pixel_{i, j} {}
+  struct Mean {
+    Rgba value;
+    std::array<double, 4> off{};  // codes: what the last halving changed, added up
+    int deepest = 1;
+    bool unsure = false;  // something in it is too fine for the smallest parts
+  };
+  /// `fine`: what may change of a part, in codes. Of a smaller one it is more, as those that aren't fine at once are few among its like.
+  Mean mean(double fine) { return mean({double(pixel_[0]), double(pixel_[1])}, 1, 1, fine); }
+
+ private:
+  static constexpr int kParts = 4, kDeepest = 3, kAll = kParts * kParts;
+
+  // The edges that a part may meet or have to its left, at a level of the frame's.
+  const std::vector<std::vector<Edge>>& edges(int level) {
+    if (edges_.size() <= std::size_t(level)) edges_.resize(std::size_t(level) + 1);
+    auto& at = edges_[std::size_t(level)];
+    if (at.empty()) {
+      const auto& outlines = of_.level(level).outlines;
+      at.resize(std::max(outlines.size(), std::size_t(1)));
+      for (std::size_t r = 0; r < outlines.size(); ++r)
+        for (const std::uint32_t k : outlines[r].row(pixel_[1]))
+          if (const Edge& e = outlines[r].edges[k]; std::min(e.xa, e.xb) < pixel_[0] + 1) at[r].push_back(e);
+    }
+    return at;
+  }
+
+  Mean mean(P2 corner, double side, int depth, double fine) {
+    area::Window w(of_.ready, {.tolerance_codes = of_.options.tolerance_codes, .max_level = of_.options.max_level, .threads = 1});
+    w.width = w.height = kParts, w.corner = corner, w.cell_size = {side / kParts, side / kParts}, w.part_of = pixel_, w.finer = depth;
+    std::array<Rgba, kAll> value{};
+    std::array<std::array<double, 4>, kAll> off{};
+    std::array<std::uint8_t, kAll> wanted, unsure{};
+    wanted.fill(1);
+    const int last = depth < kDeepest ? 1 : 2;
+    for (int k = 0; k <= last && std::any_of(wanted.begin(), wanted.end(), [](std::uint8_t v) { return v != 0; }); ++k) {
+      auto made = std::make_unique<area::Window::Level>();
+      const auto& from = edges(k + 1);
+      made->outlines.resize(of_.picture.regions.size());
+      for (std::size_t r = 0; r < made->outlines.size(); ++r) {
+        for (Edge q : from[r]) {
+          q = {(q.xa - corner.x) / w.cell_size.x, (q.ya - corner.y) / w.cell_size.y, (q.xb - corner.x) / w.cell_size.x, (q.yb - corner.y) / w.cell_size.y, q.dir};
+          if (!(q.yb <= 0 || q.ya >= kParts || std::min(q.xa, q.xb) >= kParts || !(q.ya < q.yb))) made->outlines[r].edges.push_back(q);
+        }
+        made->outlines[r].index(kParts);
+      }
+      w.levels.clear(), w.levels[k] = std::move(made);
+      area::Window::Work work(w);
+      work.loose = 1 << (depth + 1);  // of a part it is as large a share of what may change
+      work.leaves = depth < kDeepest;
+      work.more = 24;  // what that leaves open is seen in smaller parts
+      std::array<Rgba, kAll> now{};
+      for (int y = 0; y < kParts; ++y) w.row(work, k, y, ground_, &wanted[std::size_t(y * kParts)], &now[std::size_t(y * kParts)], [&](int x) { unsure[std::size_t(y * kParts + x)] = 1; });
+      for (std::size_t c = 0; c < kAll; ++c) {
+        if (wanted[c] == 0) continue;
+        const Rgba &a = value[c], &b = now[c];
+        off[c] = {255 * std::fabs(b.r - a.r), 255 * std::fabs(b.g - a.g), 255 * std::fabs(b.b - a.b), 255 * std::fabs(b.a - a.a)};
+        value[c] = b;
+        if (unsure[c] != 0) wanted[c] = 0;
+        else if (k > 0) wanted[c] = !std::all_of(off[c].begin(), off[c].end(), [&](double v) { return v <= fine; });  // no NaN is
+      }
+    }
+    Mean out;
+    out.deepest = depth;
+    for (std::size_t c = 0; c < kAll; ++c) {
+      if (wanted[c] != 0 || unsure[c] != 0) {
+        if (depth < kDeepest) {
+          const Mean under = mean(corner + P2{double(c % kParts) * w.cell_size.x, double(c / kParts) * w.cell_size.y}, side / kParts, depth + 1, 2 * fine);
+          value[c] = under.value, off[c] = under.off, out.unsure |= under.unsure, out.deepest = std::max(out.deepest, under.deepest);
+        } else if (unsure[c] != 0) {
+          off[c].fill(255), out.unsure = true;
+        }
+      }
+      out.value = out.value + (1.0 / kAll) * value[c];
+      for (std::size_t q = 0; q < 4; ++q) out.off[q] += (std::isnan(off[c][q]) ? 255 : off[c][q]) / kAll;
+    }
+    return out;
+  }
+
+  const area::Window& of_;
+  const bool ground_;
+  const std::array<int, 2> pixel_;
+  std::vector<std::vector<std::vector<Edge>>> edges_;  // by level, by region
+};
 }  // namespace
 
 OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
@@ -69,7 +163,7 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
   out.error.assign(pixels * 4, 0);
   out.level.assign(pixels, 1);
   const auto unsure = by_levels(
-      m, on == Ground::Background, only, 1, nullptr, [](area::Window::Work&) {},
+      m, on == Ground::Background, only, 1, nullptr, [&](area::Window::Work& w) { w.leaves = true; },
       [&](std::size_t p, int k, const Rgba& v, const Rgba*) {
         const double now[4] = {v.r, v.g, v.b, v.a};
         for (std::size_t q = 0; q < 4; ++q) {
@@ -82,11 +176,24 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
         const float* e = &out.error[p * 4];
         return std::all_of(e, e + 4, [&](float v) { return double(v) <= m.options.tolerance_codes; });  // no NaN is
       });
-  for (std::size_t p = 0; p < pixels; ++p) {
-    if (unsure[p] != 0) std::fill_n(&out.error[p * 4], 4, 255.0F);
-    for (std::size_t q = 0; q < 4; ++q)
-      if (std::isnan(out.error[p * 4 + q])) out.error[p * 4 + q] = 255;
-  }
+  std::vector<std::size_t> hard;
+  for (std::size_t p = 0; p < pixels; ++p)
+    if (unsure[p] == 2)
+      hard.push_back(p);
+    else if (unsure[p] != 0)
+      std::fill_n(&out.error[p * 4], 4, 255.0F);
+  area::parallel_for(int(hard.size()), m.options.threads, [&](int n) {
+    const std::size_t p = hard[std::size_t(n)];
+    Parted of(m, on == Ground::Background, int(p % std::size_t(m.picture.width)), int(p / std::size_t(m.picture.width)));
+    Parted::Mean mean = of.mean(m.options.tolerance_codes);
+    // Where what is left in the parts adds up to too much, with less of it in each.
+    for (int k = 1; k <= 3 && !mean.unsure && !std::all_of(mean.off.begin(), mean.off.end(), [&](double v) { return v <= m.options.tolerance_codes; }); ++k) mean = of.mean(m.options.tolerance_codes / (1 << (2 * k)));
+    const double now[4] = {mean.value.r, mean.value.g, mean.value.b, mean.value.a};
+    for (std::size_t q = 0; q < 4; ++q) out.rgba[p * 4 + q] = now[q], out.error[p * 4 + q] = float(std::min(mean.off[q], 255.0));
+    out.level[p] = std::uint8_t(1 + mean.deepest);
+  });
+  for (float& e : out.error)
+    if (std::isnan(e)) e = 255;
   // What may be off in a view is off here by as much, or by as many times that as the blends with a slope above 1 make of it.
   double times = 1;
   const auto by = [&](Blend b) {

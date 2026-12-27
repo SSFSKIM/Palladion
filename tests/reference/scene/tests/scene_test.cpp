@@ -2316,6 +2316,18 @@ TEST(ExactScene, APaintByAShader) {
   const auto v = paint->at({.at = {1, 2}, .at_x = {1e-3, 0}, .at_y = {0, -1e-3}, .box = {0.75, 0.5}, .box_x = {1e-4, 0}, .box_y = {0, -1e-4}});
   EXPECT_EQ(v, (std::array{0.25, 0.5, 0.75, 0.25}));
   EXPECT_EQ(paint->at({.at = {9, -2}, .at_x = {1e-3, 0}, .at_y = {0, -1e-3}, .box = {2, 0}, .box_x = {}, .box_y = {}}), (std::array{1.0, 0.0, 1.0, 0.25}));  // held to 0 to 1
+  // The change that it is told of is a 1024th of a pixel, and `pixel` the whole one: by a module whose point counts them.
+  std::string module = shader_module();
+  if (module.find("float pixel { get { return steps * step; } }", module.find("public struct PaintPoint {")) == std::string::npos) {
+    const std::string after = "    public float2 alongStep, acrossStep;\n";
+    const std::size_t at = module.find(after, module.find("public struct PaintPoint {"));
+    ASSERT_NE(at, std::string::npos);
+    module.insert(at + after.size(), "    public float steps;\n    public property float pixel { get { return steps * step; } }\n");
+  }
+  const std::string wide = "import palladion.shader;\nstruct Wide : IPaint { struct Params { float a; }; static const uint reads = 0; static float4 eval(Params p, PaintPoint at, uint seed) "
+                           "{ return float4(at.step, at.pixel, 0.0, 1.0); } };";
+  EXPECT_EQ(Code(module, {{"p.slang", wide}}, "Wide", {{Type::Float, "a", 1, 1}}, Code::Kind::Paint).painter({{0}, {}, {}, {}}, 0)->at({.at = {1, 2}, .at_x = {0x1p-12, 0}, .at_y = {0, -0x1p-12}}),
+            (std::array{0x1p-12, 0.25, 0.0, 1.0}));
 }
 
 TEST(ExactScene, ATextureThatAShaderMakes) {
