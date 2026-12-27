@@ -106,6 +106,9 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
       if (stands[i]) kept.push_back(words[i]);
     auto lie = keep_pictures(keep->store, kept, keep->room);
     out->residents_ = std::move(lie.set), out->resident_ = std::move(lie.places);
+    // The others go with the frame. The store has them from here on, or the one thread that writes all frames would draw them.
+    for (const PaintsWith& w : words)
+      if (!out->resident_.contains(w.words->name)) w.words->make();
   }
   out->outlines_ = std::move(outlines);
   out->reuse_ = std::move(reuse);
