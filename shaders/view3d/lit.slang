@@ -108,7 +108,9 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
     ArrivesAt arriving = { lit, f, p, leans };
     if ((lit->kinds & kManyLit) != 0u) arriving.known = manyAt(lit->many, *lit->camera, p, f, s.position);
+#ifdef VIEW_ALL_ROUND
     sPixel = float(p.x);
+#endif
     return float4(roundHalf3(litLight(lit, s,
 #ifdef VIEW_LAYERS
                                        sHeld,
