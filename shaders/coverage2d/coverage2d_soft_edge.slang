@@ -81,12 +81,14 @@ float softDepth(float share, float offset, float over_) {
     const float t = 0.5f * depthOf(share);
     return t > -0.5f && t < 0.5f ? clamp((t + offset) * over_, -0.5f, 0.5f) : t;
 }
-float4 softColour(uint* table, uint4* head, float t, float stretch, bool leans) {
+// `own`: the depths that a pixel sees which is as wide as it is high, `stretch`: that this one does.
+float4 softColour(uint* table, uint4* head, float t, float own, float stretch) {
     if (!(t < 0.5f)) return float4(0.0f);
     const uint4 h3 = head[3];
     const float4 h4 = asfloat(head[4]);
     const EdgeEnds ends = { h4.x, h4.y, h4.z };
-    const float span = leans ? min(stretch, 1.0f - abs(2.0f * t)) : stretch;
+    // Past the softness a depth no longer says how far the rim lies: there a long pixel sees no more of it than a flat one.
+    const float span = max(own, min(stretch, 4.0f - 8.0f * abs(t)));
     const float4 of = edgeColour(List(table + h3.z, h3.w), ends, t, span, 0.0f);
     const float alpha = clamp(of.w * kWhole, 0.0f, 1.0f);
     return float4(clamp(of.xyz * kWhole, float3(0.0f), float3(alpha)), alpha);
@@ -114,13 +116,14 @@ uint4 softEdgeAt(uint* table, uint4* places, uint* w, PixelPlace p, float fine) 
         half_ = sum * inverse(all_);
     }
     const bool stops = (flags & EDGE_STOPS) != 0u;
-    float hard = EDGE_LEAST, along = 1.0f, share = 0.0f;
+    float hard = EDGE_LEAST, least = 1.0f, along = 1.0f, share = 0.0f;  // `least`: the pixel's shorter side
 #ifdef LIGHT
     Ellipse e;
     float reads = 1.0f;
     if (p.leans) {
         e = ellipseOf(p.on.turn);
-        hard = EDGE_LEAST * clamp(e.least, 1.0f, fine);
+        least = clamp(e.least, 1.0f, fine);
+        hard = EDGE_LEAST * least;
     }
 #endif
     half_ = max(half_, hard);
@@ -132,13 +135,16 @@ uint4 softEdgeAt(uint* table, uint4* places, uint* w, PixelPlace p, float fine) 
         along = e.most * inverse(reads);
     }
 #endif
-    float stretch = 0.5f * per, offset = 0.0f, over_ = 1.0f;
-    if (LEANS(p)) stretch = stretch * max(along, hard);
+    float own = 0.5f * per, offset = 0.0f, over_ = 1.0f;
+    if (LEANS(p)) own = own * least;
+    float stretch = own;
+    if (LEANS(p)) stretch = 0.5f * per * max(along, least);
     if (h3.x != 0u) {
         const float2 g = grainOn(places + (h3.x - 1u), p);
         const float much = (asfloat(h3.y) * g.y) * (1.0f - hard * per);
         over_ = inverse(max(1.0f - much, stretch));
         offset = much * (g.x - 0.5f);
+        own = own * over_;
         stretch = stretch * over_;
     }
 #ifdef LIGHT
@@ -152,7 +158,7 @@ uint4 softEdgeAt(uint* table, uint4* places, uint* w, PixelPlace p, float fine) 
             const float part = edgeInside(w, EdgeCell(w, int2(floor(u))), u + float2(EDGE_AT_X, EDGE_AT_Y), half_);
             if (!stops || reads == 1.0f) share = share + part;
             else {
-                const float4 of = softColour(table, head, softDepth(part, offset, over_), stretch, true);
+                const float4 of = softColour(table, head, softDepth(part, offset, over_), own, stretch);
                 if (!(of.w > 0.0f)) continue;
                 const float by = weight * of.w;
                 const float3 c = min(float3(1.0f), of.xyz * inverse(of.w));
@@ -175,5 +181,5 @@ uint4 softEdgeAt(uint* table, uint4* places, uint* w, PixelPlace p, float fine) 
     if (!stops && h3.x == 0u) return uint4(fixedOf(share));
     const float t = softDepth(share, offset, over_);
     if (!stops) return uint4(fixedOf(clamp(shareAt(2.0f * t), 0.0f, 1.0f)));
-    return fixed4Of(softColour(table, head, t, stretch, LEANS(p)));
+    return fixed4Of(softColour(table, head, t, own, stretch));
 }

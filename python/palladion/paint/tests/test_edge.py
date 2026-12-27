@@ -66,8 +66,8 @@ def test_a_thing_it_softens_by_counts_by_its_place_on_their_card() -> None:
             how(P.InWorld(thing, leaf))
         return [ev(v) for v in made(leaf).children[0].base("translation")[:2]]
 
-    assert np.allclose(place(), (.5, .5))
-    assert np.allclose(place(lambda c: c.scale(2).rotate(P.PI / 2, axis=P.RIGHT).shift((3, 1, 2))), (.5, .5))
+    assert np.allclose(place(), (1.5, .5))
+    assert np.allclose(place(lambda c: c.scale(2).rotate(P.PI / 2, axis=P.RIGHT).shift((3, 1, 2))), (1.5, .5))
 
 
 def test_it_grows_with_its_shape() -> None:

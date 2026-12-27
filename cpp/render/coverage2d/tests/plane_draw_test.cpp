@@ -271,12 +271,6 @@ TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
     for (const scene::Draw2* const& d : scene.frame->overlay[0]->draws) {
       auto content = std::make_shared<scene::PictureContent>();
       content->draws.push_back(*d);
-      if (d->edge && d->edge->stops) {
-        // Flat draws stretch even a saturated depth. Keep the stops away from the ends here; edge_test checks the ends.
-        auto e = *d->edge;
-        e.from = -.125, e.to = .125;
-        content->draws[0].edge = scene::make_edge(std::move(e));
-      }
       content->hash = scene::card_content_hash(content->draws, {});
       SoftStore soft;
       const auto drawing = plane_drawing(*content, map, {0, 0, W, H}, images);
