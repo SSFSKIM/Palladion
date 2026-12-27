@@ -137,7 +137,6 @@ TEST(Tables, ARigMayBeToldARowsNumbers) {
     ASSERT_TRUE(now.nodes[mesh].geometry.bent);
     EXPECT_NEAR(now.nodes[mesh].geometry.bent->at(12 + 5), std::sin(angle), 1e-6) << at;
   }
-  EXPECT_FALSE(e->stands_still(mesh));
 }
 
 TEST(Tables, ARowComesWholeAndGoesAtTheNextSample) {

@@ -176,7 +176,7 @@ TEST(Bakes, WhatDoesNotActOnAClothCostsNothing) {
 
 // What it touches: a box, its corners given once for each side, or a sheet, which is open.
 template <class F>
-std::uint32_t body(F& f, bool open, bool inside_out = false, double x = 0) {
+std::uint32_t body(F& f, bool open, bool inside_out = false, double x = 0, std::uint32_t under = 0) {
   std::vector<double> at;
   std::vector<std::uint32_t> faces;
   for (int axis = 0; axis < (open ? 1 : 3); ++axis)
@@ -197,7 +197,7 @@ std::uint32_t body(F& f, bool open, bool inside_out = false, double x = 0) {
   s.source.Set(std::move(m));
   S::NodeKindUnion k;
   k.Set(std::move(s));
-  const std::uint32_t node = f.add(std::move(k), 0, "Box");
+  const std::uint32_t node = f.add(std::move(k), under, "Box");
   f.base(node, P::Translation, constant({x, 0, 0}));
   S::BakeBodyT q;
   q.node = node;
@@ -225,7 +225,6 @@ TEST(Bakes, WhatItTouchesActsOnItAsItMovesAndByItsShapeAlone) {
 TEST(Bakes, AMirroredCopyIsNotInsideOut) {
   const auto begins_in = [](float side) {
     Flag f(kStart);
-    const std::uint32_t box = body(f, false, false);
     S::TableT t;
     t.rows = 2;
     for (const auto& [name, kind, at] : {std::tuple{"place", S::ColumnKind::Place, std::vector<float>{8, 0, 0, -.5f, 0, 2.2f}}, std::tuple{"size", S::ColumnKind::Number, std::vector<float>{1, 1, 1, side, 1, 1}}}) {
@@ -239,8 +238,7 @@ TEST(Bakes, AMirroredCopyIsNotInsideOut) {
     c.table = f.add(std::move(k), 0, "Table"), c.place = 0, c.size = 1;
     k = {};
     k.Set(std::move(c));
-    const std::uint32_t copies = f.add(std::move(k), 0, "Copies");
-    f.pkg->composition->nodes[box]->parent = std::int32_t(copies);
+    body(f, false, false, 0, f.add(std::move(k), 0, "Copies"));
     return refused(f);
   };
   for (const float side : {1.f, -1.f}) EXPECT_NE(begins_in(side).find("% of it inside Box"), std::string::npos) << begins_in(side);
