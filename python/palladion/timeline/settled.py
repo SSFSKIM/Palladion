@@ -34,7 +34,7 @@ from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
 from .animation import TRANSFORM, Parallel
-from .mapped import Move, _numbers, _Some, goes_by, left_to, maps, moves_what_swings
+from .mapped import Move, _Sum, left_to, maps, moves_what_swings
 
 _UNKNOWN = plain_reads._NotNumbers
 _HELD = ("moves a live value that another animation of its play holds (suspend_mobject_updating=True), and "
@@ -504,8 +504,7 @@ class Cut:
                 v = self._captured(v)
                 if v.has_time:
                     raise _UNKNOWN
-                v = fold(X.replace_leaves((v,), substitute)[0])
-                yield v if not isinstance(v, X.Expr) or goes_by([v]) else float(_numbers([v], _Some(0).leaf)[0])
+                yield _Sum().left(fold(X.replace_leaves((v,), substitute)[0]))
             except _UNKNOWN:
                 yield None
 
