@@ -647,6 +647,7 @@ struct Event {
   bool over = false;  // Instantiated: it doesn't fit as it is, and may once what it reads is trusted (Engine::fitsLater)
   std::vector<Key> leftOut;  // Instantiated: of what was read ahead for it (Core::readAhead), what the walk had no use for
   std::vector<Key> wants;  // Described: the products its walk may ask for that another frame's may too
+  std::uint32_t pictures = 1;  // Described: how many frames its graph holds, its own and those that it shows (graph.h, a node's context)
   std::vector<Req> detached;  // Reclaimed: no Room was or can still be posted for these obsolete subscriptions
   std::vector<Req> copies;
   std::vector<std::uint32_t> starts;  // Extend
@@ -706,7 +707,7 @@ struct Effect {
   Lane lane = Lane::Scheduler;
   JobId job = 0;
   AttemptId att = 0;
-  Req probe;  // Reclaim under Device pressure: the kept ticket to recheck before judgement
+  Req probe;  // Reclaim: the winner's kept ticket, to be checked again before a judgement (flag: under Device pressure)
   std::vector<Req> detach;  // obsolete Device product subscriptions (the marks may never move)
   Req req;
   std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;
@@ -891,7 +892,8 @@ struct Config {
   std::uint32_t packMax = 1;        // units per submission (S3: off by default)
   // Retries of one frame. A frame goes as far as the first of its stages that ran out of room, so a new scene may take one
   // retry for each: a blurred frame with glass and a sky has eight (its rays' structures and surfaces, the shares and key
-  // views, the sky, the view; and the last four again for what its second view opens).
+  // views, the sky, the view; and the last four again for what its second view opens). A frame that shows others, as insets or
+  // in a passage, has the stages of each: so many for every one of them (Event::pictures).
   std::uint32_t retryLimit = 8;
   bool transferQueue = false;       // a committed copy goes at once in a submission of its own
   // keep_clean_pack_segments (S7): a serial that is not Completed and has no counted incident (a pack's rejection)
@@ -1019,6 +1021,7 @@ class Core {
     return m;
   }
   bool quiescent() const;  // every job finished or failed, nothing held
+  bool trusted(Key, std::uint64_t generation) const;  // whether that generation of a product is stored and good
   bool atRest() const;  // the same but for jobs still open: a stream of theirs has run dry
   // S4's waits, as a state property (the model judges it after every step): empty while they hold, else the clause
   // broken. (leadHolds has the first clause: only the winner waits while holding.) (ii) A parked non-winner holds only
@@ -1228,6 +1231,7 @@ class Core {
     bool tried = false;  // an attempt of it was started: the next is cold
     bool shown = false;  // a round of it was clean, so what its frame needs is learned, whatever becomes of the attempt
     std::vector<Key> wants;  // Event::wants, sorted, until it is committed or stopped
+    std::uint32_t pictures = 1;  // Event::pictures
     SetId set = 0;  // the ranges its frame needs; live (sets_) until the position is committed or stopped
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
     std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)

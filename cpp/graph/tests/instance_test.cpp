@@ -148,7 +148,7 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
 // readbacks still belong to their original steps.
 TEST(ShutterStorage, ViewsShareOnlyDeadScratchAndConsumeInOrder) {
   for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
-    World w(true, cls);
+    World w(true, cls, {}, false);
     w.width = 3840;
     w.height = 2160;
     const Graph g = built(today_3d(*w.snapshot(), 8));
@@ -269,7 +269,7 @@ Graph overlay_per_step(const RegistrySnapshot& r, std::uint32_t steps) {
   for (std::uint32_t k = 0; k < steps; ++k) {
     views.push_back(Input::of(b.add("engine.view3d", {Value::of(hashed("view")), Value::of(hashed("scene3")), Value::u32(k)}, {{}})));
     overlays.push_back(Input::of(
-        b.add("engine.overlay2d", {Value::of(hashed("overlay step " + std::to_string(k))), Value::f32s(size)})));
+        b.add("engine.overlay2d", {Value::of(hashed("overlay step " + std::to_string(k))), Value::f32s(size), Value::f32s(std::array<float, 2>{})})));
   }
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(views), std::move(overlays)});
@@ -289,7 +289,7 @@ Reserved reserved(const std::string& id, std::uint32_t slot, std::uint32_t width
   for (const bool declare : {false, true}) {
     ExecOptions o;
     if (declare) o.wrap = lifetime_local(id, slot);
-    World w(true, DeviceClass::AppleTile, o);
+    World w(true, DeviceClass::AppleTile, o, false);
     w.width = width;
     w.height = height;
     const Graph g = make(*w.snapshot());
@@ -825,6 +825,7 @@ struct Tap {
     std::uint64_t refusalShortfall() const override { return in->refusalShortfall(); }
     std::uint32_t lists() const override { return in->lists(); }
     std::uint32_t segments() const override { return in->segments(); }
+    std::uint32_t sharedSlots() const override { return in->sharedSlots(); }
     gpu::List* list(std::uint32_t i) override {
       if (lists_.size() <= i) lists_.resize(i + 1);
       gpu::List* l = in->list(i);
@@ -3477,7 +3478,7 @@ TEST(OutputKinds, NoOutputStillProducesThePicture) {
   for (bool ids : {false, true}) {
     GraphBuilder b(*s.snapshot());
     const std::array<float, 2> size{64, 64};
-    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
+    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
     const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                                {{Input::absent()}, {Input::of(ov)}});
     b.picture(comp);
@@ -3964,7 +3965,7 @@ class RefusingDevice final : public CountingDevice {
       l.unlock();
       return CountingDevice::computePipeline(d);
     }
-    cv_.wait(l, [&] { return refused_; });
+    EXPECT_TRUE(cv_.wait_for(l, std::chrono::seconds(60), [&] { return refused_; })) << "no other thread came to " << later_;
     if (throws) throw std::runtime_error("the driver gave up");
     return nullptr;
   }
@@ -3985,11 +3986,13 @@ TEST(Threading, TheFirstRefusalInOrderIsTheOneNamedWhateverEndsFirst) {
   ASSERT_GT(order.size(), 4u);
   for (const std::size_t at : {1, 3})
     ASSERT_EQ(std::ranges::count(order, order[at].second, [](const auto& o) { return o.second; }), 1) << order[at].second;
-  RefusingDevice device(w.td->device(), order[1].second, order[3].second);
   std::string e;
+  CountingDevice all(w.td->device());  // the fused forms' too, which `order` has not
+  ASSERT_TRUE(Pipelines::warm(*w.snapshot(), all, nullptr, &e, 4)) << e;
+  RefusingDevice device(w.td->device(), order[1].second, order[3].second);
   EXPECT_FALSE(Pipelines::warm(*w.snapshot(), device, nullptr, &e, 4));
   EXPECT_NE(e.find("'" + order[1].first + "'"), std::string::npos) << e;
-  EXPECT_LE(device.created, order.size() - 2);
+  EXPECT_LE(device.created, all.created - 2);  // how many the other threads make before they hear of it is the host's affair
   RefusingDevice throwing(w.td->device(), order[1].second, order[3].second);
   throwing.throws = true;
   EXPECT_THROW(Pipelines::warm(*w.snapshot(), throwing, nullptr, &e, 4), std::runtime_error);
@@ -4112,6 +4115,44 @@ TEST(Beside, APassThatNobodyAskedForWaitsForItsOwnAsItRecords) {
   w.td->completeAll();
   for (auto& f : frames) f->release();
   device.let_all();
+}
+
+// With no thread for the rest: an instance that records unasked has all of its own made side by side, and nobody else's are.
+TEST(Beside, WithoutThreadsOnlyWhatFramesAskForIsMade) {
+  World w;
+  const auto registry = with_unused(*w.snapshot());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  HoldingDevice device(w.td->device());
+  std::string e;
+  auto set = Pipelines::begin(*registry, device, nullptr, &e, 0);
+  ASSERT_TRUE(set) << e;
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.pipelines = set, ctx.device = &device;
+  Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  std::set<std::string> labels;
+  for (const gpu::Pipeline* x : unmade(*in.instance, device)) labels.insert(x->label());
+  ASSERT_GT(labels.size(), 1u);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  EXPECT_TRUE(device.await_held(0).empty()) << "one is begun, and nobody asked";
+  std::vector<std::shared_ptr<gpu::Frame>> frames;
+  std::vector<std::shared_ptr<gpu::Recording>> recordings;
+  auto recorded = std::async(std::launch::async, [&] { return submit_all(*w.td, device, *in.instance, ctx, frames, recordings); });
+  const auto held = device.await_held(std::min<std::size_t>(labels.size(), std::max(2u, std::thread::hardware_concurrency())));
+  EXPECT_TRUE(std::ranges::all_of(held, [&](const std::string& l) { return labels.contains(l); }));
+  device.let_all();
+  EXPECT_EQ(recorded.get(), "");
+  w.td->completeAll();
+  for (auto& f : frames) f->release();
+  EXPECT_EQ(device.made(), labels);
+  EXPECT_FALSE(set->complete());
+  // It goes without making the rest.
+  recordings.clear(), in = {}, ctx.pipelines = nullptr, set.reset();
+  EXPECT_EQ(device.made(), labels);
 }
 
 TEST(Beside, TheRestAreMadeByFewAndNoneIsBegunWhileAFrameWaits) {
@@ -5827,7 +5868,7 @@ TEST(Snapshots, AnImplementationRegisteredAgainUnderItsNameIsNeverGivenAnotherRe
 // ---- Reservations are the device's need; the plan never sees the device -------------------------------------------
 
 TEST(Reservation, EachUnitReservesItsDevicesNeedAndThePlanIsTheSameOnEveryDevice) {
-  World w(true);
+  World w(true, DeviceClass::VulkanCore, {}, false);
   const Graph g = built(today_3d(*w.snapshot(), 2, true, true));
   const ResolvedPreset pr = w.preset({}, 2);
   // The plan is lowered with no device at all (lower's signature takes none, nor does its memo key), once.
@@ -8458,8 +8499,8 @@ struct Retried {
   Runner run;
   Instantiated first, again;
   std::string error;
-  explicit Retried(std::uint64_t uniforms = 256, std::uint64_t draws = 4096)
-      : w(true, DeviceClass::VulkanCore, options(uniforms, draws)), pr(w.preset({}, 2)),
+  explicit Retried(std::uint64_t uniforms = 256, std::uint64_t draws = 4096, bool shares = false)
+      : w(true, DeviceClass::VulkanCore, options(uniforms, draws), shares), pr(w.preset({}, 2)),
         g(built(today_3d(*w.snapshot(), 2))), p(plan_of(g, pr, w.r)), res(w.td->device(), Answer::Keep), run(*w.td) {
     ctx = w.context(g, p.canonical, *p.plan, pr, res);
   }
@@ -8514,10 +8555,12 @@ std::uint64_t by_the_total(const Unit& u, const gpu::Frame& f) {
 // A pool that overflowed is sized again, and the frame has bytes free, but not of its kind or not together: they are no
 // room for the pool, so the frame grows by more than its free bytes leave short.
 TEST(Growth, CoversAPoolTheFramesFreeBytesDoNotHold) {
-  Retried r;
-  ASSERT_NO_FATAL_FAILURE(r.go(40000));
-  EXPECT_GT(growth(r.unit(), r.frame()), 2 * by_the_total(r.unit(), r.frame()));
-  EXPECT_EQ(r.placed(), "");
+  for (const bool shares : {false, true}) {
+    Retried r(256, 4096, shares);
+    ASSERT_NO_FATAL_FAILURE(r.go(40000));
+    if (!shares) EXPECT_GT(growth(r.unit(), r.frame()), 2 * by_the_total(r.unit(), r.frame()));
+    EXPECT_EQ(r.placed(), "") << shares;
+  }
 }
 
 // A failed segment is made again at the sizes it had: its frame has room for that, and its stream regions, which it

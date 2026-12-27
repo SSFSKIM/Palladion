@@ -11,6 +11,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/card_pictures.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
@@ -25,9 +26,10 @@ inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kLists = 2 * 2;  // lists
 inline constexpr Address kOwn = 2 * kViews;
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr Address kThings = 8 + 5 * 4 * kMost;  // things.slang's, of one view in the middle
+inline constexpr Address kBlocks = 16 * 8;             // and its squares of 4 pixels, of a tile
 // The bytes a tile of ViewLists, of one view in the middle: the things that come to it, layer after layer; from kOwnThings on its
-// own, the transparent layer's where a second view's would be; and after all tiles' the ways of what bends, pixel by pixel.
-inline constexpr Address kOwnThings = 2 * kThings, kAllThings = 5 * kThings;
+// own, the transparent layer's where a second view's would be, and its squares; and after all tiles' the ways of what bends, pixel by pixel.
+inline constexpr Address kOwnThings = 2 * kThings, kAllThings = 5 * kThings + kBlocks;
 inline constexpr Address kWay = 12;  // poses.slang's Ways, of a pixel and layer
 inline constexpr U kOverlays = 8;  // the most that a shutter has
 constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOverlays; }
@@ -54,7 +56,7 @@ struct Params {
   float time[2][4];
   float apart_on_screen, slow, unused[2];
 };
-inline constexpr U kLayered = 1, kFollows = 2;  // Params' flags
+inline constexpr U kLayered = 1, kFollows = 2, kSwept = 4, kTimedPaint = 8;  // Params' flags
 static_assert(sizeof(Params) == 128);
 struct Push {
   Address tables = 0, params = 0, views = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
@@ -140,11 +142,21 @@ struct Moved {
   Address draws, chunks, rest, own;
   U width, height;
   float scale, tolerance, depth[2];
-  U flags, count;  // 1: in perspective; from bit 1 on how many layers. How many chunks are the set's and the cards'
+  U flags, count;  // 1: in perspective; bits 1–2: how many layers; 8: paint bits follow chunks. How many chunks are the set's and the cards'
   Address tiles, copies;
   Address k, s, more, near, motion, shapes;
 };
 static_assert(sizeof(Moved) == 128);
+// way_of.slang's: one of the draws that ShutterData::changing names, by what record_shapes draws it with. Its triangles are
+// counted from the first of `indices`. Copies, whose corners go through their places, have them alone in
+// the table of one view (put_bent).
+struct ChangingShape {
+  Address ends;                    // its DrawEnds
+  Address now, from, to, indices;  // its vertices at the part's three steps, and its triangles at the first of them
+  float ahead;                     // of 3 steps 1, of 2 a half, and else 0, where the ends are the steps `from` and `to` (Part::scale); -1: along a parabola
+  U first = 0;                     // the number of its first triangle, less one; of copies ~0, and their places and the meshes in place of the rest (bent.slang)
+};
+static_assert(sizeof(ChangingShape) == 48);
 
 // The same for one view in the middle (POSED).
 struct PosedMoved {
@@ -153,13 +165,14 @@ struct PosedMoved {
   U flags, count;
   Address tiles;  // csMovedUnder's
   Address copies;
-  Address k, s, more, near, motion, shapes = 0, deep = 0;
+  Address bent;  // a ChangingShape for each of ShutterData::changing (put_bent), or null
+  Address k, s, more, near, motion;
 };
 // shutter_pose.slang's PosedRef, of a given view.
 struct PosedRef {
   U pad[4]{};
-  Address posed = 0, ways = 0;
-  U pad2[12]{};
+  Address posed = 0, ways = 0, blocks = 0;
+  U pad2[10]{};
   Address shown = 0;
   U pad3[6]{};
 };
@@ -177,9 +190,18 @@ enum class Lights : U { Two, Lit, Shown };
 Lights lights_of(const void* frame);
 inline bool one_light(const void* frame) { return lights_of(frame) == Lights::Lit; }
 // Whether the views have a layer of transparent surfaces and cards.
-inline bool has_layer(const scene::Scene3& s) {
-  return !s.cards.empty() || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->seen_through(); });
+inline bool has_layer(const void* frame) {
+  const auto& f = regions::FrameContext::from(frame);
+  const auto& s = *f.description->scene3;
+  return cards_in_views(s, f.producers.view->pictures.at(0)) || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->seen_through(); });
 }
+// The frame's cards that no view has. Null too where none of them shows anything: then no product is an input.
+inline const CardPictures* pictures_of(const void* frame) {
+  const auto& of = regions::FrameContext::from(frame).producers;
+  const CardPictures* all = of.shutter && of.shutter->shared_bits ? of.shutter->shared_bits.get() : of.view->pictures.at(0);
+  return all && all->products() ? all : nullptr;
+}
+inline constexpr Address kCardsRef = (1 + 2 * (kViews + 1)) * kOverlayRef;  // shutter.slang's, after kRefsEnd
 // Whether some transparent surface or card is display-referred.
 bool display_glass(const void* frame);
 // Whether a frame is described for as many views as a member draws it from: with a step in the middle of its shutter for one there.
@@ -237,6 +259,10 @@ struct CopiedChunks {
 CopiedChunks copied_chunks(const graph::RecordContext&, const gpu::PassEncoder&);
 /// Bytes of the table that record_shapes writes: where the meshes are.
 Address shape_meshes(const FrameData&);
+/// For one view in the middle, whose pixels say their triangles: where the corners of each draw that changes its shape are at its three
+/// steps. The table of the pass, which has shape_uses. False where something cannot be pinned: the recording is refused.
+Address bent_bytes(const ShutterData&);
+bool put_bent(graph::RecordContext&, const gpu::PassEncoder&, graph::SlotRef motions, std::span<std::byte> table, Address at);
 
 /// A pass's slots by their names: one that it doesn't name, or that isn't there, fails the recording (RecordContext::use).
 struct Named {
@@ -266,7 +292,7 @@ void register_shutter_glass(graph::Registry&);
 // engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, const ShutterOptions&);
 // engine.shutter.lookup's members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
-graph::Executable lookup_executable(bool shapes, bool middle, const ShutterOptions&, std::uint32_t bits = 0);
+graph::Executable lookup_executable(bool shapes, bool middle, const ShutterOptions&, std::uint32_t bits = 0, bool lined = false);
 const char* lookup_id(bool shapes, bool middle, bool one);  // `one`: of kOneViewGiven
 // engine.crowd.hides' implementation (crowd_hides.cpp), register_crowd's first part.
 void register_crowd_hides(graph::Registry&);

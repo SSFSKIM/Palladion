@@ -5,6 +5,7 @@
 #include <random>
 #include <set>
 
+#include "block_build.h"
 #include "oracle.h"
 #include "palladion/render/loop/engine.h"
 #include "scenes.h"
@@ -112,6 +113,98 @@ TEST(SceneRaysGpu, RaysMeetALargeSurfaceHoweverItIsBuilt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A mesh whose points are data over time is met at each moment where the plain mesh is that has its points then: small ones of one
+// node, one large enough to be refitted from its structure at rest, and one that holds still.
+TEST(SceneRaysGpu, RaysMeetPosedMeshesWhereTheirPointsAre) {
+  PLD_RAYS_OPEN(dev);
+  namespace st = shapes::testing;
+  auto blobs = std::make_shared<st::Blobs>();
+  std::map<ir::Hash, std::vector<std::uint8_t>> own;
+  const regions::ResourceFn both = [&](const ir::Hash& h) { return own.contains(h) ? std::span<const std::uint8_t>(own.at(h)) : meshes()(h); };
+  const auto wave = [](const st::Mesh& m, U across, U down, double at) {
+    st::Sample s;
+    s.place_form = ir::PlaceForm::Floats, s.speed_form = ir::SpeedForm::Floats;
+    for (U i = 0; i < m.points; ++i) {
+      const double x = 2. * (i % (across + 1)) / across - 1, y = 2. * (i / (across + 1)) / down - 1, a = 4 * x + 6 * at;
+      s.places.push_back({x + at, y, .4 * std::sin(a) * std::cos(3 * y)}), s.speeds.push_back({1, 0, 2.4 * std::cos(a) * std::cos(3 * y)});
+    }
+    return s;
+  };
+  const auto shape = [&](const st::Mesh& m, const std::vector<st::Sample>& samples, std::vector<scene::Shape::At> at) {
+    scene::Shape s;
+    const auto raw = m.bytes();
+    s.mesh = ir::blake3(raw), own[s.mesh] = raw;
+    for (const auto& k : samples) s.samples.push_back(blobs->add(st::block(k)));
+    s.at = std::move(at), s.middle = s.at[0], s.step = .5f, s.carried = true;
+    s.points = m.points, s.vertices = m.vertex_count(), s.triangles = U(m.indices.size() / 3);
+    s.rest = blobs->add(st::block(samples[0]));
+    return s;
+  };
+  const st::Mesh small = st::grid(24, 24), large = st::grid(90, 70);
+  ASSERT_GE(large.indices.size() / 3, shapes::kRestFrom);
+  for (const U steps : {1u, 4u}) {
+    SCOPED_TRACE(std::to_string(steps) + " steps");
+    World w(*dev, nullptr, steps);
+    w.blobs = blobs;
+    ASSERT_NO_FATAL_FAILURE(w.open());
+    std::vector<scene::Shape::At> along;
+    for (U k = 0; k < steps; ++k) along.push_back({0, 1, (float(k) + .5f) / float(steps)});
+    const std::vector<std::pair<scene::Shape, const st::Mesh*>> of{
+        {shape(small, {wave(small, 24, 24, 0), wave(small, 24, 24, .5)}, along), &small},
+        {shape(large, {wave(large, 90, 70, 0), wave(large, 90, 70, .5)}, along), &large},
+        {shape(small, {wave(small, 24, 24, 1)}, {{0, 0, 0}}), &small},
+        {shape(small, {wave(small, 24, 24, .5), wave(small, 24, 24, 0)}, along), &small}};
+    const std::vector<scene::Mat4> places{turned(.4f, -2.2f, .9f, 0, 1.2f), turned(.2f, .8f, -.4f, -1, 1.9f), turned(1.f, 1.9f, 1.3f, 1, .9f), turned(.7f, -1.5f, -1.3f, .5f, 1.1f, -1)};
+    std::vector<scene::Draw3> posed;
+    for (std::size_t i = 0; i < of.size(); ++i) {
+      posed.push_back(draw(of[i].first.mesh, {places[i]}, i == 3));
+      posed[i].kind = scene::Draw3::Kind::Shape, posed[i].shape = std::make_shared<const scene::Shape>(of[i].first);
+    }
+    posed.push_back(draw(meshes().cube, {turned(.3f, 0, 0, 2, .5f)}));
+    const auto shown = frame(posed);
+    for (const bool kept : {false, true}) {
+      w.resolver.forget();
+      w.resolver.policy = kept ? std::function<Answer(const ProductRequest&)>([](const ProductRequest&) { return Answer::Keep; }) : nullptr;
+      for (U k = 0; k < steps; ++k) {
+        SCOPED_TRACE((kept ? "kept, step " : "published, step ") + std::to_string(k));
+        std::vector<scene::Draw3> plain = posed;
+        for (std::size_t i = 0; i < of.size(); ++i) {
+          const scene::Shape& s = of[i].first;
+          std::vector<double> p;
+          for (const st::Vertex& v : st::posed(*of[i].second, s, s.at[std::min<std::size_t>(k, s.at.size() - 1)], *blobs))
+            for (const double x : v.place) p.push_back(float(x));
+          flatbuffers::FlatBufferBuilder fb;
+          fb.Finish(schema::CreateMeshDataDirect(fb, &p, nullptr, nullptr, &of[i].second->indices));
+          const std::span<const std::uint8_t> raw(fb.GetBufferPointer(), fb.GetSize());
+          const auto name = ir::blake3(raw);
+          own[name].assign(raw.begin(), raw.end());
+          plain[i].kind = scene::Draw3::Kind::Mesh, plain[i].mesh = name, plain[i].shape = nullptr;
+        }
+        auto rays = Rays(5).from_camera(*shown->view, 6000);
+        U moment = 0;
+        while (moment_step(moment, steps) != k) ++moment;
+        for (Ray& r : rays) r.mask = 1u << moment;
+        w.ask->rays = rays;
+        ASSERT_NO_FATAL_FAILURE(w.frame(shown, both, formulas(shown)));
+        const std::vector<Hit> got = w.ask->hits;
+        const auto beside = frame(plain);
+        ASSERT_NO_FATAL_FAILURE(w.frame(beside, both, formulas(beside)));
+        std::array<U, 6> met{};
+        U other = 0;
+        for (std::size_t r = 0; r < got.size(); ++r) {
+          const Hit &a = got[r], &b = w.ask->hits[r];
+          ++met[a.draw];
+          other += a.draw != b.draw || a.layers != b.layers || std::abs(a.at - b.at) > 1e-4f * std::max(1.f, b.at);
+        }
+        std::printf("[rays] posed, %u steps, step %u: of %zu rays %u, %u and %u met one, %u met otherwise than plain meshes\n", steps, k, got.size(), met[1], met[2], met[3], other);
+        for (const U i : {1, 2, 3, 5}) EXPECT_GT(met[i], 50u) << i;
+        EXPECT_LE(other, got.size() / 500);  // rays by an edge
+      }
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Together under one matrix, meshes are met to the bit where each is met alone: so a thing that leaves such a group, or
 // joins it, changes nothing that rays find of the others or of it.
 TEST(SceneRaysGpu, AGroupIsMetWhereItsPartsAre) {
@@ -149,15 +242,17 @@ TEST(SceneRaysGpu, AGroupIsMetWhereItsPartsAre) {
 }
 
 // Copies for the rows of a table are met where the same things are, each drawn by itself: those that move, that show
-// something else at some steps, that are mirrored, that have no thickness, and those that light goes through.
+// something else at some steps, that are mirrored, that have no thickness, and those that light goes through. And of a frame that has its
+// middle at every moment between its three steps, where a thing by itself is by its own way.
 TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
   PLD_RAYS_OPEN(dev);
   namespace table = eval::test;
   namespace S = schema;
   constexpr U kRows = 150;
-  for (const bool moving : {false, true}) {
-    SCOPED_TRACE(moving ? "moving" : "standing");
-    const U steps = 8, samples = moving ? 2 : 1;
+  for (const char* const how : {"standing", "moving", "between"}) {
+    SCOPED_TRACE(how);
+    const bool moving = how[0] != 's', between = how[0] == 'b';
+    const U steps = between ? 3 : 8, samples = moving ? 2 : 1;
     struct Field : table::Rows {
       U table, copies;
     } field;
@@ -181,7 +276,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     for (U k = 0; k < samples; ++k) {
       field.samples(field.table, {place, which});
       for (double& x : place) x += .25 * u(rng);
-      for (U r = 0; r < kRows; r += 5) which[r] = std::floor(1.5 + 1.5 * u(rng));
+      for (U r = 0; r < kRows && !between; r += 5) which[r] = std::floor(1.5 + 1.5 * u(rng));
     }
     {
       S::CopiesT c;
@@ -202,7 +297,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     const auto tables = std::make_shared<const eval::RowTables>(std::move(*opened));
     const auto ask = std::make_shared<const eval::RowAsk>(tables->placing(*container.package()->composition()->nodes()->Get(field.copies)->kind_as_Copies(), 3));
     std::vector<eval::RowTables::Instant> at;
-    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (moving ? (k + .5) / steps : .5)), {}});
+    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (between ? .25 * (k + 1) : moving ? (k + .5) / steps : .5)), {}});
     const auto work = std::make_shared<const eval::RowWork>(eval::RowTables::work(tables, ask, at));
     EXPECT_EQ(work->steps, moving ? steps : 1u);
     const auto& origin = ask->placing->origin;
@@ -215,7 +310,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
       scene::Draw3 d = draw(shapes[i], {}, i == 1);
       std::vector<scene::Pose> own;
       for (U k = 0; k < (i < 2 ? steps : 1); ++k) {
-        scene::Pose p(turned(.2f + .01f * float(k), 0, 0, 0));
+        scene::Pose p(turned(.2f + (between ? 0 : .01f * float(k)), 0, 0, 0));
         for (int r = 0; r < 3; ++r) {
           p.at[r] = .02 * k;
           for (int c = 0; c < 3; ++c) p.at[r] += double(p.turn[c * 4 + r]) * (origin[c] - 1e4);
@@ -266,9 +361,20 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     w.tables = rows::Package::open({&ask, 1});
     w.also = [&](Registry& r) { rows::register_kind(r), rows::add_rows(r, w.tables); };
     ASSERT_NO_FATAL_FAILURE(w.open());
-    const auto copied = frame(draws), alone = frame(each);
-    const auto casters = Casters::of(copied, steps);
-    ASSERT_EQ(casters->instances, 1 + kRows * (moving ? 4 * 8 : 2 * 8 + 2));
+    const auto drawn = [&](const std::vector<scene::Draw3>& of_these) {
+      const auto d = frame(of_these);
+      if (!between) return d;
+      const auto out = std::make_shared<scene::FrameDescription>(*d);
+      const auto in_space = std::make_shared<scene::Scene3>(*d->scene3);
+      in_space->middle = true, out->scene3 = in_space;
+      return std::shared_ptr<const scene::FrameDescription>(out);
+    };
+    Casters::Choice choice;
+    choice.between = between;
+    const auto copied = drawn(draws), alone = drawn(each);
+    const auto casters = Casters::of(copied, steps, kMoments, choice);
+    // A row shows one of three children, so theirs share its places; the first has a second mesh.
+    ASSERT_EQ(casters->instances, 1 + kRows * (moving ? 2 * 8 : 8 + 1));
     for (const auto answer : {Answer::Publish, Answer::Keep}) {
       w.resolver.forget();
       w.resolver.policy = [=](const ProductRequest&) { return answer; };
@@ -433,7 +539,17 @@ void expect_same(const std::vector<std::vector<Hit>>& a, const std::vector<std::
   ASSERT_EQ(a.size(), b.size());
   for (std::size_t k = 0; k < a.size(); ++k) {
     ASSERT_EQ(a[k].size(), b[k].size());
-    EXPECT_EQ(std::memcmp(a[k].data(), b[k].data(), a[k].size() * sizeof(Hit)), 0) << "frame " << k;
+    if (std::memcmp(a[k].data(), b[k].data(), a[k].size() * sizeof(Hit)) == 0) continue;
+    std::string some;
+    U other = 0;
+    for (std::size_t i = 0; i < a[k].size(); ++i) {
+      const Hit &x = a[k][i], &y = b[k][i];
+      if (std::memcmp(&x, &y, sizeof x) == 0) continue;
+      char line[200];
+      std::snprintf(line, sizeof line, "\n  ray %zu: draw %u at %.9g, %u layers let %.9g by; alone: %u at %.9g, %u let %.9g by", i, x.draw, x.at, x.layers, x.through, y.draw, y.at, y.layers, y.through);
+      if (++other <= 8) some += line;
+    }
+    ADD_FAILURE() << "frame " << k << ": " << other << " of " << a[k].size() << " rays met another thing" << some;
   }
 }
 

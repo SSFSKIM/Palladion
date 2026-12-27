@@ -35,10 +35,15 @@ bool same_code(const std::shared_ptr<const gpu::ShaderModule>& a, const std::sha
   return a && b && !(a->spirv.empty() && a->msl.empty()) && a->spirv == b->spirv && a->msl == b->msl;
 }
 
-/// Whether all that `a` runs of its module `m` runs in `b` too: the same code, from the same entry points.
+/// Whether all that `a` runs of its module `m` runs in `b` too: the same code, from the same entry points, by the same constants.
 bool runs_too(const Executable& a, const std::shared_ptr<const gpu::ShaderModule>& m, const Executable& b) {
   if (std::none_of(b.modules.begin(), b.modules.end(), [&](const auto& x) { return same_code(m, x); })) return false;
   const auto module = [](const auto& p) { return std::visit([](const auto& d) { return d.module; }, p); };
+  const auto constants = [](const auto& p) {
+    auto c = std::visit([](const auto& d) { return d.constants; }, p);
+    std::ranges::sort(c, {}, &gpu::ConstantValue::name);
+    return c;
+  };
   const auto entries = [](const auto& p) -> std::pair<std::string, std::string> {
     if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p)) return {c->entry, {}};
     if (const auto* t = std::get_if<gpu::TilePipelineDesc>(&p)) return {t->entry, {}};
@@ -47,7 +52,7 @@ bool runs_too(const Executable& a, const std::shared_ptr<const gpu::ShaderModule
   };
   return std::all_of(a.pipelines.begin(), a.pipelines.end(), [&](const auto& p) {
     return module(p) != m || std::any_of(b.pipelines.begin(), b.pipelines.end(), [&](const auto& q) {
-      return p.index() == q.index() && entries(p) == entries(q) && same_code(m, module(q));
+      return p.index() == q.index() && entries(p) == entries(q) && constants(p) == constants(q) && same_code(m, module(q));
     });
   });
 }
@@ -228,6 +233,22 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
   item.exec(i.exec);
   extend(item.b);
   implementations_.push_back(std::make_shared<const Implementation>(std::move(i)));
+  return true;
+}
+
+bool Registry::replace_modules(std::string_view kind_id, std::string_view id,
+                               const std::function<std::shared_ptr<const gpu::ShaderModule>(const std::shared_ptr<const gpu::ShaderModule>&)>& by,
+                               std::string* error) {
+  const auto at = std::ranges::find_if(implementations_, [&](const auto& x) { return x->kind == kind_id && x->id == id; });
+  if (at == implementations_.end()) return fail(error, "no implementation '" + std::string(id) + "' of kind '" + std::string(kind_id) + "' to change");
+  Implementation changed = **at;
+  for (auto& m : changed.exec.modules) m = by(m);
+  for (auto& p : changed.exec.pipelines) std::visit([&](auto& d) { d.module = by(d.module); }, p);
+  if (auto stray = stray_pipeline(changed.exec)) return fail(error, "implementation '" + std::string(id) + "' declares pipeline " + std::to_string(*stray) + " from a module that is not one of its modules");
+  Item item(6);
+  item.text(changed.kind).text(changed.id).exec(changed.exec);
+  extend(item.b);
+  *at = std::make_shared<const Implementation>(std::move(changed));  // in its place: which comes first is a choice
   return true;
 }
 

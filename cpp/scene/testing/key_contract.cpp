@@ -120,6 +120,8 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
     c->view_from_world = std::make_unique<S::Mat4f>(translation(tx, -10));
     c->projection = S::Projection::Perspective;
     c->vertical_fov = 0.75f;
+    c->shift = std::make_unique<S::Vec2f>(0.125f, 0.25f);
+    c->aperture = 0.5f, c->focus = 4;
     c->ortho_height = 0;  // unused under Perspective
     c->near = 0.125f;
     c->far = 250.0f;
@@ -166,7 +168,10 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
     s.tier1->fill = std::make_unique<S::FillLightT>();
     s.tier1->fill->values = {S::Vec3f(0.0625f, 0.125f, 0.25f), S::Vec3f(0.03125f, 0.0625f, 0.125f)};
     s.tier1->fill->steps = {0, 1};
-    s.tier1->fill->lean = {S::Vec3f(0.25f, -0.125f, 0.5f), S::Vec3f(0.25f, -0.125f, 0.75f)};
+    s.tier1->sent = std::make_unique<S::SentAroundT>();
+    s.tier1->sent->places = {S::Vec3f(0.25f, -0.125f, 0.5f), S::Vec3f(0.5f, 1.0f, 0.75f)}, s.tier1->sent->reaches = {0.5f, 1.5f};
+    for (int k = 0; k < 60; ++k) s.tier1->sent->values.push_back(0.0625f * float(k % 7) + 0.5f);
+    s.tier1->sent->steps = {0, 1}, s.tier1->sent->near = 0.75f;
   }
 
   auto mesh = std::make_unique<S::Tier1DrawT>();
@@ -216,6 +221,7 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
   if (!usual_light) card->lamps = 2;
   card->draws.push_back(fill(65, 0.5f, false, 14));  // a card's draw carries no scene map
   card->draws.push_back(stroke(0.25f, false, 15));
+  card->groups.emplace_back(0, 2, 1, S::MaskKind::Alpha, false, true, S::BlendMode::Multiply, 0.5f);
   s.tier1->cards.push_back(std::move(card));
 
   s.overlay = std::make_unique<S::OverlaySectionT>();
@@ -265,7 +271,7 @@ std::vector<std::uint8_t> blended_snapshot() {
   f.contrast = 1.25f, f.contrast_around = 0.625f, f.saturation = 0.75f;
   f.tint_darks = std::make_unique<S::Vec3f>(-0.125f, 0.0625f, 0.25f);
   f.tint_lights = std::make_unique<S::Vec3f>(0.1875f, 0.03125f, -0.375f);
-  f.grain = 0.0078125f, f.exposure = 2, f.time = 0x0102030405060708;
+  f.grain = 0.0078125f, f.exposure = 2, f.glare = 0.5f, f.vignette = 0.75f, f.time = 0x0102030405060708;
   f.fixed = std::make_unique<S::OverlayStepT>();
   f.fixed->draws.push_back(fill(102, 0, false, 26));
   return packed(s);
@@ -390,7 +396,7 @@ bool names_a_light(const std::string& field) {
   static const std::set<std::string> fields = {"palladion.schema.Lamp.kind", "palladion.schema.Lamp.steps",
                                                "palladion.schema.LampValue.radius", "palladion.schema.LampValue.angle",
                                                "palladion.schema.LampValue.softness",
-                                               "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps",
+                                               "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps", "palladion.schema.SentAround.steps",
                                                "palladion.schema.Tier1Draw.lamps", "palladion.schema.InWorldCard.lamps"};
   return fields.count(field) != 0;
 }

@@ -1216,15 +1216,15 @@ TEST(SceneEvaluation, AStrokesValuesAloneGiveItsWidthReachAndBox) {
       EvaluatedNode proxy;
       proxy.properties[std::size_t(P::StrokeWidth)][0] = n[P::StrokeWidth][0];
       proxy.stroke_scale = n.stroke_scale;
-      const double width = stroke_width(n), reach = stroke_reach(impl, n, i);
-      const std::array<double, 2> half = drawn_half_extents(impl, n, i);
+      const double width = stroke_width(n), reach = stroke_reach(n, impl.nodes[i]);
+      const std::array<double, 2> half = drawn_half_extents(impl, n, impl.nodes[i]);
       EXPECT_EQ(bits(width), bits(n[P::StrokeWidth][0] * n.stroke_scale));
       EXPECT_GT(reach, 0);
       for (const StrokeValues& v : {by_hand, StrokeValues(proxy)}) {
         EXPECT_EQ(bits(stroke_width(v)), bits(width));
-        EXPECT_EQ(bits(stroke_reach(impl, v, i)), bits(reach));
-        EXPECT_EQ(bits(drawn_half_extents(impl, v, i)[0]), bits(half[0]));
-        EXPECT_EQ(bits(drawn_half_extents(impl, v, i)[1]), bits(half[1]));
+        EXPECT_EQ(bits(stroke_reach(v, impl.nodes[i])), bits(reach));
+        EXPECT_EQ(bits(drawn_half_extents(impl, v, impl.nodes[i])[0]), bits(half[0]));
+        EXPECT_EQ(bits(drawn_half_extents(impl, v, impl.nodes[i])[1]), bits(half[1]));
       }
     }
   }
@@ -1770,11 +1770,11 @@ TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
   // Rotated a quarter turn about +X, the sun's +Z (towards it) points along -Y.
   EXPECT_NEAR(snap2.tier1()->lamps()->Get(0)->values()->Get(0)->direction()->y(), -1.0f, 1e-6);
   const S::SkyValue& sky = *snap2.tier1()->sky()->values()->Get(0);
-  const S::Vec3f& sent = *snap2.tier1()->fill()->values()->Get(0);  // what things send on of it
+  EXPECT_EQ(snap2.tier1()->fill(), nullptr);  // what things send on of it is measured beside it
   for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) {
     const auto stated = palladion::ir::to_light(std::array<float, 3>{1, 2, 2});
-    EXPECT_FLOAT_EQ(side.x() + sent.x(), stated[0]);
-    EXPECT_FLOAT_EQ(side.y() + sent.y(), stated[1]);
+    EXPECT_FLOAT_EQ(side.x(), stated[0]);
+    EXPECT_FLOAT_EQ(side.y(), stated[1]);
   }
 }
 
@@ -2169,6 +2169,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   s.t().root = all;
   const auto cam = s.camera();
   s.tween(cam, P::Translation, all, constant({0, -5, 0}), constant({0, -4, 0}));
+  s.base(cam, P::LensShift, constant({0.5, 0.25}));
+  s.base(cam, P::Aperture, constant({0.1}));
+  s.base(cam, P::FocusDistance, constant({4}));
   s.pkg->composition->look = S::Look::Soft;
   s.tween(s.light(), P::Illuminance, all, constant({1}), constant({2}));
   const auto panel = s.light(0, S::LightKind::Rectangle);
@@ -2179,8 +2182,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
     const auto all_round = s.light(0, kind);
     s.base(all_round, P::LightColor, constant({0.2, 0.3, 0.4}));
     s.tween(all_round, P::Illuminance, all, constant({1}), constant({2}));
-    if (kind != S::LightKind::Fill) continue;
-    auto& fill = *s.pkg->composition->nodes[all_round]->kind.AsLight();  // that leans as the lamps shine
+  }
+  {
+    auto& fill = *s.pkg->composition->nodes[s.light(0, S::LightKind::Fill)]->kind.AsLight();  // what the surfaces send on, measured
     fill.automatic = true, fill.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 0.5), fill.area = 20, fill.middle = std::make_unique<S::Vec3>(0, 0, 0), fill.reach = 3;
   }
   const E u = s.b.param(0), v = s.b.param(1);
@@ -2201,7 +2205,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   s.base(spot, P::ConeAngle, constant({1})), s.base(spot, P::ConeSoftness, constant({0.25}));
   const auto card = s.group(0, S::Embedding::PlanarInWorld);
   s.tween(card, P::Translation, all, constant({0, 1, 0}), constant({0, 2, 0}));
-  const auto label = s.path(card, unit_square());
+  const auto faded = s.group(card);
+  s.base(faded, P::LayerOpacity, constant({0.5}));
+  const auto label = s.path(faded, unit_square());
   s.base(label, P::StrokeWidth, constant({0.25}));
   const auto shape = s.path(0, unit_square(), S::FillRule::EvenOdd);
   s.base(shape, P::FillOpacity, constant({0.75}));
@@ -2253,6 +2259,7 @@ TEST(FrameKeys, EverySemanticSnapshotFieldChangesTheKeyAndEntityIdsDoNot) {
   all.erase("palladion.schema.OverlayStep.base");  // of a frame without 3D alone (paint_test.cpp)
   // Nor may a layer in the world stand beside 3D: cpp/scene's bridge_test.cpp flips its bytes and key_contract.h its key.
   std::erase_if(all, [](const std::string& f) {
+    if (f.starts_with("palladion.schema.SentAround.") || f == "palladion.schema.Tier1Section.sent") return true;  // held and flipped there, too
     return f.starts_with("palladion.schema.WorldSection.") || f.starts_with("palladion.schema.SeenLayer.") ||
            f.starts_with("palladion.schema.LayerMap.") || f == "palladion.schema.FrameSnapshot.world";
   });

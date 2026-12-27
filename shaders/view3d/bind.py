@@ -13,11 +13,16 @@ LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("
 LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left") for around in ("", "_around")] + ["lit_left", "lit_left_around"]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", "shade_cards", "opaque_shade", "shaded_lists",
-          *LIT, "lit_see", "lit_materials_see",
-          "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
-          "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air", "lit_materials_see_air",
+          *LIT, "lit_see", "lit_materials_see", "lit_see_metal", "see_metal", "shade_cards_metal",
+          "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "shade_cards_metal_air", "opaque_shade_air",
+          "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air", "lit_materials_see_air", "lit_see_metal_air",
           "lit_materials_air", "opaque_lit_materials_air", "lit_materials_around_air", "opaque_lit_materials_around_air",
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
+
+# Those that light a surface in light from all round, for frames in which one has something over it or its gloss drawn out
+# (images.slang's SurfaceLayers): CMakeLists.txt and layers_step.cpp list them too.
+LAYERED = ["lit_around", "opaque_lit_around", "lit_left_around", "lit_materials_around", "opaque_lit_materials_around", "lit_left_materials_around", "lit_see",
+           "lit_around_air", "opaque_lit_around_air", "lit_materials_around_air", "opaque_lit_materials_around_air", "lit_see_air"]
 
 
 def replace(text, old, new):
@@ -146,7 +151,7 @@ PER_PIXEL Chunk chunkAt(uint triangle) { return gScene.chunks[triangle >> gScene
 PER_PIXEL Look lookAt(VSOut i) {
     const Chunk chunk = chunkAt(i.triangle);
     Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
-    d.meta.y = (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
+    d.meta.y |= (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
 #ifdef VIEW_WHOLE_LAMPS
     shadingThing(i.draw);
 #endif
@@ -198,7 +203,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
     emit("view_ids_behind", "#define VIEW_IDS\n#define VIEW_UNDER\n#define VIEW_BEHIND\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "painted_points", "painted_asks", "through_surface"):
+    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "traced_show", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     emit("find_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "find_materials.slang").read_text())
@@ -253,10 +258,13 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     things = (here / "../regions/things.slang").read_text()
     emit("things", replace(things, '"../view3d/poses.slang"', '"poses.slang"'))
     emit("poses", (here / "poses.slang").read_text())
+    emit("way_of", (here / "way_of.slang").read_text())
     emit("view_motion", (here / "motion.slang").read_text())
     emit("view_motion_posed", "#define POSED\n" + (here / "motion.slang").read_text())
     emit("view_moved", (here / "moved.slang").read_text())
     emit("view_moved_posed", "#define POSED\n" + (here / "moved.slang").read_text())
+    emit("shape_ends", (here / "shape_ends.slang").read_text())
+    emit("bent", (here / "bent.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())
     emit("view_shape_copies", "#define SHAPE_COPIES\n" + (here / "shape.slang").read_text())
     emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())
@@ -273,10 +281,12 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
         emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
         emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
 
-    # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers.
+    # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers; that of a lit view
+    # holds triangle numbers on both, as does a view with card pictures.
     ids = "#define VIEW_IDS\n#define VIEW_PLACES\n"
     variants("build_metal", whole + build)
     variants("card_build_metal", whole + cards)
+    gated = cards
     cards = cards[:cards.index("// Metal: the node")]
     if "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
@@ -287,6 +297,10 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
         emit(f"view_{name}see", defines + see)
         emit(f"view_{name}cards", defines + cards)
     emit("view_lit_materials_see", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_MATERIALS\n" + see)
+    emit("view_see_metal", ids + whole + "#define VIEW_GATED\n" + see)
+    emit("view_cards_metal", ids + whole + gated)
+    emit("view_lit_see_metal", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_GATED\n" + see)
+    emit("view_lit_cards_metal", ids + "#define VIEW_LIT_THROUGH\n" + gated)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
@@ -382,19 +396,23 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_opaque_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
     # The same where some of the surfaces are opaque tiles of cards' pictures, and what draws those and the others.
     emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
+    emit("view_shade_cards_metal", ids + whole + "#define VIEW_CARDS\n#define VIEW_CARD_ROWS\n#define VIEW_RESOLVE\n" + shallow)
     # The same of frames whose air holds light or mist (air.slang).
     emit("air", (here / "air.slang").read_text())
     emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
     emit("developed", (here / "developed.slang").read_text())
+    for name in ("its_own", "lines_laid", "lines_over"):
+        emit(name, (here / f"{name}.slang").read_text())
     airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
     emit("view_shade_air", airy + shallow)
     emit("view_shade_cards_air", "#define VIEW_CARDS\n" + airy + shallow)
+    emit("view_shade_cards_metal_air", whole + "#define VIEW_CARDS\n#define VIEW_CARD_ROWS\n" + airy + shallow)
     emit("view_opaque_shade_air", "#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
     emit("view_lit_air", "#define VIEW_LIT\n" + airy + shallow)
     emit("view_opaque_lit_air", "#define VIEW_LIT\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
     emit("view_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n" + airy + shallow)
     emit("view_opaque_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
-    for name in ("see", "cards", "lit_see", "lit_materials_see", "lit_cards"):
+    for name in ("see", "cards", "lit_see", "lit_materials_see", "lit_cards", "lit_see_metal", "lit_cards_metal"):
         emit(f"view_{name}_air", "#define VIEW_AIR\n" + (out / f"view_{name}.slang").read_text())
     turning = "../../cpp/render/view3d/include/palladion/render/view3d/turning.h"
     emit("turning", (here / turning).read_text())
@@ -443,6 +461,9 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shaded_tail_parallel128", ids + middle)
     emit("view_tail_parallel32", fours)
     emit("view_shaded_tail_parallel32", ids + fours)
+    # Where a frame has something in its air, lines may be among a list's layers.
+    for name in ("lists", "tail_512", "tail_4096", "tail_32", "tail_128", "tail_parallel32", "tail_parallel128"):
+        emit(f"view_shaded_{name}_air", "#define VIEW_AIR\n" + (out / f"view_shaded_{name}.slang").read_text())
     # The same lists of a view of engine.shutter, and of one that engine.shutter.glass is given: only what a pixel keeps
     # differs.
     for name, glass in (("glass", "#define VIEW_GLASS\n#define VIEW_PLACES\n"), ("given", "#define VIEW_GLASS\n#define VIEW_GIVEN\n#define VIEW_PLACES\n")):
@@ -451,9 +472,24 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         emit(f"view_{name}_tail_32", glass + fours)
         emit(f"view_{name}_tail_128", glass + middle)
         emit(f"view_{name}_lists", glass + "#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+    # The rays along what surfaces mirror (mirror.slang): where some wear a package's shader, with glass in the way, and with
+    # images on what mirrors.
+    for materials in ("", "_materials"):
+        for glass in ("", "_glass"):
+            for images in ("", "_images"):
+                first = "".join(f"#define {on}\n" for at, on in ((materials, "VIEW_MATERIALS"), (glass, "GLASS"), (images, "VIEW_IMAGES")) if at)
+                if first:
+                    emit("mirror" + materials + glass + images, "//! targets spirv\n" + first + '#include "mirror.slang"\n')
+                if images:  # and with coats
+                    emit("mirror" + materials + glass + "_layers", "//! targets spirv\n#define VIEW_LAYERS\n" + first + '#include "mirror.slang"\n')
+    # All the light of a view (traced.slang), the same two ways.
+    for name, first in (("traced_images", "#define VIEW_IMAGES\n"), ("traced_glass", "#define GLASS\n"), ("traced_glass_images", "#define GLASS\n#define VIEW_IMAGES\n")):
+        emit(name, "//! targets spirv\n" + first + '#include "traced.slang"\n')
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
+    for name in LAYERED:
+        (out / f"view_{name}_layers.slang").write_text("//! targets spirv\n#define VIEW_LAYERS\n" + (out / f"view_{name}_images.slang").read_text())
 
 
 if __name__ == "__main__":

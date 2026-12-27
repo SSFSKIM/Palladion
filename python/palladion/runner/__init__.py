@@ -266,9 +266,11 @@ LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 MOVING_PLACES = ("resting", "full", "none")  # the same
 EDGES = ("samples", "areas", "every")  # the same
 BLUR_VIEWS = ("two", "one")  # the same
+LIGHTS = ("full", "quick")  # RenderSettings.light's
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
 FILM_FINISH = "PALLADION_FILM_FINISH"  # and what the film says is done to the whole picture (`core/finish.py` film_text)
+FILM_LIGHT = "PALLADION_FILM_LIGHT"  # and the light
 
 
 def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argparse.Namespace:
@@ -320,8 +322,11 @@ def _parser(strict: bool) -> _Parser:
                         "moves by little (resting, the default), everywhere (full: smoother streaks for finals, slower) or not (none)")
     p.add_argument("--edges", choices=EDGES, default=None,
                    help="how the edges of solids are drawn where a frame is sharp (on Linux): by four samples a pixel (samples, the "
-                        "default of a video and of every picture that shows one), by how much of the pixel each surface has where the edge "
-                        "can be seen (areas), or so at every edge (every, a still's of a master preset; the cleanest and slowest for a final video)")
+                        "default), by how much of the pixel each surface has where the edge can be seen (areas), or so at every edge "
+                        "(every; the cleanest and slowest)")
+    p.add_argument("--light", choices=LIGHTS, default=None,
+                   help="quick: metal and gloss mirror none of the things beside them and show the sky, the lamps and the "
+                        "light's mean at their place, for looks while working (default: full)")
     p.add_argument("--blur-views", choices=BLUR_VIEWS, default=None,
                    help="how many views of a 3D scene its motion blur is made from, on Linux: two, the default, or one, which is on trial")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
@@ -623,7 +628,8 @@ class Runner:
     shutter: tuple[int, int] = (0, 0)  # --shutter-angle and --shutter-steps, 0 where not given: of every picture
     look: str = ""  # --look, of every picture too; the scene's own when empty
     moving_places: str = ""  # --moving-places, the preset's when empty
-    edges: str = ""  # --edges, a picture's or a video's when empty
+    edges: str = ""  # --edges, by samples when empty
+    light: str = ""  # --light, full when empty
     blur_views: str = ""  # --blur-views, two when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
@@ -750,7 +756,7 @@ class Runner:
         J.BuildRequestAddPackage(b, pkg)
         J.BuildRequestAddShaderFiles(b, watching)
         b.Finish(J.BuildRequestEnd(b))
-        files.hand(self.connect(), wire)
+        files.hand(self.connect(), wire, package=True)
         payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply", deadline=_build_deadline())
         r = J.BuildReply.GetRootAs(payload, 0)
         o = r.Outcome()
@@ -771,7 +777,7 @@ class Runner:
     def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int], *, blurred: bool = True) -> int:
         name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
         look = b.CreateString(self.look)
-        places, edges, views = (b.CreateString(x) for x in (self.moving_places, self.edges, self.blur_views))
+        places, edges, light, views = (b.CreateString(x) for x in (self.moving_places, self.edges, self.light, self.blur_views))
         J.RenderSettingsStart(b)
         J.RenderSettingsAddPreset(b, name)
         J.RenderSettingsAddWidth(b, size[0])
@@ -782,6 +788,7 @@ class Runner:
         J.RenderSettingsAddLook(b, look)
         J.RenderSettingsAddMovingPlaces(b, places)
         J.RenderSettingsAddEdges(b, edges)
+        J.RenderSettingsAddLight(b, light)
         J.RenderSettingsAddBlurViews(b, views)
         return J.RenderSettingsEnd(b)
 
@@ -816,7 +823,14 @@ class Runner:
     def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
               frames: list[int] | None = None, first_cell: int = 1, run: tuple[int, int] | None = None) -> bool:
         """At most twelve even cells; with `run`, from its first frame to its last, or
-        one for each of `frames`: these two captioned, and numbered from `first_cell`."""
+        one for each of `frames`: these two captioned, and numbered from `first_cell`. A run that goes past the
+        scene's end stops there, saying so."""
+        if run and (frames_built := next((j["frames"] for j in reversed(self.report["jobs"]) if j["job"] == "build"), 0)):
+            last = frames_built - 1
+            if run[1] > last:
+                print(f"palladion: --strip {run[0]}-{run[1]} is past the scene's last frame, {last}: this is "
+                      f"{min(run[0], last)}-{last}", file=sys.stderr)
+                run = min(run[0], last), last
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
@@ -1202,6 +1216,7 @@ class Runner:
         cmd += ["--look", self.look] if self.look else []
         cmd += ["--moving-places", self.moving_places] if self.moving_places else []
         cmd += ["--edges", self.edges] if self.edges else []
+        cmd += ["--light", self.light] if self.light else []
         cmd += ["--blur-views", self.blur_views] if self.blur_views else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
@@ -1213,6 +1228,11 @@ class Runner:
     def lint(self, package: Path, out: Path, script: Path | None = None, *, strict: bool = False) -> bool:
         """The daemon's checks, with the builder's and the build's own diagnostics, into `out`;
         the ones `script` accepts (accepted.py) marked. `strict`: false for any warning left."""
+        return self.linting(package, beside=False)(out, script, strict=strict)
+
+    def linting(self, package: Path, *, beside: bool = True):
+        """Asks for the daemon's checks, and gives what waits for them and tells of them (`lint`). `beside`: over a
+        connection of its own, so that this run's pictures are drawn meanwhile: they need the device, the checks none."""
         b = flatbuffers.Builder(256)
         sid, pkg, ph = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(self.package_hash)
         J.LintRequestStart(b)
@@ -1220,7 +1240,35 @@ class Runner:
         J.LintRequestAddPackage(b, pkg)
         J.LintRequestAddPackageHash(b, ph)
         b.Finish(J.LintRequestEnd(b))
-        payload, dt = self._job("lint", bytes(b.Output()), (), "LintReply")
+        request = bytes(b.Output())
+        if not beside:
+            return functools.partial(self._linted, self._job("lint", request, (), "LintReply"))
+        other = Runner(out=self.out, stem=self.stem, project=self.project, blob_root=self.blob_root,
+                       needs_blobs=self.needs_blobs, label="lint", forward=self, peer=self)
+        got = []
+
+        def ask() -> None:
+            try:
+                got.append(other._job("lint", request, (), "LintReply"))
+            except BaseException as e:  # raised where the answer is waited for
+                got.append(e)
+            finally:
+                if other.client is not None:
+                    other.client.close()
+
+        asking = threading.Thread(target=ask, name="lint", daemon=True)
+        asking.start()
+
+        def tell(out: Path, script: Path | None = None, *, strict: bool = False) -> bool:
+            asking.join()
+            if isinstance(got[0], BaseException):
+                raise got[0]
+            return self._linted(got[0], out, script, strict=strict)
+
+        return tell
+
+    def _linted(self, answer: tuple, out: Path, script: Path | None = None, *, strict: bool = False) -> bool:
+        payload, dt = answer
         r = J.LintReply.GetRootAs(payload, 0)
         oc = r.Outcome()
         found = self._record("lint", dt, oc, {"errors": r.Errors(), "warnings": r.Warnings(),
@@ -1758,6 +1806,13 @@ def runs(scene, *how) -> bool:
     return _run is not None and _run[0] is scene and _run[1:4] == how
 
 
+def _reads_blobs(core) -> bool:
+    """Whether the scene names files of the blob store, or a mesh of the script's put its samples there (`core.shapes`)."""
+    from palladion.core import shapes
+
+    return bool(core.blobs) or bool(shapes.kept)
+
+
 def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) -> Runner:
     """The runner of `scene`'s run: `run` makes it, or before that the scene's plays (`early.py`)."""
     global _run
@@ -1770,14 +1825,14 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
     if runs(scene, flags, script_path, out):
         runner = _run[4]
-        if runner.client is not None and (runner.blob_root, runner.needs_blobs) != (blob_root, bool(core.blobs)):
+        if runner.client is not None and (runner.blob_root, runner.needs_blobs) != (blob_root, _reads_blobs(core)):
             runner.client.close()  # the script named its store since
             runner.client = None
-        runner.blob_root, runner.needs_blobs = blob_root, bool(core.blobs)
+        runner.blob_root, runner.needs_blobs = blob_root, _reads_blobs(core)
         return runner
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent), blob_root=blob_root,
-                    needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps),
-                    look=flags.look or "", moving_places=flags.moving_places or "", edges=flags.edges or "",
+                    needs_blobs=_reads_blobs(core), shutter=(flags.shutter_angle, flags.shutter_steps),
+                    look=flags.look or "", moving_places=flags.moving_places or "", edges=flags.edges or "", light=flags.light or "",
                     blur_views=flags.blur_views or "")
     if _run is not None and _run[4].first is not None:  # begun by the plays of a scene that is not the one run
         _run[4].first.stop()
@@ -1843,6 +1898,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     if core.look is None:
         core.look = os.environ.get(FILM_LOOK) or None
     say_film(core, os.environ.get(FILM_FINISH))
+    core.film_light = os.environ.get(FILM_LIGHT) or None
     runner = runner_of(scene, flags, script_path, out)
     runner.report.update({**_script_of(flags, script_path), "preset": flags.preset, "size": list(size),
                           "look": runner.look,
@@ -1922,30 +1978,45 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                     drawn = False
                 if not drawn and not of_film:  # a film asks for its picture again, once it knows what it shows
                     status = EXIT_ERROR
+                if drawn and things is None and not of_film:
+                    from .exposure import suggest, unstated
+                    if unstated(scene):
+                        suggest(runner, package, flags.preset, flags.at)
             if things is not None:
                 try:
                     named = things.nodes(flags.measure_exposure) if flags.measure_exposure else []
                 except LookupError as e:
                     print(f"palladion: --measure-exposure={flags.measure_exposure}: {e}", file=sys.stderr)
                     raise _Stop(EXIT_USAGE) from None
-                from .exposure import measure
-                if not measure(runner, package, flags.preset, size, flags.at, flags.measure_exposure, named):
+                from .exposure import in_the_air, measure
+                if not measure(runner, package, flags.preset, size, flags.at, flags.measure_exposure, named, in_the_air(scene)):
                     status = EXIT_ERROR
             if runner.still and want_encode:
                 print(f"palladion: {runner._lasts_nothing()} and there is no video to make: end it with `scene.wait(1)`, or ask for "
                       "its picture with --at 0", file=sys.stderr)
                 want_encode, status = False, EXIT_ERROR
             runner.report["generated"] = _generated_keys(wire)
-            if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
-                                             strict=flags.strict):
-                status = EXIT_ERROR
-            if want_dump and not runner.dump(package, out / f"{stem}.layout.json"):
-                status = EXIT_ERROR
-            if want_sheet and not runner.sheet(package, out / f"{stem}.sheet.png", flags.preset, size, cache=cache):
-                status = EXIT_ERROR
-            if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache, every=flags.every):
-                status = EXIT_ERROR
-            if strip and not make_strip(runner, package, out, flags.preset, size, strip, cache=cache):
+            if want_lint:
+                linted = runner.linting(package, beside=want_sheet or want_storyboard or strip is not None)
+            try:
+                if want_dump and not runner.dump(package, out / f"{stem}.layout.json"):
+                    status = EXIT_ERROR
+                if want_sheet and not runner.sheet(package, out / f"{stem}.sheet.png", flags.preset, size, cache=cache):
+                    status = EXIT_ERROR
+                if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache, every=flags.every):
+                    status = EXIT_ERROR
+                if strip and not make_strip(runner, package, out, flags.preset, size, strip, cache=cache):
+                    status = EXIT_ERROR
+            except Exception:  # what they find is told beside a picture that fails; an interrupt waits for nothing
+                try:
+                    if want_lint:
+                        linted(out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]), strict=flags.strict)
+                except Exception as e:
+                    print(f"palladion: the checks: {e}", file=sys.stderr)
+                    runner.report["lint_error"] = str(e)
+                raise
+            if want_lint and not linted(out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
+                                        strict=flags.strict):
                 status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR

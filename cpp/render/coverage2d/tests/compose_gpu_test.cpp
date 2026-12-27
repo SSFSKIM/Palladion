@@ -15,10 +15,12 @@
 #include <cstdlib>
 #include <cstdio>
 #include <map>
+#include <numbers>
 #include <set>
 #include <sstream>
 
 #include "../../view3d/tests/store.h"
+#include "../src/front_cost.h"
 #include "cpu_corpus.h"
 #include "draws_file.h"
 #include "groups_fixture.h"
@@ -104,6 +106,8 @@ std::vector<Input> made() {
     const testing::Scene s = testing::random_scene(seed);
     out.push_back({"groups " + std::to_string(seed), testing::frame_of(s, seed % 2), 1, {uint32_t(s.width), uint32_t(s.height)}, std::cref(paths)});
   }
+  for (const int kind : {0, 1, 2, 3}) out.push_back({"groups, a blend " + std::to_string(kind), testing::frame_of(testing::stacked(kind)), 1, {90, 70}, std::cref(paths)});
+  out.push_back({"groups, loops of one curve", testing::frame_of(testing::loops()), 1, {48, 40}, std::cref(paths)});
   {  // eight levels at once
     testing::Scene s(40, 40);
     s.draw(testing::box(-9, -9, 60, 60), {.2f, .4f, .9f, 1});
@@ -169,13 +173,25 @@ std::vector<Input> made() {
   {  // groups of every blend that cover whole tiles in one colour
     testing::Scene s(60, 50);
     s.draw(testing::box(-9, -9, 80, 80), {.2f, .5f, .9f, 1});
-    for (const uint32_t blend : {BLEND_MULTIPLY, BLEND_SCREEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT, BLEND_DARKEN, BLEND_LIGHTEN}) {
+    for (const uint32_t blend : {BLEND_MULTIPLY, BLEND_SCREEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT, BLEND_DARKEN, BLEND_LIGHTEN, BLEND_COLOR_DODGE, BLEND_COLOR_BURN,
+                                 BLEND_HARD_LIGHT, BLEND_DIFFERENCE, BLEND_EXCLUSION, BLEND_HUE, BLEND_SATURATION, BLEND_COLOR, BLEND_LUMINOSITY, BLEND_PLUS_LIGHTER}) {
       s.open({.blend = blend, .opacity = .9f});
-      s.draw(testing::box(-9, -9, 80, 80), {.7f, .1f * blend, .4f, .8f});
-      s.draw(testing::poly({{3, 4.f + blend}, {20, 9}, {11, 27}}), {.3f, .8f, .1f * blend, .6f});
+      s.draw(testing::box(-9, -9, 80, 80), {.7f, .05f * blend, .4f, .8f});
+      s.draw(testing::poly({{3, 4.f + blend}, {20, 9}, {11, 27}}), {.3f, .8f, .05f * blend, .6f});
       s.close();
     }
     out.push_back({"groups, blends of whole tiles", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
+  }
+  {  // alphas that add up over nothing, of draws and groups, in whole tiles and at edges
+    testing::Scene s(60, 50);
+    s.draw(testing::box(-9, -9, 25, 80), {.7f, .3f, .2f, .3f}, BLEND_PLUS_LIGHTER);
+    s.draw(testing::box(-9, -9, 80, 80), {.2f, .5f, .9f, .4f}, BLEND_PLUS_LIGHTER);
+    s.draw(testing::poly({{3, 4}, {50, 9}, {20, 44}}), {.9f, .5f, .3f, .5f}, BLEND_PLUS_LIGHTER);
+    s.open({.blend = BLEND_PLUS_LIGHTER, .opacity = .6f});
+    s.draw(testing::poly({{9, 2}, {57, 21}, {12, 47}}), {.1f, .8f, .3f, .7f});
+    s.draw(testing::poly({{30, 3}, {56, 33}, {5, 26}}), {.6f, .2f, .3f, .5f}, BLEND_PLUS_LIGHTER);
+    s.close();
+    out.push_back({"groups, alphas that add up", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
   }
   {  // a group that adds light over 3D, and a mask, half of it white, where more draws meet in a pixel than it has fragments
     testing::Scene s(40, 40);
@@ -318,6 +334,7 @@ bool rounds_alike(uint32_t a, uint32_t b) {
 struct Differences {
   uint64_t frames = 0, fronted = 0, stacked = 0, parts = 0, makers = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
+  uint64_t roomed = 0;  // Bench's
   uint64_t all() const { return colour + points + records + ids; }
 };
 void compare(const std::string& name, const Pixels& got, const Pixels& want, Differences& d) {
@@ -349,6 +366,14 @@ void compare(const std::string& name, const Pixels& got, const Pixels& want, Dif
   if (d.all() != before) std::printf("{\"differs\": \"%s\", \"words\": %llu}\n", name.c_str(), (unsigned long long)(d.all() - before));
 }
 
+// Both members, the front passes drawing steps on every class: on apple_tile, where production leaves those to the other, what
+// cards, kept layers and pictures are drawn by is seen here on many frames.
+Options everywhere(Options o = {}) {
+  o = fronted(std::move(o));
+  o.steps_everywhere = true;
+  return o;
+}
+
 struct Arm {
   Options options = records();
   Tuning tuning;
@@ -366,6 +391,7 @@ struct Bench {
   bool stepped, alone;
   std::string error;
   std::optional<view3d::TestStore> store;
+  uint64_t roomed = 0;  // runs again for a step's room
 
   Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone) {
     if (arm.resident) store.emplace(device);
@@ -383,6 +409,12 @@ struct Bench {
     Pixels got = run(f, *made.instance, why);
     if (got.layer_words) {
       room_for_layers(f, got.layer_words);
+      made = graph::instantiate(f.ic), why.clear();
+      ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
+      got = run(f, *made.instance, why);
+    }
+    for (int k = 0; k < 3 && (got.rooms[0] || got.rooms[1]); ++k) {
+      room_for_step(f, got.rooms), ++roomed;
       made = graph::instantiate(f.ic), why.clear();
       ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
       got = run(f, *made.instance, why);
@@ -409,14 +441,16 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& in_, const Pixels& got) {
       compare(in.name, got, finished(f), d);
       d.fronted += f.fronted(in_), d.parts += f.parts, d.makers += f.makers;
-      if (arm.options.members != Options::Members::Both || device.deviceClass() != gpu::DeviceClass::VulkanCore) return;
+      if (arm.options.members != Options::Members::Both || !arm.options.costs.empty()) return;
       for (const auto& step : in.frame->overlay)
         if (const FrontData* front = step ? f.data->find_front(step->hash) : nullptr)  // none for a step that draws nothing
-          EXPECT_EQ(front->upload.refusal.empty(), f.fronted(in_)) << in.name;
+          // On apple_tile a tile of hundreds of paints would last too long, and the step is the other's.
+          EXPECT_EQ(front->upload.refusal.empty() && !(device.deviceClass() == gpu::DeviceClass::AppleTile && parts::too_long(front->upload)), f.fronted(in_)) << in.name;
     });
   };
   for (const Input& in : made()) one(in);
   if (real) each_real(one);
+  d.roomed = bench.roomed;
   say(name, d, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
   return d;
 }
@@ -433,10 +467,54 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   Arm arm;
-  arm.options = fronted();
+  arm.options = everywhere();
   const Differences diff = against_cpu(*d, "front", arm, true);
   EXPECT_EQ(diff.all(), 0u);
+  EXPECT_NE(diff.fronted, 0u);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// And in several dispatches a list, which apple_tile is given for a long one (front_cost.h): every group is one part's.
+TEST(CoverageCompose, ListsDrawnInPartsGiveTheSameBytes) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  Arm arm;
+  arm.options = everywhere();
+  arm.options.front_parts = 7;
+  const Differences diff = against_cpu(*d, "parts", arm, false);
+  EXPECT_EQ(diff.all(), 0u) << diff.first;
+  EXPECT_GT(diff.fronted, 100u);
+  EXPECT_GT(diff.parts, 50u);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// So they do where every step's draws are bounded by what can be seen of them (src/seen.h), and not deep ones alone.
+TEST(CoverageCompose, WhatCannotBeSeenIsLeftOut) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  Arm arm;
+  arm.options = fronted();
+  bin::see_as = bin::See::Always;
+  const Differences diff = against_cpu(*d, "front, what is seen", arm, true);
+  bin::see_as = bin::See::Auto;
+  EXPECT_EQ(diff.all(), 0u);
   EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// A step that has less room than it takes says how much that is, and is the same picture once it has it.
+TEST(CoverageCompose, AStepIsDrawnAgainWithTheRoomItAskedFor) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no front passes here";
+  Arm arm;
+  arm.options = fronted();
+  bin::see_as = bin::See::Always, bin::rough_always = true;
+  const Differences diff = against_cpu(*d, "front, little room", arm, false);
+  bin::see_as = bin::See::Auto, bin::rough_always = false;
+  EXPECT_EQ(diff.all(), 0u);
+  EXPECT_GT(diff.roomed, 50u);
+  EXPECT_LE(diff.roomed, 2 * diff.fronted);  // once a pool
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
@@ -444,8 +522,7 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
 TEST(CoverageCompose, AFrameAloneIsTheSamePicture) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
-  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no kept layers here";
-  for (const Options& options : {fronted(), records()}) {
+  for (const Options& options : {everywhere(), records()}) {
     Arm arm;
     arm.options = options, arm.alone = true;
     const Differences diff = against_cpu(*d, "alone", arm, false);
@@ -460,7 +537,7 @@ TEST(CoverageCompose, AFrameAloneIsTheSamePicture) {
 TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
-  for (const Options& options : {records(), fronted()}) {
+  for (const Options& options : {records(), everywhere()}) {
     Arm arm;
     arm.options = options;
     arm.resident = true;
@@ -487,7 +564,6 @@ TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
 TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
-  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no kept layers here";
   std::vector<Input> all = made();
   std::erase_if(all, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
   // Lit ones have draws of every brightness up to 40 times white, and of every blend.
@@ -501,7 +577,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       scene::Draw2& to = draws->emplace_back(*from);
       order.push_back(&to);
       if (rng() % 3 == 0) to.brightness = std::array{.3f, 1.5f, 4.f, 40.f}[rng() % 4];
-      if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 9);
+      if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 19);
     }
     auto step = scene::make_overlay_step(std::move(order), {draws, in.frame}, s.header);
     if (s.base) step = scene::with_base(std::move(step), *s.base);
@@ -553,8 +629,8 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     EXPECT_EQ(wrong, 0u) << first;
     EXPECT_GT(pictures, 60u);
     EXPECT_GT(parts, 0u);
-    EXPECT_GT(by["coverage2d.layers.records"], 0u);
-    if (front && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(by["coverage2d.layers.groups"], 10u);
+    if (!front) EXPECT_GT(by["coverage2d.layers.records"], 0u);
+    if (front) EXPECT_GT(by["coverage2d.layers.groups"], 10u);
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }
@@ -566,7 +642,7 @@ TEST(CoverageCompose, OneTileADispatchGivesTheSameBytes) {
   arm.tuning = finest_bound();
   arm.options = finest();
   EXPECT_EQ(against_cpu(*d, "finest", arm, false).all(), 0u);
-  arm.options = fronted(finest());  // 64 lanes a dispatch
+  arm.options = everywhere(finest());  // 64 lanes a dispatch
   EXPECT_EQ(against_cpu(*d, "finest front", arm, false).all(), 0u);
   EXPECT_TRUE(tk::noErrors(*d));
 }
@@ -578,7 +654,7 @@ TEST(CoverageCompose, SteppedRecordingGivesTheSameBytes) {
   for (const uint64_t k : {0u, 1u, 2u, 3u}) {
     const uint64_t stream = k % 2;
     Arm arm;
-    if (k > 1) arm.options = fronted();
+    if (k > 1) arm.options = everywhere();
     arm.stepped = true;
     arm.tuning = {{"stream_steps", stream}};
     Bench bench(*d, arm);
@@ -601,7 +677,7 @@ TEST(CoverageCompose, ARetriedFrameGivesTheSameBytes) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   Differences diff;
-  for (const Options& options : {records(), fronted()}) {
+  for (const Options& options : {records(), everywhere()}) {
   Arm arm;
   arm.options = options;
   Bench bench(*d, arm);
@@ -773,7 +849,7 @@ TEST(CoverageCompose, EachFaultIsSeen) {
   if (d->deviceClass() == gpu::DeviceClass::VulkanCore)
     for (const uint32_t fault : {1u, 2u, 3u}) {
       Arm front;
-      front.options = fronted();
+      front.options = everywhere();
       front.options.front_fault = fault;
       EXPECT_GT(against_cpu(*d, ("fault: front " + std::to_string(fault)).c_str(), front, false).all(), 0u);
     }

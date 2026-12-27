@@ -194,7 +194,7 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
         if (scene::rows_move(w) || by_place) out.any = out.copies = true;
         continue;
       }
-      const bool by_shape = w.kind == scene::Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count;
+      const bool by_shape = scene::shape_changes(w);
       if (by_shape) out.shapes.push_back(first + k);
       else if (by_place) out.draws.push_back(first + k);
       out.any |= by_place || by_shape;
@@ -238,8 +238,9 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   std::memcpy(to, of.data(), of.size() * 4), to += aligned(of.size() * 4);
   if (m.copies) {
     std::uint32_t then[kMoments];
-    for (std::uint32_t k = 0; k < kMoments; ++k) then[k] = rays::moment_step(k, steps);
-    const auto places = copies->seen_at(step, then);
+    const bool between = d.scene3->middle && steps == 3;  // as their instances are (rays.h)
+    for (std::uint32_t k = 0; k < kMoments; ++k) then[k] = between ? k : rays::moment_step(k, steps);
+    const auto places = copies->seen_at(step, std::span(then).first(between ? 3 : kMoments), between);
     std::memcpy(to, &places, sizeof places);
   }
   return after_bytes(taken, m, chunks.size());
@@ -264,11 +265,22 @@ std::vector<std::uint32_t> lights_of(const scene::Scene3& s, std::span<const std
   return out;
 }
 
+bool lamps_move(const scene::FrameDescription& d) {
+  return std::ranges::any_of(d.scene3->lamps, [&](const scene::Lamp& l) {
+    if (!l.casts_shadows) return false;
+    const CastLamp first = cast_lamp(l, 0);
+    for (std::uint32_t k = 1; k < scene::scene3_steps(d); ++k)
+      if (const CastLamp then = cast_lamp(l, k); std::memcmp(&then, &first, sizeof first) != 0) return true;
+    return false;
+  });
+}
 std::vector<std::uint32_t> answering(const scene::Scene3& s) {
   std::vector<std::uint32_t> out;
+  bool copies = false;
   s.each_draw([&](std::uint32_t i, const scene::Draw3& d) {
-    if (scene::answers_light(d)) out.push_back(i);
+    if (scene::answers_light(d)) out.push_back(i), copies |= bool(d.copied);
   });
+  if (copies) out.push_back(s.draw_count);  // what view3d::chunk_draws says of every copy, whichever draw's it is
   return out;
 }
 std::size_t answers_bytes(std::size_t chunks) { return aligned(4 * chunks); }

@@ -34,6 +34,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -159,6 +160,13 @@ class OpenedScene {
   /// The same of a package its caller opened: its bytes, container and evaluator are shared, not made again.
   static std::shared_ptr<const OpenedScene> open(std::shared_ptr<const eval::OpenedPackage> package,
                                                  ir::Diagnostics& diagnostics, const OpenOptions& options = {});
+  /// The views that its frames may show (package.fbs View), each with the scene it sees: opened with this one, and one scene
+  /// for all that show it.
+  struct View {
+    std::uint32_t node = 0;  // the Footage
+    std::shared_ptr<const OpenedScene> scene;
+  };
+  const std::vector<View>& views() const;
   static std::shared_ptr<const OpenedScene> open_file(const std::filesystem::path& path, ir::Diagnostics& diagnostics,
                                                       const OpenOptions& options = {});
   ~OpenedScene();
@@ -190,14 +198,22 @@ class OpenedScene {
 
   /// Whether something of the scene may lie in the 3D pass, at whatever frame: a surface, or content on a plane in the world.
   bool draws_3d() const;
+  /// The same of the scene or of a view that it shows, or of one in that.
+  bool shows_3d() const;
+  /// This scene's package and those of its views, each once: another scene's among them (package.fbs View.shot).
+  std::vector<const schema::ScenePackage*> packages() const;
   /// Whether a layer may stand in the world, at whatever frame; and whether one does at `frame`. What such a layer is
   /// smeared by is the shutter, though the frame's overlay has one step.
   bool has_world() const;
+  /// Whether one may lie on a plane there.
+  bool has_planes() const;
   bool shows_world(std::int64_t frame) const;
   /// Whether a frame may have a finish, or be marked as one whose picture may pass white (description.h).
   bool may_finish() const;
   /// Whether the scene states one, whatever it holds at a frame.
   bool has_finish() const;
+  /// Whether a surface states a coat, a sheen or an anisotropy (SurfaceLayers), or something moves one.
+  bool may_layer() const;
 
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the opening of the earlier's shutter to the last
@@ -238,6 +254,9 @@ class OpenedScene {
   const Impl& impl() const { return *impl_; }
 
  private:
+  struct Beside;  // the views' scenes opened so far
+  static std::shared_ptr<const OpenedScene> open(std::shared_ptr<const eval::OpenedPackage> package, ir::Diagnostics& diagnostics,
+                                                 const OpenOptions& options, Beside& beside);
   OpenedScene();
   std::unique_ptr<Impl> impl_;
 };
@@ -258,9 +277,13 @@ struct WorkerOptions {
   /// For measurement only: the geometry memo's gate per node (worker.cpp's State::Gate). Off, every geometry step
   /// asks the memo. The same bytes either way.
   bool memo_gate = true;
-  /// What drawing a layer must take, in readings of one that covers the frame (layers.h), before it is kept. For the tests
+  /// The scene's light as what follows all of it wants it: a sky gives all of its own, and there is no fill, neither what
+  /// stands for light that surfaces send on nor one that an author states.
+  bool all_light = false;
+  /// What drawing a layer must take, in readings of one that covers the frame (layers.h), before it is kept among draws that
+  /// aren't; where none is left beside it, less is enough. For the tests
   /// of what a layer is, which ask less; a frame's keys don't name it.
-  double layer_least = 5;
+  double layer_least = 9;
 };
 
 /// What a worker did, counted since it was made.
@@ -355,6 +378,9 @@ struct WorkerCounts {
 
 class Worker {
  public:
+  /// A single view between two poses asks for the shader's numbers there, not an interpolation of
+  /// their binary words. Other readers, including frame effects and textures, keep their own times.
+  enum class Shade { AtSteps, AtMiddle };
   explicit Worker(std::shared_ptr<const OpenedScene> scene, const WorkerOptions& options = {});
   ~Worker();
   Worker(Worker&&) noexcept;
@@ -367,13 +393,26 @@ class Worker {
   /// `layers`: what stands still while its space moves is a kept picture (description.h PictureUse::kept), which a
   /// renderer that keeps them reads and one that doesn't draws; it looks the same to about a tenth of a colour step.
   /// `cards`, and with `layers` too: each in-world card says whether what it shows stands still (Card::still).
+  /// `drawn`: the contents of kept pictures on the overlay that the frame is to draw itself: their draws are in it as without
+  /// `layers`, and so are those of the other pictures of the same layer.
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                   ir::Diagnostics& diagnostics, bool layers = false, bool cards = false);
+                                                   ir::Diagnostics& diagnostics, bool layers = false, bool cards = false,
+                                                   std::span<const ir::Hash> drawn = {}, Shade shade = Shade::AtSteps);
+
+  /// Whether a surface or volume may take different shader numbers within this frame's shutter,
+  /// even if the moments already described happen to agree.
+  bool shading_varies(std::int64_t frame, const eval::Shutter& shutter);
 
   /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
   /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not
   /// named is described as ever, and one named and never asked costs its share of an evaluation at most.
   void expect(std::span<const std::int64_t> frames, const eval::Shutter& shutter);
+
+  /// Who describes the views that a frame shows: frame `frame` of the scene that Footage `node` sees, or null with what is
+  /// wrong. By default this worker, under its frame's own shutter, with a worker for each.
+  using Views = std::function<std::shared_ptr<const FrameDescription>(std::uint32_t node, std::int64_t frame, const eval::Shutter& shutter,
+                                                                      bool layers, ir::Diagnostics& diagnostics)>;
+  void show_views(Views by);
 
   /// The description's oracle (D4, D18): the frame's full evaluation at every shutter step, written
   /// by the same writer with nothing kept, no memo and no resident record, in the paint order of

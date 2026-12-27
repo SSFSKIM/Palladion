@@ -82,6 +82,7 @@ FAMILY_CHILD = {
     ("scenes", "VectorScene: vectors"): "V7",
     ("scenes", "LinearTransformationScene: transforms"): "V7",
     ("animate", "animate-place"): "V3-M3",
+    ("animate", "animate-become"): "V3-M3",
     ("animate", "animate-style"): "V3-M3",
     ("animate", "animate-tracker"): "V3-M3",
     ("animate", "animate-data"): "V9",

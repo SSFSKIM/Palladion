@@ -19,7 +19,8 @@ struct PosedRef {
     uint4 pad;
     Posed* posed;
     Ways* ways;  // what is solid and then the transparent layer, row after row
-    uint2 pad2[5];
+    Block* blocks;
+    uint2 pad2[4];
     uint2 pad3;
     DescriptorHandle<Texture2D<uint2>> shown;  // each pixel's nearest surface (poses.slang's keepShown)
     uint2 pad4[3];
@@ -257,8 +258,8 @@ bool part(Seen a, Seen b) { return distance(a.gone, b.gone) >= kTogether; }
 // edge. All ways are seen from the farthest thing of the tile's list, so that a camera that moves makes no difference.
 static const uint kThrough = ~1u;  // Found::set: a free sample, of something farther, and nobody has kept what
 // Where what stands before something at `at` in the view ends, for a moment when that something is at x: the last place that is still of
-// it, and the first past it. `gone`: whether it ends on the way at all; `through`: at a sample that is free.
-struct Edge { float2 before, past; Seen own, there; bool gone, through; };
+// it, and the first past it, on the way `back`. `gone`: whether it ends on the way at all; `through`: at a sample that is free.
+struct Edge { float2 before, past, back; Seen own, there; bool gone, through; };
 Edge edgeFrom(ViewRef r, PosedRef q, float2 at, float2 x, float t) {
     // At 1 lies what is at x if it goes as that thing does. The edge lies between the two, where a sample is free or something
     // begins that goes another way (`back` is how far the two have parted): six steps find about where, four halves just where.
@@ -278,8 +279,31 @@ Edge edgeFrom(ViewRef r, PosedRef q, float2 at, float2 x, float t) {
         if (gone && i < 5u) i = 5u;
     }
     const float2 on = at + past * back, low = float2(0.5), high = float2(g.p->size) - 0.5;
-    const Edge to = { clamp(at + least * back, low, high), clamp(on, low, high), own, there, gone, gone && !there.s.has(on) };
+    const Edge to = { clamp(at + least * back, low, high), clamp(on, low, high), back, own, there, gone, gone && !there.s.has(on) };
     return to;
+}
+// Whether a pixel's own light has what is transparent there in it: one in which something solid ends before that (kNone), in a given view.
+#ifdef GIVEN
+bool hasBoth(ViewRef r, int3 on) { return r.layered != 0u && r.near1.Load(on).x == kNone; }
+#else
+bool hasBoth(ViewRef r, int3 on) { return false; }  // there each sample has it apart
+#endif
+// The place past an edge, or up to 2 px farther from it: the first where the transparent layer at the depth z would be seen or isn't there.
+// The pixel in which something solid ends has what is transparent behind that in its own light, and not apart from it (kNone), and where
+// solid things are nearer they hide it. An edge at a sample that is free may have the thing on either side. False where none is clear.
+bool clearOf(ViewRef r, PosedRef q, Edge e, float z, out float2 at) {
+    at = e.past;
+    const float longest = max(abs(e.back.x), abs(e.back.y));
+    if (longest == 0.0) return false;
+    const float2 one = e.back / longest;
+    const bool either = e.gone && !e.own.s.has(e.before);
+    [loop] for (uint i = 0u; i < (either ? 5u : 3u); ++i) {
+        const float by = !either ? float(i) : (i & 1u) != 0u ? float(i + 1u >> 1u) : -float(i >> 1u);
+        at = clamp(e.past + by * one, float2(0.5), float2(g.p->size) - 0.5);
+        const float near = r.near1.Load(clamped(at)).x;
+        if (near > 0.0 || (near != kNone && shownAt<0>(r, q, int2(floor(at))).z <= z)) return true;
+    }
+    return false;
 }
 Found beside(uint k, uint slot, float2 x, float t) {
     const ViewRef r = g.views[k];
@@ -293,36 +317,49 @@ Found beside(uint k, uint slot, float2 x, float t) {
     const Edge e = edgeFrom(r, q, clamp(at, float2(0.5), float2(g.p->size) - 0.5), x, t);
     Found f = { e.gone && !e.through && e.there.s.z > e.own.s.z ? e.before : e.past, 0.0, 0.0, kNothing, true };
     const Shown s = shownAt<0>(r, q, int2(floor(f.at)));
-    f.z = s.z;
+    f.z = e.through && m > 0u ? list->z[m - 1u] : s.z;  // through: that of the farthest thing here
     f.set = e.through ? kThrough : s.set;
-    f.depth = s.z;
+    f.depth = f.z;
     return f;
 }
+// Whether the view shows something at x that is before what was found there for a moment.
+bool isHidden(ViewRef r, PosedRef q, Found found, float2 x) {
+    const Shown s = shownAt<0>(r, q, int2(floor(x)));
+    return s.set != kNothing && (!found.any || s.z > (s.set == found.set ? 1.02 : 1.0) * found.z);
+}
 // The transparent layer at x where something solid hides it in the view: as it is just past that thing's edge, on the way that the thing
-// leaves it free by. False where it can't be found there either.
-bool layerBeside(uint k, uint slot, float2 x, float t, out float2 at, out float z) {
+// leaves it free by. False where it isn't there, or, with `told` false, where nobody can tell. `found`: what is seen there under it.
+bool layerBeside(uint k, uint slot, float2 x, float t, Found found, out float2 at, out float z, out bool told) {
     const ViewRef r = g.views[k];
     const PosedRef q = posedOf(k);
     Things* list = (Things*)g.lists + slot;
     PoseRows* rows = rowsOf(q.posed);
     at = x;
     z = 0.0;
-    for (uint m = 0u; m < min(list->n & 0xffu, kMost); ++m) {
+    told = (list->n & kMore) == 0u;
+    const uint n = min(list->n & 0xffu, kMost);
+    for (uint m = 0u; m < n; ++m) {
         const uint set = list->set[m];
-        if (set == kNothing || bends(set)) continue;
-        const float2 from = posesIn(set) > 1u ? comes(poseAt(rows, set, t), x, list->z[m]) : x;
-        if (!inside(from) || shownAt<0>(r, q, int2(floor(from))).z <= list->z[m]) continue;  // nothing hides it: it isn't there
-        // The pixel in which the thing ends has the layer in its own light and not apart from it (kNone): then the next, or the one after.
+        if (set == kNothing) continue;
+        const float2 from = posesIn(set) > 1u && !bends(set) ? comes(poseAt(rows, set, t), x, list->z[m]) : x;
+        if (bends(set) || !inside(from)) { told = false; continue; }
+        if (shownAt<0>(r, q, int2(floor(from))).z <= list->z[m]) continue;  // nothing hides it: it isn't there
         const Edge e = edgeFrom(r, q, from, x, t);
-        const float2 back = x - (from + e.own.gone);
-        for (uint i = 0u; i < 3u; ++i) {
-            at = clamp(e.past + float(i) * back / max(max(abs(back.x), abs(back.y)), 1.0), float2(0.5), float2(g.p->size) - 0.5);
-            const Shown s = shownAt<1>(r, q, int2(floor(at)));
-            z = s.z;
-            if (s.set == set && r.near1.Load(clamped(at)).x != kNone) return true;
-        }
+        if (!clearOf(r, q, e, list->z[m], at)) { told = false; continue; }
+        const Shown s = shownAt<1>(r, q, int2(floor(at)));
+        z = s.z;
+        if (s.set == set) return true;
+        told = told && e.gone;
     }
-    return false;
+    if (!told || !isHidden(r, q, found, x)) return false;
+    // The list has what some pixel of the tile shows: of what is hidden in all of them it says nothing.
+    const Edge e = edgeFrom(r, q, x, x, t);
+    if (!e.gone || !clearOf(r, q, e, max(found.z, 0.0), at)) { told = false; return false; }
+    const Shown s = shownAt<1>(r, q, int2(floor(at)));
+    z = s.z;
+    if (s.set == kNoLayer || s.z < found.z) return false;
+    for (uint m = 0u; m < n; ++m) if (list->set[m] == s.set) return false;
+    return true;
 }
 // Whether one read about the place that the pixel's middle sees, along `way`, is all that its places see: they have the same
 // thing, or what they have beside it is still as near to it as in the view. `apart`: how far the tile's things part, px.
@@ -444,10 +481,10 @@ void backgroundLight<let glass : bool>(Over over, Layer layer, out float4 c, out
 // How often each of the pixel's places looks within a moment that lasts `lasts` of the shutter, where things part by `apart` px over
 // all of it: close enough for what is thin, and where they hardly part, for an edge that goes by a part of a pixel.
 // Where all go farther than that together, a look reads the samples along the way till the next one, and then things may part by
-// less until then.
+// less until then. `share`: 1/4 of the pixel's places, which look in turn (placeTime): what one misses between two of its looks another meets.
 static const float kStep = 0.7;  // px between the samples of a place
-uint looks(Starts from, float lasts) {
-    const float apart = from.apart, step = from.longest * lasts;
+uint looks(Starts from, float lasts, float share = 1.0) {
+    const float apart = share * from.apart, step = share * from.longest * lasts;
     uint n = clamp(uint(ceil(max(apart / kStep, min(8.0 * apart, 8.0)) * lasts)), 1u, 8u);
     if (step > kStep * float(n)) n = clamp(uint(ceil(apart * lasts / kTogether)), n, 8u);
     return n;
@@ -469,7 +506,9 @@ Middle seenThen<let kind : uint>(uint k, uint tile, float2 at, float t, bool pla
     if (kind != GLASS || (g.kinds[tile] & kSees) == 0u) return m;
     float hider, z;
     float2 past;
+    bool told = false;
     const Found on = search<1>(k, slotOf(k, 1, 0, tile), at, t, false, starts.glassy, hider);  // the slab of the view that is nearest
+    const bool hidden = !on.any && isHidden(r, q, m.hit, at);
     if (on.any) {
         moved = moved || any(abs(on.at - at) > kStill);
         m.near = keptOf(on.z);
@@ -479,7 +518,7 @@ Middle seenThen<let kind : uint>(uint k, uint tile, float2 at, float t, bool pla
         m.layer = layerOf(read(r.glass, about), display);
         m.over = about.none ? Over.Own : Over.Found;
         if (about.none) m.near = 1e30;
-    } else if (hider > 0.0 && layerBeside(k, slotOf(k, 1, 0, tile), at, t, past, z)) {
+    } else if ((hider > 0.0 || hidden) && layerBeside(k, slotOf(k, 1, 0, tile), at, t, m.hit, past, z, told)) {
         const int3 on = clamped(past);
         m.near = keptOf(z);
         m.layer = layerOf(r.glass.Load(on), (g.flags & DISPLAY_GLASS) != 0u ? r.display.Load(on) : float4(0));
@@ -490,6 +529,10 @@ Middle seenThen<let kind : uint>(uint k, uint tile, float2 at, float t, bool pla
         m.hit = beside(k, slotOf(k, 0, 0, tile), at, t);
         m.over = Over.Own;
         m.near = keptOf(m.hit.z);
+    } else if (told || (hider == 0.0 && !hidden && (((Things*)g.lists)[slotOf(k, 1, 0, tile)].n & kMore) == 0u)) {
+        // Nothing transparent is there, though pixels about the place that is read may have some.
+        m.over = Over.Found;
+        m.near = 1e30;
     } else if (m.hit.any) {
         // Something solid may hide the layer, or nothing of it is here: about the place each pixel has its own, where it lies
         // behind what hides it or what was found.
@@ -533,6 +576,9 @@ void placeLight<let layered : bool>(uint k, Middle m, Starts starts, float t, fl
     }
     const ViewRef r = g.views[k];
     const PosedRef q = posedOf(k), p = posedOf(m.seen);
+    // Where it is known what lies over the thing, that is laid over the thing's own light. What the view has over the pixel says nothing of
+    // it: that lies there, and at another moment.
+    const bool known = layered && m.over == Over.Found, covered = known && keptOf(m.hit.z) <= m.near;
     const Source source = sourceOf(g.views[m.seen], m.hit.at, m.over, m.layer, m.near, kAll);
     const float2 goes = m.seen == k ? lasts / (r.time.z - r.time.y) * r.motion0.Load(clamped(m.hit.at)) : float2(0);
     const uint reads = starts.apart * lasts <= kTogether ? clamp(uint(ceil(length(goes) / kStep)), 1u, 8u) : 1u;
@@ -551,7 +597,14 @@ void placeLight<let layered : bool>(uint k, Middle m, Starts starts, float t, fl
         }
         float4 a;
         float3 b;
-        if (layered || m.hides > 0.0 || m.seen != k || !onSurface(source, m.hit.set, place - off, reads <= 2u, a, b)) source.read<layered, true>(to, sample, a, b);
+        if (known && !hasBoth(source.r, to)) {
+            source.read<false, true>(to, sample, a, b);
+            apart(a, b);
+            if (covered) {
+                a = m.layer.through * a + m.layer.ow;
+                b = m.layer.through * b + m.layer.s;
+            }
+        } else if (layered || m.hides > 0.0 || m.seen != k || !onSurface(source, m.hit.set, place - off, reads <= 2u, a, b)) source.read<layered, true>(to, sample, a, b);
         c += a, d += b;
         ++had;
     }
@@ -576,6 +629,187 @@ bool isWhole<let kind : uint>(uint k, uint tile, float2 at, float t, float lasts
     }
     return true;
 }
+// ---------------------------------------------------------------- a pixel's things over the whole shutter
+// One thing alone.
+//
+// Most pixels of a tile whose things part see one of them from the shutter's opening to its close. Then its light is one read along the way
+// that the thing goes, as in a tile that all goes as one, and nobody has to look at each instant who is there. The view's squares of one thing
+// (Block) tell: where all squares about the thing's way through the view are its own, and all about the ways of the others, which might come
+// before it, are not theirs and hide nothing of them.
+static const float kBlockSide = 4.0, kFarthestWay = 128.0;  // px: a square's side; no longer way is gone through
+Block blockAt(PosedRef q, float2 at) {
+    const uint2 on = uint2(clamp(at, float2(0), float2(g.p->size) - 1.0));
+    return q.blocks[kBlocks * (on.y / kTile * g.p->tiles.x + on.x / kTile) + (on.y % kTile / 4u) * 4u + on.x % kTile / 4u];
+}
+// Whether the squares about a place, 2 px to each side at least, are all of the thing `set` that goes on in the depth z; or with `none` whether
+// it is in none of them, nor hidden by what they show.
+bool isAround(PosedRef q, float2 at, uint set, float z, bool none) {
+    for (uint j = 0u; j < 4u; ++j) {
+        const Block b = blockAt(q, at + float2((j & 1u) != 0u ? 2.0 : -2.0, (j & 2u) != 0u ? 2.0 : -2.0));
+        if (none ? b.set == kMixed || b.z >= (b.set == set ? 0.8 : 1.0) * z : b.set != set || abs(b.z - z) > 0.2 * z) return false;
+    }
+    return true;
+}
+// Whether a tile's things can be looked at by their ways: all are listed, and none bends.
+bool goesByWays(uint k, uint tile) {
+    Things* list = (Things*)g.lists + slotOf(k, 0, 0, tile);
+    bool can = (list->n & kMore) == 0u && (g.kinds[tile] & kOne) == 0u;
+    for (uint m = 0u; m < min(list->n & 0xffu, kMost); ++m) can = can && !bends(list->set[m]);
+    return can;
+}
+struct Along { uint set; float z; float2 way; bool curved; };
+bool allAlong(uint k, uint tile, float2 x, out Along to) {
+    const ViewRef r = g.views[k];
+    const PosedRef q = posedOf(k);
+    Things* list = (Things*)g.lists + slotOf(k, 0, 0, tile);
+    PoseRows* rows = rowsOf(q.posed);
+    const Shown s = shownAt<0>(r, q, int2(floor(x)));
+    to.set = s.set, to.z = s.z, to.way = float2(0), to.curved = false;
+    const uint n = min(list->n & 0xffu, kMost);
+    if ((list->n & kMore) != 0u || bends(s.set) || (s.set != kNothing && s.samples != 15u)) return false;
+    [loop] for (uint m = 0u; m <= n; ++m) {
+        const bool its = m == n;  // the pixel's own thing last
+        const uint set = its ? s.set : list->set[m];
+        const float z = its ? s.z : list->z[m];
+        if (set == kNothing && !its) continue;
+        if (!its && list->near[m] < 0.98 * s.z) continue;  // it stays behind
+        if (bends(set)) return false;
+        if (!its && set == s.set && abs(z - s.z) <= 0.2 * s.z) continue;
+        const bool goes_ = posesIn(set) > 1u;
+        const float way = !goes_ ? 0.0 : its ? wayOf(rows, set, x, z) : list->way[m];
+        if (way > kFarthestWay) return false;
+        const uint parts = goes_ ? uint(ceil(way / kBlockSide)) + 1u : 0u;
+        PoseRows pose;
+        [loop] for (uint i = 0u; i <= parts; ++i) {
+            float2 at = x;
+            if (goes_) {
+                pose = poseAt(rows, set, float(i) / float(parts));
+                at = comes(pose, x, z);
+                if (!inside(at)) return false;
+            }
+            if (!isAround(q, at, set, z, !its)) return false;
+            // A surface seen aslant has another depth there, which leads elsewhere.
+            if (its && goes_ && any(abs(comes(pose, x, blockAt(q, at).z) - at) > 1.5)) return false;
+        }
+        if (its && goes_) {
+            to.way = r.motion0.Load(clamped(x));
+            const float2 from = goes(poseAt(rows, set, 0.0), x, z).xy, until = goes(poseAt(rows, set, 1.0), x, z).xy;
+            to.curved = !goesStraight(set) || any(abs(from + until - 2.0 * x) > 1.0);
+        }
+    }
+    return true;
+}
+#if !defined(NO_LIGHT) && !defined(BARE)
+// The places of a pixel whose things part.
+//
+// Its four places look at the same few things at 32 instants and more. Where a thing's way through the view comes by the pixel is worked out
+// once for all of them, at the ends of the shutter's eighths, which are straight enough between; and how that place goes on with the thing's
+// depth, for the view may have another there than the list. Then a look is a read of the view for each thing, the nearest first.
+static const uint kKnots = 9u;
+struct Lean { uint open, close; };  // px from its place there for a depth half as much again, when the shutter opens and when it closes
+groupshared uint sharedWays[kPlacesGroup * kMost * kKnots];
+groupshared Lean sharedLean[kPlacesGroup * kMost];
+groupshared uint sharedFar[kPlacesGroup * kMost];  // its depth at the two ends, over the view's
+static const float kFine = 32.0;  // of a px
+uint packedWay(float2 v) { const int2 i = int2(round(clamp(v, -1000.0, 1000.0) * kFine)); return uint(i.x) & 0xffffu | uint(i.y) << 16u; }
+float2 wayFrom(uint v) { return float2(int2(int(v << 16u) >> 16, int(v) >> 16)) / kFine; }
+void keepWay(uint k, uint tile, float2 x, uint mine, uint m) {
+    const PosedRef q = posedOf(k);
+    Things* list = (Things*)g.lists + slotOf(k, 0, 0, tile);
+    if (m >= min(list->n & 0xffu, kMost)) return;
+    const uint set = list->set[m], to = mine * kMost + m;
+    const float z = list->z[m];
+    if (posesIn(set) < 2u) {
+        for (uint i = 0u; i < kKnots; ++i) sharedWays[to * kKnots + i] = 0u;
+        sharedLean[to] = { 0u, 0u }, sharedFar[to] = packHalf2(1.0, 1.0);
+        return;
+    }
+    PoseRows* rows = rowsOf(q.posed);
+    float2 lean[2], far;
+    for (uint i = 0u; i < kKnots; ++i) {
+        const PoseRows pose = poseAt(rows, set, float(i) / float(kKnots - 1u));
+        const float2 at = comes(pose, x, z);
+        sharedWays[to * kKnots + i] = packedWay(at - x);
+        if (i != 0u && i != kKnots - 1u) continue;
+        const uint end = i == 0u ? 0u : 1u;
+        lean[end] = clamp(comes(pose, x, 1.5 * z) - at, -500.0, 500.0);
+        far[end] = goes(pose, at, z).z / max(z, 1e-9);
+    }
+    sharedLean[to] = { packHalf2(lean[0].x, lean[0].y), packHalf2(lean[1].x, lean[1].y) };
+    sharedFar[to] = packHalf2(far.x, far.y);
+}
+// The nearest thing of a tile's list that one of a pixel's places sees at the moment t, as search() has it. `x`: the place.
+Found lookedAt(uint k, uint slot, float2 x, float t, uint mine, inout Last last, out float hider) {
+    const ViewRef r = g.views[k];
+    const PosedRef q = posedOf(k);
+    Things* list = (Things*)g.lists + slot;
+    const uint n = min(list->n & 0xffu, kMost), knot = min(uint(t * float(kKnots - 1u)), kKnots - 2u);
+    const float f = t * float(kKnots - 1u) - float(knot), by = beforeOrAfter(r, t);
+    Found best = { x, -1.0, 0.0, kNothing, false };
+    hider = 0.0;
+    for (uint m = 0u; m < n; ++m) {
+        if (best.any && best.depth >= list->near[m]) break;  // the rest are farther
+        const uint set = list->set[m], from = mine * kMost + m;
+        if (set == kNothing) {
+            if (!best.any && (g.flags & UNDER) != 0u) hider = max(hider, shownAt<0>(r, q, int2(floor(x))).z);
+            continue;
+        }
+        const float2 base = x + lerp(wayFrom(sharedWays[from * kKnots + knot]), wayFrom(sharedWays[from * kKnots + knot + 1u]), f);
+        const uint its = by < 0.0 ? sharedLean[from].open : sharedLean[from].close;
+        const float2 lean = 2.0 * abs(by) * unpackHalf2(its);  // for a depth that much larger
+        const float listed = list->z[m];
+        float z = m == last.m ? last.z : listed;
+        float2 at = base + (z / listed - 1.0) * lean;
+        for (uint i = 0u; i < 4u; ++i) {
+            if (!inside(at)) { hider = 1.0; break; }
+            Stand stand;
+            if (!stands<0>(r, q, list, set, z, at, true, stand)) {
+                if (stand.s.z > z) hider = max(hider, stand.s.z);
+                break;
+            }
+            const float2 on = stand.tells ? base + (stand.s.z / listed - 1.0) * lean : at;
+            const bool here = all(abs(on - at) < kNear);
+            if (stand.tells) z = stand.s.z;
+            at = on;
+            if (!here) continue;
+            const float2 far = unpackHalf2(sharedFar[from]);
+            const float depth = z * lerp(1.0, by < 0.0 ? far.x : far.y, abs(by));
+            if (depth > best.depth) {
+                best = { at, depth, z, set, true };
+                last.m = m, last.z = z;
+            }
+            break;
+        }
+    }
+    if (best.any) hider = 0.0;
+    else if (hider == 0.0 && n != 0u && list->set[n - 1u] != kNothing) hider = 1.0;
+    return best;
+}
+// The light of one of a pixel's places over the shutter: its sum.
+Parts lightOfPlace(uint k, uint tile, uint2 xy, uint place, uint mine, Starts starts) {
+    const uint slot = slotOf(k, 0, 0, tile), n = kOverlays * looks(starts, 1.0 / float(kOverlays), 0.25);
+    const float2 off = kPlaces[place] - 0.5, x = float2(xy) + kPlaces[place];
+    const float lasts = 1.0 / float(n);
+    Parts all = { float4(0), float4(0) };
+    Last last = none();
+    // What the view hides is found beside what hides it, some ten reads away; while it stays hidden, by the next look too, it is the same.
+    Found aside = Found();
+    [loop] for (uint i = 0u; i < n; ++i) {
+        const float t = (float(i) + (float(place) + 0.5) * 0.25) * lasts;
+        Middle m;
+        m.seen = k, m.over = Over.Nothing, m.layer = noLayer(), m.near = kNone;
+        m.hit = lookedAt(k, slot, x, t, mine, last, m.hides);
+        if (m.hit.any || m.hides == 0.0) aside.any = false;
+        else if (aside.any) m.hit = aside;
+        else if (!searchBehind(slot, x, t, m.hit, m.seen)) aside = m.hit = beside(k, slot, x, t);
+        float4 c;
+        float3 d;
+        placeLight<false>(k, m, starts, t, lasts, off, c, d);
+        gather(all, placeFrom(c, d, 1.0, false), lasts);
+    }
+    return all;
+}
+#endif
 // Each place at instants of its own, so that together they look four times as often.
 float placeTime(uint place, float t, float lasts) { return t + ((float(place & 3u) + 0.5) * 0.25 - 0.5) * lasts; }
 #ifdef NO_LIGHT
@@ -584,7 +818,7 @@ static const uint kPlaceCount = 4u;
 bool middleAt<let kind : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, inout Starts starts, inout bool moved, out Middle m, inout float3 sum) {
     m = seenThen<kind>(k, tile, at, t, false, starts, moved);
     if (isWhole<kind>(k, tile, at, t, lasts, starts, m)) return true;
-    const uint n = looks(starts, lasts);
+    const uint n = looks(starts, lasts, 0.25);
     [loop] for (uint i = 0u; i < kPlaceCount * n; ++i) {
         const uint j = i / n;
         if (i % n == 0u) starts.solid = starts.glassy = none();
@@ -599,7 +833,45 @@ bool middleAt<let kind : uint>(uint k, uint tile, float2 at, float t, float last
 }
 #else
 // Into how many each of those instants is parted for a pixel's place (shutter.slang, exposed).
-uint finer<let kind : uint>(uint k, uint tile, Starts starts, float lasts, uint n) { return kind == PLAIN || (g.kinds[tile] & kOne) != 0u ? 1u : looks(starts, lasts); }
+uint finer<let kind : uint>(uint k, uint tile, Starts starts, float lasts, uint n) { return kind == PLAIN || (g.kinds[tile] & kOne) != 0u ? 1u : looks(starts, lasts, 0.25); }
+// The light of a pixel of a tile whose things part, where one of them is all that it sees: true. Or where they part by much, and so it is its
+// places' (`missed`): there an instant for all of them is seldom enough. `moved`: something goes by.
+static const float kFew = 2.0;  // px
+bool lightOfOne(uint tile, uint2 xy, inout bool moved, inout Exposure sum) {
+    if ((g.kinds[tile] & kOne) != 0u || !goesByWays(0u, tile)) return false;
+    const float2 at = float2(xy) + 0.5;
+    const Starts starts = startsOf<GENERAL>(0u, tile, xy);
+    Along one;
+    if (!allAlong(0u, tile, at, one)) {
+        if (starts.apart <= kFew) return false;
+        moved = sum.missed = true;
+        return true;
+    }
+    if (one.set == kNothing) {
+        moved = true;  // what goes with nothing has one light everywhere
+        float4 c;
+        float3 d;
+        backgroundLight<false>(Over.Nothing, noLayer(), c, d);
+        gather(sum.all, placeFrom(c, d, 1.0, false), 1.0);
+        return true;
+    }
+    if (!any(abs(one.way) > kStill)) return true;  // as in a tile where nothing moves
+    moved = true;
+    if (!one.curved) {
+        lightAlong<false>(g.views[0], at, one.way, sum);
+        return true;
+    }
+    const ViewRef r = g.views[0];
+    PoseRows* rows = rowsOf(posedOf(0u).posed);
+    Moment moment = { 1.0 / float(kOverlays), 1.0, 0.0, one.way / float(kOverlays), length(one.way) };
+    [loop] for (uint i = 0u; i < kOverlays; ++i) {
+        const PoseRows pose = poseAt(rows, one.set, (float(i) + 0.5) / float(kOverlays));
+        float2 on = comes(pose, at, one.z);
+        on = comes(pose, at, shownAt<0>(r, posedOf(0u), int2(floor(on))).z);
+        expose<false, ONE_READ>(sourceOf(r, on, Over.Nothing, noLayer(), kNone, kAll), on, moment, kPixel, sum);
+    }
+    return true;
+}
 // Adds a pixel's light at the moment t, or that of its place `of`, as shutter.slang's lightAt. Always true. By one read there is none
 // of a pixel whose places have to look: it has missed something then.
 bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts starts, inout bool moved, uint of, inout Exposure sum) {

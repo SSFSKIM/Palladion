@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -169,6 +170,14 @@ std::string preset_name(const W::RenderSettings* s) {
 bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
+std::uint32_t light_samples(const W::RenderSettings* s) { return s ? s->light_samples() : 0; }
+bool quick_light(const W::RenderSettings* s) {
+  const std::string light = s && s->light() ? s->light()->str() : "";
+  if (light.empty() || light == "full") return false;
+  if (light != "quick") throw JobError("no light \"" + light.substr(0, 40) + "\": full, quick");
+  if (light_samples(s)) throw JobError("light: \"quick\" leaves light out, and light_samples asks for all of it: one of the two");
+  return true;
+}
 
 // A 2D function that the request's renderer does not have. And #360: an output of another aspect than the package's frame is
 // refused from the request alone,
@@ -179,6 +188,10 @@ void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& f
   if (const ir::OutputTransform output = output_name(s); output != ir::OutputTransform::Srgb && !video)
     throw JobError("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: " + std::string(ir::name(output)) +
                    " is for a finished video of 10 bits, by palladion master or chunks; every other picture is sRGB");
+  quick_light(s);  // refuses a word that there is none of
+  if (light_samples(s) > 1u << 20) throw JobError("light_samples: " + std::to_string(light_samples(s)) + " samples a pixel are over the 1048576 that a picture takes");
+  if (light_samples(s) && (video || !by_loop))
+    throw JobError(std::string("ALL_LIGHT_UNSUPPORTED: ") + (video ? "all the light isn't followed yet in a video, only in pictures" : "all the light is followed by the frame loop alone"));
   if (const std::string overlay = overlay_name(s); !by_loop && !overlay.empty() && overlay != ipc::kTodaysOverlay)
     throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + ": the present renderer has one 2D function, " +
                    ipc::kTodaysOverlay + "; another is the frame loop's to draw with");
@@ -387,16 +400,15 @@ void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d) {
                                                     " could not be written (each is only a later miss): " + s.store_error);
 }
 
-#ifdef __APPLE__
-constexpr const char* kNoShadows = "shadows are not drawn on a Mac yet";
-#else
-constexpr const char* kNoShadows = "this device traces no rays";
-#endif
-
 void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
   if (f.casts.empty() || (by_the_loop && loop_traces_rays())) return;
   d.add(ir::code("LAMP_SHADOWS_NOT_DRAWN"), f.casts + ", which these pictures do not show: " +
-                                                (by_the_loop ? kNoShadows : "the present renderer drew them"));
+                                                (by_the_loop ? "this device traces no rays" : "the present renderer drew them"));
+}
+
+void tell_looks(const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
+  if (f.wears.empty() || !by_the_loop || loop_draws_materials()) return;
+  d.add(ir::code("SHADER_LOOKS_NOT_DRAWN"), f.wears + ", which this device does not run on a surface yet: it has one plain colour here");
 }
 
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
@@ -601,6 +613,7 @@ JobReply beside_the_video(const JobRequest& q, const std::function<JobReply(cons
 // Who draws a package's pictures where nobody named a renderer. While the loop makes a video the present one would have them
 // wait for a part of it, or empty its memory; and what it alone draws here is its whatever that takes.
 Painter usual_painter(const JobRequest& q, const dl::PackageFrames& pkg, const W::RenderSettings* s) {
+  if (light_samples(s)) return Painter::Loop;
   const std::string overlay = overlay_name(s);
   return known_facts(pkg).sooner_by_present && !loop_draws_pictures() && (overlay.empty() || overlay == ipc::kTodaysOverlay) &&
                  loop_only_in(q, pkg).empty()
@@ -615,11 +628,11 @@ void keep_shadows(const JobRequest& q, const dl::PackageFrames& pkg) {
 
 // Whose frames `render` writes and `keys` names, so that the two agree: whom the request names, else the loop where it alone
 // can draw the package, else the daemon's own.
-Painter frames_painter(const JobRequest& q, const char* job, const flatbuffers::String* asked, const dl::PackageFrames& pkg) {
+Painter frames_painter(const JobRequest& q, const char* job, const flatbuffers::String* asked, const dl::PackageFrames& pkg, const W::RenderSettings* s) {
   const std::string by = asked ? asked->str() : "";
   if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
     throw JobError(std::string(job) + ": renderer " + by.substr(0, 40) + " is not \"loop\" or \"present\"");
-  if (by == name(Painter::Loop) || (by.empty() && !loop_only_in(q, pkg).empty())) return Painter::Loop;
+  if (by == name(Painter::Loop) || (by.empty() && (light_samples(s) || !loop_only_in(q, pkg).empty()))) return Painter::Loop;
   return daemons_own();
 }
 
@@ -755,7 +768,7 @@ JobReply build_job(const JobRequest& q) {
   ir::Diagnostics d;
   BuildOptions o;
   o.threads = r.threads();
-  o.blob_root = q.roots.blobs;
+  o.blob_root = q.roots.blobs, o.kept_light = &kept_sent_light();
   std::vector<std::pair<std::string, double>> stage_seconds;
   o.stage_seconds = &stage_seconds;
   const detail::HangReport hang(q.hung);
@@ -833,7 +846,7 @@ JobReply render_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   require_frames(*pkg, "render");
-  const Painter by = frames_painter(q, "render", r.renderer(), *pkg);
+  const Painter by = frames_painter(q, "render", r.renderer(), *pkg, r.settings());
   const fs::path out = resolve(q, r.out(), "output directory");
   require_drawable(r.settings(), *pkg, by == Painter::Loop);
   const std::unique_ptr<PicturePath> path = pictures(by, {.q = q, .job = "render", .package = *pkg, .settings = r.settings(), .entity = r.entity(),
@@ -900,14 +913,17 @@ JobReply render_job(const JobRequest& q) {
   // Where it fails, no manifest names the files written.
   const dl::RenderStats stats =
       path->draw(frames, {.reuse = r.reuse(), .repeat = true, .cache = r.cache(), .many = true}, deliver, d);
-  tell_shadows(q, known_facts(*pkg), by == Painter::Loop, d);
+  tell_shadows(q, known_facts(*pkg), by == Painter::Loop, d), tell_looks(known_facts(*pkg), by == Painter::Loop, d);
   // What the scene has and these frames don't show: a host that draws it makes other ones.
-  const bool undrawn = std::ranges::any_of(d.items(), [](const ir::Diagnostic& i) { return i.code->code == std::string_view("LAMP_SHADOWS_NOT_DRAWN"); });
+  std::string undrawn;
+  for (const char* const code : {"LAMP_SHADOWS_NOT_DRAWN", "SHADER_LOOKS_NOT_DRAWN"})
+    if (std::ranges::any_of(d.items(), [&](const ir::Diagnostic& i) { return i.code->code == std::string_view(code); }))
+      undrawn += (undrawn.empty() ? "\"" : ", \"") + std::string(code) + "\"";
   write(out / "frames.json", "{\n  \"format\": \"palladion.raw-frames/0\",\n  \"layout\": \"rgba8\",\n  \"width\": " +
                                  std::to_string(maker.width) + ",\n  \"height\": " + std::to_string(maker.height) +
                                  ",\n  \"preset_key\": \"" + maker.preset_key.hex() + "\",\n  \"render_epoch\": \"" +
                                  maker.render_epoch.hex() + "\",\n  \"renderer\": \"" + name(by) + "\",\n  \"device\": " + json_escape(maker.device) +
-                                 (undrawn ? ",\n  \"undrawn\": [\"LAMP_SHADOWS_NOT_DRAWN\"]" : "") + ",\n  \"frames\": [\n" + manifest + "\n  ]\n}\n");
+                                 (undrawn.empty() ? "" : ",\n  \"undrawn\": [" + undrawn + "]") + ",\n  \"frames\": [\n" + manifest + "\n  ]\n}\n");
   const auto oc = outcome(fbb, true, d);
   const auto ep = fbb.CreateString(maker.render_epoch.hex());
   const auto pk = fbb.CreateString(maker.preset_key.hex());
@@ -1099,7 +1115,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
     path = pictures(by, ask);
     if (!grid) grid.emplace(cells, columns, cw, r.captions() ? caption_height() : 0, path->maker());
     naming(part, [&] { path->ready(d); });  // only a sheet that can be made takes (or evicts) a renderer
-    for (const auto& p : open_now) tell_shadows(q, known_facts(*p), by == Painter::Loop, d);
+    for (const auto& p : open_now) tell_shadows(q, known_facts(*p), by == Painter::Loop, d), tell_looks(known_facts(*p), by == Painter::Loop, d);
     if (sheet.empty()) sheet.assign(std::size_t(grid->width) * grid->height * 3, 48);
 
     const auto package = [&](std::size_t i) { return ask.mixed.empty() ? 0 : ask.mixed[i].package(); };
@@ -1218,7 +1234,7 @@ JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   laps("file");
   std::fprintf(stderr, "palladiond: frame %lld in %.1f ms: %s\n", static_cast<long long>(shown), 1e3 * seconds_since(job_start),
                laps.text().c_str());
-  for (const auto& p : packages) tell_shadows(q, known_facts(*p), by == Painter::Loop, d);
+  for (const auto& p : packages) tell_shadows(q, known_facts(*p), by == Painter::Loop, d), tell_looks(known_facts(*p), by == Painter::Loop, d);
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto fk = fbb.CreateString(frame_key.hex());
@@ -1269,7 +1285,7 @@ JobReply keys_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const std::vector<std::int64_t>& frames = *resolved;
-  const Painter by = frames_painter(q, "keys", r.renderer(), *pkg);
+  const Painter by = frames_painter(q, "keys", r.renderer(), *pkg, r.settings());
   require_drawable(r.settings(), *pkg, by == Painter::Loop);
   // Keys draw nothing, so path->ready() is not asked.
   const std::unique_ptr<PicturePath> path = pictures(by, {q, "keys", *pkg, r.settings()});
@@ -1311,13 +1327,50 @@ JobReply keys_job(const JobRequest& q) {
 
 // ------------------------------------------------------------------ lint and dump
 
+/// What lint finds in a package, worked out once for all that ask: one command can want both its findings and the storyboard,
+/// which lists them, and asks for the two at once.
+std::shared_ptr<const ir::Diagnostics> findings_of(const dl::PackageFrames& pkg) {
+  using Found = std::shared_ptr<const ir::Diagnostics>;
+  struct Kept {
+    ir::Hash package;  // of its bytes: the hash that names a package leaves out the lines of the script, which findings tell of
+    std::shared_future<Found> found;
+  };
+  static std::mutex m;
+  static std::vector<Kept> kept;  // the last asked first
+  const ir::Hash package = ir::blake3(pkg.container().ir);
+  std::promise<Found> mine;
+  std::shared_future<Found> theirs;
+  {
+    const std::lock_guard lock(m);
+    if (const auto it = std::ranges::find(kept, package, &Kept::package); it != kept.end()) theirs = it->found;
+    else {
+      kept.insert(kept.begin(), {package, mine.get_future().share()});
+      if (kept.size() > 8) kept.pop_back();
+    }
+  }
+  if (theirs.valid()) return theirs.get();
+  try {
+    auto found = std::make_shared<ir::Diagnostics>();
+    lint::lint(pkg.container(), pkg.evaluator(), *found);
+    mine.set_value(found);
+    return found;
+  } catch (...) {  // for whoever waits; the next one tries again
+    {
+      const std::lock_guard lock(m);
+      std::erase_if(kept, [&](const Kept& k) { return k.package == package; });
+    }
+    mine.set_exception(std::current_exception());
+    throw;
+  }
+}
+
 JobReply lint_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::LintRequest& r = request<W::LintRequest>(q);
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
-  if (pkg) lint::lint(pkg->container(), pkg->evaluator(), d);
+  if (pkg) d.add(*findings_of(*pkg));
   std::uint32_t errors = 0, warnings = 0;
   for (const ir::Diagnostic& x : d.items()) (x.severity() == ir::Severity::Error ? errors : warnings) += 1;
   const auto oc = outcome(fbb, pkg && errors == 0, d);
@@ -1341,7 +1394,7 @@ JobReply storyboard_job(const JobRequest& q) {
     require_frames(*pkg, "storyboard");
     out = resolve(q, r.out(), "storyboard");
     if (!(r.every() >= 0 && std::isfinite(r.every()))) throw std::invalid_argument("storyboard: `every` is not a number of seconds");
-    board = lint::storyboard(pkg->container(), pkg->evaluator(), r.every());
+    board = lint::storyboard(pkg->container(), pkg->evaluator(), r.every(), [&] { return findings_of(*pkg); });
     write_in_order(q, out, bytes_of(board.markdown));
   }
   const auto oc = outcome(fbb, pkg != nullptr, d);
@@ -1369,7 +1422,7 @@ JobReply motion_job(const JobRequest& q) {
     if (r.first_frame() < 0 || last < r.first_frame() || last >= frames)
       throw JobError("frames " + std::to_string(r.first_frame()) + " to " + std::to_string(last) + " are not a run of the scene's " +
                      std::to_string(frames) + " frames");
-    motion = lint::motion(*pkg->container().package()->composition(), pkg->evaluator(), r.first_frame(), last);
+    motion = lint::motion(*pkg->container().package(), pkg->evaluator(), r.first_frame(), last);
   }
   std::vector<std::int64_t> frames;
   std::vector<float> picture, part;

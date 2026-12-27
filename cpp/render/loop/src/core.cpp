@@ -932,6 +932,11 @@ bool Core::needsInstance(AttemptId id) const {
   return config_.mutation == Mutation::PinUntilCommit || p < Phase::Eligible || p == Phase::Draining;
 }
 
+bool Core::trusted(Key key, std::uint64_t generation) const {
+  const auto it = claims_.find(key);
+  return it != claims_.end() && it->second.gen == generation && it->second.state == ClaimState::Trusted;
+}
+
 bool Core::evictProduct(Key key, std::uint64_t generation) {
   if (config_.mutation == Mutation::KeepProducts) return false;
   auto it = claims_.find(key);
@@ -1656,6 +1661,7 @@ void Core::onDescribed(const Event& e) {
   Position& p = streams_[e.stream].positions[e.pos];
   p.describing = false;
   p.described = true;
+  p.pictures = std::max(e.pictures, 1u);
   if (!p.committed && !p.stopped) {
     p.wants = e.wants;
     std::ranges::sort(p.wants);
@@ -1852,7 +1858,8 @@ void Core::onInstantiated(const Event& e) {
   a->walksAgain = e.over && a->rounds.size() == 1 && config_.mutation != Mutation::JudgedBeforeTrust;
   if (config_.frameLimit && total > config_.frameLimit && a->rounds.size() == 1 && !a->walksAgain) {
     failJob(*a, Failure::Impossible,
-            "a frame of " + std::to_string(total) + " bytes is larger than the frame budget could ever hold");
+            "a frame needs " + std::to_string((total >> 20) + 1) + " MB of the card, more than the " + std::to_string(config_.frameLimit >> 20) +
+                " MB that frames could ever hold: fewer steps of the shutter, a smaller picture or shapes of fewer points need less");
     return;
   }
   // Its adoptions are ordinary claims now; one the instance does not publish (its graph reads it instead) is given up:
@@ -2039,6 +2046,13 @@ void Core::maybeReclaim() {
     p.returnsEpoch = returnsEpoch_;
     if (config_.mutation != Mutation::SkipTicketRecheck) r.probe = ticket;
     r.flag = true;
+  } else if (const Attempt* w = attempt(winnerAttempt());
+             w && w->death == Death::None && !w->rounds.empty() && config_.mutation != Mutation::SkipTicketRecheck) {
+    for (const Unit& u : w->rounds.back().units)
+      if (u.wait == Unit::Wait::Room || u.wait == Unit::Wait::Placement) {
+        r.probe = u.req;
+        break;
+      }
   }
   pending_[r.req] = p;
   emit(r);
@@ -3821,7 +3835,7 @@ void Core::judge(Attempt& a) {
       return;
     }
   if (retry || reject) {
-    if (++a.retries > config_.retryLimit) {
+    if (++a.retries > config_.retryLimit * streams_[a.stream].positions[a.pos].pictures) {
       failJob(a, Failure::RetryLimit, "a frame retried past its bound");
       return;
     }
@@ -6164,7 +6178,8 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
         std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.alone) << 38 |
         std::uint64_t(p.bindWait != 0) << 39 |
         std::uint64_t(p.unwindWait) << 36 |
-        std::uint64_t(p.countedReplay) << 34 | std::uint64_t(p.reclaimWoke) << 32 | std::uint64_t(p.reclaimDeaf) << 33);
+        std::uint64_t(p.countedReplay) << 34 | std::uint64_t(p.reclaimWoke) << 32 | std::uint64_t(p.reclaimDeaf) << 33 |
+        std::uint64_t(p.pictures - 1) << 48);
     for (const Position& p : st.positions) {
       h(std::uint64_t(p.lostToWinner) ^ 0x10570000ull);
       h(p.bindWait);

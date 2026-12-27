@@ -30,6 +30,7 @@
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/source/sums.h"
 #include "palladion/render/tier0/thread_pool.h"
 #include "render_job.h"
 #include "squeeze.h"
@@ -38,8 +39,13 @@ namespace palladion::daemon::jobs::detail {
 
 // What the frames of one 2D function are drawn with, and of one form of motion blur: plain steps, or two views of what
 // moves in 3D with a lookup (render/view3d/shutter.h). Each has an epoch of its own, so their frames never share a key.
+// And of the scenes with nothing in the world, with layers that stand there, or with some that lie on planes: each brings
+// kernels that take long to compile, which nobody waits for who has no use for them.
+enum class World : std::uint8_t { None, Upright, Planes };
 struct Drawing {
-  using Name = std::tuple<std::string, bool, bool, bool>;  // the function's, two_views, one_view, and whether with what draws layers in the world
+  // The function's, whether with what keeps layers, two_views, one_view, which layers in the world, whether with all the light, and
+  // whether quick (quick_light).
+  using Name = std::tuple<std::string, bool, bool, bool, World, bool, bool>;
   bool two_views = false;  // or, where a frame has it, from one view in the middle of the shutter (Name's one_view)
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
@@ -135,6 +141,9 @@ class LoopRequest {
   const W::RenderSettings* const settings;
   // How motion blur is drawn, and of what (loop_request.cpp, blur_of); the shutter itself is in `blur`.
   struct How { bool two_views = false, only_3d = false, one_view = false; } const how;
+  const bool layers;  // whether its frames read kept pictures (loop_request.cpp, keeps_layers)
+  const std::uint32_t samples;  // of all the light (W::RenderSettings::light_samples); 0: as it is drawn otherwise
+  const bool quick;  // quick_light: what is polished mirrors no things
   Drawing& drawing;  // of the 2D function asked for
   std::shared_ptr<const graph::ResolvedPreset> preset;
   ir::Hash render_epoch;
@@ -145,6 +154,8 @@ class LoopRequest {
   void lap(const char* part) const {
     if (laps_) (*laps_)(part);
   }
+  bool kernels_ = false;  // its formulas are drawn by kernels whatever its preset says (make)
+
   // Starts the pipelines beside what the request does next, where none are there.
   void warm();
 
@@ -166,6 +177,10 @@ class LoopRequest {
   // A stream's window in the engine: this machine's, and fewer frames where they are blurred. Each of those
   // holds about a gigabyte at 1080p: more at once keep the GPU no busier, and wait for memory that the driver has to make.
   std::uint32_t window() const;
+  // `of`, a source of frames with the first so many of their sums, as the source of them made part by part (source/sums.h). `has`: by
+  // frame, whether it has 3D.
+  std::shared_ptr<render::source::SumsSource> in_parts(const Making&, std::function<std::shared_ptr<render::loop::JobSource>(std::uint32_t sums)> of,
+                                                      std::vector<bool> has, render::loop::Engine&) const;
   static std::uint32_t widest_window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::loop::JobSource>, std::uint32_t positions,
@@ -186,7 +201,7 @@ class LoopRequest {
 
  private:
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&, bool flat = false) const;
-  std::shared_ptr<const graph::Pipelines> pipelines(bool world = false) const;
+  std::shared_ptr<const graph::Pipelines> pipelines(World world = World::None) const;
   Laps* const laps_;
   const For what_;
   const bool draws_3d_;

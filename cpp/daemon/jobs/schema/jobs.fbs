@@ -46,9 +46,14 @@ table RenderSettings {
   // "none"); empty is the preset's.
   moving_places: string;
   // How the edges of solids are drawn where a frame is sharp (palladion/ir/look.h: "samples", "areas", "every"). When this is
-  // empty, a picture of a master preset has "every", and videos and all other pictures "samples": who looks at a film sees its own
-  // edges. Vulkan's frame loop alone knows them.
+  // empty, "samples", in videos and pictures alike. Vulkan's frame loop alone knows the others.
   edges: string;
+  // Not 0: a 3D picture with all of its light, each way of it followed to its end, by so many samples a pixel (cpp/render/traced).
+  // By the frame loop on Vulkan with rays; a frame that has what isn't followed yet is refused by name. No video job takes it yet.
+  light_samples: uint;
+  // How much of its light 3D is drawn with otherwise: "full", as when empty, or "quick": what is polished mirrors none of the
+  // things about it, and shows the sky, the lamps and the light's mean at its place. The two are pictures of their own.
+  light: string;
   // From how many views of the scene motion blur in 3D is drawn, where it is not in plain steps (palladion/ir/look.h: "two",
   // "one"); empty is two. A frame that has no single view is drawn as without this (render/view3d/shutter.h says which).
   blur_views: string;
@@ -649,4 +654,10 @@ table ChunkEncodeReply {
   // Nothing is wrong, but the film is not to be had so: the client asks for each part's plan, and then for its chunks.
   by_plans: bool;
   frames_left: ulong;        // of a `look`: those of chunks that are not in the store, and of parts not planned yet
+  // Of the frames rendered, those with a part of their 2D that the processor drew because the card's passes refused it:
+  // the same picture, much slower. Not what is left to the processor by choice, which costs no time. A frame that was drawn
+  // and not kept, since the job made room for another, is counted too.
+  processor_frames: ulong;
+  processor_draws: uint;     // the most shapes that one such refusal was about
+  processor_why: string;     // that refusal, by its name in the engine
 }

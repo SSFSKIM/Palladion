@@ -164,7 +164,8 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   graph::register_graph_tuning(r);
   overlay2d::ensure_overlay_form(r);
   std::string error;
-  if (!r.add_form(regions::overlay_tiled_form(), &error)) throw std::logic_error(error);
+  for (graph::Form f : {regions::overlay_tiled_form(), regions::picture_form()})
+    if (!r.add_form(std::move(f), &error)) throw std::logic_error(error);
   register_tiled_capture(r, stepped);
   overlay2d::Options other;
   other.line = false;
@@ -172,7 +173,8 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   register_coverage2d(r, o);
   register_layer2d(r, o), register_parts2d(r, o);
   for (const char* kind : {kLayerKind, kPartsKind})
-    if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {kGroup}, &error)) throw std::logic_error(error);
+    for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+      if (!r.prefer(kind, c, {kGroup}, &error)) throw std::logic_error(error);
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (std::ranges::any_of(r.members(kKind, kGroup), [&](const auto* m) { return m->runs_on(c); }) && !r.prefer(kKind, c, {kGroup}, &error)) throw std::logic_error(error);
   return r.freeze();
@@ -227,6 +229,7 @@ struct NodeFrame {
             bool alone = false)
       : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids),
         kept(layer_store ? std::move(layer_store) : std::make_shared<LayerStore>()) {
+    kept->draw_on(device.deviceClass());
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
     auto p = graph::builtin_preset("preview", *reg);
@@ -309,6 +312,7 @@ struct Pixels {
   std::vector<uint32_t> ids;  // of the first step
   std::vector<std::vector<uint32_t>> found;  // the check build's, a slot each
   uint64_t layer_words = 0;  // a kept layer took more words than its first size had: this many, and the frame is to be run again
+  std::array<uint64_t, 2> rooms{};  // the same of a step whose cover slot was too small (bin::Upload::rough): its capacities
   uint32_t passes = 0;        // of the node, all steps
   // Of a frame recorded with the graph's timing on: each bracket's passes,
   // by the first one's label, and its GPU time.
@@ -416,6 +420,8 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
         const std::array words{bytes, std::as_bytes(std::span(&fits, 1))};
         const auto said = of_layer ? f.ic.registry->implementation(kLayerKind, "coverage2d.layer")->exec.judge(0, words)
                                    : f.ic.registry->implementation(kKind, kFront)->exec.judge(0, std::span(&bytes, 1));
+        if (!of_layer)
+          for (uint32_t k = 0; k < said.count; ++k) p.rooms.at(said.overflows[k].capacity) = said.overflows[k].demand;
         if (said.broken)
           judged = std::string(said.broken->what.text()) + ": " + std::to_string(said.broken->reported) + " for " +
                    std::to_string(said.broken->promised);
@@ -443,6 +449,7 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
     if (done.outcome != gpu::Outcome::Completed) error = "not completed: " + done.what;
     else if (!judged.empty()) error = judged;
     else if (p.layer_words) error = "a kept layer needs more room";
+    else if (p.rooms[0] || p.rooms[1]) error = "a step needs more room";
     else if (captured != (f.ids ? 3 : 1)) error = "not captured";
   } catch (const std::exception& e) {
     error = std::string("not completed: ") + e.what();
@@ -483,6 +490,10 @@ inline void room_for_layers(graph::InstanceContext& ic, uint64_t words) {  // ea
       for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) ic.demands[{kLayerKind, member, "words", ic.preset->key, n.hash}] = words;
 }
 inline void room_for_layers(NodeFrame& f, uint64_t words) { room_for_layers(f.ic, words); }
+inline void room_for_step(NodeFrame& f, const std::array<uint64_t, 2>& rooms) {
+  for (size_t k = 0; k < 2; ++k)
+    if (rooms[k]) f.ic.demands[{kKind, kFrontGroups, k ? "cover_chunks" : "cover_pixels", f.preset->key}] = rooms[k];
+}
 inline Pixels run(NodeFrame& f, std::string& error) {
   if (!f.error.empty()) {
     error = f.error;
@@ -540,7 +551,7 @@ inline Pixels finished(const NodeFrame& f) {
 }
 
 // Lines of `points` that turn about inside 40 pixels of a 1080p frame.
-inline Frame knots(uint32_t points, uint32_t copies = 1) {
+inline std::vector<scene::Draw2> knot_draws(uint32_t points, uint32_t copies) {
   std::vector<uint8_t> verbs(points, uint8_t(curve::Verb::Line));
   std::vector<scene::Vec2> at(points);
   verbs.at(0) = uint8_t(curve::Verb::Move);
@@ -551,9 +562,53 @@ inline Frame knots(uint32_t points, uint32_t copies = 1) {
   for (uint32_t k = 0; k < copies; ++k)
     draws.push_back(overlay2d::test::fill(path, {1, 0, 0, 1, 64.f * float(k % 28) - 900, 64.f * float(k / 28 % 16) - 480},
                                           {.9f, .5f, .2f, 1}, .7f, k + 1, schema::FillRule::EvenOdd));
+  return draws;
+}
+inline Frame knots(uint32_t points, uint32_t copies = 1, bool held = false) {
   scene::DescriptionBuilder b;
   b.view(overlay2d::test::view(1920, 1080));  // a pixel a unit
-  b.overlay_step(std::move(draws));
+  std::vector<scene::DrawGroup> groups;
+  if (held) groups.push_back({.first = 0, .last = copies, .opacity = .6f});
+  b.overlay_step(knot_draws(points, copies), std::nullopt, std::nullopt, std::move(groups));
+  return b.finish();
+}
+
+// A heap in each of `tiles` tiles of a 1080p frame: `depth` draws there, each a polygon of `points` corners that lies in the
+// tile (at most `radius` from its middle), and all of a draw's one path. `held`: in a group whose tiles the passes of steps
+// that fold take the coverage of. `heavy`: under them one of 300 corners in each tile, more than the batches take. Of no
+// corners each draw covers the whole frame.
+struct Heaps {
+  uint32_t depth = 1, points = 4, tiles = 1;
+  float radius = 7;
+  bool held = false, heavy = false;
+};
+inline Frame heaps(const Heaps& h) {
+  const auto [depth, corners, tiles, radius, held, heavy] = h;
+  std::vector<scene::Draw2> draws;
+  for (uint32_t k = 0; k < depth + heavy; ++k) {
+    const uint32_t points = heavy && !k ? 300 : corners;
+    if (!points) {
+      draws.push_back(overlay2d::test::fill(scene::make_path32({0, 1, 1, 1, 4}, {{-999, -999}, {999, -999}, {999, 999}, {-999, 999}}), {1, 0, 0, 1, 0, 0}, {.9f, .5f, .01f * float(k % 100), .5f}, .1f, k + 1));
+      continue;
+    }
+    std::vector<uint8_t> verbs;
+    std::vector<scene::Vec2> at;
+    for (uint32_t t = 0; t < tiles; ++t) {
+      const float x = 16.f * float(t % 120) - 952, y = 532 - 16.f * float(t / 120), r = radius * (.4f + .6f * std::abs(std::sin(.7f * float(k) + float(t))));
+      for (uint32_t i = 0; i < points; ++i) {
+        const float a = 6.2831853f * float(i) / float(points) + .3f * float(k);
+        verbs.push_back(uint8_t(i ? curve::Verb::Line : curve::Verb::Move));
+        at.push_back({x + r * std::cos(a) + .4f * std::sin(3.f * float(k)), y + r * std::sin(a)});
+      }
+      verbs.push_back(uint8_t(curve::Verb::Close));
+    }
+    draws.push_back(overlay2d::test::fill(scene::make_path32(std::move(verbs), std::move(at)), {1, 0, 0, 1, 0, 0}, {.9f, .5f, .01f * float(k % 100), .5f}, .7f, k + 1));
+  }
+  std::vector<scene::DrawGroup> groups;
+  if (held) groups.push_back({.first = 0, .last = uint32_t(draws.size()), .opacity = .6f});
+  scene::DescriptionBuilder b;
+  b.view(overlay2d::test::view(1920, 1080));
+  b.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups));
   return b.finish();
 }
 

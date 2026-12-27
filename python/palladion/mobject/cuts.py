@@ -38,7 +38,8 @@ _BLADE = "_palladion_blade"
 _COPIED = "_palladion_blade_copied"  # on the copy of a Cutter, until the whole copy is there: what is known of the original
 MOST = 4  # Cutters that act on one surface (cpp/eval/src/validate.cpp, check_cuts)
 _FLAT = {fb.NodeKind.Path2D: "a drawing", fb.NodeKind.Text: "words", fb.NodeKind.Equation: "a formula", fb.NodeKind.Glyph: "words",
-         fb.NodeKind.VolumeField: "a density", fb.NodeKind.Density: "light or mist in the air", fb.NodeKind.Copies: "one solid drawn many times"}
+         fb.NodeKind.VolumeField: "a density", fb.NodeKind.Density: "light or mist in the air", fb.NodeKind.Copies: "one solid drawn many times",
+         fb.NodeKind.Lines: "a line in space"}
 
 
 @dataclass(eq=False)
@@ -211,7 +212,7 @@ def _covered(x, leave) -> list:
             m, what = flat
             _refuse(f"cut_by(...): {_named(x, m)}{'' if m is getattr(x, "node", None) else f' in {x!r}'} is {what}, and only solids can be cut yet: "
                     + ("cut the solids of it, or leave it whole, `x.cut_by(..., leave=that)`" if m is not getattr(x, "node", None) else
-                       "a drawing is shown in part by a layer, `P.Layer(x, clip=shape)`" if m.KIND not in (fb.NodeKind.Copies, fb.NodeKind.VolumeField, fb.NodeKind.Density)
+                       "a drawing is shown in part by a layer, `P.Layer(x, clip=shape)`" if m.KIND not in (fb.NodeKind.Surface, fb.NodeKind.Copies, fb.NodeKind.VolumeField, fb.NodeKind.Density, fb.NodeKind.Lines)
                        else "cut what stands beside it"))
     if not any(m.KIND == fb.NodeKind.Surface for n in out for m in _inside(n)):
         raise ValueError(f"cut_by(...): {x!r} holds no solid{' but what leave= names' if stay else ''}")
@@ -235,6 +236,8 @@ def _flat(n: Node) -> tuple | None:
     for m in _inside(n):
         if m.KIND in _FLAT and m.casts is None:
             return m, _FLAT[m.KIND]
+        if getattr(m, "shape", None) is not None:
+            return m, "a mesh whose points are given over time"
     return None
 
 
@@ -718,13 +721,13 @@ def cutters_of(node: Node) -> list:
 
 def standing(handles: list, also: list) -> list:
     """The cutters that stand in the scene by themselves and that none of `handles`, which are on it, brings."""
-    from .membership import owner_of, reachable
+    from .membership import everything, owner_of  # asked before the equations' pages are bound
 
     if not ANY[0]:
         return []
-    on, out = reachable(handles), {}
+    on, out = [*everything(handles)], {}
     here = {id(h) for h in on}
-    for h in reachable([*on, *also]):
+    for h in everything([*on, *also]):
         if h.node is None:
             continue
         for n in _inside(h.node):
@@ -980,7 +983,13 @@ def _apart(scene) -> None:
 WIRE_CHECKS.append(_apart)
 
 
-# -- its colour -----------------------------------------------------------------------------------------------
+# -- what it is made of inside ----------------------------------------------------------------------------------
+def _matter() -> type:
+    from palladion.shader import ShaderMatter
+
+    return ShaderMatter
+
+
 def _color(value) -> object:
     from palladion.theme.colors import Color
     from palladion.theme.colors import color as made
@@ -990,7 +999,7 @@ def _color(value) -> object:
     c = _paint_color(value)
     if not isinstance(c, (Color, tuple)) or any(is_expr(v) for v in c):
         raise NotImplementedError(f"inside={value!r}: a colour, and none that follows a value: animate it, `x.animate.set(inside=...)`. "
-                                  "One that follows the place is a `ShaderMaterial`'s, which goes on inside the solid (`at.own`, `at.cut`)")
+                                  "One that follows the place is said by a `P.ShaderMatter`, `inside=rock`")
     return made(c)
 
 
@@ -1003,6 +1012,9 @@ def from_own(h) -> None:
     if any(m.kind == "color" for m in h.node.maps):
         raise NotImplementedError(f"{h!r}: the colour of its cut faces is the middle colour of its image, from which none can change "
                                   "yet: give it one where it is made, `inside=`")
+    if h.node.inside is not None:
+        raise NotImplementedError(f"{h!r}: it is made inside of what a P.ShaderMatter says, from which no colour changes: animate that, "
+                                  "`rock.animate.set(...)`")
     if h.node.shader is not None:
         raise NotImplementedError(f"{h!r}: its cut faces show its material's own inside, from which no colour changes yet: give it "
                                   "`inside=` where it is made, or have the material's values say it, `material.animate.set(...)`")
@@ -1031,8 +1043,8 @@ class CutsMixin:
 
         A part's own cut and that of the whole are two, and both act; `whole.cut_by(None)` ends them all.
 
-        The face has the colour that a solid says it has inside, `P.Sphere(inside="#a33a3a")` or `heart.set(inside=...)`, and
-        its own where it says none: that of its `ShaderMaterial` goes on inside. `leave=` names parts that stay whole, one or
+        The face has the colour that a solid says it has inside, `P.Sphere(inside="#a33a3a")` or `heart.set(inside=...)`, or
+        one by place, `inside=P.ShaderMatter(...)`, and its own where it says none: that of its `ShaderMaterial` goes on inside. `leave=` names parts that stay whole, one or
         several. The cutter goes along with `x`; with `goes_along=False` it stands in the scene, as it does for a `P.Group`,
         which has no place of its own. One that cuts several things goes along with the first, which has to stay as long as they
         do; `P.Group(a, b).cut_by(cutter)` cuts them as one. One that is in a group moves with that."""
@@ -1050,10 +1062,13 @@ class CutsMixin:
 
     @property
     def inside(self):
-        """What the solid is made of, which shows where it is cut open: a colour, or None where it has its own there too."""
+        """What the solid is made of, which shows where it is cut open: a colour, or a `ShaderMatter`, which says one place by
+        place; or None where it has its own there too."""
         from palladion.theme.colors import linear_to_srgb, srgb_to_linear
 
         for h in _of_paint(self):
+            if h.node.inside is not None:
+                return h.node.inside._from
             v, said = h.node.stated_properties().get("cut_color"), h._style.get("cut_color")
             if v is None or any(is_expr(c) for c in v):
                 return None
@@ -1064,7 +1079,11 @@ class CutsMixin:
     def inside(self, value) -> None:
         from .handle import _guard_edit, guard_family, is_view
 
-        color, view = _color(value), is_view(self)
+        matter = value.__dict__.get("_real", value) if isinstance(value, _matter()) else None
+        color, view = None if matter is not None else _color(value), is_view(self)
+        if matter is not None and view:
+            raise NotImplementedError("`.animate` changes what a solid has inside from a colour to a colour: a P.ShaderMatter is said where "
+                                      "the solid is made, `inside=rock`, and what it says changes by its fields, `rock.animate.set(...)`")
         if _IN_CALL and (call := CALL.get()) is not None:
             call.refuse_edit(self, "the colour where it is cut")
         if not view:
@@ -1079,7 +1098,7 @@ class CutsMixin:
                 h._put_cut_color(color)
             else:
                 _guard_edit(h)
-                h._put_cut_color(color)
+                h._put_matter(matter) if matter is not None else h._put_cut_color(color)
 
 
 def _of_paint(h) -> list:

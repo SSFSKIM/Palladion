@@ -164,7 +164,7 @@ struct Hatch : IPaint {
     static float4 eval(HatchParams p, PaintPoint at, uint seed) {
         const float wave = 0.5 + 0.5 * sin(6.2831853 * (at.position.x + at.along) / p.period);
         const float4 room = lerp(at.sample(p.day, p.smp), at.sample(p.night, p.smp), saturate(length(at.position)));
-        return room * p.ink * lerp(0.5, wave, resolved(p.period, length(float2(at.positionX.x, at.positionY.x))));
+        return room * p.ink * lerp(0.5, wave, resolved(p.period, at.step));
     }
 }
 struct PaintPush { float4 ink; float4 at; float period; uint seed; Tex2D day, night; Sampler smp; DescriptorHandle<RWTexture2D<float4>> picture; };
@@ -172,14 +172,9 @@ struct PaintPush { float4 ink; float4 at; float period; uint seed; Tex2D day, ni
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPaint(uint3 t : SV_DispatchThreadID) {
-    PaintPoint at = {};
-    at.position = g.at.xy + float2(t.xy) * float2(g.at.z, -g.at.z);
-    at.positionX = float2(g.at.z, 0.0);
-    at.positionY = float2(0.0, -g.at.z);
+    const float2 x = float2(g.at.z, 0.0), y = float2(0.0, -g.at.z), p = g.at.xy + float2(t.xy) * float2(g.at.z, -g.at.z);
+    PaintPoint at = PaintPoint(p, x, y, p, x, y);
     if (Hatch::reads == kReadsStroke) at.along = g.at.w;
-    at.box = at.position;
-    at.boxX = at.positionX;
-    at.boxY = at.positionY;
     g.picture[t.xy] = Hatch::eval({ g.ink, g.period, g.day, g.night, g.smp }, at, g.seed);
 }
 """
@@ -359,8 +354,8 @@ export __extern_cpp void tangentNormal(float* in, float* out) {
 
 
 def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
-    """A plane seen from anywhere, its (u, v) turned, stretched, skewed and mirrored, with and without the mesh's own tangent, from
-    in front and from behind: x of the map leans along rising u, y along falling v, and the back is the front reversed."""
+    """A plane seen from anywhere, its (u, v) turned, stretched, skewed and mirrored, from in front and from behind: x of the map
+    leans along rising u, y along rising v, which is upwards in the picture, and the back is the front reversed."""
     call = on_the_cpu(tmp_path, TANGENT, "tangentNormal")
     rnd = random.Random(7)
     dot = lambda a, b: sum(x * y for x, y in zip(a, b))
@@ -370,7 +365,7 @@ def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
         n = unit([rnd.gauss(0, 1) for _ in range(3)])  # the front's normal
         u = unit(cross(n, [rnd.gauss(0, 1) for _ in range(3)]))
         hand = rnd.choice((1.0, -1.0))
-        minus_v = [hand * x for x in cross(n, u)]  # along falling v
+        up_v = [hand * x for x in cross(n, u)]  # along rising v: a mesh's tangents have this hand (core/meshes.py)
         front = case % 3 != 0
         shown = n if front else [-x for x in n]
         # The camera looks against the shown normal, slanted, its pixels right and down.
@@ -382,12 +377,12 @@ def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
         px, py = on_plane(right), on_plane(down)
         # Stretched and skewed: u rises across the lines of equal v, too.
         su, sv, skew = rnd.uniform(0.2, 9.0), rnd.uniform(0.2, 9.0), rnd.uniform(-3.0, 3.0)
-        uv = lambda d: (su * dot(d, u) + skew * dot(d, minus_v), -sv * dot(d, minus_v))
+        uv = lambda d: (su * dot(d, u) + skew * dot(d, up_v), sv * dot(d, up_v))
         m = unit([rnd.uniform(-1, 1), rnd.uniform(-1, 1), 1.5])
-        want = [m[0] * a + m[1] * b + m[2] * c for a, b, c in zip(u, minus_v, n)]
+        want = [m[0] * a + m[1] * b + m[2] * c for a, b, c in zip(u, up_v, n)]
         if not front:
             want = [-x for x in want]
-        tangent = [*u, hand] if case % 2 else [0.0] * 4
+        tangent = [*u, hand]
         out = (ctypes.c_float * 4)()
         call((ctypes.c_float * 21)(*px, *py, *shown, *uv(px), *uv(py), *tangent, float(front), *m), out)
         assert math.dist(want, out[:3]) < 2e-3, (case, front, tangent, want, out[:3])
@@ -529,6 +524,64 @@ def test_an_answer_keeps_its_parts(tmp_path):
     assert list(out) == want  # light has the exposure on it
     answered((ctypes.c_float * 4)(1.5, 0.25, 0.0, 0.0), out)
     assert list(out) == [1.5, 0.25, 0.0, 1.0, 1.0]  # a shown colour hasn't
+
+
+INSIDE = """
+import palladion.shader;
+export __extern_cpp void inside(int which, float* out) {
+    Matter m;
+    if (which == 1) m = Matter(0.25);
+    if (which == 2) m = Matter(float3(-1.0, 0.5, 3.0), 1.0 / 0.0);
+    if (which == 3) m.way.y = 0.004, m.light = 7.0;
+    const Matter o = m.over(0.75, 0.5, 9.0);
+    const float3 v[3] = { o.color, o.way, o.light };
+    for (uint k = 0u; k < 9u; ++k) out[k] = v[k / 3u][k % 3u];
+    out[9] = float(m.saysWay);
+}
+"""
+
+
+def test_what_a_matter_leaves_unsaid_is_the_bodys(tmp_path):
+    call = on_the_cpu(tmp_path, INSIDE, "inside")
+
+    def said(which: int) -> list[float]:
+        out = (ctypes.c_float * 10)()
+        call(which, out)
+        return list(out)
+
+    assert said(0) == [.75] * 3 + [.5] * 3 + [9.0] * 3 + [0.0]
+    assert said(1) == [.25] * 3 + [.5] * 3 + [9.0] * 3 + [0.0]
+    # Held to what each can be: a colour 0 to 1, and a way without an end one that arithmetic can go on with.
+    assert said(2) == pytest.approx([0.0, .5, 1.0] + [1e30] * 3 + [9.0] * 3 + [1.0])
+    assert said(3) == pytest.approx([.75] * 3 + [0.0, .004, 0.0] + [7.0] * 3 + [1.0])
+
+
+AT_REST = """
+import palladion.shader;
+import palladion.graph.material_points;
+export __extern_cpp void rests(float* out) {
+    MaterialView view = {};
+    view.origin = float3(0.0, 0.0, 10.0), view.ahead = float3(0.0, 0.0, -1.0), view.across = float3(0.01, 0.0, 0.0), view.down = float3(0.0, -0.01, 0.0);
+    view.perspective = 1.0, view.high = 100.0;
+    MaterialLook look = {};  // of a thing that is drawn at twice its size
+    look.own[0] = float4(0.5, 0.0, 0.0, 0.1), look.own[1] = float4(0.0, 0.5, 0.0, 0.2), look.own[2] = float4(0.0, 0.0, 0.5, 0.3);
+    const float3 place = float3(0.25, -0.5, 0.0);
+    MaterialPoint up = {};
+    up.normal = up.flatNormal = float3(0.0, 0.0, 1.0), up.position = 2.0 * place, up.own = place, up.front = true;
+    // Four times as wide as high, turned on its side, and 7 m along.
+    const float3x4 rest = float3x4(float4(0.0, 1.0, 0.0, 7.0), float4(4.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0));
+    const InsidePoint at = insidePoint(completed(up, view, look), rest, 3.0, 0.75);
+    const float v[6] = { at.place.x, at.place.y, at.place.z, at.width, at.seconds, at.depth };
+    for (uint k = 0u; k < 6u; ++k) out[k] = v[k];
+}
+"""
+
+
+def test_a_place_and_a_width_are_metres_of_the_body_at_rest(tmp_path):
+    out = (ctypes.c_float * 6)()
+    on_the_cpu(tmp_path, AT_REST, "rests")(out)
+    # A pixel is a tenth of a metre there, half of that in the thing's own space, and along its x four times that at rest.
+    assert list(out) == pytest.approx([6.5, 1.0, 0.0, 0.2, 3.0, 0.75], rel=1e-4)
 
 
 ARRIVING = """

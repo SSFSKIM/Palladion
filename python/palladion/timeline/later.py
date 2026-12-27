@@ -78,11 +78,15 @@ class Ends:
             return Fraction(0)
         if isinstance(point, NarrationCue):  # on the frame before the word or after it, or some frames late
             word = Fraction(point.offset or 0, FLICKS_PER_SECOND) - 1 / self.scene.frame_rate
-            return self.ends.get(id(point.narration), (0, 0))[0] + word + point.later
+            return self.ends.get(id(point.narration), (0, 0))[0] + word + self._after(point)
         if isinstance(point, TimePoint):
             first, last = self.ends.get(id(point.item), (0, 0))
-            return Fraction(first if point.which == "start" else last) + point.later
+            return Fraction(first if point.which == "start" else last) + self._after(point)
         return Fraction(point) if isinstance(point, (int, float, Fraction)) else Fraction(0)
+
+    def _after(self, point) -> Fraction:
+        """The least that a point is later than the edge or the word it names."""
+        return point.later if not point._shares else Fraction(point._reach(int(FLICKS_PER_SECOND / self.scene.frame_rate))[0], FLICKS_PER_SECOND)
 
 
 class _Lengths(Ends):
@@ -93,6 +97,9 @@ class _Lengths(Ends):
 
     def _frames(self, seconds: Fraction) -> Fraction:
         return seconds
+
+    def _after(self, point) -> Fraction:
+        return point.later
 
 
 def lasts(scene) -> bool:
@@ -141,6 +148,7 @@ def leave_out_later(scene, at: Fraction) -> int:
         item = getattr(p, "item", None) or getattr(p, "narration", None)
         if id(item) in gone or id(item) in short and p.which == "end":
             return 0
+    scene.__dict__["_left_out"] = scene._timeline_handles()  # they are in the film all the same (three_d/finish.py)
     for group, places in ends.later.values():
         sites = group._sites
         if len(sites) == len(group.items):

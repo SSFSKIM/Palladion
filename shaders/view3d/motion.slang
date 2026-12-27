@@ -41,7 +41,7 @@ struct MotionPush {
 #else
     uint target;      // its width and, 16 bits up, its height
     float range;      // draw_code.slang's
-    [MayBeNull] uint* tiles;  // the tiles that the view is drawn in, x | y << 16, or null: all of them
+    [MayBeNull] uint* tiles;  // tiles drawn, x | y << 16, or null: all. csRoute: tiles whose paint changes, or null: none
 #endif
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
@@ -95,7 +95,10 @@ float2 resolve<let lights : uint>(int2 xy, uint i = 0u) {
         const uint set = setsOf(g.posed)[drawOf(code)];
         bool curved;
         float2 from;
-        motion = wayOver(g.posed, set, float2(xy) + 0.5, near, code, g.shapes, g.deep, g.ways, curved, from);
+        float4 ways = float4(0.0);
+        float2 depths = float2(1.0);
+        if (bends(set)) shapeWays(g.shapes, g.deep, xy, code, ways, depths);
+        motion = wayOver(g.posed, set, float2(xy) + 0.5, near, ways, depths, g.ways, curved, from);
         if (curved) InterlockedOr(sharedBent[i / 32u], 1u << (i % 32u));
         sharedSet[i] = set;
         sharedDepth[i] = bends(set) ? asfloat(packed(from)) : near;
@@ -103,6 +106,7 @@ float2 resolve<let lights : uint>(int2 xy, uint i = 0u) {
         if (any(float3(c[1].w, c[2].w, c[3].w) != c[0].w))
             for (int k = 0; k < 4; ++k)
                 if (c[k].w == 0.0 || (c[k].w != code && (setsOf(g.posed)[drawOf(c[k].w)] != set || !goesOn(keptDepth(near, rangeOf()), keptDepth(loadMS(g.depth, xy, k), rangeOf()))))) samples &= ~(1u << k);
+        if (samples != 15u) InterlockedOr(sharedSplit[i / 32u], 1u << (i % 32u));
         g.shown.Store(xy, keepShown(near, samples, set));
 #else
         const DrawMotion d = g.draws[drawOf(code)];
@@ -129,9 +133,9 @@ float2 resolve<let lights : uint>(int2 xy, uint i = 0u) {
 // the group asks at once for those of its short lists: 64 at most, as many as the queue's guard is declared for (view.cpp).
 groupshared uint listedRows[8], groupBase[4];
 groupshared uint groupSeen, groupLong;
-void route(uint2 xy, bool ours, uint i, uint tile) {
+void route(uint2 xy, bool ours, uint i, uint tile, uint changing = 0u) {
     if (i < 8u) listedRows[i] = 0u;
-    if (i == 0u) { groupSeen = 0u; groupLong = 0u; }
+    if (i == 0u) { groupSeen = changing; groupLong = 0u; }
     GroupMemoryBarrierWithGroupSync();
     const uint across = targetOf() & 0xffffu, pixel = xy.y * across + xy.x;
     const uint cells = cellCount(uint2(across, targetOf() >> 16u)), cell = cellOf(xy, across);
@@ -153,7 +157,7 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
         InterlockedAdd(g.seen[0], 1u, n);
         g.seen[1] = 1u;
         g.seen[2] = 1u;
-        g.seen[4u + n] = tile;
+        g.seen[4u + n] = tile | (groupSeen & kChanging);
         // The report's word for a list past the walk's limit: just before its queues (view.cpp's Report). The address is
         // worked out as a number: an L4's driver goes elsewhere for a pointer with a negative index.
         if (groupLong != 0u) *(uint*)(uint64_t(g.queues) - 4ull) = 1u;
@@ -176,10 +180,10 @@ void tile<let lights : uint, let glass : bool>(uint2 group, uint2 place, uint i)
 #endif
     const uint2 xy = group * 16u + place;
     const bool ours = all(xy < sizeOf());
-    if (i == 0u) sharedGlass = 0u;
+    if (i == 0u) sharedFlags = 0u;
     sharedMotion[i] = 0u;
 #ifdef POSED
-    if (i < 8u) sharedBent[i] = 0u;
+    if (i < 8u) sharedBent[i] = sharedSplit[i] = 0u;
     GroupMemoryBarrierWithGroupSync();
 #endif
     if (ours) sharedMotion[i] = packed(resolve<lights>(int2(xy), i));
@@ -187,6 +191,7 @@ void tile<let lights : uint, let glass : bool>(uint2 group, uint2 place, uint i)
     const uint at = group.y * tiles.x + group.x;
 #ifdef POSED
     listThings(i, ours, (sharedBent[i / 32u] >> (i % 32u) & 1u) != 0u, float2(group) * 16.0 + 8.0, g.posed, g.own + at);
+    keepBlocks(i, ours, (Block*)(g.own + 3u * tiles.x * tiles.y) + kBlocks * at);
     if (!glass) return;
     if (i == 0u) g.own[2u * tiles.x * tiles.y + at].n = 0u;  // csGlassMotion's
 #else
@@ -222,7 +227,12 @@ void csMotionGlassShown(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, ui
 [numthreads(16, 16, 1)]
 void csRoute(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) {
     const uint2 xy = gid.xy * 16u + lid.xy;
-    route(xy, all(xy < sizeOf()), i, gid.y * ((sizeOf().x + 15u) / 16u) + gid.x);
+    const uint tile = gid.y * ((sizeOf().x + 15u) / 16u) + gid.x;
+    uint changing = 0u;
+#ifndef POSED
+    if (i == 0u && g.tiles != nullptr) changing = g.tiles[tile] != 0u ? kChanging : 0u;
+#endif
+    route(xy, all(xy < sizeOf()), i, tile, changing);
 }
 
 // The transparent layer's motions, once glass_pixel.slang has said which of its surfaces is nearest, in the tiles that have
@@ -264,10 +274,10 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
     const float range = layer.range;
 #endif
     const uint2 tiles = (size + 15u) / 16u;
-    const uint at = layer.seen[4u + gid.x];
+    const uint marked = layer.seen[4u + gid.x], at = marked & ~kChanging;
     const uint2 xy = uint2(at % tiles.x, at / tiles.x) * 16u + lid.xy;
     const bool ours = all(xy < size);
-    if (i == 0u) sharedGlass = 0u;
+    if (i == 0u) sharedFlags = (marked & kChanging) != 0u ? kChanging | (1u << 31u) : 0u;  // two views alone mark a tile so
     sharedMotion[i] = 0u;
     GroupMemoryBarrierWithGroupSync();
 #ifdef POSED
@@ -275,13 +285,16 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
     bool curved = false, some = false;
     if (ours) {
         const float2 near = layer.near.Load(int3(xy, 0));
-        if (near.y != 0.0) InterlockedOr(sharedGlass, 1u);  // the edge of something solid before glass has a code and no layer
+        if (near.y != 0.0) InterlockedOr(sharedFlags, 1u << 31u);  // the edge of something solid before glass has a code and no layer
         if (near.x > 0.0) {
             some = true;
             const uint set = setsOf(layer.posed)[drawOf(near.y)];
             const float depth = depthOf(near.x, range);
             float2 from;
-            const float2 motion = resting(wayOver(layer.posed, set, float2(xy) + 0.5, depth, near.y, layer.shapes, layer.deep, layer.ways + size.x * size.y, curved, from));
+            float4 ways = float4(0.0);
+            float2 depths = float2(1.0);
+            if (bends(set)) shapeWays(layer.shapes, layer.deep, int2(xy), near.y, ways, depths);
+            const float2 motion = resting(wayOver(layer.posed, set, float2(xy) + 0.5, depth, ways, depths, layer.ways + size.x * size.y, curved, from));
             layer.motion.Store(xy, motion);
             sharedMotion[i] = packed(motion);
             sharedSet[i] = set;
@@ -294,7 +307,7 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
 #else
     if (ours) {
         const float2 near = layer.near.Load(int3(xy, 0));
-        if (near.y != 0.0) InterlockedOr(sharedGlass, 1u);  // the edge of something solid before glass has a code and no layer
+        if (near.y != 0.0) InterlockedOr(sharedFlags, 1u << 31u);  // the edge of something solid before glass has a code and no layer
         float2 motion;
         if (near.x > 0.0) {
             const DrawMotion d = layer.draws[drawOf(near.y)];

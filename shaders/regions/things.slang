@@ -16,6 +16,10 @@ struct Things {
     float way[kMost];   // how far it goes
 };
 static const uint kCurved = 1u << 8u, kMore = 1u << 30u;
+// What a square of 4 pixels of a view shows, for a way that goes through it: its thing and about its depth, or kMixed, where it shows more than
+// that. Sixteen a tile, row after row, after all tiles' own lists (Things) of a view.
+struct Block { uint set; float z; };
+static const uint kMixed = ~0u, kBlocks = 16u;
 
 // Which places of the view are at `at` at four moments, a thing in the depth z: the ends, and two between, for after a whole turn
 // the ends are one. `from` and `over`: of what bends its way from the opening to here, and from there to the close.
@@ -67,16 +71,14 @@ float wayOf(PoseRows* rows, uint set, float2 at, float z) {
 }
 
 #ifdef LISTS_THINGS  // after moves.slang
-// What a pixel of a view in the middle shows moves by, from the opening to the close; and whether it doesn't go straight.
-float2 wayOver(Posed* posed, uint set, float2 at, float depth, float code, DescriptorHandle<Texture2DMS<float4>> shapes, DescriptorHandle<Texture2DMS<float4>> deep, Ways* waysTo, out bool curved, out float2 from) {
+// What a pixel of a view in the middle shows moves by, from the opening to the close; and whether it doesn't go straight. `ways`, `depths`: of
+// what bends, from here to the two ends (shapeWays, bentWay).
+float2 wayOver(Posed* posed, uint set, float2 at, float depth, float4 ways, float2 depths, Ways* waysTo, out bool curved, out float2 from) {
     curved = false;
     from = float2(0.0);
     if (posesIn(set) < 2u) return float2(0.0);
     float2 to;
     if (bends(set)) {
-        float4 ways;
-        float2 depths;
-        shapeWays(shapes, deep, int2(at), code, ways, depths);
         waysTo[uint(at.y) * posed->size.x + uint(at.x)].packed = uint3(packHalf2(ways.x, ways.y), packHalf2(ways.z, ways.w), packHalf2(depths.x, depths.y));
         from = ways.xy;
         to = ways.zw;
@@ -94,6 +96,8 @@ float2 wayOver(Posed* posed, uint set, float2 at, float depth, float code, Descr
 groupshared uint sharedSet[256];
 groupshared float sharedDepth[256];
 groupshared uint sharedBent[8];  // a bit a pixel: it doesn't go straight
+groupshared uint sharedSplit[8];  // and one: it shows more than one thing
+groupshared uint sharedMixed;
 groupshared Leads sharedLeads;
 groupshared uint sharedNear[kMost], sharedCurved, sharedLongest;
 void pickThread(uint i, bool ours, float value) {
@@ -104,6 +108,19 @@ void pickThread(uint i, bool ours, float value) {
     GroupMemoryBarrierWithGroupSync();
     if (ours && asuint(value) == sharedBest) InterlockedMax(sharedTie, i + 1u);
     GroupMemoryBarrierWithGroupSync();
+}
+// The tile's squares, once each thread has its thing and depth. `to`: the tile's first.
+void keepBlocks(uint i, bool ours, Block* to) {
+    const uint first = i & ~0x33u, block = (i >> 6u) * 4u + (i >> 2u & 3u), set = sharedSet[i];
+    const float z = sharedDepth[i], other = sharedDepth[first];
+    if (i == 0u) sharedMixed = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    const bool one = ours && (sharedSplit[i / 32u] >> (i % 32u) & 1u) == 0u && !bends(set) && set == sharedSet[first] && abs(z - other) <= 0.05 * max(z, other);
+    if (!one) InterlockedOr(sharedMixed, 1u << block);
+    GroupMemoryBarrierWithGroupSync();
+    if (i != first) return;
+    to[block].set = (sharedMixed >> block & 1u) != 0u ? kMixed : set;
+    to[block].z = z;
 }
 void listThings(uint i, bool ours, bool curved, float2 middle, Posed* posed, Things* to) {
     PoseRows* rows = rowsOf(posed);
@@ -141,6 +158,6 @@ void listThings(uint i, bool ours, bool curved, float2 middle, Posed* posed, Thi
     if (ours && curved) InterlockedOr(sharedCurved, kCurved << mine);
     GroupMemoryBarrierWithGroupSync();
     if (i < n) to->near[i] = asfloat(sharedNear[i]);
-    if (i == 0u) { to->longest = asfloat(sharedLongest); to->n = n | sharedCurved | more | sharedGlass << 31u; }
+    if (i == 0u) { to->longest = asfloat(sharedLongest); to->n = n | sharedCurved | more | sharedFlags; }
 }
 #endif

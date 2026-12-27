@@ -42,8 +42,11 @@ double largest_side(const std::array<double, 16>&);
 /// So small beside the side that something has at another step it has none: what is hidden by its scale, as many do it.
 inline constexpr double kNoSide = 1e-6;
 /// Whether something in 3D, or a card in it, shows nowhere at one step and somewhere at another. It comes or goes inside the
-/// shutter then, and by two moments alone it would grow out of a point, or shrink into one, all the while.
+/// shutter then, and by two moments alone it would grow out of a point, or shrink into one, all the while. Or whether a row of its
+/// lines, or of what copies them, may be there at one step and not at another.
 bool comes_or_goes(const Scene3&);
+/// That of its lines alone.
+bool rows_come_or_go(const Lines&);
 
 /// Where something is that two of its places tell, `a` a quarter into the shutter and `b` three quarters.
 class Between {
@@ -101,5 +104,13 @@ std::shared_ptr<const FrameDescription> middle_of_still(const FrameDescription& 
 /// A frame of two moments in which nothing but the light changes, as one that holds still under their mean light, each lamp where it is
 /// in the middle.
 std::shared_ptr<const FrameDescription> under_mean_light(const FrameDescription& two);
+
+/// Whether the same lights shine in two descriptions of a frame, with what stands in the way of the light from all round. A
+/// description has no lamp that is out at each of its moments.
+bool same_lights(const FrameDescription& a, const FrameDescription& b);
+
+/// A frame of two moments whose light holds still over the shutter at its mean over all the steps of `every`, the same frame at each
+/// of them, with the same lights. A lamp stands where it does in the middle. The shapes in `two` stay.
+std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription& two, const FrameDescription& every);
 
 }  // namespace palladion::scene

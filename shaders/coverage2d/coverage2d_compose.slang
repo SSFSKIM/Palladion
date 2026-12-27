@@ -12,6 +12,7 @@
 import palladion.gpu.push;
 #include "coverage2d_paint.slang"
 #include "overlay_record.slang"
+#include "coverage2d_parts.slang"
 
 struct Compose {
     uint* tiles;
@@ -26,7 +27,8 @@ struct Compose {
     uint begin;      // the chunk's first tile, in its list
     uint count;      // and how many
     uint list;       // the list's first word in `tiles` (flat: of the flat pairs)
-    uint values;     // first word of the flat tiles' values
+    uint values;     // first word of the flat tiles' values; in the front passes, whose records have them, which part of the list
+                     // is drawn (coverage2d_parts.slang)
     uint empties;    // tiles of the empty list, the first of the records' and the flat ids'
     uint flats;      // tiles of the flat list, which come next
     uint edged;      // the edged list's first word: its tiles are the records' last. 0 in the front passes, whose lists have
@@ -109,6 +111,16 @@ Row rowOf(uint entry) {
     return Row(at[0], at[1]);
 }
 Drawn drawnAt<let RARE : bool, let DRAWN : bool>(Row row, uint2 pixel) { return drawnBy<RARE, DRAWN>(g.paints, g.places, g.products, row, pixel); }
+// Where what isn't one colour shows nothing it is not picked. One with alphas of its own at the four positions may show
+// something there.
+bool unseen(Row row, Drawn d) {
+#if PAINTS
+    const uint what = row.what(), kind = what & 15u;
+    return all(d.color == 0u) && kind != PAINT_SOLID && !(kind == PAINT_PICTURE && (what & (PICTURE_POINTS | PAINT_EDGE)) == PICTURE_POINTS);
+#else
+    return false;
+#endif
+}
 bool based() { return PAINTS != 0 && (g.base & 0x3FFFFFFFu) != 0u; }
 uint4 recordOf(uint4 c, float4 keep) {
     return packY5(PAINTS != 0 && (g.base & COMPOSE_ABOVE) != 0u ? uint4(c.xyz << ABOVE_BITS, c.w) : c, keep);
@@ -171,6 +183,8 @@ struct Walk {
     }
 };
 
+// Of the front passes' lists, whose dispatches are one row.
+bool elsewhere(uint3 group) { return PAINTS != 0 && g.edged == 0u && elsewhere(g.values, group.x); }
 uint slotOf(uint3 group) { return group.y * g.columns + group.x; }
 
 struct Flat {
@@ -227,6 +241,7 @@ void coverage_flat_ids(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
 }
 
 void edgedTile<let IDS : bool>(uint3 group, uint q) {
+    if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
@@ -249,11 +264,19 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             const uint entry = w.record[w.first + j];
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
+#ifdef COVERAGE2D_FOUND
+            if (hit != 1u) ++read;
+#endif
             let row = rowOf(entry);
             const Drawn d = drawnAt<false, false>(row, p);
+            if (unseen(row, d)) continue;
 #if PAINTS
             const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
+#ifdef LIGHT
+            c = mixedLight(c, blend<false>(d.mode, c, d.color), v & 0x1FFFFu);
+#else
             c = blend<false>(d.mode, c, scaled(d.color, v & 0x1FFFFu));
+#endif
             at.cover(v >> 17, d.keep, row);
 #else
             if (hit == 1u) {
@@ -264,9 +287,6 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
                 c = blend<false>(d.mode, c, scaled(d.color, v & 0x1FFFFu));
                 at.cover(v >> 17, d.keep, row);
             }
-#endif
-#ifdef COVERAGE2D_FOUND
-            if (hit != 1u) ++read;
 #endif
         }
         if (inside(p)) store<IDS>(tile, q, p, recordOf(c, at.keep), at.entity, opaqueTile(w.record));
@@ -327,6 +347,7 @@ uint pointBits(uint2 m) {
 
 // A lane takes every 32nd of the tile's complex pixels.
 void complexTile<let IDS : bool>(uint3 group, uint lane) {
+    if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
@@ -359,8 +380,12 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
             const uint entry = w.record[w.first + j];
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
+#ifdef COVERAGE2D_FOUND
+            here += hit == 1u ? 0u : 2u;
+#endif
             let row = rowOf(entry);
             const Drawn d = drawnAt<false, false>(row, p);
+            if (unseen(row, d)) continue;
 #if PAINTS
             const uint2 m = hit == 1u ? uint2(0xFFFFFFFFu, 0xFFFFFFFFu) : uint2(w.record[hit], w.record[hit + 1u]);
             {
@@ -374,12 +399,9 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
                 f.apply<false>(m, d);
 #endif
                 at.cover(pointBits(m), d.keep, row);
-#ifdef COVERAGE2D_FOUND
-                here += hit == 1u ? 0u : 2u;
-#endif
             }
         }
-        if (inside(p)) store<IDS>(tile, q, p, recordOf(f.mean(), at.keep), at.entity, opaqueTile(w.record));
+        if (inside(p)) store<IDS>(tile, q, p, recordOf(meanOf(f), at.keep), at.entity, opaqueTile(w.record));
 #ifdef COVERAGE2D_FOUND
         read += here;
         most = max(most, here);

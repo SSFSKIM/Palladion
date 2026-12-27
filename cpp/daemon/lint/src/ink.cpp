@@ -147,7 +147,10 @@ Outline Ink::outline(const eval::EvaluatedScene& s, std::uint32_t i, const eval:
       if (g.head) c.points.push_back(g.head_point);
     }
   }
-  if (const auto* path = nodes_[i]->kind_as_Path2D()) out.even_odd = path->fill_rule() == S::FillRule::EvenOdd;
+  const S::Node& of = *nodes_[i];
+  const S::PathAlternate* drawn = eval::alternate_of(of, eval::drawing_of(of, node[S::PropertyId::Choice][0]));
+  if (drawn && drawn->look()) out.even_odd = drawn->look()->fill_rule() == S::FillRule::EvenOdd;
+  else if (const auto* path = of.kind_as_Path2D()) out.even_odd = path->fill_rule() == S::FillRule::EvenOdd;
   std::erase_if(out, [&](Contour& c) {
     for (Point& p : c.points) {
       p = {m[0] * p[0] + m[4] * p[1] + m[12], m[1] * p[0] + m[5] * p[1] + m[13]};
@@ -260,9 +263,11 @@ double Ink::hiding(const eval::EvaluatedScene& s, std::uint32_t i) const {
   double thinnest = 1;
   if (n.paints && n.paints->edge) return 0;  // it may be clear about its outline, or by its stops anywhere
   if (n.paints && n.paints->fill) {
-    const eval::EvaluatedPaint& g = *n.paints->fill;
+    const eval::EvaluatedPaint& fill = *n.paints->fill;
+    const eval::EvaluatedPaint& g = fill.form && fill.form->base ? *fill.form->base : fill;  // light leaves the alpha of what it lies on
     if (g.kind == eval::EvaluatedPaint::Kind::None) return 0;
-    if (g.kind == eval::EvaluatedPaint::Kind::Soft || g.kind == eval::EvaluatedPaint::Kind::Image || g.kind == eval::EvaluatedPaint::Kind::Field) return 0;  // it may be clear anywhere
+    if (g.kind == eval::EvaluatedPaint::Kind::Soft || g.kind == eval::EvaluatedPaint::Kind::Image || g.kind == eval::EvaluatedPaint::Kind::Field || g.kind == eval::EvaluatedPaint::Kind::Shader)
+      return 0;  // it may be clear anywhere
     if (g.kind == eval::EvaluatedPaint::Kind::Solid) thinnest = g.color[3];
     for (const auto& stop : g.stops) thinnest = std::min(thinnest, stop.color[3]);
   }

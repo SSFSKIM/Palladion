@@ -117,7 +117,7 @@ struct Engine::Inbox {
   std::mutex m;
   std::condition_variable cv;
   std::deque<Event> q;
-  // A Device judgement can register the same ticket again. Its first callback wins, and even a
+  // A judgement after a reclaim can register the same ticket again. Its first callback wins, and even a
   // synchronous callback waits for Recorded, Instantiated or Admitted. Erasing and queuing are one FIFO operation: a second
   // callback cannot see a delivery claimed but not yet posted and let Reclaimed overtake it.
   struct Placement {
@@ -154,7 +154,7 @@ struct Engine::Inbox {
   std::atomic<std::int64_t> callbacks{0};  // layer callbacks registered that run exactly once, not yet run
   std::uint32_t lettingGo = 0;             // under m: LettingGo's now
   std::condition_variable letGo;
-  std::atomic<std::int64_t> postTakesUs{0}, letGoTakesUs{0};  // testing (Engine::slowThreads)
+  std::atomic<std::int64_t> postTakesUs{0}, letGoTakesUs{0}, roomTakesUs{0};  // testing (Engine::slowThreads)
   std::uint32_t stepping = 0;              // under m: an event taken and its step's effects not yet dispatched
   std::chrono::steady_clock::time_point start;
 
@@ -179,8 +179,8 @@ struct Engine::Inbox {
       const auto& answer = q.back();
       if ((answer.kind == Event::Kind::Recorded && answer.flag) ||
           (answer.kind == Event::Kind::Instantiated && answer.answer == Answer::Wait) ||
-          ((answer.kind == Event::Kind::Admitted || answer.kind == Event::Kind::Loaded) &&
-           answer.obstacle == Obstacle::Device)) {
+          (answer.kind == Event::Kind::Admitted && answer.answer == Answer::Wait) ||
+          (answer.kind == Event::Kind::Loaded && answer.obstacle == Obstacle::Device)) {
         auto& placement = placements.at(answer.req);
         placement.recorded = true;
         if (placement.due) queueRoom(answer.req);
@@ -503,6 +503,9 @@ class Engine::Resolver final : public graph::Resolver {
   void readAhead(std::vector<Key> keys) {
     std::lock_guard l(e_.coreM_);
     std::lock_guard el(e_.eM_);
+    // Of what is for later the last alone, as a walk has no use for those that it was made from: held, they could not make
+    // room for the next (makeRoom).
+    e_.leaveLast(keys);
     // One whose structures name what has gone is of use to nobody, and the walk that asks for it makes it again once
     // nobody holds it (ask).
     std::erase_if(keys, [&](Key k) {
@@ -1100,7 +1103,7 @@ std::uint64_t Engine::chargeOf(const gpu::Frame& f) {
   return f.reserved() + share[0].bytes + share[1].bytes;
 }
 
-bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
+bool Engine::fitsAFrame(const graph::Instance& frame, JobId job, std::uint32_t times) const {
   std::uint64_t room = 0;
   {
     std::lock_guard cl(coreM_);
@@ -1120,12 +1123,12 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
     for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures, r.queueScratch, r.queueTextures})
       if (most && dev_.frameCharge({.scratch = part, .surfaces = {}}) > most) return false;
   }
-  return whole <= room;
+  return whole <= room / times;
 }
 
 bool Engine::fitsNow(const graph::Instance& frame, JobId job) const {
   std::uint64_t whole = 0;
-  for (const graph::Unit& u : frame.units) whole += dev_.frameCharge(u.reservation);
+  for (const graph::Unit& u : frame.units) whole += chargeOf(u.reservation);
   return whole <= dev_.frameBudget().bound() && fitsAFrame(frame, job);
 }
 
@@ -1511,7 +1514,8 @@ void Engine::failJob(JobId job, Failure f, const std::string& text, const Effect
 std::uint64_t Engine::now() const { return inbox_->now(); }
 
 void Engine::post(Event e) { inbox_->post(std::move(e)); }
-void Engine::slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo) {
+void Engine::slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo, std::chrono::microseconds room) {
+  inbox_->roomTakesUs = room.count();
   inbox_->postTakesUs = post.count(), inbox_->letGoTakesUs = letGo.count();
 }
 
@@ -1598,6 +1602,30 @@ void Engine::learnFits(const Event& e) {
     if (const graph::ProductAnswer& p = inst.answers[q]; p.asked && p.answer == graph::Answer::Keep && !p.elided) learn(q);
 }
 
+void Engine::learnSettled(const Event& e) {
+  if (!dev_.options().shareMemory) return;
+  const bool again = e.kind == Event::Kind::SegmentDone && e.retry;
+  if (!again && !(e.kind == Event::Kind::RecordingDone && e.outcome == Outcome::Completed && !e.retry && e.round == 0)) return;
+  std::shared_ptr<const Described> of;
+  {
+    std::lock_guard l(eM_);
+    const auto at = atts_.find(e.att);
+    if (at == atts_.end() || e.round >= at->second->rounds.size()) return;
+    if (at->second->rounds[e.round]->units.at(e.unit).kind != graph::Unit::Kind::Frame) return;
+    of = at->second->described;
+  }
+  Shape shape = shapeOf(*of);
+  std::lock_guard l(eM_);
+  if (settled_.size() >= kShapes && !settled_.count(shape)) settled_.clear();
+  settled_[std::move(shape)] = !again;
+}
+
+Engine::Shape Engine::shapeOf(const Described& d) {
+  Shape out{d.sizedAs, {}};
+  for (const auto& p : d.plan->products) out.second.insert(p.form);
+  return out;
+}
+
 bool Engine::mayHost(const AttRt& a, Key key, bool permitted) const {
   if (!options_.hostProducts) return false;
   // A retry keeps what its unit hosted: it is all to be made again, the sizes are known now, and units of their own would
@@ -1671,6 +1699,7 @@ void Engine::schedulerLoop() {
     learnTiming(e);
     if (e.fault) fault(e.job);
     learnFits(e);
+    learnSettled(e);
     std::vector<Effect> out;
     bool editDone = false, guard = false, held = false;
     {
@@ -1880,7 +1909,13 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
     const auto above = picks.keep.find(over);
     under = over && above != picks.keep.end() && above->second.stored() && (!again || before->second->over == over) &&
             std::all_of(first, last, [&](const auto& w) { return w.second.over == over; });
-    keep = under || (!again && std::all_of(first, last, [&](const auto& w) { return w.second.at == at; }));
+    // What is for later is found by what is made from it next, under which the one here above it does not lie.
+    const bool later = own != last && own->second.chain;
+    if (later) {
+      const auto [from, to] = wants_.equal_range(over);
+      under = under && std::any_of(from, to, [&](const auto& w) { return w.second.at == at && w.second.chain == own->second.chain; });
+    }
+    keep = under || (!again && !later && std::all_of(first, last, [&](const auto& w) { return w.second.at == at; }));
   }
   picks.keep[key] = {keep, under};
   if (keep) {
@@ -1923,8 +1958,9 @@ struct SharedKey {
   ir::Hash key;
   std::string form;
   std::uint32_t over = ~0u;
+  std::uint32_t chain = ~0u, before = 0;  // of a form that is for later (Want's)
 };
-std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPreset* preset, const ir::Hash& epoch) {
+std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPreset* preset, const ir::Hash& epoch, const graph::RegistrySnapshot* registry) {
   std::vector<SharedKey> out;
   if (!d.graph || !d.canonical || !d.plan || !preset) return out;
   const std::uint64_t limit = preset->tuning("slot_bytes_limit").value_or(0);
@@ -1937,6 +1973,16 @@ std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPrese
       out.push_back({graph::product_key(d.graph->nodes()[d.canonical->graph_node[p.node]].hash, p.port, preset->key, epoch,
                                         graph::stored_layout(p.form, limit)), p.form});
     }
+  for (std::uint32_t n = 0; n < nodes; ++n) {
+    const graph::Form* form = shared[n] != kNone && registry ? registry->form(out[shared[n]].form) : nullptr;
+    if (!form || !form->for_later) continue;
+    SharedKey& own = out[shared[n]];
+    own.chain = shared[n];
+    for (const auto& port : d.plan->nodes[n].wiring)
+      for (const graph::ShapeInput& in : port)
+        if (in.from == graph::InputShape::From::Node && shared[in.node] != kNone && out[shared[in.node]].form == own.form)
+          own.chain = out[shared[in.node]].chain, own.before = out[shared[in.node]].before + 1;
+  }
   if (out.size() < 2) return out;
   for (const graph::PlanProduct& p : d.plan->products)
     if (p.root) over[p.node] = kNone;
@@ -1958,6 +2004,24 @@ std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPrese
   return out;
 }
 }  // namespace
+
+std::uint32_t Engine::standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const {
+  const auto shared = sharedKeys(d, d.preset ? d.preset.get() : &preset, epoch, &registry);
+  std::map<std::uint32_t, std::uint32_t> come;  // of each chain
+  std::lock_guard core(coreM_);
+  std::lock_guard l(eM_);
+  for (const SharedKey& k : shared) {
+    if (k.chain == ~0u) continue;
+    std::uint32_t& far = come[k.chain];
+    const auto key = keys_.find(k.key);
+    if (key == keys_.end()) continue;
+    for (auto p = products_.lower_bound({key->second, 0}); p != products_.end() && p->first.first == key->second; ++p)
+      if (core_.trusted(p->first.first, p->first.second)) far = std::max(far, k.before + 1);
+  }
+  std::uint32_t least = come.empty() ? 0 : ~0u;
+  for (const auto& [chain, far] : come) least = std::min(least, far);
+  return least;
+}
 
 // Drop an instance after its final trust check (commit reads the job's description, not the instance)
 // or when its attempt is gone, a passed product generation (a reader holds it through its instance),
@@ -2156,17 +2220,45 @@ void Engine::reapJob(JobId job) {
   std::erase(accepted_, job);
 }
 
+void Engine::leaveLast(std::vector<Key>& keys) const {
+  const auto later = [&](Key k) {
+    const auto w = wants_.find(k);
+    return w == wants_.end() || !w->second.chain ? nullptr : &w->second;
+  };
+  std::map<Key, std::uint32_t> come;  // how far each chain has
+  for (const Key k : keys)
+    if (const Want* w = later(k)) {
+      const auto c = core_.claims().find(k);
+      if (c == core_.claims().end() || c->second.state != ClaimState::Trusted || !products_.contains({k, c->second.gen})) continue;
+      std::uint32_t& far = come[w->chain];
+      far = std::max(far, w->before);
+    }
+  if (!come.empty()) std::erase_if(keys, [&](Key k) {
+    const Want* w = later(k);
+    const auto far = w ? come.find(w->chain) : come.end();
+    return far != come.end() && w->before < far->second;
+  });
+}
+
 Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at, bool ahead) {
-  std::vector<std::tuple<bool, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // wanted, last used, which
+  std::vector<std::tuple<std::uint32_t, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // how much wanted, last used, which
   std::uint64_t now = 0, later = 0;
+  // Of those that are for later, how far each chain has come.
+  std::map<Key, std::uint32_t> come;
+  for (const auto& [which, p] : products_)
+    if (const auto w = wants_.find(which.first); w != wants_.end() && w->second.chain && core_.trusted(which.first, which.second)) {
+      std::uint32_t& far = come[w->second.chain];
+      far = std::max(far, w->second.before);
+    }
   for (const auto& [which, p] : products_) {
     const auto [first, last] = wants_.equal_range(which.first);
-    if (std::any_of(first, last, [&](const auto& w) { return w.second.at == at; })) continue;  // its own
-    if (ahead && first != last) continue;
+    const bool passed = first != last && first->second.chain && first->second.before < come[first->second.chain];
+    if (!passed && std::any_of(first, last, [&](const auto& w) { return w.second.at == at; })) continue;  // its own
+    if (ahead && first != last && !passed) continue;
     later += p.charge;
     if (p.product.use_count() != 1) continue;
     now += p.charge;
-    order.emplace_back(first != last, p.used, which);
+    order.emplace_back(passed ? 0 : first == last ? 1 : 2, p.used, which);
   }
   Room room;
   room.later = later >= bytes;
@@ -2216,6 +2308,8 @@ void Engine::letGoIdle() {
   evictProducts();
 }
 
+// What is for later and the last of its kind, which a described position is to go on from, goes only where nothing else does: then
+// what was made of it is made again from the beginning. Whoever waits for the room is woken by either, and asks for more by itself.
 void Engine::evictProducts() {
   {
     std::unique_lock l(inbox_->m);
@@ -2229,15 +2323,22 @@ void Engine::evictProducts() {
     // between the eviction decision and its removal. Destroy the products outside both locks.
     std::lock_guard coreLock(coreM_);
     std::lock_guard storeLock(eM_);
-    for (auto it = products_.begin(); it != products_.end();) {
-      const auto [key, gen] = it->first;
-      if (it->second.product.use_count() == 1 && core_.evictProduct(key, gen)) {
-        over.products.push_back(std::move(it->second.product));
-        ++dropping_;
-        it = products_.erase(it);
-      } else {
-        ++it;
+    std::vector<Key> last;
+    for (const auto& [which, p] : products_)
+      if (const auto w = wants_.find(which.first); w != wants_.end() && w->second.chain) last.push_back(which.first);
+    leaveLast(last);
+    for (const bool all : {false, true}) {
+      for (auto it = products_.begin(); it != products_.end();) {
+        const auto [key, gen] = it->first;
+        if (it->second.product.use_count() == 1 && (all || std::ranges::find(last, key) == last.end()) && core_.evictProduct(key, gen)) {
+          over.products.push_back(std::move(it->second.product));
+          ++dropping_;
+          it = products_.erase(it);
+        } else {
+          ++it;
+        }
       }
+      if (over.products.size()) break;
     }
   }
   if (over.size()) destroy(std::move(over));
@@ -2337,14 +2438,8 @@ void Engine::execSched(const Effect& e) {
         a.obstacle = Obstacle::Device;
         a.value = adm.refused.bytes();
         post(a);
-      } else if (adm.refused.waits() && budget.whenRoom(adm.refused.ticket(), [in = inbox_, req = e.req] {
-                   Event r;
-                   r.kind = Event::Kind::Room;
-                   r.req = req;
-                   in->post(r);
-                 })) {
-        // Registered before the answer is posted: a ticket already due posts its Room first, which the core keeps for
-        // the answer (the waiter ran before the answer was processed).
+      } else if (adm.refused.waits()) {
+        registerPlacement(e.req, adm.refused.ticket());  // checked again after a reclaim that freed nothing
         a.answer = Answer::Wait;
         a.obstacle = obstacle(adm.refused.obstacle());
         if (a.obstacle == Obstacle::Root) a.value = adm.refused.bytes();
@@ -2566,6 +2661,8 @@ void Engine::execSched(const Effect& e) {
         // back here before returning if its marks moved (gpu.h). One check per possible judgement,
         // never a poll: no check schedules another, and the first wake consumes this request.
         if (!r.flag && !r.room->outstanding()) registerPlacement(e.probe);
+      } else if (!r.flag && e.probe) {
+        registerPlacement(e.probe);  // the same check: the device's own thread may have made the room, and not yet called
       }
       post(r);
       return;
@@ -2660,25 +2757,29 @@ void Engine::execPool(const Effect& e) {
         bool fault = desc->fault;
         if (refusal.empty() && desc->residents && !(d.set = residents_->rangeSet(desc->residents)))
           fault = true, refusal = "its resident set is not of this engine's store";
-        d.text = desc->name;
-        std::vector<Key> wants, over;
+        d.text = desc->name, d.pictures = std::uint32_t(std::max<std::size_t>(desc->contexts.size(), 1));
+        std::vector<Key> wants, over, chain;
+        std::vector<std::uint32_t> before;
         std::map<Key, std::string> forms;
         auto names = std::make_shared<HashedKeys>();
         if (refusal.empty()) {
-          auto shared = sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch);
+          auto shared = sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch, in.job->job.registry.get());
           std::vector<ir::Hash> hashes;
           for (const SharedKey& k : shared) hashes.push_back(k.key);
           wants = keysOf(hashes);
           for (std::size_t k = 0; k < wants.size(); ++k) names->emplace_back(hashes[k], wants[k]);
           std::ranges::sort(*names);
-          for (const SharedKey& k : shared) over.push_back(k.over < wants.size() ? wants[k.over] : 0);
+          for (const SharedKey& k : shared) {
+            over.push_back(k.over < wants.size() ? wants[k.over] : 0);
+            chain.push_back(k.chain < wants.size() ? wants[k.chain] : 0), before.push_back(k.before);
+          }
           if (options_.hostProducts)
             for (std::size_t k = 0; k < shared.size(); ++k) forms.emplace(wants[k], std::move(shared[k].form));
         }
         {
           std::lock_guard l(eM_);
           if (!in.job->ended) {
-            for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k]});
+            for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k], chain[k], before[k]});
             JobRt::Picks& picks = in.job->picks[{e.stream, e.pos}];
             d.wants = wants;
             picks.wants = std::move(wants), picks.forms = std::move(forms), picks.names = std::move(names);
@@ -2905,6 +3006,7 @@ graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d)
   c.pipelines = j.pipelines;
   c.device = &dev_;
   c.submitted_whole = true;
+  c.placed_by_lifetime = dev_.options().shareMemory && !dev_.options().queueMemory.value_or(false);  // no slots share in the queue's memory
   return c;
 }
 
@@ -3121,6 +3223,12 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     if (e.lastAsk) of = {.own = true, .bare = true};  // a refusal of this one ends the job
     sized = of;
   }
+  if (!retry && ctx.placed_by_lifetime) {
+    const Shape shape = shapeOf(*desc);
+    std::lock_guard l(eM_);
+    const auto was = settled_.find(shape);
+    ctx.keep_roots_only = was != settled_.end() && was->second;
+  }  // a retry goes as its attempt does
   if (!wants.empty()) resolver->readAhead(std::move(wants));
   struct HandBack {  // whatever way this ends
     Resolver& of;
@@ -3143,6 +3251,17 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     Chosen chosen;
     const auto make = [&] { made = retry ? graph::retry(*prev, outcomes, ctx) : makeWithViews(e, ctx, *resolver, *desc, estimate, chosen); };
     make();
+    // What it keeps for a retry leaves no room for another of its kind beside it: it keeps its roots alone.
+    if (!retry && ctx.placed_by_lifetime && !ctx.keep_roots_only && made.instance && !resolver->walk.error && !fitsAFrame(*made.instance, e.job, 2)) {
+      made = {};  // its handles go before the next walk asks
+      ctx.keep_roots_only = true;
+      if (chosen.undo) {
+        std::lock_guard l(eM_);
+        chosen.undo();
+      }
+      resolver->restart(e.req);
+      make();
+    }
     // Made again smaller where a learned size may be what kept it from being made or admitted, or an earlier job's what
     // cost it views a pass. Not when a product was refused: that answer stands.
     const auto later = [&] { return !retry && made.instance && fitsLater(*made.instance, e.job, *resolver); };
@@ -3171,10 +3290,10 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
           std::lock_guard l(eM_);
           jobs_.at(e.job)->picks[{e.stream, e.pos}].all = true;
         }
-        resolver->restart(e.req);
-        made = graph::instantiate(ctx);
+        made = instantiate(e, ctx, *resolver);
+        d.over = !resolver->walk.error && later();
       }
-      if (made.instance && !resolver->walk.error && !made.instance->units.back().products.empty() &&
+      if (made.instance && !d.over && !resolver->walk.error && !made.instance->units.back().products.empty() &&
           made.instance->units.back().kind == graph::Unit::Kind::Frame && !fitsAFrame(*made.instance, e.job)) {
         made = {};
         {
@@ -3187,12 +3306,12 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
       }
       // The last ask: whichever asks for the least, the frame made as its other asks were, with all in it that it may
       // write itself, seen before or not, or with units of their own for all, whose scratch lies beside its own.
-      if (e.lastAsk && options_.core.mutation != Mutation::LastAskHostsAsSeen) {
+      if (e.lastAsk && !d.over && options_.core.mutation != Mutation::LastAskHostsAsSeen) {
         constexpr std::uint64_t kNever = ~0ull;
         const auto asks = [&] {
           if (!made.instance || resolver->walk.error) return kNever;
           return std::accumulate(made.instance->units.begin(), made.instance->units.end(), std::uint64_t{0},
-                                 [&](std::uint64_t n, const graph::Unit& u) { return n + dev_.frameCharge(u.reservation); });
+                                 [&](std::uint64_t n, const graph::Unit& u) { return n + chargeOf(u.reservation); });
         };
         const auto again = [&](std::optional<bool> hosts) {
           made = {};  // its handles go before the next walk asks
@@ -3256,6 +3375,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         a.rounds.push_back(inst);
       } else {
         a.rounds.assign(1, inst);  // a fresh instantiation (a re-resolution starts it again)
+        a.ctx.keep_roots_only = ctx.keep_roots_only;
         a.sizes = sizes;
         a.tracks.clear();
         a.frames.clear();
@@ -3650,7 +3770,7 @@ void Engine::registerPlacement(Req req, gpu::RoomTicket ticket, bool product) {
   std::weak_ptr<Inbox> weak = inbox_;
   auto hold = options_.core.mutation == Mutation::StrongProductCallback ? inbox_ : nullptr;
   if (!dev_.frameBudget().whenRoom(ticket, [weak, hold, req] {
-        if (auto in = hold ? hold : weak.lock()) in->placementDue(req);
+        if (auto in = hold ? hold : weak.lock()) Inbox::holdUp(in->roomTakesUs), in->placementDue(req);
       }))
     inbox_->placementDue(req);  // frame gone: nothing can call the ticket
 }
@@ -3888,7 +4008,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       }
     }
   }
-  const std::uint32_t frames = source ? std::max(1u, source->frames(s.local, e.pos)) : 1;
+  const std::uint32_t frames = source ? std::max(s.sink && s.sink->ring() ? 1u : 0u, source->frames(s.local, e.pos)) : 1;
   source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
@@ -3923,7 +4043,9 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       o.bytes = std::move(held);
     }
     try {
-      if (s.sink->ring() || s.sink->takesCounts()) {
+      if (!frames) {
+        // Nobody is shown it: it was made for what it leaves in the store.
+      } else if (s.sink->ring() || s.sink->takesCounts()) {
         o.position = s.given;
         o.count = frames;
         s.given += frames;

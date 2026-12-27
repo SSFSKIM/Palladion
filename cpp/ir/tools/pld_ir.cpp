@@ -38,7 +38,7 @@
 //   pld-ir snapshot <file.pldn> --frame f [--steps n] [--shutter-angle a] [-o <out>]
 //                                       one frame's FrameSnapshot: its bytes to <out>, else
 //                                       its JSON (floats as exact bits) to stdout
-//   pld-ir evaluate <file.pldn> [--frames a:b]
+//   pld-ir evaluate <file.pldn> [--frames a:b] [--view node]...
 //                                       the evaluated scene at the start of each of frames
 //                                       a..b-1 (default: the scene's frames and the frame at
 //                                       its end). One JSON line per frame, in double
@@ -66,7 +66,9 @@
 //
 // Diagnostics go to stderr as JSON lines; the exit status is 1 when any is an error.
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
@@ -82,9 +84,11 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/fields.h"
 #include "palladion/eval/loose_curves.h"
+#include "palladion/eval/opened_package.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/timing.h"
 #include "palladion/ir/build.h"
@@ -103,7 +107,7 @@ int usage() {
       "usage: pld-ir build <wire> -o <out.pldn> [--steps-record <file>] | solve <wire> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
       " | properties | eval <graph> [--resource i=<file>]... | keys <file.pldn> [--steps n] [--shutter-angle a] [--frames a:b] [--reverse]"
       " | snapshot <file.pldn> --frame f [--steps n] [--shutter-angle a] [-o <out>]"
-      " | evaluate <file.pldn> [--frames a:b] | field <file.pldn>\n",
+      " | evaluate <file.pldn> [--frames a:b] [--view node]... | field <file.pldn>\n",
       stderr);
   return 2;
 }
@@ -120,6 +124,7 @@ const char* operand_name(ev::Operand o) {
 
 int ops() {
   for (const ev::OpRow& r : ev::op_table()) {
+    if (r.flags & ev::kOfKernel) continue;  // no operation of a package
     std::string flags;
     for (auto [bit, name] : {std::pair{ev::kLeaf, "leaf"}, {ev::kDecision, "decision"}, {ev::kMayJump, "may_jump"},
                              {ev::kLoop, "loop"}, {ev::kVariadic, "variadic"}, {ev::kResource, "resource"}, {ev::kOfGrid, "of_grid"}})
@@ -364,6 +369,7 @@ std::string hex_floats(const Range& values, std::size_t count) {
 /// evaluate: the evaluated scene in double precision, frame by frame, each node under its id.
 int evaluate(int argc, char** argv) {
   std::optional<std::int64_t> first, last;
+  std::vector<std::uint32_t> views;  // each seen in the one before
   for (int k = 3; k < argc; ++k) {
     const std::string_view a = argv[k];
     const bool more = k + 1 < argc;
@@ -374,6 +380,10 @@ int evaluate(int argc, char** argv) {
       first = integer<std::int64_t>(range.substr(0, colon));
       last = integer<std::int64_t>(range.substr(colon + 1));
       if (!first || !last || *last < *first) return usage();
+    } else if (a == "--view" && more) {
+      const auto view = integer<std::uint32_t>(argv[++k]);
+      if (!view) return usage();
+      views.push_back(*view);
     } else {
       return usage();
     }
@@ -381,11 +391,16 @@ int evaluate(int argc, char** argv) {
   auto bytes = read(argv[2]);
   if (!bytes) return 1;
   ir::Diagnostics diagnostics;
-  auto c = ir::parse_container(*bytes, ir::Verify::Full, diagnostics);
-  if (!c) return report(diagnostics) | 1;
-  auto evaluator = ev::SceneEvaluator::create(*c, diagnostics);
+  auto package = ev::OpenedPackage::open(std::move(*bytes), diagnostics);
+  for (std::size_t k = 0; package && k < views.size(); ++k) {
+    const auto& shown = package->views();
+    if (std::ranges::find(shown, views[k]) == shown.end()) return std::fprintf(stderr, "pld-ir: the scene shows no view of node %u\n", views[k]), 1;
+    package = ev::OpenedPackage::view(package, views[k], diagnostics);
+  }
+  if (!package) return report(diagnostics) | 1;
+  const auto* evaluator = package->evaluator(diagnostics);
   if (!evaluator) return report(diagnostics) | 1;
-  const auto* nodes = c->package()->composition()->nodes();
+  const auto* nodes = package->container().package()->composition()->nodes();
   const std::int64_t a = first.value_or(0), b = last.value_or(evaluator->duration() + 1);
   if (a < b) {  // both ends, before a frame is printed
     for (const std::int64_t f : {a, b - 1}) {
@@ -407,6 +422,7 @@ int evaluate(int argc, char** argv) {
       line += ",\"properties\":{";
       bool any = false;
       for (const ev::PropertyInfo& p : ev::properties()) {
+        if (p.name.empty()) continue;
         if (p.components == 0) continue;
         line += std::string(any ? "," : "") + "\"" + std::string(p.name) + "\":" + hex_floats(n[p.id], p.components);
         any = true;
@@ -418,6 +434,13 @@ int evaluate(int argc, char** argv) {
         case Kind::PathResource: line += "\"PathResource\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Mesh: line += "\"Mesh\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Kernel: line += "\"Kernel\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
+        case Kind::Shape:
+          line += "\"Shape\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"along\":" + hex_floats(&n.geometry.along, 1);
+          if (n.geometry.bent) {
+            const std::vector<double> bent(n.geometry.bent->begin(), n.geometry.bent->end());
+            line += ",\"bent\":" + hex_floats(bent, bent.size());
+          }
+          break;
         case Kind::Trail:  // a range of its polyline (trail.h): segments first..last, last 0 for none
           line += "\"Trail\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"first\":" +
                   std::to_string(n.geometry.first) + ",\"last\":" + std::to_string(n.geometry.last);
@@ -448,6 +471,51 @@ int evaluate(int argc, char** argv) {
     return 1;
   }
   return report(diagnostics);
+}
+
+// The light that a built package's surfaces send on, measured again, and how long that takes.
+int light(const char* path, unsigned threads) {
+  ir::Diagnostics said;
+  const auto bytes = read(path);
+  const auto package = bytes ? ir::parse_container(*bytes, ir::Verify::Full, said) : std::nullopt;
+  ev::SentLightOptions::Times t;
+  ev::SentLightOptions options{.threads = threads, .times = &t};
+  const auto given = [](const char* name, std::uint32_t& to) { if (const char* v = std::getenv(name)) to = std::uint32_t(std::atoi(v)); };
+  given("STILL", options.still), given("MOVING", options.moving), given("RAYS", options.rays), given("CHECK", options.check), given("PLACES", options.most_places), given("MOMENTS", options.most_moments);
+  const auto began = std::chrono::steady_clock::now();
+  const auto sent = package ? ev::bake_sent_light(*package, said, options) : std::nullopt;
+  const double all = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+  if (!sent) {
+    for (const auto& i : said.items()) std::fprintf(stderr, "%s\n", i.message.c_str());
+    return 1;
+  }
+  std::printf("%s", ev::wants_sent_light(*package->package()) ? "" : "(its build doesn't measure it) ");
+  std::printf("%.0f ms: gathered %.0f, traced %.0f, fitted %.0f; %u triangles, %u points, %zu places, %zu moments of %zu lights\n", all,
+              t.gathered * 1e3, t.traced * 1e3, t.fitted * 1e3, t.triangles, t.points, sent->places.size(), sent->frames.size(), sent->lights.size());
+  const std::span numbers(reinterpret_cast<const std::uint8_t*>(sent->numbers.data()), sent->numbers.size() * sizeof(sent->numbers[0]));
+  std::string error;
+  const auto held = ev::held_sent_light(*package, error);
+  const bool same = held && held->places == sent->places && held->reaches == sent->reaches && held->near == sent->near && held->lights == sent->lights && held->frames == sent->frames &&
+                    held->numbers == sent->numbers && held->rests == sent->rests;
+  std::printf(" its numbers' hash %s; the package holds %s\n", ir::blake3(numbers).hex().substr(0, 16).c_str(), !held ? "none" : same ? "the same" : "another");
+  std::printf(" near %.3g of %.3g:", sent->near, t.middle);
+  for (const double l : t.nears) std::printf(" %.1f", l);
+  std::printf("; places");
+  for (const double l : t.lacked) std::printf(" %.1f", l);
+  std::printf(" codes;");
+  for (const double l : t.against) std::printf(" %.1f", l);
+  std::printf(" at frames");
+  for (const auto f : sent->frames) std::printf(" %lld", (long long)f);
+  std::printf("\n");
+  for (std::size_t m = 0; m < sent->frames.size(); ++m)
+    for (std::size_t l = 0; l < sent->lights.size(); ++l) {
+      std::array<double, 3> mean{};
+      for (std::size_t k = 0; k < sent->places.size(); ++k)
+        for (std::size_t c = 0; c < 3; ++c) mean[c] += double(sent->at(m, l, k)[c][0]) / double(sent->places.size());
+      if (mean[0] != 0 || mean[1] != 0 || mean[2] != 0)
+        std::printf("  frame %lld, light %d of node %u: %.4g %.4g %.4g\n", (long long)sent->frames[m], int(sent->lights[l].of), sent->lights[l].node, mean[0], mean[1], mean[2]);
+    }
+  return 0;
 }
 
 int field(const char* path) {
@@ -503,6 +571,7 @@ int main(int argc, char** argv) {
     // The property table evaluation uses: one JSON line per PropertyId, the unset
     // value's components exactly (%.17g round-trips a double), and whether it is discrete.
     for (const ev::PropertyInfo& p : ev::properties()) {
+      if (p.name.empty()) continue;  // nobody's yet
       std::string unset;
       for (std::uint32_t k = 0; k < p.components; ++k) {
         char buf[32];
@@ -582,6 +651,7 @@ int main(int argc, char** argv) {
                 built->package_hash.hex().c_str());
     return report(diagnostics);
   }
+  if (cmd == "light" && (argc == 3 || argc == 4)) return light(argv[2], argc == 4 ? unsigned(std::atoi(argv[3])) : 0);
   if ((cmd == "verify" || cmd == "hash" || cmd == "dump") && argc == 3) {
     auto bytes = read(argv[2]);
     if (!bytes) return 1;

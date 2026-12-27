@@ -34,7 +34,7 @@
 // When. The shutter has kMoments moments, and a ray belongs to one: its mask is 1 << moment. Moment m shows the scene
 // as the frame's step moment_step(m, steps) does; or, of a frame described at two steps, where the two tell that things
 // are at the moment's own middle (`Choice::between`, scene/moments.h), but for what changes its shape, whose shapes there
-// are two of. What stands still in the shutter is there once, for every ray; what moves is there once for each place it
+// are two of. Copies are between the three steps of a frame with its middle by the parabola through them, as the look-up has their corners. What stands still in the shutter is there once, for every ray; what moves is there once for each place it
 // takes. Without blur a ray may use any mask but 0.
 //
 // Nodes, all of data and all Shared, so that a frame or a worker reads what another built:
@@ -47,6 +47,10 @@
 //                 are still one node: the device builds many at once in the time of one.
 //   kSheetRays    a flat grid's structure of so many points, from which a large formula surface's are refitted in every
 //                 frame: about a tenth of what a build takes, and the same whatever frame was drawn before.
+//   kPosedRays    what kSurfaceRays is, of meshes whose points are data over time (engine.shapes): built from the posed points
+//                 and the mesh's own indices as they lie. A large one is refitted, from
+//   kRestRays     its structure at its record's first sample, built once and kept: of no frame, so that what is refitted from it is
+//                 the same whichever was drawn before.
 //   kSceneRays    the structure over both, by where each caster is, so a camera, a lamp or a colour builds nothing.
 // Every implementation needs the device's rays (gpu::RayFacts): a preset without them is refused by that name.
 #pragma once
@@ -63,6 +67,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/loop/residency.h"
+#include "palladion/render/shapes/groups.h"
 #include "palladion/render/view3d/mesh.h"
 #include "palladion/scene/description.h"
 #include "palladion/scene/moments.h"
@@ -72,6 +77,8 @@ namespace palladion::render::rays {
 inline constexpr char kMeshRays[] = "engine.mesh_rays";
 inline constexpr char kSurfaceRays[] = "engine.surface_rays";
 inline constexpr char kSheetRays[] = "engine.sheet_rays";
+inline constexpr char kPosedRays[] = "engine.posed_rays";
+inline constexpr char kRestRays[] = "engine.rest_rays";
 inline constexpr char kSceneRays[] = "engine.scene_rays";
 inline constexpr char kPartForm[] = "rays.parts.v1";    // bottom-level structures, one after another
 inline constexpr char kSceneForm[] = "rays.scene.v1";   // a top-level structure
@@ -84,6 +91,10 @@ constexpr std::uint32_t moment_step(std::uint32_t m, std::uint32_t steps, std::u
 }
 /// The steps that moments show, ascending, each once.
 std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t moments = kMoments);
+
+/// Of the parabola through the three steps of a frame that has its middle, at a quarter, a half and three quarters of the shutter, how much
+/// of `step`'s value a moment has. copied.slang has the same.
+double share_between(std::uint32_t moment, std::uint32_t moments, std::uint32_t step);
 
 /// Where a draw is at every moment, as `Choice::between` has it.
 class Places {
@@ -110,14 +121,18 @@ static_assert(sizeof(Placed) == 56);
 
 /// The copies of one draw at one of their steps, as the same stream holds them after those, for csCopies.
 struct CopiesOf {
-  float space[12], below[12];     // from where the rows' matrices lead to the scene; from the mesh to where they begin
-  std::uint32_t matrices, which;  // words in the product of engine.rows, of that step (rows::Layout)
+  // From where the rows' matrices lead to the scene; from the mesh to where they begin. Between the steps of a frame that has its middle
+  // it stands by the sum of all three, whose shares are in `space` already.
+  float space[3][12], below[3][12];
+  std::uint32_t parts;            // how many of them it is the sum of: 1, or 3, the middle first
+  std::uint32_t matrices[3];      // words in the product of engine.rows, of those steps (rows::Layout)
+  std::uint32_t which;            // and which child each row shows
   std::uint32_t rows, child;
-  std::uint32_t first;            // its first instance
+  std::uint32_t first;            // its first instance, which others may have with it: of a row, at most one of them shows
   std::uint32_t index, what;      // Placed's
   std::uint32_t work;             // of Casters::works
 };
-static_assert(sizeof(CopiesOf) == 128);
+static_assert(sizeof(CopiesOf) == 332);
 
 /// A formula surface's points in the product that has them.
 struct Sheet {
@@ -125,15 +140,24 @@ struct Sheet {
   std::uint64_t offset = 0;  // the bytes before its streams, which other surfaces share the product with
 };
 
+/// A mesh whose points are data over time, likewise.
+struct Posed {
+  shapes::PosedLayout layout;
+  std::uint64_t offset = 0;
+  ir::Hash faces{};  // of its triangles (shapes/faces.h)
+  std::uint32_t corners = 0;  // three times how many there are
+};
+
 /// What casts in a frame, from its description alone.
 struct Casters {
   struct Part {  // a bottom-level structure, or one for each step
     std::uint32_t draw = 0;       // the first caster that it is the shape of
     std::vector<std::uint32_t> more{};  // the others that are in the structure with that one, in order
-    ir::Hash meshes{};            // the one's hash, or that of all of theirs; or of `sheets`
+    ir::Hash meshes{};            // the one's hash, or that of all of theirs; or of `sheets` or `posed`
     std::vector<Sheet> sheets{};  // of formula surfaces, one each
-    std::uint32_t evaluated = 0;  // which of graph::formula_surfaces has them
-    bool mesh = true;             // else formula surfaces
+    std::vector<Posed> posed{};   // of meshes whose points are data over time
+    std::uint32_t evaluated = 0;  // which of graph::formula_surfaces has either
+    bool mesh = true;             // else one of those two, by which list is not empty
     bool opaque = true;
     std::uint32_t structures = 1;
     std::uint32_t node = 0, before = 0;  // which of `nodes` builds them, and how many of others lie in its product first
@@ -155,6 +179,9 @@ struct Casters {
   std::vector<CopiesOf> copies;  // their instances come after `placed`
   std::vector<std::shared_ptr<const eval::RowWork>> works;  // of the copies: each a node's product (engine.rows)
   std::uint32_t instances = 0;   // of all
+  /// By draw, the one after it in the structure that a hit's instance names by its first: none is ~0. So a hit of geometry g
+  /// is of the g'th after that.
+  std::vector<std::uint32_t> next;
   ir::Hash key;  // of what is above, but for the parts' own hashes
   std::shared_ptr<const scene::FrameDescription> description;
   /// Which of the draws that cast: one that casts no shadow keeps no light out, a lamp's, the sky's or what a room throws
@@ -162,6 +189,7 @@ struct Casters {
   enum class Kind : std::uint8_t { Both, Opaque, Translucent };
   struct Choice {
     bool between = false;
+    bool seen = false;  // in place of both: all that a view shows of surfaces, whatever it is in light's way of, and what isn't lit too
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
@@ -210,8 +238,10 @@ struct FrameData final {
   const Casters& casters(const ir::Hash& key) const;    // of a scene (Casters::key); throws for any other
   std::span<const Mesh> meshes(const ir::Hash&) const;  // of a node (Casters::Node::hash); throws for any other
   std::span<const std::vector<Sheet>> sheets(const ir::Hash&) const;  // the same of formula surfaces, by part
+  std::span<const std::vector<Posed>> posed(const ir::Hash&) const;   // and of meshes whose points are data over time
+  std::uint32_t faces(const ir::Hash&) const;                         // the place in `residents` of such a mesh's
   /// What the translucent casters of all scenes lie within, at every moment, and a little more; without end where one of
-  /// them is a formula surface, whose reach the CPU does not know. Where there are none, it holds nothing.
+  /// them is a formula surface or has its points from data over time, whose reach the CPU does not know. Where there are none, it holds nothing.
   const regions::Box& translucent_box() const { return translucent_; }
   /// And what the casters lie within that are not in one place and shape at every moment; without end where some are copies.
   const regions::Box& moving_box() const { return moving_; }
@@ -219,6 +249,8 @@ struct FrameData final {
  private:
   std::map<ir::Hash, std::vector<Mesh>> meshes_;
   std::map<ir::Hash, std::vector<std::vector<Sheet>>> sheets_;
+  std::map<ir::Hash, std::vector<std::vector<Posed>>> posed_;
+  std::map<ir::Hash, std::uint32_t> faces_;
   regions::Box translucent_, moving_;
 };
 

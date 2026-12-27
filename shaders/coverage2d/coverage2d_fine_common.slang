@@ -6,9 +6,6 @@
 #define FOLDS 0
 #endif
 #include "coverage2d_paint.slang"
-#ifdef LIGHT
-#include "coverage2d_light.slang"
-#endif
 #include "coverage2d_bin_float.slang"
 #include "overlay_record.slang"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/bin_layout.h"
@@ -22,18 +19,23 @@ struct FinePush {
   uint4* tiles;   // and a record a tile
   uint* pattern;
   uint* cover;  // of a step with groups (bin_layout.h)
-  uint width, height, hard, fault, writeIds, zero;
+  uint width, height;
+  uint hard;  // bit 0: of the tiles left to the last kernel. The others: which part of a list is drawn (coverage2d_parts.slang)
+  uint fault, writeIds, zero;
   DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<FinePush> g;
 
 #include "coverage2d_grid.slang"
+#include "coverage2d_parts.slang"
 #define G2_AREA_UNIT (65536 / G2_GRID)
 #define FINE_ENT G2_MAX_ENT
 #define gWork g.work
 #define gDraws g.draws
 uint cU(uint i) { return g.constants[i]; }
 uint at(uint region, uint stride, uint i, uint j) { return cU(C_REG+2u*region)+i*stride+j; }
+bool elsewhere(uint group) { return elsewhere(g.hard,group); }
+uint placed(uint group) { return placed(g.hard,group); }
 bool failed() {
   uint e = 0u;
   [ForceUnroll] for (uint i=0u; i<6u; ++i) e |= g.report[K_ERROR+i];
@@ -88,7 +90,7 @@ uint4 recordOf(uint4 c, float4 keep) { return packY5(FOLDS != 0 ? uint4(c.xyz <<
 float baseKeep() { return FOLDS != 0 && cU(C_BASE+3) != 0u ? 0.0f : 1.0f; }
 // Whether all of a tile is opaque, whose shown entries begin with `solid`: a draw that covers it, or none.
 bool opaqueTile(uint draw, bool solid) {
-  return FOLDS != 0 && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
+  return FOLDS != 0 && cU(C_UNNAMED) == 0u && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
 }
 // How much of a pixel a shape covers of which only the places are for sure.
 uint placesOrArea(uint cov, uint places) {
@@ -98,12 +100,11 @@ uint placesOrArea(uint cov, uint places) {
   return places*1024u;
 #endif
 }
-// What a drawing covers of a pixel in part mixes what was there with itself, laid over all of it; and a pixel is the mean
-// of its fragments. Both of encoded values as in a flat drawing, or with LIGHT of light.
+// What a drawing covers of a pixel in part mixes what was there with itself, laid over all of it: encoded values as in a flat
+// drawing, or with LIGHT light.
 uint4 partly(Drawn d, uint4 below, uint cov) {
 #ifdef LIGHT
-  const uint4 above = blend<true>(d.mode,below,d.color);
-  return cov >= 65536u ? above : cov == 0u ? below : fixedOfLight(lerp(lightOfFixed(below),lightOfFixed(above),float(cov)*(1.0f/65536.0f)));
+  return mixedLight(below,blend<true>(d.mode,below,d.color),cov);
 #else
   return blend<true>(d.mode,below,scaled(d.color,cov));
 #endif
@@ -128,20 +129,7 @@ uint4 meanOf(Fragments of, uint4 byAreas, Uneven uneven) {
   return k == 0.0f ? byAreas : k == 1.0f ? meanOf(of) : fixedOfLight(lerp(lightOfFixed(byAreas),lightOfFixed(meanOf(of)),k));
 }
 #endif
-uint4 meanOf(Fragments of) {
-#ifdef LIGHT
-  float4 sum = float4(0.0f);
-  [ForceUnroll] for (uint f=0u; f<kFragments; ++f) {
-    const uint n = bitsOf(of.mask[f]);
-    if (n == 64u) return of.color[f];
-    if (n != 0u) sum += float(n)*lightOfFixed(of.color[f]);
-  }
-  return fixedOfLight(sum*(1.0f/64.0f));
-#else
-  return of.mean();
-#endif
-}
-uint whatOf(uint db) { return PAINTS != 0 ? gDraws[db+10u]>>8 : 0u; }  // PAINT_WHAT's word
+uint whatOf(uint db) { return PAINTS != 0 ? G2_WHAT(gDraws[db+10u]) : 0u; }  // PAINT_WHAT's word
 // Four raw premultiplied channels. Add the rounding bit only after
 // conversion: adding .5 to a float above 2^23 can change an exact integer.
 uint4 fixedColor(uint db) {

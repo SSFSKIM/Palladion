@@ -1,0 +1,4 @@
+# Scenes that Metal doesn't draw yet (a package's shaders on surfaces and in fields): the `examples` gate job runs them on Linux
+# alone, beside those of SUPPORTED, whose readers draw every line on both machines and compare them. Same form of line.
+plate --size 640x360  # C5 water: a field that a shader works out, moving a surface and read by its material
+open_sea --size 640x360  # C5 water: a sea under a rising wind, a wave asked for, a boat afloat, the computed sky
