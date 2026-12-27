@@ -1026,6 +1026,7 @@ bool Preparer::marks(const S::ScenePackage& pkg) {
     }
     if (p.copied >= 0 && e_.nodes[std::size_t(p.copied)].copies->marks) mark.copies = std::uint32_t(p.copied);
     mark.states[0] = mark.states[0] || !p.maps.empty();
+    if (std::ranges::any_of(p.maps, [](const auto& map) { return map.paint->footage != kNone; })) refuse(i, " shows a video or a view, which nothing draws on a mark yet");
     const S::Things* on = m->on();
     const std::vector<bool> in = things(on);
     bool any = false;
