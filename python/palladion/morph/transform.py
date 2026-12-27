@@ -115,6 +115,7 @@ class Transform(Morphing):
     """
 
     _stays = _takes_up = True
+    _mapped_props = ("translation",)  # where a value places it on one axis, it goes on from its new place on the other
 
     def __new__(cls, *args, replace_mobject_with_target_in_scene: bool = False, **kwargs):
         if len(args) == 2 and cls is Transform and not isinstance(args[0], Mobject):

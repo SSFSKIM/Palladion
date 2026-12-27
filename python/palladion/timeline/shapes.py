@@ -400,6 +400,7 @@ class Shapes:
         c.item_of.setdefault(id(clock.interval), c.lens.played(item))  # a lagged group's beat
         progress = Tracker(type_name="Progress")
         progress.site, progress.value = item.site, (0.0, 0.0)
+        item._moved = {}  # `animation.moved` of what it writes
         shape = Shape(item, by, clock, stays, drawer, progress)
         used: dict[int, N.Node] = {}
         after: dict[int, N.Node] = {}  # id of a node -> its child that draws the last pair so far, or holds what does
@@ -1309,7 +1310,10 @@ class Shapes:
             def at(p, cur):
                 return value(shape.clock.progress(p) if entire else shape.moving, cur)
 
-            c.change(Change(node, prop, at, finish=finish if entire else None, **kw), during)
+            change = Change(node, prop, at, finish=finish if entire else None, **kw)
+            if prop in PLACING:
+                shape.item._moved[id(node)] = node, {prop: change}
+            c.change(change, during)
             return
         if (own := self._stood(course, node, prop)) is None:
             raise DiagnosticError(
@@ -1604,6 +1608,8 @@ class Shapes:
                     across = (-y, x, 0.0) if frame is None else _solve(frame[0], (-y, x, 0.0))
                 if follows:
                     along, across = (v and tuple(0.0 if f else x for f, x in zip(follows, v, strict=True)) for v in (along, across))
+            if follows and (apart is None or len(shape.nodes) > 1):
+                self._rest_on(shape, node, follows)
 
             def value(p, cur, along=along, across=across, stood=stood):
                 if along is None:
@@ -1623,6 +1629,31 @@ class Shapes:
                     return tuple(x + y for x, y in zip(at(p, cur), v))
             if along is not None or earlier is not None and not self.over(earlier, item):
                 self._put(shape, node, "translation", value, finish, adds=True, stops=earlier)
+
+    def _rest_on(self, shape: Shape, node, follows) -> None:
+        """On the axes of `follows` a value says where the middle of `node` is, whatever the target's is: its outlines change
+        about their own middle there, not about that of all that changes."""
+        from palladion.mobject.lowering import _solve, member_frame
+
+        pairs = [p for p in shape.pairs if any(n is node for n in _above(p.node))]
+        sides = self._sides(pairs)
+        if not all(sides) or (far := self._far([x.values() for x in sides], shape.item, lambda: self._instant(shape))) is None:
+            return
+        frame = member_frame(node, False, type(shape.item).__name__, shape.by.mobject)
+        for p in pairs:
+            end = p.captured.target
+            ways = [(*far[0], 0.0), (*(end.move or (0.0, 0.0)), 0.0)]
+            own, all_ = ways if frame is None else (_solve(frame[0], x) for x in ways)
+            move = [a if f else b for f, a, b in zip(follows, own, all_, strict=True)]
+            if frame is not None:
+                move = [sum((frame[0][k][i] * move[k] for k in range(3)), 0.0) for i in range(2)]
+            p.captured.target = replace(end, move=tuple(move[:2]))
+
+    @staticmethod
+    def _sides(pairs) -> list[dict]:
+        """What draws the sources and the targets of `pairs`, but for what comes or goes: `id(node) -> (object, node)` for each."""
+        return [{id(n): (e.handle, n) for p in pairs if not ((e := getattr(p, role)).faded or e.point)
+                 and (n := leaf_of(e)) is not None} for role in ("source", "target")]
 
     @staticmethod
     def _carried(shape: Shape) -> dict:
@@ -1708,8 +1739,7 @@ class Shapes:
     def _apart(self, shape: Shape, lay: bool = True) -> tuple | None:
         """`(how far the middle of the target lies from the source's as the change begins, taken off the outlines, or None
         where that is nowhere; whether the target's is known here)`. `lay`: takes it off the outlines."""
-        sides = [{id(n): (e.handle, n) for p in shape.pairs if not ((e := getattr(p, role)).faded or e.point)
-                  and (n := leaf_of(e)) is not None} for role in ("source", "target")]
+        sides = self._sides(shape.pairs)
         if not all(sides):
             return None, False
         if (far := self._far([side.values() for side in sides], shape.item, lambda: self._instant(shape), shape.went, lay)) is None:
@@ -1751,8 +1781,7 @@ class Shapes:
         if pairs:
             shape = pairs[len(pairs) // 2].shape
             clock, brief = shape.clock, self._brief(shape)
-            sides = [{id(n): (e.handle, n) for p in pairs if not ((e := getattr(p, end)).faded or e.point)
-                      and (n := leaf_of(e)) is not None} for end in ("source", "target")]
+            sides = self._sides(pairs)
             whole = len(shapes) == 1 and len(pairs) == len(shape.pairs)
             way = shape.way if shape.way is not None and any(x is n for x in _above(node) for n in shape.nodes) else None
 
