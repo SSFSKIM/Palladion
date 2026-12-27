@@ -95,10 +95,15 @@ class Counted final : public loop::JobSource {
   std::uint64_t builds_ = 0;
 };
 
+// Of a frame's length, in degrees: by hand, for layers in a world, with the steps that an angle alone gives.
+U shutter_angle() {
+  const char* angle = std::getenv("PLD_SHUTTER_ANGLE");
+  return angle ? number(angle) : 360;
+}
 // More than one only by hand: a video here is what every built-in preset draws, one step.
 U shutter_steps() {
   const char* steps = std::getenv("PLD_SHUTTER_STEPS");
-  return steps ? number(steps) : 1;
+  return steps ? number(steps) : shutter_angle() < 360 ? 8 : 1;
 }
 
 // As a film draws its 3D: where that moves, looked up in two views of it. Else each step is drawn.
@@ -109,22 +114,34 @@ bool views() {
 
 loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, const std::string& overlay,
                         bool passes, bool finish, const source::SceneWorkers& workers) {
+  const auto& scene = workers.scene;
   source::Parts parts;
   parts.overlay = overlay;
   parts.rows = workers.brought.rows;
   if (views()) parts.two_views = parts.lit = parts.cards = true;
   if (finish) parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), loop::register_finish(r), view3d::register_glow_light(r); };
   if (const char* layers = std::getenv("PLD_LAYERS")) parts.layers = number(layers) != 0;  // 0: everything drawn in every frame
-  return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
+  const auto change = [&](schema::PresetT& preset) {
     auto& settings = *preset.settings;
     settings.output_width = format.width;
     settings.output_height = format.height;
-    settings.shutter_steps = shutter_steps();
+    settings.shutter_steps = shutter_steps(), settings.shutter_angle = shutter_angle();
     require(settings.samples_3d == 4 && settings.view_transform.empty() && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
     if (const char* output = std::getenv("PLD_OUTPUT")) settings.output_transform = output;  // of a timed run to surfaces: "PQ"
     if (passes) rate::time_nodes(preset);
-  }, parts);
+  };
+  if (!scene->has_world()) return source::make_job(d, build, "preview", change, parts);
+  // Layers in a world, and on planes there, bring nodes of their own, and with them the package's shaders come too.
+  loop::EngineJob job;
+  parts.rays = d.facts().rays.enabled, parts.layers = true;
+  job.registry = source::add_world(*source::make_registry(d.deviceClass(), parts));
+  if (scene->has_planes()) job.registry = source::add_planes(*job.registry);
+  if (auto shaders = source::brought_by(scene).shaders) job.registry = source::add_shaders(*job.registry, std::move(shaders));
+  job.preset = source::make_preset("preview", *job.registry, d, change);
+  job.pipelines = source::warm_pipelines(*job.registry, *job.preset, d);
+  job.renderEpoch = source::render_epoch(build, *job.registry, d);
+  return job;
 }
 
 void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& scene, const media::VideoFormat& format,
@@ -455,13 +472,14 @@ int main(int argc, char** argv) try {
   std::vector<ir::Hash> keys;
   if (positions == source::Positions::Runs) {
     source::SceneWorkers planning(scene::OpenedScene::open_file(argv[1], diag));
-    keys = source::digests(planning, 0, count, {shutter_steps()});
+    keys = source::digests(planning, 0, count, {shutter_steps(), shutter_angle()});
   }
   std::string why;
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
   gpu::DeviceOptions options;
   options.validation = validated;
   options.submissionTiming = mode == "profile" || mode == "passes";
+  if (mode == "passes") options.timestampsPerList = 4096;  // two of each node, and a scene of many layers has hundreds
   if (executor == "cpu") options.adapter = "llvmpipe";
   // Room for the rings by name: the default is a share of what other processes leave of the device's memory.
   if (encoding)
