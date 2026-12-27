@@ -713,7 +713,7 @@ void record(RecordContext& c) {
       if (p.count) e->dispatch(c.pipelines[0], &p, sizeof p, (p.count + kGroup - 1) / kGroup);
       for (std::size_t j = 0, end; j < k.copies.size(); j = end) {  // those that share their places at once
         for (end = j + 1; end < k.copies.size() && k.copies[end].first == k.copies[j].first;) ++end;
-        const CopiesPush q{p.placed + copies_at(k) + j * sizeof(CopiesOf), e->address(c.uses[3 + k.copies[j].work][0]), k.copies[j].looks != ~0u ? e->address(c.uses[3 + k.copies[j].looks][0]) : 0, p.structures, p.records, c.device.facts().rays.absentInstances, std::uint32_t(end - j)};
+        const CopiesPush q{p.placed + copies_at(k) + j * sizeof(CopiesOf), e->address(c.uses[3 + k.copies[j].work][0]), e->address(c.uses[3 + (k.copies[j].looks != ~0u ? k.copies[j].looks : k.copies[j].work)][0]), p.structures, p.records, c.device.facts().rays.absentInstances, std::uint32_t(end - j)};
         e->dispatch(c.pipelines[1], &q, sizeof q, (k.copies[j].rows + kGroup - 1) / kGroup);
       }
       break;

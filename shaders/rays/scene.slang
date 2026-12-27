@@ -41,7 +41,7 @@ struct CopiesOf {
 struct CopiesPush {
     CopiesOf* of;
     uint* rows;            // a product of engine.rows
-    [MayBeNull] float* looks;  // and the one with the opacities of their own that all of them have, or none has
+    float* looks;          // and the one with the opacities of their own that all of them have; where none has, any
     uint64_t* structures;
     uint* records;
     uint absent;           // DeviceFacts::rays.absentInstances
