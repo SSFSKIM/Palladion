@@ -298,6 +298,7 @@ class Materializer:
         self.say = say  # what happens as it happens, a line each: a purchase or a queue may take an hour
         self.where_to_look = ""  # the command that shows what waits for a choice, said when there is something
         self.typed: Callable[[Path], str] = lambda lock_dir: "palladion-materializer materialize"  # as it is typed for that lock directory
+        self.chain: list[dict] = []  # the requests at hand, in order: what a step waits for is there
         self._waits: dict[int, tuple[str, float, float]] = {}  # an attempt that is waited for: what was said last, when, since when
         self._to_choose: set[tuple[str, str, str]] = set()
 
@@ -898,6 +899,20 @@ class Materializer:
             st = binding_status(request, entry, self.store, self.capabilities)
             return replace(st, reason=str(e), inputs_unchecked=True, base=base)
 
+    def _unready(self, request: Mapping[str, Any], lock: LockDirectory) -> str | None:
+        """Why a thing or a step of it has to wait though its own inputs are bound. Nothing is made of what is stale: the steps under it may be of
+        another picture than the one that is picked now, and their parts of one person would be two people's. And nothing is bought from an input
+        that a recipe of the same thing takes as well before that recipe was done: it costs nothing, and says what can't be used."""
+        own, sources = request.get("for", request["id"]), [i["source"] for i in made.sources(request)]
+        steps, here = {r["id"]: r for r in self.chain if r.get("for") == own and r["id"] != request["id"]}, lock.header_path.is_file()
+        for i in sorted(under(request["id"], depends_on({"requests": self.chain}))) if steps and here else ():
+            if i in steps and (st := self.status(steps[i], lock, hydrate_missing=False, remember=False)).status == S_STALE:
+                return f"{i} is of before a change ({st.reason}), and nothing is made of it: {self.typed(lock.path)} --renew {own} takes it again, accept keeps it"
+        for i, s in steps.items() if request["kind"] != made.KIND else ():
+            if s["kind"] == made.KIND and any(x["source"] in sources for x in made.sources(s)) and not (here and lock.read_asset(i)):
+                return f"{i} is made of the same input and comes first: it costs nothing, and says whether that can be used"
+        return None
+
     def _prepare(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool, persist: bool, renew: bool = False,
                  shows: Iterable[tuple[str, str]] = (), bound_before: Mapping[str, str] = {}) -> Outcome | tuple[L.Reservation, Adapter]:
         rid, kind = request["id"], request["kind"]
@@ -938,6 +953,8 @@ class Materializer:
         if waiting is not None:  # frozen now, the frame would be the clip's plate (C6-D10)
             return Outcome(rid, "waiting", message=f"its conditioning frame shows {waiting}, which was not bound when "
                            "the frames were built; build again once it is", tier=tier)
+        if (why := self._unready(request, lock)) is not None:
+            return Outcome(rid, "waiting", message=why, tier=tier)
         try:
             pins = self.conditioner.freeze(request, model_caps, lock, persist=persist)
         except ConditioningUnavailable as e:
@@ -1020,7 +1037,7 @@ class Materializer:
         report = self.walk()
         self.conditioner.declared = kind_of
         lock = LockDirectory.create(lock_dir, project, scene)
-        order = topo_order(manifest, shows)
+        order = self.chain = topo_order(manifest, shows)
         deps = depends_on(manifest, shows)
         renewed = {x for i in ids or () for x in (i, *(s for s in under(i, deps) if _step_of(manifest, s) == i))} if renew else set()
         standing = {} if renew else self._standing(order, lock, project, scene, report, ids, kinds, regenerate)
@@ -1302,7 +1319,7 @@ class Materializer:
         kinds = {r["id"]: r["kind"] for r in manifest["requests"]}
         out = []
         self.conditioner.declared = kinds
-        order = topo_order(manifest, {} if ring else shows)
+        order = self.chain = topo_order(manifest, {} if ring else shows)
         standing = self._standing_ids(order, lock, manifest["project"], manifest["scene"]) if exists or self.ledger.find() else set()
         lent = self._lent(order, lock, lambda r: r["id"] not in standing and r.get("for") not in standing)
         for request in order:
