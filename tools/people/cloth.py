@@ -151,14 +151,24 @@ def under(P, D, names, skin_of, deep=.004, log=print):
     return dict(points=X, faces=T.astype(np.int32), bones=np.array(names), weights=D[used].astype(np.float32))
 
 
-def neck(under, face, colour):
-    """Our own neck out of the body `under` a figure, that shows where a turned or lifted head draws the generated one out of its collar."""
+def _inside(X, on, shown, by):
+    """Those of the places `X` marked by `on` that lie by so much inside the meshes `shown`."""
+    P, N = np.concatenate([m.P for m in shown]), np.concatenate([S.normals(m.P, S.triangles(m)[0]) for m in shown])
+    i, out = np.nonzero(on)[0], on.copy()
+    d, k = cKDTree(P).query(X[i], 6)
+    out[i] = np.einsum("nkj,nkj->nk", X[i][:, None] - P[k], N[k]).max(1) < -by
+    return out
+
+
+def neck(under, face, shown, colour):
+    """Our own neck out of the body `under` a figure, that shows where a turned or lifted head draws the generated one out of its collar; where it lies
+    inside what is `shown` of the head."""
     X, T, W_ = under["points"], under["faces"], under["weights"]
     at = {n: i for i, n in enumerate(under["bones"])}
     up = W_[:, [at[n] for n in ("neck01", "neck02", "neck03")]].sum(1)
     chin = face.at[152]
     on = (up > .25) & (X[:, 2] < chin[2] - .04 * face.wide + .3 * np.maximum(X[:, 1] - chin[1] - .5 * face.wide, 0)) & (X[:, 1] > chin[1] + .12 * face.wide)
-    T = T[on[T].all(1)]
+    T = T[_inside(X, on, shown, .012 * face.wide)[T].all(1)]
     if len(T) < 40:  # a large head sits on the shoulders
         return None
     return _own(under, T, colour)
@@ -172,11 +182,7 @@ def scalp(under, face, shown, colour):
     on = (X[:, 1] > ear[1] + .24 * wide) & (X[:, 2] > ear[2] - .24 * wide) | (X[:, 2] > brow[2] + .12 * wide)
     for q in (234, 454):
         on &= np.linalg.norm(X - face.at[q] - (0, .1 * wide, 0), axis=1) > .24 * wide
-    P, N = np.concatenate([m.P for m in shown]), np.concatenate([S.normals(m.P, S.triangles(m)[0]) for m in shown])
-    i = np.nonzero(on)[0]
-    d, k = cKDTree(P).query(X[i], 6)
-    on[i] = (np.einsum("nkj,nkj->nk", X[i][:, None] - P[k], N[k]).max(1) < -.012 * wide)
-    T = under["faces"][on[under["faces"]].all(1)]
+    T = under["faces"][_inside(X, on, shown, .012 * wide)[under["faces"]].all(1)]
     return _own(under, T, colour, rough=.8) if len(T) > 40 else None
 
 

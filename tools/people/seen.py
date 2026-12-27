@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.sparse import coo_matrix
+from scipy.spatial import cKDTree
 
 from palladion.figures.draft import _pieces
 
@@ -126,6 +127,54 @@ def found(picture, kind):
         return None
     h, w = picture.shape[:2]
     return np.array([[p.x * w, p.y * h, p.z * w] for p in got[0]])
+
+
+@functools.lru_cache(None)
+def _parted():
+    from mediapipe.tasks.python import BaseOptions, vision
+
+    return vision.ImageSegmenter.create_from_options(vision.ImageSegmenterOptions(base_options=BaseOptions(model_asset_path=str(MODELS / "parts.tflite")), output_confidence_masks=True, output_category_mask=False))
+
+
+#: What a place of a person is, in the order in which `parts` says how sure it is of each.
+PARTS = ("nothing", "hair", "skin", "clothes", "worn")
+
+
+def parts(picture):
+    """How much each pixel of a picture is nothing, hair, skin, clothes, or something else that is worn (a helmet, glasses, an earring): MediaPipe's
+    `selfie_multiclass_256x256`, Apache 2.0, a third of a second on a processor."""
+    import mediapipe as mp
+
+    r = _parted().segment(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(picture)))
+    none, hair, body, face, clothes, worn = (m.numpy_view().squeeze() for m in r.confidence_masks)
+    return np.stack([none, hair, body + face, clothes, worn], -1)
+
+
+class Parted:
+    """What each place of a figure is, by `parts` of pictures of it from all sides: `views` are `(middle, metres across, degrees round, how much its
+    word counts)`."""
+
+    def __init__(self, meshes, views, size=1000):
+        self.views = []
+        for middle, wide, turn, much in views:
+            v = View(meshes, middle, wide, size=size, turn=turn, light=.35)
+            self.views.append((v, parts(v.picture).astype(np.float32), much))
+
+    def __call__(self, X, N):
+        """For places `X` with normals `N`; what no picture shows is what is next to it."""
+        out, sure = np.zeros((len(X), len(PARTS))), np.zeros(len(X))
+        for v, p, much in self.views:
+            px = v.pixels(X)
+            i, j = (np.clip(px[:, k].astype(int), 0, v.size - 1) for k in (0, 1))
+            w = np.where((px[:, :2] > 0).all(1) & (px[:, :2] < v.size).all(1) & (px[:, 2] < v.depth[j * v.size + i] + 3 / v.k), much * np.clip(-(N @ v.R.T)[:, 1], 0, 1) ** 2, 0)
+            out += w[:, None] * p[j, i]
+            sure += w
+        out /= np.maximum(sure, 1e-9)[:, None]
+        dark = sure < .02
+        if dark.any() and not dark.all():
+            on = np.nonzero(~dark)[0][::7]
+            out[dark] = out[on[cKDTree(X[on]).query(X[dark], workers=8)[1]]]
+        return out
 
 
 def outside(P, T, extra=(), size=400, ways=26):

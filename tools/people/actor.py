@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from scipy import ndimage as ndi
 from scipy.sparse import coo_matrix, diags
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
@@ -400,6 +401,19 @@ class Collar:
         return out
 
 
+def crumbless(m, h, wide, log=print):
+    """The generated head without the small pieces that its cut leaves lying on our face: ends of a moustache that hang together with nothing."""
+    _, of = connected_components(S.joined(m), directed=False)
+    n = of.max() + 1
+    small = np.max([ndi.maximum(m.P[:, j], of, np.arange(n)) - ndi.minimum(m.P[:, j], of, np.arange(n)) for j in range(3)], 0) < .16 * wide
+    on = cKDTree(h.face.P).query(m.P, workers=8)[0]
+    gone = small & (ndi.mean(on, of, np.arange(n)) < .05 * wide) & (ndi.mean(h.edge(m.P), of, np.arange(n)) > .08 * wide)
+    if gone.any():
+        log(f"{int(gone.sum())} crumbs taken off the face")
+        m = without(m, gone[of[m.F[:, 0]]])
+    return m
+
+
 def without(m, gone):
     """A mesh without some of its faces."""
     F, uv = m.F[~gone], m.uv[~gone]
@@ -673,7 +687,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     # A white shirt is like white hair, a brown cloak like brown hair: whether any hangs below the chin the author's sentence says.
     long_ = not who or bool(re.search(r"braid|plait|pigtail|ponytail|tresses|dreadlock|long[^,;]* hair|hair[^,;]{0,10} (long|loose|down|over (her|his|the)|to (her|his|the)) ?(shoulder|waist|back|chest)?|shoulder-length", who.lower()))
     # The near mesh has the better bust too: it is bent onto the figure below the chin, and the figure's stuffs take its colours.
-    HM, L = h.rest, face.at
+    HM, L = crumbless(h.rest, h, face.wide, log), face.at
     nape = L[[234, 454]].mean(0)
     below = lambda X: L[152][2] + (L[2][2] - L[152][2]) * np.clip((X[:, 1] - L[152][1]) / (nape[1] - L[152][1]) - .1, 0, 1) - X[:, 2]  # noqa: E731
     if locks is not None:
@@ -844,7 +858,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     p.flesh, p.lit = face.wide / .145, ["face", "head", "figure", *(["neck"] if "neck" in p.meshes else []), *ours]
     p.under = cloth.under(Q, D[:, :len(DA[0])], list(p.rig[0])[:len(DA[0])], [HM, body, h.face, *(v.mesh for v in ours.values())], log=log)
     throat = (fleshy(HM) > .5) & (HM.P[:, 2] < face.at[152][2])
-    if (neck := cloth.neck(p.under, face, paint.rgb(.5 * flesh + .5 * np.median(W._lab(face_colours(HM))[throat], 0) if throat.any() else flesh))) is not None:
+    if (neck := cloth.neck(p.under, face, [HM, h.face, body], paint.rgb(.5 * flesh + .5 * np.median(W._lab(face_colours(HM))[throat], 0) if throat.any() else flesh))) is not None:
         p.meshes["neck"] = neck
     if locks is not None and (scalp := cloth.scalp(p.under, face, [HM, h.face], paint.rgb(np.median(W._lab(face.colours[locks > .9]), 0) * (.55, 1, 1)))) is not None:
         p.meshes["scalp"] = scalp
