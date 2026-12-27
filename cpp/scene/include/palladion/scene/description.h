@@ -989,7 +989,8 @@ struct Scene3 {
   Within<FillValue> fill;
   ir::SentAround sent;  // what the scene's surfaces send on
   std::optional<SkyPicture> picture;  // where one is there at a step
-  /// The view-relative world's origin in the world: the camera's place at the first shutter step. The view, the
+  /// The view-relative world's origin in the world: next to the camera's place at the first shutter step, and the same from
+  /// frame to frame while the camera is near it (eval/src/lens.h counted_from). The view, the
   /// lamps and the cards are in that world as they are; a draw is seen from here (seen_from). Zero in a
   /// frame without a draw.
   Vec3d origin{};
@@ -1151,6 +1152,13 @@ struct ShaderCall {
   /// the field states. A colour as the scene gives it, sRGB-encoded. After all of them the words of the fields that are
   /// numbers on a grid (field_words), in that order too.
   std::vector<std::uint32_t> values;
+  /// A surface or volume whose numbers change as it is shaded: after the first instant, one row per further
+  /// instant. A single call still owns the code, seed and textures. Equal at every instant: no further rows.
+  std::vector<std::vector<std::uint32_t>> later;
+  std::size_t moments() const { return 1 + later.size(); }
+  const std::vector<std::uint32_t>& values_at(std::size_t moment) const {
+    return !moment || later.empty() ? values : later.at(moment - 1);
+  }
   /// The textures and the samplers, likewise.
   using Texture = FrameTexture;
   struct Sampler {
@@ -1283,7 +1291,7 @@ bool rows_move(const Draw3& d);
 /// Whether a surface has another shape at some step of the shutter: by its formula's leaves, by a field that a shader makes, or
 /// as a mesh whose points are given over time.
 bool shape_changes(const Draw3& d);
-/// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
+/// The number of distinct 3D shutter steps: the largest count among the shader moments and per-step vectors of the
 /// view and the 3D section, which the one encoding collapses to one entry when their steps are
 /// equal: the view's camera `steps`, every run's `steps` (each Draw3's `model`, and a kernel's `params`
 /// counted in slices of `leaf_count`), the places of the cutters that a draw names, every Card's `plane`, every Density's
@@ -1325,7 +1333,7 @@ class DescriptionBuilder {
   void draw3(Draw3 d);
   void run3(std::shared_ptr<const Run3> run);
   void cutters(std::vector<Cutter> c);
-  /// Where the camera stands (Scene3::origin): zero until told, so that a draw given by a matrix is seen as given.
+  /// Scene3::origin: zero until told, so that a draw given by a matrix is seen as given.
   void origin(const Vec3d& at);
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,

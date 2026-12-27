@@ -482,6 +482,199 @@ TEST_F(Materials, AMovingFrameIsBlurredAsItsOwn) {
   expect_alike(own, same);
 }
 
+TEST_F(Materials, AStripePaintedFromItsMovingOriginBlursAsOneInItsOwnSpace) {
+  // The same stripe in two channels of the very same samples. With the parameter held at opening, green stays sharp
+  // eight pixels to the left of the blurred red stripe. Holding it at the middle would fix the centre but not the profile.
+  const auto scene = built({.more = [](eval::test::Package& s, U, U) {
+    const U carrier = s.group(), plate = s.mesh(carrier);
+    s.resources.back() = eval::test::mesh_data({-6, -4, 0, 6, -4, 0, 0, 8, 0}, {0, 1, 2});
+    // At five metres from the eye, 0.75 m in the first of the two frames is about 16 pixels.
+    s.tween(carrier, P::Translation, s.t().root, constant({-0.375, 0, 2}), constant({1.125, 0, 2}));
+    const U shader = s.shader(At::PaintedSurface, "Stripe", R"(import palladion.shader;
+struct Stripe : IPaintedSurface {
+    struct Params { float origin; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static float stripe(float x) { return 1.0 - smoothstep(0.06, 0.12, abs(x)); }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        float own = stripe(at.own.x);
+        return shown(float3(own, stripe(at.position.x - p.origin), own));
+    }
+};)");
+    s.pkg->composition->nodes[plate]->kind.AsSurface()->shader = shader;
+    const U origin = s.shader_value(shader, "origin", {0});
+    auto& reads = s.pkg->composition->reads;
+    auto& x = reads.emplace_back(std::make_unique<schema::ReadT>());
+    x->node = plate, x->channel = schema::ReadChannel::World, x->component = 12;
+    const auto zero = s.b.constant(0).id;
+    s.pkg->composition->nodes[origin]->properties.clear();
+    s.base(origin, P::ShaderElement, eval::test::expr({s.b.read(U(reads.size() - 1)).id, zero, zero, zero}));
+  }});
+  for (const Ask& ask : {Ask{}, Ask{.steps = 8}, Ask{.steps = 8, .two_views = true}}) {
+    SCOPED_TRACE(::testing::Message() << ask.steps << " steps, two views: " << ask.two_views);
+    Pictures out;
+    ASSERT_NO_FATAL_FAILURE(draw(scene, ask, out));
+    ASSERT_EQ(out.size(), 1u);
+    const auto& picture = out.front();
+    const std::size_t each = picture.size() / (kWide * kHigh);
+    ASSERT_GE(each, 3u);
+    U width = 0;
+    int most = 0;
+    for (U x = kWide / 2 - 20; x < kWide / 2 + 20; ++x) {
+      const auto* p = picture.data() + (kHigh / 2 * kWide + x) * each;
+      width += p[0] > 50;
+      most = std::max(most, std::abs(int(p[0]) - int(p[1])));
+    }
+    EXPECT_LE(most, 3) << "red (own) and green (from the origin) must agree across the whole streak";
+    EXPECT_GE(width, ask.steps == 1 ? 2u : 11u);
+    EXPECT_LE(width, ask.steps == 1 ? 6u : 23u);
+  }
+}
+
+TEST_F(Materials, PaintAloneCanChangeBetweenTheTwoViews) {
+  // The plate is red for the first half of the exposure and green for the second. Even behind a still
+  // blue veil the changing paint counts, not just the nearest layer's motion.
+  for (const bool glass : {false, true}) {
+    SCOPED_TRACE(glass);
+    const auto scene = built({.more = [=](eval::test::Package& s, U, U) {
+      const auto plate = [&](double z, const std::string& type) {
+        const U n = s.mesh(0);
+        s.resources.back() = eval::test::mesh_data({-9, -6, z, 9, -6, z, 0, 12, z}, {0, 1, 2});
+        const U shader = s.shader(At::PaintedSurface, type, R"(import palladion.shader;
+struct Solid : IPaintedSurface {
+    struct Params { float3 ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.ink); }
+};
+struct Glass : IPaintedSurface {
+    struct Params { float3 ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        // On the left, only the green shows: there is no fragment there in the first view.
+        return shown(p.ink).withOpacity(at.own.x < -0.5 && p.ink.g == 0.0 ? 0.0 : 0.5);
+    }
+};)");
+        s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+        return shader;
+      };
+      if (glass) {
+        s.shader_value(plate(1, "Solid"), "ink", {0, 0, 0});
+        s.shader_value(plate(3, "Glass"), "ink", {0, 0, 1});
+      }
+      const U ink = s.shader_value(plate(2, glass ? "Glass" : "Solid"), "ink", {0, 0, 0});
+      const auto zero = s.b.constant(0.), one = s.b.constant(1.);
+      const auto red = select(lt(s.b.time() * 60., s.b.constant(.5)), one, zero);
+      s.pkg->composition->nodes[ink]->properties.clear();
+      s.base(ink, P::ShaderElement, eval::test::expr({red.id, (one - red).id, zero.id, zero.id}));
+    }});
+    ASSERT_TRUE(scene);
+    ir::Diagnostics diagnostics;
+    const auto d = Describer(scene).describe(0, {.shutter = {8, 360}, .size = {kWide, kHigh}, .lit = true}, diagnostics);
+    ASSERT_TRUE(d) << eval::test::messages(diagnostics);
+    ASSERT_EQ(scene::scene3_steps(*d), 2u);
+    Pictures out;
+    ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8, .two_views = true}, out));
+    ASSERT_EQ(out.size(), 1u);
+    const auto each = out[0].size() / (kWide * kHigh);
+    ASSERT_GE(each, 3u);
+    const auto* c = out[0].data() + (kHigh / 2 * kWide + kWide / 2) * each;
+    // Linear-light red and green: 0.5 each, or 0.125 after two half-transparent layers.
+    EXPECT_NEAR(c[0], glass ? 99 : 188, 2);
+    EXPECT_NEAR(c[1], glass ? 99 : 188, 2);
+    EXPECT_NEAR(c[2], glass ? 188 : 0, 2);
+    if (glass) {
+      const auto* clear = c - 40 * each;
+      EXPECT_NEAR(clear[0], 0, 2);
+      EXPECT_NEAR(clear[1], 137, 2);
+      EXPECT_NEAR(clear[2], 0, 2);
+    }
+  }
+}
+
+TEST_F(Materials, ChangingPaintSharesItsTimeWithWhatItCoversAndWhatCoversIt) {
+  enum Case { Overlay, Enters, Between };
+  for (const Case which : {Overlay, Enters, Between}) {
+    SCOPED_TRACE(int(which));
+    const auto scene = built({.more = [=](eval::test::Package& s, U, U) {
+      const auto plate = [&](double z, double half) {
+        const U n = s.mesh(0);
+        s.resources.back() = eval::test::mesh_data({-half, -5, z, half, -5, z, half, 5, z, -half, 5, z}, {0, 1, 2, 0, 2, 3});
+        return n;
+      };
+      const auto zero = s.b.constant(0.), one = s.b.constant(1.);
+      const auto first = select(lt(s.b.time() * 60., s.b.constant(.5)), one, zero);
+      const auto drive = [&](U v, eval::E x, eval::E y) {
+        s.pkg->composition->nodes[v]->properties.clear();
+        s.base(v, P::ShaderElement, eval::test::expr({x.id, y.id, zero.id, zero.id}));
+      };
+      const U front = plate(3, which == Enters ? 1.2 : 8);
+      if (which == Overlay) {
+        // Exactly the red half is behind an opaque black overlay.
+        const U shader = s.shader(At::PaintedSurface, "Face", R"(import palladion.shader;
+struct Face : IPaintedSurface {
+    struct Params { float3 ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.ink); }
+};)");
+        s.pkg->composition->nodes[front]->kind.AsSurface()->shader = shader;
+        drive(s.shader_value(shader, "ink", {0, 0, 0}), first, one - first);
+        const U cover = s.path(0, eval::test::unit_square());
+        s.base(cover, P::StrokeOpacity, constant({0}));
+        s.base(cover, P::FillColor, constant({0, 0, 0}));
+        s.base(cover, P::FillOpacity, eval::test::expr({first.id}));
+        return;
+      }
+      const U back = plate(1, 8);
+      s.pkg->composition->nodes[back]->domain = schema::RadiometricDomain::DisplayReferred;
+      s.base(back, P::BaseColor, constant({0, 0, 0}));
+      const U glass = s.shader(At::PaintedSurface, "Flat", kLook);
+      s.pkg->composition->nodes[front]->kind.AsSurface()->shader = glass;
+      s.shader_value(glass, "ink", {0, double(which == Enters), 0});
+      const U share = s.shader_value(glass, "share", {0});
+      if (which == Enters) {
+        // The glass is clear and off screen in the first view, green at centre in the second.
+        drive(share, one - first, zero);
+        s.tween(front, P::Translation, s.t().root, constant({-9, 0, 0}), constant({15, 0, 0}));
+        return;
+      }
+      // A green card and blue line are behind the black glass, which lets 3/4 then 1/4 through.
+      drive(share, .75 - .5 * first, zero);
+      const U on = s.group(0, schema::Embedding::PlanarInWorld), card = s.path(on, eval::test::unit_square());
+      s.base(on, P::Translation, constant({-1.5, 0, 2}));
+      s.base(card, P::FillColor, constant({0, 1, 0}));
+      s.base(card, P::FillOpacity, constant({1}));
+      s.base(card, P::StrokeOpacity, constant({0}));
+      auto& rows = static_cast<eval::test::Rows&>(s);
+      const U t = rows.table(2);
+      rows.constants(t, "at", Kind::Place, 3, {.4f, 0, 2, 2.7f, 0, 2});
+      const U line = rows.lines(t, 0);
+      rows.of_lines(line).width_in = schema::LineWidth::Space;
+      s.base(line, P::StrokeWidth, constant({0.45}));
+      s.base(line, P::StrokeColor, constant({0, 0, 1}));
+      s.pkg->composition->nodes[line]->domain = schema::RadiometricDomain::DisplayReferred;
+    }});
+    ASSERT_TRUE(scene);
+    Pictures out;
+    ASSERT_NO_FATAL_FAILURE(draw_frames(*device, scene, {.width = kWide, .height = kHigh, .steps = 8, .overlay = "coverage2d", .two_views = true}, out));
+    ASSERT_EQ(out.size(), 1u);
+    const auto each = out[0].size() / (kWide * kHigh);
+    ASSERT_GE(each, 3u);
+    const auto* row = out[0].data() + kHigh / 2 * kWide * each;
+    if (which == Overlay) {
+      EXPECT_NEAR(row[80 * each], 0, 2);
+      EXPECT_NEAR(row[80 * each + 1], 188, 2);
+    } else if (which == Enters) {
+      EXPECT_GT(row[80 * each + 1], 70);
+    } else {
+      EXPECT_NEAR(row[48 * each + 1], 188, 3) << "card";
+      EXPECT_NEAR(row[112 * each + 2], 188, 3) << "line";
+    }
+  }
+}
+
 TEST_F(Materials, APictureIsTheSameDrawnInParts) {
   Pictures whole, parts;
   ASSERT_NO_FATAL_FAILURE(draw({.by = By::Same}, whole));

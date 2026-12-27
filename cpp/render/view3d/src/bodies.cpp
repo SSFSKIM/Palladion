@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "palladion/ir/light_colour.h"
 #include "cloud_record.h"
@@ -610,15 +612,21 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
   const CloudAtlas atlas = cloud_atlas(s);
   const auto [shapes, noise] = add_cloud_shapes(b, s, atlas);
   const Input sent = Input::of(b.add(kCloudSent, {}));
-  Input in = Input::absent();
-  ir::Hash lit{};
-  if (lights(s)) {
-    const CloudLights all = cloud_lights(s, atlas, step);
-    lit = scene::clouds_light_hash(s, step);
-    in = Input::of(b.add(kCloudLight, {Value::of(lit), Value::u32(step), Value::u32(all.width), Value::u32(all.height())}, {{shapes}, {noise}}));
+  // A walk has the light of its own step, which is made once for all steps that have it.
+  std::map<U, std::pair<ir::Hash, Input>> lit;
+  const auto light_at = [&](U own) {
+    const auto [at, fresh] = lit.try_emplace(own, ir::Hash{}, Input::absent());
+    if (!fresh || !lights(s)) return at->second;
+    const ir::Hash hash = scene::clouds_light_hash(s, own);
+    U first = 0;
+    while (first < own && scene::clouds_light_hash(s, first) != hash) ++first;
+    const CloudLights all = cloud_lights(s, atlas, first);
+    return at->second = {hash, Input::of(b.add(kCloudLight, {Value::of(hash), Value::u32(first), Value::u32(all.width), Value::u32(all.height())}, {{shapes}, {noise}}))};
+  };
+  for (U k = 0; k < areas.size() && !areas[k].shader; ++k) {
+    const auto [hash, light] = light_at(areas[k].step);
+    out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(areas[k].step), Value::u32(k), Value::u32(areas[k].divide), Value::of(hash)}, {{shapes}, {noise}, {sent}, {light}}));
   }
-  for (U k = 0; k < areas.size() && !areas[k].shader; ++k)
-    out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(areas[k].step), Value::u32(k), Value::u32(areas[k].divide), Value::of(lit)}, {{shapes}, {noise}, {sent}, {in}}));
   return out;
 }
 

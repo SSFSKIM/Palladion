@@ -204,6 +204,11 @@ Shader::Shader(const Draw& draw, double near, const Shader* like, const Nine* ba
     }
     return;
   }
+  if (code()) return;
+  if (view()) {
+    if (!p.seen) throw Refused("node " + std::to_string(draw.node) + ": a view in a picture whose views are not shown");
+    return;
+  }
   if (p.kind == Paint::Kind::Image) {
     image_ = std::make_shared<const image::Reader>(p);
     return;
@@ -296,12 +301,18 @@ bool Shader::has_beside() const {
 }
 bool Shader::known(P2 centre) const { return known(next(centre), centre); }
 bool Shader::known(const std::array<double, 6>& next, P2 centre) const {
+  if (view()) return true;
   if (lit_) return lit_->known(centre, after(draw_->paint.to_gradient, next)) && !(base_ && (base_->shader.by_pixel() || base_->shader.has_beside()) && !base_->shader.known(next, centre));
   if (bent_) return bent_->parts[bent_->net.triangle(on(to_own_, on(next, centre)))].known(next, centre);
   return image::Reader(*draw_->paint.image, draw_->paint.wrap, false, after(to_own_, next)).known();
 }
 Rgba Shader::of_pixel(double i, double j, int level) const { return of_pixel(next({i + 0.5, j + 0.5}), {i + 0.5, j + 0.5}, level); }
 Rgba Shader::of_pixel(const std::array<double, 6>& next, P2 centre, int level) const {
+  if (view()) {
+    const Seen& s = *draw_->paint.seen;
+    const std::size_t p = 3 * (std::size_t(centre.y) * std::size_t(s.width) + std::size_t(centre.x));
+    return painted({s.rgb[p], s.rgb[p + 1], s.rgb[p + 2], 1});
+  }
   if (bent_) return bent_->parts[bent_->net.triangle(on(to_own_, on(next, centre)))].of_pixel(next, centre, level);
   const auto to_image = after(to_own_, next);
   return painted(image::Reader(*draw_->paint.image, draw_->paint.wrap, false, to_image).of_pixel(on(to_image, centre), level));
@@ -349,6 +360,8 @@ Rgba Shader::fill(double x, double y, int level) const {
   if (field_) return painted(field_->at(in_paint(x, y), level));
   if (streak_) return painted(streak_->at(in_paint(x, y), level));
   if (image_) return painted(image_->at(in_paint(x, y)));
+  if (view()) throw Refused("node " + std::to_string(draw_->node) + ": a view in what isn't the frame's own pixels");
+  if (code()) return painted(draw_->paint.code->at(in_paint(x, y), {to_own_[0], to_own_[1]}, {to_own_[2], to_own_[3]}, draw_->paint.box));
   double t;
   return coordinate(x, y, t) ? color(x, y, t) : Rgba{};
 }
@@ -439,6 +452,7 @@ double Shader::grain_seams(P2 low, P2 high, int level, std::vector<std::pair<P2,
 
 double Shader::paint_seams(P2 low, P2 high, int level, std::vector<Line>& lines, std::vector<Circle>& circles, std::vector<std::pair<P2, P2>>& chords, const lit::Beside* beside) const {
   if (constant_) return 0;
+  if (code()) return 1e-3;  // the area renderer looks at it in parts, others at each level
   if (lit_) {
     const NetReader::Shown shown = lit_->net() ? lit_->net()->shown(low, high, draw_->paint.to_gradient) : NetReader::Shown{};
     if (shown.edges.size() <= kMostEdges)
