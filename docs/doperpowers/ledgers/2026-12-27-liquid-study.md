@@ -59,9 +59,33 @@ On the card (first on the software driver) it does the same: .0004 to .0012 at r
 
 **What is let go:** what comes further than 3 m, or twice as far as all that it fills and goes round is wide, beyond the box of those.
 
+## A jug into a glass, on the card, 2026-12-28
+
+**Making the kernels** took 105 s on an L4. Each question about walls (nearest skin, way out, is a wall between) had been copied into every place that asks it. Asked at one place in a loop, the kernels are 5 to 8 times smaller, and made beside each other the slowest takes 1.7 s.
+
+**The pour at 5 mm to 3.5 s,** 578 steps, 6000 to 7200 bricks, every dispatch by itself on an L4:
+
+| | s in all | ms a dispatch |
+|---|---|---|
+| the surface brought to its particles | 35.5 | 60: each place looked for its particles |
+| the solves (relax 8.1, down 4.0, sums 1.5, apply 1.0, bottom 1.0, to coarser .5) | 16.1 | .1 |
+| the surface carried | 4.6 | 7.9 |
+| rows of the solve | 1.9 | 1.6 |
+| particles moved | 1.7 | 3.0 |
+| particles to faces | 1.2 | 1.0 |
+| all | 68.4 | |
+
+The first has since been turned round: each particle writes to the places about it, in group memory. The solve (conjugate gradients with one sum a round, a block smoother in group memory, one group of 512 for the coarsest level) had already gone from 9 or 10 rounds to 7 or 8 with half the dispatches.
+
+**What a jug and a glass brought to light:**
+
+- *A particle in a wedge*, between the foot of the glass and the table, is put out of one wall into the other, and the way it was put, over the step, had been taken for speed. It grew until the step's length broke down. What a wall puts out is no speed: a particle leaves a wall with no more than it came with and the wall's own.
+- *The first moment* had a surface that ended at the glass, all later ones go .1 cell into it: ragged streaks at t = 0 only.
+- *Glass and water with the same place for a skin* give no clean picture whatever the mesh. The water goes a little into the glass and gives way to it: the glass's own skin is the one between the two (in both renderers, `docs/doperpowers/specs/2026-12-24-3d-light-definition.md`).
+- *A hollow narrower than some cells* had no seed of the grid inside. The seed is the nearest grid place that is seen from the hollow.
+
 ## Next
 
-1. On a card: how long each part takes; cells of 2.5 and 1.25 mm.
-2. The picture's mesh, closed, a little way into the glass.
-3. A pool shut in with no surface; a budget where a thin stream hangs together with a large pool.
-4. Particles that come in: a tap.
+1. Cells of 2.5 and 1.25 mm on a card.
+2. A pool shut in with no surface; a budget where a thin stream hangs together with a large pool.
+3. Particles that come in: a tap.
