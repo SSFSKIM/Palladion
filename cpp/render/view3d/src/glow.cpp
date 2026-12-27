@@ -15,6 +15,7 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/lines.h"
+#include "palladion/render/view3d/lines_tiles.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -45,11 +46,11 @@ struct Params {
   float past[2]{};
   std::uint64_t ow = 0, s = 0, edge = 0, glass_near = 0, glass_ow = 0, glass_s = 0, glass_edge = 0, motion = 0, glass_motion = 0, near = 0, away = 0, glass_light = 0, glass_display = 0;
   float range = 0;
-  U lines = 0;
-  std::uint64_t lined[loop::kLinedPictures]{};
-  std::uint64_t cards = 0;
+  U pad = 0;
+  std::uint64_t lines_at = 0, cards = 0;
+  LinedRef lines;  // which that says the address of
 };
-static_assert(sizeof(Params) == 256);
+static_assert(sizeof(Params) == 360 && offsetof(Params, lines) == 232);
 struct Push {
   std::uint64_t params = 0;
   U row0 = 0, rows = 0;
@@ -79,7 +80,7 @@ Implementation implementation(bool two) {
   i.kind = kGlowLight;
   i.id = "view3d.glow";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}, {coverage2d::kLayerForm}, {loop::kLinedPicture}, {kSheetPaperForm, kLightPlacesForm}}};
+  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}, {coverage2d::kLayerForm}, {kLinesDrawnForm}, {kSheetPaperForm, kLightPlacesForm}}};
   const auto module = loop::shaders::finish_light();
   i.exec.modules = {module};
   for (const char* entry : {"csGlowLight", "csGlowLightVeil", "csGlowMoved", "csGlowMovedVeil", "csGlowMovedCards", "csGlowMovedCardsVeil", "csGlowClear", "csGlowCollect"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.glow.") + entry});
@@ -147,8 +148,7 @@ Implementation implementation(bool two) {
       read(Motion, ViewNear);
       p.uses.push_back({SlotRef::own(Away), gpu::Access::Read, gpu::kStageCompute});
       p.uses.push_back({SlotRef::own(Sums), gpu::Access::ReadWrite, gpu::kStageCompute});
-      if (present(n, Lined))
-        for (U k = 0; k < loop::kLinedPictures; ++k) read(Lined, 1 + k);
+      for (U k = 0; k < n.inputs[Lined].size() * kLinePictures; ++k) p.uses.push_back({SlotRef::input(Lined, std::int32_t(k / kLinePictures), k % kLinePictures), gpu::Access::Read, gpu::kStageCompute});
       if (cards) card_uses(p);
       f.passes.push_back(std::move(p));
       f.passes.push_back(pass("glow collect", "glow.cells", 100));
@@ -258,9 +258,8 @@ Implementation implementation(bool two) {
       }
     }
     if (moves) p.sums = e->address(c.uses[use++][0]);
-    if (pass == Light && given(Lined)) {
-      for (std::uint64_t& h : p.lined) h = handle();
-      p.lines = U(f.producers.lines->light) | U(f.producers.lines->shown) << 1;
+    if (pass == Light && moves && !n.inputs[Lined].empty()) {
+      p.lines = lined_ref(lined_of(*f.description), [&](U, U) { return handle(); });  // in the order that the pass names them
     }
     if (cards && pass == Light) p.cards = by.address(card(1));
     else if (use < c.uses.size()) p.records = e->address(c.uses[use][0]);
@@ -273,6 +272,7 @@ Implementation implementation(bool two) {
     const bool veils = n.params[Veils].u != 0;
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return e->end();
+    if (p.lines.pictures) p.lines_at = row.address + offsetof(Params, lines);
     std::memcpy(row.bytes.data(), &p, sizeof p);
     const U across = groups(c.width, 4), down = groups(c.height, 4);
     Push push{row.address, 0, down};
@@ -301,11 +301,10 @@ void register_glow_light(Registry& r, bool with_cards) {
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_glow_light: " + error); };
   const NodeKind *flat = r.kind(loop::kFinishSource), *composite = r.kind("engine.composite");
   if (!flat || !composite) throw std::logic_error("register_glow_light: after register_finish");
-  if (r.kind(kShutterLookup)) register_shutter_lined(r, {.cards = with_cards});
-  flat = r.kind(loop::kFinishSource), composite = r.kind("engine.composite");
+  ensure_lines_drawn_form(r);
   NodeKind k = *flat;
   k.id = kGlowLight;
-  PortDecl view = composite->inputs.at(0), wide, glass, overlay = composite->inputs.at(1), motion, lined = flat->inputs.at(0);
+  PortDecl view = composite->inputs.at(0), wide, glass, overlay = composite->inputs.at(1), motion, lined;
   view.list = overlay.list = false;
   view.optional = overlay.optional = true;
   view.ids_reads = overlay.ids_reads = IdsRead{};
@@ -313,7 +312,7 @@ void register_glow_light(Registry& r, bool with_cards) {
   glass.name = "glass", glass.optional = true;
   motion.name = "motion", motion.optional = true;
   PortDecl cards = r.kind("engine.view3d")->inputs.at(1);  // that `wide` is without
-  lined.name = "lined", lined.optional = true;
+  lined.name = "lined", lined.list = true;
   PortDecl sheets;
   sheets.name = "sheets", sheets.structure = Structure::Records, sheets.list = true;
   k.inputs = {view, wide, glass, overlay, motion, cards, lined, sheets};
@@ -325,7 +324,7 @@ void register_glow_light(Registry& r, bool with_cards) {
 }
 
 NodeRef add_glow_light(GraphBuilder& b, const Seen& seen, const loop::Finish& f, schema::Look look) {
-  return b.add(kGlowLight, {Value::f32(f.bloom_from), Value::f32(f.exposure), Value::boolean(f.veils()), look_param(look, 1)}, {{seen.view}, {seen.wide}, {seen.glass}, {seen.overlay}, {seen.motion}, seen.cards, {seen.lined}, seen.sheets});
+  return b.add(kGlowLight, {Value::f32(f.bloom_from), Value::f32(f.exposure), Value::boolean(f.veils()), look_param(look, 1)}, {{seen.view}, {seen.wide}, {seen.glass}, {seen.overlay}, {seen.motion}, seen.cards, seen.lined, seen.sheets});
 }
 
 }  // namespace palladion::render::view3d
