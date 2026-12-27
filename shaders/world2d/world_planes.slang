@@ -778,7 +778,7 @@ struct Planes {
             I[0] = o.which | (min(o.waits, 0xFFFFu) << 16u), I[1] = o.mask, I[2] = o.shows.x, I[3] = o.shows.y, I[4] = o.shows.z;
         }
         if (first == 0u) first = at + 1u;
-        else if (first != kNone) askedRecords()[record - 1u + RECORD_BEHIND] = at + 1u;
+        else if (first != kNone) askedRecords()[(record - 1u) + RECORD_BEHIND] = at + 1u;
         record = at + 1u;
         s.light = float3(0.0f), s.left = float3(1.0f), s.mean = 1.0f, s.even = true, many = 0u;
     }
@@ -786,7 +786,7 @@ struct Planes {
     bool asks(float3 behind) {
         if (first == 0u) return false;
         if (first == kNone) return true;
-        uint* R = askedRecords() + record - 1u;
+        uint* R = askedRecords() + (record - 1u);
         for (uint i = 0u; i < 3u; ++i) R[RECORD_REST + i] = asuint(behind[i]);
         askLooks(first - 1u, anyWide);
         return true;
@@ -943,7 +943,7 @@ void layByLooks<let ALL : bool>(uint3 group, uint lane) {
     uint next = askedLooks(ALL)[at] + 1u;
     float3 light = float3(0.0f), left = float3(1.0f);  // the first lane's alone
     while (next != 0u) {
-        uint* R = askedRecords() + next - 1u;
+        uint* R = askedRecords() + (next - 1u);
         const uint2 pixel = uint2(R[RECORD_PIXEL] & 0xFFFFu, R[RECORD_PIXEL] >> 16u);
         const uint tile = (pixel.y / kTile) * across() + pixel.x / kTile;
         Planes planes = Planes(planeWords(tile), g.seen + tile * wordsEach(), pixel);
