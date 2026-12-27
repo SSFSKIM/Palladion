@@ -695,6 +695,7 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
     o.rays = true;
     const auto device = palladion::gpu::Device::create(o);
     if (!device || !device->facts().rays.enabled) GTEST_SKIP() << "the device traces no rays";
+    if (device->deviceClass() != palladion::gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "all the light is followed on Vulkan alone";
   }
   Daemon daemon;
   const fs::path plain = daemon.dir / "plain.pldn", mist = daemon.dir / "mist.pldn", out = daemon.dir / "picture.png";

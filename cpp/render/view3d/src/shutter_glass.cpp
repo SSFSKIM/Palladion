@@ -133,6 +133,16 @@ Address edge_records(const SizeContext& c) {
   return std::min(pixels, c.learned[1].value_or(first_edges(pixels)));
 }
 
+// A visible fragment of any layer may change the pixel, even if it is clear in the first view.
+std::span<const U> paint_of(const void* frame, U step) {
+  const auto& shutter = regions::FrameContext::from(frame).producers.shutter;
+  if (!shutter || step != graph::view_step(0, shutter->view->view3d.steps3d)) return {};
+  return shutter->paint[1];
+}
+U paint_tiles(const Sizes& sizes, U width, U height) {
+  return U(sizes.slots[kOwn(glass_step::Heads)] / sizeof(U)) - tiles(width) * tiles(height);
+}
+
 Sizes sizes(const SizeContext& c, bool metal) {
   Sizes s = id_step::sizes(c);
   if (!s.error.empty()) return s;
@@ -145,6 +155,11 @@ Sizes sizes(const SizeContext& c, bool metal) {
   s.absent = {id_step::kIds, raster_step::kDepth};
   s.slots[kLayer] = sizeof(GlassLayer);
   if (!glass_step::sizes(c, c.width, c.height, 1, own_of(metal), s)) return s;
+  if (const auto paint = paint_of(c.frame, c.nodes.front()->params[2].u); !paint.empty()) {
+    s.slots[0] += paint.size_bytes();
+    s.slots[kOwn(glass_step::Heads)] += Address(tiles(c.width)) * tiles(c.height) * sizeof(U);
+    if (s.slots[kOwn(glass_step::Heads)] / sizeof(U) > UINT32_MAX) s.error = "a view's glass exceeds tile addressing";
+  }
   if (edge_records(c) > (UINT32_MAX - Address(gpu::kBumpInFlight) * 16) / 16) s.error = "a view's glass exceeds guarded pool addressing";
   if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edge_records(c) * 64) > c.slot_bytes_limit) s.error = "a view's glass exceeds the contiguous byte limit";
   std::ranges::copy(raster_step::counts(c.frame, c.width, c.height), std::back_inserter(s.counts));
@@ -158,6 +173,12 @@ void upload(const CpuContext& c) {
   const auto& f = data_of(c.frame);
   const auto& p = c.nodes.front()->params;
   raster_step::light_at(c.frame, p[3].u, c.stream[0]);
+  if (const auto paint = paint_of(c.frame, p[2].u); !paint.empty()) {
+    // see_through.slang: the draw bits after the step, size.z the first tile word in the cleared heads.
+    const U first = paint_tiles(c.sizes, c.width, c.height);
+    std::memcpy(c.stream[0].data() + offsetof(StepUniforms, size) + 2 * sizeof(U), &first, sizeof first);
+    std::memcpy(c.stream[0].data() + sizeof(StepUniforms), paint.data(), paint.size_bytes());
+  }
   lit_step::put(f, p[2].u, p[3].u, c.width, c.stream[1].data() + (c.stream[1].size() - lit_step::bytes(f)));
   glass_step::upload(c, 1, kOwn, sample_words(c.sizes));
 }
@@ -187,6 +208,7 @@ void record(RecordContext& c) {
     MotionPush p;
     p.width = c.width, p.height = c.height, p.target = c.height << 16 | c.width;
     p.heads = by.address(SlotRef::own(kOwn(glass_step::Heads)));
+    if (!paint_of(c.frame, step).empty()) p.tiles = p.heads + Address(paint_tiles(c.sizes, c.width, c.height)) * sizeof(U);
     p.queues = by.address(SlotRef::own(kOwn(glass_step::Pools))) + glass_step::kQueues;
     p.seen = by.address(out(GlassTiles));
     glass_step::declare_queues(*e, by.use(SlotRef::own(kOwn(glass_step::Pools))), 0, c.sizes);

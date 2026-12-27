@@ -187,8 +187,8 @@ Sizes sizes(const SizeContext& c, bool shapes) {
   s.slots.assign(shapes ? kAll : kRigid, 0);
   s.extents.assign(s.slots.size(), {0, 0});
   s.slots[Motions] = motion_bytes(data, a.later);
-  s.slots[Chunks] = (2 + Address(data.view->triangle_ids().chunks)) * 4;
-  s.slots[Values] = sizeof(Params);
+  s.slots[Chunks] = (2 + Address(data.view->triangle_ids().chunks) + (a.later ? 0 : data.paint[0].size())) * 4;
+  s.slots[Values] = sizeof(Params) + (a.later ? 0 : data.swept.size() * sizeof(U));
   s.slots[Refs] = kViews * kGivenRef;
   s.slots[Counts] = lists * 4;
   s.slots[Over] = 16;
@@ -214,12 +214,21 @@ std::vector<std::vector<Address>> outputs(const SizeContext& c) {
 void upload(const CpuContext& c, const ShutterOptions& with, bool shapes) {
   const auto& data = data_of(c.frame);
   const U steps = c.nodes.front()->params[Steps].u;
-  put_motions(data, asked(*c.nodes.front(), shapes).later, {c.width, c.height}, c.stream[Motions]);
+  const bool later = asked(*c.nodes.front(), shapes).later;
+  put_motions(data, later, {c.width, c.height}, c.stream[Motions]);
   const auto chunks = chunk_draws(*data.view);
   std::memcpy(c.stream[Chunks].data(), chunks.data(), chunks.size() * sizeof(U));
+  if (!later && !data.paint[0].empty())
+    std::memcpy(c.stream[Chunks].data() + chunks.size() * sizeof(U), data.paint[0].data(), data.paint[0].size() * sizeof(U));
   Params p = params_of(c.frame, c.width, c.height, steps, with);
   p.far = 0;  // the nearness kept is one over the distance
   if (has_layer(c.frame)) p.flags |= kLayered;
+  if (!later && !data.swept.empty()) {
+    p.flags |= kSwept;
+    std::memcpy(c.stream[Values].data() + sizeof p, data.swept.data(), data.swept.size() * sizeof(U));
+  }
+  const auto& scene = *data.view->source->scene3;
+  if ((!scene.lines.empty() || !scene.cards.empty()) && (!data.paint[0].empty() || !data.paint[1].empty())) p.flags |= kTimedPaint;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
 }
 
@@ -261,6 +270,7 @@ void record(RecordContext& c, bool shapes) {
             c.width, c.height, q.scale, tolerance(data.view->height), {depth[0], depth[1]}, (eye.projection == schema::Projection::Perspective ? 1u : 0u) | a.layers() << 1, copied.count, 0, copied.chunks,
             by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(out(ViewNear)), by.handle(out(ViewMotion)),
             shapes ? by.handle(SlotRef::own(Shapes)) : 0};
+    if (!a.later && !data.paint[0].empty()) p.flags |= 8u;
     if (a.later) {
       p.tiles = by.address(first(ViewTiles));
       e->dispatchIndirect(c.pipelines[CsMoved], &p, sizeof p, by.use(first(ViewTiles)), 16);
