@@ -33,6 +33,7 @@ struct Bar {
   D3 at, half;
   double lean = 0;  // about z, in radians
   D3 goes{};        // within the frame
+  double sends = 0;  // light of its own
 };
 struct Shot {
   std::vector<Lamp> lamps{{{.5, .6, 0}}};
@@ -126,6 +127,7 @@ struct Room : eval::test::Package {
     place(n, b.at, to, whole), base(n, P::Scale, constant({b.half[0], b.half[1], b.half[2]}));
     if (b.lean != 0) base(n, P::Rotation, constant({0, 0, std::sin(b.lean / 2), std::cos(b.lean / 2)}));
     base(n, P::BaseColor, constant({.4, .4, .4}));
+    if (b.sends > 0) base(n, P::Emission, constant({b.sends, b.sends, b.sends}));
   }
 };
 
@@ -332,12 +334,15 @@ struct Moving { std::string name; Shot shot; double mean, past; };
 std::vector<Moving> moving() {
   const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 9, .25}}};
   // A ball's worth of a thing beside it all that moves, so that the shadow on the card rests: nothing of it may change.
-  std::vector<Bar> beside = column, goes = column, thin = column;
+  std::vector<Bar> beside = column, goes = column, thin = column, window;
   beside.push_back({{-3.2, 1.8, .3}, {.1, .1, .1}, 0, {.3, 0, 0}});
   goes[0].goes = {.4, 0, 0};
   // A narrow figure that crosses the column's shadow between the two views, and meets it.
   thin.push_back({{-1.6, 0, .35}, {.03, .8, .03}, 0, {1.6, 0, 0}});
+  // Through paper of half the opacity shows what is ten times as bright as white: no other picture than before anything moved.
+  window = {beside.back(), {{-.9, .3, -1}, {.6, .9, .05}, 0, {}, 10}};
   return {{"beside", {.bars = beside}, .5, .003},
+          {"window", {.bars = window, .opacity = .5}, .5, .003},
           {"column", {.bars = goes}, .6, .004},
           {"columnWide", {.lamps = {{{.5, .6, 0}, 4, .12}}, .bars = goes}, .6, .004},
           {"card", {.bars = column, .goes = {.4, .1, 0}}, .6, .004},
