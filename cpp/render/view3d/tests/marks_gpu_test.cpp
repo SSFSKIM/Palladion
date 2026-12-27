@@ -2,9 +2,11 @@
 // gives with it laid by its u and v, or made of what the mark is made of; by every path that shades a triangle.
 #include <cmath>
 #include <numbers>
+#include <random>
 
 #include "films.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/view3d/mark_tree.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
@@ -264,6 +266,54 @@ TEST(MarksGpu, OnGlassItHidesWhatIsBehind) {
   fading.glass = false, half.translucent = true;
   fading.material.base_color[3] = half.material.base_color[3] = .5f;
   EXPECT_LE(most(films.picture(s, {behind, fading}, {}), films.picture(s, {behind, half}, {})), 2);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Hundreds, of every size and turn and some of them long or without an edge, thirty of them in one heap: found by their places they give the
+// picture to the bit that asking each gives, whatever lies over what.
+TEST(MarksGpu, ManyAreFoundWhereTheyAre) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Colours s;
+  std::mt19937 rng(7);
+  const auto any = [&](double a, double b) { return a + (b - a) * double(rng()) / 4294967296.; };
+  std::vector<scene::DrawMark> marks;
+  for (int k = 0; k < 400; ++k) {
+    auto m = over({float(any(0, 1)), float(any(0, 1)), float(any(0, 1))});
+    const double size = std::exp(any(std::log(.01), std::log(k % 40 ? .25 : 1.5)));
+    m.size = {float(size), float(size * any(.2, 1))}, m.soft = k % 3 ? 0 : m.size[1] / 4, m.opacity = float(any(.3, 1)), m.roughness = float(any(.1, .9));
+    m.full = .3f, m.none = .05f;
+    if (k % 5 == 0) m.near = -HUGE_VALF, m.far = HUGE_VALF;
+    if (k % 7 == 0) m.multiplies = m.sheer = true, m.metals = m.roughens = m.glows = m.coats = m.coat_roughens = false;
+    if (k % 11 == 0) m.image = on(Kind::Color, s.texels);
+    if (k == 60 || k == 250) m.size = {0, 0}, m.image.reset(), m.opacity = .1f;  // everywhere
+    const double x = k % 13 ? any(-1, 1) : any(-.02, .02), y = k % 13 ? any(-1, 1) : any(-.02, .02);
+    // Turned about its own axis, which leans, and wider in its own space where it is stretched: from the square's space to the mark's.
+    const double a = any(0, 6.28), lean = any(-.9, .9), by = k % 4 ? 1 : any(.5, 3), c = std::cos(a), n = std::sin(a), p = std::cos(lean), q = std::sin(lean);
+    const double rows[3][3] = {{by * c * p, by * n, -by * c * q}, {-n * p, c, n * q}, {q, 0, p}};
+    scene::CutterPlace into{};
+    for (std::size_t r = 0; r < 3; ++r) {
+      for (std::size_t o = 0; o < 3; ++o) into[3 * o + r] = rows[r][o];
+      into[9 + r] = -(rows[r][0] * x + rows[r][1] * y);
+    }
+    marks.push_back({std::make_shared<const scene::Mark>(std::move(m)), {into}, k % 6 == 0});
+  }
+  const auto turns = marks_in_turn;
+  for (const Path& path : paths(*dev))
+    for (const bool roomy : {true, false}) {
+      SCOPED_TRACE(path.name);
+      scene::Draw3 d = painted(s, true, path.lists);
+      d.sheet = true, d.marks = marks;
+      marks_in_turn = 1u << 20;
+      const Bytes each = films.picture(s, {d}, path.how);
+      marks_in_turn = turns;
+      if (roomy) d.marks_room = {-1, -1, 0, 1, 1, 0};
+      // One more that is nowhere near: another frame, so nothing is taken from the first.
+      d.marks.push_back(laid(over({1, 0, 0}), {1, 0, 0, 0, 1, 0, 0, 0, 1, roomy ? 50. : 70., 0, 0}));
+      EXPECT_EQ(most(films.picture(s, {d}, path.how), each), 0);
+      EXPECT_GT(most(each, films.picture(s, {painted(s, true, path.lists)}, path.how)), 100) << "nothing shows";
+    }
+  marks_in_turn = turns;
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

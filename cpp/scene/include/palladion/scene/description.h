@@ -709,6 +709,7 @@ struct Draw3 {
   /// What lies painted on it, the lowest first; no FrameSnapshot holds any. `sheet`: it bounds no body and isn't closed, so its two
   /// sides are told apart. `shared_fade`: of `glass` that has some, how much of its opacity fades what lies on it too.
   std::vector<DrawMark> marks;
+  std::optional<std::array<double, 6>> marks_room;  // the box round it, lowest corner first, where one holds at every step; it follows from the rest and is hashed nowhere
   bool sheet = false;
   float shared_fade = 1;
   /// Of a cut face that wears its body's `cut_shader`, or else its `shader`, which it does unless `cut_color` states a colour that

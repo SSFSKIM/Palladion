@@ -5,7 +5,7 @@ pld_test(pld_view3d_mesh_test SOURCES tests/mesh_test.cpp DEPS pld_view3d_mesh p
 pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/mark_tree.cpp src/air.cpp src/plane_place.cpp src/card.cpp ../tier1/src/slug.cpp
   PUBLIC_DEPS pld_scene pld_eval pld_exprnodes_layout pld_shapes_layout pld_regions)
 target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
-pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
+pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp tests/mark_tree_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
 pld_test(pld_view3d_plane_place_test SOURCES tests/plane_place_test.cpp DEPS pld_view3d_prepare)
 
 pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/edge_step.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/lines_step.cpp src/surfaces.cpp src/formula_hits.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/lines.cpp src/bodies.cpp src/cloud_shade.cpp src/card_pictures.cpp src/card_order.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node pld_exprnodes

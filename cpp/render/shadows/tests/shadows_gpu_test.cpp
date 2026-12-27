@@ -109,7 +109,12 @@ TEST(ShadowsGpu, WhatIsPaintedOnGlassIsInItsShadow) {
   w.ask->width = 640, w.ask->height = 360;
   ASSERT_NO_FATAL_FAILURE(w.open());
   // So much of the glass, and what fades that and the label: glass that nobody sees has the label's shadow too.
-  for (const auto& [own, fade] : {std::pair{.4f, 1.f}, {.01f, 1.f}, {.4f, .5f}}) {
+  // Once the label is 25 of its pieces, which lie over one another at their edges: so many are found by their places.
+  struct Case {
+    float own, fade;
+    bool pieces;
+  };
+  for (const auto& [own, fade, pieces] : {Case{.4f, 1, false}, {.01f, 1, false}, {.4f, .5f, false}, {.4f, 1, true}}) {
   // The label is on the upper of the pane's two faces alone, and a Box here stands for both.
   const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, own * fade}, label{pane.at, {.2f, .15f, 1e-4f}, 1 - std::sqrt((1 - fade) / (1 - own * fade))};
   scene::Mark m;
@@ -117,6 +122,16 @@ TEST(ShadowsGpu, WhatIsPaintedOnGlassIsInItsShadow) {
   scene::Draw3 glass = box(pane);
   glass.glass = true, glass.shared_fade = fade;
   glass.marks = {{std::make_shared<const scene::Mark>(m), {{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}}, false}};
+  if (pieces) {
+    glass.marks.clear();
+    const auto side = [](int k) { return std::pair{std::max(-.5 + .2 * k - .03, -.5), std::min(-.3 + .2 * k + .03, .5)}; };
+    for (int k = 0; k < 25; ++k) {
+      const auto [left, right] = side(k % 5);
+      const auto [low, high] = side(k / 5);
+      m.size = {float(right - left), float(high - low)};
+      glass.marks.push_back({std::make_shared<const scene::Mark>(m), {{1, 0, 0, 0, 1, 0, 0, 0, 1, -(left + right) / 2, -(low + high) / 2, 0}}, false});
+    }
+  }
   const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .1f), panel(2, .3f, .3f, .8f)};
   const auto d = above({box(kFloor), glass}, lamps);
   ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));

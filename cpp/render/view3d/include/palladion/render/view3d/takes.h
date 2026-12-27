@@ -23,6 +23,7 @@ struct Takes {
   };
   std::vector<Cut> cuts;  // the draws that cutters take part of away or that something is painted onto, ascending
   std::uint32_t marks = 0;   // the records of what is painted onto them
+  std::size_t tree_bytes = 0;  // and which of them are where (mark_tree.h)
   ir::Hash hash{};           // of it all, wherever the device has the images; zero where `words` is empty
 
   /// Whether every word is at most `most`, and there is no image and no cutter.

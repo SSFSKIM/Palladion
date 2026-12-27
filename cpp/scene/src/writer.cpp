@@ -557,10 +557,12 @@ void Writer::lay_marks(const Scene& sc, Marks3& m) const {
 void Writer::put_marks(const Scene& sc, Marks3&& m, Draw3& d) const {
   const eval::Bounds& box = node(sc, m.node).local_bounds;
   const bool boxed = d.kind != Draw3::Kind::Shape && box.min[0] <= box.max[0] && std::isfinite(box.min[0]);
+  if (boxed && std::isfinite(box.max[0] - box.min[0]) && !(d.kind == Draw3::Kind::Kernel && d.kernel.params.size() > d.kernel.leaf_count))
+    d.marks_room = {box.min[0], box.min[1], box.min[2], box.max[0], box.max[1], box.max[2]};
   std::erase_if(m.marks, [&](DrawMark& x) {
     if (std::ranges::all_of(x.into, [&](const CutterPlace& p) { return p == x.into[0]; })) x.into.resize(1);
     const Mark& mark = *x.mark;
-    if (x.into.size() > 1 || x.from_scene || !boxed || (d.kind == Draw3::Kind::Kernel && d.kernel.params.size() > d.kernel.leaf_count)) return false;
+    if (x.into.size() > 1 || x.from_scene || !d.marks_room) return false;
     const CutterPlace& p = x.into[0];
     const double reach[3] = {mark.size[0] > 0 ? mark.size[0] / 2 : HUGE_VAL, mark.size[1] > 0 ? mark.size[1] / 2 : HUGE_VAL, 0};
     for (std::size_t r = 0; r < 3; ++r) {

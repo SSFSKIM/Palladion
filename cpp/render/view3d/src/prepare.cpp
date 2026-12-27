@@ -1,5 +1,7 @@
 #include "palladion/render/view3d/prepare.h"
 
+#include "palladion/render/view3d/mark_tree.h"
+
 #include "palladion/eval/tables.h"
 #include "palladion/ir/light_colour.h"
 #include "palladion/render/view3d/abi.h"
@@ -421,13 +423,21 @@ abi::MarkShape mark_shape(const scene::Mark& m) {
   return {{m.size[0] / 2, m.size[1] / 2}, held(m.near), held(m.far), m.soft, m.full, m.none, {}};
 }
 namespace {
-// What is painted onto a draw, after `to`: its images' handles come with the others' (FrameData::put_images).
+std::vector<const scene::DrawMark*> all_marks(const scene::Draw3& d) {
+  std::vector<const scene::DrawMark*> out;
+  out.reserve(d.marks.size());
+  for (const scene::DrawMark& m : d.marks) out.push_back(&m);
+  return out;
+}
+// What is painted onto a draw, after `to`, and nothing comes after it: its images' handles come with the others' (FrameData::put_images).
 std::byte* put_marks(const scene::Draw3& d, const scene::Vec3d& origin, size_t step, double exposure, std::byte* to) {
   const auto put = [&](const auto& v) {
     static_assert(sizeof v == sizeof(abi::SurfaceImage));
     std::memcpy(to += sizeof v, &v, sizeof v);
   };
-  put(abi::MarkList{uint32_t(d.marks.size()), d.sheet ? 1u : 0u, d.glass && d.shared_fade > 0 ? 1 / d.shared_fade : 0, {}});
+  const auto all = all_marks(d);
+  const size_t tree = mark_tree_bytes(all);
+  put(abi::MarkList{uint32_t(d.marks.size()), d.sheet ? 1u : 0u, d.glass && d.shared_fade > 0 ? 1 / d.shared_fade : 0, tree ? 1 + 4 * uint32_t(d.marks.size()) : 0, {}});
   for (const scene::DrawMark& on : d.marks) {
     const scene::Mark& m = *on.mark;
     put(mark_place(on, origin, step));
@@ -445,6 +455,7 @@ std::byte* put_marks(const scene::Draw3& d, const scene::Vec3d& origin, size_t s
     }
     put(image);
   }
+  if (tree) put_mark_tree(all, d.marks_room ? d.marks_room->data() : nullptr, origin, step, to += sizeof(abi::SurfaceImage));
   return to;
 }
 
@@ -537,7 +548,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         const uint32_t scale = scale_of(d);  // before the draw's own
         p.images.push_back({s.runs[r].first + i, p.record_count * kImagesARecord, scale});
         look_at(p, s.runs[r], r, i).meta[0] |= p.record_count << kFirstImageFrom;
-        const uint32_t entries = before_marks(d) + (d.marks.empty() ? 0 : 1 + 4 * uint32_t(d.marks.size()));
+        const uint32_t entries = before_marks(d) + (d.marks.empty() ? 0 : 1 + 4 * uint32_t(d.marks.size()) + uint32_t(mark_tree_bytes(all_marks(d)) / sizeof(abi::SurfaceImage)));
         p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
       }
   if (p.record_count > before_images && p.record_count > 1u << (32 - kFirstImageFrom)) throw std::invalid_argument("view3d: too many images, lines and cutters on surfaces");

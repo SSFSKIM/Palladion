@@ -1,5 +1,7 @@
 #include "palladion/render/view3d/takes.h"
 
+#include "palladion/render/view3d/mark_tree.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -60,6 +62,7 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
     if (!open(d) || (d.cut_by.empty() && stopping.empty())) return out.words.push_back(word);
     out.words.push_back(kImaged | kOpened | U(out.cuts.size()));
     out.cuts.push_back({U(out.words.size()) - 1, word});
+    out.tree_bytes += mark_tree_bytes(stopping);
     for (const scene::DrawMark* m : stopping) {
       const scene::Mark& of = *m->mark;
       ++out.marks;
@@ -89,13 +92,13 @@ bool Takes::at_most(U most) const {
   return std::ranges::all_of(words, [&](U w) { return w <= most; });
 }
 
-std::size_t Takes::bytes() const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage) + cuts.size() * sizeof(abi::RayCuts) + marks * sizeof(abi::RayMark); }
+std::size_t Takes::bytes() const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage) + cuts.size() * sizeof(abi::RayCuts) + marks * sizeof(abi::RayMark) + tree_bytes; }
 
 void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) const {
   if ((images || !cuts.empty()) && !f) throw std::invalid_argument("view3d: surfaces that let light through in part, of no frame's data");
   const std::size_t records = at + aligned(words.size() * 4), opened = records + images * sizeof(abi::RayImage);
-  std::size_t mark_at = opened + cuts.size() * sizeof(abi::RayCuts);
-  static_assert(sizeof(abi::RayImage) % 16 == 0 && sizeof(abi::RayCuts) % 16 == 0);
+  std::size_t mark_at = opened + cuts.size() * sizeof(abi::RayCuts), tree_at = mark_at + marks * sizeof(abi::RayMark);
+  static_assert(sizeof(abi::RayImage) % 16 == 0 && sizeof(abi::RayCuts) % 16 == 0 && sizeof(abi::RayMark) % 16 == 0 && sizeof(abi::MarkTree) % 16 == 0 && sizeof(abi::MarkNode) % 16 == 0);
   // A word as the kernel has it, the images of its draw written.
   const auto told = [&](U w, U draw) {
     if (!(w & kImaged)) return w;
@@ -123,8 +126,11 @@ void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) con
       r.next = told(cuts[n].next, U(i));
       r.first = U(mark_at - to), r.pane = pane_of(d);
       const auto stopping = stops(d);
-      for (std::size_t m = 0; m < d.marks.size(); ++m)
-        if (std::ranges::find(stopping, &d.marks[m]) != stopping.end()) f->put_ray_mark(U(i), U(m), step, base + mark_at), mark_at += sizeof(abi::RayMark), ++r.marks;
+      for (const scene::DrawMark* m : stopping) f->put_ray_mark(U(i), U(m - d.marks.data()), step, base + mark_at), mark_at += sizeof(abi::RayMark), ++r.marks;
+      if (const std::size_t tree = mark_tree_bytes(stopping)) {
+        put_mark_tree(stopping, d.marks_room ? d.marks_room->data() : nullptr, s.origin, step, base + tree_at);
+        r.tree = U(tree_at - to), tree_at += tree;
+      }
       std::memcpy(base + to, &r, sizeof r);
       w = kImaged | kOpened | U(to / 16);
     } else {
