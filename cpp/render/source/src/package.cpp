@@ -186,6 +186,8 @@ bool reads_layers(const graph::ResolvedPreset& preset) {
 }
 
 bool has_3d(const scene::FrameDescription& d) { return d.scene3 && d.scene3->shows(); }
+// Whether engine.lens is for the frame: layers in the world alone are pictures, each blurred by itself (render/world2d).
+static bool through_lens(const scene::FrameDescription& d, std::uint32_t height) { return has_3d(d) && !world2d::world_alone(d) && view3d::lens_shows(*d.view, height); }
 
 struct Describer::Views {
   Blur blur;  // that the frame is asked for under
@@ -310,7 +312,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   bool pictures = (keeps(blur) || blur.cards) && two->scene3 && !two->scene3->cards.empty();  // among which the views are still two
   // Where a card is read as a picture its pixels ask it at every moment, and none of them through a lens that is open: drawn from its
   // paths it lies in the view's transparent layer, which the lens looks through.
-  const bool lens = blur.middle && has_3d(*two) && view3d::lens_shows(*trial_lens(two, false)->view, blur.size[1]);
+  const bool lens = blur.middle && through_lens(*trial_lens(two, false), blur.size[1]);
   if (pictures && lens) {
     two = worker_.describe(frame, {2, blur.shutter.angle}, later, false, false, drawn_);
     pictures = false;
@@ -356,8 +358,9 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     if (!finish->fixed) return no("what is fixed over it shows other things at one moment than at another");
     finish->earlier = nullptr, finish->hash = scene::finish_hash(*finish);
   }
-  // The composite takes one or every step; those that are the same are drawn once.
-  if (still && steps.size() > 1) {
+  // The composite takes one or every step; those that are the same are drawn once. It has them over what holds still, and over what a lens
+  // shows, which is one view of the whole shutter.
+  if ((still || lens) && steps.size() > 1) {
     std::vector<std::shared_ptr<const scene::OverlayStep>> every;
     for (std::size_t k = 0; k < blur.shutter.steps; ++k) every.push_back(steps[k * steps.size() / blur.shutter.steps]);
     steps = std::move(every);
@@ -394,9 +397,9 @@ std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t f
   // Without a shutter a frame is seen at one moment, and through an open lens as one view alone draws it.
   if (blur.middle && blur.shutter.steps == 1 && out && !diagnostics.has_errors() && has_3d(*out) && scene::scene3_steps(*out) == 1) {
     out = trial_lens(std::move(out), false);
-    if (view3d::lens_shows(*out->view, blur.size[1])) return scene::middle_of_still(*out);
+    if (through_lens(*out, blur.size[1])) return scene::middle_of_still(*out);
   }
-  if (why.empty() || !blur.middle || !out || !has_3d(*out) || (scene::moving_steps(*out) == 1 && !view3d::lens_shows(*out->view, blur.size[1]))) return out;
+  if (why.empty() || !blur.middle || !out || !has_3d(*out) || (scene::moving_steps(*out) == 1 && !through_lens(*out, blur.size[1]))) return out;
   auto said = std::make_shared<scene::FrameDescription>(*out);
   said->not_one = std::move(why);
   return said;
@@ -878,7 +881,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
   roots.lens = two && !roots.samples && registry_->kind(view3d::kLens) && scene::scene3_steps(*description) == 3 && view3d::lens_shows(*description->view, settings.output_height);
-  if (!roots.lens && !roots.ids_alone && has_3d(*description) && view3d::lens_shows(*description->view, settings.output_height))
+  if (!roots.lens && !roots.ids_alone && through_lens(*description, settings.output_height))
     return refuse("LENS_UNAVAILABLE: the camera's lens is open, and what it shows is worked out of one view of the frame, which this frame has not: " +
                   (description->not_one.empty() ? std::string("the preset or the machine draws none") : description->not_one));
   if (!roots.samples && registry_->kind(view3d::kLit) && description->scene3 && (roots.lens || shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
