@@ -17,6 +17,9 @@
 //       and per frame the pool's threads' time, the writing of what the passes read, the placing and the encoding of
 //       commands. `held`: the same with every frame described and prepared before the clock starts, so without those stages.
 //       `passes`: the GPU time of each pass, with a pair of timestamps round every one, in program order.
+//   pld-frame-stages views PACKAGE FIRST COUNT WIDTH HEIGHT 8m
+//       No GPU: how many of the frames are drawn from one view of their shutter, and of the others how many there are for each
+//       reason, with the first such frame. COUNT 0: to the last. EVERY=<n> in the environment asks each nth alone.
 //   pld-frame-stages table COUNT STEPS
 //       No package and no engine: the least that placing COUNT moving copies costs a processor, from a table of their places,
 //       axes, sizes and rates, evaluated as the debris moves, into one 3 x 4 matrix a copy and step. The figure that a node
@@ -228,6 +231,32 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
   }
   holds(*middle, row);
   row.add("describe_ms", median(describe)), row.add("make_ms", median(make)), row.add("described", double(describe.size()));
+  require(engine.settle(std::chrono::seconds(60)), "the engine did not settle");
+}
+
+void views(const Given& g, const Scene& scene, Row& row) {
+  auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  Jobs jobs(*device);
+  const source::SceneWorkers workers(scene);
+  const auto made = jobs.of(g, workers.brought, false, false);
+  loop::Engine engine(*device, {});
+  const source::FrameMaker maker(made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Surface),
+                                 source::ViewBounds::Whole, {}, {}, made.flat);
+  const auto blur = maker.blur();
+  const char* const every = std::getenv("EVERY");
+  source::Describer worker(scene);
+  std::map<std::string, std::pair<U, U>> of;  // how many, and the first
+  U asked = 0;
+  for (U i = 0, count = g.count ? g.count : U(scene->duration()) - g.first; i < count; i += every ? std::max(1, std::atoi(every)) : 1, ++asked) {
+    ir::Diagnostics diagnostics;
+    const auto d = worker.describe(g.first + i, blur, diagnostics);
+    require(d && !diagnostics.has_errors(), "frame " + std::to_string(g.first + i) + " can't be described");
+    const bool drawn = d->scene3 && d->view;
+    const std::string as = !drawn ? "no solids" : !d->not_one.empty() ? d->not_one : scene::scene3_steps(*d) > 3 ? "eight steps" : "one view";
+    ++of.try_emplace(as, 0, g.first + i).first->second.first;
+  }
+  row.add("asked", asked);
+  for (const auto& [why, n] : of) row.add(why, std::to_string(n.first) + " from " + std::to_string(n.second));
   require(engine.settle(std::chrono::seconds(60)), "the engine did not settle");
 }
 
@@ -569,13 +598,13 @@ int main(int argc, char** argv) try {
     jobs.emplace(*device);
   };
   const auto answer = [&](const std::vector<std::string>& a) {
-    require(a.size() == 7 || a.size() == 9, "usage: pld-frame-stages ladder|cpu|rate|held|passes PACKAGE FIRST COUNT WIDTH HEIGHT 1|8|8v|film [POOL WINDOW], or serve");
+    require(a.size() == 7 || a.size() == 9, "usage: pld-frame-stages ladder|cpu|views|rate|held|passes PACKAGE FIRST COUNT WIDTH HEIGHT 1|8|8v|film [POOL WINDOW], or serve");
     const auto number = [&](std::size_t i) { return U(std::stoul(a[i])); };
     Given g{.mode = a[0], .package = a[1], .first = number(2), .count = number(3), .width = number(4), .height = number(5)};
     g.film = a[6] == "film", g.middle = a[6].ends_with('m'), g.two_views = g.film || g.middle || a[6].ends_with('v'), g.steps = g.film ? 8 : number(6);
     if (a.size() == 9) g.pool = number(7), g.window = number(8);
     const bool ladder = g.mode == "ladder";
-    require(ladder || g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes", "no mode " + g.mode);
+    require(ladder || g.mode == "cpu" || g.mode == "views" || g.mode == "rate" || g.mode == "held" || g.mode == "passes", "no mode " + g.mode);
     Row row;
     row.add("mode", g.mode), row.add("steps", a[6]), row.add("width", g.width);
     ir::Diagnostics diagnostics;
@@ -586,6 +615,7 @@ int main(int argc, char** argv) try {
     for (const auto& item : diagnostics.items()) why += item.to_json() + "\n";
     require(scene && !diagnostics.has_errors() && g.first + (std::getenv("SAME") ? 1 : g.count) < scene->duration(), "no such package or frames\n" + why);
     if (g.mode == "cpu") return cpu(g, scene, row), row.print();
+    if (g.mode == "views") return views(g, scene, row), row.print();
     if (ladder) frames_made(g, scene, row);
     open_device();
     if (!ladder) return row.add("adapter", device->facts().adapter), drawn(g, g.mode, *device, *jobs, scene, row), row.print();
