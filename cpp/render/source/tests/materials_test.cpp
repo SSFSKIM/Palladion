@@ -1119,8 +1119,7 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
       i.Set(schema::InsideT{});
       const U inside = s.add(std::move(i), 0, "Inside");
       s.pkg->composition->nodes[n]->kind.AsSurface()->inside = inside;
-      // What an Inside alone sends does not have the scene's light measured (eval sent_light.cpp, Asks), and what a shader sends does.
-      if (glows) s.shader_value(inside, "light", {30, 90, 10}), of.lights_others = 0;
+      if (glows) s.shader_value(inside, "light", {30, 90, 10});
       if (has == Has::Inside) {
         s.shader_value(inside, "color", flesh);
       } else if (has == Has::Carved) {
