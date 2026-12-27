@@ -374,7 +374,7 @@ A curve of 100 points whose formula has four sines and a quotient is 3 ns on an 
 
 **Compared word for word** (`pld_formula_gpu_test`, the job `formula-words`): every function at every float on the M2 Pro, one float in 251 on an L4 and on Mesa's software driver, and on all three the functions of two, every step and the read of a table at two million random operands.
 
-### D27: a thing's place and its paint change apart
+### D28: a thing's place and its paint change apart
 
 A shader takes its numbers at each instant of the shutter, so a frame in which nothing goes anywhere can still look different at every step. `Run3::steps` counts what is different at all; `Run3::places` counts places and shapes alone, and `placing_steps` is that of the whole frame, the camera with it. What is found of a surface goes by the second: records kept on the card, and in plain steps the surfaces of a view, which every step then shares. What light arrives at them is shared too where the light holds. Each step still shades with its own numbers, so an overlay meets each instant's colour and never their mean. Neither number is in a hash.
 
@@ -564,7 +564,7 @@ A hundred to three hundred curves of one formula is an ordinary picture: a flow,
 
 ### Candidate for the 55th: a film's still frame whose paint changes
 
-A film looks its shutter up in two views. Where only shaders' numbers change (`D27`) the second view finds the same surfaces again: of 15.0 ms on an L4 (1080p, the scene of `D27`), about 4.2 are second surfaces, the layer under them, motion and later shadows (`visual-quality-advisor`, 2026-12-27). Two ways:
+A film looks its shutter up in two views. Where only shaders' numbers change (`D28`) the second view finds the same surfaces again: of 15.0 ms on an L4 (1080p, the scene of `D28`), about 4.2 are second surfaces, the layer under them, motion and later shadows (`visual-quality-advisor`, 2026-12-27). Two ways:
 
 - **Two shadings of one view** and no lookup: up to those 4.2 ms, at the film's present quality.
 - **All eight shadings of one view:** 16.8 ms under the sun alone, about what two views cost, and it shows every instant, where two views miss what pulses between theirs. With light from all round it is dearer (57 against about 35 ms) until mirrors are shared where the numbers leave gloss and brightness alone.
