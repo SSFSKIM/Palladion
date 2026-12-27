@@ -5,6 +5,8 @@
 #include "flow.h"
 #include "verdicts.h"
 
+#include "../../src/watchdog.h"  // the stall bounds
+
 #include <algorithm>
 #include <chrono>
 #include <csignal>
@@ -293,16 +295,21 @@ std::string slurp(const std::string& path) {
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
+// How long a child may take that the watchdog must end: its bound on this executor, and 40 s to start and to end.
+std::chrono::seconds stallChildLimit() {
+    return (testkit::executor() == "lavapipe" ? detail::kProcessorStallBound : detail::kStallBound) + std::chrono::seconds(40);
+}
+
 TEST(Hooks, ALostCompletionSignalEndsInTheWatchdog) {
     if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
     if (const char* g = std::getenv("PALLADION_GPU_GUARD"); g && std::string(g) == "1")
         GTEST_SKIP() << "the guard mode's bound is ten times as long";
     const std::string log = scratchDir() + "/watchdog-child.log";
     const auto t0 = Clock::now();
-    const int status = runChild("Child.LoseCompletionSignal", "lose", log, std::chrono::seconds(60), {"PALLADION_MARKS=1"});
+    const int status = runChild("Child.LoseCompletionSignal", "lose", log, stallChildLimit(), {"PALLADION_MARKS=1"});
     const double seconds = std::chrono::duration<double>(Clock::now() - t0).count();
     const std::string out = slurp(log);
-    ASSERT_NE(status, -1) << "the child ran past 60 s: the watchdog did not end it\n" << out;
+    ASSERT_NE(status, -1) << "the watchdog did not end the child within its bound and 40 s\n" << out;
     EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << "\n" << out;
     EXPECT_NE(out.find("watchdog"), std::string::npos) << out;
     EXPECT_GE(seconds, 19.0);
@@ -320,7 +327,7 @@ TEST(Hooks, AStallEndsAtItsBoundWhetherOrNotTheDriverGivesTheMarks) {
     if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
     if (testkit::executor() != "lavapipe") GTEST_SKIP() << "a stall is made on the CPU driver alone";
     const std::string log = scratchDir() + "/marks-child.log";
-    const int status = runChild("Child.StallsInADispatch", "stall", log, std::chrono::seconds(100), {"PALLADION_MARKS=1"});
+    const int status = runChild("Child.StallsInADispatch", "stall", log, stallChildLimit(), {"PALLADION_MARKS=1"});
     const std::string out = slurp(log);
     EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << "\n" << out;
     const size_t marks = std::min(out.find("] marks: not read within 2 s"),
