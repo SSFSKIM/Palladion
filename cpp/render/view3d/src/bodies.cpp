@@ -615,8 +615,8 @@ CloudLights cloud_lights(const scene::Scene3& s, const CloudAtlas& atlas, U step
       out.width = std::max(out.width, g.per_row * g.cells[0]), out.rows += (g.cells[2] + g.per_row - 1) / g.per_row * g.cells[1];
       Bytes coarser = 0;
       for (U grid = 0; grid < kGrids; ++grid) coarser += Bytes((g.cells[0] + (2u << grid) - 1) >> (grid + 1)) * ((g.cells[1] + (2u << grid) - 1) >> (grid + 1)) * ((g.cells[2] + (2u << grid) - 1) >> (grid + 1));
-      const Bytes n = Bytes(g.cells[0]) * g.cells[1] * g.cells[2];
-      out.floats += ((n * (1 + out.suns + (out.panels ? 3 : 0)) + 3) / 4 * 4 + 20 * coarser + 63) / 64 * 64;
+      const Bytes many = Bytes(g.cells[0]) * g.cells[1] * g.cells[2];
+      out.floats += ((many * (1 + out.suns + (out.panels ? 3 : 0)) + 3) / 4 * 4 + 20 * coarser + 63) / 64 * 64;
     }
     if (out.height() <= kMostSide) return out;
     if (across > 16) throw std::invalid_argument("the clouds of one frame that are lit are more than there is room for");
