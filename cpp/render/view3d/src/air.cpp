@@ -908,8 +908,10 @@ void put_instant(const scene::FrameDescription& d, const AirPicture& p, const In
   const double half = std::tan(double(at.lens.vertical_fov) / 2);
   abi::AirHead head{n, U(bodies.size() + std::size_t(std::ranges::count_if(order, &Density::covers))), tiles(p.width), tiles(p.height),
                     {float(2. / p.width), float(-2. / p.height)}, {float(-1 - e.moved[0]), float(1 - e.moved[1])}, {depth[0], depth[1]}, {0, 0},
-                    e.perspective, own, look, table_of, table, 0, {}};
+                    e.perspective, own, look, table_of, table, 0, 0, 0};
   if (e.perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin));
+  if (e.perspective && at.lens.aperture > 0 && at.lens.focus > 0)
+    head.kr = float((p.height - 2 * p.margin) / 2. / half * double(at.lens.aperture) / 2), head.focus = 1 / at.lens.focus;
   std::memcpy(out, &head, sizeof head), out += sizeof head;
   std::byte* rows = out + n * sizeof(abi::AirLayer);
   const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));  // prepare.cpp's

@@ -36,6 +36,8 @@ pld_test(pld_view3d_glow_gpu_test SOURCES tests/glow_gpu_test.cpp DEPS ${_raster
 pld_test(pld_view3d_glass_gpu_test SOURCES tests/glass_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
 # Where a pixel's point of a surface that changes its shape is at the shutter's ends (way_of.slang), against shape.slang's raster.
 pld_test(pld_view3d_way_of_gpu_test SOURCES tests/way_of_gpu_test.cpp DEPS pld_view3d pld_view3d_control_shaders pld_gpu_testkit LABELS gpu)
+# What the air is along a line through an open lens (air.slang), against a camera that stands in that point of the lens.
+pld_test(pld_view3d_air_line_gpu_test SOURCES tests/air_line_gpu_test.cpp DEPS pld_view3d_prepare pld_view3d_control_shaders pld_gpu_testkit LABELS gpu)
 # What a view's readers get of its pixels' surfaces (surfaces.h), against the scene's triangles.
 pld_test(pld_view3d_surfaces_gpu_test SOURCES tests/surfaces_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
 # What a formula answers at a place, by the interpreter and by its own instructions, and where a line meets it.
@@ -81,7 +83,7 @@ if(APPLE)  # Metal reads its validation switches when the process starts
     "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw_images.metal")
   set_tests_properties(pld_view3d_tile_rate_test PROPERTIES LABELS gpu)
   set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test pld_view3d_glow_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test
-    pld_view3d_images_gpu_test pld_view3d_shapes_gpu_test pld_view3d_copies_gpu_test pld_view3d_cuts_gpu_test pld_view3d_air_gpu_test pld_view3d_way_of_gpu_test pld_view3d_edges_gpu_test pld_view3d_formula_hits_gpu_test PROPERTIES ENVIRONMENT
+    pld_view3d_images_gpu_test pld_view3d_shapes_gpu_test pld_view3d_copies_gpu_test pld_view3d_cuts_gpu_test pld_view3d_air_gpu_test pld_view3d_way_of_gpu_test pld_view3d_air_line_gpu_test pld_view3d_edges_gpu_test pld_view3d_formula_hits_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
   # Shader instrumentation doubles the front passes’ and csTail’s threadgroup memory past the device limit (bin_gpu_test.cpp).
   set_tests_properties(pld_view3d_cards_gpu_test pld_view3d_painted_gpu_test pld_view3d_lit_gpu_test PROPERTIES ENVIRONMENT
