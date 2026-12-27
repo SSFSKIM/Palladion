@@ -82,6 +82,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="pld-mixes-", dir="/tmp") as folder, ThreadPoolExecutor(a.jobs) as pool:
         os.environ.setdefault("PALLADION_RUNTIME_DIR", folder)  # a daemon of its own, whose socket's path has to be short
         os.environ.setdefault("PALLADION_DAEMON_IDLE_EXIT", "60")
+        os.environ["PALLADION_BLOB_ROOT"] = str(Path(folder) / "blobs")
         plans = {}
         solid = [n for n in THINGS if n not in OF_FLAT]
         for scene, names in (("own", [n for n in solid if n not in LIGHTS]), ("none", solid), ("flat", FLAT)):
