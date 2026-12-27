@@ -31,6 +31,8 @@ TRIED = 72
 TOLD = 170
 #: How much of what lies behind a head may be seen past the other view, and how small it gets at the least so that no more is.
 SHOWS, LEAST = .003, .4
+#: How much a thing covers of what lies behind it at the least, or it is not seen.
+THIN = .02
 
 
 class Smooth:
@@ -113,7 +115,8 @@ class Toward:
         self.across, self.A, self.b, self.rest, self.other, self.M, self.t = across, A, b, rest, other, M, t
         self.off: Smooth | None = None  # how far each place is from any that the other drawing has there
         self.opened = slice(0), 1.0  # which of the other's values open its mouth, and how much of those it has beside the rest (`view.View.opens_by`)
-        self.alone: dict = {}  # how far off the paths of the drawing are, by their numbers, that are drawn by themselves and go somewhere of their own (`twins.onto`)
+        self.alike: dict[int, tuple] = {}  # for the paths, by their numbers, that go into their like: which places of the other drawing are the same (`_found`)
+        self.alone: dict = {}  # how far off those are that are drawn by themselves and go somewhere of their own (`twins.onto`)
         self.goes: set[int] = set()  # those of them that are gone where the two change, a lock back to its root
         self.ear = None  # what of the drawing goes behind the rest (`edge.Ear`), and how what is no painting goes there
         self.flat: Toward | None = None
@@ -134,6 +137,8 @@ class Toward:
         """The weights of the points of an outline, the `nth` of what is drawn. `whole`: it is a drawing by itself that lies under the rest of the head."""
         if self.ear is not None and whole and self.ear.holds(points):
             return self.weights(self.ear.out(points))
+        if nth in self.alike:
+            return self.at(points, *self.alike[nth])
         if nth in self.alone:
             out = self.weights(points)  # a handle's by where it is, as how far off it is was found
             out[:, :2] += 2 * self.alone[nth]  # it is all there when the two are halfway
@@ -147,14 +152,68 @@ class Toward:
 
     def weights(self, points) -> np.ndarray:
         p = np.asarray(points, float).reshape(-1, 2)
-        q = self.same(p)
-        its = self.other.weights(q)
+        return self.at(p, self.same(p), self.rest(p))
+
+    def put(self, nth: int, points: np.ndarray, its: Lies, other: Lies, to: np.ndarray) -> None:
+        """Has the `nth` path of the drawing go into another of the other one, whose places are `to` in the head then. As it goes by how that one bends there, the two
+        are one however the head is held."""
+        self.alike[nth] = _found(its, other, to)
+
+    def at(self, points: np.ndarray, same: np.ndarray, left: np.ndarray) -> np.ndarray:
+        """The weights of points of which it is known which places of the other are the `same`, and what is `left` between the two (`_found`)."""
+        its = self.other.weights(same)
         its[:, self.opened[0]] *= self.opened[1]
-        return np.c_[q @ self.M.T + self.t + self.rest(p) - p, its]
+        return np.c_[same @ self.M.T + self.t + left - points, its]
 
     def slopes(self, points) -> np.ndarray:
-        p, h = np.asarray(points, float).reshape(-1, 2), 1e-3 * self.across.cell
-        return np.stack([(self.weights(p + e) - self.weights(p - e)) / (2 * h) for e in (np.array([h, 0]), np.array([0, h]))], axis=1)
+        return _slopes(self, points, 1e-3 * self.across.cell)
+
+
+class Returning:
+    """The way of bending by which hair that one view alone has goes back onto the head, before a view comes that has none. A place that lies fast on the head goes
+    with its skin, however that is turned, and the hair by itself goes another way. So it leaves its own way as it goes there, and takes that of the skin of both
+    views, `mine` and `its`, each a `Toward` to the place it comes to. Its values are how much of it there is, aside and up, and so much of its own, of those of the
+    one skin and of the other's."""
+
+    ear = flat = None
+
+    def __init__(self, own: Lies, mine: Toward, its: Toward):
+        self.own, self.mine, self.its = own, mine, its
+        self.alone: dict[int, tuple] = {}  # of paths that are drawn by themselves, each about a root of its own (`put`)
+        self.goes: set[int] = set()
+        self.halfway = own.moved / 2, np.concatenate([np.eye(2) / 2, own.moved / 2, mine.halfway[1][2:], its.halfway[1][2:]])
+
+    def __deepcopy__(self, memo) -> "Returning":
+        return self  # as a `Toward`
+
+    def __len__(self) -> int:
+        return len(self.own.way) + len(self.mine) + len(self.its) - 2
+
+    def _with(self, points: np.ndarray, mine: np.ndarray, its: np.ndarray) -> np.ndarray:
+        return np.c_[mine[:, :2] + its[:, :2], -self.own.way.weights(points), mine[:, 2:], its[:, 2:]]
+
+    def weights(self, points) -> np.ndarray:
+        p = np.asarray(points, float).reshape(-1, 2)
+        return self._with(p, self.mine.weights(p), self.its.weights(p))
+
+    def slopes(self, points) -> np.ndarray:
+        return _slopes(self, points, 1e-3 * self.mine.across.cell)
+
+    def rows(self, verbs, points: np.ndarray, whole: bool, nth: int) -> np.ndarray:
+        """As `Toward.rows`."""
+        if nth not in self.alone:
+            return rows(verbs, points, self)
+        mine, its = self.alone[nth]
+        return self._with(points, self.mine.at(points, *mine), self.its.at(points, *its))
+
+    def put(self, nth: int, points: np.ndarray, skins: Sequence[Lies], between: Met, way: int, within: tuple[np.ndarray, float]) -> None:
+        """Has the `nth` path of the hair be so much smaller where the two views change, about its root."""
+        self.alone[nth] = tuple(_found(self.own, skin, to) for skin, to in zip(skins, _on_both(between, way, between.half(self.own.there(points), way), within)))
+
+
+def _slopes(way, points, h: float) -> np.ndarray:
+    p = np.asarray(points, float).reshape(-1, 2)
+    return np.stack([(way.weights(p + e) - way.weights(p - e)) / (2 * h) for e in (np.array([h, 0]), np.array([0, h]))], axis=1)
 
 
 class Met:
@@ -213,17 +272,40 @@ def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, ea
 
 def _toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hides: Callable | None, within: tuple | None) -> Toward:
     """`hides`: takes places that are out of sight where the two change to where they are then, in the drawing."""
+    low, cell, size, p = _told(about)
+    at = its.there(p)
+    on = between.half(at if hides is None else its.there(hides(p)), way)
+    if within is not None:
+        on = within[0] + within[1] * (on - within[0])
+    return _led(its, other, p, 2 * on - at, low, cell, size)
+
+
+def returning(own: Lies, skins: Sequence[Lies], between: Met, way: int, about: np.ndarray, within: tuple[np.ndarray, float] | None = None) -> Returning:
+    """How hair goes back onto the head: `skins`, how that of its view lies and that of the other; the rest as of `toward`."""
+    low, cell, size, p = _told(about)
+    return Returning(own, *(_led(own, skin, p, to, low, cell, size) for skin, to in zip(skins, _on_both(between, way, between.half(own.there(p), way), within))))
+
+
+def _on_both(between: Met, way: int, half: np.ndarray, within: tuple[np.ndarray, float] | None) -> tuple[np.ndarray, np.ndarray]:
+    """Where in the one picture and in the other the places are that both have there where they change."""
+    if within is not None:
+        half = within[0] + within[1] * (half - within[0])
+    mine = between.back(half, way)
+    return mine, 2 * half - mine
+
+
+def _told(about: np.ndarray) -> tuple[np.ndarray, float, np.ndarray, np.ndarray]:
+    """Squares over a drawing, for whose middles it is worked out where they go."""
     low, high = about.min(0), about.max(0)
     cell = max(float((high - low).max()), 1e-6) * 1.1 / TOLD
     size = np.maximum(np.ceil((high - low) * 1.1 / cell).astype(int), 4)
     low = (low + high) / 2 - size * cell / 2
     y, x = np.mgrid[:size[1], :size[0]] + .5
-    p = np.stack([low[0] + x * cell, low[1] + y * cell], -1).reshape(-1, 2)
-    at = its.there(p)
-    on = between.half(at if hides is None else its.there(hides(p)), way)
-    if within is not None:
-        on = within[0] + within[1] * (on - within[0])
-    to = 2 * on - at
+    return low, cell, size, np.stack([low[0] + x * cell, low[1] + y * cell], -1).reshape(-1, 2)
+
+
+def _led(its: Lies, other: Lies, p: np.ndarray, to: np.ndarray, low: np.ndarray, cell: float, size: np.ndarray) -> Toward:
+    """How a drawing goes toward another so that its places `p`, the middles of squares, come `to` where that has the same."""
     same, off = other.back(to)
     Mi = np.linalg.inv(its.M)
     M, t = Mi @ other.M, Mi @ (other.t - its.t)
@@ -239,6 +321,12 @@ def _toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, h
     out.rest = Smooth(low, cell, ndimage.gaussian_filter(grid(left), (.7, .7, 0), mode="nearest"))
     out.off = Smooth(low, cell, np.linalg.norm(off, axis=1).reshape(size[1], size[0], 1))
     return out
+
+
+def _found(its: Lies, other: Lies, to: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """For places of the head by themselves, those of the other drawing that lie there, and what is left between, in the coordinates of this one (`Toward.at`)."""
+    same, _ = other.back(to)
+    return same, (to - other.there(same)) @ np.linalg.inv(its.M).T
 
 
 def looks(h) -> tuple:
@@ -261,9 +349,8 @@ def out_of_sight(it: Sequence, between: Met, others: Sequence[tuple], way: int) 
     from scipy import ndimage
 
     low, cell, size = _squares(np.concatenate([lies.there(p.shape.points) for them in (it, *(o for o, _ in others)) for lies, p in them]))
-    places = lambda much: low + (np.argwhere(much > .5)[:, ::-1] + .5) * cell  # noqa: E731
     much, *hide = (_picture(them, low, cell, size)[..., 3] for them in (it, *(o for o, _ in others)))
-    at, about = between.half(places(much), way), np.concatenate([its.half(places(h), -way) for h, (_, its) in zip(hide, others)]).mean(0)
+    at, about = between.half(_there(it, much, low, cell), way), np.concatenate([its.half(_there(o, h, low, cell), -way) for h, (o, its) in zip(hide, others)]).mean(0)
     for small in np.arange(1, LEAST, -.04):
         to = about + small * (at - about)
         seen = np.ones(len(to), bool)
@@ -276,9 +363,8 @@ def out_of_sight(it: Sequence, between: Met, others: Sequence[tuple], way: int) 
 
 def drawn_back(places: np.ndarray, outline: Sequence[np.ndarray]) -> tuple[np.ndarray, float] | None:
     """About which place, and how much smaller, something is within these closed lines, a lock that hangs before a head: about its root, the middle of what of it is
-    within them already, or where they are nearest. `places`: all over it, or all along its own line. None where it is within them."""
-    inside = _within(places, outline)
-    if 1 - inside.mean() < SHOWS:
+    within them already, or where they are nearest. `places`: all over it, or all along its own line. None where it is within them, or there are none."""
+    if not len(places) or not len(outline) or 1 - (inside := _within(places, outline)).mean() < SHOWS:
         return None
     if inside.any():
         root = places[inside].mean(0)
@@ -293,7 +379,15 @@ def drawn_back(places: np.ndarray, outline: Sequence[np.ndarray]) -> tuple[np.nd
 def painted(it: Sequence) -> np.ndarray:
     """Places all over what a view shows, a `Lies` and what is `Painted` there."""
     low, cell, size = _squares(np.concatenate([lies.there(p.shape.points) for lies, p in it]))
-    return low + (np.argwhere(_picture(it, low, cell, size)[..., 3] > .5)[:, ::-1] + .5) * cell
+    return _there(it, _picture(it, low, cell, size)[..., 3], low, cell)
+
+
+def _there(it: Sequence, much: np.ndarray, low: np.ndarray, cell: float) -> np.ndarray:
+    """The places of the squares that it covers by more than half, or, where it is thin all over, by any; and all along its outline where it is finer than they are."""
+    on = much > (.5 if much.max() > .5 else THIN)
+    if on.any():
+        return low + (np.argwhere(on)[:, ::-1] + .5) * cell
+    return np.concatenate([lies.there(all_along(p.shape.verbs, p.shape.points)) for lies, p in it])
 
 
 def _within(places: np.ndarray, outline: Sequence[np.ndarray]) -> np.ndarray:
