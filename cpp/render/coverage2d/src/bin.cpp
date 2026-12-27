@@ -1042,7 +1042,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (ref.kind == scene::GeometryRef::Kind::Generated && !src) throw std::invalid_argument("coverage2d: missing bin path");
     LastMap map;
     const size_t start = bits.size();
-    if (ref.kind == scene::GeometryRef::Kind::Whole || d->edge) {  // whole pixels, so it has no edge that shows
+    if (whole_pixels(*d)) {  // whole pixels, so it has no edge that shows
       if (!paint.whole()) continue;
       const auto [x0,y0,x1,y1] = paint.reach(drawn);
       map = {float(x1-x0),0,0,float(y1-y0),{},{float(x0),float(y0)}};

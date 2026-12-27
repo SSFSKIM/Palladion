@@ -87,7 +87,6 @@ def picture(**given):  # what is of the whole picture and no body: the camera sa
 
 
 SOLID, FORMULA = "view3d.opaque|surfaces.view", "exprnodes.kernel|exprnodes.tape"
-BY_PATHS = "only a card's picture has a stroke, a gradient"  # said of a card in a moving frame that is drawn step by step
 THINGS = {
     "body": Thing(lambda: P.Group(P.Box(7, 7, .1, color="#8a8f96").shift(.05*P.IN), P.Box(1.2, 1.2, 1.2, color="#c05a3a").move_to((-1.6, 0, .6))), SOLID),
     "moving body": Thing(lambda: P.Sphere(radius=.7, color="#3a7ac0").move_to((1.2, .4 + X.sin(3*T()), .8)), SOLID),
@@ -108,7 +107,7 @@ THINGS = {
     "line": Thing(lambda: P.Curve3D(lambda t: (3*t - 1.5, -1, 1 + X.sin(6*t)), color="#ffee88", stroke_width=4), "view3d.lines|shutter.lines",
                   refused={"metal": "lines in space are drawn by Vulkan alone"}),
     "words": Thing(lambda: P.Group(words("flat", (-1.5, -1, 2.2)), words("cards", (1.4, .6, 2))), "Card|card"),
-    "painted card": Thing(lambda: painted("card", (.4, 2, 1.4)), "Card|card", refused={"vulkan": BY_PATHS, "metal": BY_PATHS}),
+    "painted card": Thing(lambda: painted("card", (.4, 2, 1.4)), "Card|card"),
     "moving words": Thing(lambda: words("move", (0, -1.2, 1.6), moves=.6), "Card|card"),
     "haze": Thing(lambda: P.Haze(half_at=14), ".air"),
     "cone": Thing(lambda: P.LightCone((0, 0, 5), (0, 0, 0), radius=1.6, color="#ffe2b0"), ".air"),
