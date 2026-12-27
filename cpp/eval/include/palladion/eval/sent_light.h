@@ -77,8 +77,13 @@ struct SentLightOptions {
   }* times = nullptr;
 };
 
-/// Whether a package's lights ask for it: one with an automatic fill, or a sky or an environment that casts shadows.
+/// Whether a package asks for it: one with an automatic fill, or a sky or an environment that casts shadows; or with a surface that
+/// shines, where some lamp casts shadows too or no light is stated at all. Where every light stated throws no shadow, what shines is
+/// only seen: what is measured is kept off by things, and a little glow would darken the light from all round of the whole scene, and
+/// have it drawn for the price of that.
 bool wants_sent_light(const schema::ScenePackage& package);
+/// The first surface that shines and would light others, in a package that isn't measured for its lights throw no shadows.
+std::optional<std::uint32_t> glow_that_lights_nothing(const schema::ScenePackage& package);
 /// Of a package with its other bakes. No places where the camera sees nothing that is lit.
 std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagnostics& diagnostics, const SentLightOptions& options = {});
 

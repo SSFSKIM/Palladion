@@ -55,7 +55,7 @@ struct MirrorFrame {
   U patches;
   float alike;
   U alone, moves, sets, throws;
-  U grid, none[3];
+  U grid, begins, none[2];
 };
 static_assert(sizeof(MirrorFrame) == 160);
 struct MirrorTable {
@@ -185,9 +185,12 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
 }
 
 A roomier(A learned) { return learned + learned / 4; }
+// The list's: a record has a place in it four times at most, by how uncertain it is; a view each surface of a pixel, of which there are up to
+// one a sample, for each of four rays. What is seldom needed is what a frame then demands.
 A own_room(const SizeContext& c) {
-  const A pixels = makes_record(*c.nodes[0]) ? places_of(c.width, c.height).count() : A(c.width) * c.height;
-  return (std::min(4 * pixels, c.learned[0] ? roomier(*c.learned[0]) : view3d::first_room(pixels, 4, 360)) + 63) / 64 * 64;
+  const bool tells = makes_record(*c.nodes[0]);
+  const A pixels = tells ? places_of(c.width, c.height).count() : A(c.width) * c.height, most = (tells ? 1 : 4) * 4 * pixels;
+  return (std::min(most, c.learned[0] ? roomier(*c.learned[0]) : view3d::first_room(pixels, 4, 360)) + 63) / 64 * 64;
 }
 A rest_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
@@ -211,7 +214,7 @@ U set_of(const scene::CameraStep& c) {
 }
 // Where what follows a MirrorFrame begins, in bytes.
 struct Places {
-  std::size_t takes = 0, stands = 0, sets = 0, moves = 0, throws = 0, things = 0, bytes = 0;  // the first five: 0 for none
+  std::size_t takes = 0, stands = 0, sets = 0, moves = 0, throws = 0, begins = 0, things = 0, bytes = 0;  // the first five: 0 for none
 };
 // Whether a draw is elsewhere, or of another shape, from one step of the shutter to another.
 bool moves(const scene::Draw3& d) {
@@ -231,6 +234,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   s.each_draw([&](U, const scene::Draw3& d) { some = some || moves(d), throws = throws || d.material.throws != 1; });
   if (some) p.moves = p.bytes, p.bytes = even(p.bytes + sizeof(U) * ((s.draw_count + 31) / 32));
   if (throws) p.throws = p.bytes, p.bytes = even(p.bytes + sizeof(float) * s.draw_count);
+  p.begins = p.bytes, p.bytes = even(p.bytes + sizeof(float) * s.draw_count);
   p.things = p.bytes, p.bytes += rays::met::bytes(view);
   return p;
 }
@@ -297,6 +301,11 @@ void put(const CpuContext& c, const MirrorQuality& q) {
     std::vector<U> which((s.draw_count + 31) / 32);
     s.each_draw([&](U i, const scene::Draw3& d) { which[i / 32] |= U(moves(d)) << i % 32; });
     std::memcpy(to + at.moves, which.data(), which.size() * sizeof(U));
+  }
+  const auto seen_by = view3d::surface_camera(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)], c.width, c.height);
+  if (const std::vector<float> starts = view3d::draw_starts(view, seen_by, step); !starts.empty()) {
+    f.begins = U(at.begins / 4);
+    std::memcpy(to + at.begins, starts.data(), starts.size() * sizeof(float));
   }
   if (at.throws) {
     f.throws = U(at.throws / 4);
