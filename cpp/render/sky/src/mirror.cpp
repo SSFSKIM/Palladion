@@ -94,7 +94,7 @@ constexpr U kCount = 4, kRest = 5, kGiven = 6, kPieces = 19, kPiecesGiven = 20; 
 constexpr A kTilesHead = 32;                                // bytes
 // cells.slang's.
 constexpr A kCell = 16, kStop = 32, kCellsHead = 32;  // bytes
-constexpr U kFirstStops = 2, kOwnStops = 1, kTickets = 1u << 22;
+constexpr U kFirstStops = 2, kOwnStops = 2, kTickets = 1u << 22;
 constexpr U kLit = 4;                                       // the word of it where Light's dispatch is, which See counts
 
 // From these widths of a lobe on a metal and what is none ask nothing (mirror.slang's).
