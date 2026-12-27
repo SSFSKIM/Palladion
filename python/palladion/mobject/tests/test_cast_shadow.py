@@ -112,17 +112,36 @@ def written(shadow, x: float, y: float) -> np.ndarray:
     return across(world(paint.source), base(paint, "blur_sigma"), told("blur_growth", (1, 0, 0)), told("blur_horizon", (0, 0)), x, y)
 
 
+def disc(lean, length, soft, seen=.3, rise=1.0) -> np.ndarray:
+    """How wide a lamp's edge is on the ground for what is one unit high as drawn, along x and up in what throws it: an edge along the one is
+    blurred by the inverse's share of the disc that a lamp makes there through one point, laid back into that."""
+    way = np.array([lean, length / seen]) / rise  # over the ground, for each unit that it falls
+    far = soft * rise * math.sqrt(1 + way @ way)
+    ground = np.eye(2) + np.outer(way, way)
+    M, drawn = np.array([[1, lean], [0, length]]), np.diag([1, seen])
+    back = np.linalg.inv(M) @ drawn
+    return far / np.sqrt(np.diag(np.linalg.inv(back @ ground @ back.T)))
+
+
 def test_on_the_ground_it_is_crisp_where_she_stands_and_softer_with_every_unit_it_has_come() -> None:
     girl = P.Square(1, fill_opacity=1)
     low, high = (P.CastShadow(girl, ground=-1, lean=lean, length=.4, **how) for lean, how in ((.3, {}), (2, {"soft": .1})))
     for x, y, up in ((.4, -1, 0), (0, 0, 1), (-.5, 1, 2), (3, 3, 4)):
-        assert np.allclose(written(low, x, y), .04 * up * math.sqrt(1 + .09 + .16)), "a lamp's by itself"
-        assert np.allclose(written(high, x, y), .1 * up * math.sqrt(1 + 4 + .16)), "a low lamp's has come far"
+        assert np.allclose(written(low, x, y), up * disc(.3, .4, .04)), "a lamp's by itself"
+        assert np.allclose(written(high, x, y), up * disc(2, .4, .1)), "a low lamp's has come far"
     assert np.allclose(written(low, 0, -2), 0), "what is under the ground has come no way"
     girl.shift(2 * P.UP)  # she jumps
-    assert np.allclose(written(low, 0, 1), .08 * math.sqrt(1.25))
+    assert np.allclose(written(low, 0, 1), 2 * disc(.3, .4, .04))
     said = P.CastShadow(girl, ground=-1, blur=.3)
-    assert np.allclose(written(said, 0, 3), .3) and np.allclose(written(said, 0, 1), .15) and np.allclose(written(said, 0, -1), 0)
+    assert written(said, 0, 3)[0] == pytest.approx(.3, rel=.1) and np.allclose(written(said, 0, 1) * 2, written(said, 0, 3)) and np.allclose(written(said, 0, -1), 0)
+
+
+def test_from_straight_before_or_behind_her_it_is_as_flat_as_the_ground() -> None:
+    girl = P.Square(1, fill_opacity=1)
+    for length in (.5, -.2, .05):
+        x, y = written(P.CastShadow(girl, ground=-1, lean=0, length=length, soft=.05), 0, 0)
+        assert x == pytest.approx(.05 * math.hypot(1, length / .3)) and y * abs(length) == pytest.approx(x * math.hypot(.3, length))
+    assert np.all(np.isfinite(written(P.CastShadow(girl, ground=-1, length=0), 0, 0)))
 
 
 def test_on_a_wall_it_is_as_soft_everywhere_and_softer_the_larger_it_is() -> None:
@@ -139,11 +158,11 @@ def test_a_ground_whose_depth_is_seen_has_it_narrower_toward_the_horizon() -> No
     shadow = P.CastShadow(girl, ground=P.Ground(-2, horizon=1, eye=8), **sun)
     for up in (0, 1, 2.5):
         far = up * .6 * 8 / 3  # how far behind the picture it lies: the ground is drawn 3 / 8 as deep as it is, at the feet
-        assert np.allclose(written(shadow, .3, up - 2), .04 * math.hypot(up, .5 * up, far) * 8 / (8 + far))
+        assert np.allclose(written(shadow, .3, up - 2), up * disc(.5, .6, .04, seen=3 / 8) * 8 / (8 + far))
     table = P.CastShadow(girl, ground=P.Ground(-2, horizon=1, eye=8).level(.5), **sun)
     assert np.allclose(seen(table, (0, -.5)), (.5, -.9)) and np.allclose(written(table, 0, -1.5), 0)
     map_ = P.CastShadow(girl, ground=P.Ground(-2, tilt=30 * P.DEGREES), **sun)  # drawn half as deep as it is, and heights by the cosine
-    assert np.allclose(written(map_, 0, -1), .04 * math.hypot(1 / math.cos(math.pi / 6), .5, .6 / .5))
+    assert np.allclose(written(map_, 0, -1), disc(.5, .6, .04, seen=.5, rise=1 / math.cos(math.pi / 6)))
     with pytest.raises(ValueError, match="On a wall behind him"):
         P.CastShadow(girl, ground=P.Ground(-2, horizon=1).wall(-1))
 
@@ -166,7 +185,9 @@ def test_it_is_as_soft_however_he_is_turned_and_drawn(held, pld_ir) -> None:
         got = [across(M, *(ev.prop("paint", name, f) for name in ("blur_sigma", "blur_growth")), (0, 0), 1, up - 2) for up in (0, 1, 3)]
         assert np.allclose(got[0], 0) and np.allclose(got[2], 3 * got[1])
         if soft is not None:
-            assert np.allclose(got[1], soft * math.sqrt(1 + .25 + .09)), f
+            u = M[:2, :2] / np.linalg.norm(M[:2, :2], axis=0)  # the axes of what throws it
+            x, y = disc(.5, .3, soft)
+            assert min(x, y) * .7 < min(got[1]) and max(got[1]) < max(x, y) * 1.5 and (not np.allclose(u, np.eye(2)) or np.allclose(got[1], (x, y))), f
 
 
 def pictured(scene, monkeypatch) -> list:

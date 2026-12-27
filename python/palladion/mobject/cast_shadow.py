@@ -7,8 +7,11 @@ turn, size and shift, in the coordinates of a path that is itself turned, make a
 `U R S U^-1 = M`. `U` is the path's turn in the scene, so whatever a group of all of it does to the shadow's layer, the path
 itself undoes.
 
-How wide its edge is follows from how far each place of it has come: from the lamp's own size, the same for all of him before a
-wall, and on the ground more with every bit that what throws it is higher over that (`_soften`; package.fbs BlurGrowth)."""
+How wide its edge is follows from how far each place of it has come and how large the lamp looks: the same for all of him before
+a wall, and on the ground more with every bit that what throws it is higher over that (`_soften`; package.fbs BlurGrowth).
+There it is wider along the light's way than across, and as flat as the ground is drawn: the lamp's disc through the place that
+throws it, laid on the ground. That is an ellipse in what throws it too, and a blur lies along the axes of its picture: it is as
+wide along each as the ellipse is there."""
 
 from __future__ import annotations
 
@@ -32,6 +35,8 @@ from .values import fold
 _SOFT = .04
 #: How far before who throws it the lamp is taken to be, which no picture of a wall says.
 _AWAY = 5.0
+#: How deep a ground is drawn of which nobody said how it is seen: for each unit that it goes away from us, so much up the picture.
+_SEEN = .3
 #: How high over the ground that is whose shadow is as wide at its edge as `blur=` says: a figure, about.
 _HIGH = 4.0
 
@@ -49,16 +54,16 @@ def _point(what: str, v) -> tuple:
 
 
 def _lies(ground) -> tuple:
-    """Where a ground is: at which height of the picture; how much longer than drawn is what stands on it, and what goes away
-    from us along it; and how high over it the eye is, None for one infinitely far."""
+    """Where a ground is: at which height of the picture; how much longer than drawn is what stands on it; how much of its depth is
+    drawn; and how high over it the eye is, None for one infinitely far."""
     if not isinstance(ground, Surface):
-        return _point("the ground", ground)[1] if isinstance(ground, Mobject) else effects._number("the ground", ground, None), 1.0, 1.0, None
+        return _point("the ground", ground)[1] if isinstance(ground, Mobject) else effects._number("the ground", ground, None), 1.0, _SEEN, None
     (_, up, front), r, eye = map(float, (plane := ground.plane).n), plane.r, ground.ground.eye
     if not ground.is_level or up < 1e-6:
         raise ValueError("a shadow lies on a ground whose depth is seen, or on what is level over it, `ground.level(1.1)`. On a wall behind him it is "
                          "`P.CastShadow(man, lamp)`")
     g = -r / up
-    return (g, 1.0, 1 / (eye.k * (eye.y - g)), eye.y - g) if eye.k else (g, 1 / up, 1 / front, None)
+    return (g, 1.0, eye.k * (eye.y - g), eye.y - g) if eye.k else (g, 1 / up, front, None)
 
 
 class CastShadow(Layer):
@@ -102,14 +107,20 @@ class CastShadow(Layer):
             self.size = ValueTracker(effects._number("a shadow's size", size))
             k = self.size.value
             self._wide, self._over = (self.blur.value + self.soft.value * _AWAY * abs(k - 1)) / X.maximum(abs(k), .1), None
+            self._disc = 1.0, 0.0, 1.0
             self._lay(node, 0.0, 0.0, (k, k), (k, 0.0, 0.0, k), (x * (1 - k) + x0, y * (1 - k) + y0))
             return
-        g, up, deep, eye = _lies(ground)
+        g, up, seen, eye = _lies(ground)
         self.lean = ValueTracker(effects._number("a shadow's lean", lean, None))
         self.length = ValueTracker(effects._number("a shadow's length", length, None))
         a, h = self.lean.value, self.length.value
-        self._wide = self.blur.value + self.soft.value * _HIGH * X.sqrt(up * up + a * a + deep * deep * h * h)
+        self._wide = self.blur.value + self.soft.value * _HIGH * X.sqrt(up * up + a * a + h * h / (seen * seen))
         self._over = g, None if eye is None else h / eye
+        # The disc on the ground as drawn is 1 along x and `seen` across, and longer by the light's way, (a, h) / up; `M` back, it is
+        # ((1, 0), (0, 1 / up^2)) + many (-a, 1) (-a, 1)^T. The inverse of that is `_disc`: xx, xy, yy.
+        many, rise = X.minimum(seen * seen / X.maximum(h * h, 1e-9), 100.0), up * up
+        by = many / (1 + many * (a * a + rise))
+        self._disc = 1 - by * a * a, by * a * rise, rise - by * rise * rise
         # M = [[1, a], [0, h]] = R(q) diag(s, t) R(p).
         q0, r0 = X.sqrt((1 + h) * (1 + h) + a * a) / 2, X.sqrt((1 - h) * (1 - h) + a * a) / 2
         one, two = X.arctan2(a, 1 - h), X.arctan2(-a, 1 + h)
@@ -126,11 +137,13 @@ class CastShadow(Layer):
         effects._SHADOWS.add(self)
 
     def _soften(self, paint) -> None:
-        """Writes how wide the blur of a picture of it is, by where in the scene its source is: `_wide` before `M` makes it a shadow,
-        on a wall everywhere, on the ground `_HIGH` over it, and there in proportion to the height."""
+        """Writes how wide the blur of a picture of it is, by where in the scene its source is: `_wide` times the `_disc` before `M`
+        makes it a shadow, on a wall everywhere, on the ground `_HIGH` over it, and there in proportion to the height."""
         paint.__dict__["by_the_scene"] = True  # (`effects._upright`)
         w = [paint.source.read_world(k) for k in (0, 1, 2, 4, 5, 6, 13)]
-        paint.blur_sigma = tuple(self._wide / X.maximum(X.sqrt(x * x + y * y + z * z), effects._LEAST) for x, y, z in (w[:3], w[3:6]))
+        xx, xy, yy = self._disc
+        paint.blur_sigma = tuple(self._wide / X.maximum(X.sqrt(xx * x * x + 2 * xy * x * y + yy * y * y + z * z), effects._LEAST)
+                                 for x, y, z in (w[:3], w[3:6]))
         if self._over is None:
             return
         g, nears = self._over
