@@ -7,7 +7,9 @@
 //
 // Two nodes. The first is of a view alone, so that the frames beside it read it too, and makes a record of its places' first surfaces:
 //
-//   csFirst  each that asks sends a ray or a few, each of 4 x 4 others of one even set
+//   csFirst  each that asks sends a ray or a few, each of 4 x 4 others of one even set. In a further view of an open shutter it asks the first
+//            view's record before, and one that finds its light there is done; not where that turns by more than a few lobes from
+//            place to place, as on a tube two places wide: between two of those lies another light than either's
 //   csShare  and takes its neighbours' too, what each has met as its own lobe sees that
 //   csList   Those that this leaves uncertain by as much as is seen are listed: a thin tube, whose neighbours look elsewhere; an
 //            edge in what is mirrored
@@ -113,6 +115,9 @@ struct MirrorFrame {
     uint cells;        // room of the light that is kept for what places' rays meet (cells.slang); 0: each is lit for itself
     float cellStep;    // a cell is as large as the ray's lobe is wide there, times that
     uint keeps;        // ways and points of lamps by which a cell is lit
+    float asks;        // csFirst takes the light of table()->of[0], another view's record of this moment's frame, where what that mirrors turns by no
+                       // more than so many times the lobe from one of its places to the next; 0: there is none
+    uint pad0, pad1, pad2;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -1142,7 +1147,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
         if (all(pixel < int2(size())) && surfaceCount(surfaces, pixel) != 0u) {
             const Surface f = surfaceAt(surfaces, pixel, 0u);
             const Asking v = askingOf(uint2(pixel), f);
-            if (v.weight > 0.0 && !alone(v.s.width)) {
+            if (v.weight > 0.0 && !alone(v.s.width) && !saidBefore(here, f, v)) {
                 InterlockedAdd(groupAsked, 1u);
                 g.sides[here] = sideOf(f, v);
                 const Mirrors m = mirrorsOf(v.s, v.flat);
@@ -1728,6 +1733,7 @@ struct Found {
     float4 other;
     float2 near;
     float weight, errors, counts, open;
+    float turns;  // of the record that isn't `beside`: how far what is mirrored lies from that of the next place, squared
 };
 static const float kAbout = 32.0;  // pixels
 // What a record has for a surface. The pixel there that mirrors the same is looked for from where the surface itself stands, by how
@@ -1749,6 +1755,7 @@ void findIn(inout Found o, Record* r, inout Sought s, float width, bool beside) 
         float3 here;
         if (!asideAt(v, told, q, s, here, apart)) break;
         const float3 x = turnsBy(v, told, q, int2(1, 0), s, here), y = turnsBy(v, told, q, int2(0, 1), s, here);
+        if (!beside) o.turns = max(dot(x, x), dot(y, y));
         if (s.within < 0.0) within = lobe * lobe + .5 * min(dot(x, x) + dot(y, y), 1.0);
         const float least = .25 * lobe * lobe / (kAbout * kAbout) + 1e-14, xx = dot(x, x) + least, yy = dot(y, y) + least, xy = dot(x, y);
         const float2 by = float2(dot(x, here), dot(y, here));
@@ -1796,6 +1803,31 @@ void findIn(inout Found o, Record* r, inout Sought s, float width, bool beside) 
         o.open += w * unpackHalf2(its.open).x, o.other += w * fromHalves(its.other), o.near += w * unpackHalf2(its.near), o.weight += w, o.errors += w * w * e.x * e.x, o.counts += w * w / e.y;
     }
 }
+Sought soughtBy(Asking v) {
+    Sought s = { v.s.position, 2.0 * dot(v.s.toEye, v.s.normal) * v.s.normal - v.s.toEye, -1.0, -1.0, 0.0, -1.0 };
+    return s;
+}
+static const float kFinds = 2.0;  // the least that a finding rests on: half a ray
+Kept keptOf(Found o) {
+    const float all = 1.0 / o.weight;
+    Kept its;
+    its.open = packHalf2(o.open * all, 0.0), its.other = halves(o.other * all), its.near = packHalf2(o.near.x * all, o.near.y * all);
+    its.off = packHalf2(sqrt(o.errors) * all, o.weight * o.weight / max(o.counts, 1e-9));
+    return its;
+}
+// Whether another view's record knows what a place mirrors, which then stands in this one's.
+bool saidBefore(uint here, Surface f, Asking v) {
+    if (g.frame->asks == 0.0) return false;
+    Sought s = soughtBy(v);
+    Found o = (Found)0;
+    findIn(o, table()->of[0], s, v.s.width, false);
+    const float most = g.frame->asks * v.s.width;
+    if (o.weight < kFinds || o.turns > most * most) return false;
+    Told t;
+    t.heard = keptOf(o), t.depth = f.depth, t.normal = octahedral(v.s.normal, 16), t.width = max(v.s.width, 1e-6);
+    toldBy(table()->record)[here] = t;
+    return true;
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
@@ -1811,17 +1843,13 @@ void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
             const Surface f = surfaceAt(surfaces, pixel, 0u);
             const Asking v = askingOf(uint2(pixel), f);
             if (v.weight > 0.0 && !alone(v.s.width)) {
-                Sought s = { v.s.position, 2.0 * dot(v.s.toEye, v.s.normal) * v.s.normal - v.s.toEye, -1.0, -1.0, 0.0, -1.0 };
+                Sought s = soughtBy(v);
                 Found o = (Found)0;
                 findIn(o, table()->of[0], s, v.s.width, false);  // this frame's own, or one of the same things and camera
                 if (o.weight > 0.0) s.near = o.near.x / o.weight;
                 for (uint i = 1; i < g.frame->records; ++i) findIn(o, table()->of[i], s, v.s.width, true);
-                if (o.weight >= 2.0) {  // half a ray; else its pixels send some
-                    const float all = 1.0 / o.weight;
-                    Kept its;
-                    its.open = packHalf2(o.open * all, 0.0), its.other = halves(o.other * all), its.near = packHalf2(o.near.x * all, o.near.y * all);
-                    its.off = packHalf2(sqrt(o.errors) * all, o.weight * o.weight / max(o.counts, 1e-9));
-                    g.kept[here] = its, g.sides[here] = sideOf(f, v);
+                if (o.weight >= kFinds) {  // else its pixels send some
+                    g.kept[here] = keptOf(o), g.sides[here] = sideOf(f, v);
                     InterlockedAdd(groupAsked, 1u);
                 }
             }

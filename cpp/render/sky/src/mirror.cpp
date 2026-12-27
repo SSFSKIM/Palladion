@@ -65,8 +65,10 @@ struct MirrorFrame {
   U cells;
   float cell_step;
   U keeps;
+  float asks;
+  U pad[3];
 };
-static_assert(sizeof(MirrorFrame) == 240);
+static_assert(sizeof(MirrorFrame) == 256);
 struct MirrorTable {
   A others, rest, round_rest, k, s, more, part, a, b, light, scene;
   std::array<A, view3d::kMostNodes> casters, veils;
@@ -100,6 +102,8 @@ constexpr U kLit = 4;                                       // the word of it wh
 // From these widths of a lobe on a metal and what is none ask nothing (mirror.slang's).
 constexpr float kNarrow = .15f, kWide = .3f, kWidePlain = .25f;
 
+// Whether a record asks another view's before it sends rays.
+bool asks_first(const Node& n) { return n.kind->id == kMirrorRays && !n.inputs[Told].empty(); }
 bool makes_record(const Node& n) { return n.kind->id != kSkyMirror; }
 // One place in so many pixels along and down has rays (mirror.slang's places): of a picture up to 810 high each pixel, else about as many as
 // one of 540 has.
@@ -181,7 +185,10 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
         for (const U part : {view3d::MirrorLight, view3d::MirrorRest, view3d::MirrorNear}) p.uses.push_back({SlotRef::output(graph::Port::Main, part), how, cs});
     };
     switch (pass) {
-      case First: of(Own, ReadWrite), of(Rays, Write), of(Sides, Write), of(Tiles, ReadWrite), of(Marks, ReadWrite), of(Cells, Read), of(Stops, Write), gives(Write); break;
+      case First: of(Own, ReadWrite), of(Rays, Write), of(Sides, Write), of(Tiles, ReadWrite), of(Marks, ReadWrite), of(Cells, Read), of(Stops, Write), gives(Write);
+        if (n.kind == kMirrorRays)
+          for (U e = 0; e < n.inputs[Told].size(); ++e) p.uses.push_back({SlotRef::input(Told, std::int32_t(e)), Read, cs});
+        break;
       case ListCells: of(Marks, ReadWrite), of(Stops, Read); break;
       case Keep: of(Marks, Read, indirect), of(Stops, Read), of(Cells, Write); break;
       case FirstLit: of(Tiles, Read, indirect), of(Rays, ReadWrite), of(Cells, Read); break;
@@ -303,7 +310,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Places at = places(n, view);
   std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.probes = kProbes, f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.often = 4, f.mixes = kMixes, f.narrow = kNarrow, f.wide = kWide, f.wide_plain = kWidePlain, f.little = .08f, f.widely = .05f, f.blends = 1, f.deep = 4, f.open = 0, f.slides = 2, f.cells = makes_record(n) ? cells_of(q, places_of(c.width, c.height).count()) : 0, f.cell_step = .5f, f.keeps = 4, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
+  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.probes = kProbes, f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.often = 4, f.mixes = kMixes, f.narrow = kNarrow, f.wide = kWide, f.wide_plain = kWidePlain, f.little = .08f, f.widely = .05f, f.blends = 1, f.deep = 4, f.open = 0, f.slides = 2, f.cells = makes_record(n) ? cells_of(q, places_of(c.width, c.height).count()) : 0, f.cell_step = .5f, f.keeps = 4, f.asks = asks_first(n) ? 4.f : 0.f, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
   f.overs = f.grid > 1 ? 4 : 5, f.turns = .5f, f.found = .5f, f.bent = .5f, f.dulls = .5f, f.chance = 2, f.far = .02f, f.slack = .5f, f.patches = 3, f.alike = 3;
   f.turn = makes_record(n) ? n.params[kSet].u : 0, f.records = makes_record(n) ? 0 : U(n.inputs[Told].size() + n.inputs[Others].size());
   f.set = set_of(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)]);
@@ -388,6 +395,7 @@ void record(RecordContext& c, bool own) {
                  handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots)), 0, address(SlotRef::own(Marks)), address(SlotRef::own(Cells)), address(SlotRef::own(Stops))};
   if (makes_record(n)) {
     to.rest = to.light = 0, to.record = address(SlotRef::output());
+    if (asks_first(n)) to.of[0] = address(SlotRef::input(Told, 0));
   } else {
     U k = 0;
     to.near = handle(out(view3d::MirrorNear));
@@ -475,7 +483,7 @@ void add_members(Registry& r, bool worn) {
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
     i.forms = {tells ? kRecordForm : view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm, view3d::kManySharesForm}, {view3d::kAroundForm, view3d::kKnottedForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {view3d::kMaterialsForm}, {rows::kForm}}};
-    if (!tells) i.forms.inputs.insert(i.forms.inputs.end(), 2, {kRecordForm});
+    if (kind != kRecord) i.forms.inputs.insert(i.forms.inputs.end(), tells ? 1 : 2, {kRecordForm});
     auto& x = i.exec;
     x.modules = worn ? decltype(x.modules){addresses.module, shaders::mirror_materials(), shaders::mirror_materials_glass()} : decltype(x.modules){addresses.module, shaders::mirror(), shaders::mirror_glass()};
     x.fits = [worn](const FitContext& c) { return c.within(worn ? "surfaces without a package's shader" : "surfaces that wear a package's shader", c.nodes[0]->inputs[Materials].empty() == worn, 0); };
@@ -534,17 +542,19 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
   const Params params{Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d_->scene3).hash), Value::f32(d_->around->reach), Value::u32(which[0]), Value::u32(which[1])};
   const std::vector<Input> rows = rays::met::add_looks(b, *d_->scene3);
   std::vector<Input> told;
-  const auto rays_of_it = [&](bool shared) {
+  const auto rays_of_it = [&](bool shared, std::vector<Input> asked) {
     // Its rays are lit as the view has it where that says how much arrives. One for other frames to read is made of the scene alone:
     // each of those would else have to know what arrives in this one.
     Params record = params;
     record.push_back(Value::u32(0));
     std::vector<std::vector<Input>> reads{formulas, {Input::of(surfaces)}, shared ? std::vector<Input>{} : shares, shared ? std::vector<Input>{} : std::vector{Input::of(around)}, of(all_at_), scenes[0], scenes[1], materials, rows};
+    if (!shared) reads.push_back(std::move(asked));
     return shared ? b.add(kRecord, std::move(record), std::move(reads), kRecordPlace) : b.add(kMirrorRays, std::move(record), std::move(reads));
   };
-  if (!record_) record_ = {rays_of_it(beside_), step};
-  // Another view of the frame has moved by a part of the shutter, and what moves fast mirrors something else in it: it sends rays of its own too.
-  else if (record_->second != step) told.push_back(Input::of(rays_of_it(false)));
+  if (!record_) record_ = {rays_of_it(beside_, {}), step};
+  // Another view of the frame has moved by a part of the shutter, and what moves fast mirrors something else in it: it has a record of its own, whose
+  // places ask the first view's before they send rays.
+  else if (record_->second != step) told.push_back(Input::of(rays_of_it(false, {Input::of(record_->first)})));
   told.push_back(Input::of(record_->first));
   return b.add(kSkyMirror, params, {formulas, {Input::of(surfaces)}, shares, {Input::of(around)}, of(all_at_), scenes[0], scenes[1], materials, rows, std::move(told), {}});
 }
@@ -582,7 +592,9 @@ void register_mirror(Registry& r) {
   k.inputs.resize(Told);
   param("set", ParamType::U32);
   k.id = kMirrorRays;
+  k.inputs.push_back(told);
   require(r.add_kind(k, &error));
+  k.inputs.pop_back();
   k.id = kRecord, k.reuse = Reuse::Shared;
   require(r.add_kind(k, &error));
 
