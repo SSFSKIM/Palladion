@@ -75,7 +75,7 @@ class CastShadow(Layer):
 
     Its edge is as sharp as she is where she touches the ground, and the softer the farther it has come. `soft` is how large the
     lamp looks, `P.Lamp`'s word: how much wider the edge gets for each unit of the way. .04 is a lamp in a room, .005 the sun, .1
-    a large lamp near by. On a wall all of him has come as far, and farther the larger `size` is. `blur=.2` says instead how wide it
+    a large lamp near by; a `P.Lamp` named as the lamp has its own. On a wall all of him has come as far, and farther the larger `size` is. `blur=.2` says instead how wide it
     is, on the wall, or on the ground for what is four units over that. `ground=P.Ground(-2.5, horizon=1)` is one whose depth
     is seen: the edge gets narrower toward the horizon too.
 
@@ -99,7 +99,8 @@ class CastShadow(Layer):
         effects._SHADOWS.add(self)
         x0, y0 = (fold(v) for v in tuple(offset)[:2])
         # The two add up, and what nobody said is none.
-        soft = (_SOFT if blur is None else 0.0) if soft is None else soft
+        if soft is None:
+            soft = 0.0 if blur is not None else getattr(lamp, "spreads", _SOFT)  # a `P.Lamp`'s own
         self.soft = ValueTracker(effects._number("how soft a shadow gets", soft))
         self.blur = ValueTracker(effects._number("a shadow's blur", 0.0 if blur is None else blur))
         if lamp is not None:

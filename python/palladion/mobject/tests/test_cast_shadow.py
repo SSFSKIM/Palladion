@@ -150,6 +150,12 @@ def test_on_a_wall_it_is_as_soft_everywhere_and_softer_the_larger_it_is() -> Non
     for at in ((0, 0), (1, 3)):
         assert np.allclose(written(shadow, *at) * 1.5, .04 * 5 * .5)
     assert np.allclose(written(P.CastShadow(man, P.ORIGIN, size=1), 0, 0), 0), "where he touches the wall"
+    lamp, scene = P.Lamp((2, 1), front=2, soft=.1), P.Scene()
+    named = P.CastShadow(man, lamp, size=1.5)
+    assert base(named.soft.node, "value")[0] == .1 and base(P.CastShadow(man, P.Lamp((2, 1))).soft.node, "value")[0] == .04
+    scene.add(named, man)
+    scene.play(lamp.soft.animate.set_value(.02))
+    assert scene.to_wire()
     assert np.allclose(written(P.CastShadow(man, P.ORIGIN, size=2, blur=.3), 1, 1) * 2, .3)
 
 
