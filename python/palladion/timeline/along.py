@@ -34,6 +34,7 @@ class Along:
         self.came: list[tuple] = []  # `(what came into an object drawn as one, that, None)`, or into a group: the member it goes
         # along as, and what says where the group stands
         self._lines = led.Lines()
+        self.ever = False  # whether anything has gone along with something, so that the film has nodes of its own above what draws it
         self.goes: list[tuple] = []  # `(what goes along, with what)` at some time of the play at hand
         self.fresh: set = set()  # the ids of what came in that play in the place of what goes along, as another did for what it goes with
 
@@ -225,6 +226,7 @@ class Along:
         its = self._tops(h)
         self._leave(its)
         if to is not None and (by := self._holder(to)) is not None:
+            self.ever = True
             self.all.append(_Held(its, by, self.where(by), {id(x): self._up(x) for x in its}, _draws(self.state.stands(to))))
             self.state.pinned += [*its, by]
 

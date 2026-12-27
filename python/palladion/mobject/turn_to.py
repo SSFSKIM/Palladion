@@ -208,6 +208,13 @@ def _lead(h, state=None) -> _Lead | None:
         return None
     if state is not None:
         whole = [m for m in parts if m is h or all(_moves(item, h) for item in state.turned.get(id(m), ()))]
+        # What came later was not turned with the whole, and what has gone is not what turns.
+        times, members = {id(m): sum(len(state.turned.get(id(x), ())) for x in _up(m)) for m in whole}, state.facts.members
+        gone = [m for m in whole if m is not h and members.name(m, state.facts) is not m]
+        if whole and not (left := [m for m in whole if times[id(m)] == max(times.values()) and all(m is not x for x in gone)]):
+            raise NotImplementedError(f"turn_to(...) of {h!r}: what it has now came into it after it had been turned, and how far the whole "
+                                      "is turned is not known by that: turn it by an angle, `rotate(angle)`")
+        whole = whole and left
         if not whole:
             raise NotImplementedError(f"turn_to(...) of {h!r}: each part of it has been turned by itself since it was made, and how far the "
                                       "whole is turned is not known then: turn it by an angle, `rotate(angle)`")
@@ -216,9 +223,20 @@ def _lead(h, state=None) -> _Lead | None:
     return _Lead(part, _between(so_far(h), _lies(part)))
 
 
-def _moves(item, h) -> bool:
-    """Whether what `item` turns, it turns with all of `h`."""
-    return any(any(m is h for m in x.get_family()) for x in getattr(item, "mobjects", ()) or ())
+def _up(h) -> list:
+    """`h` and what holds it."""
+    out = []
+    while h is not None:
+        out.append(h)
+        h = owner_of(h)
+    return out
+
+
+def _moves(item, *wholes) -> bool:
+    """Whether what `item` turns, it turns with all of a thing, which `wholes` are, or what stood for it before a line gave it other
+    members (`timeline.regroup`)."""
+    its = {id(x) for h in wholes for x in (h, *vars(h).get("_stood", ()))}
+    return any(any(id(m) in its for m in x.get_family()) for x in getattr(item, "mobjects", ()) or ())
 
 
 def _mirrored(h):
@@ -279,7 +297,12 @@ def _middle(h, way, edge, state):
     if _live(way) or way.q is None and abs(math.remainder(way.angle, math.tau)) <= _TOL:
         return h.get_critical_point(edge)
     back = _matrix(_back(_whole(way)))
-    x = h.copy() if state is None else state.copy_for(h, "turn_to", placing=True)
+    if state is not None and h._owns_members() and state.facts.members.touches(h):  # a layer that has other parts by now
+        from .collection import VGroup
+
+        x = VGroup(*(state.copy_for(m, "turn_to", placing=True) for m in state.facts.members.acts(h, state.facts)))
+    else:
+        x = h.copy() if state is None else state.copy_for(h, "turn_to", placing=True)
     with plain_reads.Off():
         x.apply_points_function_about_point(lambda points: points @ back.T, C.ORIGIN, linear=back)
         return as_point(affine_vector(back.T, x.get_critical_point(edge), (0.0, 0.0, 0.0)))
@@ -316,16 +339,19 @@ def turn(h, to, about_point=None, about_edge=None):
 class _Told(NamedTuple):
     """What a chain's `turn_to` goes by, found at its line and kept for whenever its calls are recorded again."""
 
-    whole: object
+    wholes: tuple  # the thing; and what the film draws by then in its place
     lead: _Lead
     flat: bool  # whether it turns in the picture's plane
+    alone: bool  # whether nothing stands above what draws the lead, in the film too
     own: list | None  # the middle, in the coordinates of the lead's node; None where the box in the scene says it as it starts
 
 
 def _told(h, to, edge) -> _Told | None:
     from . import spin
 
-    state = at_line.script()
+    named, state = h, at_line.script()
+    if state is not None:
+        h = state.facts.members.name(named, state.facts)  # what has taken its place, which was made otherwise
     if (lead := _lead(h, state)) is None:
         return None
     part = lead.part
@@ -344,7 +370,8 @@ def _told(h, to, edge) -> _Told | None:
         lead = _lead(h, state)
     if own is not None:  # in the coordinates that the part has by now
         own = _in_part(part.node, [add(a, b) for a, b in zip(affine_vector(was[0], own, (0.0, 0.0, 0.0)), was[1])])
-    return _Told(h, lead, flat, own)
+    alone = owner_of(part) is None and not (state is not None and (state.along.ever or state.along.came))
+    return _Told((named, h), lead, flat, alone, own)
 
 
 def record(view, to, about_point=None, about_edge=None) -> None:
@@ -364,7 +391,7 @@ def record(view, to, about_point=None, about_edge=None) -> None:
     edge = None if about_point is not None else C.ORIGIN if about_edge is None else about_edge
     again, told = views.builder.__dict__.get("_turned_again", ()), None
     if len(again) > len(given):  # on what the film draws by then in the place of the author's objects
-        told = again[len(given)]._replace(whole=h)
+        told = again[len(given)]._replace(wholes=(*again[len(given)].wholes, h))
         if not any(m is told.lead.part for m in h._carriers()):
             told = None
     if told is None and (told := _told(h, to, edge)) is None:
@@ -378,11 +405,11 @@ def record(view, to, about_point=None, about_edge=None) -> None:
     if edge is not None:
         about_point = view.get_critical_point(edge) if told.own is None else _goes(part.node, told.own, before, views.captured)
     if told.flat:
-        off = less(to.angle, add(_angle(part, views.captured), rest.angle))
+        off = less(to.angle, add(_angle(part, views.captured, told.alone), rest.angle))
         by = add(off, mul(math.tau, X.floor(add(.5 + _HALF, mul(-1.0 / math.tau, off)))))
         _edit(view, turned((0.0, 0.0, 1.0), by), about_point, by)
         return
-    by = multiplied(multiplied(_whole(to), _back(_whole(rest))), _back(_whole(_starts(part, views.captured))))
+    by = multiplied(multiplied(_whole(to), _back(_whole(rest))), _back(_whole(_starts(part, views.captured, told.alone))))
     side = X.where(X.lift(by[3]) < -_HALF, -1.0, 1.0)
     long = X.sqrt(add(add(mul(by[0], by[0]), mul(by[1], by[1])), mul(by[2], by[2])))
     axis = tuple(fold(mul(side, x) / X.maximum(long, 1e-30)) for x in by[:3])
@@ -397,17 +424,17 @@ def _edit(view, L, about, turn) -> None:
         view._vs.turning.pop()
 
 
-def _angle(part, captured):
+def _angle(part, captured, alone):
     """How far `part` is turned in the picture as the animation starts."""
     node = part.node
-    if owner_of(part) is None:
+    if alone:
         return node.read("angle", 0, captured=captured)
     return X.arctan2(node.read_world(1, captured=captured), node.read_world(0, captured=captured))
 
 
-def _starts(part, captured) -> Way:
+def _starts(part, captured, alone) -> Way:
     node = part.node
-    if owner_of(part) is None:
+    if alone:
         return Way(tuple(node.read("rotation", i, captured=captured) for i in range(4)), node.read("angle", 0, captured=captured))
     return _read(np.array([[node.read_world(4 * j + i, captured=captured) for j in range(3)] for i in range(3)], dtype=object))
 
@@ -433,13 +460,14 @@ def _goes(node, own, before, captured) -> list:
 def check(chain, compiler) -> None:
     """Of a chain with `turn_to`, once every clip is written: whether anything turned the thing in the same play otherwise than its
     line knew."""
-    for whole, (part, _), flat, _ in chain._turned_to:
+    for wholes, (part, _), flat, *_ in chain._turned_to:
         node = part.node
-        others = [w for prop in ("rotation", "angle") for w in compiler.writers(node, prop) if w is not chain and not compiler.before(chain, w)]
-        if apart := next((w for w in others if not _moves(w, whole)), None):
-            raise NotImplementedError(f"`.animate.turn_to(...)` of {whole!r}, a part of which {type(apart).__name__} at {apart.site[0]}:"
+        others = [w for prop in ("rotation", "angle") for w in compiler.writers(node, prop) if w is not chain and (
+            compiler.stands.play(w) == compiler.stands.play(chain)) and not compiler.before(chain, w)]
+        if apart := next((w for w in others if not _moves(w, *wholes)), None):
+            raise NotImplementedError(f"`.animate.turn_to(...)` of {wholes[-1]!r}, a part of which {type(apart).__name__} at {apart.site[0]}:"
                                       f"{apart.site[1]} turns by itself in the same play: play one after the other")
         if flat and any(w in others for w in compiler.writers(node, "rotation")) and (
                 (held := compiler.held(node, "rotation", at=chain)) is None or max(map(abs, held[:2])) > 1e-9):
-            raise NotImplementedError(f"`.animate.turn_to(angle)` of {whole!r}, which an animation of the same play turns out of the "
+            raise NotImplementedError(f"`.animate.turn_to(angle)` of {wholes[-1]!r}, which an animation of the same play turns out of the "
                                       "picture's plane: play one after the other")
