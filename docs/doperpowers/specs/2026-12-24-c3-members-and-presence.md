@@ -76,7 +76,7 @@ A table in `presence.py` says when each node comes and goes, made once the timel
 
 ### `attach_to`, as it is built
 
-Above what draws the cup stand two nodes of the build's own for each time that it goes along: one that stands where the hand does on every frame, and under it one that takes back where the hand was as the line was played (`timeline/carried.py`). No schema, and nothing for a film without it. The script's half is `timeline/along.py`. A model in Python of where each lies agrees with thousands of random films, on every frame and at every line (`test_attach_model.py`).
+Above what draws the cup stand two nodes of the build's own for each time that it goes along: one that stands where the hand does on every frame, and under it one that takes back where the hand was as the line was played (`timeline/carried.py`). No schema, and nothing for a film without it. The script's half is `timeline/along.py`. What becomes of each that goes along when things change at one moment is answered in one place for both, `timeline/holding.py`. A model in Python of where each lies agrees with thousands of random films, on every frame and at every line (`test_attach_model.py`).
 
 - **A group** goes by the first in it that draws, for its moves; for a change of its shape, by the whole of it.
 - **When the hand changes its shape** (`Transform`, `become`, a replacement, alone or in a group, staggered or at once), the cup goes as far as the middle of the hand goes, as fast as the hand does, and not along with a turn or a size that is only in the new outline. So a replaced hand holds the cup as the old one did, and a `Transform` and a `ReplacementTransform` of one hand look alike. *Reason:* two outlines tell no turn, and any that were guessed would be wrong for a hand that opens.
@@ -85,6 +85,8 @@ Above what draws the cup stand two nodes of the build's own for each time that i
 - **Lines of one frame** are in turn, and each finds what the ones before it left, also where what is followed has been replaced (`mapped._Before`). Left: three or more changes on one frame with plays of no length among them can stand wrong (the seeds are in the tech-debt list of the wave).
 - **Refused by name:** something that follows something else or that an updater places (have a layer of it go along); an item of a layout; a part of what it would go along with; two that go along with one another, at different times too; one held in the frame beside one that isn't; the camera's frame (`fix_in_frame` is that); a hand that a function bends for good, which has no place to go by; one thing in the place of the cup and of more that doesn't go along. In a scene stepped in Python, a read of what goes along.
 - **A copy** goes along with nothing. What joins an attached group at a line stays, and what leaves it goes on along.
+- **Attached to a group each of whose members is changed by an animation of its own** goes the way of the first's change. *Reason:* the group moves by its first as well.
+- **Where one edit moves both the hand and the cup**, the hand's move is left out for the cup only where the two are the same over the whole of it; where that can't be told and one depends on the other, it is refused by name.
 
 ## Where it lives
 
