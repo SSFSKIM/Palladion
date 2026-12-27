@@ -31,7 +31,7 @@ FrameLayers::FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, cons
   for (std::uint32_t s = 0; s < shutter.steps; ++s) times_.push_back(step_time(e.grid, frame, shutter, s));
   opens_ = middle_ = closes_ = e.grid.frame_start(frame);
   if (e.layers.empty()) return;
-  if (kept_) kept_->begin();
+  if (kept_) kept_->release();
   const StepScene& sc = at(opens_);
   for (std::uint32_t l = 0; l < e.layers.size(); ++l) {
     const EvaluatedNode& n = sc.node(e.layers[l].node);

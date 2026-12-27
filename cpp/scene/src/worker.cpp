@@ -400,11 +400,12 @@ class LayersKept final : public eval::LayerScenes {
  public:
   LayersKept(const OpenedScene::Impl& o, detail::Varies::Scratch& scratch) : o_(o), scratch_(scratch) {}
 
-  void begin() override {
-    // Of a shutter of very many moments not all are kept.
-    const std::size_t each = sizeof(eval::EvaluatedNode) * std::max<std::size_t>(o_.layer_owned.size(), 1);
-    if (const std::size_t most = std::max<std::size_t>(4, kKept / each); scenes_.size() > most) scenes_.resize(most);
+  void release() override {
+    for (std::size_t k = 0; k < used_; ++k) scenes_[k]->own.views.reset();  // whole scenes, which the next instant makes anew
     used_ = 0;
+    // Of a shutter of very many moments not all are kept.
+    const std::size_t each = 1 + sizeof(eval::EvaluatedNode) * o_.layer_owned.size() + (sizeof(double) + 1) * o_.resident.reads.size() * std::max<std::size_t>(o_.e->domains.size(), 1);
+    if (const std::size_t most = std::max<std::size_t>(4, kKept / each); scenes_.size() > most) scenes_.resize(most);
   }
   const Scene& at(std::int64_t t) override {
     for (std::size_t k = 0; k < used_; ++k)
@@ -450,11 +451,11 @@ class LayersKept final : public eval::LayerScenes {
     Stale others;
     others.properties.assign(e.nodes.size(), {});  // first those that it makes
     for (auto* of : {&others.transform, &others.paint, &others.opacity, &others.geometry, &others.gradient}) of->assign(e.nodes.size(), 1);
-    others.read.assign(s.reads.size(), 1);
+    // Of what the steps may read only what they took: a track takes the reads of its clip in force.
+    const auto alone = e.run_at(s.time, {}, e.layer_run);
+    for (const char took : alone->has_read) others.read.push_back(!took);
     for (const std::uint32_t k : e.layer_run) {
       const eval::EvalStep& step = e.order[k];
-      if (e.domains.empty() || e.domains[e.domain_of[step.node]].seen_from.empty())
-        for (const std::uint32_t r : step.reads) others.read[r] = 0;
       switch (step.kind) {
         case eval::EvalStep::Kind::Property: others.properties[step.node].add(step.property); break;
         case eval::EvalStep::Kind::Transform: others.transform[step.node] = 0; break;

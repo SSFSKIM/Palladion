@@ -356,13 +356,32 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     node_varies_[e.order[s].node] = 1;
   }
   join_changes();
-  for (std::size_t slot = 0, k = 0; slot < ever_.size(); ++slot) {
-    while (k < e_.layer_run.size() && e_.layer_run[k] < ever_[slot]) ++k;
-    if (k == e_.layer_run.size() || e_.layer_run[k] != ever_[slot]) continue;
-    if (layers_.empty() || layers_.back().end != slot) layers_.push_back({std::uint32_t(slot), std::uint32_t(slot)});
+  index_layers();
+  one_epoch();
+}
+
+void Varies::index_layers() {
+  if (e_.layer_run.empty() || ever_.empty()) return;
+  // Those steps and whatever is asked to tell whether one of them varies (step_varies), which may be more than it waits for:
+  // of a box that is read, the node's own transform, where only what makes that is taken.
+  const auto after = waits();
+  std::vector<std::int32_t> slot_of(e_.order.size(), -1);
+  for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) slot_of[ever_[slot]] = std::int32_t(slot);
+  std::vector<char> in(e_.order.size(), 0);
+  std::vector<std::uint32_t> stack = e_.layer_run;
+  while (!stack.empty()) {
+    const std::uint32_t s = stack.back();
+    stack.pop_back();
+    if (std::exchange(in[s], 1)) continue;
+    stack.insert(stack.end(), after[s].begin(), after[s].end());
+    if (const Follows* f = slot_of[s] < 0 ? nullptr : follows(std::uint32_t(slot_of[s])))
+      for (const std::uint32_t x : f->slots) stack.push_back(ever_[x]);
+  }
+  for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) {
+    if (!in[ever_[slot]]) continue;
+    if (layers_.empty() || layers_.back().end != slot) layers_.push_back({slot, slot});
     ++layers_.back().end;
   }
-  one_epoch();
 }
 
 // What own_varies and read_varies ask of a span, as intervals of time. A step varies by itself or because one before it

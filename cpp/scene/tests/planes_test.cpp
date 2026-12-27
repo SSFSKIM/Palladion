@@ -6,7 +6,9 @@
 #include <map>
 #include <numbers>
 #include <random>
+#include <set>
 
+#include "hand_glyphs.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/planes.h"
 #include "palladion/scene/testing/planes_reference.h"
@@ -233,6 +235,53 @@ TEST(ScenePlanes, AFrameIsTheSameInWhateverOrderTheyAreAskedFor) {
     EXPECT_EQ(digest(jumps, f, steps), in_turn.at({f, steps})) << "frame " << f << " of " << steps << " steps, as number " << k;
   }
   for (const std::int64_t f : {0, 7, 13, 14, 23}) EXPECT_EQ(described(o, f, 8, true)->digest, in_turn.at({f, 8})) << "a worker of its own, frame " << f;
+}
+
+/// The place that a layout gives a letter is in no step, and one drawing of it is read without the letter's own transform; and
+/// two may read one value, of which the layer's stands under a clip.
+TEST(ScenePlanes, ALayerFollowsWhatALayoutMovesAndAReadItNoLongerTakes) {
+  World w;
+  Package& s = w.s;
+  const eval::test::HandEquation text = eval::test::three_items(s, true);
+  const std::uint32_t moved = text.glyphs[1];
+  const auto held = tracker(s, w.view);
+  s.tween(held, P::Value, w.span(0, 20), constant({0, 0}), constant({1, 0}));
+  const E x = read(s, moved, C::PointsBox, 0);
+  s.pkg->composition->reads.back()->drawing = 0;
+  const E v = read(s, held, C::Property, 0, P::Value);
+  std::uint32_t l = 0;
+  for (const E d : {12 + x, 9 + v}) {
+    l = s.group(w.view);
+    w.entry(l), w.square(l);
+    s.base(l, P::WorldChoice, constant({1}));
+    s.base(l, P::Distance, expr({d.id}));
+  }
+  s.tween(l, P::Distance, w.span(6, 14), constant({9}), constant({9}));
+  s.base(w.square(w.view), P::Brightness, expr({v.id}));
+  s.tween(w.camera, P::Translation, w.span(0, 20), constant({0, 0, 20}), constant({2, 0, 20}));
+  w.span.finish(24);
+  Opened o;
+  o.built = eval::test::build_typeset(s, [&](ir::PackageBuild& pb) {
+    text.typeset(pb);
+    auto travel = std::make_unique<S::LayoutTravelT>();
+    travel->node = moved, travel->start = 4, travel->end = travel->until = 12;
+    travel->from = std::make_unique<S::Vec2>(0, 0), travel->to = std::make_unique<S::Vec2>(3, 1);
+    pb.object().baked->layout_travel.push_back(std::move(travel));
+  });
+  ASSERT_TRUE(o.built);
+  ir::Diagnostics d;
+  o.scene = OpenedScene::open(o.built->file, d);
+  ASSERT_TRUE(o.scene) << messages(d);
+  Worker walks(o.scene);
+  std::set<float> far;
+  for (std::int64_t f = 0; f < 24; ++f) {
+    ir::Diagnostics said;
+    const auto y = walks.describe(f, {8, 180}, said, true);
+    ASSERT_TRUE(y) << "frame " << f << ": " << messages(said);
+    EXPECT_EQ(y->digest, described(o, f, 8, true)->digest) << "frame " << f;
+    far.insert(y->world.at(0).z);
+  }
+  EXPECT_GE(far.size(), 8u) << "it goes away with what the layout moves";
 }
 
 /// A lettered card on a plane that turns, whose move is written on each of its parts, goes through the open shutter as the

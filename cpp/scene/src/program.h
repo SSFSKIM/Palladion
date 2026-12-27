@@ -424,6 +424,7 @@ class Varies {
   // opening_steps' stretches of slots, and the changes of what is read, joined and in order of time.
   std::vector<Range> opening_;
   std::vector<Range> layers_;  // layer_steps'
+  void index_layers();
   void steps_of(std::span<const Range> ranges, std::vector<std::uint32_t>& out) const;
   std::vector<Change> opening_changes_;
   bool opening_always_ = false;

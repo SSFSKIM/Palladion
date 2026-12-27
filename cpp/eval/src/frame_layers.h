@@ -27,9 +27,9 @@ namespace palladion::eval {
 class LayerScenes {
  public:
   virtual ~LayerScenes() = default;
-  /// A frame begins: those of the last one are read no more.
-  virtual void begin() = 0;
-  /// The one at `t`, as it is until the next frame begins.
+  /// Those that `at` gave are read no more: before a frame, and after it.
+  virtual void release() = 0;
+  /// The one at `t`, as it is until then.
   virtual const StepScene& at(std::int64_t t) = 0;
 };
 
@@ -38,6 +38,11 @@ class FrameLayers {
   /// `whole`: the scene is evaluated in full at every instant, for whoever checks that a part of it is enough. `kept`: its scenes
   /// are read, else each is made for this frame.
   FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter, bool whole = false, LayerScenes* kept = nullptr);
+  ~FrameLayers() {
+    if (kept_) kept_->release();
+  }
+  FrameLayers(const FrameLayers&) = delete;
+  FrameLayers& operator=(const FrameLayers&) = delete;
 
   /// The instants at which the frame's overlay, and every content, is evaluated: the shutter's, or the one of a frame with
   /// a layer in the world.
