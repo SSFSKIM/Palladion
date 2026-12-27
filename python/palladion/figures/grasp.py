@@ -9,7 +9,6 @@ pads, a plate to lie on what is under it."""
 from __future__ import annotations
 
 import os
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -543,6 +542,8 @@ def _tried(task, hand, ways, turned, free, best_yet=np.inf) -> list:
     some = [turned[i:i + AT_ONCE] for i in range(0, len(turned), AT_ONCE)]
     if len(some) == 1:
         return _tried_these(task, hand, ways, turned, free, best_yet)
+    from concurrent.futures import ThreadPoolExecutor  # with `queue`, whose name a script's own module may have
+
     with ThreadPoolExecutor(min(len(some), os.cpu_count() or 1)) as pool:
         return [g for got in pool.map(lambda t: _tried_these(task, hand, ways, t, free, best_yet), some) for g in got]
 

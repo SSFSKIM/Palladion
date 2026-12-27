@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from fractions import Fraction
 from pathlib import Path
@@ -568,31 +569,69 @@ PUT = {"as they are": (lambda s, h, near, far: s.add(near, far, h), 1), "all of 
        "the head half as large": (lambda s, h, near, far: s.add(near, far, h.scale(.5, about_point=(0, 0, 0))), 2)}
 
 
+def own_lamps(scene, pld_ir, tmp) -> list[list[tuple]]:  # noqa: F811
+    """The lamps that lie under the faces of a scene, on each frame: whether it is a far one, where, how strong and how far it reaches."""
+    (tmp / "s.wire").write_bytes(scene.to_wire())
+    run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
+    run("build", str(tmp / "s.wire"), "-o", str(tmp / "s.pldn"))
+    nodes = json.loads(run("dump", str(tmp / "s.pldn")))["composition"]["nodes"]
+    them = [(str(n["id"]), n["kind"]["value"]["kind"]) for n in nodes if n["type_name"] == "FormLamp" and nodes[n["parent"]]["type_name"] == "Face"]
+    number = lambda p, name: [float.fromhex(v) for v in p[name]]  # noqa: E731
+    frames = [json.loads(line)["nodes"] for line in run("evaluate", str(tmp / "s.pldn")).splitlines()]
+    return [[(kind, number(p, "translation"), *number(p, "light_gain"), *number(p, "lamp_reach")) for k, kind in them for p in [f[k]["properties"]]] for f in frames]
+
+
+def two_lamps() -> tuple:
+    return P.Lamp((2, 1), front=1.5, reach=3), P.Lamp(direction=(.6, .3, .742))
+
+
 @pytest.mark.parametrize("put", PUT)
 def test_the_light_on_a_turned_head_is_the_same_however_large_it_and_its_lamps_are(put, pld_ir, tmp_path) -> None:  # noqa: F811
     """A far lamp is as strong as its way is long, and a near one reaches as far as its own lengths say, in the scene or in a group that is scaled."""
     from .test_turnaround import view
 
     def own(put) -> list:
-        h, s, lamps = P.Head(view(0), view(.8), mirrored=False).set(turn=.35, nod=.1), P.Scene(fps=10), (P.Lamp((2, 1), front=1.5, reach=3), P.Lamp(direction=(.6, .3, .742)))
+        h, s, lamps = P.Head(view(0), view(.8), mirrored=False).set(turn=.35, nod=.1), P.Scene(fps=10), two_lamps()
         h.set_light(*lamps)
         put(s, h, *lamps)
         s.wait(.1)
-        (tmp_path / "s.wire").write_bytes(s.to_wire())
-        run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
-        run("build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn"))
-        nodes = json.loads(run("dump", str(tmp_path / "s.pldn")))["composition"]["nodes"]
-        frame = json.loads(run("evaluate", str(tmp_path / "s.pldn")).splitlines()[0])["nodes"]
-        number = lambda p, name: [float.fromhex(v) for v in p[name]]  # noqa: E731
-        them = [(n["kind"]["value"]["kind"], frame[str(n["id"])]["properties"]) for n in nodes if n["type_name"] == "FormLamp" and nodes[n["parent"]]["type_name"] == "Face"]
-        return [(kind, number(p, "translation"), *(number(p, "lamp_reach") if not kind else ())) for kind, p in them]
+        return own_lamps(s, pld_ir, tmp_path)[0]
 
     (add, larger), said = PUT[put], own(PUT["as they are"][0])
     there = own(add)
     assert len(there) == len(said) == 4
-    for (kind, a, *reach), (kind_, b, *reach_) in zip(there, said):
-        assert kind == kind_ and np.allclose(reach, larger * np.array(reach_))
-        if kind:
+    for (far, a, gain, reach), (far_, b, gain_, reach_) in zip(there, said):
+        assert far == far_ and gain == gain_ == 1 and reach == pytest.approx(larger * reach_)
+        if far:
             assert np.linalg.norm(a) == pytest.approx(1) and np.allclose(a, b, atol=1e-6)
         else:
             assert larger != 1 or np.allclose(a, b, atol=1e-6)
+
+
+@pytest.mark.parametrize("wide", [1, 2])
+@pytest.mark.parametrize("turned", [0, 60, 90, 150])
+def test_a_lamp_is_as_large_in_a_layer_that_stands_at_an_angle_to_its_own(turned, wide, pld_ir, tmp_path, monkeypatch) -> None:  # noqa: F811
+    """Two layers of the world, laid out before the camera goes round and after it. `wide`: the face is stretched, and a length of its own the mean of both."""
+    monkeypatch.setattr(P.Face, "_lamp", lambda self, how: lambda place, far: (place, 1.0))  # the lamp in the face's own space, as a head has it before it is turned
+    s, (near, far), f = P.Scene(fps=10), two_lamps(), face()
+    s.add(near.at_distance(20), far.at_distance(20))
+    s.play(s.camera.animate(run_time=.2).orbit(math.radians(turned)))
+    s.add(f.stretch(wide, 0).set_light(near, far).at_distance(20))
+    s.wait(.2)
+    (_, place, _, reach), (_, way, *_) = sorted(own_lamps(s, pld_ir, tmp_path)[-1])
+    assert reach == pytest.approx(3 / math.sqrt(wide)) and np.isfinite(place).all()
+    x, y, z = np.array(way) * (math.sqrt(wide), 1 / math.sqrt(wide), 1)
+    assert math.hypot(x, y, z) == pytest.approx(1) and y == pytest.approx(.3, abs=.01)  # and as high as it was, for both stand upright
+
+
+@pytest.mark.parametrize("reach", [None, 3])
+def test_a_lamp_that_grows_from_nothing_reaches_nowhere_then_and_not_everywhere(reach, pld_ir, tmp_path) -> None:  # noqa: F811
+    from .test_turnaround import view
+
+    h, s, t = P.Head(view(0), view(.8), mirrored=False).set(turn=.35), P.Scene(fps=10), P.ValueTracker(0)
+    lamp = P.Lamp((2, 1), reach=reach)
+    s.add(P.Layer(lamp).scale(t.value, about_point=(0, 0, 0)), h.set_light(lamp))
+    s.play(t.animate(run_time=.5, rate_func=P.linear).set_value(1))
+    first, *_, last = own_lamps(s, pld_ir, tmp_path)
+    assert [gain for *_, gain, _ in first] == [float(reach is None)] * len(first) and [gain for *_, gain, _ in last] == [1] * len(last)
+    assert all(far > 0 for *_, far in last) if reach else all(far == 0 for *_, far in (*first, *last))

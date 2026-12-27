@@ -56,7 +56,7 @@ from . import manim_math as mm
 from . import cuts
 from .cuts import CutsMixin
 from .effects import EffectsMixin
-from .membership import follow, link, linked, reading
+from .membership import CHANGES, follow, link, linked, reading
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -1051,6 +1051,8 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     if _QUIET[0]:
         return
     at_line.stop(handle)
+    for told in CHANGES:
+        told()
     held = handle.__dict__
     if "_taken_by" not in held and ((node := held.get("node")) is None or id(node) not in _MARKED_NODES):
         taken = None  # as `_marked` finds of a node that never was
