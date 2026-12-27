@@ -99,14 +99,14 @@ def left_out(tests: list[dict], preset: str | None, env=os.environ, root: Path =
     if env.get("PALLADION_ALL_TESTS"):
         return {}
     cfg = load(root)
-    never = set(cfg.get("never", {}).get(env.get("PALLADION_GATE_HOST", ""), []))
+    never = {x: where for where in (preset, env.get("PALLADION_GATE_HOST")) for x in cfg.get("never", {}).get(where, [])}
     told = env.get(VAR)
     by = {} if told is None else cfg.get("tests", {}).get(preset or "", {})
     out = {}
     for t in tests:
         labels = next((p["value"] for p in t.get("properties", []) if p["name"] == "LABELS"), [])
-        if mine := sorted(never & set(labels)):
-            out[t["name"]] = f"never run on {env['PALLADION_GATE_HOST']} ({', '.join(mine)})"
+        if mine := sorted(never.keys() & set(labels)):
+            out[t["name"]] = f"never run on {never[mine[0]]} ({', '.join(mine)})"
         elif of := next((by[x] for x in labels if x in by and not set(by[x]) & set(told.split())), None):
             out[t["name"]] = f"nothing changed in {' or '.join(of)}"
     return out
