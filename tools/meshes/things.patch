@@ -1,0 +1,132 @@
+--- a/tools/things/coat.py
++++ b/tools/things/coat.py
+@@ -172,6 +172,14 @@
+         least = -most
+         np.maximum.at(most, which, one), np.minimum.at(least, which, one)
+         wisp = thin & ((most - least).max(1)[which] < .13 * scale)
++        # An ear, a paw or a snout is as short and as thin as some wisps, but many times as broad: what is thin and has much skin is a limb and stays as it is.
++        size = np.linalg.norm(np.cross(one[whole[:, 1]] - one[whole[:, 0]], one[whole[:, 2]] - one[whole[:, 0]]), axis=1) / 2
++        own, slim = np.bincount(whole.ravel(), np.repeat(size / 3, 3), len(one)) / scale ** 2, body < .034
++        e = np.concatenate([whole[:, [0, 1]], whole[:, [1, 2]]])
++        e = e[slim[e].all(1)]
++        which = connected_components(coo_matrix((np.ones(len(e)), e.T), (len(one), len(one))), directed=False)[1]
++        limb = slim & (np.bincount(which, own)[which] > .0105)
++        melt, wisp = np.where(limb, 0, melt), wisp & ~limb
+         one = melted(one, whole, np.where(wisp, kept, melt), calm * scale)
+     points, n = one[back], normals_of(one, whole)[back]
+     normals = np.where(np.linalg.norm(n, axis=1, keepdims=True) > .5, n, normals)
+--- a/tools/things/glbs.py
++++ b/tools/things/glbs.py
+@@ -134,7 +134,7 @@
+         k = e[on[e].all(1)]
+         which = connected_components(coo_matrix((np.ones(len(k)), k.T), (len(one),) * 2), directed=False)[1]
+         skin = np.bincount(which[on], own[on], which.max() + 1)
+-        return [np.flatnonzero(on & (which == i)) for i in np.argsort(-skin)[:4] if skin[i] > .25 * skin.max() and (on & (which == i)).sum() > 20]
++        return [np.flatnonzero(on & (which == i)) for i in np.argsort(-skin)[:4] if skin[i] > .25 * skin.max() and (on & (which == i)).sum() > 4]
+     for at in pieces(w > .5):
+         broad = 2 * np.sqrt(own[at].sum() / np.pi)
+         if broad > most * high and luma is not None:
+--- a/tools/things/made.py
++++ b/tools/things/made.py
+@@ -57,7 +57,7 @@
+     return n / np.linalg.norm(n, axis=-1, keepdims=True) * .5 + .5
+ 
+ 
+-def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=None, shine=None, relief=1.0, inside=None, lamps=(), gloss=1.0, colour="texture.png", high=1080, **surface):
++def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=None, shine=None, relief=1.0, metal=None, inside=None, lamps=(), gloss=1.0, colour="texture.png", high=1080, **surface):
+     name, folder = folder, Path(__file__).parent / folder
+     words = json.loads((folder / "words.json").read_text()) if (folder / "words.json").exists() else {}
+     rough = GLOSS[words.get("gloss", "dull")] if rough is None else rough
+@@ -70,13 +70,17 @@
+             share = pixels(f"{name}/part-{k}.png")[..., 0] / 255.
+             paper = paper * (v / paper) ** share
+         look["roughness"] = P.ImagePaint(np.repeat((255 * paper).astype(np.uint8)[..., None], 3, 2))
++    if metal and (k := next((k for k, w in enumerate(parts) if "metal" in w and (folder / f"part-{k}.png").exists()), None)) is not None:  # for the comparison of makers: a part of metal
++        share = pixels(f"{name}/part-{k}.png")[..., :1] / 255.
++        look["metalness"] = P.ImagePaint(np.repeat((255 * share).astype(np.uint8), 3, 2))
+     if inside:  # how far round light reaches in it, by colour
+-        look = dict(material=P.ShaderMaterial("made.slang", "Juicy", colour=f"{name}/{colour}", rough=float(rough), far=tuple(inside), shine=1.0, lamps=list(lamps)))
++        bumps = (folder / "relief.png").exists()
++        look = dict(material=P.ShaderMaterial("made.slang", "Juicy", colour=f"{name}/{colour}", relief=f"{name}/relief.png" if bumps else f"{name}/{colour}", high=float(np.clip((rough - .1) / .25, 0, 1)) * relief * bumps, rough=float(rough), far=tuple(inside), shine=1.0, lamps=list(lamps)))
+     else:
+         look["color"] = P.ImagePaint(f"{name}/{colour}" if deep == 1 else (255 * (pixels(f"{name}/{colour}") / 255.) ** deep).astype(np.uint8))
+     c = np.load(folder / "coat.npz") if coat and (folder / "coat.npz").exists() else None
+     relief *= .2 if words.get("metal") else float(np.clip((rough - .1) / .25, 0, 1))  # what is polished has none; a metal shows by nothing else
+-    if c is None and relief and (folder / "relief.png").exists():
++    if c is None and relief and not inside and (folder / "relief.png").exists():
+         look["normal"] = P.ImagePaint(pixels(f"{name}/relief.png") if relief == 1 else (255 * steeper(pixels(f"{name}/relief.png") / 127.5 - 1, relief) + .5).astype(np.uint8))
+     form = dict(d if c is None else c)  # the form under a coat is calmer
+     form["normals"] = np.where(np.linalg.norm(form["normals"], axis=1, keepdims=True) > .5, form["normals"], (0, 0, 1.0))
+@@ -88,7 +92,8 @@
+     for e in json.loads((folder / "eyes.json").read_text()) if (folder / "eyes.json").exists() and not inside else ():
+         places, ball = eye(places, height=height, **e)
+         balls.append(ball)
+-    skin = P.Mesh(places * height, d["faces"], normals=form["normals"], uvs=uv, **look | surface)
++    normals = np.where(np.linalg.norm(form["normals"], axis=1, keepdims=True) > .5, form["normals"], [0, 0, 1])  # a point whose triangles have no size has none
++    skin = P.Mesh(places * height, d["faces"], normals=normals, uvs=uv, **look | surface)
+     down = height * float(form["points"][np.unique(d["faces"])][:, 2].min())  # it stands on its lowest point
+     if c is None:
+         return P.Group(skin, *balls).shift((0, 0, -down))
+--- a/tools/things/made.slang
++++ b/tools/things/made.slang
+@@ -44,24 +44,25 @@
+ // reaches, and the less a shadow's edge and a small pit show; and a clear wet skin over it.
+ struct Juicy : IPaintedSurface {
+     struct Params {
+-        [Color] Tex2D colour; Sampler s;
+-        float3 far; float rough, shine;
++        [Color] Tex2D colour; Tex2D relief; Sampler s;
++        float3 far; float rough, shine, high;
+     };
+     static const uint reads = kReadsUv;
+     static const uint lamps = 3;
+     static Answer eval(Params p, MaterialPoint at, Arriving light) {
+         const float3 c = at.sample(p.colour, p.s).xyz;
+         const float rough = p.rough;
++        const float3 N = normalize(at.tangentNormal(at.sample(p.relief, p.s).xyz * 2.0 - 1.0, p.high).direction);
+         float3 sum = light.around + light.rest, glint = 0.0;
+         [ForceUnroll] for (int k = 0; k < 3; ++k) {
+             const ArrivingLamp l = light.lamps[k];
+-            const float open = l.arrives.value, facing = dot(at.normal, l.toLamp);
++            const float open = l.arrives.value, facing = dot(N, l.toLamp);
+             const float3 round = saturate((facing + p.far) / (1.0 + p.far));
+             sum += l.light * round * lerp(float3(open), float3(1.0), 0.5 * p.far * saturate(0.5 + facing));
+             const float3 h = normalize(l.toLamp + at.toEye);
+-            const float a = max(rough * rough, 0.02), nh = saturate(dot(at.normal, h)), d = nh * nh * (a * a - 1.0) + 1.0;
++            const float a = max(rough * rough, 0.02), nh = saturate(dot(N, h)), d = nh * nh * (a * a - 1.0) + 1.0;
+             const float f = 0.04 + 0.96 * pow(1.0 - saturate(dot(h, at.toEye)), 5.0);
+-            glint += p.shine * l.light * open * saturate(facing) * (a * a / (3.14159 * d * d)) * f * 0.25 / max(saturate(dot(at.normal, at.toEye)) * 0.6 + 0.4, 0.1) * 3.14159;
++            glint += p.shine * l.light * open * saturate(facing) * (a * a / (3.14159 * d * d)) * f * 0.25 / max(saturate(dot(N, at.toEye)) * 0.6 + 0.4, 0.1) * 3.14159;
+         }
+         return asLight(c * sum + glint);
+     }
+--- a/tools/things/repaint.py
++++ b/tools/things/repaint.py
+@@ -30,7 +30,7 @@
+ from comfy import ROOT, Comfy, Graph  # noqa: E402
+ from glbs import calmed, eyes_of, normals_of, one_piece, read, smoothed  # noqa: E402
+ 
+-EVEN = "Cross-polarised photograph: no shine, no highlights, no reflections anywhere, only the plain colours of the surface. Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."
++EVEN = "Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."  # the comparison's own: as it was when its first things were painted
+ HOLD = "exactly the same position, outline, pose, size and framing: nothing moves, nothing is added"
+ SHEET = (
+     "The first picture is a sheet with {n} views of one computer model of {what}, turned a little from view to view. Make each view a real photograph of the same single subject, in exactly the same place "
+@@ -109,7 +109,7 @@
+         back = back.reshape(-1)
+         whole = back[F]
+         whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
+-        one = smoothed(P[first], whole, smooth) if smooth else calmed(P[first], whole, 0 if gloss == "polished" else 2.5)
++        one = smoothed(P[first], whole, smooth) if smooth else P[first]
+         self.points, self.faces, self.uv, self.normals = one[back], F, uv, normals_of(one, whole)[back]
+         self.texture = texture_of(g, body)
+ 
+@@ -496,6 +496,9 @@
+                 c, l = seen[near], (seen[near] @ [.3, .59, .11])
+                 lo, hi = np.quantile(l, [.25, .6])  # neither the pupil nor the glint
+                 out.append(eye | dict(colour=np.median(c[(l >= lo) & (l <= hi)], 0).round(3).tolist()))
++    if out:  # an animal's two eyes are alike: the paler one has caught some of its lid
++        dark = min((e["colour"] for e in out), key=sum)
++        out = [e | dict(colour=dark) for e in out]
+     (folder / "eyes.json").write_text(json.dumps(out))
+     print("   eyes", [(e["at"], e["broad"], e["colour"]) for e in out], flush=True)
+ 
