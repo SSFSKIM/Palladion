@@ -8,8 +8,9 @@
 //   solve_stage(*build, d);                         // 4. the timing solve
 //   resolve_stage(*build, d);                       // 5. tracks on solved times
 //   //   K3/K9: lay out key poses
-//   bake_stage(*build, d, threads);                 // 7. the bakes: stateful domains and captured outlines
-//   light_stage(*build, d, threads);                //    how it goes from frame to frame, and the light that its surfaces send on
+//   moving_stage(*build, d, threads);               // 7. the bakes: stateful domains and captured outlines
+//   //   K9: the shaders the scene brings, compiled
+//   light_stage(*build, d, {threads});              //    the light that surfaces send on
 //   //   K9: check every named blob
 //   entity_stage(*build, d);                        //    the entity table (FD5)
 //   build->finish(d);                               // 8. the .pldn bytes
@@ -39,6 +40,7 @@ namespace palladion::eval {
 class StepCallout;  // step_bake.h: the builder the step stage calls for external StepClips
 struct ExternalOutcome;
 class KeptSentLight;  // sent_light_kept.h
+class OpensShaderSays;  // shader_says.h
 struct ReadGraph;  // reads.h
 }  // namespace palladion::eval
 
@@ -168,23 +170,32 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// Then each glyph of `deferred_choices` (a constant Choice that reads a world or a box, which
 /// validation cannot evaluate) has its Choice evaluated on the package so far and refused, as
 /// validation refuses one, unless it selects an item or is -1 (explicit empty; C3 AD9).
-/// A build that sequences the stages itself gets every bake by this one call. `threads` 0 uses
-/// the hardware's concurrency; the bytes never depend on it.
+/// `threads` 0 uses the hardware's concurrency; the bytes never depend on it.
 /// External StepClips (the builder's samples, step_bake.h) are baked through `step_callout`: the
 /// session's builder, or a replay of a recorded session. Without one they are refused by name.
 /// `step_outcome`, where given, receives the step stage's outcome: a Rebuild (the builder's
 /// moves) or a refusal returns false and writes nothing.
-bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0,
-                eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr);
+bool moving_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0, eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr);
 
-/// How a 3D scene goes from frame to frame (cpp/eval's watch.h), and the light that its surfaces send on (sent_light.h), measured on the
-/// package with every other bake where a light of the scene, or what shines, asks for it; writes `baked.jumps` and `baked.sent_light`, and
-/// to `baked.given` those of the views that are lit apart. After
-/// the shaders' compile: `answers` says what the surfaces that wear one are like, and without it each is its one BaseColor. `blobs`:
-/// where the bytes of the package's blobs are, for a mesh whose points are in them. `kept_light`, where given, holds what was measured
-/// before (sent_light_kept.h). The bytes depend on neither `threads` nor that.
-bool light_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0, const eval::OpenSurfaceAnswers& answers = {},
-                 const Blobs* blobs = nullptr, eval::KeptSentLight* kept_light = nullptr);
+struct LightOptions {
+  unsigned threads = 0;
+  /// Where the bytes of the package's blobs are, for what is measured of a mesh whose points are in them (sent_light.h).
+  const Blobs* blobs = nullptr;
+  eval::KeptSentLight* kept = nullptr;  // what was measured before (sent_light_kept.h)
+  /// What the package's shaders say (shader_says.h) of what bodies are made of. Without it such a surface sends light back as bright as
+  /// its stand-in, and grey.
+  const eval::OpensShaderSays* says = nullptr;
+  /// And those that surfaces wear (surface_answers.h). Without it each is its one BaseColor.
+  eval::OpenSurfaceAnswers answers = {};
+};
+/// And what stands on all of that and on the package's compiled shaders, which a build that has any writes before it: how a 3D scene goes
+/// from frame to frame (cpp/eval's watch.h), the light that surfaces send on, and what the bakes are for each view that shows the scene
+/// otherwise. The bytes depend on neither `threads` nor `kept`.
+bool light_stage(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options = {});
+
+/// Both, for a build of a scene without shaders of its own.
+bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0,
+                eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr, const Blobs* blobs = nullptr);
 
 /// The entity table (FD5) as far as evaluation needs it: entry 0 the null entity,
 /// then one entry per node in node order (entry i + 1 names node i, sub-element -1,

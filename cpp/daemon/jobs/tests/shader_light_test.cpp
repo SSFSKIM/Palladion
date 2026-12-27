@@ -650,7 +650,7 @@ struct Asked {
     auto b = ir::PackageBuild::from_wire(wire, d);
     if (!b || !ir::validate_stage(*b, d)) return;
     shaders = std::make_unique<jobs::detail::ShaderStage>(*b);
-    if (!jobs::typeset_stage(*b, d, {}) || !jobs::glyph_stage(*b, d) || !ir::solve_stage(*b, d) || !ir::resolve_stage(*b, d) || !jobs::layout_stage(*b, d) || !ir::bake_stage(*b, d) || !shaders->write(*b, d)) return;
+    if (!jobs::typeset_stage(*b, d, {}) || !jobs::glyph_stage(*b, d) || !ir::solve_stage(*b, d) || !ir::resolve_stage(*b, d) || !jobs::layout_stage(*b, d) || !ir::moving_stage(*b, d) || !shaders->write(*b, d)) return;
     built = b->closed_so_far(d);
     if (built) package = ir::parse_container(built->file, ir::Verify::Structure, d);
   }

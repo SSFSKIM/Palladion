@@ -117,6 +117,9 @@
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
 # 86: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
 #     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
+#     And light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
+#     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
+#     softer and shadow.
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 version = 86
-fingerprint = "dee43b4c0377b04568d28d1eac30ab64bd97693cf654f4601541bd2d5ab40028"
+fingerprint = "252fa0dcf5496dc3e4863f8424257274a7b9c4ded9d1a142f6e382b14d964615"

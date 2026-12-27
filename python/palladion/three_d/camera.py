@@ -55,7 +55,7 @@ def _seen_point(of):
             raise NotImplementedError(f"look_at={of!r}: the camera looks at a place in the world, and a drawing at a distance "
                                       "faces it wherever it looks. To move the picture over it, write `camera.frame.animate."
                                       "move_to(...)`; to go towards it, `camera.animate.travel(...)`; to have it sharp, focus=it")
-        of = of.get_center() if is_view(of) else of.live.get_center()
+        of = of._seen_middle() if hasattr(type(of), "_seen_middle") and not is_view(of) else of.get_center() if is_view(of) else of.live.get_center()
     elif isinstance(of, Copy):
         of = of.get_center()
     return as_point(of, "point")
@@ -309,6 +309,13 @@ class Camera(FrameCamera, Mobject):
             self._values["roll"] = ValueTracker(0.0)
             self._aim()
         return self._values["roll"]
+
+    def _looked_at(self) -> tuple:
+        """What of it a figure looks at that is told to (`{"gaze": scene.camera}`): the lens, wherever that goes. The same expressions each time it is asked, so that two poses that say it say one thing."""
+        by = tuple(map(id, self._makes("at")))
+        if self.__dict__.get("_lens_place", (None,))[0] != by:
+            self.__dict__["_lens_place"] = by, tuple(self.at)
+        return self.__dict__["_lens_place"][1]
 
     # -- what it is made of ------------------------------------------------------------------
     @property
@@ -1003,6 +1010,21 @@ class Camera(FrameCamera, Mobject):
 
         whole = self._scene.timeline
         return 0.0 if whole is None else Order(whole, self._scene.core).at_least(whole)[1] / T.FLICKS_PER_SECOND
+
+    def _stands_now(self) -> np.ndarray:
+        """Where the lens is at this line of the script, after its moves so far, as three numbers."""
+        from palladion.ir.diagnostics import DiagnosticError
+        from palladion.rig.reads import now
+
+        try:
+            return now(tuple(self.at), "where the camera stands")
+        except DiagnosticError:  # that goes by its moves
+            if self._scene is None or not (moves := self._own_moves()):
+                raise
+            stands = Course(self, self._pose(self._levelled_base), moves, None).settled().stands
+            if (found := L.over_time(list(stands), np.array([self._now()]), self._animated())) is None:
+                raise
+            return found.reshape(3)
 
     def _along(self, way, **timing) -> CameraMove:
         """`MoveAlongPath(camera, way)`: it stands on the way, from its start to its end, and goes on looking where it looks."""
