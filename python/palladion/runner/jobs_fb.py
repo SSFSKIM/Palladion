@@ -1907,6 +1907,104 @@ def KeysReplyEnd(builder):
 
 
 
+class AloneArea(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 16
+
+    # AloneArea
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # AloneArea
+    def Left(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # AloneArea
+    def Top(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # AloneArea
+    def Right(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # AloneArea
+    def Bottom(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(12))
+
+def CreateAloneArea(builder, left, top, right, bottom):
+    builder.Prep(4, 16)
+    builder.PrependFloat32(bottom)
+    builder.PrependFloat32(right)
+    builder.PrependFloat32(top)
+    builder.PrependFloat32(left)
+    return builder.Offset()
+
+
+class AloneFrame(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = AloneFrame()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsAloneFrame(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # AloneFrame
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # AloneFrame
+    def Frame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # AloneFrame
+    def Beside(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # AloneFrame
+    def Area(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = AloneArea()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # AloneFrame
+    def Called(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+def AloneFrameStart(builder):
+    builder.StartObject(4)
+
+def AloneFrameAddFrame(builder, frame):
+    builder.PrependInt64Slot(0, frame, 0)
+
+def AloneFrameAddBeside(builder, beside):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(beside), 0)
+
+def AloneFrameAddArea(builder, area):
+    builder.PrependStructSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(area), 0)
+
+def AloneFrameAddCalled(builder, called):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(called), 0)
+
+def AloneFrameEnd(builder):
+    return builder.EndObject()
+
+
+
 class LintRequest(object):
     __slots__ = ['_tab']
 
@@ -1946,8 +2044,32 @@ class LintRequest(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # LintRequest
+    def Alone(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = AloneFrame()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LintRequest
+    def AloneLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # LintRequest
+    def AloneIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
 def LintRequestStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def LintRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -1957,6 +2079,12 @@ def LintRequestAddPackage(builder, package):
 
 def LintRequestAddPackageHash(builder, packageHash):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
+
+def LintRequestAddAlone(builder, alone):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(alone), 0)
+
+def LintRequestStartAloneVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def LintRequestEnd(builder):
     return builder.EndObject()

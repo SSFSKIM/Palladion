@@ -124,8 +124,8 @@ std::string area(const AloneFrame& f) {
 void whose(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const AloneFrame> frames, ir::Diagnostics& diagnostics) {
   const S::Composition* c = package.package()->composition();
   if (!c || !c->nodes()) return;
-  const Elements e(*c);
   const eval::FrameGrid& grid = evaluator.grid();
+  const Elements e(*package.package(), grid);
   for (const AloneFrame& f : frames) {
     if (f.frame < 0 || f.frame >= evaluator.duration()) continue;
     std::string said = f.called + ": " + area(f) + " is like neither the frame before nor the one after, which are alike";
