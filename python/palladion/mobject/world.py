@@ -518,7 +518,7 @@ def wanted(scene) -> bool:
     from .membership import reachable
 
     return _ANY[0] and (any(isinstance(it, Stand) and it.stands == WORLD for it in scene._timeline_items()) or any(
-        h.__dict__.get("_stands") is not None for h in reachable([*scene._handles, *scene._timeline_handles()])))
+        isinstance(h.__dict__.get("_stands"), Standing) for h in reachable([*scene._handles, *scene._timeline_handles()])))
 
 
 def place(compiler) -> None:
@@ -562,7 +562,7 @@ def _handles(compiler) -> list:
 def _layers(compiler) -> list:
     out, by = [], {}
     for h in _handles(compiler):
-        if h.__dict__.get("_stands") is not None and id(h) not in by:
+        if isinstance(h.__dict__.get("_stands"), Standing) and id(h) not in by:  # a camera's own `_stands` is where that is
             out.append(by.setdefault(id(h), _Layer(h)))
     for item, interval in compiler.stood_at:
         h = item.mobject
