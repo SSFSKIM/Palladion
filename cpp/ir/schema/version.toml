@@ -114,4 +114,4 @@
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
 # 89: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
 version = 89
-fingerprint = "0c2219a959e1f8d892c69e61703e5161cad971110e86ae12e74ba10b7cd8abf9"
+fingerprint = "bd53927a33482ae6de5fa02c4bbcc96c620675e691d512496f1767aa3e78bd21"
