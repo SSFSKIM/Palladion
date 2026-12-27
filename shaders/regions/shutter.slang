@@ -1486,7 +1486,7 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         if (v != found.v) continue;
         const float before = lined() ? seenOf(sum.all) : 0.0;
         expose<kind == GLASS, places>(sourceOf(g.views[v], found.at, found.over, found.layer, found.near, samplesThere<again>(v)), found.at, moment, of, sum);
-        if (lined()) linesPass(uint2(at), t, lasts, seenOf(sum.all) - before, share * through.x, g.views[v], found.sheet, found.over, found.layer);
+        if (lined()) linesPass(uint2(at), t, lasts, seenOf(sum.all) - before, share * through.x, g.views[v], found.at, found.over, found.layer);
     }
     return true;
 }
