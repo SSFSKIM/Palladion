@@ -8,6 +8,8 @@
 # A test with threads of its own weighs the places it fills, not its seconds. pld_reference_scene_test draws with eight
 # threads: about 4,000 processor seconds under `sanitize`, where it took 1,520 to 1,560 s with much of a runner to itself.
 # Weighed as nothing it started last, beside pld_exact_frame_python (two threads), and a slow runner cut both off at an hour.
+# So does one that runs beside nothing (cmake/Palladion.cmake pld_test_memory): pld_view3d_foldgroup_trace_test takes a runner
+# for some 25 s of `release` and 47 of `sanitize`.
 # The GPU programs' are from an L4 instead (the 51st's gpu-smoke), one at a time: a landing halves them over two
 # cards (ci/hosts.toml `shares`), and no hosted runner has a GPU.
 default = 2
@@ -60,6 +62,7 @@ pld_coverage2d_cpu_test = 237
 "pld_reference_paint_Blur.AnyPicture" = 220
 "pld_reference_paint_Agree.TornOnNets" = 213
 pld_overlay2d_test = 204
+pld_view3d_foldgroup_trace_test = 200
 "pld_reference_paint_World.Lit" = 199
 pld_loop_model_test_shard_9 = 196
 "pld_reference_paint_Agree.GrainOnNets" = 194
@@ -161,7 +164,6 @@ pld_eval_range_test = 9
 pld_loop_sinks_test = 9
 pld_reference_fixtures = 9
 "pld_reference_paint_Agree.TornStreaks" = 9
-pld_view3d_foldgroup_trace_test = 9
 pld_daemon_jobs_test = 8
 pld_graph_dispatch_timing_test = 8
 pld_loop_model_coverage_shard_13 = 8
@@ -211,6 +213,7 @@ pld_reference_paint_packages = 219
 "pld_reference_paint_Agree.BlurredEdges" = 215
 pld_eval_test = 208
 "pld_reference_paint_Agree.Edges" = 192
+pld_view3d_foldgroup_trace_test = 190
 "pld_reference_paint_Agree.GrainOnNets" = 178
 pld_coverage2d_test = 151
 pld_curve_test = 150
@@ -267,7 +270,6 @@ pld_ir_python = 43
 "pld_reference_paint_Agree.Gradients" = 40
 "pld_reference_paint_Slant.SoftEdges" = 38
 pld_eval_range_test = 34
-pld_view3d_foldgroup_trace_test = 34
 pld_fuzz_package = 33
 pld_graph_key_test = 32
 "pld_reference_paint_Agree.Tilted" = 31

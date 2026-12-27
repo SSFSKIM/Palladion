@@ -3622,9 +3622,39 @@ def role_timeouts(cfg: Config, host: str) -> None:
             e.timeout = float(minutes)
 
 
+MEMORY_EVERY_S = 15
+
+
+def memory_says(proc: Path = Path("/proc")) -> str:
+    """The memory in use on this machine, and the programs that hold the most of their own (Linux)."""
+    said = {k: int(v.split()[0]) for k, _, v in (x.partition(":") for x in (proc / "meminfo").read_text().splitlines())}
+    gb = lambda kb: f"{kb / 2 ** 20:.1f}"  # noqa: E731
+    held: dict[str, int] = {}
+    for d in proc.iterdir():
+        if d.name.isdigit():
+            with contextlib.suppress(OSError, ValueError, IndexError):  # gone meanwhile
+                of = dict(x.split(":", 1) for x in (d / "status").read_text().splitlines())
+                held[of["Name"].strip()] = held.get(of["Name"].strip(), 0) + sum(
+                    int(of[k].split()[0]) for k in ("RssAnon", "RssShmem") if k in of)
+    most = ", ".join(f"{name} {gb(kb)}" for name, kb in sorted(held.items(), key=lambda x: -x[1])[:5] if kb > 2 ** 17)
+    return (f"{gb(said['MemTotal'] - said['MemAvailable'])} of {gb(said['MemTotal'])} GB in use, "
+            f"{gb(said.get('SwapTotal', 0) - said.get('SwapFree', 0))} GB swapped; {most}")
+
+
+def say_memory() -> None:
+    """On a hosted runner, until the run ends: GitHub ends a runner that is out of memory with "received a shutdown
+    signal" and nothing else, no record of the run left, so its log is all that can say what filled it."""
+    while True:
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            print(f"gate: memory: {memory_says()}", flush=True)
+        time.sleep(MEMORY_EVERY_S)
+
+
 def cmd_run(a) -> int:
     cfg = load_config(ROOT)
     hosted = os.environ.get("GITHUB_ACTIONS") == "true"
+    if hosted and Path("/proc/meminfo").is_file():
+        threading.Thread(target=say_memory, daemon=True).start()
     # a role that is only an advisory hosted check runs where it is named, never in an unfiltered run
     hosts = a.host.split(",") if a.host else [h for h, s in cfg.hosts.items() if not s.get("ci_advisory")]
     for h in hosts:

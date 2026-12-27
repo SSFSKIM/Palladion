@@ -92,6 +92,7 @@ target_link_libraries(pld-view3d-foldgroup PRIVATE pld_view3d pld_view3d_control
 set_target_properties(pld-view3d-foldgroup PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME pld_view3d_foldgroup_trace_test COMMAND pld-view3d-foldgroup
   "--gtest_filter=FoldGroupTrace.*" --gtest_fail_if_no_test_selected)
+pld_test_memory(pld_view3d_foldgroup_trace_test 11)
 add_test(NAME pld_view3d_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test.sh")
 add_test(NAME pld_view3d_trace_test COMMAND pld-view3d-pixels
   "--gtest_filter=ViewControlTrace.*" --gtest_fail_if_no_test_selected)
