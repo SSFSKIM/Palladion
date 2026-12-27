@@ -157,14 +157,16 @@ private:
 
 }  // namespace
 
-std::shared_ptr<const ir::PictureSource> openFootage(const schema::ScenePackage& p, const std::filesystem::path& blobs) {
-    const auto* nodes = p.composition() ? p.composition()->nodes() : nullptr;
+std::shared_ptr<const ir::PictureSource> openFootage(std::span<const schema::ScenePackage* const> packages, const std::filesystem::path& blobs) {
     auto out = std::make_shared<Footage>();
-    for (uint32_t i = 0; nodes && i < nodes->size(); ++i) {
-        const schema::Footage* f = nodes->Get(i)->kind_as_Footage();
-        const std::optional<ir::FootageClip> names = f ? ir::footage_of(p, *f) : std::nullopt;
-        if (!names || std::any_of(out->clips.begin(), out->clips.end(), [&](const auto& c) { return c->names.name == names->name; })) continue;
-        out->clips.push_back(std::make_unique<Clip>(placedClip(p, *names), *names, blobs));
+    for (const schema::ScenePackage* p : packages) {
+        const auto* nodes = p->composition() ? p->composition()->nodes() : nullptr;
+        for (uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+            const schema::Footage* f = nodes->Get(i)->kind_as_Footage();
+            const std::optional<ir::FootageClip> names = f && !f->view() ? ir::footage_of(*p, *f) : std::nullopt;
+            if (!names || std::any_of(out->clips.begin(), out->clips.end(), [&](const auto& c) { return c->names.name == names->name; })) continue;
+            out->clips.push_back(std::make_unique<Clip>(placedClip(*p, *names), *names, blobs));
+        }
     }
     if (out->clips.empty()) return nullptr;
     return out;

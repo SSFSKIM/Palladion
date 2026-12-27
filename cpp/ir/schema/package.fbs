@@ -177,6 +177,11 @@ enum PropertyId : ushort {
   ScaleRange = 92,    // 2: of a ColorScale, the numbers of its first and its last colour. Base (0, 1)
   Age = 93,           // 1: of a Density that is a Cloud, how far its life has come: 0, and below, nothing of it yet, 1 full grown, as
                       // CloudOf says it, 2, and above, gone. Base 1
+  RestSize = 94,      // 3: of a Surface, what Surface.at_rest gives is multiplied by these along the axes of its body at rest: the
+                      // sizes that follow a value while its shape is made of them. Base 1
+  InsideShare = 95,   // 1: of a Surface that names an Inside, how much of its matte part is light that comes from in there, held to
+                      // [0, 1]; the rest is matte. Skin has some where hair, nails and a shirt in the same mesh have none. A cut
+                      // face lies inside, and has nothing of it. Base 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -267,7 +272,19 @@ table Read {
 
 // ---------------------------------------------------------------- node kinds
 
-table Group {}
+table Group { space:Space (id: 0); }
+
+/// A place beside the scene: what the group holds is worked out as all else is, and is not in the scene's own picture, nor
+/// does a lamp, a sky or a solid of it reach there. Views show it (View.sees): in the picture of one that does, there is the
+/// group and nothing outside it.
+///
+/// Its group states Visible as a constant 0 and nothing else, no transform, no blend and no time of its own, so what it
+/// holds stands where the scene's coordinates have it. It is a child of the root or a root, and holds no Space, no layer in
+/// the world and no Camera that the scene is seen by. Refused by name (SPACE_INVALID).
+table Space {
+  /// What lies behind it, as Composition.background; absent: the scene's.
+  background:Vec3 (id: 0);
+}
 
 /// Static path data: a PathData resource.
 table PathResource { data:ResourceRef (id: 0); }
@@ -766,15 +783,17 @@ table RadialGradient {
 ///
 /// It lies where its source lies: the source's place is carried into the user's coordinates at every instant through the
 /// nearest node above both (the user itself, where it holds the source), and its own Translation, turn about z (Angle) and
-/// Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. The Opacity and LayerOpacity of the source and of the nodes above it, up to
-/// that nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a
-/// blend mode above the source does not act on it.
+/// Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. A card in the world is a
+/// sheet with coordinates of its own: what lies on it takes a source that does not as if the two sheets lay on one another,
+/// wherever the card stands. The Opacity and LayerOpacity of the source and of the nodes above it, up to that nearest node,
+/// multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a blend mode above the source
+/// does not act on it.
 ///
 /// On a Path2D without a source, as the fill, one that is not inverse is painted whole, as far as it reaches. Such a path
 /// has no box and takes no part in a layout.
 ///
 /// Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-/// that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
+/// that is a clip; the interpolation OkLab; a Skew but a constant 0.
 table SoftPicture {
   source:uint = 4294967295 (id: 0);
   tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours; its
@@ -1004,6 +1023,8 @@ enum ShaderPoint : ubyte {
                         // coordinates (its unit is User), and in the user's box as PaintUnit.Box has it, and never where
                         // on the screen it is. Not in what a SoftPicture shows, or on an in-world card
   AlongRay = 6,         // IAlongRay: what a line of sight meets of something in space, light and cover (Density.shader)
+  Matter = 7,           // IMatter: what a body is made of at a place inside it. A function that the engine's kernels are compiled
+                        // with, each that gets below a skin, and no kernel of its own (ShaderCode.kernel says whose)
 }
 
 /// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -1039,12 +1060,14 @@ table ShaderSampler {
 
 /// A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
 /// definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
-/// another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers.
+/// another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers; and of a Matter
+/// one named `at.seconds` the time of the body, which counts for nothing where the type doesn't look at it.
 ///
 /// Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
 /// nothing should be, since every frame that holds it has a key of its own.
 ///
-/// Its values are those at the frame's own instant, whatever the shutter.
+/// The numeric inputs of a SurfaceMaterial, PaintedSurface, Matter or AlongRay are those of the instant at which it is
+/// shaded, in the time of the thing that wears it. A texture, a field and an effect on the frame keep the frame's instant.
 table Shader {
   /// On the wire an effect may be a FrameEffect though its type is another, and what a surface wears a SurfaceMaterial: the
   /// build reads the type.
@@ -1063,6 +1086,7 @@ table Shader {
   lamps:[uint] (id: 9);
 }
 
+/// (Or a value of an Inside, which says of what.)
 /// The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
 /// row of a matrix; the rows of an array of matrices follow one another. A child of its Shader. ShaderElement holds it, in
 /// `size` numbers, 1 to 4, which is how many the field's type has. An array of 2 to 4 numbers, `float x[3]`, may be given
@@ -1401,8 +1425,9 @@ table SurfaceLines {
 /// opacity, its alpha: the surface is there where that is at least Surface.cut. Specular multiplies Specular by its alpha.
 /// Coat multiplies Coat by its red and CoatRoughness by its green, and CoatNormal leans the coat's normal as Normal the
 /// surface's own. Anisotropy multiplies Anisotropy by its blue, and its red and green, 2 rg - 1, are the way of it, turned by
-/// AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha.
-enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6, Coat = 7, CoatNormal = 8, Anisotropy = 9, Sheen = 10 }
+/// AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha. Inside multiplies
+/// InsideShare by its red.
+enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6, Coat = 7, CoatNormal = 8, Anisotropy = 9, Sheen = 10, Inside = 13 }  // 11 and 12 are given on another branch (c5/translucent)
 
 /// An image on a surface: a paint in the plane of the surface's own coordinates, (u, v) with v upwards, so an ImagePaint
 /// whose place is not stated lies upright over (0, 0) to (1, 1). A ParametricSurface has u and v from 0 to 1 over its
@@ -1436,7 +1461,8 @@ table Surface {
   casts_shadows:bool = true (id: 5);
   maps:[SurfaceMap] (id: 6);          // by kind, one at most of each; a Color not beside color_by
   cut:double (id: 7);                 // of a Cut map, over 0 and at most 1; else 0
-  /// A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. Emission
+  /// A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. (Or of point
+  /// Matter: the surface is one that was carved out of it, and its Roughness, Metalness and what the type doesn't give are its own.) Emission
   /// is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
   /// colour that a Fill sees. Not on display-referred
   /// content, nor beside color_by or maps; a mesh has what the type `reads`. A shader below a Copies may have values of the row
@@ -1467,8 +1493,33 @@ table Surface {
   /// Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
   /// lowest corner and then its highest. None: the box round the surface itself.
   closed_box:[double] (id: 15);
+  /// An Inside: what the body is made of below its skin; else 0xFFFFFFFF. Of a Surface that states `body`, or of a mesh with holes, as
+  /// most figures are at the neck and the wrists: light that wanders in it is lost there. Such a one can't be cut (INSIDE_INVALID).
+  inside:uint = 4294967295 (id: 16);
+  /// How its own space lies in that of the body at rest, which has metres: three columns and a place, 12 numbers; absent: the
+  /// two are one. The place at rest of p is RestSize times (at_rest of p). What makes a thing is its shape, and is in here: a box's sides,
+  /// a model's height; what is done to it later stretches it and isn't. One without a determinant is refused.
+  at_rest:[double] (id: 17);
   /// It is a clear solid. Not on display-referred content, nor beside color_by, lines, maps, shader, strand or a mesh's colours.
-  clear:ClearBody (id: 16);
+  clear:ClearBody (id: 18);
+}
+
+/// What a body is made of below its skin, by the place in the body at rest. A definition, as a Shader is: only what names it uses
+/// it (Surface.inside), and many may. Its ShaderValue children, each of three numbers and one at most of a field, hold for the whole
+/// body and may change in time:
+///   color   linear, as a material's: what a thick piece of it sends back of even light. Absent: the surface's CutColor,
+///           where that is not stated what its skin has
+///   way     how far light goes in it before it meets something, by channel, in metres of the body at rest; 0, or absent: opaque
+///   light   linear: what it sends itself; opaque, as an Emission. Absent: as the skin glows, and with a shader by its Emission alone,
+///           which of a skin that glows by an image is nothing
+/// By place they come from `shader`, and what that leaves unsaid is as they say.
+table Inside {
+  shader:uint = 4294967295 (id: 0);  // a Shader of point Matter; else 0xFFFFFFFF
+  /// How far what is thrown on inside keeps its direction, from -1 to 1 and neither: 0 to all sides alike.
+  forward:double (id: 1);
+  /// With a shader: the shortest way, in metres of the body at rest, on which what it says changes, which a march steps by; 0 for
+  /// a 64th of the body's longest side.
+  finest:double (id: 2);
 }
 
 /// Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:
@@ -1909,9 +1960,16 @@ table Footage {
 /// what is not in `sees`; and what is not in `sees.only` of these: what is fixed to the scene's frame, so not under the
 /// view group where there is one, and with a camera of its own every flat drawing, which was laid out for the scene's.
 ///
-/// Refused by name so far (VIEW_UNSUPPORTED): `shot`, `light` and `given`.
+/// What is in a Space is seen where `sees.only` names it, its Space or something in it, and then nothing outside that Space
+/// is. `frame` is then where all of it stands in the frame, in place of the view group, and lies beside its Space.
+///
+/// With a `shot` it is what that scene shows, whole: its own picture with its finish and its effects, through its own camera. Its
+/// SampleTime is stated and is told in that scene's seconds, at whose own rate its frames go; `size` is its frame; and it states
+/// nothing else. Its sound isn't heard.
+///
+/// Refused by name so far (VIEW_UNSUPPORTED): `light`.
 table View {
-  shot:uint = 4294967295 (id: 0);    // another package of the film; absent: this one
+  shot:ResourceRef (id: 0);          // another scene, a resource that is itself a built package (.pldn), whole; absent: this one
   sees:Things (id: 1);               // absent: what the scene's own picture shows, but for what is said above
   camera:uint = 4294967295 (id: 2);  // a Camera
   frame:uint = 4294967295 (id: 3);   // a Group whose transform is this camera's as Composition.view_group's is the scene's: beside that one, it holds nothing
@@ -1919,7 +1977,9 @@ table View {
   light:bool (id: 5);                // it lights what stands before it
   given:[ViewGiven] (id: 6);
 }
-/// In this view the Tracker has this value in place of its own.
+/// In this view the Tracker has this value in place of its own, for whatever reads it. The value is worked out with the
+/// scene's own: what it reads of a Tracker that the view gives another value is that one's own. Two outputs, as a Tracker's
+/// Value has. It doesn't read what follows the Tracker itself. In a view of another moment (SampleTime) it is told by numbers.
 table ViewGiven {
   tracker:uint (id: 0);
   value:ExprRef (id: 1);
@@ -1936,7 +1996,7 @@ union NodeKind {
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
-  Density, FrameFinish, Footage, Cutter,
+  Density, FrameFinish, Footage, Cutter, Inside,
   Rig,
   ColorScale,
   Lines,
@@ -2965,9 +3025,12 @@ table BakedShader {
   source:ResourceRef (id: 0);
   type_name:string (id: 1);
   point:ShaderPoint (id: 2);
-  fields:[ShaderField] (id: 3);  // as Params declares them
+  /// As Params declares them. After them, of a Matter, what its code looks at of what isn't in Params, by names with a dot:
+  /// `at.seconds`, a ShaderValue's; `inside.way` and `inside.light`, which whoever asks gives as the body states them.
+  fields:[ShaderField] (id: 3);
   reads:uint (id: 4);            // the type's `reads`, where its point has it; of a PaintedSurface from bit 16 on what of the
-                                 // light its code looks at: together, open, around, rest, highlight, shine
+                                 // light its code looks at: together, open, around, rest, highlight, shine; of a Matter whether it
+                                 // looks at the depth, and whether it can say how far light goes in it (eval/shaders.h)
   codes:[ShaderCode] (id: 5);    // by kernel, then target, then engine
   /// The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
   /// in additions, and reads of a texture; of an AlongRay for as often as a line of sight asks it. What a frame's cost is planned
@@ -2990,6 +3053,19 @@ table ShaderBuild {
   generator:Hash256 (id: 2);
 }
 
+/// What the build bakes for a view that gives a tracker another value (View.given): the scene's own bakes of these kinds, worked
+/// out once more with that value. In place of the scene's in what that view shows. And of those that give nothing, for the first
+/// that sees a Space (Group.space), or through a camera that is not the scene's: what surfaces send on of the light there, for
+/// every view that sees the same so.
+table GivenBakes {
+  view:uint (id: 0);  // the Footage
+  tracks:[BakedTrack] (id: 1);
+  outlines:[OutlineBake] (id: 2);
+  trails:[BakedTrail] (id: 3);
+  color_ranges:[ColorRange] (id: 4);
+  sent_light:SentLight (id: 5);
+}
+
 /// What the build bakes (FD3): absent in the wire form.
 table Baked {
   solved:[SolvedInterval] (id: 0);   // parallel to Timing.intervals
@@ -3004,6 +3080,7 @@ table Baked {
   shaders:[BakedShader] (id: 9);
   shader_build:ShaderBuild (id: 10);     // present where `shaders` is
   sent_light:SentLight (id: 11);         // present where a light of the scene asks for it (an automatic Fill; a Sky or an Environment that casts)
+  given:[GivenBakes] (id: 12);           // by view, unique: of those whose scene has such bakes
 }
 
 table BuildInfo {

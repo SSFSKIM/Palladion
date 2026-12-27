@@ -146,6 +146,8 @@ def _dark(what: str, strength):
 def _drawn_by_a_shader(node, what: str, said) -> None:
     from .materials import refuse_beside
 
+    if node.shader.matter and not said.get("unlit") and not isinstance(said.get("emission"), ImagePaint):
+        return  # what a Matter leaves unsaid is as its body states it
     refuse_beside(what, next(iter(said)), node.shader)
 
 

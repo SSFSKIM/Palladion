@@ -101,7 +101,7 @@ class SurfaceHandle(Deep, SpaceHandle):
     """A lit surface. `get_center`, `width`, `depth` and the rest answer from the points it is drawn by; one that
     changes shape answers through `.live`."""
 
-    _deep, _inner = None, False  # by a formula (`depth.py`), and whether its place is one in the object that it is a part of
+    _deep = None  # by a formula (`depth.py`)
 
     def _points(self) -> np.ndarray:
         """Its own points, n x 3, before its node's transform."""
@@ -173,7 +173,7 @@ class SurfaceHandle(Deep, SpaceHandle):
             return
         if getattr(self.node, "clear", None) is not None:
             refuse_beside_clear(self._called(), name, self.node._clear_said)
-        if self.node.shader is not None and name != "material":
+        if self.node.shader is not None and name != "material" and not (self.node.shader.matter and name in ("metalness", "roughness")):
             refuse_beside(type(self).__name__, name, self.node.shader)
 
     def _called(self) -> str:
@@ -182,6 +182,8 @@ class SurfaceHandle(Deep, SpaceHandle):
 
     def _set_shine(self, name: str, value) -> None:
         self._free(name)
+        if self.node.shader is not None and isinstance(value, ImagePaint):
+            refuse_beside(type(self).__name__, name, self.node.shader)
         shine(self.node, type(self).__name__, getattr(self, "_closes", (False, False)), **{name: value})
 
     @property
@@ -338,7 +340,11 @@ class SurfaceHandle(Deep, SpaceHandle):
         lean(self.node, type(self).__name__, "occlusion", value, getattr(self, "_closes", (False, False)))
 
     def _put_cut_color(self, color) -> None:
-        self.node.cut_color, self._style["cut_color"] = srgb_to_linear(color), color
+        self.node.cut_color, self._style["cut_color"], self.node.inside = srgb_to_linear(color), color, None
+
+    def _put_matter(self, matter) -> None:
+        self.node.made_inside(matter._inside())
+        self._style.pop("cut_color", None)
 
     @property
     def closed(self) -> bool:
@@ -577,7 +583,7 @@ def surface_look(node, what: str, *, material, color, default, color_by=None, pa
                  roughness=ROUGHNESS, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
                  clear=None, lines=None, own_thickness=None, closes=(False, False), **over) -> None:
     """What `node` is made of: a `ShaderMaterial`, or a clear solid, or its colour and how it shines, each a number or an image, and
-    what lies over it (`images.OVER`)."""
+    what lies over it (`images.OVER`); or a `ShaderMatter`, which says no more than its colour, how it shines and a light of its own."""
     if clear is not None:
         some = lambda value, none: isinstance(value, ImagePaint) or frame.is_live(value) or value != none  # noqa: E731
         refuse_look(what, clear, {
@@ -593,14 +599,17 @@ def surface_look(node, what: str, *, material, color, default, color_by=None, pa
         finish(node, what, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion, emission=emission,
                emission_strength=emission_strength, unlit=unlit, closes=closes, **over)
         return
+    polished = getattr(getattr(material, "node", None), "matter", False)
     beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
-              "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0,
-              "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5, "normal": normal is not None,
-              "specular": isinstance(specular, ImagePaint) or specular != 1.0,
-              "occlusion": occlusion is not None, "emission": emission is not None, "unlit": unlit, **dict.fromkeys(over, True)}
+              "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or not polished and metalness != 0.0,
+              "roughness": isinstance(roughness, ImagePaint) or not polished and roughness != 0.5, "normal": normal is not None,
+              "specular": isinstance(specular, ImagePaint) or specular != 1.0, "occlusion": occlusion is not None,
+              "emission": isinstance(emission, ImagePaint) or not polished and emission is not None, "unlit": unlit, **dict.fromkeys(over, True)}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
     wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))
+    if polished:
+        finish(node, what, metalness=metalness, roughness=roughness, emission=emission, emission_strength=emission_strength, closes=closes)
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
 

@@ -17,11 +17,11 @@ namespace {
 /// A floor, a camera above it that looks down, and a sky.
 struct Room : Package {
   Spans span{*this, {}};
-  std::uint32_t eye, floor, sky;
-  Room() {
+  std::uint32_t eye, floor, sky = 0;
+  explicit Room(bool under_a_sky = true) {
     eye = camera();
     base(eye, P::Translation, constant({0, 0, 10}));
-    base(sky = light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
+    if (under_a_sky) base(sky = light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
     floor = thing(0, 0, 0, 20);
   }
   std::uint32_t thing(double x, double y, double z, double size = 1) {
@@ -80,6 +80,38 @@ TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
     const auto f = Worker(o).describe(0, {}, d);
     ASSERT_TRUE(f) << messages(d);
     EXPECT_EQ(f->around != nullptr, filled);
+  }
+}
+
+// What glows lights the things beside it with no lamp, no sky and no fill in the scene, by what the build measured: light from all
+// round, which things keep off. `late`: from the frame on that it is there.
+TEST(SceneAround, AGlowAloneIsLightFromAllRound) {
+  for (const bool late : {false, true}) {
+    Room r(false);
+    const auto panel = r.thing(0, 0, 3, 4);
+    r.base(panel, P::Emission, constant({10, 5, 1}));
+    if (late) {
+      r.base(panel, P::Visible, constant({0}));
+      r.tween(panel, P::Visible, r.span(5, 0), constant({1}), constant({1}));
+    }
+    const auto o = r.open(10);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    for (const std::int64_t f : {0, 4, 5, 9}) {
+      ir::Diagnostics d;
+      const auto one = w.describe(f, {1}, d);
+      ASSERT_TRUE(one) << f << ": " << messages(d);
+      const bool lit = !late || f >= 5;
+      EXPECT_EQ(one->scene3->sent.places.empty(), !lit) << f;
+      ASSERT_EQ(one->around != nullptr, lit) << f;
+      if (lit) EXPECT_EQ(one->around->still.size(), 2u) << f;
+      const auto whole = w.describe_oracle(f, {1});
+      ASSERT_TRUE(whole) << f;
+      EXPECT_EQ(whole->digest, one->digest) << f;
+    }
+    // And with a shutter that opens before the panel is there.
+    ir::Diagnostics d;
+    EXPECT_TRUE(w.describe(5, {4, 180}, d)) << messages(d);
   }
 }
 

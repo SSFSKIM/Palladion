@@ -85,6 +85,18 @@ void see(VSOut i, bool front, uint coverage) {
     if (isCut(chunkAt(i.triangle).looks)) coverage &= coverAt(i.triangle, i.pos);
     const uint m = buildMask(int2(i.pos.xy), i.draw, coverage, dp);
     if (m == 0u) return;
+#ifdef VIEW_MATERIALS
+    // Only the first view of engine.shutter.glass can have this bitset after the step. Mark coverage
+    // before the opacity test: a clear layer now may show something in the other view.
+    const uint4 size = gScene.step[0].size;
+    if (size.z != 0u) {
+        uint* paint = (uint*)(gScene.step + 1);
+        if ((paint[i.draw >> 5u] & (1u << (i.draw & 31u))) != 0u) {
+            const uint2 tile = uint2(i.pos.xy) / 16u;
+            gScene.heads[size.z + tile.y * ((size.x + 15u) / 16u) + tile.x].or(1u);
+        }
+    }
+#endif
     bool shown;
     const float4 seen = seeColour(i, front, m, shown);
     keepSeen(i, seen, dp, m, shown);

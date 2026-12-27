@@ -39,7 +39,7 @@ struct Parts {
   // And whether polished surfaces mirror what stands about them (sky::kSkyMirror, Vulkan alone). Without, they show the
   // sky, the lamps and the mean of the measured light at their place, as on a Mac; and through clear solids half as many rays go.
   bool mirrors = true;
-  // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d").
+  // And those that one with TodayRoots::cards asks for (with "coverage2d").
   bool cards = true;
   // And with rays, those that one with TodayRoots::samples asks for: all of the light, followed to its end.
   bool traced = false;
