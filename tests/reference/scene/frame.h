@@ -87,6 +87,10 @@ struct Picture {
   double seconds = 0;
 };
 
+/// For a run that looks for faults and at no figures (tests/sparing_main.cpp): not 0, no batch of a pixel has more points than so many, a power
+/// of two, whatever is asked.
+inline std::uint32_t sparing = 0;
+
 /// The mean over `instants`, evenly weighted. A run of them over which a pixel's overlay stays the same is one class, whose
 /// light is averaged and tone-mapped once (root I4); without an overlay that is all of them.
 Picture draw(std::span<const std::unique_ptr<const Stage>> instants, const Look& look, const Ask& ask);

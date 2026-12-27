@@ -19,10 +19,13 @@ target_link_libraries(pld-exact-frame PRIVATE pld_reference_scene pld_reference_
 target_compile_definitions(pld-exact-frame PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
 set_target_properties(pld-exact-frame PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-pld_test(pld_reference_scene_test SOURCES tests/scene_test.cpp tests/lobes_test.cpp tests/lines_test.cpp tests/finish_test.cpp tests/look_test.cpp tests/schema_test.cpp tests/skin_test.cpp tests/clear_test.cpp tests/moving_test.cpp tests/formulas_test.cpp tests/clips_test.cpp DEPS pld_reference_scene pld_eval pld_eval_depth pld_ir_build LABELS reference exact)  # ci/areas.toml says when a gate run has them
+pld_test(pld_reference_scene_test SOURCES tests/scene_test.cpp tests/lobes_test.cpp tests/lines_test.cpp tests/finish_test.cpp tests/look_test.cpp tests/schema_test.cpp tests/skin_test.cpp tests/clear_test.cpp tests/moving_test.cpp tests/formulas_test.cpp tests/clips_test.cpp tests/sparing_main.cpp DEPS pld_reference_scene pld_eval pld_eval_depth pld_ir_build LABELS reference exact)  # ci/areas.toml says when a gate run has them
 target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
 set_tests_properties(pld_reference_scene_test PROPERTIES TIMEOUT 2400  # over 600 s on a hosted runner
   ENVIRONMENT "GTEST_FILTER=-ExactSceneSchema.*")
+if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
+  target_compile_definitions(pld_reference_scene_test PRIVATE PLD_SANITIZED=1)
+endif()
 # The one file of shaders/ that is read here: what authors write against, which every package holds (C9, 2026-12-25).
 target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_PACKAGE_MODULE="${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang")
 # What the package can hold against what this renderer knows of: a second's work, wherever the schema or the SDK changes.
