@@ -531,6 +531,68 @@ struct Stripe : IPaintedSurface {
   }
 }
 
+TEST_F(Materials, PaintAloneCanChangeBetweenTheTwoViews) {
+  // The plate is red for the first half of the exposure and green for the second. Even behind a still
+  // blue veil the changing paint counts, not just the nearest layer's motion.
+  for (const bool glass : {false, true}) {
+    SCOPED_TRACE(glass);
+    const auto scene = built({.more = [=](eval::test::Package& s, U, U) {
+      const auto plate = [&](double z, const std::string& type) {
+        const U n = s.mesh(0);
+        s.resources.back() = eval::test::mesh_data({-9, -6, z, 9, -6, z, 0, 12, z}, {0, 1, 2});
+        const U shader = s.shader(At::PaintedSurface, type, R"(import palladion.shader;
+struct Solid : IPaintedSurface {
+    struct Params { float3 ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.ink); }
+};
+struct Glass : IPaintedSurface {
+    struct Params { float3 ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        // On the left, only the green shows: there is no fragment there in the first view.
+        return shown(p.ink).withOpacity(at.own.x < -0.5 && p.ink.g == 0.0 ? 0.0 : 0.5);
+    }
+};)");
+        s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+        return shader;
+      };
+      if (glass) {
+        s.shader_value(plate(1, "Solid"), "ink", {0, 0, 0});
+        s.shader_value(plate(3, "Glass"), "ink", {0, 0, 1});
+      }
+      const U ink = s.shader_value(plate(2, glass ? "Glass" : "Solid"), "ink", {0, 0, 0});
+      const auto zero = s.b.constant(0.), one = s.b.constant(1.);
+      const auto red = select(lt(s.b.time() * 60., s.b.constant(.5)), one, zero);
+      s.pkg->composition->nodes[ink]->properties.clear();
+      s.base(ink, P::ShaderElement, eval::test::expr({red.id, (one - red).id, zero.id, zero.id}));
+    }});
+    ASSERT_TRUE(scene);
+    ir::Diagnostics diagnostics;
+    const auto d = Describer(scene).describe(0, {.shutter = {8, 360}, .size = {kWide, kHigh}, .lit = true}, diagnostics);
+    ASSERT_TRUE(d) << eval::test::messages(diagnostics);
+    ASSERT_EQ(scene::scene3_steps(*d), 2u);
+    Pictures out;
+    ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8, .two_views = true}, out));
+    ASSERT_EQ(out.size(), 1u);
+    const auto each = out[0].size() / (kWide * kHigh);
+    ASSERT_GE(each, 3u);
+    const auto* c = out[0].data() + (kHigh / 2 * kWide + kWide / 2) * each;
+    // Linear-light red and green: 0.5 each, or 0.125 after two half-transparent layers.
+    EXPECT_NEAR(c[0], glass ? 99 : 188, 2);
+    EXPECT_NEAR(c[1], glass ? 99 : 188, 2);
+    EXPECT_NEAR(c[2], glass ? 188 : 0, 2);
+    if (glass) {
+      const auto* clear = c - 40 * each;
+      EXPECT_NEAR(clear[0], 0, 2);
+      EXPECT_NEAR(clear[1], 137, 2);
+      EXPECT_NEAR(clear[2], 0, 2);
+    }
+  }
+}
+
 TEST_F(Materials, APictureIsTheSameDrawnInParts) {
   Pictures whole, parts;
   ASSERT_NO_FATAL_FAILURE(draw({.by = By::Same}, whole));

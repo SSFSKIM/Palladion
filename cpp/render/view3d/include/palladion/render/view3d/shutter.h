@@ -67,6 +67,9 @@ struct ShutterData {
   const std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0;
   std::vector<DrawMotion> motions[2];
+  /// Draws whose shader numbers differ between the views: one bit per draw for opaque and
+  /// transparent surfaces separately. Empty where that layer needs no second view for paint.
+  std::vector<std::uint32_t> paint[2];
   std::vector<std::uint32_t> changing;  // the draws whose shape changes, ascending: their motion is drawn (shape.slang)
   std::vector<DrawEnds> ends[2];        // theirs
   /// Of a frame with a step in the middle of its shutter (scene::with_middle), for one view there: `margin` is what that view
@@ -102,7 +105,8 @@ struct ShutterData {
 ///                   takes of the light behind it (`display` holds nothing where all of the layer is lit)
 ///   near            the nearest surface's depth, as draw_code.slang keeps it, and its draw's code; 0 where there is none;
 ///                   and at the edge of something solid before the layer -2 with a code
-///   tiles           {count, 1, 1, 0}, a dispatch's, then the tiles that have some of it, as their places in the rows
+///   tiles           {count, 1, 1, 0}, a dispatch's, then the tiles that have some of it, as their places in the rows;
+///                   bit 30: the paint may change, even where the first view lets everything through
 ///   ow to store     the pixels that have some of it, whole, as a stored view has them; nothing elsewhere
 ///
 /// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; the two products; the two views'
