@@ -1987,7 +1987,7 @@ gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc p) {
 
 gpu::RenderPipelineDesc touching(gpu::RenderPipelineDesc p) {
   p.depthWrite = false;
-  p.depthBias = 8, p.depthSlope = 1.f / 256;  // tier1_depth.slang's: 2^-20 of the depth, and what it changes by over 1/256 of a pixel
+  p.depthBias = 32, p.depthSlope = 1.f / 256;  // tier1_depth.slang's: 2^-18 of the depth, and what it changes by over 1/256 of a pixel
   p.label += ".touching";
   return p;
 }

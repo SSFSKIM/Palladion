@@ -35,7 +35,7 @@ float sampleDepthAt(float centre, float2 slope, uint s) {
   return std::clamp(centre + slope.x * offsets[s].x + slope.y * offsets[s].y, 0.f, 1.f);
 }
 
-float touching(float centre, float2 slope) { return (std::fabs(slope.x) + std::fabs(slope.y)) * 0x1p-8f + std::fabs(centre) * 0x1p-20f; }
+float touching(float centre, float2 slope) { return (std::fabs(slope.x) + std::fabs(slope.y)) * 0x1p-8f + std::fabs(centre) * 0x1p-18f; }
 using std::min;
 #define HELD Held&
 #include "tier1_held.slang"

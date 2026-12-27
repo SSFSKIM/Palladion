@@ -40,6 +40,7 @@ struct Ask {
   Vec eye{0, -6, 3.2};   // over the floor, that it looks down on by
   double down = 26;      // degrees
   double thick = .4;     // half a plate's
+  double size = 1;       // of the thing
 };
 
 struct Scene : eval::test::Rows {
@@ -75,7 +76,7 @@ struct Scene : eval::test::Rows {
         return n;
       }
       case Thing::Poster: {
-        const auto n = quad(0, {.1, .2, z}, {1.1, .8, 1}, {.8, .35, .2});
+        const auto n = quad(0, {.1 * ask.size, .2 * ask.size, z}, {1.1 * ask.size, .8 * ask.size, 1}, {.8, .35, .2});
         turn(n, .4);
         return n;
       }
@@ -219,6 +220,21 @@ TEST_F(TouchingSurfaces, TheLaterIsSeenInEachFrame) {
       EXPECT_LT(far, kWide * kHigh / 1000) << name;
       EXPECT_LT(moves.mean, 1.1 * would.mean + .02) << name;
     }
+}
+
+// Close to the camera, that looks at it straight down, a pixel is finer than the numbers that places are kept in.
+TEST_F(TouchingSurfaces, CloseBefore) {
+  for (const double far : {.12, .3, 1.}) {
+    const Ask lies{.thing = Thing::Poster, .goes = false, .eye = {.013, .027, far}, .down = 89.9, .size = .3 * far};
+    Ask over = lies;
+    over.lift = far / 2000;
+    const Pictures a = draw(lies, 0, 2, false);
+    if (IsSkipped() || HasFatalFailure()) return;
+    const Pictures b = draw(over, 0, 2, false);
+    const Apart to = apart(a[0], b[0]);
+    std::printf("[touching] %.2f m before the camera: %.3f codes and %zu pixels from the one that stands clear\n", far, to.mean, to.far);
+    EXPECT_LT(to.far, kWide * kHigh / 200) << far;  // its outline, which the lift makes larger
+  }
 }
 
 // Added before the floor, what lies on it is behind it.

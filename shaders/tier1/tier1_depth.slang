@@ -14,14 +14,14 @@ float sampleDepthAt(float centre, float2 slope, uint s) {
 }
 
 // How far apart in depth two surfaces may be and still touch, at a sample of one that has this depth and these slopes: what
-// its depth and the other's may be off by. The raster rounds a triangle's corners to 1/256 of a pixel, which moves the depth of
-// what it draws by as much of its slope, and the numbers themselves end somewhere. So it is 1/256 of a pixel, measured
-// across the surface: at any distance and size, and seen from its edge too.
+// its depth and the other's may be off by. The raster rounds a triangle's corners to 1/256 of a pixel, which moves the depth
+// of what it draws by as much of its slope; and places are kept in 32 bits, counted from some way off the camera. So it is
+// 1/256 of a pixel, measured across the surface: at any distance and size, and seen from its edge too.
 //
 // Of two that touch the later draw is in front, whatever they are, as of two at one depth (snapshot.fbs): a box on a table, a
 // sheet on a wall, lie on what was there before them. Whoever asks which of two surfaces is in front asks by this.
 [ForceInline]
-float touching(float centre, float2 slope) { return mad(abs(slope.x) + abs(slope.y), 0x1p-8, abs(centre) * 0x1p-20); }
+float touching(float centre, float2 slope) { return mad(abs(slope.x) + abs(slope.y), 0x1p-8, abs(centre) * 0x1p-18); }
 
 // The depth of a card's plane at the centre of pixel p, and the slopes a sample's offset is taken
 // with: (z, A, B). a, b, c, d: the plane's record as internal.h's card_depth_plane lays it out (a:
