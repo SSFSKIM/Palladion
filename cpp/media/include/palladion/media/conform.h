@@ -30,24 +30,30 @@ int64_t sourceFrame(const ClipTiming&, int64_t k);
 
 // What a clip's code values are, as H.273 code points. The file's own tags or what was measured where it has none.
 struct ClipColour {
-    uint8_t primaries = 1, transfer = 13, matrix = 6;
+    uint8_t primaries = 1, transfer = 13, matrix = 6;  // matrix 0: the planes are green, blue and red
     bool fullRange = false;
     uint8_t chromaLocation = 0;  // chroma_sample_loc_type: 0 left (H.264's when unstated), 1 centre, 2 top left
 };
 // An empty string if toRgb can read it; otherwise which tag it cannot.
 std::string validate(const ClipColour&);
 
-// A decoded frame: a luma plane and an interleaved CbCr plane of half its width and height (rounded up), or of the whole
-// where the file has its colour so. `bits` 8 is NV12, NV16 or NV24; 10 is P010, P210 or P410, 16-bit little-endian words
-// with the value in the high ten bits.
+// One plane of a decoded frame: bytes, or with 10 bits 16-bit little-endian words that hold 0 to 1023.
+struct ClipPlane {
+    const uint8_t* at = nullptr;
+    size_t pitch = 0;  // bytes
+};
+// A decoded frame: a plane of luma, and two of colour of half its width and height (rounded up), or as large where the file has
+// its colour so. In RGB they are green, blue and red, all of one size.
 struct ClipPlanes {
     uint32_t width = 0, height = 0;
     int bits = 8;
-    const uint8_t* luma = nullptr;
-    size_t lumaPitch = 0;  // bytes
-    const uint8_t* chroma = nullptr;
-    size_t chromaPitch = 0;
-    bool halfAcross = true, halfDown = true;  // the colour's plane
+    ClipPlane luma, cb, cr;
+    bool halfAcross = true, halfDown = true;  // the colour's planes
+    // Its alpha, as large as the luma; none: it is opaque. It is the file's own, whose whole range counts, or a matte's luma.
+    ClipPlane alpha;
+    int alphaBits = 8;
+    bool alphaFull = true;
+    bool premultiplied = false;  // the colours are multiplied by it, as they are encoded
 };
 
 // Rows of (r, g, b, 1) -> r', g', b', on sRGB-encoded values.
@@ -59,10 +65,14 @@ inline constexpr ColourMatch kNoMatch = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 // the edges; the matrix and range are the tags'; the encoded values of the SDR video transfers are taken as they are, as
 // players show them; other primaries are converted in linear light; `match` comes last. HDR (PQ and HLG) becomes what an
 // SDR screen shows of it: light under half of paper white as it is, paper at 0.79 and a screen's peak of 1,000 cd/m2 at 1
-// (BT.2408's paper, BT.2390's curve by the brightest of the three).
+// (BT.2408's paper, BT.2390's curve by the brightest of the three). Premultiplied colours are divided by their alpha as soon as they
+// are R'G'B', and where that is 0 they are black.
 std::vector<float> toRgb(const ClipPlanes&, const ClipColour&, const ColourMatch& match = kNoMatch);
 
-// The same as a renderer's pictures hold it: four bytes a pixel, the last 255, each the nearest to toRgb's value or, where
+// The alpha at a pixel, 0 to 1.
+double alphaAt(const ClipPlanes&, uint32_t x, uint32_t y);
+
+// The same as a renderer's pictures hold it: four bytes a pixel, the last the alpha to the nearest, the others each the nearest to toRgb's value or, where
 // that lies between two, either. Of a deeper file one of the two that toRgb's value lies between, by a pattern that keeps
 // their mean over 8 by 8 pixels, or a sky would show its steps.
 void toRgba(const ClipPlanes&, const ClipColour&, const ColourMatch& match, uint8_t* out);

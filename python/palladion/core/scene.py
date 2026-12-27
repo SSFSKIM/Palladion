@@ -51,7 +51,8 @@ _NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
 class ClipMedia(NamedTuple):
     """What a clip's file is (package.fbs `ClipFile`): its frames, their rate and size as they lie in the file, and its
     colour as H.273 code points, never 2 (unspecified). `turned`: the quarter turns clockwise after which its picture is
-    upright; `uneven`: its frames have times of their own, and these are the nearest at `rate`."""
+    upright; `uneven`: its frames have times of their own, and these are the nearest at `rate`. `alpha`: a `fb.ClipAlpha`;
+    `matte`: the SHA-256, the size in bytes and the `ClipMedia` of the file whose brightness it is, where it isn't the file's own."""
     frames: int
     rate: Fraction
     width: int
@@ -64,6 +65,8 @@ class ClipMedia(NamedTuple):
     sound: bool = False
     turned: int = 0
     uneven: bool = False
+    alpha: int = 0
+    matte: tuple | None = None
 
 
 class Blob(NamedTuple):
@@ -2180,6 +2183,8 @@ class _Emitter:
         # A video's file last, when every blob is known: it is written by its place among them.
         shown = [n for n, _ in order if isinstance(n, footage.Footage)]
         self._footage = {bytes.fromhex(n.file[0]): (n.file[1], "footage") for n in shown if n.file}
+        mattes = [n.file[2].matte for n in shown if n.file and n.file[2].matte is not None]
+        self._footage.update((bytes.fromhex(digest), (size, "footage")) for digest, size, _ in mattes)
         self._footage.update((digest, (size, role)) for n in shown if n.view is not None for digest, size, role in n.view.blobs)
         node_offsets = [None if isinstance(n, footage.Footage) else self.node(n, parent) for n, parent in order]
         node_offsets = [self.node(*order[i]) if at is None else at for i, at in enumerate(node_offsets)]
@@ -2431,6 +2436,7 @@ class _Emitter:
     def clip_file(self, digest: bytes, media: ClipMedia | None) -> int:
         """A ClipFile: the blob, and what its file is."""
         b = self.b
+        matte = None if media is None or media.matte is None else self.clip_file(bytes.fromhex(media.matte[0]), media.matte[2])
         fb.ClipFileStart(b)
         fb.ClipFileAddBlob(b, sorted(self._blob_table()).index(digest))
         if media is not None:
@@ -2446,6 +2452,9 @@ class _Emitter:
             fb.ClipFileAddSound(b, media.sound)
             fb.ClipFileAddTurned(b, media.turned)
             fb.ClipFileAddUneven(b, media.uneven)
+            fb.ClipFileAddAlpha(b, media.alpha)
+        if matte is not None:
+            fb.ClipFileAddMatte(b, matte)
         return fb.ClipFileEnd(b)
 
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:

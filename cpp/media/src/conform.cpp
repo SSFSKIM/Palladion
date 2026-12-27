@@ -72,6 +72,7 @@ struct Weights {
 };
 std::optional<Weights> weightsOf(uint8_t matrix) {
     switch (matrix) {
+        case 0: return Weights{0, 0};  // RGB, which takes none
         case 1: return Weights{0.2126, 0.0722};
         case 5: case 6: return Weights{0.299, 0.114};
         case 9: return Weights{0.2627, 0.0593};
@@ -142,15 +143,26 @@ std::string validate(const ClipColour& c) {
     return {};
 }
 
+namespace {
+
+double sample(const ClipPlane& plane, int bits, uint32_t x, uint32_t y) {
+    const uint8_t* row = plane.at + size_t(y) * plane.pitch;
+    return bits == 10 ? double(row[2 * x] | row[2 * x + 1] << 8) : double(row[x]);
+}
+
+}  // namespace
+
+double alphaAt(const ClipPlanes& p, uint32_t x, uint32_t y) {
+    if (!p.alpha.at) return 1;
+    const double scale = p.alphaBits == 10 ? 4 : 1, v = sample(p.alpha, p.alphaBits, x, y);
+    return p.alphaFull ? v / (p.alphaBits == 10 ? 1023 : 255) : std::clamp((v - 16 * scale) / (219 * scale), 0.0, 1.0);
+}
+
 std::vector<float> toRgb(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match) {
     const Weights w = weightsOf(c.matrix).value_or(Weights{0.2126, 0.0722});
     const double scale = p.bits == 10 ? 4 : 1, most = p.bits == 10 ? 1023 : 255;
     const double black = c.fullRange ? 0 : 16 * scale, lumaSpan = c.fullRange ? most : 219 * scale,
                  chromaSpan = c.fullRange ? most : 224 * scale, middle = 128 * scale;
-    const auto at = [&](const uint8_t* plane, size_t pitch, uint32_t x, uint32_t y) {
-        const uint8_t* row = plane + size_t(y) * pitch;
-        return p.bits == 10 ? double((row[2 * x] | row[2 * x + 1] << 8) >> 6) : double(row[x]);
-    };
     const uint32_t cw = p.halfAcross ? (p.width + 1) / 2 : p.width, ch = p.halfDown ? (p.height + 1) / 2 : p.height;
     // Where luma sample (x, y) falls among the chroma samples, in their own index.
     const double ox = c.chromaLocation == 1 ? 0.5 : 0, oy = c.chromaLocation == 2 ? 0 : 0.5;
@@ -170,17 +182,22 @@ std::vector<float> toRgb(const ClipPlanes& p, const ClipColour& c, const ColourM
         for (uint32_t x = 0; x < p.width; ++x) {
             uint32_t x0, x1;
             const double fx = place(among(x, ox, p.halfAcross), cw, &x0, &x1);
-            const auto chroma = [&](uint32_t k) {
-                const auto s = [&](uint32_t cx, uint32_t cy) { return at(p.chroma, p.chromaPitch, 2 * cx + k, cy); };
+            const auto chroma = [&](const ClipPlane& plane) {
+                const auto s = [&](uint32_t cx, uint32_t cy) { return sample(plane, p.bits, cx, cy); };
                 return (((s(x0, y0) * (1 - fx) + s(x1, y0) * fx) * (1 - fy) + (s(x0, y1) * (1 - fx) + s(x1, y1) * fx) * fy) -
                         middle) / chromaSpan;
             };
-            const double luma = (at(p.luma, p.lumaPitch, x, y) - black) / lumaSpan, cb = chroma(0), cr = chroma(1);
+            const double luma = (sample(p.luma, p.bits, x, y) - black) / lumaSpan;
             Vec v;
-            v[0] = luma + 2 * (1 - w.kr) * cr;
-            v[2] = luma + 2 * (1 - w.kb) * cb;
-            v[1] = (luma - w.kr * v[0] - w.kb * v[2]) / (1 - w.kr - w.kb);
-            for (double& e : v) e = std::clamp(e, 0.0, 1.0);
+            if (c.matrix == 0) {
+                v = {(sample(p.cr, p.bits, x, y) - black) / lumaSpan, luma, (sample(p.cb, p.bits, x, y) - black) / lumaSpan};
+            } else {
+                v[0] = luma + 2 * (1 - w.kr) * chroma(p.cr);
+                v[2] = luma + 2 * (1 - w.kb) * chroma(p.cb);
+                v[1] = (luma - w.kr * v[0] - w.kb * v[2]) / (1 - w.kr - w.kb);
+            }
+            const double alpha = p.premultiplied ? alphaAt(p, x, y) : 1;
+            for (double& e : v) e = alpha > 0 ? std::clamp(e / alpha, 0.0, 1.0) : 0;
             if (convert) {
                 v = gamut * shown(v, c.transfer);
                 for (double& e : v) e = encoded(std::clamp(e, 0.0, 1.0));
@@ -197,15 +214,13 @@ std::vector<float> toRgb(const ClipPlanes& p, const ClipColour& c, const ColourM
 
 namespace {
 
-// A plane's row as floats from its samples: `step` of them apart from the `from`th.
-void widen(const uint8_t* row, int bits, size_t from, size_t step, size_t n, float* out) {
+// A plane's row as floats.
+void widen(const ClipPlane& plane, size_t y, int bits, size_t n, float* out) {
+    const uint8_t* row = plane.at + y * plane.pitch;
     if (bits == 10)
-        for (size_t i = 0; i < n; ++i) {
-            const uint8_t* s = row + 2 * (from + step * i);
-            out[i] = float((s[0] | s[1] << 8) >> 6);
-        }
+        for (size_t i = 0; i < n; ++i) out[i] = float(row[2 * i] | row[2 * i + 1] << 8);
     else
-        for (size_t i = 0; i < n; ++i) out[i] = float(row[from + step * i]);
+        for (size_t i = 0; i < n; ++i) out[i] = float(row[i]);
 }
 
 // f over 0 to 1, read between its values. `Root`: by the root of x, for a function that is steep at 0.
@@ -285,7 +300,8 @@ void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, 
     const float r = float(2 * (1 - kw.kr)), b = float(2 * (1 - kw.kb)), kg = float(1 - kw.kr - kw.kb),
                 gr = float(kw.kr) * r / kg, gb = float(kw.kb) * b / kg;
     // Each chroma row spread to the luma samples once, and mixed for the rows between two.
-    std::vector<float> narrow(cw), y(w), cb(w), cr(w), red(w), green(w), blue(w), up(w);
+    std::vector<float> narrow(cw), y(w), cb(w), cr(w), red(w), green(w), blue(w), up(w), alpha(w, 1.0f);
+    const bool rgb = c.matrix == 0;
     struct Row {
         size_t at = SIZE_MAX;
         std::vector<float> cb, cr;
@@ -296,7 +312,7 @@ void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, 
         if (to.at == at) return to;
         to.at = at;
         for (size_t k = 0; k < 2; ++k) {
-            widen(p.chroma + at * p.chromaPitch, p.bits, k, 2, cw, narrow.data());
+            widen(k ? p.cr : p.cb, at, p.bits, cw, narrow.data());
             float* wide = (k ? to.cr : to.cb).data();
             const auto mean = [&](size_t i, float share) {
                 const size_t next = std::min(i + 1, cw - 1);
@@ -314,21 +330,38 @@ void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, 
         return to;
     };
     for (size_t at = 0; at < p.height; ++at) {
+        const auto held = [](float v) { return std::min(std::max(v, 0.0f), 1.0f); };
+        if (p.alpha.at) {
+            widen(p.alpha, at, p.alphaBits, w, alpha.data());
+            const float s = p.alphaBits == 10 ? 4 : 1, least = p.alphaFull ? 0 : 16 * s, span = 1 / (p.alphaFull ? (p.alphaBits == 10 ? 1023.0f : 255.0f) : 219 * s);
+            for (size_t x = 0; x < w; ++x) alpha[x] = held((alpha[x] - least) * span);
+        }
         const double place = !p.halfDown ? double(at) : std::clamp((double(at) - (c.chromaLocation == 2 ? 0 : 0.5)) / 2, 0.0, double(ch - 1));
         const size_t above = size_t(place);
         const float share = float(place - double(above));
-        const Row &one = row(above), &two = share > 0 ? row(std::min(above + 1, ch - 1)) : one;
-        for (size_t x = 0; x < w; ++x) cb[x] = (one.cb[x] + (two.cb[x] - one.cb[x]) * share - middle) * chroma;
-        for (size_t x = 0; x < w; ++x) cr[x] = (one.cr[x] + (two.cr[x] - one.cr[x]) * share - middle) * chroma;
-        widen(p.luma + at * p.lumaPitch, p.bits, 0, 1, w, y.data());
+        if (!rgb) {
+            const Row &one = row(above), &two = share > 0 ? row(std::min(above + 1, ch - 1)) : one;
+            for (size_t x = 0; x < w; ++x) cb[x] = (one.cb[x] + (two.cb[x] - one.cb[x]) * share - middle) * chroma;
+            for (size_t x = 0; x < w; ++x) cr[x] = (one.cr[x] + (two.cr[x] - one.cr[x]) * share - middle) * chroma;
+        }
+        widen(p.luma, at, p.bits, w, y.data());
         uint8_t* to = out + at * w * 4;
         const float* m = match.data();
-        const auto held = [](float v) { return std::min(std::max(v, 0.0f), 1.0f); };
-        for (size_t x = 0; x < w; ++x) {
-            const float l = (y[x] - black) * luma;
-            const float R = held(l + r * cr[x]), G = held(l - gr * cr[x] - gb * cb[x]), B = held(l + b * cb[x]);
-            red[x] = R, green[x] = G, blue[x] = B;
+        if (rgb) {
+            widen(p.cr, at, p.bits, w, cr.data()), widen(p.cb, at, p.bits, w, cb.data());
+            for (size_t x = 0; x < w; ++x) red[x] = held((cr[x] - black) * luma), green[x] = held((y[x] - black) * luma), blue[x] = held((cb[x] - black) * luma);
+        } else {
+            for (size_t x = 0; x < w; ++x) {
+                const float l = (y[x] - black) * luma;
+                const float R = held(l + r * cr[x]), G = held(l - gr * cr[x] - gb * cb[x]), B = held(l + b * cb[x]);
+                red[x] = R, green[x] = G, blue[x] = B;
+            }
         }
+        if (p.premultiplied)
+            for (size_t x = 0; x < w; ++x) {
+                const float whole = alpha[x] > 0 ? 1 / alpha[x] : 0;
+                red[x] = std::min(red[x] * whole, 1.0f), green[x] = std::min(green[x] * whole, 1.0f), blue[x] = std::min(blue[x] * whole, 1.0f);
+            }
         if (light)
             for (size_t x = 0; x < w; ++x) (*light)(red[x], green[x], blue[x]);
         const std::array<float, 8>& row8 = kThresholds[at & 7];
@@ -338,7 +371,7 @@ void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, 
             to[4 * x] = uint8_t(int32_t(held(m[0] * R + m[1] * G + m[2] * B + m[3]) * 255.0f + up[x]));
             to[4 * x + 1] = uint8_t(int32_t(held(m[4] * R + m[5] * G + m[6] * B + m[7]) * 255.0f + up[x]));
             to[4 * x + 2] = uint8_t(int32_t(held(m[8] * R + m[9] * G + m[10] * B + m[11]) * 255.0f + up[x]));
-            to[4 * x + 3] = 255;
+            to[4 * x + 3] = uint8_t(int32_t(alpha[x] * 255.0f + 0.5f));
         }
     }
 }

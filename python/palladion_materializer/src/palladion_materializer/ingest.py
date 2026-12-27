@@ -19,7 +19,7 @@ from .formats.speech import FLICKS_PER_SECOND
 # pixels: read so, all twelve ends of six clips are nearer to the frames they were given, by 0.04 to 1.2 dB (C7, 2026-12-22).
 UNTAGGED_COLOUR = {"matrix": "bt601", "range": "limited", "transfer": "srgb", "primaries": "bt709",
                    "chroma_location": "center"}
-_MATRIX = {"bt470bg": "bt601", "smpte170m": "bt601", "bt709": "bt709", "bt2020nc": "bt2020"}
+_MATRIX = {"gbr": "rgb", "bt470bg": "bt601", "smpte170m": "bt601", "bt709": "bt709", "bt2020nc": "bt2020"}
 _RANGE = {"tv": "limited", "pc": "full"}
 
 
@@ -46,6 +46,8 @@ def probe_video(path: str | Path, *, decode: bool = True) -> dict:
         value = video.get(tag)
         if value not in (None, "unknown", "unspecified"):
             colour[name] = names.get(value, value)
+    if in_rgb(video.get("pix_fmt") or ""):
+        colour |= {"matrix": "rgb", "range": "full"}  # which is all it can be, whatever a tag says
     colour["tagged"] = tagged
     fmt = info["format"]["format_name"]
     times = sorted(Fraction(p["pts_time"]) for p in info["packets"]
@@ -72,6 +74,15 @@ def probe_video(path: str | Path, *, decode: bool = True) -> dict:
         },
         **({} if decode else {"shown": shown}),
     }
+
+
+def in_rgb(pix_fmt: str) -> bool:
+    """Whether a pixel of ffmpeg's format `pix_fmt` is red, green and blue."""
+    return any(p in pix_fmt for p in ("rgb", "bgr", "gbr")) or pix_fmt == "pal8"
+
+
+def has_alpha(pix_fmt: str) -> bool:
+    return any(p in pix_fmt for p in ("yuva", "rgba", "bgra", "argb", "abgr", "gbrap")) or pix_fmt == "pal8"
 
 
 def _uneven(times: list[Fraction], rate: Fraction) -> bool:

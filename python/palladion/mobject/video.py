@@ -105,16 +105,20 @@ class VideoMobject(_Plays):
         lake.set(time=4 + 2*x.value)                  # from here on the second that a value says
         scene.play(P.FadeOut(lake).at(lake.end - 1))  # `end`: the moment at which it has played, `duration` how long that takes
 
+    A cut-out shows what is behind it: a ProRes 4444, a WebM, an HEVC or a PNG video with an alpha as it is, and any other with
+    `matte="dancer_matte.mp4"`, a second video in which white is there and black is not. A dark or bright rim about a cut-out says that its
+    colours were multiplied by its alpha: `premultiplied=True`.
+
     A clip of `scene.video`, `P.VideoMobject(shot, width=4)`, stands where you put it in place of filling the frame, its plate until
     it is bought."""
 
     def __init__(self, video, *, width: float | None = None, height: float | None = None, trim=None, speed=1, loop=False, delay=0,
-                 time=None, sound: bool = True, gain: float | None = None, opacity: float = 1, **kwargs):
+                 time=None, sound: bool = True, gain: float | None = None, matte=None, premultiplied: bool | None = None, opacity: float = 1, **kwargs):
         if height is not None and width is not None:
             raise ValueError("a video keeps its proportions: give a height or a width, not both; `.stretch(...)` changes them")
         if not is_video(video):
             raise TypeError(f"VideoMobject takes a video's file, or a clip of scene.video, not {type(video).__name__}")
-        file, what = opened(video, script_of(call_site()), "VideoMobject")
+        file, what = opened(video, script_of(call_site()), "VideoMobject", matte, premultiplied)
         self._begin(file, what, width, height, opacity, kwargs,
                     trim=trim, speed=speed, loop=loop, delay=delay, time=time)
         gain = _finite(0 if gain is None else gain, f"{what}: gain, in decibels,")

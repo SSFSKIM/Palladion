@@ -21,6 +21,73 @@ constexpr int64_t kAhead = 32;                         // a frame this far past 
 constexpr uint64_t kKept = uint64_t(192) << 20;        // bytes of decoded planes a stretch keeps behind it, about
 constexpr int64_t kKeptLeast = 4, kKeptMost = 48;      // and in frames
 
+// A file's frames for whoever asks, in any order, on any thread.
+class Reading {
+public:
+    explicit Reading(ClipFile f) : file(std::move(f)), kept_(std::clamp(int64_t(kKept / file.frameBytes()), kKeptLeast, kKeptMost)) {}
+    const ClipFile file;
+
+    ClipFrame frame(int64_t n) {
+        // A stretch may have dropped it already, where others read on meanwhile: then a decoder starts at it.
+        for (std::shared_ptr<Stretch> s = stretch(n);; s = fresh(n)) {
+            std::lock_guard lock(s->mutex);
+            for (const auto& [k, f] : s->had)
+                if (k == n) return f;
+            if (n < s->next) continue;
+            while (true) {
+                ClipFrame f;
+                std::string error;
+                const int64_t k = s->next;
+                if (!s->cursor.read(k, &f, &error)) throw std::runtime_error(error);
+                ++s->next;
+                s->had.push_back({k, f});
+                if (int64_t(s->had.size()) > kept_) s->had.pop_front();
+                if (k == n) return f;
+            }
+        }
+    }
+private:
+    // One decoder and the frames it gave last. Whoever wants a frame of it reads on to it, the others wait.
+    struct Stretch {
+        explicit Stretch(const ClipFile& f) : cursor(f) {}
+        std::mutex mutex;
+        ClipCursor cursor;
+        int64_t next = 0;  // the frame it reads next
+        std::deque<std::pair<int64_t, ClipFrame>> had;
+    };
+
+    // The stretch that has frame n or comes to it soon, or a new one from there. `next` and `had` are read under its lock,
+    // so what is looked at here is `from` and `to`, which only grow while it is read.
+    std::shared_ptr<Stretch> stretch(int64_t n) {
+        std::lock_guard lock(mutex_);
+        for (auto it = stretches_.begin(); it != stretches_.end(); ++it)
+            if (n >= it->to - kept_ && n >= it->from && n < it->to + kAhead) {
+                it->to = std::max(it->to, n + 1);
+                stretches_.splice(stretches_.begin(), stretches_, it);
+                return stretches_.front().of;
+            }
+        auto s = std::make_shared<Stretch>(file);
+        s->next = n;
+        stretches_.push_front({s, n, n + 1});
+        if (stretches_.size() > kStretches) stretches_.pop_back();
+        return s;
+    }
+
+    std::shared_ptr<Stretch> fresh(int64_t n) {
+        auto s = std::make_shared<Stretch>(file);
+        s->next = n;
+        return s;
+    }
+
+    struct Known {
+        std::shared_ptr<Stretch> of;
+        int64_t from, to;  // the frames it was asked for
+    };
+    const int64_t kept_;
+    std::mutex mutex_;
+    std::list<Known> stretches_;  // the one asked last first
+};
+
 class Clip {
 public:
     Clip(PlacedClip c, ir::FootageClip names, std::filesystem::path blobs)
@@ -29,11 +96,18 @@ public:
     const ir::FootageClip names;  // its `file` and `clip` are the package's, and not read here
     uint32_t width() const { return placed_.turned & 1 ? placed_.height : placed_.width; }  // of the picture as it is shown
     uint32_t height() const { return placed_.turned & 1 ? placed_.width : placed_.height; }
+    bool opaque() const { return !placed_.alpha; }
 
     std::shared_ptr<const std::vector<uint8_t>> pixels(int64_t n) {
         std::call_once(opened_, [&] { open(); });
-        if (!file_) throw std::runtime_error(error_);
-        const ClipFrame f = frame(fileFrame(placed_, *file_, n));
+        if (!picture_) throw std::runtime_error(error_);
+        const int64_t at = fileFrame(placed_, picture_->file, n);
+        ClipFrame f = picture_->frame(at), m;
+        if (matte_) {
+            m = matte_->frame(matteFrame(matte_->file, picture_->file, at));
+            f.planes.alpha = m.planes.luma, f.planes.alphaBits = m.planes.bits, f.planes.alphaFull = placed_.matte->colour.fullRange;
+        }
+        f.planes.premultiplied = placed_.premultiplied;
         auto out = std::make_shared<std::vector<uint8_t>>(size_t(width()) * height() * 4);
         toRgba(f.planes, placed_.colour, match_, out->data());
         return placed_.turned ? upright(*out) : out;
@@ -55,82 +129,23 @@ private:
         return out;
     }
 
-    // One decoder and the frames it gave last. Whoever wants a frame of it reads on to it, the others wait.
-    struct Stretch {
-        explicit Stretch(const ClipFile& f) : cursor(f) {}
-        std::mutex mutex;
-        ClipCursor cursor;
-        int64_t next = 0;  // the frame it reads next
-        std::deque<std::pair<int64_t, ClipFrame>> had;
-    };
-
     void open() {
-        file_ = openClip(placed_, blobs_, &error_);
-        if (!file_) return;
-        const std::optional<ColourMatch> m = colourMatch(placed_, *file_, blobs_, &error_);
-        if (!m) {
-            file_.reset();
-            return;
-        }
+        std::optional<ClipFile> file = openClip(placed_, blobs_, &error_), matte;
+        if (!file) return;
+        if (placed_.matte && !(matte = openClip(*placed_.matte, blobs_, &error_))) return;
+        const std::optional<ColourMatch> m = colourMatch(placed_, *file, blobs_, &error_);
+        if (!m) return;
         match_ = *m;
-        kept_ = std::clamp(int64_t(kKept / file_->frameBytes()), kKeptLeast, kKeptMost);
+        if (matte) matte_.emplace(std::move(*matte));
+        picture_.emplace(std::move(*file));
     }
 
-    // The stretch that has frame n or comes to it soon, or a new one from there. `next` and `had` are read under its lock,
-    // so what is looked at here is `from` and `to`, which only grow while it is read.
-    std::shared_ptr<Stretch> stretch(int64_t n) {
-        std::lock_guard lock(mutex_);
-        for (auto it = stretches_.begin(); it != stretches_.end(); ++it)
-            if (n >= it->to - kept_ && n >= it->from && n < it->to + kAhead) {
-                it->to = std::max(it->to, n + 1);
-                stretches_.splice(stretches_.begin(), stretches_, it);
-                return stretches_.front().of;
-            }
-        auto s = std::make_shared<Stretch>(*file_);
-        s->next = n;
-        stretches_.push_front({s, n, n + 1});
-        if (stretches_.size() > kStretches) stretches_.pop_back();
-        return s;
-    }
-
-    ClipFrame frame(int64_t n) {
-        // A stretch may have dropped it already, where others read on meanwhile: then a decoder starts at it.
-        for (std::shared_ptr<Stretch> s = stretch(n);; s = fresh(n)) {
-            std::lock_guard lock(s->mutex);
-            for (const auto& [k, f] : s->had)
-                if (k == n) return f;
-            if (n < s->next) continue;
-            while (true) {
-                ClipFrame f;
-                std::string error;
-                const int64_t k = s->next;
-                if (!s->cursor.read(k, &f, &error)) throw std::runtime_error(error);
-                ++s->next;
-                s->had.push_back({k, f});
-                if (int64_t(s->had.size()) > kept_) s->had.pop_front();
-                if (k == n) return f;
-            }
-        }
-    }
-    std::shared_ptr<Stretch> fresh(int64_t n) {
-        auto s = std::make_shared<Stretch>(*file_);
-        s->next = n;
-        return s;
-    }
-
-    struct Known {
-        std::shared_ptr<Stretch> of;
-        int64_t from, to;  // the frames it was asked for
-    };
     const PlacedClip placed_;
     const std::filesystem::path blobs_;
     std::once_flag opened_;
-    std::optional<ClipFile> file_;
+    std::optional<Reading> picture_, matte_;  // the first once all is open
     std::string error_;
     ColourMatch match_ = kNoMatch;
-    int64_t kept_ = kKeptLeast;
-    std::mutex mutex_;
-    std::list<Known> stretches_;  // the one asked last first
 };
 
 class Footage final : public ir::PictureSource {
@@ -139,7 +154,7 @@ public:
 
     std::optional<Extent> extent(const ir::Hash& name) const override {
         const auto [c, n] = find(name);
-        return c ? std::optional(Extent{c->width(), c->height(), true}) : std::nullopt;
+        return c ? std::optional(Extent{c->width(), c->height(), c->opaque()}) : std::nullopt;
     }
     std::shared_ptr<const std::vector<uint8_t>> pixels(const ir::Hash& name) const override {
         const auto [c, n] = find(name);

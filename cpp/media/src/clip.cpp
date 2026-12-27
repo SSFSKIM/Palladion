@@ -15,18 +15,18 @@ namespace {
 // Further than this, a decoder started at the frame is there sooner than one reading on.
 constexpr int64_t kReadOn = 48;
 
+// One plane's rows: of luma and alpha, and of either colour.
 size_t rowBytes(const ClipFile& c) { return size_t(c.width) * (c.bits > 8 ? 2 : 1); }
-size_t chromaRowBytes(const ClipFile& c) { return (c.halfAcross ? size_t(c.width + 1) / 2 : c.width) * 2 * (c.bits > 8 ? 2 : 1); }
-size_t chromaRows(const ClipFile& c) { return c.halfDown ? (size_t(c.height) + 1) / 2 : c.height; }
-const char* layout(const ClipFile& c) {
-    if (c.halfDown) return c.bits > 8 ? "p010le" : "nv12";
-    if (c.halfAcross) return c.bits > 8 ? "p210le" : "nv16";
-    return c.bits > 8 ? "p410le" : "nv24";
+size_t colourRowBytes(const ClipFile& c) { return (c.halfAcross ? size_t(c.width + 1) / 2 : c.width) * (c.bits > 8 ? 2 : 1); }
+size_t colourRows(const ClipFile& c) { return c.halfDown ? (size_t(c.height) + 1) / 2 : c.height; }
+std::string layout(const ClipFile& c) {
+    const std::string kind = c.rgb ? (c.alpha ? "gbrap" : "gbrp") : std::string(c.alpha ? "yuva" : "yuv") + (c.halfDown ? "420p" : c.halfAcross ? "422p" : "444p");
+    return kind + (c.bits > 8 ? "10le" : "");
 }
 
 }  // namespace
 
-uint64_t ClipFile::frameBytes() const { return rowBytes(*this) * height + chromaRowBytes(*this) * chromaRows(*this); }
+uint64_t ClipFile::frameBytes() const { return rowBytes(*this) * height * (alpha ? 2 : 1) + 2 * colourRowBytes(*this) * colourRows(*this); }
 
 std::optional<ClipFile> openClip(const std::string& file, std::string* error, const std::string& ffprobe) {
     const auto refuse = [&](const std::string& why) {
@@ -34,7 +34,7 @@ std::optional<ClipFile> openClip(const std::string& file, std::string* error, co
         return std::nullopt;
     };
     const RunResult r = run(ffprobe, {"-v", "error", "-select_streams", "v:0", "-show_entries",
-                                      "stream=width,height,pix_fmt,avg_frame_rate:"
+                                      "stream=codec_name,width,height,pix_fmt,avg_frame_rate:"
                                       "stream_side_data=rotation:packet=pts_time,flags", "-of",
                                       "compact=nk=0", "file:" + file});
     if (r.status != 0) return refuse("cannot be read: " + r.err);
@@ -58,7 +58,7 @@ std::optional<ClipFile> openClip(const std::string& file, std::string* error, co
         } else if (line.starts_with("stream|")) {
             c.width = uint32_t(std::strtoul(f["width"].c_str(), nullptr, 10));
             c.height = uint32_t(std::strtoul(f["height"].c_str(), nullptr, 10));
-            format = f["pix_fmt"];
+            format = f["pix_fmt"], c.codec = f["codec_name"];
             for (const auto& [name, value] : f)
                 if (name.ends_with("rotation")) {  // counterclockwise
                     const double quarters = -std::strtod(value.c_str(), nullptr) / 90;
@@ -69,12 +69,15 @@ std::optional<ClipFile> openClip(const std::string& file, std::string* error, co
         }
     }
     if (!c.width || !c.height || times.empty()) return refuse("holds no video");
-    if (!(format.starts_with("yuv") || format.starts_with("nv12") || format.starts_with("p010")) || format.starts_with("yuva"))
+    const auto has = [&](const char* part) { return format.find(part) != std::string::npos; };
+    c.rgb = has("rgb") || has("bgr") || has("gbr") || format == "pal8";
+    if (!(c.rgb || format.starts_with("yuv") || format.starts_with("nv12") || format.starts_with("p010")))
         return refuse("its pixel format " + format + " is not read");
-    c.bits = format.ends_with("le") || format.ends_with("be") ? 10 : 8;
+    c.alpha = format.starts_with("yuva") || has("rgba") || has("bgra") || has("argb") || has("abgr") || has("gbrap") || format == "pal8";
+    c.bits = (format.ends_with("le") || format.ends_with("be")) && !has("565") && !has("555") && !has("444le") && !has("444be") ? 10 : 8;
     // Colour that is as fine as the picture stays so: red letters on black are soft otherwise.
-    c.halfAcross = format.find("444") == std::string::npos;
-    c.halfDown = c.halfAcross && format.find("422") == std::string::npos;
+    c.halfAcross = !c.rgb && !has("444");
+    c.halfDown = c.halfAcross && !has("422");
     if (!c.rate.num || !c.rate.den) return refuse("it states no frame rate");
     c.frames = int64_t(times.size());
     std::sort(times.begin(), times.end());
@@ -97,7 +100,7 @@ bool ClipCursor::seek(int64_t n, std::string* error) {
         std::snprintf(at, sizeof at, "%.6f", clip_.times[size_t(n)] - 0.000002);
         args.insert(args.end(), {"-seek_timestamp", "1", "-ss", at});
     }
-    // The planes as they are: no change of rate, range or matrix, only their layout.
+    // The planes as they are: no change of rate, range or matrix, and of a deeper file ten bits.
     args.insert(args.end(), {"-i", "file:" + clip_.file, "-map", "0:v:0", "-fps_mode", "passthrough", "-pix_fmt",
                              layout(clip_), "-f", "rawvideo", "pipe:1"});
     child_ = ChildReader::start(ffmpeg_, args, error);
@@ -111,8 +114,7 @@ bool ClipCursor::failed(int64_t n, std::string* error) {
     return false;
 }
 
-bool ClipCursor::readInto(int64_t n, uint8_t* luma, size_t lumaPitch, uint8_t* chroma, size_t chromaPitch,
-                          std::string* error) {
+bool ClipCursor::read(int64_t n, ClipFrame* out, std::string* error) {
     if (n < 0 || n >= clip_.frames) {
         if (error)
             *error = "clip " + clip_.file + ": there is no frame " + std::to_string(n) + " (it has " +
@@ -120,31 +122,20 @@ bool ClipCursor::readInto(int64_t n, uint8_t* luma, size_t lumaPitch, uint8_t* c
         return false;
     }
     if ((!child_ || n < next_ || n - next_ > kReadOn) && !seek(n, error)) return false;
+    const uint64_t size = clip_.frameBytes();
     for (; next_ < n; ++next_) {
-        scratch_.resize(clip_.frameBytes());
+        scratch_.resize(size);
         if (!child_->read(scratch_)) return failed(n, error);
     }
-    const auto plane = [&](uint8_t* to, size_t pitch, size_t row, size_t rows) {
-        if (pitch == row) return child_->read({to, row * rows});
-        scratch_.resize(std::max(scratch_.size(), row * rows));
-        if (!child_->read({scratch_.data(), row * rows})) return false;
-        for (size_t y = 0; y < rows; ++y) std::memcpy(to + y * pitch, scratch_.data() + y * row, row);
-        return true;
-    };
-    if (!plane(luma, lumaPitch, rowBytes(clip_), clip_.height) ||
-        !plane(chroma, chromaPitch, chromaRowBytes(clip_), chromaRows(clip_)))
-        return failed(n, error);
+    const std::shared_ptr<uint8_t[]> bytes(new uint8_t[size]);
+    if (!child_->read({bytes.get(), size})) return failed(n, error);
     ++next_;
-    return true;
-}
-
-bool ClipCursor::read(int64_t n, ClipFrame* out, std::string* error) {
-    const size_t row = rowBytes(clip_), lumaBytes = row * clip_.height;
-    std::shared_ptr<uint8_t[]> bytes(new uint8_t[clip_.frameBytes()]);
-    if (!readInto(n, bytes.get(), row, bytes.get() + lumaBytes, chromaRowBytes(clip_), error)) return false;
-    out->planes = {clip_.width, clip_.height, clip_.bits, bytes.get(), row, bytes.get() + lumaBytes, chromaRowBytes(clip_), clip_.halfAcross, clip_.halfDown};
-    out->size = clip_.frameBytes();
-    out->bytes = std::move(bytes);
+    const size_t row = rowBytes(clip_), colour = colourRowBytes(clip_), rows = colourRows(clip_);
+    const uint8_t *luma = bytes.get(), *cb = luma + row * clip_.height, *cr = cb + colour * rows, *alpha = cr + colour * rows;
+    out->planes = {clip_.width, clip_.height, clip_.bits, {luma, row}, {cb, colour}, {cr, colour}, clip_.halfAcross, clip_.halfDown, {}, clip_.bits, true, false};
+    if (clip_.alpha) out->planes.alpha = {alpha, row};
+    out->size = size;
+    out->bytes = bytes;
     return true;
 }
 
