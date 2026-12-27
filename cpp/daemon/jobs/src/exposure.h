@@ -7,7 +7,7 @@
 // nothing else is seen. Mist, clouds and beams count with what is seen in them, for all of that is what the picture shows there.
 //
 // Its limit: what is seen through a glow is left out where it has half of the glow's own light at its middle, whoever sent that.
-// A wide faint Halo before a lit scene takes most of it out. In our examples that was at most .4 of a stop (found, at 1.5 s; the
+// A wide faint Halo before a lit scene takes most of it out. In our examples that was at most .4 of a stop (found at 1.5 s, caught_star at 6 s; the
 // others under .15). To leave out only what has more than half of its light from a glow, engine.meter would have to give a second
 // light for each pixel.
 //
