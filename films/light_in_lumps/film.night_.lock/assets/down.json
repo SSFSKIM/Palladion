@@ -1,0 +1,43 @@
+{
+  "approval": {"at": "2026-12-26T05:36:28Z", "blob": "sha256:2156e919b6d3f3f243614ca9fdea1f2243705003fb663e942afd408f8c79f44f", "by": "policy:speech-auto"},
+  "blob": "sha256:2156e919b6d3f3f243614ca9fdea1f2243705003fb663e942afd408f8c79f44f",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 1998847200, "sample_rate": 24000, "samples": 67988},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-a72bf0e22d89e9beb6aa58dac6c4cf79",
+    "cost": {"amount": "18", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:36:28Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:4bcc1b69c6e7e6a4a7de0e28106de4328e159bb805ed5260b64d91f753feae3d",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "ygtzrf1i7J3WDhnoheWe", "request-id": "O889LY9mXCkj7JKjeAkl"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Down here is all that the iron's heat can pay.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:4bcc1b69c6e7e6a4a7de0e28106de4328e159bb805ed5260b64d91f753feae3d",
+  "size": 136020,
+  "speech": {
+    "alignment_blob": "sha256:02dae3b9939f04f8b5c26085c8318ebced1806232ee18b5041f0b099c1ef975d",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 220852800, "w": "Down"},
+      {"c0": 5, "c1": 9, "t0": 270244800, "t1": 450878400, "w": "here"},
+      {"c0": 10, "c1": 12, "t0": 491803200, "t1": 556718400, "w": "is"},
+      {"c0": 13, "c1": 16, "t0": 589881600, "t1": 671731200, "w": "all"},
+      {"c0": 17, "c1": 21, "t0": 704188800, "t1": 786744000, "w": "that"},
+      {"c0": 22, "c1": 25, "t0": 810734400, "t1": 860126400, "w": "the"},
+      {"c0": 26, "c1": 32, "t0": 917280000, "t1": 1155067200, "w": "iron's"},
+      {"c0": 33, "c1": 37, "t0": 1204459200, "t1": 1343462400, "w": "heat"},
+      {"c0": 38, "c1": 41, "t0": 1384387200, "t1": 1482465600, "w": "can"},
+      {"c0": 42, "c1": 46, "t0": 1523390400, "t1": 1769644800, "w": "pay."}
+    ]
+  },
+  "tier": "final"
+}

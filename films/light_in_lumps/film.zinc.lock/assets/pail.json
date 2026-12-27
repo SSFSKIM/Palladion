@@ -1,0 +1,56 @@
+{
+  "approval": {"at": "2026-12-26T05:35:54Z", "blob": "sha256:252bf9adab1f3862fa07f4dad93456ac41ef4c6494c41964325682b23a793490", "by": "policy:speech-auto"},
+  "blob": "sha256:252bf9adab1f3862fa07f4dad93456ac41ef4c6494c41964325682b23a793490",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 5013493800, "sample_rate": 24000, "samples": 170527},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-72f3774c0129279b59f5599800311e72",
+    "cost": {"amount": "48", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:54Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:feee65183e76f230f639cf0069f23f49a898b112be8894ac97a88ae349fcb694",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "ckMfhMIZhpIzgLp3SRqK", "request-id": "U17j84rhVWFlXAnTFdGA"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "So take the smith's zinc pail, and shine the brightest red lamp there is on it. Nothing comes out, however long you wait.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:feee65183e76f230f639cf0069f23f49a898b112be8894ac97a88ae349fcb694",
+  "size": 341098,
+  "speech": {
+    "alignment_blob": "sha256:5a0cd27efc63ee13c1f50c171f79a02ab3d95e1b5529cb802f2678d6f2663dca",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 122774400, "w": "So"},
+      {"c0": 3, "c1": 7, "t0": 163699200, "t1": 303408000, "w": "take"},
+      {"c0": 8, "c1": 11, "t0": 319636800, "t1": 368323200, "w": "the"},
+      {"c0": 12, "c1": 19, "t0": 409248000, "t1": 663264000, "w": "smith's"},
+      {"c0": 20, "c1": 24, "t0": 728884800, "t1": 934214400, "w": "zinc"},
+      {"c0": 25, "c1": 30, "t0": 991368000, "t1": 1212220800, "w": "pail,"},
+      {"c0": 31, "c1": 34, "t0": 1375920000, "t1": 1474704000, "w": "and"},
+      {"c0": 35, "c1": 40, "t0": 1515628800, "t1": 1695556800, "w": "shine"},
+      {"c0": 41, "c1": 44, "t0": 1720252800, "t1": 1769644800, "w": "the"},
+      {"c0": 45, "c1": 54, "t0": 1802102400, "t1": 2064585600, "w": "brightest"},
+      {"c0": 55, "c1": 58, "t0": 2113272000, "t1": 2228284800, "w": "red"},
+      {"c0": 59, "c1": 63, "t0": 2277676800, "t1": 2441376000, "w": "lamp"},
+      {"c0": 64, "c1": 69, "t0": 2482300800, "t1": 2605075200, "w": "there"},
+      {"c0": 70, "c1": 72, "t0": 2637532800, "t1": 2695392000, "w": "is"},
+      {"c0": 73, "c1": 75, "t0": 2736316800, "t1": 2793470400, "w": "on"},
+      {"c0": 76, "c1": 79, "t0": 2834395200, "t1": 2940940800, "w": "it."},
+      {"c0": 80, "c1": 87, "t0": 3367123200, "t1": 3587976000, "w": "Nothing"},
+      {"c0": 88, "c1": 93, "t0": 3628900800, "t1": 3784838400, "w": "comes"},
+      {"c0": 94, "c1": 98, "t0": 3825763200, "t1": 4014158400, "w": "out,"},
+      {"c0": 99, "c1": 106, "t0": 4087540800, "t1": 4300632000, "w": "however"},
+      {"c0": 107, "c1": 111, "t0": 4333795200, "t1": 4448102400, "w": "long"},
+      {"c0": 112, "c1": 115, "t0": 4489027200, "t1": 4554648000, "w": "you"},
+      {"c0": 116, "c1": 121, "t0": 4595572800, "t1": 4808664000, "w": "wait."}
+    ]
+  },
+  "tier": "final"
+}

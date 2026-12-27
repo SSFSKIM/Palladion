@@ -1,0 +1,45 @@
+{
+  "approval": {"at": "2026-12-26T05:33:55Z", "blob": "sha256:9961c8680c925382616139d5f9f8a96c62856de1f30f1b5d3885e85785d22761", "by": "policy:speech-auto"},
+  "blob": "sha256:9961c8680c925382616139d5f9f8a96c62856de1f30f1b5d3885e85785d22761",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2260977600, "sample_rate": 24000, "samples": 76904},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-9e61bd4664bf5459e92d186826417542",
+    "cost": {"amount": "22", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:33:54Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:c8358ba01bfd0f65d37633a45da21a396903c41ef97f3dec4fae4923e095c5c7",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "vEj1uyOtdY4ak1UfevNB", "request-id": "gtKSQXMoWjstciXf9l1K"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Light is a wave, and its colour is how fast it shakes.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:c8358ba01bfd0f65d37633a45da21a396903c41ef97f3dec4fae4923e095c5c7",
+  "size": 153852,
+  "speech": {
+    "alignment_blob": "sha256:0f8e0b2565bca1ee53f601cd7ba0e0d36a3b887976cd20d33592064c1e1a38cb",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 5, "t0": 0, "t1": 213091200, "w": "Light"},
+      {"c0": 6, "c1": 8, "t0": 245548800, "t1": 294940800, "w": "is"},
+      {"c0": 9, "c1": 10, "t0": 327398400, "t1": 344332800, "w": "a"},
+      {"c0": 11, "c1": 16, "t0": 385257600, "t1": 622339200, "w": "wave,"},
+      {"c0": 17, "c1": 20, "t0": 655502400, "t1": 728884800, "w": "and"},
+      {"c0": 21, "c1": 24, "t0": 769809600, "t1": 851659200, "w": "its"},
+      {"c0": 25, "c1": 31, "t0": 892584000, "t1": 1097913600, "w": "colour"},
+      {"c0": 32, "c1": 34, "t0": 1130371200, "t1": 1179763200, "w": "is"},
+      {"c0": 35, "c1": 38, "t0": 1212220800, "t1": 1294070400, "w": "how"},
+      {"c0": 39, "c1": 43, "t0": 1343462400, "t1": 1581249600, "w": "fast"},
+      {"c0": 44, "c1": 46, "t0": 1622174400, "t1": 1679328000, "w": "it"},
+      {"c0": 47, "c1": 54, "t0": 1704024000, "t1": 2015193600, "w": "shakes."}
+    ]
+  },
+  "tier": "final"
+}

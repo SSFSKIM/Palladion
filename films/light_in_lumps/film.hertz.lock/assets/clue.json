@@ -1,0 +1,40 @@
+{
+  "approval": {"at": "2026-12-26T05:35:32Z", "blob": "sha256:051174caf570c154462e87ae251d51e76f0f49fb395baba1e8969e8c9b7b14e2", "by": "policy:speech-auto"},
+  "blob": "sha256:051174caf570c154462e87ae251d51e76f0f49fb395baba1e8969e8c9b7b14e2",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 1703935800, "sample_rate": 24000, "samples": 57957},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-9f3324a28d34625f0f64b77a11cd0031",
+    "cost": {"amount": "13", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:31Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:2b03191915b9bc02d3646ccc8f61e2cb6ae18084698716305344f8c9035546ed",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "9v7OnOBj39QCnb4NaRMC", "request-id": "zL496A8jXVM1Y0KdqvMV"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "There had been a clue since 1887.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:2b03191915b9bc02d3646ccc8f61e2cb6ae18084698716305344f8c9035546ed",
+  "size": 115958,
+  "speech": {
+    "alignment_blob": "sha256:feb728dca2c3b6e2921f93ff8857da0c938aba86a514a21a3512b8d0e47bd15e",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 5, "t0": 0, "t1": 155937600, "w": "There"},
+      {"c0": 6, "c1": 9, "t0": 172166400, "t1": 229320000, "w": "had"},
+      {"c0": 10, "c1": 14, "t0": 245548800, "t1": 344332800, "w": "been"},
+      {"c0": 15, "c1": 16, "t0": 360561600, "t1": 376790400, "w": "a"},
+      {"c0": 17, "c1": 21, "t0": 417715200, "t1": 598348800, "w": "clue"},
+      {"c0": 22, "c1": 27, "t0": 630806400, "t1": 786744000, "w": "since"},
+      {"c0": 28, "c1": 33, "t0": 802972800, "t1": 1409083200, "w": "1887."}
+    ]
+  },
+  "tier": "final"
+}

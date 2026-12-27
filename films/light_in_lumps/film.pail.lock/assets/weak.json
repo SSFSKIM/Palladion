@@ -1,0 +1,59 @@
+{
+  "approval": {"at": "2026-12-26T05:33:49Z", "blob": "sha256:58fdb355dc9f7f28846ec68926627f4f54ee43ede1b5570693203305cbec521c", "by": "policy:speech-auto"},
+  "blob": "sha256:58fdb355dc9f7f28846ec68926627f4f54ee43ede1b5570693203305cbec521c",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 5570565000, "sample_rate": 24000, "samples": 189475},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-ca7794bb4b8ed34a508f950fa03f4383",
+    "cost": {"amount": "51", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:33:48Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:78b1b1cf908b400da6fa340f7a1e74b100e0eac81f44fbc8497bcc2cf01be28a",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "zu0VPqjdcBctB2O3ZKl7", "request-id": "JV6QoOQC9Rz9EWERxrwP"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "The iron isn't weak. A hand's width away, it heats your skin harder than the Sun ever will. It just can't do what the Sun does.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:78b1b1cf908b400da6fa340f7a1e74b100e0eac81f44fbc8497bcc2cf01be28a",
+  "size": 378994,
+  "speech": {
+    "alignment_blob": "sha256:8e055a83d70496613daec0673bbf00d101e1390407735d8176cd6ce8712ca916",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 122774400, "w": "The"},
+      {"c0": 4, "c1": 8, "t0": 179928000, "t1": 385257600, "w": "iron"},
+      {"c0": 9, "c1": 14, "t0": 417715200, "t1": 565185600, "w": "isn't"},
+      {"c0": 15, "c1": 20, "t0": 606110400, "t1": 802972800, "w": "weak."},
+      {"c0": 21, "c1": 22, "t0": 1007596800, "t1": 1064750400, "w": "A"},
+      {"c0": 23, "c1": 29, "t0": 1130371200, "t1": 1351929600, "w": "hand's"},
+      {"c0": 30, "c1": 35, "t0": 1392854400, "t1": 1548086400, "w": "width"},
+      {"c0": 36, "c1": 41, "t0": 1581249600, "t1": 1818331200, "w": "away,"},
+      {"c0": 42, "c1": 44, "t0": 1941811200, "t1": 2023660800, "w": "it"},
+      {"c0": 45, "c1": 50, "t0": 2056118400, "t1": 2195121600, "w": "heats"},
+      {"c0": 51, "c1": 55, "t0": 2219817600, "t1": 2301667200, "w": "your"},
+      {"c0": 56, "c1": 60, "t0": 2334830400, "t1": 2539454400, "w": "skin"},
+      {"c0": 61, "c1": 67, "t0": 2621304000, "t1": 2842862400, "w": "harder"},
+      {"c0": 68, "c1": 72, "t0": 2866852800, "t1": 2949408000, "w": "than"},
+      {"c0": 73, "c1": 76, "t0": 2973398400, "t1": 3022790400, "w": "the"},
+      {"c0": 77, "c1": 80, "t0": 3063715200, "t1": 3211185600, "w": "Sun"},
+      {"c0": 81, "c1": 85, "t0": 3268339200, "t1": 3415809600, "w": "ever"},
+      {"c0": 86, "c1": 91, "t0": 3448972800, "t1": 3653596800, "w": "will."},
+      {"c0": 92, "c1": 94, "t0": 4087540800, "t1": 4177857600, "w": "It"},
+      {"c0": 95, "c1": 99, "t0": 4211020800, "t1": 4316860800, "w": "just"},
+      {"c0": 100, "c1": 105, "t0": 4350024000, "t1": 4505256000, "w": "can't"},
+      {"c0": 106, "c1": 108, "t0": 4538419200, "t1": 4628736000, "w": "do"},
+      {"c0": 109, "c1": 113, "t0": 4669660800, "t1": 4759272000, "w": "what"},
+      {"c0": 114, "c1": 117, "t0": 4783968000, "t1": 4833360000, "w": "the"},
+      {"c0": 118, "c1": 121, "t0": 4858056000, "t1": 5005526400, "w": "Sun"},
+      {"c0": 122, "c1": 127, "t0": 5054212800, "t1": 5316696000, "w": "does."}
+    ]
+  },
+  "tier": "final"
+}

@@ -1,0 +1,36 @@
+{
+  "approval": {"at": "2026-12-26T05:34:32Z", "blob": "sha256:cd9ca1adfd06f4e45152a24a5bdd1c5c7499985778a2bb626842dec31da44681", "by": "policy:speech-auto"},
+  "blob": "sha256:cd9ca1adfd06f4e45152a24a5bdd1c5c7499985778a2bb626842dec31da44681",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 786420600, "sample_rate": 24000, "samples": 26749},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-ebc161d90e455552729c98d8a337c0c8",
+    "cost": {"amount": "6", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:31Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:fb93f67d3227735d19625b8b636a6e772f4cfd7edc0537a15e0590bdf42acf29",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "8Ma8lPDXriekksO2naAq", "request-id": "9xkf0SyXkHkO9s7LXboQ"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "So should you.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:fb93f67d3227735d19625b8b636a6e772f4cfd7edc0537a15e0590bdf42acf29",
+  "size": 53542,
+  "speech": {
+    "alignment_blob": "sha256:c35a483f84d85f533df545398fbaa0f3b39748a81086c2fa9522d8f3bc2c9c05",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 131241600, "w": "So"},
+      {"c0": 3, "c1": 9, "t0": 172166400, "t1": 319636800, "w": "should"},
+      {"c0": 10, "c1": 14, "t0": 360561600, "t1": 508032000, "w": "you."}
+    ]
+  },
+  "tier": "final"
+}

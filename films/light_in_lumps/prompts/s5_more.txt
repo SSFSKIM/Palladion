@@ -1,0 +1,20 @@
+## hc0 | h_room | style
+A new shot of the same film, the same dark room, the same light: a CLOSE shot, 16:9, of the small apparatus at the right end of the long table. In the middle, large: two small brass knobs, each the size of a cherry, facing each other horizontally on two brass arms of a screw stand, only a hair's breadth apart: a narrow dark gap between them, no spark in it. Behind to the right the small coil on its wooden base, soft. At the far LEFT edge in the distance, soft and out of focus, the strong blue-white spark between two big brass balls: the only light; it lights the left sides of the small knobs, arms and stand hard and blue-white and draws a long sharp shadow to the right over the table's dark polished top. All else is near-black indigo. There is clear empty space above, left and right of the small knobs. No people, no hands.
+
+## hc_box | hc0 h_room | keepn
+Edit the first picture: a man's two careful hands, with white cuffs and dark sleeves (the man of the second picture), have just set a small open box of BLACK CARD over the two small brass knobs, open toward us, so that we look into it and still see the two knobs with their narrow gap inside it, while the box's left side, roof and right side shut out the light of the strong spark at the left: inside the box it is dark, the knobs show only the faintest rims. The outside of the box's left wall and his fingers are lit blue-white. The hands hold the box at its left and right sides.
+
+## hc_glass | hc0 h_room | keepn
+Edit the first picture: a man's hand with white cuff and dark sleeve, coming from above, holds a clear pane of plain glass, the size of a book, upright on the table between the strong spark at the left and the two small brass knobs in the middle. The glass is quite transparent: only its edges shine blue-white and one soft reflection slides over it; through it the strong spark's light still falls plainly on the small knobs, which are lit just as before.
+
+## hc_wire | hc0 h_room | keepn
+Edit the first picture: a man's hand with white cuff and dark sleeve, coming from the upper right, holds small tongs with a loop of platinum wire that glows WHITE-HOT, warm white like the brightest lamp, close above the two small brass knobs, a finger's breadth from their gap. It is the brighter light now for all that is near it: it lights the knobs, stand, tongs, fingers and table top from above with warm white light. The gap between the knobs stays dark and empty.
+
+## h_box | h_room | keepn
+Edit this picture: the man has turned to the small apparatus at the right: he bends down over it, his face close, both hands setting a small open box of black card over the two small brass knobs.
+
+## h_wonder | h_room | keepn
+Edit this picture: the man's new pose: he has straightened up a little and turned his face to the strong spark at the left, one hand still on the table near the small knobs, the other at his chin. Eyebrows drawn together, lips slightly open: a man who has just met something he doesn't understand. The spark lights his face.
+
+## h_write | h_room | keepn
+Edit this picture: the man now sits behind the table, right of the middle, bent over a small open notebook on the table top, writing with a pen, seen from the front, his face near the page, his other hand holding the page. The strong spark at the left lights his forehead, the page and his hands.

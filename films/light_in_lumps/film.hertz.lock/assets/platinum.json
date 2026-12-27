@@ -1,0 +1,39 @@
+{
+  "approval": {"at": "2026-12-26T05:35:43Z", "blob": "sha256:009460d008185dc0bc7fd04b0038bba4d56276661f5c26fe6a32bd8006476bc1", "by": "policy:speech-auto"},
+  "blob": "sha256:009460d008185dc0bc7fd04b0038bba4d56276661f5c26fe6a32bd8006476bc1",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 1671154800, "sample_rate": 24000, "samples": 56842},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-c862c1ed393039b869897126f7605225",
+    "cost": {"amount": "15", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:42Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:7313cb56f0b3742f5457381ac0c0a34f6c7596019994c7fd8f672074f6a81bd0",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "pszbk0YoCzvL7Pyucydw", "request-id": "O8A9HvP3VoC7qNRCFy4h"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "White-hot platinum did nothing for it.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:7313cb56f0b3742f5457381ac0c0a34f6c7596019994c7fd8f672074f6a81bd0",
+  "size": 113728,
+  "speech": {
+    "alignment_blob": "sha256:979b26aa2f1b51bbad6cf08a73ada5e38d7f5b853884d620269cc0c030aece09",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 9, "t0": 0, "t1": 385257600, "w": "White-hot"},
+      {"c0": 10, "c1": 18, "t0": 417715200, "t1": 745819200, "w": "platinum"},
+      {"c0": 19, "c1": 22, "t0": 794505600, "t1": 892584000, "w": "did"},
+      {"c0": 23, "c1": 30, "t0": 934214400, "t1": 1114142400, "w": "nothing"},
+      {"c0": 31, "c1": 34, "t0": 1155067200, "t1": 1270080000, "w": "for"},
+      {"c0": 35, "c1": 38, "t0": 1327233600, "t1": 1417550400, "w": "it."}
+    ]
+  },
+  "tier": "final"
+}

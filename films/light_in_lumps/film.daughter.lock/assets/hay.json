@@ -1,0 +1,41 @@
+{
+  "approval": {"at": "2026-12-26T05:33:43Z", "blob": "sha256:a37cbfc4acf3e803c669a6f8939adcca050915d0ed556777b107de06f1c402a2", "by": "policy:speech-auto"},
+  "blob": "sha256:a37cbfc4acf3e803c669a6f8939adcca050915d0ed556777b107de06f1c402a2",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 1769468400, "sample_rate": 24000, "samples": 60186},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-6a6d672beb9069ea30fda496063b0692",
+    "cost": {"amount": "18", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:33:42Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:efa83814f8e8fb10abc04dd56e529acc2e7de06c7c00567a216a1f3e700b9342",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "v4cLdcYVJCjrTekimVmy", "request-id": "uBfYnOL5A09oQWu5D7Q7"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "His daughter spent one afternoon in the hay.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:efa83814f8e8fb10abc04dd56e529acc2e7de06c7c00567a216a1f3e700b9342",
+  "size": 120416,
+  "speech": {
+    "alignment_blob": "sha256:e395f7f299becc9fc4d328c5b229b41685c05b78e251b63addd56fb06180b318",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 147470400, "w": "His"},
+      {"c0": 4, "c1": 12, "t0": 179928000, "t1": 409248000, "w": "daughter"},
+      {"c0": 13, "c1": 18, "t0": 450878400, "t1": 630806400, "w": "spent"},
+      {"c0": 19, "c1": 22, "t0": 680198400, "t1": 786744000, "w": "one"},
+      {"c0": 23, "c1": 32, "t0": 819201600, "t1": 1122609600, "w": "afternoon"},
+      {"c0": 33, "c1": 35, "t0": 1163534400, "t1": 1212220800, "w": "in"},
+      {"c0": 36, "c1": 39, "t0": 1236916800, "t1": 1286308800, "w": "the"},
+      {"c0": 40, "c1": 44, "t0": 1327233600, "t1": 1531857600, "w": "hay."}
+    ]
+  },
+  "tier": "final"
+}

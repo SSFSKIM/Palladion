@@ -1,0 +1,6 @@
+#!/bin/bash
+# tools/vids s2:hump s8:night_ ... : a video of each scene, one after the other, to keep/<scene>.mp4
+cd "$(dirname "$0")/.."
+for x in "$@"; do S=${x%%:*}; C=${x##*:}
+  ../run film.py --scene $C --encode --size 1280x720 > /tmp/lil/vid_$C.log 2>&1 && cp out/film.$C.mp4 keep/$C.mp4 && echo "$(date +%T) $C ok" >> /tmp/lil/vids.log || echo "$(date +%T) $C failed" >> /tmp/lil/vids.log
+done

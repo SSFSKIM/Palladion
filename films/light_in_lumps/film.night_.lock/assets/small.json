@@ -1,0 +1,47 @@
+{
+  "approval": {"at": "2026-12-26T05:36:37Z", "blob": "sha256:eae3a6bd0083515c73fe919c28b48190c34b74e8be31f8db76ee6797ffbd06bd", "by": "policy:speech-auto"},
+  "blob": "sha256:eae3a6bd0083515c73fe919c28b48190c34b74e8be31f8db76ee6797ffbd06bd",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2785267800, "sample_rate": 24000, "samples": 94737},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-61d56286e7e4165790005755d68f75a2",
+    "cost": {"amount": "25", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:36:36Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:c9eda89ba1871b6a10e7472d5be47f6a49aa92df5165caecf5c5332e6051386f",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "TpzyQGFMjFK5uqKj04Yy", "request-id": "1bDqbt4kA6AR7pdbU3ab"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Small lumps add up to warmth. They never add up to one big one.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:c9eda89ba1871b6a10e7472d5be47f6a49aa92df5165caecf5c5332e6051386f",
+  "size": 189518,
+  "speech": {
+    "alignment_blob": "sha256:0c7c65d65113327e87211b973645376d83799da5332b17afbea51ccbd31c968f",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 5, "t0": 0, "t1": 245548800, "w": "Small"},
+      {"c0": 6, "c1": 11, "t0": 303408000, "t1": 508032000, "w": "lumps"},
+      {"c0": 12, "c1": 15, "t0": 548956800, "t1": 655502400, "w": "add"},
+      {"c0": 16, "c1": 18, "t0": 687960000, "t1": 753580800, "w": "up"},
+      {"c0": 19, "c1": 21, "t0": 794505600, "t1": 835430400, "w": "to"},
+      {"c0": 22, "c1": 29, "t0": 876355200, "t1": 1155067200, "w": "warmth."},
+      {"c0": 30, "c1": 34, "t0": 1466236800, "t1": 1581249600, "w": "They"},
+      {"c0": 35, "c1": 40, "t0": 1613707200, "t1": 1736481600, "w": "never"},
+      {"c0": 41, "c1": 44, "t0": 1777406400, "t1": 1876190400, "w": "add"},
+      {"c0": 45, "c1": 47, "t0": 1908648000, "t1": 1974268800, "w": "up"},
+      {"c0": 48, "c1": 50, "t0": 2006726400, "t1": 2047651200, "w": "to"},
+      {"c0": 51, "c1": 54, "t0": 2105510400, "t1": 2219817600, "w": "one"},
+      {"c0": 55, "c1": 58, "t0": 2252980800, "t1": 2359526400, "w": "big"},
+      {"c0": 59, "c1": 63, "t0": 2416680000, "t1": 2572617600, "w": "one."}
+    ]
+  },
+  "tier": "final"
+}

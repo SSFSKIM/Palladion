@@ -2,7 +2,8 @@
 
 [[job]]
 # films: every whole narrated film of films/SUPPORTED, linted with --strict and encoded at 1080p with its bought speech:
-# its frames, its sound's length and its captions (films/check.py). The videos stay on the host.
+# its frames, its sound's length and its captions (films/check.py). The videos stay on the host. Of a film too heavy for
+# that (`stills` in SUPPORTED) all scenes are built and linted, and a picture each ten seconds is drawn and compared.
 name = "films"
 hosts = ["mac", "l4"]
 needs = ["build"]

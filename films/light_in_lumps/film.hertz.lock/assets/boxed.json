@@ -1,0 +1,46 @@
+{
+  "approval": {"at": "2026-12-26T05:35:38Z", "blob": "sha256:0062ce73c416d2cf13cf4bcf101d8fcfa5047511d7c507043058d071895e66ba", "by": "policy:speech-auto"},
+  "blob": "sha256:0062ce73c416d2cf13cf4bcf101d8fcfa5047511d7c507043058d071895e66ba",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2392072200, "sample_rate": 24000, "samples": 81363},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-00d5417216741af8f30d205a48f476e3",
+    "cost": {"amount": "24", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:37Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:866b8ab3ad8ac29a90f6bdc8a4046f472111e0be44da885966e65063a480bac4",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "FNHktX18YKjoPhzSuanH", "request-id": "vxVruVNSREyAG8Nsoful"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "He boxed the faint one in, to see it better, and it shrank.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:866b8ab3ad8ac29a90f6bdc8a4046f472111e0be44da885966e65063a480bac4",
+  "size": 162770,
+  "speech": {
+    "alignment_blob": "sha256:585c21ff579c1692e13dd4fa662ff1fb81868ed9a41af8ae851ea624e9a814de",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 106545600, "w": "He"},
+      {"c0": 3, "c1": 8, "t0": 155937600, "t1": 360561600, "w": "boxed"},
+      {"c0": 9, "c1": 12, "t0": 385257600, "t1": 433944000, "w": "the"},
+      {"c0": 13, "c1": 18, "t0": 474868800, "t1": 622339200, "w": "faint"},
+      {"c0": 19, "c1": 22, "t0": 663264000, "t1": 769809600, "w": "one"},
+      {"c0": 23, "c1": 26, "t0": 810734400, "t1": 958204800, "w": "in,"},
+      {"c0": 27, "c1": 29, "t0": 999129600, "t1": 1056988800, "w": "to"},
+      {"c0": 30, "c1": 33, "t0": 1105675200, "t1": 1212220800, "w": "see"},
+      {"c0": 34, "c1": 36, "t0": 1245384000, "t1": 1286308800, "w": "it"},
+      {"c0": 37, "c1": 44, "t0": 1327233600, "t1": 1565020800, "w": "better,"},
+      {"c0": 45, "c1": 48, "t0": 1638403200, "t1": 1744948800, "w": "and"},
+      {"c0": 49, "c1": 51, "t0": 1785873600, "t1": 1835265600, "w": "it"},
+      {"c0": 52, "c1": 59, "t0": 1867723200, "t1": 2154196800, "w": "shrank."}
+    ]
+  },
+  "tier": "final"
+}

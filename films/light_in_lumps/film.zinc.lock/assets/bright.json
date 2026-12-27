@@ -1,0 +1,58 @@
+{
+  "approval": {"at": "2026-12-26T05:36:06Z", "blob": "sha256:52b5bae12e97f4361cf3ff8d3c7f4b20e9de7db7ec70288613d0f1ae8a417a7d", "by": "policy:speech-auto"},
+  "blob": "sha256:52b5bae12e97f4361cf3ff8d3c7f4b20e9de7db7ec70288613d0f1ae8a417a7d",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6782962200, "sample_rate": 24000, "samples": 230713},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-8066a44f2e84e307e1f7bfea129b117f",
+    "cost": {"amount": "58", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:36:06Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:33373fbd7e066b0a781e4baaca61e587590d9134c1636a1fecf6a09b5469a39c",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "4GGwgdP36h8tkMCcpx08", "request-id": "OzO58NtqWqYPp7n3yTQM"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Brighter light is more lumps, and more electrons. Some start deeper and keep less, but not one is faster. Philipp Lenard had measured just that.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:33373fbd7e066b0a781e4baaca61e587590d9134c1636a1fecf6a09b5469a39c",
+  "size": 461470,
+  "speech": {
+    "alignment_blob": "sha256:c9b1dfe833149c5102f3d0a74ac9b2856b028f48c416680ff1aa37cb71a2bc4d",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 8, "t0": 0, "t1": 294940800, "w": "Brighter"},
+      {"c0": 9, "c1": 14, "t0": 335865600, "t1": 499564800, "w": "light"},
+      {"c0": 15, "c1": 17, "t0": 532728000, "t1": 589881600, "w": "is"},
+      {"c0": 18, "c1": 22, "t0": 639273600, "t1": 769809600, "w": "more"},
+      {"c0": 23, "c1": 29, "t0": 810734400, "t1": 1081684800, "w": "lumps,"},
+      {"c0": 30, "c1": 33, "t0": 1212220800, "t1": 1318766400, "w": "and"},
+      {"c0": 34, "c1": 38, "t0": 1368158400, "t1": 1499400000, "w": "more"},
+      {"c0": 39, "c1": 49, "t0": 1531857600, "t1": 1990497600, "w": "electrons."},
+      {"c0": 50, "c1": 54, "t0": 2301667200, "t1": 2506996800, "w": "Some"},
+      {"c0": 55, "c1": 60, "t0": 2539454400, "t1": 2752545600, "w": "start"},
+      {"c0": 61, "c1": 67, "t0": 2793470400, "t1": 3014323200, "w": "deeper"},
+      {"c0": 68, "c1": 71, "t0": 3055953600, "t1": 3120868800, "w": "and"},
+      {"c0": 72, "c1": 76, "t0": 3170260800, "t1": 3317731200, "w": "keep"},
+      {"c0": 77, "c1": 82, "t0": 3374884800, "t1": 3612672000, "w": "less,"},
+      {"c0": 83, "c1": 86, "t0": 3841992000, "t1": 3948537600, "w": "but"},
+      {"c0": 87, "c1": 90, "t0": 3973233600, "t1": 4071312000, "w": "not"},
+      {"c0": 91, "c1": 94, "t0": 4120704000, "t1": 4268174400, "w": "one"},
+      {"c0": 95, "c1": 97, "t0": 4292870400, "t1": 4350024000, "w": "is"},
+      {"c0": 98, "c1": 105, "t0": 4390948800, "t1": 4735281600, "w": "faster."},
+      {"c0": 106, "c1": 113, "t0": 5185454400, "t1": 5414774400, "w": "Philipp"},
+      {"c0": 114, "c1": 120, "t0": 5455699200, "t1": 5734411200, "w": "Lenard"},
+      {"c0": 121, "c1": 124, "t0": 5766868800, "t1": 5832489600, "w": "had"},
+      {"c0": 125, "c1": 133, "t0": 5873414400, "t1": 6094972800, "w": "measured"},
+      {"c0": 134, "c1": 138, "t0": 6127430400, "t1": 6283368000, "w": "just"},
+      {"c0": 139, "c1": 144, "t0": 6315825600, "t1": 6562080000, "w": "that."}
+    ]
+  },
+  "tier": "final"
+}

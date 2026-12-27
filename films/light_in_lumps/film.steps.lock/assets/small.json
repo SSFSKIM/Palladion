@@ -1,0 +1,59 @@
+{
+  "approval": {"at": "2026-12-26T05:35:03Z", "blob": "sha256:7a3844751d65c66dc6db8824953d9ed011e80382c8cf7eef7b3a53b1214ca8bf", "by": "policy:speech-auto"},
+  "blob": "sha256:7a3844751d65c66dc6db8824953d9ed011e80382c8cf7eef7b3a53b1214ca8bf",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 5570565000, "sample_rate": 24000, "samples": 189475},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-45bf653ddb336cd89fd4fe4bb246442c",
+    "cost": {"amount": "48", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:02Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:067d68aca90dc6ea642759de7e49a9e480eb95bb090dcd96f5b943936b0658a5",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "fg7KmnIZco72q12Ef1TY", "request-id": "Weh2yf0cNPYeYAvt8bSM"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "A step must be paid for whole, and heat deals in small change: in this iron, about a tenth of an electron volt at a time.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:067d68aca90dc6ea642759de7e49a9e480eb95bb090dcd96f5b943936b0658a5",
+  "size": 378994,
+  "speech": {
+    "alignment_blob": "sha256:ee9c4fd0dbe20568b8bb4699225f38b78c22a3a0768338d312b3e4f24df0cd4e",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 1, "t0": 0, "t1": 65620800, "w": "A"},
+      {"c0": 2, "c1": 6, "t0": 115012800, "t1": 319636800, "w": "step"},
+      {"c0": 7, "c1": 11, "t0": 385257600, "t1": 508032000, "w": "must"},
+      {"c0": 12, "c1": 14, "t0": 540489600, "t1": 598348800, "w": "be"},
+      {"c0": 15, "c1": 19, "t0": 630806400, "t1": 786744000, "w": "paid"},
+      {"c0": 20, "c1": 23, "t0": 819201600, "t1": 901051200, "w": "for"},
+      {"c0": 24, "c1": 30, "t0": 925747200, "t1": 1220688000, "w": "whole,"},
+      {"c0": 31, "c1": 34, "t0": 1400616000, "t1": 1515628800, "w": "and"},
+      {"c0": 35, "c1": 39, "t0": 1572782400, "t1": 1728720000, "w": "heat"},
+      {"c0": 40, "c1": 45, "t0": 1794340800, "t1": 2039889600, "w": "deals"},
+      {"c0": 46, "c1": 48, "t0": 2080814400, "t1": 2137968000, "w": "in"},
+      {"c0": 49, "c1": 54, "t0": 2187360000, "t1": 2391984000, "w": "small"},
+      {"c0": 55, "c1": 62, "t0": 2441376000, "t1": 2809699200, "w": "change:"},
+      {"c0": 63, "c1": 65, "t0": 3039019200, "t1": 3120868800, "w": "in"},
+      {"c0": 66, "c1": 70, "t0": 3154032000, "t1": 3268339200, "w": "this"},
+      {"c0": 71, "c1": 76, "t0": 3326198400, "t1": 3571747200, "w": "iron,"},
+      {"c0": 77, "c1": 82, "t0": 3686054400, "t1": 3891384000, "w": "about"},
+      {"c0": 83, "c1": 84, "t0": 3916080000, "t1": 3940070400, "w": "a"},
+      {"c0": 85, "c1": 90, "t0": 3980995200, "t1": 4161628800, "w": "tenth"},
+      {"c0": 91, "c1": 93, "t0": 4194086400, "t1": 4235011200, "w": "of"},
+      {"c0": 94, "c1": 96, "t0": 4259707200, "t1": 4292870400, "w": "an"},
+      {"c0": 97, "c1": 105, "t0": 4333795200, "t1": 4636497600, "w": "electron"},
+      {"c0": 106, "c1": 110, "t0": 4685889600, "t1": 4858056000, "w": "volt"},
+      {"c0": 111, "c1": 113, "t0": 4898980800, "t1": 4964601600, "w": "at"},
+      {"c0": 114, "c1": 115, "t0": 4997059200, "t1": 5021755200, "w": "a"},
+      {"c0": 116, "c1": 121, "t0": 5062680000, "t1": 5382316800, "w": "time."}
+    ]
+  },
+  "tier": "final"
+}

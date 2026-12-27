@@ -1,0 +1,59 @@
+{
+  "approval": {"at": "2026-12-26T05:33:37Z", "blob": "sha256:916d3975ea19346b416e3e78292d425b1d95e85647d5faed0d5ce0ba381ba371", "by": "policy:speech-auto"},
+  "blob": "sha256:916d3975ea19346b416e3e78292d425b1d95e85647d5faed0d5ce0ba381ba371",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 5636097600, "sample_rate": 24000, "samples": 191704},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-e8b89341409c01ba9b77a1aca1dd4534",
+    "cost": {"amount": "53", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:33:37Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:7b492bcde424bae512d468517bea678fb388b7429c4dfde802002d5e61570015",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "BN5Cu5R3rbooXyGiFef5", "request-id": "2AYYM5b10aveX6DwR7JZ"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "This iron is at more than nine hundred degrees. He has worked beside it for thirty years, and it has never once given him a sunburn.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:7b492bcde424bae512d468517bea678fb388b7429c4dfde802002d5e61570015",
+  "size": 383452,
+  "speech": {
+    "alignment_blob": "sha256:434d864017b23327030c18f8649a0f8372e3e07b01d562bb17fee91eefb0ced3",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 188395200, "w": "This"},
+      {"c0": 5, "c1": 9, "t0": 245548800, "t1": 483336000, "w": "iron"},
+      {"c0": 10, "c1": 12, "t0": 524260800, "t1": 598348800, "w": "is"},
+      {"c0": 13, "c1": 15, "t0": 630806400, "t1": 680198400, "w": "at"},
+      {"c0": 16, "c1": 20, "t0": 728884800, "t1": 851659200, "w": "more"},
+      {"c0": 21, "c1": 25, "t0": 876355200, "t1": 966672000, "w": "than"},
+      {"c0": 26, "c1": 30, "t0": 1023825600, "t1": 1187524800, "w": "nine"},
+      {"c0": 31, "c1": 38, "t0": 1212220800, "t1": 1400616000, "w": "hundred"},
+      {"c0": 39, "c1": 47, "t0": 1425312000, "t1": 1826798400, "w": "degrees."},
+      {"c0": 48, "c1": 50, "t0": 2219817600, "t1": 2301667200, "w": "He"},
+      {"c0": 51, "c1": 54, "t0": 2342592000, "t1": 2425147200, "w": "has"},
+      {"c0": 55, "c1": 61, "t0": 2466072000, "t1": 2654467200, "w": "worked"},
+      {"c0": 62, "c1": 68, "t0": 2686924800, "t1": 2981865600, "w": "beside"},
+      {"c0": 69, "c1": 71, "t0": 3006561600, "t1": 3055953600, "w": "it"},
+      {"c0": 72, "c1": 75, "t0": 3088411200, "t1": 3161793600, "w": "for"},
+      {"c0": 76, "c1": 82, "t0": 3194956800, "t1": 3424276800, "w": "thirty"},
+      {"c0": 83, "c1": 89, "t0": 3473668800, "t1": 3776371200, "w": "years,"},
+      {"c0": 90, "c1": 93, "t0": 3923841600, "t1": 4021920000, "w": "and"},
+      {"c0": 94, "c1": 96, "t0": 4063550400, "t1": 4112236800, "w": "it"},
+      {"c0": 97, "c1": 100, "t0": 4136932800, "t1": 4211020800, "w": "has"},
+      {"c0": 101, "c1": 106, "t0": 4251945600, "t1": 4399416000, "w": "never"},
+      {"c0": 107, "c1": 111, "t0": 4456569600, "t1": 4644964800, "w": "once"},
+      {"c0": 112, "c1": 117, "t0": 4669660800, "t1": 4817131200, "w": "given"},
+      {"c0": 118, "c1": 121, "t0": 4841121600, "t1": 4906742400, "w": "him"},
+      {"c0": 122, "c1": 123, "t0": 4939905600, "t1": 4956134400, "w": "a"},
+      {"c0": 124, "c1": 132, "t0": 4988592000, "t1": 5390078400, "w": "sunburn."}
+    ]
+  },
+  "tier": "final"
+}

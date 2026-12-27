@@ -1,0 +1,48 @@
+{
+  "approval": {"at": "2026-12-26T05:36:09Z", "blob": "sha256:ccca342306ecec2f2005222bda469ec4d499f7fa20e2dda29649b669fcb8734d", "by": "policy:speech-auto"},
+  "blob": "sha256:ccca342306ecec2f2005222bda469ec4d499f7fa20e2dda29649b669fcb8734d",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 3801096600, "sample_rate": 24000, "samples": 129289},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-d947961f76d9b613d65e639693a3ed0f",
+    "cost": {"amount": "38", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:36:08Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:69bf9045b4d916226b75a3a04ebbe506cd1152b5431467b42dc8edd1e031ece6",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "pwkhZmt9vahbR3y9enhR", "request-id": "WaTDiIVXXFq922Ix6uNL"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "For a faster electron, change the colour: from red, through the rainbow, into the ultraviolet.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:69bf9045b4d916226b75a3a04ebbe506cd1152b5431467b42dc8edd1e031ece6",
+  "size": 258622,
+  "speech": {
+    "alignment_blob": "sha256:5832ce761c3d5aa14ffd798b92477b192b86b952a53f905a7eb83d9360baa2ec",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 139003200, "w": "For"},
+      {"c0": 4, "c1": 5, "t0": 172166400, "t1": 196862400, "w": "a"},
+      {"c0": 6, "c1": 12, "t0": 229320000, "t1": 474868800, "w": "faster"},
+      {"c0": 13, "c1": 22, "t0": 515793600, "t1": 868593600, "w": "electron,"},
+      {"c0": 23, "c1": 29, "t0": 975139200, "t1": 1220688000, "w": "change"},
+      {"c0": 30, "c1": 33, "t0": 1245384000, "t1": 1294070400, "w": "the"},
+      {"c0": 34, "c1": 41, "t0": 1327233600, "t1": 1565020800, "w": "colour:"},
+      {"c0": 42, "c1": 46, "t0": 1728720000, "t1": 1851494400, "w": "from"},
+      {"c0": 47, "c1": 51, "t0": 1900886400, "t1": 2072347200, "w": "red,"},
+      {"c0": 52, "c1": 59, "t0": 2162664000, "t1": 2334830400, "w": "through"},
+      {"c0": 60, "c1": 63, "t0": 2359526400, "t1": 2408212800, "w": "the"},
+      {"c0": 64, "c1": 72, "t0": 2441376000, "t1": 2711620800, "w": "rainbow,"},
+      {"c0": 73, "c1": 77, "t0": 2768774400, "t1": 2916244800, "w": "into"},
+      {"c0": 78, "c1": 81, "t0": 2957169600, "t1": 3006561600, "w": "the"},
+      {"c0": 82, "c1": 94, "t0": 3047486400, "t1": 3587976000, "w": "ultraviolet."}
+    ]
+  },
+  "tier": "final"
+}

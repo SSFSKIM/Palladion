@@ -1,0 +1,5 @@
+## b_hand | b_wide s_down | style
+A new shot of the same film in the same impossible light of the first picture: a CLOSE shot, 16:9, of the big old smith from the chest up in the same dark smithy, seen from the front. He is the man of the second picture: BALD on top with short white tufts of hair at the sides, big nose, big moustache, short white beard. He holds one huge open hand up toward us in front of his face, palm to us, fingers spread, large in the middle of the picture; between the fingers one astonished eye looks at it. The hand is lit from outside, from below left, by hard cold blue-white light (hex 95B1FF) with pitch black shadows. No warm colour anywhere, only icy blue-white, steel blue and black.
+
+## b_hand2 | b_hand | keepc
+Edit this picture: now the HAND ITSELF begins to shine with its own light: the whole palm and fingers glow from inside with fierce cold BLUE-WHITE light (hex 95B1FF, core pure white), brighter than everything, burning out the lines of the palm; its light falls on his face, eyes, moustache, beard and apron from the front, and on the beams above. Everything stays in exactly the same place.

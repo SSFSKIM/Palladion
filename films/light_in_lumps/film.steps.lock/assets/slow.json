@@ -1,0 +1,53 @@
+{
+  "approval": {"at": "2026-12-26T15:20:31Z", "blob": "sha256:7cefeb69c77c80bd14d9574adf82c36027a8719c392e7a737981d797afc18925", "by": "policy:speech-auto"},
+  "blob": "sha256:7cefeb69c77c80bd14d9574adf82c36027a8719c392e7a737981d797afc18925",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 4096008000, "sample_rate": 24000, "samples": 139320},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-09125d0e64bf8598c0fb5c837e7b062a",
+    "cost": {"amount": "37", "unit": "credits"},
+    "delivered_at": "2026-12-26T15:20:31Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:b35543e9a0edfc6791c1374baa2ec805ffd3563555ce173aa14635bac0f4493d",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "cXpPJ8o9c9C9IqT7uu8L", "request-id": "ckOSMofRGSGV5zypX7hI"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Take a slow way to shake. Its steps are small. They fit into its share of heat, so it shakes.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:b35543e9a0edfc6791c1374baa2ec805ffd3563555ce173aa14635bac0f4493d",
+  "size": 278684,
+  "speech": {
+    "alignment_blob": "sha256:fab0ef706789a28a820ec310de05e4d29fe2fd8687eeb0c42b047cb252afad75",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 188395200, "w": "Take"},
+      {"c0": 5, "c1": 6, "t0": 213091200, "t1": 229320000, "w": "a"},
+      {"c0": 7, "c1": 11, "t0": 270244800, "t1": 442411200, "w": "slow"},
+      {"c0": 12, "c1": 15, "t0": 483336000, "t1": 589881600, "w": "way"},
+      {"c0": 16, "c1": 18, "t0": 630806400, "t1": 680198400, "w": "to"},
+      {"c0": 19, "c1": 25, "t0": 728884800, "t1": 1040054400, "w": "shake."},
+      {"c0": 26, "c1": 29, "t0": 1253145600, "t1": 1384387200, "w": "Its"},
+      {"c0": 30, "c1": 35, "t0": 1400616000, "t1": 1613707200, "w": "steps"},
+      {"c0": 36, "c1": 39, "t0": 1638403200, "t1": 1704024000, "w": "are"},
+      {"c0": 40, "c1": 46, "t0": 1728720000, "t1": 1998964800, "w": "small."},
+      {"c0": 47, "c1": 51, "t0": 2146435200, "t1": 2269209600, "w": "They"},
+      {"c0": 52, "c1": 55, "t0": 2318601600, "t1": 2449137600, "w": "fit"},
+      {"c0": 56, "c1": 60, "t0": 2490062400, "t1": 2613542400, "w": "into"},
+      {"c0": 61, "c1": 64, "t0": 2670696000, "t1": 2752545600, "w": "its"},
+      {"c0": 65, "c1": 70, "t0": 2777241600, "t1": 2973398400, "w": "share"},
+      {"c0": 71, "c1": 73, "t0": 2998094400, "t1": 3039019200, "w": "of"},
+      {"c0": 74, "c1": 79, "t0": 3096878400, "t1": 3260577600, "w": "heat,"},
+      {"c0": 80, "c1": 82, "t0": 3350188800, "t1": 3440505600, "w": "so"},
+      {"c0": 83, "c1": 85, "t0": 3497659200, "t1": 3539289600, "w": "it"},
+      {"c0": 86, "c1": 93, "t0": 3571747200, "t1": 3866688000, "w": "shakes."}
+    ]
+  },
+  "tier": "final"
+}

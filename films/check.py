@@ -1,12 +1,17 @@
-"""The gate's job `films`: every film of SUPPORTED made whole, as its author's last command makes it.
+"""The gate's job `films`: every film of SUPPORTED made, whole or as stills.
 
     python3 films/check.py --out DIR [--keep] [FILM ...]
 
-Each is linted with --strict and encoded at 1080p with its bought speech. It holds when the run succeeds, no line of
-speech was rehearsed, the video has exactly its shots' frames, its sound their length and the loudness of a delivery,
-the captions say every spoken word once and in order, and a small picture each STEP seconds shows what the film's own
-pictures.png shows. DIR gets each film's report, its pictures and what its run printed, and films.json with the seconds;
+One is linted with --strict and encoded at 1080p with its bought speech, as its author's last command makes it. It holds
+when the run succeeds, no line of speech was rehearsed, the video has exactly its shots' frames, its sound their length
+and the loudness of a delivery, the captions say every spoken word once and in order, and a small picture each STEP
+seconds shows what the film's own pictures.png shows. DIR gets each film's report, its pictures and what its run printed, and films.json with the seconds;
 the videos stay out of it.
+
+A film with `stills` after its name in SUPPORTED would keep the card for an hour or more as a video. All its scenes are
+built and linted with --strict, and of each scene a picture is drawn every STEP seconds, and its last one: these are
+compared. No line of speech may have been rehearsed here either. Frames, sound and captions are the encoder's, which the
+films made whole go through. What a film reads from the blob store is put in its place first (films/lay.py).
 
 pictures.png is the film as somebody last looked at it. When the engine changes a film's look on purpose, look at the
 two sheets (DIR has the new one), then write the new one with --keep.
@@ -23,6 +28,8 @@ import tempfile
 import time
 
 import numpy as np
+
+from lay import lay
 
 HERE = Path(__file__).resolve().parent
 STEP, WIDE, HIGH, ROW = 10, 480, 270, 8  # seconds between pictures, a picture's size, pictures in a row of the sheet
@@ -69,6 +76,23 @@ def pictures(video, length):
         return np.frombuffer(b"".join(pool.map(one, range(0, int(length), STEP))), np.uint8).reshape(-1, HIGH, WIDE, 3)
 
 
+def stills(out, scenes):
+    """[(scene, second)] and their pictures, stacked, from the storyboard that each scene's run left."""
+    at, small = [], []
+    for name, package in scenes:
+        for n in range(1, 1000):
+            page = (out/package).with_suffix(f".storyboard.{n}.png")
+            if not page.exists():
+                break
+            told = json.loads(page.with_name(page.name + ".json").read_text())
+            across, down = min(len(told["cells"]), told["columns"]), -(-len(told["cells"])//told["columns"])
+            whole = np.frombuffer(rgb("-i", page), np.uint8).reshape(4 + down*(HIGH + 26), 4 + across*(WIDE + 4), 3)  # a rim of 4, a caption of 22
+            for c in told["cells"]:
+                y, x = 4 + c["cell"]//told["columns"]*(HIGH + 26), 4 + c["cell"]%told["columns"]*(WIDE + 4)
+                at.append(f"{name} {c['seconds']:g}"), small.append(whole[y:y + HIGH, x:x + WIDE])
+    return at, np.ascontiguousarray(small)
+
+
 def save(small, sheet):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDE}x{HIGH}", "-i", "-",
                     "-vf", f"tile={ROW}x{-(-len(small)//ROW)}", "-frames:v", "1", sheet], input=small.tobytes(), check=True)
@@ -83,63 +107,75 @@ def kept(sheet, count):
     return whole.reshape(rows, HIGH, ROW, WIDE, 3).swapaxes(1, 2).reshape(-1, HIGH, WIDE, 3)[:count]
 
 
-def changed(small, old):
+def changed(small, old, at):
     """Where the eye sees another picture: [(second, pixels)], a pixel counting once a colour is off by OFF of 255."""
     off = (abs(small.astype(int) - old).max(axis=3) > OFF).sum(axis=(1, 2))
-    return [(i*STEP, int(n)) for i, n in enumerate(off) if n > SOME]
+    return [(t, int(n)) for t, n in zip(at, off) if n > SOME]
 
 
-def check(name, out, log, sheet):
+def check(name, whole, out, log, sheet):
     """[what is wrong with the film], and its figures. What its run prints goes to `log`, its pictures to `sheet`."""
+    lay([name])
     start = time.monotonic()
-    run = subprocess.run([sys.executable, HERE/name/"film.py", "--strict", "--encode", "--out", out], text=True,
+    make = ["--encode"] if whole else ["--storyboard", "--every", str(STEP)]
+    run = subprocess.run([sys.executable, HERE/name/"film.py", "--strict", *make, "--out", out], text=True,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     row = dict(film=name, seconds=round(time.monotonic() - start, 1))
     log.write_text(run.stdout)
     if run.returncode:
         return [f"exit status {run.returncode}: {run.stdout[-3000:]}"], row
-    video = out/"film.mp4"
-    if not video.exists():
+    video, report = out/"film.mp4", json.loads((out/"report.json").read_text())
+    if whole and not video.exists():
         return [f"no film.mp4, but {sorted(p.name for p in out.glob('film*'))}: is a line not bought?"], row
     film = json.loads((out/"film.film.json").read_text())
     frames, rate = sum(s["end"] - s["first"] for s in film["shots"]), film["rate"][0]/film["rate"][1]
     row.update(frames=frames, length_s=round(frames/rate, 2), shots=len(film["shots"]))
-    streams, wrong = probe(video), []
-    if int(streams["video"]["nb_read_packets"]) != frames:
-        wrong.append(f"{streams['video']['nb_read_packets']} frames, and the shots have {frames}")
-    if "audio" not in streams or abs(float(streams["audio"]["duration"]) - frames/rate) > 1/rate:
-        wrong.append(f"the sound is not as long as the picture: {streams.get('audio')}")
-    master = next(j for j in json.loads((out/"report.json").read_text())["jobs"] if j["job"] == "master")
-    if not abs((master["loudness"] or -99) + 14) <= 1:  # LUFS, as every master is made; a silent one has none
-        wrong.append(f"the sound's loudness is {master['loudness']} LUFS, not -14")
-    said = [w for shot in film["shots"] for w in spoken(out/shot["package"])]
-    shown = captions(out/"film.vtt")
-    if shown != said:
-        wrong.append(f"the captions have {len(shown)} words, and {len(said)} are spoken")
-    row["words"] = len(said)
-    small = pictures(video, frames/rate)
+    said, wrong = [w for shot in film["shots"] for w in spoken(out/shot["package"])], []
+    if whole:
+        streams = probe(video)
+        if int(streams["video"]["nb_read_packets"]) != frames:
+            wrong.append(f"{streams['video']['nb_read_packets']} frames, and the shots have {frames}")
+        if "audio" not in streams or abs(float(streams["audio"]["duration"]) - frames/rate) > 1/rate:
+            wrong.append(f"the sound is not as long as the picture: {streams.get('audio')}")
+        master = next(j for j in report["jobs"] if j["job"] == "master")
+        if not abs((master["loudness"] or -99) + 14) <= 1:  # LUFS, as every master is made; a silent one has none
+            wrong.append(f"the sound's loudness is {master['loudness']} LUFS, not -14")
+        shown = captions(out/"film.vtt")
+        if shown != said:
+            wrong.append(f"the captions have {len(shown)} words, and {len(said)} are spoken")
+        at, small = range(0, int(frames/rate), STEP), pictures(video, frames/rate)
+    else:
+        if silent := [s["name"] for s in report["shots"] if "rehearsal" in json.loads((out/s["report"]).read_text())]:
+            wrong.append(f"lines not bought, in {silent}")
+        at, small = stills(out, dict.fromkeys((s["name"], s["package"]) for s in film["shots"]))
+    row.update(words=len(said), pictures=len(small))
     save(small, sheet)
     if (file := HERE/name/"pictures.png").exists():
         old = kept(file, len(small))
         if old is None:
             wrong.append(f"the film has {len(small)} pictures, and {file.name} another number: is its length another?")
-        elif off := changed(small, old):
+        elif off := changed(small, old, at):
             wrong.append(f"these pictures are not those of {file.name} (second, pixels of {WIDE} x {HIGH}): {off}")
     return wrong, row
+
+
+def supported():
+    """Each film of SUPPORTED, and whether it is made whole."""
+    return {name: how != ["stills"] for name, *how in map(str.split, (HERE/"SUPPORTED").read_text().splitlines())}
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--keep", action="store_true", help="these pictures are right: write each film's pictures.png")
-    p.add_argument("films", nargs="*", default=(HERE/"SUPPORTED").read_text().split())
+    p.add_argument("films", nargs="*", default=supported())
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     rows, failed = [], False
     for name in args.films:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)/name
-            wrong, row = check(name, out, args.out/f"{name}.log", args.out/f"{name}.pictures.png")
+            wrong, row = check(name, supported().get(name, True), out, args.out/f"{name}.log", args.out/f"{name}.pictures.png")
             if (out/"report.json").exists():
                 (args.out/f"{name}.report.json").write_text((out/"report.json").read_text())
         if args.keep and (args.out/f"{name}.pictures.png").exists():

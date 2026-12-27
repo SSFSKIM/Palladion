@@ -1,0 +1,3 @@
+#!/bin/bash
+# tools/boards [scene ...] : storyboards on the real voice, a cell each 3 seconds; then tools/mix.py can read when each sound comes
+cd "$(dirname "$0")/.."; for c in ${@:-smithy daughter pail hump old steps seasons hertz zinc night_}; do ../run film.py --scene $c --storyboard --every 3 > /tmp/lil/sb_$c.log 2>&1; r=$?; echo $c $r; [ $r = 0 ] || tail -5 /tmp/lil/sb_$c.log; done

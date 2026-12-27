@@ -1,0 +1,1155 @@
+{
+  "format": "palladion.gate-blobs/1",
+  "blobs": [
+    {
+      "name": "light_in_lumps%draft%art%b_hand.png",
+      "blob": "sha256:21c347c6fbd9c67ca42d974095b7e41347aa7f8311d4c4e17075386dab9e418e",
+      "size": 2226547
+    },
+    {
+      "name": "light_in_lumps%draft%art%b_hand2.png",
+      "blob": "sha256:782ece0ac66e13fdc78412fcb2cd4ed550dab36a5bee45419099415a48e22d95",
+      "size": 2074683
+    },
+    {
+      "name": "light_in_lumps%draft%art%b_mug.png",
+      "blob": "sha256:a5220be79c7a8f67700349b05bcdaa7ee0696e4b60f85cb7417ced58274ec184",
+      "size": 2396108
+    },
+    {
+      "name": "light_in_lumps%draft%art%b_wide.png",
+      "blob": "sha256:a29682ed82691567c81da639e494009006ad4fff74f3141d32555a3330c38623",
+      "size": 2485422
+    },
+    {
+      "name": "light_in_lumps%draft%art%far0.png",
+      "blob": "sha256:0a7a1322745dd84eec711cf478e80bcca9e368d8dca273befc3763ddaca06cc9",
+      "size": 1882901
+    },
+    {
+      "name": "light_in_lumps%draft%art%far1.png",
+      "blob": "sha256:4536ac7caa3215ede89bdbad686994a972b0a45bbad27d468c3979e25db3230e",
+      "size": 2556615
+    },
+    {
+      "name": "light_in_lumps%draft%art%far2.png",
+      "blob": "sha256:9c1737c60792af25f99ba4bcc5ddd5643a42d4cc74315799fbbad7c800b6103c",
+      "size": 2370306
+    },
+    {
+      "name": "light_in_lumps%draft%art%gap.png",
+      "blob": "sha256:d2dd2a8ecf16ce76cdb2a254f56a19f37a7f88d1d2d3440872bc5681c17be067",
+      "size": 11090549
+    },
+    {
+      "name": "light_in_lumps%draft%art%girl.png",
+      "blob": "sha256:71aad8a067fd96a94925dd01768ce1330a7d6dae7991374dbd4cd96065381b9f",
+      "size": 31730837
+    },
+    {
+      "name": "light_in_lumps%draft%art%hc0.png",
+      "blob": "sha256:aedefb54a6f73176fa468693332e25ffd0eadde387a809f274cc07f93a45418c",
+      "size": 1677238
+    },
+    {
+      "name": "light_in_lumps%draft%art%hertz.png",
+      "blob": "sha256:b11ecd03300160f9e9fb49c5d780c4d2eaca69afd046d2c2a4c5beda3466d8f1",
+      "size": 10149969
+    },
+    {
+      "name": "light_in_lumps%draft%art%light.png",
+      "blob": "sha256:56883bf491e490ac3511d7414481c1d3496b78c585591959bfbbd3a5cddbdb36",
+      "size": 403425
+    },
+    {
+      "name": "light_in_lumps%draft%art%medium.png",
+      "blob": "sha256:8e548c8941219848c8188bb8f00c8c0b4273397b45958fad4d773502244bcc5b",
+      "size": 19733622
+    },
+    {
+      "name": "light_in_lumps%draft%art%medium0.png",
+      "blob": "sha256:7c96e4baec700f771b7e59f507bd2a60200d36d18b0abdae9e3fe7864c463435",
+      "size": 1560453
+    },
+    {
+      "name": "light_in_lumps%draft%art%n_dark.png",
+      "blob": "sha256:90351d694ffc015a3d282ffce709202e67c2067078002081015d36d56fa1bd7d",
+      "size": 1218814
+    },
+    {
+      "name": "light_in_lumps%draft%art%n_end.png",
+      "blob": "sha256:359b7c54885741c44ca86ff46670427a1111d2beec7caf3417abb7d0ff1c05c6",
+      "size": 1278434
+    },
+    {
+      "name": "light_in_lumps%draft%art%near0.png",
+      "blob": "sha256:fd26e109369ae2c4374463b27fd2a96c17416904d7c599f9d3101216c611150d",
+      "size": 2191331
+    },
+    {
+      "name": "light_in_lumps%draft%art%near1.png",
+      "blob": "sha256:150361c653034f296ee41701685aa857c9d0c7fb7d4c5fba3bbd7946dc521c6d",
+      "size": 2960537
+    },
+    {
+      "name": "light_in_lumps%draft%art%nh.png",
+      "blob": "sha256:08a4efac6ad2caa6b702be279ab04b07d5c7b2044205101d10ab379e235bbed4",
+      "size": 1993840
+    },
+    {
+      "name": "light_in_lumps%draft%art%night.png",
+      "blob": "sha256:8fa0f2add600f4b6c09dd0e57a3a2ec0d795f6114d8292944ecdf787de938453",
+      "size": 18006245
+    },
+    {
+      "name": "light_in_lumps%draft%art%room.png",
+      "blob": "sha256:2b2143d2aad44a7ad5da5efd35591a740e3a7805b47e19260055639931597b3d",
+      "size": 2122324
+    },
+    {
+      "name": "light_in_lumps%draft%art%sheet.png",
+      "blob": "sha256:c35697b6f4e38227a0097c7e679fd63fcbedf97c2dc8e7229fd46956e99465c9",
+      "size": 2548272
+    },
+    {
+      "name": "light_in_lumps%draft%art%smith.png",
+      "blob": "sha256:d74cdf734abba851eb4e0b7d8e5c39f6146ba10e6e7c724fcc1d8b3305332065",
+      "size": 48720735
+    },
+    {
+      "name": "light_in_lumps%draft%art%study.png",
+      "blob": "sha256:0ca11d5403aa69b06c110c9199c96c58a5d3f406d6bd62066164502d0d99be7e",
+      "size": 5415331
+    },
+    {
+      "name": "light_in_lumps%draft%art%study_dip.png",
+      "blob": "sha256:a411b0dd935e3f469db191e3bfa8ed0dd235d634e6c092ee732f91fb0098a681",
+      "size": 1695211
+    },
+    {
+      "name": "light_in_lumps%draft%art%zinc.png",
+      "blob": "sha256:e213436bd397355098a1a32d60ca7157dfade16365aa6bcdd63dc5befce071bd",
+      "size": 2425066
+    },
+    {
+      "name": "light_in_lumps%draft%fonts%Spectral-ExtraLight.ttf",
+      "blob": "sha256:5d852db897fd7ad5ce640a6e88f1cd70eac75777c541d02d86749af8d4797ff1",
+      "size": 244808
+    },
+    {
+      "name": "light_in_lumps%draft%fonts%Spectral-Light.ttf",
+      "blob": "sha256:a2a530303d326473b69ab7863b879e9203ec747e51d5fa7c7b19e0e975e00740",
+      "size": 269312
+    },
+    {
+      "name": "light_in_lumps%draft%fonts%Spectral-LightItalic.ttf",
+      "blob": "sha256:4cb424aeb1d6b822e9ce6213789afeabd403c6765fc7339e184c27ae4d6a6b01",
+      "size": 282836
+    },
+    {
+      "name": "light_in_lumps%draft%fonts%Spectral-Regular.ttf",
+      "blob": "sha256:c89021dc20720c8d0dcf40b0b2f6e00c13665fa8041717f581396f51b8c78f5d",
+      "size": 261088
+    },
+    {
+      "name": "light_in_lumps%draft%keep%s1_1.12.png",
+      "blob": "sha256:44b8f481689b833f0e2ba3b51abc63f202483ff5e55e243ada95998c6a0ba9db",
+      "size": 1362198
+    },
+    {
+      "name": "light_in_lumps%draft%keep%s1_11.5.png",
+      "blob": "sha256:498b64a18426130b4a9c4c8ebf99aeeaa25907baf1dac1062cf9a0f0e11b12a5",
+      "size": 2345327
+    },
+    {
+      "name": "light_in_lumps%draft%keep%s1_17.5.png",
+      "blob": "sha256:e91e3d6854c87e96567df00cf01005e0f9f9641b2d3a5857f3277b28fbb77721",
+      "size": 2323174
+    },
+    {
+      "name": "light_in_lumps%draft%keep%s1_20.4.png",
+      "blob": "sha256:4708a8347384077fa99cf96dc753ee2cf2fbe7eaa1d40bc47a21e50e25938823",
+      "size": 2423473
+    },
+    {
+      "name": "light_in_lumps%draft%keep%s1_24.5.png",
+      "blob": "sha256:c2c1895ebd958148c9fc6ec672c73aad174d87d5dd92ba03c1cb86b9a20a3984",
+      "size": 2440576
+    },
+    {
+      "name": "light_in_lumps%draft%keep%s1_28.png",
+      "blob": "sha256:887f965599b2733a48348219fe08c3aa34a8ec18d6b3a5c2f7ca512fa587af42",
+      "size": 2409178
+    },
+    {
+      "name": "light_in_lumps%draft%keep%s1_31.8.png",
+      "blob": "sha256:5caed38c94bb5881780123790e6f5bb759cc312751971a385c3c0e5bd5f00941",
+      "size": 2961727
+    },
+    {
+      "name": "light_in_lumps%draft%keep%s1_40.png",
+      "blob": "sha256:9d67ae500b1d623b7eb2b88167c0f95cfcaf8f831741a5aceecfe92fb48d1a3e",
+      "size": 1764735
+    },
+    {
+      "name": "light_in_lumps%draft%keep%s1_v1.mp4",
+      "blob": "sha256:60ef04fefb1f691abb2347b5b17c01ebbc9f5a65ee1b2de9a92f3f0d552a872e",
+      "size": 61563879
+    },
+    {
+      "name": "light_in_lumps%draft%keep%s1_v2.mp4",
+      "blob": "sha256:207bc9757e1b9269c2ce9fe8b01cee0adce5b65be0459b3ea70a0456cbe80ee9",
+      "size": 64183318
+    },
+    {
+      "name": "light_in_lumps%draft%keep%s1_v3.mp4",
+      "blob": "sha256:a17f34a2a1d681238a2f81652c7304edfc9135ce3be95992bf41985cb61a596e",
+      "size": 108555807
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%L1_in.png",
+      "blob": "sha256:19cd6955a473d951eb89e65947417762109378f68b0025cbe5c0bf64fe93931e",
+      "size": 1289535
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%L1a.png",
+      "blob": "sha256:69c89a3034e75dfb3b17405f331385e703b8c7fff2ef078db1b34145cdc148f1",
+      "size": 2715198
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%L1a_first.png",
+      "blob": "sha256:d3ad515ba0ff91eb5baed553db0858a657376b09647caf4fd6dd4d6c165d56cf",
+      "size": 2654100
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%L1b.png",
+      "blob": "sha256:abf38a12c84436f7f3e8c5a10bb5e3ccdb32cee19b9c589e10296c7acd577d56",
+      "size": 2734331
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%L1b_in.png",
+      "blob": "sha256:a3ebc9cfb470edcd59286c4e28c5ca6f29bcd8895cbed303d00e1483b9ceb440",
+      "size": 1258823
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%L2_in.png",
+      "blob": "sha256:c3a81b4feb11ab0a1bf6d60f35b0c3b465f25096c5776e019ce010724d5381e6",
+      "size": 722520
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%L2a.png",
+      "blob": "sha256:81887387db9a64e1728991c27e33fbba8cb351bf069392ec7fe392900722aaac",
+      "size": 2449718
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%b_hand.png",
+      "blob": "sha256:b0f506806b523c0730504602bc7b71e875213582cd19b8ebb870a174c899d511",
+      "size": 2229154
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%b_hand2.png",
+      "blob": "sha256:6874e41c8b48e13f48c8bc21f86fc6fd2843562fbf0774063185df9a644cc375",
+      "size": 1980072
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%b_mug.png",
+      "blob": "sha256:e66e6ffd708659d4bd402883d8a6b18b6c9d1c7be54e2cf72f463cf9e0e8407f",
+      "size": 2356999
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%b_wide.png",
+      "blob": "sha256:960f58ad1446bbc70ba6faa1701682e2e5e93c9a59915aa3315de8d1315c02d1",
+      "size": 2536011
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%base0.png",
+      "blob": "sha256:57034607c5ea1482c78b7104fa0dda74f93623a10e29d09e526b580ab9d9f2b5",
+      "size": 2029211
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%c0.png",
+      "blob": "sha256:98ad1f6ceaeaf3dc81bd42828bf7028c7b9492096e3ccf45e2043327e8e3ea6c",
+      "size": 1508339
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%c1.png",
+      "blob": "sha256:409c28b72e427d845634d3e4e9c79927b2b7425124cdb1146bfa1453d14cc71c",
+      "size": 1748939
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%c12.png",
+      "blob": "sha256:ebcdcb6d02ec936c0b5b9e8a4c7fe7ce887945ced24c3d5f2808952f30a9ad25",
+      "size": 1697633
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%c2.png",
+      "blob": "sha256:f08ff61a37891daadf6b91a531e9be5b09ba0adf51b34056a902fee87b90c74b",
+      "size": 1700199
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%c23.png",
+      "blob": "sha256:b56872bb884f772ffa6cd9bede7494930130e841bfef3bcc0721e0fb2360af54",
+      "size": 1692351
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%c3.png",
+      "blob": "sha256:800e34d7b3a23d4cb4361d425734f2df68ca2158db79b76742a4c69bcad99e61",
+      "size": 1722296
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%c_12_2.png",
+      "blob": "sha256:d39911982d0d5ed615613b2253deb1d91f8270a8664b02c13927dee257db8630",
+      "size": 1666093
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%c_1_12.png",
+      "blob": "sha256:65a5cc8cf38ea06a297397a11a95582bf2446b1220896e790998974bf6b4f837",
+      "size": 1687306
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%c_23_3.png",
+      "blob": "sha256:07656142aca36702d4113680cb60a18b7a6477b10c8a7d3c1568a40c2b970e92",
+      "size": 1664833
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%c_2_23.png",
+      "blob": "sha256:457c8bfd2a9040463fbfa1f91f5bdd69fddbd41b9c3999826908053b7309c921",
+      "size": 1661267
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%c_blink.png",
+      "blob": "sha256:a8cec41edac49529c49cac0d854e1c3ba47d8a60a3f359b8b2602efdf270f3e7",
+      "size": 1646817
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%c_try0.png",
+      "blob": "sha256:5c36531ba3214193a319b2a5156ff43297717b6f875a21aff8b483df2fb81ca8",
+      "size": 1874249
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_kneel.png",
+      "blob": "sha256:aff7d868a63638e6c1486ca9cae88c9cbcf41f01669b7c393a8fbe0301fcd8e9",
+      "size": 1929273
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_pl2.png",
+      "blob": "sha256:81b507e1ad9f49ba0780249976670df8b29f350746bcdab53db06153ccfdd832",
+      "size": 1842056
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_plunge.png",
+      "blob": "sha256:f3ddcb23f973381fc1a1fd31214eb3d0ba6241a165744489138f0934490f90fc",
+      "size": 1929554
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_rel1.png",
+      "blob": "sha256:5b5233f0cbdde0e67d115a331661328c869cb548daa6d70da4b59fa92c5dae97",
+      "size": 1840820
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_rel2.png",
+      "blob": "sha256:72ac6b3b5c8453c3c1afc126834ad46dd2866db5d8c9f57059758025b986c2b9",
+      "size": 1803846
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_stand.png",
+      "blob": "sha256:2d684cba551c9c3995bc190884431f5a5527105bcf790885787dde1a9ab5f301",
+      "size": 1939433
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_stand2.png",
+      "blob": "sha256:326ccb0f8c85f7dddbd705299258ae6e28158ea14f6fe0570dbbf3ae7d9648dd",
+      "size": 1914809
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_up.png",
+      "blob": "sha256:ce37f0d740a57d83efe2be29734e7200cc402567033c4e4d914183af05211ccf",
+      "size": 1830615
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_w1.png",
+      "blob": "sha256:02fb7e3667c9628ea7cfe01f799c8ac5b1f8a55a031b907dfc21bf8bec58befd",
+      "size": 1871020
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_w1b.png",
+      "blob": "sha256:2160ec6c685d4c4f756a6ce54222726e20673345dd37e881ac2c853c096846a2",
+      "size": 1796391
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_w1c.png",
+      "blob": "sha256:0a0efd8ad3e7e56e97c2fed58ed064bdc68637d06b3c45f4a1a56e95136bccfb",
+      "size": 1779873
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_w2.png",
+      "blob": "sha256:9983e93ff79d09e0da6836c0d92c9076362ff6c1627d6c46b419f469710ed1ce",
+      "size": 1919856
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_w2b.png",
+      "blob": "sha256:97f4dad1922d2dbb542f7ede6ce00397237c20f95d6c51d88f3f0ae296af9cb4",
+      "size": 1869182
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_yard.png",
+      "blob": "sha256:b284bb98236dc0b5ff3e7568cb5592a1a874c1023515789cbacdce0eb8c82d9b",
+      "size": 1869102
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%g_yard2.png",
+      "blob": "sha256:4cbe9f09ca0db5d47b6f5c818c7dcfa53462f25e0a7efff584a2f9e7125d0f3a",
+      "size": 1759579
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%h_box.png",
+      "blob": "sha256:932c2aa6cb1a814024fb5cae08409fb7f68856bb77466e289b2fbaf67377faaf",
+      "size": 1691798
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%h_i1.png",
+      "blob": "sha256:805e80fe4b31d7736fcf322e41c6025ec311323a52dac08b40fca2a86a3ede3a",
+      "size": 1702468
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%h_i2.png",
+      "blob": "sha256:4e7adb8a2d82909ad53d3817afc454298357360369c969155511370d1cf75919",
+      "size": 1626186
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%h_off.png",
+      "blob": "sha256:dc4ec160146402253512f3bd018150cfbda2a7eece081aa621a4745551ea2412",
+      "size": 1617766
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%h_room.png",
+      "blob": "sha256:f9e03e5dcf1b2a9c1e70489e2822df79f5cdc71e3b99d111bd10453d1d334371",
+      "size": 1803180
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%h_wonder.png",
+      "blob": "sha256:741825ebbd36db8e603475a8f597c1d1f9d797ce54d9e9baddfac4bce222de9a",
+      "size": 1659051
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%h_write.png",
+      "blob": "sha256:674b3f01d95fc4994f5b9a512a6587bb596f6a5c9fd2028224e5a2bb29a5b473",
+      "size": 1707707
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%hc0.png",
+      "blob": "sha256:aedefb54a6f73176fa468693332e25ffd0eadde387a809f274cc07f93a45418c",
+      "size": 1677238
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%hc_box.png",
+      "blob": "sha256:a9a2ec59799b88ceced88ba49509ad9808c89743753df27721038d5aa57ac586",
+      "size": 1672109
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%hc_boxin.png",
+      "blob": "sha256:40edb4d4cb301064dafdc2542408613c606c3d110c64e21d0da2f3a6702d6ffb",
+      "size": 1636458
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%hc_glass.png",
+      "blob": "sha256:003818773a6a3a55a5d7234799e86d80466707f9ee71473b3ace413f4dccac64",
+      "size": 1630636
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%hc_glassin.png",
+      "blob": "sha256:2057578d6bf992806c9a129a36a5e8ed63ccd09cf649b05045fcbcd35a0ca9fa",
+      "size": 1581797
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%hc_off.png",
+      "blob": "sha256:79e2f3024468b62ebc6c7897e522bc03696808997e412132cb8e750ace5eba16",
+      "size": 1461245
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%hc_wire.png",
+      "blob": "sha256:e2718ac2f6808e14d5ebf3bb927503c3415c09ead5e931df03743aedeb7e8034",
+      "size": 1774799
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%hc_wirein.png",
+      "blob": "sha256:cf2712858a7fdb8109eae6df0091be6f5bf1d60a10cfebb0afef187433aadb88",
+      "size": 1608707
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%i_dl_laugh.png",
+      "blob": "sha256:6e2594566971132b1b3f748107277e2afea3b80360fb23031a99f780c771f01e",
+      "size": 1761707
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%i_laugh_smile.png",
+      "blob": "sha256:122ec308d04335ce7501dd63dbe2d08d492da5a43648f310a33dee9aee6a3986",
+      "size": 1738115
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%i_lay_rag.png",
+      "blob": "sha256:b12cdd0e58b7cb92e1052939a08b7a2e1788336a728c4673155b8f3031ec9a5e",
+      "size": 1787614
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%i_look_lay.png",
+      "blob": "sha256:4ca99cabd6f9923b667a311ee93dc399cc7163bc2fa9069b06f77072cffedf29",
+      "size": 1792824
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%i_rag_w1.png",
+      "blob": "sha256:e2cb1acc3215beadad6f3e7bcf85ef7e9eac7c8ea516d0e072dfc10652cbb229",
+      "size": 1768448
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%i_sd_down.png",
+      "blob": "sha256:17b6d4d9ac912762862cb2ea4238cb1634adef53059ca0e16bfd767474873eff",
+      "size": 1778304
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%i_see_sd.png",
+      "blob": "sha256:1317f807e0b41f5b89ee34a4b1d07a815aa897112f7bad669ce347dab320d193",
+      "size": 1791698
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%i_w1_w2.png",
+      "blob": "sha256:5814c86162ef8f50206288f4e6d6297446f00beff73f7b8d56d4dc81ba5af850",
+      "size": 1739553
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%i_w2_w3.png",
+      "blob": "sha256:7e3f14cfb9ee35437ef7d75e8abc3f0ae4fed5343be152bbfa5356b8c0dde7cd",
+      "size": 1727104
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%i_w3_w4.png",
+      "blob": "sha256:cba30ea91037c37c00e7afe22a97c23dae26739c46fc1f1c3e7051d262f07b69",
+      "size": 1715368
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%i_w4_w5.png",
+      "blob": "sha256:5bdb1d5e15cf8dd9932a6f778748dadb4bac3248ed49e85a651957968a9c5d40",
+      "size": 1734583
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%i_w5_see.png",
+      "blob": "sha256:de8dc45331f73d7b2546eab3f3594447f40d704ee63fd16b92513a09625f61dc",
+      "size": 1771848
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%j_2_2b.png",
+      "blob": "sha256:6096ae87d4cb0930a331eccb5f998c1e89edabb6ca5d4e4de614f687e585efd7",
+      "size": 1831916
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%j_2b_k.png",
+      "blob": "sha256:462d9e086843f67900a6b11c4ae093cf15848b952ab4e0899c07ce724d804e99",
+      "size": 1852025
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%j_b_c.png",
+      "blob": "sha256:1443c61c6bd20fbea0600756039df45ff8a8052e61611fc4ed584e87d43efe0e",
+      "size": 1789850
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%j_c_2.png",
+      "blob": "sha256:bbb3f31e9ef30a36d7f52fb8642abdbb5b4b4f757ffdf5bb9eca93012a336834",
+      "size": 1793971
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%j_k_pl.png",
+      "blob": "sha256:0304b99dd2a725c0a1281c5ce73fa8f6f8a274398563b779239458bd55ff944f",
+      "size": 1841523
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%j_pl2_r1.png",
+      "blob": "sha256:ccf9f8fcd477bffb1d9a416c61dd5432a708d8bb0e7e2e290b696b00d3ac37a4",
+      "size": 1773148
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%j_pl2_r1b.png",
+      "blob": "sha256:01e66f1c4f9ec488b865e39a11b27a95e4e45394e16d9dc446307b9ea4c7f952",
+      "size": 1810123
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%j_pl_pl2.png",
+      "blob": "sha256:f98e3b54dbc1d1060709606d5b1b12479e103645c484cde0f12ffc2040d817b5",
+      "size": 1821679
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%j_r1_r2.png",
+      "blob": "sha256:b43b91af56b701775466a43c13df18a16c58da2d218be3b757901dab73a60ca8",
+      "size": 1792631
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%j_w1_b.png",
+      "blob": "sha256:1a79bc293832c392850e8a8437ace6ae59fab0ce380a1a6839c8fa3a624ae4dc",
+      "size": 1765545
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%key1_g1.jpg",
+      "blob": "sha256:efc5fc31acd94efb5df9beca2092384dac76eb1adfc2b9900cc77548d2cde148",
+      "size": 2779004
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%key1_g2.jpg",
+      "blob": "sha256:88d816e04a4442903b5c7b37b4112bda0ab05a4cc8f3cfe4b9de38dddb566073",
+      "size": 2835492
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%key1_s1.png",
+      "blob": "sha256:76a8cdc3f4bdcd666ea3a33b10b29e4830db87baca75ffdccebb3fad3922cabe",
+      "size": 1963567
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%key1_s2.png",
+      "blob": "sha256:1e05d51d9fa1e7d32a89bc0c3174f5f28d0fd3fcfa11f057f05f8384af56c796",
+      "size": 2053741
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%m0.png",
+      "blob": "sha256:0884899bb5678a753d91ce52f2838b7ef1b1e02ec6886a641e41a3cff285b11b",
+      "size": 1912073
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%m1.png",
+      "blob": "sha256:24bb9426f3a091e02b83bc8308efadf3b857127ff555fae66d22ee0144c757ad",
+      "size": 1888033
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_b1.png",
+      "blob": "sha256:16c5be26688fae02e0406905c685e704e2ba6533ec14681b5edb688ed78477bd",
+      "size": 1438614
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_b2.png",
+      "blob": "sha256:1aa31e8fe99c455dd6b93011f99b961682ebb00b5048f1507ff3b5c2cd37764a",
+      "size": 1514977
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_b3.png",
+      "blob": "sha256:fc894361105f269023b6d93a208b1ad09bbad29fe32751046c40b396883314d0",
+      "size": 1495648
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_b4.png",
+      "blob": "sha256:0a6984c810465c9d2fabd1ee960663357b273b960cec036a978c083767e05410",
+      "size": 1517475
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_b5.png",
+      "blob": "sha256:ffc368637c6e9e83fea51ee2dd75a7796d25d066da2ce57ab84c6f7ff711ff7c",
+      "size": 1515676
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_b6.png",
+      "blob": "sha256:47c36aaa82426a25b341fc4ce7168b01d5a99a5a42bc951f174973627a2e780b",
+      "size": 1488055
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_dark.png",
+      "blob": "sha256:ec7fbd9e89a9adf24b9d88793f59a056b169b2b7f36e333e03ff37f32b47e4bd",
+      "size": 1300411
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_dip.png",
+      "blob": "sha256:39dedd46cb4ae742c6749aa7d7d5ab362c3a60f14ba44cb2ca9ab3474ab51503",
+      "size": 1378549
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_end.png",
+      "blob": "sha256:55a6f22fc6d1ed7ddef833cb0831b1c973ce57079639d45f7bf854cc55ebe516",
+      "size": 1352782
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_look.png",
+      "blob": "sha256:5d9ed960c24707b921432392508c5ec9838e606e46d81aff2136bd05aebd7639",
+      "size": 1456816
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_over.png",
+      "blob": "sha256:347b849939b3382eb8d0a3f45e7fa5fb131deb4ff4b03ef97f858e5379032f8a",
+      "size": 1489435
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_sit.png",
+      "blob": "sha256:0f1ca6acbe4e8c6d5a71c6f03861f97195715609552a0e66bc00dfae084052d8",
+      "size": 1473052
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_take.png",
+      "blob": "sha256:9fefea61f93a955866f298b7a71f5a996a5eddc5f7636ad57df797ebfad4e7cf",
+      "size": 1468589
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%n_wake.png",
+      "blob": "sha256:b22c3fe6c85954c0a785f59360244251322a0042407ce826a01a16c5a4da2068",
+      "size": 1439124
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%nh.png",
+      "blob": "sha256:08a4efac6ad2caa6b702be279ab04b07d5c7b2044205101d10ab379e235bbed4",
+      "size": 1993840
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%nh_in.png",
+      "blob": "sha256:678f5c3854e0231fccdff4e2aaef67ef4dcc1c9d0aa811b10f8e950f1970656c",
+      "size": 193251
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%old%b_hand.png",
+      "blob": "sha256:61401fa1f64b48f852723fda7de78eef09c3e3b66b207cc69ba88196fdcf53da",
+      "size": 2419486
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%old%b_hand2.png",
+      "blob": "sha256:cc765bb7e7580c84c20b67da8c113668cc02844d92090522a76d6a79adf8bb16",
+      "size": 2226452
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%old%n_b4.png",
+      "blob": "sha256:509682ebbe53d88acd83bed3fadd78e299815263bea9c88081545792316f9e95",
+      "size": 1495882
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%old%n_dip.png",
+      "blob": "sha256:293b3379e515f82c9d8bcbc9074458133bfe56f601a47d63d3703998250a9a5c",
+      "size": 1224093
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%old%n_look.png",
+      "blob": "sha256:6c4a073c43fd76bb05a116a10eb414d637e3bef9492912996eea140146c1f6eb",
+      "size": 1463851
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%old%n_over.png",
+      "blob": "sha256:e316fe95a66e205ca67cb09e6c8085cee61c70650efa0103ab6668568d0154c7",
+      "size": 1490204
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%pL.png",
+      "blob": "sha256:05e3959ae7414034782b09177b0e3bb5b9b74f551148b44afbc4fc77c72f8eb5",
+      "size": 2591698
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%pL_in.png",
+      "blob": "sha256:c8ad1d0916cb4c91ef7ca02e8fb148e53cee04870287a67a22b4d8f456c81eab",
+      "size": 1105614
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%p_blossom.png",
+      "blob": "sha256:325b8e66bac2de96214741692b8a0d0e073fa6590c8c4ff3bd24e0d5c7e9fbff",
+      "size": 1643113
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%p_dip.png",
+      "blob": "sha256:2d217496098e6e1de9f2cbe7bd6369e50e66ede610bbfbfeeb77d5c69c71bb99",
+      "size": 1613193
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%p_room.png",
+      "blob": "sha256:8a2464ec0bd2cc83e6e369a4c3714abae395236e14e6bd3b546eb5e940daa95f",
+      "size": 1774257
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%p_snow.png",
+      "blob": "sha256:e804c042b485aa7f0c99ef3621512a55578ebcfc4bf4b3975ef7b86632a92026",
+      "size": 1722309
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%p_summer.png",
+      "blob": "sha256:fe3fe4b0cd8ba7dff4e767edb40c6bf43eefe59077cb82c37d14829747ce1e9d",
+      "size": 1610602
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%plate_day.png",
+      "blob": "sha256:1f8747716163c4b6e607616460aa283ea6e7126379d5c34ebb15d3528e6c8044",
+      "size": 1676130
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%plate_full.png",
+      "blob": "sha256:5f6b87d932cb1bc20af9544c3ccd88b0917e3df132025c8d349c08b4fb2f0c3f",
+      "size": 2103809
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%plate_iron.png",
+      "blob": "sha256:103ccc77db24444cb6f5b96945c357569998bbb3217156920cd37de681cb56ac",
+      "size": 1598988
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%room_bar_a.png",
+      "blob": "sha256:223a09d76ad2232b7b9fe8d9f2c044858ed96984aeb4701744351f5c9650141e",
+      "size": 1839543
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%room_bar_b.png",
+      "blob": "sha256:8d8d8258309c246a6ec821e6c0ec2d9e735bfcbd780810d9910e846f099a86d0",
+      "size": 1898919
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_dl.png",
+      "blob": "sha256:dba7a5286bc4071b54b67b41e24d5abce30089576e809322ab725cfa7e939f4d",
+      "size": 1812605
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_down.png",
+      "blob": "sha256:f01458c75cfb1de4d38f3fb16d88ed7c413f20b718e46a37a89dbe4cf06c84f4",
+      "size": 1869460
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_hit.png",
+      "blob": "sha256:d8920ea23f4ecdcf0a45fe1f9abe2d9021546404cd609ca989c6151594904235",
+      "size": 1910187
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_laugh.png",
+      "blob": "sha256:ea75bb62fe018db57d9b0d76960f0993f5352f36993e51708b17d9da34b151a0",
+      "size": 1858867
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_laugh2.png",
+      "blob": "sha256:3ba040d9760f1717b4d39a51874946bb57fbc053d4dd04a9d9914a97d4ada79a",
+      "size": 1766907
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_lay.png",
+      "blob": "sha256:5258bc5fcbfef0d4046c36364851948d27f64f2beb87b02417325c71d6f37149",
+      "size": 1896012
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_look.png",
+      "blob": "sha256:dcc79264779d2bc8613aacc21fc98220b629a0d534a78782d1ea709bdb6dd0ff",
+      "size": 1904741
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_mid.png",
+      "blob": "sha256:79850c9f60032527520f970fa3b5001e9f913bcdfacc60fcb41cfc0582b08a12",
+      "size": 1815132
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_rag.png",
+      "blob": "sha256:5d6bb32cfc295d044371aabd27e0cd14939cf663337223c6a695c358714028d2",
+      "size": 1783072
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_reb.png",
+      "blob": "sha256:c9e3cc533520a90a2f6c8d9b34b11cf9382dd667aafcd7e190d57716c698e968",
+      "size": 1849692
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_sd.png",
+      "blob": "sha256:dc2ae1f5de9d57f0b9beefd48eaa6cc0a07454ddb462e57ac6cf8019f1338c77",
+      "size": 1827893
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_see.png",
+      "blob": "sha256:8dac6b5927848c9eaeeee6838a63bc7dc15632ba3780ea8886a40cfb4ccb0cfa",
+      "size": 1915383
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_see2.png",
+      "blob": "sha256:4d7d8d13088a351ade19341b9c2537c6ed95a888d45f60bab1cca6bcab434663",
+      "size": 1819786
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_see3.png",
+      "blob": "sha256:d1cf99e74495f648cbfc2bf1429110656846d7c4c5d7b44b970ce63d58dedede",
+      "size": 1746492
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_smile.png",
+      "blob": "sha256:53aff31bdbaa3c24a47b6a22a3de05df9bbc9275864a5efea1bf42b57f6fa614",
+      "size": 1786683
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_up.png",
+      "blob": "sha256:6ee95ac07c1bcdc11c8b0490b0204a12f705e948661f95caa1c5d93383c18ba3",
+      "size": 1939895
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_w1.png",
+      "blob": "sha256:f419b96a98bed73ca1c19bcd6b2c0dad1079820d1ab8551173888f0339870f04",
+      "size": 1862893
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_w2.png",
+      "blob": "sha256:2557487142dff71aa9a0a0198e22d0b8ac7afbae5b5252511aac14061783e72f",
+      "size": 1745091
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_w3.png",
+      "blob": "sha256:d28c864305ff88cba3ac7ad2e95e85f8356d3d864a1fa9d305c6399f5313e7bf",
+      "size": 1761662
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_w4.png",
+      "blob": "sha256:f996dd4a68353630a36b0c8adcecf221e301ab4e85ebc88fe60e9c65810a5812",
+      "size": 1758215
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%s_w5.png",
+      "blob": "sha256:35917b06898c593b9bc88870fda75d442a891bf17d8d734cc341a7ab72035e39",
+      "size": 1775077
+    },
+    {
+      "name": "light_in_lumps%draft%pictures%zinc.png",
+      "blob": "sha256:e213436bd397355098a1a32d60ca7157dfade16365aa6bcdd63dc5befce071bd",
+      "size": 2425066
+    },
+    {
+      "name": "light_in_lumps%draft%sound%absorb.wav",
+      "blob": "sha256:a5a52953e207f2949659406c86def1d6c195861f2b02d945aa54f0a547784710",
+      "size": 134444
+    },
+    {
+      "name": "light_in_lumps%draft%sound%anvil1.wav",
+      "blob": "sha256:09dcf56c8a9f4e36f4f7a16ca0e8688dd2f67c3959dd81c31d4e4fba516ca5f8",
+      "size": 537644
+    },
+    {
+      "name": "light_in_lumps%draft%sound%anvil2.wav",
+      "blob": "sha256:fd7fb99b782f1816f99114bbe6a1ed277099d3a86ca0ef3a8be5d04ed179d152",
+      "size": 537644
+    },
+    {
+      "name": "light_in_lumps%draft%sound%anvil3.wav",
+      "blob": "sha256:16c18fc9b18673681afff2168c4e47824171967d8b1cd938fc6b22159024b2ea",
+      "size": 1171244
+    },
+    {
+      "name": "light_in_lumps%draft%sound%anvil_far.wav",
+      "blob": "sha256:fc5ae85c5865adc7178338cfb7b4ae6f6f7fd0d9a63d030486d503bdd4328a4c",
+      "size": 1267244
+    },
+    {
+      "name": "light_in_lumps%draft%sound%bend.wav",
+      "blob": "sha256:64adb2be269cd4a68477ee3c9ed0dfb013966569cd1382609d5501b902a6db44",
+      "size": 1344044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%breath.wav",
+      "blob": "sha256:50881d76a7b3f19f17184d7bdbc8d75d42725df15671f575f3c7d4af382d03fd",
+      "size": 345644
+    },
+    {
+      "name": "light_in_lumps%draft%sound%climb.wav",
+      "blob": "sha256:dada258142ee202302739805a478e38f68c8596282deb4ba9092e8d4367c7cdd",
+      "size": 1689644
+    },
+    {
+      "name": "light_in_lumps%draft%sound%crack0.wav",
+      "blob": "sha256:dfc7156ad9bc222f279a3ecfead37714d3515894d1871610133781de1e4e31ef",
+      "size": 138284
+    },
+    {
+      "name": "light_in_lumps%draft%sound%crack1.wav",
+      "blob": "sha256:4adf3eb2d8fc487ac9d521882fee42032d6291e8685615cb1f4e6697ebfe7505",
+      "size": 138284
+    },
+    {
+      "name": "light_in_lumps%draft%sound%crack2.wav",
+      "blob": "sha256:dc95f3b62621cc9344b08891fe3663d9a2ef4335b03d7a8e6a0aae1726134f73",
+      "size": 138284
+    },
+    {
+      "name": "light_in_lumps%draft%sound%crack3.wav",
+      "blob": "sha256:5620ac6c2322e93ab8179c46c3f09f857ca22c82b1fc9ff4b9d3a2353cfcd161",
+      "size": 138284
+    },
+    {
+      "name": "light_in_lumps%draft%sound%crack4.wav",
+      "blob": "sha256:0c48b813c1a5ee0c15b0f00362bde79c07e187ec64aaf6970ae751a8a9fa5c8b",
+      "size": 138284
+    },
+    {
+      "name": "light_in_lumps%draft%sound%crack5.wav",
+      "blob": "sha256:2fc6d6e909c4f980eebddb27c73655200459e98635824d564eafa36d0253c8b3",
+      "size": 138284
+    },
+    {
+      "name": "light_in_lumps%draft%sound%cracks12.wav",
+      "blob": "sha256:850d3db1295fe03a17bc8c4641204a6f21b7a64e8208c02c63d64ec400ced3e3",
+      "size": 2467244
+    },
+    {
+      "name": "light_in_lumps%draft%sound%cracks2.wav",
+      "blob": "sha256:b8642f1280d7542887bd67d3bdce802cab6563d17723bc203b77f471d3e92e85",
+      "size": 547244
+    },
+    {
+      "name": "light_in_lumps%draft%sound%cracks3.wav",
+      "blob": "sha256:8d981739106b19ba7023b192efab14658c79ecde0d60b37eede1b7a6c1a02c9e",
+      "size": 739244
+    },
+    {
+      "name": "light_in_lumps%draft%sound%cracks4.wav",
+      "blob": "sha256:d93401fcccacd5a1ba999c22d8cd3e641ed07e723b7cb5c544d7e13923278af5",
+      "size": 931240
+    },
+    {
+      "name": "light_in_lumps%draft%sound%cracks5.wav",
+      "blob": "sha256:6410000806f69648c845d90c352b050d8c371f6d98976f648483ffbe36bc7a4b",
+      "size": 1123244
+    },
+    {
+      "name": "light_in_lumps%draft%sound%cracks7.wav",
+      "blob": "sha256:5e78b61c766f75f867e0642c7d1326298950362882bedec56a5ed25314cf9b6b",
+      "size": 1507244
+    },
+    {
+      "name": "light_in_lumps%draft%sound%cracks9.wav",
+      "blob": "sha256:43ab3f554ae622a336f46f5d7c4166aa429da340a143be8d8944fd194736bcb7",
+      "size": 1891244
+    },
+    {
+      "name": "light_in_lumps%draft%sound%crickets.wav",
+      "blob": "sha256:e78a1db3f0c2799dd12638af42a486405da1d6efd392b98fcf99a00f2d24580b",
+      "size": 4608044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%embers.wav",
+      "blob": "sha256:a0b04a953681057b79a7d4a1eb0421ac80ac2546bfef65ed1209d049daa2b90c",
+      "size": 3072044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%feet.wav",
+      "blob": "sha256:b41b0f54888750e969eee0b18a29a200bd23d345d17abeba9e794427114f9ff0",
+      "size": 288044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%fire.wav",
+      "blob": "sha256:5f6e073f0c84d0a79697b756080dde85c44758a2be5da585b42fd5de9837ec66",
+      "size": 9216044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%hiss.wav",
+      "blob": "sha256:ba458e826d4ab847107a05d3709bf18f3f923f3fe2cd303b2f390e8a5092cc90",
+      "size": 1440044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%hotter.wav",
+      "blob": "sha256:7e8dba6a8102d1f4ec2273f1cbeabd13911bd9895aca10203e41215f51959781",
+      "size": 2784044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%last.wav",
+      "blob": "sha256:0f54e58c2b7249b1b1f95cde56f3dc59df4af18576b32346f88fe1150b0f5040",
+      "size": 3686440
+    },
+    {
+      "name": "light_in_lumps%draft%sound%meet.wav",
+      "blob": "sha256:719f23a0e97f83fd6025f9556c31f0e72e7cbb35aa4a3fcde6c9bfc20a6046c5",
+      "size": 1324844
+    },
+    {
+      "name": "light_in_lumps%draft%sound%pen.wav",
+      "blob": "sha256:13c9f96eeddeae72711f72d5da771678f3f5efc1a625dc9dc66e297cee99d2ed",
+      "size": 422444
+    },
+    {
+      "name": "light_in_lumps%draft%sound%pop.wav",
+      "blob": "sha256:0f87375c5f92989613dea8eb902426ee0f89fc2ddb1724d9109a140ac055cda1",
+      "size": 99884
+    },
+    {
+      "name": "light_in_lumps%draft%sound%pure.wav",
+      "blob": "sha256:beae3855c0b775858bc326d79ee18398b4a749ae284bb4a2fe64ca51cb8c122b",
+      "size": 1632044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%rag.wav",
+      "blob": "sha256:5af1c800d5a462f386e179481a4366dd8218d88d11f9801d187b568151b9d850",
+      "size": 307244
+    },
+    {
+      "name": "light_in_lumps%draft%sound%rain.wav",
+      "blob": "sha256:90572da76115d3bb2593aa800db431ff05dc2dc345f42c73b44c72dea4c8e72b",
+      "size": 2688044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%redhum.wav",
+      "blob": "sha256:f6bcf5167f1aafc80d923bf99796225262f98fbe61e0893ed20f1be8edf2bba3",
+      "size": 2304044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%roar.wav",
+      "blob": "sha256:5bffc5ef8e6e540c3cdddda9a0bd169f1a19f7fdb4596f3c6f39b2a3cb328cad",
+      "size": 1075244
+    },
+    {
+      "name": "light_in_lumps%draft%sound%same.wav",
+      "blob": "sha256:4f342435df7285596f197ff16612572afeb260fa495815b61acdfd28ea34b9de",
+      "size": 2361644
+    },
+    {
+      "name": "light_in_lumps%draft%sound%seasons.wav",
+      "blob": "sha256:20a4bd2d483dc0695a5b6ed68052c4044d29f92e6bcda4e57381e0cbefed2f35",
+      "size": 2688044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%splash.wav",
+      "blob": "sha256:20b67d9765d44c8c8d2c201d7de62c210dfc31631f011f9c9aa7246aae01f63f",
+      "size": 384044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%swallows.wav",
+      "blob": "sha256:76a28e3e6fab826a801fc75c2d9e22e256558a01201ca19f881d16033b7825ed",
+      "size": 2112044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%tap.wav",
+      "blob": "sha256:15dbda30065377500dba95d792a748df774df37f355799f639c3ed94fdf3e1ad",
+      "size": 576044
+    },
+    {
+      "name": "light_in_lumps%draft%sound%tick.wav",
+      "blob": "sha256:655a1b3393ac7bcd7b85d1ad85e068003869f13586c1f05e96c2f034b6c0b17d",
+      "size": 268844
+    },
+    {
+      "name": "light_in_lumps%draft%sound%tick_up.wav",
+      "blob": "sha256:622d3564109b1b192d5ec0862618deb06a7b0d22e666d81091a2fdf21b708ca3",
+      "size": 268844
+    },
+    {
+      "name": "light_in_lumps%draft%sound%ticks.wav",
+      "blob": "sha256:983cf73d8f6c37d95783b81a0ba50864da44fff97c041102fbbdb4d4c6029ae2",
+      "size": 518444
+    },
+    {
+      "name": "light_in_lumps%draft%sound%tiny0.wav",
+      "blob": "sha256:e5a60081c01c5e4e42c8bae8f87b0e2b9a17cbb0b76fc5da3753ce7a807bf3af",
+      "size": 57644
+    },
+    {
+      "name": "light_in_lumps%draft%sound%tiny1.wav",
+      "blob": "sha256:10d9c71093cfb3618304f7de5297a9d0004818ad78f7ca3bf2bbac810c152711",
+      "size": 57644
+    },
+    {
+      "name": "light_in_lumps%draft%sound%tiny2.wav",
+      "blob": "sha256:28e96b2d11d33ed89c9fb3b2711344a8299db9c37bb3892848517616118e2d1f",
+      "size": 57644
+    },
+    {
+      "name": "light_in_lumps%draft%sound%tiny3.wav",
+      "blob": "sha256:63511ec8cfcc6b3a9bd1e5bd3f8cc92f251b680c87b15fe9046ecd6394c7670e",
+      "size": 57644
+    },
+    {
+      "name": "light_in_lumps%draft%sound%tiny4.wav",
+      "blob": "sha256:894313494ad925636023129e4e9a2148e17f84b6ccf1ec70ba8946359815de03",
+      "size": 57644
+    },
+    {
+      "name": "light_in_lumps%draft%sound%tiny5.wav",
+      "blob": "sha256:c1b5fb2082a8bfca9c71c12188ed0e86ae7c783761585fb1d6ebce499ab657a5",
+      "size": 57644
+    },
+    {
+      "name": "light_in_lumps%draft%sound%title.wav",
+      "blob": "sha256:238eef65e0dc89b966fead6f3fec9de4e75cf69ec6c87fbb3d413cc9dd8f9cac",
+      "size": 2265644
+    }
+  ]
+}

@@ -53,6 +53,7 @@ mac-hosted = ["exact", "exact-reads"]
 "examples/tools/examples_xbackend.py" = ["examples-xbackend", "unit"]
 "examples/tools/encode_check.py" = ["encode-check", "unit"]
 "films/check.py" = ["films", "unit@linux"]
+"films/lay.py" = ["films", "unit@linux"]
 "tests/reference/portability/portability.py" = ["portability-order", "unit@linux"]
 "cpp/daemon/lint/tests/corpus.py" = ["lint-corpus", "unit"]
 # Documents that tests read. What the guide's code gives is the same on every machine, so one role is enough.

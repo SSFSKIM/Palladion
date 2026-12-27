@@ -1,0 +1,55 @@
+{
+  "approval": {"at": "2026-12-26T05:34:48Z", "blob": "sha256:e2bb4b97cad7ddab500b9ac643bed4d03cf0e8d1ae9ed5d47b7f2f6255534bf6", "by": "policy:speech-auto"},
+  "blob": "sha256:e2bb4b97cad7ddab500b9ac643bed4d03cf0e8d1ae9ed5d47b7f2f6255534bf6",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 4620298200, "sample_rate": 24000, "samples": 157153},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-ec4c63470b1ced458a0e8c6007d32508",
+    "cost": {"amount": "44", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:48Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:ac20071cbd05aa33954950f478720672152aa3eea559c47aab686b989922cd34",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "S1Yo7WuJ6M8BA7AxZ6Kp", "request-id": "251TjXj8tbSSqzFC0iZC"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "He finds only one: heat can be taken only in whole steps, and the faster the light shakes, the bigger the step.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:ac20071cbd05aa33954950f478720672152aa3eea559c47aab686b989922cd34",
+  "size": 314350,
+  "speech": {
+    "alignment_blob": "sha256:4ab831020393dc0b5c06b7d5d35674f1ca1cae5ac1ee2e97aa71206c422fa45b",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 106545600, "w": "He"},
+      {"c0": 3, "c1": 8, "t0": 155937600, "t1": 352094400, "w": "finds"},
+      {"c0": 9, "c1": 13, "t0": 393019200, "t1": 540489600, "w": "only"},
+      {"c0": 14, "c1": 18, "t0": 589881600, "t1": 827668800, "w": "one:"},
+      {"c0": 19, "c1": 23, "t0": 1016064000, "t1": 1163534400, "w": "heat"},
+      {"c0": 24, "c1": 27, "t0": 1195992000, "t1": 1270080000, "w": "can"},
+      {"c0": 28, "c1": 30, "t0": 1302537600, "t1": 1351929600, "w": "be"},
+      {"c0": 31, "c1": 36, "t0": 1375920000, "t1": 1572782400, "w": "taken"},
+      {"c0": 37, "c1": 41, "t0": 1622174400, "t1": 1794340800, "w": "only"},
+      {"c0": 42, "c1": 44, "t0": 1826798400, "t1": 1876190400, "w": "in"},
+      {"c0": 45, "c1": 50, "t0": 1917115200, "t1": 2072347200, "w": "whole"},
+      {"c0": 51, "c1": 57, "t0": 2097043200, "t1": 2400451200, "w": "steps,"},
+      {"c0": 58, "c1": 61, "t0": 2564150400, "t1": 2654467200, "w": "and"},
+      {"c0": 62, "c1": 65, "t0": 2686924800, "t1": 2736316800, "w": "the"},
+      {"c0": 66, "c1": 72, "t0": 2768774400, "t1": 3039019200, "w": "faster"},
+      {"c0": 73, "c1": 76, "t0": 3079944000, "t1": 3129336000, "w": "the"},
+      {"c0": 77, "c1": 82, "t0": 3170260800, "t1": 3309264000, "w": "light"},
+      {"c0": 83, "c1": 90, "t0": 3342427200, "t1": 3596443200, "w": "shakes,"},
+      {"c0": 91, "c1": 94, "t0": 3727684800, "t1": 3801067200, "w": "the"},
+      {"c0": 95, "c1": 101, "t0": 3833524800, "t1": 3989462400, "w": "bigger"},
+      {"c0": 102, "c1": 105, "t0": 4021920000, "t1": 4071312000, "w": "the"},
+      {"c0": 106, "c1": 111, "t0": 4104475200, "t1": 4341556800, "w": "step."}
+    ]
+  },
+  "tier": "final"
+}

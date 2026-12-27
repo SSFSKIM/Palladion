@@ -1,0 +1,46 @@
+{
+  "approval": {"at": "2026-12-26T05:36:11Z", "blob": "sha256:70739b5265ae2b048407ade18079db754b9c09b4dbc4f545d3ef30879f0f041f", "by": "policy:speech-auto"},
+  "blob": "sha256:70739b5265ae2b048407ade18079db754b9c09b4dbc4f545d3ef30879f0f041f",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2523137400, "sample_rate": 24000, "samples": 85821},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-c34a2b1e31f37eabfedcd4e0058a5d71",
+    "cost": {"amount": "26", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:36:11Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:aa7c4a7fce43d660eb896efed510f792088f2dda1dca1a5fd79acd5d53bf0719",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "GRsJlIE9nZvCNDz2dSIU", "request-id": "aLWk0JKsojpXIsa3OHgE"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Set each colour in its place, and the lumps make a straight line.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:aa7c4a7fce43d660eb896efed510f792088f2dda1dca1a5fd79acd5d53bf0719",
+  "size": 171686,
+  "speech": {
+    "alignment_blob": "sha256:2b047f3f02931a5fdc242c4e47fd80b5962f497ad369343208ff01a85227f579",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 188395200, "w": "Set"},
+      {"c0": 4, "c1": 8, "t0": 229320000, "t1": 344332800, "w": "each"},
+      {"c0": 9, "c1": 15, "t0": 385257600, "t1": 565185600, "w": "colour"},
+      {"c0": 16, "c1": 18, "t0": 606110400, "t1": 655502400, "w": "in"},
+      {"c0": 19, "c1": 22, "t0": 687960000, "t1": 778276800, "w": "its"},
+      {"c0": 23, "c1": 29, "t0": 810734400, "t1": 1097913600, "w": "place,"},
+      {"c0": 30, "c1": 33, "t0": 1212220800, "t1": 1311004800, "w": "and"},
+      {"c0": 34, "c1": 37, "t0": 1334995200, "t1": 1384387200, "w": "the"},
+      {"c0": 38, "c1": 43, "t0": 1409083200, "t1": 1581249600, "w": "lumps"},
+      {"c0": 44, "c1": 48, "t0": 1622174400, "t1": 1728720000, "w": "make"},
+      {"c0": 49, "c1": 50, "t0": 1753416000, "t1": 1769644800, "w": "a"},
+      {"c0": 51, "c1": 59, "t0": 1802102400, "t1": 1998964800, "w": "straight"},
+      {"c0": 60, "c1": 65, "t0": 2031422400, "t1": 2301667200, "w": "line."}
+    ]
+  },
+  "tier": "final"
+}

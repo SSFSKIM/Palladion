@@ -1,0 +1,39 @@
+{
+  "approval": {"at": "2026-12-26T05:34:30Z", "blob": "sha256:9c3c6366602fef085ce2915d779576db4fe3ed7f8cc325a855fe0e8f85497f9c", "by": "policy:speech-auto"},
+  "blob": "sha256:9c3c6366602fef085ce2915d779576db4fe3ed7f8cc325a855fe0e8f85497f9c",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 1048580400, "sample_rate": 24000, "samples": 35666},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-887cca071a32b5ae666fa91fef268a0b",
+    "cost": {"amount": "9", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:29Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:3dff81e3a6f618128d76ac8a1af42390ce01e7a7bc2cdca620caf7a8e1fcad2e",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "p0hmcJRYZ0V0s8ZOWSYl", "request-id": "GNqSiKj4ppiA01iNN01a"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "So should a cup of tea.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:3dff81e3a6f618128d76ac8a1af42390ce01e7a7bc2cdca620caf7a8e1fcad2e",
+  "size": 71376,
+  "speech": {
+    "alignment_blob": "sha256:07b4222cd88a9591cb27f4d97aa992c43a2a7ab123fd39d3e0c10c11f86afd0e",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 139003200, "w": "So"},
+      {"c0": 3, "c1": 9, "t0": 172166400, "t1": 303408000, "w": "should"},
+      {"c0": 10, "c1": 11, "t0": 327398400, "t1": 344332800, "w": "a"},
+      {"c0": 12, "c1": 15, "t0": 376790400, "t1": 483336000, "w": "cup"},
+      {"c0": 16, "c1": 18, "t0": 524260800, "t1": 565185600, "w": "of"},
+      {"c0": 19, "c1": 23, "t0": 606110400, "t1": 810734400, "w": "tea."}
+    ]
+  },
+  "tier": "final"
+}

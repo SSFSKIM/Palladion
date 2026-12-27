@@ -1,0 +1,37 @@
+{
+  "approval": {"at": "2026-12-26T11:54:50Z", "blob": "sha256:a8cf508029771db433017d4488f2a93f14d379851c3ed76cb68c04c0a0488896", "by": "policy:speech-auto"},
+  "blob": "sha256:a8cf508029771db433017d4488f2a93f14d379851c3ed76cb68c04c0a0488896",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 950266800, "sample_rate": 24000, "samples": 32322},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-253f4a5c159c2722f8aece7650425e79",
+    "cost": {"amount": "9", "unit": "credits"},
+    "delivered_at": "2026-12-26T11:54:49Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:2e676065db96d45e7c1dd5ff93071285bcaeaeb989fe53c942511ca2d27bde19",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "ZIZwsWlhzFz4dUf2D3PG", "request-id": "Zt2CsTuRdaB9u2IgHfEW"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "There is light enough.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:2e676065db96d45e7c1dd5ff93071285bcaeaeb989fe53c942511ca2d27bde19",
+  "size": 64688,
+  "speech": {
+    "alignment_blob": "sha256:cb4d25b5f099ac10d7ffe0f9122299771f66e533effbb3b11e742fc93bbc43c3",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 5, "t0": 0, "t1": 188395200, "w": "There"},
+      {"c0": 6, "c1": 8, "t0": 213091200, "t1": 270244800, "w": "is"},
+      {"c0": 9, "c1": 14, "t0": 319636800, "t1": 474868800, "w": "light"},
+      {"c0": 15, "c1": 22, "t0": 499564800, "t1": 696427200, "w": "enough."}
+    ]
+  },
+  "tier": "final"
+}

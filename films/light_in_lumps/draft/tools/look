@@ -1,0 +1,3 @@
+#!/bin/bash
+# tools/look <cols> <width> <name> ... : several drawings on one sheet, /tmp/lil/k.png
+cd "$(dirname "$0")"; C=$1; W=$2; shift 2; exec ./py -c "import sys,px; px.look(sys.argv[3:],cols=int(sys.argv[1]),w=int(sys.argv[2]))" $C $W "$@"

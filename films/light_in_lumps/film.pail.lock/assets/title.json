@@ -1,0 +1,54 @@
+{
+  "approval": {"at": "2026-12-26T05:33:51Z", "blob": "sha256:306ca5ed7dc4a7a9a69e3a0471b5bbd629e05f7dd17967ca455e44057dfe885b", "by": "policy:speech-auto"},
+  "blob": "sha256:306ca5ed7dc4a7a9a69e3a0471b5bbd629e05f7dd17967ca455e44057dfe885b",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 4227073200, "sample_rate": 24000, "samples": 143778},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-080298cc25813f38fdf3fe34929a4475",
+    "cost": {"amount": "42", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:33:50Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:1a44c0008fbc674365ad4b179d67fad5569e7cb87a877de39ae69ec30a2191ac",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "jFOgVRxS1iJfOB6u5DZa", "request-id": "qyO8FwULsAWbw2RazsVn"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "To explain that, physics had to give up something it was sure of: that light comes in any amount you like.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:1a44c0008fbc674365ad4b179d67fad5569e7cb87a877de39ae69ec30a2191ac",
+  "size": 287600,
+  "speech": {
+    "alignment_blob": "sha256:ecaed83f3793191e24a0b42a8ccc06c8b7d228c25be5d32bc18a41505deef4cc",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 106545600, "w": "To"},
+      {"c0": 3, "c1": 10, "t0": 155937600, "t1": 442411200, "w": "explain"},
+      {"c0": 11, "c1": 16, "t0": 483336000, "t1": 630806400, "w": "that,"},
+      {"c0": 17, "c1": 24, "t0": 737352000, "t1": 1016064000, "w": "physics"},
+      {"c0": 25, "c1": 28, "t0": 1040054400, "t1": 1130371200, "w": "had"},
+      {"c0": 29, "c1": 31, "t0": 1155067200, "t1": 1187524800, "w": "to"},
+      {"c0": 32, "c1": 36, "t0": 1220688000, "t1": 1318766400, "w": "give"},
+      {"c0": 37, "c1": 39, "t0": 1334995200, "t1": 1400616000, "w": "up"},
+      {"c0": 40, "c1": 49, "t0": 1433779200, "t1": 1638403200, "w": "something"},
+      {"c0": 50, "c1": 52, "t0": 1670860800, "t1": 1711785600, "w": "it"},
+      {"c0": 53, "c1": 56, "t0": 1736481600, "t1": 1802102400, "w": "was"},
+      {"c0": 57, "c1": 61, "t0": 1835265600, "t1": 1998964800, "w": "sure"},
+      {"c0": 62, "c1": 65, "t0": 2039889600, "t1": 2154196800, "w": "of:"},
+      {"c0": 66, "c1": 70, "t0": 2514758400, "t1": 2654467200, "w": "that"},
+      {"c0": 71, "c1": 76, "t0": 2711620800, "t1": 2891548800, "w": "light"},
+      {"c0": 77, "c1": 82, "t0": 2940940800, "t1": 3145564800, "w": "comes"},
+      {"c0": 83, "c1": 85, "t0": 3186489600, "t1": 3235881600, "w": "in"},
+      {"c0": 86, "c1": 89, "t0": 3285273600, "t1": 3408048000, "w": "any"},
+      {"c0": 90, "c1": 96, "t0": 3432744000, "t1": 3621139200, "w": "amount"},
+      {"c0": 97, "c1": 100, "t0": 3662064000, "t1": 3719217600, "w": "you"},
+      {"c0": 101, "c1": 106, "t0": 3768609600, "t1": 4030387200, "w": "like."}
+    ]
+  },
+  "tier": "final"
+}

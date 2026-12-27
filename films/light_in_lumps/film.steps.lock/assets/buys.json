@@ -1,0 +1,53 @@
+{
+  "approval": {"at": "2026-12-26T05:35:05Z", "blob": "sha256:8ac8d312e4d4ab71b129b5d1b4df766c1d1444ed381029a0946216c7d745b88e", "by": "policy:speech-auto"},
+  "blob": "sha256:8ac8d312e4d4ab71b129b5d1b4df766c1d1444ed381029a0946216c7d745b88e",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 5046274800, "sample_rate": 24000, "samples": 171642},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-4cb566fd7876e039a8b0cb56c311bbfe",
+    "cost": {"amount": "41", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:05Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:01d3b7ebf8cabf4ff65626c67755c894056ff63f427a8b127f97c0adff566c3a",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "I5udxqifbK4xquiO08r7", "request-id": "2vmq2BRKfuuWkxrt9UaW"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "That buys infrared. One step of red costs eighteen times as much: one try in a hundred million can pay.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:01d3b7ebf8cabf4ff65626c67755c894056ff63f427a8b127f97c0adff566c3a",
+  "size": 343328,
+  "speech": {
+    "alignment_blob": "sha256:b4f1221fa8455c10bca153d6c76b6de7de46b5b504c258cde19c0802024aaf81",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 188395200, "w": "That"},
+      {"c0": 5, "c1": 9, "t0": 237787200, "t1": 458640000, "w": "buys"},
+      {"c0": 10, "c1": 19, "t0": 508032000, "t1": 901051200, "w": "infrared."},
+      {"c0": 20, "c1": 23, "t0": 1343462400, "t1": 1499400000, "w": "One"},
+      {"c0": 24, "c1": 28, "t0": 1523390400, "t1": 1687795200, "w": "step"},
+      {"c0": 29, "c1": 31, "t0": 1720252800, "t1": 1761177600, "w": "of"},
+      {"c0": 32, "c1": 35, "t0": 1818331200, "t1": 1941811200, "w": "red"},
+      {"c0": 36, "c1": 41, "t0": 1990497600, "t1": 2195121600, "w": "costs"},
+      {"c0": 42, "c1": 50, "t0": 2244513600, "t1": 2506996800, "w": "eighteen"},
+      {"c0": 51, "c1": 56, "t0": 2547921600, "t1": 2768774400, "w": "times"},
+      {"c0": 57, "c1": 59, "t0": 2793470400, "t1": 2850624000, "w": "as"},
+      {"c0": 60, "c1": 65, "t0": 2900016000, "t1": 3120868800, "w": "much:"},
+      {"c0": 66, "c1": 69, "t0": 3383352000, "t1": 3539289600, "w": "one"},
+      {"c0": 70, "c1": 73, "t0": 3563280000, "t1": 3760142400, "w": "try"},
+      {"c0": 74, "c1": 76, "t0": 3809534400, "t1": 3858220800, "w": "in"},
+      {"c0": 77, "c1": 78, "t0": 3891384000, "t1": 3907612800, "w": "a"},
+      {"c0": 79, "c1": 86, "t0": 3957004800, "t1": 4161628800, "w": "hundred"},
+      {"c0": 87, "c1": 94, "t0": 4194086400, "t1": 4399416000, "w": "million"},
+      {"c0": 95, "c1": 98, "t0": 4440340800, "t1": 4522190400, "w": "can"},
+      {"c0": 99, "c1": 103, "t0": 4570876800, "t1": 4808664000, "w": "pay."}
+    ]
+  },
+  "tier": "final"
+}

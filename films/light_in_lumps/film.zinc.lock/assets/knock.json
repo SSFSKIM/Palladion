@@ -1,0 +1,42 @@
+{
+  "approval": {"at": "2026-12-26T05:35:52Z", "blob": "sha256:3ecea42c3ac3fe442d274ef8045312655edf7ecc16aec9640259a297fd4d8f15", "by": "policy:speech-auto"},
+  "blob": "sha256:3ecea42c3ac3fe442d274ef8045312655edf7ecc16aec9640259a297fd4d8f15",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2162693400, "sample_rate": 24000, "samples": 73561},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-8b54bec18f280a65992fe6c56ec1e371",
+    "cost": {"amount": "22", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:52Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:0f65d280db59561007f34e7a1741eefd687d4cd5286479997d162b0f5356cc71",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "j6LYiH5Rrz5CTx7uYcGU", "request-id": "3wS3WpNNfMRVO9VgV4Zw"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "The ultraviolet was knocking electrons out of the metal.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:0f65d280db59561007f34e7a1741eefd687d4cd5286479997d162b0f5356cc71",
+  "size": 147166,
+  "speech": {
+    "alignment_blob": "sha256:a3f3265fc0a5a17ca331f6de6e619e78feb69a6400746894a68a12d374e41183",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 115012800, "w": "The"},
+      {"c0": 4, "c1": 15, "t0": 172166400, "t1": 622339200, "w": "ultraviolet"},
+      {"c0": 16, "c1": 19, "t0": 647035200, "t1": 721123200, "w": "was"},
+      {"c0": 20, "c1": 28, "t0": 762048000, "t1": 966672000, "w": "knocking"},
+      {"c0": 29, "c1": 38, "t0": 1007596800, "t1": 1351929600, "w": "electrons"},
+      {"c0": 39, "c1": 42, "t0": 1400616000, "t1": 1523390400, "w": "out"},
+      {"c0": 43, "c1": 45, "t0": 1556553600, "t1": 1589011200, "w": "of"},
+      {"c0": 46, "c1": 49, "t0": 1622174400, "t1": 1670860800, "w": "the"},
+      {"c0": 50, "c1": 56, "t0": 1704024000, "t1": 1924876800, "w": "metal."}
+    ]
+  },
+  "tier": "final"
+}

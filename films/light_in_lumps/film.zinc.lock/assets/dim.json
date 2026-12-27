@@ -1,0 +1,40 @@
+{
+  "approval": {"at": "2026-12-26T05:35:56Z", "blob": "sha256:a678de8f5bf1ab000bb17c041c8c9cd5ac6b956a14f60c017bee5f535507e612", "by": "policy:speech-auto"},
+  "blob": "sha256:a678de8f5bf1ab000bb17c041c8c9cd5ac6b956a14f60c017bee5f535507e612",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2260977600, "sample_rate": 24000, "samples": 76904},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-5e06240d82e60d021fa9edbd6257b990",
+    "cost": {"amount": "18", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:56Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:f9d2a8fd1429eafa6b40bb922b39ad435841e5222b61d3daa8eb79ee1582c3ca",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "tQls8k4jgisPVLsAuKOC", "request-id": "4iBIoOxCVwkb5H6iSu3O"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "One dim ultraviolet lamp: electrons, at once.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:f9d2a8fd1429eafa6b40bb922b39ad435841e5222b61d3daa8eb79ee1582c3ca",
+  "size": 153852,
+  "speech": {
+    "alignment_blob": "sha256:9dc2b4a9c3b9c94a035e6c06f7e5601c348d1a34acde72db4eeefc1ffecba680",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 155937600, "w": "One"},
+      {"c0": 4, "c1": 7, "t0": 196862400, "t1": 344332800, "w": "dim"},
+      {"c0": 8, "c1": 19, "t0": 409248000, "t1": 860126400, "w": "ultraviolet"},
+      {"c0": 20, "c1": 25, "t0": 892584000, "t1": 1073217600, "w": "lamp:"},
+      {"c0": 26, "c1": 36, "t0": 1212220800, "t1": 1638403200, "w": "electrons,"},
+      {"c0": 37, "c1": 39, "t0": 1670860800, "t1": 1728720000, "w": "at"},
+      {"c0": 40, "c1": 45, "t0": 1777406400, "t1": 2047651200, "w": "once."}
+    ]
+  },
+  "tier": "final"
+}

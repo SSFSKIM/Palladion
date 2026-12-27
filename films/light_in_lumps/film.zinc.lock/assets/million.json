@@ -1,0 +1,46 @@
+{
+  "approval": {"at": "2026-12-26T05:36:02Z", "blob": "sha256:5ee0cb2d3d3bf40397f3e72d3bf5555f840e3298af6c164ef14a0ebe68097dd4", "by": "policy:speech-auto"},
+  "blob": "sha256:5ee0cb2d3d3bf40397f3e72d3bf5555f840e3298af6c164ef14a0ebe68097dd4",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2916362400, "sample_rate": 24000, "samples": 99196},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-41c528fe8604b2926901dae434d3b8a1",
+    "cost": {"amount": "28", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:36:02Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:a1025314a349c5a7db502000d107edc0993010b6785eb6fbe00714c7bae53046",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "cIpTDyuCDQl49iiPT8mt", "request-id": "xvrpn45aFfo80LG0CY8r"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "A million red lumps are a million electrons, every one of them short.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:a1025314a349c5a7db502000d107edc0993010b6785eb6fbe00714c7bae53046",
+  "size": 198436,
+  "speech": {
+    "alignment_blob": "sha256:31ab68ad4ecf896bbeb120b10a2d185666cfaab3c343d9a62f0e7681582a8bf1",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 1, "t0": 0, "t1": 65620800, "w": "A"},
+      {"c0": 2, "c1": 9, "t0": 122774400, "t1": 360561600, "w": "million"},
+      {"c0": 10, "c1": 13, "t0": 417715200, "t1": 540489600, "w": "red"},
+      {"c0": 14, "c1": 19, "t0": 589881600, "t1": 810734400, "w": "lumps"},
+      {"c0": 20, "c1": 23, "t0": 860126400, "t1": 991368000, "w": "are"},
+      {"c0": 24, "c1": 25, "t0": 1007596800, "t1": 1023825600, "w": "a"},
+      {"c0": 26, "c1": 33, "t0": 1056988800, "t1": 1245384000, "w": "million"},
+      {"c0": 34, "c1": 44, "t0": 1286308800, "t1": 1711785600, "w": "electrons,"},
+      {"c0": 45, "c1": 50, "t0": 1883952000, "t1": 2056118400, "w": "every"},
+      {"c0": 51, "c1": 54, "t0": 2097043200, "t1": 2178892800, "w": "one"},
+      {"c0": 55, "c1": 57, "t0": 2203588800, "t1": 2236752000, "w": "of"},
+      {"c0": 58, "c1": 62, "t0": 2260742400, "t1": 2351059200, "w": "them"},
+      {"c0": 63, "c1": 69, "t0": 2400451200, "t1": 2670696000, "w": "short."}
+    ]
+  },
+  "tier": "final"
+}

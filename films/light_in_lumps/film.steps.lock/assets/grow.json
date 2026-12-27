@@ -1,0 +1,46 @@
+{
+  "approval": {"at": "2026-12-26T05:34:58Z", "blob": "sha256:78ad69b985eeb6297351aee772b71df1d6d572db381a617b14246b2e7e7e535f", "by": "policy:speech-auto"},
+  "blob": "sha256:78ad69b985eeb6297351aee772b71df1d6d572db381a617b14246b2e7e7e535f",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 3276806400, "sample_rate": 24000, "samples": 111456},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-33d4c91d576d2c7a531465dbe3167b46",
+    "cost": {"amount": "26", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:58Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:595d1e65c6dface013928126b68d4e4b967bce5c2b80ad02f32e909301ac2094",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "BoDUm7fcGiann2LnoK07", "request-id": "4fkYQpHsIklSqianzYyf"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Let them grow. The fast ways fall still, and the curve bows down.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:595d1e65c6dface013928126b68d4e4b967bce5c2b80ad02f32e909301ac2094",
+  "size": 222956,
+  "speech": {
+    "alignment_blob": "sha256:bc18ff0e87b16b4767bf09db5c57a15671a342470a909da193dab292517c4bc2",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 155937600, "w": "Let"},
+      {"c0": 4, "c1": 8, "t0": 179928000, "t1": 270244800, "w": "them"},
+      {"c0": 9, "c1": 14, "t0": 319636800, "t1": 556718400, "w": "grow."},
+      {"c0": 15, "c1": 18, "t0": 851659200, "t1": 934214400, "w": "The"},
+      {"c0": 19, "c1": 23, "t0": 975139200, "t1": 1163534400, "w": "fast"},
+      {"c0": 24, "c1": 28, "t0": 1204459200, "t1": 1384387200, "w": "ways"},
+      {"c0": 29, "c1": 33, "t0": 1433779200, "t1": 1605945600, "w": "fall"},
+      {"c0": 34, "c1": 40, "t0": 1670860800, "t1": 1917115200, "w": "still,"},
+      {"c0": 41, "c1": 44, "t0": 1974268800, "t1": 2064585600, "w": "and"},
+      {"c0": 45, "c1": 48, "t0": 2097043200, "t1": 2146435200, "w": "the"},
+      {"c0": 49, "c1": 54, "t0": 2178892800, "t1": 2425147200, "w": "curve"},
+      {"c0": 55, "c1": 59, "t0": 2457604800, "t1": 2686924800, "w": "bows"},
+      {"c0": 60, "c1": 65, "t0": 2727849600, "t1": 2998094400, "w": "down."}
+    ]
+  },
+  "tier": "final"
+}

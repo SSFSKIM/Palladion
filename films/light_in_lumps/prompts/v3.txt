@@ -1,0 +1,65 @@
+## g_ya | g_yard | keepg
+Edit this picture, one drawing of a WALK toward us: only the small girl in the yard changes. She walks slowly toward the door, a full clear step: her LEFT leg (on our right) is well forward, knee straight, heel just touching the ground, the other foot far behind on its toes with the heel up; the dress swings with the step; arms held stiffly a little away from her burnt sides; her head up, two clear dark eyes and a small unhappy mouth can be seen in her red face. Same place, same size, feet on the same ground line.
+
+## g_yb | g_ya | keepg
+Edit this picture, the next drawing of the same WALK toward us: only the small girl in the yard changes. She now stands on the leg that was in front, straight and at her highest; the other leg is passing by, knee bent and lifted, bare foot off the ground beside the standing ankle; the dress falls straighter. Same face, same place, same size.
+
+## g_yc | g_ya | keepg
+Edit this picture, a later drawing of the same WALK toward us: only the small girl in the yard changes. It is the opposite step: now her RIGHT leg (on our left) is well forward, heel just touching, and the left leg is far behind on its toes; the dress swings to the other side. Same face, same place, same size, feet on the same ground line.
+
+## g_yd | g_yc | keepg
+Edit this picture, the next drawing of the same WALK toward us: only the small girl in the yard changes. She stands on the leg that was in front (on our left), straight and at her highest; the other leg (on our right) is passing by, knee bent and lifted, bare foot off the ground beside the standing ankle. Same face, same place, same size.
+
+## s_reach | s_lay i_lay_rag | mid
+Draw the in-between: he has straightened half way; his hand at our left is at his apron's pocket, at the hip, and just pulls a grey rag out of it: half of the rag is still in the pocket. His eyes follow that hand. His body is as broad and heavy as in the first picture.
+
+## b_wide2 | b_wide | keepn
+Edit this picture, the next drawing of a violent moment: the man flinches further from the blaze: the arm before his eyes is pressed closer and a little lower, his head is turned further away with teeth bared and eyes pressed shut, the outstretched hand has come up by a hand's breadth with its fingers spread wider, his body leans further back. His hard black shadow on the wall moves with him in the same way. Nothing else changes.
+
+## p_leaf | p_room | keepn
+Edit this picture: take away ONLY the single loose maple leaf that floats in the middle of the lower right window pane, and any other leaf that hangs in the air without a branch. Behind it is the same dark rainy street. The leaves on the branches stay.
+
+## p_head | p_room | keepn
+Edit this picture, a season later: the man has given up writing for the moment: he sits with his head propped heavily on his left hand, the elbow on the desk at the left edge of the sheet, shoulders sunk, the pen lying on the paper beside the curve; a small pile of written sheets has grown at the right of the paper, in front of the books, and one crumpled ball of paper lies on the desk. Window, lamp, room, chair and light stay exactly as they are.
+
+## p_back | p_head | keepn
+Edit this picture, again later: the man now leans back in his chair, both hands clasped behind his bald head, elbows out, looking up at the window; the pile of written sheets at the right is twice as high, and three crumpled balls of paper lie about on the desk. Window, lamp, room, chair and light stay exactly as they are.
+
+## p_bent | p_room p_back | keepn
+Edit the first picture, much later: the man bends low and close over the sheet, writing, nose nearly on the paper, one hand in what is left of his hair, and is visibly older: the ring of hair round his bald head is grey-white now. At the right the high pile of written sheets and the crumpled balls of the second picture. Window, lamp, room, chair and light stay exactly as they are.
+
+## h_write2 | h_write | keepn
+Edit this picture: two things only. First: his SHADOW on the wall is wrong; it must be the shadow of this seated man as he bends over the book: a low, broad hump of head and bent shoulders right behind him to the right, no standing or walking figure. Second: on the open book there are now a few lines of handwriting in ink on the left page, and his writing hand with the pen is a little further to the right, at the end of a line.
+
+## h_write1 | h_write2 | keepn
+Edit this picture, the drawing before it: his writing hand with the pen is at the beginning of the line, at the left edge of the page, and there are fewer lines of writing. Everything else, the shadow too, stays exactly the same.
+
+## h_blink | h_room | keepn
+Edit this picture, one drawing of a quiet animation: his eyes are closed in a blink. Nothing else changes.
+
+## h_turn | h_room | keepn
+Edit this picture, one drawing of a quiet animation: he has turned his head and his eyes away from the big coil and looks down to the small brass knobs at the right on the table, bending his head and shoulders a little toward them; his right hand on the table stays, his shadow on the wall turns with him.
+
+## h_wblink | h_wonder | keepn
+Edit this picture, one drawing of a quiet animation: he has turned his eyes and his head from the big coil to the small brass knobs beside his hand, brows raised in surprise, the hand still at his chin.
+
+## hc_join | hc0 | keepn
+Edit this picture: the two flat brass plates that carry the two balls float in the air. Join them as a real instrument maker would: directly under both plates, across the gap, runs one solid bar of black polished ebonite (hard rubber), as long as both plates together, a finger thick, its underside resting on the top of the brass screw, so that the screw carries the bar and the bar carries both plates. The small gap between the two balls stays free. Nothing else changes.
+
+## hc_pane | hc_glass | keepn
+Edit this picture: the pane of clear glass now stands ACROSS the way from the big coil at the left to the brass balls: we see it nearly from its edge, as a tall narrow upright shape in perspective, a complete sheet with four thin bright blue-lit edges, its lower edge on the table, midway between the coil and the balls. The hand holds it by its upper edge from above. A faint reflection of the blue spark lies on the glass.
+
+## hc_panein | hc0 hc_pane | mid
+Draw the in-between half way from the first drawing to the second: the hand with the glass pane is coming down from above; the pane is still a hand's breadth above the table.
+
+## n_cloth | n_take n_b3 | mid
+Draw the in-between: he has just begun to lift the bar with the tongs in his hand at our right, it is a hand's breadth over the anvil; his other hand (at our left) has taken hold of a rag that lies on the anvil's end and begins to lift it. The girl is as in the first picture.
+
+## n_smile | n_look | keepn
+Edit this picture, the next drawing of a quiet animation: the man has turned his head toward the girl at the right and smiles at her under his moustache, his eyes on her; the glowing bar in his tongs has sunk by a hand's breadth and is a little further from his face and beard. The girl looks back at him. Nothing else changes.
+
+## n_far | n_look | keepn
+Edit this picture: the man holds the glowing bar further away from himself: the arm with the tongs is stretched out to the right, so that the bar hangs level in the air before him at the height of his chest, a good forearm's length away from his beard; he looks at it with his head a little on one side. Nothing else changes.
+
+## pailnear | L1a key1_s2 | 
+Paint a new picture in exactly this style: the smith's zinc PAIL alone, seen very near and from the side at the height of its rim, standing in darkness. The rim runs almost level across the whole width of the picture a little above the middle, only slightly curved, with a thin bright edge; below it the pail's wall fills the lower half with its large, feathery, frost-like zinc crystals; the wire handle hangs from its ear at the far right. Above the rim is nothing but near-black blue-violet darkness. The light is very low, cool and grey, from above; no orange, no fire, no people, no water, no text.

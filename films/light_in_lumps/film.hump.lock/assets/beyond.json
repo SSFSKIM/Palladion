@@ -1,0 +1,47 @@
+{
+  "approval": {"at": "2026-12-26T05:34:08Z", "blob": "sha256:cf16747eb04b8adbb9bbb00acbcc1a3d09864a5ca7c08fd66f1cf3b1620f2948", "by": "policy:speech-auto"},
+  "blob": "sha256:cf16747eb04b8adbb9bbb00acbcc1a3d09864a5ca7c08fd66f1cf3b1620f2948",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 3637250400, "sample_rate": 24000, "samples": 123716},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-e6ba0afb7ce11dd319a6cc2838029ca7",
+    "cost": {"amount": "30", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:07Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:e3719e65d2843824f68b690083ac2c3dfea39534e1fa8e8e44411578534db373",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "p58MKOWgVsnPgLk89czC", "request-id": "32c3nbilG6BaqYYxFoBD"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "It runs on past violet, into the ultraviolet. That is what burned her arms.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:e3719e65d2843824f68b690083ac2c3dfea39534e1fa8e8e44411578534db373",
+  "size": 247476,
+  "speech": {
+    "alignment_blob": "sha256:487550c4e5796870a5f7dc35b80f80e16922efd800cfe1e47af8bd9a40dc3b98",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 106545600, "w": "It"},
+      {"c0": 3, "c1": 7, "t0": 147470400, "t1": 327398400, "w": "runs"},
+      {"c0": 8, "c1": 10, "t0": 360561600, "t1": 426182400, "w": "on"},
+      {"c0": 11, "c1": 15, "t0": 483336000, "t1": 704188800, "w": "past"},
+      {"c0": 16, "c1": 23, "t0": 745819200, "t1": 1048521600, "w": "violet,"},
+      {"c0": 24, "c1": 28, "t0": 1122609600, "t1": 1277841600, "w": "into"},
+      {"c0": 29, "c1": 32, "t0": 1318766400, "t1": 1368158400, "w": "the"},
+      {"c0": 33, "c1": 45, "t0": 1409083200, "t1": 1933344000, "w": "ultraviolet."},
+      {"c0": 46, "c1": 50, "t0": 2326363200, "t1": 2490062400, "w": "That"},
+      {"c0": 51, "c1": 53, "t0": 2523225600, "t1": 2572617600, "w": "is"},
+      {"c0": 54, "c1": 58, "t0": 2605075200, "t1": 2703153600, "w": "what"},
+      {"c0": 59, "c1": 65, "t0": 2736316800, "t1": 2940940800, "w": "burned"},
+      {"c0": 66, "c1": 69, "t0": 2973398400, "t1": 3047486400, "w": "her"},
+      {"c0": 70, "c1": 75, "t0": 3096878400, "t1": 3408048000, "w": "arms."}
+    ]
+  },
+  "tier": "final"
+}

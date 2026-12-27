@@ -1,0 +1,55 @@
+{
+  "approval": {"at": "2026-12-26T05:34:05Z", "blob": "sha256:1faabdf957c9cf6161127a5b9938543fb93e69312891fe0b7e94a8a45f3dc48d", "by": "policy:speech-auto"},
+  "blob": "sha256:1faabdf957c9cf6161127a5b9938543fb93e69312891fe0b7e94a8a45f3dc48d",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 4620298200, "sample_rate": 24000, "samples": 157153},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-aa274bd0210003e2afb69ed0b3f73a72",
+    "cost": {"amount": "47", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:04Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:9ccbe6e4f46ffa236b5a909e4a724999185f80a4e8e849ffc310744878ac3c0c",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "ed32MaHbfhWGDU2ZRyel", "request-id": "XzuPtFyoIubJznH8jk6K"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "At the heat of the Sun, five and a half thousand degrees, it covers every colour, and every colour together is white.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:9ccbe6e4f46ffa236b5a909e4a724999185f80a4e8e849ffc310744878ac3c0c",
+  "size": 314350,
+  "speech": {
+    "alignment_blob": "sha256:c7e2434c8108b130d9542107996faf15ba4e5eca0a6cf2615469857479139120",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 106545600, "w": "At"},
+      {"c0": 3, "c1": 6, "t0": 131241600, "t1": 179928000, "w": "the"},
+      {"c0": 7, "c1": 11, "t0": 220852800, "t1": 360561600, "w": "heat"},
+      {"c0": 12, "c1": 14, "t0": 393019200, "t1": 433944000, "w": "of"},
+      {"c0": 15, "c1": 18, "t0": 467107200, "t1": 515793600, "w": "the"},
+      {"c0": 19, "c1": 23, "t0": 548956800, "t1": 769809600, "w": "Sun,"},
+      {"c0": 24, "c1": 28, "t0": 909518400, "t1": 1097913600, "w": "five"},
+      {"c0": 29, "c1": 32, "t0": 1114142400, "t1": 1163534400, "w": "and"},
+      {"c0": 33, "c1": 34, "t0": 1187524800, "t1": 1204459200, "w": "a"},
+      {"c0": 35, "c1": 39, "t0": 1245384000, "t1": 1351929600, "w": "half"},
+      {"c0": 40, "c1": 48, "t0": 1392854400, "t1": 1629936000, "w": "thousand"},
+      {"c0": 49, "c1": 57, "t0": 1670860800, "t1": 2023660800, "w": "degrees,"},
+      {"c0": 58, "c1": 60, "t0": 2162664000, "t1": 2244513600, "w": "it"},
+      {"c0": 61, "c1": 67, "t0": 2277676800, "t1": 2473833600, "w": "covers"},
+      {"c0": 68, "c1": 73, "t0": 2523225600, "t1": 2727849600, "w": "every"},
+      {"c0": 74, "c1": 81, "t0": 2768774400, "t1": 2998094400, "w": "colour,"},
+      {"c0": 82, "c1": 85, "t0": 3203424000, "t1": 3301502400, "w": "and"},
+      {"c0": 86, "c1": 91, "t0": 3350188800, "t1": 3481430400, "w": "every"},
+      {"c0": 92, "c1": 98, "t0": 3522355200, "t1": 3678292800, "w": "colour"},
+      {"c0": 99, "c1": 107, "t0": 3710750400, "t1": 3973233600, "w": "together"},
+      {"c0": 108, "c1": 110, "t0": 4014158400, "t1": 4071312000, "w": "is"},
+      {"c0": 111, "c1": 117, "t0": 4112236800, "t1": 4407177600, "w": "white."}
+    ]
+  },
+  "tier": "final"
+}

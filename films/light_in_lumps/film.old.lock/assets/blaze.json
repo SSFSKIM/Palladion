@@ -1,0 +1,46 @@
+{
+  "approval": {"at": "2026-12-26T05:34:27Z", "blob": "sha256:8b17a42f57c63de6885beb384c3050827abd76ae5950a7a8e63d48620cbe9607", "by": "policy:speech-auto"},
+  "blob": "sha256:8b17a42f57c63de6885beb384c3050827abd76ae5950a7a8e63d48620cbe9607",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2981895000, "sample_rate": 24000, "samples": 101425},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-471ade22616683d0989284103e6b8263",
+    "cost": {"amount": "29", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:26Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:87b25655c4589f992ef388eeb23a68ba64fdfd127bb69ef86c696eda702050d4",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "1EfJoZfwIeIXYMHmDbLd", "request-id": "mibsipa6NeGYoZgiAO7T"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "The iron should blaze blue, and beyond blue, fiercely enough to kill him.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:87b25655c4589f992ef388eeb23a68ba64fdfd127bb69ef86c696eda702050d4",
+  "size": 202894,
+  "speech": {
+    "alignment_blob": "sha256:de16be03f93af52abdc94f58fbba363de89304fb18a6e2fed3eb72efba5e1426",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 115012800, "w": "The"},
+      {"c0": 4, "c1": 8, "t0": 172166400, "t1": 352094400, "w": "iron"},
+      {"c0": 9, "c1": 15, "t0": 376790400, "t1": 508032000, "w": "should"},
+      {"c0": 16, "c1": 21, "t0": 532728000, "t1": 753580800, "w": "blaze"},
+      {"c0": 22, "c1": 27, "t0": 786744000, "t1": 1073217600, "w": "blue,"},
+      {"c0": 28, "c1": 31, "t0": 1187524800, "t1": 1286308800, "w": "and"},
+      {"c0": 32, "c1": 38, "t0": 1327233600, "t1": 1515628800, "w": "beyond"},
+      {"c0": 39, "c1": 44, "t0": 1556553600, "t1": 1777406400, "w": "blue,"},
+      {"c0": 45, "c1": 53, "t0": 1892419200, "t1": 2162664000, "w": "fiercely"},
+      {"c0": 54, "c1": 60, "t0": 2203588800, "t1": 2359526400, "w": "enough"},
+      {"c0": 61, "c1": 63, "t0": 2384222400, "t1": 2416680000, "w": "to"},
+      {"c0": 64, "c1": 68, "t0": 2466072000, "t1": 2596608000, "w": "kill"},
+      {"c0": 69, "c1": 73, "t0": 2637532800, "t1": 2744078400, "w": "him."}
+    ]
+  },
+  "tier": "final"
+}
