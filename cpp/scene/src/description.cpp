@@ -107,6 +107,7 @@ float clear_takes(const Draw3& d) {
   const auto& c = d.material.base_color;
   // By the colour that it lets through best: what lies under it is mostly seen through it too, which takes the others.
   const float keeps = std::clamp(std::max({c[0], c[1], c[2]}), 0.f, 1.f);
+  if (d.clear->thin) return c[3] * (1 - (1 - even) / (1 + even) * keeps);  // both of its faces
   return c[3] * (1 - (1 - even) * std::sqrt(keeps));
 }
 

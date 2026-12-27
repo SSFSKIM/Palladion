@@ -110,6 +110,7 @@ void put_frame(const void* frame, ClearFrame f, U step, U light, U width, std::b
   }
   s.each_draw([&](U i, const scene::Draw3& w) {
     if (!w.casts_shadows || w.domain != schema::RadiometricDomain::SceneReferred) of[i] |= 1u << 16;  // kNoShadow
+    if (scene::shows_sky(w)) f.picture = i + 1;
   });
   std::memcpy(to + at.of, of.data(), of.size() * sizeof(U)), f.of = U(at.of / 4);
   std::memcpy(to + at.solids, bodies.data(), bodies.size() * sizeof(Solid)), f.solids = U(at.solids / 4), f.count = U(bodies.size());

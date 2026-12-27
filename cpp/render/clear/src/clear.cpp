@@ -116,11 +116,10 @@ Fragment plan(std::span<const NodeShape> nodes, bool between, bool soft, U exact
       case Does::Again: of(Lists, ReadWrite), of(Sums, ReadWrite), of(Ends, ReadWrite); break;
       case Does::Groups: of(Lists, ReadWrite), of(Groups, s.pass && !exact ? ReadWrite : Write); break;
       case Does::Follow:
-        of(Groups, Read, indirect), of(Lists, ReadWrite), of(Bodies, Read), of(SeenAt, Read), of(Fills, Read), of(Sums, ReadWrite), of(Missed, s.pass ? ReadWrite : Write), of(Ends, ReadWrite), of(Mains, s.pass ? ReadWrite : Write);
-        if (dull) of(Soft, Read);
+        of(Groups, Read, indirect), of(Lists, ReadWrite), of(Bodies, Read), of(SeenAt, Read), of(Fills, Read), of(Sums, ReadWrite), of(Missed, s.pass ? ReadWrite : Write), of(Ends, ReadWrite), of(Mains, s.pass ? ReadWrite : Write), of(Soft, Read);
         break;
       case Does::Missed: of(Groups, Read, indirect), of(Lists, Read), of(Bodies, Read), of(Fills, Read), of(Missed, Read), of(Sums, ReadWrite); break;
-      case Does::Exact: of(Sums, ReadWrite), of(Ends, Read), of(Bodies, Read), of(SeenAt, Read); break;
+      case Does::Exact: of(Sums, ReadWrite), of(Ends, Read), of(Bodies, Read), of(SeenAt, Read), of(Soft, Read); break;
       default:
         of(Sums, Read), of(Ends, Read);
         if (!exact) of(Mains, Read), of(SeenAt, Read), of(Soft, Read);

@@ -108,8 +108,11 @@ std::shared_ptr<const Solids> Solids::of(const std::shared_ptr<const scene::Fram
   for (U k = 0; k < order.size(); ++k) out->all[order[k]].rank = k;
   rays::Casters::Choice choice;  // not `between`: a way begins at what a view's own step shows
   choice.seen = true, choice.bytes = bytes;
+  std::vector<std::uint8_t> met;  // all but the sky's picture, which stands nowhere
+  if (d->scene3->picture) d->scene3->each_draw([&](U, const scene::Draw3& w) { met.push_back(!scene::shows_sky(w)); }), choice.only = met;
   out->throws = out->throws && !view3d::casting_lamps(*d->scene3).empty();
   out->seen = rays::Casters::of(d, U(scene::scene3_steps(*d)), rays::kMoments, choice);
+  if (!out->seen) return nullptr;  // all that there is has been scaled to a point
   return out;
 }
 

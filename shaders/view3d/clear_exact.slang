@@ -118,7 +118,7 @@ void csExact(uint3 t : SV_DispatchThreadID) {
                             if (hasLamp(lit, l) && lampAlong(metAs(l, from), from, way, to) && to.far <= x.far) got += through * to.radiance;
                         }
                     }
-                    if (x.far >= 1e9) { got += through * (bounced ? skyOver(way) : mirrored ? skyAlong(way) : g.frame->behind), ended = true; break; }
+                    if (x.far >= 1e9) { got += through * (bounced ? skyOver(way) : mirrored ? skyAlong(way) : beyond(way)), ended = true; break; }
                     which = solidOf(x.draw);
                     if (which != ~0u) { s_ = faceOf(g.bodies[which], x.triangle, x.corner, x.placed, -way), v = -way; break; }
                     if (bounced && in.rules() == kNobody) { ended = true; break; }

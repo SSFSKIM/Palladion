@@ -890,6 +890,7 @@ abi::Look look_of(const scene::Draw3& d) {
     std::copy_n(place.data(), 3, l.base);
     l.params[1] = place[3];
   }
+  if (d.clear && d.clear->thin) l.params[1] = d.clear->ior;  // see_through.slang's `film`
   std::copy_n(mat.emission.data(), 3, l.emission);
   if (!emission_turns_at_pixel(flags_of(d))) ir::turn_to_light(l.emission);  // none of what is shown as it is
   l.emission[3] = mat.roughness;

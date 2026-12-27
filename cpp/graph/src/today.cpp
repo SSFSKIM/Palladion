@@ -400,8 +400,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       std::vector<Input> made, worn_through;
       if (!worn.empty()) made = materials(false, what, seen, shares, around, 0, lamps_alone);
       auto mirror = mirrored(seen, shares, around, made, hidden("engine.surfaces.front", seen, what, {}), step, step, lamps_alone);
-      auto throws = thrown(seen, step, step);
-      if (!shares.empty() || !around.empty() || roots.clear) front = fronts("engine.surfaces.front", seen, what, {shares, around, mirror, throws}, step, step, lamps_alone);
+      auto throws = thrown(seen, step, what[2].u);  // by the light that the view is lit with, the shutter's mean where lamps alone change
+      if (!shares.empty() || !around.empty() || roots.clear) front = fronts("engine.surfaces.front", seen, what, {shares, around, mirror, throws}, step, what[2].u, lamps_alone);
       if (!worn.empty()) worn_through = through(false, what, seen, front, 0, lamps_alone);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror), std::move(front[0]), std::move(front[1]), std::move(front[2]), std::move(front[3]), std::move(throws)};
       if (!worn.empty()) of.push_back(std::move(made)), of.push_back(std::move(worn_through));

@@ -29,7 +29,7 @@ struct ClearFrame {
   U casting[2];
   U cells, parts;
   float behind[3];
-  U pad;
+  U picture;
 };
 static_assert(sizeof(ClearFrame) == 160);
 struct Solid {

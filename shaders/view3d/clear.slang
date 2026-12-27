@@ -126,6 +126,17 @@ float3 sumIn(uint at) { return float3(g.sums[at], g.sums[at + 1u], g.sums[at + 2
 float3 skyFrom(GlintLight* c, float3 way) { return g.frame->sky == 0u ? SHADED->step[0].env.rgb : skyRadiance(way.z, c->overhead.rgb, c->horizon.rgb, c->ground.rgb); }
 float3 skyOver(float3 way) { return skyFrom((GlintLight*)sky(), way); }  // what a matte thing gets of the sky
 float3 skyAlong(float3 way) { return skyFrom(glints(), way); }           // and what a way finds that has been mirrored
+// What a way finds that no face has mirrored and that ends on nothing: what the eye sees there, the flat background or a sky's picture, as far
+// as the view shows it; past the view's edge it is the sky that lights the scene.
+float3 beyond(float3 way) {
+    if (g.frame->picture == 0u) return g.frame->behind;
+    const float3 at = inPicture(camera()->origin + way);
+    if (camera()->perspective != 0.0 && at.z > 0.0 && inside(at.xy)) {
+        const uint p = pixelOf(int2(at.xy));
+        if (g.seen[p].draw == g.frame->picture - 1u && g.soft[2u * p + 1u] >> 16 != 0u) return unpackHalf4(uint2(g.soft[2u * p], g.soft[2u * p + 1u])).rgb;
+    }
+    return skyAlong(way);
+}
 // What things about a place send on to a matte surface there, as the build has measured it, and the stated fill, with nothing in the way.
 float3 fillAbout(float3 at, float3 normal) {
     if (g.frame->sky == 0u) return 0.0;
@@ -312,7 +323,7 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
             o.lamps = threeAnd(lit, f2h(share)), o.round = threeAnd(round, f2h(bright(glint + max(sheen, 0.0))));
             shows = float4(s.emitted + matte * (lit + round) + glint + max(sheen, 0.0), 1.0);
         } else {
-            shows = float4(toLight(d.base.rgb), 1.0);
+            shows = float4(ownLight(chunkOf(SHADED, f.triangle).looks) ? d.base.rgb : toLight(d.base.rgb), 1.0);
         }
     }
     g.seen[at] = o;
@@ -883,7 +894,7 @@ struct Walk {
         foot += wide * min(far, 1e4);
 #endif
         if (!some) {
-            ends(strength, 5u, even(), b.through * ((tree & kMirrored) != 0u ? skyAlong(b.way) : g.frame->behind));  // straight through it the eye sees what it sees beside it
+            ends(strength, 5u, even(), b.through * ((tree & kMirrored) != 0u ? skyAlong(b.way) : beyond(b.way)));  // straight through it the eye sees what it sees beside it
             return n > 0u;
         }
         const uint which = solidOf(x.draw);

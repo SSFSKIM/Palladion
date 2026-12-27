@@ -46,7 +46,7 @@ struct ClearFrame {
     uint2 casting;            // the lamps that throw shadows, a bit each
     uint cells, parts;        // rays of a pair: a square of cells over the solid's disc, and each from as many squared parts of the lamp
     float3 behind;            // the flat background, as light
-    uint pad;
+    uint picture;             // one more than the draw on which the camera sees a sky's picture; 0: there is none
 };
 struct Solid {  // what the CPU knows of one
     uint draw, triangles;

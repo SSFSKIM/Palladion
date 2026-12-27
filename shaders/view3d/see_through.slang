@@ -9,6 +9,21 @@ import palladion.shader;
 [shader("vertex")]
 VSOut vsSee(uint vid : SV_VertexID) { return vsMesh(vid); }
 
+// A thin sheet of a clear stuff, a pane or a soap bubble (scene::Clear): its two faces stand at one place, what is between them has the look's
+// colour straight on, and the light that goes to and fro between them is counted (light's page, `thin`). What lies behind is held by one
+// opacity for the three channels, by that which gets through least; of the others' more the sheet shows what a grey thing behind it would send.
+// It becomes the look of a surface that mirrors and scatters just so much, over the share that it takes, which is given back.
+bool thinSheet(Look d) { return (d.meta.x & (kFlagTranslucent | kFlagGlass | kFlagDisplay)) == (kFlagTranslucent | kFlagGlass) && d.meta.w == 0u && d.params.y >= 1.0; }
+float film(inout Look d, float3 world, float3 normal) {
+    const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
+    const float ior = d.params.y, c = max(abs(dot(normalize(normal), toEye)), 1e-3), within = sqrt(max(1.0 - (1.0 - c * c) / (ior * ior), 1e-4));
+    const float p = (c - ior * within) / (c + ior * within), q = (ior * c - within) / (ior * c + within), back = 0.5 * (p * p + q * q), once = (ior - 1.0) / (ior + 1.0);
+    const float3 keeps = pow(clamp(d.base.rgb, 1e-4, 1.0), 1.0 / within), by = back * keeps, through = (1.0 - back) * (1.0 - back) * keeps / (1.0 - by * by);
+    const float least = min(min(through.r, through.g), through.b), takes = max(1.0 - least, 1e-3);
+    d.params = float4(0.0, 0.0, d.params.z, once * once / 0.04 * (1.0 + dot(keeps * through, float3(1.0 / 3.0))) - 1.0);
+    d.base = float4(0.5 * (through - least), d.base.a * takes);
+    return takes;
+}
 // What a fragment shows at the samples m: its straight colour, and its opacity.
 // Each colour is held by itself: one that is below none, or no number, which a mesh whose normals have no length makes and one
 // blend after another would carry on, is none. `shown`: it is the colour of a painted surface, display-linear.
@@ -36,7 +51,8 @@ float4 seeColour(VSOut i, bool front, uint m, out bool shown) {
         sNormal = r.normal, sBent = r.bent, sSpread = r.spread;
     }
 #endif
-    const float3 c = sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
+    const float takes = thinSheet(d) ? film(d, i.world, i.nrm) : 1.0;
+    const float3 c = sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front) / takes;
     return float4(select(c >= 0.0, min(c, 65024.0), float3(0.0)), d.base.a);
 }
 #ifdef VIEW_AIR
