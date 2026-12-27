@@ -160,6 +160,12 @@ def test_what_cannot_be_is_refused_at_the_line_and_leaves_the_scene_as_it_was(sc
     scene.thing("cup", "a cup", height=.1)
 
 
+def test_a_person_has_triangles_enough_for_a_face_however_far_off(scene):
+    with pytest.raises(RequestRefused, match="6000 triangles at least"):
+        scene.person("nurse", "a nurse", height=1.68, limits={"triangles": 5000})
+    assert scene.requests == [] and scene.person("nurse", "a nurse", height=1.68, near=60).limits["triangles"] == 8000
+
+
 def test_a_file_that_the_author_has_buys_nothing(scene, home):
     (home / "crate.glb").write_bytes(boxes_glb([Box("crate", (0, 0, 0), (1, 1, 1))]))
     crate = scene.thing("crate", mesh=home / "crate.glb", height=.5)

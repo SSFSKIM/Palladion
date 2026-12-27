@@ -11,6 +11,9 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping
 
+#: Of a person with a face that acts: fewer triangles than its lids, lips and seams take leave nothing for the rest.
+FACE_LEAST = 6_000
+
 PROVIDER = "palladion"  # whose attempts a made step's are in the ledger
 
 

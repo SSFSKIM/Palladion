@@ -48,14 +48,15 @@ def _call(name: str, function: str, arguments: list) -> tuple[object, list[np.nd
 
 
 def thinned(points: np.ndarray, faces: np.ndarray, triangles: int, *, attributes: np.ndarray | None = None,
-            options: int = 0) -> tuple[np.ndarray, float]:
+            options: int = 0, still: np.ndarray | None = None) -> tuple[np.ndarray, float]:
     """``faces`` brought down to ``triangles``, the edge that shows least first, over the vertices that are given; and by how
-    much of a metre it strays. ``attributes`` are such that a difference of 1 weighs as a metre does."""
+    much of a metre it strays. ``attributes`` are such that a difference of 1 weighs as a metre does. ``still``: the points
+    that stay, whatever is asked."""
     p, f = np.ascontiguousarray(points, "<f4"), np.ascontiguousarray(faces, "<u4").ravel()
     a = np.zeros((len(p), 1), "<f4") if attributes is None else np.ascontiguousarray(attributes, "<f4")
     weights = np.full(a.shape[1], 0 if attributes is None else 1 / float(np.ptp(p, 0).max()), "<f4")
     count, back = _call("simplifier", "meshopt_simplifyWithAttributes", [
-        np.zeros_like(f), f, len(f), p, len(p), 12, a, 4 * a.shape[1], weights, a.shape[1], 0, 3 * triangles, 1e30,
+        np.zeros_like(f), f, len(f), p, len(p), 12, a, 4 * a.shape[1], weights, a.shape[1], np.zeros(len(p), "u1") if still is None else still.astype("u1"), 3 * triangles, 1e30,
         options | ABSOLUTE, np.zeros(1, "<f4")])
     return back[0][:count].reshape(-1, 3).astype(np.int64), float(back[-1][0])
 

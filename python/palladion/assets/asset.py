@@ -82,6 +82,11 @@ class Asset(Step):
             self._refuse(f"takes={takes!r} with seed={seed!r}: a seed gives the same picture every time, so leave one of them out")
         extent, exact, self.guessed = _room(self, kind, body, {"width": width, "depth": depth, "height": height}, size)
         self.limits = _limits(self, extent, near, limits)
+        if kind == "person" and mesh is None:
+            from palladion_materializer.formats.recipes import FACE_LEAST
+
+            if self.limits["triangles"] < FACE_LEAST:  # said before anything is paid
+                self._refuse(f"limits={limits!r}: a person speaks, blinks and looks, and a face for that takes {FACE_LEAST} triangles at least, however far off it is")
         rows, of = _parts(self, parts or (), places or {}, made_of)
         origin = f"part:{origin}" if origin not in ORIGINS and origin in {r["name"] for r in rows} else origin or "ground"
         form = {"extent": [chains.number(v) for v in extent], "exact": exact, "origin": origin, "front": "-y", "parts": rows,

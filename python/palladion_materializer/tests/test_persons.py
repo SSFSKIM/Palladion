@@ -13,10 +13,10 @@ from PIL import Image
 from test_figures_made import form, rig
 
 from palladion_materializer import bodies, recipes
-from palladion_materializer.formats.recipes import DEFAULT
+from palladion_materializer.formats.recipes import DEFAULT, FACE_LEAST
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.measure import measure
-from palladion_materializer.recipes.person import detect, fit, gaze, head, marks, paint, plain, wears, whole, within
+from palladion_materializer.recipes.person import detect, fit, gaze, head, make, marks, paint, plain, wears, whole, within
 from palladion_materializer.recipes.person import surface as S
 
 SKIN = np.array([198, 150, 128], "u1")
@@ -70,6 +70,36 @@ def test_a_face_that_was_laid_on_another_shuts_its_eyes_and_opens_its_mouth(face
     assert {"jawOpen", "mouthSmileLeft", "browInnerUp", "eyeLookDownRight", "mouthPucker"} <= set(h.face.shapes)
 
 
+def test_a_face_of_few_triangles_shuts_its_eyes_and_keeps_its_seams(face):
+    theirs, its = other()
+    h = head.headed(face, theirs, its)
+    inside = within.filled_in(face, h, None, fine=False)
+    parts = {"body": replace(theirs, points=theirs.points + (0, 0, -3)), "head": h.rest, "face": h.face, **inside.meshes}
+    for s in parts.values():
+        s.bones = np.ones((len(s.points), 1))
+    stays = make.held(parts, its.wide, h.lids)
+    assert stays["face"].sum() > h.lids.sum() > 100 and stays["head"].any()
+    for most in (FACE_LEAST, 10000):
+        few = make.shared(parts, most, stays)
+        assert sum(len(few[n][0]) if n in few else len(s.faces) for n, s in parts.items()) <= most and all(len(f) for f, _ in few.values())
+        for n in ("head", "face"):
+            assert np.isin(np.flatnonzero(stays[n]), few[n][0]).all(), n
+        skin = [replace(parts[n], faces=few[n][0], uv=np.zeros((len(few[n][0]), 3, 2))) for n in ("face", "head")]
+        for side in plain.SIDES:
+            eye, key = its.at[[i for line in plain.LIDS[side] for i in line]].mean(0), "eyeBlink" + side.capitalize()
+            assert white(skin, [inside.meshes[f"{side} eye"]], eye, .3 * its.wide, **{key: 1}) == 0
+    with pytest.raises(recipes.NotMade, match="limits="):
+        make.shared(parts, 1700, stays)
+
+
+def test_a_person_takes_the_room_that_was_asked_for_from_the_origin_that_was():
+    box = np.array([(-.3, -.1, .2), (.5, .3, 1.0)])
+    of = lambda **more: make.fitted([box], {"extent": ["0.6", "0.4", "1.6"], "exact": "z", "origin": "ground", **more})  # noqa: E731
+    assert of()[0] == pytest.approx(2) and np.allclose(of()[1], (0, 0, .2))
+    assert of(exact="room")[0] == pytest.approx(.75) and of(exact="x")[0] == pytest.approx(.75)
+    assert np.allclose(of(origin="top")[1], (0, 0, 1)) and np.allclose(of(origin="middle")[1], (0, 0, .6))
+
+
 def job(tmp_path, recipe, inputs, of=None, **parameters):
     (tmp_path / "job.json").write_text(json.dumps({"recipe": {"name": recipe, "version": DEFAULT[recipe].version, "parameters": parameters}, "form": of, "inputs": inputs}))
     return recipes.run(tmp_path)
@@ -106,18 +136,20 @@ def test_a_person_has_a_face_that_acts_on_the_body_of_a_rigger(tmp_path, monkeyp
     assert done["ok"], done
     path = tmp_path / "out" / "figure.glb"
     m = measure(path, "files")
-    assert m["triangles"] <= 40000 and told and abs(float(m["extent"][2]) - 1.68) < .25
+    assert m["triangles"] <= 40000 and told and abs(float(m["extent"][2]) - 1.68) < 2e-3
     g = Glb.read(path)
     human = g.doc["extensions"]["VRMC_vrm"]["humanoid"]["humanBones"]
     assert {"leftEye", "rightEye", *bodies.NEEDED} <= set(human)
     named = {x["name"]: x for x in g.doc["meshes"]}
     assert {"body", "head", "face", "left eye", "right cornea", "lashes", "teeth", "tongue"} <= set(named)
-    assert {"eyeBlinkLeft", "eyeBlinkLeft.mid", "jawOpen", "mouthFunnel"} <= set(named["face"]["extras"]["targetNames"])
+    assert {"eyeBlinkLeft", "eyeBlinkLeft.mid", "jawOpen", "mouthFunnel", "mouthRollOut"} <= set(named["face"]["extras"]["targetNames"])
+    assert named["face"]["extras"]["halfway"]["eyeBlinkLeft.mid"] == "eyeBlinkLeft"
     assert "jawOpen" in named["teeth"]["extras"]["targetNames"]
     card = tomllib.loads((tmp_path / "out" / "card.toml").read_text())
     eye = g.table(named["left eye"]["primitives"][0]["attributes"]["POSITION"]).astype(float) @ S.OURS.T
     assert card["eyes"]["left"][0] == "leftEye" and np.linalg.norm(eye - np.array(card["eyes"]["left"][1:]), axis=1).max() < .05
-    assert card["clear"] == ["left cornea", "right cornea"]
+    assert card["clear"] == ["left cornea", "right cornea"] and card["eyes"]["moves"] == 1  # a round eye turns as far as it is asked
+    assert ("normalTexture" in g.doc["materials"][named["body"]["primitives"][0]["material"]]) and np.ptp(g.table(named["face"]["primitives"][0]["targets"][named["face"]["extras"]["targetNames"].index("mouthRollOut")]["POSITION"]), axis=0).max() > 1e-3
 
 
 def test_the_line_between_lips_is_taken_from_the_picture():
@@ -142,7 +174,8 @@ def test_drawn_eyes_are_as_wide_as_the_picture_has_them():
         im[np.hypot((x - at[0]) / 80, (y - at[1]) / 62) < 1], im[far < 34], im[far < 14] = (238, 240, 244), (110, 70, 40), (10, 10, 10)
     out = gaze.opened(im, seen)
     for side in plain.SIDES:
-        (a, b), at = out[[plain.LIDS[side][0][0], plain.LIDS[side][0][-1]], :2], im.shape
+        (a, b), at_ = out[[plain.LIDS[side][0][0], plain.LIDS[side][0][-1]], :2], out[plain.IRIS[side][0], :2]
+        assert abs(a[1] - at_[1]) < 5 and abs(b[1] - at_[1]) < 5  # its corners as high as its middle, not on the lower lid
         assert abs(abs(a[0] - b[0]) - 160) < 8 and abs(out[plain.LIDS[side][1][4], 1] - out[plain.LIDS[side][0][4], 1] - 124) < 8
     im[:] = SKIN
     assert (gaze.opened(im, seen) == seen).all()
@@ -222,6 +255,18 @@ def test_a_pigtail_that_only_the_body_has_is_drawn_flat():
     assert whole.bared(hair, made(p, np.full((len(p), 3), 230)), its, cut, lambda c: np.zeros(c.shape[:-1])) is hair  # long hair that both have
 
 
+def test_a_neck_that_is_open_behind_is_no_wider_than_its_middle():
+    _, its = other()
+    size, at = its.wide, its.at[152] + (0, .45 * its.wide, -.35 * its.wide)
+    i, j = (v.ravel() for v in np.meshgrid(np.arange(30), np.arange(72), indexing="ij"))
+    t, up = np.meshgrid(np.arange(72) * np.pi / 36, np.linspace(-1.2, 1.2, 31))
+    p = np.stack([.35 * size * np.cos(t), .35 * size * np.sin(t), up * size], -1).reshape(-1, 3) + at
+    quads = np.stack([i * 72 + j, i * 72 + (j + 1) % 72, (i + 1) * 72 + (j + 1) % 72, (i + 1) * 72 + j], 1)
+    tube = lambda q: S.Surface(p, f := plain.three(q), np.full((len(f), 3, 2), .5), {"colour": np.broadcast_to(SKIN, (8, 8, 3)).copy()})  # noqa: E731
+    _, whole_, open_ = whole.neck(tube(quads), tube(quads[(j < 9) | (j > 27)]), its, at, at + (0, 0, .5 * size), lambda c: np.ones(c.shape[:-1]))
+    assert np.allclose(whole_, .35 * size, atol=.1 * size) and np.allclose(open_, whole_, atol=.05 * size)
+
+
 def test_glasses_are_found_taken_off_and_drawn_anew(face):
     theirs, its = other()
     of, parts = [theirs], []
@@ -273,6 +318,13 @@ def test_the_head_is_cut_out_of_a_picture_and_a_mask_is_refused(tmp_path, monkey
     monkeypatch.setattr(detect, "face", lambda picture, *a, **k: at if picture.shape[0] == 600 else None)
     done = job(tmp_path, "near", [["picture", "in.png"]])
     assert done["ok"] and (done["media"]["width"], done["media"]["gives"]) == (1024, "picture")
+    im[:] = (255, 0, 0)  # past its edge the ground goes on, however wide it is asked
+    for wide, ok in (("0", False), ("400", True)):
+        (tmp_path / wide).mkdir()
+        Image.fromarray(im).save(tmp_path / wide / "in.png")
+        done = job(tmp_path / wide, "near", [["picture", "in.png"]], wide=wide)
+        assert done["ok"] is ok and (ok or "wide is 0" in done["reason"])
+    assert (np.asarray(Image.open(tmp_path / "400" / "out" / "head.png")) == (255, 0, 0)).all()
     monkeypatch.setattr(detect, "face", lambda *a, **k: None)
     (tmp_path / "again").mkdir()
     (tmp_path / "again" / "in.png").write_bytes((tmp_path / "in.png").read_bytes())

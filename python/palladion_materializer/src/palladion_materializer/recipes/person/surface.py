@@ -10,7 +10,7 @@ import numpy as np
 
 from ..bake import _nearest_on, covered, opened
 from ..clean import cleaned, groups, places
-from ..glb import Glb, textures
+from ..glb import Glb, shown, textures
 from ..rays import Rays, across, dot, in_parts, unit
 
 OURS = np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])  # glTF's axes to the engine's
@@ -21,7 +21,7 @@ class Surface:
     points: np.ndarray  # (n, 3)
     faces: np.ndarray  # (m, 3)
     uv: np.ndarray  # (m, 3, 2) by corner, v downwards
-    pictures: dict[str, np.ndarray] = field(default_factory=dict)  # "colour" (h, w, 3), "rough" (h, w): 8 bits
+    pictures: dict[str, np.ndarray] = field(default_factory=dict)  # "colour" (h, w, 3), "rough" (h, w), "relief" (h, w, 3), normals about the skin's own: 8 bits
     bones: np.ndarray | None = None  # (n, bones)
     shapes: dict[str, np.ndarray] = field(default_factory=dict)  # (n, 3) each
 
@@ -66,17 +66,18 @@ def read(path: Path) -> Surface:
     one = places(m.points)
     _, first = np.unique(one, return_index=True)
     out = Surface(m.points[first] @ OURS.T, one[m.faces], uv)
-    pictures = {}
-    if worn is not None:
-        for name, use in textures(g.doc["materials"][worn]):
-            t = g.doc["textures"][use["index"]]
-            source = t.get("source", next((e["source"] for e in t.get("extensions", {}).values() if "source" in e), None))
-            if source is not None and name in ("baseColorTexture", "metallicRoughnessTexture"):
-                pictures[name] = opened(g.picture(source))
-    out.pictures["colour"] = pictures["baseColorTexture"][..., :3] if "baseColorTexture" in pictures else np.full((4, 4, 3), 160, "u1")
-    if "metallicRoughnessTexture" in pictures:
-        out.pictures["rough"] = pictures["metallicRoughnessTexture"][..., 1]
+    out.pictures = pictures(g, worn)
     return out.only(np.arange(len(out.faces)))
+
+
+def pictures(g: Glb, material: int | None) -> dict[str, np.ndarray]:
+    """What a material wears, as a ``Surface`` has it."""
+    means = {"baseColorTexture": ("colour", slice(3)), "metallicRoughnessTexture": ("rough", 1), "normalTexture": ("relief", slice(3))}
+    out = {"colour": np.full((4, 4, 3), 160, "u1")}
+    for name, use in textures(g.doc["materials"][material]) if material is not None else ():
+        if name in means and (source := shown(g.doc["textures"][use["index"]])) is not None:
+            out[means[name][0]] = opened(g.picture(source))[..., means[name][1]]
+    return out
 
 
 # -- colours ------------------------------------------------------------------------------------------------------------------
@@ -361,16 +362,16 @@ def edged(im: np.ndarray, uv: np.ndarray, which: np.ndarray, wide: int = 4) -> n
     return out
 
 
-def painted(s: Surface, which: np.ndarray, colours: np.ndarray) -> Surface:
-    """Some of its triangles in the colours, 0 to 1, that its points are told."""
-    im, on = s.pictures["colour"].copy(), np.flatnonzero(which)
+def painted(s: Surface, which: np.ndarray, colours: np.ndarray, of: str = "colour") -> Surface:
+    """Some of its triangles in the colours, 0 to 1, that its points are told; ``of``: which of its pictures."""
+    im, on = s.pictures[of].copy(), np.flatnonzero(which)
     h, w = im.shape[:2]
     for part in covered((s.uv[on] * (w, h)).reshape(-1, 2), np.arange(3 * len(on)).reshape(-1, 3), w, h):
         x, y, t, b, c = part()
         ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
         share = np.stack([1 - b[ok] - c[ok], b[ok], c[ok]], 1)[..., None]
         im[y[ok], x[ok]] = np.clip((colours[s.faces[on[t[ok]]]] * share).sum(1) * 255 + .5, 0, 255).astype(np.uint8)
-    return replace(s, pictures={**s.pictures, "colour": edged(im, s.uv, which)})
+    return replace(s, pictures={**s.pictures, of: edged(im, s.uv, which)})
 
 
 def without(s: Surface, gone: np.ndarray, of: np.ndarray, wide: float) -> Surface:
