@@ -86,7 +86,7 @@ One node makes one part: the front passes of the 2D function draw into scratch o
 
 **2. The grid is the layer's own** (binding). Cells a unit are taken from a ladder of steps of √2 that starts at 2 cells a pixel for a layer at rest: the first at which a pixel is at least 2 cells wide in this frame, or 1.41 in a frame of more than 2560 x 1600 pixels, which are smaller to the eye (`fine_frame`, of the frame itself, whatever part of it asks; layers in the world, and kept pictures inside them, keep 2). The grid starts at the layer's origin. A layer is cut into parts of 2016 x 2016 cells (126 tiles; 253 is the most that the passes take at once, and a frame that zooms made twice as many cells by those, see below), each drawn alone, so that its bytes don't depend on which parts the frame sees.
 
-**3. Tiles of 16 x 16 cells, by kind** (provisional). A word a tile: empty; one value; smooth, held at 9 points with a parabola through them along each axis; or full, 8 bits a channel between the tile's least and most, with 3 more cells on each side. What a tile is said to be holds for those 3 cells too. So a pixel reads the one tile its middle lies in, and an empty, plain or opaque tile is settled by its word.
+**3. Tiles of 16 x 16 cells, by kind** (provisional). A word a tile: empty; one value; smooth, held at 9 points with a parabola through them along each axis; or a value a cell, 8 bits a channel between the tile's least and most (since 2026-12-27 most cells as a place between two of their block, below), with 3 more cells on each side. What a tile is said to be holds for those 3 cells too. So a pixel reads the one tile its middle lies in, and an empty, plain or opaque tile is settled by its word.
 
 **4. The read.** The cells by the shares of them that the pixel covers, up to 4 x 4, summed in whole numbers; and at each of the pixel's four sides, what the side cuts off its cell other than by the share. For that the cells are summed across the pixel to a line of eight, and five of the line say what the cell at the side holds: an edge between the two colours beside it, which lies where the cell's mean says, a slope, or some of each. All four channels have one edge, and a cell of a third colour has none. So an edge that lies along the cells is read as exactly as it was drawn, wherever it lies in its cell. In a smooth tile, the value at the pixel's middle. A turned layer: every cell by the same weight along both of the pixel's own axes, over their sum (measured above).
 
@@ -336,6 +336,34 @@ Of all parts that the first frame reads, MB (`LayerCells::words` on the processo
 | `orbits`, at 1080p | 4 | 230 | 230 | 98 |
 
 A painted plane is mostly tiles of one value: three in four in the back planes, one in three in the front ones. The count is too high where an edge makes the eight tiles around it full too, and too low where a gradient bends more than a smooth tile can follow. By layer the parts hold 0.2 to 1.24 of it, and by film less than it each time. So the limit counts it. Counted by the most, two shots of 8 planes were past it while they held a third of a gigabyte: some planes were drawn, in a run of their own, for longer than reading them takes.
+
+### Cells between two of their block's (2026-12-27)
+
+A tile with a value a cell took 488 words, and a plane of texture at 4K 127 to 250 MB, so a frame could read 6 to 12 of them. Now such a tile (`LAYER_PAIRS`) holds its cells in 36 blocks of 4 x 4. A block is four words: two of its own cells, and for each cell a place between them in fifteenths. The two are the ends of the line along which the block's cells differ most, in the tile's own 8-bit steps, so an author's plain colours stay themselves. Of the blocks with a cell more than three 255ths off, the fourteen worst keep all of their cells, 16 words each. So a tile takes 148 to 372 words whatever is in it, and what a frame's layers can take at the most stays under what the store has wherever what they are taken to need does. The host takes a tile with an edge to need 200.
+
+What the parts hold, MB, by `pld-n5-layer-holds` on the first frame (six sizes of the push for `push20`):
+
+| film | taken to need | hold | held before |
+|---|---|---|---|
+| `pan24` 4K, all 24 layers | 705 | 472 | 1,403 |
+| `painted` 4K | 221 | 152 | 424 |
+| `fade12` 4K, its first shot | 227 | 119 | 320 |
+| `iris8` 4K, two shots | 247 | 129 | 333 |
+| `orbits` 1080p | 107 | 26 | |
+| `push20` 1080p | 1,206 | 816 | |
+
+What it changes in the picture, of 255 against frames drawn without layers, before and now:
+
+| frames, 1080p | mean | off by more than 4 | the most |
+|---|---|---|---|
+| `fade8`, the first four | 0.080, 0.082 | 0.38%, 0.39% | 39, 39 |
+| `fade8`, in the cross-fade | 0.054, 0.055 | 0.11%, 0.11% | 19, 19 |
+| `push20`, frame 102 | 0.090, 0.092 | 0.06%, 0.06% | 32, 32 |
+
+- **By how much a cell may be off** was chosen on 5,000 tiles of `painted` and `pan24`. At three 255ths one block in twenty keeps its cells. A limit that grows with the block's contrast would leave one in a hundred, 154 words a tile for 180, and pixels up to 9 of 255 off at hard edges.
+- **The places are in 64ths** (`273 k + 32 >> 6`), even to a hundredth. In 16ths one of the fifteen steps is twice as long, and a fifth more blocks keep their cells.
+- **Cards** (`engine.cards2d`) are drawn for one frame and keep `LAYER_FULL`: nothing is saved by packing them.
+- Not taken: BC7 images, read by the texture unit, are as large, and would need images beside the store's buffers. Tiles without borders would save a third more, for a second look-up at a tile's edge.
 
 ## What is worth keeping (2026-12-25)
 
