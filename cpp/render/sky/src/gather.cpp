@@ -9,6 +9,7 @@
 
 #include "../../view3d/src/id_step.h"
 #include "../../view3d/src/images_step.h"
+#include "palladion/render/kept/arrived.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/lit.h"
@@ -30,8 +31,11 @@ using enum sends::Port;
 namespace id_step = view3d::id_step;
 
 constexpr U Places = sends::kOwnPorts;  // of kArrivedSeen and kArrivedJoined
+// Of kGather and kArrivedJoined, the last: what is known already, and which places are left (kept/arrived.h). None: all are asked.
+constexpr U kept_port(bool joined) { return sends::kOwnPorts + (joined ? 1 : 0); }
 enum Slot : U { StepRecord, Records, Addresses, Values, Table, Meshes, Found, Own, Report };
 constexpr U kBands = 4;  // gather.slang's
+constexpr U kEntries = 5;
 constexpr A kOwnBytes = 16;
 struct Push {  // mirror.slang's
   A frame, shaded, own, rays, more, table, kept, sides, tiles;
@@ -42,6 +46,7 @@ static_assert(sizeof(Push) == shaders::push::gather::g::size && sizeof(Push) <= 
 U cells(U pixels, U cell) { return (pixels + cell - 1) / cell; }
 bool by_pixel(const Node& n) { return n.kind->id == kArrivedSeen; }
 bool joins_others(const Node& n) { return n.kind->id == kArrivedJoined; }
+bool goes_on(const Node& n) { return !by_pixel(n) && !n.inputs[kept_port(joins_others(n))].empty(); }
 
 A rest_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
@@ -73,9 +78,27 @@ Fragment plan(const NodeShape& n, bool joins) {
     f.capacities = {"rest"};
     return f;
   }
+  const U kept = kept_port(n.kind == kArrivedJoined);
+  const bool goes = !n.inputs[kept].empty();
+  const auto reads_kept = [&](PassTemplate& p, U stages) {
+    if (!goes) return;
+    p.uses.push_back({SlotRef::input(kept, 0, kept::ArrivedKeptPlaces), Read, cs}), p.uses.push_back({SlotRef::input(kept, 0, kept::ArrivedKeptAsked), Read, stages});
+  };
   if (n.kind == kArrivedJoined) {
     PassTemplate p = pass("arrived.join");
     p.uses.push_back({SlotRef::input(Places), Read, cs}), p.uses.push_back({SlotRef::output(), Write, cs});
+    reads_kept(p, cs);
+    f.passes.push_back(std::move(p));
+    return f;
+  }
+  if (goes) {
+    PassTemplate p = pass("arrived.gather");
+    p.uses.push_back({SlotRef::own(Found), Write, cs});
+    reads_kept(p, cs | gpu::kStageIndirect);
+    f.passes.push_back(std::move(p));
+    p = pass("arrived.join");
+    p.uses.push_back({SlotRef::own(Found), Read, cs}), p.uses.push_back({SlotRef::output(), Write, cs});
+    reads_kept(p, cs);
     f.passes.push_back(std::move(p));
     return f;
   }
@@ -106,7 +129,7 @@ Sizes sizes(const SizeContext& c, bool joins) {
   const A places = view3d::arrived_places(c.width, c.height, gather_cell(c.height));
   if (f.view3d.around.size() <= c.nodes[0]->params[kLight].u) s.error = "light that arrives: the frame has no light from all round";
   s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], sends::places(*c.nodes[0], f).bytes, sends::table_bytes(*c.nodes[0]), view.slots[view3d::raster_step::kMeshes],
-             joins && !by_pixel(*c.nodes[0]) ? view3d::kArrivedBytes * places : 16, kOwnBytes, kOwnBytes};
+             (joins && !by_pixel(*c.nodes[0])) || goes_on(*c.nodes[0]) ? view3d::kArrivedBytes * places : 16, kOwnBytes, kOwnBytes};
   if (c.dispatch_limit && (c.width + 7) / 8 > c.dispatch_limit) s.error = "light that arrives: more tiles in a row than one dispatch covers";
   else if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "light that arrives: a slot exceeds the contiguous byte limit";
   return s;
@@ -136,12 +159,14 @@ void record(RecordContext& c, bool joins) {
   if (!e) return;
   const sends::Reads of{c, *e};
   const TableRow row = sends::put_table(of, sends::table(of));
-  const bool join = others || (!seen && pass == 1 + kBands);
-  const A found = of.address(seen || others ? SlotRef::input(Places) : joins ? SlotRef::own(Found) : SlotRef::output());
-  const Push p{of.address(SlotRef::own(Values)), of.address(SlotRef::own(Addresses)), seen ? of.address(SlotRef::own(Own)) : 0, found, seen || join ? of.address(SlotRef::output()) : 0, row.address, 0, 0, 0, seen || join ? 0 : pass - 1};
-  gpu::Pipeline* pipeline = pipelines[1 + (glass ? 3 : 0) + (seen ? 2 : join ? 1 : 0)];
+  const bool goes = goes_on(n), join = others || (!seen && pass == (goes ? 2 : 1 + kBands));
+  const auto kept = [&](U part) { return goes ? of.address(SlotRef::input(kept_port(others), 0, part)) : A(0); };
+  const A found = of.address(seen || others ? SlotRef::input(Places) : joins || goes ? SlotRef::own(Found) : SlotRef::output());
+  const Push p{of.address(SlotRef::own(Values)), of.address(SlotRef::own(Addresses)), seen ? of.address(SlotRef::own(Own)) : 0, found, seen || join ? of.address(SlotRef::output()) : 0, row.address, kept(kept::ArrivedKeptPlaces), 0, kept(kept::ArrivedKeptAsked), seen ? 0 : join ? A(!others && !joins) : pass - 1};
+  gpu::Pipeline* pipeline = pipelines[1 + (glass ? kEntries : 0) + (seen ? 2 : goes ? join ? 4 : 3 : join ? 1 : 0)];
   const U cell = seen ? 1 : gather_cell(c.height), across = cells(cells(c.width, cell), 8), down = cells(cells(c.height, cell), 8);
-  e->dispatch(pipeline, &p, sizeof p, across, seen || join ? down : cells(down, kBands));
+  if (goes && !join) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[of.find(SlotRef::input(kept_port(others), 0, kept::ArrivedKeptAsked))][0], 4 * kept::kArrivedOne);
+  else e->dispatch(pipeline, &p, sizeof p, across, seen || join ? down : cells(down, kBands));
   e->end();
 }
 
@@ -167,12 +192,13 @@ void add_members(Registry& r, bool worn) {
     const bool seen = std::string_view(kind) == kArrivedSeen, others = std::string_view(kind) == kArrivedJoined;
     i.forms = {seen ? view3d::kArrivedSeenForm : view3d::kArrivedForm, "", sends::forms()};
     if (seen || others) i.forms.inputs.push_back({view3d::kArrivedForm});
+    if (!seen) i.forms.inputs.push_back({kept::kArrivedKeptForm});
     auto& x = i.exec;
     x.modules = worn ? decltype(x.modules){addresses.module, shaders::gather_materials(), shaders::gather_materials_glass()} : decltype(x.modules){addresses.module, shaders::gather(), shaders::gather_glass()};
     x.fits = [worn](const FitContext& c) { return c.within(worn ? "surfaces without a package's shader" : "surfaces that wear a package's shader", c.nodes[0]->inputs[Materials].empty() == worn, 0); };
     x.pipelines = {addresses};
     for (const U glass : {1u, 2u})
-      for (const char* entry : {"csGather", "csJoin", "csSeen"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[glass], entry, std::string("arrived.") + entry});
+      for (const char* entry : {"csGather", "csJoin", "csSeen", "csGatherAsked", "csJoinAsked"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[glass], entry, std::string("arrived.") + entry});
     const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{shaders::gather(), shaders::gather_images()}, {shaders::gather_glass(), shaders::gather_glass_images()},
         {shaders::gather_materials(), shaders::gather_materials_images()}, {shaders::gather_materials_glass(), shaders::gather_materials_glass_images()}};
     view3d::images_step::with_images(x, pairs);
@@ -193,20 +219,24 @@ void add_members(Registry& r, bool worn) {
 std::string gather_group(const GatherQuality& q) { return std::to_string(q.first) + (q.joins ? "" : ".alone"); }
 std::uint32_t gather_cell(std::uint32_t height) { return height > 1620 ? 8 : 4; }
 
-std::optional<NodeRef> Lit::arrived(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters, const std::optional<NodeRef>& found) {
-  if (!all_at_ || (!gathers_ && !found)) return std::nullopt;
+std::optional<NodeRef> Lit::places(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const Lighted& lit, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters, const Arriving& how) {
+  if (!all_ || (!gathers_ && !how.found)) return std::nullopt;
+  if (!all_at_) all_at_ = rays::add_scene(b, *all_);
   gathered_ = true;
+  auto [params, inputs] = sends::made(b, *d_, formulas, surfaces, all_at_, lit.materials, step, light, whole, casters);
+  inputs[Shares] = lit.shares;
+  if (lit.around) inputs[Round] = {Input::of(*lit.around)};
+  if (how.found) inputs.push_back({Input::of(*how.found)});
+  inputs.push_back(how.kept ? std::vector{Input::of(*how.kept)} : std::vector<Input>{});
+  return b.add(how.found ? kArrivedJoined : kGather, std::move(params), std::move(inputs));
+}
+std::optional<NodeRef> Lit::arrived(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters, const Arriving& how) {
+  if (!all_at_) return std::nullopt;
+  const auto at = places(b, formulas, surfaces, {shares, around, materials}, step, light, whole, casters, how);
+  if (!at) return std::nullopt;
   auto [params, inputs] = sends::made(b, *d_, formulas, surfaces, all_at_, materials, step, light, whole, casters);
   inputs[Shares] = shares, inputs[Round] = {Input::of(around)};
-  NodeRef places;
-  if (found) {
-    auto with = inputs;
-    with.push_back({Input::of(*found)});
-    places = b.add(kArrivedJoined, params, std::move(with));
-  } else {
-    places = b.add(kGather, params, inputs);
-  }
-  inputs.push_back({Input::of(places)});
+  inputs.push_back({Input::of(*at)});
   return b.add(kArrivedSeen, std::move(params), std::move(inputs));
 }
 
@@ -215,15 +245,16 @@ void register_gather(Registry& r) {
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_gather: " + error); };
   if (!r.kind(kSkyLight)) throw std::logic_error("register_gather: after register_sky");
   require(r.add_form({.id = view3d::kArrivedForm, .components = {{.name = "places", .kind = gpu::SlotKind::Bytes, .record_bytes = view3d::kArrivedBytes}}, .rounding = ""}, &error));
-  NodeKind k = sends::kind(r);
-  k.id = kGather, k.reuse = Reuse::Frame;
-  require(r.add_kind(k, &error));
-  PortDecl places;
-  places.name = "places";
-  k.id = kArrivedSeen, k.inputs.push_back(places);
-  require(r.add_kind(k, &error));
-  k.id = kArrivedJoined;
-  require(r.add_kind(k, &error));
+  if (!r.form(kept::kArrivedKeptForm)) require(r.add_form(kept::arrived_kept_form(), &error));
+  PortDecl places, kept;
+  places.name = "places", kept.name = "kept", kept.list = kept.optional = true;
+  const auto add = [&](const char* id, std::initializer_list<PortDecl> after) {
+    NodeKind k = sends::kind(r);
+    k.id = id, k.reuse = Reuse::Frame;
+    k.inputs.insert(k.inputs.end(), after);
+    require(r.add_kind(std::move(k), &error));
+  };
+  add(kGather, {kept}), add(kArrivedSeen, {places}), add(kArrivedJoined, {places, kept});
   add_members(r, false);
   if (const char* of = std::getenv("PLD_ARRIVED")) require(r.prefer(kGather, gpu::DeviceClass::VulkanCore, {of}, &error));  // STUDY
   else require(r.leave_out(kGather, gpu::DeviceClass::VulkanCore, &error));
