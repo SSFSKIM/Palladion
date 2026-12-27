@@ -179,6 +179,12 @@ struct AllArrives : IArriving {
 // the crowd, where the openness alone is 4 to 34 off, too dark.
 float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * saturate(color) * (1.0 - open)); }
 
+// Of light that is what is left of larger numbers, and with them of `like`: how much there is, they say, and hardly which colour it is.
+// A floor in a green box's shade would be red. So the less of `like` it is, from a half on, the more it has that one's colour.
+float3 hueHeld(float3 left, float3 like) {
+    const float much = dot(left, float3(1)), all = max(dot(like, float3(1)), 1e-12);
+    return lerp(like * (much / all), left, saturate(2.0 * much / all));
+}
 // The places' light at a point, by how near each is: on a surface of that normal to which even light comes from `toward`, the normal
 // where all is open, `open` of it, and `keeps` with what stands near sends on; and in a lobe that wide about the way `r`. The rules
 // and their numbers hold the least error at thousands of points of six scenes against many rays a point.
@@ -215,8 +221,8 @@ void sentBack(AroundLight* c, float3 at, float3 normal, float3 toward, float3 r,
     // nothing arrives: the places are much larger than what lies about a contact, and would light it as the open table is.
     const float3 whole = max(a + float3(dot(red.yzw, normal), dot(green.yzw, normal), dot(blue.yzw, normal)), 0.0), lifted = keeps / max(open, 1e-4);
     const float reaches = min(open / kFillDeep, 1.0) / all;
-    facing = max(min(a + along * lifted - lacks * (1.0 - keeps), whole * lifted), 0.0) * reaches;
-    from = clamp(float3(dot(red, b), dot(green, b), dot(blue, b)), 0.0, (2.0 - width) * whole) * reaches;
+    facing = hueHeld(max(min(a + along * lifted - lacks * (1.0 - keeps), whole * lifted), 0.0), a * lifted) * reaches;
+    from = hueHeld(clamp(float3(dot(red, b), dot(green, b), dot(blue, b)), 0.0, (2.0 - width) * whole), a) * reaches;
 }
 
 // How much of what stands about a surface is near enough to keep off a fill's light, and by which way that light comes to it.
