@@ -397,7 +397,7 @@ def test_a_window_far_away(tmp_path):
         c.translation, c.vertical_fov = (0, 0, .25), 2 * math.atan(1)  # a pixel in 8 is .0625 of the sheet
         plate = sheet("plate", positions=corners)
         _, picture, _ = draw(tmp_path, sheet(), plate, window(), c, size=(8, 8), options=("--tolerance", ".1"))
-        row = picture[4, :, 0] if across == wide else picture[::-1, 4, 0]
+        row = picture[4, :, 0] if across == wide else picture[:, 4, 0]
         ends = np.tan(np.array([wide, high]) / 2)[:: 1 if across == wide else -1]
         x, y = np.meshgrid(*[(np.arange(400) + .5) / 200 * e - e for e in ends])  # places on it as if it stood a metre off
         much = 1 / (1 + x * x + y * y) ** 2

@@ -184,6 +184,14 @@ struct Within {
   }
 };
 
+/// What a snapshot holds of a sky or a fill: what matte surfaces get, in the one form for that.
+template <class V>
+Within<V> matte_part(const Within<V>& of) {
+  std::vector<V> each;
+  for (std::size_t k = 0; k < std::max<std::size_t>(of.steps.size(), 1); ++k) each.push_back(of.at(k)), each.back().mirrored = {}, each.back().apart = 0;
+  return Within<V>::of(each);
+}
+
 /// What a scene's surfaces send on at a frame.
 struct SentAround {
   std::vector<std::array<float, 3>> places;  // view-relative; none: nothing is known of it
