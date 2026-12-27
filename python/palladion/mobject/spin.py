@@ -105,6 +105,7 @@ def stand_apart(handles, items) -> None:
     where something turns it out of the picture's plane, or what holds it, the tilt goes onto the node, whose turn the
     clips go on from."""
     from .lowering import _chain
+    from .membership import in_hand
 
     deep = [h for h in handles if _deep(h)]
     if not deep:
@@ -112,7 +113,8 @@ def stand_apart(handles, items) -> None:
     turned = {id(m.node) for h in (*(h for it in items for h in it._turns_in_space()), *(
         h for h in handles if h.__dict__.get("_updaters"))) for m in h.get_family()}
     for h in deep:
-        if any(id(n) in turned or tilted(n) for n in (h.node, *_chain(h.node))) or getattr(h, "_stands_high", False):
+        # A hand may tilt what it has, and what is attached to something goes with that.
+        if in_hand(h.node) is not None or any(id(n) in turned or tilted(n) for n in (h.node, *_chain(h.node))) or getattr(h, "_stands_high", False):
             lie_flat(h)
 
 
