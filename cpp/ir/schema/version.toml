@@ -131,4 +131,4 @@
 # 87 (the number is given at the merge): liquids: LiquidSolver (LiquidFill) in BakeSolver, and samples with faces of their own: SampledMesh
 #     without a mesh, ShapeSample.mesh, count and triangles, and ShapeMesh.bare.
 version = 87
-fingerprint = "a6d9a884e3d0048d517004534f6d0a814c70bf0c1f59e7c172b928951c87389d"
+fingerprint = "163de02af04c0325b6e3e248f10cafcc88d1680bf92283fb47243ea168412a59"
