@@ -47,8 +47,11 @@ def eye(look, exposure):
     return c
 
 
-def resting(s, t, dark):
-    v, n, tr, m = s.rest(t) if s.rest.__code__.co_argcount > 1 else s.rest()
+def resting(s, t, dark): return surfaces(s.rest(t) if s.rest.__code__.co_argcount > 1 else s.rest(), dark)
+
+
+def surfaces(mesh, dark):
+    v, n, tr, m = mesh
     out = []
     kinds, of = np.unique(m, axis=0, return_inverse=True)
     for k, (r, g, b, rough, metal) in enumerate(kinds):
@@ -110,8 +113,8 @@ def driving(s, t, frames, dark):
     goes = np.linalg.norm(later - v, axis=1) > 1e-3
     out, car = [], []
     for name, on, to in (("rest", ~goes, out), ("car", goes, car)):
-        part = type("Part", (), dict(rest=lambda self, m=(v, n, tr[on[tr[:, 0]]], m[on[tr[:, 0]]]): m))()
-        for x in resting(part, t, dark):
+        mine = (v, n, tr[on[tr[:, 0]]], m[on[tr[:, 0]]])
+        for x in surfaces(mine, dark):
             x.key = f"{name}.{x.key}"
             to.append(x)
     group = Group(*car, *shining(s, t), key="car")
