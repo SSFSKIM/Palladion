@@ -69,7 +69,7 @@ inline bool never_shown(const SceneEvaluator::Impl& e, std::uint32_t i) {
 std::vector<NodePrep::SkyImage::Part> sky_parts(const schema::ImageData&, std::span<const std::array<double, 5>> caps);
 /// The picture, turned, as the three radiances of a Sky (overhead, at the horizon, from the ground) whose upper half gives as
 /// much light on the whole and as much to a floor, and whose lower half as much on the whole. It is what a picture lights
-/// with until its own form of matte and of mirrored light is drawn, which has its differences round the horizon too.
+/// with: the one overhead can be below 0, and then no surface that faces up or aside in the open gets less than nothing.
 std::array<std::array<double, 3>, 3> as_sky(std::span<const NodePrep::SkyImage::Part>, const std::array<double, 9>& turn);
 
 struct FrameLight {
@@ -224,7 +224,9 @@ class LightSteps {
       const double strength = n[P::Illuminance][0];
       const std::pair<Round*, double> parts[] = {{&matte, part(n, P::LightDiffuse)}, {&glints, part(n, P::LightSpecular)}};
       if (p.sky_image) {
-        for (std::size_t k = 0; k < 3; ++k) seen.color[k] = float(n[P::LightColor][k] * strength);
+        for (std::size_t k = 0; k < 3; ++k)
+          seen.color[k] = float(n[P::LightColor][k] * strength), seen.mirrored[k] = float(n[P::LightColor][k] * strength * part(n, P::LightSpecular)),
+          seen.matte[k] = float(n[P::LightColor][k] * strength * part(n, P::LightDiffuse));
         if (!p.sky_image->seen && seen.color == std::array<float, 3>{}) continue;  // one that is seen is black there, and no background
         const auto turn = turn_of(world(i));
         for (std::size_t k = 0; k < 9; ++k) seen.turn[k] = turn ? float((*turn)[k]) : std::numeric_limits<float>::quiet_NaN();  // refused with the frame
