@@ -165,8 +165,9 @@ struct Things : eval::test::Rows {
       for (const double x : {k & 1 ? .7 : -.7, k & 2 ? .5 : -.5, k & 4 ? .5 : -.5}) corners.push_back(x);
     for (const auto& q : {std::array<U, 4>{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}})
       for (const U k : {0, 1, 2, 0, 2, 3}) sides.push_back(q[k]);
-    const U box = mesh(0), stone = shader(At::SurfaceMaterial, "Stone", kLook);
+    const U box = mesh(0);
     resources.back() = mesh_of(corners, {}, sides);
+    const U stone = shader(At::SurfaceMaterial, "Stone", kLook);
     shader_value(stone, "base", {0.5, 0.45, 0.4});
     base(box, P::Rotation, constant({std::sin(0.2), 0.15, 0, std::cos(0.2)})), base(box, P::Translation, constant({2.4, -1.1, 0}));
     schema::NodeKindUnion k;
@@ -229,6 +230,7 @@ struct Asking {
 constexpr char kAsk[] = "check.opacity", kRead[] = "check.opacity.read";
 enum Port_ : U { Through, Scene, Surfaces, Rows, Textures };
 enum Own : U { Camera, Words, First };
+constexpr U kWork = U(First) + U(opacity::Asked::Work), kReported = U(First) + U(opacity::Asked::Reported);
 
 void register_ask(graph::Registry& r, std::shared_ptr<const package::Package> package, std::shared_ptr<const Asking> asking) {
   using namespace graph;
@@ -274,14 +276,14 @@ void register_ask(graph::Registry& r, std::shared_ptr<const package::Package> pa
     f.passes = asked->begin(n);
     f.passes.push_back({"clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Words), gpu::Access::Write, copy}}, {}, {}});
     for (U w = 0; w < asking->waves; ++w) {
-      PassTemplate p{"rays", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::own(First + opacity::Asked::Work), gpu::Access::ReadWrite, cs}, {SlotRef::own(Camera), gpu::Access::Read, cs}, {SlotRef::own(Words), gpu::Access::Read, cs}, {SlotRef::input(Scene), gpu::Access::Read, cs}}, {}, {}};
+      PassTemplate p{"rays", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::own(kWork), gpu::Access::ReadWrite, cs}, {SlotRef::own(Camera), gpu::Access::Read, cs}, {SlotRef::own(Words), gpu::Access::Read, cs}, {SlotRef::input(Scene), gpu::Access::Read, cs}}, {}, {}};
       f.passes.push_back(std::move(p));
       f.passes.push_back(asked->groups()), f.passes.push_back(asked->answers(n, SlotRef::own(Words)));
     }
     f.passes.push_back(asked->report());
     for (U k = 0; k < 4; ++k)
       f.passes.push_back({"read", gpu::PassKind::Copy, 0, Axis::None, {{k < 3 ? SlotRef::input(Through, 0, k) : SlotRef::own(Words), gpu::Access::Read, copy}, {SlotRef::output(Port::Main, k), gpu::Access::Write, copy}}, {}, {}});
-    f.judged = {{"lists", {First + opacity::Asked::Reported}}};
+    f.judged = {{"lists", {kReported}}};
     return f;
   };
   i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{Bytes(c.width) * c.height * 4, kMostEntries * 16, kMostEntries * 16, Bytes(c.width) * c.height * 4}}; };
@@ -302,12 +304,12 @@ void register_ask(graph::Registry& r, std::shared_ptr<const package::Package> pa
     room(room_of(c.sizes))([&](opacity::Asked::Room r) { asked->put(c, r, asking->step); });
   };
   i.exec.record = [=](RecordContext& c) {
-    room(room_of(c.sizes))([&](opacity::Asked::Room r) {
+    room(room_of(c.sizes))([&](opacity::Asked::Room r) -> void {
       const std::string& name = c.tmpl.name;
-      if (name == "clear") return c.list.fill(c.pass, 0, c.sizes.slots[Words], 0);
+      if (name == "clear") return void(c.list.fill(c.pass, 0, c.sizes.slots[Words], 0));
       if (name == "read") {
         const auto bytes = [&](U use) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[use][0]].slot].bytes; };
-        return c.list.copy(c.pass, 0, 0, std::min(bytes(0), bytes(1)));
+        return void(c.list.copy(c.pass, 0, 0, std::min(bytes(0), bytes(1))));
       }
       if (name == "opacity.groups") return asked->record_groups(c, r);
       if (name == "opacity.answers") return asked->record_answers(c, r, 0);
@@ -356,7 +358,7 @@ class OpacityAlone : public ::testing::Test {
     for (const gpu::Incident& i : device->errors(errors_).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
   }
 
-  void prepare(Things things, U steps) {
+  void prepare(Things& things, U steps) {
     const auto opened = things.open();
     ASSERT_TRUE(opened);
     workers_ = std::make_shared<SceneWorkers>(opened);
@@ -530,7 +532,8 @@ class OpacityAlone : public ::testing::Test {
 };
 
 TEST_F(OpacityAlone, IsWhatThePictureShows) {
-  ASSERT_NO_FATAL_FAILURE(prepare(Things{}, 1));
+  Things things;
+  ASSERT_NO_FATAL_FAILURE(prepare(things, 1));
   const auto once = std::make_shared<Asking>();
   ASSERT_NO_FATAL_FAILURE(run(once));
   const auto counted = check(*once, 3e-3);

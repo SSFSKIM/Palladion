@@ -18,7 +18,7 @@
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shapes/faces.h"
 #include "palladion/render/view3d/view.h"
-#include "palladion/scene/shaders.h"
+#include "palladion/scene/cutting.h"
 #include "palladion/shaders/pld_opacity_shaders.h"
 
 namespace palladion::render::opacity {
