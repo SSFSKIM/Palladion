@@ -14,6 +14,10 @@
 #include <tuple>
 #include <vector>
 
+namespace palladion::eval {
+class OpenedPackage;
+}
+
 namespace palladion::reference {
 
 struct P2 {
@@ -99,8 +103,36 @@ struct Net {
   bool operator==(const Net&) const = default;
 };
 
+/// A shape's paint that is code of the package's own (its shader). Whoever can run such code hands it in (scene_picture.h).
+class PaintCode {
+ public:
+  virtual ~PaintCode() = default;
+  /// Its colour at a place of the shape: premultiplied and encoded, each number within 0 to 1. `right` and `down`: the change to
+  /// the frame's next pixel, of which it is told a small part; `box`: the least x and y of the shape's box and the greatest.
+  virtual Rgba at(P2 place, P2 right, P2 down, const std::array<double, 4>& box) const = 0;
+};
+
+/// A view: a frame of the scene `scene`, laid down by `laid` from its units, y up from its middle, to this picture's pixels, SVG
+/// order; its frame is `size` units.
+struct View {
+  std::shared_ptr<const eval::OpenedPackage> scene;
+  std::uint32_t node = 0;  // the Footage whose view it is
+  std::vector<std::uint32_t> through;  // the views, from the outermost, in whose scene it is shown; none: the package's own
+  std::int64_t frame = 0;
+  std::array<double, 6> laid{1, 0, 0, 1, 0, 0};
+  std::array<double, 2> size{};
+  bool operator==(const View&) const = default;
+};
+/// What is seen in a view (flat_frame.h show_views): a colour for each of the picture's pixels that asks for one, encoded, and
+/// how far it may be off, in codes.
+struct Seen {
+  int width = 0, height = 0;
+  std::vector<double> rgb;   // three a pixel
+  std::vector<float> error;  // the largest of a pixel's three; 0 where nothing asks
+};
+
 struct Paint {
-  enum class Kind : std::uint8_t { Solid, Linear, Radial, Soft, Image, Field, Form };
+  enum class Kind : std::uint8_t { Solid, Linear, Radial, Soft, Image, Field, Form, Code, View };
   enum class Spread : std::uint8_t { Pad, Reflect, Repeat };
   enum class Space : std::uint8_t { Encoded, Linear, OkLab };
   struct Stop {
@@ -217,6 +249,12 @@ struct Paint {
   // and where `pointwise` says so.
   std::shared_ptr<const Pixels> image;
   bool pixelated = false, pointwise = false;
+  // A Code: `to_gradient` gives the shape's own coordinates, in which its box is.
+  std::shared_ptr<const PaintCode> code;
+  // A View, one colour for each of the picture's own pixels: what it shows, and once that has been drawn what is seen.
+  std::shared_ptr<const reference::View> view;
+  std::shared_ptr<const Seen> seen;
+  std::array<double, 4> box{};
   std::array<Spread, 2> wrap{};   // past its ends along a row, and along a column
   bool operator==(const Paint& o) const;
 };
@@ -309,9 +347,9 @@ struct Picture {
 inline bool Paint::operator==(const Paint& o) const {
   const auto rest = [](const Paint& p) {
     return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from_rest, p.to_image, p.from, p.to, p.sigma, p.fade, p.bright, p.grain,
-                    p.tinted, p.inverse, p.pixelated, p.pointwise, p.wrap);
+                    p.tinted, p.inverse, p.pixelated, p.pointwise, p.wrap, p.code, p.box);
   };
-  return rest(*this) == rest(o) && alike(source, o.source) && alike(net, o.net) && alike(image, o.image) && alike(field, o.field) && alike(form, o.form) && alike(base, o.base);
+  return rest(*this) == rest(o) && alike(source, o.source) && alike(net, o.net) && alike(image, o.image) && alike(field, o.field) && alike(form, o.form) && alike(base, o.base) && alike(view, o.view);
 }
 
 }  // namespace palladion::reference

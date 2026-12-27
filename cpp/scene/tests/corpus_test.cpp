@@ -2298,7 +2298,7 @@ TEST(SceneCorpus, DaylightIsASkyWithAllTheLight) {
     s.mesh(0);
     s.base(s.light(), P::Illuminance, constant({8}));
     const auto fill = s.light(0, S::LightKind::Fill);
-    S::LightT& l = *s.t().nodes[fill]->kind.AsLight();
+    S::LightT& l = *s.pkg->composition->nodes[fill]->kind.AsLight();
     l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0, 0, 0), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1;
     s.base(fill, P::Illuminance, constant({.5}));
     if (stated) s.base(s.light(0, S::LightKind::Fill), P::Illuminance, constant({2}));
