@@ -325,10 +325,11 @@ class LightSteps {
   using P = schema::PropertyId;
   /// LightDiffuse or LightSpecular as it counts: below 0 as 0.
   static double part(const EvaluatedNode& n, P id) { return std::max(n[id][0], 0.0); }
-  /// Whether a light lights nothing matte at any time: what is polished mirrors it, and so it has no say in what surfaces send on.
+  /// Whether a light is there for what is polished to mirror, and nothing else: a picture that no camera sees and that lights
+  /// nothing matte at any time. It has no say in what surfaces send on.
   static bool mirrored_alone(const NodePrep& p) {
     constexpr std::size_t kDiffuse = std::size_t(P::LightDiffuse);
-    return p.track[kDiffuse] < 0 && !p.base[kDiffuse].program && p.base[kDiffuse].values[0] <= 0;
+    return p.sky_image && !p.sky_image->seen && p.track[kDiffuse] < 0 && !p.base[kDiffuse].program && p.base[kDiffuse].values[0] <= 0;
   }
   /// What a light's colour is as light.
   static std::array<double, 3> light_of(const EvaluatedNode& n, P property) { return ir::to_light(std::array<double, 3>{n[property][0], n[property][1], n[property][2]}); }
