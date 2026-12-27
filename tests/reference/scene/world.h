@@ -28,11 +28,14 @@ class Formula {
   struct At {
     Vec point, normal;  // the normal towards the front, unit
     double value = 0;   // the number its colour is read by, where it has one
+    Vec lit{};          // the normal that it is lit by, on the same side, where that is another
+    const Vec& lit_by() const { return dot(lit, lit) > 0 ? lit : normal; }
   };
   virtual ~Formula() = default;
   virtual At at(double u, double v) const = 0;
   /// The point and its two derivatives.
   virtual std::array<Vec, 3> moves(double u, double v) const = 0;
+  virtual Vec point(double u, double v) const { return moves(u, v)[0]; }
   /// Whether the surface has the place (u, v).
   virtual bool has(double, double) const { return true; }
 };
@@ -295,17 +298,20 @@ struct Fill {
     Sent sent{};
   };
   std::vector<Place> places;
+  /// What an even surface gets of it, by the page for the 52nd; or by the one for the 53rd, which gives never more than would arrive with all
+  /// of it open, and may give nothing.
+  enum class Rule : std::uint8_t { Of52, Of53 } rule = Rule::Of52;
   bool some() const { return largest(radiance) > 0 || !places.empty(); }
   /// The places' numbers at a point, the nearer ones' most.
   Sent sent(const Vec& at) const;
   /// What of them comes along the way `to`, to what mirrors.
   static Vec along(const Sent& sent, const Vec& to);
   /// What an even surface of the colour `color` gets of both, times 1 / its colour: `open` of even light arrives there, and
-  /// from about `toward`.
-  Vec even(const Sent* sent, double open, const Vec& toward, const Vec& color) const;
+  /// from about `toward`; `normal` is the surface's.
+  Vec even(const Sent* sent, double open, const Vec& toward, const Vec& normal, const Vec& color) const;
   /// The same where of each colour another share arrives, as past clear things that are dyed.
-  Vec even(const Sent* sent, const Vec& open, const std::array<Vec, 3>& toward, const Vec& color) const {
-    return {even(sent, open.x, toward[0], color).x, even(sent, open.y, toward[1], color).y, even(sent, open.z, toward[2], color).z};
+  Vec even(const Sent* sent, const Vec& open, const std::array<Vec, 3>& toward, const Vec& normal, const Vec& color) const {
+    return {even(sent, open.x, toward[0], normal, color).x, even(sent, open.y, toward[1], normal, color).y, even(sent, open.z, toward[2], normal, color).z};
   }
 };
 

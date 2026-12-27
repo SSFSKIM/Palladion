@@ -1,5 +1,7 @@
 #include "package.h"
+#include "formulas.h"
 #include "moving.h"
+#include "shaders.h"
 
 #include <atomic>
 #include <bit>
@@ -10,6 +12,7 @@
 #include <thread>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/fields.h"
 #include "palladion/eval/finish.h"
 #include "palladion/eval/inside.h"
 #include "palladion/eval/reads.h"
@@ -43,24 +46,41 @@ std::string name_of(const schema::Node& n, std::size_t index) {
 /// A ParametricSurface as its expressions give it, in binary64 (Param 0 = u, Param 1 = v).
 class Expression : public Formula {
  public:
-  Expression(eval::Program program, double time, const std::vector<double>& reads, std::array<double, 4> domain, int value)
-      : program_(std::move(program)), time_(time), reads_(reads), domain_(domain), value_(value) {}
+  /// Of the same three first, with the slopes that it is lit by: it reads what `held` gives there after its own reads.
+  struct Lit {
+    eval::Program held, program;
+  };
+  /// `lit`: where those slopes are others.
+  Expression(eval::Program program, std::optional<Lit> lit, double time, const std::vector<double>& reads, std::array<double, 4> domain, int value)
+      : program_(std::move(program)), lit_(std::move(lit)), time_(time), reads_(reads), domain_(domain), value_(value) {}
 
   std::array<Vec, 3> moves(double u, double v) const override {
-    const auto d = duals(u, v);
+    const auto d = duals(program_, reads_, u, v);
     return {d[0], d[1], d[2]};
   }
+  Vec point(double u, double v) const override {
+    const std::array<double, 2> params{u, v};
+    std::array<double, 4> out{};
+    program_.evaluate({.time = time_, .params = params, .reads = reads_}, std::span<double>(out.data(), program_.output_count()));
+    return {out[0], out[1], out[2]};
+  }
   At at(double u, double v) const override {
-    const auto d = duals(u, v);
-    Vec n = cross(d[1], d[2]);
-    // A pole, where one of the two directions has no length: its limit from inside the domain.
-    for (double step = 1e-7; step < 1e-2 && !(dot(n, n) > 1e-24 * std::pow(dot(d[1], d[1]) + dot(d[2], d[2]), 2)); step *= 10) {
-      const auto in = duals(u + (0.5 * (domain_[0] + domain_[1]) - u) * step, v + (0.5 * (domain_[2] + domain_[3]) - v) * step);
-      n = cross(in[1], in[2]);
-      n = n / std::max(length(n), 1e-300);
-    }
+    const auto d = duals(program_, reads_, u, v);
     // Its front is where S_u × S_v points.
-    return {d[0], n / length(n), value_ < 0 ? 0 : value_ < 3 ? d[0][value_] : d[3].x};
+    const Vec n = up(d, u, v, [&](double x, double y) { return duals(program_, reads_, x, y); });
+    At out{d[0], n, value_ < 0 ? 0 : value_ < 3 ? d[0][value_] : d[3].x};
+    if (lit_) {
+      const auto there = [&](double x, double y) {
+        std::vector<double> reads(reads_.size() + lit_->held.output_count());
+        std::copy(reads_.begin(), reads_.end(), reads.begin());
+        const std::array<double, 2> params{x, y};
+        lit_->held.evaluate({.time = time_, .params = params, .reads = reads_}, std::span(reads).subspan(reads_.size()));
+        return duals(lit_->program, reads, x, y);
+      };
+      const Vec m = up(there(u, v), u, v, there);
+      if (finite(m)) out.lit = dot(m, n) < 0 ? -m : m;
+    }
+    return out;
   }
   bool has(double u, double v) const override {
     const auto in = [](double x, double a, double b) { return x >= std::min(a, b) && x <= std::max(a, b); };
@@ -68,13 +88,25 @@ class Expression : public Formula {
   }
 
  private:
-  std::array<Vec, 4> duals(double u, double v) const {
+  template <class Duals>
+  Vec up(const std::array<Vec, 4>& d, double u, double v, Duals&& duals) const {
+    Vec n = cross(d[1], d[2]);
+    // A pole, where one of the two directions has no length: its limit from inside the domain.
+    for (double step = 1e-7; step < 1e-2 && !(dot(n, n) > 1e-24 * std::pow(dot(d[1], d[1]) + dot(d[2], d[2]), 2)); step *= 10) {
+      const auto in = duals(u + (0.5 * (domain_[0] + domain_[1]) - u) * step, v + (0.5 * (domain_[2] + domain_[3]) - v) * step);
+      n = cross(in[1], in[2]);
+      n = n / std::max(length(n), 1e-300);
+    }
+    return n / length(n);
+  }
+  std::array<Vec, 4> duals(const eval::Program& program, const std::vector<double>& reads, double u, double v) const {
     const std::array<double, 2> params{u, v};
     std::array<eval::Dual, 4> out;
-    program_.evaluate({.time = time_, .params = params, .reads = reads_}, std::span<eval::Dual>(out.data(), program_.output_count()));
+    program.evaluate({.time = time_, .params = params, .reads = reads}, std::span<eval::Dual>(out.data(), program.output_count()));
     return {Vec{out[0].v, out[1].v, out[2].v}, Vec{out[0].d[0], out[1].d[0], out[2].d[0]}, Vec{out[0].d[1], out[1].d[1], out[2].d[1]}, Vec{out[3].v, 0, 0}};
   }
   eval::Program program_;
+  std::optional<Lit> lit_;
   double time_;
   std::vector<double> reads_;
   std::array<double, 4> domain_;
@@ -91,122 +123,220 @@ void each(std::size_t n, int threads, F&& f) {
     });
 }
 
-/// Where a formula is cut: its lines of constant u and of constant v, as shares of their ranges from 0 to 1.
+/// Where a formula is cut: a grid of `across` by `down` cells, and in each of them ever finer ones, halved along u or along v by
+/// themselves. A place on it is counted in 2^-depth of a cell of the grid.
 struct Cells {
-  std::vector<double> u, v;
+  std::uint32_t across = 1, down = 1;
+  int depth = 0;
+  struct One {
+    std::uint32_t x, y;         // its first corner
+    std::uint32_t wide, high;   // powers of two
+  };
+  std::vector<One> all;
+  double u(std::uint32_t x) const { return double(x) / double(std::uint64_t(across) << depth); }
+  double v(std::uint32_t y) const { return double(y) / double(std::uint64_t(down) << depth); }
 };
-std::vector<double> even(std::size_t cells) {
-  std::vector<double> at;
-  for (std::size_t i = 0; i <= cells; ++i) at.push_back(double(i) / double(cells));
-  return at;
-}
-/// The same with each cell in `parts` where `cut` says so.
-template <class F>
-std::vector<double> finer(const std::vector<double>& at, std::size_t parts, F&& cut) {
-  std::vector<double> out{at[0]};
-  for (std::size_t i = 1; i < at.size(); ++i) {
-    for (std::size_t k = 1; cut(i - 1) && k < parts; ++k) out.push_back(at[i - 1] + (at[i] - at[i - 1]) * double(k) / double(parts));
-    out.push_back(at[i]);
-  }
+Cells even(std::uint32_t across, std::uint32_t down) {
+  Cells out{.across = across, .down = down};
+  while (out.depth < 22 && std::uint64_t(std::max(across, down)) << (out.depth + 1) < (std::uint64_t(1) << 32)) ++out.depth;
+  const std::uint32_t one = 1u << out.depth;
+  for (std::uint32_t j = 0; j < down; ++j)
+    for (std::uint32_t i = 0; i < across; ++i) out.all.push_back({i * one, j * one, one, one});
   return out;
 }
 
-/// How far, in pixels, the straight sides and the middles of a formula's cells lie from it.
-struct Departure {
-  std::vector<double> u, v;  // the most of those between two lines of u, and of v, by the direction that is to be cut finer
-  double most() const { return std::max(*std::max_element(u.begin(), u.end()), *std::max_element(v.begin(), v.end())); }
+/// How far, in pixels, the straight sides and the middle of a cell lie from the formula: that which halving it along u mends, and along v.
+struct Off {
+  float u = 0, v = 0;
+  float most() const { return std::max(u, v); }
 };
-/// A cell in which it ends (a point is not finite, another is) lies as far off as it is large.
-Departure departure(const schema::ParametricSurface& s, const Formula& formula, const Place& place, const Camera& camera,
-                                const Choices& choices, const Cells& cells) {
+/// Of the cells from the one numbered `first` on. A cell in which the formula ends (a point is not finite, another is) lies as far off as it is
+/// large. No side is looked at longer once it is off by more than `enough`.
+std::vector<Off> departure(const schema::ParametricSurface& s, const Formula& formula, const Place& place, const Camera& camera,
+                           const Choices& choices, const Cells& cells, std::size_t first = 0, double enough = INFINITY) {
   const double u0 = s.u_min(), du = s.u_max() - s.u_min(), v0 = s.v_min(), dv = s.v_max() - s.v_min();
-  const auto point = [&](double i, double j) { return place.point(formula.moves(u0 + du * i, v0 + dv * j)[0]); };
-  const std::size_t nu = cells.u.size() - 1, nv = cells.v.size() - 1;
-  const auto pixels = [&](const Vec& p) {  // of a metre at p
-    const double depth = std::max(camera.near, dot(camera.place.at - p, camera.place.z));
-    return choices.height / (camera.height * (camera.perspective ? depth : 1));
+  const auto point = [&](double i, double j) { return place.point(formula.point(u0 + du * i, v0 + dv * j)); };
+  // Of a metre at p. What no picture shows but by its shadow or in a mirror counts by how far off it is: right behind the eye a pixel
+  // has no size.
+  const double tall = camera.height * (.6 + std::fabs(camera.shift[1])), wide = camera.height * (.6 * choices.width / choices.height + std::fabs(camera.shift[0]));
+  const auto pixels = [&](const Vec& p) {
+    if (!camera.perspective) return choices.height / camera.height;
+    const Vec to = p - camera.place.at;
+    const double depth = -dot(to, camera.place.z);
+    const bool seen = depth > 0 && std::fabs(dot(to, camera.place.x)) <= wide * depth && std::fabs(dot(to, camera.place.y)) <= tall * depth;
+    return choices.height / (camera.height * std::max({camera.near, seen ? depth : length(to), 1e-9}));
   };
-  std::vector<std::vector<double>> by_u(nv);  // of each row, by column
-  Departure out{.v = std::vector<double>(nv, 0)};
-  each(nv, choices.threads, [&](std::size_t j) {
-    std::vector<double>& off = by_u[j];
-    off.assign(nu, 0);
-    for (std::size_t i = 0; i < nu; ++i) {
-      const double x = cells.u[i], y = cells.v[j], x1 = cells.u[i + 1], y1 = cells.v[j + 1];
-      const Vec a = point(x, y), b = point(x1, y), c = point(x1, y1), d = point(x, y1);
-      const int there = finite(a) + finite(b) + finite(c) + finite(d);
-      if (there < 4) {
-        Vec some;
-        double size = 0;
-        for (const Vec* p : {&a, &b, &c, &d})
-          if (finite(*p)) some = *p;
-        for (const Vec* p : {&a, &b, &c, &d})
-          if (finite(*p)) size = std::max(size, length(*p - some));
-        if (there == 1) {  // about, by how it moves from its one corner
-          const auto moves = finite(a) ? formula.moves(u0 + du * x, v0 + dv * y) : finite(b) ? formula.moves(u0 + du * x1, v0 + dv * y)
-                             : finite(c) ? formula.moves(u0 + du * x1, v0 + dv * y1) : formula.moves(u0 + du * x, v0 + dv * y1);
-          for (const double way : {length(place.direction(moves[1])) * std::fabs(du) * (x1 - x), length(place.direction(moves[2])) * std::fabs(dv) * (y1 - y)})
-            if (std::isfinite(way)) size = std::max(size, way);
-        }
-        if (there && std::isfinite(size)) off[i] = std::max(off[i], size * pixels(some)), out.v[j] = std::max(out.v[j], size * pixels(some));
-        continue;
+  const std::uint32_t last_x = std::uint32_t((std::uint64_t(cells.across) << cells.depth) - 1), last_y = std::uint32_t((std::uint64_t(cells.down) << cells.depth) - 1);
+  std::vector<Off> out(cells.all.size() - first);
+  const auto look = [&](std::size_t k) {
+    const Cells::One& cell = cells.all[first + k];
+    const double x = cells.u(cell.x), y = cells.v(cell.y);
+    const bool end_x = cell.x + (cell.wide - 1) == last_x, end_y = cell.y + (cell.high - 1) == last_y;
+    const double x1 = end_x ? 1 : cells.u(cell.x + cell.wide), y1 = end_y ? 1 : cells.v(cell.y + cell.high);
+    const Vec a = point(x, y), b = point(x1, y), c = point(x1, y1), d = point(x, y1);
+    const int there = finite(a) + finite(b) + finite(c) + finite(d);
+    if (there < 4) {
+      Vec some;
+      double size = 0;
+      for (const Vec* p : {&a, &b, &c, &d})
+        if (finite(*p)) some = *p;
+      for (const Vec* p : {&a, &b, &c, &d})
+        if (finite(*p)) size = std::max(size, length(*p - some));
+      if (there == 1) {  // about, by how it moves from its one corner
+        const auto moves = finite(a) ? formula.moves(u0 + du * x, v0 + dv * y) : finite(b) ? formula.moves(u0 + du * x1, v0 + dv * y)
+                           : finite(c) ? formula.moves(u0 + du * x1, v0 + dv * y1) : formula.moves(u0 + du * x, v0 + dv * y1);
+        for (const double way : {length(place.direction(moves[1])) * std::fabs(du) * (x1 - x), length(place.direction(moves[2])) * std::fabs(dv) * (y1 - y)})
+          if (std::isfinite(way)) size = std::max(size, way);
       }
-      // Not at the middle alone, about which a bend may be even on both sides.
-      const auto departs = [&](const Vec& p, const Vec& q, double pi, double pj, double qi, double qj) {
-        double most = 0;
-        for (const double f : {0.5, 0.21, 0.68}) {
-          const Vec m = point(pi + (qi - pi) * f, pj + (qj - pj) * f), e = m - (p * (1 - f) + q * f);
-          most = std::max(most, finite(e) ? length(e) * pixels(m) : length(p - q) * pixels(p));  // or it has a hole here
-        }
-        return most;
-      };
-      const double middle = departs(a, c, x, y, x1, y1), along_u = departs(a, b, x, y, x1, y), along_v = departs(a, d, x, y, x, y1);
-      off[i] = std::max({off[i], along_u, along_u >= along_v ? middle : 0}), out.v[j] = std::max({out.v[j], along_v, along_v >= along_u ? middle : 0});
+      if (there && std::isfinite(size)) out[k] = {float(size * pixels(some)), float(size * pixels(some))};
+      return;
     }
+    // Not at the middle alone, about which a bend may be even on both sides.
+    const auto departs = [&](const Vec& p, const Vec& q, double pi, double pj, double qi, double qj) {
+      double most = 0;
+      for (const double f : {0.5, 0.21, 0.68}) {
+        if (most > enough) break;
+        const Vec m = point(pi + (qi - pi) * f, pj + (qj - pj) * f), e = m - (p * (1 - f) + q * f);
+        most = std::max(most, finite(e) ? length(e) * pixels(m) : length(p - q) * pixels(p));  // or it has a hole here
+      }
+      return most;
+    };
+    // Its other two sides are the first ones of those beside it.
+    double middle = departs(a, c, x, y, x1, y1), along_u = departs(a, b, x, y, x1, y), along_v = departs(a, d, x, y, x, y1);
+    if (end_x) along_v = std::max(along_v, departs(b, c, x1, y, x1, y1));
+    if (end_y) along_u = std::max(along_u, departs(d, c, x, y1, x1, y1));
+    out[k] = {float(std::max(along_u, along_u >= along_v ? middle : 0.)), float(std::max(along_v, along_v >= along_u ? middle : 0.))};
+  };
+  constexpr std::size_t kSome = 256;
+  each((out.size() + kSome - 1) / kSome, choices.threads, [&](std::size_t part) {
+    for (std::size_t k = part * kSome; k < std::min(out.size(), (part + 1) * kSome); ++k) look(k);
   });
-  out.u.assign(nu, 0);
-  for (const std::vector<double>& row : by_u)
-    for (std::size_t i = 0; i < nu; ++i) out.u[i] = std::max(out.u[i], row[i]);
   return out;
+}
+double most_of(const std::vector<Off>& off) {
+  double most = 0;
+  for (const Off& o : off) most = std::max(most, double(o.most()));
+  return most;
 }
 
 /// A formula's triangles, close enough that none lies `kDeparture` of a pixel from it, or the package's grid. Returns how
 /// far they do lie, in pixels, and in `cells` where it was cut.
-constexpr double kDeparture = 0.01;
+constexpr double kDeparture = 0.01, kEnough = 64 * kDeparture;  // a cell that is off by more is cut again in any case, however far it is off
 double take_formula(const schema::ParametricSurface& s, const Place& place, const Camera& camera, const Choices& choices, Cells& cells, Shape& body) {
-  constexpr std::size_t kMost = std::size_t(1) << 22;  // corners
+  constexpr std::size_t kMost = std::size_t(1) << 22;  // cells
   // At least twice as fine as the engine's grid, on which a formula may be even.
-  const std::size_t times = choices.grid ? 1 : 2;
-  cells = {even((std::max(2u, s.u_samples()) - 1) * times), even((std::max(2u, s.v_samples()) - 1) * times)};
-  double worst = 0;
-  int rounds = 0;
-  for (bool last = choices.grid;;) {
-    const Departure off = departure(s, *body.formula, place, camera, choices, cells);
-    worst = off.most();
-    if (last) break;
-    // Only where it is needed: a formula that ends round, as a square root does, asks for ever more there and nowhere else.
-    Cells next{finer(cells.u, 2, [&](std::size_t i) { return off.u[i] > kDeparture; }), finer(cells.v, 2, [&](std::size_t j) { return off.v[j] > kDeparture; })};
-    if (worst <= kDeparture || next.u.size() * next.v.size() > kMost || ++rounds == 40) {
-      if (choices.finer == 1) break;
-      const auto all = [](std::size_t) { return true; };
-      cells = {finer(cells.u, std::size_t(choices.finer), all), finer(cells.v, std::size_t(choices.finer), all)}, last = true;
-      continue;
+  const std::uint32_t times = choices.grid ? 1 : 2;
+  cells = even((std::max(2u, s.u_samples()) - 1) * times, (std::max(2u, s.v_samples()) - 1) * times);
+  std::vector<Off> off;  // of each cell
+  const auto halved = [](const Cells::One& c, bool by_u, bool by_v, std::vector<Cells::One>& out) {
+    const std::uint32_t w = by_u ? c.wide / 2 : c.wide, h = by_v ? c.high / 2 : c.high;
+    for (int j = 0; j <= int(by_v); ++j)
+      for (int i = 0; i <= int(by_u); ++i) out.push_back({c.x + std::uint32_t(i) * w, c.y + std::uint32_t(j) * h, w, h});
+  };
+  const auto look = [&](double enough) {
+    const auto more = departure(s, *body.formula, place, camera, choices, cells, off.size(), enough);
+    off.insert(off.end(), more.begin(), more.end());
+  };
+  look(choices.grid ? INFINITY : kEnough);
+  while (!choices.grid) {
+    // Only where it is needed: a formula that ends round, as a square root does, asks for ever more there and nowhere else. Where all
+    // that need it are too many, those that lie the farthest off.
+    std::vector<float> asks;
+    for (std::size_t k = 0; k < off.size(); ++k)
+      if (off[k].most() > kDeparture && (cells.all[k].wide > 1 || cells.all[k].high > 1)) asks.push_back(off[k].most());
+    if (asks.empty() || cells.all.size() + kMost / 64 >= kMost) break;
+    double over = kDeparture;
+    if (const std::size_t room = (kMost - cells.all.size()) / 3 + 1; asks.size() > room) {
+      std::nth_element(asks.begin(), asks.begin() + std::ptrdiff_t(room), asks.end(), std::greater<>());
+      over = std::max(over, double(asks[room]));
     }
-    cells = std::move(next);
+    std::vector<Cells::One> kept, cut;
+    std::vector<Off> kept_off;
+    for (std::size_t k = 0; k < off.size(); ++k) {
+      const Cells::One c = cells.all[k];
+      const bool worst = off[k].most() > over;
+      const bool w = worst && off[k].u > kDeparture && c.wide > 1, h = worst && off[k].v > kDeparture && c.high > 1;
+      if (!w && !h) {
+        kept.push_back(c), kept_off.push_back(off[k]);
+        continue;
+      }
+      halved(c, w, h, cut);
+    }
+    if (cut.empty()) break;
+    cells.all = std::move(kept), off = std::move(kept_off);
+    cells.all.insert(cells.all.end(), cut.begin(), cut.end());
+    look(kEnough);
   }
-  const std::size_t nu = cells.u.size() - 1, nv = cells.v.size() - 1;
+  if (!choices.grid && choices.finer > 1) {
+    for (int n = 1; n < choices.finer; n *= 2) {
+      std::vector<Cells::One> cut;
+      for (const Cells::One& c : cells.all) halved(c, c.wide > 1, c.high > 1, cut);
+      cells.all = std::move(cut);
+    }
+    off.clear();
+    look(INFINITY);
+  } else if (most_of(off) > kEnough && !choices.grid) off.clear(), look(INFINITY);  // how far in fact
+  const double worst = most_of(off);
+  // The corners, each once: a cell's own four, and where one beside it is cut finer the finer one's on its sides too, and then one in its
+  // middle, about which its triangles lie. So no two cells leave a gap between them.
   const double u0 = s.u_min(), du = s.u_max() - s.u_min(), v0 = s.v_min(), dv = s.v_max() - s.v_min();
-  const std::size_t row = nu + 1;
-  body.points.resize(row * (nv + 1)), body.places.resize(body.points.size());
+  const auto key = [](std::uint64_t x, std::uint64_t y) { return y << 32 | x; };
+  std::vector<std::uint64_t> corners;
+  for (const Cells::One& c : cells.all)
+    for (const std::uint64_t y : {std::uint64_t(c.y), std::uint64_t(c.y) + c.high})
+      for (const std::uint64_t x : {std::uint64_t(c.x), std::uint64_t(c.x) + c.wide}) corners.push_back(key(x, y));
+  std::sort(corners.begin(), corners.end()), corners.erase(std::unique(corners.begin(), corners.end()), corners.end());
+  const auto number = [](const std::vector<std::uint64_t>& of, std::uint64_t k) -> std::size_t {
+    const auto at = std::lower_bound(of.begin(), of.end(), k);
+    return at != of.end() && *at == k ? std::size_t(at - of.begin()) : SIZE_MAX;
+  };
+  // A surface may close on itself, so what is cut on its one end is cut on the other.
+  const std::uint64_t end_x = std::uint64_t(cells.across) << cells.depth, end_y = std::uint64_t(cells.down) << cells.depth;
+  const auto cut_at = [&](std::uint64_t x, std::uint64_t y) {
+    const auto is = [&](std::uint64_t i, std::uint64_t j) { return number(corners, key(i, j)) != SIZE_MAX; };
+    return is(x, y) || (x == 0 && is(end_x, y)) || (x == end_x && is(0, y)) || (y == 0 && is(x, end_y)) || (y == end_y && is(x, 0));
+  };
+  // The corners between two on a side: finer cells are halved, so where there is any there is one in the middle.
+  const auto on_side = [&](auto&& self, std::uint64_t xa, std::uint64_t ya, std::uint64_t xb, std::uint64_t yb, std::vector<std::uint64_t>& out) -> void {
+    const std::uint64_t far = (xa > xb ? xa - xb : xb - xa) + (ya > yb ? ya - yb : yb - ya), x = (xa + xb) / 2, y = (ya + yb) / 2;
+    if (far < 2 || !cut_at(x, y)) return;
+    self(self, xa, ya, x, y, out), out.push_back(key(x, y)), self(self, x, y, xb, yb, out);
+  };
+  std::vector<std::vector<std::array<std::uint64_t, 3>>> parts((cells.all.size() + 4095) / 4096);
+  std::vector<std::vector<std::uint64_t>> middles(parts.size());
+  each(parts.size(), choices.threads, [&](std::size_t part) {
+    std::vector<std::uint64_t> round;
+    for (std::size_t k = part * 4096; k < std::min(cells.all.size(), (part + 1) * 4096); ++k) {
+      const Cells::One& c = cells.all[k];
+      const std::uint64_t x = c.x, y = c.y, x1 = x + c.wide, y1 = y + c.high;
+      round.clear();
+      round.push_back(key(x, y)), on_side(on_side, x, y, x1, y, round), round.push_back(key(x1, y)), on_side(on_side, x1, y, x1, y1, round);
+      round.push_back(key(x1, y1)), on_side(on_side, x1, y1, x, y1, round), round.push_back(key(x, y1)), on_side(on_side, x, y1, x, y, round);
+      if (round.size() > 4) middles[part].insert(middles[part].end(), round.begin(), round.end());  // some of them may be the other end's
+      if (round.size() == 4 || c.wide < 2 || c.high < 2) {
+        for (std::size_t i = 1; i + 1 < round.size(); ++i) parts[part].push_back({round[0], round[i], round[i + 1]});
+        continue;
+      }
+      const std::uint64_t middle = key(x + c.wide / 2, y + c.high / 2);
+      middles[part].push_back(middle);
+      for (std::size_t i = 0; i < round.size(); ++i) parts[part].push_back({middle, round[i], round[(i + 1) % round.size()]});
+    }
+  });
+  for (const auto& m : middles) corners.insert(corners.end(), m.begin(), m.end());
+  std::sort(corners.begin(), corners.end()), corners.erase(std::unique(corners.begin(), corners.end()), corners.end());
+  body.points.resize(corners.size()), body.places.resize(corners.size());
   if (choices.grid) body.normals.resize(body.points.size()), body.values.resize(body.points.size());
-  each(nv + 1, choices.threads, [&](std::size_t j) {
-    for (std::size_t i = 0; i <= nu; ++i) {
-      const double u = u0 + du * cells.u[i], v = v0 + dv * cells.v[j];
-      const std::size_t k = j * row + i;
+  each((corners.size() + 255) / 256, choices.threads, [&](std::size_t part) {
+    for (std::size_t k = part * 256; k < std::min(corners.size(), (part + 1) * 256); ++k) {
+      const double u = u0 + du * (double(corners[k] & 0xFFFFFFFFu) / double(std::uint64_t(cells.across) << cells.depth)),
+                   v = v0 + dv * (double(corners[k] >> 32) / double(std::uint64_t(cells.down) << cells.depth));
       body.places[k] = {u, v};
+      if (!choices.grid) {
+        body.points[k] = body.formula->point(u, v);
+        continue;
+      }
       const Formula::At at = body.formula->at(u, v);
-      body.points[k] = at.point;
-      if (choices.grid) body.normals[k] = finite(at.normal) ? at.normal : Vec{}, body.values[k] = at.value;
+      body.points[k] = at.point, body.normals[k] = finite(at.normal) ? at.lit_by() : Vec{}, body.values[k] = at.value;
     }
   });
   const bool turned = [&] {  // corners run counter-clockwise from the front, which is S_u × S_v's side
@@ -216,11 +346,8 @@ double take_formula(const schema::ParametricSurface& s, const Place& place, cons
     if (finite(body.points[a]) && finite(body.points[b]) && finite(body.points[c]))
       body.triangles.push_back({std::uint32_t(a), std::uint32_t(turned ? c : b), std::uint32_t(turned ? b : c)});
   };
-  for (std::size_t j = 0; j < nv; ++j)
-    for (std::size_t i = 0; i < nu; ++i) {
-      const std::size_t a = j * row + i;
-      add(a, a + 1, a + row + 1), add(a, a + row + 1, a + row);
-    }
+  for (const auto& part : parts)
+    for (const auto& [a, b, c] : part) add(number(corners, a), number(corners, b), number(corners, c));
   for (Vec& p : body.points)
     if (!finite(p)) p = {};  // no triangle has it
   body.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
@@ -295,263 +422,6 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
   out.image = image;
   return out;
 }
-
-eval::PackageResources resources_of(const ir::Container& package) {
-  return {.bytes = [&package](std::uint32_t r) { return package.resource(r); }, .count = std::uint32_t(package.resources.size())};
-}
-
-/// The package's shaders, with the values that `nodes` gives them at an instant.
-struct Shaders {
-  struct Kept {
-    std::map<std::pair<std::uint32_t, std::string>, std::shared_ptr<const Code>> codes;  // by source and type
-    std::map<std::uint32_t, std::shared_ptr<const eval::RowTable>> grids;                // by node
-    struct Made {
-      std::string by;  // the values that it was made with
-      std::vector<std::shared_ptr<const void>> of;  // what those name by their place in memory
-      std::shared_ptr<const Numbers> texture;
-    };
-    std::map<std::uint32_t, Made> made;  // by node, as at the last instant read
-    std::map<ir::Hash, std::shared_ptr<const Numbers>> numbers;
-  };
-  const schema::ScenePackage& package;
-  const std::vector<eval::EvaluatedNode>& nodes;
-  const ir::Container& container;
-  Kept& kept;
-  std::map<ir::Hash, std::shared_ptr<const Image>>& images;
-  Reading::Shaders& told;
-  int threads;
-
-  const schema::Shader& shader(std::uint32_t node) const { return *package.composition()->nodes()->Get(node)->kind_as_Shader(); }
-  auto held(const schema::ResourceRef& r) const { return container.resource(r.index()); }
-  const schema::BakedShader& built(const schema::Shader& shader) const {
-    const schema::Baked* baked = package.baked();
-    if (!baked || !baked->shaders() || !baked->shader_build()) throw Refused("a shader that the package does not hold built");
-    for (const schema::BakedShader* b : *baked->shaders())
-      if (b->source()->index() == shader.source()->index() && b->type_name()->str() == shader.type_name()->str()) return *b;
-    throw std::runtime_error(shader.type_name()->str() + ": a shader that was not built");
-  }
-
-  /// What `node` says of a surface.
-  std::shared_ptr<const Written> written(std::uint32_t node) {
-    const schema::ShaderPoint point = shader(node).point();
-    if (point != schema::ShaderPoint::PaintedSurface && point != schema::ShaderPoint::SurfaceMaterial) throw Refused("a surface whose shader is no material");
-    return code(node).with(values(node));
-  }
-  /// What `node`, a Matter, says a body is made of. `matter` lacks the time and the seed.
-  std::shared_ptr<const Written> made_of(std::uint32_t node, Matter matter) {
-    const schema::Shader& s = shader(node);
-    if (s.point() != schema::ShaderPoint::Matter) throw Refused("a body whose inside is a shader of another kind");
-    if (built(s).reads() & eval::kGivesWay) throw Refused("a body that is seen into, by a shader that says how far light goes in it");
-    const auto& all = *package.composition()->nodes();
-    for (std::uint32_t i = node + 1; i < all.size(); ++i)
-      if (const schema::ShaderValue* v = all.Get(i)->kind_as_ShaderValue(); v && all.Get(i)->parent() == std::int64_t(node) && v->field()->str() == "at.seconds") matter.seconds = nodes[i][PropertyId::ShaderElement][0];
-    matter.seed = seed(s);
-    return code(node).with(values(node), matter);
-  }
-
-  bool gives_way(std::uint32_t node) { return built(shader(node)).reads() & eval::kGivesWay; }
-  bool asks_depth(std::uint32_t node) { return built(shader(node)).reads() & eval::kReadsDepth; }
-
-  /// One number for a shader: by the page, of its source's hash and its type's name, each word's length before it.
-  std::uint32_t seed(const schema::Shader& s) const {
-    std::vector<std::uint8_t> bytes;
-    const auto put = [&](const auto& what) { bytes.insert(bytes.end(), what.begin(), what.end()); };
-    const auto word = [&](const std::string& what) {
-      for (std::size_t k = 0; k < 8; ++k) bytes.push_back(std::uint8_t(std::uint64_t(what.size()) >> 8 * k));
-      put(what);
-    };
-    word("palladion.scene.shader-seed.v1"), put(ir::blake3(held(*s.source())).bytes), word(s.type_name()->str());
-    const ir::Hash hash = ir::blake3(bytes);
-    std::uint32_t seed = 0;
-    for (std::size_t k = 0; k < 4; ++k) seed |= std::uint32_t(hash.bytes[k]) << 8 * k;
-    return seed;
-  }
-
-  const Code& code(std::uint32_t node) {
-    const schema::Shader& s = shader(node);
-    const schema::BakedShader& b = built(s);
-    const std::string type = s.type_name()->str();
-    const auto& files = *flatbuffers::GetRoot<schema::ShaderSource>(held(*s.source()).data())->files();
-    const auto module = held(*package.baked()->shader_build()->module_());
-    told.types.insert(type), told.module = ir::blake3(module).hex();
-    for (const schema::ShaderFile* f : files)
-      for (const char* function : {"resolved", "random", "random3", "noise", "encoded", "linear", "tangentNormal", "tones", "held", "power", "between"})
-        if (std::regex_search(f->text()->str(), std::regex("\\b" + std::string(function) + "\\s*\\("))) told.shared.insert(function);
-    std::shared_ptr<const Code>& code = kept.codes[{s.source()->index(), type}];
-    if (code) return *code;
-    using Type = Code::Field::Type;
-    std::vector<Code::Field> fields;
-    if (b.fields())
-      for (const schema::ShaderField* f : *b.fields()) {
-        if (f->name()->str().find('.') != std::string::npos) continue;  // of a Matter: what it looks at beside its Params
-        unsigned axes = 0;
-        const Type is = [&] {
-          switch (f->type()) {
-            case schema::ShaderFieldType::Float: return Type::Float;
-            case schema::ShaderFieldType::Int: return Type::Int;
-            case schema::ShaderFieldType::Uint: return Type::Uint;
-            case schema::ShaderFieldType::Bool: return Type::Bool;
-            case schema::ShaderFieldType::Texture: return Type::Texture;
-            case schema::ShaderFieldType::TextureUint: return Type::Whole;
-            case schema::ShaderFieldType::Sampler: return Type::Sampler;
-            case schema::ShaderFieldType::Field1: axes = 1; return Type::Grid;
-            case schema::ShaderFieldType::Field2: axes = 2; return Type::Grid;
-            case schema::ShaderFieldType::Field3: axes = 3; return Type::Grid;
-          }
-          throw Refused("a shader with a field of a kind this renderer does not know");
-        }();
-        fields.push_back({is, f->name()->str(), f->size(), f->elements(), axes});
-      }
-    using Kind = Code::Kind;
-    Kind kind = Kind::Material;
-    Code::Texel texel;
-    if (s.point() == schema::ShaderPoint::PaintedSurface) kind = Kind::Painted;
-    if (s.point() == schema::ShaderPoint::Matter) kind = Kind::Matter;
-    if (s.point() == schema::ShaderPoint::DataTexel) {
-      kind = b.passes() ? Kind::Passes : Kind::Texel;
-      texel = texel_of(s.format());
-    }
-    std::vector<Code::File> texts;
-    for (const schema::ShaderFile* f : files) texts.push_back({f->path()->str(), f->text()->str()});
-    code = std::make_shared<const Code>(flatbuffers::GetRoot<schema::ShaderSource>(module.data())->files()->Get(0)->text()->str(), texts, type, fields, kind, texel);
-    return *code;
-  }
-
-  static Code::Texel texel_of(schema::TexelFormat format) {
-    switch (format) {
-      case schema::TexelFormat::Half: return {1, false, true};
-      case schema::TexelFormat::Half2: return {2, false, true};
-      case schema::TexelFormat::Half4: return {4, false, true};
-      case schema::TexelFormat::Float: return {1, false, false};
-      case schema::TexelFormat::Float2: return {2, false, false};
-      case schema::TexelFormat::Float4: return {4, false, false};
-      case schema::TexelFormat::Uint: return {1, true, false};
-      case schema::TexelFormat::Uint2: return {2, true, false};
-      case schema::TexelFormat::Uint4: return {4, true, false};
-    }
-    throw Refused("a texture of a format this renderer does not know");
-  }
-
-  /// The texture that `node`, a DataTexel, makes at this instant.
-  std::shared_ptr<const Numbers> made(std::uint32_t node) {
-    const schema::Shader& s = shader(node);
-    Code::Values v = values(node);
-    std::string by(reinterpret_cast<const char*>(v.numbers.data()), v.numbers.size() * sizeof(double));
-    std::vector<std::shared_ptr<const void>> of;
-    const auto names = [&](std::shared_ptr<const void> p) { by += std::to_string(reinterpret_cast<std::uintptr_t>(p.get())) + ",", of.push_back(std::move(p)); };
-    for (const Code::Texture& t : v.textures) t.numbers ? names(t.numbers) : names(t.image);
-    const bool grids = !v.grids.empty();  // a grid's moment is not looked into
-    Kept::Made& at = kept.made[node];
-    if (at.texture && !grids && at.by == by) return at.texture;
-    at = {std::move(by), std::move(of), code(node).make(std::move(v), seed(s), s.width(), s.height(), threads)};
-    return at.texture;
-  }
-
-  /// A column of `node`, a SampledField, at the moment that its SampleTime says.
-  std::shared_ptr<const Grid> grid(std::uint32_t node, std::uint32_t column) {
-    const schema::SampledField& field = *package.composition()->nodes()->Get(node)->kind_as_SampledField();
-    if (field.columns()->Get(column)->source() == schema::ColumnSource::Made) throw Refused("a shader that reads numbers on a grid that a shader makes");
-    std::shared_ptr<const eval::RowTable>& table = kept.grids[node];
-    if (!table) table = std::make_shared<const eval::RowTable>(field, resources_of(container));
-    const schema::Column& c = *field.columns()->Get(column);
-    auto out = std::make_shared<Grid>();
-    for (const schema::FieldAxis* a : *field.axes())
-      out->axes.push_back({std::int64_t(a->count()), a->past() == schema::Spread::Pad ? Grid::Axis::Past::Pad : a->past() == schema::Spread::Repeat ? Grid::Axis::Past::Repeat : Grid::Axis::Past::Reflect, a->first(), a->step()});
-    out->width = c.width();
-    switch (c.kind()) {
-      case schema::ColumnKind::Number: break;
-      case schema::ColumnKind::Whole: out->nearest = true; break;
-      case schema::ColumnKind::Color: out->encoded = true; break;
-      case schema::ColumnKind::Light: out->weighed = c.width() == 4; break;
-      default: throw Refused("numbers on a grid of a kind this renderer does not know");
-    }
-    const auto of = [&](std::uint32_t which, std::uint32_t k) -> Grid::Of { return [table, v = table->sample(which, k)](std::size_t i) { return v[i]; }; };
-    const bool sampled = table->sampled(column);
-    const eval::RowTable::Moment moment = sampled ? table->after(nodes[node][PropertyId::SampleTime][0]) : eval::RowTable::Moment{};
-    out->now = of(column, moment.k);
-    if (moment.share > 0 && !out->nearest) {
-      out->next = of(column, moment.k + 1), out->share = moment.share, out->seconds = table->seconds(), out->between = Grid::Between::Mixed;
-      const std::uint32_t change = field.flow() != UINT32_MAX ? field.flow() : c.rate();
-      if (change != UINT32_MAX) out->from = of(change, moment.k), out->to = of(change, moment.k + 1), out->between = field.flow() != UINT32_MAX ? Grid::Between::Followed : Grid::Between::Cubic;
-    }
-    return out;
-  }
-
-  Code::Values values(std::uint32_t node) {
-    const auto& all = *package.composition()->nodes();
-    const schema::Shader& s = shader(node);
-    const schema::BakedShader& b = built(s);
-    const std::string type = s.type_name()->str();
-    Code::Values values;
-    if (!b.fields()) return values;
-    for (const schema::ShaderField* f : *b.fields()) {
-      const std::string name = f->name()->str();
-      if (name.find('.') != std::string::npos) continue;
-      const bool on_grid = f->type() == schema::ShaderFieldType::Field1 || f->type() == schema::ShaderFieldType::Field2 || f->type() == schema::ShaderFieldType::Field3;
-      if (on_grid || f->type() == schema::ShaderFieldType::Texture || f->type() == schema::ShaderFieldType::TextureUint) {
-        const schema::ShaderTexture* texture = nullptr;
-        if (s.textures())
-          for (const schema::ShaderTexture* t : *s.textures())
-            if (t->field()->str() == name) texture = t;
-        if (!texture) throw std::runtime_error(type + "." + name + ": no texture");
-        if (on_grid) values.grids.push_back(grid(texture->node(), texture->column()));
-        else if (texture->image()) values.textures.push_back(image(*texture->image(), f->color()));
-        else if (all.Get(texture->node())->kind_as_Shader()) values.textures.push_back({.image = {}, .numbers = made(texture->node())});
-        else throw Refused("a shader that reads a clip's frame");
-      } else if (f->type() == schema::ShaderFieldType::Sampler) {
-        const schema::ShaderSampler* sampler = nullptr;
-        if (s.samplers())
-          for (const schema::ShaderSampler* t : *s.samplers())
-            if (t->field()->str() == name) sampler = t;
-        if (!sampler) throw std::runtime_error(type + "." + name + ": no sampler");
-        const auto wrap = [](schema::TextureWrap w) { return w == schema::TextureWrap::Clamp ? Code::Sampler::Wrap::Clamp : w == schema::TextureWrap::Repeat ? Code::Sampler::Wrap::Repeat : Code::Sampler::Wrap::Mirror; };
-        values.samplers.push_back({sampler->smooth(), wrap(sampler->wrap_u()), wrap(sampler->wrap_v())});
-      } else {
-        const std::size_t first = values.numbers.size();
-        values.numbers.resize(first + std::size_t(f->size()) * f->elements());
-        std::size_t met = 0;
-        for (std::uint32_t i = node + 1; i < all.size(); ++i) {
-          const schema::ShaderValue* v = all.Get(i)->kind_as_ShaderValue();
-          if (!v || all.Get(i)->parent() != std::int64_t(node) || v->field()->str() != name) continue;
-          const bool clear = f->color() && f->size() == 3 && v->size() == 4;  // a colour of the scene's, whose alpha the field has no place for
-          if ((v->size() != f->size() && !clear) || v->element() >= f->elements()) throw std::runtime_error(type + "." + name + ": a value of another size than its field");
-          ++met;
-          for (std::size_t k = 0; k < f->size(); ++k) {
-            double x = nodes[i][PropertyId::ShaderElement][k];
-            if (f->color() && k < 3) x = decode(x);
-            if (f->range()) x = std::clamp(x, f->range()->x(), f->range()->y());
-            values.numbers[first + v->element() * f->size() + k] = x;
-          }
-        }
-        if (met != f->elements()) throw std::runtime_error(type + "." + name + ": not all of it is given");
-      }
-    }
-    return values;
-  }
-
-  Code::Texture image(const schema::ResourceRef& ref, bool color) {
-    const auto bytes = held(ref);
-    const ir::Hash hash = ir::blake3(bytes);
-    const schema::ImageData& data = *flatbuffers::GetRoot<schema::ImageData>(bytes.data());
-    if (data.pixels()) {
-      std::shared_ptr<const Image>& image = images[hash];
-      if (!image) image = std::make_shared<const Image>(Image{data.width(), data.height(), {data.pixels()->begin(), data.pixels()->end()}});
-      return {image, color};
-    }
-    std::shared_ptr<const Numbers>& numbers = kept.numbers[hash];
-    if (!numbers) {  // each of 65535, or 16-bit floats
-      Numbers n{.width = data.width(), .height = data.height(), .channels = data.channels(), .words = {}};
-      const auto put = [&](double v) { n.words.push_back(std::bit_cast<std::uint32_t>(float(v))); };
-      if (data.numbers())
-        for (const std::uint16_t v : *data.numbers()) put(v / 65535.0);
-      else if (data.halves())
-        for (const std::uint16_t v : *data.halves()) put(eval::half_value(v));
-      if (n.words.size() != std::size_t(n.width) * n.height * n.channels) throw std::runtime_error("a picture of numbers that lacks some");
-      numbers = std::make_shared<const Numbers>(std::move(n));
-    }
-    return {.image = {}, .numbers = numbers};
-  }
-};
 
 /// What makes it clear, of a package that knows such surfaces (ClearBody).
 template <class Surface>
@@ -723,13 +593,13 @@ std::array<double, 4> reach_of(const Drawing& picture, const std::array<double, 
 
 const std::map<std::string, std::string>& may_leave_out() {
   static const std::map<std::string, std::string> kinds = {
+      {"frame-effect", "shaders over the whole frame"},
       {"overlay", "2D over the 3D view"},
       {"card", "2D in the world"},
       {"mirrored-card", "with --mirror neighbours: 2D in the world as surfaces mirror it"},
       {"mirrored-line", "with --mirror neighbours: lines and points in space as surfaces mirror them"},
       {"curve-in-space", "lines in the world that face the viewer"},
       {"fading-lines", "surfaces with lines whose own opacity is another than stated: the package does not say what of it fades the lines"},
-      {"frame-effect", "shaders over the whole frame"},
       {"finish", "the bloom, halation, veil, grade, grain and exposure of the whole picture"},
       {"air", "light and mist in the air"},
   };
@@ -901,6 +771,7 @@ struct Reader::Kept {
     std::shared_ptr<const Formula> formula;  // also where the shape is the package's grid
     Cells cells;
     double departure = 0;
+    std::vector<std::shared_ptr<const void>> made;  // the numbers that shaders made for it
   };
   eval::EvaluatedScene held;
   std::map<std::int64_t, eval::EvaluatedScene> moments;  // of the frame's shutter, which held lines are asked at
@@ -1010,9 +881,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   Vec fill_mirrored;
   bool weighed = false;  // one of them is other light
   std::vector<std::string> over, carded;                        // 2D that shows
-  if (scene.effects())
-    for (const std::uint32_t i : *scene.effects())
-      if (now.nodes[i][PropertyId::Visible][0] != 0) out.undrawn["frame-effect"].push_back(name_of(*nodes.Get(i), i));
   const schema::Light* automatic = nullptr;
   std::optional<std::uint32_t> automatic_node;  // where it shows
   const std::int32_t eye = eval::scene_camera(scene);
@@ -1276,12 +1144,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel, moving = e.geometry.kind == eval::NodeGeometry::Kind::Shape;
         if (moving && below[i].copies != ~0u) not_drawn("copies of a mesh whose points move");
         if (!formula && !moving && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
-        if (const schema::ParametricSurface* p = surface.source_as_ParametricSurface(); formula && p) {
-          if (!kept_->graph) kept_->open(package);
-          const auto made = [&](std::uint32_t k) { return k < kept_->facts.size() && kept_->facts[k].made; };
-          if (made(p->x()) || made(p->y()) || made(p->z()) || (surface.color_by() && surface.color_by()->value() == schema::SurfaceValue::Formula && made(surface.color_by()->formula())))
-            not_drawn("surface whose formula reads numbers that a shader makes");
-        }
         if (moving && !cut_by[i].empty()) not_drawn("mesh whose points move that a cutter cuts open");
         // Where a point of it lay at rest is said nowhere, which such a material may ask.
         if (moving && surface.shader() < nodes.size() && nodes.Get(surface.shader())->kind_as_Shader() && nodes.Get(surface.shader())->kind_as_Shader()->point() == schema::ShaderPoint::Matter)
@@ -1795,30 +1657,51 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const schema::ColorBy* by = surface.color_by();
     if (!kept_->graph) kept_->open(package);
     const bool numbered = by && by->value() == schema::SurfaceValue::Formula;
+    std::vector<std::uint32_t> outputs{p.x(), p.y(), p.z()};
+    if (numbered) outputs.push_back(by->formula());
+    // Of numbers that a shader makes, those of this instant stand in their place.
+    const bool reads_made = std::ranges::any_of(outputs, [&](std::uint32_t k) { return kept_->facts[k].made; });
+    std::vector<std::shared_ptr<const void>> made;
+    const eval::Graph* graph = &*kept_->graph;
+    std::span<const eval::NodeFacts> facts = kept_->facts;
+    std::optional<GridsMade> grids;
+    if (reads_made) try {
+        Shaders shaders{*package.package(), now.nodes, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
+        grids.emplace(*kept_->graph, outputs, *package.package(), [&](std::uint32_t field, std::uint32_t column) { return shaders.made_numbers(field, column); });
+        graph = &grids->graph, facts = grids->facts, outputs = grids->outputs, made = grids->read;
+      } catch (const Refused& e) {
+        out.undrawn[e.what()].push_back(world.bodies[at].name);
+        world.bodies[at].shape = std::make_shared<Shape>();
+        continue;
+      }
     Reader::Kept::Traced& kept = kept_->formulas[node];
     std::vector<double> inputs = evaluator.surface_inputs(node, now);
-    if (kept.shape && inputs == kept.inputs && !(numbered && (kept_->facts[by->formula()].has_time || kept_->facts[by->formula()].has_read))) {
+    if (kept.shape && inputs == kept.inputs && made == kept.made && !(numbered && (kept_->facts[by->formula()].has_time || kept_->facts[by->formula()].has_read))) {
       // The same surface, but perhaps larger or nearer than when it was cut.
-      const double off = departure(p, *(kept.shape->formula ? kept.shape->formula : kept.formula), world.bodies[at].place, world.camera, choices, kept.cells).most();
+      const double off = most_of(departure(p, *(kept.shape->formula ? kept.shape->formula : kept.formula), world.bodies[at].place, world.camera, choices, kept.cells));
       if (choices.grid || off <= std::max(kDeparture, kept.departure)) {
         out.departure = std::max(out.departure, off);
         world.bodies[at].shape = kept.shape;
         continue;
       }
     }
-    std::vector<std::uint32_t> outputs{p.x(), p.y(), p.z()};
-    if (numbered) outputs.push_back(by->formula());
     std::string error;
-    auto program = eval::Program::compile(*kept_->graph, outputs, 2, error, kept_->facts);
+    auto program = eval::Program::compile(*graph, outputs, 2, error, facts);
     if (!program) throw std::runtime_error(world.bodies[at].name + ": " + error);
     auto shape = std::make_shared<Shape>();
-    shape->formula = std::make_shared<Expression>(std::move(*program), eval::FrameGrid::seconds(flicks), now.reads,
+    std::optional<Expression::Lit> lit;
+    if (const Smoothed smooth(*graph, facts, std::span(outputs).first(3), std::uint32_t(now.reads.size())); !smooth.outputs.empty()) {
+      auto held = eval::Program::compile(smooth.graph, smooth.held, 2, error, smooth.facts), with = eval::Program::compile(smooth.graph, smooth.outputs, 2, error, smooth.facts);
+      if (!held || !with) throw std::runtime_error(world.bodies[at].name + ": " + error);
+      lit.emplace(Expression::Lit{std::move(*held), std::move(*with)});
+    }
+    shape->formula = std::make_shared<Expression>(std::move(*program), std::move(lit), eval::FrameGrid::seconds(flicks), now.reads,
                                                   std::array{p.u_min(), p.u_max(), p.v_min(), p.v_max()}, by ? int(by->value()) : -1);
     const auto formula = shape->formula;
     Cells cells;
     const double off = take_formula(p, world.bodies[at].place, world.camera, choices, cells, *shape);
     out.departure = std::max(out.departure, off);
-    kept = {std::move(inputs), shape, formula, std::move(cells), off};
+    kept = {std::move(inputs), shape, formula, std::move(cells), off, std::move(made)};
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();
@@ -1933,7 +1816,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   if (weighed) world.sky_mirrored = sky_mirrored, world.fill_mirrored = fill_mirrored;
   if (choices.fill_reach) world.fill.reach = *choices.fill_reach;
   seen_within(world, out.around_the_eye);
-  world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
+  world.fill.whole = choices.fill_whole, world.fill.rule = choices.fill_rule, world.steps = choices.mirror_steps;
   return out;
 }
 
