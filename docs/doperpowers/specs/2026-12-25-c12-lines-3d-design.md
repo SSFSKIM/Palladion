@@ -112,7 +112,7 @@ A moving frame on Vulkan is drawn from two views and not from eight steps (`engi
 | that with axes, ticks and a grid too, which lie on one another | 6.2 | 15.3 | 10.5 |
 | that with panes of glass | | 15.0 | 10.6 |
 
-The rain's own passes take 1.2 ms: 1.0 to lay the pieces, .2 to set, file and order them; the rest is the look-up of a picture that would else be none. On the stage a pixel's solids take .9, which the lines share with whoever else asks, and the picture's kernels .8 more than without lines. Dense curves spend 11.3 of their 15.5 in laying: a tile there holds some hundred pieces.
+The rain's own passes take 1.2 ms: 1.0 to lay the pieces, .2 to set, file and order them; the rest is the look-up of a picture that would else be none. On the stage a pixel's solids take .9, which the lines share with whoever else asks, and the picture's kernels .8 more than without lines. Dense curves spend 11.3 of their 15.5 in laying.
 
 Known there, each rare or a pixel wide:
 
