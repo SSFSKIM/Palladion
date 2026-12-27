@@ -123,7 +123,7 @@ class Drawings(Posed):
             _out_of_its_picture(d)
         #: Why they change places and don't blend; None where they blend.
         self._curves: list = []  # of drawings that blend, each path of the first: its outlines in every drawing, which of them close, and the map from its coordinates
-        self._given, self._was = given, []  # and its paint as it was drawn
+        self._given, self._drawn_paint = given, []  # and its paint as it was drawn
         self.apart = "they have marks" if self._keys is not None else self._pair(given)
         self._ones: dict = {}
         self._lay_apart()
@@ -264,7 +264,7 @@ class Drawings(Posed):
     def _unpair(self) -> None:
         """Makes drawings that blend, whose outlines only were cut to be as many, drawings by themselves again."""
         first = self._given[self.names[0]]
-        for (h, curves, _, M, t), paint in zip(self._raw, self._was):
+        for (h, curves, _, M, t), paint in zip(self._raw, self._drawn_paint):
             node, own = h.node, [(c.reshape(-1, 2) - t) @ np.linalg.inv(M).T for c in curves[self.names[0]]]
             unbent(h)
             h._set_points(np.c_[np.concatenate(own), np.zeros(sum(map(len, own)))], breaks=tuple(np.cumsum([len(c) for c in own])[:-1].tolist()))
@@ -521,7 +521,7 @@ class Drawings(Posed):
         for k, h in enumerate(paths[first]):
             M, t = map_of(h, self)
             self._raw.append((h, {n: [c for c, _ in shapes[n][k]] for n in self.names}, [c for _, c in shapes[first][k]], M, t))
-            self._was.append({name: h.node.base(name) for name in ("fill_color", "stroke_color", "fill_opacity", "stroke_opacity", "stroke_width")})
+            self._drawn_paint.append({name: h.node.base(name) for name in ("fill_color", "stroke_color", "fill_opacity", "stroke_opacity", "stroke_width")})
             matched = [_matched([shapes[n][k][s][0] for n in self.names], _loop(*o)) for s, o in enumerate(shapes[first][k])]
             curves = {n: [m[i] for m in matched] for i, n in enumerate(self.names)}
             self._blend(k, h, curves, [c for _, c in shapes[first][k]], M, t)

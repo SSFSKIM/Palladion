@@ -133,7 +133,7 @@ class Acting(Sees):
         self.expressions, self.alive = {**EXPRESSIONS, **expressions}, float(alive)
         self._begin(Controls(None, features.drawings, pairs=features.pairs, whole={ALONE: self.expressions}, alone=ALONE, numbers={ALONE: NUMBERS | rest}, sees=ALONE))
         self._centre, self._radii, self._looks_out = (tuple(map(float, v)) for v in (centre, radii, eyes))
-        self._stands: tuple | None = None  # what the collar is on, in a figure: that joint, and the one that carries the head
+        self._carried_by: tuple | None = None  # what the collar is on, in a figure: that joint, and the one that carries the head
         self._blinks = None if not alive else self._blinking(self.alive)
 
     # -- what is said of it ----------------------------------------------------------------
@@ -310,14 +310,14 @@ class Acting(Sees):
         if stand is None:
             return turn, (0.0, 0.0)
         round_ = self._body_turned(yaw) if stand.wide and stand.follows else 0.0
-        if self._stands is None and stand.wide and stand.follows:
+        if self._carried_by is None and stand.wide and stand.follows:
             round_ = fold(round_ - stand.drawn)
-        x, y, upper = stand.carried(yaw, pitch, turn.roll, round_, None if self._stands is None else self._collar_now(X))
+        x, y, upper = stand.carried(yaw, pitch, turn.roll, round_, None if self._carried_by is None else self._collar_now(X))
         return turn._replace(x=x, y=y), (upper, round_)
 
     def _body_turned(self, yaw):
         """How far round the body is, some time after the head; 0 on a figure, whose it is."""
-        round_ = 0.0 if self._stands is not None else fold(self._stand.turned(yaw))
+        round_ = 0.0 if self._carried_by is not None else fold(self._stand.turned(yaw))
         if isinstance(round_, X.Expr):
             self._turning = self._turning or self._own(ValueTracker(0.0))
             write(self._turning.node, "value", (round_, 0.0))
@@ -419,9 +419,9 @@ class Acting(Sees):
     def _collar_now(self, m) -> Placed:
         """Where the collar stands and how it is turned, in the face's coordinates."""
         x, y = map(float, self._collar)
-        if self._stands is None or m is np:
+        if self._carried_by is None or m is np:
             return Placed(x, y, 0.0)
-        body, head, M, t = self._stands
+        body, head, M, t = self._carried_by
         # Its place on the head's joint as the figure was drawn, where the body has taken that, and back into the head as it now stands.
         (bx, by, ba), (hx, hy, ha) = ((n.read("translation", 0), n.read("translation", 1), n.read("angle")) for n in (body.node, head.node))
         (ox, oy), (px, py) = (j.rig._rest(j.name) for j in (body, head))
@@ -438,7 +438,7 @@ class Acting(Sees):
         """The collar goes with the joint that the head's hangs from."""
         if self._body is not None:
             raise ValueError(f"{self!r} has a body of its own, and the figure is one: make it without `body=`, its neck drawn with it down to a `collar=`")
-        self._stands = body, head, *place_of(self)
+        self._carried_by = body, head, *place_of(self)
         self._unsettled = True
 
     def _settle(self) -> None:
@@ -512,8 +512,8 @@ class Face(Acting):
         self._as = None  # and all that it is as that, the `view.View`, one of several
         self._laid_on = 0  # how many drawings have been laid on it
         yaw, pitch = map(float, self.form.view)
-        self._far, self._edge = BEFORE * 2 * float(rx), _edge(self.form, places)
-        self._round_by = held_to(yaw, self._edge, .55), (pitch - .4, pitch + .4)
+        self._far, self._edge_at = BEFORE * 2 * float(rx), _edge(self.form, places)
+        self._round_by = held_to(yaw, self._edge_at, .55), (pitch - .4, pitch + .4)
         self._acts(self.features, expressions or {}, self.form.centre, self.form.radii, self.form.seen([self._eyes_at])[0], alive, turn=yaw, nod=pitch)
         super().__init__(key=key, **layer)
         for what in ("eyes", "brows"):

@@ -99,7 +99,7 @@ class Carried(Owner):
         return ((x if a == 1 else a * x) + b * y if b else x if a == 1 else a * x, c * x + d * y if c else y if d == 1 else d * y)
 
     def _member_groups(self, member, groups: list) -> list:
-        x, y, a = self._joint._stands()
+        x, y, a = self._joint._where_now()
         c, s = math.cos(a), self._turns * math.sin(a)
         M, t = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]]), np.array([*self._at(x, y), 0.0])
         out = []
