@@ -22,6 +22,8 @@ _THIN = .014
 _SLIT = .025
 #: And half as wide as a strip is that is none of it.
 _STRIP = .018
+#: How often a sheet is smoothed.
+_SOFT = 60
 
 
 @dataclass
@@ -243,19 +245,18 @@ def skirted(L: Levels, tall: float) -> Form | None:
             body[:, :, k] |= L.under[:, :, k]
         places = L.centres(z) if z < hip else [L.middle]
         line = at.line[~at.apart[at.whose]]
-        some, own = [], ndimage.binary_dilation(drawn(cells, at.line[L.limb(k)[at.whose]]))
+        some = []
         for close in (0, 1, 2, 4, 6):
             a = _filled(cells, line, close)
             got = _around(a | body[:, :, k], cells, places)
             if got is not None and z < hip and not (at.turns > .5).all(1).any():  # two trouser legs that touch are no skirt
-                rim = got & ~ndimage.binary_erosion(got)
-                got = None if (rim & own).sum() > .3 * rim.sum() else got
+                got = None if got.sum() < 1.25 * body[:, :, k].sum() else got
             if got is not None:
                 some.append(got)
                 if z >= hip:
                     break
         if some:  # the least that has to be closed for all within it to be shut in
-            got_[k] = next(a for a in some if a.sum() > .85 * some[-1].sum())
+            got_[k] = next(a for a in some if a.sum() > .96 * some[-1].sum())
     _steady(got_)
     whole = np.array(sorted(got_))
     if not len(whole) or heights[whole[0]] >= hip:
@@ -294,9 +295,9 @@ def skirted(L: Levels, tall: float) -> Form | None:
         places, c = np.stack(np.nonzero(some), 1) * CELL + cells.low[:2], np.stack(L.centres(heights[k]))
         near = c[((places[:, None] - c) ** 2).sum(2).argmin(1)]
         sweep.append([np.column_stack([q, np.full(len(q), heights[k])]) for q in (places, near)])
-    for k in range(low, len(heights)):  # a flap's edge that stands off, a button, a pocket's lid are drawn over it and are no fold of its
+    for k in range(low, len(heights)):  # a flap's edge that stands off, a button, a pocket's lid are drawn over it and are no fold of its; nor is a slit
         if filled[:, :, k].any():
-            filled[:, :, k] = ndimage.binary_opening(filled[:, :, k], _disc(3))
+            filled[:, :, k] = ndimage.binary_closing(np.pad(ndimage.binary_opening(filled[:, :, k], _disc(3)), 4), _disc(3))[4:-4, 4:-4]
     if sweep:
         filled |= swept(cells, *(np.concatenate(x) for x in zip(*sweep)))
     lowest = min([low, *arcs])
@@ -417,12 +418,13 @@ def sheet(form: Form, P, F, top: float | None = None, off: float = .004) -> tupl
     far = .5 * far + .5 * (M @ far)
     # A slit that is narrow, a place that no wall lies on, is shut, as a coat is where one side of it lies over the other; and a strip as narrow goes.
     shut = way(way(far < off, 2 * _SLIT) >= _SLIT, 2 * _SLIT) >= _SLIT
+    bare = shut & (far >= off)
     far = np.where(shut, np.minimum(far, .8 * off), far)
     if top is not None:
         far = np.maximum(far, V[:, 2] - top + off)
     deep = way(way(far >= off, 2 * _STRIP) >= _STRIP, 2 * _STRIP)
     far = np.where(deep > 1.3 * _STRIP, np.maximum(far, 1.2 * off), far)
-    V, G = trimmed(V, G, far, off)
+    V, G = trimmed(_spanned(V, M, bare), G, far, off)
     whole = pieces(G, edges_of(G, len(V))[1], np.zeros(3 * len(G), bool))
     size = np.bincount(whole, areas(V, G))
     used, G = np.unique(G[(size > .1 * size.max())[whole]], return_inverse=True)
@@ -435,7 +437,24 @@ def sheet(form: Form, P, F, top: float | None = None, off: float = .004) -> tupl
         np.add.at(to, rim[:, 0], V[rim[:, 1]]), np.add.at(to, rim[:, 1], V[rim[:, 0]])
         on = np.unique(rim)
         V[on] += .5 * (to[on] / many[on] - V[on])
+    # And it has no fold that is sharper than cloth has: what is drawn of it has the maker's again.
+    M, on = neighbours(G, len(V)), np.isin(np.arange(len(V)), rim)[:, None]
+    for _ in range(_SOFT):
+        for by in (.6, -.61):  # and in turn out again, or it would shrink
+            V = np.where(on, V, V + by * (M @ V - V))
     return V, G
+
+
+def _spanned(V, M, some):
+    """The points of a mesh, some of which lie as a skin does that is drawn tight between the others."""
+    if some.any():
+        from scipy.sparse.linalg import spsolve
+        from scipy.sparse import identity
+
+        A = (identity(len(V)) - M).tocsr()[some]
+        V = V.copy()
+        V[some] = spsolve(A[:, some].tocsc(), -(A[:, ~some] @ V[~some]))
+    return V
 
 
 def areas(P, F):

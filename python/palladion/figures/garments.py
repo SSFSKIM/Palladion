@@ -233,7 +233,7 @@ def tailored(form: forms.Form, P: np.ndarray, F: np.ndarray, uv: np.ndarray, wei
     area = _area(V, G)
     spacing, draft = spaced(area)
     e = even(V, G, spacing)
-    Q, T = e.points, e.faces
+    Q, T = _hemmed(e.points, e.faces, .3 * spacing)
     W = F[wall]
     onto, N = Onto(P, W, .004), _facing(Q, T)
     on, share = onto(Q, N)
@@ -342,6 +342,21 @@ def _largest(T: np.ndarray, some: np.ndarray) -> np.ndarray:
     out = np.zeros(len(some), bool)
     out[F[(size > .1 * size.max())[of]]] = True
     return out
+
+
+def _hemmed(P: np.ndarray, T: np.ndarray, least: float) -> tuple[np.ndarray, np.ndarray]:
+    """A sheet without the slivers along its rims, triangles that are less high than so much: a cloth's shortest edge says how short its steps are."""
+    while len(T):
+        _, of, count = edges_of(T, len(P))
+        long = np.linalg.norm(P[T] - P[np.roll(T, -1, 1)], axis=2)
+        high = np.linalg.norm(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), axis=1) / long.max(1)
+        rims = (count[of] == 1).sum(1)
+        go = (rims > 0) & ((high < least) | (long.min(1) < least)) | (rims > 1) & (high < 2 * least)
+        if not go.any():
+            break
+        T = T[~go]
+    used, T = np.unique(T, return_inverse=True)
+    return P[used], T.reshape(-1, 3)
 
 
 def _over(cells, filled):

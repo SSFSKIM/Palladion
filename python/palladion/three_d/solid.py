@@ -63,13 +63,6 @@ def ball(r: float) -> np.ndarray:
     return (i**2).sum(-1) <= r * r + 1e-9
 
 
-def opened(filled: np.ndarray, r: float) -> np.ndarray:
-    """Without what is thinner than twice `r` cells."""
-    from scipy import ndimage
-
-    return ndimage.distance_transform_edt(~(ndimage.distance_transform_edt(filled) > r)) <= r
-
-
 def skin(cells: Cells, filled: np.ndarray, soft: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
     """The skin about what is filled: one point in each cell that it goes through, all its triangles facing out."""
     from scipy import ndimage
