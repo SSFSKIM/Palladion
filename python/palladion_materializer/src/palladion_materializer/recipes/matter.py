@@ -36,7 +36,8 @@ def mended(g: Glb, living: bool = False) -> dict[str, str]:
         if not len(at):
             continue
         rough, (low, metal, high) = np.median(at[:, 0]), np.percentile(at[:, 1], (25, 50, 75))
-        decided = (at[:, 1] > max(HALF[1], metal + SAME)).mean() >= PART  # some of what is half a metal is a whole one
+        whole = max(HALF[1], metal + SAME)
+        decided = (over := (at[:, 1] > whole).mean()) >= PART and over > (at[:, 1] > (metal + whole) / 2).mean() / 2  # some of what is half a metal is a whole one, and not the far end of its noise
         polished = ((at[:, 1] >= HALF[1]) & (at[:, 0] < min(POLISHED, rough - SAME / 2))).mean() >= PART  # some of what is dull shines
         if (np.percentile(at, 1, 0) >= ALL).all() and not polished:
             m["pbrMetallicRoughness"] = {**{k: v for k, v in pbr.items() if k != "metallicRoughnessTexture"}, "metallicFactor": 0.0, "roughnessFactor": ROUGH}
@@ -46,7 +47,8 @@ def mended(g: Glb, living: bool = False) -> dict[str, str]:
                 pbr, at = {**pbr, "metallicFactor": 0.0}, at * (1, 0)
                 half += 1
             # A picture as large as the others for two numbers, unless it says more, as where light hardly comes to.
-            if (np.ptp(np.percentile(at, (100 * PART / 2, 100 - 100 * PART / 2), 0), axis=0) < LEVEL).all() and m.get("occlusionTexture", {}).get("index") != use["index"]:
+            ends = np.percentile(at, (100 * PART / 2, 1, 99, 100 - 100 * PART / 2), 0)
+            if (ends[2] - ends[1] < LEVEL).all() and (ends[3] - ends[0] < SAME).all() and m.get("occlusionTexture", {}).get("index") != use["index"]:
                 pbr = {k: v for k, v in pbr.items() if k != "metallicRoughnessTexture"}
                 pbr |= {k: round(float(v), 3) for k, v in zip(("roughnessFactor", "metallicFactor"), np.median(at, 0))}
             m["pbrMetallicRoughness"] = pbr

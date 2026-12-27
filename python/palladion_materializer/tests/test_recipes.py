@@ -133,8 +133,9 @@ def test_a_part_that_is_of_another_matter_keeps_it(tmp_path, of, part, living, f
     assert pbr.get("metallicFactor") == factor and ("metallicRoughnessTexture" in pbr) == picture
 
 
-def test_half_a_metal_with_noise_is_none(tmp_path):
-    noise = np.random.default_rng(1).normal(0, .08, (256, 256, 2))
+@pytest.mark.parametrize("much", [.08, .13])  # of the second, a hundredth is over what a whole metal is
+def test_half_a_metal_with_noise_is_none(tmp_path, much):
+    noise = np.random.default_rng(1).normal(0, much, (256, 256, 2))
     g = _quad(tmp_path, (.7, .5) + noise)
     assert "half of one" in matter.mended(g)["of"] and g.doc["materials"][0]["pbrMetallicRoughness"]["metallicFactor"] == 0
 
