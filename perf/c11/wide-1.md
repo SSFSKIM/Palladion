@@ -100,7 +100,7 @@ A third agent saw two runs of eight neighbouring frames from each film, where it
 
 | What | Films | Whose |
 |---|---|---|
-| **Fine things that break into dots and teeth, others in every frame:** wires of a fence, stalks, gold rims, window bars; the lit windows of a far city are an author's shader | **5**: animals, life, mathematics, history, buildings | the engine: incremental-animation (`c12/narrow-things-52`), edges by area (`c12/edge-areas`) |
+| **Fine things that break into dots and teeth, others in every frame:** wires of a fence, stalks, gold rims, window bars; the lit windows of a far city are an author's shader | **5**: animals, life, mathematics, history, buildings | the engine: more than four samples of a pixel where things are thinner than it, read by the sharp picture and by the shutter's look-up (incremental-animation; `c12/narrow-things-52` was the first part) |
 | **One thing passes through another:** a rope through the bear's paw, fur through the scarf, the paper through itself for one frame | 3: animals, drawn and strange, mathematics | the guide; it's the authors' geometry, as the scripts say |
 | **What an author's own renderer draws unevenly:** the light round a black hole tears, a groove in sand boils, the strings' own blur has blotches | 3: earth and weather, letters, music | depth of field in 3D ends the third; the guide |
 
@@ -108,8 +108,22 @@ A third agent saw two runs of eight neighbouring frames from each film, where it
 
 ![Rows: the fence, the stalks, the rims. Columns: as a finished 1080p video draws them; with eight plain steps of the shutter; at 4K, brought down](wide/1/thin.jpg)
 
-- *The fence* loses bars and gets dark streaks and bright flecks in a finished video, and has none of them with eight plain steps. So the shutter's own form, which draws two views and looks the moments between them up, picks a wrong bar there. 4K has fewer flecks, but has them. *Since found and mended for the 52nd* (incremental-animation): the lookup took two places up to 2 pixels apart for one, and now 1; the bars finer than a pixel stay for the edges by area.
-- *The stalks and the rims* are ladders either way: four samples a pixel are too few for what is thinner than a pixel. At 4K they nearly go away, and so do the window bars, of which 1080p lacks the ones across.
+- *The fence* loses bars and gets dark streaks and bright flecks in a finished video, and has none of them with eight plain steps. So the shutter's own form, which draws two views and looks the moments between them up, picks a wrong bar there. 4K has fewer flecks, but has them. *Since found and mended for the 52nd* (incremental-animation): the lookup took two places up to 2 pixels apart for one, and now 1. The near bays are clean since, and flecks stay in the far ones.
+- *The stalks and the rims* are ladders either way, for eight plain steps are the same eight moments of the shutter. *What makes them was given three ways on this page within a day; what follows is the last, by trials on both sides (incremental-animation).*
+
+![Rows: the fence, the stalks. Left as a finished 1080p video draws them, on the way to the 52nd landing; right with 64 moments of the shutter](wide/1/thin-64.jpg)
+
+**Four samples of a pixel are too few for what is thinner than a pixel.** A sharp picture has dots already where a bright line is thinner than that. A finished video takes one or two such pictures and looks its many moments up in them, which draws the dots out into streaks. More samples in one picture end them; more moments looked up in the same picture don't, not even when what covers a pixel is drawn anew at each moment, for a spoke that no sample met has no colour to give. The difference in codes, root mean square, on the way to the 52nd landing:
+
+| | `hub_gear` 2000, spokes, from 64 steps | `history` 184, window bars, from 64 steps at 4K |
+|---|---:|---:|
+| A finished video | 5.9 | 11.8 |
+| Eight plain steps, each drawn and lit | 5.7 | – |
+| 64 of them | the comparison | 9.6 |
+| What covers a pixel at 16, 32, 64 moments, its colour from one picture | 10.2, 7.5, 6.8 | – |
+| **One picture with four times the samples, looked up** | **2.7** | **2.2** |
+
+Moments that are each drawn and lit end the dots too, since each meets other places of a line that moves across: of the stalks and the fence 16, 32 and 64 are one picture to the eye (2.1 and 1.1 codes from 64 with 16, where a finished video has 12.3 and 11.1). They cost 16 pictures and leave the bars that lie along the movement: those across the windows of `history` are missing at 1080p with 64 moments too, and stand at 4K.
 
 These frames are drawn again with each landing: `animals_and_people` 279, `life_and_the_body` 163, `mathematics_in_space` 244, `history` 184.
 

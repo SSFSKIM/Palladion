@@ -362,7 +362,8 @@ def test_a_frame_without_3d(tmp_path):
         _, picture, record = draw(tmp_path, square(opacity=0.5), size=WIDE, options=options)
         assert np.allclose(picture[9, 16], [0.5, 0, 0], atol=1e-6) and np.allclose(picture[6, 16], [0.125, 0, 0], atol=1e-6)
         assert record["flat"] and record["left_out"] == {"gloss": 0}
-    assert draw(tmp_path, square(), size=WIDE, options=("--leave-out", "overlay"))[0].returncode == 3
+    run, _, _ = draw(tmp_path, square(), size=WIDE, options=("--leave-out", "overlay"))
+    assert run.returncode == 3
 
 
 def test_a_lid_under_a_sky(tmp_path):
@@ -387,6 +388,12 @@ def test_the_daylight_of_an_automatic_fill(tmp_path):
     for options in ((), ("--light", "all")):
         _, picture, _ = draw(tmp_path, sheet(), sun(), Light(kind="fill", key="fill"), camera(), options=("--surface", "matte", *options))
         assert np.allclose(picture, encoded(.5 * (2.0 / np.pi + far)), atol=6e-3)
+    # What each brings by itself.
+    for left, gives in (("lamps", far), ("sent,fill", 2.0 / np.pi), ("lamps,sent,fill", 0.0)):
+        _, picture, record = draw(tmp_path, sheet(), sun(), Light(kind="fill", key="fill"), camera(), options=("--surface", "matte", "--without", left))
+        assert np.allclose(picture, np.maximum(encoded(.5 * gives), 0), atol=6e-3) and set(record["without"].split(",")) == set(left.split(","))
+    run, picture, _ = draw(tmp_path, sheet(), sun(), camera(), options=("--without", "lamp:moon"))
+    assert picture is None and "the scene's lamps are" in run.stderr
     stated = Light(kind="fill", key="fill", color=(1.0, 1.0, 1.0))
     stated.illuminance = .3
     _, picture, _ = draw(tmp_path, sheet(), sun(), stated, camera(), options=("--surface", "matte"))
@@ -446,7 +453,8 @@ def test_what_a_surface_mirrors(tmp_path):
         assert record["mirror"] == (rule[1] if rule else "sky") and record["mirror_steps"] == (light > 0)
     run, _, _ = draw(tmp_path, floor(), sun(), camera(), options=("--mirror-steps", "2"))
     assert run.returncode == 2
-    assert draw(tmp_path, floor(), sun(), camera(), options=("--mirror", "neighbours", "--mirror-steps", "3"))[2]["mirror_steps"] == 3
+    _, _, record = draw(tmp_path, floor(), sun(), camera(), options=("--mirror", "neighbours", "--mirror-steps", "3"))
+    assert record["mirror_steps"] == 3
     run, _, _ = draw(tmp_path, floor(), InWorld(square(), key="card"), sun(), camera(), options=("--mirror", "neighbours"))
     assert run.returncode == 3 and "mirrored-card" in run.stderr
     behind = InWorld(square(), key="card")
@@ -471,8 +479,10 @@ def test_all_the_light(tmp_path):
     _, picture, record = draw(tmp_path, *content(), options=("--light", "all", "--tolerance", "0.5"))
     assert np.allclose(picture, encoded(0.5 * 0.25 / 0.75), atol=0.012)
     assert record["light"] == record["mirror"] == "all" and record["stated_fills_left_out"] == 1 and "fill_reach" not in record
-    assert draw(tmp_path, *content())[2]["light"] == "page"
-    assert draw(tmp_path, *content(), options=("--light", "all", "--mirror", "neighbours"))[0].returncode == 2
+    _, _, record = draw(tmp_path, *content())
+    assert record["light"] == "page"
+    run, _, _ = draw(tmp_path, *content(), options=("--light", "all", "--mirror", "neighbours"))
+    assert run.returncode == 2
     run, _, _ = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all"))
     assert run.returncode == 3 and "mirrored-card" in run.stderr
     _, _, record = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all", "--cards-mirror", "--unchecked"))
@@ -1205,7 +1215,7 @@ P.run(scene)
             finish = [os.environ["PLD_EXACT_FRAME"], "--finish-of", both.parent, "--out", where / "of_parts"]
             refused = subprocess.run(finish, capture_output=True, text=True)
             assert refused.returncode == 3 and "name the package" in refused.stderr, refused.stderr
-            assert subprocess.run([finish[0], package, *finish[1:]]).returncode == 0
+            subprocess.run([finish[0], package, *finish[1:]], check=True)
             assert np.abs(np.fromfile(where / "of_parts" / "picture.f32", "<f4").reshape(72, 128, 3) - pictures[name]).max() < 1e-3
     def effects(picture):
         light = np.where(picture <= .04045, picture / 12.92, ((np.maximum(picture, .04045) + .055) / 1.055) ** 2.4)
@@ -1406,7 +1416,8 @@ def test_lines_in_space(tmp_path):
     node.stroke_width, node.emission = 1.0, (1.0, 1.0, 1.0)
     run, _, _ = draw(tmp_path, node, camera(), options=("--mirror", "neighbours"))
     assert run.returncode == 3 and "mirrored-line" in run.stderr
-    assert draw(tmp_path, node.copy(), camera(), options=("--mirror", "neighbours", "--leave-out", "mirrored-line"))[2]["left_out"]["mirrored-line"]
+    _, _, record = draw(tmp_path, node.copy(), camera(), options=("--mirror", "neighbours", "--leave-out", "mirrored-line"))
+    assert record["left_out"]["mirrored-line"]
 
     # A line across its way by four pixels while the shutter is open: as filmed, for half of the shutter, and held to twice its width.
     def moving(blur, smear):
@@ -1503,7 +1514,8 @@ def test_the_finish(tmp_path):
         assert run.returncode == 1 and why in run.stderr and "draw them again" in run.stderr, run.stderr
     (both / "about.txt").write_text(said)
     (both / "value.f32").write_bytes(parts[0]["value.f32"])  # a part is missing
-    assert subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True).returncode
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True)
+    assert run.returncode
 
 
 def beside_the_edge(shares, sums, insides):

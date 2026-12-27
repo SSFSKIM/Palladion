@@ -29,7 +29,6 @@ float3 facing(float3 normal, float3 flat) {
 struct Opens {
     float4 a, b;
 };
-static const float kNoWay = 64.0 / 127.0;
 static const float kAllOpen = 2.5066283;  // a.x where nothing is in the way; the others are 0 there
 // The axes that they are told in: the normal's last. They turn smoothly with it everywhere but at one way that no floor, wall
 // or ceiling faces.
@@ -50,21 +49,27 @@ float3 openToward(Opens o, float3 normal) {
     return mul(float3(.2591 * o.a.yz + .1616 * o.b.zw, .39893 * o.a.x + .35681 * o.a.w), openFrame(normal));
 }
 float evenlyOpen(Opens o) { return .39893 * o.a.x + .22301 * o.a.w; }
-// Eight bytes: the first as a half, which has no sign, and the others over it, seven bits each. Over it, because in a dark
-// room a hundredth of the half sphere is open and all of the light: what isn't told to a hundredth of that shows.
-static const float kOpenWide = 4.6;  // what lets light through along one way has its sums over the first from -2.3 to 2.3
+// Eight bytes. The first by its root in twelve bits: in a dark room a hundredth of the half sphere is open and all of the light,
+// and what isn't told to a hundredth of that shows. The others over the most that they can be: what lets light through along one
+// way has its sums over the first from -2.3 to 2.3, and so has what shuts, whose sums are these with the other sign. So where
+// little is open and where little is shut they are told the finest. Those that openToward asks for have eight bits, the two
+// besides six: in the shade of what is near most light comes aslant, what stands near takes most of it, and seven bits over the
+// first alone brought the rest in stairs.
+static const float kOpenWide = 4.6;
+float opensMost(float first) { return kOpenWide * max(min(first, kAllOpen - first), .03 * first); }
 uint2 packOpens(Opens v) {
-    const uint first = halves(float2(max(v.a.x, 0.0), 0.0)) & 0x7fffu;
-    const float over = v.a.x > 1e-6 ? 1.0 / (v.a.x * kOpenWide) : 0.0;
-    const uint3 p = uint3(saturate(v.a.yzw * over + kNoWay) * 127.0 + .5);
-    const uint4 q = uint4(saturate(v.b * over + kNoWay) * 127.0 + .5);
-    return uint2(first | p.x << 15 | p.y << 22 | (q.w & 7u) << 29, p.z | q.x << 7 | q.y << 14 | q.z << 21 | (q.w >> 3) << 28);
+    const uint first = uint(sqrt(saturate(v.a.x / kAllOpen)) * 4095.0 + .5);
+    const float root = float(first) / 4095.0, most = opensMost(root * root * kAllOpen), over = most > 1e-9 ? 1.0 / most : 0.0;
+    const uint3 p = uint3(saturate(v.a.yzw * over + 128.0 / 255.0) * 255.0 + .5);
+    const uint2 q = uint2(saturate(v.b.zw * over + 128.0 / 255.0) * 255.0 + .5), few = uint2(saturate(v.b.xy * over + 32.0 / 63.0) * 63.0 + .5);
+    return uint2(first | p.x << 12 | p.y << 20 | (few.x & 15u) << 28, p.z | q.x << 8 | q.y << 16 | few.y << 24 | (few.x >> 4) << 30);
 }
 Opens opensOf(uint2 r) {
-    const float first = floats(r.x & 0x7fffu).x, each = first * kOpenWide;
-    const float3 p = float3(uint3(r.x >> 15, r.x >> 22, r.y) & 127u) / 127.0 - kNoWay;
-    const float4 q = float4(uint4(r.y >> 7, r.y >> 14, r.y >> 21, r.x >> 29 | r.y >> 28 << 3) & 127u) / 127.0 - kNoWay;
-    Opens o = { float4(first, p * each), q * each };
+    const float root = float(r.x & 4095u) / 4095.0, first = root * root * kAllOpen, most = opensMost(first);
+    const float3 p = float3(uint3(r.x >> 12, r.x >> 20, r.y) & 255u) / 255.0 - 128.0 / 255.0;
+    const float2 q = float2(uint2(r.y >> 8, r.y >> 16) & 255u) / 255.0 - 128.0 / 255.0;
+    const float2 few = float2(uint2(r.x >> 28 | r.y >> 30 << 4, r.y >> 24 & 63u)) / 63.0 - 32.0 / 63.0;
+    Opens o = { float4(first, p * most), float4(few, q) * most };
     return o;
 }
 

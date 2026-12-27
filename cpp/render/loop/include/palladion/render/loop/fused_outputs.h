@@ -49,10 +49,10 @@ namespace abi {
 /// Two 16-bit halves in a word: an extent, or a chunk's first unit and count.
 constexpr std::uint32_t halves(std::uint32_t low, std::uint32_t high) { return low | high << 16; }
 inline constexpr std::uint32_t kMostHalf = 0xffff;
-/// The conversion's rows (video_rows_block) without the chroma rows' last elements, which the kernels hold to be 128 (512 for 10 bits):
-/// the block throws std::logic_error on a matrix with another.
+/// The conversion's rows (video_rows_block) without the chroma offsets and the two fixed half-range coefficients
+/// (Cb's blue, Cr's red), so the planes' push has room for the cells' address. fused_rows checks all four.
 struct FusedRows {
-  float y[4], cb[3], cr[3];
+  float y[4], cb[2], cr[2];
 };
 FusedRows fused_rows(std::uint32_t bits = 8, ir::OutputTransform output = ir::OutputTransform::Srgb);
 struct alignas(16) FusedBytes {
@@ -66,7 +66,7 @@ struct alignas(16) FusedBytes {
 struct alignas(16) FusedPlanes {
   std::uint64_t tables, samples;
   FusedRows rows;
-  std::uint64_t overlay, overlay_tiles;
+  std::uint64_t cells, overlay, overlay_tiles;
   std::uint32_t extent, chunk, flags, records;
   std::uint64_t ow, s, edge, luma, chroma;
 };
