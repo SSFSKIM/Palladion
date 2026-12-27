@@ -3,6 +3,7 @@
 // and the overlay that the composite reads, and gives the 3D light the look of a screen 100 times as bright (look_light.slang).
 #include "palladion/look_light.slang"
 #include "palladion/glow_source.slang"
+#include "palladion/tile_light.slang"
 #include "../view3d/lined.slang"
 
 #include "../view3d/moment_cards.slang"
@@ -38,9 +39,9 @@ struct LightParams {
     DescriptorHandle<Texture2D<float4>> glassLight;    // the transparent layer alone: its radiance, and the coverage of what has it
     DescriptorHandle<Texture2D<float4>> glassDisplay;  // with GLASS_DISPLAY, its display-linear light, and what it takes of the light behind it
     float range;                                       // what makes glassNear's depth the raster's (view3d/draw_code.slang)
-    uint lines;                                        // the lines, which are in none of the views: 1, some are light; 2, some are shown as they are
-    DescriptorHandle<Texture2D<float4>> linesLight, linesLightMore, linesShown, linesShownMore;  // cpp's loop::kLinedPicture
-    Cards* cards;      // csGlowMovedCards': those that are read as pictures, which no view has
+    uint pad;
+    LinedRef* lines;                                   // the lines, which are in none of the views; or null
+    Cards* cards;                                      // csGlowMovedCards': those that are read as pictures, which no view has
 };
 struct LightPush {
     uint64_t p;       // LightParams: Metal takes no pushed pointer to handles
@@ -89,15 +90,8 @@ float3 bareOf(Places p, float4 q) {
     return sum;
 }
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
-LineSpot linesAt(uint which, int2 p) {
-    if ((gLight.lines >> which & 1u) == 0u) return (LineSpot)0;
-    const int3 at = int3(p, 0);
-    const float4 m = which == 0u ? gLight.linesLightMore.Load(at) : gLight.linesShownMore.Load(at);
-    if (m.a <= 0.0) return (LineSpot)0;
-    return lineSpot(which == 0u ? gLight.linesLight.Load(at) : gLight.linesShown.Load(at), m);
-}
-// `least`: what is under it need not be known. `lined`: with the lines, of which `drawn` are shown as they are.
-Light composed(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSpot lines, LineSpot drawn) {
+// `least`: what is under it need not be known. `lines`: laid over it, if there are any.
+Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
     const uint width = gLight.extent & 0xffffu;
     const OverlayRec ov = unpackOverlay(inFrame && (gLight.flags & HAS_OVERLAY) != 0u ? overlayRecord(gLight.overlay, gLight.overlayTiles, xy, width) : uint4(0u));
     Light to = { float3(0.0), float3(0.0), true, float3(0.0), float3(0.0), 0.0, 0.0 };
@@ -115,12 +109,12 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSp
         const View whole = { gLight.glassSamples, gLight.glassStored, 1u, gLight.glassOw, gLight.glassS, gLight.glassEdge };
         places = contribution(whole, at, liesEven(ov));
     } else places = contribution(solidView(), at, liesEven(ov));
-    if (lined)
+    if (lines.any)
         for (uint j = 0; j < (places.apart ? 4u : 1u); ++j) {
             const Parts p = places.at[j];
             float3 O = p.ow.xyz, S = p.s.xyz;
             float W = p.ow.w, C = p.s.w;
-            linesLaid(lines, drawn, O, W, S, C);
+            linesLaid(lines, O, W, S, C);
             places.at[j] = { float4(O, W), float4(S, C) };
         }
     const float2 bright = mostOf(places, shares);
@@ -139,8 +133,8 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSp
     return to;
 }
 
-Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSpot lines, LineSpot drawn) {
-    Light to = composed(at, xy, inFrame, least, lined, lines, drawn);
+Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
+    Light to = composed(at, xy, inFrame, least, lines);
     // The overlay's own lamps, by how much of the pixel they cover.
     if (!inFrame || (gLight.flags & ABOVE) == 0u || to.plain || !(most(to.all) > (1.0 / 128.0) * gLight.exposure)) return to;
     const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16));
@@ -149,11 +143,31 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSpo
     to.all = max(to.all, lamp), to.allBare = max(to.allBare, lamp);
     return to;
 }
-Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) { return lightAt(at, xy, inFrame, least, false, (LineSpot)0, (LineSpot)0); }
+Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) { return lightAt(at, xy, inFrame, least, (LinedHere)0); }
 
 // Paper is no lamp: what is drawn, or shown without a look, glows from white on, and only lit things from a lower level. Else the
 // light of a white page would lie as a haze over the black words on it.
 float levelOf(float ink) { return gLight.level < 1.0 ? lerp(gLight.level, 1.0, ink) : gLight.level; }
+
+// Under this nothing of a pixel shows in what is made here: of the glow, or of the veil, which has its own level.
+float leastOf<let VEIL : bool>() { return VEIL ? min(gLight.level, 1.0) : gLight.level; }
+
+// Whether nothing in a cell is above that, as its tile of the view says (palladion/tile_light.slang), which is all that is read of most
+// of a frame then. `corner`: its first pixel in the frame, which the view goes beyond by a margin. Not where an overlay or a line is.
+bool darkTile(uint2 p, uint width, float least) {
+    float bright = lightUnder(((uint*)gLight.samples)[lightTile(p, width)], gLight.exposure);
+    if ((gLight.flags & GLASS) != 0u) bright = max(bright, lightUnder(((uint*)gLight.glassSamples)[lightTile(p, width)], gLight.exposure));
+    return bright <= least;
+}
+bool dark(int2 corner, float least) {
+    if (gLight.lines != nullptr) return false;
+    const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16)), view = extent + 2 * int(gLight.margin);
+    const uint2 from = uint2(max(corner + int(gLight.margin), 0)), to = uint2(min(corner + int(gLight.margin) + 3, view - 1));
+    if (!darkTile(from, uint(view.x), least)) return false;
+    if (any(from / LIGHT_TILE != to / LIGHT_TILE) && !(darkTile(to, uint(view.x), least) && darkTile(uint2(from.x, to.y), uint(view.x), least) && darkTile(uint2(to.x, from.y), uint(view.x), least))) return false;
+    if ((gLight.flags & HAS_OVERLAY) == 0u || any(corner < 0) || any(corner >= extent)) return true;  // cells lie in the frame or out of it
+    return gLight.overlayTiles != nullptr && all(overlayTile(gLight.overlayTiles, uint2(corner), uint(extent.x)) == 0u);
+}
 
 uint cellsAcross() { return ((gLight.extent & 0xffffu) + 3u) / 4u; }
 
@@ -166,10 +180,11 @@ void light<let VEIL : bool>(uint3 t) {
     if (t.x >= across || t.y >= gPush.rows) return;
     const uint2 cell = uint2(t.x, gPush.row0 + t.y);
     GlowCell sum = GlowCell(), veil = GlowCell();
-    for (uint k = 0; k < 16u; ++k) {
+    const bool lit = !dark(int2(cell) * 4, leastOf<VEIL>());
+    for (uint k = 0; k < 16u && lit; ++k) {
         const uint2 at = uint2(k & 3u, k >> 2u), xy = cell * 4u + at;
         if (any(xy >= extent)) continue;
-        const Light one = lightAt(xy + gLight.margin, xy, true, VEIL ? min(gLight.level, 1.0) : gLight.level);
+        const Light one = lightAt(xy + gLight.margin, xy, true, leastOf<VEIL>());
         sum.add(at, glowOf(one.all, levelOf(one.ink), 1.0 - one.ink));
         if (VEIL) veil.add(at, glareOf(one.all, one.allBare));
     }
@@ -343,13 +358,19 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
     const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16)), view = extent + 2 * int(gLight.margin);
     const int2 corner = int2(t.xy) * 4 - ((int(gLight.margin) + 3) & ~3);
     if (any(corner >= extent + int(gLight.margin))) return;
+    bool shows = false;
+    if (cards && all(corner >= 0) && all(corner < extent) && gLight.cards->words != 0u) {
+        CardBits bits = CardBits(gLight.cards, uint2(corner));
+        shows = bits.more();
+    }
+    if (!shows && dark(corner, leastOf<VEIL>())) return;
     const bool layered = (gLight.flags & GLASS_MOVES) != 0u;
     Glowing still, solid, layer, stillVeil, solidVeil, layerVeil;
     for (uint k = 0; k < 16u; ++k) {
         const uint2 at = uint2(k & 3u, k >> 2u);
         const int2 xy = corner + int2(at), on = xy + int(gLight.margin);
         if (any(on < 0) || any(on >= view)) continue;
-        const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), VEIL ? min(gLight.level, 1.0) : gLight.level);
+        const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), leastOf<VEIL>());
         // Over 200 is brighter than any look is.
         if (cards && all(xy >= 0) && all(xy < extent)) {  // what glows of the cards themselves, under the overlay; the moments' turn goes round the cell
             // They are shown without a look, as paper is. A veil's light begins at white wherever the bloom's does.
@@ -375,10 +396,21 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
         // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
         // goes on without it.
-        if (gLight.lines != 0u && all(xy >= 0) && all(xy < extent)) {
-            const LineSpot lines = linesAt(0u, xy), drawn = linesAt(1u, xy);
-            if (lines.area > 0.0 || drawn.area > 0.0) {
-                const Light lined = lightAt(uint2(on), uint2(xy), true, VEIL ? min(gLight.level, 1.0) : gLight.level, true, lines, drawn);
+        if (gLight.lines != nullptr && all(xy >= 0) && all(xy < extent)) {
+            LinedHere lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
+            if (lines.any) {
+                if (layered) {  // what lies behind the transparent layer hides nothing of its light
+                    const float behind = behindOf(lines);
+                    const float4 lit = gLight.glassLight.Load(int3(on, 0));
+                    float3 shown = float3(0.0);
+                    if ((gLight.flags & GLASS_DISPLAY) != 0u) shown = gLight.glassDisplay.Load(int3(on, 0)).xyz;
+                    lines.front = { behind * float4(shown, lit.w), behind * lit.xyz };
+                }
+                if (cards) {
+                    const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, float2(xy), 1.0 / awayOf(lines)).w;
+                    [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].sent = sent;
+                }
+                const Light lined = lightAt(uint2(on), uint2(xy), true, leastOf<VEIL>(), lines);
                 const float4 whole = min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
                 still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0), float3(0.0));
                 glow = min(glow, whole);

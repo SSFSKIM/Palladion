@@ -109,6 +109,7 @@
 #define VIEW_SIZE 6   // whole: the picture's width and height
 #define VIEW_INDEX 8  // whole: which of the node's
 #define VIEW_EXACT 9  // whole: 1 where a pixel is a pixel of it
+#define VIEW_WRAP 10  // whole: what lies past its sides, a schema::Spread each, as IMAGE_WRAP_U and _V: where not PAD, the picture is all of it
 
 // A radial gradient's place, binary32. A form is a x + b y + c for pixel (x, y), at its centre; then
 //   t = T +- sqrt(U^2 +- V^2).
