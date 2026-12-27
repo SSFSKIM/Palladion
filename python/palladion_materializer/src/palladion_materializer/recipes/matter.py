@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 
 from .bake import opened
-from .glb import Glb, shown
+from .glb import Drawn, Glb, shown
 
 ALL = 0.97  # so much of both, everywhere, is no metal that there is
 ROUGH = 0.8  # skin, cloth, wood and stone in plain daylight
@@ -15,33 +15,38 @@ HALF = 0.15, 0.8  # a surface is a metal or it isn't: between these, and everywh
 SAME = 0.2  # how far apart the middle half of the values may lie for that
 LEVEL = 0.05  # a picture that varies by less is one number
 POLISHED = 0.5  # what lives and is said to be all metal, and rougher than this, is none: a suit of armour shines
+PART = 0.002  # so much of a surface is a part of its own, a buckle on a bag, and no noise
+PLACES = 1 << 18  # of a surface, at which its picture is read
 
 
 def mended(g: Glb, living: bool = False) -> dict[str, str]:
-    """Takes the metal out of what can't be one; and what was found, in words. For a plain mesh (``thin.meant``). ``living``: a creature or
-    a person, of which nobody said what it is made of."""
+    """Takes the metal out of what can't be one, as long as no part of it is another matter than the rest; and what was found, in words.
+    For a plain mesh (``thin.meant``). ``living``: a creature or a person, of which nobody said what it is made of."""
     materials, count, half = g.doc.setdefault("materials", []), 0, 0
     bare = [p for m in g.doc.get("meshes", ()) for p in m["primitives"] if "material" not in p]
     if bare:
         materials.append({})
         for p in bare:
             p["material"] = len(materials) - 1
+    drawn = list(g.drawn())
     for i, m in enumerate(materials):
         pbr = m.get("pbrMetallicRoughness", {})
         least = np.array([float(pbr.get("roughnessFactor", 1)), float(pbr.get("metallicFactor", 1))])
-        at = _worn(g, i, use) * least if (use := pbr.get("metallicRoughnessTexture")) else least[None]
+        at = _worn(g, drawn, i, use) * least if (use := pbr.get("metallicRoughnessTexture")) else least[None]
         if not len(at):
             continue
-        if (np.percentile(at, 1, 0) >= ALL).all():
+        rough, (low, metal, high) = np.median(at[:, 0]), np.percentile(at[:, 1], (25, 50, 75))
+        decided = (at[:, 1] > max(HALF[1], metal + SAME)).mean() >= PART  # some of what is half a metal is a whole one
+        polished = ((at[:, 1] >= HALF[1]) & (at[:, 0] < min(POLISHED, rough - SAME / 2))).mean() >= PART  # some of what is dull shines
+        if (np.percentile(at, 1, 0) >= ALL).all() and not polished:
             m["pbrMetallicRoughness"] = {**{k: v for k, v in pbr.items() if k != "metallicRoughnessTexture"}, "metallicFactor": 0.0, "roughnessFactor": ROUGH}
             count += 1
         elif use:  # one number for all of it is a statement, a picture of one value isn't
-            rough, (low, metal, high) = np.median(at[:, 0]), np.percentile(at[:, 1], (25, 50, 75))
-            if high - low < SAME and (HALF[0] < metal < HALF[1] or living and metal >= HALF[1] and rough > POLISHED):
+            if high - low < SAME and (HALF[0] < metal < HALF[1] and not decided or living and metal >= HALF[1] and rough > POLISHED and not polished):
                 pbr, at = {**pbr, "metallicFactor": 0.0}, at * (1, 0)
                 half += 1
             # A picture as large as the others for two numbers, unless it says more, as where light hardly comes to.
-            if (np.ptp(np.percentile(at, (1, 99), 0), axis=0) < LEVEL).all() and m.get("occlusionTexture", {}).get("index") != use["index"]:
+            if (np.ptp(np.percentile(at, (100 * PART / 2, 100 - 100 * PART / 2), 0), axis=0) < LEVEL).all() and m.get("occlusionTexture", {}).get("index") != use["index"]:
                 pbr = {k: v for k, v in pbr.items() if k != "metallicRoughnessTexture"}
                 pbr |= {k: round(float(v), 3) for k, v in zip(("roughnessFactor", "metallicFactor"), np.median(at, 0))}
             m["pbrMetallicRoughness"] = pbr
@@ -52,13 +57,23 @@ def mended(g: Glb, living: bool = False) -> dict[str, str]:
     return {"of": "no metal: " + "; ".join(said)} if said else {}
 
 
-def _worn(g: Glb, material: int, use: dict) -> np.ndarray:
-    """How rough and how much of a metal a picture says it is, wherever the triangles of a material wear it: what lies between its pieces may
-    be of any colour. No rows where they don't."""
-    worn = [p["attributes"].get(f"TEXCOORD_{use.get('texCoord', 0)}") for m in g.doc["meshes"] for p in m["primitives"] if p.get("material") == material]
-    if not worn or None in worn:
+def _worn(g: Glb, drawn: list[Drawn], material: int, use: dict) -> np.ndarray:
+    """How rough and how much of a metal a picture says it is, at places strewn evenly over the triangles that wear a material: what lies
+    between its pieces may be of any colour, and what lies within a large triangle is seen as well as its corners. No rows where none do."""
+    worn = [(d, d.primitive["attributes"].get(f"TEXCOORD_{use.get('texCoord', 0)}")) for d in drawn if d.primitive.get("material") == material and len(d.faces)]
+    if not worn or None in (at for _, at in worn):
         return np.zeros((0, 2))
     pixels = opened(g.picture(shown(g.doc["textures"][use["index"]])))
     high, wide = pixels.shape[:2]
-    uv = np.concatenate([g.table(a) for a in worn]).astype(float) % 1
-    return pixels[np.minimum((uv[:, 1] * high).astype(int), high - 1), np.minimum((uv[:, 0] * wide).astype(int), wide - 1), 1:3] / 255
+    a, b, c = np.concatenate([d.points[d.faces] for d, _ in worn]).transpose(1, 0, 2)
+    uv = np.concatenate([g.table(at)[d.faces] for d, at in worn]).astype(float)
+    ends = np.cumsum(np.linalg.norm(np.cross(b - a, c - a), axis=1))
+    if ends[-1] > 0:
+        n = np.arange(PLACES)
+        t = np.minimum(np.searchsorted(ends, (n + 0.5) / PLACES * ends[-1]), len(ends) - 1)
+        second, third = n * 0.7548776662466927 % 1, n * 0.5698402909980532 % 1  # as even as can be, however many fall into one triangle
+        over = second + third > 1
+        second, third = (np.where(over, 1 - v, v)[:, None] for v in (second, third))
+        uv = uv[t, 0] * (1 - second - third) + uv[t, 1] * second + uv[t, 2] * third
+    uv = uv.reshape(-1, 2) % 1
+    return pixels[(uv[:, 1] * high).astype(int).clip(0, high - 1), (uv[:, 0] * wide).astype(int).clip(0, wide - 1), 1:3] / 255

@@ -18,6 +18,7 @@ from palladion_materializer.blobstore.local import BlobStore
 from palladion_materializer.blobstore.remote import DirectoryRemote
 from palladion_materializer.core import Materializer
 from palladion_materializer.formats import read_files, read_lock
+from palladion_materializer.formats.recipes import DEFAULT
 from palladion_materializer.gathered import gathered
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.standins import Box, boxes_glb
@@ -59,7 +60,7 @@ def at(tmp_path):
 def doc(name="chair", **spec):
     return manifest({"id": "chair/mesh", "kind": "mesh", "tier": "draft", "approve": "on-delivery", "for": "chair",
                      "spec": {"provider": "library", "model": "polyhaven", "name": name, "resolution": "2k", **spec}},
-                    {"id": "chair", "kind": "made", "recipe": {"name": "thing", "version": 3, "parameters": {}},
+                    {"id": "chair", "kind": "made", "recipe": {"name": "thing", "version": DEFAULT["thing"].version, "parameters": {}},
                      "form": {**FORM, "parts": [{"name": "chair"}]}, "inputs": [asset("chair/mesh", "mesh")]})
 
 

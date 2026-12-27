@@ -56,7 +56,7 @@ from .lockwrite import write_entry
 from .formats import capabilities as caps
 from .formats import files, made
 from .formats.jsonio import dump_bytes
-from .formats.lockfile import LockDirectory, honour_entry, lock_dir_for, named_blobs, pins_of, validate_entry
+from .formats.lockfile import LockDirectory, honour_entry, lock_dir_for, named_blobs, pins_of, read_blobs, validate_entry
 from .formats.manifest import DEFAULT_CAP, request_hash, request_identity, sha256_id, submission_hash, under, validate_manifest
 from .formats.project import PROJECT_FILE, assets_script, project_of_directory, refuse_shadowed
 from .formats.status import LOCKED as S_LOCKED
@@ -106,6 +106,7 @@ class Outcome:
     attempt: str | None = None
     blob: str | None = None
     called: bool | None = None  # True when this invocation made the provider call for it
+    of: str = ""  # of one that the walk resumed: "<project>/<scene>", since that may be any
 
     def as_json(self) -> dict:
         # `called` is the run's own reading, not serialized: outcomes carry what they did before it
@@ -296,7 +297,8 @@ class Materializer:
         self.poll_interval = poll_interval
         self._not_created: dict[tuple[str, str, str, str], int] = {}
         self.say = say  # what happens as it happens, a line each: a purchase or a queue may take an hour
-        self.where_to_look = ""  # the command that shows what waits for a choice, said when there is something
+        self.say_aside: Callable[[str], None] | None = None  # what is of no scene at work, where ``say`` names that; none: ``say``
+        self.where_to_look: Callable[[str], str] = lambda project: ""  # the command that shows what waits for a choice in a project
         self.typed: Callable[[Path], str] = lambda lock_dir: "palladion-materializer materialize"  # as it is typed for that lock directory
         self._waits: dict[int, tuple[str, float, float]] = {}  # an attempt that is waited for: what was said last, when, since when
         self._to_choose: set[tuple[str, str, str]] = set()
@@ -426,17 +428,20 @@ class Materializer:
         row = self.ledger.get(attempt_id)
         if o.outcome == "failed" and "unfit" in (row.extra or {}):
             return  # ``_fitted`` says it, with what comes of it
+        say, its = self.say, _called(row)
+        if began is None:  # the walk resumes what any scene of any project left open
+            say, its = self.say_aside or say, f"{row.project}/{row.scene}: {its}"
         if o.outcome not in ("candidate", "locked"):
-            return self.say(f"{_called(row)}: {o.outcome}" + (f", {' '.join(o.message.split())[:300]}" if o.message else ""))
-        self.say(f"{_called(row)} is there" + (f" after {long(time.monotonic() - began)}" if began is not None else "")
-                 + (self._chosen_by(row) if o.outcome == "candidate" else ""))
+            return say(f"{its}: {o.outcome}" + (f", {' '.join(o.message.split())[:300]}" if o.message else ""))
+        say(f"{its} is there" + (f" after {long(time.monotonic() - began)}" if began is not None else "")
+            + (self._chosen_by(row) if o.outcome == "candidate" else ""))
 
     def _chosen_by(self, row: L.Row) -> str:
         """How it is chosen, once for all takes of one thing: nobody need wait for the rest to be made."""
         which = row.project, row.scene, row.asset
         first = which not in self._to_choose
         self._to_choose.add(which)
-        return f"; to choose while the rest goes on: {self.where_to_look}" if first and self.where_to_look else ""
+        return f"; to choose while the rest goes on: {look}" if first and (look := self.where_to_look(row.project)) else ""
 
     def _awaits(self, row: L.Row, note: str) -> Outcome:
         """The outcome of a candidate that was there before: nothing is made for it."""
@@ -756,11 +761,12 @@ class Materializer:
                     continue  # a candidate awaiting a person, or a write awaiting a named checkout
             before = row.state
             o = self._drive(row.id, wait=False)
+            o.of = f"{row.project}/{row.scene}"
             if self.ledger.get(row.id).state != before or o.code or o.outcome in RETRYABLE:
                 report.walked.append(o)
         for w in self.ledger.writes("status = ? AND kind != ?", (L.PENDING, "lock")):
             note = self._apply_write(w)
-            report.walked.append(Outcome(w.asset, "blocked" if note else w.kind + "ed", message=note))
+            report.walked.append(Outcome(w.asset, "blocked" if note else w.kind + "ed", message=note, of=f"{w.project}/{w.scene}"))
         return report
 
     # --- the project rule ------------------------------------------------------------
@@ -869,8 +875,9 @@ class Materializer:
         return self.capabilities[(spec["provider"], spec["model"])]
 
     def _hydrate_entry(self, entry: Mapping[str, Any]) -> None:
-        """Fetch what an entry shows, its list's files too, as far as the remote has it; quietly nothing otherwise."""
-        self._hydrate_one(entry["blob"])
+        """Fetch what a build reads of an entry, its list's files too, as far as the remote has it; quietly nothing otherwise."""
+        for blob in read_blobs(entry):
+            self._hydrate_one(blob)
         if files.is_list(entry["media"]) and self.store.has(entry["blob"]):
             for blob in files.whole(entry["blob"], entry["media"], self.store):
                 self._hydrate_one(blob)
@@ -1678,6 +1685,19 @@ class Materializer:
         for _, e in lacking:
             self._hydrate_entry(e) if "media" in e else self._hydrate_one(e["blob"])
         return sorted(k for k, e in lacking if whole(e))
+
+    def restore_letters(self, lock_dir: str | os.PathLike[str]) -> None:
+        """Fetch when each letter of a lock's narrations is said, where this store lacks it: a build without it doesn't fail, and moves lips
+        by the times of the words alone. Nothing for a lock that can't be read: the build says why."""
+        if self.remote is None or not LockDirectory(lock_dir).header_path.is_file():
+            return
+        try:
+            entries = LockDirectory(lock_dir).load().assets.values()
+        except MaterializerError:
+            return
+        for e in entries:
+            for blob in read_blobs(e)[1:]:
+                self._hydrate_one(blob)
 
     def lock_verify(self, lock_dir: str | os.PathLike[str]) -> list[dict]:
         """Honour every entry with its digest checked; hydrates missing blobs first when a remote is configured."""
