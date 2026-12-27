@@ -29,10 +29,28 @@ So the surface that is kept is as still as was hoped, and all that fails there i
 
 An adviser's read of the design, the same day, points the same way: walls and which places are connected come first, before pressure and surface; no steady pull of the surface to the particles; volume held by a budget for each pool; honey by pressure and drag in one solve (Larionov and others, 2017).
 
-## Next, in this order
+## The same day: walls thinner than a cell
 
-1. Which places are connected: of each place near a thin wall, on which side it is; every mixing, carrying on and way back asks that. Test: 3 mm walls as still as 20 mm ones; none through.
-2. Why particles speed up and clump in the vessel that tips.
-3. Pockets without a surface in both solves.
-4. A budget of volume for each pool; what damps the ripples that the pressure doesn't see.
-5. Then the jug, the gutter, the glass and the ball.
+**Every fault of the first day came from the walls.** What ended them, all of it together (`liq.cpp` as it is now; the card's kernels `shaders/sim/liquid_*.slang` do the same):
+
+- *A place stands for one side.* A place of any grid (surface, faces, cells) stands for itself, or where it lies in a wall for the nearest place outside. Two places are joined where no wall is between what they stand for. Nothing mixes places that aren't joined to the one it asks for: particles to faces and back, speeds carried on, distances, the skin by particles, the counting of density.
+- *What is left of the eight is fitted, not only weighed.* A plane through those that are seen, so what changes evenly (a level surface, a turning flow) stays exact beside a wall; no further beyond them than half of what they differ by.
+- *Ways are gone along with the wall.* From a place at one part of the step it is first carried as the nearest wall carries it, which is surely on its own side; from there its way goes to where the liquid takes it, up to a wall and then along it. The same backwards for the surface.
+- *A place whose particles are out of the surface flies by itself*, and takes no speed from the grid until it is dense enough to be liquid again (.35 of full) or meets the surface. The surface is taken away where no particle is left. Each pool's surface goes outwards or inwards, at most .02 of a cell a step, until it holds what its particles are.
+
+| walls of 3 mm, cells of 5 mm, 1 litre | slopes | litres | particles that ran off |
+|---|---|---|---|
+| upright, 1.5 s | .0000 | .997 | none, at rest to 1e-12 J |
+| tipped by 20 degrees and back, 7 s | .006 to .035: the slow sloshing of the whole, some 1 mm | .998 | none at 1 m/s any more; the density's solve ends in 6 rounds |
+
+A jug that pours through a gutter: a stream, a sheet over the lip, drops; 1.0 l until it leaves the jug, .995 with the drops while it falls.
+
+On the card (first on the software driver) it does the same: .0004 to .0012 at rest with the vessel as a mesh.
+
+## Next
+
+1. On a card: how long each part takes; cells of 2.5 and 1.25 mm.
+2. The picture's mesh, closed, a little way into the glass.
+3. Tension; honey; how it wets.
+4. A pool shut in with no surface; a budget where a thin stream hangs together with a large pool.
+5. Particles that come in (a tap) and go out (below a floor).
