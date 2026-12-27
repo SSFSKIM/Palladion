@@ -406,10 +406,9 @@ class Clouds(Group):
             _refuse(f"{what}(wind={wind!r}): the level direction that the wind blows to, a number each, as P.RIGHT")
         blows = math.atan2(float(way[1]), float(way[0]))
         made = []
-        for x, y, w, shape, turn in _sky_of(float(cover), far / wide, int(seed)):
+        for x, y, w, shape, (high, turn, thin) in _sky_of(float(cover), far / wide, int(seed)):
             along, across = x * math.cos(blows) - y * math.sin(blows), x * math.sin(blows) + y * math.cos(blows)
-            high, thin = .3 + .25 * ((shape * .618) % 1), max(min(w, 1.0), .12)  # what is small lets more light through
-            one = Cloud("cumulus", at=middle + np.array([along * wide, across * wide, 0]), width=w * wide, height=round(high, 2) * w * wide, color=color,
+            one = Cloud("cumulus", at=middle + np.array([along * wide, across * wide, 0]), width=w * wide, height=high * w * wide, color=color,
                         seed=seed * 101 + shape, wind=way, density=thin, detail=detail, opacity=opacity, unlit=unlit)
             one.rotate(turn, about_point=one.node.translation)
             made.append(one)
@@ -420,8 +419,12 @@ _MOST = 240  # clouds of one sky
 
 
 def _sky_of(cover: float, reach: float, seed: int) -> list[tuple]:
-    """Where the clouds of a sky stand, in widths of the largest: along the wind and across it, how wide, which shape and how turned."""
+    """Where the clouds of a sky stand, in widths of the largest: along the wind and across it, how wide, which shape, and what goes with
+    that: how high it is of its width, how it is turned, and how dense. What is of one shape is alike in all of these, large or small, so
+    the engine works out its form and its light once."""
     lot = _Lot(seed * 16 + 9)
+    sorts = [(.5, 1.0, 8), (.25, .55, 8), (0, .22, 6)]  # those wider than this: how dense, what is small lets more light through; and how many shapes
+    shapes = [[(round(lot(.3, .5), 2), lot(-.5, .5), thin) for _ in range(many)] for _, thin, many in sorts]
     # How many there are of a width falls with its 1.8th power, and each hides about .47 of its square. Beside them bits, a few to each.
     least, sizes, need = .3, [], cover * math.pi * reach * reach
     while need > 0 and len(sizes) < _MOST:
@@ -431,6 +434,7 @@ def _sky_of(cover: float, reach: float, seed: int) -> list[tuple]:
     sizes.sort(reverse=True)
     rows, sway, phase = lot(3.2, 4.2), lot(.6, 1.2), lot(0, 1)
     out: list[tuple] = []
+    used = [0] * len(sorts)
     for w in sizes:
         best = None
         for _ in range(40):
@@ -451,7 +455,10 @@ def _sky_of(cover: float, reach: float, seed: int) -> list[tuple]:
             if room >= 0 and row > lot(-.5, 1):
                 break
         if best is not None:
-            out.append((best[1], best[2], w, len(out) % 20, lot(-.5, .5)))
+            sort = next(i for i, (least_, *_) in enumerate(sorts) if w >= least_)
+            nth = used[sort] % len(shapes[sort])
+            used[sort] += 1
+            out.append((best[1], best[2], w, 10 * sort + nth, shapes[sort][nth]))
     return out
 
 

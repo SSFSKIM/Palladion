@@ -176,7 +176,7 @@ def test_a_sky_of_clouds_hides_as_much_as_it_says_and_leaves_blue_between():
             hidden = (np.hypot(*(g[:, None] - at[None, :, :2]).transpose(2, 0, 1)) < .387 * wide).any(1).mean()  # a heap hides about .47 of its square
             assert hidden == pytest.approx(cover, rel=.3), (cover, seed)
     made = [c.node.table for c in P.Clouds(.3)]
-    assert len({t.columns[0].values.tobytes() for t in made}) <= 20 < len(made), "so many shapes, each used again"
+    assert len({t.columns[0].values.tobytes() for t in made}) <= 22 < len(made), "so many shapes, each used again"
     assert [c.node.translation for c in P.Clouds(seed=3)] != [c.node.translation for c in P.Clouds(seed=4)]
     with pytest.raises(DiagnosticError, match="share of the sky"):
         P.Clouds(cover=2)

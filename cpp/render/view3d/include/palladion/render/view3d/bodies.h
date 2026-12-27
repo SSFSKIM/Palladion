@@ -54,16 +54,19 @@ struct CloudAtlas {
 };
 CloudAtlas cloud_atlas(const scene::Scene3&);
 
-/// The grids of the light in those that are lit, a cell for 2 x 2 x 2 of their shapes', in one picture.
+/// The grids of the light in those that are lit, a cell for 2 x 2 x 2 of their shapes', in one picture. Clouds of one shape that stand
+/// alike toward suns alone, and are as thick for their size, have one.
 struct CloudLights {
   struct Grid {
-    std::uint32_t density;  // which of the frame's densities
+    std::uint32_t density;  // which of the frame's densities, the first of them
     std::array<std::uint32_t, 3> cells;
     std::uint32_t per_row, x, y;
     std::uint32_t across;   // cells of its shape that one of these is long
     std::uint64_t work;     // floats, from where its cells' numbers begin while it is worked out
   };
   std::vector<Grid> grids;
+  static constexpr std::uint32_t kNone = ~0u;
+  std::vector<std::uint32_t> of;       // by the clouds' order in the frame; kNone: it is not lit
   std::uint32_t suns = 0, panels = 0;  // how many lamps are told apart
   std::uint32_t width = 0, rows = 0;   // and the rows once for each sun, below each other
   std::uint64_t floats = 0;

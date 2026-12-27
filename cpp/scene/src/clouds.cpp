@@ -73,10 +73,36 @@ Cloud made(const Puffs& p, float age) {
   }
   return c;
 }
+
+/// Boxes about them, by where in all of it their middles lie: at most six along its longest side.
+std::vector<Cloud::Box> boxes_of(const Cloud& c) {
+  constexpr std::size_t kFew = 48, kAlong = 6;
+  if (c.balls.size() <= kFew) return {};
+  constexpr float kMost = std::numeric_limits<float>::infinity();
+  Cloud::Box all{{kMost, kMost, kMost}, {-kMost, -kMost, -kMost}};
+  for (const auto& b : c.balls)
+    for (std::size_t k = 0; k < 3; ++k) all.low[k] = std::min(all.low[k], b.at[k]), all.high[k] = std::max(all.high[k], b.at[k]);
+  const float side = std::max({all.high[0] - all.low[0], all.high[1] - all.low[1], all.high[2] - all.low[2], 1e-30f}) / float(kAlong);
+  std::array<Cloud::Box, kAlong * kAlong * kAlong> parts;
+  parts.fill({{kMost, kMost, kMost}, {-kMost, -kMost, -kMost}});
+  for (const auto& b : c.balls) {
+    std::size_t at = 0;
+    for (std::size_t k = 0; k < 3; ++k) at = at * kAlong + std::min(std::size_t((b.at[k] - all.low[k]) / side), kAlong - 1);
+    const auto [wide, high] = c.reach(b);
+    for (std::size_t k = 0; k < 3; ++k) {
+      const float r = float(k == 2 ? high : wide);
+      parts[at].low[k] = std::min(parts[at].low[k], b.at[k] - r), parts[at].high[k] = std::max(parts[at].high[k], b.at[k] + r);
+    }
+  }
+  std::vector<Cloud::Box> out;
+  std::ranges::copy_if(parts, std::back_inserter(out), [](const Cloud::Box& b) { return b.low[0] <= b.high[0]; });
+  return out;
+}
 }  // namespace
 
 Cloud cloud_of(const Puffs& p, double age, const CloudBox* always) {
   Cloud c = made(p, float(age));
+  c.boxes = boxes_of(c);
   if (always) c.ages = true, c.low = always->low, c.high = always->high;
   c.hash = cloud_hash(c);
   return c;

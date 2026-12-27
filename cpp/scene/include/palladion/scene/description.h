@@ -803,6 +803,13 @@ struct Cloud {
   /// they reach, so that the cells it is worked out in stay where they are.
   bool ages = false;
   std::array<float, 3> low{}, high{};
+  /// Boxes that hold its balls with what they reach, where those are many: who asks in which part of a picture it shows goes by
+  /// them. None: by the balls. They follow from the rest, and no hash has them.
+  struct Box {
+    std::array<float, 3> low, high;
+    bool operator==(const Box&) const = default;
+  };
+  std::vector<Box> boxes;
   Hash hash;  // cloud_hash's
   /// How far heads stand out from the balls' common surface, and that from the balls where they run into each other, in lumps: a
   /// head, its half and its quarter come to .95 where all three are at their highest.

@@ -15,6 +15,7 @@ struct WalkHead {
     uint cloudsAt;               // words from here, to the clouds and then the lamps
     float wide;                  // a texel, as wide as it is at the distance 1, or everywhere where lines of sight are parallel
     float shown;                 // how much of all this there is to see
+    uint metAt, pad0, pad1, pad2;  // words from here, to where each tile's clouds begin among those of all, which follow
 };
 struct Push {
     WalkHead* head;
@@ -43,6 +44,35 @@ Sight sightOf(WalkHead* h, uint2 texel) {
     if (h->perspective != 0u) o.way += side;
     else o.from += side;
     o.metres = length(o.way);
+    return o;
+}
+
+// Of a tile's clouds, the nearest first and at most 128 of them, those whose grids a line of sight is in at a place; and up to where that stays so.
+struct Within { uint4 which; float until; };
+// The next of these, which is taken from them; false: there is none.
+bool next(inout uint4 left, uint words, out uint k) {
+    k = 0u;
+    for (uint w = 0u; w < words; ++w) {
+        if (left[w] == 0u) continue;
+        k = 32u * w + firstbitlow(left[w]), left[w] &= left[w] - 1u;
+        return true;
+    }
+    return false;
+}
+Within within(Cloud* clouds, uint* list, uint count, Sight sight, float s) {
+    Within o;
+    o.which = uint4(0u), o.until = 1e30;
+    [loop] for (uint k = 0u; k < count; ++k) {
+        Cloud* c = clouds + list[k];
+        const float4 own[3] = {c->own[0], c->own[1], c->own[2]};
+        const float4 from = float4(sight.from, 1.0);
+        const float3 p = float3(dot(own[0], from), dot(own[1], from), dot(own[2], from)), way = float3(dot(own[0].xyz, sight.way), dot(own[1].xyz, sight.way), dot(own[2].xyz, sight.way));
+        const float3 d = select(abs(way) < 1e-20, 1e-20, way), a = -p / d, b = (float3(c->cells) - p) / d, lo = min(a, b), hi = max(a, b);
+        const float in = max(max(lo.x, max(lo.y, lo.z)), 0.0), out = min(hi.x, min(hi.y, hi.z));
+        if (!(in < out) || s >= out) continue;
+        if (s >= in) o.which[k / 32u] |= 1u << (k % 32u), o.until = min(o.until, out);
+        else o.until = min(o.until, in);
+    }
     return o;
 }
 
@@ -94,22 +124,18 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     const float3 toward = sight.way / sight.metres;
     const float2 angle = float2(cloudSentAt(dot(toward, lamps->sunAt[0].xyz), 0.0).x, cloudSentAt(dot(toward, lamps->sunAt[1].xyz), 0.0).x);
 
-    // Where it goes through the grids.
-    float s = 1e30, end = 0.0;
-    uint met = 0u;
-    for (uint k = 0u; k < h->clouds; ++k) {
-        const Cloud c = clouds[k];
-        const float3 p = cloudPlace(c, sight.from), way = cloudWay(c, sight.way), d = select(abs(way) < 1e-20, 1e-20, way);
-        const float3 a = -p / d, b = (float3(c.cells) - p) / d;
-        const float3 lo = min(a, b), hi = max(a, b);
-        const float in = max(max(lo.x, max(lo.y, lo.z)), 0.0), out = min(hi.x, min(hi.y, hi.z));
-        if (in < out) met |= 1u << k, s = min(s, in), end = max(end, out);
-    }
+    // Where it goes through the grids. A sky has hundreds of clouds and a place is in few of them, so only those are looked at.
+    uint* met = (uint*)h + h->metAt;
+    const uint begins = met[slot], count = met[slot + 1u] - begins;
+    uint* list = met + h->walked + 1u + begins;
+    Within here = within(clouds, list, count, sight, -1.0);
+    float s = here.until;
+    here = within(clouds, list, count, sight, s);
     const float3 round = lamps->round(toward);
     float3 sent = float3(0);  // the light so far of the clouds' own
     float4 grown = float4(0);
     BodyWalk<10> walk;
-    walk.begin(min(s, 1e30));
+    walk.begin(s);
     const float first = s;
     bool begun = false, gap = true;
     // The optical depth so far, all of it; and what light takes for it that has been thrown about, which goes deeper.
@@ -117,27 +143,36 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     float3 deep = float3(0);
     float level = 0.0;   // of a cloud that is lit, what light's 1 stands for
     float before = 0.0;  // how thick it was at the last place, for a metre
-    const bool alone = (met & (met - 1u)) == 0u;
-    Cloud c = clouds[met != 0u ? firstbitlow(met) : 0u];
-    [loop] for (uint step = 0u; step < 2048u && s < end && any(deep < 5.0); ++step) {
+    uint4 were = here.which;  // those at the last place: what lies between is theirs too
+    const uint words = min((count + 31u) / 32u, 4u);
+    uint held = ~0u, k = 0u;
+    Cloud c = clouds[0];
+    [loop] for (uint step = 0u; step < 2048u && s < 1e30 && any(deep < 5.0); ++step) {
+        if (s >= here.until) here = within(clouds, list, count, sight, s);
+        const uint4 which = here.which | were, many = countbits(which);
+        const bool alone = many.x + many.y + many.z + many.w == 1u;
+        if (all(which == 0u)) {  // between two of them
+            s = here.until, gap = true;
+            continue;
+        }
         const bool inner = gone > 4.6;
         const float foot = h->perspective != 0u ? h->wide * s : h->wide;
         // How thick it is here, of all clouds together; how far that stays so; and the step that tells what one sees apart.
         float now = 0.0, on = 1e30, stride = 1e30;
-        for (uint todo = met; todo != 0u; todo &= todo - 1u) {
-            if (!alone) c = clouds[firstbitlow(todo)];
+        [loop] for (uint4 todo = which; next(todo, words, k);) {
+            if (held != k) held = k, c = clouds[list[k]];
             const float cell = 1.0 / length(cloudWay(c, sight.way));  // how far a cell is, along the view
             const float2 there = shapes.look(c, cloudPlace(c, sight.from + s * sight.way), inner ? kNothing : foot / cell);
             stride = min(stride, inner ? max(foot, 1.4 * cell) : cell * (c.billows != 0.0 ? min(kSteps * max(foot / cell, kFine / c.billows), 1.0) : 1.0));
             on = min(on, there.y * cell), now += c.thick * there.x;
         }
         if (!(now > 0.0) && !(before > 0.0)) {
-            s += max(on, stride), gap = true;
+            s = min(s + max(on, stride), here.until), gap = true, were = here.which;
             continue;
         }
         const float ahead = now > 0.0 ? max(stride, min(on, 1.0 / (now * sight.metres))) : stride;
         if (s <= first) {  // it is there from the start: the eye is in it
-            gap = false, begun = true, before = now, last = s, s += ahead;
+            gap = false, begun = true, before = now, last = s, s = min(s + ahead, here.until), were = here.which;
             continue;
         }
         // From the last place to this one it grows or falls evenly; its light is that of the middle between them.
@@ -146,8 +181,8 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         else if (gap) walk.met(from, grown);
         float whole = 0.0;
         float3 light = float3(0), lose = float3(0);
-        for (uint todo = met; todo != 0u; todo &= todo - 1u) {
-            if (!alone) c = clouds[firstbitlow(todo)];
+        [loop] for (uint4 todo = which; next(todo, words, k);) {
+            if (held != k) held = k, c = clouds[list[k]];
             const float3 p = cloudPlace(c, sight.from + 0.5 * (from + s) * sight.way);
             const float wide = inner ? kNothing : foot * length(cloudWay(c, sight.way));
             float part = 1.0;
@@ -175,7 +210,7 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         const float near = 1.0 / (1.0 + 0.5 * gone);
         grown = float4(sent + (1.0 - near) * level * thrown * round, 1.0 - exp(-gone) - near * dot(thrown, float3(0.2126, 0.7152, 0.0722)));
         walk.met(s, grown);
-        gap = false, before = now, last = s, s += ahead;
+        gap = false, before = now, last = s, s = min(s + ahead, here.until), were = here.which;
     }
     [ForceUnroll] for (int k = 0; k < 10; ++k) walk.place[k].grown *= h->shown;
     g.whole.Store(texel, walk.end(h->range, g.places + bodyRecords(h->tiles) + (slot * (BODY_SIDE * BODY_SIDE) + tid.y * BODY_SIDE + tid.x) * BODY_RECORD));

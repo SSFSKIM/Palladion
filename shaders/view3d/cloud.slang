@@ -17,7 +17,7 @@ struct Cloud {
     uint perRow;      // slices beside each other in the picture that holds the grid
     uint2 at;         // where they begin there
     float billows;    // of its billows, the largest heads that its form hasn't, a cell is so many long; 0: a cloud of soft balls
-    uint moods;       // 1: `mood` has something to say; 2: `moved` has; and four times how many cells of its shape a side are one of its light, to 3
+    uint moods;       // 1: `mood` has something to say; 2: `moved` has; from the fifth bit on which lamps leave it out; and from the 17th how many cells of its shape a side are one of its light
     float3 seed;
     float level;      // what light's 1 stands for; 0: no lamp lights it
     uint3 lit;        // the cells of its light's grid
@@ -51,7 +51,7 @@ struct SliceGrid {
 };
 SliceGrid shapeGrid(Cloud c) { return {c.cells, c.perRow, c.at}; }
 SliceGrid lightGrid(Cloud c) { return {c.lit, c.litPerRow, c.litAt}; }
-float litCell(Cloud c) { return float(c.moods >> 2u & 3u); }
+float litCell(Cloud c) { return float(c.moods >> 16u); }
 float3 lightPlace(Cloud c, float3 g) { return (g - 0.5 * float3(c.cells)) / litCell(c) + 0.5 * float3(c.lit); }  // both grids have one middle
 float3 shapePlace(Cloud c, float3 l) { return (l - 0.5 * float3(c.lit)) * litCell(c) + 0.5 * float3(c.cells); }
 float3 cloudPlace(Cloud c, float3 world) { const float4 p = float4(world, 1.0); return float3(dot(c.own[0], p), dot(c.own[1], p), dot(c.own[2], p)); }
