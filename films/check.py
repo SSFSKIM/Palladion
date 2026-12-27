@@ -5,13 +5,14 @@
 One is linted with --strict and encoded at 1080p with its bought speech, as its author's last command makes it. It holds
 when the run succeeds, no line of speech was rehearsed, the video has exactly its shots' frames, its sound their length
 and the loudness of a delivery, the captions say every spoken word once and in order, and a small picture each STEP
-seconds shows what the film's own pictures.png shows. DIR gets each film's report, its pictures and what its run printed, and films.json with the seconds;
-the videos stay out of it.
+seconds shows what the film's own pictures.png shows. DIR gets each film's report, its pictures and what its run
+printed, and films.json with the seconds; the videos stay out of it.
 
 A film with `stills` after its name in SUPPORTED would keep the card for an hour or more as a video. All its scenes are
 built and linted with --strict, and of each scene a picture is drawn every STEP seconds, and its last one: these are
-compared, which takes it 15 to 25 s. No line of speech may have been rehearsed here either. Frames, sound and captions are the encoder's, which the
-films made whole go through. What a film reads from the blob store is put in its place first (films/lay.py).
+compared, in 15 to 25 s for seven minutes. No line of speech may have been rehearsed here either. Frames, sound and
+captions are the encoder's, which the films made whole go through. What a film reads from the blob store is put in its
+place first (films/lay.py).
 
 pictures.png is the film as somebody last looked at it. When the engine changes a film's look on purpose, look at the
 two sheets (DIR has the new one), then write the new one with --keep.
