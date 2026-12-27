@@ -13,6 +13,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/view3d/bodies.h"
@@ -145,7 +146,8 @@ void cpu(const CpuContext& c) {
   std::memset(to + sizeof h, 0xff, listed(a.list.size()));
   std::memcpy(to + sizeof h, a.list.data(), a.list.size() * sizeof(U));
   to += aligned(sizeof h + listed(a.list.size()));
-  std::memcpy(to, call.words.data(), call.words.size() * sizeof(U)), to += call.words.size() * sizeof(U);
+  const auto& words = call.words_at(step);
+  std::memcpy(to, words.data(), words.size() * sizeof(U)), to += words.size() * sizeof(U);
   const auto put = [&](Bytes handle) { std::memcpy(to, &handle, sizeof handle), to += sizeof handle; };
   std::size_t texture = 0, sampler = 0;
   if (const auto* fields = shaders_of(c.frame).package().shaders()[call.shader].row->fields())
@@ -204,7 +206,7 @@ void add_space(Registry& r, std::shared_ptr<const package::Package> package) {
   Impl im{package, std::vector<std::int64_t>(package->shaders().size(), -1)};
   Implementation i;
   i.kind = view3d::kSpace, i.id = "space.rays", i.classes = {cls};
-  std::vector<std::string> texels;
+  std::vector<std::string> texels{pictures::kMapForm};
   for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
   i.forms = {view3d::kBodiesForm, "", {texels}};
   for (std::size_t k = 0; k < package->shaders().size(); ++k) {

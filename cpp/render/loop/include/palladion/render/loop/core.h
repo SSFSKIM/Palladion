@@ -36,6 +36,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -230,6 +231,9 @@ enum class Mutation : std::uint8_t {
   StopLeavesRefusedOpen,     // a stopped job's commit refused after the stop leaves its position unended -> stopped
   StopRefusalUnstamped,      // ... its live attempt falls through to Superseded with no cause       -> stopped
   // The kept readback hold's (S4, "The core accounts a kept hold as a holding of its own").
+  SharesUncounted,           // a frame's share of the queue's memory is not accounted                    -> return
+  SharesCountedEach,         // ... or is for each frame, though they use one chunk                       -> charge
+  OldChunksStand,            // a chunk that a larger one has replaced is taken to be joined still         -> cover
   HoldUncounted,             // a released frame's kept hold is not accounted                            -> progress
   HoldAsReturning,           // a kept hold is taken for a return under way                              -> progress
   HoldForgottenAtCommit,     // ... is forgotten at the commit's answer, its sink's I/O still to end     -> progress
@@ -305,6 +309,8 @@ enum class Mutation : std::uint8_t {
   WindowOpensAtOnce,         // a stream's later positions start beside its first                        -> window
   WindowOpensAtSubmit,       // ... once the first one's round is submitted                              -> window
   WindowOpensAtRetry,        // ... once its first retry is made, whatever that one has yet to learn      -> window
+  BeginsPastEnough,          // a frame begins though those before it keep the GPU busy                   -> window
+  EnoughForEachStream,       // ... those of its own stream alone are counted                            -> window
   StartOpensAtOnce,          // what follows a start (StreamSpec::starts) is made beside it              -> start
   StartOpensAtSubmit,        // ... once the start's round is submitted                                  -> start
   StartWaitsItsTurn,         // a start is submitted after the frames before it                          -> start
@@ -472,9 +478,24 @@ class Tally {
 };
 
 // What an instance needs of the loop, per unit (graph::Unit as the core sees it: N3's L4).
+// A frame's share of the queue's memory (gpu.h, "The queue's memory"), which the frames of a queue use one after another: a
+// budget is charged for a chunk of it once, the largest of the shares there. One of bytes, one of textures.
+struct Share {
+  std::uint64_t chunk = 0;  // which (0: none)
+  std::uint64_t bytes = 0;  // what the frame is charged for it, by itself
+  std::uint64_t size = 0;   // the chunk's
+  bool stands = false;      // as the frame was admitted: other attempts' shares join it from then on, and no chunk before it
+  bool operator==(const Share&) const = default;
+};
+using Shares = std::array<Share, 2>;
+
 struct UnitSpec {
-  std::uint64_t bytes = 0;     // what admitting its reservation charges the budget (Device::frameCharge); a unit
-                               // that continues a frame: the growth it needs, charged exactly (0: none)
+  std::uint64_t bytes = 0;     // what admitting its reservation charges the budget (Device::frameCharge, and queueCharge
+                               // beside it), by itself; a unit that continues a frame: the growth it needs, charged exactly
+                               // (0: none)
+  // Of `bytes`, its share of the queue's memory (Share). The units of a frame that have one ask for the same, since each joins
+  // the chunk that another of them holds.
+  std::array<std::uint64_t, 2> share{};
   std::uint32_t segments = 1;  // all submitted in one call (S3)
   std::uint64_t estimate = 0;  // estimated GPU time, ns (S6)
   // The products it writes into the store, the attempt's claims: a producer's one, or those the frame's own unit hosts
@@ -514,7 +535,12 @@ struct JobSpec {
   JobId id = 0;
   Class cls = Class::Master;
   std::vector<StreamSpec> streams;  // each delivered in its own order, side by side
-  std::uint32_t window = 4;         // of each stream: how many positions from its head on may have an attempt at once
+  // Of each stream: how many positions from its head on are described, and may have an attempt at once, where those before
+  // them, of all its class's streams, do not keep the GPU busy already (Event::enough).
+  std::uint32_t window = 4;
+  // So many before one are enough though they do not (0: no such bound): where each holds so much memory that one more costs
+  // the driver more than it brings. A shot's start waits for nothing all the same.
+  std::uint32_t begun = 0;
 };
 
 // Why a job failed, by name (S4's impossible requests, S7's stop).
@@ -638,6 +664,11 @@ struct Event {
   // SegmentDone: the readback hold of the unit's output was refused, not for good (gpu.h: ReadsInHook, AHolderEnds;
   // text: the position, the slot and the action). Released's value is the charge its attempt's kept holds leave.
   bool holdRefused = false;
+  Shares shares{};  // Admitted: of `value`, the frame's shares of the queue's memory
+  // Described: what tells frames of one kind from others, so what the GPU takes for one says what it takes for the next.
+  std::uint64_t shape = 0;
+  // Instantiated: so many frames of its shape, unfinished, keep the GPU busy while the next is made (0: not known yet).
+  std::uint32_t enough = 0;
   bool fault = false;  // Instantiated: `text` is an error, and not something the job asks for (Engine::faulted)
   std::uint64_t value = 0, tag = 0, demand = 0, errors = 0;
   FrameId frame = 0;
@@ -918,6 +949,8 @@ struct Config {
   // hid, so a scene whose sizes nobody has learned loses one frame to them and not a window of them. On in the engine;
   // off in the model's worlds that need several positions to start together.
   bool firstAlone = false;
+  // How many frames are enough before one of a shape that has not been told of (Event::enough). 0: as many as there are.
+  std::uint32_t untold = 0;
   // A later frame asks for no memory that a frame still being made ahead of it is known to need (Core::neededAhead). Off
   // in the model's worlds that reach their case only without the rule: a later frame that holds such memory first. In the
   // engine it still does where an edit comes after it, or nothing has shown the size of the one ahead, or that one waits
@@ -1040,6 +1073,7 @@ class Core {
   const Ledger& ledger() const { return ledger_; }
   bool attemptDead(AttemptId) const;
   std::uint64_t lastRound(AttemptId) const;  // what the last frame made of its stream asked for (0: none yet)
+  std::uint64_t lastRoundShare(AttemptId) const;  // ... of it, what frames use in turn
   Phase phase(AttemptId) const;
   std::uint64_t holdCharged(AttemptId a) const {  // what its kept holds are counted at, their frame released
     const auto it = holds_.find(a);
@@ -1060,14 +1094,6 @@ class Core {
   // What the progress winner waits for, in bytes of the frame budget: each unit's room wait or growth wait (S4).
   std::vector<std::uint64_t> winnerRoomNeeds() const;
   std::vector<Req> winnerWaitReqs() const;  // the requests those waits are answered under (Room, GrowDone)
-  // The progress winner's next need in bytes of the frame budget, the loop's own forecast: what its current round has
-  // still to take (units not admitted at their instantiated size, growths not granted); with no round yet, its capacity
-  // table entry, else its stream's last round. None only when neither exists (a first frame of a new shape); 0 with no
-  // winner.
-  // `at`, when given, is set to the position the forecast is for (stream index, position).
-  // `from`: the attempt whose round the forecast is the remainder of (its asks in flight are in it), 0 for none.
-  std::optional<std::uint64_t> winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at = nullptr,
-                                              AttemptId* from = nullptr) const;
   // Attempts the cover rule defers whose deferral no longer holds (the room covers both, it is the winner, or its
   // position no longer lost): none, ever, after a step (the model's cover-wait check: no waiter sleeps past its end).
   std::vector<AttemptId> staleCoverDeferrals() const;
@@ -1092,6 +1118,8 @@ class Core {
     Phase phase = Phase::Candidate;
   };
   Head head(std::uint32_t stream) const;
+  // Whether a position waits for those before it, enough of them unfinished to keep the GPU busy (Event::enough).
+  bool enoughBefore(std::uint32_t stream, std::uint32_t pos) const;
   using Counters = CoreCounters;
   // What the step recorded (the counters, each job's counts, the cover rule's bookkeeping): write-only here; the
   // record side reads it through TallyView (tally_view.h).
@@ -1135,6 +1163,20 @@ class Core {
 
  private:
   friend struct EngineTestPeer;  // seed the synchronous product fixture's prior generations
+  // What frame memory is to be taken: some frames' own, and the largest share of each kind, which they use in turn.
+  struct Need {
+    std::uint64_t own = 0;
+    std::array<std::uint64_t, 2> share{};
+    bool noLoan = false;  // asked for without a loan
+    std::uint64_t whole() const { return own + share[0] + share[1]; }
+    Need& operator+=(const Need& n) {
+      own += n.own, noLoan |= n.noLoan;
+      for (int k = 0; k < 2; ++k) share[k] = std::max(share[k], n.share[k]);
+      return *this;
+    }
+    // At least so much altogether, the shares as they are.
+    Need& atLeast(std::uint64_t bytes) { return own += bytes - std::min(bytes, whole()), *this; }
+  };
   struct Unit {
     UnitSpec spec;
     FrameId frame = 0;
@@ -1228,6 +1270,7 @@ class Core {
   struct Position {
     AttemptId current = 0;
     bool described = false, describing = false, committed = false, stopped = false;
+    std::uint64_t shape = 0;  // Event::shape
     bool tried = false;  // an attempt of it was started: the next is cold
     bool shown = false;  // a round of it was clean, so what its frame needs is learned, whatever becomes of the attempt
     std::vector<Key> wants;  // Event::wants, sorted, until it is committed or stopped
@@ -1286,7 +1329,8 @@ class Core {
     bool finishing = false, finished = false;
     // The forecast bytes of the last round instantiated on it (the loop's forecast of the frame its stream makes: the
     // cover rule's estimate of a winner position not yet instantiated).
-    std::uint64_t lastRound = 0;
+    Need lastRound;
+    std::map<std::uint64_t, std::uint32_t> enough;  // by shape: Event::enough, as it was last told
   };
   struct Job {
     JobSpec spec;
@@ -1341,7 +1385,8 @@ class Core {
   };
   struct FrameRec {
     AttemptId att = 0;
-    std::uint64_t bytes = 0;
+    std::uint64_t bytes = 0;       // its own; beside them its shares of what frames use in turn
+    Shares shares{};
     bool releasing = false;
     std::uint32_t recordings = 0;  // live recordings on it
     bool child = false;            // admitted on the master class's child budget
@@ -1360,6 +1405,36 @@ class Core {
     std::uint64_t bytes() const;
     std::uint64_t childBytes() const;
   };
+  static Need needOf(const Unit& u);
+  Need stillNeeds(const Attempt& a, const Unit& u) const;  // ... of a unit that has not asked yet, too
+  // What a budget is charged for some frames, each chunk of the queue's memory once, as the layer charges it.
+  class Charge {
+   public:
+    explicit Charge(const std::array<std::uint64_t, 2>& stands) : stands_(stands) {}
+    void add(std::uint64_t own) { own_ += own; }
+    void add(const FrameRec& f);
+    // What attempt `by` (0: one that holds nothing) has still to take. A share joins a chunk as large, one of the attempt's own
+    // before the one that stands; else it is of a new one, which stands from then on. Without a loan it joins only a chunk
+    // of its own size, and beside a larger one that stands its new one stands for nobody else.
+    void add(const Need& n, AttemptId by);
+    void oneStands();  // the mutant OldChunksStand
+    std::uint64_t total() const;
+
+   private:
+    struct Chunk {
+      int kind = 0;
+      Share share;  // chunk 0: to be made
+      std::vector<AttemptId> by;
+    };
+    std::array<std::uint64_t, 2> stands_;
+    std::array<int, 2> standsAt_{-1, -1};  // of chunks_
+    std::uint64_t own_ = 0;
+    std::vector<Chunk> chunks_;
+  };
+  // The frames, and the kept holds, of the attempts `of` says; with `child`, those on the master class's child.
+  Charge charged(const std::function<bool(AttemptId)>& of, bool child) const;
+  // What has been asked for and not answered, in the order the layer meets it, but for the asks of `but` and `nor`.
+  void addAsked(Charge& to, AttemptId but, AttemptId nor, bool child) const;
   struct Pending {  // an effect in flight that names a request, for matching its answer
     AttemptId att = 0;
     std::uint32_t unit = 0, round = 0;
@@ -1383,7 +1458,6 @@ class Core {
   void onHoldReleased(const Event&);
   void discardHold(Attempt& a);  // drops what an attempt keeps for its output (once)
   bool holdReturning() const;    // a kept hold's return is under way, whatever the winner does
-  std::uint64_t childHeldBy(const Attempt&) const;
   static bool noLoanRole(const Position& p, std::uint64_t role) {
     return p.noLoanUnits.count(role) || p.holdNoLoan.count(role);
   }
@@ -1421,11 +1495,18 @@ class Core {
   // `exclude`: the asks of the attempt the forecast is the remainder of are left out of the held (the forecast counts
   // them); false counts them twice (CoverAsksCountedTwice's).
   bool coverMet(const Attempt& a, bool countAsks, bool exclude) const;
+  // The progress winner's next need in bytes of the frame budget, the loop's own forecast: what its current round has
+  // still to take (units not admitted at their instantiated size, growths not granted); with no round yet, its capacity
+  // table entry, else its stream's last round. None only when neither exists (a first frame of a new shape); 0 with no
+  // winner.
+  // `at`, when given, is set to the position the forecast is for (stream index, position).
+  // `from`: the attempt whose round the forecast is the remainder of (its asks in flight are in it), 0 for none.
+  std::optional<Need> winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at = nullptr, AttemptId* from = nullptr) const;
   // Everything the winner still waits to be given, whatever refused it. Whether another attempt may go ahead beside the
   // winner is asked of mayTake, coverMet and parkedBehindBind, and they read this alone: a new wait of the winner's is
   // added here. (What its set still misses is counted where a set asks for room: Core::claimed.)
   struct WinnerWait {
-    std::optional<std::uint64_t> frame;  // the frame bytes its stream takes next (winnerNextNeed); none: not known yet
+    std::optional<Need> frame;  // the frame bytes its stream takes next (winnerNextNeed); none: not known yet
     std::pair<std::uint32_t, std::uint32_t> at{~0u, ~0u};  // whose need that is (stream index, position)
     AttemptId from = 0;                                    // ... and the round it is the remainder of
     bool device = false;       // a creation or placement the device refused waits on its ticket
@@ -1530,7 +1611,7 @@ class Core {
   bool behindWants(const Attempt& a) const;
   Resolved claimAnew(Attempt* a, AttemptId att, Key key, Claim& c, bool fresh);
   bool passedByStart(const Attempt& a) const;  // ... and whether one that is recorded is submitted before `a`
-  bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
+  bool winnerCover(Attempt& w, const Need& need);  // revoke others for `need`; false: nothing independent
   void coverWinner();  // the winner's outstanding waits, judged again
   void onLoad(const Event&);
   FrameId chargedFrame(const Event&) const;
@@ -1664,6 +1745,7 @@ class Core {
   Counted<std::map<Serial, Submission>> submissions_;
   std::set<Serial> unfinished_;        // ... whose final completion has not come
   std::map<FrameId, FrameRec> frames_;
+  std::array<std::uint64_t, 2> stands_{};  // by Share's kinds: the chunk that shares join, if a frame holds it
   std::map<AttemptId, HoldRec> holds_;
   std::map<Req, Pending> pending_;
   std::map<Req, bool> earlyRoom_;  // room waiters that ran before their request's answer was processed

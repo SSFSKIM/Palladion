@@ -12,8 +12,11 @@ in frame units over the scene and display-referred, which is the core's default.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
+from palladion import expr as X
 from palladion.core import Group, Node
 from palladion.core.nodes import FromCurrent
 from palladion.ir import schema_fb as fb
@@ -56,6 +59,16 @@ def _card_above(node):
     return None
 
 
+def on_its_card(e):
+    """A read of where a node lies in the scene, as one of where it lies on its card in the world, as the engine places what is
+    on two sheets for one another (package.fbs SoftPicture); None for any other expression. For what lies there as the package is
+    written: before that a thing may still come onto a card."""
+    if e.op != fb.ExprOp.Read or e.owner.channel not in ("world", "anchor_box", "points_box") or e.owner.frame is not None:
+        return None
+    card = _card_above(e.owner.node)
+    return None if card is None else X.read(replace(e.owner, frame=card))
+
+
 def _draws_flat(node) -> bool:
     """Whether `node`, or a node under it that inherits its embedding, is 2D content the
     plane draws flat (a path, a text, an equation, a glyph): a surface or a light is drawn
@@ -75,6 +88,20 @@ def _out_of_plane(q):
     return abs(R[2, 0]) > 1e-12 or abs(R[2, 1]) > 1e-12
 
 
+def _depth(v):
+    """A depth, a number where it is 0 whatever is read: `t.value * P.RIGHT` goes along x alone."""
+    v = fold(v)
+    return 0.0 if is_expr(v) and _is_nought(v) else v
+
+
+def _is_nought(e) -> bool:
+    if e.op == fb.ExprOp.Const:
+        return e.value == 0
+    if e.op == fb.ExprOp.Mul:
+        return any(map(_is_nought, e.args))
+    return e.op in (fb.ExprOp.Add, fb.ExprOp.Sub, fb.ExprOp.Neg) and all(map(_is_nought, e.args))
+
+
 def refuse_off_plane(handle) -> None:
     """At the hand-over: refuses a handle drawn flat on an in-world plane whose own points,
     or whose node's authored transform (beneath any clips: what a clip reaches is its own
@@ -88,7 +115,7 @@ def refuse_off_plane(handle) -> None:
     if isinstance(q, FromCurrent) or isinstance(t, FromCurrent) or isinstance(sc, FromCurrent):
         return  # a base given as the clips' current value: theirs to say
     out = _out_of_plane(q)
-    tz, sz = fold(t[2]), fold(sc[2])
+    tz, sz = _depth(t[2]), fold(sc[2])
     if out:
         why = "its node is turned out of the plane"
     elif out is None:
@@ -109,7 +136,7 @@ def refuse_off_plane(handle) -> None:
         if not flattened:
             pz = np.asarray(handle._own_depths()).reshape(-1)
             if pz.dtype == object:
-                depths = [fold(c) for c in pz]
+                depths = [_depth(c) for c in pz]
                 symbolic = any(is_expr(c) for c in depths)
                 numbers = np.array([c for c in depths if not is_expr(c)], dtype=float)
             else:

@@ -16,6 +16,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/shadows/placed.h"
@@ -682,8 +683,9 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   if (!d.fields().empty()) std::memcpy(to + l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear), d.fields().data(), d.fields().size() * sizeof(FrameData::Field));
   for (const auto& call : d.calls()) {
     std::byte* at = to + l.values + call.values * sizeof(U);
-    std::memcpy(at, call.of->words.data(), call.of->words.size() * sizeof(U));
-    at += call.of->words.size() * sizeof(U);
+    const auto& words = call.of->words_at(k);
+    std::memcpy(at, words.data(), words.size() * sizeof(U));
+    at += words.size() * sizeof(U);
     std::size_t texture = 0, sampler = 0;
     if (const auto* fields = row_of(d, call.code).fields())
       for (const S::ShaderField* field : *fields) {
@@ -1047,7 +1049,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package,
     i.kind = kind;
     i.id = "materials.points";
     i.classes = {cls};
-    std::vector<std::string> texels;
+    std::vector<std::string> texels{pictures::kMapForm};
     for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
     const std::vector<std::string> surfaces = {view3d::kSurfacesForm, view3d::kDrawnForm}, shares = {view3d::kLampSharesForm, view3d::kManySharesForm}, around = {view3d::kAroundForm, view3d::kKnottedForm};
     i.forms = {listed ? view3d::kThroughForm : view3d::kMaterialsForm, "", {r.implementation(view3d::kSurfaces, "surfaces.ids")->forms.inputs.at(0), surfaces}};

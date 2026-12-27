@@ -35,7 +35,7 @@ graph::Cost raster_cost(bool apple, const char* triangles);
 std::uint64_t edge_records(const graph::SizeContext&, std::uint32_t capacity);  // the fragment's
 std::uint64_t triangles(const FrameData&, ChunkRange);
 // The size of its records where its shaders draw the lamps' whole light, and what writes that, after raster_step::upload.
-std::uint64_t whole_records(const FrameData&);
+std::uint64_t whole_records(const FrameData&, std::uint32_t step);
 void put_whole(const FrameData&, std::uint32_t step, std::uint32_t light, std::uint32_t width, std::span<std::byte> uniforms, std::span<std::byte> records);
 void use_surfaces(graph::PassTemplate&, const graph::NodeShape& view, std::uint32_t stage);
 // Once a pass, before its draws; false where something cannot be pinned: the recording is refused.

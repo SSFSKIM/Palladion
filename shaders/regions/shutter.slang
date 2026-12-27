@@ -294,12 +294,31 @@ void csCards(uint3 id : SV_DispatchThreadID) {
                 if (own == 0u) among = among || k >= ranks.x;
             } else among = k >= ranks.x;
             last = k;
-            // As far as it would at the fastest that it goes: it may turn back.
+            // At the fastest it goes: a turn can leave the middle still. A slide alone has the same
+            // motion at every corner. A corner that passes behind the camera needs all the moments.
+            const float2 half_ = 0.5 * (float2(hi - lo) - 1.0);
             for (uint j = 0; j + 1u < kMoments; ++j) {
                 const float4 a = card->turn[j], z = card->turn[j + 1u];
-                float2 d = (z.xy - a.xy) * mid.x + (z.zw - a.zw) * mid.y + card->from[j + 1u] - card->from[j];
-                if (card->leans != 0u) d = cardMoment(card, j + 1u).at(mid) - cardMoment(card, j).at(mid);
-                farthest = max(farthest, length(d) / length(a.xy) * float(kMoments));
+                const float2 d = (z.xy - a.xy) * mid.x + (z.zw - a.zw) * mid.y + card->from[j + 1u] - card->from[j];
+                float most = dot(d, d);
+                if (card->leans != 0u) {
+                    const MomentPlace p = cardMoment(card, j), q = cardMoment(card, j + 1u);
+                    most = 0.0;
+                    [loop] for (uint c = 0u; c < 5u; ++c) {
+                        const float2 on = c == 4u ? mid : mid + select(uint2(c, c >> 1u) & 1u == 0u, -half_, half_);
+                        if (min(dot(p.bend, float3(on, 1.0)), dot(q.bend, float3(on, 1.0))) <= 1e-4) {
+                            farthest = 1e6;
+                            break;
+                        }
+                        const float2 way = q.at(on) - p.at(on);
+                        most = max(most, dot(way, way));
+                    }
+                } else if (any(a != z)) {
+                    const float2 u = (z.xy - a.xy) * half_.x, v = (z.zw - a.zw) * half_.y;
+                    most = max(max(dot(d + u + v, d + u + v), dot(d - u - v, d - u - v)),
+                               max(dot(d + u - v, d + u - v), dot(d - u + v, d - u + v)));
+                }
+                farthest = max(farthest, sqrt(most) / max(length(a.xy), 1e-6) * float(kMoments));
             }
             if (cardHides(cards, k, lo, hi)) {
                 hides = true;
@@ -718,15 +737,16 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     }
     close<both>(all, c, d);
 }
-static const float kFarWay = 1.5;  // px
+static const float kFarWay = 1.5;  // px: how far a read reaches
 // An instant's light at a pixel, or at one of its places, which sees the view at `at`: by one read, or for a place by the sample
 // that is there. A sample is of one surface, where a texel's mean or a read between texels has light that no surface has.
-// A place takes the samples on the way that what it sees goes during the instant, a quarter of a pixel apart as they lie.
+// A place takes the samples on the way that what it sees goes during the instant, a quarter of a pixel apart as they lie
+// (of a picture of 1080 lines, as finer has its distances too).
 void expose<let layered : bool, let places : uint>(Source from, float2 at, Moment moment, uint place, inout Exposure sum) {
     float4 c;
     float3 d;
     if (places == PLACES || (places == BOTH && place != kPixel)) {
-        const uint n = clamp(uint(ceil(4.0 * length(moment.way))), 1u, 64u);
+        const uint n = clamp(uint(ceil(4.0 * length(moment.way) / g.p->unit)), 1u, 64u);
         for (uint i = 0; i < n; ++i) {
             const float2 on = at + ((float(i) + 0.5) / float(n) - 0.5) * moment.way;
             from.read<layered, true>(clamped(on), placeNear(on), c, d);
@@ -737,6 +757,7 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
     if (places != PLACES) {
         float across, down;
         bool shows, bare;
+        uint reads = 1u;
         readAt<layered>(from, at, c, d, across, down, shows, bare);
         if (bare && moment.through == 1.0) sum.bare += moment.share;
         sum.way = max(sum.way, moment.whole);
@@ -744,10 +765,24 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
             sum.across += moment.share * moment.through * across;
             sum.down += moment.share * moment.through * down;
             // What is display-referred is averaged alike either way. But where it goes farther than a read reaches, one read a moment
-            // leaves a comb of whatever is thin.
-            sum.missed = sum.missed || (shows && g.p->slow > 0.0 && dot(moment.way, moment.way) > kFarWay * kFarWay);
+            // leaves a comb of whatever is thin: three do, as far as the eye doesn't tell the instants apart (unit).
+            const float far = length(moment.way);
+            if (shows && g.p->slow > 0.0 && far > kFarWay) {
+                if (far > kFarWay * g.p->unit) {
+                    sum.missed = true;
+                } else {
+                    reads = 3u;
+                    for (float side = -1.0; side < 2.0; side += 2.0) {
+                        float4 c2;
+                        float3 d2;
+                        bool shows2, bare2;
+                        readAt<layered>(from, at + side / 3.0 * moment.way, c2, d2, across, down, shows2, bare2);
+                        gather(sum.all, placeFrom(c2, d2, moment.through, layered, moment.uneven), moment.share / 3.0);
+                    }
+                }
+            }
         }
-        gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share);
+        gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share / float(reads));
     }
 }
 #endif
@@ -950,6 +985,9 @@ uint4 overlayOf(uint moment, uint2 out, uint width) {
 // over it.
 View storedOf(ViewRef r) { return {r.samples, r.records, 1u, r.ow, r.s, r.edge}; }
 View wholeOf(ViewRef r) { return {r.wholeSamples, r.wholeRecords, 1u, r.wholeOw, r.wholeS, r.wholeEdge}; }
+// A stationary pixel keeps its exact samples. An overlay run can cover different fractions
+// of the two halves, so its backdrop need not be the mean over the whole exposure.
+static float firstShare = 0.5;
 // Where the second view was not drawn (csNeed), the first one's.
 uint viewsAt(uint2 xy) { return (g.kinds[xy.y / kTile * g.p->tiles.x + xy.x / kTile] & (kOne | kHeld)) != 0u ? 1u : 2u; }
 void addSample(inout float4 ow, inout float3 s, View v, uint2 xy, uint j, float share) {
@@ -968,8 +1006,9 @@ void stillSample(bool glass, uint2 xy, uint j, out float4 ow, out float3 s) {
     const uint views = viewsAt(xy);
     [loop] for (uint k = 0; k < views; ++k) {
         const ViewRef r = g.views[k];
-        if (glass && listed(r, xy)) addSample(ow, s, wholeOf(r), xy, j, 1.0 / float(views));
-        else addSample(ow, s, storedOf(r), xy, j, 1.0 / float(views));
+        const float share = views == 1u ? 1.0 : k == 0u ? firstShare : 1.0 - firstShare;
+        if (glass && listed(r, xy)) addSample(ow, s, wholeOf(r), xy, j, share);
+        else addSample(ow, s, storedOf(r), xy, j, share);
     }
 }
 #else
@@ -1321,7 +1360,7 @@ uint finer<let kind : uint>(uint k, uint tile, Starts starts, float lasts, uint 
     if (kind == PLAIN || (g.kinds[tile] & kOne) != 0u) return 1u;
     float most = dot(starts.here, starts.here);
     for (uint m = 0; m < starts.own; ++m) most = max(most, dot(starts.solid.v[m], starts.solid.v[m]));
-    const float way = sqrt(most) * lasts / (g.views[k].time.z - g.views[k].time.y);
+    const float way = sqrt(most) * lasts / (g.views[k].time.z - g.views[k].time.y) / g.p->unit;
     return clamp(uint(ceil(max(1.5 * way, min(8.0 * way, 4.0 / float(n))))), 1u, 4u);
 }
 // The part of the shutter that a view is looked up for in a tile: its own half, or all of it.
@@ -1558,7 +1597,10 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         return;
     }
     Exposure sum = unexposed();
-    bool moved = kind == COVERED || (kind == AMONG_CARDS && cardsMove(tile)), hidden = false;
+    // The card walk has already applied each view's paint. Do not replace it by a stationary
+    // sheet from the first view, or average changing card coverage independently of the paint.
+    const bool timed = (g.kinds[tile] & kChanging) != 0u && (kind == AMONG_CARDS || cardsLieOver<kind>(tile));
+    bool moved = kind == COVERED || timed || (kind == AMONG_CARDS && cardsMove(tile)), hidden = false;
     if (kind == COVERED) sum.all.ow.xyz = CardsOver(out).light();
     else if (kind == ALONG || kind == ALONG_GLASS) {
         const float2 at = float2(xy) + 0.5, motion = oneMotion<kind == ALONG_GLASS ? 1u : 0u>(tile, at);
@@ -1623,7 +1665,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
     const uint2 out = xy - g.p->margin;
     const uint width = g.p->size.x - 2u * g.p->margin;
     float3 picture = float3(0);
-    bool hidden = false, moved = kind == AMONG_CARDS && cardsMove(tile);
+    bool hidden = false, moved = kind == AMONG_CARDS && ((g.kinds[tile] & kChanging) != 0u || cardsMove(tile));
     if ((g.kinds[tile] & 0xffffu) != 0u || moved) {
         LightOfSteps each;
         if (kind == AMONG_CARDS) {
@@ -1681,6 +1723,9 @@ float3 stillOver<P : IPlaces>(P still, uint2 out, uint width) {
         const OverlayRec ov = unpackOverlay(raw);
         const float m = float(sums.steps);
         linesDuring = float2(first, end) / float(kOverlays);
+#ifdef GIVEN
+        firstShare = saturate((0.5 - linesDuring.x) / (linesDuring.y - linesDuring.x));
+#endif
         picture += float(end - first) * closeRun(sums, m, ov, meanOf(sums, sampleShares(ov), m));
     }
     return picture;

@@ -72,6 +72,8 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
   for (const Draw3& d : r.draws) {
     r.opaque += !d.translucent;
     r.steps = std::max(r.steps, std::uint32_t(d.model.size()));
+    if (d.shader) r.steps = std::max(r.steps, std::uint32_t(d.shader->moments()));
+    if (d.cut_shader) r.steps = std::max(r.steps, std::uint32_t(d.cut_shader->moments()));
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred || shows_sky(d);
     r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader || d.cut_shader;
     r.layers |= d.layers != nullptr;
@@ -263,6 +265,42 @@ std::vector<Section> sections(const FrameDescription& d) {
   return out;
 }
 
+bool says_numbers(schema::SurfaceMapKind k) {
+  using K = schema::SurfaceMapKind;
+  return k != K::Color && k != K::Emission && k != K::Sheen;
+}
+static void each_texture(const ShaderCall& c, const std::function<void(const ShaderCall::Texture&)>& take) {
+  for (const ShaderCall::Texture& t : c.textures) {
+    take(t);
+    if (t.maker()) each_texture(*t.maker(), take);
+  }
+}
+static void each_texture(const Scene3& s, const std::function<void(const ShaderCall::Texture&)>& take) {
+  for (const auto& all : {material_calls(s), space_calls(s)})
+    for (const auto& c : all) each_texture(*c, take);
+  for (const FrameTexture& t : surface_fields(s))
+    if (t.maker()) each_texture(*t.maker(), take);
+}
+void each_texture(const FrameDescription& d, const std::function<void(const ShaderCall::Texture&)>& take) {
+  if (d.scene3) each_texture(*d.scene3, take);
+  for (const auto& c : paint_calls(d)) each_texture(*c, take);
+  for (const auto& c : d.effects) each_texture(*c, take);
+}
+bool shows_views(const Scene3& s) {
+  for (const Scene3::Placed& p : s.runs)
+    for (const Draw3& d : p.run->draws)
+      if (std::ranges::any_of(d.maps, [](const SurfaceMap& m) { return m.view != nullptr; })) return true;
+  bool any = false;
+  each_texture(s, [&](const ShaderCall::Texture& t) { any = any || t.view; });
+  return any;
+}
+std::uint32_t map_of(const FrameDescription& d, const SurfaceMap& m) { return map_of(d, m.image, says_numbers(m.kind)); }
+std::uint32_t map_of(const FrameDescription& d, const Hash& image, bool numbers) {
+  const auto at = std::ranges::find_if(d.maps, [&](const ViewMap& v) { return v.image == image && v.numbers == numbers; });
+  if (at == d.maps.end()) throw std::invalid_argument("a surface or a shader shows a view that nobody has placed (render/source/views.h)");
+  return std::uint32_t(at - d.maps.begin());
+}
+
 bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark() || !s.sent.places.empty() || s.picture; }
 
 bool shape_changes(const Draw3& d) {
@@ -276,6 +314,7 @@ bool shape_changes(const Draw3& d) {
   return false;
 }
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
+bool paint_changes(const Draw3& d) { return (d.shader && d.shader->moments() > 1) || (d.cut_shader && d.cut_shader->moments() > 1); }
 
 std::size_t moving_steps(const FrameDescription& d) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
@@ -287,7 +326,10 @@ std::size_t moving_steps(const FrameDescription& d) {
         for (const std::uint32_t c : w.cut_by) n = std::max(n, d.scene3->cutters.at(c).place.size());
     }
     for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
-    for (const Density& a : d.scene3->densities) n = std::max(n, a.pose.size());
+    for (const Density& a : d.scene3->densities) {
+      n = std::max(n, a.pose.size());
+      if (a.shader) n = std::max(n, a.shader->moments());
+    }
     for (const Lines& l : d.scene3->lines) {
       n = std::max({n, l.pose.size(), l.part.size(), l.places ? std::size_t(l.places->steps) : 1});
       if (l.copied) n = std::max({n, l.copied->below.size(), l.copied->places ? std::size_t(l.copied->places->steps) : 1});
@@ -557,9 +599,12 @@ class Integrity {
     for (std::size_t k = 0; k < f.form->pieces.size(); ++k) {
       const FormPiece& p = f.form->pieces[k];
       const std::string in = at + ".form.pieces[" + std::to_string(k) + "]";
-      if (p.shape > FormPiece::Shape::Picture) fail(in + ".shape", "is no shape");
+      if (p.shape > FormPiece::Shape::Plane) fail(in + ".shape", "is no shape");
       if (!finite(p.from) || !finite(p.to) || !finite(p.place) || !finite(std::array{p.flat, p.width, p.height, p.low, p.high})) fail(in, "holds a number that is not finite");
-      if (!(p.from[3] >= 0) || (p.shape == FormPiece::Shape::Capsule && !(p.to[3] >= 0))) fail(in, "a radius below 0");
+      if (p.shape == FormPiece::Shape::Plane) {
+        if (f.form->pieces.size() != 1 || !(std::hypot(p.from[0], p.from[1], p.from[2]) > 0) || p.to[2] < 0)
+          fail(in, "a plane beside another piece, without a normal or with its eye behind the picture");
+      } else if (!(p.from[3] >= 0) || (p.shape == FormPiece::Shape::Capsule && !(p.to[3] >= 0))) fail(in, "a radius below 0");
       if (!(p.flat > 0)) fail(in + ".flat", "is not above 0");
       if ((p.shape == FormPiece::Shape::Picture) == p.picture.is_zero()) fail(in + ".picture", "absent on a picture's, or present on another's");
       if (p.channel > 3 || !(p.width > 0 && p.height > 0)) fail(in, "a channel past the fourth, or a space without an area");
@@ -576,13 +621,37 @@ class Integrity {
     }
     if (!finite(std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}) || f.shadow_reach < 0 || f.shadow_softness < 0 || f.shadow_spread < 0) fail(at + ".shadow_reach", "is below 0, or a number that is not finite");
     for (const FormLight& l : f.lights)
-      if (!(l.shadowed >= 0 && l.shadowed <= 1) || (l.shadowed != 0 && f.casters.empty())) fail(at + ".lights", "shadowed by a share outside [0, 1], or by nothing");
+      if (!(l.shadowed >= 0 && l.shadowed <= 1) || (l.shadowed != 0 && std::ranges::none_of(f.casters, [](const FormCaster& c) { return c.lamp < 0 || c.shadow; }))) fail(at + ".lights", "shadowed by a share outside [0, 1], or by nothing");
     for (std::size_t k = 0; k < f.casters.size(); ++k) {
       const FormCaster& c = f.casters[k];
       const std::string in = at + ".casters[" + std::to_string(k) + "]";
-      if (!c.form || c.form->pieces.empty()) return fail(in + ".form", "absent or empty");
+      if (!c.picture == (!c.form || c.form->pieces.empty())) return fail(in + ".form", "absent or empty, or beside a picture");
       if (!finite(c.place) || !std::isfinite(c.rise) || c.place[0] * c.place[3] == c.place[1] * c.place[2]) fail(in, "a place without an area, or a number that is not finite");
       if (!(c.alpha > 0 && c.alpha <= 1)) fail(in + ".alpha", "outside (0, 1]");
+      if (c.lamp >= 0 ? !c.picture || std::ranges::none_of(f.lights, [&](const FormLight& l) { return l.which == std::uint32_t(c.lamp); }) : c.inverse && !c.picture)
+        fail(in + ".lamp", "from a lamp that no light has, or one or an inverse without a picture");
+      if (c.stands && (!c.picture || !finite(*c.stands))) fail(in + ".stands", "a sheet without a picture or with a number that is not finite");
+      if (c.shadow && (!c.stands || !c.picture || !c.picture->tinted || c.inverse || c.lamp < 0))
+        fail(in + ".shadow", "not a tinted picture on a sheet casting a shadow by one lamp");
+      if (!c.softer.empty() && !c.stands) return fail(in + ".softer", "without a sheet");
+      if (c.picture) {
+        if (c.over_all && (c.lamp < 0 || c.lies)) fail(in + ".over_all", "of one that lies on the form, or takes every lamp");
+        Draw2 by;
+        by.paint = PaintKind::Picture, by.picture = c.picture, by.color = {0, 0, 0, 1};
+        if (!(c.far >= 0) || !std::isfinite(c.far)) fail(in + ".far", "below 0 or not finite");
+        if (!c.picture->soft || c.picture->inverse || (!c.picture->tinted && !((c.inverse || c.stands) && c.lamp >= 0))) return fail(in + ".picture", "no blurred picture made to be tinted, nor one with colours that one lamp shines through");
+        picture(in, by);
+        for (std::size_t j = 0; j < c.softer.size(); ++j) {
+          const auto& level = c.softer[j];
+          const std::string where = in + ".softer[" + std::to_string(j) + "]";
+          if (!level || !level->soft || level->inverse || level->tinted != c.picture->tinted || !level->soft->content || !c.picture->soft->content ||
+              level->soft->content->hash != c.picture->soft->content->hash)
+            return fail(where, "not a blur of the same picture");
+          by.picture = level;
+          picture(where, by);
+        }
+        continue;
+      }
       for (const FormPiece& p : c.form->pieces)
         if (p.shape != FormPiece::Shape::Capsule || !(p.flat > 0) || !finite(p.from) || !finite(p.to) || !(p.from[3] >= 0) || !(p.to[3] >= 0)) fail(in + ".form", "a piece that is no capsule, or whose numbers make none");
       check(in + ".form", c.form->hash, form_hash(*c.form), "hash");
@@ -668,7 +737,7 @@ class Integrity {
     check(at, t.field->hash, made_field_hash(*t.field), "hash");
   }
 
-  enum class For { Effect, Surface, Texture, Paint };
+  enum class For { Effect, Surface, Texture, Paint, Volume };
   void painted(const std::string& path, const Draw2& d) {
     const ShaderUse& u = *d.shader;
     shader(path + ".shader", u.call.get(), For::Paint);
@@ -676,11 +745,18 @@ class Integrity {
     if (!(u.box[0] < u.box[2] && u.box[1] < u.box[3])) fail(path + ".shader.box", "has a side of nothing");
     if (u.call) check(path + ".shader", u.hash, shader_use_hash(u), "hash");
   }
-  void shader(const std::string& path, const ShaderCall* c, For what) {
+  void shader(const std::string& path, const ShaderCall* c, For what, std::size_t steps = 1) {
     using P = schema::ShaderPoint;
     if (!c) return fail(path, "absent");
-    if (what == For::Effect ? c->point != P::FrameEffect && c->point != P::FrameFilter : what == For::Surface ? !eval::on_surface(c->point) : what == For::Paint ? c->point != P::Paint : c->point != P::DataTexel)
-      fail(path + ".point", what == For::Effect ? "is not one that takes the whole frame" : what == For::Surface ? "gives no surface its material" : what == For::Paint ? "paints no shape" : "makes no texture");
+    if (!c->later.empty()) {
+      if (c->moments() != steps) fail(path + ".later", "its instants are not the shutter's");
+      if (std::ranges::any_of(c->later, [&](const auto& row) { return row.size() != c->values.size(); }))
+        fail(path + ".later", "its numbers change in count");
+      if (std::ranges::all_of(c->later, [&](const auto& row) { return row == c->values; }))
+        fail(path + ".later", "identical at every step: store only once");
+    }
+    if (what == For::Volume ? c->point != P::AlongRay : what == For::Effect ? c->point != P::FrameEffect && c->point != P::FrameFilter : what == For::Surface ? !eval::on_surface(c->point) : what == For::Paint ? c->point != P::Paint : c->point != P::DataTexel)
+      fail(path + ".point", what == For::Volume ? "does not draw in space" : what == For::Effect ? "is not one that takes the whole frame" : what == For::Surface ? "gives no surface its material" : what == For::Paint ? "paints no shape" : "makes no texture");
     if (c->lamps.size() > 4 || (c->point != P::PaintedSurface && !c->lamps.empty())) fail(path + ".lamps", "more than four, or on what is told of none");
     if (!c->finite) fail(path, "was given a number that is not finite");
     if (c->point == P::DataTexel ? !c->width || !c->height : c->width || c->height) fail(path, "a texture's size where it makes none, or none where it does");
@@ -889,8 +965,8 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
           in.fail(at + ".copied.params", "values of the copies' own for a shader that has no such");
         for (const Pose& p : x.model)
           if (p.turn[12] != 0 || p.turn[13] != 0 || p.turn[14] != 0) in.fail(at + ".model", "a translation beside its place");
-        if (x.shader) in.shader(at + ".shader", x.shader.get(), Integrity::For::Surface);
-        if (x.cut_shader) in.shader(at + ".cut_shader", x.cut_shader.get(), Integrity::For::Surface);
+        if (x.shader) in.shader(at + ".shader", x.shader.get(), Integrity::For::Surface, shutter_steps);
+        if (x.cut_shader) in.shader(at + ".cut_shader", x.cut_shader.get(), Integrity::For::Surface, shutter_steps);
         const Kernel& k = x.kernel;
         if (k.texture_count ? k.textures.size() % k.texture_count || (k.leaf_count && k.params.size() != std::size_t(k.leaf_count) * k.steps()) : !k.textures.empty())
           in.fail(at + ".geometry.textures", "are not as many at each of the steps");
@@ -913,6 +989,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (a.kind > Density::Kind::Point) in.fail(at + ".kind", "is no kind of density");
       if ((a.kind == Density::Kind::Cloud) != bool(a.cloud)) in.fail(at + ".cloud", "a cloud has its shape, and nothing else has one");
       if ((a.kind == Density::Kind::Shader) != bool(a.shader) || (a.shader && a.shader->point != schema::ShaderPoint::AlongRay)) in.fail(at + ".shader", "what a shader draws has the shader, and nothing else has one");
+      if (a.shader) in.shader(at + ".shader", a.shader.get(), Integrity::For::Volume, shutter_steps);
       if (a.shader && !(a.covers && a.amount <= 1 && (a.shape[0] == 1 || a.shape[0] == 2 || a.shape[0] == 4))) in.fail(at + ".shape", "what a shader draws covers, is there once at the most, and each line of sight stands for 1, 2 or 4 pixels a side");
       if (a.boxed && !(a.low[0] < a.high[0] && a.low[1] < a.high[1] && a.low[2] < a.high[2])) in.fail(at + ".low", "a box without an inside");
       if (a.cloud && (a.cloud->balls.empty() || !std::ranges::all_of(a.cloud->balls, [](const Cloud::Ball& b) { return b.radius > 0 && std::isfinite(b.radius) && std::isfinite(b.at[0] + b.at[1] + b.at[2]); })))

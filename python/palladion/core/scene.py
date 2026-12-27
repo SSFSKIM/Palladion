@@ -51,7 +51,8 @@ _NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
 class ClipMedia(NamedTuple):
     """What a clip's file is (package.fbs `ClipFile`): its frames, their rate and size as they lie in the file, and its
     colour as H.273 code points, never 2 (unspecified). `turned`: the quarter turns clockwise after which its picture is
-    upright; `uneven`: its frames have times of their own, and these are the nearest at `rate`."""
+    upright; `uneven`: its frames have times of their own, and these are the nearest at `rate`. `alpha`: a `fb.ClipAlpha`;
+    `matte`: the SHA-256, the size in bytes and the `ClipMedia` of the file whose brightness it is, where it isn't the file's own."""
     frames: int
     rate: Fraction
     width: int
@@ -64,6 +65,8 @@ class ClipMedia(NamedTuple):
     sound: bool = False
     turned: int = 0
     uneven: bool = False
+    alpha: int = 0
+    matte: tuple | None = None
 
 
 class Blob(NamedTuple):
@@ -152,6 +155,7 @@ class Scene:
         self._layout_poses: list[N.LayoutPose] = []
         self._names: list[N.Names] = []
         self._view_group: N.Node | None = None
+        self.shutter_angle = 0  # for how many degrees a run opens the shutter that isn't told: what its nodes say (`Node.smears`), once it is written
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
         self.finish: finish.FrameFinish | None = None  # and before them (`finish.say`), by what the scene says and its film
         self.own_finish, self.film_finish, self.lit_finish = {}, {}, {}
@@ -462,10 +466,13 @@ class Scene:
         camera = None if self.default_camera is None else self.default_camera(own)
         if camera is not None:
             own = [*own, (camera, 0)]
-        given = self._when(), self.light, self.film_light, self.clean
+        when = self._when()
+        given = when, self.light, self.film_light, self.clean
         lamps = lighting.default_lamps(own, self.fill_light, *given) if self.default_lights else []
         for space, nodes in rooms if self.default_lights else ():
-            for lamp in lighting.default_lamps(nodes, self.fill_light, *given):
+            # A stage's own lamps are its light, the sun of a sky among them: the light that the scene is named is for one that has none.
+            named = None if any(isinstance(n, N.Light) and n.light_kind in lighting.LAMPS for n, _ in nodes) else self.light
+            for lamp in lighting.default_lamps(nodes, self.fill_light, when, named, self.film_light, self.clean):
                 lamp._stands_on = space  # a node of its own, `_emit` puts it there
                 lamps.append(lamp)
         return lamps if camera is None else [camera, *lamps]
@@ -523,7 +530,13 @@ class Scene:
                  "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_names", "_view_group", "effects",
                  "finish", "own_finish", "film_finish", "lit_finish", "in_frame", "camera",
                  "_default_lamps", "_fills")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken",
+              "shutter_angle")  # what the last write found, for the run that asked for it
+
+    @property
+    def is_compiling(self) -> bool:
+        """Whether a `compiling()` block is open: its package is being written, and no line of the script runs."""
+        return self._compiling
 
     @contextlib.contextmanager
     def compiling(self, also=(), *, last: bool = False):
@@ -2212,6 +2225,8 @@ class _Emitter:
         # A video's file last, when every blob is known: it is written by its place among them.
         shown = [n for n, _ in order if isinstance(n, footage.Footage)]
         self._footage = {bytes.fromhex(n.file[0]): (n.file[1], "footage") for n in shown if n.file}
+        mattes = [n.file[2].matte for n in shown if n.file and n.file[2].matte is not None]
+        self._footage.update((bytes.fromhex(digest), (size, "footage")) for digest, size, _ in mattes)
         self._footage.update((digest, (size, role)) for n in shown if n.view is not None for digest, size, role in n.view.blobs)
         node_offsets = [None if isinstance(n, footage.Footage) else self.node(n, parent) for n, parent in order]
         node_offsets = [self.node(*order[i]) if at is None else at for i, at in enumerate(node_offsets)]
@@ -2463,6 +2478,7 @@ class _Emitter:
     def clip_file(self, digest: bytes, media: ClipMedia | None) -> int:
         """A ClipFile: the blob, and what its file is."""
         b = self.b
+        matte = None if media is None or media.matte is None else self.clip_file(bytes.fromhex(media.matte[0]), media.matte[2])
         fb.ClipFileStart(b)
         fb.ClipFileAddBlob(b, sorted(self._blob_table()).index(digest))
         if media is not None:
@@ -2478,6 +2494,9 @@ class _Emitter:
             fb.ClipFileAddSound(b, media.sound)
             fb.ClipFileAddTurned(b, media.turned)
             fb.ClipFileAddUneven(b, media.uneven)
+            fb.ClipFileAddAlpha(b, media.alpha)
+        if matte is not None:
+            fb.ClipFileAddMatte(b, matte)
         return fb.ClipFileEnd(b)
 
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:

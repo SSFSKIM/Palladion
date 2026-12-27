@@ -199,6 +199,66 @@ TEST(PlaneDraw, ABlurOnAWideGroundTakesNoMoreCellsThanANarrowOne) {
   }
 }
 
+// The outer loop reaches five million pixels each way. The hole and its soft edge lie in view.
+TEST(PlaneDraw, ASoftBackdropKeepsItsWindingAtALargeScale) {
+  constexpr uint32_t W = 160, H = 120;
+  PlaneMap map;
+  map.x = {5000, 0, W / 2}, map.y = {0, -2500, H / 2}, map.w = {0, 0, 1};
+  auto d = fill({0, 1, 1, 1, 4, 0, 1, 1, 1, 4}, {{-1000, -1000}, {1000, -1000}, {1000, 1000}, {-1000, 1000},
+                                                 {-.004f, -.008f}, {-.004f, .008f}, {.004f, .008f}, {.004f, -.008f}});
+  scene::EdgeUse edge;
+  edge.softness = .002;
+  d.edge = scene::make_edge(edge);
+  const auto drawing = plane_drawing(*scene::make_picture_content({d}), map, {0, 0, W, H}, {});
+  ASSERT_TRUE(drawing);
+  SoftStore soft;
+  const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, {}, soft);
+  EXPECT_GT(got.at(10, 10, 3), 65000u);
+  EXPECT_GT(got.at(W - 2, H - 2, 3), 65000u);
+  EXPECT_EQ(got.at(W / 2, H / 2, 3), 0u);
+  EXPECT_GT(got.at(W / 2 + 20, H / 2, 3), 32768u);
+  EXPECT_LT(got.at(W / 2 + 20, H / 2, 3), 55000u);
+}
+
+// At the layout camera the drawing has no perspective, but a corner lies beyond the horizon.
+TEST(PlaneDraw, TheHorizonCutsASoftFillAndAWholeBlur) {
+  constexpr uint32_t W = 96, H = 96;
+  PlaneMap map;
+  map.x = {1, 0, 0}, map.y = {0, 1, 0}, map.w = {0, 0, 1}, map.keep = {{1, 1, -80}};
+  for (bool blur : {false, true}) {
+    auto d = fill({0, 1, 1, 1}, {{0, 0}, {96, 0}, {96, 96}, {0, 96}});
+    if (blur) {
+      auto inner = scene::make_picture_content({d});
+      d.geometry = scene::GeometryRef::whole();
+      scene::paint_with(d, scene::make_soft_picture(inner, {2, 2}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {});
+    } else {
+      scene::EdgeUse edge;
+      edge.softness = 8;
+      d.edge = scene::make_edge(edge);
+    }
+    const auto drawing = plane_drawing(*scene::make_picture_content({d}), map, {0, 0, W, H}, {});
+    ASSERT_TRUE(drawing);
+    SoftStore soft;
+    const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, {}, soft);
+    EXPECT_EQ(got.at(20, 20, 3), 0u) << blur;
+    EXPECT_NEAR(got.at(39, 40, 3), 32768, 1024) << blur;
+    EXPECT_GT(got.at(60, 60, 3), 65000u) << blur;
+  }
+}
+
+// Flat drawings filter codes, and so does a plane between an image's pixels; what a pixel sees of many it averages in light.
+// For that, give the flat reader the image's light as codes, then compare in light.
+double light(double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); }
+std::vector<uint8_t> in_light(const ir::Hash& image) {
+  const auto* data = flatbuffers::GetRoot<schema::ImageData>(testing::scene_images(image).data());
+  std::vector<uint8_t> v(data->pixels()->begin(), data->pixels()->end());
+  for (size_t i = 0; i < v.size(); ++i)
+    if (i % 4 != 3) v[i] = uint8_t(std::lround(255 * light(v[i] / 255.)));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(schema::CreateImageData(b, data->width(), data->height(), b.CreateVector(v)));
+  return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+}
+
 TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
   constexpr uint32_t W = 200, H = 120;
   const CpuResources images = [](const ir::Hash& h) { return testing::scene_images(h); };
@@ -215,12 +275,30 @@ TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
       content->hash = scene::card_content_hash(content->draws, {});
       SoftStore soft;
       const auto drawing = plane_drawing(*content, map, {0, 0, W, H}, images);
-      const Cells flat = draw_cells({content, {c, -s, -s, -c, .5 * W, .5 * H}, W, H, {true, false, 0}, {}, {}}, images, soft);
+      const bool colour = d->picture && !d->picture->soft && !d->picture->tinted;
+      const auto linear = colour ? in_light(d->picture->image) : std::vector<uint8_t>{};
+      const CpuResources flat_images = [&](const ir::Hash& h) {
+        return h.bytes[1] == 0x99 ? std::span<const uint8_t>(linear) : testing::scene_images(h);
+      };
       const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, images, soft);
-      double square = 0, most = 0, all = 0;
-      for (uint32_t i = 0; i < 4 * W * H; ++i) {
-        const double a = got.at(i / 4 % W, i / 4 / W, i % 4) / 257., b = flat.at(i / 4 % W, i / 4 / W, i % 4) / 257.;
-        square += (a - b) * (a - b), most = std::max(most, std::fabs(a - b)), all += b;
+      double square = HUGE_VAL, most = 0, all = 0;
+      for (bool lit : {false, true}) {
+        if (lit && !colour) break;
+        if (lit) {  // A grain may read the original image as numbers.
+          auto copy = std::make_shared<scene::PictureUse>(*d->picture);
+          copy->image.bytes[1] = 0x99;
+          content->draws[0].picture = std::move(copy);
+          content->hash = scene::card_content_hash(content->draws, {});
+        }
+        const Cells flat = draw_cells({content, {c, -s, -s, -c, .5 * W, .5 * H}, W, H, {true, false, 0}, {}, {}}, flat_images, soft);
+        double sum = 0, worst = 0;
+        for (uint32_t i = 0; i < 4 * W * H; ++i) {
+          const uint32_t x = i / 4 % W, y = i / 4 / W;
+          const double code = got.at(x, y, i % 4) / 257., alpha = got.at(x, y, 3) / 257.;
+          const double a = lit && i % 4 != 3 && alpha > 0 ? alpha * light(code / alpha) : code, b = flat.at(x, y, i % 4) / 257.;
+          sum += (a - b) * (a - b), worst = std::max(worst, std::fabs(a - b)), all += b;
+        }
+        if (sum < square) square = sum, most = worst;
       }
       shown += all > 0;
       const double rms = std::sqrt(square / (4 * W * H));
@@ -372,6 +450,42 @@ TEST(PlaneDraw, LitStrokesAreThoseOfThePlaceThatIsSeen) {
       if (pitch == 0) level = rms;
       std::printf("[strokes] %2u at %.2f: %.3f of 255 rms, %.1f %% off by more than 6\n", variant, pitch, rms, 100 * far);
       EXPECT_LT(rms, 1.3 * level + 3.5) << variant << " at " << pitch;
+    }
+  }
+}
+
+// The shadow of what lies flat over a drawing, finer than a pixel spans of the plane, is averaged over that: a fence of thin bars under a
+// lamp far away, under one near by, and with an end to its shadow, over what is itself in relief.
+TEST(PlaneDraw, AFinePicturesShadowIsAveragedOverAPixel) {
+  using Shape = scene::FormPiece::Shape;
+  scene::PictureContent bars;
+  for (int k = -30; k < 30; ++k) {
+    auto d = fill({0, 1, 1, 1}, {{3.f * k, -90}, {3.f * k + 1.3f, -90}, {3.f * k + 1.3f, 90}, {3.f * k, 90}});
+    d.color = {0, 0, 0, 1}, bars.draws.push_back(d);
+  }
+  const auto soft = scene::make_soft_picture(scene::make_picture_content(std::move(bars.draws)), {.05, .05}, schema::Interpolation::Encoded, true).picture;
+  for (uint32_t variant = 0; variant < 4; ++variant) {
+    scene::FormUse f;
+    f.form = scene::make_form(0, {{.shape = Shape::Swell, .from = {10, 5, 3, 60}, .to = {10, 5, 3, 60}}}), f.base = {0, 0, 0, 1};
+    scene::FormLight sun;
+    sun.stops = scene::make_stop_list({{0, {1, 1, 1, 1}}, {1, {1, 1, 1, 1}}}, schema::Interpolation::Encoded, false);
+    sun.far = variant != 1, sun.lamp = sun.far ? std::array{.3, .2, .93} : std::array{20., 30., 160.}, sun.softness = 1, sun.shadowed = 1;
+    f.lights = {sun};
+    auto by = std::make_shared<scene::PictureUse>();
+    by->soft = soft, by->tinted = true, by->place = {.96, .28, -.28, .96, 0, 0};
+    scene::FormCaster fence;
+    fence.picture = std::move(by), fence.rise = 5, fence.lies = variant == 3, fence.far = variant >= 2 ? 4 : 0;
+    f.casters = {fence};
+    auto d = fill({0, 1, 1, 1}, {{-900, -900}, {900, -900}, {900, 900}, {-900, 900}});
+    d.color = {0, 0, 0, 1}, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
+    Leaning is(std::array{d});
+    double level = 0;
+    for (const double pitch : {0., .8, 1.15}) {
+      double far = 0;
+      const double rms = is.off(pitch, "fence-" + std::to_string(variant), far);
+      if (pitch == 0) level = rms;
+      std::printf("[fence] %u at %.2f: %.3f of 255 rms, %.1f %% off by more than 6\n", variant, pitch, rms, 100 * far);
+      EXPECT_LT(rms, 1.3 * level + 2) << variant << " at " << pitch;
     }
   }
 }
