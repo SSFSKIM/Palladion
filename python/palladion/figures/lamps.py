@@ -57,12 +57,11 @@ def face(figure, of: str = "head") -> tuple:
 
 def _place(at) -> np.ndarray:
     """Where a camera, a thing or a point is at this line of the script."""
-    from palladion.rig.reads import now
     from palladion.three_d.camera import Camera
 
     from .stage import goal_now
 
-    return np.asarray(now(at.at, "where the camera stands") if isinstance(at, Camera) else goal_now(Goal(at)), float)
+    return np.asarray(at._stands_now() if isinstance(at, Camera) else goal_now(Goal(at)), float)
 
 
 def _round(way) -> float | None:

@@ -82,6 +82,7 @@ def test_she_goes_down_walks_low_and_comes_up(pld_ir, tmp_path) -> None:  # noqa
     s.play(Act(g, {.4: {"hips": {"shift": (0, -.5)}}}))
     s.play(Walk(g, by=1.5))
     s.play(Act(g, {.4: g.rest}))
+    s.wait(.6)
     f = values(s, tmp_path, pld_ir)
     low, high = np.array([[place(x, k)[1] for k in (foot, other)] for x in f]), np.array([place(x, hips)[1] for x in f])
     assert low.min() > .12 - .02 and low[:4].max() < .13 and low[-4:].max() < .13
