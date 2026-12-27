@@ -100,14 +100,10 @@ RestPart partOf(InNet i, uint counts) {
     return r;
 }
 
-// Where a pixel's paint is read: in one part of the drawing, or, where that has folded over itself, in two, the one on top first.
-struct RestPlaces {
-    RestPart first, second;
-    bool shared;
-    uint size() { return first.count.x * first.count.y + (shared ? second.count.x * second.count.y : 0u); }
-};
-
-RestPlaces placesIn(uint* net, uint2 pixel) {
+// Where a pixel lies in a `part` of the drawing: the first, or, where that has folded over itself in the pixel, the second of the two that it
+// shows (`parts`), the one on top first.
+RestPart partIn(uint* net, uint2 pixel, uint part, out uint parts) {
+    parts = 1u;
     const uint4 head = ((uint4*)net)[0], next = ((uint4*)net)[1];
     const int2 cell = clamp((int2(pixel) - int2(head.xy)) >> int(next[NET_SHIFT % 4]), int2(0), int2(head.zw) - 1);
     const uint2 list = *(uint2*)(net + (NET_HEADER + 2u * (uint(cell.y) * head[NET_COLUMNS] + uint(cell.x))));
@@ -115,7 +111,7 @@ RestPlaces placesIn(uint* net, uint2 pixel) {
     uint4* triangles = (uint4*)(net + next[NET_TRIANGLES % 4]);
     const float2 p = float2(pixel);
     const uint count = list.y & NET_COUNT, folds = next[NET_FOLDED % 4] & NET_FOLDS;
-    RestPlaces r = {};
+    uint share = 64u;
     // The last that holds the pixel's centre, or the one it is least outside of.
     InNet best = InNet(triangles, names[count - 1u], p);
     float most = -1.0e30f;
@@ -175,11 +171,14 @@ RestPlaces placesIn(uint* net, uint2 pixel) {
         }
         if (two.samples != 0u) {
             // Each is read in the middle of what is seen of it: past its border may lie the soft edge of a painting.
-            const uint all_ = one.samples + two.samples, part = (64u * one.samples + all_ / 2u) / all_;
+            const uint all_ = one.samples + two.samples;
+            share = (64u * one.samples + all_ / 2u) / all_;
+            if (part != 0u) {
+                one = two;
+                share = 64u - share;
+            }
             best = one.middle();
-            r.second = partOf(two.middle(), 64u - part);
-            r.first.counts = part;
-            r.shared = true;
+            parts = 2u;
             most = 0.0f;
         } else if (one.samples != 0u && most >= -NET_SLACK) {  // its centre may be seen by what doesn't count
             if (one.off(placeIn(best.b, asfloat(triangles[best.at + 2u]), best.l1, best.l2)) > apart * apart) best = one.in_;
@@ -205,64 +204,37 @@ RestPlaces placesIn(uint* net, uint2 pixel) {
             }
         }
     }
-    r.first = partOf(best, r.shared ? r.first.counts : 64u);
-    if ((list.y & NET_SQUEEZES) != 0u) {
-        r.first.spread(triangles);
-        if (r.shared) r.second.spread(triangles);
-    }
+    RestPart r = partOf(best, share);
+    if ((list.y & NET_SQUEEZES) != 0u) r.spread(triangles);
     return r;
 }
 
-// The i-th of a pixel's places, and how much it counts, of 64.
-RestPlace restAt(uint* net, RestPlaces places, uint i, out uint counts) {
+// The place at rest by the shares `l` in a triangle.
+RestPlace restBy(uint* net, uint triangle, float2 l) {
     const uint4 next = ((uint4*)net)[1];
     uint4* triangles = (uint4*)(net + next[NET_TRIANGLES % 4]);
-    RestPart p = places.first;
-    const uint before = p.count.x * p.count.y;
-    if (i >= before) {
-        p = places.second;
-        i -= before;
-    }
-    const uint all_ = p.count.x * p.count.y;
-    counts = (p.counts * (i + 1u)) / all_ - (p.counts * i) / all_;
-    const float4 a = asfloat(triangles[p.at]), b = asfloat(triangles[p.at + 1u]), c = asfloat(triangles[p.at + 2u]);
-    if (all_ > 1u) {
-        const float u = float(i % p.count.x) - 0.5f * float(p.count.x - 1u), v = float(i / p.count.x) - 0.5f * float(p.count.y - 1u);
-        const float2 o = u * p.steps.xy + v * p.steps.zw;
-        p.l = float2((p.l.x + a.x * o.x) + a.y * o.y, (p.l.y + a.w * o.x) + b.x * o.y);
-    }
+    const float4 a = asfloat(triangles[triangle]), b = asfloat(triangles[triangle + 1u]), c = asfloat(triangles[triangle + 2u]);
     RestPlace r;
-    r.at = placeIn(b, c, p.l.x, p.l.y);
+    r.at = placeIn(b, c, l.x, l.y);
     r.turn = float4(a.x * c.xy + a.w * c.zw, a.y * c.xy + b.x * c.zw);
     if ((next[NET_FOLDED % 4] & NET_SMOOTH) != 0u) {
-        uint4* turns = (uint4*)net + (next[NET_TRIANGLES % 4] / 4u - (p.at + 3u));
-        const float s1 = clamp(p.l.x, 0.0f, 1.0f), s2 = clamp(p.l.y, 0.0f, 1.0f - s1), s0 = (1.0f - s1) - s2;
+        uint4* turns = (uint4*)net + (next[NET_TRIANGLES % 4] / 4u - (triangle + 3u));
+        const float s1 = clamp(l.x, 0.0f, 1.0f), s2 = clamp(l.y, 0.0f, 1.0f - s1), s0 = (1.0f - s1) - s2;
         r.turn = (s0 * asfloat(turns[0]) + s1 * asfloat(turns[1])) + s2 * asfloat(turns[2]);
     }
     return r;
 }
 
-// The places of a paint's pixel, one after another: at rest if it is bent, or its own.
-struct PaintPlaces {
-    uint* net;
-    RestPlaces rest;
-    bool bent;
-    uint size;
-    __init(uint* table, uint4* places, Row row, uint2 pixel) {
-        bent = (row.what() & PAINT_BENT) != 0u;
-        net = table;
-        rest = {};
-        size = 1u;
-        if (bent) {
-            net = table + netOf(table, places, row, row.what() & 15u);
-            rest = placesIn(net, pixel);
-            size = rest.size();
-        }
+// The i-th of the places that a part's paint is read at, and how much it counts, of 64.
+RestPlace restAt(uint* net, RestPart p, uint i, out uint counts) {
+    const uint all_ = p.count.x * p.count.y;
+    counts = (64u * (i + 1u)) / all_ - (64u * i) / all_;
+    if (all_ > 1u) {
+        uint4* t = (uint4*)(net + net[NET_TRIANGLES]) + p.at;
+        const float4 a = asfloat(t[0]), b = asfloat(t[1]);
+        const float u = float(i % p.count.x) - 0.5f * float(p.count.x - 1u), v = float(i / p.count.x) - 0.5f * float(p.count.y - 1u);
+        const float2 o = u * p.steps.xy + v * p.steps.zw;
+        p.l = float2((p.l.x + a.x * o.x) + a.y * o.y, (p.l.y + a.w * o.x) + b.x * o.y);
     }
-    RestPlace at(uint2 pixel, uint i, out uint counts) {
-        counts = 64u;
-        if (bent) return restAt(net, rest, i, counts);
-        RestPlace r = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
-        return r;
-    }
-};
+    return restBy(net, p.at, p.l);
+}

@@ -358,17 +358,19 @@ void RestPlaces::Part::spread() {
   steps = {dx * one, dy * one, -(dy * other), dx * other};
 }
 
-RestPlace RestPlaces::at(uint32_t i, uint32_t& counts) const {
-  const bool second = i >= parts_[0].places();
-  Part p = parts_[second];
-  if (second) i -= parts_[0].places();
-  const uint32_t all = p.places();
-  counts = (p.counts * (i + 1)) / all - (p.counts * i) / all;
+RestPlace RestPlaces::at(uint32_t part, uint32_t i, uint32_t& counts) const {
+  Part p = parts_[part];
+  const uint32_t all = size(part);
+  counts = (64 * (i + 1)) / all - (64 * i) / all;
   if (all > 1) {
     const float u = float(i % p.along) - .5f * float(p.along - 1), v = float(i / p.along) - .5f * float(p.across - 1);
     const float ox = u * p.steps[0] + v * p.steps[2], oy = u * p.steps[1] + v * p.steps[3];
     p.l1 = (p.l1 + p.real(0) * ox) + p.real(1) * oy, p.l2 = (p.l2 + p.real(3) * ox) + p.real(4) * oy;
   }
+  return place(p);
+}
+
+RestPlace RestPlaces::place(const Part& p) const {
   RestPlace r{p.place(0), p.place(1)};
   if (net_[NET_FOLDED] & NET_SMOOTH) {
     const uint32_t* first_turn = net_ + net_[NET_TRIANGLES] - (p.triangle - (net_ + net_[NET_TRIANGLES])) - TRIANGLE_WORDS;

@@ -588,66 +588,84 @@ uint4 shadedAt(uint4* places, Row row, uint2 pixel) {
     return fixed4Of(clamp(((layerWide(v) * asfloat(0x37800000u)) * kWhole) * asfloat(row.color), float4(0.0f), float4(1.0f)));
 }
 
-// A draw's colour at a pixel that lies at `p` for its paint. `edge`: its soft edge, with PAINT_EDGE. Without RARE for draws that are not
-// PAINT_RARE, without DRAWN for those that are not PAINT_DRAWN. `products`: where the step's kept layers are.
-uint4 colourIn<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint* edge, uint2 pixel, RestPlace p) {
-    const uint what = row.what(), kind = what & 15u;
-    uint4 color = row.color;
-    // Under a form's lights may lie another paint, which is read first, at rest or not by itself.
-    Row of = row;
-    RestPlace q = p;
-    uint read = kind;
-    if (DRAWN && kind == PAINT_FORM) {
-        read = PAINT_SOLID;
-        if (table[row.at() + FORM_UNDER] != 0u) {
-            uint4* w = (uint4*)(table + (row.at() + FORM_ROW));
-            of.color = w[0];
-            of.rest = w[1];
-            read = of.what() & 15u;
-            color = of.color;
-            if ((of.what() & PAINT_BENT) == 0u) q = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
-        }
-    }
-    if (read == PAINT_PICTURE) color = pictureAt<RARE>(places, of, pixel, q.at);
-    else if (DRAWN && read == PAINT_FIELD) color = fieldAt(table, places, of, q);
-    else if (RARE && read == PAINT_IMAGE) color = imageAt(places + of.at(), asfloat(of.color), fineOf(q.at));
-    else if (RARE && read == PAINT_LAYER) color = fixed4Of(layerShown(table, products, of, pixel));
-    else if (DRAWN && read == PAINT_SHADER) color = shadedAt(places, of, pixel);
-    else if (RARE && read == PAINT_VIEW) color = viewAt(table, products, of, q.at);
-    else if (read != PAINT_SOLID && !(DRAWN && read == PAINT_SOFT)) color = gradientAt<RARE, DRAWN>(table, places, of, q.at);
-    if (DRAWN && kind == PAINT_FORM) color = formAt<0u>(table, places, row, pixel, p, color);
-    if (DRAWN && (what & PAINT_EDGE) != 0u) {
-        const uint4 by = softEdgeAt(table, places, edge, pixel, p);
-        color = uint4(mulFixed(color.x, by.x), mulFixed(color.y, by.y), mulFixed(color.z, by.z), mulFixed(color.w, by.w));
-    }
-    return color;
+// What a row paints a pixel with that lies at `p` for it: any paint but a form.
+uint4 paintAt<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uint64_t* products, Row of, uint2 pixel, RestPlace p) {
+    const uint read = of.what() & 15u;
+    if (read == PAINT_PICTURE) return pictureAt<RARE>(places, of, pixel, p.at);
+    if (DRAWN && read == PAINT_FIELD) return fieldAt(table, places, of, p);
+    if (RARE && read == PAINT_IMAGE) return imageAt(places + of.at(), asfloat(of.color), fineOf(p.at));
+    if (RARE && read == PAINT_LAYER) return fixed4Of(layerShown(table, products, of, pixel));
+    if (DRAWN && read == PAINT_SHADER) return shadedAt(places, of, pixel);
+    if (RARE && read == PAINT_VIEW) return viewAt(table, products, of, p.at);
+    if (read != PAINT_SOLID && !(DRAWN && read == PAINT_SOFT)) return gradientAt<RARE, DRAWN>(table, places, of, p.at);
+    return of.color;
 }
 
+// Without RARE for draws that are not PAINT_RARE, without DRAWN for those that are not PAINT_DRAWN. `products`: where the step's kept layers are.
 Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) {
     Drawn r;
-    const uint what = row.what();
+    const uint what = row.what(), kind = what & 15u;
+    const bool soft = DRAWN && (what & PAINT_EDGE) != 0u, points = RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u;
     uint* edge = table + row.more();
-    if (DRAWN && (what & PAINT_EDGE) != 0u) row.rest[PAINT_MORE - 4] = edge[EDGE_MORE];
+    if (soft) row.rest[PAINT_MORE - 4] = edge[EDGE_MORE];
     r.keep = float4(row.keep());
     r.mode = PAINT_BLEND(what);
-    const bool points = RARE && (what & 15u) == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u;
-    RestPlace p = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
+    const RestPlace own = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
     uint4 alpha = uint4(0u);
     if (DRAWN) {
-        // A pixel that lies at several places at rest has the mean over them, by how much each counts.
-        const PaintPlaces lies = PaintPlaces(table, places, row, pixel);
-        uint4 color = uint4(0u);
-        [loop] for (uint i = 0u; i < lies.size; ++i) {
-            uint counts;
-            p = lies.at(pixel, i, counts);
-            color += counts * colourIn<RARE, DRAWN>(table, places, products, row, edge, pixel, p);
-            if (points) alpha += counts * alphasAt(places, row, pixel, p.at);
+        // The paint, or what lies under a form's lights, is read first, at rest or not by itself; then those lights and the soft edge. Where the
+        // drawing has folded over itself a pixel has the mean of the two parts that it shows, by how much each has of it. The second is found
+        // once the first is drawn, so that nothing of it is held meanwhile.
+        Row of = row;
+        bool reads = true;
+        if (kind == PAINT_FORM) {
+            reads = table[row.at() + FORM_UNDER] != 0u;
+            if (reads) {
+                uint4* w = (uint4*)(table + (row.at() + FORM_ROW));
+                of.color = w[0];
+                of.rest = w[1];
+            }
         }
-        r.color = (color + 32u) >> 6;
-        alpha = (alpha + 32u) >> 6;
+        const bool bent = (what & PAINT_BENT) != 0u, laid = bent && (of.what() & PAINT_BENT) != 0u;
+        uint4 sum = uint4(32u), through = uint4(32u);
+        uint parts = 1u;
+        [loop] for (uint part = 0u; part < parts; ++part) {
+            uint* net = table;
+            RestPart lies = { 0u, float2(0.0f), 64u, uint2(1u), float4(0.0f) };
+            if (bent) {
+                net = table + netOf(table, places, row, kind);
+                lies = partIn(net, pixel, part, parts);
+            }
+            uint4 color = uint4(0u);
+            if (reads) {
+                uint4 all_ = uint4(32u), alphas = uint4(32u);
+                const uint size = laid ? lies.count.x * lies.count.y : 1u;
+                [loop] for (uint i = 0u; i < size; ++i) {
+                    uint counts = 64u;
+                    RestPlace p = own;
+                    if (laid) p = restAt(net, lies, i, counts);
+                    all_ += counts * paintAt<RARE, DRAWN>(table, places, products, of, pixel, p);
+                    if (points) alphas += counts * alphasAt(places, row, pixel, p.at);
+                }
+                color = all_ >> 6;
+                through += lies.counts * (alphas >> 6);
+            }
+            if (kind == PAINT_FORM || soft) {
+                RestPlace p = own;
+                if (bent) p = restBy(net, lies.at, lies.l);
+                if (kind == PAINT_FORM) color = formAt<0u>(table, places, row, pixel, p, color);
+                if (soft) {
+                    const uint4 by = softEdgeAt(table, places, edge, pixel, p);
+                    color = uint4(mulFixed(color.x, by.x), mulFixed(color.y, by.y), mulFixed(color.z, by.z), mulFixed(color.w, by.w));
+                }
+            }
+            sum += lies.counts * color;
+        }
+        r.color = sum >> 6;
+        alpha = through >> 6;
     } else {
-        r.color = colourIn<RARE, DRAWN>(table, places, products, row, edge, pixel, p);
-        if (points) alpha = alphasAt(places, row, pixel, p.at);
+        r.color = paintAt<RARE, DRAWN>(table, places, products, row, pixel, own);
+        if (points) alpha = alphasAt(places, row, pixel, own.at);
     }
     if ((what & PAINT_NOT_PLAIN) != 0u) {
         if (!points) alpha = uint4(r.color.w);

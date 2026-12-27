@@ -820,23 +820,29 @@ C4 list_colour(const ColourList& l, float at) {
 C4 to_linear(const C4& c) { return straight(c, [](uint32_t v) { return light_of(v); }); }
 C4 to_encoded(const C4& c) { return straight(c, [](uint32_t v) { return code_of(v); }); }
 
-// A pixel's colour, or what else it reads, where its number lies for the draw's paint: `at(place)`; of one that lies at several places the
-// mean over them, by how much each counts (coverage2d_paint.slang's drawnBy).
-static C4 by_place(const Paint& p, const Paints& of, int x, int y, auto&& at) {
-  if (!(p.what & PAINT_BENT)) return at(RestPlace{float(x), float(y)});
-  const RestPlaces places(of.nets[p.net - 1].words, x, y);
+// The mean of `at(place)` over the places that a pixel's paint is read at in a part of a bent drawing.
+static C4 over_places(const RestPlaces& places, uint32_t part, auto&& at) {
   C4 sum{32, 32, 32, 32};
-  for (uint32_t i = 0; i < places.size(); ++i) {
+  for (uint32_t i = 0; i < places.size(part); ++i) {
     uint32_t counts;
-    const RestPlace lies = places.at(i, counts);
+    const RestPlace lies = places.at(part, i, counts);
     const C4 c = at(lies);
     for (size_t k = 0; k < 4; ++k) sum[k] += counts * c[k];
   }
   for (uint32_t& v : sum) v >>= 6;
   return sum;
 }
+// And of `at(part)` over the parts that the pixel shows, by how much of it each has.
+static C4 over_parts(const RestPlaces& places, auto&& at) {
+  C4 sum{32, 32, 32, 32};
+  for (uint32_t part = 0; part < places.parts(); ++part) {
+    const C4 c = at(part);
+    for (size_t k = 0; k < 4; ++k) sum[k] += places.share(part) * c[k];
+  }
+  for (uint32_t& v : sum) v >>= 6;
+  return sum;
+}
 
-static C4 colour_in(const Paint& p, const Paints& of, int px, int py, const RestPlace& at_rest);
 static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const RestPlace& at_rest) {
   C4 c;
   const auto [x, y, turn] = at_rest;
@@ -854,11 +860,6 @@ static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const RestP
   }
   if (p.kind() == PAINT_VIEW) throw std::invalid_argument("coverage2d: a view is drawn on the GPU alone");
   if (p.kind() == PAINT_FIELD) return field_at(p.what, of.pictures.subspan(p.gradient), of.pictures, p.color, at_rest);
-  if (p.kind() == PAINT_FORM) {
-    const PlacedForm& f = of.forms[p.gradient];
-    const C4 under = f.under ? colour_in(*f.under, of, px, py, f.under->what & PAINT_BENT ? at_rest : RestPlace{float(px), float(py)}) : C4{};
-    return form_at(f, of.pictures, p.what, p.color, px, py, at_rest, f.under ? &under : nullptr);
-  }
   if (p.kind() == PAINT_SHADER) throw std::invalid_argument("coverage2d: a shape is painted by a shader of the package, which only the frame loop draws, on a GPU");
   if (p.kind() == PAINT_IMAGE) return image_at(of.pictures[p.gradient], p.color, x, y);
   const auto gradients = of.gradients;
@@ -869,17 +870,27 @@ static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const RestP
   return gradient_at(p.what, gradients[p.gradient], of.pictures, p.color[3], x, y);
 }
 
-static C4 colour_in(const Paint& p, const Paints& of, int px, int py, const RestPlace& at_rest) {
-  C4 c = paint_at(p, of, px, py, at_rest);
-  if (p.what & PAINT_EDGE) {
-    const C4 by = edge_at(of.edges[p.edge - 1], of.pictures, px, py, at_rest);
-    for (size_t k = 0; k < 4; ++k) c[k] = mul_fixed(c[k], by[k]);
-  }
-  return c;
-}
-
+// As coverage2d_paint.slang's drawnBy: the paint, or what lies under a form's lights, is read first; then those lights and the soft edge.
 C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
-  return by_place(p, of, px, py, [&](const RestPlace& at_rest) { return colour_in(p, of, px, py, at_rest); });
+  const PlacedForm* form = p.kind() == PAINT_FORM ? &of.forms[p.gradient] : nullptr;
+  const Paint* read = !form ? &p : form->under ? &*form->under : nullptr;
+  const RestPlace own{float(px), float(py)};
+  const auto rest = [&](C4 c, const RestPlace& at) {
+    if (form) c = form_at(*form, of.pictures, p.what, p.color, px, py, at, read ? &c : nullptr);
+    if (p.what & PAINT_EDGE) {
+      const C4 by = edge_at(of.edges[p.edge - 1], of.pictures, px, py, at);
+      for (size_t k = 0; k < 4; ++k) c[k] = mul_fixed(c[k], by[k]);
+    }
+    return c;
+  };
+  if (!(p.what & PAINT_BENT)) return rest(read ? paint_at(*read, of, px, py, own) : C4{}, own);
+  const RestPlaces places(of.nets[p.net - 1].words, px, py);
+  return over_parts(places, [&](uint32_t part) {
+    C4 c{};
+    if (read && !(read->what & PAINT_BENT)) c = paint_at(*read, of, px, py, own);
+    else if (read) c = over_places(places, part, [&](const RestPlace& at) { return paint_at(*read, of, px, py, at); });
+    return rest(c, places.middle(part));
+  });
 }
 
 std::array<float, 4> keep_of(const Paint& p, const Paints& of, const C4& c, int px, int py) {
@@ -888,12 +899,17 @@ std::array<float, 4> keep_of(const Paint& p, const Paints& of, const C4& c, int 
   if (BLEND_KEEPS(p.blend())) return all(1);
   const auto rest = [](uint32_t alpha) { return float(kOne - alpha) * 0x1p-24f; };
   if (p.kind() != PAINT_PICTURE || !(p.what & PICTURE_POINTS)) return all(rest(c[3]));
-  const C4 through = by_place(p, of, px, py, [&](const RestPlace& at) {
-    const auto a = alphas(of.pictures[p.gradient], p.what, at.x, at.y);
-    C4 c;
-    for (size_t k = 0; k < 4; ++k) c[k] = fixed((p.what & PICTURE_INVERSE ? 1.f - a[k] : a[k]) * p.color[3]);
-    return c;
-  });
+  const auto at = [&](const RestPlace& at_rest) {
+    const auto a = alphas(of.pictures[p.gradient], p.what, at_rest.x, at_rest.y);
+    C4 r;
+    for (size_t k = 0; k < 4; ++k) r[k] = fixed((p.what & PICTURE_INVERSE ? 1.f - a[k] : a[k]) * p.color[3]);
+    return r;
+  };
+  C4 through;
+  if (p.what & PAINT_BENT) {
+    const RestPlaces places(of.nets[p.net - 1].words, px, py);
+    through = over_parts(places, [&](uint32_t part) { return over_places(places, part, at); });
+  } else through = at({float(px), float(py)});
   return {rest(through[0]), rest(through[1]), rest(through[2]), rest(through[3])};
 }
 

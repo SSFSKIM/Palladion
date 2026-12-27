@@ -184,13 +184,16 @@ struct RestPlace {
   float x, y;
   std::array<float, 4> turn{1, 0, 0, 1};
 };
-// Where a pixel's paint is read, and how much each place counts, of 64: at one, but for a pixel in which a drawing that has folded over itself
-// shows two of its parts, the one on top first, and for one in which it is squeezed.
+// Where a pixel lies at rest: in one part of the drawing, or, where that has folded over itself, in two, the one on top first. What lights a
+// part is found at its middle; its paint is read at so many places as it is squeezed there, of which each counts for some of 64.
 class RestPlaces {
  public:
   RestPlaces(std::span<const uint32_t> net, int x, int y);
-  uint32_t size() const { return parts_[0].places() + (shared_ ? parts_[1].places() : 0); }
-  RestPlace at(uint32_t i, uint32_t& counts) const;
+  uint32_t parts() const { return shared_ ? 2 : 1; }
+  uint32_t share(uint32_t part) const { return parts_[part].counts; }  // of the pixel, of 64
+  uint32_t size(uint32_t part) const { return parts_[part].along * parts_[part].across; }
+  RestPlace middle(uint32_t part) const { return place(parts_[part]); }
+  RestPlace at(uint32_t part, uint32_t i, uint32_t& counts) const;
 
  private:
   struct Part {
@@ -198,11 +201,11 @@ class RestPlaces {
     float l1, l2;  // the shares of its second and third corner
     uint32_t counts = 64, along = 1, across = 1;
     std::array<float, 4> steps{};  // from place to place, in pixels: along the way it is squeezed most, and across
-    uint32_t places() const { return along * across; }
     float real(size_t i) const { return std::bit_cast<float>(triangle[i]); }
     float place(size_t i) const;
     void spread();
   };
+  RestPlace place(const Part& p) const;
   const uint32_t* net_;
   std::array<Part, 2> parts_;
   bool shared_ = false;

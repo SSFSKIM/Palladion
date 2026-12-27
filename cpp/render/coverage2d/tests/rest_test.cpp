@@ -39,8 +39,7 @@ scene::Draw2 lit(scene::FieldUse f) {  // its first row at the frame's top
   return d;
 }
 RestPlace first_of(std::span<const uint32_t> net, int x, int y) {
-  uint32_t counts;
-  return RestPlaces(net, x, y).at(0, counts);
+  return RestPlaces(net, x, y).middle(0);
 }
 double red(const auto& shot, int x, int y) { return shot[size_t(y * W + x)][0]; }
 
@@ -147,9 +146,8 @@ TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
         }
         if (!want || close) continue;
         const RestPlaces places(net.words, x, y);
-        if (places.size() > 1) continue;  // the tests of a drawing that lies over itself, and of a squeezed one
-        uint32_t counts;
-        const auto got = places.at(0, counts);
+        if (places.parts() > 1) continue;  // the test of a drawing that lies over itself
+        const auto got = places.middle(0);
         ++inside;
         const Point there = at(net.frame, *want);
         far = std::max(far, std::hypot(got.x + .5 - there[0], got.y + .5 - there[1]));
@@ -371,11 +369,11 @@ TEST(Rest, WhereADrawingIsSqueezedAPixelHasTheMeanOfWhatItGoesOver) {
           };
           const RestPlaces places(nets.placed[0].words, x, y);
           const double here = std::fabs(along(x + .5, y + .5));
-          if (here > 30) { EXPECT_EQ(places.size(), 1u); }
+          if (here > 30) { EXPECT_EQ(places.size(0), 1u); }
           if (here > 20 - squeeze) continue;
           double mean = 0;
           for (int k = 0; k < kFine * kFine; ++k) mean += band(along(x + (k % kFine + .5) / kFine, y + (k / kFine + .5) / kFine)) / (kFine * kFine);
-          ++inside, several += places.size() > 1;
+          ++inside, several += places.size(0) > 1;
           sum += std::pow(255 * (red(shot, x, y) - mean), 2), one += std::pow(255 * (band(along(x + .5, y + .5)) - mean), 2);
         }
       ASSERT_GT(inside, 100);
