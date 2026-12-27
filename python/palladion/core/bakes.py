@@ -297,7 +297,7 @@ def _let_go_by_rows(core, space: Node, things: list[Node], step: int) -> tuple[T
         lead.site = n.site
         space.add(lead)
         n.give(lead, ("translation", "rotation", "angle"))
-        place, turn = ([table.read(name, k, row=row) for k in range(width)] for name, width in (("place", 3), ("turn", 4)))
+        place, turn = ([table.cell(name, k, row=row) for k in range(width)] for name, width in (("place", 3), ("turn", 4)))
         if (c := n.loose.middle) is not None:  # the row's place is that of its middle
             x, y, z, w = turn
             t = [2 * (y * c[2] - z * c[1]), 2 * (z * c[0] - x * c[2]), 2 * (x * c[1] - y * c[0])]

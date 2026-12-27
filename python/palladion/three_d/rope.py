@@ -107,7 +107,7 @@ class Rope(Group):
         program, skin, mesh, rest = self._bends()
         starts = np.concatenate([rows.table.columns[k].values for k in (0, 1)], 1)
         rig = rigs.Rig(program, dict(enumerate(starts[:, [0, 1, 2, 6, 3, 4, 5]].reshape(-1).tolist())), (), key="rig")
-        drawn = rigs.BentSurface(rigs.Bent(rig, 0, skin, mesh, 0), mesh=rest, uvs=np.zeros(2 * len(rest[0]) // 3), closed=True, type_name="Mesh")
+        drawn = rigs.BentSurface(rigs.Bent(rig, 0, skin, mesh, 0), mesh=rest, uvs=np.zeros(2 * len(rest[0]) // 3), shuts=True, type_name="Mesh")
         surface_look(drawn, "Rope", material=None, color=color, default=K.color, roughness=K.roughness if roughness is None else roughness, metalness=K.metalness if metalness is None else metalness)
         self._rig, self._skin = rig, drawn
         super().__init__(self.rods, _Drawn(GroupNode(rig, drawn, key=key, type_name="Rope"), self._reaches()))
@@ -162,7 +162,7 @@ class Rope(Group):
         table = self.rods.rows.table
         name = self.rods.node.by
         self._rig.values = {7 * i + k: X.lift(v) for i in range(len(self._turns))
-                            for k, v in enumerate([*(table.read(name["place"], j, row=i) for j in range(3)), *(table.read(name["turn"], j, row=i) for j in (3, 0, 1, 2))])}
+                            for k, v in enumerate([*(table.cell(name["place"], j, row=i) for j in range(3)), *(table.cell(name["turn"], j, row=i) for j in (3, 0, 1, 2))])}
 
     def _held_at(self, places: np.ndarray) -> tuple:
         """The rod that is nearest to some places of the scene: its node, its row, and where they are in its own space."""

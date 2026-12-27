@@ -236,7 +236,7 @@ class _What:
     def _break(self, points: np.ndarray, inside) -> SurfaceHandle:
         some, faces = np.unique(points.reshape(-1, 3) + 0., axis=0, return_inverse=True)
         faces = faces.reshape(-1, 3)
-        node = Surface(positions=some, indices=faces[(faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])], normals="smooth", crease=math.radians(50), closed=True, type_name="Break")
+        node = Surface(positions=some, indices=faces[(faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])], normals="smooth", crease=math.radians(50), shuts=True, type_name="Break")
         of = self.surfaces[0][0]
         look = {name: v for name in ("metalness", "roughness") if isinstance(v := of.base(name), (int, float))}
         look["roughness"] = max(look.get("roughness", .5), .6)

@@ -45,7 +45,7 @@ class Copy:
         node = copies._real.node
         if (loose := copies.node.__dict__.get("loose")) is not None:  # it is where the engine finds that it went
             place, at = loose.copied.columns[0], copies.rows._row(self._number)
-            place = [copies.rows.table.read(place, k, row=at) for k in range(3)]
+            place = [copies.rows.table.cell(place, k, row=at) for k in range(3)]
         else:
             row = copies.rows[self._number]
             place = list(row.place) if "place" in copies.rows.columns() else [0.0] * 3
