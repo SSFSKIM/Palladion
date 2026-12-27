@@ -80,7 +80,7 @@
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
 # C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
 # both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
-frame_snapshot.cpp	699dde8486230743e8d0bb1a3ba742fa
+frame_snapshot.cpp	8a1949265651c1cfac77ae3abf7739e6
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
@@ -164,6 +164,7 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # P3 (schemas 87 to 89; N1's read of it is owed): a scene with loose things has a read graph even where no node reads another, for whether
 # anything that a run reads is seen by the steps (check_bake_reads); a property may have a value of a table's named row, which changes as the
 # time goes (validate.cpp rows_that_move), and its step waits for where the table stands. A mesh of samples that a run gives is a mesh of samples.
+# A snapshot refuses copies (frame_snapshot.cpp), and no longer a scene that has rows for other things: what it writes stands.
 read_graph	69a894ab11ee958627cf641735f364cb
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
