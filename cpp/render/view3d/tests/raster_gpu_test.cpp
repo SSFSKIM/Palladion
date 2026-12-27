@@ -364,5 +364,61 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Where nothing is mirrored, a Mac's raster leaves out the faces turned away and the fragments ask for no side. With a mirrored
+// surface out of sight they ask, and the picture is the same.
+TEST(RasterOutputsGpu, TheFacesTurnedAwayAreTheSameWhoeverLeavesThemOut) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const bool apple = dev->deviceClass() == gpu::DeviceClass::AppleTile;
+  const Meshes meshes;
+  TestStore store(*dev);
+  const auto reg = registry(false, false);
+  std::string why;
+  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  ASSERT_TRUE(pl) << why;
+  struct Case {
+    const char* what;
+    Scene scene;
+    Ask ask;
+    bool panels = false;
+  };
+  const Case cases[] = {
+      {"solid ones", {.back = true, .hills = true, .formula = true}, {.width = 256, .height = 144}},
+      {"with images", {.formula = true, .images = true}, {}},
+      {"turned about", {.formula = true, .turned = true}, {}},
+      {"three steps", {.hills = true, .formula = true, .camera = .02f, .steps = 3}, {.steps = 3}},
+      {"seen through", {.back = true, .hills = true, .formula = true, .images = true, .glass = true, .pile = 9}, {.width = 256, .height = 144}},
+      {"under panels", {.hills = true, .formula = true, .glass = true, .pile = 6}, {.width = 256, .height = 144}, true},
+  };
+  const std::string lists = view_implementation(dev->deviceClass(), CountLinks::Granted);
+  const bool tile_kernels = apple && dev->facts().tile.pixelBytes16x16;
+  for (const Case& c : cases)
+    for (const char* way : {"fused", "own", "tile"}) {
+      const bool clear = c.scene.glass, tile = way == std::string("tile");
+      if (clear ? way == std::string("fused") || (tile && !tile_kernels) : tile) continue;
+      SCOPED_TRACE(std::string(c.what) + ", " + way);
+      Pair p;
+      for (const bool aside : {false, true}) {
+        Scene scene = c.scene;
+        scene.unmirrored = true, scene.mirrored_aside = aside;
+        auto desc = describe(meshes, scene, c.ask.width, c.ask.height);
+        if (c.panels) desc = panels_for(*desc);
+        Ask ask = c.ask;
+        ask.fused = way == std::string("fused");
+        if (clear) ask.view = lists + (tile ? ".tile" : ""), ask.pools = {{"nodes", 1 << 20}};
+        for (std::size_t known = ~std::size_t(0); known != ask.pools.size();) {
+          known = ask.pools.size();
+          Frame f;
+          ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, desc, meshes, store, ask, f));
+          EXPECT_EQ(f.data->producers.view->mirrors, aside);
+          ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, aside ? p.fused : p.chain, nullptr, &ask.pools));
+        }
+      }
+      ASSERT_EQ(p.fused.size(), p.chain.size());
+      EXPECT_TRUE(same(p));
+      EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 32u);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::view3d::raster_test
