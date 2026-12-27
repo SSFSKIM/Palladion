@@ -147,7 +147,9 @@ def alpha_stream(data: bytes | mmap.mmap) -> bytes | None:
                 name = int.from_bytes(data[at:k], "big")
                 size, at, unknown = number(k, end)
                 stop = end if unknown else at + size  # a live recording's lasts to the end, and what follows it is found inside
-                if stop > end:
+                if name in _WITHIN:
+                    stop = min(stop, end)  # of a file that was cut short
+                elif stop > end:
                     raise End
                 what = _WITHIN.get(name) or _VALUES.get(name)
                 if what is not None:

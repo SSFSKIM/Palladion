@@ -372,7 +372,7 @@ TEST(GeneratedClip, AFileThatCannotBeReadRightlyIsRefused) {
   refused("its file's frame rate is not positive", [](C& c) { c.file->rate = std::make_unique<S::Rational>(30, 0); });
   refused("its file's colour is not specified", [](C& c) { c.file->matrix = 2; });
   refused("its file's colour is not specified", [](C& c) { c.file->primaries = 0; });
-  refused("its file's colour is not specified, or not that of video planes", [](C& c) { c.file->matrix = 0; });
+  refused("its file has an alpha", [](C& c) { c.file->alpha = S::ClipAlpha::Straight; });
   refused("its interpolated blob's role is not \"interpolated-video\"", [](C& c) { c.interpolated = file(0, 60); });
   refused("its interpolated file is marked as having sound", [](C& c) { c.interpolated = file(0, 60, true); });
   refused("its first frame's blob 7 is not in the package's blob table", [](C& c) { c.first = 7; });
