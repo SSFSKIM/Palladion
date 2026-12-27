@@ -128,7 +128,7 @@ float3 skyAlong(float3 way) { return skyFrom(glints(), way); }           // and 
 float3 fillAbout(float3 at, float3 normal) {
     if (g.frame->sky == 0u) return 0.0;
     float3 facing = 0.0, from;
-    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, normal, 1.0, 1.0, facing, from);
+    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, normal, normal, 1.0, 1.0, 1.0, facing, from);
     return sky()->fill.rgb + facing;
 }
 // A lamp as a way can meet it: one without a size is as large as the real sun, or as a thumb far off.
