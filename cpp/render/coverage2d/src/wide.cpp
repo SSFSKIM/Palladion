@@ -61,6 +61,8 @@ struct Sheet {
   uint32_t index = 0;
   int w, h;
   std::vector<Cell> cells;
+  CellsJob direct;
+  double power, crisp;
   double side(V p) const { return dot(n,p)+r; }
   V project(V p) const { return V{dot(map[0],p),dot(map[1],p),dot(map[2],p)} + origin; }
 
@@ -93,6 +95,8 @@ struct Sheet {
 V rgb(const Cells& c, uint32_t x, uint32_t y) {
   return V{double(c.at(x,y,0)),double(c.at(x,y,1)),double(c.at(x,y,2))}*(1./65535);
 }
+
+double thickness(const Sheet&,const Cells&,int,int,double,double);
 
 std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const CpuResources& resources, SoftStore& store) {
   const auto box = store.box(*source.picture, resources);
@@ -159,11 +163,15 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
     }
     CellsJob job{content,{co/s.dx,-sn/s.dy,-sn/s.dx,-co/s.dy,-x0/s.dx,top/s.dy},uint32_t(s.w),uint32_t(s.h),{true,true}};
     job.keep_linear=true;
+    if (mode!=Return::Material) s.direct=job;
     return store.get(job,resources);
   };
   const bool surface = s.kind == Kind::Surface;
   const auto direct = picture(surface ? Return::Emission : Return::None);
   const auto material = surface ? picture(Return::Material) : nullptr;
+  s.power=surface ? factor*peak : source.strength;
+  s.crisp=std::max(a[17],1.e-6);
+  if (!surface) s.thickness=thickness(s,*direct,s.w,s.h,s.dx,s.dy);
   s.cells.reserve(std::size_t(s.w*s.h));
   for (int j=0; j<s.h; ++j) for (int i=0; i<s.w; ++i) {
     const double x=x0+i*s.dx, y=top-j*s.dy;
@@ -182,6 +190,78 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
   }
   return s;
 }
+
+// A physical contact width: twice the covered area over the outline.
+// Integrate the variation of alpha, so fading the whole drawing doesn't
+// change it. The two diagonal directions keep curves close to isotropic.
+double thickness(const Sheet& s, const Cells& image, int w, int h, double dx, double dy) {
+  auto alpha=[&](int x,int y)->double {
+    return x<0 || x>=w || y<0 || y>=h ? 0 : image.at(uint32_t(x),uint32_t(y),3);
+  };
+  double area=0, edge=0;
+  for(int y=-1;y<h;++y) for(int x=-1;x<w;++x) {
+    const double a=alpha(x,y), b=alpha(x+1,y), c=alpha(x,y+1), d=alpha(x+1,y+1);
+    area+=a;
+    edge+=std::hypot((a-b+c-d)*dy,(a-c+b-d)*dx);
+  }
+  const double bound=.06*std::max(s.dx*s.w,s.dy*s.h);
+  return edge>0 ? std::max(s.crisp,std::min(bound,4*area*dx*dy/edge)) : s.thickness;
+}
+
+// Only the direct term varies at contact scales. Reuse the coarse return
+// from all further exchanges; ask the very same picture for a finer crop.
+struct Detail {
+  int left=0,top=0,right=0,bottom=0,scale=0;
+  int width=0;
+  std::unique_ptr<Detail> nested;
+  double contact=0;
+  std::vector<Cell> cells;
+  void include(int x,int y) {
+    if (right==0) left=x,top=y;
+    left=std::min(left,x); top=std::min(top,y);
+    right=std::max(right,x+1); bottom=std::max(bottom,y+1);
+  }
+  bool contains(int x,int y) const {return x>=left && x<right && y>=top && y<bottom;}
+  void draw(const Sheet& s, const CpuResources& resources, SoftStore& store, V normal,V anchor, int level=1) {
+    if (right==0) return;
+    scale=(s.kind==Kind::Picture || level>1) ? 8 : 4;
+    if (s.kind==Kind::Surface && level==1) nested=std::make_unique<Detail>();
+    auto job=s.direct;
+    for(auto& v:job.to) v*=scale*level;
+    job.to[4]-=left*scale; job.to[5]-=top*scale;
+    width=(right-left)*scale;
+    const int height=(bottom-top)*scale;
+    job.width=uint32_t(width); job.height=uint32_t(height);
+    auto image=store.get(job,resources);
+    const double dx=s.dx/(scale*level), dy=s.dy/(scale*level);
+    contact=s.kind==Kind::Picture ? thickness(s,*image,width,height,dx,dy) : s.thickness;
+    cells.resize(std::size_t(width*height));
+    for(int j=0;j<height;++j) for(int i=0;i<width;++i) {
+      auto& c=cells[std::size_t(j*width+i)];
+      const auto& parent=s.cells[std::size_t(((top+j/scale)/level)*s.w+(left+i/scale)/level)];
+      const double x=s.box[0]+(left*scale+i)*dx, y=s.box[3]-(top*scale+j)*dy;
+      const auto u=uint32_t(i),v=uint32_t(j);
+      c.alpha=double(image->at(u,v,3))/65535;
+      c.at=s.point(x+.5*dx,y-.5*dy);
+      c.corner={s.point(x,y),s.point(x+dx,y),s.point(x+dx,y-dy),s.point(x,y-dy)};
+      c.area=.5*length(cross(c.corner[2]-c.corner[0],c.corner[3]-c.corner[1]));
+      c.given=rgb(*image,u,v)*s.power;
+      c.sent=c.given+(parent.sent-parent.given);
+      if (nested && dot(c.given,c.given)>0) {
+        double lo=1.e30, hi=-1.e30;
+        for (auto p:c.corner) {
+          const double side=dot(normal,p-anchor);
+          lo=std::min(lo,side),hi=std::max(hi,side);
+        }
+        if (std::max(lo,-hi)<.55*(hi-lo)) nested->include(left*scale+i,top*scale+j);
+      }
+    }
+    if (nested && nested->right>0) {
+      if ((nested->right-nested->left)*(nested->bottom-nested->top)<=512)
+        nested->draw(s,resources,store,normal,anchor,scale);
+    }
+  }
+};
 
 // The three exchanges work on broad patches. Keep the fine direct light for
 // the final gather; only the newly arrived light is interpolated back.
@@ -272,7 +352,7 @@ struct GeometryCache {
 struct Transport {
   std::shared_ptr<const std::vector<WideRow>> packed;
   // A draw needs only the sends and the masks, neither materials nor the direct pictures.
-  void pack() {
+  std::shared_ptr<const std::vector<WideRow>> pack(const std::vector<Detail>& details={}) const {
     auto made = std::make_shared<std::vector<WideRow>>(1+6*sheets.size());
     auto& out = *made;
     out[0].x = float(sheets.size());
@@ -289,12 +369,14 @@ struct Transport {
     for (std::size_t i=0;i<sheets.size();++i) {
       const auto& s=sheets[i];
       const auto at=1+6*i;
+      const Detail* detail=details.empty() || !details[i].scale ? nullptr : &details[i];
+      const double width=detail ? detail->contact : s.thickness;
       out[at]=row(s.n,s.r);
       const double x=.5-s.box[0]/s.dx, y=.5+s.box[3]/s.dy;
       out[at+1]=row(s.map[0]*(1/s.dx)+s.map[2]*x,s.origin.x/s.dx+s.origin.z*x);
       out[at+2]=row(s.map[1]*(-1/s.dy)+s.map[2]*y,-s.origin.y/s.dy+s.origin.z*y);
       out[at+3]=row(s.map[2],s.origin.z);
-      out[at+4]={float(s.w+2),float(s.h+2),float(out.size()),s.kind==Kind::Surface ? 0.f : float(1/s.thickness)};
+      out[at+4]={float(s.w+2),float(s.h+2),float(out.size()),s.kind==Kind::Surface ? 0.f : float(1/width)};
       const auto start = out.size();
       out.resize(start+std::size_t((s.w+2)*(s.h+2)));
       for (int y=0;y<s.h;++y) for(int x=0;x<s.w;++x) {
@@ -305,10 +387,12 @@ struct Transport {
       const auto first=out.size();
       // Preorder: a distant cell skips its children. Place it at the centroid
       // of its energy rather than moving a small light to the nearest grid point.
-      const auto get=[&](int x,int y)->const Cell& { return s.cells[std::size_t(y*s.w+x)]; };
-      const auto write=[&](auto&& self,int x,int y,int size)->void {
-        if (x>=s.w || y>=s.h) return;
-        const int x1=std::min(s.w,x+size), y1=std::min(s.h,y+size);
+      const auto write=[&](auto&& self,int x,int y,int size,const Detail* fine)->void {
+        if (!fine && (x>=s.w || y>=s.h)) return;
+        const int x1=fine ? x+size : std::min(s.w,x+size), y1=fine ? y+size : std::min(s.h,y+size);
+        const auto get=[&](int a,int b)->const Cell& {
+          return fine ? fine->cells[std::size_t(b*fine->width+a)] : s.cells[std::size_t(b*s.w+a)];
+        };
         V light{}, centre{}, lost{};
         double area=0, weight=0;
         for(int j=y; j<y1; ++j) for(int k=x; k<x1; ++k) {
@@ -332,19 +416,28 @@ struct Transport {
         out.push_back(row(light*(1/area),removed.x));
         out.push_back(row(get(x,y).corner[0]));
         out.push_back(row(get(x1-1,y).corner[1]));
-        out.push_back(row(get(x1-1,y1-1).corner[2],removed.y));
+        // A picture's three coverages are equal. Its spare lane
+        // converts emitted intensity back to the drawn, straight colour.
+        const double power=s.power*removed.x;
+        out.push_back(row(get(x1-1,y1-1).corner[2],s.kind==Kind::Picture ? (power>0 ? 1/power : 0) : removed.y));
         out.push_back(row(get(x,y1-1).corner[3],removed.z));
-        if(size>1) {
-          for(int k=0;k<4;++k) self(self,x+(k&1)*(size/2),y+(k>>1)*(size/2),size/2);
+        const auto* next=fine ? fine->nested.get() : detail;
+        const int u=fine ? x+fine->left*fine->scale : x, v=fine ? y+fine->top*fine->scale : y;
+        const bool split=next && next->scale && size==1 && next->contains(u,v);
+        if(size>1 || split) {
+          if (split) {
+            const int step=next->scale;
+            self(self,(u-next->left)*step,(v-next->top)*step,step,next);
+          } else for(int k=0;k<4;++k) self(self,x+(k&1)*(size/2),y+(k>>1)*(size/2),size/2,fine);
           out[n+2].w=float(out.size());
-          out[n+3].w=float(area*16);
+          out[n+3].w=float(area*(s.kind==Kind::Picture ? 64 : 24));
         }
       };
-      for(int y=0;y<s.h;y+=4) for(int x=0;x<s.w;x+=4) write(write,x,y,4);
-      out[at+5]={float(first),float(out.size()),float(s.kind==Kind::Picture ? 2 : s.kind==Kind::Stopper ? 1 : 0),float(s.thickness*s.thickness)};
+      for(int y=0;y<s.h;y+=4) for(int x=0;x<s.w;x+=4) write(write,x,y,4,nullptr);
+      out[at+5]={float(first),float(out.size()),float(s.kind==Kind::Picture ? 2 : s.kind==Kind::Stopper ? 1 : 0),float(width*width)};
     }
     if (out.size() >= 1u<<24) throw std::length_error("coverage2d: too many lit sheets");
-    packed=std::move(made);
+    return made;
   }
   std::vector<Sheet> sheets;
   std::vector<std::vector<std::array<double,6>>> skies;
@@ -456,7 +549,7 @@ struct Transport {
       unseen = {};
       for (const auto& s : fine) if (s.kind == Kind::Surface)
         for (const auto& c : s.cells) unseen += c.sent*c.solid;
-      if (bounce == 3) { sheets=std::move(fine); pack(); break; }
+      if (bounce == 3) { sheets=std::move(fine); packed=pack(); break; }
       size_t index=0;
       for (std::size_t k=0;k<sheets.size();++k) {
         const auto& s=sheets[k];
@@ -496,7 +589,7 @@ struct Transport {
 };
 }  // namespace
 
-// No scene pointers survive an entry. A draw can be asked for several times in
+// The cache owns its source pictures. A draw can be asked for several times in
 // one frame (visibility, streams, CPU execution), concurrently from several workers.
 struct WideCache {
   GeometryCache geometry;
@@ -523,6 +616,12 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
   key.hash(u.room->hash).raw(a.data(),sizeof a).raw(b.data(),sizeof b).raw(back.data(),sizeof back).raw(box.data(),sizeof box).u8(plane);
   if (plane) key.raw(pieces.front().from.data(),sizeof pieces.front().from).raw(pieces.front().to.data(),sizeof pieces.front().to);
   key.raw(&f.wide_gain,sizeof(double));
+  const bool pictures=std::ranges::any_of(u.room->sheets,[](const auto& s){return s.kind==Kind::Picture;});
+  const bool plain=f.surface && f.surface->paint==scene::PaintKind::Solid;
+  if (pictures) {
+    key.u8(plain).raw(f.shade.data(),sizeof f.shade).raw(&f.shade_sheen,sizeof f.shade_sheen);
+    if (plain) key.raw(f.surface->color.data(),sizeof f.surface->color);
+  }
   key.count(u.omit).raw(u.omit.data(),u.omit.size()*sizeof(uint32_t));
   const auto name = key.done();
   const bool keep = !u.room->hash.is_zero();
@@ -555,7 +654,7 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
   auto& input = field->input;
   input.reserve(13+w*h);
   input.resize(13);
-  for (uint32_t j=0; j<h; ++j) for (uint32_t i=0; i<w; ++i) {
+  const auto probe=[&](double i,double j) {
     const double px=left+i*width/(w-1)+.5, py=top+j*height/(h-1)+.5;
     const double x=back[0]*px+back[2]*py+back[4], y=back[1]*px+back[3]*py+back[5];
     V p{b[0]+b[3]*x,b[1]+b[3]*y,b[2]}, normal;
@@ -575,7 +674,124 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
       for (auto [d,l]:light.sky) open.add(l,plane ? d : V{dot(d,right),dot(d,up),d.z},normal,plane);
       for (uint32_t k=0;k<stride/4;++k) input[3+k]=row(open.terms[k]);
     }
-    input.push_back(row(place(p)));
+    return row(place(p));
+  };
+  for (uint32_t j=0; j<h; ++j) for (uint32_t i=0; i<w; ++i) input.push_back(probe(i,j));
+  const auto world=[&](uint32_t k) {
+    const auto& p=input[13+k];
+    return V{p.x,p.y,p.z};
+  };
+  std::vector<uint32_t> level(w*h);
+  std::vector<Detail> detail(light.sheets.size());
+  bool finer=false;
+  for (std::size_t k=0;k<light.sheets.size();++k) {
+    const auto& s=light.sheets[k];
+    if (s.kind==Kind::Stopper || std::ranges::find(u.omit,s.index)!=u.omit.end()) continue;
+    const bool sign=s.kind==Kind::Picture;
+    if (std::ranges::none_of(s.cells,[](const Cell& c){return dot(c.given,c.given)>0;})) continue;
+    // A change narrower than a base receiver square is visible only in
+    // the neighbourhood of its source. Find that band in room coordinates.
+    auto& crop=detail[k];
+    for (uint32_t j=0;j+1<h;++j) for (uint32_t i=0;i+1<w;++i) {
+      const uint32_t id=j*w+i;
+      const V a=world(id), b=world(id+1), c=world(id+w), d=world(id+w+1);
+      const double low=std::min({s.side(a),s.side(b),s.side(c),s.side(d)});
+      const double high=std::max({s.side(a),s.side(b),s.side(c),s.side(d)});
+      if (!sign && high<=1.e-5) continue;
+      const double distance=std::max({0.,low,-high});
+      const double span=std::max(length(a-d),length(b-c));
+      if (distance>3*span) continue;
+      const V centre=(a+b+c+d)*.25;
+      const V q=s.project(centre-s.n*s.side(centre));
+      if (!(q.z>1.e-7)) continue;
+      const double x=(q.x/q.z-s.box[0])/s.dx, y=(s.box[3]-q.y/q.z)/s.dy;
+      if (!(x>=-32 && y>=-32 && x<s.w+32 && y<s.h+32)) continue;
+      double near=1.e30;
+      const int left=std::clamp(int(std::floor(x)),0,s.w-1), top=std::clamp(int(std::floor(y)),0,s.h-1);
+      for (int cy=std::max(0,top-2);cy<std::min(s.h,top+3);++cy)
+        for (int cx=std::max(0,left-2);cx<std::min(s.w,left+3);++cx) {
+          const auto& cell=s.cells[std::size_t(cy*s.w+cx)];
+          if (!(dot(cell.given,cell.given)>0)) continue;
+          const double radius=.5*std::max(length(cell.corner[0]-cell.corner[2]),length(cell.corner[1]-cell.corner[3]));
+          const double away=std::max(distance,length(cell.at-centre)-radius-.5*span);
+          if (away>3*span) continue;
+          near=std::min(near,away);
+          if (away<radius*(sign ? 6 : 1.5)) crop.include(cx,cy);
+        }
+      if (near>3*span) continue;
+      const double target=std::min(step,(sign ? 4 : 2)*span/std::max(1.e-7,near));
+      uint32_t depth=0;
+      while (depth<4 && double(1u<<depth)<target) ++depth;
+      level[id]=std::max(level[id],depth);
+    }
+    if (crop.right>0) {
+      if (sign) crop.include(0,0),crop.include(s.w-1,s.h-1);
+      const auto n=input[0];
+      crop.draw(s,resources,store,plane ? V{n.x,n.y,n.z} : V{0,0,1},world(0));
+      finer=true;
+    }
+  }
+  if (finer) field->room=light.pack(detail);
+
+  // Conform the outermost row of each nested grid to its neighbours.
+  // Its negative tags index two probe positions and a mixing weight.
+  // A dispatch has at most 65535 groups of 32. The packed subgrid
+  // offset must also fit in the 21 exact high bits of a float integer.
+  uint32_t count=w*h;
+  for (uint32_t l:level) if (l) count+=((1u<<l)+1)*((1u<<l)+1);
+  if (count>65535u*32u) {
+    for (auto& l:level) l=std::min(l,3u);
+    count=w*h*82;
+  }
+  input.reserve(13+count+light.sheets.size());
+  std::vector<WideRow> links;
+  for (uint32_t j=0;j+1<h;++j) for (uint32_t i=0;i+1<w;++i) {
+    const uint32_t id=j*w+i;
+    if (!level[id]) continue;
+    const uint32_t first=uint32_t(input.size()-13), n=1u<<level[id];
+    input[13+id].w=float((first<<3)|level[id]);
+    for (uint32_t y=0;y<=n;++y) for (uint32_t x=0;x<=n;++x) {
+      auto p=probe(i+double(x)/n,j+double(y)/n);
+      const auto join=[&](uint32_t neighbour,uint32_t offset,uint32_t stride_) {
+        const uint32_t step_=n>>level[neighbour];
+        if (step_<=1 || offset%step_==0) return;
+        const uint32_t start=uint32_t(input.size()-13)-(offset%step_)*stride_;
+        p.w=-float(links.size()+1);
+        links.push_back({float(start),float(start+step_*stride_),float(offset%step_)/float(step_),0});
+      };
+      if (x==0 && i) join(id-1,y,n+1);
+      if (x==n && i+2<w) join(id+1,y,n+1);
+      if (y==0 && j) join(id-w,x,1);
+      if (y==n && j+2<h) join(id+w,x,1);
+      input.push_back(p);
+    }
+  }
+  field->header[7]=uint32_t(input.size()-13);
+  if (!links.empty()) {
+    for (std::size_t i=13+w*h;i<input.size();++i) if (input[i].w<0) input[i].w-=float(input.size()-1);
+    input.insert(input.end(),links.begin(),links.end());
+  }
+  if (pictures) {
+    // Estimate the available headroom on the painted receiver. A plain
+    // paint is known exactly; for a pattern take its sheet's mean return.
+    V paint=white;
+    if (plain) {
+      const auto linear=[](double x){return x<=.04045 ? x/12.92 : std::pow((x+.055)/1.055,2.4);};
+      const auto& c=f.surface->color;
+      paint={linear(c[0]),linear(c[1]),linear(c[2])};
+    } else {
+      for (const auto& s:light.sheets) if (s.kind==Kind::Surface && std::abs(s.side(world(0)))<1.e-4) {
+        V sum{};
+        double weight=0;
+        for (const auto& c:s.cells) sum+=c.material,weight+=c.alpha;
+        if (weight>0 && dot(sum,sum)>0) { paint=sum*(1/weight); break; }
+      }
+    }
+    const double y=std::min(1.,20*dot(paint,{.2126,.7152,.0722}));
+    const V shade=(paint+white*(f.shade_sheen*y*y))*V{f.shade[0],f.shade[1],f.shade[2]};
+    input[3].w=float(paint.x),input[4].w=float(paint.y),input[5].w=float(paint.z);
+    input[6].w=float(shade.x),input[7].w=float(shade.y),input[8].w=float(shade.z);
+    input[9].w=1;
   }
   input[1].w = float(input.size());
   for (const auto& sheet:light.sheets)

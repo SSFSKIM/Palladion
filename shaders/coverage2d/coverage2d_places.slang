@@ -20,7 +20,7 @@ void picture_places(uint lane : SV_DispatchThreadID) {
     if (g.count == 0u) {
         uint4* field = g.from_ + g.first;
         if (lane < 2u) g.to_[lane] = field[lane];
-        if (lane < field[1].x * field[1].y)
+        if (lane < field[1].w)
             wgProbe((float4*)g.from_, (float4*)(field+2), (float4*)(g.to_+2+lane*(field[1].z/4u)), lane);
         return;
     }
