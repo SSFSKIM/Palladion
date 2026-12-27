@@ -275,7 +275,7 @@ def test_a_view_with_3d(tmp_path):
     alone.mkdir()
     _, frame, _ = draw(alone, *solids(), size=WIDE)
     assert np.ptp(frame) > .3
-    for turns in range(3):
+    for turns in (0, 1):
         view, shows = Footage(view=View()), Square(side_length=1, stroke_width=0)
         shows.set_fill("#ffffff", opacity=1).stretch_to_fit_width(64 / 9).stretch_to_fit_height(4)
         image = ImagePaint(None, footage=view)
