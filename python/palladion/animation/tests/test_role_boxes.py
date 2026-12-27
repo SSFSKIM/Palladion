@@ -219,7 +219,8 @@ def test_an_edit_of_a_part_goes_by_its_own_box_and_not_by_what_the_whole_drew_be
         s.wait(.1)
         ev = film(s)
         f = len(ev.frames) - 1
-        return sorted(np.round(corners(p)[0, :2], 6).tolist() for _, p, _ in ink(ev, f, a)), [middle(ev, f, d)[:2] for d in ends]
+        squares = [c for _, p, _ in ink(ev, f) if np.ptp(c := corners(p), axis=0)[0] > .5]  # all but the dots
+        return sorted(np.round(c[0, :2], 6).tolist() for c in squares), [middle(ev, f, d)[:2] for d in ends]
 
     (was, (lo, hi)), (now, (low, high)) = boxes(False), boxes(True)
     assert np.allclose(hi - lo, 1, atol=1e-6) and np.allclose(high - low, 1, atol=1e-6)  # one square, the part's own

@@ -935,7 +935,7 @@ def becoming(h, mobject, match_height=False, match_width=False, match_depth=Fals
 def _become(h, mobject, match_height=False, match_width=False, match_depth=False, match_center=False, stretch=False):
     item, now = becoming(h, mobject, match_height, match_width, match_depth, match_center, stretch, run_time=0)
     if h.node is not None and len(h.get_family()) == len(now.get_family()) == 1:
-        item._comes_out_as = [(h, now)]
+        item._comes_out_as, item._becomes = [(h, now)], True
     sized = match_height or match_width or match_depth or match_center or stretch
     return _found(item, [h] if sized else [], "become", (mobject,), {})
 

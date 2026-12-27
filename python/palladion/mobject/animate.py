@@ -862,9 +862,10 @@ class RoleBox(ReadTarget):
     attachment: bool = False
     epoch: int = 0  # how often the script had changed the role's members (`timeline.regroup`) when it was read
     by: int | None = None  # `_made_seq` of the edit that finds it as it begins
+    holds: object = None  # a group that this box is of a part of, whose drawings beside its parts are read with it (`shapes._Drawings`)
 
     def _key(self):
-        return (*super()._key(), id(self.role), self.attachment, self.epoch, self.by)
+        return (*super()._key(), id(self.role), self.attachment, self.epoch, self.by, id(self.holds))
 
     @property
     def group(self):
@@ -2026,7 +2027,7 @@ class _View:
             self._style[name] = value  # a fill of none: its colour draws nothing
         elif isinstance(self.node, CutterPlace):  # it is not drawn, whatever its colours
             self._style[name] = value
-        elif self.node is not None and not real._owns_members():
+        elif self.node is not None and not real._owns_members() and not real._PAINTED_ELSEWHERE:
             raise NotImplementedError(f"`.animate` paints {real!r}: a {self.node.type_name} node has no {name} the "
                                       "package draws: paint the shapes it holds instead")
         else:

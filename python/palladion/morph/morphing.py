@@ -143,10 +143,10 @@ class Morphing(ManimAnimation):
     def replaces(self):
         return [(self.target_mobject, self.mobject)]
 
-    def _carrier(self) -> list:
-        """What holds the drawings of an object that draws nothing (a `VGroup()`)."""
+    def _carriers(self) -> list:
+        """What holds drawings of the object beside its leaves (`shapes._Drawings`): all of them of one that draws nothing (a `VGroup()`)."""
         shape = self.__dict__.get("_shape")
-        return [shape.carrier] if shape is not None and shape.carrier is not None else []
+        return [] if shape is None else [*shape.carriers]
 
     def _out_of(self, end: bool = False) -> dict:
         """The node each node of what replaces, as the play begins or at its `end`, comes out of, by its id: it lies
@@ -160,10 +160,10 @@ class Morphing(ManimAnimation):
         return {id(n): leaf for n, leaf in its if n is not None and leaf is not None}
 
     def introduces(self):
-        return self._carrier()
+        return self._carriers()
 
     def removes(self):
-        return [*(self.mobjects if self.remover else ()), *([] if self._stays else self._carrier())]
+        return [*(self.mobjects if self.remover else ()), *([] if self._stays else self._carriers())]
 
     # -- the compile -------------------------------------------------------------------
     def _plan(self, compiler) -> None:

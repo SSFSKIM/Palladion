@@ -419,7 +419,7 @@ class Lens:
         return got
 
     # -- the question ----------------------------------------------------------------------------------
-    def _origin(self, h):
+    def origin(self, h):
         return self._origins[id(h)][1] if id(h) in self._origins else h
 
     def itself(self, item, h) -> bool:
@@ -430,7 +430,7 @@ class Lens:
 
     def name(self, item, handle):
         """What the name `handle` means in `item`."""
-        h = self._origin(handle)
+        h = self.origin(handle)
         return self.members.name(h, self.moment(item), itself=self.itself(item, h))
 
     def family(self, item, handle, but=()) -> list:
@@ -452,7 +452,7 @@ class Lens:
 
     def at(self, item, handle, *, itself: bool | None = None) -> Stands:
         """What `handle` stands for as `item` begins: itself, or a stand-in with what is in it then."""
-        root, members, shapes = self._origin(handle), self.members, self.compiler.shapes
+        root, members, shapes = self.origin(handle), self.members, self.compiler.shapes
         if getattr(item, "_layout_calls", None) and any(shapes.last_of(h, item) is not None for h in _family(root)):
             raise NotImplementedError(
                 f"TRANSFORM_OWNER: {_site(item)} sets the slots of {root!r} after a Transform of one of its items, and a "
@@ -486,7 +486,7 @@ class Lens:
                 raise RuntimeError("a cycle in a substituted family")
             seen.add(key)
             old = tuple(members_now(h))
-            now = tuple(resolve(self._origin(k)) for k in (*inside(h), *shapes.drawn_for(item, h)))
+            now = tuple(resolve(self.origin(k)) for k in (*inside(h), *shapes.drawn_for(item, h)))
             if len(old) == len(now) and all(a is b for a, b in zip(old, now)) and not (
                     h.node is not None and h._owns_members() and self._holds_seats(h.node)):
                 view = h
@@ -750,6 +750,31 @@ def _operands(item) -> list:
     if (source := item.__dict__.get("_copied_source")) is not None:
         out.append(source)
     return list({id(h): h for h in out}.values())
+
+
+def changed_by(item) -> list:
+    """The objects that `item` moves, fades, takes off, gives another shape or puts in an order: not those it only paints, or goes by."""
+    from palladion.mobject.animate import AnimationBuilder
+
+    from .composition import AnimationGroup
+
+    if isinstance(item, AnimationGroup):
+        return [h for a in item.animations for h in changed_by(a)]
+    paints = type(item) is AnimationBuilder and not item._layout_calls and not any(
+        v._ops or v.__dict__.get("_cast_ends") for v in item._views.views.values())
+    out = [*_taken_off(item), *(() if paints else getattr(item, "mobjects", ()))]
+    return list({id(h): h for h in map(_real, out) if isinstance(h, Mobject)}.values())
+
+
+def takes_off(item) -> bool:
+    """Whether `item` takes something off, puts another in its place, or says what order it is in."""
+    from .composition import AnimationGroup
+
+    return any(map(takes_off, item.animations)) if isinstance(item, AnimationGroup) else bool(_taken_off(item))
+
+
+def _taken_off(item) -> list:
+    return [*_goes(item), *(h for h, _ in swaps(item)), *(h for h, _ in declared(item, "places")), *(h for _, h, _ in item._said())]
 
 
 def _real(h):

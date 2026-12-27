@@ -82,6 +82,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
 
     _BOUNDARY_ANCHORS = False  # Manim's Mobject: get_points_defining_boundary is every point
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
+    _PAINTED_ELSEWHERE = False  # what is painted on it is no concern of its own: something else paints what it holds
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
     _VALUE = False  # a number the scene reads (`ValueTracker`): it belongs to what it is added to, and is no part of it
     _draws_nothing: str | None = None  # of one that is never seen: what to write where an animation is to bring it on

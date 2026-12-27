@@ -262,4 +262,53 @@ def align(mobject: _Mob, target: _Mob, what: str) -> list[tuple[End, End]]:
     return list(zip(a, b, strict=True))
 
 
-__all__ = ["DuplicateMember", "End", "align", "duplicate", "group", "style_of", "tree"]
+def walked(m: _Mob):
+    """`m` and all that it holds, in Manim's order."""
+    yield m
+    for k in m.kids:
+        yield from walked(k)
+
+
+def copies(m: _Mob) -> set[int]:
+    """The ids of those in the aligned family `m` that no object of the script's is: what the alignment repeated or made, with all
+    that these hold. A handle stands for its first occurrence."""
+    out, first = set(), set()
+
+    def go(m, inside: bool) -> None:
+        inside = inside or m.handle is None or (m.faded or m.point) and m.of is None or id(m.handle) in first
+        (out.add(id(m)) if inside else first.add(id(m.handle)))
+        for k in m.kids:
+            go(k, inside)
+
+    go(m, False)
+    return out
+
+
+def regrouped(kids, now, more) -> list:
+    """What an object is made of once `now` are its members, of which a change of shape had made `kids`: the members of then and,
+    each with `more(it)`, what it drew beside them, which stays. That lies after the member that it lay after, or where that
+    was; and a member that comes in where another went takes its place."""
+    out, runs = [], []  # `[a member of then, what lay after it]`
+    for k in kids:
+        if more(k):
+            (runs[-1] if runs else out).append(k)
+        else:
+            runs.append([k])
+    stays = {id(m) for m in now}
+    for m in now:
+        run = next((r for r in runs if r[0] is m), None)
+        while runs and id(runs[0][0]) not in stays:
+            gone = runs.pop(0)
+            if run is None:  # it takes this one's place
+                run = [m, *gone[1:]]
+                break
+            out += gone[1:]
+        if run is None:
+            run = [m]
+        else:
+            runs = [r for r in runs if r is not run]
+        out += run
+    return out + [k for r in runs for k in r[1:]]
+
+
+__all__ = ["DuplicateMember", "End", "align", "copies", "duplicate", "group", "regrouped", "style_of", "tree", "walked"]

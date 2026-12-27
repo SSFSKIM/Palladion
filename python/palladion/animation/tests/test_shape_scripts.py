@@ -334,12 +334,14 @@ class Film:
                 for prop in PROPS:  # a colour that is given at this very instant is given to it too
                     piece.paint[prop] += [w for w in host.paint[prop] if w[0] == s and stays]
                 self.colours += [(piece, x, t) for c, x, t in self.colours if c is host and t.start == s and stays]
-                host.leaf.pieces.append(piece)
+                its = host.leaf.pieces  # directly after what the pair before it draws
+                its.insert(next(i for i, x in enumerate(its) if x is last) + 1, piece)
                 piece.outlines = [(s, between)]
             else:
                 piece = host
                 piece.outlines += [(s, between)] if stays else [(s, between), (span.end, piece.outlines[-1][1])]
                 piece.paint = piece.paint if stays else begins
+            last = piece
             piece.nothing = span.end if stays and other_copy else None
             for x in PROPS:
                 if not any(c is piece and y == x and t.start <= s < t.end for c, y, t in self.colours):
@@ -578,8 +580,6 @@ class Wide(Script):
                 return None
         does = rng.choice(("shift", *self.GROWS, "colour", "change", "change") if what == "part" else
                           ("colour",) if what == "colour" else ("shift", *self.GROWS, "to"))
-        if does in self.GROWS and what == "part" and len(leaves[0].pieces) > 1:
-            does = "shift"  # else refused by name: what the whole drew beside it would turn with it
         if self.busy(i, start, "colour", "accent") if does == "colour" else self.busy(i, start, "move"):
             return None
         if does == "change" and (("starts", i, start) in self.until or self.busy(i, start, "colour", "accent")) or \

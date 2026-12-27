@@ -105,6 +105,28 @@ def test_a_view_of_a_part_shows_none_of_what_the_whole_became(release, tmp_path,
         _played(old, P.View(exclude=old[0], width=3), plays=[P.Transform(old, three())]).to_wire()
 
 
+def test_a_group_of_one_is_told_from_its_member_in_a_view(release, tmp_path, pld_ir):
+    both = [_said(sq().shift(2 * LEFT)), _said(sq().shift(2 * RIGHT))]
+    for k, (names, want) in enumerate(((lambda g: g[0], both[:1]), (lambda g: g, both))):
+        g = P.VGroup(sq())
+        s = _played(g, inset := P.View(only=names(g), width=3).move_to((5, 3, 0)), plays=[P.Transform(g, P.VGroup(sq().shift(2 * LEFT), sq().shift(2 * RIGHT)))])
+        (at := tmp_path / str(k)).mkdir()
+        assert _seen(s, run(s, at, pld_ir), inset) == want
+    g = P.VGroup(sq())
+    with pytest.raises(DiagnosticError, match="drew more shapes out of a part that is left out"):
+        _played(g, P.View(exclude=g[0], width=3), plays=[P.Transform(g, two())]).to_wire()
+
+
+def test_a_box_read_before_a_part_is_drawn_more_of_has_what_it_drew_before(release, tmp_path, pld_ir):
+    g = P.VGroup(sq())
+    s = P.Scene(fps=10)
+    s.add(g, d := P.Dot().move_to(g[0].live.get_center()))
+    s.play(P.Transform(g[0], P.VGroup(sq(), sq().shift(4 * RIGHT))), run_time=.3)
+    s.wait(.2)
+    s.play(P.Transform(g, P.VGroup(*(sq().shift(x * RIGHT) for x in range(4)))), run_time=.3)
+    np.testing.assert_allclose(middle(run(s, tmp_path, pld_ir), 4, d)[:2], (2, 0), atol=1e-6)
+
+
 @pytest.mark.parametrize("change", CHANGES)
 def test_it_stays_at_its_distance_and_in_the_frame(change, release, tmp_path, pld_ir):
     for play in (P.Transform, P.ReplacementTransform):
