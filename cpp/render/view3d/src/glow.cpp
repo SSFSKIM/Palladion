@@ -41,10 +41,13 @@ struct Params {
   std::uint64_t ow = 0, s = 0, edge = 0, glass_near = 0, glass_ow = 0, glass_s = 0, glass_edge = 0, motion = 0, glass_motion = 0, near = 0, away = 0, glass_light = 0, glass_display = 0;
   float range = 0;
   U pad = 0;
-  std::uint64_t lines[2 * kLineParts]{}, more[2]{};  // lined.slang's LinedRef
-  U pictures = 0, none = 0;
+  std::uint64_t lines_at = 0;
+  struct {  // lined.slang's LinedRef, which that says the address of
+    std::uint64_t light[2 * kLineParts]{}, more[2]{};
+    U pictures = 0, none = 0;
+  } lines;
 };
-static_assert(sizeof(Params) == 304);
+static_assert(sizeof(Params) == 312 && offsetof(Params, lines) == 224);
 struct Push {
   std::uint64_t params = 0;
   U row0 = 0, rows = 0;
@@ -185,11 +188,11 @@ Implementation implementation(bool two) {
     }
     if (moves) p.sums = e->address(c.uses[use++][0]);
     if (pass == Light && moves && !n.inputs[Lined].empty()) {
-      p.pictures = U(f.producers.lines->light) | U(f.producers.lines->shown) << 1;
+      p.lines.pictures = U(f.producers.lines->light) | U(f.producers.lines->shown) << 1;
       for (U which = 0; which < 2; ++which) {
-        if (!(p.pictures >> which & 1)) continue;
-        for (U q = 0; q < kLineParts; ++q) p.lines[kLineParts * which + q] = handle();
-        p.more[which] = handle();
+        if (!(p.lines.pictures >> which & 1)) continue;
+        for (U q = 0; q < kLineParts; ++q) p.lines.light[kLineParts * which + q] = handle();
+        p.lines.more[which] = handle();
       }
     }
     if (use < c.uses.size()) p.records = e->address(c.uses[use][0]);
@@ -202,6 +205,7 @@ Implementation implementation(bool two) {
     const bool veils = n.params[Veils].u != 0;
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return e->end();
+    if (p.lines.pictures) p.lines_at = row.address + offsetof(Params, lines);
     std::memcpy(row.bytes.data(), &p, sizeof p);
     const U across = groups(c.width, 4), down = groups(c.height, 4);
     Push push{row.address, 0, down};

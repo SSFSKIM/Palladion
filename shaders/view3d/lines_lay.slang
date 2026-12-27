@@ -120,26 +120,27 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         const uint piece = word & ENTRY_PIECE, time = word >> ENTRY_TIME & 3u;
         LineQuick* at = g.quick + piece;
         if (time != 0u) at = g.quick + (at->first + time - 1u);
-        const float4 opens = loadAligned<16>(&at->opens), shuts = loadAligned<16>(&at->shuts);
+        // Sixteen bytes at a time, in the order that LineQuick has them.
+        const float4 opens = loadAligned<16>((float4*)at + 0), shuts = loadAligned<16>((float4*)at + 1);
         const float d0 = dot(opens.xy, x) - opens.z, d1 = dot(shuts.xy, x) - shuts.z, v = d1 - d0;
         if (min(d0, d1) > opens.w || max(d0, d1) < -opens.w) continue;
-        const float4 on = loadAligned<16>(&at->on);
+        const float4 on = loadAligned<16>((float4*)at + 4);
         const uint flags = asuint(on.w);
         // When its line is there, and in that when the pixel is this piece's.
         float2 is = float2(0.0, 1.0);
         if ((flags & QUICK_COMES) != 0u) is = at->during;
         const float2 lasts = is;
-        const float4 a = loadAligned<16>(&at->a), b = loadAligned<16>(&at->b);
+        const float4 a = loadAligned<16>((float4*)at + 2), b = loadAligned<16>((float4*)at + 3);
         const float ta = dot(a.xy, x) - a.z, tb = dot(b.xy, x) - b.z;
         const bool ua = (flags & QUICK_UNTIL_A) != 0u, fb = (flags & QUICK_FROM_B) != 0u;
         float t0 = max(max(ua ? 0.0 : ta, fb ? tb : 0.0), is.x), t1 = min(min(ua ? ta : 1.0, fb ? 1.0 : tb), is.y);
         if (t1 <= t0) continue;
-        const float4 its = loadAligned<16>(&at->more);
+        const float4 its = loadAligned<16>((float4*)at + 6);
         const float share = saturate(dot(on.xy, x) - on.z), half = shuts.w + its.z * share, r = max(half, 0.5), thin = half / r;
         // w: its half width, where it ends less; scale: what it covers there counts so much; whole: and of its area; most: how much of the shutter it takes along itself
         float w = r, scale = thin, whole = 1.0, most = 1.0, disc = -1.0, wide = 0.0;
         if ((flags & QUICK_ENDS) != 0u) {
-            const float4 ends = loadAligned<16>(&at->ends);
+            const float4 ends = loadAligned<16>((float4*)at + 8);
             const float a0 = opens.y * x.x - opens.x * x.y - ends.x, a1 = shuts.y * x.x - shuts.x * x.y - ends.y, along = abs(a1 - a0);
             const uint2 kind = uint2(flags >> QUICK_CAP, flags >> QUICK_CAP2) & 3u;
             const float2 round = select(kind == 1u, 1.0, 0.0), out_ = select(kind == 2u, r, 0.0);
@@ -186,7 +187,7 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
             }
         }
         const bool fast = (flags & QUICK_FAST) != 0u;
-        const float4 box = loadAligned<16>((float4*)&at->box);
+        const float4 box = loadAligned<16>((float4*)at + 7);
         const Box square_ = { box.x, box.y, box.z };
         // The middle of its way across, and how long that is.
         float bend = 0.0, dm = d0 + v * 0.5 * (lasts.x + lasts.y), goes = abs(v) * (lasts.y - lasts.x);
@@ -253,7 +254,7 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         float4 color;
         if ((flags & QUICK_COLOR) != 0u) color = colorBetween(piece, at->part, along);
         else {
-            const uint4 words = loadAligned<16>(&at->color);
+            const uint4 words = loadAligned<16>((uint4*)at + 5);
             color = lerp(float4(unpackHalf2(words.x), unpackHalf2(words.y)), float4(unpackHalf2(words.z), unpackHalf2(words.w)), along);
         }
         parts = min(parts, 1.0);

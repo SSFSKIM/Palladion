@@ -37,7 +37,7 @@ struct LightParams {
     DescriptorHandle<Texture2D<float4>> glassDisplay;  // with GLASS_DISPLAY, its display-linear light, and what it takes of the light behind it
     float range;                                       // what makes glassNear's depth the raster's (view3d/draw_code.slang)
     uint pad;
-    LinedRef lines;                                    // the lines, which are in none of the views
+    LinedRef* lines;                                   // the lines, which are in none of the views; or null
 };
 struct LightPush {
     uint64_t p;       // LightParams: Metal takes no pushed pointer to handles
@@ -297,8 +297,8 @@ void moved<let VEIL : bool>(uint3 t) {
         float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
         // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
         // goes on without it.
-        if (gLight.lines.pictures != 0u && all(xy >= 0) && all(xy < extent)) {
-            LinedRef* ref = &gLight.lines;
+        if (gLight.lines != nullptr && all(xy >= 0) && all(xy < extent)) {
+            LinedRef* ref = gLight.lines;
             LineSpot lines, drawn;
             float2 behind;
             const bool some = lineSpot(ref, 0u, xy, float2(0.0, 1.0), lines, behind.x), other = lineSpot(ref, 1u, xy, float2(0.0, 1.0), drawn, behind.y);
