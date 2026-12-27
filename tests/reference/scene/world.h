@@ -626,6 +626,8 @@ class Stage {
   Around around(const Spot& spot, const Vec& way, bool lamps = false, bool matte = false) const;
   /// What a surface's even part gets of the fill and of what surfaces send on.
   Vec filled(const Spot& s, std::uint64_t seed) const;
+  /// The longest edge of a triangle that is met, in the world.
+  double edge(const Meeting& meeting) const;
   bool own_grain(const Spot& spot, const Vec& way, const Meeting& meeting) const;
   /// Calls `met(Meeting, reach)` for all that a ray meets of every body, as Tree::walk does, with the body's place among
   /// the world's bodies; and for the faces of those that are cut.

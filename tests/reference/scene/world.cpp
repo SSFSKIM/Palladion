@@ -957,6 +957,7 @@ struct Stage::Spot {
   std::uint32_t body = ~0u, card = ~0u;  // one of the two
   bool alone = false;  // `emission` is all that it sends
   std::array<double, 2> place{};  // a formula's parameters
+  double grain = std::numeric_limits<double>::infinity();  // and the longest edge of its triangle there
   Vec color, emission;
   Vec beneath{1, 1, 1};  // what all that mirrors leaves to the matte part, and
   Vec sends;           // the colour by which what stands near it sends light on
@@ -1125,9 +1126,20 @@ double Stage::far_side(const Spot& s, const Vec& way) const {
   return within ? nearest : -1;
 }
 
+double Stage::edge(const Meeting& m) const {
+  const Body& body = world_.bodies[m.body];
+  const auto& t = body.shape->triangles[m.triangle->index];
+  double most = 0;
+  for (std::size_t k = 0; k < 3; ++k) most = std::max(most, length(body.place.direction(body.shape->points[t[k]] - body.shape->points[t[(k + 1) % 3]])));
+  return most;
+}
+
 /// Whether a ray from a formula's own point meets one of its triangles only because they lie a little beside the formula.
 bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
   if (m.body != s.body || m.cutter >= 0 || !(m.at < grain_[s.body])) return false;
+  // Of triangles that aren't alike in size those here count.
+  const double grain = std::min(grain_[s.body], 4 * std::max(s.grain, edge(m)));
+  if (!(m.at < grain)) return false;
   // The formula met from there (Newton): another place on it, ahead, or the ray's own start. Where it is the start, the
   // other place may still be a little farther on, so the search begins there too.
   // Into a thread the triangles stand before the way as well as behind it: it goes in through one of them after its start on the
@@ -1152,7 +1164,7 @@ bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
       const double dt = dot(side, off) / det;
       u -= dot(cross(off, dv), way) / det, v -= dot(cross(du, off), way) / det, t += dt;
       if (!(std::fabs(dt) < 1e-12 * (1 + largest(p)))) continue;
-      if (t > 1e-6 * grain_[s.body] && shape.formula->has(u, v) && !(in && dot(body.place.normal(shape.formula->at(u, v).normal), way) > 0)) return false;
+      if (t > 1e-6 * grain && shape.formula->has(u, v) && !(in && dot(body.place.normal(shape.formula->at(u, v).normal), way) > 0)) return false;
       break;
     }
     if (in) break;
@@ -2928,6 +2940,7 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
   const Vec p = o.p;
   const double value = o.value;
   s.place = o.place;
+  if (shape.formula) s.grain = edge(hit);
   // The surface's two ways square to `up`: in which its u grows, and on whose side its v does. False where u has no way there.
   const auto ways = [&](const Vec& up, Vec& along, Vec& beside) {
     double turn = 1;
