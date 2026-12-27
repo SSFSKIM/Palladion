@@ -1521,6 +1521,33 @@ def test_a_process_only_passing_through_the_checkout_does_not_refuse_a_node(monk
     assert g.lasting_others(tmp_path, "r", settle=0) == ["proc\t12\tsleep\t/c\t\t"]
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Linux reads the run from the environment")
+def test_the_shader_compiler_of_a_runs_daemon_is_the_runs_own(tmp_path):
+    """It stays for ten minutes beside its daemon, which every later node of the run passes over."""
+    g = gate_lib()
+    on = g.on
+    sleeper(tmp_path / "pld-shaderc")
+    tag = on.run_tag("a-run")
+    code = "import subprocess, sys; subprocess.run([sys.argv[1], '60'])"
+    daemon = subprocess.Popen([sys.executable, "-c", code, str(tmp_path / "pld-shaderc"), "--socket", f"/tmp/pld-run-{tag}/d.sock"],
+                              cwd=tmp_path)
+    lines: list[str] = []
+    try:
+        for _ in range(100):
+            lines = [x for x in g.procs_in_checkout(tmp_path) if x.split("\t")[2] == "pld-shaderc"]
+            if lines:
+                break
+            time.sleep(0.1)
+        assert len(lines) == 1 and lines[0].split("\t")[5] == tag, lines
+        assert g.others(lines, "a-run") == [] and g.others(lines, "another-run") == lines
+        kept = subprocess.run(["bash", "-c", "printf '%s\n' \"$1\" | " + on.not_own_filter("a-run"), "-", lines[0]], capture_output=True, text=True)
+        assert kept.stdout == "" and kept.returncode == 0, kept.stderr
+    finally:
+        for x in lines:
+            os.kill(int(x.split("\t")[1]), signal.SIGKILL)
+        daemon.wait(30)
+
+
 # ------------------------------------------------------------------ a machine that sleeps
 
 def test_a_machine_that_wakes_slowly_is_brought_up_on_its_own_budget(world, tmp_path):
