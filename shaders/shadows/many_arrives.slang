@@ -54,6 +54,12 @@ struct ManyKnown {
     uint2 lamps, open, slots, shares, rest;
     uint* near[4];  // the blocks about it
     float4 much;
+    // Whether it is one of the weak ones, told by blocks alone (many_rays.slang, kWeak).
+    bool byBlocks(uint lamp) {
+        bool named = hasLamp(open, lamp) || hasLamp(rest, lamp) || !hasLamp(lamps, lamp);
+        [ForceUnroll] for (uint k = 0; k < kSlots; ++k) named = named || slotLamp(slots, k) == lamp + 1u;
+        return !named;
+    }
     // Of its light that a surface scatters (x) and that it mirrors (y).
     float2 share(uint lamp) {
         if (hasLamp(open, lamp)) return 1.0;
