@@ -2354,7 +2354,7 @@ bool sizes(const SizeContext& c, U width, U height, U views, const Own& o, Sizes
   if (nodes == kUnmeetableDemand) s.error = "transparency list exceeded its walk limit";
   else if (width > 65535 || height > 65535 || pixels > UINT32_MAX / 2 || !addressable(nodes, 8)) s.error = "view exceeds guarded pool addressing";
   if (!s.error.empty()) return false;
-  const Bytes words = queues(view, false, true, s, triangles(f, f.translucent()) + copied_triangles(f, Copied::SeenThrough) + 2 * glyphs);
+  const Bytes words = queues(view, false, true, s, triangles(f, f.translucent()) + copied_triangles(f, Copied::SeenThrough) + 2 * v.glyphs.size());
   if (!s.error.empty()) return false;
   s.counts.push_back({"group limit", PoolLimits::for_view(view, false).groups(), std::nullopt});
   s.slots[o(Glyphs)] = v.glyphs.size() * sizeof(CardGlyph);
@@ -2385,12 +2385,7 @@ void upload(const CpuContext& c, U views, const Own& o, U sample_words) {
   header.lists.capacity = 2 * q.lists.tickets;
   const std::vector<Header> headers(views, header);
   put(Initial, std::span(headers));
-  auto glyphs = c.stream[Glyphs];
-  if (!glyphs.empty()) each_glyph(f, k, [&](auto some) {
-    const auto bytes = std::as_bytes(some);
-    std::ranges::copy(bytes, glyphs.begin());
-    glyphs = glyphs.subspan(bytes.size()), written += bytes.size();
-  });
+  put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
   put(Words, std::span(v.words));
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += written;

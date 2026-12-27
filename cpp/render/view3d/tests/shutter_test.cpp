@@ -1,4 +1,7 @@
 // Which frames engine.shutter draws, on the trace device, and what it is given: each draw's motion and the margin.
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <set>
@@ -56,6 +59,26 @@ TEST(Shutter, EachStepReadsItsOwnSharpPictures) {
     }
     EXPECT_EQ(seen, 8u);
     EXPECT_EQ(made, 6u) << "one hidden, one repeated";
+    if (cls != kClasses[0] || !std::getenv("PLD_TIME_CARDS")) continue;
+    for (U count : {1u, 8u}) {
+      const auto desc = stepped_card(meshes, count == 1 ? 0 : -1, true);
+      const auto cells = std::make_shared<coverage2d::LayerCells>();
+      std::vector<double> frames, cards;
+      using Clock = std::chrono::steady_clock;
+      using Ms = std::chrono::duration<double, std::milli>;
+      for (int i = 0; i < 31; ++i) {
+        Frame f;
+        const auto start = Clock::now();
+        ASSERT_NO_FATAL_FAILURE(build_frame(*d, reg, desc, meshes, store, {.width = 1920, .height = 1080, .steps = count, .cards = Ask::Cards::Pictures}, f));
+        const auto split = Clock::now();
+        const auto sets = card_frames(*desc, 1920, 1080, {}, cells, {}, {}, true, Views::Each, &store);
+        const auto end = Clock::now();
+        ASSERT_EQ(sets.steps.size(), count);
+        frames.push_back(Ms(split - start).count()), cards.push_back(Ms(end - split).count());
+      }
+      std::ranges::sort(frames), std::ranges::sort(cards);
+      std::printf("[painted] 1080p %u steps: describe %.3f ms, card_frames alone %.3f ms (medians)\n", count, frames[15], cards[15]);
+    }
   }
 }
 
