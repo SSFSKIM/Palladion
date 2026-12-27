@@ -4763,7 +4763,7 @@ STORE_MB = {"build": 500, "build-sanitize": 1050, "release": 700, "sanitize": 12
 # A step's limit ends the step, and the steps after it still save; a job's limit ends the job. So a job's limit is above
 # its steps' together, with half an hour for the rest. The gate's is above the longest limit of a build job (ci/jobs.d).
 BOOTSTRAP_MINUTES = 40
-GATE_MINUTES = 170
+GATE_MINUTES = 220
 LANE_MINUTES = BOOTSTRAP_MINUTES + GATE_MINUTES + 30
 # Every step about a cache. The two that restore what the bootstrap and the setup install from have no limit: cut off
 # midway, they would leave a package that looks whole.
