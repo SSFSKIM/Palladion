@@ -48,9 +48,10 @@
 //   kSheetRays    a flat grid's structure of so many points, from which a large formula surface's are refitted in every
 //                 frame: about a tenth of what a build takes, and the same whatever frame was drawn before.
 //   kPosedRays    what kSurfaceRays is, of meshes whose points are data over time (engine.shapes): built from the posed points
-//                 and the mesh's own indices as they lie. A large one is refitted, from
-//   kRestRays     its structure at its record's first sample, built once and kept: of no frame, so that what is refitted from it is
-//                 the same whichever was drawn before.
+//                 and the mesh's own indices as they lie. Those that rest (shapes::rests) are refitted, in about a tenth of what
+//                 a build takes, from
+//   kRestRays     their structures at rest, each distinct one once, built and kept: of no frame, so that what is refitted from
+//                 them is the same whichever was drawn before.
 //   kSceneRays    the structure over both, by where each caster is, so a camera, a lamp or a colour builds nothing.
 // Every implementation needs the device's rays (gpu::RayFacts): a preset without them is refused by that name.
 #pragma once
@@ -148,6 +149,7 @@ struct Casters {
     ir::Hash meshes{};            // the one's hash, or that of all of theirs; or of `sheets` or `posed`
     std::vector<Sheet> sheets{};  // of formula surfaces, one each
     std::vector<Posed> posed{};   // of meshes whose points are data over time
+    std::vector<ir::Hash> rests{};  // of `posed`, their shapes at rest by name (shapes::RestNames), where each has one
     std::uint32_t evaluated = 0;  // which of graph::formula_surfaces has either
     bool mesh = true;             // else one of those two, by which list is not empty
     bool opaque = true;
@@ -158,10 +160,18 @@ struct Casters {
   struct Structure {
     std::uint32_t part = 0, ordinal = 0;
   };
+  /// What the structures of a node of posed meshes are refitted from: one for each distinct part.
+  struct Rest {
+    std::vector<std::vector<Posed>> sets{};  // of each its meshes, the points of each from the start of `offset`'s of `points`
+    std::vector<ir::Hash> points{};          // the shapes at rest, each once
+    std::vector<std::uint32_t> of{};         // by part of the node, which of `sets`
+    ir::Hash hash{};                         // of the first two
+  };
   struct Node {
     std::vector<std::uint32_t> parts{};
     std::uint32_t structures = 0;
     ir::Hash hash{};  // the part's, or of all of theirs
+    Rest rest{};      // of no sets where each frame builds them
   };
   std::uint32_t moments = kMoments;  // of the shutter, that are told apart
   std::vector<Part> parts;
@@ -231,6 +241,7 @@ struct FrameData final {
   std::span<const Mesh> meshes(const ir::Hash&) const;  // of a node (Casters::Node::hash); throws for any other
   std::span<const std::vector<Sheet>> sheets(const ir::Hash&) const;  // the same of formula surfaces, by part
   std::span<const std::vector<Posed>> posed(const ir::Hash&) const;   // and of meshes whose points are data over time
+  const Casters::Rest& rest(const ir::Hash&) const;                    // what those are refitted from, by their node's hash or its own
   std::uint32_t faces(const ir::Hash&) const;                         // the place in `residents` of such a mesh's
   /// What the translucent casters of all scenes lie within, at every moment, and a little more; without end where one of
   /// them is a formula surface or has its points from data over time, whose reach the CPU does not know. Where there are none, it holds nothing.
@@ -242,6 +253,7 @@ struct FrameData final {
   std::map<ir::Hash, std::vector<Mesh>> meshes_;
   std::map<ir::Hash, std::vector<std::vector<Sheet>>> sheets_;
   std::map<ir::Hash, std::vector<std::vector<Posed>>> posed_;
+  std::map<ir::Hash, const Casters::Rest*> rests_;  // in `scenes`
   std::map<ir::Hash, std::uint32_t> faces_;
   regions::Box translucent_, moving_;
 };
