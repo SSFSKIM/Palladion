@@ -56,6 +56,7 @@ int main(int argc, char** argv) {
       return 2;
     }
     const scene::ShaderPaints paints(threads);
+    const Views views(opened);
     if (frame >= evaluator->duration()) throw std::runtime_error("the scene has " + std::to_string(evaluator->duration()) + " frames");
     std::vector<std::uint8_t> only;
     if (!only_path.empty()) {

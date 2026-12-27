@@ -9,6 +9,7 @@
 
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
+#include "palladion/reference/picture.h"
 
 namespace palladion::reference {
 
@@ -26,14 +27,24 @@ struct FlatFrame {
   double traced_departure = 0;
 };
 
-/// `only`: a byte a pixel, non-zero to draw it (null: all). Refused names what isn't drawn.
+/// `only`: a byte a pixel, non-zero to draw it (null: all). `laid`: the scene lies so on the picture (picture.h View::laid), and is no
+/// frame of its own. Refused names what isn't drawn.
 FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame,
                     const eval::Shutter& shutter, int width, int height, double tolerance_codes = 0.25,
-                    const std::uint8_t* only = nullptr, int threads = 0);
+                    const std::uint8_t* only = nullptr, int threads = 0, const std::array<double, 6>* laid = nullptr);
+
+/// How a view's shutter is open: as the frame's is that shows it.
+struct Open {
+  eval::Shutter shutter{};
+  std::vector<std::int64_t> since;  // or, where there are any, at these instants after a frame's start
+};
+/// Draws what is seen in the views of some pictures, each a frame of its scene (the definition page, "Paints"). `only`: the pixels
+/// that will be asked for.
+void show_views(std::span<Picture> pictures, const Open& open, double tolerance_codes, const std::uint8_t* only, int threads);
 
 /// The same over given instants (Flicks), each of equal weight: the mean of their pictures as light.
 FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times,
-                    int width, int height, double tolerance_codes = 0.25, const std::uint8_t* only = nullptr, int threads = 0);
+                    int width, int height, double tolerance_codes = 0.25, const std::uint8_t* only = nullptr, int threads = 0, const std::array<double, 6>* laid = nullptr);
 
 /// What a finish asks of the frame that it is laid on (docs/doperpowers/specs/2026-12-26-c4-finish.md, 1 to 3).
 struct UnderFinish {

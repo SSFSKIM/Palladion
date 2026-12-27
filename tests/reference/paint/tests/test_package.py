@@ -127,6 +127,26 @@ def test_a_background_that_changes_is_what_its_node_is_filled_with(tmp_path):
     close(at(image, 2.5, .5), over((0, 0, 0), .5, (.5, .1, .3)))
 
 
+def test_a_view_is_its_scene_laid_down_where_it_shows(tmp_path):
+    """Of its frame, 4 by 2 about (1, .5), each unit is as large as in the scene, so what it shows is worked out as if it stood there."""
+    from palladion.core.footage import Footage, View
+
+    red, edge = box(-1, -1, 1, 1, (1, 0, 0)), box(1.33, 0, 4, 3, (0, 1, 0), .5)
+    eye, seen = N.Group(), box(-7, -4, -3, -2)
+    eye.translation = (-1., -.5, 0.)  # what the camera does to the scene
+    view = Footage(view=View(frame=eye, size=(4., 2.), but=(edge,)))
+    image = N.ImagePaint(None, footage=view)
+    paint(seen, image, "box")
+    all_of_it = N.Group(red, edge, seen)
+    got = drawn(tmp_path, all_of_it, eye, view, view=all_of_it)
+    close(at(got, 0, 0), (1, 0, 0))
+    close(at(got, 2, 1), over((0, 1, 0), .5))
+    # The view has x -1 to 3 and y -.5 to 1.5 of the scene at x -7 to -3 and y -4 to -2: red ends at x -5 and y -2.5.
+    close(at(got, -6.5, -3), (1, 0, 0))
+    close(at(got, -4.5, -3), GROUND)
+    close(at(got, -6.5, -2.4), GROUND)
+
+
 def test_an_edge_covers_its_share_of_a_pixel(tmp_path):
     image = drawn(tmp_path, box(-1.03, -1, 1, 1.07, (0, 0, 0)))
     close(at(image, -1.1, 0), over((0, 0, 0), .3))
