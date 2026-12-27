@@ -1452,7 +1452,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 return None  # it doesn't get there
             got = _gripped_so(self.plain, hand if chain is not None else shape.side, ways, (own(tris) - there) @ turn, at if near else None, "kept" if settles else near and on is None, elbow, (weight - there) @ turn, T.unit(down[None] @ turn)[0], heavy, away if chain is None or n < 2 else 8 * away,
                               None if beside is None else (beside - there) @ turn, 0.0 if was_free is None else was_free, reach, tuple(sorted((d, v) for d, v in of("drawing").items() if v)) if lies else (),
-                              None if later is None else later.turned(turn), stays, self._mirrored(S, weight - there, down, turn) if (hand, t) in self._shared else None, what, np.array(leaves) @ turn if leaves else None, np.array(tips) @ turn if tips else None)
+                              None if later is None else later.turned(turn), stays, self._mirrored(S, weight - there, down, turn) if (hand, t) in self._shared else None, what, np.array(leaves) @ turn if leaves else None, np.array(tips) @ turn if tips else None, settles_in and on is not None and later is not None and bool((later.which == t).any()))
             if got is None:
                 if settles:
                     break
@@ -2238,13 +2238,13 @@ class Part(Owner):
         return tuple(self.node.read_world(i) for i in (12, 13, 14))
 
 
-def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=(), later=None, stays=False, other=None, what=None, leaves=None, tips=None):
+def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=(), later=None, stays=False, other=None, what=None, leaves=None, tips=None, slides=False):
     """`grasp.found` for one of a figure's hands, kept between runs."""
     tris, at, elbow, weight, down, beside, other, leaves, tips = (None if v is None else np.round(v, 7) for v in (tris, at, elbow, weight, down, beside, other, leaves, tips))
     later, heavy, reach = None if later is None else later.rounded(), round(heavy, 6), None if reach is None else tuple(round(float(v), 6) for v in reach)
-    keys = [None if v is None else hashlib.sha256(np.asarray(v, float).tobytes()).hexdigest() for v in (tris, at, elbow, weight, down, beside, other, leaves, tips)] + [None if later is None else hashlib.sha256(later.bytes()).hexdigest(), what]
+    keys = [None if v is None else hashlib.sha256(np.asarray(v, float).tobytes()).hexdigest() for v in (tris, at, elbow, weight, down, beside, other, leaves, tips)] + [None if later is None else hashlib.sha256(later.bytes()).hexdigest(), what, slides]
     return _kept("grip", (plain.file.key, side, ways, still, stays, free, heavy, away, reach, flat, *keys),
-                 lambda: grasp.found(plain.hand(side), ways, tris, at, still, elbow, weight, down, heavy, away, beside, free, reach, flat, later, stays, other, what, leaves, tips), GRIPS)
+                 lambda: grasp.found(plain.hand(side), ways, tris, at, still, elbow, weight, down, heavy, away, beside, free, reach, flat, later, stays, other, what, leaves, tips, slides), GRIPS)
 
 
 def _by_joints(hand: str, joints) -> tuple:
