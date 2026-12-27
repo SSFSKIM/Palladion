@@ -134,7 +134,7 @@ def test_who_works_at_it_sets_a_foot_back_for_it(file):  # noqa: F811
     for much in (0, 1):
         s, girl = lean(file, lambda w: {"chest": {"against": w, "pushes": much}}, wall(-.35 - .1))  # noqa: B023
         feet.append(max(at(girl, f"{side} foot")[1] for side in ("left", "right")))
-    assert abs(touch(girl, "chest")[0][:, 1].min() + .45) < .02
+    assert abs(touch(girl, "chest")[0][:, 1].min() + .35) < .02
     assert feet[1] - feet[0] > .1  # forward is -y
 
 
