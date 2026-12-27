@@ -92,12 +92,16 @@ struct Blur {
   bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
   bool all_light = false;  // scene::WorkerOptions'
+  bool light_keys = false;  // its light is read from key instants (scene/light_keys.h)
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
 // Whether the frame's picture is made from those at graph::kRecordOffsets too. By its description alone, since a frame that
 // is, is named by what those show as well: where one is outside the scene, by itself in its place.
 bool reads_beside(const scene::FrameDescription&, const Blur&);
+// Whether it has light that is found by rays, which key instants then tell: with Blur::light_keys the frame is named by those too
+// (scene::LightScenes::name).
+bool reads_keys(const scene::FrameDescription&, const Blur&);
 // Whether a preset's frames read kept pictures of what stands still on the overlay, wherever a scene has it; and whether it
 // has the nodes for any kept picture, a card's or a layer's in the world.
 bool keeps_layers(const graph::ResolvedPreset&);
@@ -151,7 +155,7 @@ class SceneWorkers final {
   // brought_by(scene), once.
   const Brought brought;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn = {});
-  // What its light is found from at other instants, one for all jobs whose frames stand for the same instants.
+  // What its light is found from at other instants, one for all jobs under that shutter.
   std::shared_ptr<const scene::LightScenes> lights(const eval::Shutter& shutter);
 
  private:

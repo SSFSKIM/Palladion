@@ -47,6 +47,16 @@ TEST(SceneLightKeys, ARestIsReadAtItsFirstFrame) {
   EXPECT_EQ(LightKeys(60, 60, {}, std::vector<Rest>{{0, 59}}).coarsest(), (std::vector<std::int64_t>{0})) << "a picture that stands";
 }
 
+TEST(SceneLightKeys, WhatGoesByIsAskedPartOfTheWay) {
+  const LightKeys k(200, 60, {}, std::vector<Rest>{{40, 60}});
+  EXPECT_EQ(k.within(0, 16), (std::vector<std::int64_t>{5, 11}));
+  EXPECT_EQ(k.within(8, 16), (std::vector<std::int64_t>{11}));
+  EXPECT_EQ(k.within(12, 16), std::vector<std::int64_t>());
+  EXPECT_EQ(k.begins(40, 76), 60);
+  EXPECT_EQ(k.within(40, 76), (std::vector<std::int64_t>{65, 71})) << "a rest goes by the name of its first frame";
+  EXPECT_EQ(k.begins(76, 92), 76);
+}
+
 TEST(SceneLightKeys, NoFrameReadsAcrossAJump) {
   const LightKeys k(100, 60, {{50, true}, {53, true}}, {});
   EXPECT_EQ(k.of(49), pairs({{49, 49, 0}}));

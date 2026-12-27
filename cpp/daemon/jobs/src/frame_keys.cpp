@@ -179,13 +179,24 @@ ir::Hash named(const Shown& own, const Near& near, std::int64_t frame) {
   return ir::blake3(all);
 }
 
-Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d, const render::source::Blur& blur) {
+std::shared_ptr<const scene::LightScenes> lights_of(const std::shared_ptr<const scene::OpenedScene>& scene, const render::source::Blur& blur) {
+  return blur.light_keys && !blur.all_light ? scene::LightScenes::of(scene, blur.shutter) : nullptr;
+}
+
+Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d, const render::source::Blur& blur, std::int64_t frame,
+               const scene::LightScenes* lights) {
   ir::Hash key = scene::sections_digest(d);
   // What the engine that built the package wrote round its shaders (package.fbs, ShaderBuild): the picture does not say it.
   if (any_of(d, [](const auto& x) { return !x.effects.empty() || (x.scene3 && std::ranges::any_of(x.scene3->runs, [](const auto& p) { return p.run->shaded; })); })) {
     const auto* generator = scene.container().package()->baked()->shader_build()->generator()->bytes();
     std::vector<std::uint8_t> both(key.bytes.begin(), key.bytes.end());
     both.insert(both.end(), generator->begin(), generator->end());
+    key = ir::blake3(both);
+  }
+  if (lights && render::source::reads_keys(d, blur)) {
+    const ir::Hash read = lights->name(frame);
+    std::vector<std::uint8_t> both(key.bytes.begin(), key.bytes.end());
+    both.insert(both.end(), read.bytes.begin(), read.bytes.end());
     key = ir::blake3(both);
   }
   return {key, any_of(d, render::source::has_3d), render::source::reads_beside(d, blur)};
@@ -209,6 +220,7 @@ static std::optional<std::vector<Shown>> describe_each(const std::shared_ptr<con
   std::atomic<bool> failed{false};
   // Of frames that need not all be under it, the shutter proves what the frame's start alone would.
   const eval::Shutter shutter = blur.only_3d && !scene->draws_3d() && !scene->has_world() ? eval::Shutter{} : blur.shutter;
+  const auto lights = lights_of(scene, blur);
   const auto describe = [&](std::size_t t) {
     try {
       render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20, .all_light = blur.all_light});
@@ -218,7 +230,7 @@ static std::optional<std::vector<Shown>> describe_each(const std::shared_ptr<con
             out[i] = out[i - 1];
             drawn[t].add_as(frames[i], frames[i - 1]);
           } else if (const auto description = worker.describe(frames[i], blur, said[t])) {
-            out[i] = shown_by(*scene, *description, blur);
+            out[i] = shown_by(*scene, *description, blur, frames[i], lights.get());
             add_loose(*description, frames[i], drawn[t]);
           } else {
             failed = true;

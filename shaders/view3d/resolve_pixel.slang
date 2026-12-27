@@ -33,10 +33,15 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
 AirHead* viewAir() { return (AirHead*)(gScene.step + 1); }
 BodyAt* viewBodies() { return (BodyAt*)((uint64_t*)(gRes.shaded + 1) + viewAir()->bodies); }
 // A pixel's opaque samples, or the background's, seen through the air. Every kernel that shades has them in halves.
+static AirSum gLineAir;  // what lies before the line that is shown (lines_over.slang), where the pixel has one: asked with its samples
 uint4 shownWords(float3 c) { return uint4(packHalf2(c.r, c.g), packHalf2(c.b, 0.0), 0u, 0u); }
 struct WordsInAir : AirSamples {
     uint4 words[4];
     [mutating] void seen(uint those, AirSum sum) {
+        if (those == 16u) {
+            gLineAir = sum;
+            return;
+        }
         AirHead* air = viewAir();
         uint lit = 0u;
         [ForceUnroll] for (uint i = 0; i < 4; ++i) lit |= uint(unpackHalf2(words[i].y).y > 0.5) << i;
@@ -60,29 +65,32 @@ struct WordsInAir : AirSamples {
             return;
         }
         const bool mixes = airMixes(sum);
-        AirOnShown shown;
-        if ((those & ~lit) != 0u) shown = airOnShown(air, sum);
         const Air a = airOver(sum);
-        uint4 before = uint4(0), after = uint4(0);
+        uint left = those;  // the samples whose colour is as it is shown, in the end
         [ForceUnroll] for (uint i = 0; i < 4; ++i) {
-            if ((those >> i & 1u) == 0u) continue;
-            const uint4 w = words[i];
-            if ((lit >> i & 1u) == 0u) {
-                words[i] = shownWords(shown.over(float3(unpackHalf2(w.x), unpackHalf2(w.y).x)));
-                continue;
+            if (((those & lit) >> i & 1u) == 0u || mixes) continue;
+            const float3 r = a.left * float3(unpackHalf2(words[i].z), unpackHalf2(words[i].w).x) + a.light;
+            words[i] = uint4(packHalf2(a.shown.r, a.shown.g), packHalf2(a.shown.b, a.leftWeight + a.weight), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
+            left &= ~(1u << i);
+        }
+        // How light and shown light meet is long: it is asked once for all samples without light of their own, and once for each light
+        // that some of the others have, which most often is one.
+        [loop] while (left != 0u) {
+            const uint first = firstbitlow(left);
+            uint4 w = words[0];
+            [ForceUnroll] for (uint i = 1; i < 4; ++i) w = i == first ? words[i] : w;
+            const bool own = (lit >> first & 1u) != 0u;
+            const AirMeets meets = airMeetsOver(air, sum, own ? float3(unpackHalf2(w.z), unpackHalf2(w.w).x) : float3(0), own);
+            [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+                if ((left >> i & 1u) == 0u || (own ? any(words[i] != w) : (lit >> i & 1u) != 0u)) continue;
+                const float3 behind = own ? sum.plain : sum.left * float3(unpackHalf2(words[i].x), unpackHalf2(words[i].y).x) + sum.plain;
+                words[i] = shownWords(1.0 - (1.0 - meets.over(behind)) * sum.hides);
+                left &= ~(1u << i);
             }
-            const float3 l = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
-            if (!mixes) {
-                const float3 r = a.left * l + a.light;
-                words[i] = uint4(packHalf2(a.shown.r, a.shown.g), packHalf2(a.shown.b, a.leftWeight + a.weight), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
-                continue;
-            }
-            if (any(before != w)) before = w, after = shownWords(airOnLit(air, sum, l));  // most often all four are one
-            words[i] = after;
         }
     }
 };
-void wordsInAir(int2 p, inout uint4 words[4]) {
+void wordsInAir(int2 p, inout uint4 words[4], float line = 0.0) {
     AirHead* air = viewAir();
     if (air->layers == 0u) return;
     float4 s;
@@ -93,7 +101,7 @@ void wordsInAir(int2 p, inout uint4 words[4]) {
         s[i] = airDistance(air, loadMS(gRes.opaqueDepth, p, int(i)));
 #endif
     WordsInAir those = {words};
-    samplesInAir(air, float2(p) + 0.5, s, those);
+    samplesInAir(air, float2(p) + 0.5, s, those, line);
     words = those.words;
 }
 #endif
@@ -131,10 +139,14 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
     const float sent = edge != 0u ? l.a : max(-l.a, 0.0);
 #ifdef VIEW_AIR
     walkTo(acc, -1.0);
+    float shown = 0.0;
     if (gWalk.count != 0u) {
         uint4 w = stackOver(acc, ow, l.rgb, sent);
+        [ForceUnroll] for (uint k = 0; k < 2; ++k)
+            if (k < gWalk.count && gWalk.which[k] == 1u) shown = gWalk.line[k].away;
+        if (shown > 0.0 && viewAir()->layers != 0u) gLineAir = airSum(viewAir(), float2(p) + 0.5, shown);
         for (int i = int(gWalk.count) - 1; i >= 0; --i) {
-            lineOn(gWalk.which[i], gWalk.line[i], p, w);
+            lineOn(gWalk.which[i], gWalk.line[i], w);
             Acc over = gWalk.over[i];
             if (over.T == 1.0 && all(over.O == 0.0) && all(over.S == 0.0)) continue;
             const float2 last = unpackHalf2(w.w);

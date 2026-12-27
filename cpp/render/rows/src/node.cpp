@@ -125,7 +125,7 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
   for (U k = 0; k < plan.values.size(); ++k) {
     const auto& v = plan.values[k];
     if (v.of == Of::Formula) {
-      const Package::Kernel* kernel = package.find(Package::name(v));
+      const Package::Kernel* kernel = package.find(v.name);
       if (!kernel || !kernel->lowered) {
         p.error = kernel ? kernel->error : "engine.rows: a formula of a table was not lowered when the package opened";
         return p;

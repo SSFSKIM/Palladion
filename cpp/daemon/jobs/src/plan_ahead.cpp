@@ -47,11 +47,12 @@ class PlanAhead::Describing {
  public:
   Describing(std::uint32_t of, std::shared_ptr<const scene::OpenedScene> opened, const source::Blur& blur)
       : package(of), scene(std::move(opened)), worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20}),
-        proves(blur.only_3d && !scene->draws_3d() ? eval::Shutter{} : blur.shutter) {}
+        proves(blur.only_3d && !scene->draws_3d() ? eval::Shutter{} : blur.shutter), lights(lights_of(scene, blur)) {}
   const std::uint32_t package;
   const std::shared_ptr<const scene::OpenedScene> scene;
   source::Describer worker;
   const eval::Shutter proves;  // of frames that need not all be under the shutter, what the frame's start alone would
+  const std::shared_ptr<const scene::LightScenes> lights;
 };
 
 // A block that a thread is at: it takes the frames one by one, and another thread may be given the later half of what is left.
@@ -334,7 +335,7 @@ bool PlanAhead::describe(Running& running, std::unique_ptr<Describing>& at, Fail
       f.order = b.order + std::uint64_t(frame - b.first);
       return false;
     }
-    const Shown now = shown_by(*at->scene, *description, with_.blur);
+    const Shown now = shown_by(*at->scene, *description, with_.blur, frame, at->lights.get());
     if (b.keep && !(last && last->key == now.key) && drawn(frame)) {
       const std::size_t bytes = bytes_of(*description);
       std::lock_guard l(kept_m_);

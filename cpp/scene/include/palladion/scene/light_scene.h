@@ -49,8 +49,17 @@ class LightScenes {
   /// `shutter`: the job's. A scene is of the middle of a frame's, or of its start where it is sharp.
   LightScenes(std::shared_ptr<const OpenedScene> scene, const eval::Shutter& shutter, const LightKeyRules& rules = {});
   ~LightScenes();
+  /// The scene's under that shutter, one object for all who hold it at the same time: who names a film's frames, and who draws them.
+  static std::shared_ptr<const LightScenes> of(const std::shared_ptr<const OpenedScene>& scene, const eval::Shutter& shutter);
 
   const LightKeys& keys() const;
+  /// By which frame the keys of one are asked for (LightKeys::of): of frames that are one picture the first in the scene, whatever a job
+  /// begins with.
+  std::int64_t asked(std::int64_t frame) const;
+  /// What a frame takes from other instants, by what they show and not by their numbers: the key instants that it reads at every level, how far it
+  /// stands between them, what those are lit from themselves, and what goes by between two of them. With what the frame shows
+  /// itself it names its picture. So an edit elsewhere leaves it, and one in a key that it reads doesn't.
+  ir::Hash name(std::int64_t frame) const;
   /// Of any frame of the scene, a key or not; null where it can't be described. A lamp that gives no light at that instant is
   /// in it where it changes in any way as near as a coarsest pair of keys reaches, since a frame there may be in its light.
   std::shared_ptr<const LightScene> at(std::int64_t frame) const;

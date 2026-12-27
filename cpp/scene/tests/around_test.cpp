@@ -8,6 +8,7 @@
 
 #include "around.h"
 #include "corpus.h"
+#include "palladion/ir/self_check.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/cutting.h"
 #include "palladion/scene/light_keys.h"
@@ -134,6 +135,24 @@ TEST(SceneAround, ALightsPartsAreItsLightTimesEach) {
       }
     }
   }
+}
+
+// A surface's gloss is what no snapshot holds: under the self-check such a frame is compared with the description's oracle alone.
+TEST(SceneAround, AFrameWithAGlossOfItsOwnIsDescribedUnderTheSelfCheck) {
+  ASSERT_TRUE(ir::self_check()) << "ctest sets it";
+  for (const P id : {P::Specular, P::Coat, P::Sheen})
+    for (const bool moves : {false, true}) {
+      Room r;
+      const auto as = [&](double v) { return id == P::Sheen ? constant({v, v, v}) : constant({v}); };
+      if (moves) r.tween(r.floor, id, r.span(0, 2), as(1), as(.25));
+      else r.base(r.floor, id, as(.25));
+      const auto o = r.open(3);
+      ASSERT_TRUE(o);
+      for (std::int64_t f = 0; f < 3; ++f) {
+        ir::Diagnostics d;
+        EXPECT_TRUE(Worker(o).describe(f, {}, d)) << messages(d);
+      }
+    }
 }
 
 // Of a scene that rests, one key view, whatever else its frames show.
@@ -305,6 +324,34 @@ TEST(SceneLightScene, ItTellsWhatStraysBetweenTwoKeys) {
   EXPECT_GE(swung.astray, 2 * std::sin(turn / 16) - 1e-9);
   EXPECT_TRUE(scenes.between(120, 136)->all.empty());
   EXPECT_EQ(scenes.between(120, 136)->most(), 0);
+}
+
+// A frame's picture is made from its key instants too, so they are in its name: by what they show, for an edit to leave all others.
+TEST(SceneLightScene, AFrameIsNamedByWhatItReadsOfOthers) {
+  const double turn = 2 * std::numbers::pi;
+  const auto film = [&](double turned, double swung) {
+    Room s;
+    const auto slides = s.thing(-3, 0, 1), turns = s.thing(4, 0, 1), later = s.thing(0, 4, 1), sun = s.light();
+    s.slide(slides, 0, 64, {-3, 0, 1}, {3, 0, 1});
+    s.tween(turns, P::Angle, s.span(32, 16), constant({0}), constant({turned}));
+    s.slide(later, 128, 32, {0, 4, 1}, {0, 5, 1});
+    // A lamp and no thing: how far a surface asks round itself goes by where things are in the whole film.
+    s.tween(sun, P::Rotation, s.span(128, 32), constant({0, 0, 0, 1}), constant({std::sin(swung / 2), 0, 0, std::cos(swung / 2)}));
+    return s.open(240);
+  };
+  const auto o = film(0, .5), farther = film(0, .8), round = film(turn, .5);
+  ASSERT_TRUE(o && farther && round);
+  const auto a = LightScenes::of(o, {1}), b = LightScenes::of(farther, {1}), c = LightScenes::of(round, {1});
+  EXPECT_EQ(a, LightScenes::of(o, {1})) << "one for all who hold it";
+  EXPECT_NE(a, LightScenes::of(o, {8, 180}));
+  for (const std::int64_t f : {0, 5, 40, 63, 100}) EXPECT_EQ(a->name(f), b->name(f)) << f << ": what is edited is seconds away";
+  for (const std::int64_t f : {130, 150, 200}) EXPECT_NE(a->name(f), b->name(f)) << f;
+  EXPECT_EQ(a->name(5), c->name(5));
+  EXPECT_EQ(a->at(32)->seen->digest, c->at(32)->seen->digest);
+  EXPECT_NE(a->name(33), c->name(33)) << "both of its keys may show the same: something went by between them";
+  EXPECT_NE(a->name(5), a->name(6)) << "the same two keys, not as far between them";
+  EXPECT_EQ(a->name(180), a->name(230)) << "a rest";
+  EXPECT_NE(a->name(100), a->name(230));
 }
 
 // What moves for a while is still before and after: the key views of the rests hold it, those of its move do not, and a

@@ -200,6 +200,9 @@ struct Describer::Views {
 };
 
 bool reads_beside(const scene::FrameDescription& d, const Blur& blur) { return blur.beside && has_3d(d); }
+bool reads_keys(const scene::FrameDescription& d, const Blur& blur) {
+  return blur.light_keys && !blur.all_light && has_3d(d) && (d.around || shadows::casts(d));
+}
 
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options), all_light_(options.all_light) {
@@ -227,6 +230,7 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
   Blur out{eval::Shutter::of(settings), only_3d, kept};
   out.beside = !preset.group(graph::kRecord).empty();
   out.cards = !preset.group(coverage2d::kCardsKind).empty();
+  out.light_keys = registry.kind(kept::kLightKept) != nullptr;
   if (!two_views || preset.group(view3d::kShutter).empty()) return out;
   out.size = {settings.output_width, settings.output_height};
   out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
@@ -362,10 +366,9 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
 }
 
 std::shared_ptr<const scene::LightScenes> SceneWorkers::lights(const eval::Shutter& shutter) {
-  const eval::Shutter at = shutter.at_middle();
   const std::lock_guard lock(mutex_);
-  if (const auto it = std::ranges::find(lights_, at, [](const auto& l) { return l.first; }); it != lights_.end()) return it->second;
-  return lights_.emplace_back(at, std::make_shared<const scene::LightScenes>(scene, shutter)).second;
+  if (const auto it = std::ranges::find(lights_, shutter, [](const auto& l) { return l.first; }); it != lights_.end()) return it->second;
+  return lights_.emplace_back(shutter, scene::LightScenes::of(scene, shutter)).second;
 }
 
 OverlayStores OverlayStores::make() {
@@ -524,10 +527,9 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
   }
   std::optional<KeySource> keys;
   if (maker_.light_from_keys()) {
-    // Of frames that are one picture the first in the scene is asked for, whatever this job begins with. A long rest has one key, which any of them finds.
-    const auto shutter = eval::Shutter::of(maker_.settings());
-    const auto alike = workers_->scene->runs(std::max<std::int64_t>(0, frame - 16), frame + 1, shutter);
-    keys = {workers_->lights(shutter), alike.empty() ? frame : alike.back().first};
+    auto lights = workers_->lights(eval::Shutter::of(maker_.settings()));
+    const std::int64_t asked = lights->asked(frame);
+    keys = {std::move(lights), asked};
   }
   auto result = maker_.make(
       name,
@@ -756,6 +758,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       for (const rays::Scenes& s : casters) scenes.push_back(shadows::add_scenes(b, s)), scenes.back().copies = copied;
     return scenes;
   };
+  // Of shares that clouds have had their part of, those before that: what else is made of them is made of those.
+  std::vector<std::pair<graph::NodeRef, graph::NodeRef>> before_clouds;
+  const auto unclouded = [&](std::vector<graph::NodeRef> of) {
+    for (graph::NodeRef& n : of)
+      if (const auto at = std::ranges::find(before_clouds, n, &std::pair<graph::NodeRef, graph::NodeRef>::first); at != before_clouds.end()) n = at->second;
+    return of;
+  };
   // A registry without a kind draws the lamps without their shadows and the light from all round with nothing in its way,
   // and the job says so (the daemon's tell_shadows).
   std::optional<sky::Lit> lit;
@@ -790,7 +799,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
-  if (!roots.samples && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
+  const bool apple = preset.table.device_class == schema::DeviceClass::apple_tile;  // where engine.lit3d alone asks what lies in the air
+  if (!roots.samples && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies || (apple && view3d::asks_air(*description)))) {
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
@@ -799,20 +809,28 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       casters = shadows::scenes_of(description, std::uint32_t(scene::scene3_steps(*description)), choice);
       if (std::ranges::none_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; })) casters.clear();
     }
-    if (!casters.empty())
-      roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
-                          const graph::TodayRoots::FirstView* first) {
-        const auto& in_way = add_casters(b);
-        // The second of two views takes the lamps from the first, whose light is whole by then, and asks where that didn't show it.
-        if (keyed && keyed->lamps && !nearest && !first) return shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity, keyed->kept(b, *description, surfaces, step, copied, true));
-        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, in_way, opacity);
-        return shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
+    const bool clouds = registry_->kind(shadows::kLampSharesClouds) && shadows::clouds_cast(*description) && !preset.group(view3d::many_lamps(*description->scene3) ? shadows::kManyLampsClouds : shadows::kLampSharesClouds).empty();
+    if (!casters.empty() || clouds)
+      roots.shares = [&, clouds](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
+                                 const graph::TodayRoots::FirstView* first) {
+        std::vector<graph::NodeRef> out;
+        if (!casters.empty()) {
+          const auto& in_way = add_casters(b);
+          // The second of two views takes the lamps from the first, whose light is whole by then, and asks where that didn't show it.
+          out = first ? shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, unclouded(first->shares), first->step, in_way, opacity)
+                : keyed && keyed->lamps && !nearest ? shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity, keyed->kept(b, *description, surfaces, step, copied, true))
+                                                    : shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
+        }
+        if (!clouds) return out;
+        std::vector<graph::NodeRef> taken = shadows::add_clouds(b, *description, surfaces, out, step);
+        for (std::size_t k = 0; k < out.size(); ++k) before_clouds.emplace_back(taken[k], out[k]);
+        return taken;
       };
     if (!casters.empty() && registry_->kind(shadows::kLampChanges) && !view3d::many_lamps(*description->scene3))
       roots.changes = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, std::span<const graph::Input> shares) {
         std::vector<graph::NodeRef> of;
         for (const graph::Input& i : shares) of.push_back(i.node);
-        return shadows::add_changes(b, *description, surfaces, of, scenes, step);
+        return shadows::add_changes(b, *description, surfaces, unclouded(of), scenes, step);
       };
   }
   // What the key instants about the frame say of its light, before what it finds for itself.
@@ -845,7 +863,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       graph::TodayRoots::Placed out;
       out.how = view3d::PlacesStated;
       const auto& s = *description->scene3;
-      if (!roots.shares || !view3d::nodes_hold(s)) return out;  // no shadow, or as the pixel has it
+      if (casters.empty() || !view3d::nodes_hold(s)) return out;  // no shadow, or as the pixel has it
       const auto how = shadows::placed::how_of(*description, add_casters(b), step, whole);
       out.how |= view3d::PlacesInShadow | (how.moves ? view3d::PlacesMove : 0u) | (whole ? view3d::PlacesWhole : 0u);
       std::vector<graph::NodeRef> each;

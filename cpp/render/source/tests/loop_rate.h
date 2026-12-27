@@ -79,7 +79,7 @@ class GpuTimes {
   }
   void clear() {
     std::lock_guard l(m_);
-    waiting_.clear(), spans_.clear(), frames_.clear();
+    waiting_.clear(), spans_.clear(), frames_.clear(), again_ = 0;
   }
   // Once the job has settled. Time covered by any interval, and between one frame's last and the next one's first:
   // negative where they overlap.
@@ -105,6 +105,8 @@ class GpuTimes {
     gap_ = gaps[gaps.size() / 2], longGap_ = gaps[gaps.size() * 9 / 10];
   }
   std::uint64_t busy() const { return busy_; }
+  // Submissions whose work was made again because it did not fit.
+  std::uint32_t again() const { return again_; }
   // After finish(): of the time from one frame's first submission to a later one's end, what no submission ran in, and the
   // longest stretch of it.
   std::pair<std::uint64_t, std::uint64_t> idle(std::uint32_t from, std::uint32_t to) const {
@@ -125,14 +127,25 @@ class GpuTimes {
   void read(std::size_t keep) {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       const auto [serial, pos] = waiting_.front();
+      const auto c = ended(serial);
+      // Work that did not fit in the room it was given: the engine makes the frame again with more. Its time was spent.
+      if (c.outcome == gpu::Outcome::Failed && c.incidents.empty()) ++again_;
       // Missing (including expired) brackets invalidate a profile rather than counting as zero.
-      const auto c = device_.wait(serial);
-      if (c.outcome != gpu::Outcome::Completed || !c.gpuStartNs || c.gpuEndNs <= c.gpuStartNs)
-        throw std::runtime_error("missing submission GPU interval");
+      else if (c.outcome != gpu::Outcome::Completed) throw std::runtime_error("a submission failed: " + c.what);
+      if (!c.gpuStartNs || c.gpuEndNs <= c.gpuStartNs) throw std::runtime_error("missing submission GPU interval");
       spans_.emplace_back(c.gpuStartNs, c.gpuEndNs);
       if (pos == UINT32_MAX) continue;  // uploads alone
       const auto [frame, made] = frames_.try_emplace(pos, spans_.back());
       if (!made) frame->second = {std::min(frame->second.first, c.gpuStartNs), std::max(frame->second.second, c.gpuEndNs)};
+    }
+  }
+  gpu::Completion ended(gpu::Serial serial) {
+    try {
+      return device_.wait(serial);
+    } catch (const gpu::SubmissionFailed&) {  // it has ended, so what it left is told at once
+      gpu::Completion c;
+      device_.onComplete(serial, [&c](const gpu::Completion& x) { c = x; });
+      return c;
     }
   }
   gpu::Device& device_;
@@ -141,6 +154,7 @@ class GpuTimes {
   std::vector<std::pair<std::uint64_t, std::uint64_t>> spans_;
   std::map<std::uint32_t, std::pair<std::uint64_t, std::uint64_t>> frames_;
   std::uint64_t busy_ = 0, frame_ = 0;  // frame_: the median from a frame's first start to its last end
+  std::uint32_t again_ = 0;
   std::int64_t gap_ = 0, longGap_ = 0;
 };
 
