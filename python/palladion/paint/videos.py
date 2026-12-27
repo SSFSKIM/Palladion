@@ -109,29 +109,38 @@ class VideoPaint(ImagePaint):
     It begins when what wears it comes on screen, and goes on whatever becomes of that. `trim=(2, 5.5)` plays those seconds of the
     file, `(2, None)` from there to its end, where it stays on its last frame. `speed=.5` is half as fast and -1 backwards,
     `loop=True` plays it over and over, `loop=8` with 8 seconds a round, and `delay=1` has it wait. `time=` a value shows the second
-    of the file that the value says: `time=4 + 2*x.value`. A clip of `scene.video` is painted as a file is, its plate until it is bought."""
+    of the file that the value says: `time=4 + 2*x.value`. A clip of `scene.video` is painted as a file is, its plate until it is bought.
+    `matte=` and `premultiplied=` as of a `P.VideoMobject`: a cut-out on a surface lets through what is behind it, and with
+    `alpha_cutoff=.5` that surface has holes there and a cut-out's shadow."""
 
-    def __init__(self, video, *, trim=None, speed=1, loop=False, delay=0, time=None, color=None, **place):
+    SHOWS = ("color",)  # what of a surface it can be
+
+    def __init__(self, video, *, trim=None, speed=1, loop=False, delay=0, time=None, matte=None, premultiplied=None, color=None, **place):
         if color is not None:
             raise ValueError("a video is painted in its own colours: color= is an ImagePaint's")
         if place.get("crop") is not None:
             raise ValueError("a video is painted whole so far: crop= is an ImagePaint's")
+        self._cut_out = matte, premultiplied
         self._says = {"trim": trim, "speed": speed, "loop": loop, "delay": delay, "time": time}
         super().__init__(video, **place)
 
     def _take(self, video) -> None:
         if not is_video(video):
             raise TypeError(f"VideoPaint takes a video's file, or a clip of scene.video, not {type(video).__name__}")
-        file, what = opened(video, script_of(call_site()), "VideoPaint")
+        file, what = opened(video, script_of(call_site()), "VideoPaint", *self.__dict__.pop("_cut_out"))
         self.playing, self.name = Playing.of(file, what, **self.__dict__.pop("_says")), file.name
         high, wide = file.shape
-        # As opaque as it is, and as large.
-        self.pixels = file.plate if file.plate is not None else np.broadcast_to(np.full(4, 255, np.uint8), (high, wide, 4))
+        # As large as it is, and opaque or not.
+        self.pixels = file.plate if file.plate is not None else np.broadcast_to(np.array([255, 255, 255, 128 if file.media.alpha else 255], np.uint8), (high, wide, 4))
+
+    def shown(self) -> Footage:
+        """The node of the package that has its pictures: of each use a new one, whose clock is its wearer's."""
+        return self.playing.footage()
 
     def node(self, pixels=None, **how) -> Node:
         if self.playing.file.plate is not None:
             return super().node(pixels, **how)
-        shown = self.playing.footage()
+        shown = self.shown()
         return Node(None, footage=shown, **how).add(shown)
 
     def differs(self, other) -> str | None:
