@@ -10,9 +10,30 @@
 # prints each shard's slice. The frame loop's own tests (`pld_loop_*`) are from #626's hosted run; the
 # sanitize model shards, the coverage run (cpp/render/loop/CMakeLists.txt), are #718's, four at a
 # time on an eight-core host.
+# The GPU programs' are from an L4 instead (the 51st's gpu-smoke), one at a time: a landing halves them over two
+# cards (ci/hosts.toml `shares`), and no hosted runner has a GPU.
 default = 2
 
 [ctest.release]
+pld_view3d_shutter_gpu_test = 751
+pld_render_sky_gpu_test = 421
+pld_view3d_images_gpu_test = 283
+pld_view3d_raster_gpu_test = 246
+pld_view3d_air_gpu_test = 100
+pld_render_shadows_frames_gpu_test = 85
+pld_render_copies_frames_gpu_test = 82
+pld_light_gpu_test = 80
+pld_view3d_cards_gpu_test = 67
+pld_render_sky_frames_gpu_test = 66
+pld_view3d_glass_gpu_test = 60
+pld_world2d_gpu_test = 51
+pld_view3d_glow_gpu_test = 41
+pld_render_frame_gpu_test = 40
+pld_loop_finish_gpu_test = 27
+pld_render_shadows_gpu_test = 26
+pld_view3d_lit_gpu_test = 15
+pld_loop_output_gpu_test = 15
+pld_daemon_jobs_gpu_test = 10
 pld_scene_sparse_test_shard_0 = 310
 pld_scene_sparse_test_shard_1 = 187
 pld_scene_sparse_test_shard_3 = 155
