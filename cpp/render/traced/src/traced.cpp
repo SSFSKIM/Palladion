@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <ranges>
 #include <stdexcept>
 
 #include "../../view3d/src/id_step.h"
@@ -50,7 +51,7 @@ enum Pass : U { WriteAddresses, Clear, Begin, Groups, Recall, Paths, Measure, Ro
 // (materials::Asked), what the shaders say, and a further wave.
 enum Wave : U { AskedGroups, Answers, Further, kInWave };
 constexpr U kWaves = 64;             // even: a round begins with the lists of turn 0, which the last groups of the one before have made empty
-constexpr U kRoundOf = 1 << 14, kMostRounds = 64, kWaits = 64, kAskersAcross = 128;  // traced_state.slang's and traced.slang's
+constexpr U kRoundOf = 1 << 14, kMostRounds = 64, kWaits = 80, kAskersAcross = 128;  // traced_state.slang's and traced.slang's
 constexpr U kAskedPiece = 8;         // samples that one thread follows there: in a room each asks five or ten times
 constexpr U kAskedSamples = 4 << 20; // and a node's of all pixels
 constexpr U in_round() { return 1 + kInWave * kWaves; }
@@ -66,7 +67,7 @@ static_assert(sizeof(Moment) == 176);
 struct Frame {
   U seed, lamps, lobes, takes, things, has, reach, casting, steps;
   float cell;
-  U none[2];
+  U veiled, none;
   float background[4];
   Moment moment[rays::kMoments];
 };
@@ -175,9 +176,17 @@ std::vector<U> casting_of(const rays::Casters& c, U draws) {
   return out;
 }
 
+// For each draw its first copy among what lets some of a lamp's light through; the others have 0.
+std::vector<U> veiled_of(const rays::Casters& c, U draws) {
+  std::vector<U> out(draws);
+  for (const rays::CopiesOf& one : std::views::reverse(c.copies))  // of several steps' the first
+    if (const U draw = one.index & 0xffffff; draw < draws) out[draw] = one.first;
+  return out;
+}
+
 // Where what follows a Frame begins, in bytes.
 struct Places {
-  std::size_t lamps = 0, lobes = 0, takes = 0, reach = 0, casting = 0, things = 0, bytes = 0;  // `takes`, `reach`, `casting`: 0 for none
+  std::size_t lamps = 0, lobes = 0, takes = 0, reach = 0, casting = 0, veiled = 0, things = 0, bytes = 0;  // `takes`, `reach`, `casting`, `veiled`: 0 for none
 };
 Places places(const Node& n, const view3d::FrameData& view) {
   const auto even = [](std::size_t b) { return (b + 15) & ~std::size_t(15); };
@@ -187,6 +196,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   p.bytes = even(p.lobes + light::lobe_table().size_bytes());
   if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
   if (const std::size_t words = reach_of(s).size()) p.reach = p.bytes, p.bytes = even(p.bytes + words * sizeof(U)), p.casting = p.bytes, p.bytes = even(p.bytes + 2 * sizeof(U) * s.draw_count);
+  if (!n.inputs[Veils].empty()) p.veiled = p.bytes, p.bytes = even(p.bytes + sizeof(U) * s.draw_count);
   p.things = p.bytes, p.bytes += rays::met::bytes(view);
   return p;
 }
@@ -342,6 +352,10 @@ void put(const CpuContext& c, const materials::Asked* asked) {
     const std::vector<U> casting = casting_of(*opaque.at(1), s.draw_count);
     std::memcpy(to + at.casting, casting.data(), casting.size() * sizeof(U)), f.casting = U(at.casting / 4);
   }
+  if (at.veiled) {
+    const std::vector<U> veiled = veiled_of(*regions::FrameContext::from(c.frame).producers.rays->scenes.back(), s.draw_count);  // Things::all's order
+    std::memcpy(to + at.veiled, veiled.data(), veiled.size() * sizeof(U)), f.veiled = U(at.veiled / 4);
+  }
   f.things = U(at.things / 4);
   const std::vector<U> things = rays::met::things(c.frame, view, *regions::FrameContext::from(c.frame).producers.rays->scenes.at(0));
   std::memcpy(to + at.things, things.data(), things.size() * 4);
@@ -491,7 +505,6 @@ std::string refusal(const scene::FrameDescription& d) {
   has(some([](const scene::Draw3& w) { return w.layers != nullptr; }), "a coat, a sheen or a gloss drawn out one way on a surface");
   has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
   has(some([](const scene::Draw3& w) { return (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) || (w.kind == scene::Draw3::Kind::Shape && shapes::steps_of(*w.shape) > 1); }), "a surface that changes its shape while the shutter is open");
-  has(some([](const scene::Draw3& w) { return w.copied && w.copied->own[4] != eval::kNone; }), "copies that have an opacity of their own");
   has(some([](const scene::Draw3& w) { return w.vertex_colors && w.translucent; }), "a see-through surface with a colour at each corner");  // whose opacity no ray asks
   has(some([](const scene::Draw3& w) { return w.material.throws != 1; }), "a glow that lights other things more or less than it shines");
   has(scene::cutters_slide(d), "a cut that moves through a thing while the shutter is open");  // rays know of one place of it

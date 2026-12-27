@@ -168,26 +168,28 @@ struct Film : eval::test::Rows {
     return done();
   }
   /// Three blocks over a floor, each with a colour, a metalness, a roughness and a glow of its own: as three things, or as copies of one.
-  std::shared_ptr<const scene::OpenedScene> three(bool copies) {
+  std::shared_ptr<const scene::OpenedScene> three(bool copies, bool thin = false) {
     using eval::test::Kind;
     eye_above();
     const auto sun = light();
     base(sun, P::Illuminance, constant({2})), base(sun, P::Rotation, constant({std::sin(.3), 0, 0, std::cos(.3)}));
     block({0, 0, -.5}, {12, 9, .5}, {.7, .7, .7});
     const std::vector<double> places{-2.5, 0, .75, 0, .5, .75, 2.5, -.5, .75};
-    const std::vector<float> colours{.8f, .1f, .1f, .2f, .7f, .2f, .3f, .3f, .9f}, metal{0, .5f, 1}, rough{1, .6f, .3f}, glow{0, 0, 0, .6f, .2f, 0, 0, 0, .1f};
+    const std::vector<float> colours{.8f, .1f, .1f, .2f, .7f, .2f, .3f, .3f, .9f}, metal{0, .5f, 1}, rough{1, .6f, .3f}, glow{0, 0, 0, .6f, .2f, 0, 0, 0, .1f}, there{.4f, 1, .7f};
     const std::array<double, 3> half{.6, .8, .3};
     if (!copies) {
       for (std::size_t k = 0; k < 3; ++k) {
         const U n = block({places[3 * k], places[3 * k + 1], places[3 * k + 2]}, half, {colours[3 * k], colours[3 * k + 1], colours[3 * k + 2]});
         base(n, P::Metalness, constant({metal[k]})), base(n, P::Roughness, constant({rough[k]}));
         base(n, P::Emission, constant({glow[3 * k], glow[3 * k + 1], glow[3 * k + 2]}));
+        if (thin) base(n, P::Opacity, constant({there[k]}));
       }
     } else {
       const U rows = table(3);
       column(rows, "at", Kind::Place, 3, S::ColumnSource::Sampled);
       constants(rows, "tint", Kind::Color, 3, colours), constants(rows, "metal", Kind::Number, 1, metal);
       constants(rows, "rough", Kind::Number, 1, rough), constants(rows, "glow", Kind::Color, 3, glow);
+      if (thin) constants(rows, "there", Kind::Number, 1, there);
       for (int k = 0; k < 4; ++k) samples(rows, {places});
       S::CopiesT c;
       c.table = rows, c.place = 0;
@@ -199,6 +201,7 @@ struct Film : eval::test::Rows {
       std::erase_if(has, [](const auto& p) { return p->id == P::BaseColor; });
       base(n, P::BaseColor, scene_expr({read(1, 0), read(1, 1), read(1, 2)})), base(n, P::Metalness, scene_expr({read(2)})), base(n, P::Roughness, scene_expr({read(3)}));
       base(n, P::Emission, scene_expr({read(4, 0), read(4, 1), read(4, 2)}));
+      if (thin) base(n, P::Opacity, scene_expr({read(5)}));
     }
     t().root = par({frames(2)});
     return done();
@@ -522,9 +525,11 @@ TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// The copies of a thing that have a look of their own are met with it, as so many things would be.
-TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
-  const std::array scenes{Film().three(false), Film().three(true)};
+// The copies of a thing that have a look of their own are met with it, as so many things would be; and one that is there in part lets as much
+// light by, of a lamp's too.
+class TracedCopies : public ::testing::TestWithParam<bool> {};
+TEST_P(TracedCopies, EachIsMetWithItsOwnLook) {
+  const std::array scenes{Film().three(false, GetParam()), Film().three(true, GetParam())};
   ASSERT_TRUE(scenes[0] && scenes[1]);
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
@@ -551,11 +556,12 @@ TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
   }
   const double codes = double(pictures[0].size());
   std::printf("[traced] copies beside things: %.4f codes apart, %.4f in the mean, %zu of %.0f by more than 8\n", apart / codes, more / codes, off, codes);
-  EXPECT_LT(apart / codes, .4);
+  EXPECT_LT(apart / codes, GetParam() ? .8 : .4);  // which of its samples pass a copy is another choice than a thing's
   EXPECT_LT(std::abs(more / codes), .05);
   EXPECT_LT(off, pictures[0].size() / 300);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
+INSTANTIATE_TEST_SUITE_P(All, TracedCopies, ::testing::Values(false, true), [](const auto& at) { return at.param ? "ThereInPart" : "Whole"; });
 
 }  // namespace
 }  // namespace palladion::render::traced::test

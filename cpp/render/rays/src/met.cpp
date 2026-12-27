@@ -16,7 +16,7 @@ using U = std::uint32_t;
 
 // met.slang's, after a copied draw's Chunk.
 struct OwnLook {
-  U first = 0, rows = 1, work = ~0u, own[4] = {~0u, ~0u, ~0u, ~0u};
+  U first = 0, rows = 1, work = ~0u, own[5] = {~0u, ~0u, ~0u, ~0u, ~0u};
 };
 
 std::vector<std::shared_ptr<const eval::RowWork>> looks_of(const scene::Scene3& s) {
@@ -65,7 +65,8 @@ std::vector<U> things(const void* frame, const view3d::FrameData& view, const Ca
       if (as.looks && at != scene.copies.end()) {
         own.first = at->first, own.rows = at->rows, own.work = U(std::ranges::find(works, as.looks->hash, [](const auto& w) { return w->hash; }) - works.begin());
         const rows::Layout of = rows::layout_of(*as.looks);
-        for (std::size_t k = 0; k < std::size(own.own); ++k)  // a ray asks no row for its opacity, the fifth
+        static_assert(std::tuple_size_v<decltype(as.own)> == std::size(OwnLook{}.own));
+        for (std::size_t k = 0; k < std::size(own.own); ++k)
           if (as.own[k] != eval::kNone) own.own[k] = U(of.kept.at(as.own[k]));
       }
       put(own);

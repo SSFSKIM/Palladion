@@ -4182,7 +4182,8 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
       }
     }
   }
-  d.casts_shadows = p.casts_shadows && !p.lets_through && d.domain == S::RadiometricDomain::SceneReferred;
+  // With all the light a path asks what lets light through how much of a lamp's it takes (cpp/render/traced).
+  d.casts_shadows = p.casts_shadows && (!p.lets_through || ctx_.all_light) && d.domain == S::RadiometricDomain::SceneReferred;
   d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && (p.lets_through || e_.never_opaque(i));
   return d;
 }

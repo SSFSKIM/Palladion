@@ -61,7 +61,8 @@ struct TracedFrame {
     uint casting;          // for `casters`, by the first draw of a structure where the others of it are, both counted from here
     uint steps;            // how many of `moment` there are, each for as many samples
     float cell;            // how wide the cells are that paths learn by, in pixels at their distance
-    uint pad[2];
+    uint veiled;           // for `veils`: each draw's first copy there
+    uint pad;
     float4 background;     // display-linear, as what is shown as written is: linear sRGB; all light is linear Rec. 2020 (light_colour.slang)
     TracedMoment moment[8];
 };
@@ -123,7 +124,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex(), triangle = q.CandidatePrimitiveIndex();
-            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), path, q.CandidateInstanceIndex(), draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
+            if (meets(copyTakes(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), draw, q.CandidateInstanceIndex(), kInSeen), path, q.CandidateInstanceIndex(), draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
         }
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
@@ -141,33 +142,67 @@ uint casterOf(uint first, uint geometry) {
 }
 // Whether a thing is in a lamp's way.
 bool blocks(uint draw, uint lamp) { return g.frame->reach == 0u || hasLamp(lampsBlockedBy(MET_WORDS + g.frame->reach, draw), lamp); }
-// How much of a lamp's light comes along a way as far as `end`.
-float open(float3 from, float3 way, float end, Path path, uint lamp) {
+// How much of a lamp's light comes along a way as far as `end`. `asks`: but for what surfaces take of it whose shaders have a say in that.
+struct Open {
+    float share;
+    bool asks;
+};
+Open open(float3 from, float3 way, float end, Path path, uint lamp) {
     if ((g.frame->has & 1u) != 0u && g.frame->reach != 0u) {
         RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
         q.TraceRayInline(g.casters, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         while (q.Proceed())
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(casterOf(q.CandidateInstanceID(), q.CandidateGeometryIndex()), lamp)) q.CommitNonOpaqueTriangleHit();
-        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return 0.0;
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return { 0.0, false };
     } else if ((g.frame->has & 1u) != 0u) {
         RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
         q.TraceRayInline(g.casters, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         q.Proceed();
-        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return 0.0;
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return { 0.0, false };
     }
     uint took = 0u;
+    bool asks = false;
 #ifdef GLASS
     if ((g.frame->has & 2u) != 0u) {
         RayQuery<RAY_FLAG_NONE> q;
         q.TraceRayInline(g.veils, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         while (q.Proceed())
-            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(q.CandidateInstanceID() + q.CandidateGeometryIndex(), lamp))
-                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), kTakesAll);
-        if (took >= kTakesAll) return 0.0;
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+                const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex();
+                if (!blocks(draw, lamp)) continue;
+#ifdef ASKS
+                if ((g.wave & kAsksNoMore) == 0u && askedLook(g.asks, draw) != kNoLook) {
+                    asks = true;
+                    continue;
+                }
+#endif
+                const uint take = takes(draw, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0);
+                took = min(took + copyTakes(take, draw, q.CandidateInstanceIndex(), (MET_WORDS + g.frame->veiled)[draw]), kTakesAll);
+            }
+        if (took >= kTakesAll) return { 0.0, false };
     }
 #endif
-    return lets(took);
+    return { lets(took), asks };
 }
+#ifdef ASKS
+// The next of those surfaces, past `begin`.
+Hit nextAsked(float3 from, float3 way, float begin, float end, Path path, uint lamp) {
+    Hit o = { 1.0, 1.0, 1.0, 1e9, 0u, 0u, 0.0 };
+    RayDesc r = rayOf(from, way, end);
+    r.TMin = begin;
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> q;
+    q.TraceRayInline(g.veils, RAY_FLAG_NONE, path.bit, r);
+    while (q.Proceed())
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+            const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex();
+            if (askedLook(g.asks, draw) != kNoLook && blocks(draw, lamp)) q.CommitNonOpaqueTriangleHit();
+        }
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return o;
+    o.far = q.CommittedRayT(), o.draw = q.CommittedInstanceID() + q.CommittedGeometryIndex(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics();
+    o.placed = q.CommittedObjectToWorld3x4(), o.instance = q.CommittedInstanceIndex();
+    return o;
+}
+#endif
 // A way as its ray goes: under the triangle's own plane, where a smooth normal still sees light, along it.
 float3 above(float3 way, float3 flat) {
     const float over = dot(way, flat);
@@ -178,9 +213,10 @@ float counts(float mine, float other) {
     const float share = other / mine;
     return 1.0 / (1.0 + share * share);
 }
-float arriving(Lamp l, uint lamp, Met m, LampWay to, Path path) {
-    if ((l.flags & kLampCasts) == 0u) return 1.0;
-    return open(m.from, above(to.way, m.flat), to.far * .99999, path, lamp);
+static const float kToLamp = .99999;  // of the way
+Open arriving(Lamp l, uint lamp, Met m, LampWay to, Path path) {
+    if ((l.flags & kLampCasts) == 0u) return { 1.0, false };
+    return open(m.from, above(to.way, m.flat), to.far * kToLamp, path, lamp);
 }
 
 // How a surface sends a lamp's light on to a path. What the path meets after a surface that sends light far apart is taken as rougher than
@@ -273,6 +309,15 @@ struct Found {
     float3 light, shown;
     bool lit;
 };
+// A lamp's light on its way to the surface that the path is at, through surfaces whose shaders say how much they take of it: it is found
+// before the path goes on, one of them after another.
+struct Asking {
+    float3 light, way;          // what of it would get to the eye, by what was asked so far
+    float begin, end;
+    uint lamp;                  // counted from 1; 0: none is
+    uint does;                  // kOver: the path ends there; kNotBack: what the light brings isn't of what comes back to that surface
+};
+static const uint kOver = 1u, kNotBack = 2u;
 // A sample on its way.
 struct Walk {
     Path path;
@@ -287,6 +332,7 @@ struct Walk {
     float backOf, backBefore;   // what of that gets to the eye, and what the eye had before it
     float spread;               // how far apart the surfaces so far sent what comes along: 0 as a mirror does, 1 as a matte one
     float gone;                 // how long the path is so far
+    Asking asking;
     Found found;
 };
 // What came along the way that a cell gave or could have given.
@@ -318,7 +364,7 @@ Walk begun(uint2 p, uint n) {
     const float along = length(w.way);
     w.way /= along, w.towards = w.way;
     w.begin = w.path.moment->near * along, w.end = w.path.moment->far * along;
-    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.hope = 0.0, w.spread = 0.0, w.back = 0u, w.backOf = 0.0, w.backBefore = 0.0, w.gone = 0.0;
+    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.hope = 0.0, w.spread = 0.0, w.back = 0u, w.backOf = 0.0, w.backBefore = 0.0, w.gone = 0.0, w.asking = {};
     w.found = { 0.0, f->background.rgb, false };
     return w;
 }
@@ -394,9 +440,15 @@ bool sendOn(inout Walk w, Hit h, Met m) {
         const float3 sent = sendsFrom(ways, m.s, lobe, lamps[which], least, table, to.way).of(lamps[which]) * to.radiance;
         if (any(sent != 0.0)) {
             const float share = brought / all;
-            const float by = to.density == 0.0 ? 1.0 / share : counts(share * to.density, sendsAlong(ways, guide, to.way).density) / (share * to.density);
-            const float3 light = sent * (by * arriving(lamps[which], which, m, to, w.path));
-            w.found.light += w.part * light, sentOn += lightLuminance(light);
+            const Open here = arriving(lamps[which], which, m, to, w.path);
+            // Through what is asked a lamp's light is found in this way alone.
+            const float by = to.density == 0.0 ? 1.0 / share : (here.asks ? 1.0 : counts(share * to.density, sendsAlong(ways, guide, to.way).density)) / (share * to.density);
+            const float3 light = sent * (by * here.share);
+            sentOn += lightLuminance(light);
+            if (here.asks) {
+                w.asking.light = w.part * light, w.asking.way = above(to.way, m.flat), w.asking.begin = 0.0, w.asking.end = to.far * kToLamp, w.asking.lamp = which + 1u, w.asking.does = 0u;
+                w.from = m.from;
+            } else w.found.light += w.part * light;
         }
     }
 
@@ -408,7 +460,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     const float hope = lightLuminance(sendsOn) * guide.light;
     // One surface of a path hears at its end what came back to it, each as likely.
     if (lightLuminance(sendsOn) > 1e-6 && unitOf(scatterBits(scattered ^ 0x5bd1e995u)) * float(w.step + 1u) < 1.0)
-        w.back = guide.cell + 1u, w.backOf = lightLuminance(sendsOn), w.backBefore = lightLuminance(w.found.light);
+        w.back = guide.cell + 1u, w.backOf = lightLuminance(sendsOn), w.backBefore = lightLuminance(w.found.light), w.asking.does |= kNotBack;
     if (w.step == 0u) w.hope = guide.share > 0.0 ? hope : 0.0;
     else {
         const float goes = clamp(w.hope > 0.0 && guide.share > 0.0 ? hope / w.hope : w.step >= 2u ? max(sendsOn.r, max(sendsOn.g, sendsOn.b)) : 1.0, .05, w.step >= kLong ? .98 : 1.0);
@@ -427,7 +479,9 @@ bool sendOn(inout Walk w, Hit h, Met m) {
         if (lamps[k].kind == kLampDirectional || (k < 64u && !hasLamp(mine, k)) || !lampAlong(lamps[k], m.from, w.towards, to)) continue;
         const float by = all > 0.0 ? counts(sends.density, brings(shapeFor(m.s, lobe, lamps[k], least, table), lamps[k]) / all * to.density) : 1.0;
         if (!(by > 0.0)) continue;
-        const float3 light = to.radiance * (by * arriving(lamps[k], k, m, to, w.path));
+        const Open here = arriving(lamps[k], k, m, to, w.path);
+        if (here.asks) continue;
+        const float3 light = to.radiance * (by * here.share);
         w.found.light += w.part * sendsFrom(ways, m.s, lobe, lamps[k], least, table, w.towards).of(lamps[k]) * light, w.ahead += lightLuminance(light);
     }
     w.part *= 1.0 - m.shut, w.glint = w.part * sends.mirrored, w.part *= sends.light();
@@ -455,6 +509,11 @@ float3 ended(Walk w, uint n) {
 #ifdef ASKS
 // The answer of the shader that the surface wears which a path has met. An occlusion of the author's holds nothing back of what is followed from thing to thing.
 uint answered(inout Walk w, Hit h, uint4 words) {
+    if (w.asking.lamp != 0u) {  // of a lamp's light that goes through it
+        w.asking.light *= 1.0 - saturate(unpackMaterial(words, -w.asking.way).opacity), w.asking.begin = asfloat(asuint(h.far) + 8u);
+        if (!(max(w.asking.light.r, max(w.asking.light.g, w.asking.light.b)) > 0.0)) w.asking.lamp = 0u;
+        return (w.asking.does & kOver) != 0u ? kEnds : kGoesOn;
+    }
     Met m = metAt(h, w.from, w.way, 0.0, w.step != 0u);
     const MaterialRecord r = unpackMaterial(words, m.s.normal);
     if (r.opacity < 1.0 && byLayer(w.path, 0x300u + w.step, h.instance, h.draw, h.triangle) >= r.opacity) {
@@ -474,14 +533,25 @@ uint answered(inout Walk w, Hit h, uint4 words) {
     m.shown = false, m.shut = 0.0;
     return sendOn(w, h, m) ? kGoesOn : kEnds;
 }
+// As far as the next surface that has a say in a lamp's light; or the light is there. In the last wave one that is still in its way takes all.
+uint asksOn(inout Walk w, inout Hit h) {
+    h = nextAsked(w.from, w.asking.way, w.asking.begin, w.asking.end, w.path, w.asking.lamp - 1u);
+    if (h.far >= 1e9) {
+        w.found.light += w.asking.light;
+        if ((w.asking.does & kNotBack) != 0u) w.backBefore += lightLuminance(w.asking.light);
+    } else if ((g.wave & kAsksNoMore) == 0u) return kAsks;
+    w.asking.lamp = 0u;
+    return (w.asking.does & kOver) != 0u ? kEnds : kGoesOn;
+}
 // How a path meets a thing: what the eye sees straight as its camera's pixels lie there, and the rest as wide as a pixel at the length of the whole path.
 SeenBy seenBy(Walk w, Hit h) {
     const SurfaceCamera eye = w.path.moment->camera;
     SeenBy by = {};
-    by.way = w.way;
-    if (w.step != 0u) {
+    const bool toLamp = w.asking.lamp != 0u;
+    by.way = toLamp ? w.asking.way : w.way;
+    if (w.step != 0u || toLamp) {
         by.wide = eye.pixel * (eye.perspective != 0.0 ? w.gone + h.far : 1.0);
-        waysAcross(w.way, by.x, by.y);
+        waysAcross(by.way, by.x, by.y);
         return by;
     }
     const float3 axis = cross(eye.down, eye.across);
@@ -497,8 +567,8 @@ struct Waits {
     uint at, index, n;     // whose samples it follows: the list's entry, the pixel's place in it and the sample
     uint pad;
 };
-struct Kept { uint4 words[16]; };  // as many as traced.cpp's kWaits: a float3 that begins inside of 16 bytes can't lie in memory as it is
-static const uint kWaits = 64u;
+struct Kept { uint4 words[20]; };  // as many as traced.cpp's kWaits: a float3 that begins inside of 16 bytes can't lie in memory as it is
+static const uint kWaits = 80u;
 Kept* keptAt(uint slot) { return (Kept*)((uint*)g.asks + (g.asks->own + kWaits * slot)); }
 static const uint kAskersAcross = 128u;  // traced.cpp's
 
@@ -536,7 +606,13 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
     }
     uint does = resumes ? answered(o.walk, o.hit, answerOf(g.asks, slot)) : kGoesOn;
     for (;;) {
-        if (does == kGoesOn) does = follow(o.walk, o.hit);
+        if (o.walk.asking.lamp != 0u) {
+            if (does == kEnds) o.walk.asking.does |= kOver;
+            does = asksOn(o.walk, o.hit);
+        } else if (does == kGoesOn) {
+            does = follow(o.walk, o.hit);
+            if (o.walk.asking.lamp != 0u) continue;
+        }
         if (does == kGoesOn) continue;
         if (does == kAsks) {
             *keptAt(slot) = reinterpret<Kept>(o);

@@ -10,7 +10,8 @@
 //                beginning, the Chunk of a copied one is; and where the draws of a structure that begins with it are, the second first
 //   MET_TAKES    with GLASS: from there, view3d::Takes
 //   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows. Then after a copied one's Chunk comes an OwnLook, and a
-//                copy met has its own colour, metalness, roughness and glow; without it all have the draw's
+//                copy met has its own colour, metalness, roughness and glow; without it all have the draw's. What it takes of the light by an
+//                opacity of its own copyTakes says
 #pragma once
 #include "../rays/let_by.slang"
 
@@ -89,7 +90,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
 struct OwnLook {
     uint first, rows;   // the first instance of its copies: one for each row, and as many again for each further place in the shutter
     uint work;          // which of the products has the values; ~0: every copy has the draw's look
-    uint own[4];        // of the first row, words in it: colour, metalness, roughness, glow; ~0: it is the draw's
+    uint own[5];        // of the first row, words in it: colour, metalness, roughness, glow, opacity; ~0: it is the draw's
 };
 bool numbers(float3 v) { return all((asuint(v) & 0x7F800000u) != 0x7F800000u); }
 // As copies.slang makes a copy's look for the raster, and lookOf takes it.
@@ -109,6 +110,20 @@ void wearOwn(inout Look d, OwnLook* o, uint instance) {
     if (o->own[1] != ~0u && numbers(values[o->own[1] + row])) d.params.x = values[o->own[1] + row];
     if (o->own[2] != ~0u && numbers(values[o->own[2] + row])) d.emission.w = values[o->own[2] + row];
 }
+#ifdef GLASS
+// What a copy of a draw takes of the light where the draw takes `take`: one may have an opacity of its own, which is of the draw's.
+// `instance`, `first`: the one that was hit, and the first of the draw's copies in that structure; kInSeen: it is the one of all that is seen.
+static const uint kInSeen = ~0u;
+uint copyTakes(uint take, uint draw, uint instance, uint first) {
+    uint* things = MET_WORDS + MET_THINGS;
+    if (take == 0u || things[3u * draw] != 0u) return take;
+    OwnLook* o = (OwnLook*)(things + things[3u * draw + 1u] + 7u);
+    if (o->work == ~0u || o->own[4] == ~0u) return take;
+    const float v = ((float*)MET_ROWS[o->work])[o->own[4] + (instance - (first == kInSeen ? o->first : first)) % o->rows];
+    if (!numbers(v) || v >= 1.0) return take;
+    return uint(-log2(max(1.0 - (1.0 - lets(take)) * max(v, 0.0), 1e-6)) * float(kTakes) + .5);
+}
+#endif
 #endif
 
 // The triangle that a ray met, in the scene.

@@ -161,15 +161,14 @@ TEST(AllLight, SaysOfEveryPartOfACopy) {
   auto& [places, child, below, looks, own, params] = none;
   (void)places, (void)child, (void)below, (void)looks, (void)params;  // the last with a shader alone
   static_assert(std::tuple_size_v<std::remove_reference_t<decltype(own)>> == 5, "a copy has more of its own than its colour, metalness, roughness, glow and opacity: met.slang's OwnLook, or refusal()");
-  for (U k = 0; k < 4; ++k) {
-    const auto d = made([&](Frame& f) { const auto c = copied(); c->own[k] = 0, f.draw.copied = c; });
+  for (U k = 0; k < 5; ++k) {
+    const auto d = made([&](Frame& f) { const auto c = copied(); c->own[k] = 0, f.draw.copied = c, f.draw.translucent = k == 4; });
     EXPECT_EQ(refusal(*d), "") << k;
   }
   refused("copies that give their shader numbers of their own", [](Frame& f) {
     const auto c = copied();
     c->own[0] = 0, f.draw.copied = c, f.draw.shader = std::make_shared<const scene::ShaderCall>();
   });
-  refused("copies that have an opacity of their own", [](Frame& f) { const auto c = copied(); c->own[4] = 0, f.draw.copied = c, f.draw.translucent = true; });
 }
 
 }  // namespace
