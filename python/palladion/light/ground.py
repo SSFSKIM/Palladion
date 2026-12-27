@@ -2,7 +2,10 @@
 of a `P.Ground`, and the sheets in which what throws a shadow or gives a lamp's light a shape stands there.
 
 A ground is said in the places of the drawing. `Floor` keeps how a lit shape lay in it as it was lit, and what stands there is worked out as it is seen
-from that shape, and written in the shape's own coordinates. So a room keeps its shadows wherever it goes, with all that stands in it, and a copy of it has its own."""
+from that shape, and written in the shape's own coordinates. So a room keeps its shadows wherever it goes, with all that stands in it, and a copy of it has its own.
+
+What lies on a card in the world (`P.InWorld`) lies here by its place on that, however the card stands, as the engine takes it (`on_its_card`): where "the scene" is
+said below, it is the sheet, the card's or the scene's own."""
 
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ from palladion.core.scene import SceneInvalid
 from palladion.ground import Eye, Plane, Space, Surface, unit
 from palladion.ground import place as place_of
 from palladion.ir import schema_fb as fb
+from palladion.mobject.embed import _card_above, on_its_card
 from palladion.mobject.frame import add, mul
 from palladion.mobject.handle import Mobject
 from palladion.mobject.values import fold, is_expr
@@ -91,7 +95,33 @@ def _size(m):
 
 def _now(node) -> tuple:
     """Where a node's own coordinates are in the scene, at every moment."""
-    return tuple(node.read_world(k) for k in (0, 1, 4, 5, 12, 13))
+    return sheeted(node.read_world(k) for k in (0, 1, 4, 5, 12, 13))
+
+
+def begins_at(node, *said, **how) -> tuple:
+    """Where they are as the film begins."""
+    return _paint._scene_from_local(node, *said, sheet=True, **how)
+
+
+def sheeted(values) -> tuple:
+    """What is read of where things are in the world, on the sheet that each lies on."""
+    values = tuple(values)
+    return tuple(X.replace_leaves(list(values), on_its_card)) if any(map(is_expr, values)) else values
+
+
+def _live(at) -> tuple:
+    """Where an object is at every moment."""
+    return tuple(fold(v) for v in sheeted(place_of(at, live=True)))
+
+
+def on_sheet(points, node, number: Callable) -> np.ndarray:
+    """The places (x, y) that some of a node's are on its sheet, as the film begins."""
+    p = np.array([[number(v) for v in q] for q in points]).reshape(-1, 3)
+    if len(p) and node is not None and (card := _card_above(node)) is not None:
+        world = np.reshape([number(card.read_world(k)) for k in range(16)], (4, 4))
+        if abs(np.linalg.det(world[:3, :3])) > 1e-18:  # else the card has no size yet
+            p = (p - world[3, :3]) @ np.linalg.inv(world[:3, :3])
+    return p[:, :2]
 
 
 def _solid(m) -> np.ndarray:
@@ -124,7 +154,7 @@ def maps_of(node) -> tuple:
     """What takes a lit shape's own coordinates to the drawing's as it was lit, and to the scene's as the film begins, and the first of these to the second."""
     place = begins = node.lit.now(node)
     try:
-        begins = _paint._scene_from_local(node)
+        begins = begins_at(node)
     except (NotImplementedError, ValueError):  # a layout puts it somewhere, and what stands there with it
         pass
     if _size(begins) < 1e-6 * _size(place):  # it grows out of nothing, and is worked out as it was lit
@@ -172,7 +202,7 @@ class Floor:
         """Where an object is in the drawing at every moment, as seen from here, and a place stays where it is."""
         if not isinstance(at, Mobject):
             return place_of(at)
-        return applied(self.place, *_undo(_now(self.node), *place_of(at, live=True))) if self.node is not None else place_of(at, live=True)
+        return applied(self.place, *_undo(_now(self.node), *_live(at))) if self.node is not None else _live(at)
 
     def began(self, plane: Plane) -> Plane:
         """A plane of its space as the film begins."""
@@ -224,7 +254,7 @@ def outlines(shapes, number: Callable) -> list[tuple]:
     for m in shapes:
         if m._owns_members() and m._submobjects:
             continue
-        p = np.array([[number(v) for v in q] for q in m._own_points()[:, :2]]).reshape(-1, 2)
+        p = on_sheet(m._own_points(), m.node, number)
         if isinstance(m, VMobject) and len(p) % 4 == 0 and m._base_box("points") is None:  # four to a curve, of which two aren't on it
             p = np.einsum("tk,nkd->ntd", curve, p.reshape(-1, 4, 2)).reshape(-1, 2)
         if len(p):
@@ -338,7 +368,7 @@ class Sheet:
             return was
         if isinstance(foot, Mobject):
             try:
-                was = tuple(self.thing.number(v) for v in tuple(foot.live.get_center())[:2])
+                was = tuple(self.thing.number(v) for v in _live(foot))
             except (NotImplementedError, ValueError):  # not known then
                 pass
             return tuple(map(float, self.floor.back(np.array([was]))[0]))
@@ -435,10 +465,10 @@ def pictured(outlined: Callable, nodes: list, every: tuple, colours: bool) -> tu
 def own_size(node) -> float:
     """How large a node's own lengths are in the scene as the film begins."""
     try:
-        size = _size(_paint._scene_from_local(node))
+        size = _size(begins_at(node))
     except (NotImplementedError, ValueError):  # not known then
         size = 0.0
-    return size if size > 1e-9 else max(_size(_paint._scene_from_local(node, placed=False)), 1e-9)
+    return size if size > 1e-9 else max(_size(begins_at(node, placed=False)), 1e-9)
 
 
 def _holds(top, node) -> bool:
@@ -478,9 +508,9 @@ def hang(lamp, floors: list[Floor], middle: tuple, number: Callable) -> tuple | 
     if floor.node is not None:  # its light reaches as far in a room that has grown small
         lamp._lamp.reach = fold(lamp.reach.value * _size(floor.inner) * _size(of) / long)
     try:
-        own, foot = _paint._scene_from_local(lamp.node), None
+        own, foot = begins_at(lamp.node), None
         if hung is not None:
-            foot = tuple(number(v) for v in place_of(hung.at, live=True))
+            foot = tuple(number(v) for v in _live(hung.at))
             if isinstance(hung.at, Mobject):
                 foot = tuple(map(float, floor.back(np.array([foot]))[0]))
         at, front = put(own, floor.begins, foot, None if foot is not None else number(node.base("value")[0]))
@@ -505,7 +535,7 @@ def grown(screen) -> tuple:
     node = next((m.node for m in screen.get_family() if isinstance(m.node, _Path2D)), None)
     if node is None:
         return 1.0, 1.0
-    drawn = max(_size(_paint._scene_from_local(node, placed=False)), 1e-9)
+    drawn = max(_size(begins_at(node, placed=False)), 1e-9)
     return own_size(node) / drawn, fold(_size(_now(node)) / drawn)
 
 

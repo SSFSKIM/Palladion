@@ -234,8 +234,8 @@ class Hollow(Form):
         return _swelled(body.sunk(k, k, self.depth), _paint._inverse(place))
 
 
-from .ground import (CRISP, STILL, Floor, Lights, OnSurface, Shadow, Sheet, Standing, Thing, alike, applied, grown, hang,  # noqa: E402  (a form as those above)
-                     lit_places, maps_of, pictured, shone, things)
+from .ground import (CRISP, STILL, Floor, Lights, OnSurface, Shadow, Sheet, Standing, Thing, alike, applied, begins_at, grown, hang,  # noqa: E402  (a form as those above)
+                     lit_places, maps_of, on_sheet, pictured, sheeted, shone, things)
 
 
 # -- light on an object ----------------------------------------------------------------------------------------------------
@@ -1057,6 +1057,8 @@ def place(core, compiler) -> None:
             core.root.add(lamp.node)
             compiler.__dict__.setdefault("_for_drawings", set()).add(id(lamp.node))
             lamp._upright = 1  # also in a scene of solids
+            if lamp._kind == "near":  # one that burns where something on a card in the world is, for the drawings there: by its place on that
+                lamp.node.translation = sheeted(lamp.node.base("translation"))
         lamp.begins()
         for screen in lamp._screens:
             if screen.node.parent is None:
@@ -1435,14 +1437,14 @@ def _shine(core, lamp, nodes: list, floors: dict, at: dict, number: Callable) ->
         if not floors and by is None:
             continue
         if where is None:
-            m = _paint._scene_from_local(lamp.node, "lamp that shines through something", "put it where it is as the film begins, and have it move from there")
+            m = begins_at(lamp.node, "lamp that shines through something", "put it where it is as the film begins, and have it move from there")
             x, y, z = (number(v) for v in (lamp._lamp.base("translation") if lamp.far else (*middle, lamp.front.value)))  # as the engine has a lamp stand in what holds it
             where = *(applied((*m[:4], 0.0, 0.0), x, y) if lamp.far else applied(m, x, y)), z * _size_of(m)
         rooms: dict = {}  # what one eye sees
         for floor in floors.values():
             rooms.setdefault(tuple(np.round((floor.eye.x, floor.eye.y, floor.eye.k), 6)), []).append(floor)
         rooms = [some for some in rooms.values() if away is None or alike(some[0].space, away.ground.space())] or [[Floor(None, by.ground.space())]]
-        points = np.array([[number(v) for v in p] for p in screen.get_all_points()[:, :2]]).reshape(-1, 2)
+        points = on_sheet(screen.get_all_points(), next((m.node for m in screen.get_family() if m.node is not None), None), number)
         if len(points) > 1 and not np.ptp(points, 0).any():
             raise SceneInvalid(f"what a lamp shines {screen.word} is as small as a point as the film begins, and where it stands goes by how it is drawn then: "
                                "have it grow from a little more than nothing, .01 of its size", lamp.node.site)

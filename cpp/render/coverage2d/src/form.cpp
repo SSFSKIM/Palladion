@@ -271,9 +271,10 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
         for (size_t k = 0; k < 6; ++k) one.w[FLAT_TURN + k] = of->to[k];
         one.w[FLAT_HIGH] = c.rise, one.w[FLAT_STANDS] = !c.lies, one.w[FLAT_ALPHA] = c.alpha, one.w[FLAT_FAR] = c.far > 0 ? 1 / c.far : 0, one.w[FLAT_INVERSE] = c.inverse;
         if (!std::ranges::all_of(one.w, [](double v) { return fits(word(v)); })) continue;
-        if (c.stands) {
-          one.sheet = &c;
-          one.picture |= FLAT_SHEET | (c.shadow ? FLAT_SHADOW : 0);
+        // Of a plane that leans a pixel may span many cells of it: there it has softer ones too, as a sheet does.
+        if (c.stands || (net && net->leans)) {
+          if (c.stands) one.sheet = &c;
+          one.picture |= c.stands ? FLAT_SHEET | (c.shadow ? FLAT_SHADOW : 0) : FLAT_LEVELS;
           const scene::PictureUse* last = nullptr;
           bool more = false;
           const auto add = [&](const scene::PictureUse& pic, PlacedCoverage& placed) {
@@ -294,7 +295,8 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
             if (auto next = place_coverage(*pic, *q, c.inverse, resources, store)) add(*pic, *next);
           // The author supplies blurs for a light, not for a camera. Continue the last
           // until its drawing fits in one cell: even a hard-edged window can be minified.
-          for (double factor = 2; last && more; factor *= 2) {
+          const double widest = c.stands ? INFINITY : .3 * net->covers * unit;  // what the longest pixel asks for (ground.h)
+          for (double factor = 2; last && more && !one.levels.empty() && one.levels.back()[LEVEL_WIDTH] < widest; factor *= 2) {
             auto next = place_coverage(*last, *q, c.inverse, resources, store, factor);
             if (!next) break;
             more = false;
@@ -521,12 +523,12 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     for (const Flat& one : flats) {
       for (size_t k = 0; k < FLAT_WORDS; ++k) real(at + k, one.w[k]);
       w[at + FLAT_PICTURE] = one.picture;
-      if (one.sheet) {
-        const size_t sheet = w.size();
+      if (!one.levels.empty()) {
+        const size_t sheet = w.size(), marks = one.sheet ? FORM_SHEET_WORDS : 0;
         w[at] = uint32_t(sheet), w[at + 1] = uint32_t(one.levels.size());
-        w.resize(sheet + FORM_SHEET_WORDS + LEVEL_WORDS * one.levels.size());
-        for (size_t i = 0; i < FORM_SHEET_WORDS; ++i) real(sheet + i, (*one.sheet->stands)[i]);
-        size_t next = sheet + FORM_SHEET_WORDS;
+        w.resize(sheet + marks + LEVEL_WORDS * one.levels.size());
+        for (size_t i = 0; i < marks; ++i) real(sheet + i, (*one.sheet->stands)[i]);
+        size_t next = sheet + marks;
         for (const auto& level : one.levels) {
           for (size_t j = 0; j < LEVEL_PICTURE; ++j) real(next + j, level[j]);
           w[next + LEVEL_PICTURE] = uint32_t(level[LEVEL_PICTURE]);

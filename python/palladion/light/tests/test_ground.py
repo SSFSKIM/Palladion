@@ -12,6 +12,7 @@ from palladion import light as module
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr
 from palladion.light import ground as space
+from palladion.mobject.embed import _card_above
 from palladion.mobject.frame import linear_of
 from palladion.mobject.values import fold, is_expr
 from palladion.rig.reads import _reader, as_it_begins
@@ -57,9 +58,9 @@ def pane(w: float = 2, h: float = 1, **kw) -> P.Rectangle:
 
 
 def scene_of(node, at: dict = {}) -> np.ndarray:  # noqa: B006
-    """What takes a node's own places (x, y, 1) to the scene's, with other numbers `at` for some values."""
+    """What takes a node's own places (x, y, 1) to the scene's, or to those of its card in the world, with other numbers `at` for some values."""
     m = np.eye(3)
-    while node is not None and node.type_name != "Scene":
+    while node is not None and node.type_name not in ("Scene", "InWorld"):
         L, t = linear_of(node), node.base("translation")
         m = np.array([[*(value(v, at) for v in (L[0, 0], L[0, 1], t[0]))], [*(value(v, at) for v in (L[1, 0], L[1, 1], t[1]))], [0, 0, 1]]) @ m
         node = node.parent
@@ -75,6 +76,8 @@ def value(v, at: dict = {}) -> float:  # noqa: B006
         def _read(self, target, frame):
             if target.channel == "property" and target.node in at and target.component == 0:
                 return np.float64(at[target.node])
+            if target.channel in ("world", "points_box", "anchor_box"):
+                assert target.frame is _card_above(target.node)  # the engine takes what is on two sheets each by its own
             if target.channel == "world":
                 return np.float64(scene_of(target.node, at)[{0: (0, 0), 1: (1, 0), 4: (0, 1), 5: (1, 1), 12: (0, 2), 13: (1, 2)}[target.component]])
             if target.channel in ("points_box", "anchor_box"):
@@ -657,3 +660,49 @@ def test_a_room_that_begins_small_is_as_soft_when_it_is_large(made) -> None:
         a, = made(scene, floor)
         got.append([(value(c.picture.base("blur_sigma")[0], {t.node: 1}), marks(c.stands)[-1][1]) for c in a.casters if c.picture is not None])
     assert np.allclose(*got, rtol=.02) and len(got[0]) == 2
+
+
+@pytest.mark.parametrize("how", ["upright", "aside", "turning", "lit there"])
+def test_a_room_on_a_card_in_the_world_is_lit_as_it_is_drawn(made, how) -> None:
+    """Whatever the card does in the scene, all that lies on it lies by its place on the card: as in the flat drawing."""
+    def of(card: bool) -> tuple:
+        t, far, ground = P.ValueTracker(0), P.Lamp(direction=SUN), P.Ground(-2.6, horizon=.9)
+        bulb, under = P.Dot((2, 1.5, 0)), P.Dot((2, -1.6, 0))
+        near = P.Lamp(bulb, front=ground.under(under), reach=3)
+        window = pane(1, 1).move_to((-1, 1, 0))
+        beam = P.Lamp(direction=(.2, .6, -.8), through=window, away=ground.wall(-1.1))
+        left, right = pane(.2, 1.5).move_to((-.3, -1.6, 0)), pane(.2, 1.6).move_to((.3, -1.75, 0))
+        girl = P.VGroup(left, right, pane(.8, 1.4).move_to((0, -.4, 0)))
+        girl.shift(t.value * P.RIGHT)  # she walks past
+        shoe = pane(.3, .1).move_to((-3, -2.4, 0)).shift(t.value * P.RIGHT)
+        cat = P.VGroup(pane(.6, .5).move_to((-3, -2.1, 0)).shift(t.value * P.RIGHT), shoe).stand_on(ground, foot=shoe)
+        floor, wall = pane(14, 3.2, color=FLOOR).move_to((0, -2.7, 0)), pane(14, 5.1, color=WALL).move_to((0, 1.45, 0))
+        room = P.VGroup(wall, floor)
+        whole = P.VGroup(room, girl, cat, bulb, under)
+        held = P.InWorld(whole) if card else P.VGroup(whole)
+        lit = lambda: (room.set_light(far, beam, near, form={FLOOR: ground, WALL: ground.wall(-1.1)}, casts=[girl, cat]), girl.set_light(far))  # noqa: E731
+        if how != "lit there":
+            lit()
+        if card and how in ("upright", "lit there"):
+            held.rotate(P.PI / 2, axis=P.RIGHT).shift((3, 4, 5))
+        elif card and how == "aside":
+            held.scale(2).shift((3, 4, 0))
+        elif card:
+            held.rotate(P.PI / 2 + t.value, axis=P.RIGHT)
+        if how == "lit there":
+            lit()
+        scene = P.Scene(camera=P.Camera()) if card else P.Scene()
+        scene.add(held)
+        out, hung = [], []
+        for paint in made(scene, floor, wall, girl[2], look=lambda: hung.append(np.array([value(v) for v in (*near._lamp.translation, near._lamp.reach)]))):
+            forms = [paint.form, paint.stands, *(c.stands for c in paint.casters)]
+            for k in (0, .7):
+                out += [marks(form, {t.node: k}) if form is not None else None for form in forms]
+            out += [np.array([value(v, {t.node: k}) for v in p.blur_sigma]) for c in paint.casters if c.picture is not None for p in (c.picture, *c.softer) for k in (0, .7)]
+            out.append(np.array([value(v) for v in paint.shadow or ()]))
+        return [*out, hung[0]]
+
+    flat, there = of(False), of(True)
+    assert len(flat) == len(there) > 40
+    for k, (a, b) in enumerate(zip(flat, there)):
+        assert (a is None) == (b is None) and (a is None or np.allclose(a, b, atol=1e-5)), (k, a, b)
