@@ -599,6 +599,8 @@ class Gatherer {
         float off = moves(was[i]->to_world, is[i]->to_world) + size(x.color - y.color) + std::fabs(x.metal - y.metal) + std::fabs(x.rough - y.rough) + std::fabs(x.opacity - y.opacity) + std::fabs(x.share - y.share) + std::fabs(x.cut - y.cut) +
                     part(size(x.glow - y.glow), std::max(size(x.glow), size(y.glow))) + size(x.inner - y.inner) + part(size(x.inner_glow - y.inner_glow), std::max(size(x.inner_glow), size(y.inner_glow))) + float(x.unlit != y.unlit) + float(x.shades != y.shades);
         if (was[i]->shape != is[i]->shape) off += .02f;  // by how much isn't looked at
+        // Nor by how much what its shader is asked with.
+        if (x.worn >= 0 && y.worn >= 0 && a.worn[std::size_t(x.worn)].call->follows != b.worn[std::size_t(y.worn)].call->follows) off += .02f;
         each_one[i] = off, most = std::max(most, off), out.moved += off;
       }
       if (most > 0) out.by[{Change::kBody, node}] = std::move(each_one);
@@ -2641,11 +2643,11 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   return out;
 }
 
-SceneWatch watch_scene(const ir::Container& package, unsigned threads) {
+SceneWatch watch_scene(const ir::Container& package, unsigned threads, const OpenSurfaceAnswers& answers) {
   ir::Diagnostics unsaid;
   const auto evaluator = SceneEvaluator::create(package, unsaid);
   if (!evaluator) return {};
-  return Gatherer(package, *evaluator, threads ? threads : std::max(1u, std::thread::hardware_concurrency()), nullptr).watch(evaluator->duration());
+  return Gatherer(package, *evaluator, threads ? threads : std::max(1u, std::thread::hardware_concurrency()), nullptr, answers).watch(evaluator->duration());
 }
 
 SentLight::Between SentLight::between(const FrameGrid& grid, std::int64_t time) const {

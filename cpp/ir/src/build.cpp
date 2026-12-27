@@ -695,7 +695,7 @@ bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, const Measu
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const eval::SceneWatch watch = eval::watch_scene(*package, how.threads);
+  const eval::SceneWatch watch = eval::watch_scene(*package, how.threads, how.answers);
   if (!watch.jumps.empty()) baked(build).jumps = watch.jumps;
   if (!measured) return true;
   const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = how.kept, .threads = how.threads, .answers = how.answers, .watch = &watch, .blobs = how.blobs});
