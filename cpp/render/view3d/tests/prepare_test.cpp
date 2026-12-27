@@ -290,8 +290,9 @@ TEST(View3dPrepare, TheAirOfAShutterIsThatOfEachOfItsMoments) {
     std::memcpy(&all, bytes.data(), sizeof all);
     ASSERT_EQ(all.moments, air.moments());
     abi::AirNeed needs[kLayers];
-    std::memcpy(needs, bytes.data() + 4 * all.needs, sizeof needs);
-    EXPECT_GT(needs[2].way, 20), EXPECT_LT(needs[2].soft, 3);
+    std::memcpy(needs, bytes.data() + std::size_t(4) * all.needs, sizeof needs);
+    EXPECT_GT(needs[2].way, 20);
+    EXPECT_LT(needs[2].soft, 3);
     std::vector<std::uint32_t> table(13 * 7), grown(13 * 7);
     for (std::uint32_t k = 0; k < all.moments; ++k) {
       const double t = (k + .5) / all.moments;
@@ -314,8 +315,12 @@ TEST(View3dPrepare, TheAirOfAShutterIsThatOfEachOfItsMoments) {
     }
     std::memcpy(grown.data(), wider.data() + wider.size() - (bytes.size() - sizeof all - 4 * all.stride * all.moments - sizeof needs), 4 * grown.size());
     std::size_t few = 0, more = 0;
-    for (std::size_t b = 0; b < table.size(); ++b) few += std::popcount(table[b]), more += std::popcount(grown[b]), EXPECT_EQ(table[b] & ~grown[b], 0u);
-    EXPECT_LT(few, 3 * table.size()), EXPECT_GT(more, few);
+    for (std::size_t b = 0; b < table.size(); ++b) {
+      few += std::popcount(table[b]), more += std::popcount(grown[b]);
+      EXPECT_EQ(table[b] & ~grown[b], 0u);
+    }
+    EXPECT_LT(few, 3 * table.size());
+    EXPECT_GT(more, few);
   }
 }
 
