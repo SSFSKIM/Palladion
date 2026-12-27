@@ -220,6 +220,44 @@ class Way:
         self.left = {n: float(v[-1]) for n, v in self.rows.items() if n[0] == "bone"}
         self.far = np.array([place[-1, 0], place[-1, 1], (high + up)[-1]]), float(turn[-1])
 
+    def in_time(self, far, times, by=None) -> None:
+        """Has it be so far along its way, `far`, at the seconds `times`, as one is who goes along with another: what it does by itself goes as fast as that then does. A leap takes as long as it
+        takes, and what waits is on the ground. `by`: the places and the turns of a way that it goes back along, which its own has as a straight one."""
+        s, t = np.abs(self.s) / max(abs(float(self.s[-1])), 1e-9), self.t
+        share, times = np.asarray(far, float) / float(far[-1]), np.asarray(times, float)
+        moving = np.flatnonzero((s > 1e-4) & (s < 1 - 1e-4))
+        if len(moving) < 4:
+            return
+        when = lambda x: np.interp(x, share, times)  # noqa: E731
+        if getattr(self, "leaps", None):
+            goes, comes = [], []
+            for a, b in self.leaps:
+                middle = float(np.interp((a + b) / 2, t, s))
+                if 1e-4 < middle < 1 - 1e-4:
+                    goes.append((a, b)), comes.append(float(when(middle)))
+            room = np.diff(np.r_[comes[0] - 10.0, comes, comes[-1] + 10.0])
+            half = [min((b - a) / 2, .4 * room[i], .4 * room[i + 1]) for i, (a, b) in enumerate(goes)]
+            own, then = np.array(goes).reshape(-1), np.array([v for m, h in zip(comes, half) for v in (m - h, m + h)])
+        else:
+            i, j = moving[0], moving[-1]
+            x = np.linspace(s[i], s[j], 65)
+            up = np.maximum.accumulate(s[i:j + 1]) + 1e-12 * np.arange(j + 1 - i)
+            own, then = np.interp(x, up, t[i:j + 1]), when(x)
+            then = np.maximum.accumulate(then) + 1e-9 * np.arange(len(then))
+        first = min(float(own[0]), float(then[0]))
+        begins, ends = float(then[0]) - first, float(then[-1]) + float(t[-1] - own[-1])
+        now = np.linspace(0.0, ends, max(math.ceil(ends * RATE), 2) + 1)
+        at = np.interp(now, np.r_[begins, then[then > begins + 1e-6], ends], np.r_[0.0, own[then > begins + 1e-6], t[-1]])
+        self.rows = {n: np.interp(at, t, v) for n, v in self.rows.items()}
+        self.there = float(np.interp(self.there, np.r_[0.0, own, t[-1]], np.r_[begins, then, ends]))
+        self.s, self.t, self.times, self.seconds = np.interp(at, t, self.s), now, now, ends
+        if by is not None:
+            places, turns = by
+            along = np.r_[0.0, np.cumsum(np.hypot(*np.diff(places, axis=0).T))]
+            x = np.abs(self.s) / max(abs(float(self.s[-1])), 1e-9) * along[-1]
+            self.rows |= {("place", k): np.interp(x, along, places[:, i]) for i, k in enumerate("xy")} | {("place", "turn"): np.interp(x, along, turns)}
+            self.far = np.array([*places[-1], self.far[0][2]]), float(turns[-1])
+
     # -- how far it has come by when ---------------------------------------------------------------
     def _rolls(self, long, begins, ends):
         """An even pace between a start and a stop, with the turns before and after where it makes them on the spot."""

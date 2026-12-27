@@ -20,7 +20,7 @@ MOST = .5
 #: How much of a tilt under it a body takes back in its chest, and with its head; and a tilt that it no longer rights itself from, in sines.
 RIGHTS, UPRIGHT, LIES = .5, .4, .7
 #: Of legs that hang: how far below the hip the knees are, in thighs, how much of the shin's length is down, from how far above the ground in shins, over how much, and how far the toes fall, in radians.
-KNEES, SHINS, FROM, OVER, TOES = .10, .97, .28, .30, .38
+KNEES, SHINS, FROM, OVER, TOES = .10, .97, .16, .20, .38
 
 
 def soft(v, most):

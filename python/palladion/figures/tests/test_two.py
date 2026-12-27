@@ -131,3 +131,52 @@ def test_what_two_refuse(file):  # noqa: F811
         girl.pose({"right hand": {"joins": mom["left hand"], "palm": "up"}})
     with pytest.raises(ValueError, match="say `at`"):
         girl.pose({"right hand": {"joins": mom["left shoulder"]}})
+
+
+def test_one_who_stands_inside_a_turn_steps_backward_round_it(file):  # noqa: F811
+    _, mom, girl = pair(file, small=1.0, apart=.55)
+    go = P.Walk(mom, facing=math.pi / 2)  # the one beside its left hand goes backward as it turns to its left
+    with_ = P.Walk(girl, along=go)
+    for t in np.linspace(0, with_.seconds, 40):
+        assert abs(np.linalg.norm(with_.stands(t)[1][:2]) - .55) < .03
+    assert np.allclose(with_.after[1], (0, .55, 0), atol=.01) and np.allclose(with_.after[0], go.after[0], atol=1e-3)
+
+
+def test_it_goes_over_the_ground_that_the_other_goes_over(file):  # noqa: F811
+    _, mom, girl = pair(file)
+    go = P.Walk(mom, by=2, ground=lambda x, y: -.2 * y)
+    assert P.Walk(girl, along=go).after[1][2] == pytest.approx(.4, abs=.01)
+    _, mom, girl = pair(file)
+    go = P.Walk(mom, by=2, ground=lambda x, y: -.2 * y)
+    assert P.Walk(girl, along=go, ground=lambda x, y: 0.0).after[1][2] == pytest.approx(0, abs=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["hops", "rolls"])
+def test_what_has_no_legs_goes_along_as_the_other_does(file, kind):  # noqa: F811
+    def made():
+        if kind == "hops":
+            f = P.Figure.made(kind, {"body": (0, 0, 0)}, parts={"body": P.Box(.2, .2, .3).shift((0, 0, .15))}, goes={"hops": {}})
+        else:
+            f = P.Figure.made(kind, {"body": (0, 0, .2)}, parts={"body": P.Cylinder(.2, .1, direction=P.RIGHT).move_to((0, 0, .2))}, goes={"rolls": ["body"]})
+        return P.Figure(file, alive=0), f.shift((.5, 0, 0))
+    mom, other = made()
+    go = P.Walk(mom, by=3)
+    with_ = P.Walk(other, along=go)
+    at = lambda w, t: w.stood[1][1] - w.stands(t)[1][1]  # noqa: E731
+    t = np.linspace(0, go.seconds, 120)
+    lead, late = (np.array([at(w, x + more) for x in t]) for w, more in ((go, 0.0), (with_, .25)))
+    assert np.abs(lead - late).max() < (.25 if kind == "hops" else .05)
+    assert with_.after[1][1] == pytest.approx(go.after[1][1], abs=1e-6)
+    mom, other = made()
+    back = P.Walk(mom, by=-1)
+    assert np.allclose(P.Walk(other, along=back).after[1], (.5, 1, 0), atol=.01)
+
+
+def test_hands_join_of_a_figure_that_has_no_bone_for_its_shoulders(file, monkeypatch):  # noqa: F811
+    s, mom, girl = pair(file)
+    for f in (mom, girl):
+        if "shoulder" in f.plain.card.body:
+            monkeypatch.delitem(f.plain.card.body, "shoulder")
+    a, b = joined(mom, girl)
+    s.play(P.Act(mom, {1: a}), P.Act(girl, {1: b}))
+    assert np.linalg.norm(palm(mom, "left hand")[0] - palm(girl, "right hand")[0]) < .05

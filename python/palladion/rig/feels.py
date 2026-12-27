@@ -154,6 +154,28 @@ def says_any(says) -> bool:
     return any(c[0] == FEELS or breath.is_once(c) for c in says)
 
 
+#: The features of a face: a pose that says all of them has another face on.
+FACE = ("left eye", "right eye", "left brow", "right brow", "mouth")
+_PACE = breath.RATE, breath.MUCH
+
+
+def _anew(says: Mapping, parts=FACE) -> bool:
+    """Whether a pose puts on a whole face, by which what was felt before is over."""
+    return {c[0] for c in says if isinstance(c[1], tuple) and c[1][0] == "drawing"} >= set(parts)
+
+
+def _feels(says: Mapping) -> bool:
+    """Whether a figure that is told so is in the middle of a feeling: a word for what trembles alone is none."""
+    return any(c[0] == FELT and v and c[1] != ("trembles",) for c, v in says.items())
+
+
+def over(says: Mapping, had: Mapping) -> dict:
+    """What ends for a figure that was told `had` and is now set in a pose with another whole face on."""
+    if says_any(says) or not _feels(had) or not _anew(says):
+        return dict(says)
+    return dict.fromkeys((c for c in had if c[0] == FELT), 0.0) | dict.fromkeys((c for c in _PACE if c in had), 1.0) | dict(says)
+
+
 def _taken(says: dict) -> tuple:
     """Takes out of what a pose says what it says of feelings: `(which, what beside them, breaths of a moment)`."""
     mine = {c: says.pop(c) for c in [c for c in says if c[0] == FEELS or breath.is_once(c)]}
@@ -240,8 +262,10 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
     """What the poses of an act say of feelings, as poses of its features and as ways of what is added to the rest; it is taken out of `plain`, as is what they say of those
     features, for that goes through the same act. `begins`: of a pose that is said as a pair, when it begins. `pose`: what a pose says, as controls. `parts`: the features, by how much
     later than its moment an act has each there. None where nothing is felt."""
-    if not any(says_any(says) for says in plain.values()):
+    feels_ = _feels(start)
+    if not any(says_any(says) or feels_ and _anew(says, parts) for says in plain.values()):
         return None
+    breathes = feels_ and any(abs(start.get(c, 1.0) - 1.0) > 1e-6 for c in _PACE)  # whether it is by a feeling that it breathes as it does
     side, other = ("Left", "Right") if seed % 2 else ("Right", "Left")
     now = {c: v for c, v in start.items() if c[0] in parts and isinstance(c[1], tuple) and c[1][0] == "drawing"}
     body = {c[1]: v for c, v in start.items() if c[0] == FELT and v}
@@ -274,21 +298,26 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
         for name, much in breaths.items():
             pulse(("face", "breath"), [(t + breath.ONCE[name][0].begins, 0.0), *((t + k.at, FULL * much * k.full) for k in breath.ONCE[name])])
         if not mix:
+            breathes = breathes and not any(c in _PACE for c in plain[t])
             if mine:
                 keys.setdefault(t, {}).update(mine)
                 for c in mine:
                     if t in begins:
                         out_begins[t, c] = begins[t]
                 now |= mine
-                if {c[0] for c in mine} >= set(parts):  # a whole face put on: what was felt before is over
-                    for control in [c for c in steps if len(c) > 1]:
-                        goes(control, [(max(t - .4, 0.0), None), (t + .3, 0.0)])
+                if feels_ and _anew(mine, parts):  # a whole face put on: what was felt before is over
+                    for control in steps:
+                        goes(control, [(max(leaves(t) - .4, 0.0), None), (t + .3, 0.0)])
+                    if breathes:
+                        plain[t] |= {c: 1.0 for c in _PACE if c not in plain[t]}
+                    feels_ = breathes = False
             if more.get("swallows"):
                 swallow(leaves(t), more["swallows"])
             if "trembles" in more:
                 goes(("trembles",), [(max(leaves(t) - .2, 0.0), None), (max(t, .1), more["trembles"])])
             continue
         h, hides = how(mix), min(max(more.get("hides", 0.0), 0.0), 1.0)
+        feels_, breathes = True, not any(c[0] == breath.BREATH for c in plain[t])
         face = dict(pose({"face": mix}))
         for control in [c for c in face if c[0] not in parts or not isinstance(c[1], tuple) or c[1][0] != "drawing"]:  # numbers of the face that its expressions raise
             plain[t].setdefault(control, face.pop(control))
@@ -389,6 +418,12 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
                 goes((k,), [(t0 + (.45 if k != "laughs" else .30) * T, None), (gone if k != "laughs" else t0 + .55 * T, much), *((gone + s, much if k == "trembles" and k in more else much * w) for s, w in FADES[k])])
         if (much := more.get("swallows", max(h.swallows, .6 * hides * (h.swallows > 0)))) > .05 and gone + .1 < until:
             swallow(gone + .12, much)
+    if any(c in _PACE for says in keys.values() for c in says):  # how it breathes by a feeling and how it is told to otherwise are one way
+        for t in moments:
+            for c in [c for c in _PACE if c in plain[t]]:
+                keys.setdefault(t, {})[c] = plain[t].pop(c)
+                if t in begins:
+                    out_begins[t, c] = begins[t]
     ways = {}
     for control in dict.fromkeys([*steps, *once]):
         ways[FELT, control] = total([*([_way(steps[control])] if control in steps else ()), *once.get(control, ())])
@@ -437,4 +472,4 @@ def given(told: dict, t=None, seed: int = 0) -> None:
             add((part, k), v)
 
 
-__all__ = ["FEELS", "FELT", "Felt", "HOW", "How", "given", "how", "says_any", "spelled", "stood", "told"]
+__all__ = ["FEELS", "FELT", "Felt", "HOW", "How", "given", "how", "over", "says_any", "spelled", "stood", "told"]

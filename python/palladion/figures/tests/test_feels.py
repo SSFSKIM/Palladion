@@ -137,3 +137,41 @@ def test_a_figure_may_be_set_in_a_feeling(file):  # noqa: F811
     girl.set_pose({"feels": "sad"})
     said = {c: v for c, v in girl.get_pose().items()}
     assert said["mouth", ("drawing", "frown")] == 1 and said[feels.FELT, ("chest", "nod")] < -.05 and not any(c[0] == feels.FEELS for c in said)
+
+
+def test_another_face_in_a_later_act_ends_what_was_felt(file):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file)
+    s.add(girl)
+    girl.set_pose({"feels": "sad"})
+    felt = {c: v for c, v in girl._starts([]).items() if c[0] == feels.FELT}
+    assert felt["felt", ("chest", "nod")] < -.05 and felt["felt", ("trembles",)] > .05
+    s.play(P.Act(girl, {1: {"face": "calm"}}, run_time=2))
+    now = girl._starts([])
+    assert max(abs(v) for c, v in now.items() if c[0] == feels.FELT) < 1e-9 and now["breath", "rate"] == pytest.approx(1)
+    girl.set_pose({"feels": "sad"})
+    girl.set_pose({"face": "calm"})
+    now = girl._starts([])
+    assert max(abs(v) for c, v in now.items() if c[0] == feels.FELT) < 1e-9 and now["breath", "rate"] == pytest.approx(1)
+
+
+def test_a_trembling_that_is_told_goes_on_under_another_face(figure):  # noqa: F811
+    told = lambda poses, t: float(figure.act(poses, alive=0, seconds=6).ways["felt", ("trembles",)](np.array([t]))[0])  # noqa: E731
+    assert told({0: {"trembles": .6}, 2: {"face": "happy"}}, 4.0) == pytest.approx(.6)
+    assert told({0: {"feels": "crying"}, 2: {"face": "happy"}}, 4.0) == pytest.approx(0)
+
+
+def test_how_it_breathes_by_a_feeling_and_by_a_word_is_one_way(figure):  # noqa: F811
+    rate = ("breath", "rate")
+    act = figure.act({0: {"breath": "quick"}, 2: {"feels": "sad"}, 6: {"breath": "usual"}}, alive=0, seconds=9)
+    v = act.ways[rate](np.array([.5, 4.5, 8.5]))
+    assert v[0] > 1.3 and 1.02 < v[1] < v[0] and v[2] == pytest.approx(1)
+
+
+def test_who_is_dazed_looks_through_what_is_near(figure, monkeypatch):  # noqa: F811
+    seen = []
+    monkeypatch.setattr(type(figure), "_aim", lambda self, out, s, eye, to, H, n: seen.append(float(np.linalg.norm(to - eye, axis=1)[0])))
+    def far(poses):
+        seen.clear()
+        figure.act({0: {"gaze": (0, -.35, 1.5)}, **poses}, alive=0, seconds=5).state([4.5])
+        return seen[-1]
+    assert far({}) < 1 and far({1: {"feels": "dazed"}}) > 5

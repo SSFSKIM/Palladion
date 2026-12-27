@@ -672,8 +672,13 @@ class Figure:
             to = self.where(g, None, values, n)
             near = np.broadcast_to(np.asarray(values.get(("hips", ("near", g)), 0.0), float), (n,))[:, None]  # of a bench, where it stands before it
             room = np.stack([np.maximum(h - .2, 0.0) for h in told[3:5]] + [np.zeros(n)], 1)
-            to = to + near * np.minimum(np.maximum(seat - to, -room), room)
-            by = by + v[:, None] * (to + np.stack([told[0], told[1], told[2] + told[5]], 1) - seat)
+            was = [values.get(("hips", ("was", g, 6 + i))) for i in range(3)]  # where that was as it sat down on it
+            was = to if all(v is None for v in was) else np.stack([np.broadcast_to(np.asarray(0.0 if v is None else v, float), (n,)) for v in was], 1)
+            on = near * np.minimum(np.maximum(seat - was, -room), room) + np.stack([told[0], told[1], told[2] + told[5]], 1)
+            if (R := self._goes_round("hips", [(g, v)], v, values, n)) is not None:  # the place that it sits on goes round with the seat, and the hips over that
+                over = B[c.body["hips"]]["rest"][:3, 3] - seat
+                on = np.einsum("nij,nj->ni", R, on + over) - over
+            by = by + v[:, None] * (to + on - seat)
             total = total + v
         return by, total
 
@@ -1848,6 +1853,8 @@ class Figure:
             d = H @ np.array([0, -1., 0]) if g is None else self.where(g, S, values) - mid
             r = np.linalg.norm(d, axis=1, keepdims=True) if g is not None else 1.5
             to, far = to + w * T.unit(d), far + w / np.maximum(r, .12)
+        if ("gaze", ("far",)) in values:  # they look through what is before them
+            far = far * (1.0 - .97 * np.clip(values["gaze", ("far",)] * np.ones(n), 0.0, 1.0))[:, None]
         look = lambda k: values.get(("face", ("number", f"look {k}")), 0.0)  # noqa: E731
         yaw, pitch = toward(np.einsum("nji,nj->ni", H, T.unit(to)))
         side, high, low = self.reach

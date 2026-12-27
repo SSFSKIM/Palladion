@@ -55,7 +55,7 @@ def _root(f, limb: str) -> tuple:
     at = [np.asarray(B[c.side(c.body[k], side)]["rest"], float)[:3, 3] for k in ("arm", "forearm", "hand") if k in c.body]
     shape = F.hand(side)
     more = 0.0 if shape is None else float(np.linalg.norm(shape.grip("palm", {k: np.atleast_2d(np.asarray(v, float)) for k, v in HANDS["relaxed"].items()})))
-    return f"{side} shoulder", sum(float(np.linalg.norm(b - a)) for a, b in zip(at, at[1:])) + more
+    return f"{side} shoulder" if "shoulder" in c.body else c.side(c.body["arm"], side), sum(float(np.linalg.norm(b - a)) for a, b in zip(at, at[1:])) + more
 
 
 def _unit(v):

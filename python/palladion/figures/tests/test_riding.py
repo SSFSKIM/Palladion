@@ -90,3 +90,58 @@ def test_legs_that_reach_no_ground_hang(file):  # noqa: F811
     assert foot[.42][2] == pytest.approx(rest[2], abs=1e-6)
     long, shin, _ = girl.plain._thigh("left")
     assert 1.0 - foot[1.0][2] == pytest.approx(shin, abs=.2 * shin) and .7 * long < hips[1.0][1] - foot[1.0][1] < 1.2 * long
+
+
+def test_who_sits_beside_the_middle_goes_round_with_that_place(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, loose=False).shift((.3, 0, 0))
+    seat = P.Box(1.2, .4, .05, key="seat").move_to((0, 0, .45))
+    s.add(seat, girl)
+    girl["hips"]
+    s.play(P.Act(girl, {0: {"hips": {"at": seat, "by": (.3, 0, 0)}}}, run_time=1 / FPS))
+    s.play(seat.animate(run_time=1).rotate(math.pi / 2, axis=(0, 0, 1)))
+    s.wait(2 / FPS)
+    rows = values(s, tmp_path, pld_ir)
+    at = np.array([[float.fromhex(v) for v in r["at hips"]["world"][12:15]] for r in rows])
+    x, y = at[2, :2]
+    assert .25 < x < .35 and np.allclose(at[-1, :2], (-y, x), atol=.02) and np.ptp(at[2:, 2]) < .01
+
+
+def test_what_is_turned_by_the_time_carries_too(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=.25, loose=False)
+    a = .2 * P.expr.sin(3 * P.expr.time())
+    girl.node.rotation = (P.expr.sin(a / 2), 0.0, 0.0, P.expr.cos(a / 2))
+    s.add(girl)
+    girl["head"], girl["hips"]
+    s.wait(1)
+    up = np.array([[float.fromhex(v) for v in r["at head"]["world"][8:11]] for r in values(s, tmp_path, pld_ir)])
+    lean = np.arctan2(-up[:, 1], up[:, 2])
+    assert .02 < np.ptp(lean) < .17
+
+
+@pytest.mark.parametrize("lies", ["turned", "small"])
+def test_its_own_steps_carry_nobody_wherever_it_walks(file, pld_ir, tmp_path, lies):  # noqa: F811
+    def walked(deck):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=.25, loose=False)
+        for n in ("head", "hips"):
+            girl[n]
+        if deck:
+            floor = P.Box(3, 3, .02, key="deck").move_to((0, 0, -.01))
+            floor.add(girl)
+            s.add(floor)
+            s.play(floor.animate(run_time=1 / FPS).shift((0, 0, 1e-6)))
+            if lies == "turned":
+                floor.rotate(math.pi / 2, axis=(0, 0, 1), about_point=(0, 0, 0))
+            else:
+                floor.scale(.5, about_point=(0, 0, 0))
+        else:
+            s.add(girl)
+            s.wait(1 / FPS)
+        s.wait(2 / FPS)
+        s.play(P.Walk(girl, by=1.5 * (.5 if deck and lies == "small" else 1.0)))
+        rows = values(s, tmp_path, pld_ir)
+        h, o = (np.array([[float.fromhex(v) for v in r["at " + n]["world"][12:15]] for r in rows]) for n in ("head", "hips"))
+        d = (h - o) / (.5 if deck and lies == "small" else 1.0)
+        return np.hypot(d[:, 0], d[:, 1])
+    a, b = walked(True), walked(False)
+    n = min(len(a), len(b))
+    assert np.abs(a[:n] - b[:n]).max() < .012

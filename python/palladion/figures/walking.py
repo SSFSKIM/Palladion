@@ -48,6 +48,8 @@ OVER, HANGS = .75, .055
 NODS = 4.0
 #: And at most, however hard a body comes down whose hind legs are shorter than its stride asks.
 NODS_MOST = .22
+#: What a body does in a step that turns it where it stands: it goes down into the knee that carries it round, in legs, bows into the turn, in radians, and goes over that leg and hangs from it so much more.
+DIPS, INTO, MORE_OVER = .040, .05, (.35, .9)
 #: In how many steps' time a body on four legs begins to sink for a leg that will be at its longest.
 SINKS_IN = .08
 #: How much of a way of walking is left in a step on the spot.
@@ -230,6 +232,21 @@ class Path:
         return at + beyond
 
 
+class Backward(Path):
+    """A way that one goes back along, through places given in the order in which it comes to them; `turns`: how far to its left it is turned at each. So far along it is below 0, as it is of any
+    who goes backward."""
+
+    def __init__(self, points, turns):
+        super().__init__(points, dense=True)
+        self._round = np.asarray(turns, float)
+
+    def turn(self, s):
+        return np.interp(-np.asarray(s, float), self._s, self._round)
+
+    def place(self, s):
+        return super().place(-np.asarray(s, float))
+
+
 #: How narrow a bend may get, against the usual one, that spares a wheeled figure a detour, and how much longer a way may be before a narrower one is taken.
 NARROWS, DETOUR = (1.0, .85, .7, .55), 1.25
 
@@ -320,7 +337,8 @@ class Way:
         self.side, self.pairs = from_the_side(F, legs)
         self.path = path if path is not None else Path([(0, 0), (0, -1.0)])
         self.leg = min(x.long for x in legs)
-        last = float(self.path.turn(by)) if by > 0 else 0.0
+        self._bends = by > 0 or isinstance(self.path, Backward)  # whether its way says how it is turned
+        last = float(self.path.turn(by)) if self._bends else 0.0
         self.ends = last if ends is None else last + _wrapped(ends - last) if path is not None else ends
         self.ground = ground
         height = None if ground is None else lambda s: float(ground(*self.path.place(s)))
@@ -331,7 +349,7 @@ class Way:
     def _two(self, by, how, first, ground):
         leg = self.pairs[0][0]
         sole = G.Sole(leg.end[2] - leg.low, leg.heel, leg.ball)
-        begins, last = (float(self.path.turn(0.0)), float(self.path.turn(by))) if by > 0 else (0.0, 0.0)
+        begins, last = (float(self.path.turn(0.0)), float(self.path.turn(by))) if self._bends else (0.0, 0.0)
         if not by:
             begins, last = 0.0, 0.0
         how = [g.but(**{k: much * getattr(g, k) for k, much in SOLID.items()}) for g in how]
@@ -363,7 +381,7 @@ class Way:
         if turns_to and opens is None:
             first = turns_to if (n0 + len(gaits)) % 2 == 0 else SIDES[1 - SIDES.index(turns_to)]
         falls = np.r_[np.zeros(n0), falls, by - clear * (1 - np.arange(1, n1 + 1) / max(n1, 1))]
-        turns = [begins * k / (n0 + .6) for k in range(1, n0 + 1)] + [float(self.path.turn(s)) if by > 0 else 0.0 for s in falls[n0:len(falls) - n1]]
+        turns = [begins * k / (n0 + .6) for k in range(1, n0 + 1)] + [float(self.path.turn(s)) if self._bends else 0.0 for s in falls[n0:len(falls) - n1]]
         if not n0 and by and len(turns) > 1 and abs(begins) > .5 * ALONG:  # it goes into its way over two steps
             turns[0] -= .4 * begins
         if by and more:  # the step that arrives turns already
@@ -371,6 +389,7 @@ class Way:
         start = .4 if by else 0.0
         turns += [last + more * (start + k) / (n1 + start) for k in range(1, n1 + 1)]
         round_ = turns[0] if abs(turns[0]) > .3 else 0.0
+        self.dips = [(k + 1, min(abs(b - a) / ON_SPOT, 1.0)) for k, (a, b) in enumerate(zip([0.0, *turns], turns)) if k < n0 or k >= len(turns) - n1]
         gaits = [gaits[0].but(lift=FIRST * gaits[0].lift), *gaits[1:]] if gaits and not n0 else gaits
         still = lambda g: g.but(**{k: much * getattr(g, k) for k, much in STILL.items()})  # noqa: E731
         self.turns_away = n1
@@ -391,7 +410,7 @@ class Way:
         self.walk = Going(limbs, by, how, first=None if first is None else next((f"{SIDES[x.side]} leg {k}" for k, two in enumerate(self.pairs) for x in two if x.name == first or x.name.startswith(first + " ")), first), ground=ground)
         part = self.walk.parts[-1]
         ahead = .25 * self.leg
-        self.turning = lambda q: self.path.turn(np.clip(part.along(q) + ahead * np.minimum(q, 1), 0, None)) + (self.ends - self.path.turn(by)) * G._smooth(q / part.closed) if by > 0 else 0.0 * q
+        self.turning = lambda q: self.path.turn(np.clip(part.along(q) + ahead * np.minimum(q, 1), 0, None)) + (self.ends - self.path.turn(by)) * G._smooth(q / part.closed) if by > 0 else self.path.turn(part.along(q)) if self._bends else 0.0 * q
         self.feet = {}
         for k, two in enumerate(self.pairs):
             for leg in two:
@@ -458,19 +477,21 @@ class Way:
                     out[leg.name, "toes"] = rows[f"{SIDES[leg.side]} toes"] if two else zero
                 carried[leg.name], air[leg.name] = _blurred((off_ground <= 0) * 1.0, .16 * a_step), off_ground
 
+        dips = sum((much * G._through([0, .42, 1.0], [0, 1, 0], np.clip((q - k + 1.12) / 1.45, 0, 1)) for k, much in self.dips), 0 * q) if two else zero
         # -- the weight goes over the leg that carries it
         whole = sum(carried.values())
         lie = {x.name: x.end[0] + feet[x.name][:, 0] for x in self.F.legs}
-        aside = OVER * _blurred(sum(carried[n] / whole * lie[n] for n in lie), .12 * a_step)
+        aside = (OVER + MORE_OVER[0] * dips) * _blurred(sum(carried[n] / whole * lie[n] for n in lie), .12 * a_step)
         lefts = sum((1 if x.side == 0 else -1) * carried[x.name] for x in self.F.legs) / whole
-        hang = HANGS * _blurred(lefts, .06 * a_step) * going
+        hang = HANGS * (1 + MORE_OVER[1] * dips) * _blurred(lefts, .06 * a_step) * going
         if two:
             twist, lean, curve = rows["twist"], rows["lean"], rows["curve"]
             # What was under way goes on a little as the feet stop, and to set out it lets itself fall forward.
             on = G._through([0, .42, .95, SETTLES], [0, 1, -.22, 0], np.clip(q - part.steps - .75, 0, SETTLES)) * min(float(np.abs(np.diff(part.falls)).mean()) / (.5 * self.leg), 1.0)
-            sets = G._through([0, .3, 1.1], [0, 1, 0], np.clip(q, 0, 1.1)) * min(float(np.diff(part.falls)[0]) / (.5 * self.leg), 1.0) if part.steps and part.falls[1] > part.falls[0] else zero
-            on = on + FALLS / ON * sets
-            hips, chest = (.5 * twist, .2 * lean, hang), (-1.25 * twist, .8 * lean + curve + rows["neck"] - BOWED * on, -1.5 * hang)
+            sets = G._through([0, .3, 1.1], [0, 1, 0], np.clip(q, 0, 1.1)) * min(abs(float(np.diff(part.falls)[0])) / (.5 * self.leg), 1.0) if part.steps and part.falls[1] != part.falls[0] else zero
+            goes = -1.0 if part.steps and part.falls[-1] < part.falls[0] else 1.0  # who goes backward sits back into it, and bows over that
+            on, bow = goes * (on + FALLS / ON * sets), goes * on + FALLS / ON * sets
+            hips, chest = (.5 * twist, .2 * lean, hang), (-1.25 * twist, .8 * lean + curve + rows["neck"] - BOWED * bow - INTO * dips, -1.5 * hang)
             head = rows["head"] - .8 * lean - .9 * curve
             out["fist", ""] = rows["fist"]
             for side in SIDES:
@@ -480,7 +501,7 @@ class Way:
         else:
             hips, chest = (zero, rows["pitch"], hang), (zero, rows["arch"], -.6 * hang)
             out["neck", "nod"] = rows["neck"] - rows["arch"]
-            head, on = rows["head"] - .75 * (rows["neck"] + rows["pitch"]), zero
+            head, on, bow = rows["head"] - .75 * (rows["neck"] + rows["pitch"]), zero, zero
         # -- as high as the legs reach that carry it, and lower where they give
         from .figure import turned
 
@@ -491,6 +512,7 @@ class Way:
             reach = max(leg.long, float(np.linalg.norm(leg.top - leg.end))) * (1 - .002)
             most[leg.name] = end[:, 2] - top[:, 2] + np.sqrt(np.maximum(reach ** 2 - ((top - end)[:, :2] ** 2).sum(-1), (.3 * reach) ** 2))
         up = self._carried(q, part, most) if two and all(g.double >= 0 for g in part.gaits) else rows["y"] - high
+        up = up - DIPS * self.leg * dips
         ease = .006 * self.leg * np.maximum(going, .02)
         up = up - ease * np.log(1 + sum(np.exp((up - v - .5 * self.leg * G._smooth(air[n] / .3)) / ease) for n, v in most.items()))
         if not two:
@@ -502,7 +524,7 @@ class Way:
         ahead = AHEAD * np.clip(_blurred(early(TWISTS) - turn, .1 * a_step), -.7, .7) if two else zero  # a body turns from the head down
         chest = chest[0] + ahead, *chest[1:]
         out |= {("hips", k): v for k, v in zip(("turn", "nod", "tilt"), hips)} | {("chest", k): v for k, v in zip(("turn", "nod", "tilt"), chest)}
-        out |= {("head", "turn"): .8 * np.clip(_blurred(early(.8) - turn, .15 * a_step), -.8, .8) - ahead - .85 * late(hips[0] + chest[0] - ahead, .14), ("head", "nod"): head + bobs + .5 * BOWED * late(on, .12), ("head", "tilt"): -.7 * late(hips[2] + chest[2], .14)}
+        out |= {("head", "turn"): .8 * np.clip(_blurred(early(.8) - turn, .15 * a_step), -.8, .8) - ahead - .85 * late(hips[0] + chest[0] - ahead, .14), ("head", "nod"): head + bobs + .5 * BOWED * late(bow, .12), ("head", "tilt"): -.7 * late(hips[2] + chest[2], .14)}
         if self.seat is not None and two:  # back over the shoulder to where it is to sit, as it turns, and down
             to = self.seat - place
             round_ = np.unwrap(np.arctan2(to[:, 0], -to[:, 1]) - turn)
@@ -655,7 +677,8 @@ class Walk(Animation):
                 by = path.long
         ends = self._facing(g["facing"], own, at) if not away else math.atan2(-d[0], d[1])
         ground = None if g["ground"] is None else lambda x, y: (float(g["ground"](*(A @ np.array([x, y, 0.0]) + b)[:2])) - b[2]) / size
-        way = Way(F, path, by or 0.0, self._how, ends=ends, first=g["first"], ground=ground, seat=own(_where(g["to"])) if away else None, lies=self._lies)
+        how = [h.backward().but(**self._gait) if isinstance(h, G.Gait) else h for h in self._how] if by is not None and by < 0 else self._how
+        way = Way(F, path, by or 0.0, how, ends=ends, first=g["first"], ground=ground, seat=own(_where(g["to"])) if away else None, lies=self._lies)
         if any((goes := going.says(F))[k] for k in ("beats", "waves")):
             far = np.r_[0.0, np.cumsum(np.hypot(*np.diff(np.stack([way.rows.get(("place", k), 0 * way.times) for k in "xy"]))))]
             way.rows |= {n: v for n, v in going.cycles(F, goes, going.Travel(), way.times, far).items() if np.ptp(v)}
@@ -680,28 +703,38 @@ class Walk(Animation):
         if far[-1] < .05 * leg:
             raise ValueError(f"along: beside {lead._figure!r} it has nowhere to go: that one turns on the spot, or it stands where that one turns about")
         here = np.r_[True, np.diff(np.maximum.accumulate(far)) > 1e-7 * far[-1]]
-        path = Path(own[here, :2], dense=True)
-        path._middles, path._turns = path._s, turns[here]
         times, back = t[here] + self._behind, bool((np.diff(own[here, :2], axis=0) * _ahead(turns[here][1:])).sum() < 0)
+        if back:
+            path = Backward(own[here, :2], turns[here])
+        else:
+            path = Path(own[here, :2], dense=True)
+            path._middles, path._turns = path._s, turns[here]
         fast = np.gradient(far, t)
         fast = far[-1] / max(float((fast > .3 * fast.max()).sum()) * t[1], 1e-6) / leg  # legs a second, while it goes
-        ends = path._turns[-1] if g["facing"] is None else self._facing(g["facing"], lambda p: (inward @ (np.asarray(p, float) - b))[:2], own[-1, :2])
-        ground = None if g["ground"] is None else lambda x, y: (float(g["ground"](*(A @ np.array([x, y, 0.0]) + b)[:2])) - b[2]) / float(np.linalg.norm(A[:, 0]))
+        ends = turns[here][-1] if g["facing"] is None else self._facing(g["facing"], lambda p: (inward @ (np.asarray(p, float) - b))[:2], own[-1, :2])
+        level = self._level()
+        ground = None if level is None else lambda x, y: (float(level(*(A @ np.array([x, y, 0.0]) + b)[:2])) - b[2]) / float(np.linalg.norm(A[:, 0]))
         if self._own:
             much, points = 1.0, own[np.unique(np.searchsorted(far, np.linspace(0, far[-1], max(math.ceil(far[-1] / leg / 2), 1) + 1)).clip(0, len(far) - 1))] + (*going.guide(F, going.says(F)), 0.0)
             for _ in range(3):
                 way = going.Way(F, points if not back else points[:1], -float(far[-1]) if back else None, [h.but(pace=much * h.pace) for h in self._how], ends=float(ends), ground=ground, was=self._was)
                 much *= way.seconds / (whole + self._behind)
+            way.in_time(far[here], times, (own[here, :2], turns[here]) if back else None)
         else:
-            way = Way(F, None if back else path, -float(far[-1]) if back else path.long, [self._as_fast(h, fast) for h in self._how], ends=float(ends), first=g["first"], ground=ground, lies=self._lies, keeps=(far[here], times))
+            way = Way(F, path, -path.long if back else path.long, [self._as_fast(h, fast, back) for h in self._how], ends=float(ends), first=g["first"], ground=ground, lies=self._lies, keeps=(far[here], times))
         self._comes(way, A, b)
 
-    def _as_fast(self, gait, fast: float):
+    def _level(self):
+        """How high the ground is at a place of the scene, where that is told: of one who goes along with another, by that one unless it is told itself."""
+        return self._along._level() if self._goes["ground"] is None and self._along is not None else self._goes["ground"]
+
+    def _as_fast(self, gait, fast: float, back: bool = False):
         """A way of walking for one that is to go so many legs a second: longer steps and quicker ones, and a run where that is no walk any more."""
         if isinstance(gait, Paces):
             gait = min((gait, *(PACES[k] for k in ("trot", "canter", "gallop"))), key=lambda g: abs(math.log(g.stride * g.pace / fast)) + .3 * (g is not gait))
         elif (runs := min(max((fast - RUNS[0]) / (RUNS[1] - RUNS[0]), 0.0), 1.0)) > 0:
             gait = mix(gait, G.GAITS["jog"], runs)
+        gait = gait.backward() if back and isinstance(gait, G.Gait) else gait
         much = math.sqrt(fast / (gait.stride * gait.pace))
         return gait.but(**{"stride": gait.stride * much, "pace": gait.pace * much} | self._gait)
 

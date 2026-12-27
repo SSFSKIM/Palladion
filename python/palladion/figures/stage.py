@@ -28,7 +28,7 @@ from palladion.rig import breath, feels, holding, looks
 from palladion.rig.holding import Hands
 from palladion.rig.pose import Pose, Way
 from palladion.rig.posed import Posable
-from palladion.rig.reads import NONE3, _script, at_one_line, current_value, now, on_stage, once, write
+from palladion.rig.reads import NONE3, _script, as_it_begins, at_one_line, current_value, now, on_stage, once, write
 from palladion.rig.spring import SETTLED, Spring, behind, over
 from palladion.three_d.coloring import SpaceHandle, SurfaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
@@ -565,6 +565,7 @@ class Figure(Hands, Posable, SpaceHandle):
         look, _ = says.pop(("gaze", "at"), None), says.pop(("gaze", "startled"), None)
         if feels.says_any(says):
             says = {**{c: 0.0 for c in said if c[0] == feels.FELT}, **feels.stood(says, self._controls.face_says)}
+        says = feels.over(says, self._starts([])._says) if any(c[0] == feels.FELT for c in said) else says
         keys = {0.0: Pose(says, self._controls)}
         has = {h for h in self._in_hands(said)} - {h for _, h, of in takes if of is None} | {h for _, h, of in takes if of is not None}
         self.plain.on_goals(keys, Pose({**self.plain.stands, **dict.fromkeys(said, 0.0)}, self._controls), lambda hand, t: hand in has)
@@ -718,7 +719,7 @@ class Figure(Hands, Posable, SpaceHandle):
         for t, says in plain.items():
             for goal in [c[1][1] for c, v in says.items() if c[0] == "hips" and isinstance(c[1], tuple) and c[1][0] == "on" and v and isinstance(c[1][1].at, Follows) and hasattr(c[1][1].at.of, "get_center")]:
                 with self._as_at(t):  # as it stands by then
-                    says |= {("hips", ("along", goal)): 1.0} | {("hips", ("was", goal, i)): float(v) for i, v in enumerate(self._ways_now(goal, {}))}
+                    says |= {("hips", ("along", goal)): 1.0} | {("hips", ("was", goal, i)): float(v) for i, v in enumerate([*self._ways_now(goal, {}), *self._place_here(goal)])}
 
     def _sinks(self, plain, takes, start, when, late) -> dict:
         """What the weight of a thing does that goes from one hand to another, its own or somebody's: the one that takes it over gives way under it, and the other comes up as it is rid of it.
@@ -2247,6 +2248,8 @@ class Figure(Hands, Posable, SpaceHandle):
         rows = [(("seat", id(g.at.of)), self._in_scene(g), v) for g, v in seats]
         if it._carried:  # where its own steps take it is no matter of what carries it
             gone = [it._steps[n].node.read("value", 0) if (n := ("gone", k)) in it._steps else 0.0 for k in "xyz"]
+            if it._steps and (above := node.parent) is not None and above.parent is not None:  # its steps are told in what it lies in
+                gone = [sum(above.read_world(4 * j + i) * v for j, v in enumerate(gone)) for i in range(3)]
             rows.append((("carried",), tuple(node.read_world(12 + i) - v for i, v in enumerate(gone)), 1.0 - np.minimum(sum(v for _, v in seats), 1.0) if seats else 1.0))
         out = {}
         for key, places, much in rows:
@@ -2264,7 +2267,7 @@ class Figure(Hands, Posable, SpaceHandle):
                     c = "rides", (part, i)
                     out[c] = out.get(c, 0.0) + gives * much * sum(w[k] * off[k] for k in range(3)) / (size * size)
         if it._carried:  # what is up in its own space, less what was as it was put there
-            x, y, z, w = (float(fold(v)) for v in node.base("rotation"))
+            x, y, z, w = (as_it_begins(v) if isinstance(v, X.Expr) else float(v) for v in map(fold, node.base("rotation")))
             for i, v in enumerate((2 * (x * z - w * y), 2 * (y * z + w * x))):
                 out["rides", ("up", i)] = gives * (node.read_world(4 * i + 2) / size - v)
         return out
