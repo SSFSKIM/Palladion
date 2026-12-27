@@ -1517,6 +1517,58 @@ TEST_F(LinesOnTheGpu, ThatTheCameraPassesAndThatTurnRound) {
   EXPECT_LT(against(turns, "turn-round").mean, 6);
 }
 
+/// A long one that turns a little about its middle, which stands still while its ends go fast; the corner of a wide one; one whose drawn part ends before a
+/// sharp corner; and one that shines the more the less of it is there.
+TEST_F(LinesOnTheGpu, OfOddShapesInMotion) {
+  Shot s;
+  s.steps = 8;
+  const auto line = [&](std::vector<D2> at, D3 goes, double px, D3 colour) -> Strand& {
+    Strand l{.px = px, .colour = colour};
+    for (const D2& p : at) l.from.push_back(seen_at(s.shape, p[0], p[1], 9));
+    l.to = moved(l.from, [&](D3 p) { return p + goes; });
+    return s.strands.emplace_back(l);
+  };
+  Strand& turns = line({{8, 30}, {152, 12}}, {}, 2, {.9, .9, .9});
+  turns.to = {seen_at(s.shape, 8, 12, 9), seen_at(s.shape, 152, 30, 9)};
+  line({{14, 80}, {44, 80}, {44, 48}}, {.1, .2, 0}, 8, {.9, .5, .2});
+  line({{66, 52}, {104, 52}, {84, 82}}, {.1, .1, 0}, 6, {.3, .8, .4}).part = {0, .3};
+  Strand& fades = line({{112, 50}, {152, 50}}, {0, -.5, 0}, 4, {4, 4, 4});
+  fades.light = true, fades.alphas = {1, 0}, fades.lights = {0, 1.5};
+  EXPECT_LT(against(s, "odd-motion").mean, 6);
+}
+
+/// They come from behind the camera while they are not there, and are then there again before it.
+TEST_F(LinesOnTheGpu, ThatAreAwayWhileTheyComeBeforeTheCamera) {
+  Shot s;
+  s.steps = 8;
+  for (const double x : {-1.5, -.4, .9}) {
+    Strand l{.px = 3, .colour = {.9, .7, .3}};
+    l.from = {{x, -.4, kEye + 1}, {x + .6, .4, kEye + 1.2}}, l.to = {{x, -1.5, kEye - 7}, {x + 1.2, 1.6, kEye - 8}};
+    l.away.assign(2, x < 0 ? D2{.125, .5} : D2{.125, .625});
+    s.strands.push_back(l);
+  }
+  EXPECT_LT(against(s, "come-late").mean, 6);
+}
+
+/// Black ones behind a red pane, before a blue ground: what they hide is blue, and the pane stays as red as it was. One pane stands still and one goes.
+TEST_F(LinesOnTheGpu, BehindATintedPane) {
+  Shot s;
+  s.steps = 8, s.ground = {.05, .1, .7};
+  for (U k = 0; k < 5; ++k) {
+    Strand l{.px = 7, .colour = {0, 0, 0}};
+    const double y = 12 + 16 * k;
+    l.from = {seen_at(s.shape, 4, y, 9), seen_at(s.shape, 156, y + 4, 9)};
+    if (k > 2) l.to = moved(l.from, [&](D3 p) { return p + D3{0, .3, 0}; });
+    s.strands.push_back(l);
+  }
+  for (const bool goes : {false, true}) {
+    const double x = goes ? 90 : 14;
+    const D3 a = seen_at(s.shape, x, 84, 7), b = seen_at(s.shape, x + 52, 84, 7), d = seen_at(s.shape, x, 6, 7);
+    s.panels.push_back({a, b - a, d - a, {.8, .04, .02}, .5, goes ? D3{.4, 0, 0} : D3{}});
+  }
+  EXPECT_LT(against(s, "tinted").mean, 5);
+}
+
 /// Under what lies over the picture for a part of the shutter, a line shows for what it does in the rest of it.
 TEST_F(LinesOnTheGpu, UnderWhatIsThereForAPartOfTheShutter) {
   Shot s;
