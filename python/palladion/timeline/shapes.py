@@ -44,7 +44,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import effects, in_frame
 from palladion.mobject.handle import Mobject
 from palladion.mobject.owner import Owner
-from palladion.mobject.membership import CARRIER, SEAT, _is_root, members_now, placed_by_layout, register_owner
+from palladion.mobject.membership import CARRIER, SEAT, _is_root, members_now, placed_by_layout, register_owner, steady
 from palladion.morph import family
 from palladion.paint import node as gradients
 
@@ -269,6 +269,7 @@ class Shapes:
         self._acting: dict[int, list] = {}  # item id -> the sets of the ids of what it acts on (`_acts`)
         self._parts: dict[int, list[Pair]] = {}  # leaf id -> what a Transform draws beside it
         self._written: list[tuple] = []  # (the item, a way to write it again, its node, its property)
+        self._writing = False  # whether what is written now are the changes of shape themselves
         self._has_paint = True  # whether what `on_another` writes on has a paint of its own by then
         self._gone: dict[int, tuple] = {}  # id of a leaf that becomes nothing -> (its choice then, in time (the change, the leaf it stands by from there))
         self._staying: dict[int, dict] = {}  # id(shape) -> `id of an end -> the pair that stays there` (`_gone_with`)
@@ -1025,7 +1026,7 @@ class Shapes:
         """`c`, a paint of what an earlier change of shape gave other parts, with what `node` is given by all that these are, as the
         script's lines find it (`settled.Cut._by_the_whole`): each its colour of a gradient over them, a width that is the whole's."""
         item = self.compiler.current if len(c.by) != 1 else c.by[0]
-        if item is None or prop not in PAINT:
+        if item is None or prop not in PAINT or self._writing:
             return c
         if not (told := vars(item).get("_paints_as")):
             return self._as_after(c, node, item)
@@ -1044,6 +1045,7 @@ class Shapes:
         """What each change of shape writes, after every animation's clips."""
         c = self.compiler
         self._shared()
+        self._writing = True
         for shape in self.all:  # before these say themselves that they write outlines
             self._refuse_warps(shape)
             self._refuse_poses(shape)
@@ -1322,15 +1324,20 @@ class Shapes:
     def _stay_behind(self, since: int = 0) -> None:
         """What a change of shape of a group drew beside a leaf is the group's. An animation that moves the leaf's
         object alone leaves it where it is: it goes the way back inside the leaf that holds it."""
+        if not self._moved[since:]:
+            return
         c, done = self.compiler, set()
+        within: dict[int, list] = {}  # id of a node -> what is drawn in it beside a leaf
+        for p in (p for its in self._parts.values() for p in its):
+            for x in _above(p.node.parent):
+                within.setdefault(id(x), []).append(p)
         drawn = {id(p.node) for its in self._parts.values() for p in its}
         for item, n, prop in self._moved[since:]:
-            for p in (p for its in list(self._parts.values()) for p in its if any(x is n for x in _above(p.node.parent))):
+            for p in within.get(id(n), ()):
                 if (id(item), id(n), id(p.node)) in done or item is p.shape.item or self.began(item, p.shape.item) or \
                         self._holds(item, p.node):
                     continue
-                within = takewhile(lambda x: x is not n, _above(p.node.parent))
-                if any(id(x) in drawn and not self._holds(item, x) for x in within):
+                if any(id(x) in drawn and not self._holds(item, x) for x in takewhile(lambda x: x is not n, _above(p.node.parent))):
                     continue  # that one goes the way back, and this one with it
                 done.add((id(item), id(n), id(p.node)))
                 props = {q for i, x, q in self._moved[since:] if i is item and x is n}
@@ -2006,6 +2013,10 @@ class Shapes:
     def _middle_known(self, leaves, item, reach: float = math.inf) -> tuple | None:
         """The middle of the box of `leaves` as `item` begins, where they stand then as the script made them; of what of
         the box lies within `reach`."""
+        with steady():
+            return self._middle_of(leaves, item, reach)
+
+    def _middle_of(self, leaves, item, reach: float) -> tuple | None:
         import numpy as np
 
         c, rows = self.compiler, []
