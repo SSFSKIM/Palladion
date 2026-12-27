@@ -378,7 +378,7 @@ std::shared_ptr<const scene::OpenedScene> bent(Film& f, Bent how) {
     s.color_by->palette.emplace_back(0., S::Vec3(.9, .2, .1)), s.color_by->palette.emplace_back(1., S::Vec3(.1, .3, .9));
   }
   f.settle();
-  const auto built = eval::test::build(f);
+  const auto built = eval::test::build(f, {}, f.blobs.get());
   EXPECT_TRUE(built);
   ir::Diagnostics d;
   auto o = built ? scene::OpenedScene::open(built->file, d) : nullptr;
