@@ -234,8 +234,21 @@ requirements and never relaxes a plan.
   the chosen hosts is refused, naming the hosts it has. Entries asked for that run on none of
   them are named at the start, in the final line, and in `summary.json`'s `left_out`. A pass
   with entries left out did not run them.
-- A node's artifacts are capped at 64 MiB. Over the cap the node fails, naming the size, and
+- A node's artifacts are capped at 128 MiB. Over the cap the node fails, naming the size, and
   nothing is copied back. Keep raw frames and scratch output out of `$PALLADION_ARTIFACTS`.
+- A machine takes its nodes in this order: the jobs a landing's faults have most often been in (the group
+  `precheck`), then those whose artifacts another host waits for, then the rest. A test that does not pass is
+  printed as it ends (`gate: gpu-smoke@l4: 7/33 Test #98: ... ***Timeout`), long before its node does.
+- `unit` and `unit-sanitize` leave out the tests of the programs in `ci/unchanged.toml` (the exact renderer's) on a
+  machine where they passed within 14 days when nothing they read has changed since: sources, headers, commands,
+  compiler, system (`tools/lib/unchanged.py`). The run says how many, since which commit, and what changed when it
+  runs them; `summary.json`'s `tests_left_out` lists them, and a posted status counts them. `--all-tests` runs
+  them. The hosted Linux checks run every test every time.
+- A few parts of the gate go by what the run's head changes against where it left `origin/main`
+  (`ci/areas.toml`): the exact renderer's own tests run where its files changed, and only their check of the
+  schema and of SDK packages where the format, the evaluator or the SDK did; `scene-values` takes its
+  workloads whole where the frame's values may have changed, else a part (`scene-values-full` by name: whole).
+  What a run left out it says, as above. On `main` itself, or where the change can't be told, all of it runs.
 - A job that passed and whose artifacts could not be copied back is `unfetched`, not failed.
   The run exits non-zero, and a consumer of those artifacts on another host is skipped. The
   host's commit status counts the job as passed on that commit and names it in the
@@ -262,6 +275,10 @@ requirements and never relaxes a plan.
   - The hosted check `premerge (linux)` runs the role's premerge on parallel runners, its lanes
     (`ci_lanes` in `ci/hosts.toml`), and its last job passes only when the lanes together ran all
     of it (`tools/gate ci-verify`). A new premerge job on `linux` joins the lane without `jobs`.
+    On a pull request it runs only for a landing's branch, or while the pull request carries the label `hosted`, which counts
+    from the next push. Any other pull request's jobs are skipped and take none of the runners that all of the owner's
+    projects share. For one run on any branch: `gh workflow run gate --ref <branch>`; its result stands on the commit, where
+    `tools/land` reads it. A push to `main` of documents alone (`docs/`, the root's `CLAUDE.md`) starts none.
     A landing's pull request keeps what its runs compile, on both hosted platforms and also when a run fails or is
     superseded, so its next run compiles only what changed; its branch is known by its name, `c1/<nn>-landing`.
     Rerun one lane locally with `tools/gate run premerge --host linux --as linux --skip-consumers
@@ -270,7 +287,7 @@ requirements and never relaxes a plan.
     shard's slice and record it for the check; anything else on their lines runs whole in every
     shard.
   - `mac-hosted`: GitHub's hosted macOS runner, without the GPU tests, an advisory check no landing
-    waits for (`ci_advisory`). It runs on landing pull requests and on `main`; on any other branch,
+    waits for (`ci_advisory`). It runs where `premerge (linux)` does; for one run on any branch,
     `gh workflow run mac-hosted --ref <branch>`. It has TeX. A gate run given no `--host` leaves it out.
   - The mini is shared with other projects' CI, and Palladion's jobs come first there (the
     owner's ruling of 2026-12-08). The gate's jobs run at normal priority and wait for no line
@@ -314,7 +331,11 @@ requirements and never relaxes a plan.
     allowance), which only `--machine l4=l40s` reaches for now. Its alias starts a pod on any
     contact, `ssh -G l40s` included, and the pod bills until it is released; its login can ask
     for a second factor, which nobody answers.
-  - `cross`: comparisons over other hosts' artifacts, on the run's Linux GPU machine.
+  - `cross`: comparisons over other hosts' artifacts, on the run's Linux GPU machine. In a landing's run
+    (`--post`, `--landing`) it has the second L4 for itself when that one comes up with room, and `gpu-smoke`'s
+    programs are halved over the two (`apart` and `shares` in `ci/hosts.toml`), one at a time on each; the run checks
+    that the halves are the whole. `--machine cross=<machine>` names its card, `--machine l4=` the other's. Each
+    card's hold goes when the run's last node there ends, and its idle agent does the rest.
   - A host is a role and runs on a machine (`[machine.*]` in `ci/hosts.toml`). Roles with a choice
     of machine (`prefer`, `others`) share one pick per run, made before their first node, and
     every node of that group runs on the picked machine. The pick:
@@ -397,10 +418,14 @@ requirements and never relaxes a plan.
     `tools/lib/py tools/lib/gate_blob_selftest.py put`.
 - Fixed job names (`FD2`): `build`, `build-sanitize`, `unit`, `unit-sanitize`, `rhi-battery`,
   `typeset-corpus`, `reference`, `examples`, `replay`, `encode-check`.
-  Fixed groups: `premerge` and `xbackend`.
+  Fixed groups: `premerge` and `xbackend`; `precheck` is the part of `premerge` a landing runs first (Landing).
 - `examples` runs every scene in `examples/SUPPORTED` as
   `python3 examples/<dir>/scene.py --all --preset preview --out <dir>`. Add a line there,
   not a job.
+- `mixes` records every one, two and three of the things that the engine draws, on the GPU layer's
+  trace devices: no GPU, two minutes. It finds null pointers, missing registrations and things that
+  no pass draws, so run it before GPU tests. Whoever teaches the engine to draw a new thing adds
+  its line to `cpp/render/source/tests/mixes/things.py`.
 - A timed job runs under `tools/measure <command>`, which serialises Palladion's own timed runs on
   that machine and nothing else (other projects take their own locks), and records the load average
   beside its rows. Calls do not nest: a script that holds it across a matrix runs the benchmarks
@@ -422,7 +447,10 @@ requirements and never relaxes a plan.
 
 These are the lander's steps. A lane pushes its branch, opens its pull request and runs the named
 jobs its change needs; it runs neither the `premerge` group nor `--post`, which set the statuses a
-landing is admitted on.
+landing is admitted on. Before it names a head for a landing it runs `tools/gate run first-pictures`
+there: a few authors' scenes, each a still and a short blurred film, drawn by that head's own programs on an L4
+and on the mini. A shader that the driver refuses shows in no compiler and no CPU test, and here in the
+first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a new kind of thing that authors write.
 
 1. Push the branch and open a pull request into `main`.
 2. Before landing:
@@ -431,16 +459,26 @@ landing is admitted on.
    - run `tools/gate run landing-frames` and read its two reports: which frames of its set changed since the landing on `main`,
      and whether towards the exact picture. A change that no row declares is traced first
      (`python3 tests/landing/frames.py --before REF|CHECKOUT --after REF|CHECKOUT SCENE` compares any two trees);
-   - with a clean worktree at the pushed head, run `tools/gate run premerge --post`. It
+   - on the closed head, run `tools/gate run precheck --landing`: `first-pictures`, then every GPU program over two L4s, the loop's
+     checks on both backends, and the mini's and the CPU machine's `unit`, side by side, each fault printed as it
+     comes. A fault found here costs half an hour, in the gate three. When it passes it prints the command that goes
+     on from it: the gate then counts what passed at this commit and runs the rest;
+   - while a landing has both L4s (the precheck and the gate's `cross`) nothing can be timed on either, so tell the owner of
+     the timed runs before you start it, with the hour;
+   - with a clean worktree at the pushed head, run `tools/gate run premerge --post`, after a precheck with
+     `--resume --run-dir <the precheck's directory>`. It
      sets the commit statuses `premerge (mac)`, `premerge (l4)` and `premerge (cross)`
      on that exact commit;
      `--post --machine l4=l40s` posts only `premerge (mac)`: a role run on a machine of its
      `others` is evidence, not a status, and the run says so (that landing passes `--owe l4`);
      a posted run in which a job failed for a reason outside the change (a known intermittent
      failure, a lost machine) is finished at the same commit with
-     `--post --resume --run-dir <its directory>`, which reruns only what did not pass; give the
+     `--post --resume --run-dir <its directory>`, which reruns only what did not pass and builds
+     again the tree it reads (seconds, when nothing else has been built there); give the
      same `--machine`, and name the job and its reason in the landing message;
-   - wait for the hosted check `premerge (linux)`.
+   - wait for the hosted check `premerge (linux)`. It runs by itself on a branch named `c1/<nn>-landing`; on any other start
+     it by hand, `gh workflow run gate --ref <branch>`, once the head is pushed. A skipped check is not a green one:
+     `tools/land` refuses it.
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
    - a main checkout with changes, or a local `main` ahead of `origin/main`;
    - a head missing any green premerge context;

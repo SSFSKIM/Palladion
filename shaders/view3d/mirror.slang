@@ -203,7 +203,7 @@ uint rayAt(uint2 p) { return (p.y * places().x + p.x) * g.frame->first; }
 // What a matte surface of `s`'s colour gets from all round, where `round` says what arrives.
 float3 evenAt(Round round, Scattering s) {
     const GlintLight c = *(GlintLight*)sky();
-    return c.overhead.rgb * round.part.x + c.horizon.rgb * round.part.y + c.ground.rgb * round.part.z + filled(sky(), round, s.position, s.normal, s.diffuse);
+    return max(c.overhead.rgb * round.part.x + c.horizon.rgb * round.part.y + c.ground.rgb * round.part.z, 0.0) + filled(sky(), round, s.position, s.normal, s.diffuse);
 }
 
 // ---- who asks -----------------------------------------------------------------------------------------------------
@@ -515,7 +515,7 @@ float3 skyAlong(GlintLight c, float3 way) { return skyRadiance(way.z, c.overhead
 // normal, `from` what comes along a way.
 void sentOn(float3 at, float3 normal, float3 way, out float3 facing, out float3 from) {
     facing = 0.0, from = 0.0;
-    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, way, 1.0, 1.0, facing, from);
+    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, normal, way, 0.0, 1.0, 1.0, facing, from);
 }
 
 // How much of a thing's own light a surface shows in its lobe of this width: a polished one as the camera sees it, and one as

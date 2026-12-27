@@ -2856,10 +2856,15 @@ TEST(TraceLoop, WhatAFilmWillDrawWithLaterIsMadeBeforeItComesThere) {
   EXPECT_TRUE(h.device.await_held(0).empty()) << "to ask what a frame uses makes nothing";
   {
     const PipelinesAhead ahead(*h.r.engine, job, 40, 2);
-    const std::multiset<std::string> held = h.device.await_held(all.size());
-    EXPECT_EQ(std::set(held.begin(), held.end()), all);
+    // Not all at once: a quarter of the processors makes them (Pipelines::later), two threads on a machine of ten.
+    std::set<std::string> begun;
+    while (begun != all && !HasFailure()) {
+      const std::multiset<std::string> held = h.device.await_held(1);
+      begun.insert(held.begin(), held.end());
+      EXPECT_TRUE(std::ranges::includes(all, begun)) << "one is made that no frame uses";
+      h.device.let(begun);
+    }
   }
-  h.device.let(all);
   h.r.engine->add(std::move(job));
   ASSERT_TRUE(h.r.engine->wait(1, 10s));
   EXPECT_EQ(h.r.engine->failure(1), Failure::None) << h.r.engine->failureText(1);
@@ -3789,7 +3794,23 @@ TEST(TraceLoop, ASurfaceUnderAViewTakenOverIsNotStored) {
 TEST(TraceLoop, AViewThatComesBackIsPublishedAtItsSecondSight) {
   constexpr std::uint32_t kSteps = 8, kWindow = 10, kApart = 11, kPositions = 3 * kApart + 1;
   static_assert((kApart - 1) * kSteps > 64);
+  // The memory is as long as two windows of what is described at the time, so no frame ends before the window ahead of it is
+  // described: on a slow host that was less, and the view was forgotten and drawn again.
+  std::mutex m;
+  std::condition_variable more;
+  std::set<std::uint32_t> described;
   ShotRig w;
+  w.onDescribe = [&](std::uint32_t p) {
+    const std::lock_guard l(m);
+    described.insert(p);
+    more.notify_all();
+  };
+  w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    const std::uint32_t pos = segs.front().pos;  // the first is described alone
+    std::unique_lock l(m);
+    more.wait_for(l, 2s, [&] { return !pos || described.size() >= std::min(pos + kWindow - 1, kPositions); });
+    return Decision{};
+  };
   const ViewOf view = [](std::uint32_t p, std::uint32_t) { return p % kApart ? "moving " + std::to_string(p) : "held"; };
   const auto sink = w.add(1, Class::Master, kSteps, kPositions, kWindow, view, kStill);
   w.delivered(1, *sink, kPositions);
@@ -5423,6 +5444,43 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
     EXPECT_EQ(draws, 3u);
     EXPECT_EQ(byThen, std::vector<std::uint32_t>{0});
     EXPECT_EQ(began.size(), 40u);
+  }
+}
+
+// A frame may be drawn again once for each of its stages, eight times (Config::retryLimit). One that shows another frame has
+// that one's stages too, so twice as often, and one that never fits ends by name then.
+TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
+  struct Showing : JobSource {
+    std::shared_ptr<ShotSource> of;
+    std::size_t pictures = 1;
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      auto d = std::make_shared<Described>(*of->describe(s, pos));
+      while (d->contexts.size() < pictures) d->contexts.push_back(d->contexts.front());
+      return d;
+    }
+  };
+  struct Case { std::size_t pictures; std::uint32_t short_of, draws; Failure end; };
+  for (const auto [pictures, short_of, drawn, end] : {Case{1, 11, 9, Failure::RetryLimit}, Case{2, 11, 12, Failure::None}, Case{2, UINT32_MAX, 17, Failure::RetryLimit}}) {
+    SCOPED_TRACE(testing::Message() << pictures << " frames, too small " << short_of << " times");
+    std::atomic<std::uint32_t> draws{0};
+    ShotRig w;
+    w.r.gpu->decide = [&, short_of](const std::vector<SubmittedSegment>&) {
+      Decision d;
+      const std::uint32_t n = draws++;
+      d.overflow = n < short_of;
+      d.scale = 64 * (n + 1);
+      return d;
+    };
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, 1, 1, sink);
+    auto source = std::make_shared<Showing>();
+    source->of = std::make_shared<ShotSource>(w.r, *j.preset, 4, 1, kMoving, kMoving);
+    source->pictures = pictures;
+    j.source = source;
+    w.r.engine->add(std::move(j));
+    ASSERT_TRUE(w.r.engine->wait(1, 30s));
+    EXPECT_EQ(w.r.engine->failure(1), end) << w.r.engine->failureText(1);
+    EXPECT_EQ(draws, drawn);
   }
 }
 

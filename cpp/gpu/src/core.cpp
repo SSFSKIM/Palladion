@@ -10029,6 +10029,16 @@ std::string lacksCode(const DeviceFacts& f, const ShaderModule& m, const std::st
     });
     return lacks ? "module '" + m.id + "' has its entry " + entry + " in Metal's language alone (ShaderEntry::metalOnly)" : "";
 }
+// A value for a constant that the module lacks, by name, or "": a driver would say nothing of it.
+std::string wrongConstants(const ShaderModule& m, const Constants& of) {
+    for (const ConstantValue& c : of)
+        if (std::ranges::find(m.constants, c.name, &ShaderConstant::name) == m.constants.end())
+            return "module '" + m.id + "' has no constant " + c.name;
+    for (std::size_t k = 0; k < of.size(); ++k)
+        if (std::ranges::find(of.begin(), of.begin() + std::ptrdiff_t(k), of[k].name, &ConstantValue::name) != of.begin() + std::ptrdiff_t(k))
+            return "constant " + of[k].name + " of module '" + m.id + "' has two values";
+    return {};
+}
 }  // namespace
 
 // The pointers that a pipeline of these entries is not pushed null, by offset, each once.
@@ -10048,6 +10058,8 @@ std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc&
     if (!desc.module) {
         error = "compute pipeline '" + desc.label + "': no module";
     } else if (std::string no = lacksCode(facts_, *desc.module, desc.entry); !no.empty()) {
+        error = "compute pipeline '" + desc.label + "': " + no;
+    } else if (std::string no = wrongConstants(*desc.module, desc.constants); !no.empty()) {
         error = "compute pipeline '" + desc.label + "': " + no;
     } else if (!facts_.rays.enabled && asksRays(*desc.module)) {
         error = "compute pipeline '" + desc.label + "': module '" + desc.module->id + "' asks rays, and " + rayRefusal(facts_);
@@ -10070,6 +10082,8 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
     if (!desc.module) {
         error = "render pipeline '" + desc.label + "': no module";
     } else if (std::string no = lacksCode(facts_, *desc.module, desc.vertex) + lacksCode(facts_, *desc.module, desc.fragment); !no.empty()) {
+        error = "render pipeline '" + desc.label + "': " + no;
+    } else if (std::string no = wrongConstants(*desc.module, desc.constants); !no.empty()) {
         error = "render pipeline '" + desc.label + "': " + no;
     } else if (!facts_.rays.enabled && asksRays(*desc.module)) {
         error = "render pipeline '" + desc.label + "': module '" + desc.module->id + "' asks rays, and " + rayRefusal(facts_);
@@ -10099,6 +10113,8 @@ std::shared_ptr<Pipeline> DeviceImpl::tilePipeline(const TilePipelineDesc& desc)
     std::shared_ptr<Pipeline> p;
     if (!desc.module) {
         error = "tile pipeline '" + desc.label + "': no module";
+    } else if (std::string no = wrongConstants(*desc.module, desc.constants); !no.empty()) {
+        error = "tile pipeline '" + desc.label + "': " + no;
     } else if (!facts_.tile.pixelBytes16x16) {
         error = "tile pipeline '" + desc.label + "': the device has no tile kernels (DeviceFacts::tile)";
     } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {

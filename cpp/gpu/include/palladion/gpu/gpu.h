@@ -1402,6 +1402,14 @@ struct ShaderEntry {
     // has no such entry, and a Vulkan device refuses a pipeline of it by name.
     bool metalOnly = false;
 };
+// A constant of a module (Slang: `[SpecializationConstant] const bool kName = true;`) whose value a pipeline may fix as it
+// is made: the driver then compiles the code without what that value leaves out.
+struct ShaderConstant {
+    std::string name;
+    uint32_t id = 0;  // SPIR-V's SpecId, Metal's function_constant
+    enum class Type : uint8_t { Bool, Uint, Int, Float } type = Type::Bool;
+};
+
 struct ShaderModule {
     std::string id;  // the builder's name for it (a test names a module with no code by its own id)
     std::vector<uint8_t> spirv;  // Vulkan
@@ -1420,7 +1428,17 @@ struct ShaderModule {
     // The module carries `//! mutation-safe`: its author's declaration that no loop bound, index, address or table
     // index in it depends on memory the GPU wrote (the hang rule; Mutation, above).
     bool mutationSafe = false;
+    std::vector<ShaderConstant> constants;
 };
+
+// The value a pipeline gives one of its module's constants, in its 32 bits (a bool: 0 or 1). One that it doesn't name has the
+// value it is written with in the module; naming one that the module lacks, or one twice, is refused.
+struct ConstantValue {
+    std::string name;
+    uint32_t value = 0;
+    bool operator==(const ConstantValue&) const = default;
+};
+using Constants = std::vector<ConstantValue>;
 
 // An entry's pushBytes; kPushBytesUnknown when the module does not describe the entry.
 inline uint32_t pushBytesOf(const ShaderModule& m, std::string_view entry) {
@@ -1448,6 +1466,7 @@ struct ComputePipelineDesc {
     std::string entry;
     std::string label;
     bool ahead = false;  // made before anyone asks: a refusal is no incident, for whoever needs it meets it again
+    Constants constants = {};
     bool operator==(const ComputePipelineDesc&) const = default;
 };
 enum class BlendFactor : uint8_t { Zero, One, SrcAlpha, OneMinusSrcAlpha };
@@ -1471,6 +1490,7 @@ struct RenderPipelineDesc {
     // Added to a fragment's depth before it is compared (and written): depthBias units of the last place of the greatest
     // depth in its triangle, and depthSlope times the triangle's change of depth over a pixel, the greater of its two.
     float depthBias = 0, depthSlope = 0;
+    Constants constants = {};
     bool operator==(const RenderPipelineDesc&) const = default;
 };
 // A tile kernel's pipeline (Metal): `entry`, an entry of stage Tile, reads and writes the colour attachments of a Render
@@ -1481,6 +1501,7 @@ struct TilePipelineDesc {
     std::vector<Format> colors;
     uint32_t samples = 1;
     std::string label;
+    Constants constants = {};
     bool operator==(const TilePipelineDesc&) const = default;
 };
 // Made from any thread, with no layout: every pipeline of a device shares the one binding interface. Cached on disk by
