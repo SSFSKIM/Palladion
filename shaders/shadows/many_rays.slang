@@ -874,7 +874,9 @@ Widths widthsNear(int2 p, Slots mine, bool spread = false) {
     return o;
 }
 // At the dark foot of a wide edge few rays meet light, and a block of 4 x 4 in which none does has no width of its own: without one its
-// surfaces wouldn't hear of the light beside them, and the edge would end in steps. It takes that of the widest edge about it.
+// surfaces wouldn't hear of the light beside them, and the edge would end in steps. It takes that of the widest edge about it. But not
+// where one less than half as wide goes by as well: a thing near by throws its sharp shadow into the wide one of another, and what
+// is dark behind the sharp line is that thing's.
 groupshared uint4 gEdges[36];
 groupshared uint gThereIn[9];
 [shader("compute")]
@@ -905,14 +907,16 @@ void csWidths(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     uint4 words = gEdges[mine.y * 6 + mine.x];
     [ForceUnroll] for (uint k = 0; k < kSlots; ++k) {
         if (k >= slots.many || (words[k / 2u] >> (16u * (k & 1u)) & 0xffffu) != 0u) continue;
-        float widest = 0.0;
+        float widest = 0.0, narrowest = 1e30;
         for (uint i = 0; i < 36u; ++i) {
             const int2 q = int2(i % 6u, i / 6u), off = q - mine;
             const uint v = gThereIn[(q.y / 2) * 3 + q.x / 2] >> (4u * k) & 15u;
-            if (v >= kSlots || (gEdges[i].w >> v & 1u) == 0u || off.x * off.x + off.y * off.y > 9) continue;
-            widest = max(widest, h2f(gEdges[i][v / 2u] >> (16u * (v & 1u)) & 0xffffu));
+            if (v >= kSlots || off.x * off.x + off.y * off.y > 9) continue;
+            const float width = h2f(gEdges[i][v / 2u] >> (16u * (v & 1u)) & 0xffffu);
+            if (width > 0.0) narrowest = min(narrowest, width);
+            if ((gEdges[i].w >> v & 1u) != 0u) widest = max(widest, width);
         }
-        if (widest > 0.0) words[k / 2u] |= max(f2h(widest), 1u) << (16u * (k & 1u));
+        if (widest > 0.0 && narrowest >= .5 * widest) words[k / 2u] |= max(f2h(widest), 1u) << (16u * (k & 1u));
     }
     uint* edge = edges + 4u * (blocksOf().x * blocksOf().y + blockIndex(tile * 2 + int2(at & 1u, at >> 1)));
     for (uint w = 0; w < 4; ++w) edge[w] = words[w];
