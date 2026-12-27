@@ -235,7 +235,7 @@ class Grown {
         more = false;
         std::vector<std::uint32_t> still;
         for (const std::uint32_t v : left) {
-          double best = 2 * off_;
+          double best = 1.5 * off_;
           std::uint32_t to = kNobody;
           for (const std::uint32_t w : net_.beside(v))
             if (of[w] != k && of[w] != kNobody)
@@ -298,7 +298,7 @@ Motion motion_of(const std::vector<Point>& first, const std::vector<Point>& now,
         if (const double l = len(w); l > 1) w = add({}, w, 1 / l);
       } else {
         w = add({}, t, 1 / (std::abs(sum) + 1e-9));
-        if (len(w) < 1e-9 && sum < 0) w = {1e-3, 2e-3, 3e-3};  // turned right about: any way is as good
+        if (len(w) < 1e-9) w = {1e-3, 2e-3, 3e-3};  // turned right about: any way is as good
       }
       if (len(w) < 1e-13) break;
       out.turn = squared(after(turn_of(w), out.turn));
@@ -397,13 +397,14 @@ Pieces pieces_of(const std::vector<std::vector<Point>>& at, const std::vector<Fa
       }
       piece.of = grown.members[p];
       std::ranges::sort(piece.of);
+      piece.by = piece.of;
       if (piece.of.size() < 6) {  // so few may lie on a line: what is beside them says how it turns
         std::set<std::uint32_t> more(piece.of.begin(), piece.of.end());
         for (const std::uint32_t v : grown.members[p])
           for (const std::uint32_t w : net.beside(v)) more.insert(w);
-        piece.of.assign(more.begin(), more.end());
+        piece.by.assign(more.begin(), more.end());
       }
-      for (std::size_t m = 0; m < at.size(); ++m) out.motions[m].push_back(m ? motion_of(at[0], at[m], piece.of, grown.motions[p][m]) : Motion{});
+      for (std::size_t m = 0; m < at.size(); ++m) out.motions[m].push_back(m ? motion_of(at[0], at[m], piece.by, grown.motions[p][m]) : Motion{});
       out.all.push_back(std::move(piece));
     }
   return out;

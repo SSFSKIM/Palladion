@@ -8847,8 +8847,22 @@ class GasMoment(object):
             return obj
         return None
 
+    # GasMoment
+    def Cell(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # GasMoment
+    def Thickest(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def GasMomentStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(6)
 
 def GasMomentAddBricks(builder, bricks):
     builder.PrependUint32Slot(0, bricks, 0)
@@ -8861,6 +8875,12 @@ def GasMomentAddHigh(builder, high):
 
 def GasMomentAddFastest(builder, fastest):
     builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(fastest), 0)
+
+def GasMomentAddCell(builder, cell):
+    builder.PrependFloat32Slot(4, cell, 0.0)
+
+def GasMomentAddThickest(builder, thickest):
+    builder.PrependFloat32Slot(5, thickest, 0.0)
 
 def GasMomentEnd(builder):
     return builder.EndObject()

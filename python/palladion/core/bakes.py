@@ -299,7 +299,8 @@ def settle(core) -> None:
         with_it = beside.get(id(n)) and runs[id(beside[id(n)][0].loose.run)]
         its = with_it.step if with_it else step  # in one go they take the same steps, and what is knocked turns at once
         if cloth is not None:
-            seconds = cloth.settle if cloth.settle is not None else 2.0 if blows and cloth.pins else 0.0
+            hangs = [p for p in cloth.pins if p.clips("slack") or not (isinstance(p.base("slack"), (int, float)) and p.base("slack") > 0)]  # what is only on loose ropes would fall
+            seconds = cloth.settle if cloth.settle is not None else 2.0 if blows and hangs else 0.0
             n.shape.step = its
             for pin in cloth.pins:
                 if pin.parent is None:

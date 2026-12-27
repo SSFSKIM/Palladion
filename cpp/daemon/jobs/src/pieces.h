@@ -23,7 +23,8 @@ struct Motion {
 Motion motion_of(const std::vector<Point>& first, const std::vector<Point>& now, std::span<const std::uint32_t> of, const Motion& near);
 
 struct Piece {
-  std::vector<std::uint32_t> of;  // the points whose way it goes
+  std::vector<std::uint32_t> of;  // the points whose way it goes,
+  std::vector<std::uint32_t> by;  // and those that say which that is: of a few, what lies beside them too
   std::vector<Point> points;      // its skin as it is at first, a face beyond its own points on every side, and closed where it was cut out
   std::vector<Face> faces;
   bool open = false;              // of a sheet, and a sheet itself

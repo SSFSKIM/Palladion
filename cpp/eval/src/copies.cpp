@@ -314,7 +314,7 @@ std::vector<SceneEvaluator::Copy> SceneEvaluator::copies_of(std::uint32_t node, 
   std::vector<Copy> out;
   const std::int32_t over = impl_->nodes[node].copied;
   if (over < 0) return out;
-  const S::Copies& c = *impl_->comp->nodes()->Get(std::uint32_t(over))->kind_as_Copies();
+  const S::Copies& c = *impl_->container->package()->composition()->nodes()->Get(std::uint32_t(over))->kind_as_Copies();
   const Mat4 from = below(impl_->nodes, node, scene);
   std::vector<std::uint32_t> columns;
   std::array<std::size_t, 5> first{};
@@ -344,7 +344,7 @@ std::vector<SceneEvaluator::Copy> SceneEvaluator::copies_of(std::uint32_t node, 
 ir::Hash SceneEvaluator::copies_key(std::uint32_t node, const EvaluatedScene& scene) const {
   const std::int32_t over = impl_->nodes[node].copied;
   if (over < 0) return {};
-  const S::Copies& c = *impl_->comp->nodes()->Get(std::uint32_t(over))->kind_as_Copies();
+  const S::Copies& c = *impl_->container->package()->composition()->nodes()->Get(std::uint32_t(over))->kind_as_Copies();
   const auto [time, reads] = impl_->taken_by(std::uint32_t(over), scene);
   std::vector<std::uint8_t> all;
   const auto put = [&](const void* p, std::size_t n) { all.insert(all.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };

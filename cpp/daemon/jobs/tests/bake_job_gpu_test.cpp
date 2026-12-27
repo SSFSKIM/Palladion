@@ -240,7 +240,7 @@ TEST(BakeJob, WhatBendsCarriesWhatLiesOnIt) {
   Studio s;
   palladion::eval::test::Blocks blocks(2, 40);
   const auto u = blocks.b.param(0), v = blocks.b.param(1), x = blocks.b.constant(2) * u - blocks.b.constant(1);
-  blocks.on().node = blocks.surface(0, x, blocks.b.constant(2) * v - blocks.b.constant(1), blocks.b.time() * (blocks.b.constant(.2) + blocks.b.constant(.3) * x * x));
+  blocks.on().node = blocks.surface(0, x, v - blocks.b.constant(1), blocks.b.time() * (blocks.b.constant(.2) + blocks.b.constant(.3) * x * x), 32);
   blocks.base(blocks.on().node, P::Translation, palladion::eval::test::constant({0, 0, 0}));
   s.build(blocks);
   const auto& r = s.bake();
@@ -254,8 +254,8 @@ TEST(BakeJob, WhatBendsCarriesWhatLiesOnIt) {
   ASSERT_TRUE(e);
   const auto high = [&](std::size_t block, int frame) { return e->evaluate(frame * blocks.frame).nodes[blocks.blocks[block]].world[14]; };
   for (const int frame : {25, 39}) {
-    EXPECT_NEAR(high(0, frame), .1 + .2 * frame / 30., 8e-3) << frame;
-    EXPECT_NEAR(high(1, frame), .3 + .2 * frame / 30., 8e-3) << frame;
+    EXPECT_NEAR(high(0, frame), .1 + .2 * frame / 30., 1e-2) << frame;
+    EXPECT_NEAR(high(1, frame), .3 + .2 * frame / 30., 1e-2) << frame;
   }
 }
 

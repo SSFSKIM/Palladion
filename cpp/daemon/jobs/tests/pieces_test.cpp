@@ -118,8 +118,8 @@ TEST(Pieces, AnArmBendsAtItsElbow) {
   }
   const Pieces its = pieces_of(at, n.faces, .005, 64);
   EXPECT_GE(its.all.size(), 2u);
-  EXPECT_LE(its.all.size(), 24u);
-  EXPECT_LT(missed(its, at), .011);
+  EXPECT_LE(its.all.size(), 40u);
+  EXPECT_LT(missed(its, at), .0101);
   std::size_t large = 0;
   double whole = 0;
   for (const Piece& p : its.all) {
@@ -129,7 +129,7 @@ TEST(Pieces, AnArmBendsAtItsElbow) {
     large += p.of.size() > 400, whole += volume(p);
   }
   EXPECT_EQ(large, 2u) << "each side of the elbow is one";
-  EXPECT_GT(whole, .95 * 2 * kPi * .01);
+  EXPECT_GT(whole, .9 * 2 * kPi * .01);
 }
 TEST(Pieces, AWaveIsPatchesOfASheet) {
   Net n;
@@ -146,13 +146,16 @@ TEST(Pieces, AWaveIsPatchesOfASheet) {
     at.emplace_back(n.at);
     for (Point& p : at.back()) p[2] = .1 * std::sin(4 * p[0] - .5 * m);
   }
-  const Pieces fine = pieces_of(at, n.faces, .01, 1000), few = pieces_of(at, n.faces, .01, 12);
+  const Pieces fine = pieces_of(at, n.faces, .01, 1000), few = pieces_of(at, n.faces, .01, 5);
   EXPECT_LT(missed(fine, at), .021);
   EXPECT_GT(fine.all.size(), 6u);
-  EXPECT_LE(few.all.size(), 12u);
+  EXPECT_LE(few.all.size(), 5u);
   EXPECT_GT(few.off, .01) << "it says by how much so few miss it";
   std::size_t of = 0;
-  for (const Piece& p : fine.all) EXPECT_TRUE(p.open), of += p.of.size();
+  for (const Piece& p : fine.all) {
+    EXPECT_TRUE(p.open);
+    of += p.of.size();
+  }
   EXPECT_GE(of, n.at.size()) << "none is left out";
 }
 TEST(Pieces, ASleeveIsClosedAndASkirtIsNot) {

@@ -15,6 +15,7 @@
 
 #include "palladion/eval/bakes.h"
 #include "palladion/eval/time.h"
+#include "palladion/ir/field_block.h"
 #include "palladion/ir/schema.h"
 #include "palladion/ir/shape_block.h"
 #include "palladion/sim/cloth.h"
@@ -640,16 +641,15 @@ void side_by_side(std::size_t count, const std::function<void(std::size_t)>& wor
     if (e) std::rethrow_exception(e);
 }
 /// A surface whose points move by themselves, as the stiff pieces that it goes in (pieces.h), and where each is at every moment that was
-/// looked at: `see`, whose node `world` it is.
+/// looked at: `see`, whose node `world` it is. `least`: how large what lies on it is at least, metres, which says how well they have to fit.
 struct InPieces {
   std::vector<Piece> all;
   std::map<std::int64_t, std::vector<Motion>> at;  // seen from where it is at the first moment
   double off = 0;
   std::int64_t where = 0;  // and when it is off by so much
 };
-InPieces in_pieces(const Setup& u, const Bent& k, const Times& see, std::size_t world, const Mat4& into) {
-  constexpr std::size_t kLooks = 24, kMostPieces = 128, kRow = 48;
-  constexpr double kOff = .003;  // of its longest side
+InPieces in_pieces(const Setup& u, const Bent& k, const Times& see, std::size_t world, const Mat4& into, double least) {
+  constexpr std::size_t kLooks = 24, kMostPieces = 256, kRow = 48;
   const std::string name = called(u.comp, k.node);
   std::vector<std::int64_t> when;
   for (const auto& [t, seen] : see.all()) when.push_back(t);
@@ -690,7 +690,7 @@ InPieces in_pieces(const Setup& u, const Bent& k, const Times& see, std::size_t 
       const auto [low, high] = std::ranges::minmax(at[0], {}, [&](const V3& p) { return p[a]; });
       wide = std::max(wide, high[a] - low[a]);
     }
-    Pieces its = pieces_of(at, body.faces, kOff * wide, kMostPieces);
+    Pieces its = pieces_of(at, body.faces, std::clamp(.08 * least, 4e-4 * wide, 3e-3 * wide), kMostPieces);
     // Where each is at every moment: from what it is at the nearest one looked at on, a row of moments after another.
     std::vector<std::vector<Motion>> motions(when.size());
     std::vector<double> off(when.size(), 0);
@@ -702,7 +702,7 @@ InPieces in_pieces(const Setup& u, const Bent& k, const Times& see, std::size_t 
         if (like[i] != i && like[i] >= from) { motions[i] = motions[like[i]]; continue; }
         const std::vector<V3> now = points(when[like[i]], picks);
         for (std::size_t p = 0; p < its.all.size(); ++p) {
-          near[p] = motion_of(at[0], now, its.all[p].of, near[p]);
+          near[p] = motion_of(at[0], now, its.all[p].by, near[p]);
           for (const std::uint32_t v : its.all[p].of) off[i] = std::max(off[i], length(less(near[p](at[0][v]), now[v])));
         }
         motions[i] = near;
@@ -1775,6 +1775,20 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
   if (b.space() != kNone && see.goes(at++, first, last)) not_yet("lies in a space that moves. Let the things lie in the scene itself, and give what they stand on in touches=");
 
   std::vector<std::size_t> touches;  // of each body behind the loose ones, which of the touched it is of
+  double least = 1e300;  // how large the loose ones are at least
+  for (std::size_t i = 0; i < loose; ++i) {
+    const sim::StiffShape& s = run.shapes[run.bodies[i].shape];
+    std::array<double, 3> wide{2. * s.size[0], 2. * s.size[1], 2. * s.size[2]};
+    if (s.kind == sim::StiffShape::Kind::Ball) wide = {wide[0], wide[0], wide[0]};
+    if (s.kind == sim::StiffShape::Kind::Can) wide = {wide[0], wide[0], wide[1]};
+    if (s.kind == sim::StiffShape::Kind::Mesh)
+      for (std::size_t a = 0; a < 3; ++a) {
+        const auto [low, high] = std::ranges::minmax(s.points, {}, [&](const auto& p) { return p[a]; });
+        wide[a] = double(high[a]) - low[a];
+      }
+    std::ranges::sort(wide);
+    least = std::min(least, wide[1] * run.bodies[i].size);
+  }
   struct Row {  // copies in the way, each a body
     struct One { std::uint32_t body; std::array<double, 3> by; V3 middle; double size; };
     std::size_t node = 0;  // the space that they lie in, among those that are looked at
@@ -1867,7 +1881,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
       continue;
     }
     if (asked[q] != kNone && (of.source_as_SampledMesh() || std::ranges::any_of(see.all(), [&](const auto& m) { return m.second.formulas[asked[q]] != see[first].formulas[asked[q]]; }))) {
-      InPieces its = in_pieces(u, Bent{.node = node, .mesh = of.source_as_SampledMesh(), .skin = of.source_as_SkinnedMesh() != nullptr, .asked = asked[q]}, see, at, into);
+      InPieces its = in_pieces(u, Bent{.node = node, .mesh = of.source_as_SampledMesh(), .skin = of.source_as_SkinnedMesh() != nullptr, .asked = asked[q]}, see, at, into, least);
       Bends& to = bends.emplace_back(Bends{std::uint32_t(run.bodies.size()), {}, std::move(its.at)});
       std::array<double, 3> low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
       for (const Piece& piece : its.all)
@@ -2268,6 +2282,14 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
         }
         auto sample = std::make_unique<S::GasMomentT>();
         sample->bricks = at->second, sample->fastest = vec(s.fastest);
+        try {
+          const ir::Blobs::Held file = blobs->open(ir::Hash{s.digest}, false);
+          std::string why;
+          if (const auto head = ir::field_head(file.bytes.first(std::min(file.bytes.size(), sizeof(ir::FieldHead))), file.bytes.size(), why)) sample->cell = head->cell, sample->thickest = head->most[0] * head->factor[0];
+        } catch (const std::runtime_error& e) {
+          d.add(ir::code("LOCK_BLOB_MISSING"), "a moment of " + run.state.called + " can't be read: " + e.what()).node_id = to.id;
+          return false;
+        }
         if (s.low[0] < s.high[0]) {
           sample->low = vec(s.low), sample->high = vec(s.high);
           for (std::size_t a = 0; a < 3; ++a) least[a] = some ? std::min(least[a], s.low[a]) : s.low[a], most[a] = some ? std::max(most[a], s.high[a]) : s.high[a];
