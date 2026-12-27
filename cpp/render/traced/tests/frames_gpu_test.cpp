@@ -121,6 +121,18 @@ struct Film : eval::test::Rows {
     t().root = par({frames(2)});
     return done();
   }
+  /// A dark slab over a floor under a sun that leans by half a right angle: its shadow ends halfway through the pixels of a row, 1.85 metres
+  /// up from the middle, of a picture 90 high.
+  std::shared_ptr<const scene::OpenedScene> bordered(double lux) {
+    eye_above();
+    const auto sun = light();
+    base(sun, P::Illuminance, constant({lux}));
+    base(sun, P::Rotation, constant({std::sin(M_PI / 8), 0, 0, std::cos(M_PI / 8)}));
+    block({0, 0, -.5}, {12, 9, .5}, {.7, .7, .7});
+    block({0, .05, 1}, {2, .6, .2}, {.02, .02, .02});
+    t().root = par({frames(2)});
+    return done();
+  }
   /// A thing that glows in the dark and goes from left to right by six metres while half a frame is open.
   std::shared_ptr<const scene::OpenedScene> glides() {
     eye_above();
@@ -395,6 +407,40 @@ TEST(TracedFrames, ALampIsForSomeThingsAlone) {
   EXPECT_GT(at(1, 0), 30) << "a lamp's own bulb is in its way";
   ASSERT_NO_FATAL_FAILURE(draw(Film().boxed(false)));
   EXPECT_LT(at(1, 0), 3) << "light goes through a closed box";
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A pixel's light gets its look at each place of the pixel (the root spec's I4), within one surface too: where a shadow ends halfway through
+// a row, the row is the mean of a lit floor and a dark one as they are shown. Averaged before the look, a bright floor's border would be as
+// bright as the floor under half the light, and make a staircase. A place is a quarter of the pixel here: what little light the lower
+// quarters get counts for more than its share, by the 24 that are left open.
+TEST(TracedFrames, AShadowsBorderIsTheMeanOfItsPlacesAsTheyAreShown) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.samples = 1024;
+  Pixels seen;
+  seen.keep(ask);
+  const auto row = [&](double lux, int y) {  // its mean green about the middle
+    const auto scene = Film().bordered(lux);
+    EXPECT_TRUE(scene);
+    if (!scene) return 0.;
+    EXPECT_EQ(make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask).failure, "");
+    double sum = 0;
+    for (int x = 72; x < 88; ++x) sum += seen.bytes.at(std::size_t(y * 160 + x) * 4 + 1);
+    return sum / 16;
+  };
+  const double border = row(40, 26), lit = row(40, 20), dark = row(40, 28), half = row(20, 20);
+  std::printf("[traced] a shadow's border %.2f, half the light %.2f, all %.2f, none %.2f\n", border, half, lit, dark);
+  EXPECT_LT(dark, 60);
+  EXPECT_LT(half, lit - 4);
+  const auto linear = [](double code) { return std::pow((code / 255 + .055) / 1.055, 2.4); };
+  const double mean = (1.055 * std::pow((linear(lit) + linear(dark)) / 2, 1 / 2.4) - .055) * 255;
+  EXPECT_NEAR(border, mean, 24);
+  EXPECT_LT(border, half - 20);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
