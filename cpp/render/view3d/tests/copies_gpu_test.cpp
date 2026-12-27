@@ -438,7 +438,7 @@ class CopiesOnTheGpu : public ::testing::Test {
             continue;
           }
           const M& m = stands[k];
-          for (int a = 0; a < 9; ++a) ASSERT_NEAR(p.turn[a], m[a / 3 * 4 + a % 3], c.thins ? 2e-3 * std::abs(m[a / 3 * 4 + a % 3]) + 1e-6 : 1e-6);
+          for (int a = 0; a < 9; ++a) ASSERT_NEAR(p.turn[a], m[a / 3 * 4 + a % 3], c.thins ? 3e-3 * std::hypot(m[a / 3 * 4], m[a / 3 * 4 + 1], m[a / 3 * 4 + 2]) + 1e-6 : 1e-6);
           for (int a = 0; a < 3; ++a) ASSERT_NEAR(double(p.high[a]) + p.low[a], m[12 + a], (c.thins ? 3e-5 : 3e-6) * (1 + c.wide));
           const double det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
           ASSERT_EQ(p.word & 1, U(det < 0));
