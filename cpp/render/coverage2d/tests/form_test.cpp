@@ -364,11 +364,14 @@ scene::FormCaster pane(double high, bool tinted = true) {
 struct Pane {
   double size = 150, soft = 0;
   bool near = false, sheet = false, colour = false;
-  double wide = 0;  // of a pane that is not as wide as it is high
+  double wide = 0;   // of a pane that is not as wide as it is high
+  double shift = 0;  // where its edge lies in its own drawing, and so between two cells
+  double zoom = 1;   // of the camera
   std::vector<double> takes(double edge, SoftStore* store = nullptr) const {
+    edge -= shift;
     const double scale = near ? .5 : 1, across = wide > 0 ? wide : size;
     scene::Draw2 box = bare();
-    box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{float(-across), float(-size / 2)}, {0, float(-size / 2)}, {0, float(size / 2)}, {float(-across), float(size / 2)}}));
+    box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{float(shift - across), float(-size / 2)}, {float(shift), float(-size / 2)}, {float(shift), float(size / 2)}, {float(shift - across), float(size / 2)}}));
     if (colour) box.color = {1, .5f, 0, 1};
     auto pic = std::make_shared<scene::PictureUse>();
     pic->soft = scene::make_soft_picture(scene::make_picture_content({box}), {soft, soft}, colour ? schema::Interpolation::Linear : schema::Interpolation::Encoded, !colour, false, colour).picture;
@@ -380,7 +383,7 @@ struct Pane {
     Placed placed;
     SoftStore own;
     const auto d = lit(f);
-    const Paint p = paint_draw(d, {1, 0, 0, 1, 0, 0}, W, H, {}, store ? *store : own, placed);
+    const Paint p = paint_draw(d, {zoom, 0, 0, zoom, 0, 0}, W, H, {}, store ? *store : own, placed);
     const Paints paints({}, placed.gradients, {}, nullptr, placed.pictures, placed.nets.placed, placed.forms, placed.edges);
     std::vector<double> out;
     for (int x = 0; x < W; ++x) out.push_back(1 - colour_at(p, paints, x, 60)[0] * 0x1p-24);
@@ -397,7 +400,7 @@ struct Pane {
     const int middle = 90 * kPhases, reach = int((4 + 5 * soft) * kPhases);
     double sum = 0, mean = 0, square = 0;
     for (int i = middle - reach; i < middle + reach; ++i) {
-      const double d = all[size_t(i + 1)] - all[size_t(i)], x = double(i + 1 - middle) / kPhases - .5 + 1. / kPhases;
+      const double d = all[size_t(i + 1)] - all[size_t(i)], x = double(i + 1 - middle) / kPhases - .5 + .5 / kPhases;
       sum += d, mean += d * x, square += d * x * x;
     }
     EXPECT_NEAR(sum, 1, .002);
@@ -407,24 +410,24 @@ struct Pane {
 };
 
 TEST(Form, LightThroughAWindowIsAsSoftAsWasSaid) {
+  double hard = 0;
   for (const bool sheet : {false, true})
     for (const bool near : {false, true})
       for (const bool colour : {false, true})
         for (const double size : {40., 150., 1500., 40000.})
-          for (const double soft : {0., .2, 1., 2.5, 7.}) {
-            if ((sheet && near) || size < 9 * soft) continue;
-            const Pane pane{size, soft, near, sheet, colour};
-            const auto [at, wide] = pane.edge();
-            const std::string which = (sheet ? "sheet " : near ? "near " : "far ") + std::string(colour ? "colour " : "") + std::to_string(size) + " soft " + std::to_string(soft);
-            if (soft < 1) std::cout << which << ": " << wide << " px\n";
-            EXPECT_NEAR(at, 0, .03) << which;
-            if (soft >= 1) {
-              EXPECT_NEAR(wide, soft, .03 * soft) << which;
-            } else {  // a pixel's own is .29, a cell's .58 of it
-              EXPECT_LT(wide, .5) << which;
-              EXPECT_GT(wide, .35) << which;
+          for (const double soft : {0., .2, 1., 2.5, 7.})
+            for (const double shift : {0., .4}) {
+              if ((sheet && near) || size < 9 * soft) continue;
+              const Pane pane{.size = size, .soft = soft, .near = near, .sheet = sheet, .colour = colour, .shift = shift};
+              const auto [at, wide] = pane.edge();
+              const std::string which = (sheet ? "sheet " : near ? "near " : "far ") + std::string(colour ? "colour " : "") + std::to_string(size) + " soft " + std::to_string(soft) + " at " + std::to_string(shift);
+              EXPECT_NEAR(at, 0, .03) << which;
+              if (soft >= 1) EXPECT_NEAR(wide, soft, .02 * soft + .08 / soft) << which;  // but for where in a cell the edge lies
+              else EXPECT_LT(wide, .57) << which;                                         // a pixel's own is .29
+              if (soft == 0) hard = std::max(hard, wide);
+              if (soft == 0) EXPECT_GT(wide, .3) << which;
             }
-          }
+  std::cout << "a hard edge is as wide as a Gaussian of " << hard << " px at the most\n";
 }
 
 // What is as narrow as a pixel gives as much light wherever it lies between two, and what moves is made once.
@@ -442,6 +445,9 @@ TEST(Form, ASlatsLightHoldsStillAsItMoves) {
     EXPECT_LT(most - least, .05 * wide) << wide;
     EXPECT_EQ(store.made(), 1u) << wide;
   }
+  SoftStore store;
+  for (int k = 0; k < 60; ++k) Pane{.zoom = std::pow(1.01, k)}.takes(80, &store);  // and few times as the camera comes nearer
+  EXPECT_LE(store.made(), 5u);
 }
 
 // A pixel along the width of a narrow pane near its vanishing point sees many

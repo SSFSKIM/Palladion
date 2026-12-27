@@ -14,6 +14,7 @@
 #include <tuple>
 
 #include "palladion/ir/soft_reach.h"
+#include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/paint_tiles.h"
 #include "palladion/render/coverage2d/layer_read.h"
 #include "palladion/render/coverage2d/layer_view.h"
@@ -905,7 +906,7 @@ std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const
     const std::array<double, 2> shows{std::min(size[0], by->box[2] - by->box[0]), std::min(size[1], by->box[3] - by->box[1])};
     const double crowd = std::sqrt(shows[0] * shows[1] / (by->pixel[0] * by->pixel[1]) / most);
     for (size_t k = 0; k < 2; ++k) {
-      const double pixel = by->pixel[k], fits = std::max({crowd * pixel, shows[k] / 50000, 0x1p-60});
+      const double pixel = by->pixel[k], fits = std::max({crowd * pixel, shows[k] / (.75 * kGridLimit), 0x1p-60});
       const double fine = std::max(std::exp2(.25 * std::floor(4 * std::log2(pixel) - 1)), std::exp2(.25 * std::ceil(4 * std::log2(fits))));
       cell[k] = std::max(fine, soft.sigma[k] / 2);
       // A cell is the mean over itself, and the spline that reads it adds a quarter of its square.
@@ -922,7 +923,7 @@ std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const
   const double u = coarser * cell[0], v = coarser * cell[1];
   const Box all{std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround, std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
   Box cells = all;
-  if (by && ((all[2] - all[0]) * (all[3] - all[1]) > 4. / 3 * most || std::max(all[2] - all[0], all[3] - all[1]) > 60000)) {
+  if (by && ((all[2] - all[0]) * (all[3] - all[1]) > 4. / 3 * most || std::max(all[2] - all[0], all[3] - all[1]) > kGridLimit)) {
     // Of a very large one what this frame reads, in steps, and some more: what is as high as relief is not told by its pixels' places.
     constexpr double kBlock = 256;
     const Box& b = by->box;
