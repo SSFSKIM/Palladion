@@ -442,6 +442,22 @@ float litPart(float at, float2 slope, float half) {
     const float4 square = v * v;
     return saturate((square.x - square.y - square.z + square.w) / (8.0 * s.x * s.y));
 }
+// The square onto the disc of radius 1, area for area, as onto_disc of cpp/render/shadows/src/frame.cpp had it; and how the place there
+// changes with each of the square's two.
+float2 ontoDisc(float2 on, out float2 by[2]) {
+    const float quarter = .785398163;
+    const bool wide = abs(on.x) > abs(on.y);
+    const float r = wide ? on.x : on.y, other = wide ? on.y : on.x, inside = abs(r) < 1e-6 ? 1e-6 : r;
+    const float turn = quarter * other / inside, c = cos(turn), s = sin(turn);
+    // Along the longer coordinate and along the other, of (r cos, r sin); of an upper or lower quarter the two change places.
+    const float2 out1 = float2(c + s * turn, s - c * turn), out2 = float2(-s, c) * quarter;
+    if (wide) {
+        by[0] = out1, by[1] = out2;
+        return float2(c, s) * r;
+    }
+    by[0] = out2.yx, by[1] = out1.yx;
+    return float2(s, c) * r;
+}
 static const uint kCells = 8u;  // of the lamp, a side
 
 [shader("compute")]
@@ -488,12 +504,11 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             }
             float sent = 0.0, lit = 0.0;
             for (uint c = 0; c < kCells * kCells; ++c) {
-                const float2 on = (float2(c % kCells, c / kCells) + .5) * (2.0 / float(kCells)) - 1.0;
-                const float holds = round ? saturate((1.0 - length(on)) * (.5 * float(kCells)) + .5) : 1.0;
-                if (holds <= 0.0) continue;
+                const float2 square = (float2(c % kCells, c / kCells) + .5) * (2.0 / float(kCells)) - 1.0;
+                float2 on = square, by[2] = { float2(1.0, 0.0), float2(0.0, 1.0) };
+                if (round) on = ontoDisc(square, by);
                 float far, weight;
                 const float3 way = towards(l, spot.at, on, normal, far, weight);
-                weight *= holds;
                 if (!(weight > 0.0)) continue;
                 const float2 to = onLamp(l, spot.at, way, far);
                 float part = 0.0;
@@ -501,10 +516,10 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                     const float near = about.near[k];
                     if (near <= 0.0) continue;
                     Outline* o = outlineAt(about.knot[k], j);
-                    const float3 square = float3(o->w[5], o->w[6], o->w[7]);
-                    const float v = base[k] + dot(slope[k], to) + square.x * to.x * to.x + square.y * to.x * to.y + square.z * to.y * to.y;
-                    const float2 s2 = slope[k] + float2(2.0 * square.x * to.x + square.y * to.y, square.y * to.x + 2.0 * square.z * to.y);
-                    part += near * o->trust * litPart(v, s2, 1.0 / float(kCells));
+                    const float3 bent = float3(o->w[5], o->w[6], o->w[7]);
+                    const float v = base[k] + dot(slope[k], to) + bent.x * to.x * to.x + bent.y * to.x * to.y + bent.z * to.y * to.y;
+                    const float2 s2 = slope[k] + float2(2.0 * bent.x * to.x + bent.y * to.y, bent.y * to.x + 2.0 * bent.z * to.y);
+                    part += near * o->trust * litPart(v, float2(dot(s2, by[0]), dot(s2, by[1])), 1.0 / float(kCells));
                 }
                 lit += weight * part / all, sent += weight;
             }
