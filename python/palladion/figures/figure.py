@@ -711,12 +711,15 @@ class Figure:
             arm, hand = (self.rig.bones[self.card.side(self.card.body[k], side)]["rest"][:3, 3] for k in ("arm", "hand"))
             first, rows = S.matrix(self.card.side(self.card.body["arm"], side))[:, :3, 3], []
             for g, v in goals:
+                if any(("place", (g, h, "itself")) in values for h in self._controls.hands):
+                    continue  # its own other hand: that is within reach, and where it is isn't known yet
                 v = np.asarray(v, float) * np.ones(n)
                 if (limb, ("rate", g)) in values:
                     v = v + LEADS * np.asarray(values[limb, ("rate", g)], float)
                 by = np.stack([np.broadcast_to(np.asarray(values.get((limb, ("by", g, i)), 0.0), float), (n,)) for i in range(3)], 1)
                 rows.append((np.clip(v, 0.0, 1.0), self.where(g, S, values) + by - first))
-            out[side] = rows, float(np.linalg.norm(hand - arm)), np.clip(np.asarray(values.get((limb, ("with", "wrist")), 0.0), float) * np.ones(n), 0.0, 1.0)
+            if rows:
+                out[side] = rows, float(np.linalg.norm(hand - arm)), np.clip(np.asarray(values.get((limb, ("with", "wrist")), 0.0), float) * np.ones(n), 0.0, 1.0)
         return out
 
     def _goes_for(self, out, values, n, sits, steps):
@@ -726,8 +729,10 @@ class Figure:
         if not {"chest", "hips", "arm"} <= set(c) or not any(name in self._controls.hands and isinstance(w, tuple) and w[0] == "on" and not isinstance(w[1].at, str) for name, w in values):
             return None, steps
         S = self._so_far(out, n)
+        if not (wants := self._wanted(S, values, n)):
+            return None, steps
         short, much = 0.0, 1e-6
-        for rows, long, wrist in self._wanted(S, values, n).values():
+        for rows, long, wrist in wants.values():
             by = 0.0
             for v, p in rows:
                 r = np.linalg.norm(p, axis=1)
@@ -868,13 +873,41 @@ class Figure:
                 bone, tip = (self.card.side(body[k], side) for k in (lower, end))
                 a, b = (B[x]["rest"][:3, 3] for x in (bone, tip))
                 return bone, np.asarray(b + ABOVE_A_WRIST * (a - b) if what == last else a, float)
+        if what == "wrist" and side in ("left", "right") and {"arm", "hand"} <= set(body) and what not in body:  # its card names no forearm: half the way to the shoulder is one
+            top, tip = (B[self.card.side(body[k], side)]["rest"][:3, 3] for k in ("arm", "hand"))
+            at = np.asarray(tip + .5 * ABOVE_A_WRIST * (top - tip), float)
+            return self._drawn_by(tuple(at.tolist())) or self.card.side(body["hand"], side), at
         return None
+
+    @functools.lru_cache(None)
+    def _drawn_by(self, at: tuple) -> str | None:
+        """The bone that most of the skin goes with, at rest, about a place."""
+        much = {}
+        for name, m in self.file.skins.meshes.items():
+            if name in self.card.hidden:
+                continue
+            points = m.points if m.own is None else m.points @ m.own[0][:3, :3].T + m.own[0][:3, 3]
+            near = numpy.maximum(1.0 - numpy.linalg.norm(points - at, axis=1) / (.2 * self._arm_long), 0.0)
+            by = numpy.bincount(m.weight_group, m.weight * near[m.weight_point], len(m.meta["groups"]))
+            for g, w in zip(m.meta["groups"], by):
+                if g in self.rig.bones:
+                    much[g] = much.get(g, 0.0) + float(w)
+        best = max(much, key=much.get, default=None)
+        return best if best is not None and much[best] > 0 else None
+
+    @functools.cached_property
+    def _arm_long(self) -> float:
+        top, tip = (self.rig.bones[self.card.side(self.card.body[k], "left")]["rest"][:3, 3] for k in ("arm", "hand"))
+        return float(numpy.linalg.norm(tip - top))
 
     def limb_round(self, name: str) -> tuple | None:
         """Of a part that a hand goes round, a wrist, a forearm, a knee: the bone, which way that goes at rest, out to its end, and all the bones that go with it; None of any other."""
         if name in self._controls.limbs or name in self.card.places or name in self.card.limbs:
             return None
-        bone, B = self.goes_with(name)[0], self.rig.bones
+        (bone, at), B, side = self.goes_with(name), self.rig.bones, name.split(" ")[0]
+        if name.endswith(" wrist") and "forearm" not in self.card.body:
+            top, tip = (B[self.card.side(self.card.body[k], side)]["rest"][:3, 3] for k in ("arm", "hand"))
+            return bone, np.asarray(tip - top, float) / np.linalg.norm(tip - top), None
         if bone not in self._in_limbs or name.endswith(" shoulder"):
             return None
         if (end := next((e for a, b in (("arm", "forearm"), ("forearm", "hand"), ("leg", "shin"), ("shin", "foot")) if a in self.card.body and b in self.card.body for s in SIDES if self.card.side(self.card.body[a], s) == bone for e in [self.card.side(self.card.body[b], s)]), None)) is None:
