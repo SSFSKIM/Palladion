@@ -205,7 +205,7 @@ What decides is not a service's clip but whether C6's recipe `figure` knows whic
 | parts | 1: $0.40 | 1: $0.20 | 1: $0.40 |
 | pictures | | | 5: $0.25 |
 
-The originals, 281 files and 5.6 GB, are on R2 under `studies/meshes-compared/got/<service>/<name>/`, the pictures that were sent under `…/in/`, the finished animals that won (`rabbit-hi3d`, `bear-tripo`) and the rabbit that hops (`rabbit-moves`) as folders for `made.py` under `…/made/`; their hashes are in [`originals.sha256`](2026-12-27-3d-generators-compared/originals.sha256).
+The originals, 281 files and 5.6 GB, are on R2 under `studies/meshes-compared/got/<service>/<name>/`, the pictures that were sent under `…/in/`, the finished animals that won (`rabbit-hi3d`, `bear-tripo`) and the rabbit that hops (`rabbit-moves`) as folders for `made.py` under `…/made/`, the two scans (Poly Haven `marble_bust_01`; the crab of the Smithsonian) under `…/library/`; their hashes are in [`originals.sha256`](2026-12-27-3d-generators-compared/originals.sha256).
 
 ## What the services' calls take, give and promise
 
