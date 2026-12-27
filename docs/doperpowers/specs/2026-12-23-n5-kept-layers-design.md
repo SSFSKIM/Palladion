@@ -94,7 +94,9 @@ One node makes one part: the front passes of the 2D function draw into scratch o
 
 **6. When a layer is kept follows from the package and the frame, never from the job** (binding; built, `cpp/scene/src/layers.{h,cpp}`). A frame drawn alone, in a shard or in a preview takes the same path to the same bytes, and pays for the making.
 - **Its space** is the lowest node above a draw that moves. The draw, and every node between the two, must hold still in that space for more than 12 frames in a row about this one (`StillFinder`, `C12-cards`' analysis of when a content changes). So a drawing on twos is drawn, and one held for half a second is kept. (Provisional: the making above is paid back after 8 reads at 1080p and 10 at 4K.) What the package holds farther than 12 frames from a frame changes nothing in it.
-- **A layer** is a run of neighbouring draws, in paint order, with one space. A draw that changes, or belongs to another space, parts the run. A group (a clip, a mask, a fade as one) goes in whole or not at all. It may be the node that moves: an imported drawing's page goes with its cut, its mask and its fading, while these hold still. (Until 2026-12-24 such a page was drawn anew, and so was every group with a blurred picture in it: a pan over 14 imported layers kept none of its 1,001 draws. It keeps 869.)
+- **A layer** is a run of neighbouring draws, in paint order, with one space. A draw that changes, or belongs to another space, parts the run. A group (a clip, a mask, a fade as one) goes in whole where all of it holds still. It may be the node that moves: an imported drawing's page goes with its cut and its mask, while these hold still. (Until 2026-12-24 such a page was drawn anew, and so was every group with a blurred picture in it: a pan over 14 imported layers kept none of its 1,001 draws. It keeps 869.)
+- **What fades a group that is its own space is no part of its picture** (since 2026-12-26). It is the opacity of the one draw, so a layer that fades, by itself or by what is above it, is one picture all the while, whether it moves or not. A node's fade therefore belongs to the group that it fades as one (`NodePrep::fades`) and not to each draw below it (`StillFinder::find_link`). Draws that lie over one another in a plain group still fade each by itself, so they stay drawn.
+- **Any other group is looked into.** What holds still among what it holds is kept in it, and its pictures are draws of that group (`LayerRule::find_among`). So a shot of several planes, each with its own speed, keeps them while an iris opens on it or while it goes over into the next. That is so where the group only cuts, masks and fades, at most two deep (`LayerRule::laid`): the pass that lays layers lays such a group too ("The draw in a frame"). In a group that blends otherwise, or holds what does, all is drawn. Layers binned with a run took longer than drawing: the first form of this, without that pass, made a cross-fade of two shots of 8 planes 1.97 s for 1.17.
 - **Drawn as before:** what is fixed to the frame or to a scene at rest; what lies off the plane of a space that leans out of the frame's; a stroke whose width doesn't grow with its space (the 2D camera's strokes do, a scaled group's don't); a curve sampled by its size or cut to the view, a grid that follows the view, and a draw past the deep zoom's switch; a draw that multiplies or screens what is below its layer; a map that shears, or turns and squashes at once; every frame with 3D in it.
 - **Worth it:** the draws' boxes, as shares of the frame, together cover it at least twice, and 1,000 path verbs count as one more cover. Whether the box lies in the frame doesn't count, so a layer isn't dropped as it slides out.
 - **Deep layers** are cut into pictures of at most 48 covers each, because the front passes keep a bounded list a tile.
@@ -117,6 +119,7 @@ One node makes one part: the front passes of the 2D function draw into scratch o
 - **Paint.** `PAINT_LAYER`, one draw a layer. Its place lies among the paint table's words: what the cell's coordinates gain by a pixel along x and y, where pixel 0 lies, and the parts in view, each with its first tile, its size and its place in the port.
 - **Addresses.** The products' addresses exist only while a pass is recorded, and are too many to push. The pass that composites writes them into its own table (N3's `PassTemplate::table`).
 - **A step cut into runs** (`cut_step`, `LayerStack`, `coverage2d_stack.slang`). Each run is an `engine.overlay2d` node of its own, and the step's node reads their overlays and the layers' parts, in two list ports, and is one pass, a group a tile. No layer is binned: the group finds from the layers' own tile words which of them show in its 16 x 16 pixels, up to the first that is opaque in all of it (or a run that is, by its tile's record), and its pixels go through those alone. A tile that ends up opaque is stored so, at half the bytes. The figures of a film frame so keep the kernels of steps of solid draws. A run's colour is rounded to halves before it is laid, a quarter of a 10-bit step at most; the CPU does the same (`lay`).
+- **Groups in the pass** (since 2026-12-26). A step's pieces are its runs and where groups start and end. Entered from the front, a group is a picture of its own; its clip's shape and what its mask holds are two more runs, which say how much of it is let through, a pixel; and where it starts, that much of it goes on what is over it. A tile that a clip leaves empty passes over the group, and one whose group is solid all over ends there. Of two edges that meet in a pixel, of a clip, a mask and what they let through, each counts by itself, as between a layer and what lies on it.
 - **A run that holds still costs nothing in later frames:** its node has the same hash there, so its overlay is found in the store. A run has the camera's header only where one of its draws is in the camera's view, so a caption stays itself while the camera moves.
 - **At most eight runs** (`kMostRuns`); past that the lowest are one, their layers among its paints.
 - **Ids:** a step that is cut has none. The source reads no kept layer in a job that asks for them.
@@ -181,7 +184,7 @@ So the store was never the problem: it has a limit, an eighth of the device, giv
 | units in a frame at the most | 1 | 1 | 1 | 71 to 97 |
 | the first frame with layers, after the one before | 5 ms | 98 ms | 8 ms | 271 to 447 ms |
 
-At 1080p the memory is cured. At 4K it is not: a frame's unit may write products only where all that the frame reads is finished, and there the first frame with new parts reads one of the frame before it. The frame loop's lead makes the parts that a described frame is the first to need ahead of it, several from one unit with one pack of scratch (a row of the loop's plan, 2026-12-24); that takes the place of hosting in a master. A lone picture keeps hosting.
+At 1080p the memory is cured. At 4K it was not then ("Many layers, and 4K" has what it is now): a frame's unit may write products only where all that the frame reads is finished, and there the first frame with new parts reads one of the frame before it. The frame loop's lead makes the parts that a described frame is the first to need ahead of it, several from one unit with one pack of scratch (a row of the loop's plan, 2026-12-24); that takes the place of hosting in a master. A lone picture keeps hosting.
 
 Of the 98 ms at 1080p most were the processor's: laying out (that host needs about 2 ms a part) and the driver, which gives memory to an engine that has none yet. The parts are laid out on up to 8 threads since (6fdbef275: 114 parts of a 4K frame in 4.5 ms and not 28, on palladion-cpu).
 
@@ -211,7 +214,7 @@ The preset decides, and nothing of the job.
 | preset | layers | why |
 |---|---|---|
 | `master-1080p` | on | a video is up to 2.5 times as fast. One that keeps nothing is as fast as before, or 1 to 2% slower after one that did. The daemon holds 2 to 6 GiB more until it rests; a still of it goes through `engine.parts2d` and has the film's bytes |
-| `master-4k` | off | a video is slower (6.1 s for 5.0) and takes 6 to 8 GB. On when the frame loop makes parts ahead of the frames, or under a bound on what a frame may make with which no shot is slower |
+| `master-4k` | on | the same: `painted` 2.5 s for 3.9, a pan over 24 painted layers 9.5 for 17.7, a push into 20 9.2 for 11.7 ("Many layers, and 4K"). The daemon holds up to 3 GiB more |
 | `preview` | off | a picture drawn without layers takes 7 to 10 ms for 19 to 24, an engine's first at 4K 25 for 125, and it is the exact drawing. Its difference from the film, 5 codes in 0.08% of the pixels, is none that an author sees |
 
 **The rows that decide** (2026-12-25, f7e8816d68): delivered files at 1080p on an L4, five runs each, 13 threads and a window of 16 as the daemon has them, layers off to on. Seconds are the median and the range. `pan` is fourteen drawn layers with three walking figures between them, `painted` twelve layers of washes and forms with soft edges and grain.
@@ -283,6 +286,30 @@ The daemon again, after the limit counts what parts can take and parts have that
 - **The daemon holds** at most 15.8 to 16.6 GiB for 12.8 to 14.1 without layers, and gives it up to a film that asks: `hub_gear` at 4K gave the same file each time, right after the others.
 - The graphics clock was not held.
 
+**Again on the 52nd's branch** (the same day, fd92f1ebb6), with what it has of `c4/world-store`, `c4/kept-soft` and `c12/n4-rule`; made the same way:
+
+| film | 1080p, off | on | 4K, off | on |
+|---|---|---|---|---|
+| `pan24` | 6.4 to 9.1 | 3.3 to 3.6 | 17.7 | 9.5 |
+| `push20` | 4.3 to 6.9 | 4.4 to 4.9 | 11.7 | 9.2 |
+| `push8` | 1.35 | 1.09 | 3.45 | 2.67 |
+| `painted` | 1.72 | 1.09 | 3.88 | 2.53 |
+| `orbits` | 4.89 | 4.23 | 12.6 | 11.6 |
+| `raindrop`, `illustration`: keep nothing | 2.88, 0.352 | 2.96, 0.360 | –, 0.775 | –, 0.778 |
+| `hub_gear` last: lit 3D, keeps nothing | | | 85.7 | 86.0 |
+
+No film was refused, and each gave one file in all its runs with the same setting. The daemon held at most 15.8 GiB for 13.4. The clock fell to 885 MHz of 2040 for most of it, so these seconds compare with each other and not with the table above. So `master-4k` keeps layers.
+
+**Two 4K films at once on one L4** (2026-12-26, the same code, seconds until both are done, layers off and on):
+
+| | one daemon, off | on | two daemons, off | on |
+|---|---|---|---|---|
+| `pan24` with `push20` | 27.1 | 17.7 | 25.2 | 15.2 |
+| `painted` with `orbits` | 16.8 | 14.2 | 17.0 | 13.8 |
+| `push20` with `hub_gear` | 99.0 | 96.6 | 92.1 | 94.3 |
+
+None was refused, and each gave the same file in any company. They took at most 22.2 GB of the card.
+
 ## What is worth keeping (2026-12-25)
 
 A layer pays where drawing it takes more than reading it, and that depends on its paints, not on how many shapes it has. 216 forms in twelve layers that pan, each time with another paint, 1080p on an L4, layers off and on:
@@ -298,7 +325,31 @@ A layer pays where drawing it takes more than reading it, and that depends on it
 | glows | 3.73 | 4.72 | 15.6 | 1.87 |
 | soft edges with grain | 5.01 | 6.00 | 24.9 | 2.70 |
 
-The clocks fell below their hold in part of these runs, and a kept film's rate has its making in it where frames were drawn again. So the rule (`cost_of`, `LayerPictures::worth` in `cpp/scene/src/layers.cpp`) counts a layer in readings: one reading of a layer that covers the frame takes 0.057 ms. A pixel of a plain fill is 0.6 of one, of a blur 0.9, of a form under a light 4, of a soft edge's band 7, with grain 11; an outline's points and a soft edge's lists count besides, as the processor's threads make them. A layer is kept from **five readings** on, which also pays for its making and for the run that it cuts from the draws about it. Before, every draw counted by its area alone, so layers of plain fills were kept at a loss.
+The clocks fell below their hold in part of these runs, and a kept film's rate has its making in it where frames were drawn again. So the rule (`cost_of`, `LayerPictures::worth` in `cpp/scene/src/layers.cpp`) counts a layer in readings: one reading of a layer that covers the frame takes 0.057 ms. A pixel of a plain fill is 0.6 of one, of a blur 0.9, of a form under a light 4, of a soft edge's band 7, with grain 11; an outline's points and a soft edge's lists count besides, as the processor's threads make them. Before, every draw counted by its area alone, so layers of plain fills were kept at a loss.
+
+**Which are kept follows from all of them** (`LayerRule::choose`, since 2026-12-26). Until then each was kept from five readings on by itself, and a light plane among kept ones was drawn in a run of its own. That run's passes took more than reading it: 1080p, the overlay and its runs on the GPU, a frame, on an L4 (2026-12-26, `pld-source-2d … passes`):
+
+| two shots of 8 painted planes each | drawn | 12 of 16 planes kept, two runs | all 16 kept |
+|---|---|---|---|
+| one fades into the other | 2.2 ms | 2.6 ms | 0.7 ms |
+| an iris opens on the second | 1.6 ms | 2.4 ms | 0.5 ms |
+
+So the rule finds the choice that takes the frame least. A layer that is kept counts three readings, its reading and a share of its making. What is drawn counts what it takes, and each stretch of draws between two that are kept three readings besides, as do a group's clip and mask; and laying any layers at all takes three more. A layer alone among draws is so kept from nine readings on, and a light one where no draw is left beside it. A frame whose kept layers come to less than nine in all keeps none. With two readings for a layer and none for the laying, `pan` kept three layers worth 7 in all and took 1.35 s for 1.24, and `illustration` three worth 12 and took 0.40 for 0.30.
+
+Through the daemon on an L4 (2026-12-26, 38c6014bd6, seconds, the shorter of two runs; "before" keeps layers as #1101 does):
+
+| film | 1080p, no layers | before | now | 4K, no layers | before | now |
+|---|---|---|---|---|---|---|
+| `fade8`, two shots of 8 painted planes, one fades into the other | 1.51 | 1.59 | 1.03 | 3.19 | 3.12 | 3.10 |
+| `fade12`, of 12 planes each | 2.53 | 2.52 | 1.68 | | | |
+| `iris8`, an iris opens on the second | 1.43 | 1.50 | 0.87 | 2.96 | 2.92 | 2.34 |
+| `painted`, a pan over 12 painted layers | 2.43 | 1.37 | 1.36 | 5.02 | 1.94 | 2.58 |
+| `push8` | 1.72 | 1.57 | 1.33 | | | |
+| `orbits` | 5.21 | 4.92 | 5.22 | | | |
+| `raindrop` | 4.19 | 3.94 | 3.95 | | | |
+| `pan`, `illustration`: keep nothing | 1.34, 0.49 | 1.34, 0.45 | 1.30, 0.42 | 3.12 | 3.16 | 3.27 |
+
+The clock was not held for all of it. `painted` at 4K gives the same file before and now, so its 1.94 and 2.58 are the spread of one thing. At 4K a cross-fade gains little yet: the most that 16 planes can take is above the limit ("Memory"), so some are drawn, in a run of their own. `orbits` lost what it gained: from frame 2,500 on its main layer, three pictures deep and worth 16, is drawn, for a layer in several pictures must be worth six for each.
 
 ## Layers that change: `engine.layers2d` (2026-12-24)
 
@@ -342,8 +393,8 @@ Not there yet: which entity each cell shows (a second product, wanted by picks),
 | Does a kept layer look right in motion? | the advisor saw no difference in enlarged frames; the owner can overrule on the clips |
 | The host's count of the tiles that need room is 1.7 times what they take (1.0 to 4.0 by layer) | what makes it large: edges under opaque draws, and blurs that turn out smooth. The pack's own count comes back with the frame, so a layer that is made again after an eviction can ask for just that |
 | A zoom makes the layers again at each step of √2: `orbits` zooms 1 : 28 in 600 frames, about ten times | smaller parts, so that only what a frame sees is made; and leaving out what an opaque draw hides |
-| Scratch and time of the frames that make layers in a 4K video | the loop's row on work ahead of a frame. Off by default until then |
-| What one picture alone pays | measured above: too much, so it decides whether layers are switched on |
+| Scratch and time of the frames that make layers in a 4K video | the loop's row on work ahead of a frame. No film measured is slower for it since 2026-12-26, so 4K keeps layers without it |
+| What one picture alone pays | measured above: too much, so `preview` keeps no layers |
 | Many layers made in one run of the passes | the picture alone: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
 | A straight edge that lies level or upright breathed by 0.07 to 0.09 of a pixel's cover as a slow pan carried it across the cells (`C4`, `pld-world2d edge 270 TILT DIR`) | by the CPU's test it is now within 2.5 of 255 wherever it lies, corners included (`Layers.AnEdgeAlongTheCellsIsExactWhereverItLies`); one that leans still moves by what its cells hold |
 | Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |

@@ -3,6 +3,8 @@ pld_library(pld_render_rays SOURCES src/casters.cpp src/nodes.cpp
   PUBLIC_DEPS pld_graph pld_scene pld_loop_residency pld_view3d_mesh DEPS pld_rays_shaders pld_exprnodes_layout pld_render_context pld_rows pld_shapes)
 # Which thing a ray met, and of what material: for kernels with met.slang.
 pld_library(pld_render_met SOURCES src/met.cpp PUBLIC_DEPS pld_render_rays pld_view3d pld_graph pld_scene DEPS pld_rows pld_render_context)
+pld_test(pld_render_met_test SOURCES tests/met_test.cpp DEPS pld_render_met pld_rows pld_view3d pld_render_context pld_gpu_trace pld_ir_build pld_eval_testing)
+target_include_directories(pld_render_met_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 pld_test(pld_render_rays_test SOURCES tests/casters_test.cpp tests/nodes_test.cpp
   DEPS pld_render_rays pld_rows pld_shapes pld_rays_check_shaders pld_exprnodes pld_coverage2d_node pld_motion_composite pld_gpu_trace)
 target_include_directories(pld_render_rays_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")

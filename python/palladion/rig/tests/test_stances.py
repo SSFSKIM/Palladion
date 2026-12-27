@@ -197,6 +197,15 @@ def test_what_is_said_beside_a_stance_is_from_there() -> None:
         g.pose({"chest": .1}, {"head": .2})
 
 
+def test_a_dict_goes_before_a_pose_as_well_as_after_it() -> None:
+    g = sitter("sit")
+    sit, said = g.pose("sit"), {"chest": .3, "head": -.2}
+    first = said | sit
+    assert dict(first) == dict(g.pose(said) | sit) and first["chest", "turn"] == sit["chest", "turn"] and (sit | said)["chest", "turn"] == .3
+    with pytest.raises(TypeError):
+        3 | sit
+
+
 def test_a_drawing_made_for_a_pose() -> None:
     g = P.Rig(joints=STANDS, chains=CHAINS, sides=("leg",), profile="right")
     g.drawn("nods", made_for={"chest": -.6})

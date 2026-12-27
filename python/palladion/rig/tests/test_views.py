@@ -305,6 +305,26 @@ def test_what_both_views_draw_by_itself_is_one_where_they_change_however_the_hea
             assert max(off(lies(one), lies(other)), off(lies(other), lies(one))) < .01
 
 
+@pytest.mark.parametrize("pose", [{}, {"face": "laughing"}, {"face": "laughing", "nod": .25, "tilt": .2}])
+@pytest.mark.parametrize("turns", [(.4, 1.0), (.8, 1.57), (1.57, 2.36), (2.36, math.pi)])
+def test_what_is_small_and_lies_far_from_where_it_is_drawn_is_one_where_two_views_change(turns, pose) -> None:
+    """A ring under an ear, the petals of a flower behind it, each of which stays that petal, and a dot on the cheek, where the skin goes far and the jaw turns."""
+    def made(turn: float) -> P.Face:
+        ear, cheek = -.95 * math.cos(turn), .95 * math.sin(turn - .6)
+        ball = lambda x, y, r, colour: P.Circle(r, fill_color=colour, fill_opacity=1, stroke_width=0).move_to((x, y, 0))  # noqa: E731
+        petals = [ball(ear + .09 * math.cos(a), .42 + .09 * math.sin(a), .05, "#e8e0f0") for a in (0, 2.1, 4.2)]
+        ear_ = P.Ellipse(width=.3, height=.5, fill_color="#eab38a", fill_opacity=1, stroke_width=0).move_to((ear, 0, 0))
+        return view(turn, ear_, ball(ear, -.36, .05, "#f2b63c"), *petals, *([ball(cheek, -.3, .06, "#c04040")] if max(turns) < 1.6 else []))
+
+    h = P.Head(*map(made, turns), mirrored=False)
+    face = pose.get("face", "calm")
+    h.set(face, turn=h._met[0][0], **{k: v for k, v in pose.items() if k != "face"})._settle()
+    a, b = ([p for p in v._skin[1:] if np.ptp(outline(p), axis=0).max() < .3] for v in h.views)
+    assert len(a) >= 4 and len(a) == len(b)
+    for one, other in zip(a, b, strict=True):
+        assert max(off(lies(one), lies(other)), off(lies(other), lies(one))) < .01
+
+
 #: A lock that hangs before a head drawn from one side alone, by what it is drawn as and whether other hair is there.
 LOCKS = {"drawn": lambda: [tuft(.55)], "drawn, of a line": lambda: [tuft(.55, fill_opacity=0, stroke_width=4, stroke_color="#5a3020")],
          "painted": lambda: [painted(tuft(.55), size=(1.2, 1.2), at=(.6, 1.4))],

@@ -40,7 +40,7 @@ An agent that writes a film needs figures that act: that stand, turn, walk, reac
 
 **D12. The edge of a drawn head is where it turns away, and not a place on it** (2026-12-26, `rig/edge.py`). A form had its full depth up to the drawn edge, so a cheek swelled out as the head turned away from it. Now what lies at the edge has no depth, and the more the farther in it lies; what goes past it goes behind. That is so in a head of two drawings and more; one drawing alone keeps its form, and its bytes (D16). Three things are no such edge: a chin seen from before, which stands out over the neck; the lips and the jaw of a profile, which swing (`skin.Jaw`); and the far cheek of a head drawn turned while it comes back round to us, which is its cheekbone and comes in with the face, or that would get the wider the more we see of it.
 
-**D13. What two views both draw by themselves goes over by itself** (2026-12-26, `rig/twins.py`). An ear, a lock, a knot that has a closed shape in both is paired with its like and goes corner by corner into it, and only the rest is laid on each other as pictures (`morph.laid`). A part that one view alone has goes into the outline of the other, a lock back to its root, where the other has no hair at all too. All of this holds however the head is nodded and tilted at the change, for a part goes there by the way in which the place it comes to is bent (`meets.Toward.at`, `Returning`), and not by a distance worked out with the head straight.
+**D13. What two views both draw by themselves goes over by itself** (2026-12-26, `rig/twins.py`). An ear, a lock, a knot that has a closed shape in both is paired with its like and goes corner by corner into it, and only the rest is laid on each other as pictures (`morph.laid`). A part that one view alone has goes into the outline of the other, a lock back to its root, where the other has no hair at all too. All of this holds however the head is nodded and tilted at the change, for a part goes there by the way in which the place it comes to is bent (`meets.Toward.at`, `Returning`), and not by a distance worked out with the head straight. Of several that are alike, the petals of a flower, the strands of a parting, all are paired so that they are near to theirs together, which keeps their order; and where a part's like is drawn is known from the pair itself, for a ring under an ear is smaller than the way it goes and was not found again by looking near it (2026-12-27: it came out as a slanted oval).
 
 **D14. A change of view is plain, not mixed** (2026-12-26). The painted boy has other locks in his mirrored three-quarter view than in front. Both ways were looked at in motion: in a turn the eye takes a plain change, and a mixture that lasts is seen as a second head of hair. So the paint goes over in `LASTS` at most, the shorter the less alike the two are (`ALONE`), and at once where the head is through the change in less than `QUICK`.
 
@@ -88,9 +88,9 @@ Measured on palladion-cpu, whose load was 60 to 110 of 64 cores:
 | Describing a frame | 0.61 ms (0.34 ms the values and outlines, 0.25 ms the list of draws) |
 | Drawn whole, in three parts and one frame alone (software Vulkan, 960x540, no cache) | 216 of 216 frames the same bytes |
 | Bending one elbow otherwise | changes that arm's 11 outlines and no other |
-| The painted boy, 2026-12-25 (palladion-eng5, not under load) | Describing a frame 0.61 ms, his arms' nets of 900 to 1,500 triangles included; his package is 9.6 MB, 5.4 of it pictures (18.9 before empty margins were left out, his far side shared the near side's pixels, and his arms had 1.3 pixels to one of a 4K frame) |
+| The painted boy, 2026-12-25 (a build machine, not under load) | Describing a frame 0.61 ms, his arms' nets of 900 to 1,500 triangles included; his package is 9.6 MB, 5.4 of it pictures (18.9 before empty margins were left out, his far side shared the near side's pixels, and his arms had 1.3 pixels to one of a 4K frame) |
 | The lit boy's nets, 2026-12-26 | 3,296 triangles. They were 9,118 while the light turned with each triangle and needed strips across elbows and knees; it turns from corner to corner now (`NET_SMOOTH`), and at 4K the creases of both have fewer specks than before. Placing a net costs the processor some 185 ns a triangle at 4K, 25 of them for its corners' turns: 0.6 ms a frame for him where it was 1.5, and 0.9 ms more for the scholar, whose 34,568 were as many before |
-| Writing the lit boy's package (`boy_lit.py`, 219 parts), with shadows of part on part, 2026-12-26 | 7.5 s of processor time on `palladion-eng6` under load; 5.1 s before those shadows, 11.5 s with them as they came. What is left over is the ground each part's shadow lies on (`_cast`) and a cell's distance to its outline (`light/form.py` `_off`) |
+| Writing the lit boy's package (`boy_lit.py`, 219 parts), with shadows of part on part, 2026-12-26 | 7.5 s of processor time on a build machine under load; 5.1 s before those shadows, 11.5 s with them as they came. What is left over is the ground each part's shadow lies on (`_cast`) and a cell's distance to its outline (`light/form.py` `_off`) |
 
 What drawing them lit costs an L4, by `light-transport`, clocks held (tree 0c62f6ae64; the whole 2D node, a first frame, the least of 12):
 
@@ -101,7 +101,7 @@ What drawing them lit costs an L4, by `light-transport`, clocks held (tree 0c62f
 
 Describing such a frame takes the CPU 2.4 to 3.8 ms (the boy) and 1.5 to 2.5 ms (the face), of which the nets are .02 to .03 ms and the outlines .1 to .4 ms: the rest is the light's own records, which `light-transport` is looking at.
 
-What a head's own shadows (D11) cost, 2026-12-26, one thread of `palladion-eng5` under load, and an L4's least of 12 beside other jobs:
+What a head's own shadows (D11) cost, 2026-12-26, one thread of a build machine under load, and an L4's least of 12 beside other jobs:
 
 | | Without | With |
 |---|---|---|

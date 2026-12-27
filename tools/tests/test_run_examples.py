@@ -79,20 +79,20 @@ def size(d: Path) -> int:
 def test_artifacts_over_the_cap_fail_the_job_and_are_not_published(tmp_path):
     script = layout(tmp_path, "one\n")
     out = tmp_path / "out"
-    p = run(script, out, tmp_path, PLD_PLDN_BYTES=str(65 * 2**20))
+    p = run(script, out, tmp_path, PLD_PLDN_BYTES=str(129 * 2**20))
     assert p.returncode == 1 and "exceed the cap" in p.stdout, p.stdout
     assert size(out) < 2**20, "an over-cap selection reached --out, which the gate transfers"
     assert sorted(f.name for f in (out / "one").iterdir()) == [MARKER, "unpublished.json"]
     assert "scene.pldn" in (out / "one" / "unpublished.json").read_text()
     [kept] = list((tmp_path / "scratch").iterdir())
-    assert (kept / "one" / "scene.pldn").stat().st_size == 65 * 2**20, "a failed job removed its scratch directory"
+    assert (kept / "one" / "scene.pldn").stat().st_size == 129 * 2**20, "a failed job removed its scratch directory"
 
 
 def test_what_out_already_holds_counts_against_the_cap(tmp_path):
     script = layout(tmp_path, "one\n")
     out = tmp_path / "out"
     (out / "other").mkdir(parents=True)
-    (out / "other" / "big").write_bytes(b"\0" * (64 * 2**20 - 1024))
+    (out / "other" / "big").write_bytes(b"\0" * (128 * 2**20 - 1024))
     p = run(script, out, tmp_path, PLD_PLDN_BYTES=str(4096))
     assert p.returncode == 1 and "exceed the cap" in p.stdout, p.stdout
     assert not (out / "one" / "scene.pldn").exists()
@@ -182,12 +182,12 @@ def test_a_summary_that_would_not_fit_goes_to_the_log(tmp_path):
     script = layout(tmp_path, "one\n")
     out = tmp_path / "out"
     (out / "other").mkdir(parents=True)
-    (out / "other" / "big").write_bytes(b"\0" * (64 * 2**20 - 200))
+    (out / "other" / "big").write_bytes(b"\0" * (128 * 2**20 - 200))
     p = run(script, out, tmp_path, PLD_PLDN_BYTES=str(4096))
     assert p.returncode == 1 and "exceed the cap" in p.stdout, p.stdout
     assert not (out / "one" / "unpublished.json").exists()
     assert "one: unpublished" in p.stdout and '"scene.pldn": 4096' in p.stdout, p.stdout
-    assert size(out) <= 64 * 2**20
+    assert size(out) <= 128 * 2**20
 
 
 def test_a_daemon_sheet_is_packed_before_the_cap_and_keeps_its_pixels(tmp_path):
@@ -196,8 +196,8 @@ def test_a_daemon_sheet_is_packed_before_the_cap_and_keeps_its_pixels(tmp_path):
     import zlib
     script = layout(tmp_path, "one\n")
     out = tmp_path / "out"
-    p = run(script, out, tmp_path, PLD_SHEET="2400x1200", PLD_PLDN_BYTES=str(60 * 2**20))
-    assert p.returncode == 0, p.stdout + p.stderr  # 60 MiB + an 8.6 MB stored sheet is over 64 MiB
+    p = run(script, out, tmp_path, PLD_SHEET="2400x1200", PLD_PLDN_BYTES=str(124 * 2**20))
+    assert p.returncode == 0, p.stdout + p.stderr  # 124 MiB + an 8.6 MB stored sheet is over 128 MiB
     sheet = (out / "one" / "scene.sheet.png").read_bytes()
     assert len(sheet) < 2**20, len(sheet)
     head = 8 + 12 + 13

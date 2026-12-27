@@ -138,6 +138,20 @@ def test_a_cup_lies_over_the_palm_and_under_the_fingers(film):
     assert film(s)(0) == "saucer palm cup fingers sleeve"
 
 
+def test_a_figure_on_joints_is_told_as_anything_is(film):
+    cup, wall, coat = shapes(["cup", "wall", "coat"])
+    girl = P.Rig(joints={"hips": (0, 0), "chest": (0, 1)}, chains={"body": "hips chest"}, key="girl")
+    girl.add(coat, on="body")
+    s = stage(girl, cup, wall)
+    girl.set_order(in_front_of=cup)
+    s.wait(.1)
+    girl.set_order(behind=wall)
+    s.wait(.1)
+    girl.set_order()
+    s.wait(.1)
+    assert [film(s)(f) for f in range(3)] == ["cup coat wall", "cup coat wall", "coat cup wall"]
+
+
 def test_it_holds_from_where_it_is_said_until_something_else_is(film):
     a, b, c = shapes("abc")
     s = stage(a, b, c)
@@ -725,6 +739,18 @@ def test_one_that_never_comes_is_said():
         s.to_wire()
 
 
+@pytest.mark.parametrize("times", [1, 2, 3])
+def test_what_comes_later_lies_behind_what_has_taken_the_place_by_then(film, times):
+    a, c, d = shapes("acd")
+    d.set_order(behind=a)
+    s = stage(a, c)
+    for k in range(times):
+        s.play(P.ReplacementTransform(a, a := shape(f"a{k}")), run_time=.1)
+    s.add(d)
+    s.wait(.1)
+    assert film(s)(times) == f"d a{times - 1} c"
+
+
 def test_where_none_is_said_nothing_is_written():
     from palladion.mobject import named_order
 
@@ -1014,7 +1040,7 @@ def objects():
     return its
 
 
-@pytest.mark.parametrize("seed", range(150))
+@pytest.mark.parametrize("seed", [*range(150), 191])
 def test_random_films_against_the_rules(seed, film):
     rng = random.Random(seed)
     its, tops = objects(), list("abcdeLM")

@@ -91,7 +91,7 @@ def once(key, make):
         return make()
     from . import holding
 
-    key = key, getattr(_script(), "ahead", None), tuple((h.nth, h.bare, h.foreseen, h.leans(), *map(str, h.asked)) for h in sorted(holding._HELD, key=lambda h: h.nth) if h.bare or h.asked or h.foreseen or h.leans()) if holding._ANY[0] else ()
+    key = key, getattr(_script(), "ahead", None), tuple((h.nth, h.bare, h.foreseen, h.leans(), *map(str, h.asked)) for h in holding.all_held() if h.bare or h.asked or h.foreseen or h.leans()) if holding._ANY[0] else ()
     if key not in kept:
         kept[key] = make(), make  # which holds on to what the key names by its id
     return kept[key][0]
@@ -104,10 +104,12 @@ def is_scene(node) -> bool:
     return _is_root(node) or isinstance(node, _View) and node.parent is not None and _is_root(node.parent)
 
 
-def as_it_begins(value, instead: Mapping | None = None, of_all: bool = False) -> float:
+def as_it_begins(value, instead: Mapping | None = None, of_all: bool = False, before=None) -> float:
     """What an expression is as the film begins, or would be with other numbers `instead` of what some of its reads give, or of the
-    "time". `of_all`: also where it asks after the last play for a joint that these moved, or for a drawing by itself, of which its node alone says where it is."""
-    ev = _reader()("a place", None)
+    "time". `of_all`: also where it asks after the last play for a joint that these moved, or for a drawing by itself, of which its node alone says where it is.
+    `before`: a reader that has worked out others so (`a_reader`), whose parts it then has no need to work out again."""
+    ev = before or _reader()("a place", None)
+    ev.held.append(value)  # what was worked out is kept by the ids of what it is made of
     ev.instead, ev.of_all = instead or {}, of_all
     token = _begins.set(of_all or _begins.get())
     try:
@@ -115,6 +117,11 @@ def as_it_begins(value, instead: Mapping | None = None, of_all: bool = False) ->
             return float(ev.value(value, None))
     finally:
         _begins.reset(token)
+
+
+def a_reader():
+    """What keeps what `as_it_begins` works out, for many values of one moment at which nothing is changed."""
+    return _reader()("a place", None)
 
 
 @contextlib.contextmanager

@@ -515,20 +515,24 @@ def _still(v) -> bool:
 
 def wanted(scene) -> bool:
     """Whether something of the scene stands in the world, so that it needs a camera."""
-    from .membership import reachable
+    from .membership import everything  # asked before the equations' pages are bound
 
     return _ANY[0] and (any(isinstance(it, Stand) and it.stands == WORLD for it in scene._timeline_items()) or any(
-        h.__dict__.get("_in_the_world") is not None for h in reachable([*scene._handles, *scene._timeline_handles()])))
+        h.__dict__.get("_in_the_world") is not None for h in everything([*scene._handles, *scene._timeline_handles()])))
 
 
 def place(compiler) -> None:
     """Puts the entries into the scene's tree (the module's docstring)."""
-    from . import inset
+    from . import inset, stage
+    from .membership import reachable
 
     scene = compiler.s
     layers = _layers(compiler) if _ANY[0] else []
     camera = scene.__dict__.get("_camera_handle")
-    cameras = {id(c): c for c in (camera, *(n.seeing.camera for n in inset.views(scene.core.root))) if c is not None}.values()
+    cameras = {id(c): c for c in (camera, *(n.seeing.camera for n in inset.views(scene.core.root))) if c is not None and stage.of(c) is None}.values()
+    for x in reachable([*scene._handles, *scene._timeline_handles()]):
+        for c in x._cameras() if isinstance(x, stage.Stage) else ():
+            c._without_layers(x.node)
     if not layers:
         for c in cameras:
             c._without_layers(scene.core.root)

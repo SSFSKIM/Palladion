@@ -20,6 +20,7 @@ Both are asked of the expressions, on numbers (`Move._kinds`, `_Moved`), not of 
 
 from __future__ import annotations
 
+import itertools
 import math
 import random
 from dataclasses import dataclass, replace
@@ -34,10 +35,11 @@ from palladion.core import nodes as N
 from palladion.core.nodes import Node, Tracker
 from palladion.ir.diagnostics import DiagnosticError
 
-from .composition import _called, _reads_live
+from .composition import _called, _is_live, _reads_live
 from .presence import _read_targets, _subtree
 from .view import carry_marks
 
+_SUMS = {X.Op.Add, X.Op.Sub, X.Op.Mul, X.Op.Div, X.Op.Neg}
 _CLOCK = (.08, .3, .5, .7, .92, 1.)  # where a move is tried: the members of a lagged one start apart
 
 
@@ -111,6 +113,62 @@ class _Some:
 
 
 # -- what the same move already moves ------------------------------------------------------------
+class _Sum:
+    """What is left of a value, from how it is written: a placement cancels the driver, and a quarter turn leaves 6e-17
+    of it, which is rounding. An expression is a sum of products here. What is no sum, product or number is one thing
+    with a share, whatever numbers it comes to: a value held at 0 or below still follows that value."""
+
+    ROUNDING, TERMS = 1e-14, 64
+
+    def __init__(self):
+        self.of, self.things = {}, []  # id(e) -> (e, {what is multiplied, as places in `things`: its share}), a number at ()
+
+    def left(self, v):
+        """`v`, or what it comes to once nothing live has a share in it."""
+        if not isinstance(v, X.Expr):
+            return v
+        terms = self._terms(v)
+        if _reads_live([self.things[i] for k in terms for i in k]):
+            return v
+        return sum((math.prod((self.things[i] for i in k), start=share) for k, share in terms.items()), 0.)
+
+    def _terms(self, e) -> dict:
+        stack = [e]
+        while stack:
+            if id(x := stack[-1]) in self.of:
+                stack.pop()
+            elif x.op in _SUMS and (todo := [a for a in x.args if id(a) not in self.of]):
+                stack.extend(todo)
+            else:
+                terms = {(): float(x)} if not (x.has_time or x.has_param or x.has_loop) else self._written(x)
+                if terms is None:
+                    terms = {(len(self.things),): 1.}
+                    self.things.append(x)
+                self.of[id(x)] = x, {k: v for k, v in terms.items() if not k or not abs(v) < self.ROUNDING}
+        return self.of[id(e)][1]
+
+    def _written(self, e) -> dict | None:
+        """`e` in the terms of its operands; None where it is one thing."""
+        if e.op not in _SUMS:
+            return None
+        a, b = (self.of[id(x)][1] for x in (e.args[0], e.args[-1]))
+        out = {}
+        if e.op == X.Op.Neg:
+            return {k: -v for k, v in a.items()}
+        if e.op == X.Op.Div:
+            return {k: v / b[()] for k, v in a.items()} if b.keys() == {()} and b[()] else None
+        if e.op == X.Op.Mul and len(a) * len(b) <= self.TERMS:
+            for (k, v), (m, w) in itertools.product(a.items(), b.items()):
+                key = tuple(sorted(k + m))
+                out[key] = out.get(key, 0.) + v * w
+            return out
+        if e.op in (X.Op.Add, X.Op.Sub) and len(a) + len(b) <= self.TERMS:
+            for k in {**a, **b}:
+                v, w = a.get(k, 0.), b.get(k, 0.) * (1. if e.op == X.Op.Add else -1.)
+                out[k] = v + w if not k or abs(v + w) > 100 * self.ROUNDING * abs(v) else 0.
+            return out
+
+
 class _Moved:
     """What live reads give before and after the nodes of one move are put elsewhere, each moved
     component by an amount of its own. The poses are arbitrary, so a value that is the same before
@@ -1246,6 +1304,8 @@ class _Before:
                     top = n
                 n = n.parent
             top = r.frame or top
+        while isinstance(top, N.Glyph):  # a letter is drawn in its text alone
+            top = top.parent
         if any(id(n) not in self.copies for n in (r.node, top)):
             self._keep(top)
         return self.copies[id(r.node)]
@@ -1258,6 +1318,11 @@ class _Before:
             while getattr(n, "drawings", ()) and self._after(n.drawings[-1].during):
                 N.undraw(n)
         pairs = list(zip(_subtree(top), _subtree(copy), strict=True))
+        for old, new in pairs:  # an outline the instant finds may have given way to a later one of its frame
+            for clip in old.clips("choice") if self.compiler.gave_way and isinstance(old, N.DRAWS) else ():
+                if self._after(clip.interval) and (found := [x for x in self.compiler.gave_way.get(id(clip.interval), ()) if not (
+                        self._after(x[0].interval))]):
+                    self.compiler.choose(new, *found[-1])
         within = {id(old): new for old, new in pairs}
         self.copies.update(within)
         shapes = self.compiler.__dict__.get("shapes")
@@ -1469,12 +1534,35 @@ class Maps:
     def __init__(self):
         self.offsets = []
         self.edits = {}  # id(interval) -> (interval, [(item, change, writer, fn)])
+        self.of, self.left = {}, {}  # (id(node), property) -> its edits as they were written, and what some of them leave
 
     def record(self, compiler, c, interval, fn, mode="MAP"):
         """An edit of a binding: "MAP" moves what it finds, "KEEP" leaves the value it ends at, "SET" is another
         binding from there on."""
         writer = None if mode != "MAP" else next(iter(c.by), compiler.current)
         self.edits.setdefault(id(interval), (interval, []))[1].append((compiler.current, c, writer, fn, mode))
+        self.of.setdefault((id(c.node), c.prop), []).append((compiler.current, c, writer, fn, mode))
+
+    def took_off(self, compiler, node, prop, item) -> bool:
+        """Whether the edits before `item` leave nothing of what `node`'s `prop` was to follow: a placement
+        (`x.animate.move_to(point)`) takes it off that. It is numbers from there on, and what changes it lasts."""
+        edits = [e for e in self.of.get((id(node), prop), ()) if compiler.before(e[0], item)]
+        if not edits:
+            return False
+        key = id(node), prop, *(id(c) for _, c, *_ in edits)
+        if key not in self.left:
+            now = _components(node.base(prop))
+            for _, c, writer, fn, mode in edits:
+                if mode != "MAP":
+                    now = tuple(map(X.lift, fn(1., *now)))
+                    continue
+                expr, inputs = Move(writer, c.chain, lambda n, p, now=now: now if n is node and p == prop else n.base(
+                    p)).expression(c, fn, 1.)
+                given = {i + 1: X.lift(_components(now if n is node and p == prop else n.base(p))[k])
+                         for i, (n, p, k) in enumerate(inputs)}
+                now = tuple(X.substitute(expr, given))
+            self.left[key] = not _reads_live([v for v in map(_Sum().left, now) if isinstance(v, X.Expr)])
+        return self.left[key]
 
     def leave_out(self, change, interval) -> tuple:
         """Takes off the record of `change` over `interval`."""

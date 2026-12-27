@@ -78,32 +78,34 @@ bool isFlat(uint tile) { return (gWork[at(R_TCNT,1u,tile,0u)]&G2_FLAT) != 0u; }
 
 [shader("compute")]
 [numthreads(64,1,1)]
-void tileRecords(uint3 tid : SV_DispatchThreadID) {
-  if (tid.x >= cU(C_TX)*cU(C_TY) || failed()) return;
-  if (g.fault == 3u && tid.x == 0u) {
+void tileRecords(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
+  const uint tile = 64u*placed(group.x)+lid;
+  if (tile >= cU(C_TX)*cU(C_TY) || failed()) return;
+  if (g.fault == 3u && tile == 0u) {
     g.tiles[0] = uint4(0xbadcafeu);  // a value; one left unwritten could name pixels past the last
     return;
   }
   uint4 y5;
 #if FOLDS
-  const uint w = gWork[at(R_TCNT,1u,tid.x,0u)];
+  const uint w = gWork[at(R_TCNT,1u,tile,0u)];
   if ((w&G2_HELD) != 0u) {
     // Of a step that may have too little room (B_ROUGH), one that the levels' kernel then never comes to: it has to be a
     // record all the same, for the frame's later passes read it before anyone knows.
-    if ((w&G2_VALUE) != 0u && g.report[K_PAIRS+2u*B_ROUGH] != 0u) g.tiles[tid.x] = uint4(0u);
-    if ((w&G2_VALUE) == 0u) g.tiles[tid.x] = uint4((w&G2_OPAQUE) != 0u ? OVERLAY_OPAQUE : OVERLAY_STORED,placeOf(tid.x),0u,0u);
+    if ((w&G2_VALUE) != 0u && g.report[K_PAIRS+2u*B_ROUGH] != 0u) g.tiles[tile] = uint4(0u);
+    if ((w&G2_VALUE) == 0u) g.tiles[tile] = uint4((w&G2_OPAQUE) != 0u ? OVERLAY_OPAQUE : OVERLAY_STORED,placeOf(tile),0u,0u);
     return;
   }
 #endif
-  if (isFlat(tid.x)) y5 = flatOf(tid.x).y5;
-  else covered(tid.x,y5);
-  g.tiles[tid.x] = y5;
+  if (isFlat(tile)) y5 = flatOf(tile).y5;
+  else covered(tile,y5);
+  g.tiles[tile] = y5;
 }
 
 // The ids of the same tiles, where ids are asked for.
 [shader("compute")]
 [numthreads(256,1,1)]
 void flatIds(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  if (failed() || !isFlat(group.x)) return;
-  writeId(pixelOf(group.x,lid),flatOf(group.x).entity);
+  const uint tile = placed(group.x);
+  if (tile >= cU(C_TX)*cU(C_TY) || failed() || !isFlat(tile)) return;
+  writeId(pixelOf(tile,lid),flatOf(tile).entity);
 }

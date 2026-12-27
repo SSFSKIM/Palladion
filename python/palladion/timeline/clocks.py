@@ -117,16 +117,17 @@ class When:
             begins = self.begins()
             return (0, math.inf) if begins is None else (self._whole(T.to_flicks(p)) - begins, int(not self.on_grid))
         if isinstance(p, TimePoint):
-            of, k, after = p.item, 0 if p.which == "start" else 1, T.to_flicks(p.later)
+            of, k, after = p.item, 0 if p.which == "start" else 1, p._reach(int(f))
         else:  # a word of a narration, which is not bound where nobody has spoken it yet
             of, k = p.narration, 0
             if p.offset is None:
                 return 0, math.inf
-            after = p.offset + T.to_flicks(p.later)
-        got, off = self._frames.get(id(of)), int(self.core.frame_offset(after)) // f
+            after = tuple(p.offset + n for n in p._reach(int(f)))
+        off, most = (int(self.core.frame_offset(n)) // f for n in after)  # two, where it is later by a share of how long something lasts
+        got = self._frames.get(id(of))
         if got is None and self._before is not None and self.begins() is not None and (was := self._before(of)) is not None:
             got = was[0] - self.begins(), was[1] - self.begins(), *was[2:]
-        return (0, math.inf) if got is None else (got[k] + off, got[2 + k])
+        return (0, math.inf) if got is None else (got[k] + off, got[2 + k] + most - off)
 
     def begins(self) -> int | None:
         """The scene's frame at which the tree begins; None where only the build knows how long something before it lasts."""
