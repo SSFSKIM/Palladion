@@ -12,7 +12,7 @@
 //   engine.world2d.planes  the same, and planes among them.
 //   engine.over2d   <- that picture, the overlay; the picture with the overlay on it, as engine.composite lays one.
 //
-// The frame's data is regions::Producers::world (frame_world). Vulkan alone, as the kept pictures' own node.
+// The frame's data is regions::Producers::world (frame_world).
 #pragma once
 #include <cstdint>
 

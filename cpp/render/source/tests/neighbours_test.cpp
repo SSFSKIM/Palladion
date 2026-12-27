@@ -88,8 +88,15 @@ class Neighbours : public ::testing::Test {
       p.settings->output_width = kWide, p.settings->output_height = kHigh, p.settings->shutter_steps = 1;
       shares(p);
     });
-    pipelines = begin_pipelines(*registry, *preset, *device);
+    begin();
     roots.over = shared;
+  }
+
+  // Only what the frames ask for: the whole registry's take minutes on a new device.
+  void begin() {
+    std::string why;
+    pipelines = graph::Pipelines::begin(*registry, *device, nullptr, &why, 0, &*preset);
+    ASSERT_TRUE(pipelines) << why;
   }
 
   /// The pictures of a source's positions in their order. With `works`, every product is stored, and that says how many were drawn.
@@ -137,7 +144,7 @@ class Neighbours : public ::testing::Test {
   static inline gpu::Device* device = nullptr;
   std::shared_ptr<const graph::RegistrySnapshot> registry;
   std::shared_ptr<const graph::ResolvedPreset> preset;
-  decltype(begin_pipelines(*registry, *preset, *device)) pipelines;
+  std::shared_ptr<const graph::Pipelines> pipelines;
   graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false};
 };
 
@@ -288,7 +295,7 @@ TEST_F(Neighbours, APassageShowsEachShotsFramesAsTheyAre) {
     graph::Registry r(*registry);
     if (!registry->kind(loop::kMix)) loop::register_mix(r);
     registry = r.freeze();
-    pipelines = begin_pipelines(*registry, *preset, *device);
+    begin();
   }
   const auto all = film(shots, {both});
   ASSERT_EQ(all.size(), 17u);

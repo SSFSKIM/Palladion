@@ -266,7 +266,7 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     }
     BuildOptions o;
     o.threads = r.threads();
-    o.blob_root = q.roots.blobs;
+    o.blob_root = q.roots.blobs, o.kept_light = &kept_sent_light();
     o.stage_seconds = &stage_seconds;
     const HangReport hang(q.hung);
     built = build_package(q.resources[0], d, o);

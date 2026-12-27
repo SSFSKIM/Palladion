@@ -2,9 +2,12 @@
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
+#include "sharing.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -140,13 +143,18 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::map<Serial, std::shared_ptr<const detail::SubmissionRec>> recs;
     // Memory: host bytes by allocation id. A freed allocation's id, address and bytes are reused by the next allocation
     // of the same size, as a real allocator recycles memory (the symbolic checker sees reuse through it).
+    // A new one is zero, and takes memory only where it is written: a frame reserves gigabytes of which a test writes little.
+    struct Free {
+        void operator()(std::byte* p) const { std::free(p); }
+    };
+    using HostBytes = std::unique_ptr<std::byte[], Free>;
     struct Mem {
-        std::unique_ptr<std::byte[]> bytes;
+        HostBytes bytes;
         uint64_t size = 0;
         detail::MemKind kind = detail::MemKind::Scratch;  // what the core asked for (TraceDevice::usageOf)
     };
     std::map<uint64_t, Mem> live;
-    std::multimap<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> freed;  // size -> id, bytes
+    std::multimap<uint64_t, std::pair<uint64_t, HostBytes>> freed;  // size -> id, bytes
     // Ids start far from any count: a list's check reads the ids it names out of the upper half of a pushed block's
     // words (TraceList::notePush), and two counts side by side make such a word too. Below bit 30, which placed
     // textures' own numbers and a storage handle's mark stay clear of once an id is shifted into an address.
@@ -191,7 +199,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         else freed.emplace(it->second.size, std::make_pair(id, std::move(it->second.bytes)));
         live.erase(it);
     }
-    std::map<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> quarantine;  // id: size, bytes
+    std::map<uint64_t, std::pair<uint64_t, HostBytes>> quarantine;  // id: size, bytes
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
     bool failNext = false, dropNext = false, throwNext = false;
@@ -244,9 +252,21 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t listsAlive = 0;  // native lists made and not yet destroyed
     uint64_t madeUnderLock[16] = {};  // allocations asked for by a thread holding a lock of the layer's, by MemKind
     std::vector<TraceDevice::IndexedDraw> indexedDraws;  // every indexed draw recorded, in the order recorded
-    std::vector<TraceDevice::QueueHead> queueHeads;
+    std::map<std::string, uint64_t> commands;            // draws and dispatches recorded, by pipeline
+    std::vector<TraceDevice::QueueHead> queueHeads, begins;
     uint64_t freedUnderLock = 0;      // frees made by a thread holding a lock of the layer's
     std::shared_ptr<TraceDevice::AtClose> atClose;  // raiseAtClose
+    TraceDevice::Sharing sharing;
+    void judgePlaced(const detail::Placed& r) override {
+        const SharingVerdict v = judgeSharing(r, [this](const TextureDesc& d) { return std::max(footprint(d).bytes, textureBytes(d)); });
+        if (!v.fault.empty() && r.mutation == Mutation::None) {
+            std::fprintf(stderr, "[palladion] recording %llu: %s\n", static_cast<unsigned long long>(r.recording), v.fault.c_str());
+            std::abort();
+        }
+        std::lock_guard<std::mutex> l(m);
+        ++sharing.recordings, sharing.pairs += v.pairs;
+        if (!v.fault.empty()) ++sharing.faults, sharing.last = v.fault;
+    }
     uint64_t violations = 0;
     std::string lastViolation;
     bool named(uint64_t object, const char* what);  // under m: counts a violation if an active list names `object`
@@ -379,7 +399,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             freed.erase(it);
         } else {
             id = ++nextId;
-            mem.bytes = std::make_unique<std::byte[]>(size);
+            mem.bytes.reset(static_cast<std::byte*>(std::calloc(size, 1)));
+            if (!mem.bytes) throw std::bad_alloc();
         }
         mem.size = size;
         mem.kind = kind;
@@ -560,31 +581,43 @@ struct TraceList final : detail::NativeList {
         for (const detail::Command& c : po.lowered)
             if (c.kind == detail::Command::Barrier && c.barrier.queue)
                 b_->queueHeads.push_back({recording_, po.pass, {po.dead.begin(), po.dead.end()}});
+        for (const detail::Command& c : po.lowered)
+            if (c.kind == detail::Command::Barrier && c.barrier.begins) b_->begins.push_back({recording_, po.pass, po.begins});
     }
-    void dispatch(Pipeline&, const void* push, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override {
+    void dispatch(Pipeline& p, const void* push, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override {
+        given(p);
         notePush(push, pushBytes, nullptr);
     }
-    void dispatchIndirect(Pipeline&, const void* push, uint32_t pushBytes, const detail::SlotView& args,
+    void dispatchIndirect(Pipeline& p, const void* push, uint32_t pushBytes, const detail::SlotView& args,
                           uint64_t) override {
+        given(p);
         notePush(push, pushBytes, &args);
     }
-    void draw(Pipeline&, const void* push, uint32_t pushBytes, uint32_t, uint32_t) override {
+    void draw(Pipeline& p, const void* push, uint32_t pushBytes, uint32_t, uint32_t) override {
+        given(p);
         notePush(push, pushBytes, nullptr);
     }
-    void drawIndirect(Pipeline&, const void* push, uint32_t pushBytes, const detail::SlotView& args,
+    void drawIndirect(Pipeline& p, const void* push, uint32_t pushBytes, const detail::SlotView& args,
                       uint64_t) override {
+        given(p);
         notePush(push, pushBytes, &args);
     }
-    void tile(Pipeline&, const void* push, uint32_t pushBytes, uint32_t, uint32_t) override {
+    void tile(Pipeline& p, const void* push, uint32_t pushBytes, uint32_t, uint32_t) override {
+        given(p);
         notePush(push, pushBytes, nullptr);
     }
     // The index buffer is one more object the list names (the lifetime rule), and the draw is recorded as given.
-    void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const detail::SlotView& indices, uint64_t offset,
+    void drawIndexed(Pipeline& p, const void* push, uint32_t pushBytes, const detail::SlotView& indices, uint64_t offset,
                      uint32_t count, uint32_t instances) override {
+        given(p);
         notePush(push, pushBytes, &indices);
         std::lock_guard<std::mutex> l(b_->m);
         b_->indexedDraws.push_back({recording_, pass_, indices.buffer, indices.address, indices.bytes, offset, count,
                                     instances});
+    }
+    void given(const Pipeline& p) {
+        std::lock_guard<std::mutex> l(b_->m);
+        ++b_->commands[p.label()];
     }
     void buildBottom(std::span<const detail::BottomView> builds) override {
         std::lock_guard<std::mutex> l(b_->m);
@@ -881,6 +914,11 @@ uint64_t TraceDevice::allocationsUnderLock(detail::MemKind kind) const {
     return backend_->madeUnderLock[size_t(kind)];
 }
 
+std::map<std::string, uint64_t> TraceDevice::commands() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->commands;
+}
+
 std::vector<TraceDevice::IndexedDraw> TraceDevice::indexedDraws() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->indexedDraws;
@@ -888,6 +926,10 @@ std::vector<TraceDevice::IndexedDraw> TraceDevice::indexedDraws() const {
 std::vector<TraceDevice::QueueHead> TraceDevice::queueHeads() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->queueHeads;
+}
+std::vector<TraceDevice::QueueHead> TraceDevice::begins() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->begins;
 }
 
 std::optional<ResidentUsage> TraceDevice::usageOf(const ResidentRange& range) const {
@@ -922,6 +964,11 @@ uint64_t TraceDevice::nativeListsAlive() const {
 uint64_t TraceDevice::placedTextures() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->placed.size();
+}
+
+TraceDevice::Sharing TraceDevice::sharing() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->sharing;
 }
 
 uint64_t TraceDevice::lifetimeViolations() const {

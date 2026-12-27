@@ -69,7 +69,9 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     p.node = i;
     ShaderCall& c = p.fixed;
     c.point = s.point();
-    c.shader = std::uint32_t(row), c.uses_base = (e.pkg->baked()->shaders()->Get(std::uint32_t(row))->reads() & eval::kUsesBase) != 0;
+    const std::uint32_t reads = e.pkg->baked()->shaders()->Get(std::uint32_t(row))->reads();
+    c.shader = std::uint32_t(row), c.uses_base = (reads & eval::kUsesBase) != 0;
+    c.reads_depth = c.point == S::ShaderPoint::Matter && (reads & eval::kReadsDepth) != 0;
     c.program = shader_program_hash(hash_of(s.source()), text(s.type_name()), hash_of(build->module_()), text(build->compiler()));
     c.seed = shader_seed(hash_of(s.source()), text(s.type_name()));
     c.format = s.format(), c.width = s.width(), c.height = s.height();
@@ -101,6 +103,14 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
       } else {
         const std::size_t first = p.values.size();
         p.values.resize(first + f->elements());
+        if (name == eval::kInsideWayField || name == eval::kInsideLightField) {
+          p.values[first] = {i, 0, f->type(), f->size(), false, 0, 0, name == eval::kInsideWayField ? ShaderPrep::Value::Way : ShaderPrep::Value::Light};
+          continue;
+        }
+        if (name == eval::kInsideRestField) {
+          for (std::uint8_t r = 0; r < f->elements(); ++r) p.values[first + r] = {i, 0, f->type(), f->size(), false, 0, 0, ShaderPrep::Value::Rest, r};
+          continue;
+        }
         for (const std::uint32_t n : e.nodes[i].children)
           if (const S::ShaderValue* v = comp.nodes()->Get(n)->kind_as_ShaderValue(); v && text(v->field()) == name)
             for (std::uint32_t k = 0, rows = eval::is_whole_array(*f, v->size()) ? v->size() : 1; k < rows; ++k)
@@ -120,10 +130,19 @@ std::int64_t ShaderPlan::place(std::uint32_t node) const {
   return at == shaders.end() ? -1 : at - shaders.begin();
 }
 
+std::array<std::uint32_t, 2> ShaderPlan::light_words(std::uint32_t node) const {
+  std::uint32_t at = 0;
+  for (const ShaderPrep::Value& v : shaders[std::size_t(place(node))].values) {
+    if (v.whose == ShaderPrep::Value::Light) return {at, v.size};
+    at += v.size;
+  }
+  return {at, 0};
+}
+
 std::array<std::uint32_t, 2> ShaderPlan::words(std::uint32_t node, std::uint32_t value) const {
   std::uint32_t at = 0;
   for (const ShaderPrep::Value& v : shaders[std::size_t(place(node))].values) {
-    if (v.node == value) return {at, v.size};
+    if (v.node == value && v.whose == ShaderPrep::Value::Scene) return {at, v.size};
     at += v.size;
   }
   return {at, 0};
@@ -147,23 +166,34 @@ std::shared_ptr<const FieldSample> FieldPrep::sample(std::uint32_t column, std::
 
 namespace {
 
+std::uint32_t encoded(const ShaderPrep::Value& v, double given, bool& finite) {
+  finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
+  if (v.held) given = std::isnan(given) ? v.low : std::clamp(given, v.low, v.high);  // the checker counted loops by it
+  return std::isfinite(given) ? eval::field_bits(v.type, given) : 0;
+}
+
 /// The calls of one instant, each made once.
 struct Calls {
   const ShaderPlan& plan;
   const PropertyAt& value;
+  const Stated stated = {};
+  Shading* shading = nullptr;
   std::vector<std::shared_ptr<const ShaderCall>> made = std::vector<std::shared_ptr<const ShaderCall>>(plan.shaders.size());
 
   const std::shared_ptr<const ShaderCall>& operator()(std::uint32_t k) {
     if (made[k]) return made[k];
     const ShaderPrep& p = plan.shaders[k];
     auto c = std::make_shared<ShaderCall>(p.fixed);
+    const bool later = shading && shading->prep == &p;
     bool finite = true;
     for (const ShaderPrep::Value& v : p.values)
       for (std::uint32_t x = 0; x < v.size; ++x) {
-        double given = value(v.node, S::PropertyId::ShaderElement, v.from + x);
-        finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
-        if (v.held) given = std::isnan(given) ? v.low : std::clamp(given, v.low, v.high);  // the checker counted loops by it
-        c->values.push_back(std::isfinite(given) ? eval::field_bits(v.type, given) : 0);
+        if (later && v.whose == ShaderPrep::Value::Scene) {
+          c->values.push_back(0);  // taken at the hit, not the opening
+          continue;
+        }
+        const double given = v.whose == ShaderPrep::Value::Way ? stated.way[x] : v.whose == ShaderPrep::Value::Light ? stated.light[x] : v.whose == ShaderPrep::Value::Rest ? stated.rest[4 * v.row + x] : value(v.node, S::PropertyId::ShaderElement, v.from + x);
+        c->values.push_back(encoded(v, given, finite));
       }
     for (std::size_t t = 0; t < p.made.size(); ++t)
       if (p.made[t] >= 0) c->textures[t].made = (*this)(std::uint32_t(p.made[t])), finite = finite && c->textures[t].made->finite;
@@ -178,7 +208,8 @@ struct Calls {
       if (!(c->reach > 0)) c->reach = 0;  // one zero
     }
     c->finite = finite;
-    seal(*c);
+    if (later) shading->call = c;
+    else seal(*c);
     return made[k] = std::move(c);
   }
 
@@ -245,8 +276,26 @@ std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan
   return out;
 }
 
-std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value) {
-  return Calls{plan, value}(std::uint32_t(plan.place(node)));
+void Shading::take(std::size_t moment, const PropertyAt& value) {
+  auto& first = call->values;
+  auto& later = call->later;
+  if (!moment) later.clear();  // the writer can revisit the steps
+  else if (!later.empty()) later.push_back(first);
+  std::size_t word = 0;
+  for (const ShaderPrep::Value& v : prep->values)
+    for (std::uint32_t x = 0; x < v.size; ++x, ++word) {
+      if (v.whose != ShaderPrep::Value::Scene) continue;
+      const auto bits = encoded(v, value(v.node, S::PropertyId::ShaderElement, v.from + x), call->finite);
+      if (!moment) first[word] = bits;
+      else {
+        if (later.empty() && first[word] != bits) later.resize(moment, first);
+        if (!later.empty()) later.back()[word] = bits;
+      }
+    }
+}
+
+std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const Stated& stated, Shading* shading) {
+  return Calls{plan, value, stated, shading}(std::uint32_t(plan.place(node)));
 }
 
 void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
@@ -397,9 +446,10 @@ struct Root {
   struct Met {
     std::int64_t frame;
     std::shared_ptr<const ShaderCall> call;
+    std::vector<MetCall::From> from;
   };
   std::vector<Met> met;
-  std::set<Hash> had;
+  std::map<Hash, std::size_t> had;  // in `met`
 };
 
 void numbers_of(const ShaderPlan& plan, std::uint32_t k, const ShaderCall& c, std::vector<float>& out) {
@@ -418,11 +468,11 @@ void numbers_of(const ShaderPlan& plan, std::uint32_t k, const ShaderCall& c, st
 /// them from there is spread over what the scene does with the shader. Two are as far apart as the number that differs most
 /// between them, as a part of all it goes through; and a little apart by their time, which tells those that differ in what
 /// is no number here.
-std::vector<std::shared_ptr<const ShaderCall>> spread(const ShaderPlan& plan, std::uint32_t k, const Root& root, std::size_t most) {
+std::vector<Root::Met> spread(const ShaderPlan& plan, std::uint32_t k, const Root& root, std::size_t most) {
   const std::size_t n = root.met.size();
-  std::vector<std::shared_ptr<const ShaderCall>> out;
+  std::vector<Root::Met> out;
   if (n <= 1 || most <= 1) {
-    if (n) out.push_back(root.met[0].call);
+    if (n) out.push_back(root.met[0]);
     return out;
   }
   std::vector<std::vector<float>> all(n);
@@ -444,7 +494,7 @@ std::vector<std::shared_ptr<const ShaderCall>> spread(const ShaderPlan& plan, st
   };
   std::vector<double> near(n, std::numeric_limits<double>::infinity());
   for (std::size_t next = 0; out.size() < most;) {
-    out.push_back(root.met[next].call);
+    out.push_back(root.met[next]);
     near[next] = -1;
     for (std::size_t i = 0; i < n; ++i)
       if (near[i] >= 0) near[i] = std::min(near[i], apart(next, i));
@@ -473,7 +523,7 @@ class RowValues {
 
   /// `take` with what `call` of the shader is for the first and the last of the rows that show it in `scene`,
   /// and for some between, others for each `turn`.
-  void at(std::uint32_t shader, const ShaderCall& call, const eval::EvaluatedScene& scene, std::uint32_t turn, const std::function<void(std::shared_ptr<const ShaderCall>)>& take) const {
+  void at(std::uint32_t shader, const ShaderCall& call, const eval::EvaluatedScene& scene, std::uint32_t turn, const std::function<void(std::shared_ptr<const ShaderCall>, std::uint32_t copies, std::uint32_t child)>& take) const {
     constexpr std::uint32_t kRows = 8, kLooks = 64;
     for (const Worn& w : worn_.at(shader)) {
       const S::Copies& c = *e_.pkg->composition()->nodes()->Get(w.copies)->kind_as_Copies();
@@ -496,7 +546,7 @@ class RowValues {
           }
         }
         seal(*o);
-        take(std::move(o));
+        take(std::move(o), w.copies, w.child);
         return true;
       };
       if (!rows) continue;
@@ -525,8 +575,8 @@ class RowValues {
 
 }  // namespace
 
-std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics) {
-  std::vector<std::shared_ptr<const ShaderCall>> out;
+std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics) {
+  std::vector<MetCall> out;
   const eval::SceneEvaluator::Impl& e = eval::impl_of(scene);
   const auto plan = detail::shader_plan(e, diagnostics);
   if (!plan) return std::nullopt;
@@ -540,8 +590,33 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
       if (const std::int32_t maker = f.field->columns[f.column].maker; maker >= 0) makers.insert(std::uint32_t(maker));
   if (plan->effects.empty() && materials.empty() && makers.empty()) return out;
   std::map<std::uint32_t, Root> roots;  // by their place in the plan
-  const auto meet = [&](std::int64_t frame, std::uint32_t k, const std::shared_ptr<const ShaderCall>& c) {
-    if (Root& r = roots[k]; r.had.insert(c->hash).second) r.met.push_back({frame, c});
+  // What a Matter's node is asked for: the skins that are carved out of it, and what lies inside of the bodies that name it or whose
+  // cut faces go on in it (render/cuts); of a call that a row makes those of the row's child of its Copies.
+  using Bodies = std::vector<MetCall::Body>;
+  std::map<std::array<std::uint32_t, 3>, std::shared_ptr<const Bodies>> asked;
+  const auto bodies = [&](const ShaderCall& c, std::uint32_t node, std::uint32_t copies, std::uint32_t child) -> const std::shared_ptr<const Bodies>& {
+    auto& at = asked[{node, copies, child}];
+    if (at) return at;
+    auto all = std::make_shared<Bodies>();
+    for (std::uint32_t i = 0; c.point == S::ShaderPoint::Matter && i < e.nodes.size(); ++i) {
+      const eval::NodePrep& p = e.nodes[i];
+      if (copies != eval::kNone && (p.copied != std::int32_t(copies) || p.child != child)) continue;
+      const bool skin = p.shader == std::int32_t(node);
+      if (skin) all->push_back({i, false});
+      const bool coloured = p.base.states(std::size_t(S::PropertyId::CutColor)) || p.track[std::size_t(S::PropertyId::CutColor)] >= 0 || p.inside_values[0] != eval::kNone;
+      if (p.matter == std::int32_t(node) || (skin && p.matter < 0 && p.body && !p.cut_by.empty() && (!coloured || c.uses_base))) all->push_back({i, true});
+    }
+    return at = std::move(all);
+  };
+  const auto meet = [&](std::int64_t frame, std::uint32_t k, const std::shared_ptr<const ShaderCall>& c, std::uint32_t copies = eval::kNone, std::uint32_t child = 0) {
+    Root& r = roots[k];
+    const auto [at, fresh] = r.had.try_emplace(c->hash, r.met.size());
+    if (fresh) r.met.push_back({frame, c, {}});
+    auto& from = r.met[at->second].from;
+    const auto& of = bodies(*c, plan->shaders[k].node, copies, child);
+    auto to = std::ranges::find(from, of, &MetCall::From::bodies);
+    if (to == from.end()) to = from.insert(to, {of, {}});
+    if (to->frames.empty() || to->frames.back() != frame) to->frames.push_back(frame);
   };
   const ShaderValues values(e, *plan);
   const RowValues by_row(e, *plan);
@@ -569,22 +644,26 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
     }
     if (of_rows.empty() || (n + 1 < frames.size() && n % (frames.size() / kMostWhole + 1))) continue;
     const eval::EvaluatedScene whole = scene.evaluate(scene.step_times(frame, {})[0]);
-    for (const auto& [k, c] : of_rows) by_row.at(plan->shaders[k].node, *c, whole, std::uint32_t(n), [&](const auto& o) { meet(frame, k, o); });
+    for (const auto& [k, c] : of_rows) by_row.at(plan->shaders[k].node, *c, whole, std::uint32_t(n), [&](const auto& o, std::uint32_t copies, std::uint32_t child) { meet(frame, k, o, copies, child); });
   }
   std::map<std::uint32_t, std::size_t> sharing;  // how many are calls of one code
   for (const auto& [k, _] : roots) ++sharing[plan->shaders[k].fixed.shader];
-  std::vector<std::vector<std::shared_ptr<const ShaderCall>>> each;
+  std::vector<std::vector<Root::Met>> each;
   for (const auto& [k, r] : roots) each.push_back(spread(*plan, k, r, std::max<std::size_t>(kMostMoments / sharing[plan->shaders[k].fixed.shader], 3)));
-  std::set<Hash> had;
-  const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> void {
-    if (!had.insert(c->hash).second) return;
+  std::map<Hash, std::size_t> had;  // in `out`
+  const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> MetCall& {
+    if (const auto at = had.find(c->hash); at != had.end()) return out[at->second];
     for (const ShaderCall::Texture& t : c->textures)
       if (t.maker()) self(self, t.made ? t.made : t.field->maker);
-    out.push_back(c);
+    had.emplace(c->hash, out.size());
+    return out.emplace_back(c);
   };
   for (std::size_t n = 0; n < kMostMoments; ++n)  // the first of each, then the second
     for (const auto& calls : each)
-      if (n < calls.size()) keep(keep, calls[n]);
+      if (n < calls.size()) {
+        auto& from = keep(keep, calls[n].call).from;
+        from.insert(from.end(), calls[n].from.begin(), calls[n].from.end());
+      }
   return out;
 }
 
@@ -630,8 +709,8 @@ std::uint32_t reach_pixels(const ShaderCall& call, std::uint32_t height, double 
   return std::uint32_t(std::clamp(std::ceil(pixels - 1e-4), 0.0, 16384.0));  // the reach is a float: 3 pixels are 3 again
 }
 
-std::vector<std::uint32_t> params_words(const S::BakedShader& shader, const ShaderCall& call) {
-  std::vector<std::uint32_t> out = call.values;
+std::vector<std::uint32_t> params_words(const S::BakedShader& shader, const ShaderCall& call, std::size_t moment) {
+  std::vector<std::uint32_t> out = call.values_at(moment);
   std::size_t at = 0;
   if (!shader.fields()) return out;
   if (call.point == S::ShaderPoint::Paint) {  // works on sRGB-encoded colours: those of its fields stay as they are, and so do a column's

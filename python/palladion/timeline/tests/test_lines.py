@@ -878,7 +878,10 @@ def test_random_scripts_against_numbers(seed, pld_ir, tmp_path):
     script = steps(random.Random(seed))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        run(script, pld_ir, tmp_path)
+        try:
+            run(script, pld_ir, tmp_path)
+        except DiagnosticError as e:  # a turn of a group with what follows one of it along one axis alone
+            assert "so the turn cannot be made of the two" in str(e), e
 
 
 def test_a_copy_that_an_instant_keeps_has_an_outline_of_its_own():

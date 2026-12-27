@@ -7,7 +7,7 @@ golden's), stroked and not yet filled; the second draws no curve.
 
 Needs the typesetting tool (the glyphs are declared from the library's structure), a
 built palladiond and pld-ir; skips without them, and fails under
-PALLADION_REQUIRE_PLD_IR=1."""
+PALLADION_REQUIRE_PLD_IR=1. By the same means: where a letter is that a text's own line turns (`turn_to`)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from palladion import runner
@@ -138,3 +139,33 @@ def test_write_draws_the_first_glyphs_border_to_manims_proportion_and_nothing_of
     if nothing["kind"] == "Path":  # an empty range: no segment of any extent (every point at the start)
         xy = [float.fromhex(v) for v in nothing["points"]]
         assert all(abs(xy[i] - xy[i % 2]) < 1e-12 for i in range(len(xy))), nothing
+
+
+def test_a_letter_turned_by_itself_stays_where_it_is_and_reads_there(tmp_path, built) -> None:
+    pld_ir, tool = built
+    import palladion as P
+
+    with using_measure_provider(TypesetToolProvider(tool)):
+        s = Scene(fps=10)
+        text = P.Text("needle").shift(P.UP)
+        letter, at = text[1], text[1].get_center()
+        letter.node.key = "letter"
+        s.add(text)
+        for angle in (.7, 3, 0):
+            s.play(letter.animate.turn_to(angle))
+        np.testing.assert_allclose(letter.get_center(), at, atol=1e-9)
+        assert runner.run(s, ["--build", "--out", str(tmp_path / "out")], script=tmp_path / "letter.py") == runner.EXIT_OK
+    package = tmp_path / "out" / "letter.pldn"
+    dump = json.loads(subprocess.run([pld_ir, "dump", str(package)], capture_output=True, text=True, check=True).stdout)
+    ev = subprocess.run([pld_ir, "evaluate", str(package)], capture_output=True, text=True, check=True)
+    frames = [json.loads(line)["nodes"] for line in ev.stdout.splitlines()]
+    resources = {h.hex(): data for h, data in container.read(package.read_bytes()).resources}
+    node = next(str(n["id"]) for n in dump["composition"]["nodes"] if n.get("key") == "letter")
+    middles, turns = [], []
+    for frame in frames:
+        outline = fb.PathData.GetRootAs(resources[frame[node]["geometry"]["resource"]], 0).PointsAsNumpy().reshape(-1, 2)
+        world = np.array([float.fromhex(v) for v in frame[node]["world"]]).reshape(4, 4).T
+        middles.append(world[:2, :2] @ (outline.min(axis=0) + outline.max(axis=0)) / 2 + world[:2, 3])
+        turns.append(np.arctan2(world[1, 0], world[0, 0]))
+    assert max(turns) > 2.9
+    np.testing.assert_allclose(middles, [middles[0]] * len(middles), atol=1e-3)  # by its outline's control points, not its ink

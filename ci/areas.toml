@@ -6,7 +6,7 @@
 # An area's paths: a file, or everything under a name that ends in a slash.
 [area]
 exact-renderer = ["tests/reference/scene/", "tests/reference/paint/", "tests/reference/standard/", "tests/reference/CMakeLists.txt", "deps.lock"]
-exact-renderer-reads = ["cpp/ir/", "cpp/eval/", "shaders/package/palladion/shader.slang", "python/palladion/"]
+exact-renderer-reads = ["cpp/ir/", "cpp/eval/", "shaders/package/palladion/shader.slang", "cpp/render/frame/colour/agx.ocio", "python/palladion/"]
 # What cpp/scene/tools/m4/scene_values.sh compares: with one of these changed it takes the whole length of its workloads.
 frame-values = ["cpp/scene/", "cpp/eval/", "cpp/ir/schema/"]
 

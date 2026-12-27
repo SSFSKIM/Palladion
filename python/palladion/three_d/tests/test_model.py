@@ -62,6 +62,15 @@ def test_all_that_is_made_of_one_material(robot):
         r.made_of("Steel")
 
 
+def test_a_part_or_all_of_it_is_given_a_material_of_the_authors(robot):
+    r, stone, moss = robot(), *(P.PaintedMaterial([a, b]) for a, b in (("#333333", "#eeeeee"), ("#113311", "#88aa66")))
+    assert r["head"].material is None and r["head"].material_name == "steel"
+    r.material = stone
+    r["left arm"].material = moss
+    assert r["head"].material is r["red"].material is stone and r["left arm"].material is r["left arm/hand"].material is moss and r.material is None
+    assert r["head"].node.shader is stone.node and len(r.made_of("steel")) == 4
+
+
 def test_it_stands_as_in_the_file_z_up_and_as_large_as_said(robot):
     r = robot()
     assert np.allclose([r["head"].get_critical_point(d) @ d for d in map(np.array, (P.OUT, P.LEFT, P.DOWN))], [2.5, -.5, 1.5])

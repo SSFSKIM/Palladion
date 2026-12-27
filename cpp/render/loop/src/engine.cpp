@@ -1103,7 +1103,7 @@ std::uint64_t Engine::chargeOf(const gpu::Frame& f) {
   return f.reserved() + share[0].bytes + share[1].bytes;
 }
 
-bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
+bool Engine::fitsAFrame(const graph::Instance& frame, JobId job, std::uint32_t times) const {
   std::uint64_t room = 0;
   {
     std::lock_guard cl(coreM_);
@@ -1123,12 +1123,12 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
     for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures, r.queueScratch, r.queueTextures})
       if (most && dev_.frameCharge({.scratch = part, .surfaces = {}}) > most) return false;
   }
-  return whole <= room;
+  return whole <= room / times;
 }
 
 bool Engine::fitsNow(const graph::Instance& frame, JobId job) const {
   std::uint64_t whole = 0;
-  for (const graph::Unit& u : frame.units) whole += dev_.frameCharge(u.reservation);
+  for (const graph::Unit& u : frame.units) whole += chargeOf(u.reservation);
   return whole <= dev_.frameBudget().bound() && fitsAFrame(frame, job);
 }
 
@@ -1602,6 +1602,30 @@ void Engine::learnFits(const Event& e) {
     if (const graph::ProductAnswer& p = inst.answers[q]; p.asked && p.answer == graph::Answer::Keep && !p.elided) learn(q);
 }
 
+void Engine::learnSettled(const Event& e) {
+  if (!dev_.options().shareMemory) return;
+  const bool again = e.kind == Event::Kind::SegmentDone && e.retry;
+  if (!again && !(e.kind == Event::Kind::RecordingDone && e.outcome == Outcome::Completed && !e.retry && e.round == 0)) return;
+  std::shared_ptr<const Described> of;
+  {
+    std::lock_guard l(eM_);
+    const auto at = atts_.find(e.att);
+    if (at == atts_.end() || e.round >= at->second->rounds.size()) return;
+    if (at->second->rounds[e.round]->units.at(e.unit).kind != graph::Unit::Kind::Frame) return;
+    of = at->second->described;
+  }
+  Shape shape = shapeOf(*of);
+  std::lock_guard l(eM_);
+  if (settled_.size() >= kShapes && !settled_.count(shape)) settled_.clear();
+  settled_[std::move(shape)] = !again;
+}
+
+Engine::Shape Engine::shapeOf(const Described& d) {
+  Shape out{d.sizedAs, {}};
+  for (const auto& p : d.plan->products) out.second.insert(p.form);
+  return out;
+}
+
 bool Engine::mayHost(const AttRt& a, Key key, bool permitted) const {
   if (!options_.hostProducts) return false;
   // A retry keeps what its unit hosted: it is all to be made again, the sizes are known now, and units of their own would
@@ -1675,6 +1699,7 @@ void Engine::schedulerLoop() {
     learnTiming(e);
     if (e.fault) fault(e.job);
     learnFits(e);
+    learnSettled(e);
     std::vector<Effect> out;
     bool editDone = false, guard = false, held = false;
     {
@@ -2732,7 +2757,7 @@ void Engine::execPool(const Effect& e) {
         bool fault = desc->fault;
         if (refusal.empty() && desc->residents && !(d.set = residents_->rangeSet(desc->residents)))
           fault = true, refusal = "its resident set is not of this engine's store";
-        d.text = desc->name;
+        d.text = desc->name, d.pictures = std::uint32_t(std::max<std::size_t>(desc->contexts.size(), 1));
         std::vector<Key> wants, over, chain;
         std::vector<std::uint32_t> before;
         std::map<Key, std::string> forms;
@@ -2981,6 +3006,7 @@ graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d)
   c.pipelines = j.pipelines;
   c.device = &dev_;
   c.submitted_whole = true;
+  c.placed_by_lifetime = dev_.options().shareMemory && !dev_.options().queueMemory.value_or(false);  // no slots share in the queue's memory
   return c;
 }
 
@@ -3197,6 +3223,12 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     if (e.lastAsk) of = {.own = true, .bare = true};  // a refusal of this one ends the job
     sized = of;
   }
+  if (!retry && ctx.placed_by_lifetime) {
+    const Shape shape = shapeOf(*desc);
+    std::lock_guard l(eM_);
+    const auto was = settled_.find(shape);
+    ctx.keep_roots_only = was != settled_.end() && was->second;
+  }  // a retry goes as its attempt does
   if (!wants.empty()) resolver->readAhead(std::move(wants));
   struct HandBack {  // whatever way this ends
     Resolver& of;
@@ -3219,6 +3251,17 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     Chosen chosen;
     const auto make = [&] { made = retry ? graph::retry(*prev, outcomes, ctx) : makeWithViews(e, ctx, *resolver, *desc, estimate, chosen); };
     make();
+    // What it keeps for a retry leaves no room for another of its kind beside it: it keeps its roots alone.
+    if (!retry && ctx.placed_by_lifetime && !ctx.keep_roots_only && made.instance && !resolver->walk.error && !fitsAFrame(*made.instance, e.job, 2)) {
+      made = {};  // its handles go before the next walk asks
+      ctx.keep_roots_only = true;
+      if (chosen.undo) {
+        std::lock_guard l(eM_);
+        chosen.undo();
+      }
+      resolver->restart(e.req);
+      make();
+    }
     // Made again smaller where a learned size may be what kept it from being made or admitted, or an earlier job's what
     // cost it views a pass. Not when a product was refused: that answer stands.
     const auto later = [&] { return !retry && made.instance && fitsLater(*made.instance, e.job, *resolver); };
@@ -3268,7 +3311,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         const auto asks = [&] {
           if (!made.instance || resolver->walk.error) return kNever;
           return std::accumulate(made.instance->units.begin(), made.instance->units.end(), std::uint64_t{0},
-                                 [&](std::uint64_t n, const graph::Unit& u) { return n + dev_.frameCharge(u.reservation); });
+                                 [&](std::uint64_t n, const graph::Unit& u) { return n + chargeOf(u.reservation); });
         };
         const auto again = [&](std::optional<bool> hosts) {
           made = {};  // its handles go before the next walk asks
@@ -3332,6 +3375,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         a.rounds.push_back(inst);
       } else {
         a.rounds.assign(1, inst);  // a fresh instantiation (a re-resolution starts it again)
+        a.ctx.keep_roots_only = ctx.keep_roots_only;
         a.sizes = sizes;
         a.tracks.clear();
         a.frames.clear();
