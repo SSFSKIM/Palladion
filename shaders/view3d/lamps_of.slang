@@ -183,7 +183,7 @@ float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * satur
 // A floor in a green box's shade would be red. So the less of `like` it is, from a half on, the more it has that one's colour.
 static float3 sA, sAlong, sLacks, sWhole, sKeeps, sDiffuse, sFacing;
 static float sOpen, sRampAt;
-static float3 sFrom, sGloss, sRaw;
+static float3 sFrom, sGloss, sRaw, sLobe = 1.0, sShare = 0.0;
 float3 hueHeld(float3 left, float3 like) {
     const float much = dot(left, float3(1)), all = max(dot(like, float3(1)), 1e-12);
     return lerp(like * (much / all), left, saturate(2.0 * much / all));
@@ -247,7 +247,7 @@ void sentBack(AroundLight* c, float3 at, float3 normal, float3 toward, float3 r,
         if (form == 5.0) facing = whole * lifted * (max(min(has - less, most), 0.0) / max(most, 1e-12));  // of the colour of what it gets with nothing near
         const float3 found = max(float3(dot(red, b), dot(green, b), dot(blue, b)), one * a);
         const float some = dot(found, weigh), top = two > 0.0 ? two * dot(whole, weigh) : lerp((2.0 - width) * dot(whole, weigh), some, smoothstep(.4, .9, open));
-        from = lerp(found * min(1.0, top / max(some, 1e-12)), facing, smoothstep(three, 1.0, width));
+        from = lerp(found * min(1.0, top / max(some, 1e-12)), facing, smoothstep(.6, 1.0, width));
     }
     sFrom = from / all, sRaw = float3(dot(red, b), dot(green, b), dot(blue, b)) / all;
     facing *= reaches, from *= reaches;
@@ -289,7 +289,7 @@ float3 allRound(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lo
     if (round.opens.a.x < .997 * kAllOpen || part.w < .997) {
         const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
         open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b, s.f90);
-        glossily = 1.0 - .75 * (1.0 - open) * close.share;  // a mirror that has a near thing in the way sees that, which is lit less
+        glossily = saturate(1.0 - (c->middle.w >= 4.0 && c->middle.w < 8.0 ? c->slabs.w : .75) * (1.0 - open) * close.share), sLobe = open, sShare = close.share;  // a mirror that has a near thing in the way sees that, which is lit less
     }
     const float3 keeps = openByBounces(part.w, s.diffuse);
     const float3 stated = apart ? glints->fill.rgb : c->fill.rgb;
@@ -396,7 +396,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     if (around->middle.w >= 99.0) {
         const int what = int(around->middle.w) - 100;
         const float3 all[9] = { sA, sAlong, -sAlong, sLacks, sWhole, sKeeps, sDiffuse, sFacing, light };
-        const float value = what < 0 ? 0.0 : what > 30 ? (what > 36 ? sRaw : what > 33 ? sGloss : sFrom)[(what - 31) % 3] : what == 30 ? sOpen : what >= 27 ? max(-sLacks[what - 27], 0.0) : all[what / 3][what % 3];
+        const float value = what < 0 ? 0.0 : what > 30 ? (what > 42 ? sShare : what > 39 ? sLobe : what > 36 ? sRaw : what > 33 ? sGloss : sFrom)[(what - 31) % 3] : what == 30 ? sOpen : what >= 27 ? max(-sLacks[what - 27], 0.0) : all[what / 3][what % 3];
         return exp2(10.0 * (what < 0 ? frac(sRampAt / 480.0) : saturate((log2(max(value, 1e-9)) + 14.0) / 20.0)) - 8.0);
     }
 #endif
