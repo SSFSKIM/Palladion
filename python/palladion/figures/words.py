@@ -129,6 +129,7 @@ class Goal:
 
     passes = False  # whether a hand only comes by it, on its way round a thing
     springs = False  # whether it is where a tool springs back to from what it hit
+    own = ()  # the parts of the figure's own body, but for its hands, that it goes with now or then (`stage.Figure._by_own`)
     lay = None  # of a place on a thing in a hand, how that lay when it was said (`rig.holding.lay`)
     wide = 0.0  # of something looked at, how far from its middle the eyes wander on it, in the scene's units
 
@@ -185,6 +186,16 @@ def _way(name: str, v, side: str | None):
     if v.shape != (3,) or not np.linalg.norm(v) > 1e-9:
         raise ValueError(f"{name}: a way is (left, forward, up), not all of them 0")
     return v / np.linalg.norm(v)
+
+
+def _force(name: str, v, usual: str, side: str | None) -> tuple:
+    """A force as three numbers in the body's own ways, 1 as hard as it can: how hard, the `usual` way, or a way, or several with how much of each."""
+    if v is None or isinstance(v, bool) or isinstance(v, int | float):
+        v = {usual: float(v or 0.0)}
+    if isinstance(v, str):
+        v = {v: 1.0}
+    hard = float(np.linalg.norm([float(x) for x in (v.values() if isinstance(v, Mapping) else v)]))
+    return tuple((hard * _way(name, v, side)).tolist()) if hard > 0 else (0.0, 0.0, 0.0)
 
 
 class SolidControls(Controls):
@@ -278,8 +289,9 @@ class SolidControls(Controls):
             elif name in BODY:
                 out |= self._joint(name, v, number)
             elif name.endswith(" shoulder"):
-                self._parts(name, v, ("up", "forward"))
-                out |= {(name, k): number(name, x) for k, x in v.items()}
+                v, on = self._wears(name, v)
+                self._parts(name, v, ("up", "forward", "wears"))
+                out |= on | {(name, k): number(name, x) for k, x in v.items()}
             elif name.endswith((" elbow", " knee")):
                 out |= {(name, k): x for k, x in zip(("x", "y", "z"), _way(name, v, name.split(" ")[0]))}
             elif name in self.own:
@@ -295,8 +307,9 @@ class SolidControls(Controls):
 
     def _joint(self, name, v, number):
         v = {"at": None} if v is None and name in ("hips", "head") else v
-        self._parts(name, v, ("turn", "nod", "tilt", "shift", *(("at", "by") if name == "hips" else ("at", "with", "by") if name == "head" else ())))
-        out = {(name, k): number(name, x) for k, x in v.items() if k in ("turn", "nod", "tilt")}
+        v, out = self._wears(name, v)
+        self._parts(name, v, ("turn", "nod", "tilt", "shift", "wears", *(("at", "by") if name == "hips" else ("at", "with", "by") if name == "head" else ())))
+        out |= {(name, k): number(name, x) for k, x in v.items() if k in ("turn", "nod", "tilt")}
         if "at" in v and v["at"] is None:  # it stands up, or the head is let go (`Figure.on_goals`)
             out[name, ("off",)] = 1.0
         elif name == "head" and any(k in v for k in ("at", "with", "by")):
@@ -306,6 +319,16 @@ class SolidControls(Controls):
                 raise ValueError(f"hips: it sits on a thing of the scene or at a point, not at {v['at']!r}")
             out |= self._put(name, v["at"], v.get("by"), number)
         return out | ({(name, k): number(name, x) for k, x in zip("xyz", v["shift"], strict=True)} if "shift" in v else {})
+
+    @staticmethod
+    def _wears(name, v) -> tuple:
+        """What a part of the body has on it from then on, and what else is said of it."""
+        if not isinstance(v, Mapping) or "wears" not in v:
+            return v, {}
+        thing, at = v["wears"] if isinstance(v["wears"], tuple | list) else (v["wears"], (0.0, 0.0, 0.0))
+        if thing is not None and not hasattr(thing, "live"):
+            raise ValueError(f"{name}: what it wears is a thing of the scene, one with where its middle is from there, (hat, (0, 0, .2)), or None for nothing any longer, not {thing!r}")
+        return {k: x for k, x in v.items() if k != "wears"}, {(name, ("holds", None if thing is None else Follows(Thing(thing).of, tuple(float(x) for x in at)))): 1.0}
 
     def _touches(self, v, number) -> dict:
         """A place of the head on something of the scene."""
@@ -378,6 +401,9 @@ class SolidControls(Controls):
         for k in ("fingers", "palm"):
             if k in v:
                 out |= {(name, (k, i)): x for i, x in enumerate(_way(f"{name}: {k}", v.pop(k), name.split(" ")[0]))}
+        for k, way in (("pushes", "forward"), ("pulls", "back")):
+            if k in v and name in self.hands:
+                out |= {(name, ("works", i)): x for i, x in enumerate(_force(f"{name}: {k}", v.pop(k), way, name.split(" ")[0]))}
         by = v.pop("by", None)
         if (part := v.pop("with", None)) is not None:
             if not isinstance(part, str):  # a place on what the hand has
@@ -432,7 +458,9 @@ class SolidControls(Controls):
                     goal = Goal(other(what[1].at) if isinstance(what[1].at, str) else what[1].at)
                     goal.on = what[1].on and other(what[1].on)
                     what = what[0], goal, *(other(w) if isinstance(w, str) else w for w in what[2:])
-                back = back or what[0] in ("by", "fingers", "palm", "bends", "aims") and what[-1] == 0
+                elif what[0] == "works" and len(what) > 2:
+                    what = what[0], other(what[1]), what[2]
+                back = back or what[0] in ("by", "fingers", "palm", "bends", "aims", "works") and what[-1] == 0
             out[other(name), what] = -v if back else v
         return out
 

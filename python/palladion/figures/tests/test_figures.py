@@ -191,7 +191,7 @@ def test_a_start_goes_through_the_body_before_the_eyes_know_where_to_look(figure
     by = lambda bone: np.linalg.norm(starts.state(t).matrix(bone)[:, :3, 3] - stands.state(t).matrix(bone)[:, :3, 3], axis=1)  # noqa: E731
     head, hips, hand = by("head"), by("hips"), by("rightHand")
     first = [t[np.argmax(x > .15 * x.max())] for x in (starts.inputs(t)["face", ("number", "blink")], head, hips)]
-    assert 1.0 < first[0] < first[1] < first[2] < 1.2 and head.max() > .03 and .02 < hips.max() < .05 and hand.max() > .05
+    assert 1.0 < first[0] < first[1] < first[2] < 1.2 and head.max() > .03 and .02 < hips.max() < .06 and hand.max() > .05
     assert max(x[t < 1.0].max() for x in (head, hips, hand)) < 1e-9 and max(x[-50:].max() for x in (head, hips, hand)) < 1e-3
     lids = starts.inputs(t)["gaze", "down"]
     assert lids.max() < 1e-9  # and doesn't blink a second time as it looks

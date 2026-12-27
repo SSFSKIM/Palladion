@@ -38,6 +38,7 @@ from palladion.core.nodes import ReadTarget
 from palladion.expr import read
 from palladion.mobject import membership
 from palladion.mobject.edits import _family
+from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.timeline.animation import _walk
@@ -197,6 +198,7 @@ def on_it(of: "Held", lay: Lay | None, p) -> np.ndarray:
     return np.array(moved(back(of.now()), tuple(map(float, p)))) if lay is None else lay.on(of, p)
 
 
+WORN = 1e-3  # the number of the taking of what a part of a figure has on it as the film begins
 PLAY = 1000.0  # the takings of a play are numbered from this times its place in the script on, by their seconds
 
 
@@ -610,6 +612,11 @@ class Held:
     def who_now(self) -> int:
         return self._number(self._has())
 
+    def in_hand(self) -> int:
+        """The same, and 0 also for what a part of a figure has on it (`Worn`), which nobody has in a hand."""
+        n = self.who_now()
+        return n if n and self.hands[n - 1][0]()._puts(self.hands[n - 1][1]) else 0
+
     @staticmethod
     def _number(of) -> int:
         return round(float(now([of], "a hand")[0]))
@@ -709,6 +716,25 @@ def pose(v) -> tuple:
     return tuple(v[:3]), tuple(v[3:])
 
 
+class Worn(Owner):
+    """What lay on a part of a figure as its author gave it there, `girl["head"].add(hat)`, once a hand takes it: that part has it from the first frame on, as a hand would, and
+    others may have it after that and give it back (`{"head": {"wears": hat}}`). So its own place is still said from that part, as large as the figure is, but is nowhere in it."""
+
+    _ANSWERS_ITSELF = True  # by its one member, as the script has that
+
+    def __init__(self, thing, size: float):
+        super().__init__(Group(type_name="Worn"))
+        self.thing, self.node.scale = thing, (size,) * 3
+
+    @property
+    def _submobjects(self) -> list:
+        return [] if (thing := self.__dict__.get("thing")) is None else [thing if (state := _script()) is None else state.state(thing)]
+
+    @_submobjects.setter
+    def _submobjects(self, to) -> None:
+        pass
+
+
 class Hands:
     """A figure whose hands take things. In its poses `(hand, ("holds", what))` says so, `what.of` the thing, or None; what an act then moves are values
     of the thing's own, `("holds", (of, a hand's number, which, i))` among the figure's controls.
@@ -736,6 +762,10 @@ class Hands:
         """The values of what the hands of poses take, as controls. From here on a hand may have it."""
         takes = [holding(c[1][1].of) for p in poses for c in p if isinstance(c[1], tuple) and c[1][0] == "holds" and c[1][1] is not None]
         return [("holds", (of, *k)) for of in takes for k in of.values]
+
+    def _puts(self, hand: str) -> bool:
+        """Whether what has a thing is a hand of it, or what else brings that somewhere, and not a part that has it on (`Worn`)."""
+        return True
 
     def _at_hand(self, hand: str) -> None:
         """A hand of it is to hold something: what tells where that is has to be there when the timeline is compiled."""
@@ -904,6 +934,8 @@ class Hands:
                 holding(what.of).number(it, hand)
 
         def on_its_way(hand, of, after, until):
+            if not self._puts(hand):
+                return
             until = min([until, *(t for t in self._by_others(of, when) if t > after)])  # by then another has it
             self._middle = np.array(value(of, hand, MID)[:3])
             goes = self._settles(hand, after, start)
@@ -1101,11 +1133,14 @@ def holding(thing) -> Held:
     """From here on a hand may have it."""
     thing = thing.__dict__.get("_real", thing)
     if (got := held(thing)) is not None:
-        if "_lent" in thing.__dict__ and got.thing() is not thing and got.hands:
+        its = got.thing().thing if isinstance(got.thing(), Worn) else got.thing()
+        if "_lent" in thing.__dict__ and its is not thing and got.hands:
             raise NotImplementedError(f"{thing!r} is in {got.thing()!r}, which a hand takes as a whole somewhere in the script: let hands take that, or never that and each of its members by itself")
-        if "_lent" not in thing.__dict__ or got.thing() is thing:
+        if "_lent" not in thing.__dict__ or its is thing:
             got._ride()
             return got
+    if (got := _worn(thing)) is not None:
+        return got
     if membership.scene_affine(thing) is not None:
         a, b = membership.scene_affine(thing)
         if not (np.asarray(a).dtype != object and np.allclose(a, np.eye(3)) and not any(isinstance(v, X.Expr) or abs(v) > 1e-12 for v in b)):
@@ -1120,6 +1155,30 @@ def holding(thing) -> Held:
             for n in both(h.node) if h.node is not None else ():
                 setattr(n, "_lent", got)
     _ANY[0] = membership.HELD[0] = True
+    return got
+
+
+def _worn(thing) -> Held | None:
+    """What a part of a figure has on it (`Worn`), which a hand is to take."""
+    members = [m for m in thing.get_family() if m.node is not None]
+    members = [m for m in members if membership.owner_of(m) not in members]  # what others of it hold goes with those
+    if len(on_ := {id(o): o for m in members for o in [membership.owner_of(m)]}) != 1 or not hasattr(part := next(iter(on_.values())), "_wears") or (by := part._wears()) is None:
+        return None
+    figure, hand, size = by
+    _ANY[0] = membership.HELD[0] = True
+    got = Held(worn := Worn(thing, size))
+    for n in (n for m in members for n in both(m.node)):
+        setattr(n, "_worn", got)
+    worn._lent = worn.node._lent = got
+    if thing.node is None:  # a plain group is asked for itself
+        for m in both(thing):
+            m.__dict__["_lent"] = got
+    got.worn = worn
+    n = got.number(figure, hand)
+    got.values[n, TOOK, 0].node.value = (WORN, 0.0)  # before all that hands take
+    got.takings["worn"] = {n: [WORN]}
+    got.begins()
+    part._wears(got)
     return got
 
 
@@ -1190,10 +1249,13 @@ def place(compiler) -> None:
 
     placed = []
     for h in {id(h): h for h in compiler.__dict__.get("_reached") or compiler._declaring_handles()}.values():
-        of = h.__dict__.get("_lent")
-        if of is None or not of.hands or of.thing() is not h:
+        worn = None if h.node is None or (of := h.node.__dict__.get("_worn")) is None else of.worn
+        of = (h if worn is None else worn).__dict__.get("_lent")
+        if of is None or not of.hands or of.thing() is not (h if worn is None else worn):
             continue
-        nodes = [n for n in family_nodes([h], "holds") if not isinstance(n, Tracker)]
+        if worn is not None and any(of is o for o, _ in placed):  # with another of its members
+            continue
+        nodes = [n for n in family_nodes([h if worn is None else worn.thing], "holds") if not isinstance(n, Tracker)]
         ids = set(map(id, nodes))
         nodes = [n for n in nodes if n.parent is not None and id(n.parent) not in ids]
         if not nodes:
@@ -1209,6 +1271,17 @@ def place(compiler) -> None:
         for n in nodes:
             n.parent = node
         node.children[:] = nodes
+        if worn is not None:  # out of that part, and as large as it was there
+            parent.children[:] = rest
+            for n in nodes:
+                n.parent = worn.node
+            worn.node.children[:], worn.node.parent = nodes, node
+            compiler.core.enroll(worn.node)
+            node.children[:] = [worn.node]
+            below = of.hands[0][0]()._itself.node
+            parent = below.parent
+            rest = list(parent.children)
+            first = rest.index(below) + 1
         node.parent = parent
         parent.children[:] = [*rest[:first], node, *rest[first:]]
         _go_along(compiler, of, node)

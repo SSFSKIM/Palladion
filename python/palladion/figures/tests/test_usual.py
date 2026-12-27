@@ -329,3 +329,34 @@ def test_a_hand_is_drawn_back_from_a_blow_out_to_its_side_first(file):
     at = F.act({1.0: down, 2.2: down}, alive=0).state(np.linspace(1.2, 1.85, 40)).matrix(F.hand("right").bone)[:, :3, 3]
     out, up = ((at[:, i] - at[0, i]) / (at[-1, i] - at[0, i]) for i in (0, 2))
     assert out[up > .5][0] > .75, (out, up)
+
+
+def test_a_body_goes_behind_what_its_hands_do(file):
+    """Who pushes goes ahead over one foot that is set back, who pulls sits back into it; both until the hand goes elsewhere, and with nothing said of it nobody does."""
+    F = P.Figure(file, alive=0).plain
+    hips = lambda A, t: A.state(np.array([t])).matrix(F.card.body["hips"])[0, :3, 3]  # noqa: E731
+    feet = lambda A, t: np.array([A.state(np.array([t])).matrix(F.card.side(F.card.body["foot"], s))[0, :3, 3] for s in ("left", "right")])  # noqa: E731
+    rail = {R: {"at": (-.15, -.38, 1.1)}, L: {"at": (.15, -.38, 1.1)}}
+    of = lambda **how: F.act({.5: rail, 1.3: {R: how, L: how}, 2.6: {R: None, L: None}}, alive=0)  # noqa: E731
+    still, push, pull, press = of(turn=0), of(pushes=.8), of(pulls=.8), of(pushes={"down": .8})
+    at = [hips(A, 2.0) - hips(still, 2.0) for A in (push, pull, press)]
+    assert at[0][1] < -.03 and at[1][1] > .04 and at[1][2] < -.03 and abs(at[2][1]) < .03 and at[2][2] < -.01
+    set_ = [np.abs(feet(A, 2.0) - feet(still, 2.0)).max(1) for A in (push, pull, press)]
+    assert min(set_[0]) < .02 < .15 < max(set_[0]) and min(set_[1]) < .02 < .12 < max(set_[1]) and max(set_[2]) < .02
+    assert all(np.abs(hips(A, 4.0) - hips(still, 4.0)).max() < 1e-3 for A in (push, pull, press))
+    with pytest.raises(ValueError, match="a way is one of"):
+        F.pose({R: {"pushes": {"over": 1}}})
+
+
+def test_a_hand_from_over_the_head_goes_round_the_face(file):
+    F = P.Figure(file, alive=0).plain
+    head = F.card.body["head"][-1][0]
+    F.__dict__["_room"] = head, np.asarray(F.rig.bones[head]["rest"], float)[:3, 3] + (0, 0, .1), np.array([.10, .12, .14])
+    A = F.act({.6: {R: {"at": (-.12, -.02, 2.1)}}, 1.6: {R: {"at": "chest"}}}, alive=0)
+    S = A.state(np.linspace(.6, 1.7, 40))
+    last, middle, half = F._room
+    hand, elbow = (S.matrix(F.card.side(F.card.body[k], "right"))[:, :3, 3] for k in ("hand", "forearm"))
+    head = F._goes(S, last, middle)
+    for k in (0.0, .5):  # neither the hand nor the lower arm
+        off = (hand + k * (elbow - hand) - head) / np.asarray(half)
+        assert np.linalg.norm(off, axis=1).min() > .95

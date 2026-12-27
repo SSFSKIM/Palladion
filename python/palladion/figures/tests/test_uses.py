@@ -171,6 +171,21 @@ def test_hands_on_a_wheel_go_round_with_it(file, pld_ir, tmp_path):  # noqa: F81
         assert np.linalg.norm(p[-1] - p[0]) > .07 and np.linalg.norm(own - own[0], axis=1).max() < .012, np.linalg.norm(own - own[0], axis=1).round(3)
 
 
+def test_a_hand_goes_along_with_what_turns_by_a_value(file, pld_ir, tmp_path):  # noqa: F811
+    """A lever whose turn is a value of the time: the hand that has hold of it stays on its place and turns with it."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    girl[R]
+    by = P.stops({1.0: 0.0, 2.0: .5})
+    lever = P.Cylinder(radius=.015, height=1.0, direction=(1, 0, 0), key="lever").move_to((0, -.35, 1.0)).rotate(by, axis=(0, 1, 0), about_point=(.5, -.35, 1.0))
+    s.add(girl, lever)
+    s.play(P.Act(girl, {.6: {R: {"at": lever, "by": (-.2, 0, 0), "hold": 1}}}))
+    s.wait(1.6)
+    rows = values(s, tmp_path, pld_ir)
+    M, hand = _frames(rows, "lever"), spots(rows, girl, R)
+    own = np.array([np.linalg.solve(m, np.r_[p, 1])[:3] for m, p in zip(M, hand)])[round(.75 * FPS):]
+    assert np.ptp(hand[round(.75 * FPS):, 2]) > .25 and np.ptp(own, 0).max() < .02
+
+
 def test_both_hands_have_a_box_and_it_stays_level(file, pld_ir, tmp_path):  # noqa: F811
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     box = P.Box(.3, .2, .2, key="box").move_to((0, -.42, 1.1))
