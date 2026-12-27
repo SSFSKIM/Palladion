@@ -68,11 +68,15 @@ def found(s: Surface, where: tuple | None = None) -> Marks | None:
                 continue
             here, face, off = v.lift(xy[:, :2])
             facing = np.clip(-(n[s.faces[face]].mean(1) @ v.axes[1]), .02, 1) ** 2 / (1 + off)
-            got.append((here, facing, xy, v))
+            got.append((here, facing, xy[:, :2], v))
         if not got:
             return None
         g, w = np.stack([a for a, *_ in got]), np.stack([b for _, b, *_ in got])
         at = (g * w[..., None]).sum(0) / w.sum(0)[:, None]
     spread = np.linalg.norm(g - at, axis=2).max(0) / wide
     sure = np.clip(w.max(0), .05, 1) / (1 + (spread / .015) ** 2)
-    return Marks(at, sure, float(np.ptp(at[OVAL, 0])), got[0][2][:, :2], got[0][3])
+    pixels, view = got[0][2:]
+    if view.turn:  # from straight ahead none was found; what is laid over this picture was drawn from there
+        view = View([s], middle, wide, 1024, rays=rays)
+        pixels = view.pixels(at)[:, :2]
+    return Marks(at, sure, float(np.ptp(at[OVAL, 0])), pixels, view)

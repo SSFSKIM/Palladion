@@ -163,6 +163,44 @@ def test_the_skin_about_a_drawn_eye_goes_with_its_lids_evenly(face):
     assert np.allclose(S.filled(np.full((len(own), 1), 5.0), held, face.mean), 5, atol=1e-3)  # it goes to what is around, and not to 0
 
 
+def test_a_face_found_from_aside_alone_is_told_as_it_is_seen_from_in_front(monkeypatch):
+    s, its = other(turn=0)
+    last = []
+
+    def view(*a, **k):
+        last.append(S.View(*a, **k))
+        return last[-1]
+
+    monkeypatch.setattr(marks, "View", view)
+    monkeypatch.setattr(detect, "face", lambda picture: None if last[-1].turn == 0 else np.c_[last[-1].pixels(its.at)[:, :2], np.zeros(478)])
+    got = marks.found(s)
+    assert got.view.turn == 0 and np.abs(got.pixels - got.view.pixels(its.at)[:, :2])[[1, 4, 10, 13, 152]].max() < .02 * got.view.size
+
+
+def test_a_picture_is_worn_by_what_it_shows_alone():
+    s, its = other(turn=0)
+    view = S.View([s], its.at[1], 3 * its.wide, 300)
+    its = replace(its, view=view, pixels=view.pixels(its.at)[:, :2])
+    im = np.full((300, 300, 3), 90, "u1")
+    im[its.view.face.reshape(300, 300) >= 0] = SKIN
+    seen = np.c_[its.pixels, np.zeros(478)]
+    shown, n = paint.Shown(its, im, seen, size=1024), np.tile((0.0, -1.0, 0.0), (1, 1))
+    cheek = shown.v.lift(shown.v.pixels(its.at[[50]])[:, :2])[0]
+    behind = cheek + (0, .004 * shown.v.size / shown.v.k, 0)  # another layer, under it by less than a fitted skin may lie beside it
+    assert shown(cheek, n, own=True)[1] > .9 and shown(behind, n)[1] > .9 and shown(behind, n, own=True)[1] == 0
+    end = int(its.pixels[17, 1])  # a picture that ends below the lips
+    shown = paint.Shown(its, im[:end], seen, size=512)
+    assert shown(cheek, n)[1] > .9 and shown(its.at[[152]], n)[1] == 0
+
+
+def test_what_is_painted_anew_goes_a_little_over_its_edge_and_not_onto_its_neighbour():
+    uv = np.array([[(0, 0), (.5, 0), (.5, 1)], [(.5, 1), (0, 1), (0, 0)], [(.55, 0), (1, 0), (1, 1)], [(1, 1), (.55, 1), (.55, 0)]])
+    s = S.Surface(np.array([(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1), (2, 0, 0), (3, 0, 0), (3, 0, 1), (2, 0, 1)], float), np.array([(0, 1, 2), (2, 3, 0), (4, 5, 6), (6, 7, 4)]), uv,
+                  {"colour": np.full((40, 40, 3), 9, "u1")})
+    im = S.painted(s, np.arange(4) < 2, np.ones((8, 3))).pictures["colour"][..., 0]
+    assert (im[:, :22] == 255).all() and (im[:, 22:] == 9).all()
+
+
 def test_a_pigtail_that_only_the_body_has_is_drawn_flat():
     s, its = other()
     size, middle = its.wide, its.at[1] + (0, .7 * its.wide, -.3 * its.wide)
