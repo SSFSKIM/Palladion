@@ -121,8 +121,8 @@ class Record:
         look = self.looks.get(mesh, {})
         kinds = [look.get("materials", {}).get(n) or {} for n in m.meta["materials"]] or [{}]
         rough = float(np.mean([k.get("rough", .5) for k in kinds]))
-        if f"{mesh}/rough" in self.pictures:
-            of = self.pictures[f"{mesh}/rough"]
+        if (named := look.get("rough", f"{mesh}/rough")) in self.pictures:
+            of = self.pictures[named]
             rough = float(of[of > 0].mean()) / 255 if of.any() else rough  # 0 is where no face lies
         kw = dict(rough=min(max(rough, .3), .8))
         if mesh in self.says.get("clear", ()):

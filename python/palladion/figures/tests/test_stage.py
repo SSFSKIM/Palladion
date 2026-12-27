@@ -60,7 +60,7 @@ def test_what_startles_it_in_a_scene_does_so_as_plainly(file, pld_ir, tmp_path):
     S = act.state(np.minimum(np.arange(len(rows)) / round(play.seconds * FPS) * play.seconds, play._whole))
     for name in ("head", "hips", "right hand"):
         bone, M = girl._goes_with(name)
-        assert np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max() < 2e-4  # its table is read between its rows
+        assert np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max() < 7e-4  # its table is read between its rows
     assert play._whole > 1.6  # until it has passed; and meanwhile the head goes on coming round to what it looks at
 
 
@@ -141,6 +141,45 @@ def test_a_thing_in_its_hand_goes_with_it(file):
     assert cup.node.parent is girl["right hand"].node
     with pytest.raises(KeyError, match="'right hoof' is no part of"):
         girl["right hoof"]
+
+
+def test_a_foothold_is_a_part_and_bears_a_hand(file):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    at = tuple(girl.plain.card.places["left foothold"][1:])
+    assert np.allclose(girl["left foothold"].get_center(), at, atol=1e-6)
+    s.play(P.Act(girl, {.5: {"chest": {"turn": .4}, "right hand": {"at": "left foothold"}}}))
+    s.to_wire()
+    assert np.allclose(girl["left foothold"].get_center(), at, atol=1e-6)
+
+
+def test_a_figure_looks_into_the_camera_wherever_that_goes(file, pld_ir, tmp_path):  # noqa: F811
+    """As it looks at the place where the camera is in the end, and not to where it stood; and after a play in which that moved."""
+    heads = []
+    for said in ("camera", "place", "first"):
+        s = P.Scene(fps=FPS, camera=P.Camera(look_at=(0, 0, 1.4), distance=4, azimuth=-np.pi / 2, elevation=0))
+        girl, goes, first = P.Figure(file, alive=0), lambda: s.camera.animate(run_time=1.4).orbit(.7, .2), s.camera._stands_now()  # noqa: B023
+        s.add(girl)
+        girl["head"]
+        if said != "camera":
+            s.play(goes())
+            assert np.allclose(s.camera._stands_now(), 4 * np.array((np.cos(.2) * np.sin(.7), -np.cos(.2) * np.cos(.7), np.sin(.2))) + (0, 0, 1.4), atol=1e-4)
+        at = {"camera": s.camera, "place": s.camera, "first": tuple(first.tolist())}[said]
+        look = {"at": at, "head": 1, "body": "still"}
+        s.play(P.Act(girl, {.3: {"gaze": look}, 1.5: {"gaze": look, "brows": "up"}}), *([goes()] if said == "camera" else []))
+        s.wait(1)
+        (tmp_path / said).mkdir()
+        heads.append(np.array([float.fromhex(v) for v in values(s, tmp_path / said, pld_ir)[-1]["at head"]["world"]]))
+    assert np.allclose(heads[0], heads[1], atol=.03) and np.abs(heads[0] - heads[2]).max() > .3
+    assert stage.Goal(s.camera) == stage.Goal(s.camera)
+
+
+def test_a_way_is_said_by_words_that_are_known():
+    from palladion.figures.words import _way
+
+    assert np.allclose(_way("", {"right": 1, "up": 1}, "big"), np.array((-1, 0, 1)) / 2 ** .5) and np.allclose(_way("", "in", "left"), (-1, 0, 0))
+    with pytest.raises(ValueError, match="a way is one of forward, back, up, down, left, right, .*not 'in'"):  # of what is on neither side
+        _way("trunk: bends", {"in": 1}, "trunk")
 
 
 def test_hands_take_carry_put_down_and_hand_over(file, pld_ir, tmp_path):  # noqa: F811

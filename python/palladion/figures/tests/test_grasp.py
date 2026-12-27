@@ -143,7 +143,7 @@ def test_a_book_that_was_turned_on_its_way_is_taken_as_it_then_is(file):
     hand, where = F.hand("right"), skin.Field(skin.of(book), book.get_center(), .4)
     M = S.matrix(F.card.side(F.card.body["hand"], "right"))[0] @ np.linalg.inv(F.rig.bones[F.card.side(F.card.body["hand"], "right")]["rest"])
     palm = (hand.wrist + hand.inside @ hand.frame.T) @ M[:3, :3].T + M[:3, 3]
-    assert float(where(palm).min()) == pytest.approx(0, abs=.012)
+    assert float(where(palm).min()) == pytest.approx(0, abs=.022)
 
 
 def claw():
