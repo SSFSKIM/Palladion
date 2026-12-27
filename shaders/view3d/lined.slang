@@ -7,12 +7,19 @@
 // The pictures that there may be: of the lines that are light, of those that are shown as they are, and of strands, which are light.
 static const uint kLined = 3u;
 bool linedShown(uint which) { return which == 1u; }
+static const uint LINED_PARALLEL = 1u, LINED_CARDS = 2u;  // lines of sight are parallel; there are cards that are read as pictures
 struct LinedRef {  // cpp's lines_tiles.h
     DescriptorHandle<Texture2D<float4>> light[kLined * LINE_PARTS], more[kLined];
-    uint pictures, pad;  // a bit for each that there is
+    uint pictures, flags;  // a bit for each that there is; LINED_…
 };
 // What a pixel has of each of them; and how much of it lies behind what is transparent there.
 struct LinedHere { LineSpot of[kLined]; float behind[kLined]; bool any; };
+// How far away they are there, all in all.
+float awayOf(LinedHere here) {
+    float2 sum = float2(0.0);
+    [ForceUnroll] for (uint which = 0; which < kLined; ++which) sum += here.of[which].area * float2(here.of[which].away, 1.0);
+    return sum.x / max(sum.y, 1e-20);
+}
 // What pixel `p` of the picture has of one of them in the part of the shutter from during.x to during.y, 0 to 1; false, and of no area, where that
 // is nothing. What lies over the picture may be there for that part alone. `behind`: how much of it lies behind what is transparent there.
 bool lineSpot(LinedRef* seen, uint which, int2 p, float2 during, out LineSpot o, out float behind) {

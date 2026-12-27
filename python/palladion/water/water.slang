@@ -373,10 +373,10 @@ struct Water : ISurfaceMaterial {
 
     // How far into the foam a place lies, 0 at its edge: threads round cells of three sizes, which are the thinner the less there
     // is of it, so that old foam is lace.
-    static float thick(Params p, float2 q, float covered, float2 levels) {
+    static float thick(Params p, float2 q, float covered, float level) {
         const float size = p.foam.w * 8.0;
-        const float4 round = p.lace.SampleLevel(p.smooth, q / size, levels.x);
-        const float4 drawn_out = p.lace.SampleLevel(p.smooth, q / (size * float2(3.6, 1.2)) + 0.13, levels.x);
+        const float4 round = p.lace.SampleLevel(p.smooth, q / size, level);
+        const float4 drawn_out = p.lace.SampleLevel(p.smooth, q / (size * float2(3.6, 1.2)) + 0.13, level);
         const float4 lace = lerp(round, drawn_out, 0.7 * p.streaks * smoothstep(0.75, 0.2, covered));
         const float grit = lerp(1.0, 0.3, smoothstep(0.35, 0.8, covered));  // fresh foam is whole: its holes are few, and large
         return 0.92 * covered - (0.5 * lace.x + 0.3 * lace.y + grit * (0.17 * lace.z + 0.12 * (lace.w - 0.5)));
@@ -497,18 +497,28 @@ struct Water : ISurfaceMaterial {
             }
         }
         if (o.covered.x < 0.004) return o;
-        const float2 levels = float2(log2(max(narrow / texel, 1.0)), 0.0);
-        const float e = max(1.5 * narrow, 0.03 * p.foam.w);
-        float3 deep = 0.0;
-        for (int i = 0; i < 3; ++i) deep[i] = thick(p, q + float2(i == 1 ? e : 0.0, i == 2 ? e : 0.0), o.covered.x, levels);
-        const float t = deep.x;
-        const float2 rise = deep.yz - t;
-        const float detail = saturate(1.0 - log2(max(narrow / p.foam.w * 8.0, 1.0)) / 4.0);  // from far away its mean
-        const float share = lerp(o.covered.x * sqrt(o.covered.x), smoothstep(-0.01, 0.13, t), detail);
+        // Seen from the side a pixel is a long strip of the water that lies over many threads: it is asked at places along the strip,
+        // each as wide as its part, and an edge within a part is as soft as the part is wide.
+        const float2 strip = length(right) > length(below) ? right : below, along = float2(dot(strip, p.wind), dot(strip, float2(-p.wind.y, p.wind.x)));
+        const int parts = 1 + 2 * int(clamp(ceil(0.5 * (wide / max(narrow, 2.0 * texel) - 1.0)), 0.0, 3.0));
+        const float part = max(narrow, wide / float(parts)), level = log2(max(part / texel, 1.0));
+        const float e = max(1.5 * part, 0.03 * p.foam.w);
+        float t[9];
+        for (int i = 0; i < parts + 2; ++i)
+            t[i] = thick(p, q + (i < 2 ? float2(i == 0 ? e : 0.0, i == 1 ? e : 0.0) : along * ((float(i) - 1.5) / float(parts) - 0.5)), o.covered.x, level);
+        const float2 rise = float2(t[0], t[1]) - t[2 + parts / 2];
+        const float soft = 0.5 * length(rise) * part / e;
+        float threads = 0.0, thickness = 0.0;
+        for (int i = 2; i < parts + 2; ++i) {
+            threads += smoothstep(-0.01 - soft, 0.13 + soft, t[i]) / float(parts);
+            thickness += smoothstep(0.0, 0.5, t[i]) / float(parts);
+        }
+        const float detail = saturate(1.0 - log2(max(part / p.foam.w * 8.0, 1.0)) / 4.0);  // from far away its mean
+        const float share = lerp(o.covered.x * sqrt(o.covered.x), threads, detail);
         const float2 lean = (rise.x * p.wind + rise.y * float2(-p.wind.y, p.wind.x)) * (detail * 0.16 * p.foam.w * min(0.3 + p.foam.w, 1.0) / e);
         o.n = normalize(n + float3(-lean, 0.0) * share);
         o.fine = lerp(o.fine, 0.25, share);
-        o.foam = float2(share, smoothstep(0.0, 0.5, t) * detail);
+        o.foam = float2(share, thickness * detail);
         return o;
     }
 

@@ -5,20 +5,24 @@
 // itself: their integral is a cubic by pieces, taken at the quarters' bounds. Where the line ends, or a joint passes the pixel, that cuts the time.
 //
 // Of what stands before it a piece asks only where the tile couldn't tell: the pixel's own distances of eight moments (engine.solids), each against how
-// far away the line is then. VEILS: and what is transparent before it, in the tiles that have some.
+// far away the line is then. VEILS: and what is transparent before it, in the tiles that have some. CARDS: and the cards that are read as pictures
+// (moment_cards.slang), which no view has.
 import palladion.gpu.push;
 #include "lines_piece.slang"
 #include "lines_tiles.h.slang"
 #include "palladion/light_colour.slang"
+#ifdef CARDS
+#include "moment_cards.slang"
+#endif
 struct Push {
     LinesHead* head;
     LineQuick* quick;
     SolidAsked* asked; // regions/solids.h.slang's, of all who ask
-    LineLists* lists;
-    uint* ends;
-    uint* bases;
+    LineLists* lists;  // and behind them where each 256 tiles' entries begin, and where each tile's end
+    uint64_t cards;    // Cards; 0: none are read as pictures
     uint* sorted;
-    uint width, height, shown, pad;
+    uint64_t pad;
+    uint width, height, shown, margin;  // of the views
     SolidPixel* solid;
     VeilPixel* veil;
     DescriptorHandle<RWTexture2D<float4>> part0, part1, part2, part3, more;
@@ -108,6 +112,23 @@ float4 awayAt(float first, float last, float2 goes, float4 share, float4 time, b
     return parallel_ ? lerp(first * a, last * b, share) : 1.0 / lerp(first / a, last / b, share);
 }
 
+#ifdef CARDS
+// What the cards before something so far away let through of it, at a pixel and a time of the shutter.
+float cardsLeave(Cards* cards, uint2 pixel, float time, float away, float2 depth, bool parallel_) {
+    const float z = depth.x + (parallel_ ? depth.y * away : depth.y / away);
+    const uint until = cardRank(cards, 0u, z), behind = cardsBehind(cards, 0u, float2(pixel + g.margin), z);
+    CardBits bits = CardBits(cards, pixel);
+    float left = 1.0;
+    [loop] while (left > 1.0 / 64.0 && bits.more()) {
+        const uint k = bits.next(), leans = cards->of[k].leans;
+        if (leans != 0u ? (behind >> (leans - 1u) & 1u) != 0u : k >= until) continue;
+        CardReader card = CardReader(cards, k);
+        left *= 1.0 - card.time(cards, pixel, time, false).a;
+    }
+    return left;
+}
+#endif
+
 // A group is one of a tile's eight blocks, of whose entries each says whether it touches that.
 [shader("compute")]
 [numthreads(8, 4, 1)]
@@ -116,11 +137,15 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
     if (any(pixel >= size)) return;
     const uint tile = gid.y / 4u * tilesOf(size).x + gid.x / 2u, own = 1u << (ENTRY_BLOCKS + 4u * (gid.x % 2u) + gid.y % 4u);
     const float2 x = float2(pixel) + 0.5;
-    const uint2 list = listOf(g.ends, g.bases, g.lists->entriesRoom, tile);
+    const uint2 list = listOf((uint*)(g.lists + 1) + 256u, (uint*)(g.lists + 1), g.lists->entriesRoom, tile);
     float3 light[4] = { float3(0.0), float3(0.0), float3(0.0), float3(0.0) };
     float4 open = float4(1.0), more = float4(0.0);
     const SolidAsked standing = g.asked[tile];
     const uint asked = hasSolids(standing.word) ? standing.word : 0u, own_ = asked != 0u ? solidPlace(asked, pixel) : 0u;
+#ifdef CARDS
+    CardBits some = CardBits((Cards*)g.cards, pixel);
+    const bool carded = some.more();
+#endif
     [loop] for (uint e = list.x; e < list.y; ++e) {
         const uint word = g.sorted[e];
         if ((word & own) == 0u) continue;
@@ -242,11 +267,15 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         const float2 nearer = parallel_ ? float2(1.0, r * its.y) : float2(1.0 - r * its.y, 0.0);
         const float2 goesAway = unpackHalf2(asuint(its.x));
         float seen = 1.0, behind = 0.0;
+        float4 dims = float4(1.0);  // what comes through what is before it: that takes of its light, and it hides as much of what lies behind it
+        bool asks = (word & ENTRY_HIDDEN) != 0u && (asked & ASKS_SOLID) != 0u;
 #ifdef VEILS
-        if ((asked & ASKS_VEIL) != 0u || (word & ENTRY_HIDDEN) != 0u && (asked & ASKS_SOLID) != 0u) {
-#else
-        if ((word & ENTRY_HIDDEN) != 0u && (asked & ASKS_SOLID) != 0u) {
+        asks = asks || (asked & ASKS_VEIL) != 0u;
 #endif
+#ifdef CARDS
+        asks = asks || carded;
+#endif
+        if (asks) {
             const float inv = 1.0 / (abs(v) > 1e-3 ? v : 1e-3), q0 = (-r - 0.5 - d0) * inv, q1 = (r + 0.5 - d0) * inv;
             const float2 p = clamp(float2(min(q0, q1), max(q0, q1)), t0, t1);
             const float4 from = float4(0.0, 0.25, 0.5, 0.75);
@@ -278,9 +307,21 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
                     const float2 it = unpackHalf2(of[q]);
                     veil[q] = it.x, through[q] = it.y;
                 }
-                const float4 over = select((fa * la + fb_ * lb) / (la + lb) * veil > 1.0, 1.0, 0.0), was = parts;
-                parts *= lerp(1.0, through, over);
-                behind = dot(was, over) / max(dot(was, float4(1.0)), 1e-20);
+                const float4 over = select((fa * la + fb_ * lb) / (la + lb) * veil > 1.0, 1.0, 0.0);
+                dims = lerp(1.0, through, over);
+                behind = dot(parts, over) / max(dot(parts, float4(1.0)), 1e-20);
+            }
+#endif
+#ifdef CARDS
+            if (carded) {
+                const float4 away = (fa * la + fb_ * lb) / (la + lb), when = (clamp(from + 0.125, p.x, p.y) - 0.5) * seenFor.x + 0.5;
+                const float2 depth = lineCamera(g.head, 0u).depth;
+                [ForceUnroll] for (uint q = 0; q < 4u; ++q)
+                    if (parts[q] > 0.0) {
+                        const float left = cardsLeave((Cards*)g.cards, pixel, when[q], away[q], depth, parallel_);
+                        if (left > 1.0 / 64.0) dims[q] *= left;
+                        else parts[q] = 0.0;
+                    }
             }
 #endif
             if (all(parts <= 0.0)) continue;
@@ -293,7 +334,7 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         }
         parts = min(parts, 1.0);
         const float4 sent = parts * open;
-        [ForceUnroll] for (uint q = 0; q < 4u; ++q) light[q] += color.rgb * sent[q];
+        [ForceUnroll] for (uint q = 0; q < 4u; ++q) light[q] += color.rgb * (sent[q] * dims[q]);
         area *= seen;
         if ((flags & QUICK_HIDES) != 0u) open *= 1.0 - parts * color.a, area *= color.a;
         if (g.shown != 0u) area *= thin;  // what a line is thinner than a pixel, light has less of at each place, and what is shown has fewer places

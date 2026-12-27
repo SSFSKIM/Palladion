@@ -7,9 +7,11 @@
 #include <string>
 
 #include "palladion/graph/graph.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/solids.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
+#include "moment_step.h"
 #include "shutter_step.h"
 
 namespace palladion::render::view3d {
@@ -20,7 +22,7 @@ using shutter_step::Named;
 using shutter_step::U;
 using enum gpu::Access;
 
-enum Port : U { Lines, Tiles, Solids };
+enum Port : U { Lines, Tiles, Solids, Pictures /* engine.lines.drawn's: of the cards */ };
 enum Param : U { View, Scene, ShownOnes };
 enum Slot : U { Initial, Rooms, Entries, Report };
 enum Pass : U { Begin, ClearAsked, Set, Count, Scan, Bases, Fill, Order, Keep };
@@ -34,8 +36,8 @@ struct TilesPush {
   U width = 0, height = 0, shown = 0, pad = 0;
 };
 struct LayPush {
-  Address head = 0, quick = 0, asked = 0, lists = 0, ends = 0, bases = 0, sorted = 0;
-  U width = 0, height = 0, shown = 0, pad = 0;
+  Address head = 0, quick = 0, asked = 0, lists = 0, cards = 0, sorted = 0, pad = 0;
+  U width = 0, height = 0, shown = 0, margin = 0;
   Address solid = 0, veil = 0, pictures[kLinePictures]{};
 };
 static_assert(sizeof(TilesPush) == shaders::push::lines_tiles::g::size && sizeof(LayPush) == shaders::push::lines_lay::g::size && sizeof(LayPush) <= gpu::kPushBytes);
@@ -168,33 +170,82 @@ void record_tiles(RecordContext& c) {
 
 // ---- The picture of them
 bool veils(const void* frame) { return shutter_step::has_layer(*regions::FrameContext::from(frame).description->scene3); }
-Fragment plan_drawn(const NodeShape&) {
+// Where a frame's cards are read as pictures (moment_step.h) their slots are its own, and what fills them comes before the lines.
+enum LayPass : U { CardAddresses, ClearBins, CardBins, Lay };
+enum LayPipeline : U { CsLay, CsLayVeils, CsLayCards, CsLayVeilsCards, WriteAddresses, SortBins };
+moment_step::Shape shape_of(const void* frame) {
+  const auto& f = regions::FrameContext::from(frame);
+  return {f.width(), f.height(), f.producers.shutter->margin, 1, 1};
+}
+Fragment plan_drawn(const NodeShape& node) {
   Fragment f;
+  const auto& pictures = node.inputs[Pictures];
   std::vector<UseTemplate> uses{use(SlotRef::input(Lines, 0), Read)};
   for (const U k : {LineListsOf, LineRecords, LineSorted}) uses.push_back(use(SlotRef::input(Tiles, 0, k), Read));
   for (const U k : {SolidsAsked, SolidsSolid, SolidsVeil}) uses.push_back(use(SlotRef::input(Solids, 0, k), Read));
   for (U k = 0; k < kLinePictures; ++k) uses.push_back(use(out(k), Write));
-  f.passes = {compute("lines.lay", std::move(uses), "pixels", 400'000)};
+  if (!pictures.empty()) {
+    f.cpu = true;
+    const auto all = moment_step::slots();
+    for (const U s : moment_step::kAsks) f.slots.push_back(all[s]);
+    // What reads the cards themselves; the first two of them may be written.
+    const auto card_uses = [&](std::vector<UseTemplate>& to, gpu::Access ref, gpu::Access bins) {
+      to.push_back(use(SlotRef::own(0), Read)), to.push_back(use(SlotRef::own(1), ref)), to.push_back(use(SlotRef::own(2), bins));
+      for (U e = 0; e < pictures.size(); ++e)
+        if (pictures[e].first_same == e) to.push_back(use(SlotRef::input(Pictures, std::int32_t(e)), Read));
+    };
+    std::vector<UseTemplate> addresses, bins;
+    card_uses(addresses, Write, Write), card_uses(bins, Read, ReadWrite), card_uses(uses, Read, Read);
+    addresses.push_back(use(SlotRef::own(3), Read));
+    f.passes = {compute("lines.cards.addresses", std::move(addresses)), {"lines.cards.clear", gpu::PassKind::Fill, 0, Axis::None, {use(SlotRef::own(2), Write, gpu::kStageCopy)}, {}, {}}, compute("lines.cards.bins", std::move(bins), "card tiles", 400'000)};
+    f.passes[CardAddresses].table = 3, f.passes[CardBins].cost->dispatches = moment_step::kMostSorts;
+  }
+  f.passes.push_back(compute("lines.lay", std::move(uses), "pixels", 400'000));
   return f;
 }
 Sizes sizes_drawn(const SizeContext& c) {
   Sizes s;
   s.error = mismatch(c);
   s.counts = {{"pixels", Address(c.width) * c.height, std::nullopt}};
+  if (c.nodes.front()->inputs[Pictures].empty()) return s;
+  const auto* pictures = shutter_step::pictures_of(c.frame);
+  if (!pictures) return s.error = "the shutter's lines have no prepared cards", s;
+  std::ranges::copy(moment_step::asks_bytes(*pictures, shape_of(c.frame)), std::back_inserter(s.slots));
+  s.counts.push_back({"card tiles", pictures->tiles, std::nullopt});
   return s;
 }
+void upload_cards(const CpuContext& c) {
+  if (!c.stream.empty() && !c.stream[0].empty()) moment_step::upload(*shutter_step::pictures_of(c.frame), shape_of(c.frame), c.stream[0]);
+}
 void record_drawn(RecordContext& c) {
+  const bool cards = !c.nodes.front()->inputs[Pictures].empty();
+  const auto pass = LayPass(c.template_index + (cards ? 0 : Lay));
+  const auto* pictures = cards ? shutter_step::pictures_of(c.frame) : nullptr;
+  if (pass == ClearBins) return c.list.fill(c.pass, 0, moment_step::bin_bytes(*pictures, shape_of(c.frame)), 0);
   auto* e = c.open();
   if (!e) return;
   const Named by{c, e};
+  if (pass == CardAddresses) {
+    const U steps = U(scene::scene3_steps(*regions::FrameContext::from(c.frame).description));
+    std::array<Address, moment_step::Spans + 1> slots{};
+    for (U k = 0; k < 3; ++k) slots[moment_step::kAsks[k]] = by.address(SlotRef::own(k));
+    const float ranges[] = {shutter_step::depth_range(c.frame, shutter_step::part(0, steps).step), shutter_step::depth_range(c.frame, shutter_step::part(1, steps).step)};
+    moment_step::record_addresses(*e, c.pipelines[WriteAddresses], c.table(*e), *pictures, shape_of(c.frame), slots, moment_step::products(*pictures, by, Pictures), ranges);
+    return e->end();
+  }
+  if (pass == CardBins) {
+    moment_step::record_bins(*e, c.pipelines[SortBins], *pictures, by.address(SlotRef::own(1)));
+    return e->end();
+  }
   const Size size(c.frame);
   const auto tiles = [&](U k) { return by.address(SlotRef::input(Tiles, 0, k)); };
   LayPush p;
-  p.head = by.address(SlotRef::input(Lines, 0)), p.quick = tiles(LineRecords), p.asked = by.address(SlotRef::input(Solids, 0, SolidsAsked)), p.lists = tiles(LineListsOf), p.bases = p.lists + kBasesAt, p.ends = p.lists + kEndsAt, p.sorted = tiles(LineSorted);
+  p.head = by.address(SlotRef::input(Lines, 0)), p.quick = tiles(LineRecords), p.asked = by.address(SlotRef::input(Solids, 0, SolidsAsked)), p.lists = tiles(LineListsOf), p.sorted = tiles(LineSorted);
   p.solid = by.address(SlotRef::input(Solids, 0, SolidsSolid)), p.veil = by.address(SlotRef::input(Solids, 0, SolidsVeil));
+  if (cards) p.cards = by.address(SlotRef::own(1)), p.margin = regions::FrameContext::from(c.frame).producers.shutter->margin;
   for (U k = 0; k < kLinePictures; ++k) p.pictures[k] = by.handle(out(k));
   p.width = size.width, p.height = size.height, p.shown = c.nodes.front()->params[ShownOnes].u;
-  e->dispatch(c.pipelines[veils(c.frame)], &p, sizeof p, 2 * size.of[0], 4 * size.of[1]);  // a group is an eighth of a tile
+  e->dispatch(c.pipelines[(veils(c.frame) ? CsLayVeils : CsLay) + (cards ? CsLayCards : 0)], &p, sizeof p, 2 * size.of[0], 4 * size.of[1]);  // a group is an eighth of a tile
   e->end();
 }
 
@@ -243,7 +294,7 @@ void register_lines_tiles(Registry& r) {
   ensure_lines_drawn_form(r);
   register_solids(r, {kLineTilesForm});
 
-  NodeKind tiles = kind(kLineTiles, {port("lines", Structure::Records), port("solids", Structure::Records)}), drawn = kind(kLinesDrawn, {port("lines", Structure::Records), port("tiles", Structure::Records), port("solids", Structure::Records)});
+  NodeKind tiles = kind(kLineTiles, {port("lines", Structure::Records), port("solids", Structure::Records)}), drawn = kind(kLinesDrawn, {port("lines", Structure::Records), port("tiles", Structure::Records), port("solids", Structure::Records), r.kind("engine.view3d")->inputs.at(1)});
   tiles.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   Raster frame;
   frame.grid = Grid::frame();
@@ -253,14 +304,19 @@ void register_lines_tiles(Registry& r) {
   Implementation t, d;
   t.kind = t.id = t.group = kLineTiles, d.kind = d.id = d.group = kLinesDrawn;
   t.classes = d.classes = {gpu::DeviceClass::VulkanCore};
-  t.forms = {kLineTilesForm, "", {{kLinesForm}, {kSolidTilesForm}}}, d.forms = {kLinesDrawnForm, "", {{kLinesForm}, {kLineTilesForm}, {kSolidsForm}}};
-  const auto sorts = shaders::lines_tiles(), lays = shaders::lines_lay(), veiled = shaders::lines_lay_veils();
-  t.exec.modules = {sorts}, d.exec.modules = {lays, veiled};
+  t.forms = {kLineTilesForm, "", {{kLinesForm}, {kSolidTilesForm}}}, d.forms = {kLinesDrawnForm, "", {{kLinesForm}, {kLineTilesForm}, {kSolidsForm}, {coverage2d::kLayerForm}}};
+  const auto sorts = shaders::lines_tiles();
+  const std::shared_ptr<const gpu::ShaderModule> lays[] = {shaders::lines_lay(), shaders::lines_lay_veils(), shaders::lines_lay_cards(), shaders::lines_lay_veils_cards()};  // LayPipeline's
+  t.exec.modules = {sorts}, d.exec.modules = {lays[0], lays[1], lays[2], lays[3]};
   for (const char* entry : kEntries) t.exec.pipelines.push_back(gpu::ComputePipelineDesc{sorts, entry, std::string("lines.tiles.") + entry});
-  d.exec.pipelines = {gpu::ComputePipelineDesc{lays, "csLay", "lines.lay"}, gpu::ComputePipelineDesc{veiled, "csLay", "lines.lay.veils"}};
+  for (std::size_t k = 0; const char* name : {"lines.lay", "lines.lay.veils", "lines.lay.cards", "lines.lay.veils.cards"}) d.exec.pipelines.push_back(gpu::ComputePipelineDesc{lays[k++], "csLay", name});
+  std::ranges::copy(moment_step::modules(), std::back_inserter(d.exec.modules));
+  const auto cards = moment_step::pipelines();
+  for (const U k : {moment_step::WriteAddresses, moment_step::SortBins}) d.exec.pipelines.push_back(cards[k]);
+  coverage2d::ensure_layer_form(r);
   t.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan_tiles(nodes.front()); }, d.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan_drawn(nodes.front()); };
   t.exec.sizes = sizes_tiles, t.exec.outputs = outputs_tiles, t.exec.cpu = upload, t.exec.record = record_tiles, t.exec.judge = judge;
-  d.exec.sizes = sizes_drawn, d.exec.record = record_drawn;
+  d.exec.sizes = sizes_drawn, d.exec.cpu = upload_cards, d.exec.record = record_drawn;
   require(r.add_implementation(std::move(t), &error) && r.add_implementation(std::move(d), &error));
   for (const char* id : {kLineTiles, kLinesDrawn}) require(r.prefer(id, gpu::DeviceClass::VulkanCore, {id}, &error));
 }
