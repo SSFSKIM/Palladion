@@ -68,12 +68,21 @@ The judges' words and the keys to their pairs are in [`judged/`](2026-12-27-3d-g
 
 What that says:
 
-- **A coat gains more than any maker.** Nine of ten coated animals beat themselves uncoated, by 2.2 points in the mean. (The tenth is Pixal3D's bear, whose form is torn: hairs show every hole.) A coated Pixal3D rabbit, free, is judged level with Hi3D's uncoated one and above Meshy's. But a coat mends no face: the bought bears without a coat still beat TRELLIS.2's with one.
+- **A coat gains more than any maker.** Nine of ten coated animals beat themselves as delivered, by 2.2 points in the mean (new paint and light taken out are in that, see below). (The tenth is Pixal3D's bear, whose form is torn: hairs show every hole.) A coated Pixal3D rabbit, free, is judged level with Hi3D's uncoated one and above Meshy's. But a coat mends no face: the bought bears without a coat still beat TRELLIS.2's with one.
 - **Without a coat the later steps harm.** Of 24 things painted anew 2 got better, 6 stayed level and 16 got worse: copper turned to clay, white patches on faces, seams, seeds smeared. The two that gained were TRELLIS.2's astronaut, who had no eyes before, and Hi3D's strawberry. Study 17 has drawn the same rule from its own things (`58971785bb`).
 - **The stand-in for light inside a thing harms too.** Strawberry and bust with it lost all 8 judgements against the same without, by 2 to 3 points, for the hard edges of its shadows. The scores above are those without it. C5's real light inside is worth waiting for.
 - **Whiskers.** Tripo and Meshy make a solid stick of every whisker that the picture shows, and a coat makes a hairy stick of it. [With the whiskers painted out of the picture](2026-12-27-3d-generators-compared/whiskers-out.jpg) Tripo's rabbit has none and Meshy's a few. Finished, that rabbit beats Pixal3D's and the whiskered one clearly, and stands a little behind Meshy's and Hi3D's (ragged at the chin).
 - **Our painter can spoil what was good.** It drew Pixal3D's bear in another pose than the mesh has, laid a second bear's face on its flank, and an eye went into its ear. I had it painted once more from other seeds, the only thing that got a second try, because the fault was ours and not the mesh's. The pose held then, and that bear is still the last. A painting's pose has to be compared with the mesh's before it is laid on.
 - **It's the thing, not the engine.** Cycles, with the same window, lens and size, shows the same faults on the same meshes ([sheet](2026-12-27-3d-generators-compared/cycles.jpg)); Palladion's pictures are a little stronger in contrast. This is by my eye, without a blind round, and for the things without a coat: the port to Cycles has no eyes for the finished animals.
+
+**Which colours carried light.** Everything **as delivered** kept its maker's colours, with whatever light was in them: nothing was taken out. Everything **finished** was painted anew and then had its light taken out by PRISM-Flux, picture by picture, so what the brackets above call the gain of an animal is three things at once: new paint, light out, and the coat. (C6 now takes the light out with Marigold V2, before the picture is laid on; that wasn't tried here.) Two observations say that it's the coat that gained:
+
+- The gain doesn't follow the light. As delivered / gained: bear Hi3D .57 / +2, Tripo .29 / +3, TRELLIS.2 .19 / +1, Meshy .06 / +2; rabbit Meshy .46 / +2, Hi3D .36 / +3, Tripo .28 / +2, Pixal3D .17 / +2. Meshy's bear had next to no light to lose and gained as much as Hi3D's, which had the most.
+- The one animal that was judged with new paint and light out but **without** its coat, Pixal3D's rabbit, lost to its own untouched colours, by a point with both judges. With the coat it won by two.
+
+That is one rabbit and no even test. What is missing is a coat over the maker's own colours, with their light in and with it out.
+
+Those figures (the table below has them all) are no pure measure of light: they say how much paler one side is, and a rabbit's belly is pale by nature. Of the three finished animals that were kept, Hi3D's rabbit still has .21 (from .36), Tripo's bear .32 (from .29) and Meshy's rabbit .35 (from .46), each from the same side as before. How much of that is fur and how much is light left in, I can't tell. What stands out as light is what one maker has and another hasn't on the same subject: **Hi3D's bear (.57 against Meshy's .06)**, and Pixal3D's cacao pod (.42 against Hi3D's .09). So Hi3D, the default for faces, is the one whose colours most need the light taken out under a coat.
 
 **Library and script** ([sheet](2026-12-27-3d-generators-compared/library-and-script.jpg)), against mesh makers' things as delivered:
 
@@ -106,7 +115,7 @@ The tools are in [`tools/meshes/`](../../../tools/meshes/), each says in its fir
 
 All meshes of the three services came closed: no holes, no edges shared by three faces, and but for Hi3D's crumbs in one piece. So are the open makers', with a few crossed edges; what mars those are small studs and pits in the form itself, which no closing mends.
 
-Everything measured of a mesh is in [`reports.jsonl`](2026-12-27-3d-generators-compared/reports.jsonl). "Light in its colours": how much brighter the colours are on one side than on the other, 0 none; from .2 on it is seen. "Strays": how far the surface moved at most in thinning to 200,000 triangles, in thousandths of the thing's size. "Turned by us": from the maker's own front, which is +x at Tripo. Seconds of the open ones are those on a card shared with other jobs.
+Everything measured of a mesh is in [`reports.jsonl`](2026-12-27-3d-generators-compared/reports.jsonl). "Light in its colours": how much brighter the colours are on one side than on the other, 0 none; a thing's own pale side counts too. "Strays": how far the surface moved at most in thinning to 200,000 triangles, in thousandths of the thing's size. "Turned by us": from the maker's own front, which is +x at Tripo. Seconds of the open ones are those on a card shared with other jobs.
 
 | subject | maker | million triangles | pieces | light in its colours | strays | turned by us | seconds | what else mars it |
 |---|---|---:|---:|---:|---:|---:|---:|---|
