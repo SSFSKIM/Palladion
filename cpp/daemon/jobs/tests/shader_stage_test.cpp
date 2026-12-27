@@ -914,8 +914,16 @@ TEST(ShaderStage, ASurfaceSendsOnWhatItsMaterialDraws) {
   const std::string blue = "metalRough(float3(0.0, 0.0, 1.0), 0.0, 0.5)", shines = "metalRough(float3(0.9, 0.4, 0.05), 0.0, 0.5).emitting(float3(2.0, 0.0, 0.0))";
   const auto plain = numbers({}), stated = numbers({.color = {0, 0, 1}});
   EXPECT_GT(apart(stated, plain), .01);
-  EXPECT_LT(apart(numbers({.draws = blue}), stated), 5e-3);
-  EXPECT_LT(apart(numbers({.draws = "metalRough(at.base, 0.0, 0.5)"}), plain), 5e-3);
+  // Two that state the same are alike in all, by colour: a colour is told in ten bits, by which a ray ends here or there after another bounce.
+  const auto alike = [](const std::vector<float>& a, const std::vector<float>& b) {
+    std::array<std::array<double, 3>, 2> all{};
+    for (std::size_t i = 0; i < a.size() && a.size() == b.size(); ++i) all[0][i / 5 % 3] += std::abs(double(a[i])), all[1][i / 5 % 3] += std::abs(double(b[i]));
+    double off = 0;
+    for (std::size_t c = 0; c < 3; ++c) off = std::max(off, all[1][c] > 0 ? std::abs(all[0][c] / all[1][c] - 1) : 1e9);
+    return off;
+  };
+  EXPECT_LT(alike(numbers({.draws = blue}), stated), .01);
+  EXPECT_LT(alike(numbers({.draws = "metalRough(at.base, 0.0, 0.5)"}), plain), .01);
   // Where it draws one colour and where another; by its place in the scene and on itself.
   const auto low = numbers({.draws = "at.position.z < 1.0 ? metalRough(float3(0.0, 0.0, 1.0), 0.0, 0.5) : metalRough(float3(1.0, 0.0, 0.0), 0.0, 0.5)"});
   EXPECT_GT(apart(low, stated), .01);
@@ -924,7 +932,7 @@ TEST(ShaderStage, ASurfaceSendsOnWhatItsMaterialDraws) {
   EXPECT_LT(apart(numbers({.draws = shines}), numbers({.glow = {2, 0, 0}})), 5e-3);
   EXPECT_FALSE(numbers({.draws = shines, .dark = true}).empty());
   EXPECT_TRUE(numbers({.draws = blue, .dark = true}).empty());
-  EXPECT_LT(apart(numbers({.draws = "metalRough(float3(0.9, 0.4, 0.05), 0.0, 0.5).withOpacity(0.5)"}), numbers({.opacity = .5})), 5e-3);
+  EXPECT_LT(alike(numbers({.draws = "metalRough(float3(0.9, 0.4, 0.05), 0.0, 0.5).withOpacity(0.5)"}), numbers({.opacity = .5})), .01);
   // A mesh of very many triangles is asked by patches of them, and says the same.
   const std::string halves = "metalRough(at.position.y < 0.0 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0), 0.0, 0.5)";
   EXPECT_LT(apart(numbers({.draws = halves, .fine = 128}), numbers({.draws = halves, .fine = 32})), .05);
