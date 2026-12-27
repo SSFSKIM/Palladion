@@ -600,7 +600,7 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
                 const bool3 far = none && offMet > 0.0 && width * scale >= least * kFarWidth;
                 sum = select(far, off, sum), met = select(far, offMet, met);
                 pixels = sum / max(met, 1.0) * scale;
-                if (any(far)) near = here = true;
+                if (any(pixels >= kFarWidth)) near = here = true;
             }
         }
     }
