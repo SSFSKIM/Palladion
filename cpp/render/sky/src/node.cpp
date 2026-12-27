@@ -14,6 +14,7 @@
 #include "palladion/render/kept/kept.h"
 #include "palladion/render/rays/parts.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/sky/gather.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -311,8 +312,8 @@ bool carries(const Node& n, const scene::Scene3& s) {
 
 std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
   const auto& s = *view.source->scene3;
-  const std::size_t chunks = form_of(n) == Form::Key ? 0 : even(view3d::chunk_draws(view).size());
-  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
+  const std::size_t chunks = even(view3d::chunk_draws(view).size());
+  return sizeof(Frame) + 4 * chunks * (form_of(n) == Form::Key ? 1 : 2) + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
 }
 
 namespace {
@@ -564,6 +565,11 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     after.resize(after.size() + 12 * d.scene3->draw_count);
     shadows::put_carries(*d.scene3, step, n.params[kFrom].u, reinterpret_cast<std::byte*>(after.data() + f.carry));
   }
+  const auto& scale = form == Form::Moving ? camera(step) : f.camera;  // whose pixels the view's are
+  if (const std::vector<U> starts = view3d::chunk_starts(view, scale, step); !starts.empty()) {
+    f.starts = U(after.size()), after.insert(after.end(), starts.begin(), starts.end());
+    after.resize(even(after.size()));
+  }
   if (n.params[kThrough].hash != ir::Hash{}) {
     f.through = U(even(after.size()));
     after.resize(f.through);
@@ -618,7 +624,7 @@ Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPres
   if (a.still.size() != d->scene3->draw_count || a.keys.size() > kMostKeys) throw std::invalid_argument("sky: the frame's draws or key views are not what it says of them");
   Lit l;
   const auto& settings = *preset.table.settings;
-  l.settings_ = settings, l.divide_ = divide_of(preset, kKeyLight), l.by_ = kNowBy * divide_of(preset, kSkyNow), l.beside_ = !preset.group(kRecord).empty();
+  l.settings_ = settings, l.divide_ = divide_of(preset, kKeyLight), l.by_ = kNowBy * divide_of(preset, kSkyNow), l.beside_ = !preset.group(kRecord).empty(), l.gathers_ = !preset.group(kGather).empty();
   Casting c = Casting::of(d, U(scene::scene3_steps(*d)), bytes);
   l.all_ = std::move(c.all), l.moving_ = std::move(c.moving), l.still_ = std::move(c.still), l.moved_ = c.moves;
   l.d_ = d;
@@ -720,7 +726,7 @@ std::shared_ptr<const rays::FrameData> rays_of(const std::shared_ptr<const rays:
 }
 }  // namespace
 
-std::shared_ptr<const rays::FrameData> Lit::around(const std::shared_ptr<const view3d::FrameData>& view) const { return record_ ? rays_of(all_, view) : nullptr; }
+std::shared_ptr<const rays::FrameData> Lit::around(const std::shared_ptr<const view3d::FrameData>& view) const { return record_ || gathered_ ? rays_of(all_, view) : nullptr; }
 
 Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources,
                             const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows,

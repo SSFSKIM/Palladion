@@ -301,6 +301,11 @@ ImageRead read_as(const scene::Draw3& d, const scene::SurfaceMap& m) {
   if (m.kind == M::Cut) return {pictures::Kind::Cut, least_alpha(d.cut)};
   return {m.kind == M::Color || m.kind == M::Emission || m.kind == M::Sheen ? pictures::Kind::Color : m.kind == M::Normal || m.kind == M::CoatNormal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
 }
+std::vector<pictures::Cap> caps_of(const scene::SkyPicture& p) {
+  std::vector<pictures::Cap> out;
+  for (const auto& c : p.caps) out.push_back({{c.direction[0], c.direction[1], c.direction[2]}, c.half_angle, c.level});
+  return out;
+}
 // `also`, and after it the faces of its meshes whose points are data over time, and what the images on the scene's surfaces are read
 // from: by how they are, each once and in order.
 std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const ResourceFn& resources, std::vector<loop::ResidentRequest> also) {
@@ -314,6 +319,7 @@ std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const Re
     images.erase(std::ranges::unique(images).begin(), images.end());
     also.push_back(pictures::request(read.first, std::move(images), resources, read.second));
   }
+  if (mirrors_picture(s)) also.push_back(pictures::sky(s.picture->image, caps_of(*s.picture), resources));
   return also;
 }
 }  // namespace
@@ -361,6 +367,11 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
       }()), store_(&store) {
   if (std::uint64_t(chunk_count()) << set->ids.bits > UINT32_MAX) throw std::length_error("view3d: more triangles and cards than numbers");
   const scene::Scene3& scene = *source->scene3;
+  if (mirrors_picture(scene)) {
+    const auto at = residence->textures.find({pictures::sky_layout(caps_of(*scene.picture)), scene.picture->image});
+    if (at == residence->textures.end()) throw std::invalid_argument("view3d: the sky's picture " + scene.picture->image.hex() + " is none of the frame's");
+    sky_ = at->second;
+  }
   for (const auto& on : view3d.images) {
     const scene::Draw3& draw = scene.draw(on.draw);
     abi::ImageHead head{};
@@ -425,6 +436,12 @@ void FrameData::put_images(std::span<std::byte> records) const {
     std::memcpy(to + offsetof(abi::SurfaceImage, bits), &m.bits, sizeof m.bits);
     std::memcpy(to + offsetof(abi::SurfaceImage, image), handles, sizeof handles);
   }
+}
+
+void FrameData::put_sky(GlintLight::Picture& p) const {
+  if (sky_ == Residence::kNowhere) return;
+  p.image = residents()->handle(sky_), p.sampler = store_->sampler({gpu::Wrap::Repeat, gpu::Wrap::Clamp, false});
+  if (p.color[3] != 0) p.color[3] = float(residents()->layout(sky_).texture.width) / pictures::kSkyWidths;
 }
 
 bool reads_view(std::string_view kind) {
@@ -2528,7 +2545,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   i.forms = {graph::kStoredView, graph::kIds, {surface_forms()}};
   coverage2d::ensure_layer_form(r), ensure_bodies_form(r);
   if (lit)
-    i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm},
+    i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm, kArrivedSeenForm},
                                                  {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}});
   if (materials) i.forms.inputs.insert(i.forms.inputs.end(), {{kMaterialsForm}, {kThroughForm}});
   i.forms.inputs.push_back({coverage2d::kLayerForm}), i.forms.inputs.push_back({kBodiesForm});

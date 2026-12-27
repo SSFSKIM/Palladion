@@ -302,8 +302,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   };
   const auto mirrored = [&](NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
     std::vector<Input> out;
-    if (!around.empty() && roots.mirrored)
-      if (const auto n = roots.mirrored(b, surfaces, seen, shares, around.front().node, materials, step, light, whole)) out.push_back(Input::of(*n));
+    if (around.empty()) return out;
+    for (const auto* from : {&roots.mirrored, &roots.arrived})
+      if (*from)
+        if (const auto n = (*from)(b, surfaces, seen, shares, around.front().node, materials, step, light, whole)) out.push_back(Input::of(*n));
     return out;
   };
   // The same of the nearest transparent surfaces of the view `what`, of those that fade and of glass: the products for

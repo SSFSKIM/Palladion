@@ -250,8 +250,8 @@ A values_room(const Node& n, const void* frame) {
   const auto& d = *regions::FrameContext::from(frame).description;
   const std::vector<U> lamps = asked_of(*d.scene3, n).lamps;
   const bool some = lights_some(*d.scene3, lamps), answer = some_answer(n);
-  const std::size_t chunks = some || answer || some_moves(n) ? view3d::chunk_draws(view_of(frame)).size() : 0;
-  return sizeof(Frame) + (insides(*d.scene3, lamps).empty() ? 0 : insides_bytes(d.scene3->draw_count)) + (some ? (4 * chunks + 15) / 16 * 16 : 0) +
+  const std::size_t chunks = view3d::chunk_draws(view_of(frame)).size();
+  return sizeof(Frame) + (4 * chunks + 15) / 16 * 16 + (insides(*d.scene3, lamps).empty() ? 0 : insides_bytes(d.scene3->draw_count)) + (some ? (4 * chunks + 15) / 16 * 16 : 0) +
          after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers_of(n, d) : Movers{}, some_moves(n) ? chunks : 0) +
          (answer ? answers_bytes(chunks) : 0);
 }
@@ -295,8 +295,8 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
 }
 
 // `scenes`: how many of rays::Scenes; `own`: the slot of those that ask for themselves, of so many bytes `each`; `record`: bytes of a
-// surface in `rest`. What it wrote, in bytes.
-A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U copies, U record = 4, A each = 8) {
+// surface in `rest`. What a kind has of its own there lies past values_room.
+void upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U copies, U record = 4, A each = 8) {
   const auto& d = *regions::FrameContext::from(c.frame).description;
   const Node& n = *c.nodes[0];
   const Asked a = asked_of(*d.scene3, n);
@@ -340,8 +340,11 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
     f.answers = U(sizeof f + more);
     more += put_answers(answering(*d.scene3), view3d::chunk_draws(view), c.stream[0].data() + f.answers);
   }
+  if (const std::vector<U> starts = view3d::chunk_starts(view, f.camera, a.step); !starts.empty()) {
+    f.starts = U(sizeof f + more), more += (4 * starts.size() + 15) / 16 * 16;
+    std::memcpy(c.stream[0].data() + f.starts, starts.data(), 4 * starts.size());
+  }
   std::memcpy(c.stream[0].data(), &f, sizeof f);
-  return sizeof f + more;
 }
 
 void record(RecordContext& c) {
@@ -595,7 +598,8 @@ Sizes sizes(const SizeContext& c) {
 }
 
 void cpu(const CpuContext& c) {
-  const A after = upload(c, kRays[0], c.nodes[0]->inputs.at(Scenes).size(), List, Copied, kRecord);
+  upload(c, kRays[0], c.nodes[0]->inputs.at(Scenes).size(), List, Copied, kRecord);
+  const A after = values_room(*c.nodes[0], c.frame);
   const regions::Box& box = regions::FrameContext::from(c.frame).producers.rays->moving_box();
   Moving m{};
   std::ranges::copy(box.lo, m.low), std::ranges::copy(box.hi, m.high);
@@ -792,7 +796,8 @@ void register_shadows(Registry& r) {
     y.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     y.cpu = [asked](const CpuContext& c) {
       const Node& n = *c.nodes[0];
-      const A after = upload(c, asked, n.inputs.at(second::Scenes).size(), second::Own, second::Copied);
+      upload(c, asked, n.inputs.at(second::Scenes).size(), second::Own, second::Copied);
+      const A after = values_room(n, c.frame);
       const auto& d = *regions::FrameContext::from(c.frame).description;
       const auto& view = view_of(c.frame);
       const U step = n.params[kStep].u, from = n.params[kFrom].u;

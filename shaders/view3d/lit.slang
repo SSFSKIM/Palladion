@@ -28,6 +28,7 @@ struct ArrivesAt : IArriving {
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
     float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
+    Come comes(Lit* lit) { return comeIn(lit->mirror, p, lit->camera->width, lit->camera->width * lit->camera->height, at); }
 #endif
 };
 
