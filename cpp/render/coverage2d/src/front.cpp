@@ -1114,6 +1114,9 @@ Implementation front(Implementation i, const Options& o, bool folds, What what) 
   else if (what == What::Soft) i.exec.fits = fits_soft, i.exec.sizes = soft_sizes, i.exec.outputs = soft_outputs;
   else if (what == What::Pictures) i.exec.fits = [folds](const FitContext& c) { return fits_pictures(c, folds); }, i.exec.sizes = sizes_pictures, i.exec.outputs = layers2d_outputs;
   else i.exec.fits = [from = front_from(o), folds](const FitContext& c) { return fits(c, from, folds); }, i.exec.sizes = sizes;
+  if (folds) i.exec.sizes = [measure = std::move(i.exec.sizes)](const SizeContext& c) {
+    return size_gathers(c, measure(c));
+  };
   i.exec.cpu = cpu;
   i.exec.record = [o](RecordContext& c) { record(c, o); };
   i.exec.judge = what == What::Cards || what == What::Parts ? judge_cards : what == What::Pictures || what == What::Soft ? judge_pictures : layer ? judge_layer : judge;

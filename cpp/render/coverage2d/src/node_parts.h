@@ -32,6 +32,8 @@ struct PlacesPush {
   std::array<uint64_t, 4 * PLACE_ADDRESSES> at{};
 };
 static_assert(sizeof(PlacesPush) == 120);
+void gather_counts(std::vector<graph::Count>&, const PaintTable&);
+graph::Sizes size_gathers(const graph::SizeContext&, graph::Sizes);
 constexpr uint32_t kMostPlaces = 1 << 14;  // one pass writes: as many as thousands of blurred draws have
 // It names the pictures that the package's shaders make for the node too, whose addresses it writes, and then those that draw the
 // frame's blurred pictures (drawn_soft.h), each kind's last port. A kind that draws such pictures itself has that one port alone.
