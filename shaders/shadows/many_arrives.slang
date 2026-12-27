@@ -71,11 +71,6 @@ struct ManyKnown {
         if (!named && hasLamp(rest, lamp)) o = float(shares.y >> 20 & 1023u) * (1.0 / 1023.0), named = true;
         return named;
     }
-    // Whether it is one of the weak ones, told by blocks alone (many_rays.slang, kWeak).
-    bool byBlocks(uint lamp) {
-        float2 none;
-        return hasLamp(lamps, lamp) && !told(lamp, none);
-    }
     float2 share(uint lamp) {
         float2 own;
         if (told(lamp, own)) return own;
@@ -121,25 +116,20 @@ bool firstTold(ManyShares v, int2 p, uint lamp, out float2 o) {
     k.open = t.open, k.slots = t.slots, k.shares = shares, k.rest = t.rest;
     return (k.told(lamp, o) || !hasLamp(t.part, lamp)) && shares.y < kAlone;
 }
-// What the tiles about a pixel say of all lamps at once. A weak one is told by blocks, which have no grain.
+// What the tiles about a pixel say of all lamps at once.
 struct ManyAbout {
     uint2 open;  // the lamps of which all arrives in each of them
-    uint2 near;  // or some may, by blocks or all
-    uint2 some;  // of which something is told in one of them, but by blocks
-    uint2 weak;  // and those by blocks
-    // Whether they all say of it all or nothing as `here` does; `strict`: where one is weak is no answer.
-    bool alike(uint lamp, float here, bool strict) {
-        if (strict && hasLamp(weak, lamp)) return false;
-        return here == 1.0 ? hasLamp(strict ? open : near, lamp) : here == 0.0 && !hasLamp(some, lamp);
-    }
+    uint2 some;  // of which something is told in one of them
+    // Whether they all say of it all or nothing as `here` does.
+    bool alike(uint lamp, float here) { return here == 1.0 ? hasLamp(open, lamp) : here == 0.0 && !hasLamp(some, lamp); }
 };
 void aboutTile(inout ManyAbout o, ManyTile t) {
-    uint2 kept = t.open | t.rest;
+    uint2 kept = t.open | t.rest | t.part;
     [ForceUnroll] for (uint k = 0; k < kSlots; ++k) {
         const uint name = slotLamp(t.slots, k);
         if (name != 0u) kept |= lampBit(name - 1u);
     }
-    o.open &= t.open, o.near &= t.open | t.part, o.some |= kept & ~t.part, o.weak |= t.part;
+    o.open &= t.open, o.some |= kept;
 }
 // `asked`: of which lamps it is to be known; the blocks are read only where one of those is told by them.
 ManyKnown manyAt(ManyShares v, SurfaceCamera camera, int2 p, Surface s, float3 at, uint2 asked = ~0u) {

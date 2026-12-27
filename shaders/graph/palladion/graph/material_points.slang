@@ -247,6 +247,12 @@ public void writeArrivingLamp(uint* l, Amount arrives, float3 light, float3 toLa
     l[0] = halves(arrives.value, arrives.slope.x), l[1] = halves(arrives.slope.y, facing);
     l[2] = sharedExponent(light), l[3] = octahedral(toLamp);
 }
+// Of a record that has `together` and `shine` as if all of the light arrived: how much of it does; and `open` again.
+public void writeHowMuch(uint* to, uint told, Amount scattered, Amount mirrored) {
+    if ((told & kUsesTogether) != 0u) writeAmount(partOf(to, told, kUsesTogether), readAmount(partOf(to, told, kUsesTogether)) * scattered);
+    if ((told & kUsesShine) != 0u) writeAmount(partOf(to, told, kUsesShine), readAmount(partOf(to, told, kUsesShine)) * mirrored);
+}
+public void writeOpen(uint* to, uint told, Amount open) { writeAmount(partOf(to, told, kUsesOpen), open); }
 // A lamp's again, where the rest of it is there: `arrives` alone.
 public void writeArrivingShare(uint* l, Amount arrives) {
     l[0] = halves(arrives.value, arrives.slope.x), l[1] = halves(arrives.slope.y, fromHalves(l[1]).y);

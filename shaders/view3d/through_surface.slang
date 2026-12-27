@@ -29,16 +29,16 @@ Surface throughSurface(ThroughEntry e, uint index) {
 #ifdef PAINTED_POINTS
 // What arrives at it: as much as at its pixel's nearest of its class, where it is on that; and else all. At a place that it states,
 // as much as there, on whatever it is: of that surface's lamps the class's own say where their shares are, as the view's have none.
-Arriving throughArriving<let Longer : bool>(int2 p, Surface s, MaterialPoint at, LitSpot spot, uint uses, uint named, uint* to, uint lamps, inout Varied varied, inout bool fits) {
+// `at`: its place in the scene. What it returns has its shares' numbers; and of which class it is.
+Lit* throughLit(int2 p, inout Surface s, float3 at, out uint glass) {
     Lit* lit = litOf(SHADED);
     const Chunk chunk = chunkOf(SHADED, s.triangle);
-    const uint glass = (chunk.looks & kFlagGlass) != 0u ? 1u : 0u;
-    if ((lit->kinds & kFrontLit << glass) != 0u) spot.told = litOfFront(lit, glass);
+    glass = (chunk.looks & kFlagGlass) != 0u ? 1u : 0u;
     Surface found;
     const TrianglesOf whose = {};
-    if ((lit->kinds & kFrontLit << glass) != 0u && frontSurface(frontOf(lit)->surfaces[glass], lit->camera, whose, p, chunk.draw, s.samples, at.position, found))
+    if ((lit->kinds & kFrontLit << glass) != 0u && frontSurface(frontOf(lit)->surfaces[glass], lit->camera, whose, p, chunk.draw, s.samples, at, found))
         lit = litOfFront(lit, glass), s = found;
     else s.lit = false;  // its index is the list's, and not a surface's of the view: nothing that is kept there is its own
-    return arrivingAt<Longer>(lit, p, s, at, spot, uses, named, to, lamps, varied, fits);
+    return lit;
 }
 #endif

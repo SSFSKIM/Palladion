@@ -53,7 +53,9 @@ void mirroringOf(Lit* lit, Surface s, MaterialPoint at, LitSpot spot, uint count
 // Without `Longer` a share is what is kept for the surface, without a slope; `fits` is set where that isn't enough.
 // `varied`: of a lamp whose shadow goes past within the shutter its least and greatest share. What is returned is of the least, and it
 // takes how much more of all else there is at the greatest.
-Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoint at, LitSpot spot, uint uses, uint named, uint* to, uint lamps, inout Varied varied, inout bool fits) {
+// Of a frame of many lamps only without `Longer`, and `even`, EvenShares' word, is what is to be fitted: where that is asked `together` and
+// `shine` are as if all of the light arrived (writeHowMuch).
+Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoint at, LitSpot spot, uint uses, uint named, uint* to, uint lamps, inout Varied varied, inout bool fits, inout uint even) {
     Arriving o = nothingArrives();
     // Of all lamps: 1 is what the strongest alone gives a surface square to it.
     if (spot.stated) at.normalX = at.normalY = 0.0;
@@ -63,13 +65,14 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
     const uint mirrors = shines ? 3u : (uses & kUsesHighlight) != 0u ? 1u : 0u;
     Mirroring own, x, y;  // the surface there, and at the next pixels
     if (mirrors != 0u) mirroringOf(lit, s, at, spot, mirrors, own, x, y);
-    const bool many = (lit->kinds & kManyLit) != 0u;
+    const bool many = !Longer && (lit->kinds & kManyLit) != 0u;
     ManyKnown known = {};
     if (many) known = manyAt(lit->many, *lit->camera, p, s, surfacePoint(lit->camera, p, s));
     Near near = nearOf(lit);
     if (many) near.about = manyAbout(lit, p, near.last);
     float strongest = 0.0;
-    float3 sum = 0.0;  // of the light by its luminance, and its slope
+    float3 sum = 0.0, whole = 0.0;  // of the light by its luminance, and its slope; and of many lamps, were nothing in the way
+    Amount bright = Amount(0.0);     // and what it mirrors of them
     const uint2 forIt = lampsFor(lit, drawOf(SHADED, s.triangle));
     const PixelOn pixel = pixelOn(lit, spot.position, s.flat);
     // One loop, and in it each lamp's form and its share are asked in one place, for whatever reads them: these are most of the
@@ -110,16 +113,16 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         const bool rest = rests && !named_here && falls > 0.0;
         if (!(scattered || mirrored || rest || here > 0.0 || varies || named_here)) continue;
         const float2 kept = spot.arrives(lit, known, p, s, k);
-        // Its shares with their slopes, of what is scattered and of what is mirrored, which are alike where the lamps are few.
+        // Its shares, of what is scattered and of what is mirrored, which are alike where the lamps are few: there with their slopes.
         // None of a lamp that sends nothing this way.
-        Amount share = Amount(0.0), back = Amount(0.0);
-        bool second = !scattered;
-        if (scattered || mirrored) [loop] for (;;) {
-            const Amount v = many && !named_here && known.byBlocks(k) ? Amount(second ? kept.y : kept.x) : lampShare<Longer>(lit, p, s, spot, near, k, second, named_here, second ? kept.y : kept.x, fits);
-            if (!second) share = v;
-            if (second || !many) back = v;
-            if (second || !many || !mirrored) break;
-            second = true;
+        Amount share = Amount(0.0), back = Amount(kept.y);
+        if (many) {
+            if (scattered) share = Amount(kept.x);
+            if (scattered && !near.about.alike(k, kept.x) || mirrored && !near.about.alike(k, kept.y)) fits = fits || !spot.stated && s.lit;
+            whole += float3(falls, 0.0, 0.0), bright = bright + Amount(here, float2(toX, toY));
+        } else if (scattered || mirrored) {
+            back = lampShare<Longer>(lit, p, s, spot, near, k, kept.x, fits);
+            if (scattered) share = back;
         }
         float2 alone = kept;
         if (varies) {  // the mean says how long it gives which; its slope is theirs
@@ -132,6 +135,7 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         if (falls > 0.0) {
             const float2 turns = float2(dot(at.normalX, way), dot(at.normalY, way)) * (dot(spot.normal, way) > 0.0 ? strong : 0.0);
             sum += float3(falls * share.value, falls * share.slope + turns * share.value);
+            whole.yz += turns;
             if (varies) varied.together = Amount(falls, turns) * varied.more();
         }
         if (rest) o.rest += falling * alone.x;
@@ -146,6 +150,10 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
     o.shine = o.shine * one, varied.shine = varied.shine * one;
     if ((uses & kUsesOpen) != 0u) o.open = openness<Longer>(lit, p, s, near, fits);
     if ((uses & kUsesAround) != 0u) o.around = aroundLight(lit, p, s, at.normal);
+    if (many && !spot.stated && s.lit) {
+        even = evenWord(float2(whole.x > 0.0 ? sum.x / whole.x : -1.0, bright.value * one > 0.0 ? o.shine.value / (bright.value * one) : -1.0));
+        if (fits) o.together = Amount(whole.x * one, whole.yz * one), o.shine = bright * one;
+    }
     return o;
 }
 

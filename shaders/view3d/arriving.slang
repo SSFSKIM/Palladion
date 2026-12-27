@@ -99,8 +99,9 @@ interface IKept {
     float at(int2 p, Surface s);
     float least();  // what it is kept to: two closer than that are the same
     bool alike(int2 p, int2 last, float here);  // whether the two nearest rings' first surfaces all have what it has `here`
-    // Of a ring's surfaces, at least of those `on`, a bit each; `index`: which of their pixel's. All else of them is as `s`.
-    void eight(int2 p, uint2 ring, int2 last, Surface s, uint on, uint index[8], out float share[8]);
+    // Of a ring's surfaces, at least of those `on`, a bit each; `index`: which of their pixel's. All else of them is as `s`. One for which
+    // nothing is kept goes out of `on`.
+    void eight(int2 p, uint2 ring, int2 last, Surface s, inout uint on, uint index[8], out float share[8]);
 }
 interface IQuick : IKept { float first(int2 q); }  // that of a pixel's first surface is one texture's
 
@@ -200,7 +201,7 @@ Near nearOf(Lit* lit) {
     return n;
 }
 ManyAbout manyAbout(Lit* lit, int2 p, int2 last) {
-    ManyAbout o = { ~0u, ~0u, 0u, 0u };
+    ManyAbout o = { ~0u, 0u };
     for (uint k = 0u; k < 8u; ++k) aboutTile(o, tileAt(lit->many, clamp(p + ringAt(ringOf(1u), k), 0, last)));  // in these lie the nearer ring's, too
     return o;
 }
@@ -282,7 +283,7 @@ Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout N
         const uint2 ring = ringOf(r);
         const float held = 1.0 / (grain + 0.5 * so.change);
         uint index[8];
-        const uint on = ringOnce(seen, near, p, r, index);
+        uint on = ringOnce(seen, near, p, r, index);
         float share[8];
         kept.eight(p, ring, near.last, s, on, index, share);
         [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
@@ -307,55 +308,88 @@ Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout N
     return Amount(lerp(0.5 * (here + close.x / close.y), so.value, plane), lerp(across / max(there, 1.0), so.slope, plane));
 }
 
-// Of a lamp, its share. One kept thing for both of the ways a frame has them: all that `fitted` does with it stands once then.
+// Of a lamp, its share: of a frame with few lamps,
 struct KeptShare : IQuick {
-    Lit* lit;
-    LampShareAt share;  // of a frame with few lamps
-    uint lamp;
-    bool shines;  // of what the surface mirrors, and not of what it scatters
-    bool many;
-    bool named;   // by the surface's shader
-    ManyAbout about;
+    LampShareAt share;
     float at(int2 p, Surface s) { return share.at(p, s); }
     float first(int2 q) { return share.first(q); }
     float least() { return 1.5 / 1023.0; }
-    bool alike(int2 p, int2 last, float here) {
-        if (!many) return allAlike(this, p, last, here);
-        return about.alike(lamp, here, named);
-    }
-    void eight(int2 p, uint2 ring, int2 last, Surface s, uint on, uint index[8], out float share_[8]) {
-        if (!many) {
-            eightOf(this, p, ring, last, s, on, index, share_);
-            return;
-        }
-        // Of many what stands in two words and the tile is read of all eight at once; for the rest one is asked after the other.
+    bool alike(int2 p, int2 last, float here) { return allAlike(this, p, last, here); }
+    void eight(int2 p, uint2 ring, int2 last, Surface s, inout uint on, uint index[8], out float share_[8]) { eightOf(this, p, ring, last, s, on, index, share_); }
+}
+// and of one with many.
+struct KeptOfMany : IKept {
+    Lit* lit;
+    uint lamp;
+    ManyAbout about;
+    float at(int2 p, Surface s) { return manyShareAt(lit, lamp, p, s).x; }
+    float least() { return 1.5 / 1023.0; }
+    bool alike(int2 p, int2 last, float here) { return about.alike(lamp, here); }
+    void eight(int2 p, uint2 ring, int2 last, Surface s, inout uint on, uint index[8], out float share[8]) {
+        // What stands in two words and the tile is read of all eight at once; for the rest one is asked after the other.
+        uint left = on;
         [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
             float2 both;
             const bool told = firstTold(lit->many, clamp(p + ringAt(ring, k), 0, last), lamp, both);
-            share_[k] = shines ? both.y : both.x;
-            if (told && index[k] == kFirstSurface) on &= ~(1u << k);
+            share[k] = both.x;
+            if (told && index[k] == kFirstSurface) left &= ~(1u << k);
         }
-        while (on != 0u) {
-            const uint k = firstbitlow(on);
-            on &= on - 1u;
+        while (left != 0u) {
+            const uint k = firstbitlow(left);
+            left &= left - 1u;
             [ForceUnroll] for (uint j = 0u; j < 8u; ++j)
                 if (j == k) s.index = index[j];
-            const float2 both = manyShareAt(lit, lamp, clamp(p + ringAt(ring, k), 0, last), s);
+            const float v = at(clamp(p + ringAt(ring, k), 0, last), s);
             [ForceUnroll] for (uint j = 0u; j < 8u; ++j)
-                if (j == k) share_[j] = shines ? both.y : both.x;
+                if (j == k) share[j] = v;
         }
     }
 }
-// How much of a lamp arrives: its shadow alone, 0 to 1. `lamp`: its place in the frame's list. 1 of one that does not cast. `shines`: of
-// what the surface mirrors of it, and not of what it scatters. `here`: that of the surface alone (LitSpot::arrives).
-// Of many lamps those that are weak somewhere are told by blocks of pixels, which have no grain: such a one is fitted only if it is `named`.
-Amount lampShare<let Longer : bool>(Lit* lit, int2 p, Surface s, LitSpot spot, inout Near near, uint lamp, bool shines, bool named, float here, inout bool fits) {
-    KeptShare kept;
-    kept.lit = lit, kept.lamp = lamp, kept.shines = shines, kept.many = (lit->kinds & kManyLit) != 0u, kept.named = named, kept.about = near.about;
-    const uint place = kept.many ? 1u : sharesPlace(lit, lamp);
+// How much of a lamp arrives: its shadow alone, 0 to 1. `lamp`: its place in the frame's list. 1 of one that does not cast. `here`: that of the
+// surface alone (LitSpot::arrives).
+Amount lampShare<let Longer : bool>(Lit* lit, int2 p, Surface s, LitSpot spot, inout Near near, uint lamp, float here, inout bool fits) {
+    const uint place = sharesPlace(lit, lamp);
     if (spot.stated || !s.lit || place == 0u) return Amount(here);
-    kept.share = sharesOf(lit, place);
+    const KeptShare kept = { sharesOf(lit, place) };
     return fitted<KeptShare, Longer>(lit, p, s, near, kept, here, kRings, 0.05, fits).held(0.0, 1.0);
+}
+
+// Of many lamps, how much of all their light together arrives at the painted surfaces: of what each scatters of it (x) and of what it
+// mirrors (y). It is written for all of them before any is fitted. One lamp of many may be known by a tile's rays, the next one's by blocks
+// of pixels and a third by its tile alone, and at a tile's edge that changes: each time by little of the light, but a step over it shows
+// that as squares and grain. So it isn't each lamp's share that is fitted, but this, once: what goes over slowly is even, and an edge
+// that takes much of the light stays one.
+struct EvenShares {
+    uint* words;    // of the pixels' first surfaces, and then of the others by Surface::index: a half each, 0 for none
+    uint across, first, room;  // a row; how many of the first; how many others
+    uint place(int2 q, uint index) { return index == kFirstSurface ? uint(q.y) * across + uint(q.x) : index < room ? first + index : ~0u; }
+    uint at(int2 q, uint index) {
+        const uint k = place(q, index);
+        return k == ~0u ? 0u : words[k];
+    }
+    void keep(int2 q, uint index, uint word) {
+        const uint k = place(q, index);
+        if (k != ~0u) words[k] = word;
+    }
+};
+// Below 0: none.
+uint evenWord(float2 much) {
+    const uint2 v = select(much < 0.0, uint2(0u), 1u + uint2(saturate(much) * 65534.0 + 0.5));
+    return v.x | v.y << 16;
+}
+float evenPart(uint word, bool shines) { return (float(shines ? word >> 16 : word & 65535u) - 1.0) * (1.0 / 65534.0); }
+struct KeptEven : IKept {
+    EvenShares even;
+    bool shines;
+    float at(int2 p, Surface s) { return evenPart(even.at(p, s.index), shines); }
+    float least() { return 1e-3; }
+    bool alike(int2 p, int2 last, float here) { return false; }
+    void eight(int2 p, uint2 ring, int2 last, Surface s, inout uint on, uint index[8], out float share[8]) {
+        [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
+            share[k] = evenPart(even.at(clamp(p + ringAt(ring, k), 0, last), index[k]), shines);
+            if (share[k] < 0.0) on &= ~(1u << k);
+        }
+    }
 }
 
 AroundLight* aroundOf(Lit* lit) { return (AroundLight*)((Lamp*)(lit->camera + 1) + lit->lamps); }
@@ -381,7 +415,7 @@ struct KeptRound : IQuick {
     float first(int2 q) { return between(q) ? knots().between(q, weight).x : dot(round.part.Load(int3(q, 0)), weight); }
     float least() { return 1e-3; }
     bool alike(int2 p, int2 last, float here) { return allAlike(this, p, last, here); }
-    void eight(int2 p, uint2 ring, int2 last, Surface s, uint on, uint index[8], out float share[8]) { eightOf(this, p, ring, last, s, on, index, share); }
+    void eight(int2 p, uint2 ring, int2 last, Surface s, inout uint on, uint index[8], out float share[8]) { eightOf(this, p, ring, last, s, on, index, share); }
 }
 #endif
 // How much of the light from all round, sky and fill together, is not hidden from the surface: 0 to 1.

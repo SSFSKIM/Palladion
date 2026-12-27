@@ -8,10 +8,11 @@ struct PaintedAsk {
     uint place;    // where its light is asked: a slot below, or kPlaceNumber | the number of a place; or all ones: at itself
 };
 void writePaintedAsk(uint* to, PaintedAsk a) { to[0] = uint(a.pixel.x) | uint(a.pixel.y) << 15 | a.surface << 30, to[1] = a.place; }
-PaintedAsk readPaintedAsk(uint* from) {
-    const PaintedAsk a = { int2(from[0] & 32767u, from[0] >> 15 & 32767u), from[0] >> 30, from[1] };
+PaintedAsk paintedAsk(uint pixel, uint place) {
+    const PaintedAsk a = { int2(pixel & 32767u, pixel >> 15 & 32767u), pixel >> 30, place };
     return a;
 }
+PaintedAsk readPaintedAsk(uint* from) { return paintedAsk(from[0], from[1]); }
 // find_materials.slang's Code::reads of a material, from its tables.
 static const uint kTables = 8u;
 uint codeReads(uint* tables, uint code) { return tables[kTables + 4u * code]; }
