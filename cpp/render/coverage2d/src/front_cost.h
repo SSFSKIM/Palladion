@@ -15,7 +15,7 @@ namespace palladion::render::coverage2d::parts {
 
 enum Kernel : uint32_t { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels,
                          // The further ones of steps that fold.
-                         FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, Many, ManyComplex, DrawnPaint, DrawnComplex, Lit, Brush, Values, PicturePlaces,
+                         FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, FewFlat, Many, ManyComplex, DrawnPaint, DrawnComplex, Lit, Brush, Values, PicturePlaces,
                          FoldAny, RunsDraws, RunsCount, RunsRows, RunsPlace, kAllKernels,
                          PackLayer = kAllKernels, GatherReport,  // a layer's node's and that of several pictures, their last pipelines
                          SoftAlong = kAllKernels + 1, SoftAcross, SoftFirst, SoftSecond };  // of blurred pictures, after the report's

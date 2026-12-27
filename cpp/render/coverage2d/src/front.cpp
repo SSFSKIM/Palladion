@@ -804,7 +804,7 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   };
   const auto draw = [&](U k, U args, U list) { p.list = u.constants[C_COVER + V_LISTS] + 2 * list * tiles, dispatch(k, args); };
   const auto from_the_end = [&](U k, U args, U list) { p.list = u.constants[C_COVER + V_LISTS] + 2 * ((list + 1) * tiles - 1), dispatch(k, args); };
-  constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, DrawnPaint, EdgedComplex, ManyComplex, ManyComplex, DrawnComplex};
+  const Kernel kinds[2 * V_KINDS] = {Edged, exact ? DrawnPaint : !ids && u.constants[C_BASE + 3] ? FewFlat : Few, Many, DrawnPaint, EdgedComplex, ManyComplex, ManyComplex, DrawnComplex};
   const auto of = [&](Kernel k) { return d.light ? card_kernel(CardLevels + (k - Edged), true) : U(k); };
   for (U k = 0; k < 2 * V_KINDS; ++k) draw(of(kinds[k]), k, k);
   if (u.lit & FORM_SIMPLE) from_the_end(of(Lit), V_LIT, V_DRAWN);
@@ -1068,7 +1068,7 @@ uint64_t front_from(const Options& o) {
 }
 
 namespace {
-constexpr const char* kLevels[] = {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_many", "coverage_many_complex",
+constexpr const char* kLevels[] = {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_flat", "coverage_many", "coverage_many_complex",
                                     "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_values"};
 static_assert(std::size(kLevels) == Values - Edged + 1);
 // The kernels that steps that fold have more.

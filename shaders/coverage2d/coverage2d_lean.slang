@@ -27,10 +27,13 @@ float3 softWeights(uint at) {  // of the points about pixel `at` of eight
     const float s = float(at) * 0.25f;
     return float3((0.5f * (s - 1.0f)) * (s - 2.0f), s * (2.0f - s), (0.5f * s) * (s - 1.0f));
 }
-uint4 softAt(uint at, float3 along) {
-    const float4 v = (along.x * asfloat(sPool[at]) + along.y * asfloat(sPool[at + 1u])) + along.z * asfloat(sPool[at + 2u]);
-    return uint4(clamp(v, float4(0.0f), float4(1.0f)) * 16777216.0f + 0.5f);
+float4 softAt(uint at, float3 along, bool opaque) {
+    float4 c = (along.x * asfloat(sPool[at]) + along.y * asfloat(sPool[at + 1u])) + along.z * asfloat(sPool[at + 2u]);
+    if (opaque) c.w = 1.0f;
+    c = clamp(c, float4(0.0f), float4(1.0f));
+    return float4(min(c.xyz, float3(c.w)), c.w);
 }
+float4 unitOf(uint4 c) { return float4(c) * asfloat(0x33800000u); }
 uint4 leanAt(Row row, uint2 p) {
     if ((row.what() & 15u) == PAINT_PICTURE) return pictureAt<false, true>(g.places, row, p, float2(p));
     return gradientAt<false, false>(g.paints, g.places, row, pixelPlace(g.paints, g.places, row, row.what() & 15u, p, false));
@@ -141,7 +144,7 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
         const uint paint = sPaint[q], kind = paint & 15u;
         if (kind == P_PLAIN) {
             let row = rowOf(list[q]);
-            sPool[placeIn(paint)] = row.color;
+            sPool[placeIn(paint)] = asuint(unitOf(row.color));
             sPool[placeIn(paint) + 1u].x = asuint(solidOf(row.color, row.keep(), row.what()).keep.x);
         } else if (kind == P_CLOSE) sPool[placeIn(paint)] = ((uint4*)(g.paints + g.ends))[list[q] & 0x0FFFFFFFu];
     }
@@ -195,7 +198,7 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
     if (mine) [loop] for (uint m = (sOwn & bitsBelow(count)) | rough; m != 0u; m &= m - 1u) {
         const uint j = firstbitlow(m);
         const uint at = ((rough >> j) & 1u) != 0u ? used + kPixels * countbits(rough & bitsBelow(j)) : placeIn(sPaint[j]);
-        sPool[at + q] = leanAt(rowOf(list[j]), corner + uint2(q & 15u, q >> 4));
+        sPool[at + q] = asuint(unitOf(leanAt(rowOf(list[j]), corner + uint2(q & 15u, q >> 4))));
     }
     GroupMemoryBarrierWithGroupSync();
     if (((rough >> q) & 1u) != 0u && q < count) sPaint[q] = (sPaint[q] & 0xFFF0u) | P_OWN | (used + kPixels * countbits(rough & bitsBelow(q))) << 16;
@@ -209,7 +212,7 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
     return count;
 }
 
-uint4 imageIn(uint at, uint q) {
+float4 imageIn(uint at, uint q) {
     const uint y = q >> 4;
     const float4 by = asfloat(sPool[at + y]), tint = asfloat(sPool[at + IMAGE_TINT]);
     const uint row = at + IMAGE_HEAD + 16u * sPool[at + IMAGE_FIRSTS + (y >> 2)][y & 3u] + (q & 15u);
@@ -217,12 +220,90 @@ uint4 imageIn(uint at, uint q) {
     sum = sum + by.y * asfloat(sPool[row + 16u]);
     sum = sum + by.z * asfloat(sPool[row + 32u]);
     sum = sum + by.w * asfloat(sPool[row + 48u]);
-    return imageShown(sum, sPool[at + IMAGE_MORE][IMAGE_FLAGS], tint);
+    return imageUnits(sum, sPool[at + IMAGE_MORE][IMAGE_FLAGS], tint);
 }
 
-[shader("compute")]
-[numthreads(256, 1, 1)]
-void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
+// `blend` in binary32: what these tiles paint is so rounded before it is laid, and no picture of theirs has to be the
+// processor's to the bit (COMPOSE_EXACT is drawn by coverage_drawn).
+float4 blendUnits(uint mode, float4 d, float4 s) {
+    if (mode == BLEND_NORMAL) return min(s + d * (1.0f - s.w), float4(1.0f));  // a group's picture can hold more light than its alpha
+    if (mode == BLEND_SCALE) return d * s.w;
+    if (mode == BLEND_PLUS) return float4(min(d.xyz + s.xyz, float3(1.0f)), d.w);
+    if (mode == BLEND_ATOP) return float4(min(s.xyz * d.w + d.xyz * (1.0f - s.w), float3(1.0f)), d.w);
+    const float both = s.w * d.w;
+    const float3 a = s.xyz * d.w, b = d.xyz * s.w;
+    float3 t;
+    if (mode == BLEND_SCREEN) t = (a + b) - min(s.xyz * d.xyz, b);
+    else if (mode == BLEND_MULTIPLY) t = s.xyz * d.xyz;
+    else if (mode == BLEND_DARKEN) t = min(a, b);
+    else if (mode == BLEND_LIGHTEN) t = max(a, b);
+    else {
+        const float3 in_ = min(d.xyz, float3(d.w)), own = min(s.xyz, float3(s.w));
+        if (mode == BLEND_OVERLAY) {
+            const bool3 dark = 2.0f * in_ <= float3(d.w);
+            const float3 x = 2.0f * (select(dark, own, d.w - in_) * select(dark, in_, s.w - own));
+            t = select(dark, x, both - min(x, float3(both)));
+        } else if (d.w > 0.0f) {  // soft light
+            const float3 x = in_ / d.w, ax = s.w * x;
+            const float3 up = select(x <= 0.25f, ((16.0f * x - 12.0f) * x + 4.0f) * x, sqrt(x));
+            t = d.w * select(2.0f * own <= float3(s.w), ax - min((s.w - 2.0f * own) * (x * (1.0f - x)), ax), ax + (2.0f * own - s.w) * (up - min(up, x)));
+        } else t = float3(0.0f);
+    }
+    return float4(min((t + s.xyz * (1.0f - d.w)) + d.xyz * (1.0f - s.w), float3(1.0f)), s.w + (1.0f - s.w) * d.w);
+}
+
+// A pixel's levels in binary32. All that lie below the one drawn into are in memory: a lane's registers say how many tiles
+// a unit has in hand at once, and one level held there costs more than its reads do. FLAT: nobody asks what is let through
+// at the four positions, nor for ids (COMPOSE_FLAT).
+struct LeanLevels<let FLAT : bool> {
+    float4 top;
+    Points at;
+    uint depth, masks;  // a bit for each level: whether it is a mask
+    float4 below[kMostBelow];
+    Points belowAt[kMostBelow];
+    [mutating] void start() {
+        top = unitOf(baseColor());
+        if (!FLAT) at.reset();
+        depth = masks = 0u;
+    }
+    [mutating] void open(bool mask) {
+        below[depth] = top;
+        if (!FLAT) belowAt[depth] = at;
+        ++depth;
+        masks = masks << 1u | uint(mask);
+        top = float4(0.0f);
+        if (!FLAT) at = nobody();
+    }
+    [mutating] void pop() {
+        --depth;
+        masks >>= 1u;
+        top = below[depth];
+        if (!FLAT) at = belowAt[depth];
+    }
+    // What the level that ends lays on the one below (Levels::close).
+    [mutating] float4 close(End e) {
+        float4 let = float4(1.0f);
+        float seen = 1.0f;
+        if ((masks & 1u) != 0u) {
+            seen = e.luminance ? (top.x * (13933.0f / 65536.0f) + top.y * (46871.0f / 65536.0f)) + top.z * (4732.0f / 65536.0f) : top.w;
+            if (!FLAT) let = e.luminance ? float4(seen) : 1.0f - at.keep;
+            pop();
+        }
+        const float4 child = top;
+        const Points childAt = at;
+        pop();
+        if (!FLAT) endPoints<false>(at, childAt, let, e);
+        return child * (seen * e.opacity);
+    }
+};
+
+#ifdef LIGHT
+float4 mixedUnits(float4 below, float4 above, float cover) {  // mixedLight, of units
+    return cover >= 1.0f ? above : clamp(unlightOf(lerp(lightOf(below), lightOf(above), cover)), float4(0.0f), float4(1.0f));
+}
+#endif
+
+void leanTile<let FLAT : bool>(uint3 group, uint q) {
     if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
@@ -237,7 +318,7 @@ void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
 #endif
     if (q == 0u) sSoft = sImages = sOwn = 0u, sStop = kBatch;
     GroupMemoryBarrierWithGroupSync();
-    Levels<kMostBelow, false> on;
+    LeanLevels<FLAT> on;
     on.start();
     [loop] for (uint from = 0u; from < w.entries;) {
         const uint count = paintsOf(w.record + (w.first + from), w.entries - from, tile, q, mine);
@@ -246,10 +327,9 @@ void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
 #endif
         if (mine) [loop] for (uint j = 0u; j < count; ++j) {
             const uint paint = sPaint[j], kind = paint & 15u, at = paint >> 16;
-            const uint line = at + 25u + 5u * (q >> 4) + 2u * ((q >> 3) & 1u);
             uint mode = (paint >> 4) & 15u;
-            uint4 c;
-            uint cover = 65536u;
+            float4 c;
+            float cover = 1.0f;
             if (kind == P_OPEN || kind == P_MASK) {
                 on.open(kind == P_MASK);
                 continue;
@@ -264,45 +344,29 @@ void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
 #ifdef COVERAGE2D_FOUND
                 if (hit != 1u) ++read;
 #endif
-                float keep;
-                if (kind == P_PLAIN) {
-                    c = sPool[at];
-                    keep = asfloat(sPool[at + 1u].x);
-                } else {
-                    if (kind == P_SOFT) {
-                        c = softAt(line, softWeights(q & 7u));
-                        if ((paint & 256u) != 0u) c.w = kOne;
-                        c.xyz = min(c.xyz, c.w);
-                    } else if (kind == P_IMAGE) c = imageIn(at, q);
-                    else c = sPool[at + q];
-                    if (all(c == 0u)) continue;
-                    keep = BLEND_KEEPS(mode) ? 1.0f : float(kOne - c.w) * asfloat(0x33800000u);
+                if (kind == P_SOFT) c = softAt(at + 25u + 5u * (q >> 4) + 2u * ((q >> 3) & 1u), softWeights(q & 7u), (paint & 256u) != 0u);
+                else if (kind == P_IMAGE) c = imageIn(at, q);
+                else c = asfloat(sPool[kind == P_PLAIN ? at : at + q]);
+                if (!FLAT) {
+                    const float keep = kind == P_PLAIN ? asfloat(sPool[at + 1u].x) : BLEND_KEEPS(mode) ? 1.0f : 1.0f - c.w;
+                    const uint bits = hit != 1u ? w.record[hit] >> 17 : 15u;
+                    if (kind == P_PLAIN || any(c != 0.0f)) {
+                        if (bits != 0u && (g.base >> 31) != 0u) on.at.entity = rowOf(w.record[w.first + from + j]).entity();
+                        on.at.keep *= select(bool4((bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u, (bits & 8u) != 0u), float4(keep), float4(1.0f));
+                    }
                 }
-                uint bits = 15u;
-                if (hit != 1u) {
-                    const uint v = w.record[hit];
-                    cover = v & 0x1FFFFu;
-                    bits = v >> 17;
-                }
-#ifndef LIGHT
-                c = scaled(c, cover);
-#endif
-                if (bits != 0u && (g.base >> 31) != 0u) on.top.at.entity = rowOf(w.record[w.first + from + j]).entity();
-                if ((bits & 1u) != 0u) on.top.at.keep.x *= keep;
-                if ((bits & 2u) != 0u) on.top.at.keep.y *= keep;
-                if ((bits & 4u) != 0u) on.top.at.keep.z *= keep;
-                if ((bits & 8u) != 0u) on.top.at.keep.w *= keep;
+                if (hit != 1u) cover = float(w.record[hit] & 0x1FFFFu) * (1.0f / 65536.0f);
             }
 #ifdef LIGHT
-            if (any(c != 0u)) on.top.color = mixedLight(on.top.color, blend<false>(mode, on.top.color, c), cover);
+            if (cover > 0.0f) on.top = mixedUnits(on.top, blendUnits(mode, on.top, c), cover);
 #else
-            if (any(c != 0u)) on.top.color = blend<false>(mode, on.top.color, c);
+            on.top = blendUnits(mode, on.top, cover * c);
 #endif
         }
         from += count;
         GroupMemoryBarrierWithGroupSync();
     }
-    if (mine && inside(p)) store<true>(tile, q, p, recordOf(on.top.color, on.top.at.keep), on.top.at.entity, opaqueTile(w.record));
+    if (mine && inside(p)) store<!FLAT>(tile, q, p, recordOf(uint4(on.top * 16777216.0f + 0.5f), FLAT ? float4(0.0f) : on.at.keep), FLAT ? 0u : on.at.entity, opaqueTile(w.record));
 #ifdef COVERAGE2D_FOUND
     foundAdd(trips, read, read, 0u);
     foundEnd(q, tile, 0u);
@@ -311,3 +375,11 @@ void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
     if (any_ == 0u && q < 4u) g.found[8u * tile + 4u + q] = 0u;
 #endif
 }
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { leanTile<false>(group, q); }
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void coverage_few_flat(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { leanTile<true>(group, q); }
