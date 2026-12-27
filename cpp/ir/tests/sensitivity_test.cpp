@@ -333,13 +333,13 @@ TEST(HashSensitivity, EveryFieldOfEveryTable) {
     for (const reflection::Field* f : fields_by_id(*o)) {
       const reflection::Type& t = *f->type();
       if (t.base_type() == reflection::UType) continue;  // tested through its union
-      const bool semantic = !has_attribute(*f, "non_semantic");
+      const bool semantic = !f->deprecated() && !has_attribute(*f, "non_semantic");
       const std::string where = o->name()->str() + "." + f->name()->str();
       auto expect = [&](const Mutation& m, const std::string& what) {
         ++checks;
         const Hash changed = hash_of(*o, b.build(*o, m));
         if (semantic) EXPECT_NE(base, changed) << where << " (" << what << ") does not change the hash";
-        else EXPECT_EQ(base, changed) << where << " is non_semantic, yet " << what << " changes the hash";
+        else EXPECT_EQ(base, changed) << where << " is deprecated or non_semantic, yet " << what << " changes the hash";
       };
       switch (t.base_type()) {
         case reflection::String: expect({f, Change::Value}, "another value"); break;
