@@ -31,12 +31,14 @@
 #include "palladion/render/materials/space.h"
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
+#include "palladion/render/strands/frame.h"
 #include "palladion/render/traced/traced.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/layers.h"
 #include "palladion/render/view3d/lines.h"
+#include "palladion/render/view3d/lines_tiles.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -105,6 +107,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
     if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
     if (parts.rays && parts.traced) traced::register_traced(r);
+    if (parts.rays && cls == gpu::DeviceClass::VulkanCore) strands::register_body(r), strands::register_strands(r);
   }
   if (parts.folds) {
     parts.folds(r);
@@ -116,6 +119,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   }
   const view3d::ShutterOptions shutter{.under = parts.under, .cards = cards};
   if (parts.two_views) register_two_views(r, shutter);
+  if (r.kind(strands::kStrands) && r.kind(view3d::kLineTiles)) strands::register_strands_tiles(r);
   register_overlay(r, parts.overlay, parts.layers, cards);
   if (parts.outputs) {
     parts.outputs(r);

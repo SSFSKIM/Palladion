@@ -21,6 +21,7 @@ namespace materials { class FrameData; }
 namespace rows { struct FrameData; }
 namespace shapes { class FrameData; }
 namespace world2d { struct FrameWorld; }
+namespace strands { struct FrameStrands; }
 
 namespace regions {
 
@@ -43,6 +44,7 @@ struct Producers {
   std::shared_ptr<const rows::FrameData> rows{};            // of its tables
   std::shared_ptr<const view3d::Copies> copies{};           // of `view`
   std::shared_ptr<const view3d::ViewLines> lines{};         // of the frame, in its views
+  std::shared_ptr<const strands::FrameStrands> strands{};   // and its strands, in the picture
   std::shared_ptr<const coverage2d::LayerData> layers{};    // for engine.layer2d
   std::shared_ptr<const world2d::FrameWorld> world{};       // for engine.world2d and engine.lens2d
   std::shared_ptr<const coverage2d::DrawnCards> drawn{};    // for engine.cards2d

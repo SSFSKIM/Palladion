@@ -17,6 +17,7 @@
 #include <cstdint>
 
 #include "palladion/graph/registry.h"
+#include "palladion/scene/description.h"
 
 namespace palladion::render::view3d {
 
@@ -33,9 +34,35 @@ enum LineTilesComponent : std::uint32_t { LineAsked, LineListsOf, LineRecords, L
 inline constexpr char kLinesDrawnForm[] = "lines_drawn.v1";
 inline constexpr std::uint32_t kLineParts = 4, kLinePictures = kLineParts + 1;
 
+/// Whose picture a frame has: a bit for the lines that are light, one for those that are shown as they are, one for strands. Who lays them over the shutter's
+/// light or begins a glow from them has a port with a product for each, in this order.
+inline constexpr std::uint32_t kLined = 3;
+std::uint32_t lined_of(const scene::FrameDescription&);
+/// lined.slang's LinedRef.
+struct LinedRef {
+  std::uint64_t light[kLined * kLineParts]{}, more[kLined]{};
+  std::uint32_t pictures = 0, pad = 0;
+};
+static_assert(sizeof(LinedRef) == 128);
+/// Of a pass that names all pictures of such a port: `handle` of the port's element and its component.
+template <class Handle>
+LinedRef lined_ref(std::uint32_t pictures, Handle&& handle) {
+  LinedRef r;
+  r.pictures = pictures;
+  for (std::uint32_t which = 0, k = 0; which < kLined; ++which) {
+    if (!(pictures >> which & 1)) continue;
+    for (std::uint32_t q = 0; q < kLineParts; ++q) r.light[kLineParts * which + q] = handle(k, q);
+    r.more[which] = handle(k++, kLineParts);
+  }
+  return r;
+}
+
 /// The forms alone, for who reads one where no such node is; then the kinds and their implementations, for Vulkan alone as yet, with engine.solids'. After
 /// register_shutter_lookup and register_lines.
 void ensure_lines_drawn_form(graph::Registry&);
+/// Of engine.strands.tiles (render/strands/frame.h), which asks engine.solids too.
+inline constexpr char kStrandTilesForm[] = "strand_tiles.v1";
+void ensure_strand_tiles_form(graph::Registry&);
 void register_lines_tiles(graph::Registry&);
 
 }  // namespace palladion::render::view3d

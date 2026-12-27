@@ -100,6 +100,15 @@ def rabbit(name="rabbit", colour=None, wide=.95, side=0., thick=1., window=7, ed
     return body(name, p, r, tint, tip, mesh=(z["points"], z["faces"]), skin=(.45, .36, .28) if colour is None else colour, lamps=lamps, sky=[fill] * 3, cam=camera(eye, at, 14))
 
 
+def rabbit2(name="rabbit2", **k):
+    """The same rabbit in study 17's second coat, as its maker writes it: 350,044 strands about .1 mm thick at a rabbit's 40 cm."""
+    z, coat, thing = np.load(DATA / "rabbit2-strands.npz"), np.load(DATA / "rabbit2-coat.npz"), np.load(DATA / "rabbit2-thing.npz")
+    o = rabbit(name)
+    root, tip = (light(z[c]).astype(np.float32) for c in ("color", "tip_color"))
+    o.update(p=z["points"].astype(np.float32), r=z["radius"].astype(np.float32), root=root, tip=tip, v=coat["points"].astype(np.float32), f=thing["faces"].astype(np.uint32), skin=root.mean(0) * .8)
+    return o
+
+
 # ---- a lock of hair -------------------------------------------------------------------------------------------------
 def lock(name, colour, n=6000, points=24, wave=.006, long=.25, radius=.0125, thick=4e-5, roughness=.3, back=0.):
     """Hair hanging from a line, gathered in tufts, in the light of a window from the left and a lamp from behind."""
@@ -196,7 +205,7 @@ def head(name, colour, n=100000, points=20, thick=4e-5, roughness=.3, long=.22, 
 
 BLACK, WHITE, BLOND, BROWN = (.06, .045, .04), (.93, .92, .90), (.80, .62, .40), (.30, .17, .10)
 ALL = dict(
-    rabbit=rabbit, white_rabbit=lambda: rabbit("white_rabbit", colour=(.94, .93, .91)), black_rabbit=lambda: rabbit("black_rabbit", colour=(.07, .06, .055)),
+    rabbit=rabbit, rabbit2=rabbit2, white_rabbit=lambda: rabbit("white_rabbit", colour=(.94, .93, .91)), black_rabbit=lambda: rabbit("black_rabbit", colour=(.07, .06, .055)),
     lock_black=lambda: lock("lock_black", BLACK), lock_white=lambda: lock("lock_white", WHITE), lock_blond=lambda: lock("lock_blond", BLOND),
     head_black=lambda: head("head_black", BLACK), head_white=lambda: head("head_white", WHITE), head_blond=lambda: head("head_blond", BLOND), head_brown=lambda: head("head_brown", BROWN))
 

@@ -43,6 +43,7 @@
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/strands/frame.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/mesh.h"
@@ -695,7 +696,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
   }
-  if (view3d::has_strands(*description)) return refuse("strands (hair, fur, fibres: Lines.strand) are not drawn yet");
+  if (view3d::has_strands(*description)) {
+    if (roots_.ids || roots_.samples || roots_.measured) return refuse("STRANDS_UNSUPPORTED: strands (Lines.strand) are drawn in a picture alone: not by entity ids, by paths of light or for a measure");
+    if (!registry_->kind(strands::kStrandsDrawn) || !roots_.two_views) return refuse("STRANDS_UNSUPPORTED: strands (Lines.strand) are drawn on Vulkan with rays alone");
+    description = strands::as_moving(std::move(description));
+  }
   // The views that it shows, each made as a frame of its own size is; before anything is found by the description.
   std::vector<std::shared_ptr<loop::Described>> views;
   try {
@@ -809,6 +814,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         return shadows::add_changes(b, *description, surfaces, of, scenes, step);
       };
   }
+  // What stands in the way of the light on strands, from lamps and from a sky: all that is opaque and casts, whichever lamps it is in the way of.
+  std::shared_ptr<const rays::Casters> before_strands;
+  if (view3d::has_strands(*description)) {
+    before_strands = rays::Casters::of(description, std::uint32_t(scene::scene3_steps(*description)), rays::kMoments, {.between = two, .kind = rays::Casters::Kind::Opaque, .bytes = mesh_bytes});
+    for (const rays::Scenes& s : casters)
+      if (before_strands && s.opaque && s.opaque->key == before_strands->key) before_strands = s.opaque;
+    roots.strands = [&](graph::GraphBuilder& b) {
+      return strands::add_strands(b, *description, settings.output_width, settings.output_height, before_strands ? std::optional(rays::add_scene(b, *before_strands)) : std::nullopt);
+    };
+  }
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
   const bool painted = !scene::paint_calls(*description).empty();
   if (worn) {
@@ -893,7 +908,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
   // in all its frames: its glow reads one. And those of a frame with lines, which are laid against what two such views show.
-  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || view3d::has_lines(*description));
+  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || view3d::has_lines(*description) || view3d::has_strands(*description));
   std::shared_ptr<const view3d::CardPictures> pictures;
   std::vector<graph::Params> card_parts;
   std::optional<graph::Params> drawn;
@@ -1065,6 +1080,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == coverage2d::kLayerKind) parts.push_back(coverage2d::layer_name(node.params));
       if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures ? pictures->drawn : world.world->planes.cards;
       if (node.kind->id == view3d::kLines) data.lines = view3d::ViewLines::of(*description, settings.output_width, settings.output_height, 0, whole);
+      if (node.kind->id == strands::kStrands) data.strands = strands::FrameStrands::of(*description, settings.output_width, settings.output_height);
       if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
       if (node.kind->id == graph::kWorld2d || node.kind->id == graph::kWorld2dPlanes) data.world = world.world;
       if (node.kind->id == graph::kExprSurface && !data.expressions)
@@ -1081,12 +1097,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       const coverage2d::LayerResidents lie{*store_, room_beside({first.get(), data.coverage ? data.coverage->residents().get() : nullptr, samples ? samples->set().get() : nullptr}, store_->limit() / beside), parts};
       data.layers = coverage2d::LayerData::make(std::move(all), layers_, paths_, soft_, laid_out, &lie);
     }
-    if (things || !casters.empty()) {
+    if (things || !casters.empty() || before_strands) {
       std::vector<std::shared_ptr<const rays::Casters>> all;
       if (things) all = things->all();
       for (const rays::Scenes& s : casters)
         for (const auto& c : s.all())
           if (std::ranges::find(all, c) == all.end()) all.push_back(c);
+      if (before_strands && std::ranges::find(all, before_strands) == all.end()) all.push_back(before_strands);
       data.rays = std::make_shared<const rays::FrameData>(std::move(all), data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};

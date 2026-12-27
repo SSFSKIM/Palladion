@@ -19,7 +19,7 @@ class Drawn:
         mid = s.c.P.reshape(-1, 4)[:, :3]
         s.lo, s.hi = mid.min(0), mid.max(0)
 
-    def passes(s, cam, cam1, kept, slots=1, ramp=.25, full=None, spread=0., own=1):
+    def passes(s, cam, cam1, kept, slots=1, ramp=.25, full=None, spread=0., own=1, dark=False):
         """(name, record) of each; `kept`: how many strands are drawn, for `full` of them"""
         c, n = s.c, s.c.strands
         full = full or n
@@ -54,7 +54,7 @@ class Drawn:
             out += [go("csCount", [blocks * 256, 1, 1], dict(gCounts=s.counts, gKey=a), dict(part=8 * i)), go("csBefore", [256 * 256, 1, 1], dict(gCounts=s.counts)), go("csPlace", [blocks * 256, 1, 1], dict(gCounts=s.counts, gKey=a, gKeyOut=b), dict(part=8 * i))]
             a, b = b, a
         out += [("clear", lambda e: e.clear_buffer(s.range)), go("csRanges", [s.found, 1, 1], dict(gKey=a, gRangeOut=s.range)), go("csTiles", [s.tiles[0] * 8, s.tiles[1] * 8, 1], dict(gKey=a, gRange=s.range, gGround=s.ground, gPicture=s.picture))]
-        s.first = go("csGround", [s.width, s.height, 1], dict(gGroundOut=s.ground))
+        s.first = go("csGround", [s.width, s.height, 1], dict(gGroundOut=s.ground), dict(part=64 if dark else 0))
         return out
 
     def draw(s, cam, cam1=None, kept=1e9, slots=1, timed=0, solids=True, **more):

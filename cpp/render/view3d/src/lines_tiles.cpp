@@ -34,8 +34,9 @@ struct TilesPush {
   U width = 0, height = 0, shown = 0, pad = 0;
 };
 struct LayPush {
-  Address head = 0, quick = 0, asked = 0, lists = 0, ends = 0, bases = 0, sorted = 0, solid = 0, veil = 0, pictures[kLinePictures]{};
+  Address head = 0, quick = 0, asked = 0, lists = 0, ends = 0, bases = 0, sorted = 0;
   U width = 0, height = 0, shown = 0, pad = 0;
+  Address solid = 0, veil = 0, pictures[kLinePictures]{};
 };
 static_assert(sizeof(TilesPush) == shaders::push::lines_tiles::g::size && sizeof(LayPush) == shaders::push::lines_lay::g::size && sizeof(LayPush) <= gpu::kPushBytes);
 struct Lists { U entries = 0, times = 0, entries_room = 0, times_room = 0; };  // LineLists
@@ -216,12 +217,26 @@ PortDecl port(const char* name, Structure of) {
 }
 }  // namespace
 
+std::uint32_t lined_of(const scene::FrameDescription& d) {
+  U out = 0;
+  if (d.scene3)
+    for (const scene::Lines& l : d.scene3->lines) out |= l.strand ? 4 : l.domain == schema::RadiometricDomain::DisplayReferred ? 2 : 1;
+  return out;
+}
+
 void ensure_lines_drawn_form(Registry& r) {
   if (r.form(kLinesDrawnForm)) return;
   std::vector<Component> pictures;
   for (const char* name : {"light.0", "light.1", "light.2", "light.3", "more"}) pictures.push_back({name, gpu::SlotKind::Texture, gpu::Format::RGBA16Float, gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc});
   std::string error;
   if (!r.add_form({kLinesDrawnForm, std::move(pictures), ""}, &error)) throw std::logic_error("lines: " + error);
+}
+
+void ensure_strand_tiles_form(Registry& r) {
+  if (r.form(kStrandTilesForm)) return;
+  const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record, gpu::Memory::Scratch, ""}; };
+  std::string error;
+  if (!r.add_form({kStrandTilesForm, {bytes("asked", 4), bytes("tiles", 32), bytes("ranges", 8), bytes("pairs", 8)}, ""}, &error)) throw std::logic_error("strands: " + error);
 }
 
 void register_lines_tiles(Registry& r) {
@@ -231,7 +246,8 @@ void register_lines_tiles(Registry& r) {
   const auto bytes = [](const char* name, U record, const char* defined_by = "") { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record, gpu::Memory::Scratch, defined_by}; };
   require(r.add_form({kLineTilesForm, {bytes("asked", 4), bytes("lists", 4), bytes("records", kQuickBytes, "lists"), bytes("sorted", 4, "lists")}, ""}, &error));
   ensure_lines_drawn_form(r);
-  register_solids(r, {kLineTilesForm});
+  ensure_strand_tiles_form(r);
+  register_solids(r, {kLineTilesForm, kStrandTilesForm});
 
   NodeKind tiles = kind(kLineTiles, {port("lines", Structure::Records), port("solids", Structure::Records)}), drawn = kind(kLinesDrawn, {port("lines", Structure::Records), port("tiles", Structure::Records), port("solids", Structure::PerPixel)});
   tiles.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});

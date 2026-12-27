@@ -85,8 +85,8 @@ float3 bareOf(Places p, float4 q) {
     return sum;
 }
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
-// `least`: what is under it need not be known. `lined`: with the lines, of which `drawn` are shown as they are.
-Light composed(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSpot lines, LineSpot drawn) {
+// `least`: what is under it need not be known. `lines`: laid over it, if there are any.
+Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
     const uint width = gLight.extent & 0xffffu;
     const OverlayRec ov = unpackOverlay(inFrame && (gLight.flags & HAS_OVERLAY) != 0u ? overlayRecord(gLight.overlay, gLight.overlayTiles, xy, width) : uint4(0u));
     Light to = { float3(0.0), float3(0.0), true, float3(0.0), float3(0.0), 0.0, 0.0 };
@@ -104,12 +104,12 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSp
         const View whole = { gLight.glassSamples, gLight.glassStored, 1u, gLight.glassOw, gLight.glassS, gLight.glassEdge };
         places = contribution(whole, at, liesEven(ov));
     } else places = contribution(solidView(), at, liesEven(ov));
-    if (lined)
+    if (lines.any)
         for (uint j = 0; j < (places.apart ? 4u : 1u); ++j) {
             const Parts p = places.at[j];
             float3 O = p.ow.xyz, S = p.s.xyz;
             float W = p.ow.w, C = p.s.w;
-            linesLaid(lines, drawn, O, W, S, C);
+            linesLaid(lines, O, W, S, C);
             places.at[j] = { float4(O, W), float4(S, C) };
         }
     const float2 bright = mostOf(places, shares);
@@ -128,8 +128,8 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSp
     return to;
 }
 
-Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSpot lines, LineSpot drawn) {
-    Light to = composed(at, xy, inFrame, least, lined, lines, drawn);
+Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
+    Light to = composed(at, xy, inFrame, least, lines);
     // The overlay's own lamps, by how much of the pixel they cover.
     if (!inFrame || (gLight.flags & ABOVE) == 0u || to.plain || !(most(to.all) > (1.0 / 128.0) * gLight.exposure)) return to;
     const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16));
@@ -138,7 +138,7 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSpo
     to.all = max(to.all, lamp), to.allBare = max(to.allBare, lamp);
     return to;
 }
-Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) { return lightAt(at, xy, inFrame, least, false, (LineSpot)0, (LineSpot)0); }
+Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) { return lightAt(at, xy, inFrame, least, (LinedHere)0); }
 
 // Paper is no lamp: what is drawn, or shown without a look, glows from white on, and only lit things from a lower level. Else the
 // light of a white page would lie as a haze over the black words on it.
@@ -298,17 +298,14 @@ void moved<let VEIL : bool>(uint3 t) {
         // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
         // goes on without it.
         if (gLight.lines != nullptr && all(xy >= 0) && all(xy < extent)) {
-            LinedRef* ref = gLight.lines;
-            LineSpot lines, drawn;
-            float2 behind;
-            const bool some = lineSpot(ref, 0u, xy, float2(0.0, 1.0), lines, behind.x), other = lineSpot(ref, 1u, xy, float2(0.0, 1.0), drawn, behind.y);
-            if (some || other) {
+            LinedHere lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
+            if (lines.any) {
                 // What lies behind the transparent layer hides nothing of its light.
-                if (layered && any(behind > 0.0)) {
-                    const float2 much = 1.0 - behind * layerPart(uint2(on));
-                    lines.cover *= much.x, drawn.cover *= much.y;
+                if (layered) {
+                    const float own = layerPart(uint2(on));
+                    [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].cover *= 1.0 - lines.behind[which] * own;
                 }
-                const Light lined = lightAt(uint2(on), uint2(xy), true, VEIL ? min(gLight.level, 1.0) : gLight.level, true, lines, drawn);
+                const Light lined = lightAt(uint2(on), uint2(xy), true, VEIL ? min(gLight.level, 1.0) : gLight.level, lines);
                 const float4 whole = min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
                 still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0));
                 glow = min(glow, whole);
