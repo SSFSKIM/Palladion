@@ -674,8 +674,14 @@ std::uint32_t LoopRequest::widest_window() { return loop::defaultWindow(loop::de
 std::uint32_t LoopRequest::window() const {
   const auto& of = *preset->table.settings;
   if (samples) return std::max(1u, render::traced::at_once(of.output_width, of.output_height, g.device->derivedBudget().limit()));
-  constexpr std::uint32_t kBlurred = 4;  // of 4, 8 and 16 the best on an L4, and at a film's cuts as good
-  return how.two_views && (!how.only_3d || draws_3d_) ? std::min(kBlurred, widest_window()) : widest_window();
+  return widest_window();
+}
+std::uint32_t LoopRequest::begun() const {
+  // A bound of memory, not of speed. The loop's own count (Event::enough) would begin more of these, and they fill the
+  // frame pool: from there on the driver makes and frees chunks for each. It goes once the frames of a queue use one
+  // scratch in turn (N4's plan, "Open rows").
+  constexpr std::uint32_t kBlurred = 4;
+  return how.two_views && (!how.only_3d || draws_3d_) ? kBlurred : 0;
 }
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobSource> from, std::uint32_t positions,
@@ -687,6 +693,7 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobS
   out.renderEpoch = by.epoch;
   out.spec.cls = cls;
   out.spec.window = std::min(window(), positions);
+  out.spec.begun = begun();
   out.spec.streams.push_back({positions, 0});
   out.source = std::move(from);
   out.sinks.push_back(std::move(sink));
