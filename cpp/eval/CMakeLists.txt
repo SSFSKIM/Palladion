@@ -26,7 +26,7 @@ pld_library(pld_eval
           src/path_place.cpp
           src/color_range.cpp src/body_places.cpp
           src/upright.cpp
-          src/lights.cpp src/sent_light.cpp src/sent_light_kept.cpp
+          src/lights.cpp src/sent_light.cpp src/sent_inside.cpp src/sent_light_kept.cpp
           src/names.cpp
           src/sight.cpp
           src/on_screen.cpp
@@ -104,6 +104,7 @@ if(PALLADION_SANITIZE)
 else()
   set_tests_properties(pld_eval_lattice_lines_test PROPERTIES TIMEOUT 600)
 endif()
+pld_test_memory(pld_eval_lattice_lines_test 3 3)
 
 # C3 V7's moving regions drawn through the CPU mirror against their constant, polygon-clipped form.
 pld_test(pld_eval_region_render_test SOURCES tests/plot_region_render_test.cpp DEPS pld_ir_build pld_render_tier0_overlay)

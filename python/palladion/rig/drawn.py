@@ -32,7 +32,7 @@ from .points import Mark
 from .pose import Controls, Pose
 from .posed import Posed
 from .reads import Pair, held, hold, now, write
-from .setting_out import BLENDS, OTHER
+from .setting_out import BLENDS
 from .sheet import Seen, Sheet, Ways, spread
 from .skeleton import _list
 from .skin import Added
@@ -123,7 +123,7 @@ class Drawings(Posed):
             _out_of_its_picture(d)
         #: Why they change places and don't blend; None where they blend.
         self._curves: list = []  # of drawings that blend, each path of the first: its outlines in every drawing, which of them close, and the map from its coordinates
-        self._given, self._was = given, []  # and its paint as it was drawn
+        self._given, self._drawn_paint = given, []  # and its paint as it was drawn
         self.apart = "they have marks" if self._keys is not None else self._pair(given)
         self._ones: dict = {}
         self._lay_apart()
@@ -231,15 +231,14 @@ class Drawings(Posed):
             says[ALONE, ("drawing", self.names[0])] = 1.0 - sum(says[ALONE, ("drawing", n)] for n in self.names[1:])
         return says
 
-    @property
-    def _ACTS(self) -> dict:
-        return {**Posed._ACTS, "within": {...: OTHER}}
-
     def _change(self) -> dict:
-        """Of drawings that change places each is held until its moment, but in a row, which an act may run through."""
-        if self._keys is not None:
-            return {}
-        return {ALONE: math.inf if self._row is not None else BLENDS if self.apart is None else 0.0}
+        """Of drawings that change places each is held until its moment, but in a row, which an act may run through. By themselves all others go from pose to
+        pose all the time (`setting_out`)."""
+        return {ALONE: 0.0} if self._takes_to_change() == 0 else {}
+
+    def _takes_to_change(self) -> float | None:
+        """How long one takes to become another on a figure; None: as long as the figure has for it."""
+        return None if self._keys is not None else math.inf if self._row is not None else BLENDS if self.apart is None else 0.0
 
     def pose(self, says: Mapping | str | float | None = None, **more) -> Pose:
         """A way of standing, a value to name, mix and go to: `"fist"`, `{"oh": .6}`, `{"turn": .8, "nose": (.1, 0)}`, or a place in a row, `3`."""
@@ -264,7 +263,7 @@ class Drawings(Posed):
     def _unpair(self) -> None:
         """Makes drawings that blend, whose outlines only were cut to be as many, drawings by themselves again."""
         first = self._given[self.names[0]]
-        for (h, curves, _, M, t), paint in zip(self._raw, self._was):
+        for (h, curves, _, M, t), paint in zip(self._raw, self._drawn_paint):
             node, own = h.node, [(c.reshape(-1, 2) - t) @ np.linalg.inv(M).T for c in curves[self.names[0]]]
             unbent(h)
             h._set_points(np.c_[np.concatenate(own), np.zeros(sum(map(len, own)))], breaks=tuple(np.cumsum([len(c) for c in own])[:-1].tolist()))
@@ -521,7 +520,7 @@ class Drawings(Posed):
         for k, h in enumerate(paths[first]):
             M, t = map_of(h, self)
             self._raw.append((h, {n: [c for c, _ in shapes[n][k]] for n in self.names}, [c for _, c in shapes[first][k]], M, t))
-            self._was.append({name: h.node.base(name) for name in ("fill_color", "stroke_color", "fill_opacity", "stroke_opacity", "stroke_width")})
+            self._drawn_paint.append({name: h.node.base(name) for name in ("fill_color", "stroke_color", "fill_opacity", "stroke_opacity", "stroke_width")})
             matched = [_matched([shapes[n][k][s][0] for n in self.names], _loop(*o)) for s, o in enumerate(shapes[first][k])]
             curves = {n: [m[i] for m in matched] for i, n in enumerate(self.names)}
             self._blend(k, h, curves, [c for _, c in shapes[first][k]], M, t)

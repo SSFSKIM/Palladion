@@ -386,6 +386,57 @@ P.run(scene)
 - Drawings at a distance and 3D solids do not share a scene yet.
 - **Solids have no lens yet**: `camera.aperture` and `.set_blur()` are refused for them, and a drawing that lies in the world by `P.InWorld` takes no blur either. Put a picture that is soft already behind them, on a thin wall: `P.Box(16, .1, 9, color=P.ImagePaint("soft.png"))`.
 
+### Grounds to stand on, walls, a door that opens
+
+Draw a floor from above, as a plan, and `lay_flat` puts it into perspective under the camera. People, lamps and shadows take their places on it by the plan's own coordinates, and all are as large as they were drawn, one unit for one:
+
+```python
+import palladion as P
+
+NIGHT, SEA, WOOD, IRON, GLOW, COAT = "#22305c", "#16203f", "#7a5a48", "#0b0f1f", "#ffd58a", "#c8443c"
+
+def cut(shape, color, opacity=1):
+    return shape.set_fill(color, opacity).set_stroke(width=0)
+
+def lamp():
+    post = cut(P.Rectangle(width=.09, height=2.6), IRON)
+    light = P.VGroup(*(cut(P.Circle(r), GLOW, o) for r, o in ((.55, .12), (.32, .2), (.13, 1))))
+    return P.VGroup(post, light.next_to(post, P.UP, buff=-.55))
+
+scene = P.Scene()
+camera = scene.camera
+sky = cut(P.Rectangle(width=30, height=16), NIGHT).at_distance(400)
+moon = cut(P.Circle(.5), "#fff3c4").move_to((.9, 2.5, 0)).at_distance(390)
+sea = cut(P.Rectangle(width=400, height=400), SEA).lay_flat(below=2.4)
+jetty = P.VGroup(*(cut(P.Rectangle(width=5, height=.5), WOOD).move_to((0, .56 * k, 0)) for k in range(90)))
+jetty.lay_flat(below=1.6, near=1)
+
+lamps, pools = P.VGroup(), P.VGroup()
+for k in range(9):
+    place = (1.5 * (-1) ** k, 5 + 5 * k)
+    lamps.add(lamp().stand_on(jetty, at=place))
+    pools.add(*(cut(P.Circle(r), GLOW, .13).move_to((*place, 0)) for r in (.4, .7, 1)))
+pools.lay_on(jetty)
+
+skirt = cut(P.Polygon((-.3, 0, 0), (.3, 0, 0), (0, 1.1, 0)), COAT)
+girl = P.VGroup(skirt, cut(P.Circle(.15), IRON).move_to((0, 1.12, 0))).stand_on(jetty, at=(.3, 9))
+boat = cut(P.Polygon((-2, .7, 0), (2, .7, 0), (1.5, 0, 0), (-1.5, 0, 0)), IRON)
+boat.stand_on(P.Ground(below=2.4), at=(9, 45))
+
+scene.add(sky, moon, sea, jetty, pools, boat, lamps, girl)
+scene.play(camera.animate.travel(14), girl.animate.stand_on(jetty, at=(-.2, 30)),
+           boat.animate.rotate(60 * P.DEGREES, axis=P.UP), run_time=6)
+P.run(scene)
+```
+
+- **`plan.lay_flat(below=1.6)`** is a floor 1.6 under the eye, its lower edge where the camera first stands (`near=2`: 2 ahead of it) and its up leading away; `above=3` is a ceiling. **`cover.lay_on(floor)`** is a plan drawn in the floor's coordinates: a shadow, a puddle, a path. Lines are as large as they are drawn there, too: a `stroke_width` of 4 is .04 of a unit wide. Place the camera, its `fov` and its `lens_shift` before these lines or after: they are laid out for where it first stands.
+- **`boy.stand_on(floor, at=(3, 12))`** stands him upright at that place of the plan, on the middle of his lower edge or on `foot=`, and the floor never cuts him. He walks straight to a place by `boy.animate.stand_on(floor, at=(5, 20))`, and round a table by `P.MoveAlongPath(boy, P.Circle(2).move_to((3, 12, 0)))`, a path drawn from above. With `above=2` a bird hangs that high over the place, and the floor hides what of it is lower. Say `above=0` for what is painted down past the ground, as a sky or a far shore, or its lower part covers the ground in front.
+- **`ground = P.Ground(below=1.6)`** is a ground without a drawing, whose places count from under the camera: so far to the right, so far ahead. It is the way to build a room in metres: `floor.lay_on(ground)`, `table_top.lay_on(ground.level(.8))`, `ceiling.lay_on(ground.level(2.7))`, each drawn from above where it is in the room, and `lamp.stand_on(table_top, at=(-.9, 3.3))`. A wall is one that stands and is turned: `wall.stand_on(ground, at=(-3, 4)).rotate(90*P.DEGREES, axis=P.UP)`. Houses seen through its window stand on a street of their own, `houses.stand_on(ground.level(-6), at=(0, 30))`.
+- **What is painted in perspective already stays as it is painted**: say how far away its edges are, and it moves rightly with the camera: `houses.at_distance(left=6, right=60)` is a wall, `road.at_distance(bottom=3, top=80)` a road, `water.at_distance(below=2)` a level floor whose horizon is the camera's, `shadow.at_distance(on=water)` lies on it, and `girl.stand_on(water)` stands where she is painted. Say these before the camera first moves.
+- **A card turns in the world**: `door.at_distance(12)`, then `door.animate.rotate(-80*P.DEGREES, axis=P.UP, about_edge=P.LEFT)` opens it towards us. Without a distance the same words squash the drawing, as they always did.
+- **`floor.point_at((3, 12))`** is where a place of a plan is seen, for a label, an arrow or `camera.focus`.
+- A floor, a wall or a turned card takes every paint but a shader's: a picture, a gradient, a soft edge, a shadow, a glow. `P.ImageMobject("paving.png", height=30).lay_flat(below=1.6)` is a painted floor; it needs about as many pixels as it is wide on the screen where it is nearest.
+
 ## A shot of a few seconds
 
 The other sections say how a thing is written. This one is about how a shot is made, in 3D above all: some seconds of film and not a lesson. Read two of eight seconds before you begin: in [`examples/found`](../examples/found/scene.py) the camera draws back from one small thing until there are many, in [`examples/noon`](../examples/noon/scene.py) it stands still and nothing but the light moves. What happens stands together in a few lines, here those of the first:
@@ -441,7 +492,7 @@ scene.play(view.animate.orbit(-50 * P.DEGREES), run_time=4)
 P.run(scene)
 ```
 
-- **The camera** looks at `look_at` (a point, or an object to follow) from `distance`, `azimuth` round and `elevation` up. Set them, animate them (`view.animate.set(look_at=ball, distance=12)`, `.orbit(azimuth, elevation)`), or give them a value: `view.azimuth = X.time() * .1` goes slowly round. **`at`** puts it at a place instead, `P.Camera(at=(0, -10, 2), look_at=ship)`: there it stays and turns after the ship. `view.animate.set(at=(4, -6, 3))` goes straight there, a move of the angles goes round, and each goes on from where the last one ended. `view.at + 3*P.OUT` is 3 higher than now. To glance aside on the way, play two moves at once: `scene.play(view.animate(run_time=6).travel(9), view.animate.set(look_at=ship).delay(2))`. `P.MoveAlongPath(view, way)` leads it along any curve, `P.Curve3D(points)` or the points themselves, evenly for the eye. In place of a `run_time`, `view.animate(picture_speed=.25)` takes as long as the picture needs to go no faster than a quarter of the frame's width a second; .1 is calm, .5 hurried. A `distance`, by either, goes by ratio, so that a flight from 1e7 to 1 takes as long for each power of ten, with no more said. Straight above what it looks at, the azimuth stated last says which way is up; with none, x runs to the right. `view.roll` leans the picture, counterclockwise. `view.set(look_at=ship, seen_at=2*P.LEFT + P.UP)` keeps the ship at that place of the frame, whatever moves, by turning the camera; `seen_at` is animated as the others are, and takes an area's middle, `page.area("stage").get_center()`. For a camera flown or tracked, `at=` and `turn=` take the data's place and its turn, four numbers x, y, z, w or a rotation matrix. Where the data says which way it looks and which way is up, `view.set(at=p, look_at=p + forward, up=up)`: `up` is then up in the picture, as near as it goes, until a `roll` is stated. A smaller distance with a wider `fov` makes near things larger beside far ones.
+- **The camera** looks at `look_at` (a point, or an object to follow) from `distance`, `azimuth` round and `elevation` up. Set them, animate them (`view.animate.set(look_at=ball, distance=12)`, `.orbit(azimuth, elevation)`), or give them a value: `view.azimuth = X.time() * .1` goes slowly round. **`at`** puts it at a place instead, `P.Camera(at=(0, -10, 2), look_at=ship)`: there it stays and turns after the ship. `view.animate.set(at=(4, -6, 3))` goes straight there, a move of the angles goes round, and each goes on from where the last one ended. `view.at + 3*P.OUT` is 3 higher than now. To glance aside on the way, play two moves at once: `scene.play(view.animate(run_time=6).travel(9), view.animate.set(look_at=ship).delay(2))`. `P.MoveAlongPath(view, way)` leads it along any curve, `P.Curve3D(points)` or the points themselves, evenly for the eye. With no `run_time` said, a move of the camera takes as long as its way asks for, a second for each 20° that it turns and two for each time that the picture grows or shrinks by 2.7, from 1 second to 6, and starts and ends softly, by `P.rate_functions.smootherstep`; what is animated beside it keeps its one second. `turn.run_time` and `turn.end` say how long that is; a `run_time=` or a `rate_func=` of your own wins. `view.animate(picture_speed=.25)` takes as long as the picture needs to go no faster than a quarter of the frame's width a second; .1 is calm, .5 hurried. A `distance`, by either, goes by ratio, so that a flight from 1e7 to 1 takes as long for each power of ten, with no more said. Straight above what it looks at, the azimuth stated last says which way is up; with none, x runs to the right. `view.roll` leans the picture, counterclockwise. `view.set(look_at=ship, seen_at=2*P.LEFT + P.UP)` keeps the ship at that place of the frame, whatever moves, by turning the camera; `seen_at` is animated as the others are, and takes an area's middle, `page.area("stage").get_center()`. For a camera flown or tracked, `at=` and `turn=` take the data's place and its turn, four numbers x, y, z, w or a rotation matrix. Where the data says which way it looks and which way is up, `view.set(at=p, look_at=p + forward, up=up)`: `up` is then up in the picture, as near as it goes, until a `roll` is stated. A smaller distance with a wider `fov` makes near things larger beside far ones. **What comes too near is cut**: nothing nearer than .1 is drawn, or less than that where the camera comes nearer than 5 to what it looks at, or passes within a quarter of a unit of a solid that stands still. A thing that moves or follows a value isn't counted, nor a surface by a formula: where the lens cuts one open, say how near it sees, `P.Scene(camera=P.Camera(near=.001))`. What the camera goes through, a wall or the side of a room, it cuts open, as it should; so in a scene where it does, a solid close by changes nothing, nor where its moves overlap or it follows a value: say `near` there too.
 - **2D things lie in the frame, in front.** Titles, formulas and layouts need nothing said. `view.label(words, at=ball)` keeps words beside a thing of the scene, upright and sharp; `view.project(point)` is the place in the frame for an arrow or a brace. `P.InWorld(mob)` puts a flat thing into the scene itself, as a sign on a wall. It has there all that it can have flat: outlines, gradients, images, shadows and glows, blurs, blend modes, clips, masks (a `P.ShaderPaint` not yet). Several may stand on, behind and through one another, sharp in themselves at any angle. They shine in their own colours, whatever the lamps do.
 - **Names on parts, that know when their part is hidden:**
 
@@ -971,6 +1022,7 @@ P.run(scene)
 - While it plays: `lake.animate.set(speed=0)` stops it softly and `speed=1` goes on from there; `lake.animate.set(time=3.2)` runs to that second of the file. `lake.set(time=4 + 2*x.value)` shows the second that a value says, so a diagram and a film can move as one.
 - Its sound plays with it, fades with it and is silent while it is off screen. `gain=-12` lays it under a voice, `sound=False` leaves it out. It is heard at its own speed alone; the build says where that leaves it out.
 - **On a thing:** `P.Box(4, .1, 2.2, color=P.VideoPaint("film/lake.mov"))` is a screen in a 3D scene, `P.Circle(fill_color=P.VideoPaint(...), fill_opacity=1)` a round window. It takes `trim`, `speed`, `loop`, `delay` and `time` and is silent.
+- **Something cut out** shows what is behind it. A video with an alpha is read as it is: ProRes 4444, WebM, HEVC with alpha, PNG or Animation. For one without, `matte="dancer_matte.mp4"` is a second video of the same size, white where the dancer is and black where not. If the edge has a dark rim, the colours were multiplied by the alpha: `premultiplied=True`. The same words go into a `P.VideoPaint`, where `alpha_cutoff=.5` makes real holes, so that the thing has a cut-out's shadow.
 
 ### A picture in the picture
 
@@ -1017,6 +1069,7 @@ P.run(scene)
   ```
 
   Its things are played as any are, and `cell.add(x)` puts another there. `P.View(cell, camera=other)` sees it from elsewhere, and of a flat one `P.View(window)` shows the part that a window lies on which stands there too.
+- **On a thing:** `P.Box(3.2, .1, 1.8, color=P.BLACK, emission=P.ViewPaint(P.Camera(look_at=door, distance=6)))` is a monitor that shines with what that camera sees, `color=P.ViewPaint(...)` a picture that the room lights, and `P.Circle(fill_color=P.ViewPaint(leaf), fill_opacity=1)` a round window. It takes what `P.View` takes, `ratio=16/9` for its picture's proportions, and lies on the thing as an `ImagePaint` does. It doesn't show what wears it. A shader reads one as a texture, `P.ShaderPaint("glass.slang", "Rain", behind=P.ViewPaint())`. The light that such a screen throws on the things round it is that of a middle grey so far.
 - A view holds neither itself nor the scene's bloom, grain and effects, nor what `fix_in_frame()` holds.
 
 ### A generated shot
@@ -1330,7 +1383,7 @@ P.run(scene)
 - **`contrast`** and **`saturation`** leave the picture at 1. `contrast` turns about a middle grey, `contrast_around=.18`; on white paper write `contrast_around=.9`, so that the paper stays white and the ink deepens.
 - **`tint_darks`** and **`tint_lights`** lean the dark and the light parts towards a colour, and `tint=.3` leans them farther; white paper turns slightly cream under an orange, half as much at `tint=.08`. They change no brightness.
 - **`exposure`** is in stops: 1 is twice the light, -1 half. Animated to -12 it is a fade to black.
-- **To find the exposure of a lit scene, measure it.** `python3 scene.py --at 4 --measure-exposure=clock` prints the line to paste, `scene.camera.exposure = 2.9`, by which the script's `clock` is a middle grey at 4 s, how far from one it stands as it is, and how much of the frame is then burnt out or black. Without a name it measures what is in focus, or else the middle of the frame, and says which; a lamp or a flame in it doesn't count, unless it is the thing you name. It changes no picture. `--at` alone prints the measure too, where the frame is more than two stops from a middle grey and the script states no exposure. That is a number, not a fault: a white room and a night measure so. Mist and light in the air (`P.Haze`, `P.LightCone`, `P.Halo`) aren't counted, so a scene that has them isn't told by itself, and where they lie before the thing you ask about, judge by the picture: light there makes the number too high. A script that states its exposure, `scene.camera.exposure = 0` included, isn't told. What a dark scene is about belongs one or two stops under a middle grey, a face by candlelight say: take the printed number less that.
+- **To find the exposure of a lit scene, measure it.** `python3 scene.py --at 4 --measure-exposure=clock` prints the line to paste, `scene.camera.exposure = 2.9`, by which the script's `clock` is a middle grey at 4 s, how far from one it stands as it is, and how much of the frame is then burnt out or black. Without a name it measures what is in focus, or else the middle of the frame, and says which; a lamp or a flame in it doesn't count, unless it is the thing you name, and mist and beams (`P.Haze`, `P.Cloud`, `P.LightCone`, `P.LightShaft`) count with what you see in them. It changes no picture. `--at` alone prints the measure too, where the frame is more than two stops from a middle grey and the script states no exposure. That is a number, not a fault: a white room and a night measure so. A script that states its exposure, `scene.camera.exposure = 0` included, isn't told. What a dark scene is about belongs one or two stops under a middle grey, a face by candlelight say: take the printed number less that. **To have it measured by each run**, while the light still changes, write `scene.camera.exposure = P.measured_exposure(clock)`, less a stop with `- 1`. It is one number for the whole scene, so nothing pumps, and the run prints it, to be written in its place once the light is settled. It is kept in `scene.exposure.json` beside the script. Commit that file with it: then every machine builds the same picture, one without a GPU too, which can't measure and takes the number from there. Without `at=`, seconds, it is the middle one of five moments spread over the scene, of those at which the clock is seen. `scene.camera.animate.set(exposure=P.measured_exposure(window, at=6))` goes from the room's to the window's.
 - **What `fix_in_frame()` holds lies over all of this**, so a caption keeps its colours, and stays when the picture fades.
 - Each is a value as any other: `scene.camera.animate.set(bloom=2)`, `scene.camera.exposure = -glow.value`. A film takes them for all its scenes, `P.Film(..., grain=1, contrast=1.1)`, and a scene's own win, word by word.
 
@@ -1367,7 +1420,7 @@ P.run(scene)
 ```
 
 - **Say the acting in poses at their seconds**, `P.Act(girl, {.4: UP, 1.7: girl.rest})`, not joint by joint. It draws back before it goes and passes where it stops, and the hand comes after the elbow. `push=0` takes that out, `push=1.5` says it louder; `overlap=` is how much later each joint is. A pose names only what it moves, so a walk and a wave go together. A moment may be a spoken word, `{voice.cue("hello"): UP}`. A pose at 0 is how the act begins, from its first frame.
-- **She stands still until she has to go.** An arm or a leg sets out by how far it goes, a third of a second before its moment for a hand's breadth and a whole one for over the head; the back takes three quarters, and a part's other drawing is there at the moment. So three seconds between two poses are three seconds of standing, and not a drift. A slow change is said: a moment that is a pair, `{(3.6, 5): UP}`, is when it begins and when it is there; `within=float("inf")` has all of an act on its way all the time, `within={"right arm": .4}` is another time for a part.
+- **She stands still until she has to go.** An arm or a leg sets out by how far it goes, a third of a second before its moment for a hand's breadth and a whole one for over the head; the back takes three quarters, and a part's other drawing is there at the moment. So three seconds between two poses are three seconds of standing, and not a drift. A slow change is said: a moment that is a pair, `{(3.6, 5): UP}`, is when it begins and when it is there; `within=float("inf")` has all of an act on its way all the time, `within={"right arm": .4}` is another time for a part. That is of a whole figure, one rig with its limbs on a body (`sides=`). An arm or a head on a rig of its own and a row of drawings (`along="rise"`) are on their way from pose to pose all the time, so that a body put together of several stays together: say how long each stands, `{3.2: {"rise": 0}, 4.4: {"rise": 2}}`, or `within=`.
 - **An act is as long as its last pose says.** A hand that comes after its elbow is still coming to rest then, and does so under whatever you play next, until you say something else of that joint: another act goes on from it as it moves; a pose at 0, `set_pose` or `.animate` ends it there. In a `Succession`, a `Sequential` or a group it is the same, at the group's pace. Under a `rate_func` that isn't linear, the act's or the group's, all is at rest by the last pose.
 - **`P.Act(value, {.3: 1, .8: .2, 1.4: 0})`** takes a `P.ValueTracker` through numbers in the same way, resting where two neighbours are equal: a blink, a flame, how far a door is open. `push` is 0 for it unless you say it.
 - `UP | {...}` changes a pose, `P.mix(A, B, .5)` is one between, `UP.mirrored()` the same on the other side, `UP.only("right arm")` a part of it.
@@ -1905,6 +1958,7 @@ scene.play(wood.animate.set(year=.1))
 
 - **`at.place`** is the place in the body at rest, in metres from its middle and along its own axes, as it was made: what it is made of goes along as the body moves and turns, and is stretched as you scale it. A size that follows a value is what it is made of: a candle of `height=level.value` that burns down loses its layers and squeezes none (count them from its foot, `at.place.z + 0.5 * p.level`). `at.width` is how wide what is asked for is there: a pattern finer than that should fade, as `noise(seed, k * at.place, k * at.width, 5)` does by itself. `at.depth` is how deep it lies below the skin, for rust from the rim inwards: worked out only for a type that reads it, and 0 on the skin itself. `at.seconds` is the time, for what runs through a body.
 - **Return `Matter(colour)`** for what is opaque. `Matter m; m.color = ...; m.light = ...;` says light of its own too, 0 or more. What a type leaves unsaid is as the body states it.
+- **Its light falls on what stands round it.** A neon tube colours the wall behind it and the cracks of a crust of lava light the floor, each from where the light comes out, by `m.light` alone; a body of red rock reddens its neighbours. There is nothing to say. Detail finer than a 64th of the body counts by its mean there.
 - **`inside=`** shows where [`cut_by`](#a-scene-in-3d) opens a closed solid or a model, as smooth as its skin (`roughness=`), and is one for as many as you like. **`material=`** is a thing carved out of it: `roughness=` and `metalness=` go beside it.
 - `m.way`, how far light goes in it, is for what is seen into, and is refused by name (`NOT_DRAWN_YET`) until that is drawn.
 
@@ -2103,7 +2157,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | show a video, draw over it, stop it, run it by a value | `lake = P.VideoMobject("lake.mov", width=14)`, `lake.animate.set(speed=0)`: [above](#your-own-video) |
 | play a video on a screen in 3D, or in a shape | `color=P.VideoPaint("lake.mov")`: [above](#your-own-video) |
-| magnify a part, show a second camera's picture, compare two moments, look inside a thing | `P.View(window, width=4)`, `P.View(P.Camera(...))`, `P.View(time=8, speed=0)`, `P.View(P.Stage(...))`: [above](#a-picture-in-the-picture) |
+| magnify a part, show a second camera's picture, compare two moments, look inside a thing | `P.View(window, width=4)`, `P.View(P.Camera(...))`, `P.View(time=8, speed=0)`, `P.View(P.Stage(...))`, on a wall or a monitor `P.ViewPaint(...)`: [above](#a-picture-in-the-picture) |
 | fill the frame with a generated clip | `scene.play(scene.video("dawn", "a lake at dawn", duration_s=6))`: [above](#a-generated-shot) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |
@@ -2140,6 +2194,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | put the 3D camera at a place, or fly it | `scene.camera.at = (0, -10, 2)`; `scene.camera.animate.set(at=(4, -6, 3), look_at=clock)`; Manim's `gamma`: `scene.camera.roll = 10*P.DEGREES` |
 | hold a title or a counter still while the view moves | `title.to_corner(P.UL).fix_in_frame()`; after a play it holds from that line on, where it is seen, until `title.unfix_from_frame()`; axes hold what they draw too |
 | give a drawn scene depth, focus and a moving camera | `hills.at_distance(60)`, `scene.camera.animate.travel(8).set(focus=girl)`: [above](#a-drawn-scene-with-depth) |
+| lay a floor, stand people on it, open a door in a drawn scene | `floor.lay_flat(below=1.6)`, `boy.stand_on(floor, at=(3, 12))`: [grounds](#grounds-to-stand-on-walls-a-door-that-opens) |
 | know the frame | `P.config.frame_width`, `P.config.frame_height`: 14.2 by 8 |
 | **Values** | |
 | number an axis in π, in degrees, in percent or in a unit | `numbers=(P.multiples_of(P.PI, r"\pi"), True)`, `P.multiples_of(P.DEGREES, "°")`, `P.multiples_of(.01, "%")`, `P.multiples_of(1, "cm")`; on a `LiveRange` too |

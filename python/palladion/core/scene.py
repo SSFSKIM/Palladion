@@ -41,6 +41,8 @@ from . import footage
 from . import rigs, scales, shaders, shapes, tables
 from . import timing as T
 from .invocation import scene_script
+from .pictures import together as read_together
+from .pictures import trimmed
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -51,7 +53,8 @@ _NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
 class ClipMedia(NamedTuple):
     """What a clip's file is (package.fbs `ClipFile`): its frames, their rate and size as they lie in the file, and its
     colour as H.273 code points, never 2 (unspecified). `turned`: the quarter turns clockwise after which its picture is
-    upright; `uneven`: its frames have times of their own, and these are the nearest at `rate`."""
+    upright; `uneven`: its frames have times of their own, and these are the nearest at `rate`. `alpha`: a `fb.ClipAlpha`;
+    `matte`: the SHA-256, the size in bytes and the `ClipMedia` of the file whose brightness it is, where it isn't the file's own."""
     frames: int
     rate: Fraction
     width: int
@@ -64,6 +67,8 @@ class ClipMedia(NamedTuple):
     sound: bool = False
     turned: int = 0
     uneven: bool = False
+    alpha: int = 0
+    matte: tuple | None = None
 
 
 class Blob(NamedTuple):
@@ -541,6 +546,11 @@ class Scene:
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken",
               "shutter_angle", "gravity")  # what the last write found, for the run that asked for it
 
+    @property
+    def is_compiling(self) -> bool:
+        """Whether a `compiling()` block is open: its package is being written, and no line of the script runs."""
+        return self._compiling
+
     @contextlib.contextmanager
     def compiling(self, also=(), *, last: bool = False):
         """A transaction over the scene: when the block raises, the scene and every node
@@ -1007,6 +1017,7 @@ class _Emitter:
         self.graph = Graph()
         self.resources: list[bytes] = []
         self._images: dict[int, int] = {}
+        self._pictures: dict[tuple[int, bool], tuple[int, tuple | None]] = {}
         self._resource_index: dict[bytes, int] = {}
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
@@ -1769,6 +1780,10 @@ class _Emitter:
         if use is None:
             return None
         b, of, place = self.b, self.named(n, use.node, "is painted with"), use.placed(n)
+        if isinstance(use.node, N.ImagePaint) and use.node.trims and (part := self.picture(use.node)[1]) is not None:
+            a, b_, c, d, x, y = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0) if place is None else place
+            wide, high, left, low = part
+            place = a * wide, b_ * wide, c * high, d * high, a * left + c * low + x, b_ * left + d * low + y
         fb.PaintUseStart(b)
         fb.PaintUseAddNode(b, of)
         if place is not None:
@@ -1808,12 +1823,7 @@ class _Emitter:
             fb.SoftPictureAddInterpolation(b, n.mix)
             return n.KIND, fb.SoftPictureEnd(b)
         seen = None if n.footage is None else self.named(n, n.footage, "shows")
-        r = None if n.pixels is None else self._images.get(id(n.pixels))  # one picture may paint many
-        if n.pixels is not None and r is None:
-            height, width, _ = n.pixels.shape
-            r = self._images[id(n.pixels)] = self.resource(self._flat_resource(fb.ImageDataStart, [
-                (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
-                (fb.ImageDataAddPixels, n.pixels.reshape(-1))], fb.ImageDataEnd))
+        r = None if n.pixels is None else self.picture(n)[0]
         fb.ImagePaintStart(b)
         if seen is None:
             fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
@@ -1824,6 +1834,21 @@ class _Emitter:
         fb.ImagePaintAddWrapU(b, n.wrap[0])
         fb.ImagePaintAddWrapV(b, n.wrap[1])
         return n.KIND, fb.ImagePaintEnd(b)
+
+    def picture(self, n: N.ImagePaint) -> tuple[int, tuple[float, float, float, float] | None]:
+        """The resource of its pixels, and which part of the whole picture that has where it isn't all: its width, height, left and
+        lower side, the picture being 1 by 1."""
+        key = id(n.pixels), n.trims
+        if key not in self._pictures:  # one may paint many
+            pixels, part = n.pixels, None
+            if n.trims and (box := trimmed(pixels[:, :, 3])) is not None:
+                (high, wide, _), (left, top, right, bottom) = pixels.shape, box
+                pixels = np.ascontiguousarray(pixels[top:bottom, left:right])
+                part = (right - left) / wide, (bottom - top) / high, left / wide, 1 - bottom / high
+            self._pictures[key] = self.resource(self._flat_resource(fb.ImageDataStart, [
+                (fb.ImageDataAddWidth, pixels.shape[1]), (fb.ImageDataAddHeight, pixels.shape[0]),
+                (fb.ImageDataAddPixels, pixels.reshape(-1))], fb.ImageDataEnd)), part
+        return self._pictures[key]
 
     def layout_table(self, table: str, members: dict) -> int:
         """A FlexContainer, GridContainer or LayoutItem holding `members` (as
@@ -2259,7 +2284,10 @@ class _Emitter:
         # A video's file last, when every blob is known: it is written by its place among them.
         shown = [n for n, _ in order if isinstance(n, footage.Footage)]
         self._footage = {bytes.fromhex(n.file[0]): (n.file[1], "footage") for n in shown if n.file}
+        mattes = [n.file[2].matte for n in shown if n.file and n.file[2].matte is not None]
+        self._footage.update((bytes.fromhex(digest), (size, "footage")) for digest, size, _ in mattes)
         self._footage.update((digest, (size, role)) for n in shown if n.view is not None for digest, size, role in n.view.blobs)
+        read_together([n.unread for n, _ in order if isinstance(n, N.ImagePaint) and n.unread is not None])
         node_offsets = [None if isinstance(n, footage.Footage) else self.node(n, parent) for n, parent in order]
         node_offsets = [self.node(*order[i]) if at is None else at for i, at in enumerate(node_offsets)]
 
@@ -2510,6 +2538,7 @@ class _Emitter:
     def clip_file(self, digest: bytes, media: ClipMedia | None) -> int:
         """A ClipFile: the blob, and what its file is."""
         b = self.b
+        matte = None if media is None or media.matte is None else self.clip_file(bytes.fromhex(media.matte[0]), media.matte[2])
         fb.ClipFileStart(b)
         fb.ClipFileAddBlob(b, sorted(self._blob_table()).index(digest))
         if media is not None:
@@ -2525,6 +2554,9 @@ class _Emitter:
             fb.ClipFileAddSound(b, media.sound)
             fb.ClipFileAddTurned(b, media.turned)
             fb.ClipFileAddUneven(b, media.uneven)
+            fb.ClipFileAddAlpha(b, media.alpha)
+        if matte is not None:
+            fb.ClipFileAddMatte(b, matte)
         return fb.ClipFileEnd(b)
 
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:

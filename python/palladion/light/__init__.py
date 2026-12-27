@@ -60,6 +60,9 @@ SHADOW_REACH, SHADOW_SOFT, SHADOW_LIFT, SHADOW_SPREAD = 3.0, .025, 1 / 24, .25
 SHADOW_STANDS, SHADOW_LIES = 1.2, .2
 #: How blurred the rim of a hollow is at its floor, a Gaussian's width as a share of the depth.
 RIM_SOFT = .12
+#: A mouth is no pot: light falls into it from all of its opening, and its walls give some of it on. So its lips take so much of a lamp's light from what lies in
+#: it, and the edge of their shadow is about as wide as it is deep: a Gaussian's width as a share of the depth.
+LIPS_TAKE, LIPS_SOFT = .5, .4
 #: How much of what lights the shade is left where none of the lamps' light reaches: into a hollow it comes from every side.
 HOLLOW = .4
 #: What lies in a layer over another, hair over a brow, throws its outline there: how high over it at this share of how much farther out it is
@@ -1609,7 +1612,7 @@ def _let_through(core, nodes: list) -> None:
             if up.parent is not None and any(c.group_part == fb.Part.Clip for c in up.children):  # it is seen inside of the opening, which is drawn beside that
                 rim = next((c for c in up.parent.children if "light_opening" in c.__dict__), node)
             if id(rim) not in rims:
-                rims[id(rim)] = *(_rim(rim, deep) or (None, 0.0)), deep
+                rims[id(rim)] = *(_rim(rim, deep, LIPS_SOFT, LIPS_TAKE) or (None, 0.0)), deep
             picture, down, first = rims[id(rim)]
             if picture is not None:
                 casters += [FormCaster(picture.source, picture=picture, height=down * deep / first, lies=True, lamp=lamp._lamp, inverse=True) for lamp in lit.lamps]
@@ -1661,12 +1664,14 @@ def _blurred(outline, sigma: float) -> SoftPicture:
     return picture
 
 
-def _rim(node, depth: float) -> tuple | None:
-    """The opening of a hollow, `depth` deep in the lengths of its node, blurred as light spreads by the time it is down; and how deep that is where it is drawn."""
+def _rim(node, depth: float, soft: float = RIM_SOFT, takes: float = 1.0) -> tuple | None:
+    """The opening of a hollow, `depth` deep in the lengths of its node, blurred as light spreads by the time it is down, `soft` of that; and how deep that is where it is
+    drawn. `takes`: how much of a light its rim takes."""
     if (had := _outlined([node])) is None:
         warnings.warn(f"set_light: {_paint._named(node)} is drawn by a mask or placed by a layout, and its rim throws no shadow into it", stacklevel=2)
         return None
-    return _blurred(had[0], RIM_SOFT * depth * had[1]), depth * had[1]
+    had[0].opacity = takes
+    return _blurred(had[0], soft * depth * had[1]), depth * had[1]
 
 
 class _Thrown(NamedTuple):

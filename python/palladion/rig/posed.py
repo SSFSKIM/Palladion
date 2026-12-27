@@ -270,6 +270,9 @@ class Posed(Posable, Layer):
     _KEPT = (*Posable._KEPT, "_hands", "_places")
     _TYPE = "Posed"
 
+    #: Whether a side that was drawn as one curve bends much between its ends: then a script reads where it is by the columns that draw it (`parts.Bent.film`).
+    _BENDS_FAR = False
+
     def _begin(self, controls: Controls) -> None:
         """Before the layer is made, which asks for its members."""
         self._speaks(controls)

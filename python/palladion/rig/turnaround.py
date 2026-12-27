@@ -107,7 +107,7 @@ class Head(Acting):
         size, form = math.sqrt(abs(np.linalg.det(s.M))), s.view.form
         self._eyes_at = np.mean([s.place(n, 0.0) for n in ("right eye", "left eye") if n in self._where and seen.index(s) in self._where[n]] or [s.M @ form.centre + s.t], axis=0)
         self._far = BESIDE * 2 * size * float(form.radii[0])
-        ends = (-100.0, 100.0) if any(abs(v.at) > math.pi / 2 + HOLDS for v in seen) else tuple(end(held_to(v.at, v.view._edge, HOLDS)[k] for v in seen) for k, end in enumerate((min, max)))
+        ends = (-100.0, 100.0) if any(abs(v.at) > math.pi / 2 + HOLDS for v in seen) else tuple(end(held_to(v.at, v.view._edge_at, HOLDS)[k] for v in seen) for k, end in enumerate((min, max)))
         self._round_by = ends, (-.4, .4)
         self._acts(first.features, {n: e for v in views[::-1] for n, e in v.expressions.items()}, s.M @ form.centre + s.t, size * form.radii, self._eyes_at,
                    max(v.alive for v in views) if alive is None else alive, turn=seen[0].at, nod=float(first.form.view[1]))
@@ -127,7 +127,7 @@ class Head(Acting):
             self._next_views, self._met, self._last = _join(seen, self._meets, mirrors)
         # A mouth opens as high in every view as in the one nearest to the front, less by a little from the side, where there is only the chin below it.
         size = lambda s: math.sqrt(abs(np.linalg.det(s.M))) * s.view.features.high  # noqa: E731
-        high = size(min((s for s in seen if "mouth" in s.view._shows), key=lambda s: abs(s.at), default=seen[0]))
+        high = size(min((s for s in seen if "mouth" in s.view._in_sight), key=lambda s: abs(s.at), default=seen[0]))
         self._tall = [high / size(s) * (1 - (LESS * math.sin(s.at) ** 2 if s.view.form.side else 0)) for s in seen]
         super().__init__(key=key, **layer)
         self._shown, self._comes = self._own(Pair()), self._own(ValueTracker(0.0))
@@ -187,6 +187,15 @@ class Head(Acting):
     def _rest(self, name: str) -> tuple[float, float]:
         return tuple(map(float, self._sides[self._nearest(name, 0)].place(name, self._sides[0].at)))
 
+    def _goes_to(self) -> tuple[tuple[float, float], tuple[float, float]]:
+        real = self._itself
+        if "_as_far" not in real.__dict__:
+            its = [s.view._goes_to() for s in real._sides]
+            turns = [sorted(_round(s.other_way(v) - s.at) + s.at for v in turn) for s, (turn, _) in zip(real._sides, its)]
+            round_ = any(abs(s.at) > math.pi / 2 + HOLDS for s in real._sides)  # it goes all the way
+            real._as_far = (-math.inf, math.inf) if round_ else (min(a for a, _ in turns), max(b for _, b in turns)), (max(n[0] for _, n in its), min(n[1] for _, n in its))
+        return real._as_far
+
     def _nearest(self, name: str, view: int) -> int:
         """The view that has a place, itself or the one nearest to it."""
         return min(self._where[name], key=lambda i: abs(_round(self._sides[i].at - self._sides[view].at)))
@@ -225,7 +234,7 @@ class Head(Acting):
         at, stands = self._kept("at", turn.x, turn.y), self._kept("stands", *stands)
         self._turn_body(Turn(yaw, pitch, roll, *at), stands)
         # Shoulders that are drawn in one with a view are as they are drawn when it is seen from its own side, and turn as far as the others do.
-        own = self._body is None and self._stands is None and any(s.shoulders for s in self._sides)
+        own = self._body is None and self._carried_by is None and any(s.shoulders for s in self._sides)
         body, = self._kept("body", self._body_turned(yaw)) if own else (0.0,)
         lean, = self._kept("lean", leaning(yaw, pitch, roll))
         # Straight ahead is the middle of an eye that is seen from the front and its front edge from the side, and between them in between.
@@ -329,10 +338,10 @@ class Head(Acting):
     # -- in a figure -----------------------------------------------------------------------
     def _stand_on(self, body: Place, head: Place) -> None:
         super()._stand_on(body, head)
-        M, t = self._stands[2:]
+        M, t = self._carried_by[2:]
         for s in self._sides:
             if s.view._collar is not None:
-                s.view._stands = body, head, M @ s.M, M @ s.t + t
+                s.view._carried_by = body, head, M @ s.M, M @ s.t + t
 
 
 class _Seen(NamedTuple):
@@ -396,7 +405,7 @@ def _meets(seen: tuple) -> np.ndarray:
     out = np.zeros((len(ROUND), len(seen), 2))
     for i, j, half in _neighbours(seen):
         a, b = seen[i], seen[j]
-        both = [n for n in KNOWN[:3] if all(s.own(n) in s.view._shows for s in (a, b))]  # in one order, by which their mean is rounded
+        both = [n for n in KNOWN[:3] if all(s.own(n) in s.view._in_sight for s in (a, b))]  # in one order, by which their mean is rounded
         if 0 < half <= APART / 2 and both:
             whole = np.mean([b.place(n, a.at + half) - a.place(n, a.at + half) for n in both], axis=0) / 2
             for k, s, way in ((i, a, 1), (j, b, -1)):  # nothing where it is seen from its own side, all of it where they change
@@ -451,7 +460,7 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
     lies = {k: {how: _lies(seen[k], how, yaw, _whole(meets, k, yaw)) for how, art in seen[k].view._as.art.items() if art} for k in (i, j)}
     shown = {k: _shown(seen[k].view) for k in (i, j)}
     marks = [tuple(seen[k].place(n, yaw) + _whole(meets, k, yaw) for k in (i, j)) for n in KNOWN
-             if all(s.own(n) in s.known and (not n.endswith("eye") or s.own(n) in s.view._shows) for s in (seen[i], seen[j]))]
+             if all(s.own(n) in s.known and (not n.endswith("eye") or s.own(n) in s.view._in_sight) for s in (seen[i], seen[j]))]
     out: dict = {True: {}, False: {}}
     ears = {i: _far_ear(seen[i], 1), j: _far_ear(seen[j], -1)}
     seen_ = lambda k, what, p: p if ears[k] is None or what != "head" else p.but(ears[k].flat)  # noqa: E731
@@ -532,7 +541,7 @@ def _tip(s: _Seen, painted: Sequence[Painted]) -> np.ndarray | None:
     """The tip of a nose at the edge of the face: what is painted farthest out between the eye and the mouth. Of two eyes the near one counts."""
     view = s.view
     near = SIDES[1] if math.sin(view.form.view[0]) > 0 else SIDES[0]
-    eye = next((n for n in (f"{near} eye", *(f"{side} eye" for side in SIDES)) if n in view._shows), None)
+    eye = next((n for n in (f"{near} eye", *(f"{side} eye" for side in SIDES)) if n in view._in_sight), None)
     if eye is None or "mouth" not in s.known:
         return None
     (_, high), (_, low) = view.form.at([s.known[eye], s.known["mouth"]])

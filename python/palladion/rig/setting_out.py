@@ -4,7 +4,10 @@ What moves all the time between two poses says nothing: the eye is drawn to what
 at once and its joints one after another as they come; what carries limbs takes longer, for it has weight; a drawing that takes another's place does
 so at the moment, and two that blend do it shortly before. The numbers are those of solid figures.
 
-A slow change is said as such: a pair of when it begins and when it is there, `{(3.6, 5): {...}}`, or `within=`."""
+A slow change is said as such: a pair of when it begins and when it is there, `{(3.6, 5): {...}}`, or `within=`.
+
+**That is of a figure**, one rig that has limbs and the body that carries them. A part by itself, an arm on a rig of its own, a head on one joint, a row of drawings,
+is one of several that other acts move, at times that it doesn't know: it goes from pose to pose all the time, so that they stay together."""
 
 from __future__ import annotations
 
@@ -37,7 +40,7 @@ def takes(of: Skeleton, keys: Mapping[float, Mapping], start: Mapping, at_rest: 
     """How long a control takes to its pose at a moment, `(control, seconds)`; `about`: where the shoulder of a hand is that goes to places."""
     chain = {j: c for c, js in of.own.items() for j in js}
     pairs, limbs = [c for c in of.chains if c.startswith(SIDES)], of.limbs()  # the back carries the limbs of a figure that has some, and not a scarf
-    carries = {j for c in pairs or of.chains if (top := next((j for j in of.own[c] if of.parent[j] is not None), None)) for j in _up(of, of.parent[top]) if chain.get(j) != c and j not in limbs}
+    carries = {j for c in pairs if (top := next((j for j in of.own[c] if of.parent[j] is not None), None)) for j in _up(of, of.parent[top]) if chain.get(j) != c and j not in limbs}
     bones = {c: [math.hypot(*of.bone(j)) if of.parent[j] is not None else 0.0 for j in js] for c, js in of.own.items()}
     size = {c: sum(b) or 1.0 for c, b in bones.items()}
     lever = {j: max(sum(b[i + 1:]) / (sum(b[1:]) or 1.0), LEAST) for c, b in bones.items() for i, j in enumerate(of.own[c])}

@@ -44,7 +44,7 @@ SOON = .2
 class Stance:
     """`rest`: where each joint and mark of the figure is in the drawings of this stance; `turn`: how far what hangs from each joint is turned there
     from how the figure's own drawing has it; `off`: how far a mark is out of its place on what carries it; `told`: the joints and marks whose places were said, the others being where these carry them; `by`: which
-    of them say how near the figure is to it; `good`: up to which share of the way to the next its drawings are good; `ends`: the joints at the end of a limb, or a head, whose turn was said, which no bone shows. Of one from another side
+    of them say how near the figure is to it; `good`: up to which share of the way to the next its drawings are good; `ends`: the joints at the end of a limb, or a head, whose turn was said, which no bone shows; `alone`: `off` but for how far the body has a mark on it there, going with its limbs (`trunk`). Of one from another side
     (`views.Views`), `view`: how the figure is turned there, `flat`: where its joints are in the plane in which it is posed, and `out`: how far out of where they are seen the drawing has them."""
 
     name: object
@@ -58,6 +58,7 @@ class Stance:
     flat: Mapping[str, tuple[float, float]] | None = None
     out: Mapping[str, tuple[float, float]] = field(default_factory=dict)
     ends: frozenset = frozenset()
+    alone: Mapping[str, tuple[float, float]] = field(default_factory=dict)
 
     @property
     def stands(self) -> Mapping[str, tuple[float, float]]:

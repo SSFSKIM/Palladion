@@ -398,7 +398,11 @@ Amount openness<let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near,
 // What a white matte surface sends of it.
 float3 aroundLight(Lit* lit, int2 p, Surface s, float3 normal) {
 #ifdef VIEW_ALL_ROUND
-    if (hasRound(lit)) return roundLight(aroundOf(lit), roundIn(lit->around, p, s, any(normal != s.normal), normal.z), surfacePoint(lit->camera, p, s), normal);
+    if (hasRound(lit)) {
+        Round r = allArrives(normal.z);
+        if (s.lit) r = roundIn(lit->around, p, s, any(normal != s.normal), normal.z);
+        return roundLight(aroundOf(lit), r, surfacePoint(lit->camera, p, s), normal);
+    }
 #endif
     return SHADED->step[0].env.rgb;
 }

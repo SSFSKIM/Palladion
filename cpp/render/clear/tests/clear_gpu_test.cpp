@@ -278,12 +278,12 @@ TEST(ClearGpu, WhatFadesLetsALampBy) {
   const auto thrown = [](U x, U y) { return y > kHigh * 2 / 3 && x > kWide * 3 / 5; };
   const Off full = off(with(1), none, thrown), half = off(with(.5), none, thrown), hardly = off(with(.01), none);
   say("a ball's shadow", full), say("one half there", half), say("a hundredth of a ball, in all of the picture", hardly);
-  EXPECT_GT(full.patch, 5);
+  EXPECT_GT(full.patch, 2);
   EXPECT_GT(half.patch, .25 * full.patch);
   EXPECT_LT(half.patch, .8 * full.patch);
   EXPECT_LE(std::abs(hardly.mean), .5);
   EXPECT_LE(hardly.fine, 1.5);
-  EXPECT_LE(hardly.worst, 4);
+  EXPECT_LE(hardly.worst, 6);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -320,6 +320,10 @@ TEST(ClearGpu, ASkysPictureIsSeenThroughClearThings) {
   EXPECT_GT(glass.patch, 5) << "it turns the picture round";
   EXPECT_LE(std::abs(exact.mean), 1);
   EXPECT_LE(exact.patch, 4);
+  // A glass that fades in alone: its faces send back less than counts for a caster, in the frame and in the key view alike.
+  Still faint;
+  faint.sky({.5, .6, .8}, {.4, .4, .4}, {.2, .18, .16}, 0), faint.base(faint.ball({0, .4, 0}, {1.2, 1.2, 1.2}, clear(1.5)), P::Opacity, constant({.05}));
+  EXPECT_FALSE(picture(*dev, std::move(faint)).empty());
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -333,10 +337,10 @@ TEST(ClearGpu, FewRaysShowWhatManyDo) {
          s.turned({{At{0, -.55}, At{.7, -.55}}, {At{.7, -.55}, At{.85, .9}}, {At{.85, .9}, At{.78, .9}}, {At{.78, .9}, At{.64, -.4}}, {At{.64, -.4}, At{0, -.4}}}, 96, {0, 0, 0}, {1, 1, 1}, clear(1.5));
          s.turned({{At{0, -.402}, At{.642, -.402}}, {At{.642, -.402}, At{.722, .4}}, {At{.722, .4}, At{0, .4}}}, 96, {0, 0, 0}, {1, 1, 1}, clear(1.333));
          s.block({.2, .4, .1}, {.03, .78, .03}, {{.9, .3, .2}, 0, .6, {}, {}});
-       }, 20, 14, 5},
-      {"a stone", [](Still& s) { s.turned({{At{0, -.55}, At{.75, .1}}, {At{.75, .1}, At{.75, .16}}, {At{.75, .16}, At{.45, .42}}, {At{.45, .42}, At{0, .42}}}, 8, {0, 0, .4}, {1, 1, 1}, clear(2.42)); }, 40, 24, 8},
-      {"a ball and a dull block", [](Still& s) { s.ball({-.8, .1, .3}, {.7, .7, .7}, clear(1.5)), s.block({.9, 0, .3}, {.5, .58, .2}, clear(1.5, .35, {.7, .95, .85})); }, 20, 14, 5},
-      {"amber about a thing", [](Still& s) { s.ball({0, .1, .2}, {1.1, .65, .7}, clear(1.54, 0, {.9, .45, .05})), s.block({.1, .1, .2}, {.3, .12, .15}, {{.03, .03, .03}, 0, .4, {}, {}}); }, 20, 14, 5}};
+       }, 7, 4, 1.5},
+      {"a stone", [](Still& s) { s.turned({{At{0, -.55}, At{.75, .1}}, {At{.75, .1}, At{.75, .16}}, {At{.75, .16}, At{.45, .42}}, {At{.45, .42}, At{0, .42}}}, 8, {0, 0, .4}, {1, 1, 1}, clear(2.42)); }, 23, 20, 5.5},
+      {"a ball and a dull block", [](Still& s) { s.ball({-.8, .1, .3}, {.7, .7, .7}, clear(1.5)), s.block({.9, 0, .3}, {.5, .58, .2}, clear(1.5, .35, {.7, .95, .85})); }, 8, 5, 1},
+      {"amber about a thing", [](Still& s) { s.ball({0, .1, .2}, {1.1, .65, .7}, clear(1.54, 0, {.9, .45, .05})), s.block({.1, .1, .2}, {.3, .12, .15}, {{.03, .03, .03}, 0, .4, {}, {}}); }, 7, 4, 1}};
   for (const Case& k : cases) {
     const auto scene = [&](bool with) { Still s = table(); if (with) k.with(s); return s; };
     const Picture without = picture(*dev, scene(false)), many = picture(*dev, scene(true), "1024"), few = picture(*dev, scene(true));

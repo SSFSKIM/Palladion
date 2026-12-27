@@ -4,6 +4,7 @@ row of a matrix, so whatever moves a tracker moves it. Pictures, textures and sa
 
 from __future__ import annotations
 
+import functools
 import inspect
 import os
 import re
@@ -23,6 +24,7 @@ from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.paint.gradients import Paint
+from palladion.paint.videos import VideoPaint
 from palladion.theme.colors import Color, LiveColor, color
 
 from . import source
@@ -187,6 +189,8 @@ class _Shader(Mobject):
                 reads[name], textures[name] = value, value.column
             elif isinstance(value, ShaderTexture):
                 reads[name], textures[name] = value, value.node
+            elif isinstance(value, VideoPaint):
+                textures[name] = value.shown() if value.playing.file.plate is None else value.pixels
             elif isinstance(value, os.PathLike) or isinstance(value, str) and Path(value).suffix.lower() in source.PICTURES:
                 textures[name] = source.pixels(source.found(value, what, site), what)
             elif isinstance(value, np.ndarray) and (value.ndim == 3 or value.ndim == 2 and _reads_texture(made, type_name, name)):
@@ -572,18 +576,18 @@ class ShaderMatter(_Shader):
         return new
 
 
+@functools.lru_cache(maxsize=64)  # a scene's materials are mostly of a few files
 def _said_by(text: str, type_name: str, interfaces: str) -> str:
     """The code of a Slang text without what its other types of `interfaces` say, which `type_name` does not call."""
     text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
     for other in reversed(list(re.finditer(rf"\bstruct\s+(\w+)\s*:\s*(?:{interfaces})\b[^{{]*", text))):
         if other[1] != type_name:
-            depth, end = 0, other.end()
-            while end < len(text):
-                depth += {"{": 1, "}": -1}.get(text[end], 0)
-                end += 1
+            depth = 0
+            for brace in re.compile("[{}]").finditer(text, other.end()):
+                depth += 1 if brace[0] == "{" else -1
                 if depth == 0:
                     break
-            text = text[:other.start()] + text[end:]
+            text = text[:other.start()] + (text[brace.end():] if depth == 0 and other.end() < len(text) else "")
     return text
 
 
