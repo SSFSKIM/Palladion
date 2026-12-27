@@ -16,7 +16,7 @@ EffectsAt effects_of(const ir::Container& package, const eval::SceneEvaluator& e
   const eval::EvaluatedScene now = evaluator.evaluate(opens);
   Shaders::Kept kept;
   std::map<ir::Hash, std::shared_ptr<const Image>> images;
-  Shaders shaders{*package.package(), now.nodes, package, kept, images, out.shaders, threads};
+  Shaders shaders{*package.package(), now.nodes, now.nodes, package, kept, images, out.shaders, threads};
   struct One {
     std::shared_ptr<const Code> code;
     Code::Values values;
