@@ -227,7 +227,7 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c);
   // After what it holds of the pixels' other surfaces, of every surface what glass lets by (shared_rays.slang, letsAt).
   const A lets = behind(*c.nodes[0], c.frame) ? 4 * (A(c.width) * c.height + rest) : 0;
-  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 6 * 4 * tiles, kOwnHead + 8 * own, 8 * rest + 4 * A(c.width) * c.height + lets, 0, 0, 0, 0, tiles * kNodeLamps * kOutline, 0, 0, kOwnHead};
+  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 7 * 4 * tiles, kOwnHead + 8 * own, 8 * rest + 4 * A(c.width) * c.height + lets, 0, 0, 0, 0, tiles * kNodeLamps * kOutline, 0, 0, kOwnHead};
   s.extents.resize(s.slots.size());
   {
     using namespace rays::parts;

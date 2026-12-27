@@ -33,12 +33,13 @@ import palladion.gpu.push;
 
 struct Push<Lights, Edges> {
     ShadowFrame* frame;
-    uint* tiles;   // five lists of tiles, and one of knots: kTileHead words, their dispatches' arguments first, and then the lists one after
+    uint* tiles;   // five lists of tiles, one of knots, and nearAt's words: kTileHead words, their dispatches' arguments first, and then the lists one after
                    // another. Of a second view the words alone
     uint* own;     // in the outlines' passes, and csNeed and csEdges, the outlines; else the surfaces that ask for themselves: kOwnHead words, then two words a surface, from the front those that
                    // ask what is opaque alone and from the back those that ask what is translucent too
+    [MayBeNullIn("csFit csLess")]  // engine.copies, of things that move and have none
     uint* rest;    // of a pixel's other surfaces, by Surface::index: the light
-    [MayBeNullIn("csOwn")]  // of a second view
+    [MayBeNullIn("csOwn csDownLess")]  // of a second view; engine.copies
     uint* spare;   // of the same: the light between the two passes of the filter, and what `width` is of a first; two words each.
                    // And after those marksAt's words, and csClear's
     uint4* others;  // Surfaces::rest
@@ -102,6 +103,7 @@ uint2 size() { return uint2(g.frame->camera.width, g.frame->camera.height); }
 uint2 blocks() { return (size() + 3u) / 4u; }
 uint2 tilesOf() { return (size() + 7u) / 8u; }
 uint tileList(uint which) { return kTileHead + which * tilesOf().x * tilesOf().y; }
+uint nearAt(uint2 tile) { return tileList(6u) + tile.y * tilesOf().x + tile.x; }  // whether the tile is in kNear, from csEdges on
 
 // Three shares in ten bits each. In the upper two, what csOwn leaves: 0 a surface that shares; else it has asked some lamps
 // for itself (`width` says which), and of those 1 shares on along its row, 2 along its column, 3 with nobody.
@@ -579,6 +581,7 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
     const bool wide = near && claims(id.xy, sum / max(met, 1.0));
     if (here) list(kEdge, id.xy, wide ? 1u : 0u);
     if (near) list(kNear, id.xy, wide ? 1u : 0u);
+    g.tiles[nearAt(id.xy)] = near ? 1u : 0u;
 }
 
 // The edges' width at a pixel: between the four blocks about it, of those that have an edge.

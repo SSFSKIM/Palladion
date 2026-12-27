@@ -469,8 +469,7 @@ float3 gatherLess<let down : bool>(int2 p, Plane m, float3 reach, bool mine, out
     const int far = int(ceil(max(wide.x, max(wide.y, wide.z)) - .5));
     for (int t = -far; t <= far; ++t) {
         const int2 q = p + way * t;
-        if (any(q < 0) || any(q >= int2(size()))) continue;
-        float w = 1.0;
+        if (any(q < 0) || any(q >= int2(size())) || g.tiles[nearAt(uint2(q) / 8u)] == 0u) continue;  // csLess wrote the near tiles
         if (t != 0 || !mine) {
             const uint2 key = g.k.Load(int3(q, 0));
             if (!onPlane(m, q, key)) continue;
