@@ -334,7 +334,7 @@ struct Drawer {
   std::multiset<std::string> ran;
   Drawer(gpu::Device& device, const Meshes& m) : d(device), meshes(m), store(device) {
     std::string why;
-    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
   }
   void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const Ask& ask, std::vector<std::uint8_t>& out) {
