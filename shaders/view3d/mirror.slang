@@ -107,6 +107,9 @@ struct MirrorFrame {
     float blends;      // csMix takes a neighbour that mirrors another way by so much of the lobe
     uint deep;         // how often what comes to a thing met is followed among what stands about it
     uint open;         // what all of the sky and the fill reaches asks nothing: nothing stands in the way of any of its lobe
+    float slides;      // where what is mirrored slides from one pixel to the next by more than so many times the lobe's width, as
+                       // about the foot of a ball, no place stands for the pixels about it: they have rays of their own
+    uint3 spare;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -798,7 +801,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             if (n == 0u && step == 1u) says.past = clear * min(next.far, 1e6);
             const float3 left = o.round * share * next.before;
             const float on = step < g.frame->steps && next.far < 1e6 ? o.shines * saturate(first * float(forks) * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) : 0.0;
-            light += o.round * share * (skyAlong(seen, to, o.m.s.width, float(forks)) * next.through + seen.fill.rgb * lerp(next.fill, next.through, on));
+            light += o.round * share * (skyAlong(seen, to, o.width, float(forks)) * next.through + seen.fill.rgb * lerp(next.fill, next.through, on));
             if (on < 1.0 && next.far < 1e6) {  // what it meets is lit as things there are, and less the nearer it is
                 float3 unused, comes;
                 sentOn(o.m.s.position, o.m.s.normal, to, unused, comes);
@@ -1760,7 +1763,8 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 }
             // Along a tube's edge a pixel turns away faster than the places say. The next one serves there all the same: a few rays of its
             // own would draw the edge in dots.
-            bool serves = best >= 0;
+            const float slides = surfacePixel(camera(), f) * stands;
+            bool serves = best >= 0 && !(g.frame->own != 0u && g.frame->slides > 0.0 && slides > g.frame->slides * v.s.width);
             if (serves && g.frame->own != 0u && away[best] > 9.0 * (v.s.width * v.s.width + turns)) {
                 const int2 q = mid + int2(best % 3, best / 3) - 1;
                 const float3 lean = fromOctahedral(g.sides[uint(q.y) * places().x + uint(q.x)].normal, 16) - v.s.normal;
