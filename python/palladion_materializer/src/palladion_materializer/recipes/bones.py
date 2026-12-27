@@ -455,7 +455,11 @@ def _on_legs(tree: Tree, body: str, wings: int = 0) -> tuple[Tree, dict[int, str
         raise NotFound(f"it has {len(feet)} feet, and stands on {2 * pairs}")
     two = _two_and_two(P, feet, pairs, tree)
     others = [e for e in tree.ends() if not any(e in f for pair in two for f in pair)]
-    tips = _tips(tree, others, two[-1][0][0]) if wings else ()
+    if wings:  # a tail that is seen from the side reaches out as far as they do, but hangs
+        hips_at = P[tree.way(two[0][0][0], two[0][1][0]), 2].max()
+        tips = _tips(tree, [e for e in others if P[e, 2] > hips_at], two[-1][0][0])
+    else:
+        tips = ()
     if wings:
         others = [e for e in others if e not in tips and not any(_beside(tree, e, t, two[-1][0][0]) for t in tips)]
     nose = _foremost(tree, others) if others else -1
@@ -575,7 +579,9 @@ def _hung_on(tree: Tree, trunk: list[int], tips: list[int], feet: list[list[int]
     top = max(P[trunk[-1], 2], P[trunk[-2], 2])
     for (_, sign), tip in zip(SIDES, tips):
         up = tree.up(tip)
-        way = up[: next(k for k, b in enumerate(up) if b in trunk)][::-1]  # the root may lie behind the trunk
+        way = up[: next((k for k, b in enumerate(up) if b in trunk), 0)][::-1]  # the root may lie behind the trunk
+        if not way:
+            raise NotFound("a wing hangs from no part of its back")
         near = 0.4 * sign * (P[way[1], 0] - middle) if len(way) > 1 else 0
         for b, p in enumerate(tree.parents):
             if near > 0 and p in trunk and b not in trunk and b not in legs and b != way[0] and P[b, 2] < top:
