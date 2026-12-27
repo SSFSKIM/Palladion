@@ -35,7 +35,7 @@ from .drawn import One
 from .face import ACROSS, AHEAD
 from .form import Turn, leaning
 from .head import ASLANT, LAGS, Acting, Does, Face, Spot, held_to
-from .meets import Lies, Painted, drawn_back, met, out_of_sight, painted, returning, toward
+from .meets import Lies, Painted, Whole, drawn_back, met, out_of_sight, painted, returning, toward
 from .neck import ALONG, BENDS, Stand, UnderJaw
 from .points import Place
 from .reads import Pair, held, hold, place_of, write
@@ -496,6 +496,18 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
                     out[k == i][how] = goes, _ = returning(lies[k][how], skins, head, way, about, hidden), ((False, how), (False, on[0]), (True, on[1]))
                     if not whole:
                         back([(lies[k][how], h, shape) for h, shape, *_ in seen[k].view._as.art[how]], goes, skins, head, way)
+    # What is stiff goes over whole into the same of the other, or with the head where that has none.
+    stiff = {k: {how: np.concatenate([lies[k][how].there(shape.points) for _, shape, *_ in seen[k].view._as.art[how]]) for how in lies[k] if _part(how) == "stiff"} for k in (i, j)}
+    for k, other, way in ((i, j, 1), (j, i, -1)):
+        for how, at in stiff[k].items():
+            about = np.concatenate([shape.points for _, shape, *_ in seen[k].view._as.art[how]])
+            middle = lambda p: (p.min(0) + p.max(0)) / 2  # noqa: E731
+            its = min(stiff[other], key=lambda h: float(np.linalg.norm(middle(stiff[other][h]) - middle(at))), default=None)  # noqa: B023
+            if its is not None:
+                out[k == i][how] = toward(lies[k][how], lies[other][its], Whole(at, stiff[other][its]), way, about), ((True, its),)
+            else:
+                head = founds["head"]
+                out[k == i][how] = toward(lies[k][how], lies[k][how], Whole(at, by=None if head is None else lambda p: head.half(p, way)), way, about), ((False, how),)  # noqa: B023
     for what in (w for w in ("head", "hair") if founds[w] is not None):
         edges = [founds[w] for w in (("head",) if what == "head" else ("head", "hair")) if founds[w] is not None]
         for k, other, way in ((i, j, 1), (j, i, -1)):
@@ -557,7 +569,7 @@ def _far_ear(s: _Seen, way: int):
 
 
 def _part(how: tuple) -> str:
-    return "behind" if how[1] else "hair" if how[0] > 1.1 else "head"
+    return "stiff" if isinstance(how[2], tuple) else "behind" if how[1] else "hair" if how[0] > 1.1 else "head"
 
 
 def _shown(view: Face) -> list[tuple]:

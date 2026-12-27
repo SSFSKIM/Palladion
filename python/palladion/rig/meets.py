@@ -281,6 +281,23 @@ def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, ea
     return out
 
 
+class Whole:
+    """How two drawings of one stiff thing meet, or one and what the head does under it (`by`): neither bends, and where they change the one's sides are where the other's are."""
+
+    def __init__(self, one: np.ndarray, other: np.ndarray | None = None, by: Callable | None = None):
+        box = lambda p: (p.min(0), p.max(0))  # noqa: E731
+        (low, high), of = box(one), None if other is None else box(other)
+        middle = (low + high) / 2
+        if of is None:
+            shift = np.zeros(2) if by is None else by(middle[None])[0] - middle
+            of = low + 2 * shift, high + 2 * shift
+        self.from_, self.size = middle, np.maximum(high - low, 1e-9)
+        self.to, self.by = (middle + (of[0] + of[1]) / 2) / 2, (self.size + of[1] - of[0]) / 2
+
+    def half(self, points: np.ndarray, way: int = 1) -> np.ndarray:
+        return self.to + (points - self.from_) * self.by / self.size
+
+
 def _toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hides: Callable | None, within: tuple | None) -> Toward:
     """`hides`: takes places that are out of sight where the two change to where they are then, in the drawing."""
     low, cell, size, p = _told(about)
