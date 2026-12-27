@@ -1971,7 +1971,8 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         else its.w = 0.0;
         // Before what is in focus stands what is near, but for the soft share of the same things, which is in that too; and behind it, in all that is
         // left of the pixel, what is far.
-        const float lets = max(1.0 - pane.a - its.w, 0.0), after = 1.0 - max(soft.near.a - its.x * lets - its.w, 0.0);
+        // The places have that share, `same`, only where what stands before lets it be seen: so of near.a = before + (1 - before) same what is before is left.
+        const float lets = max(1.0 - pane.a - its.w, 0.0), same = its.x * lets + its.w, after = saturate((1.0 - soft.near.a) / max(1.0 - same, 0.02));
         // Where its places hardly find it, what is left is none of it: what is in focus covers a little less than all where it is drawn out.
         const float takes = after * (sharp.a * lets + pane.a), back = soft.far.a > 1e-4 ? min(max(1.0 - soft.near.a - takes, 0.0), 2.0 * soft.far.a) : 0.0;
         const float by = after * lets / max(1.0 - pane.a, 1e-3);
