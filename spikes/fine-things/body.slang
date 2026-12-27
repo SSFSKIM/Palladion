@@ -178,7 +178,7 @@ float nearLets(float4 near, float3 d) { return exp(-exp(near.w - dot(near.xyz, d
 
 float moreNear(float4 near, float4 cells, float3 d) { return min((1.0 - nearLets(near, d)) / max(1.0 - nearLets(cells, d), .02), 3.0); }
 
-struct Near { float4 lets, cells; uint a, b; float f; };  // between two of a strand's points
+struct Near { float4 lets, cells; uint a, b; float f, h; };  // between two of a strand's points; h: where across it, 2: all of it
 float maskLets(uint i, float3 to) {
     const uint4 m = gMask[i];
     float sum = 0.0, all = 1e-6;
@@ -438,7 +438,7 @@ void csRound(uint3 t3 : SV_DispatchThreadID) {
     if (!sky) {
         float far;
         const Lamp l = gLamps[g.part];
-        to = lampFrom(l, p, .5, lit, far);
+        to = lampFrom(l, p, .5, lit, far), lit = lampBrings(l, p);
         if (l.kind == 2u) sideX = (l.x - to * dot(l.x, to)) * (.57735 / far), sideY = (l.y - to * dot(l.y, to)) * (.57735 / far);
     }
     float coherent;
@@ -705,6 +705,12 @@ float3 strandLit(float3 p, float3 t, float3 v, float3 colour, Near about, uint w
                 wider.along = seen.along + along2;
                 const LookCell c = lookAt(seen.cosine, abs(atan2(dot(to, b), dot(to, e))), sqrt(about2));
                 const float4 along = strandAlong(wider, up);
+                if (abs(about.h) < 1.0) {
+                    const StrandAcross at = strandAcross(look, seen.cosine, about.h);
+                    const StrandSends x = strandSends(look, wider, at, strandParts(at, loss), up, atan2(dot(to, b), dot(to, e)));
+                    one += brought * (l.casts == 0u ? 1.0 : nearLamp(about, to)) * (x.outside + x.inside);
+                    continue;
+                }
                 one += brought * (l.casts == 0u ? 1.0 : nearLamp(about, to)) * (c.w0 * along.x + c.w1 * along.y * exp(-loss * c.m1) + c.w2 * along.z * exp(-loss * c.m2) + restOf(row.rest, loss) * along.w / (2.0 * PI));
             }
             sum += one / float(n * n) * gOwn[k].SampleLevel(gLinear, in, 0.0).y;

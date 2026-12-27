@@ -47,14 +47,18 @@ for name in sys.argv[1].split(","):
     swings("still, a tenth of the strands going", [d.draw(cam, kept=n * (1 - .1 * k / 11), spread=spread) for k in range(12)])
     swings("still, a tenth going at once in each frame", [d.draw(cam, kept=n * (1 - .1 * (k % 2)), spread=spread) for k in range(12)])
     swings("moving by a pixel in all", [d.draw(moved(cam, right=one * k / 11, up=.6 * one * k / 11), kept=n, spread=spread) for k in range(12)])
-    swings("moving ahead by a tenth, strands following", [d.draw(moved(cam, ahead=far * .1 * k / 11), kept=n * (1 - .1 * k / 11), spread=spread) for k in range(12)])
+    whole = [d.draw(moved(cam, ahead=far * .1 * k / 11), kept=1e9, spread=spread) for k in range(12)]
+    swings("moving ahead by a tenth, all strands", whole)
+    fewer = [d.draw(moved(cam, ahead=far * .1 * k / 11), kept=n * (1 - .1 * k / 11), spread=spread) for k in range(12)]
+    swings("the same with strands following", fewer)
+    swings("how the two differ", [np.concatenate([(a - b)[..., :3], b[..., 3:]], -1) + np.array([1, 1, 1, 0]) * (b[..., :3] @ Y).sum() / (b[..., 3] > .5).sum() for a, b in zip(fewer, whole)])
     # the blur: 14 px over the shutter against 48 pictures of its moments
     rows = []
     for px in (4, 14):
         to = moved(cam, right=px * one, up=.3 * px * one)
-        true = np.mean([d.draw(moved(cam, right=px * one * (k + .5) / 48, up=.3 * px * one * (k + .5) / 48), kept=n, spread=spread) for k in range(48)], 0)
+        true = np.mean([d.draw(moved(cam, right=px * one * (k + .5) / 48, up=.3 * px * one * (k + .5) / 48), kept=n, spread=spread, solids=False) for k in range(48)], 0)
         for slots in (1, 2, 4):
-            a = d.draw(cam, to, kept=n, spread=spread, slots=slots, timed=4 if slots == 4 or slots == 1 else 0)
+            a = d.draw(cam, to, kept=n, spread=spread, slots=slots, solids=False, timed=4 if slots == 4 or slots == 1 else 0)
             f = lambda x, m: x[:h // m * m, :w // m * m].reshape(h // m, m, w // m, m, 4).mean((1, 3))
             out = []
             for m in (1, 4):

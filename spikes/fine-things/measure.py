@@ -11,7 +11,8 @@ def beside(a, z, cell=12):
     m = f(z[..., 3:])[..., 0] > .3
     p, q = f(a[..., :3])[m] @ [.2627, .6780, .0593], f(z[..., :3])[m] @ [.2627, .6780, .0593]
     r = p / np.maximum(q, 1e-9)
-    return f"sum {p.sum() / q.sum():.3f}, rms over the mean {np.sqrt(((p - q) ** 2).mean()) / q.mean():.3f}, ratio's 5, 50, 95% {np.percentile(r, 5):.2f} {np.percentile(r, 50):.2f} {np.percentile(r, 95):.2f}"
+    c = f(a[..., :3])[m].sum(0) / f(z[..., :3])[m].sum(0)
+    return f"sum {p.sum() / q.sum():.3f} (by colour {c[0]:.3f} {c[1]:.3f} {c[2]:.3f}), rms over the mean {np.sqrt(((p - q) ** 2).mean()) / q.mean():.3f}, ratio's 5, 50, 95% {np.percentile(r, 5):.2f} {np.percentile(r, 50):.2f} {np.percentile(r, 95):.2f}"
 
 
 

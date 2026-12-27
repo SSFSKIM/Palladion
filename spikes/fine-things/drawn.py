@@ -57,7 +57,7 @@ class Drawn:
         s.first = go("csGround", [s.width, s.height, 1], dict(gGroundOut=s.ground))
         return out
 
-    def draw(s, cam, cam1=None, kept=1e9, slots=1, timed=0, **more):
+    def draw(s, cam, cam1=None, kept=1e9, slots=1, timed=0, solids=True, **more):
         cam1, s.found = cam1 or cam, 1
         device.wait()
 
@@ -71,7 +71,13 @@ class Drawn:
             device.wait()
             return (time.time() - t) * 1000 / times
         p = s.passes(cam, cam1, kept, slots, **more)
-        run([s.first] + p[:4])
+        if solids:
+            run([s.first] + p[:4])
+        else:  # nothing behind: far, and without light
+            e = device.create_command_encoder()
+            e.copy_buffer(s.ground, 0, buf(np.tile(np.array([0, 0, 0, 1e6], np.float32), s.width * s.height), 16), 0, s.width * s.height * 16)
+            device.submit_command_buffer(e.finish())
+            run(p[:4])
         s.found = int(s.args.to_numpy().view(np.uint32)[3])
         p = s.passes(cam, cam1, kept, slots, **more)
         run(p)

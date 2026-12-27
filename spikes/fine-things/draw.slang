@@ -37,7 +37,7 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
     // Behind so much of the body that nothing of it is seen.
     if (far <= 0.0 || through(p.xyz, v, 1.0, 1e6) < .004) { o.width = 0.0; gPointOut[i] = o; return; }
     const float3 a = gP[k > 0u ? i - 1u : i].xyz, b = gP[k + 1u < g.points ? i + 1u : i].xyz;
-    const Near about = { gNear[i], gFit[i], i, i, 0.0 };
+    const Near about = { gNear[i], gFit[i], i, i, 0.0, 2.0 };
     const float3 light = strandLit(p.xyz, normalize(b - a), v, colourAt(s, float(k) / float(g.points - 1u)), about, 3u, (g.part & 8u) != 0u ? w.wider * share(s) : 1.0);
     // One that stands for many covers as much as they do, spread over as much of the picture as lies between it and the next that is drawn.
     const float all = cellAt(p.xyz, 0.0).all, px = (.5 * float(g.height) / w.tan_) / far, own = o.width;

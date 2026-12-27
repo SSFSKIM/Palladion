@@ -1,10 +1,10 @@
 // A picture whose strands are found exactly, by rays, and lit by the cells: the light's own errors, without a drawing's.
 #include "truth.slang"
 #include "body.slang"
-Near nearAt(uint strand, float along) {
+Near nearAt(uint strand, float along, float h = 2.0) {
     const float x = along * float(g.points - 1u), i = min(floor(x), float(g.points - 2u));
     const uint a = strand * g.points + uint(i);
-    Near o = { lerp(gNear[a], gNear[a + 1u], x - i), lerp(gFit[a], gFit[a + 1u], x - i), a, a + 1u, x - i };
+    Near o = { lerp(gNear[a], gNear[a + 1u], x - i), lerp(gFit[a], gFit[a + 1u], x - i), a, a + 1u, x - i, h };
     return o;
 }
 [shader("compute")]
@@ -19,7 +19,7 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
         const float3 d = normalize(g.ahead + g.right * (at.x * g.tan_ * float(g.width) / float(g.height)) - g.up * (at.y * g.tan_));
         const Met m = follow(g.eye, d, 0.0, 1e6, -1);
         if (m.strand == -1 && (g.part & 4u) == 0u) sum += float4(solidLit(m.place, m.normal), 1.0);
-        else if (m.strand >= 0) sum += float4(strandLit(m.place, m.way, -d, colourAt(uint(m.strand), m.along), nearAt(uint(m.strand), m.along), g.part), 1.0);
+        else if (m.strand >= 0) sum += float4(strandLit(m.place, m.way, -d, colourAt(uint(m.strand), m.along), nearAt(uint(m.strand), m.along, (g.part & 16u) != 0u ? m.h : 2.0), g.part), 1.0);
     }
     gSum[p.y * g.width + p.x] += sum;
 }
