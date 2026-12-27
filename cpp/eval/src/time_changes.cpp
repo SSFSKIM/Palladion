@@ -273,7 +273,7 @@ void TimeChanges::make(std::uint32_t node) {
   Holds out;
   if (n.op == ExprOp::Select) {
     out = choice_holds(n);
-  } else if (n.op != ExprOp::Time) {
+  } else if (n.op != ExprOp::Time && n.op != ExprOp::Column) {  // a row's value is its samples', or a formula's
     out = {{kMin, kMax}};
     for (const std::uint32_t o : n.operands()) out = meet(out, holds(o));
     if (n.op == ExprOp::Sampled)

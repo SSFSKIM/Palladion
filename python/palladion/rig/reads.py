@@ -198,6 +198,12 @@ def _reader():
                 h = SimpleNamespace(node=target.node)
             if h is None or not (target.frame is None or is_scene(target.frame)) or target.channel not in ("world", "anchor_box", "points_box"):
                 return super()._read(target, frame)
+            if target.channel == "world" and hasattr(h, "_world_now"):  # a part of a solid figure
+                col, row = divmod(target.component, 4)
+                stands = self.__dict__.setdefault("stands", {})
+                if id(h) not in stands:
+                    stands[id(h)] = h._world_now()
+                return np.float64(stands[id(h)][row, col])
             if self.state is not None:
                 h = self.state.answer(h, "get_center") or h
             v = _world(h, target.component) if target.channel == "world" else _box_component(h, target.channel, target.component)

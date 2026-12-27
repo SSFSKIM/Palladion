@@ -932,6 +932,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           external = st->source() != S::StepSource::Traced && st->source() != S::StepSource::Planned;
   bool rows = false;  // copies, lines and clouds, which come after where the tables of their rows stand, which may be later nodes
   for (std::uint32_t i = 0; i < count && !rows; ++i) rows = uses_rows(*comp->nodes()->Get(i));
+  // And what goes by rows that a simulation gives: whether anything that the simulation reads does is seen by the steps (check_bake_reads).
+  rows = rows || (count && std::ranges::any_of(*comp->nodes(), [](const S::Node* n) { return n->kind_as_Bake() && n->kind_as_Bake()->solver_as_StiffSolver(); }));
   bool stands = false;  // a node with entries: its layout is made at its moment, from a part of the scene (captures.h)
   for (std::uint32_t i = 0; i < count && !stands; ++i) stands = has_layers(*comp->nodes()->Get(i));
   // Copies of 2D nodes: their Copies draws what lies below it, so its Content step follows it all, and its rows.

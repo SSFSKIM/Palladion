@@ -9,6 +9,7 @@
 //   solve_stage, resolve_stage                         K1
 //   layout_stage                                       here: Y6's layout at key poses
 //   bake_stage                                         K1
+//   the simulations (src/bakes.h)                      here: P3's, what of them is worked out (the `bake` job does)
 //   the shaders (src/shader_stage.h)                   here: C12 N6's compile, beside all of the above
 //   blob_stage                                         here: C6's blob store
 //   entity_stage, finish                               K1
@@ -127,6 +128,17 @@ namespace detail {
 void set_blob_clock_offset(std::chrono::nanoseconds offset);
 }  // namespace detail
 
+/// How far a simulation of the scene (package.fbs Bake) is worked out.
+struct BakeState {
+  std::uint32_t node = 0;  // the Bake
+  std::string called;      // the first thing that it moves, as a script calls it
+  std::uint32_t done = 0;  // samples there are
+  std::uint32_t of = 0;
+  std::uint32_t before = 0;  // steps still to be worked out before the first of them
+  std::int64_t begin = 0, step = 0;  // Flicks: the scene's time at the first of them, and from one to the next
+  bool own_time = false;  // that is a time of its own, not the scene's
+};
+
 struct BuildOptions {
   unsigned threads = 0;
   std::filesystem::path blob_root;  // the request's blobs root (C6's store); empty: none given
@@ -135,6 +147,7 @@ struct BuildOptions {
   std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
   /// What builds before this one measured of the light that surfaces send on, by what that read: same bytes, less waiting.
   eval::KeptSentLight* kept_light = nullptr;
+  std::vector<BakeState>* bakes = nullptr;  // when set, the scene's simulations
 };
 /// The one that the daemon's build jobs share.
 eval::KeptSentLight& kept_sent_light();

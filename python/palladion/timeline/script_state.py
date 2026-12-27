@@ -969,7 +969,9 @@ class ScriptState:
                 take([h], self._play)
             if self._marked(h, whole=True, operand=True):
                 return None
-            v = self.state(h).node.base("value")
+            # An implicit handle can be new even when a figure has already moved
+            # this tracker through its own handle. Both read the same node shadow.
+            v = self.memo.get(id(node), node).base("value")
             v = v[target.component] if isinstance(v, tuple) else v  # one number of a field's or a table's moment, or an effect's reach
             if isinstance(v, X.Expr):
                 v = fold(X.replace_leaves((v,), resolve)[0])

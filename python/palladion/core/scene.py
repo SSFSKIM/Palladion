@@ -33,7 +33,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
-from . import finish, forms, lighting
+from . import bakes, finish, forms, lighting
 from . import meshes
 from . import nodes as N
 from . import fields as grids
@@ -107,12 +107,22 @@ def scenes() -> list:
     return [s for s in (r() for r in _made) if s is not None]
 
 
+def _gravity(given) -> tuple[float, float, float]:
+    try:
+        out = (0.0, 0.0, -float(given)) if isinstance(given, (int, float)) and not isinstance(given, bool) else tuple(float(v) for v in given)
+    except (TypeError, ValueError):
+        out = ()
+    if len(out) != 3 or not all(map(math.isfinite, out)):
+        raise ValueError(f"Scene(gravity={given!r}): metres a second squared, a number downward (9.81 on the earth, 1.62 on the moon, 0 far from both) or three, x, y, z")
+    return out
+
+
 class Scene:
     """A scene: a root group, its timing, cues and blobs."""
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
                  aspect=Fraction(16, 9), key: str | None = None, default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, light: str | None = None, _register: bool = True):
+                 look: str | None = None, fill_light: float | None = None, light: str | None = None, gravity=9.81, _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -122,6 +132,7 @@ class Scene:
         if not all(isinstance(c, float) for c in bg):
             raise TypeError("Scene.background: the background is one constant colour for the scene (FD9)")
         self.background = bg
+        self.gravity = _gravity(gravity)  # metres a second squared: what pulls at all that is simulated
         self.background_of = None  # the node whose fill colour is the background at each instant, where that changes
         self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
         self.look = lighting.look(look)  # None: the film's, else "film"
@@ -525,7 +536,7 @@ class Scene:
                  "finish", "own_finish", "film_finish", "lit_finish", "in_frame", "camera",
                  "_default_lamps", "_fills")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken",
-              "shutter_angle")  # what the last write found, for the run that asked for it
+              "shutter_angle", "gravity")  # what the last write found, for the run that asked for it
 
     @contextlib.contextmanager
     def compiling(self, also=(), *, last: bool = False):
@@ -1490,6 +1501,8 @@ class _Emitter:
             return rigs.write(self, n)
         if isinstance(n, finish.FrameFinish):
             return finish.write(b, sorted(self.node_index[id(x)] for x in self.s.in_frame if id(x) in self.node_index))
+        if isinstance(n, (bakes.Wind, bakes.Pin, bakes.Vent, bakes.Bake)):
+            return bakes.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
@@ -1512,7 +1525,11 @@ class _Emitter:
                 fb.CloudOfAddWind(b, float(look.wind))
                 fb.CloudOfAddSeed(b, fb.CreateVec3(b, *look.seed))
                 cloud = fb.CloudOfEnd(b)
+            gas = bakes.gas(self, n) if n.smoke is not None else None
             fb.DensityStart(b)
+            if gas is not None:
+                fb.DensityAddGas(b, gas)
+                fb.DensityAddDetail(b, n.detail)
             if cloud is not None:
                 fb.DensityAddCloud(b, cloud)
                 fb.DensityAddDetail(b, n.detail)
@@ -2200,6 +2217,9 @@ class _Emitter:
             order.append((lamp, 0 if space is None else self.node_index[id(space)]))
         self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface)
                         for m in n.shape.samples}
+        if any(isinstance(n, N.Density) and n.smoke is not None for n, _ in order):
+            digest, size = bakes.no_smoke()
+            self._shapes[digest] = size, "field"
         self.nodes = [n for n, _ in order]  # holds the lamps too, so that no other object takes one's id
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.

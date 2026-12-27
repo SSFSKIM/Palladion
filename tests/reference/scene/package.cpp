@@ -1036,6 +1036,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::Cutter:
       case schema::NodeKind::Inside:
       case schema::NodeKind::Rig:
+      case schema::NodeKind::Wind:
+      case schema::NodeKind::Pin:
+      case schema::NodeKind::Vent:
+      case schema::NodeKind::Bake:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::FrameFinish:

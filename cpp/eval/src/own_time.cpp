@@ -692,6 +692,12 @@ bool SceneEvaluator::Impl::memos_hold(ir::Diagnostics& d) const {
   return false;
 }
 
+bool SceneEvaluator::stands_still(std::uint32_t node, std::int32_t within) const {
+  for (std::int32_t m = std::int32_t(node); m >= 0 && m != within; m = impl_->nodes[std::size_t(m)].parent)
+    if (!placed_still(*impl_, std::uint32_t(m))) return false;
+  return true;
+}
+
 bool SceneEvaluator::own_times_hold(ir::Diagnostics& d) const {
   const Impl& e = *impl_;
   if (e.domains.empty()) return true;
@@ -847,6 +853,7 @@ EvaluatedScene& DomainViews::scene(std::uint32_t d, const DomainState& at, std::
     view->domain = d;
     view->at = state_of(at.time, activation_of(at));
     view->scene = Lease::take(e_, at.time, activation_of(at), d);
+    view->scene->told = told;
     view->scene->views = std::shared_ptr<DomainViews>(std::shared_ptr<DomainViews>{}, this);  // one set for them all
     view->done.assign(graph.order.size(), 0);
     view->met.assign(graph.order.size(), 0);
@@ -884,7 +891,7 @@ double DomainViews::read(std::uint32_t d, const DomainState& at, std::uint32_t r
 }
 
 void DomainViews::clear() {
-  for (auto& v : views_) Lease::give(e_, std::move(v->scene), v->touched);
+  for (auto& v : views_) v->scene->told = 1, Lease::give(e_, std::move(v->scene), v->touched);
   views_.clear();
 }
 

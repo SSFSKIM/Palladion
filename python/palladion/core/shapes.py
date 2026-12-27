@@ -86,6 +86,12 @@ class Constant:
     colors: np.ndarray | None
     spacing: np.ndarray = field(default=None, repr=False)  # of each group at the first moment
     uv_area: float = 0.0  # how much of u and v a square unit of it has then
+    triangles: np.ndarray = field(default=None, repr=False)  # per triangle the author's number of it
+    corners: np.ndarray = field(default=None, repr=False)  # per vertex a corner of the author's triangles where it is
+
+    def source(self, values: np.ndarray) -> np.ndarray:
+        """Per vertex what `values` say, a row for each of the author's points, or for each corner of the triangles."""
+        return values.reshape(-1, values.shape[-1])[self.corners] if values.ndim == 3 else values[self.numbers][self.vertices]
 
 
 def constant(points: np.ndarray, faces: np.ndarray, *, normals: str, crease: float | None, uvs, colors) -> Constant:
@@ -138,7 +144,8 @@ def constant(points: np.ndarray, faces: np.ndarray, *, normals: str, crease: flo
     place = np.empty(len(source), np.int64)
     place[order] = np.arange(len(source))
     vertices, indices = at[source][order], place[name].reshape(-1, 3)
-    indices = indices[np.argsort(indices.min(1), kind="stable")]
+    drawn = np.argsort(indices.min(1), kind="stable")
+    indices = indices[drawn]
     uv = None if uv is None else uv[order]
     share = None if share is None else place[share[order]]
     c = None
@@ -148,6 +155,8 @@ def constant(points: np.ndarray, faces: np.ndarray, *, normals: str, crease: flo
             refuse(f"Mesh.from_samples(vertex_colors=...) has {len(c)} colours for {count} points")
         c = c[numbers][vertices]
     out = Constant(numbers, indices, vertices, share, uv, c)
+    out.triangles, out.corners = drawn, np.empty(len(vertices), np.int64)
+    out.corners[indices.reshape(-1)] = (3 * drawn[:, None] + np.arange(3)).reshape(-1)
     p = points[numbers][vertices[indices]]
     side = np.sqrt(((p - np.roll(p, 1, 1)) ** 2).sum(2)).max(1)
     groups = -(-count // GROUP)

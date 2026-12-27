@@ -500,6 +500,8 @@ struct EvaluatedScene {
   /// Whether all that a step waits for has run before it. Where only what a frame shows does (cpp/scene's workers), what a
   /// domain sees outside it is taken from a view though it may stand at the scene's own time.
   bool waited = true;
+  /// How far the figures are from their rest to what the scene says, from 0 to 1 (evaluate_as).
+  double told = 1;
 };
 
 struct Memo;  // captures.h
@@ -629,8 +631,9 @@ class SceneEvaluator {
   EvaluatedScene evaluate(std::int64_t flicks) const;
 
   /// The scene as `node` sees it when its own time (package.fbs Node.shown_frame) is `flicks`: `evaluate` in a package
-  /// where it has none.
-  EvaluatedScene evaluate_as(std::uint32_t node, std::int64_t flicks) const;
+  /// where it has none. `told`: how far the figures that have a rest (Rig.rest) are on the way from it to what the scene tells them, from 0 to 1, and
+  /// so all that goes with a rig's bones.
+  EvaluatedScene evaluate_as(std::uint32_t node, std::int64_t flicks, double told = 1) const;
   /// The instant, in Flicks, at which `node` is evaluated in `scene`: the scene's, or its own.
   std::int64_t time_of(std::uint32_t node, const EvaluatedScene& scene) const;
   /// Whether every node's own time is a time at every frame of the scene (OWN_TIME_INVALID, at the first where one isn't),
@@ -700,6 +703,29 @@ class SceneEvaluator {
   /// it reads, in its kernel's order. Empty for any other node. The kernel itself names none of them: surfaces of one
   /// function have one kernel, whatever each reads.
   std::vector<double> surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// The points of a surface that is given by a formula, in `scene`: x, y and z of each over its grid, along u first, in its own
+  /// units. None for any other node.
+  std::vector<double> surface_points(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// Of a mesh that a rig bends (package.fbs SkinnedMesh), what its skin's stages take in `scene`, as NodeGeometry::bent has it; empty for
+  /// any other node.
+  std::vector<float> skin_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// And its points for such numbers, x, y, z each, in its own units.
+  std::vector<float> skin_points(std::uint32_t node, std::span<const float> inputs) const;
+  /// By which function they are given, whatever it reads, and from which numbers in `scene`: two surfaces of one function, one grid
+  /// and the same numbers have the same points, to the bit. Neither says anything of what colours it.
+  ir::Hash surface_function(std::uint32_t node) const;
+  std::vector<double> surface_points_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// Of a surface that is copied (package.fbs Copies): each copy of it that is there in `scene`, by its row, and what leads from the
+  /// surface's own space to where that copy is in the Copies' space; and what decides all that. None for any other node.
+  struct Copy {
+    std::uint32_t row = 0;
+    Mat4 at{};
+  };
+  std::vector<Copy> copies_of(std::uint32_t node, const EvaluatedScene& scene) const;
+  ir::Hash copies_key(std::uint32_t node, const EvaluatedScene& scene) const;
+  std::optional<std::uint32_t> copied_by(std::uint32_t node) const;
+  /// Whether it is certain that `node` lies, turns and is as large in the scene, or in `within` above it, at one time as at any other.
+  bool stands_still(std::uint32_t node, std::int32_t within = -1) const;
 
   /// Whether `node` is a group whose Opacity, with what reaches it from above, fades the picture of what it holds and not
   /// each draw of it (package.fbs Opacity).

@@ -293,6 +293,22 @@ def _store(f=None):
     return _stores[home]
 
 
+def kept_by(kind: str, by: tuple, make, *files):
+    """`by_content` of numbers and arrays: `by`, all that `make()` works from, whose text tells it apart and whose arrays are told by their bytes, and the
+    text of `files`, the modules that make it."""
+    import hashlib
+
+    import numpy as np
+    import scipy
+
+    name = hashlib.sha256(f"{np.__version__} {scipy.__version__} ".encode())
+    for f in files:
+        name.update(Path(f).read_bytes())
+    for v in by:
+        name.update(f"{v.dtype} {v.shape} ".encode() + v.tobytes() if isinstance(v, np.ndarray) else repr(v).encode() + b"|")
+    return by_content(kind, name.hexdigest()[:40], make)
+
+
 # ------------------------------------------------------------------ what a function says and reaches for
 
 _active: list[_Recording] = []  # in every thread

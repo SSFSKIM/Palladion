@@ -23,6 +23,7 @@ on its way, each says for itself (`Hands._foresees`, `_gripped`, `_brings`)."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import itertools
 import math
 import sys
@@ -50,10 +51,10 @@ _HELD: weakref.WeakSet = weakref.WeakSet()
 _ANY = [False]  # whether a hand of this process has ever held anything: who holds nothing pays nothing
 #: What an act moves of a hand that takes a thing: the number of its taking, 0 while it has it not; the number of the last taking that it ended; how the
 #: thing lies there; where it took it, and later where it put it down; how it is on it; and how it uses it, by what of the thing is put at places and how the hand is
-#: turned for that, if it does.
-TOOK, LEFT, IN, AT, GRIP, USE, MID = "took", "left", "in", "at", "grip", "use", "mid"
+#: turned for that, if it does; and how far it has gone in the hand since that took it, up from the fingers into the palm: it goes back there before it is put down (`Hands._settles`).
+TOOK, LEFT, IN, AT, GRIP, USE, MID, SLID = "took", "left", "in", "at", "grip", "use", "mid", "slid"
 _LIES = (0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
-REST = {TOOK: (0.0,), LEFT: (0.0,), IN: _LIES, AT: _LIES, GRIP: (0.0,) * 12, USE: (0.0,) * 10, MID: (0.0,) * 4}
+REST = {TOOK: (0.0,), LEFT: (0.0,), IN: _LIES, AT: _LIES, GRIP: (0.0,) * 12, USE: (0.0,) * 10, MID: (0.0,) * 4, SLID: (0.0,) * 3}
 #: Of a thing whose own place goes by another's, a cup on a tray: whether it does so again since the hand put it down, and of each node of it where it was by
 #: itself as the hand took it, and where what it goes by would have had it as that put it down (`Held._ride`).
 RIDE = "ride"
@@ -456,7 +457,8 @@ class Held:
         before, changed = self._along(enumerate(self.hands, 1), False), abs(who - was) > .5
         lies, there = self._pose(IN), self._along(enumerate(self.hands, 1), False)
         for i, (f, hand) in enumerate(self.hands, 1):
-            lies = tuple(tuple(X.where(X.eq(who, float(i)), a, b) for a, b in zip(x, y)) for x, y in zip(on(back(f()._limb_at(hand, False)), before), lies))
+            p, q = on(back(f()._limb_at(hand, False)), before)
+            lies = tuple(tuple(X.where(X.eq(who, float(i)), a, b) for a, b in zip(x, y)) for x, y in zip((tuple(v - self._value(i, SLID, k) for k, v in enumerate(p)), q), lies))
         had = self.kept[HAD, 0].node
         out = [(last, lambda s: (told, 0.0)), (self.kept[WHO, 0].node, lambda s: (who, 0.0)), (had, lambda s: (X.where(who > .5, who, s.value[0]), 0.0))]
         out += [(self.kept[WAS, n].node, lambda s, t=t: (t, 0.0)) for n, t in enumerate(took, 1)]
@@ -557,7 +559,8 @@ class Held:
     def _along(self, among, still) -> tuple:
         who, lies = self.kept[WHO, 0].node.read("value", 0), self._pose(AT)
         for i, (f, hand) in among:
-            has, there = X.eq(who, float(i)), on(f()._limb_at(hand, still), self._pose(IN))
+            p, q = self._pose(IN)
+            has, there = X.eq(who, float(i)), on(f()._limb_at(hand, still), (tuple(v + self._value(i, SLID, k) for k, v in enumerate(p)), q))
             lies = tuple(tuple(X.where(has, a, b) for a, b in zip(x, y)) for x, y in zip(there, lies))
         return lies
 
@@ -619,7 +622,7 @@ class Held:
         lies = lies[:3], lies[3:]
         if carried:
             figure, hand = self.hands[n - 1]
-            lies = on(figure()._limb_at(hand, still), lies)
+            lies = on(figure()._limb_at(hand, still), (tuple(v + self._value(n, SLID, k) for k, v in enumerate(lies[0])), lies[1]))
         got = now([*lies[0], *lies[1]], "what is held")
         return tuple(got[:3]), tuple(got[3:])
 
@@ -712,6 +715,8 @@ class Hands:
 
     A figure says besides where a hand is at every moment (`_limb_at`), and `_foresees`, `_gripped` and `_brings`."""
 
+    _BY_WHO_HAS = ("holds", "tip", "aims")  # what a pose says of a hand that means something only by what the hand has: `(hand, (one of these, …))`
+
     def _value(self, control):
         if control[0] != "holds":
             return super()._value(control)
@@ -751,10 +756,15 @@ class Hands:
         """The skin of a hand as it `stands` then: triangles of the scene, or None where nobody goes round it."""
         return None
 
-    def _brings(self, plain: Mapping, hand: str, of: "Held", grip: list, start: Mapping, after: float, until: float, lies=None, use=None, stands=None) -> list | None:
+    def _brings(self, plain: Mapping, hand: str, of: "Held", grip: list, start: Mapping, after: float, until: float, lies=None, use=None, stands=None, slid=None) -> list | None:
         """Has the poses of `plain` after a second and until another say how the hand is held that has the thing, which `lies` there so (`IN`), and is in `use` (`USE`): what
-        of that changes, `[(a pose's second, the ten numbers)]`. `stands(t)`: how it stands at a pose, as `_foresees` has it."""
+        of that changes, `[(a pose's second, the ten numbers, how far it has gone in the hand then)]`, None for either that doesn't. `stands(t)`: how it stands at a pose, as `_foresees` has it. `slid`: how far the
+        thing has gone in the hand, how far it goes once it is off what it lay on (`_settles`), and where in the scene it lay."""
         raise NotImplementedError
+
+    def _settles(self, hand: str, taken: float, start: Mapping):
+        """How far what a hand takes at a pose goes in it once it is off what it lay on, as `SLID` has it; None where it stays as it was taken. `taken`: that pose's second, less than 0 for what it has as the act begins."""
+        return None
 
     def _takes_apart(self, keys) -> tuple:
         """What poses say, and apart from it when a hand takes a thing or lets go: `[(seconds, hand, the thing or None)]`."""
@@ -771,7 +781,7 @@ class Hands:
     def _bare(self, keys: dict) -> dict:
         """The poses of an act without all that goes by who has what as it begins: what its hands take and let go of, and do with what they have. So it is
         known until it is played."""
-        goes_by = lambda c: c[1] == "aims" or isinstance(c[1], tuple) and c[1][0] in ("holds", "tip", "aims")  # noqa: E731
+        goes_by = lambda c: c[1] == "aims" or isinstance(c[1], tuple) and c[1][0] in self._BY_WHO_HAS  # noqa: E731
         if not any(goes_by(c) for p in keys.values() for c in p):
             return keys
         return {t: Pose({c: v for c, v in p.items() if not goes_by(c)}, p.of, p.figure) for t, p in keys.items()}
@@ -858,6 +868,12 @@ class Hands:
                 c = ("holds", (of, of.number(it, hand), which, i))
                 steps.setdefault(c, [(0.0, start.get(c, self._at_rest(c)))]).append((t, float(v)))
 
+        def in_hand(row) -> tuple:
+            """How a thing lies in a hand, by what `row` gives of that."""
+            p, q = pose(row(IN))
+            return tuple(a + b for a, b in zip(p, row(SLID))), q
+
+        lies_in = lambda of, hand: in_hand(functools.partial(value, of, hand))  # noqa: E731
         between = lambda of, a, b: any(a < t <= b for t in self._by_others(of, when))  # noqa: E731  whether another takes it meanwhile
 
         def with_another(of, comes) -> tuple | None:
@@ -890,8 +906,13 @@ class Hands:
         def on_its_way(hand, of, after, until):
             until = min([until, *(t for t in self._by_others(of, when) if t > after)])  # by then another has it
             self._middle = np.array(value(of, hand, MID)[:3])
-            for t, use in self._brings(plain, hand, of, value(of, hand, GRIP), start, after, until, value(of, hand, IN), value(of, hand, USE), lambda t: ahead.then(late(hand, t), lies)) or ():
-                step(late(hand, t), of, hand, USE, use)
+            goes = self._settles(hand, after, start)
+            slid = None if goes is None else (value(of, hand, SLID), goes, moved(pose(value(of, hand, AT)), tuple(self._middle.tolist())))
+            for t, use, went in self._brings(plain, hand, of, value(of, hand, GRIP), start, after, until, value(of, hand, IN), value(of, hand, USE), lambda t: ahead.then(late(hand, t), lies), slid) or ():
+                if use is not None:
+                    step(late(hand, t), of, hand, USE, use)
+                if went is not None:
+                    step(late(hand, t), of, hand, SLID, went)
 
         def number_of(of, t) -> float:
             """A taking's number, which those after it are above: by the play and its seconds, and where nobody knows those yet one above all."""
@@ -906,7 +927,7 @@ class Hands:
         def lies_then(of, comes, stands) -> tuple | None:
             """How something that hands move is moved at a second of this act, as far as it is known by then; None where that is as it is at this line."""
             if (hand := next((h for h, o in has.items() if o is of), None)) is not None:
-                return on(ahead.at(hand, stands), pose(value(of, hand, IN)))
+                return on(ahead.at(hand, stands), lies_in(of, hand))
             another = lambda: (with_another(of, comes) or (None,))[0]  # noqa: E731
             return lies.get(of) or (another() if when is None else when.asks(another))
 
@@ -928,7 +949,7 @@ class Hands:
             stands = ahead.then(comes, lies)
             if (old := has.pop(hand, None)) is not None:
                 if not between(old, known.get(old, -1.0), comes):  # nobody has it from this one
-                    lies[old] = on(ahead.at(hand, stands), pose(value(old, hand, IN)))
+                    lies[old] = on(ahead.at(hand, stands), lies_in(old, hand))
                     step(comes, old, hand, AT, [*lies[old][0], *lies[old][1]])
                     step(comes, old, hand, LEFT, value(old, hand, TOOK))
                     if old.rides:
@@ -953,7 +974,7 @@ class Hands:
             with as_then(of, comes, stands) as moves:
                 stands = ahead.then(comes, lies) if of.rides or moves else stands
                 if other is not None:  # out of its other hand
-                    there = on(ahead.at(other, stands), pose(value(of, other, IN)))
+                    there = on(ahead.at(other, stands), lies_in(of, other))
                     self._fits_there(plain, hand, t, there, self._hand_there(other, stands))
                     stands = ahead.then(comes, {**lies, (of, hand): there})  # on it where the other hand has it
                     del has[other]
@@ -973,6 +994,8 @@ class Hands:
                 step(comes, of, hand, AT, [x for v in there for x in v])
                 step(comes, of, hand, GRIP, self._gripped(stands, hand, what, of, hand_at, there))
                 step(comes, of, hand, USE, REST[USE])
+                if any(value(of, hand, SLID)):
+                    step(comes, of, hand, SLID, REST[SLID])
                 step(comes, of, hand, MID, (*of.middle(), float("unknown" not in moves and of.stands_still())))
                 if of.rides:
                     step(comes, of, hand, RIDE, value(of, other, RIDE) if other is not None else [0.0, *(v for p in of.places_now() for v in p)])
@@ -988,7 +1011,7 @@ class Hands:
             def where(s, comes=comes, of=of, n=n, hand=hand):
                 row = lambda which: [Steps(steps[c])(s) if (c := ("holds", (of, n, which, i))) in steps else start.get(c, r) for i, r in enumerate(of.rest[which])]  # noqa: E731
                 if row(TOOK)[0] > 0:
-                    return on(ahead.at(hand, ahead.then(s)), pose(row(IN)))
+                    return on(ahead.at(hand, ahead.then(s)), in_hand(row))
                 return pose(row(AT)) if row(LEFT)[0] > 0 and s >= comes else None
 
             where.hand = lambda s, hand=hand: self._hand_there(hand, ahead.then(s))

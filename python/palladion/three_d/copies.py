@@ -42,10 +42,15 @@ class Copy:
     def get_center(self) -> np.ndarray:
         """Where its row puts the thing's origin, at each moment, wherever the whole has been moved and turned to."""
         copies = self._copies if is_view(self._copies) else self._copies.live
-        row, node = copies.rows[self._number], copies._real.node
-        at = list(row.place) if "place" in copies.rows.columns() else [0.0] * 3
+        node = copies._real.node
+        if (loose := copies.node.__dict__.get("loose")) is not None:  # it is where the engine finds that it went
+            place, at = loose.copied.columns[0], copies.rows._row(self._number)
+            place = [copies.rows.table.cell(place, k, row=at) for k in range(3)]
+        else:
+            row = copies.rows[self._number]
+            place = list(row.place) if "place" in copies.rows.columns() else [0.0] * 3
         world = [[node.read_world(4 * k + j, captured=copies._vs.captured) for k in range(4)] for j in range(3)]
-        return point(mapped(world, [*at, 0.0][:3]))
+        return point(mapped(world, [*place, 0.0][:3]))
 
     def __iter__(self):  # taken where a point is: `label.next_to(field[17])`
         return iter(self.get_center())

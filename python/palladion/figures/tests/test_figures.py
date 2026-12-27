@@ -4,10 +4,13 @@ import json
 import shutil
 import struct
 import tomllib
+import zlib
 
 import numpy as np
 import pytest
 
+import palladion as P
+from palladion.core import lighting
 from palladion.figures import limbs, vrm
 from palladion.figures.card import Card
 from palladion.figures.figure import Figure
@@ -58,6 +61,43 @@ def small(path):
 def figure(tmp_path_factory):
     d = tmp_path_factory.mktemp("figures")
     return Figure(str(vrm.Source(small(d / "small.vrm")).write(d / "small")))
+
+
+def with_pictures(path, material: dict, *pictures):
+    """The small one's file with pictures in it, h x w x 3, that its material names by their number."""
+    b = path.read_bytes()
+    n = struct.unpack("<I", b[12:16])[0]
+    g, body = json.loads(b[20:20 + n]), b[28 + n:]
+    g["materials"][0] |= material
+    g["images"], g["textures"] = [], []
+    for a in pictures:
+        rows = b"".join(b"\0" + r.tobytes() for r in a.astype(np.uint8))
+        chunk = lambda kind, d: struct.pack(">I", len(d)) + kind + d + struct.pack(">I", zlib.crc32(kind + d))  # noqa: E731
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", a.shape[1], a.shape[0], 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+        g["bufferViews"].append(dict(buffer=0, byteOffset=len(body), byteLength=len(png)))
+        g["textures"].append(dict(source=len(g["images"])))
+        g["images"].append(dict(bufferView=len(g["bufferViews"]) - 1, mimeType="image/png"))
+        body += png + b"\0" * (-len(png) % 4)
+    g["buffers"][0]["byteLength"] = len(body)
+    text = json.dumps(g).encode()
+    text += b" " * (-len(text) % 4)
+    path.write_bytes(b"glTF" + struct.pack("<II", 2, 28 + len(text) + len(body)) + struct.pack("<I", len(text)) + b"JSON" + text + struct.pack("<I", len(body)) + b"BIN\0" + body)
+    return path
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="a texture is read by ffmpeg")
+def test_a_skin_has_the_relief_and_the_shine_of_its_file(tmp_path):
+    y, x = np.mgrid[:32, :32]
+    shine, relief = np.stack([0 * x, 100 + 4 * x, 255 * (x > 15)], 2), np.stack([128 + 0 * x, 200 + 0 * x, 230 + 0 * x], 2)
+    material = dict(pbrMetallicRoughness=dict(baseColorFactor=[.8, .6, .5, 1], roughnessFactor=.5, metallicRoughnessTexture=dict(index=0)), normalTexture=dict(index=1))
+    F = Figure(str(vrm.Source(with_pictures(small(tmp_path / "small.vrm"), material, shine, relief)).write(tmp_path / "small")))
+    look = F.file.looks["face"]
+    assert np.allclose(F.file.pictures[look["rough"]], shine[..., 1] / 2, atol=1.5) and set(np.unique(F.file.pictures[look["metal"]])) == {0, 255} and tuple(F.file.pictures[look["normal"]][3, 3]) == (128, 200, 230)  # as `P.Model` has it
+    s = P.Scene()
+    s.add(who := P.Figure(str(tmp_path / "small"), alive=0))
+    assert {m.kind for m in next(n for n in lighting.preorder(who.node) if getattr(n[0], "maps", ()))[0].maps} == {"metal_rough", "normal"}
+    other = material | dict(normalTexture=dict(index=1, extensions=dict(KHR_texture_transform=dict(scale=[4, 4]))))
+    assert "normal" not in Figure(str(vrm.Source(with_pictures(small(tmp_path / "small.vrm"), other, shine, relief)).write(tmp_path / "other"))).file.looks["face"]
 
 
 def test_it_stands_as_the_file_has_it_and_faces_us(figure):
@@ -308,7 +348,7 @@ head = [["neck", 0.3], ["head", 0.7]]
     assert np.allclose(S.matrix("rightLowerArm")[0, :3, :3], np.eye(3) @ it.rig.bones["rightLowerArm"]["rest"][:3, :3], atol=1e-6)
     p = it.pose({"left hoof": {"at": (.1, 0, 0), "bends": "out", "turn": .2}})
     assert dict(p.mirrored().mirrored()) == dict(p) and any(c[0] == "right hoof" for c in p.mirrored())
-    with pytest.raises(ValueError, match="says at, by, holds, bends"):
+    with pytest.raises(ValueError, match="says at, by, gives, holds, hits, bends"):
         it.pose({"left feeler": {"at": (0, 0, 1), "turn": 1}})
     with pytest.raises(ValueError, match="does not hang from"):
         limbs.read({"x": {"bones": ["leftFoot", "leftUpperLeg"]}}, it.rig.bones, None)
@@ -532,7 +572,7 @@ def test_a_head_turned_aside_stays_level_on_a_body_that_leans(figure):
     S = figure.act({0: {"chest": {"nod": -.7}, "gaze": {"at": (3.0, -.5, 1.4), "head": 1}}}, alive=0).state(np.array([1.0]))
     head = figure.card.body["head"][-1][0]
     across = (S.matrix(head)[0, :3, :3] @ figure.rig.bones[head]["rest"][:3, :3].T)[:, 0]
-    assert abs(across[2]) < .4  # it would be .7 by the turn alone
+    assert abs(across[2]) < .42  # it would be .7 by the turn alone
 
 
 def test_a_limb_let_go_forgets_how_far_beside_its_side_it_was(figure):

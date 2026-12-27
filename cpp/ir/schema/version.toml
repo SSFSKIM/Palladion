@@ -115,5 +115,12 @@
 # 86: light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
 #     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
 #     softer and shadow.
-version = 86
-fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
+# 87 (the number is given at the merge): simulations: Bake with its BakeSolver (ClothSolver, ClothPart, Fabric) and what it reads (BakeRead, BakeInput,
+#     BakeWind, BakePin, BakeBody), Wind and Pin with Velocity, Gusts and Slack, and a Pin's Strength.
+# 88 (likewise): smoke: DensityKind.Gas with its GasOf (GasMoment), and what works it out: GasSolver (GasSource) in BakeSolver,
+#     Vent with Heat and Outward, and BakeVent.
+# 89 (likewise): stiff things: StiffSolver in BakeSolver with its StiffThing and StiffJoint, a BakeBody's friction and bounce, runs that go
+#     together (Bake.with), a figure's garment as cloth (Rig.rest); and rows of a table that a rig, or what leads one node, goes by
+#     (no new fields).
+version = 89
+fingerprint = "72ee2318907b9e90919c376e7ae492904d99230fa823069f46ba1812239339bd"

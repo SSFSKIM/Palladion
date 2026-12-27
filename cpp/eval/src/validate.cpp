@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/eval/bakes.h"
 #include "palladion/eval/copies.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
@@ -90,7 +91,7 @@ struct Context {
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
   std::uint32_t components = 0;  // inside a Track: its property's component count
   bool of_row = false;    // a Column's formula: a Column leaf may stand here
-  bool of_property = false;  // the value a node states of a property
+  bool of_property = false;  // the value a node states of a property, or what a rig is told
   bool captures = false;  // a ProgressClip's value, a WarpClip's map or a StepClip's step: a captured read may stand here
 
   /// "field.field[item].field<Member>"
@@ -236,7 +237,7 @@ class WalkPlan {
         out.params = 1u << 16;  // the columns of its data, which counts them
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
       if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
-      if (t.name == "Property" && field == "value") out.of_property = true;
+      if ((t.name == "Property" && field == "value") || (t.name == "Rig" && field == "values")) out.of_property = true;
       // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
       if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
       t.fields.push_back(std::move(out));
@@ -515,7 +516,12 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness:
     case schema::PropertyId::LightShadowed: return kind != schema::NodeKind::FormLight;
-    case schema::PropertyId::Strength: return kind != schema::NodeKind::Density;
+    case schema::PropertyId::Strength: return kind != schema::NodeKind::Density && kind != schema::NodeKind::Pin && kind != schema::NodeKind::Vent;
+    case schema::PropertyId::Velocity: return kind != schema::NodeKind::Wind && kind != schema::NodeKind::Vent;
+    case schema::PropertyId::Heat:
+    case schema::PropertyId::Outward: return kind != schema::NodeKind::Vent;
+    case schema::PropertyId::Gusts: return kind != schema::NodeKind::Wind;
+    case schema::PropertyId::Slack: return kind != schema::NodeKind::Pin;
     case schema::PropertyId::ScaleRange: return kind != schema::NodeKind::ColorScale;
     case schema::PropertyId::MotionBlur: return kind != schema::NodeKind::Lines;
     case schema::PropertyId::Age: return kind != schema::NodeKind::Density || n.kind_as_Density()->kind() != schema::DensityKind::Cloud;
@@ -626,7 +632,11 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::Strength || id == P::ScaleRange) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::Strength ? " is a Density's" : " is a ColorScale's", "");
+             id == P::Strength ? " is a Density's, a Pin's or a Vent's" : " is a ColorScale's", "");
+      continue;
+    }
+    if (id == P::Velocity || id == P::Gusts || id == P::Slack || id == P::Heat || id == P::Outward) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), id == P::Slack ? " is a Pin's" : id == P::Gusts ? " is a Wind's" : id == P::Velocity ? " is a Wind's or a Vent's" : " is a Vent's", "");
       continue;
     }
     if (id == P::MotionBlur) {
@@ -1760,6 +1770,8 @@ bool check_cuts(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const K kind = n.kind_type();
     if (kind == K::Surface && by.size() > 4)
       refuse(i, " is cut by " + std::to_string(by.size()) + " Cutters; four can act on one surface", ir::code("CUT_UNSUPPORTED"));
+    if (const schema::Surface* s = n.kind_as_Surface(); s && s->source_as_SampledMesh() && (s->body() || s->body_with() != kNone))
+      refuse(i, " bounds a body and its points are given over time, and such a one can't be cut yet; one that is a sheet can", ir::code("CUT_UNSUPPORTED"));
     if (kind == K::Surface && copied[i]) refuse(i, " is copied for the rows of a table below a node that is cut, and copies can't be cut yet", ir::code("CUT_UNSUPPORTED"));
     if (const schema::Surface* s = n.kind_as_Surface(); s && s->source_as_SampledMesh())
       refuse(i, " is a mesh whose points are given over time below a node that is cut, and such a mesh can't be cut yet", ir::code("CUT_UNSUPPORTED"));
@@ -2926,6 +2938,10 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
       case schema::NodeKind::SampledField:
+      case schema::NodeKind::Wind:
+      case schema::NodeKind::Pin:
+      case schema::NodeKind::Vent:
+      case schema::NodeKind::Bake:
       case schema::NodeKind::Footage:
       case schema::NodeKind::Rig:
       case schema::NodeKind::FlexContainer:
@@ -3388,6 +3404,30 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
 }
 
 namespace {
+/// A value of a named row that a property has changes by itself as the time goes, where its table has samples: no Read tells of it.
+/// What a table's formula reads of another is followed by where that one stands (RowSources).
+void rows_that_move(const schema::Composition& comp, const Graph& graph, std::vector<NodeFacts>& facts) {
+  if (!comp.column_reads() || !comp.column_reads()->size()) return;
+  std::vector<char> of_property(graph.nodes.size(), 0);
+  for (const schema::Node* n : *comp.nodes())
+    for (std::uint32_t k = 0; n->properties() && k < n->properties()->size(); ++k)
+      if (const auto* e = n->properties()->Get(k)->value_as_ExprRef(); e && e->outputs())
+        for (const std::uint32_t o : *e->outputs())
+          if (o < of_property.size()) of_property[o] = 1;
+  for (std::size_t i = graph.nodes.size(); i-- > 0;)  // operands come before what they are of
+    if (of_property[i])
+      for (const std::uint32_t o : graph.nodes[i].operands()) of_property[o] = 1;
+  for (std::size_t i = 0; i < graph.nodes.size(); ++i) {
+    if (!of_property[i]) continue;
+    const ExprNode& n = graph.nodes[i];
+    if (n.op == ExprOp::Column && n.a != kNone) {
+      const schema::Table* t = comp.nodes()->Get(comp.column_reads()->Get(n.index)->table())->kind_as_Table();
+      facts[i].has_time = facts[i].has_time || (t->samples() && t->samples()->size());
+    }
+    for (const std::uint32_t o : n.operands()) facts[i].has_time = facts[i].has_time || facts[o].has_time;
+  }
+}
+
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const WalkPlan& plan,
                           CheckedExpressions* made, const PackageResources* resources,
                           std::vector<std::uint32_t>* deferred) {
@@ -3414,6 +3454,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_finish(pkg, diagnostics) && members;
   members = check_tables(pkg, diagnostics) && members;
   members = check_fields(pkg, diagnostics) && members;
+  members = check_bakes(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_outlines(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)
@@ -3444,6 +3485,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     return false;
   }
   if (!check_column_reads(pkg, graph, diagnostics)) return false;
+  rows_that_move(*comp, graph, to.facts);
   std::vector<std::int32_t> copied;  // by node: the Copies above it
   if (!check_copies(pkg, graph, diagnostics, copied) || !check_lines(pkg, graph, diagnostics)) return false;
   // Binding times through reads (reads.h), and the order they need: a cycle of
@@ -3453,6 +3495,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   to.through = std::move(*through);
   to.order = read_graph(pkg, graph, diagnostics);
   if (!to.order) return false;
+  if (!check_bake_reads(pkg, graph, *to.order, diagnostics)) return false;
   const std::vector<NodeFacts>& facts = to.through;
   bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);
   ok = check_own_times(pkg, graph, *to.order, diagnostics) && ok;
@@ -3472,6 +3515,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   }
   // The same of a value of a table: 1 where it names its row, 2 where it is of the row that is worked out there.
   std::vector<char> holds_column;
+  std::map<std::uint32_t, bool> by_the_scene;  // of each table that was asked for
   if (comp->column_reads() && comp->column_reads()->size()) {
     holds_column.assign(graph.nodes.size(), 0);
     for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
@@ -3500,6 +3544,23 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                            "], a captured read, which is taken at a clip's start: valid only in a ProgressClip's "
                            "value, a WarpClip's map or a StepClip's step");
       }
+    // Whether a table's samples, if it has any, go by the scene's own time: its SampleTime says that and nothing else.
+    const auto goes_by_the_scene = [&](std::uint32_t table) {
+      const auto [at, fresh] = by_the_scene.try_emplace(table, false);
+      if (!fresh) return at->second;
+      const schema::Node& n = *comp->nodes()->Get(table);
+      constexpr schema::PropertyId kAlong = schema::PropertyId::SampleTime;
+      const schema::Table* t = n.kind_as_Table();
+      if (!t) return false;
+      if (t->sample_step() == 0) return at->second = true;
+      for (std::uint32_t k = 0; comp->tracks() && k < comp->tracks()->size(); ++k)
+        if (comp->tracks()->Get(k)->node() == table && comp->tracks()->Get(k)->property() == kAlong) return false;
+      for (std::uint32_t k = 0; n.properties() && k < n.properties()->size(); ++k)
+        if (const schema::Property& q = *n.properties()->Get(k); q.id() == kAlong)
+          if (const auto* e = q.value_as_ExprRef(); e && e->outputs() && e->outputs()->size() == 1)
+            return at->second = graph.nodes[e->outputs()->Get(0)].op == ExprOp::Time;
+      return false;
+    };
     // A value of what is copied may be of the copy's row, and of others beside it (check_copies).
     const bool of_a_copy = !holds_column.empty() && ctx.of_property && ctx.node >= 0 && copied[std::size_t(ctx.node)] >= 0 &&
                            std::ranges::any_of(outputs, [&](std::uint32_t o) { return holds_column[o] & 2; });
@@ -3507,9 +3568,17 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
       for (std::uint32_t o : outputs) {
         if (!holds_column[o]) continue;
         const bool none = holds_column[o] & 2;
+        // What a node states of a property may be a row's of a table that holds it itself, along the scene's time.
+        const std::uint32_t root[1] = {o};
+        if (!none && ctx.of_property && ctx.node >= 0 && std::ranges::all_of(column_reads_of(graph, root), [&](std::uint32_t r) {
+              const schema::ColumnRead& x = *comp->column_reads()->Get(r);
+              const schema::Table& t = *comp->nodes()->Get(x.table())->kind_as_Table();
+              return goes_by_the_scene(x.table()) && (x.component() == kRowItself || x.component() == kRowNumber || t.columns()->Get(x.column())->source() != schema::ColumnSource::Formula);
+            }))
+          continue;
         ir::Diagnostic& d = diagnostics.add(none ? ir::code("TABLE_INVALID") : ir::code("NOT_DRAWN_YET"),
                                             ctx.path() + (none ? " reads a table's column of the row that is worked out, and none is here: name the row"
-                                                               : " reads a row of a table, which only a formula of a table's column does yet"));
+                                                               : " reads a row of a table that a formula makes or that has a time of its own, or is itself no property's value: that is not drawn yet"));
         locate(d, pkg, ctx);
         ok = false;
         return;

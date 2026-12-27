@@ -280,17 +280,48 @@ class Source:
                           *rows, *([f"# Its shape keys: {', '.join(keys)}"] if keys else []), "", "[body]", ""])
 
     def _look(self, m, pictures):
-        p = m.get("pbrMetallicRoughness", {})
-        t, tint = p.get("baseColorTexture"), p.get("baseColorFactor", (1, 1, 1, 1))
-        out = dict(materials={m.get("name", ""): dict(color=list(tint[:3]), rough=p.get("roughnessFactor", 1.0), metal=0.0 if "metallicRoughnessTexture" in p or self.version is not None else p.get("metallicFactor", 1.0))}, low=[0, 0], tiles=[1, 1], tint=list(tint), alpha={"MASK": "cut", "BLEND": "mix"}.get(m.get("alphaMode")), both=m.get("doubleSided", False))
+        """A material as the figure's `look` has it. Its pictures lie on the mesh as its colour's does, or as the first of them that it has: one that lies otherwise is left out."""
+        p, turns = m.get("pbrMetallicRoughness", {}), lambda t: t.get("extensions", {}).get("KHR_texture_transform", {})
+        t, tint, shine, leans = p.get("baseColorTexture"), p.get("baseColorFactor", (1, 1, 1, 1)), p.get("metallicRoughnessTexture"), m.get("normalTexture")
+        way = lambda t: (tuple(turns(t).get("scale", (1, 1))), tuple(turns(t).get("offset", (0, 0))), turns(t).get("texCoord", t.get("texCoord", 0)))  # noqa: E731
+        first = next((x for x in (t, shine, leans) if x is not None), None)
+        shine, leans = (None if x is None or way(x) != way(first) else x for x in (shine, leans))
+        rough, metal = p.get("roughnessFactor", 1.0), p.get("metallicFactor", 1.0)
+        out = dict(low=[0, 0], tiles=[1, 1], tint=list(tint), alpha={"MASK": "cut", "BLEND": "mix"}.get(m.get("alphaMode")), both=m.get("doubleSided", False))
         if any(glow := m.get("emissiveFactor", (0, 0, 0))) and "emissiveTexture" not in m:
             out["glows"] = [float(c) * m.get("extensions", {}).get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1.0) for c in glow]
         if t is not None:
             out["picture"] = key = f"picture {t['index']}"
             if key not in pictures:
                 pictures[key] = self.file.picture(t["index"])
-            move = t.get("extensions", {}).get("KHR_texture_transform", {})
-            scale, off = np.array(move.get("scale", (1, 1)), float), np.array(move.get("offset", (0, 0)), float)
+        if self.version == 0 or "VRMC_materials_mtoon" in m.get("extensions", {}):  # what is drawn as a cartoon has none
+            shine = None
+        if self.version is not None and shine is None:
+            metal = 0.0
+        if shine is not None:
+            a = self.file.picture(shine["index"]).astype(np.float32)
+            # 0 is where no face lies
+            pictures.setdefault(key := f"rough {shine['index']} {rough:.4g}", np.clip(a[..., 1] * rough + .5, 1, 255).astype(np.uint8))
+            out["rough"], rough = key, float(np.median(pictures[key])) / 255
+            a = a[..., 2] * metal
+            if np.percentile(a, 99) - np.percentile(a, 1) > 25:
+                pictures.setdefault(key := f"metal {shine['index']} {metal:.4g}", np.clip(a + .5, 0, 255).astype(np.uint8))
+                out["metal"] = key
+            metal = float(np.median(a)) / 255
+            if metal > .99 and rough > .99 and "metal" not in out:  # all white, a picture that says nothing: wool of dull metal is what it would be
+                metal = 0.0
+        elif "metallicRoughnessTexture" in p:  # it says how far a metal, and isn't read
+            metal = 0.0
+        if leans is not None:
+            a = self.file.picture(leans["index"])[..., :3]
+            if (much := leans.get("scale", 1.0)) != 1:
+                v = (a.astype(np.float32) / 127.5 - 1) * (much, much, 1)
+                a = np.clip((v / np.maximum(np.linalg.norm(v, axis=2, keepdims=True), 1e-6) + 1) * 127.5 + .5, 0, 255).astype(np.uint8)
+            pictures.setdefault(key := f"normal {leans['index']} {much:.4g}", a)
+            out["normal"] = key
+        out["materials"] = {m.get("name", ""): dict(color=list(tint[:3]), rough=rough, metal=metal)}
+        if first is not None:
+            scale, off = (np.array(v, float) for v in way(first)[:2])
             out["low"], out["tiles"] = (-off / scale).tolist(), (1 / scale).tolist()
         return out
 

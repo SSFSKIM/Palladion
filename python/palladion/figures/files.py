@@ -13,6 +13,7 @@ from .bones import Rig
 from .skins import Skins, _around
 
 AT_REST = np.eye(4).tolist()
+UNDER = "cloth: body"
 
 
 def bone(name, parent, rest, length, **more) -> dict:
@@ -121,8 +122,8 @@ class Record:
         look = self.looks.get(mesh, {})
         kinds = [look.get("materials", {}).get(n) or {} for n in m.meta["materials"]] or [{}]
         rough = float(np.mean([k.get("rough", .5) for k in kinds]))
-        if f"{mesh}/rough" in self.pictures:
-            of = self.pictures[f"{mesh}/rough"]
+        if (named := look.get("rough", f"{mesh}/rough")) in self.pictures:
+            of = self.pictures[named]
             rough = float(of[of > 0].mean()) / 255 if of.any() else rough  # 0 is where no face lies
         kw = dict(rough=min(max(rough, .3), .8))
         if mesh in self.says.get("clear", ()):
@@ -141,6 +142,12 @@ class FigureFile(Record):
         name = self.name = self.folder.name
         self.rig = Rig(json.load(open(self.folder / f"{name}.rig.json")))
         self.skins = Skins(dict(np.load(self.folder / f"{name}.skin.npz", allow_pickle=False)), self.rig)
+        under = self.folder / f"{name}.under.npz"
+        if under.exists():  # the body under its clothes, which these meet and nobody sees
+            U = np.load(under, allow_pickle=False)
+            n, W = len(U["points"]), U["weights"]
+            m = dict(points=U["points"].astype(float), normals=np.zeros((n, 3)), faces=U["faces"].astype(np.int64), uv=np.zeros((3 * len(U["faces"]), 2)), bones=np.tile(np.arange(W.shape[1]), (n, 1)), weights=W, keys=[])
+            self.skins.hide(UNDER, *mesh_data(m, [str(b) for b in U["bones"]].__getitem__, UNDER))
         beside, ours = self.folder / f"{name}.card.toml", Path(__file__).parent / "cards" / f"{name}.card.toml"
         self.card = beside if beside.exists() else ours
         self.says = tomllib.loads(self.card.read_text())
