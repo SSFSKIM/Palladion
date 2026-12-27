@@ -45,11 +45,13 @@ public float resolved(float period, float step) { return saturate(0.5 * period /
 //       as smoothstep(0.3, 1.0, rising(x, width)).
 public float past(float edge, float x, float width) { return width > 0.0 ? saturate((x - edge) / width + 0.5) : step(edge, x); }
 public float striped(float x, float share, float width) {
-    const float from = x - 0.5 * width, a = from - floor(from), wide = max(width, 1e-5), b = a + wide, held = saturate(share);
+    if (width <= 0.0) return frac(x) < share ? 1.0 : 0.0;
+    const float wide = max(width, 1e-5), from = x - 0.5 * wide, a = from - floor(from), b = a + wide, held = saturate(share);
     return saturate((floor(b) * held + min(b - floor(b), held) - min(a, held)) / wide);
 }
 public float rising(float x, float width) {
-    const float from = x - 0.5 * width, a = from - floor(from), wide = max(width, 1e-5), b = a + wide, n = floor(b), left = b - n;
+    if (width <= 0.0) return frac(x);
+    const float wide = max(width, 1e-5), from = x - 0.5 * wide, a = from - floor(from), b = a + wide, n = floor(b), left = b - n;
     return n == 0.0 ? a + 0.5 * wide : saturate(0.5 * (n + left * left - a * a) / wide);
 }
 
@@ -993,19 +995,21 @@ public float4 seenAnswer(float3 colour, bool light, float share) {
 }
 public float4 seenAnswer(Answer a, float exposure) { return seenAnswer(a.light ? a.colour * exposure : a.colour, a.light, a.share); }
 // And a surface that lamps light, as far as its look can be told before they have: in a light from one side, which a normal of the
-// author's meets otherwise. `light`: its own, as exposed.
-float4 seenSurface(float3 base, float metal, float roughness, bool bent, float3 normal, float3 light) {
+// author's meets otherwise, and in some from all round, as open as it is; its highlight is as wide as the spread of such normals makes it.
+// `light`: its own, as exposed.
+float4 seenSurface(float3 base, float metal, float roughness, float open, bool bent, float3 normal, float spread, float3 light) {
     const float2 way = bent ? float2(dot(normal, float3(0.36, 0.48, 0.8)), dot(normal, float3(0.8, -0.6, 0.0))) * 0.5 + 0.5 : 0.5;
-    const float3 own = max(light, 0.0), sent = (base * (1.0 - metal) + mirroredOf(base, metal)) * (0.35 + 0.65 * way.x);
-    return float4(sqrt(saturate(sent + own / (1.0 + max(own.x, max(own.y, own.z))))), 0.4 * roughness + 0.3 * metal + 0.3 * way.y);
+    const float3 own = max(light, 0.0), sent = (base * (1.0 - metal) + mirroredOf(base, metal)) * (0.35 * open + 0.65 * way.x);
+    const float width = roughness * roughness, dull = bent && spread > 0.0 ? sqrt(sqrt(min(width * width + spread, 1.0))) : roughness;
+    return float4(sqrt(saturate(sent + own / (1.0 + max(own.x, max(own.y, own.z))))), 0.4 * dull + 0.3 * metal + 0.3 * way.y);
 }
 public float4 seenAnswer(Material m, float exposure) {
     const float3 light = toLight(m.radiance) * exposure;
     if (m.alone) return seenAnswer(light, true, m.share);
-    return seenSurface(saturate(toLight(m.base)), m.metal, m.roughness, m.bends, m.bends ? normalize(m.bent.direction) : float3(0.0), light);
+    return seenSurface(saturate(toLight(m.base)), m.metal, m.roughness, m.open, m.bends, m.bends ? normalize(m.bent.direction) : float3(0.0), m.bent.spread, light);
 }
 public float4 seenAnswer(MaterialRecord r) {
-    return r.alone ? seenAnswer(r.emitted, !r.shown, r.opacity) : seenSurface(r.base, r.metal, r.roughness, r.bent, r.normal, r.emitted);
+    return r.alone ? seenAnswer(r.emitted, !r.shown, r.opacity) : seenSurface(r.base, r.metal, r.roughness, r.open, r.bent, r.normal, r.spread, r.emitted);
 }
 public float answersApart(float4 seen, float4 other) {
     const float4 off = abs(seen - other);

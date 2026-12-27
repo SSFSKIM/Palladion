@@ -155,7 +155,8 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
                   "        pldPush.output[t.xy] = uint4(" + k.type_name + "::reads, " + (painted ? k.type_name + "::lamps" : "0u") + ", 0u, 0u);\n"
                   "        return;\n"
                   "    }\n"
-                  "    " + k.type_name + ".Params p;\n" + k.asked + fill + "    MaterialPoint at;\n    at.steps = 1.0;\n";
+                  "    " + k.type_name + ".Params p;\n" + k.asked + fill + "    MaterialPoint at;\n"
+                  "    at.steps = pldPush.pldPoint[0] == 0x7fc0dead ? 2.0 : 1.0;\n";  // no constant, or code of the author's that goes by it was taken for dead
   std::uint32_t at = 0;
   for (const auto& part : kPointParts) {
     wire::FieldT f;
@@ -258,7 +259,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    const bool pldInner = pldAgain && pldRound != 0u;\n"
          "    const uint pldNth = i + 64u * (pldRound - 1u);\n"
          "    if (pldInner && pldNth >= pldInners * countbits(pldMore)) continue;\n"
-         "    const uint pldPoint = pldInner ? bitAt(pldMore, pldNth / pldInners) : pldAgain ? i / kOuterPlaces : pldRound != 0u ? probed(i, pldPush.asking) : i, pldPlace = pldInner ? innerPlace(pldNth % pldInners, pldInners) : outerPlace(i % kOuterPlaces);\n"
+         "    const uint pldPoint = pldInner ? bitAt(pldMore, pldNth / pldInners) : pldAgain ? i / kOuterPlaces : pldRound != 0u && pldEven ? probed(i, pldPush.asking) : i, pldPlace = pldInner ? innerPlace(pldNth % pldInners, pldInners) : outerPlace(i % kOuterPlaces);\n"
          "    if (pldPoint >= pldCount) continue;\n"
          "    if (pldAgain) {\n"
          "        pldAt = pldEntries[kAgainWords * pldPoint], pldWord = pldEntries[kAgainWords * pldPoint + 1u], pldOwn = pldEntries[kAgainWords * pldPoint + 2u];\n"
@@ -275,7 +276,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          (painted ? "        pldHere = readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look), pldTo = pldFrom[0];\n"
                   : std::string("        pldHere = completed(pldFound.at, pldPush.view[0], look), pldTo = pldFound.target;\n        if (!pldAgain) pldAt = pldFound.look | kByLook;\n")) +
          "    }\n"
-         "    if (!pldAgain && pldRound != 0u && (pldTo & kOfRest) != 0u) continue;\n"
+         "    if (!pldAgain && pldRound != 0u && !isProbed(pldTo, pldPush.asking)) continue;\n"
          "    const bool pldAside = pldAgain || pldRound != 0u;\n"
          "    const float pldFiner = pldInner ? 0.25 : pldAgain ? 0.5 : 1.0;\n"
          "    MaterialPoint at = pldHere;\n"

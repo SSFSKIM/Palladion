@@ -732,6 +732,10 @@ TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {
     for (const auto& [often, more] : {std::pair{materials::Often::Film, 0.5}, {materials::Often::Quick, 6.5}}) {
       ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Board", values, +none), .often = often}, drawn));
       EXPECT_LE(apart(name + std::string(often == materials::Often::Film ? ", in a film" : ", quick"), drawn, exact), rms + more) << name;
+      // Which pixels are looked at twice hangs on where they are, and not on how the frame's points came to lie.
+      Pictures parts;
+      ASSERT_NO_FATAL_FAILURE(draw({.dispatch_ns = 300'000, .more = kPaint("Board", values, +none), .often = often}, parts));
+      EXPECT_EQ(parts, drawn) << name;
     }
     ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("ShinesBoard", values, +none)}, drawn));
     ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("ShinesBoardExactly", values, +none)}, exact));
