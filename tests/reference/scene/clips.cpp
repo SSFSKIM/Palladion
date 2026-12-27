@@ -150,7 +150,7 @@ struct File {
     ClipFrame f{.width = width, .height = height, .y = {}, .cb = {}, .cr = {}, .alpha = {}};
     // Its planes as they are; what is packed is asked for by planes, of the same numbers.
     std::string held_as = format, name = format;
-    static const std::array<const char*, 7> packed{"rgb24", "bgr24", "rgba", "bgra", "argb", "abgr", "rgb0"};
+    static const std::array<const char*, 10> packed{"rgb24", "bgr24", "rgba", "bgra", "argb", "abgr", "rgb0", "bgr0", "0rgb", "0bgr"};
     if (std::find(packed.begin(), packed.end(), format) != packed.end()) held_as = name = format.find('a') != std::string::npos ? "gbrap" : "gbrp";
     if (format == "rgb48le" || format == "rgba64le" || format == "rgb48be" || format == "rgba64be") held_as = name = format.find('a') != std::string::npos ? "gbrap16le" : "gbrp16le";
     if (name.ends_with("le")) {

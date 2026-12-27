@@ -381,9 +381,9 @@ def test_footage_that_is_cut_out(tmp_path, monkeypatch):
         assert run.returncode == 0, run.stderr
         shown = [picture[2, 1], picture[2, 6]]
         assert np.allclose(sorted(shown, key=sum), [encoded(light * (1 - (1 - share) ** 2)), encoded(light)], atol=8e-3), (name, shown)  # through its top its bottom shows
-        run, picture, _ = draw(tmp_path, VideoMobject(name, width=16, **options), size=(16, 16))
+        run, picture, _ = draw(tmp_path, VideoMobject(name, width=8, **options), size=WIDE)
         assert run.returncode == 0, run.stderr
-        assert np.allclose(picture[8, 5], np.array([64, 128, 192]) / 255 * share, atol=5e-3) and np.allclose(picture[8, 10], np.array([64, 128, 192]) / 255, atol=5e-3), (name, picture[8, 5], picture[8, 10])
+        assert np.allclose(picture[9, 11], np.array([64, 128, 192]) / 255 * share, atol=5e-3) and np.allclose(picture[9, 21], np.array([64, 128, 192]) / 255, atol=5e-3), (name, picture[9, 11], picture[9, 21])
 
 
 def test_a_frame_without_3d(tmp_path):
