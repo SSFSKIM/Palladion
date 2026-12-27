@@ -211,7 +211,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
         const float2 full = clamp(wide * .3, 14.0, 72.0);
         bool most = both || (lamps >> j & 8u) != 0u || all(full <= 30.0);
         float2 reach = both ? float2(10.0) : most ? full : min(full, 24.0);
-        uint all = 0u, shone = 0u;
+        uint all = 0u, shone = 0u, veiledRays = 0u;
         float clear = 0.0;
         for (;;) {
             const uint row = both ? 20u : 28u;
@@ -250,8 +250,10 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             InterlockedAdd(groupCount, count), InterlockedAdd(groupLit, lit), InterlockedAdd(groupVeiled, veiled);
             GroupMemoryBarrierWithGroupSync();
             all = groupCount, shone = groupLit;
+            veiledRays = groupVeiled;
+            GroupMemoryBarrierWithGroupSync();  // the next turn, or the next lamp, clears them
             // An outline tells what is opaque alone.
-            clear = saturate(1.0 - 8.0 * float(groupVeiled) / float(max(all, 1u)));
+            clear = saturate(1.0 - 8.0 * float(veiledRays) / float(max(all, 1u)));
             if (most || 10u * min(shone, all - shone) >= all) break;
             most = true, reach = full;
         }
