@@ -22,6 +22,7 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/shutter.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/frame_program.h"
 #include "scene_build.h"
 #include "views.h"
@@ -259,8 +260,8 @@ TEST(ViewsPlaced, WhatTheFilterReadsPastTheFrameIsDrawnToo) {
   };
   EXPECT_EQ(drawn(false), (std::array{kWide, kHigh}));
   const auto [wide, high] = drawn(true);
-  EXPECT_GE(wide, kWide + 4), EXPECT_LE(wide, kWide + 6);
-  EXPECT_GE(high, kHigh + 4), EXPECT_LE(high, kHigh + 6);
+  EXPECT_TRUE(wide >= kWide + 4 && wide <= kWide + 6) << wide;
+  EXPECT_TRUE(high >= kHigh + 4 && high <= kHigh + 6) << high;
 }
 
 TEST_P(Views, OneThatFillsTheFrameIsItsScenesOwnPicture) {

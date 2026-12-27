@@ -261,7 +261,7 @@ static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription
       left = top = -1, right = w + 1, bottom = h + 1;
     // Only pixels that lie in the view whole: one on its edge reads the next, or what ends where the view does would end twice there.
     const auto ends = [](double at, double size, double from, double to) {
-      const double first = snapped(from) > 0 ? std::floor(at + from) : std::ceil(snapped(at)), last = snapped(to) < size ? std::ceil(at + to) : std::floor(snapped(at + size));
+      const double first = snapped(from) > 0 ? std::floor(snapped(at + from)) : std::ceil(snapped(at)), last = snapped(to) < size ? std::ceil(snapped(at + to)) : std::floor(snapped(at + size));
       return std::pair{first - at, std::max(first + (std::min(size, to) > std::max(0., from)), last) - at};
     };
     const auto [a, c] = ends(x0, w, left, right);

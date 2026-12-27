@@ -326,7 +326,8 @@ TEST(SceneView, OneThatAShaderAloneReadsIsSeen) {
       of->table = grid;
       s.pkg->composition->column_reads.push_back(std::move(of));
       const auto u = s.b.param(0), v = s.b.param(1);
-      s.surface(0, u, v, s.b.field(nullptr, 0, {u * 7., v * 3.5, s.b.constant(0)}), 8);
+      const std::array at{u * 7., v * 3.5, s.b.constant(0)};
+      s.surface(0, u, v, s.b.field(nullptr, 0, at), 8);
     } else {
       const auto screen = s.shader(S::ShaderPoint::FrameEffect, "Screen", "screen");
       s.shader_texture(screen, "seen", {}, view);

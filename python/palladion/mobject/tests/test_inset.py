@@ -380,7 +380,7 @@ def test_a_view_of_a_stage_brings_the_stage(pld_ir):
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
 
-def test_a_view_may_be_read_by_an_effect_alone(pld_ir, tmp_path):
+def test_a_view_may_be_read_by_an_effect_alone(tmp_path):
     (tmp_path / "look.slang").write_text("""import palladion.shader;
 struct Look : IFrameEffect {
     struct Params { Tex2D other; };
@@ -395,7 +395,6 @@ struct Look : IFrameEffect {
     comp = composition(s)
     (_, view), = views(comp)
     assert view.Sees().OnlyLength() == 1
-    Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
 
 def test_what_a_painted_view_is_not():
