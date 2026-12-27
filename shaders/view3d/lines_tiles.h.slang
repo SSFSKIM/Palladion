@@ -10,9 +10,10 @@ struct LineQuick {
     float4 opens;   // the line at the opening: its normal, how far off that lies; and how far from a pixel's middle it does anything
     float4 shuts;   // at the close; and the half width at the first end
     float4 a, b;    // when a joint passes: dot(xy, x) - z; and how near the first end is, and the second (QUICK_PARALLEL: how far)
-    float4 on;      // which share of the piece is beside a pixel: dot(xy, x) - z; and QUICK_…
+    float4 on;      // which share of the piece is beside a pixel in the middle of `during`: dot(xy, x) - z; and QUICK_…
     uint4 color;    // two for each end: light times opacity, and the opacity, as halves
-    float4 more;    // how much farther away it is at the close; 1 over the focal length; how much wider it is at the second end; the share of the shutter it is seen for
+    float4 more;    // two halves: how much farther away it is at the close at either end, over how far that is in the middle; 1 over the focal length; how much wider it is at the second end; two halves: the share of the
+                    // shutter it is seen for, and by how much of the piece less is beside a pixel at the close than at the opening
     float3 box;     // the pixel's square seen along it (Box)
     uint bend;      // QUICK_BENDS: two halves, by how much its way at either end goes to the side: at t it is t (1 - t) of that beside the straight one
     float4 ends;    // where its line begins along it at the opening and at the close; how long that is then

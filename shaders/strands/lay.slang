@@ -2,8 +2,8 @@
 // after another, the nearest first (tiles.slang), until nothing more comes through.
 //
 // A piece covers the exact share of a pixel's square that a strip as wide as it does; over a quarter of the shutter it is as if the square were as wide again by
-// the way that the piece goes in it. Of what stands before a piece the pixel says how near it is at eight moments (engine.solids), and what comes through what
-// is transparent there at four.
+// the way that the piece goes in it. Of what stands before a piece the pixel says how near its plane is at eight moments and how that leans (engine.solids), and what
+// comes through what is transparent there at four.
 import palladion.gpu.push;
 #include "tiles.h.slang"
 #include "../regions/solids.h.slang"
@@ -12,9 +12,10 @@ struct Push {
     StrandPoint* points;
     StrandPair* pairs;
     uint2* ranges;
-    uint* asked;
+    uint* asked;  // regions/solids.h.slang's, of all who ask
     uint width, height;
-    DescriptorHandle<Texture2D<float4>> solid, veil;
+    SolidPixel* solid;
+    VeilPixel* veil;
     DescriptorHandle<RWTexture2D<float4>> part0, part1, part2, part3, more;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
@@ -42,14 +43,23 @@ void csLay(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID, uint lane :
     const uint2 range = g.ranges[group.y * strandTiles(size).x + group.x];
     const uint ask = g.asked[pixel.y / kSolidTile * ((g.width + kSolidTile - 1u) / kSolidTile) + pixel.x / kSolidTile];
     const bool inside = all(pixel < size);
-    float4 before[2] = { float4(0.0), float4(0.0) };  // of the shutter's eighths, how near what is solid is
-    if (inside && (ask & ASKS_SOLID) != 0u) before[0] = g.solid.Load(int3(pixel, 0)), before[1] = g.solid.Load(int3(pixel + uint2(size.x, 0u), 0));
-    float4 veil = 0.0, lets = 1.0;
-    if (inside && (ask & ASKS_VEIL) != 0u) {
-        const float4 one = g.veil.Load(int3(pixel, 0)), two = g.veil.Load(int3(pixel + uint2(size.x, 0u), 0));
-        veil = float4(one.xz, two.xz), lets = float4(one.yw, two.yw);
+    const uint own = hasSolids(ask) ? solidPlace(ask, pixel) : 0u;
+    // Of each quarter the two halves: how near the solid thing's plane is in the pixel's middle, and how it leans.
+    float4 solidA = 0.0, solidB = 0.0;
+    float4x2 leanA = float4x2(0.0), leanB = float4x2(0.0);
+    if (inside && hasSolids(ask) && (ask & ASKS_SOLID) != 0u) {
+        const SolidPixel it = g.solid[own];
+        solidA = float4(it.near[0].xz, it.near[1].xz), solidB = float4(it.near[0].yw, it.near[1].yw);
+        [ForceUnroll] for (uint q = 0; q < 4u; ++q) leanA[q] = unpackHalf2(it.lean[q / 2u][q % 2u * 2u]), leanB[q] = unpackHalf2(it.lean[q / 2u][q % 2u * 2u + 1u]);
     }
-    const float4 solidA = float4(before[0].xz, before[1].xz), solidB = float4(before[0].yw, before[1].yw);  // of each quarter the two halves
+    float4 veil = 0.0, lets = 1.0;
+    if (inside && hasSolids(ask) && (ask & ASKS_VEIL) != 0u) {
+        const uint4 of = g.veil[own].of;
+        [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
+            const float2 it = unpackHalf2(of[q]);
+            veil[q] = it.x, lets[q] = it.y;
+        }
+    }
     const float2 x = float2(pixel) + 0.5;
     float4 openA = 1.0, openB = 1.0, behind = 0.0, away = 0.0;
     float3 light[4] = { float3(0.0), float3(0.0), float3(0.0), float3(0.0) };
@@ -84,7 +94,9 @@ void csLay(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID, uint lane :
                 if (cover > 0.0) {
                     // How near it is there: that goes evenly on the picture.
                     const float na = a.near * (1.0 + (s < 0.0 ? ga.x : ga.y) * abs(2.0 * s)), nb = b.near * (1.0 + (s < 0.0 ? gb.x : gb.y) * abs(2.0 * s)), near = lerp(na, nb, f);
-                    const float hasA = near >= solidA[k] ? openA[k] * cover : 0.0, hasB = near >= solidB[k] ? openB[k] * cover : 0.0, has = 0.5 * (hasA + hasB);
+                    const float2 aside = n * -clamp(d, -0.5 * wide - 0.5, 0.5 * wide + 0.5);
+                    const float beforeA = solidA[k] * clamp(1.0 + dot(leanA[k], aside), 0.5, 2.0), beforeB = solidB[k] * clamp(1.0 + dot(leanB[k], aside), 0.5, 2.0);
+                    const float hasA = near >= beforeA ? openA[k] * cover : 0.0, hasB = near >= beforeB ? openB[k] * cover : 0.0, has = 0.5 * (hasA + hasB);
                     const bool under = near < veil[k];
                     const float3 its = lerp(float3(unpackHalf2(a.light.x), unpackHalf2(a.light.y).x), float3(unpackHalf2(b.light.x), unpackHalf2(b.light.y).x), f);
                     // What of its width the pixel shows, from -1 to 1: more light comes from where its lamps' glints are.

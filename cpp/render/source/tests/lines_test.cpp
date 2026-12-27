@@ -599,12 +599,18 @@ struct Off {
 struct Solids {
   struct Tile {
     float least, most;
-    U veiled, pad;
+    U veiled;
+    float lean;
   };
+  struct Pixel {
+    float near[8];
+    std::uint16_t lean[8][2];
+  };
+  struct Veil { std::uint16_t of[4][2]; };
   std::vector<Tile> tiles;
   std::vector<U> asked;
-  std::vector<float> solid;          // four a pixel, of two pictures side by side
-  std::vector<std::uint16_t> veil;  // likewise
+  std::vector<Pixel> solid;  // of the tiles that are asked for, one after another
+  std::vector<Veil> veil;
 };
 constexpr const char* kSolidsRead = "solids.read";
 /// `base` with engine.solids registered once more, as kSolidsRead, which leaves what it was given and gives in `to`.
@@ -616,34 +622,37 @@ std::shared_ptr<const graph::RegistrySnapshot> watched(const graph::RegistrySnap
   Implementation i = *r.implementation(v3::kSolids, v3::kSolids);
   i.id = i.group = kSolidsRead;
   const auto [across, down] = v3::solid_tiles(shape.width, shape.height);
-  const std::uint64_t tiles = across * down, pixels = 2 * shape.width * shape.height;
-  const std::vector<std::uint64_t> sizes{sizeof(Solids::Tile) * tiles, 4 * tiles, 16 * pixels, 8 * pixels};
-  const auto passes = std::make_shared<U>(0);
+  const std::uint64_t tiles = sizeof(Solids::Tile) * across * down;
+  const auto passes = std::make_shared<U>(0), judged = std::make_shared<U>(0);
   auto& x = i.exec;
   x.plan = [=, plan = x.plan](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f = plan(nodes, pc);
-    *passes = U(f.passes.size());
+    *passes = U(f.passes.size()), *judged = U(f.judged.size());
     const auto out = [](U k) { return SlotRef::output(graph::Port::Main, k); };
     JudgedPoint read{"solids.read", {}};
-    for (const SlotRef& from : {SlotRef::input(1, 0, v3::SolidTilesOf), out(v3::SolidsAsked), out(v3::SolidsSolid), out(v3::SolidsVeil)}) {
+    for (const SlotRef& from : {SlotRef::input(2, 0, v3::SolidTilesOf), out(v3::SolidsAsked), out(v3::SolidsSolid), out(v3::SolidsVeil)}) {
       const U slot = U(f.slots.size());
       f.slots.push_back({"read" + std::to_string(slot), gpu::SlotKind::Bytes, gpu::Memory::Readback});
       f.passes.push_back({"solids.read", gpu::PassKind::Copy, 0, Axis::None, {{from, gpu::Access::Read, gpu::kStageCopy}, {SlotRef::own(slot), gpu::Access::Write, gpu::kStageCopy}}, {}, {}});
       read.readbacks.push_back(slot);
     }
-    f.judged = {read};
+    f.judged.push_back(read);
     return f;
   };
-  x.sizes = [=, own = x.sizes](const SizeContext& c) {
+  x.sizes = [=, own = x.sizes, outputs = x.outputs](const SizeContext& c) {
     Sizes s = own(c);
-    if (s.error.empty()) s.slots.insert(s.slots.end(), sizes.begin(), sizes.end());
+    if (!s.error.empty()) return s;
+    s.slots.push_back(tiles);
+    for (const std::uint64_t bytes : outputs(c)[0]) s.slots.push_back(bytes);
     return s;
   };
   x.record = [=, own = x.record](RecordContext& c) {
     if (c.template_index < *passes) return own(c);
-    c.list.copy(c.pass, 0, 0, sizes[c.template_index - *passes]);
+    const U k = c.template_index - *passes;
+    c.list.copy(c.pass, 0, 0, k ? c.sizes.output_bytes[0][k - 1] : tiles);
   };
-  x.judge = [=](U, std::span<const std::span<const std::byte>> read) {
+  x.judge = [=, own = x.judge](U point, std::span<const std::span<const std::byte>> read) {
+    if (point < *judged) return own(point, read);
     const auto keep = [&](U k, auto& v) { v.resize(read[k].size() / sizeof v[0]), std::memcpy(v.data(), read[k].data(), v.size() * sizeof v[0]); };
     keep(0, to->tiles), keep(1, to->asked), keep(2, to->solid), keep(3, to->veil);
     return Judgement{};
@@ -948,8 +957,14 @@ TEST_F(LinesOnTheGpu, WhatSolidStandsAtAPixel) {
   const U W = s.shape.width, H = s.shape.height;
   const auto [across, down] = view3d::solid_tiles(W, H);
   ASSERT_EQ(got->tiles.size(), across * down);
-  ASSERT_EQ(got->solid.size(), 8u * W * H);
   const double f = H / 2. / std::tan(kFov / 2);
+  // One over the distance that a panel's plane has there.
+  const auto deep = [&](int k, double X, double Y, double t) {
+    if (k < 0) return 0.;
+    const Panel& p = s.panels[k];
+    const D3 n = cross(p.u, p.v);
+    return dot(n, D3{(X - W / 2.) / f, -(Y - H / 2.) / f, -1}) / dot(n, p.at + t * p.goes - D3{0, 0, kEye});
+  };
   // One over the distance of the nearest one there, solid or glass; and which it is.
   const auto stands = [&](double X, double Y, double t, bool glass) {
     std::pair<double, int> is{0, -1};
@@ -965,10 +980,11 @@ TEST_F(LinesOnTheGpu, WhatSolidStandsAtAPixel) {
     }
     return is;
   };
-  const auto clear = [&](double X, double Y, double t, bool glass) {  // of all edges
+  const auto clear = [&](double X, double Y, double t, bool glass) {  // of all edges, by as much as is known of them (solids.h)
     const int own = stands(X, Y, t, glass).second;
-    for (const D2 d : {D2{1.2, 0}, D2{-1.2, 0}, D2{0, 1.2}, D2{0, -1.2}, D2{1, 1}, D2{-1, 1}, D2{1, -1}, D2{-1, -1}})
-      if (stands(X + d[0], Y + d[1], t, glass).second != own) return false;
+    const double r = glass ? 2 : 1;
+    for (int k = 0; k < 16; ++k)
+      if (stands(X + r * std::cos(k * kPi / 8), Y + r * std::sin(k * kPi / 8), t, glass).second != own) return false;
     return true;
   };
   constexpr D2 places[4] = {{.375, .125}, {.875, .375}, {.125, .625}, {.625, .875}};
@@ -979,28 +995,30 @@ TEST_F(LinesOnTheGpu, WhatSolidStandsAtAPixel) {
     for (U x = 0; x < W; ++x) {
       const U tile = y / 16 * across + x / 16;
       const auto& t = got->tiles[tile];
+      const std::size_t own = ((got->asked[tile] >> 2) - 1) * std::size_t(256) + y % 16 * 16 + x % 16;
+      ASSERT_TRUE((got->asked[tile] & 3) == 0 || own < got->solid.size());
       if (x % 16 == 0 && y % 16 == 0) asked += got->asked[tile] != 0;
       for (U m = 0; m < 8; ++m) {
         const U half = m & 1, place = (m >> 1 & 1) == 0 ? 3 * half : 1 + half;
-        const double X = x + places[place][0], Y = y + places[place][1], when = (m + .5) / 8, want = stands(X, Y, when, false).first;
+        const double X = x + places[place][0], Y = y + places[place][1], when = (m + .5) / 8, want = deep(stands(X, Y, when, false).second, x + .5, y + .5, when);
         truth[tile] = {std::min(truth[tile][0], want), std::max(truth[tile][1], want)};
         outside += want < t.least - 1e-6 || want > t.most + 1e-6;
         if (!(got->asked[tile] & 1) || !clear(X, Y, when, false)) continue;
-        const double is = got->solid[4 * (std::size_t(y) * 2 * W + x + m / 4 * W) + m % 4];
+        const double is = got->solid[own].near[m];
         ++checked;
         if (std::fabs(is - want) > .01 * want + 1e-5 && (++wrong <= 5 || std::getenv("PLD_LINES_MANY"))) std::printf("  at %u,%u in eighth %u: %.4f for %.4f\n", x, y, m, is, want);
       }
       const auto half = [](std::uint16_t h) { return h == 0 ? 0. : std::ldexp(1 + (h & 1023) / 1024., (h >> 10) - 15); };  // none is negative
       if (got->asked[tile] & 2)
         for (U q = 0; q < 4; ++q) {
-          const double X = x + .5, Y = y + .5, when = (q + .5) / 4;
+          const double X = x + .5, Y = y + .5, when = (q + .5) / 4;  // whether glass lies before the solid thing is asked of both, so of both's edges
           if (!clear(X, Y, when, true) || !clear(X, Y, when, false)) continue;
           const auto glass = stands(X, Y, when, true), solid = stands(X, Y, when, false);
-          const bool is = glass.second >= 0 && glass.first > solid.first;
-          const auto* v = &got->veil[4 * (std::size_t(y) * 2 * W + x + q / 2 * W) + 2 * (q % 2)];
+          const auto* v = got->veil[own].of[q];
+          const bool want = glass.second >= 0 && glass.first > solid.first, is = half(v[0]) > solid.first && half(v[1]) < .99;  // behind the solid thing nobody asks
           ++veiled;
-          if (is ? std::fabs(half(v[0]) - glass.first) > .01 * glass.first || std::fabs(half(v[1]) - (1 - s.panels[glass.second].alpha)) > .02 : half(v[1]) < .99)
-            if (++veils <= 5 || std::getenv("PLD_LINES_MANY")) std::printf("  glass at %u,%u in quarter %u: %.4f lets %.2f through, for %.4f\n", x, y, q, half(v[0]), half(v[1]), is ? glass.first : 0.);
+          if (want != is || (want && (std::fabs(half(v[0]) - glass.first) > .01 * glass.first || std::fabs(half(v[1]) - (1 - s.panels[glass.second].alpha)) > .02)))
+            if (++veils <= 5 || std::getenv("PLD_LINES_MANY")) std::printf("  glass at %u,%u in quarter %u: %.4f lets %.2f through, for %.4f\n", x, y, q, half(v[0]), half(v[1]), want ? glass.first : 0.);
         }
     }
   for (U k = 0; k < across * down; ++k) wider += got->tiles[k].most - got->tiles[k].least - (truth[k][1] - truth[k][0]);
@@ -1009,9 +1027,30 @@ TEST_F(LinesOnTheGpu, WhatSolidStandsAtAPixel) {
   EXPECT_GT(asked, 10u);
   EXPECT_LT(asked, across * down);
   EXPECT_EQ(outside, 0u);
-  EXPECT_LE(wrong, checked / 500);
+  EXPECT_LE(wrong, checked / 200);  // the look into a view may end three quarters of a pixel beside what it seeks (shutter.slang), as what the picture itself shows does
   EXPECT_LE(veils, veiled / 500);
   EXPECT_GT(veiled, 1000u);
+}
+/// Drawn on a floor that leans away, they lie on it whole, and are not under it at some of a pixel's places.
+TEST_F(LinesOnTheGpu, OnAFloor) {
+  for (const bool goes : {false, true}) {
+    Shot s;
+    s.steps = 8, s.ground = {.3, .4, .6};
+    if (goes) s.camera = {.5, .1, -.6};
+    constexpr double top = 12, bottom = 86, near = 6, far = 14;
+    const auto on = [&](double x, double y) { return seen_at(s.shape, x, y, 1 / (1 / near + (1 / far - 1 / near) * (bottom - y) / (bottom - top))); };
+    const D3 a = on(4, bottom), b = on(156, bottom), d = on(4, top);
+    s.panels.push_back({a, b - a, d - a, {.12, .1, .09}});
+    if (!goes) s.panels[0].goes = {.5, 0, 0};  // under them, along itself
+    for (U k = 0; k < 14; ++k) {
+      Strand l{.px = .6 + .6 * (k % 4), .colour = {.95, .8, .3 + .04 * k}};
+      for (U i = 0; i < 16; ++i) l.from.push_back(k < 7 ? on(12 + 9 * i, 18 + 9.5 * k + 2 * std::sin(.9 * i + k)) : on(24 + 18 * (k - 7) + 3 * std::sin(.8 * i + k), 16 + 4.4 * i));
+      s.strands.push_back(l);
+    }
+    const Off o = against(s, goes ? "floor-passed" : "floor");
+    EXPECT_LT(o.mean, 5);
+    EXPECT_NEAR(o.light, 0, .05);
+  }
 }
 TEST_F(LinesOnTheGpu, OfLight) {
   EXPECT_LT(against(crossing(true, 1), "light").mean, 6);

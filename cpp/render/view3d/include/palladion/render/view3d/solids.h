@@ -3,9 +3,10 @@
 // Two Data-stage nodes. The first answers for a tile of 16 px and the whole shutter: what lies wholly before that, or wholly behind it, needs to
 // look at no pixel. The second answers for the pixels of the tiles that some reader asks about, and does nothing in the others.
 //
-//   engine.solids.tiles   kSolidTilesForm. Input: the products of engine.shutter.need and engine.shutter.motion
-//   engine.solids         kSolidsForm. Inputs: the same; the first two nodes' engine.shutter.glass, or none; the tiles' product; and its readers' products
-//                         that say what they ask
+//   engine.solids.tiles   kSolidTilesForm. Inputs: the products of engine.shutter.need and engine.shutter.motion; and the surfaces of their two views
+//                         (surfaces.h, kSurfacesForm or kDrawnForm), which know of every sample what it sees
+//   engine.solids         kSolidsForm. Inputs: the same; the tiles' product; both views' engine.shutter.glass, or none; and its readers' products that
+//                         say what they ask
 //
 // A reader knows the answers and not who made them from what: another way to look the shutter up gives the same forms. How near two things are is always one
 // over the distance along the view (of a camera without a perspective too), so that nothing depends on a view's depth range or on its size.
@@ -24,14 +25,16 @@
 namespace palladion::render::view3d {
 
 inline constexpr char kSolidTiles[] = "engine.solids.tiles", kSolids[] = "engine.solids";
-/// tiles   SolidTile (shaders/regions/solids.h.slang) for each of the picture's tiles, row by row
+/// tiles   SolidTile (solids.h.slang) for each of the picture's tiles, row by row
 /// moves   how the views' things move, for engine.solids alone
 inline constexpr char kSolidTilesForm[] = "solid_tiles.v1";
-/// Of a raster twice the picture's width: two pictures side by side, for the shutter's halves.
-///   asked   words: what was asked for of each tile (ASKS_SOLID, ASKS_VEIL), and where the others are defined
-///   solid   RGBA32Float: one over the distance of the solid thing in the middle of each eighth of the shutter, four to a half, each at one of the
-///           pixel's places; 0 where nothing is
-///   veil    RGBA16Float: for two quarters each, one over the distance of the nearest transparent thing, and how much comes through all there is
+/// Of the tiles that a reader asked for alone, one after another; shaders/regions/solids.h.slang has the records and where a pixel's is.
+///   asked   words, one for each of the picture's tiles: what was asked for (ASKS_SOLID, ASKS_VEIL), and which place among the others the tile has
+///   solid   SolidPixel: in the middle of each eighth of the shutter the solid thing that one of the pixel's places sees, by one over the distance that the
+///           thing's plane has in the pixel's middle, 0 where nothing is; and how that plane leans
+///   veil    VeilPixel: in the middle of each quarter one over the distance of the nearest transparent thing, and how much comes through all there is. At the
+///           layer's edge it is up to a pixel wider than the layer
+/// A frame that asks for more tiles than there was room for is drawn again.
 inline constexpr char kSolidsForm[] = "solids.v1";
 enum SolidTilesComponent : std::uint32_t { SolidTilesOf, SolidMoves };
 enum SolidsComponent : std::uint32_t { SolidsAsked, SolidsSolid, SolidsVeil };

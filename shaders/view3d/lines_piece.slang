@@ -110,6 +110,7 @@ struct Stand {
     float2 caps;          // how far past the nearest distance that is seen the caps go, of an end that lies there
     bool cutB, cutC;      // it does
     bool openB, openC;    // nothing of its line joins it there, or what does goes back the way it came
+    float2 goes;          // how much farther away the line is at the close than at the opening on either end's cross-section, over how far that is in the middle
 };
 // The piece from the k-th point on, in the order in which they are laid. False: there is none.
 bool pieceOf(LinesHead* h, uint step, uint shown, uint k, out Piece o, out Stand s) {
@@ -178,7 +179,10 @@ bool pieceOf(LinesHead* h, uint step, uint shown, uint k, out Piece o, out Stand
     o.ca = float4(unpackHalf2(b.color[0]), unpackHalf2(b.color[1])), o.cb = float4(unpackHalf2(c.color[0]), unpackHalf2(c.color[1]));
     o.tint = float4(d.color[0], d.color[1], d.color[2], d.color[3]), o.flags = d.flags | (first ? 0u : JOINED_FIRST) | (last ? 0u : JOINED_LAST);
     o.light = float4(b.light, c.light, part);
-    s = { Bm, Cm, B0, C0, B1, C1, sB0, sC0, sB1, sC1, um, u0, u1, caps, cutB, cutC, openB, openC };
+    const bool far = h->perspective == 0u;
+    const float2 awayB = far ? v2(sb.near) : 1.0 / max(v2(sb.near), 1e-20), awayC = far ? v2(sc.near) : 1.0 / max(v2(sc.near), 1e-20);
+    const float2 goes = float2(cutB || opens.cut.x || shuts.cut.x ? o.more.y : awayB.y - awayB.x, cutC || opens.cut.y || shuts.cut.y ? o.more.y : awayC.y - awayC.x) / o.z.xy;
+    s = { Bm, Cm, B0, C0, B1, C1, sB0, sC0, sB1, sC1, um, u0, u1, caps, cutB, cutC, openB, openC, goes };
     return true;
 }
 

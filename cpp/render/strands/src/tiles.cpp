@@ -158,7 +158,7 @@ void record_tiles(RecordContext& c) {
 // ---- the picture of them
 Fragment plan_drawn() {
   Fragment f;
-  std::vector<UseTemplate> uses{use(SlotRef::input(Strands, 0, StrandsPoints), Read), use(SlotRef::input(Tiles, 0, StrandsPairs), Read), use(SlotRef::input(Tiles, 0, StrandsRanges), Read), use(SlotRef::input(Tiles, 0, StrandsAsked), Read),
+  std::vector<UseTemplate> uses{use(SlotRef::input(Strands, 0, StrandsPoints), Read), use(SlotRef::input(Tiles, 0, StrandsPairs), Read), use(SlotRef::input(Tiles, 0, StrandsRanges), Read), use(SlotRef::input(Solids, 0, view3d::SolidsAsked), Read),
                                 use(SlotRef::input(Solids, 0, view3d::SolidsSolid), Read), use(SlotRef::input(Solids, 0, view3d::SolidsVeil), Read)};
   for (U k = 0; k < view3d::kLinePictures; ++k) uses.push_back(use(out(k), Write));
   f.passes = {compute("strands.lay", std::move(uses), 2'500'000'000'000)};
@@ -174,9 +174,9 @@ void record_drawn(RecordContext& c) {
   if (!e) return;
   const Size size(c.frame);
   LayPush p;
-  p.points = c.address(*e, SlotRef::input(Strands, 0, StrandsPoints)), p.pairs = c.address(*e, SlotRef::input(Tiles, 0, StrandsPairs)), p.ranges = c.address(*e, SlotRef::input(Tiles, 0, StrandsRanges)), p.asked = c.address(*e, SlotRef::input(Tiles, 0, StrandsAsked));
+  p.points = c.address(*e, SlotRef::input(Strands, 0, StrandsPoints)), p.pairs = c.address(*e, SlotRef::input(Tiles, 0, StrandsPairs)), p.ranges = c.address(*e, SlotRef::input(Tiles, 0, StrandsRanges)), p.asked = c.address(*e, SlotRef::input(Solids, 0, view3d::SolidsAsked));
   p.width = size.width, p.height = size.height;
-  p.solid = c.handle(*e, SlotRef::input(Solids, 0, view3d::SolidsSolid)), p.veil = c.handle(*e, SlotRef::input(Solids, 0, view3d::SolidsVeil));
+  p.solid = c.address(*e, SlotRef::input(Solids, 0, view3d::SolidsSolid)), p.veil = c.address(*e, SlotRef::input(Solids, 0, view3d::SolidsVeil));
   for (U k = 0; k < view3d::kLinePictures; ++k) p.pictures[k] = c.handle(*e, out(k));
   e->dispatch(c.pipelines[0], &p, sizeof p, size.across, size.down);
   e->end();
@@ -206,7 +206,7 @@ void register_strands_tiles(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_strands_tiles: " + error); };
   view3d::ensure_lines_drawn_form(r), view3d::ensure_strand_tiles_form(r);
-  NodeKind tiles = kind(kStrandTiles, {port("strands", Structure::Records), port("solids", Structure::Records)}), drawn = kind(kStrandsDrawn, {port("strands", Structure::Records), port("tiles", Structure::Records), port("solids", Structure::PerPixel)});
+  NodeKind tiles = kind(kStrandTiles, {port("strands", Structure::Records), port("solids", Structure::Records)}), drawn = kind(kStrandsDrawn, {port("strands", Structure::Records), port("tiles", Structure::Records), port("solids", Structure::Records)});
   tiles.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   Raster frame;
   frame.grid = Grid::frame();

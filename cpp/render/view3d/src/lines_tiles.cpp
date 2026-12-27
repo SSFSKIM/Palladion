@@ -169,7 +169,7 @@ bool veils(const void* frame) { return shutter_step::has_layer(*regions::FrameCo
 Fragment plan_drawn(const NodeShape&) {
   Fragment f;
   std::vector<UseTemplate> uses{use(SlotRef::input(Lines, 0), Read)};
-  for (const U k : {LineAsked, LineListsOf, LineRecords, LineSorted}) uses.push_back(use(SlotRef::input(Tiles, 0, k), Read));
+  for (const U k : {LineListsOf, LineRecords, LineSorted}) uses.push_back(use(SlotRef::input(Tiles, 0, k), Read));
   for (const U k : {SolidsAsked, SolidsSolid, SolidsVeil}) uses.push_back(use(SlotRef::input(Solids, 0, k), Read));
   for (U k = 0; k < kLinePictures; ++k) uses.push_back(use(out(k), Write));
   f.passes = {compute("lines.lay", std::move(uses), "pixels", 400'000)};
@@ -188,8 +188,8 @@ void record_drawn(RecordContext& c) {
   const Size size(c.frame);
   const auto tiles = [&](U k) { return by.address(SlotRef::input(Tiles, 0, k)); };
   LayPush p;
-  p.head = by.address(SlotRef::input(Lines, 0)), p.quick = tiles(LineRecords), p.asked = tiles(LineAsked), p.lists = tiles(LineListsOf), p.bases = p.lists + kBasesAt, p.ends = p.lists + kEndsAt, p.sorted = tiles(LineSorted);
-  p.solid = by.handle(SlotRef::input(Solids, 0, SolidsSolid)), p.veil = by.handle(SlotRef::input(Solids, 0, SolidsVeil));
+  p.head = by.address(SlotRef::input(Lines, 0)), p.quick = tiles(LineRecords), p.asked = by.address(SlotRef::input(Solids, 0, SolidsAsked)), p.lists = tiles(LineListsOf), p.bases = p.lists + kBasesAt, p.ends = p.lists + kEndsAt, p.sorted = tiles(LineSorted);
+  p.solid = by.address(SlotRef::input(Solids, 0, SolidsSolid)), p.veil = by.address(SlotRef::input(Solids, 0, SolidsVeil));
   for (U k = 0; k < kLinePictures; ++k) p.pictures[k] = by.handle(out(k));
   p.width = size.width, p.height = size.height, p.shown = c.nodes.front()->params[ShownOnes].u;
   e->dispatch(c.pipelines[veils(c.frame)], &p, sizeof p, 2 * size.of[0], 4 * size.of[1]);  // a group is an eighth of a tile
@@ -249,7 +249,7 @@ void register_lines_tiles(Registry& r) {
   ensure_strand_tiles_form(r);
   register_solids(r, {kLineTilesForm, kStrandTilesForm});
 
-  NodeKind tiles = kind(kLineTiles, {port("lines", Structure::Records), port("solids", Structure::Records)}), drawn = kind(kLinesDrawn, {port("lines", Structure::Records), port("tiles", Structure::Records), port("solids", Structure::PerPixel)});
+  NodeKind tiles = kind(kLineTiles, {port("lines", Structure::Records), port("solids", Structure::Records)}), drawn = kind(kLinesDrawn, {port("lines", Structure::Records), port("tiles", Structure::Records), port("solids", Structure::Records)});
   tiles.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   Raster frame;
   frame.grid = Grid::frame();
