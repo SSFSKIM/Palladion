@@ -87,6 +87,10 @@ requirements and never relaxes a plan.
     encoders' surfaces. `PALLADION_GPU_ADAPTER` picks its device
     by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
     `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
+  - `tools/env python3 cpp/gpu/testkit/run_on_processor.py [-R SUITES] [-T CASES]` runs a build's GPU tests on Mesa's processor
+    driver, each case in a process of its own, on any pool machine (`devcloud run --cores 32 …`): no card, no queue for one. Use it
+    before a kernel's first run on a card: a read by a bad address, which hangs a card, ends one process there. It judges what
+    is drawn, not NVIDIA's compiler or its times.
   - `PALLADION_REQUIRE_GPU=1` on every GPU suite run by hand: without it a suite whose device doesn't open skips all of its
     tests and exits 0. On Metal validation is asked for unless told otherwise, and then needs `MTL_DEBUG_LAYER=1` and
     `MTL_SHADER_VALIDATION=1`; with `PALLADION_GPU_API_VALIDATION_ONLY=1` the first alone, which the lit view needs, since
