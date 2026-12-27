@@ -45,12 +45,14 @@ def step(x, low=0.0, high=1.0):
 
 
 def tones(mine: np.ndarray, many: int = 24) -> tuple[np.ndarray, np.ndarray]:
-    """The colours that a thing has, as ``many`` in Lab, and which each place of it (``mine``) has."""
+    """The colours that a thing has, as ``many`` in Lab at most, and which each place of it (``mine``) has."""
     from scipy.cluster.vq import kmeans2
     from scipy.spatial import cKDTree
 
     pick = np.random.default_rng(0).choice(len(mine), min(30000, len(mine)), replace=False)
-    middle, _ = kmeans2(mine[pick], many, minit="++", seed=1)
+    middle = np.unique(mine[pick], axis=0)
+    if len(middle) > many:
+        middle, _ = kmeans2(mine[pick], many, minit="++", seed=1)
     return middle, cKDTree(middle).query(mine)[1]
 
 

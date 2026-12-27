@@ -1,18 +1,21 @@
 """The picture that a mesh was made from, laid on it: a ball with a smaller one beside it, whose true colours only the picture has."""
 
+import io
 import json
+import tracemalloc
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from palladion_materializer import recipes
 from palladion_materializer.formats.recipes import DEFAULT
 from palladion_materializer.recipes import likeness
 from palladion_materializer.recipes.bake import covered, opened
-from palladion_materializer.recipes.colour import lab
+from palladion_materializer.recipes.colour import lab, linear, table
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.rays import Rays, unit
-from test_recipes import FORM, ball, file, png
+from test_recipes import FORM, ball, box, file, joined, png
 
 GROUND, SCALE, MIDDLE = (205, 208, 212), 400, np.array([330, 250])
 TRUE, SHIFTED = ((170, 60, 40), (60, 110, 60)), ((205, 120, 40), (60, 80, 140))
@@ -73,6 +76,7 @@ def laid_on(folder, solid, worn, seen, rough=230, metal=0):
                                                  "inputs": [["mesh", str(source)], ["picture", str(folder / "seen.png")]]}))
     done = recipes.run(folder)
     assert done["ok"], done
+    assert "couldn't" not in done["tools"]["picture"], done
     g = Glb.read(folder / "out/thing.glb")
     im = opened(g.picture(g.doc["textures"][g.doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"]))
     at = (uv[f].mean(1) * im.shape[0]).astype(int)
@@ -157,3 +161,154 @@ def test_a_picture_of_something_else_changes_nothing(tmp_path, solid):
     seen[60:90, 100:560], seen[380:410, 100:560] = (30, 30, 30), (30, 30, 30)
     said, c, at = laid_on(tmp_path / "job", solid, worn, seen)
     assert said.startswith("its colours stay") and off(c, coloured(SHIFTED, at)) < 1
+
+
+@pytest.mark.parametrize("spot", [None, (0, .1, .06)])
+def test_a_grey_thing_on_grey_ground_stays_grey_where_it_is_hidden(tmp_path, solid, spot):
+    pale, true = ((180, 184, 176), (232, 235, 228)), ((188, 191, 195), (226, 229, 233))
+    (p, f, uv), behind = solid, lambda p: (p[:, 2:] < -.05) & (np.abs(p[:, 1:2]) < .12)  # there the generator has it as the ground is
+    g = meshed(tmp_path, solid, coat(solid, lambda p: np.where(behind(p), GROUND, coloured(pale, p, spot=spot))))
+    said, at = likeness.over(g, png(picture(solid, lambda p: coloured(true, p, spot=spot))))["picture"], p[f].mean(1)
+    c = opened(g.picture(0))[tuple((uv[f].mean(1) * 512).astype(int).T[::-1])].astype(float)
+    front, light = (at[:, 2] > .2) & (np.abs(at[:, 1]) > .03) & (np.hypot(at[:, 0], at[:, 1] - .1) > .08), lab(c / 255)[:, 0]
+    assert said.startswith("laid on") and off(c[front], coloured(true, at[front])) < 2
+    assert light[behind(at)[:, 0]].min() > 70, said
+
+
+def test_what_is_seen_says_less_of_a_hidden_place_the_further_that_is():
+    x, z = (v.ravel() for v in np.meshgrid(np.linspace(-.5, .5, 201), np.linspace(-.05, .05, 21)))
+    i = (np.arange(20)[:, None] * 201 + np.arange(200)).ravel()
+    s = likeness.Solid(np.stack([x, 0 * x, z], 1), f := np.concatenate([np.stack([i, i + 1, i + 202], 1), np.stack([i, i + 202, i + 201], 1)]), np.zeros((len(f), 3, 2)))
+    red, seen, ground = np.full((4, 4, 3), (150, 60, 50), "u1"), x < -.35, np.array([90, 0, 0])
+    skin = likeness.skin_of(s, red, table(np.zeros((1, 3)), np.ones(1), np.zeros((1, 3))))
+    at, was = skin.points[skin.points[:, 0] < -.35], skin.colour[0]
+    now = np.broadcast_to(was + (0, -20, 20), at.shape)
+    moved = np.linalg.norm(likeness.led_on(skin, at, np.broadcast_to(was, at.shape), now, ground, (at, now)), axis=1)
+    x = skin.points[:, 0]
+    assert moved[x < .1].min() > 27 and moved[x > .49].max() < 6
+    along = np.array([moved[np.abs(x - k) < 1e-6].mean() for k in np.linspace(-.5, .5, 201)])
+    assert np.abs(np.diff(along)).max() < 1  # and no border shows
+
+
+# --- a mesh that isn't understood keeps its colours -------------------------------------------------------------------------------
+
+
+def meshed(folder, solid, worn, materials=None, more=None):
+    p, f, uv = solid
+    pbr = {"baseColorTexture": {"index": 0}, "metallicFactor": 0}
+    return Glb.read(file(folder / "in.glb", {"points": p, "faces": f, "uv": uv, "material": 0}, pictures=[worn], more=more,
+                         materials=materials or [{"pbrMetallicRoughness": pbr}]))
+
+
+def why_kept(g, seen):
+    """What it says where it leaves a mesh as it is, and that it does so knowingly."""
+    was = g.bytes()
+    said = likeness.over(g, png(seen))["picture"]
+    assert g.bytes() == was and said.startswith("its colours stay: ") and "couldn't" not in said, said
+    return said.removeprefix("its colours stay: ")
+
+
+@pytest.fixture(scope="module")
+def worn(solid):
+    return coat(solid, lambda p: coloured(SHIFTED, p))
+
+
+@pytest.fixture(scope="module")
+def seen(solid):
+    return picture(solid, lambda p: coloured(TRUE, p))
+
+
+def laid_out(p, f):
+    """Each triangle in a square of its own of the picture."""
+    n = int(np.ceil(np.sqrt(len(f))))
+    corner = np.stack(np.divmod(np.arange(len(f)), n)[::-1], 1)[:, None] + [[.1, .1], [.9, .1], [.1, .9]]
+    return p[f].reshape(-1, 3), np.arange(3 * len(f)).reshape(-1, 3), corner.reshape(-1, 2) / n
+
+
+def test_what_is_hardly_seen_or_only_from_aside_keeps_its_colours(tmp_path):
+    plain = lambda p: coloured(TRUE, p)  # noqa: E731
+    wire = laid_out(*joined(*(box((x, -.4, -.0001), (x + .0002, .4, .0001)) for x in np.linspace(-.3, .3, 4))))
+    assert "hardly anything" in why_kept(meshed(tmp_path, wire, coat(wire, plain)), picture(wire, plain))
+    tilted = np.array([[x, y, 5 * y] for y in (-.09, .09) for x in (-.4, .4)]), np.array([[0, 1, 3], [0, 3, 2]])
+    aside = laid_out(*tilted)
+    assert "seen well enough" in why_kept(meshed(tmp_path, aside, coat(aside, plain)), picture(aside, plain))
+
+
+def test_a_mesh_of_another_size_or_place_keeps_its_colours_and_what_no_triangle_has_is_not_looked_at(tmp_path, solid, worn, seen):
+    p, f, uv = solid
+    of = lambda q: (q, f, uv)  # noqa: E731
+    near = p + [0, 0, likeness.FAR - .3001]
+    for q in (p * 100, p / 100, p + [0, 3, 0], near):
+        assert "size and place" in why_kept(meshed(tmp_path, of(q), worn), seen)
+    lone = np.concatenate([p, [[90, 0, likeness.FAR - 1e-9]]]), f, np.concatenate([uv, [[7, 7]]])
+    got, *_ = likeness._plain(meshed(tmp_path, lone, worn))
+    assert np.allclose(got.points, p, atol=1e-6) and likeness.View(got, worn).shape == likeness.View(likeness.Solid(p, f, uv[f]), worn).shape
+
+
+@pytest.mark.parametrize("more", [{"alphaMode": "MASK"}, {"alphaMode": "BLEND"}, {"extensions": {"KHR_materials_transmission": {"transmissionFactor": 1}}}])
+def test_what_something_shows_through_keeps_its_colours(tmp_path, solid, worn, seen, more):
+    pbr = {"baseColorTexture": {"index": 0}}
+    assert "shows through" in why_kept(meshed(tmp_path, solid, worn, [{"pbrMetallicRoughness": pbr, **more}]), seen)
+
+
+def test_a_picture_of_colours_that_also_glows_stays(tmp_path, solid, worn, seen):
+    def again(g):  # another texture, the same image
+        g.doc["textures"].append({"source": 0})
+
+    glows = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}, "emissiveTexture": {"index": 1}, "emissiveFactor": [1, 1, 1]}
+    assert "something else" in why_kept(meshed(tmp_path, solid, worn, [glows], again), seen)
+
+
+def test_a_colour_that_tints_the_picture_goes_into_it_once(tmp_path, solid, worn, seen, monkeypatch):
+    given = []
+    monkeypatch.setattr(likeness, "painted", lambda s, worn, *_: (given.append(worn) or worn, "as it was"))
+    tint = [.5, .25, 1, 1]
+    g = meshed(tmp_path, solid, worn, [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "baseColorFactor": tint}}])
+    assert likeness.over(g, png(seen)) == {"picture": "as it was"}
+    assert np.abs(linear(given[0] / 255) - linear(worn / 255) * tint[:3]).max() < .01
+    assert g.doc["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] == [1, 1, 1, 1] and (opened(g.picture(0)) == given[0]).all()
+
+
+def test_two_halves_that_wear_the_same_places_keep_them(tmp_path, solid, worn, seen):
+    p, f, uv = solid
+    mirrored = np.concatenate([p, p * (-1, 1, 1)]), np.concatenate([f, f[:, ::-1] + len(p)]), np.concatenate([uv, uv])
+    assert "the same places" in why_kept(meshed(tmp_path, mirrored, worn), seen)
+
+
+def test_a_point_that_several_triangles_wear_is_painted_for_the_first(monkeypatch):
+    monkeypatch.setattr(likeness, "TWICE", 1)
+    rng, side = np.random.default_rng(3), 300
+    uv = rng.random((400, 1, 2)) * .8 + rng.random((400, 3, 2)) * .2
+    s, first = likeness.Solid(np.zeros((3, 3)), np.zeros((400, 3), int), uv), np.full((side, side), likeness.NOBODY)
+    for part in covered(uv.reshape(-1, 2) * side, np.arange(1200).reshape(-1, 3), side, side):
+        for x, y, t in zip(*part()[:3]):
+            first[y, x] = min(first[y, x], t)
+    assert (likeness._owners(s, side, side) == first).all()
+
+
+def test_an_authors_photo_costs_no_more_than_a_picture_that_was_made(solid):
+    big = io.BytesIO()
+    Image.fromarray(picture(solid, lambda p: coloured(TRUE, p))).resize((6000, 4000)).save(big, "JPEG")
+    tracemalloc.start()
+    pic = likeness._seen(big.getvalue())
+    on = np.zeros(pic.shape[:2], bool)
+    on[300:900, 500:1500] = True
+    ground = likeness.Ground(lab(pic / 255), on)
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert max(pic.shape) == likeness.MOST and most < 5e8
+    assert np.linalg.norm(ground.middle - lab(np.array(GROUND) / 255)) < 1
+
+
+def test_a_failure_in_numbers_leaves_the_mesh_as_it_is_and_a_fault_of_ours_shows(tmp_path, solid, worn, seen, monkeypatch):
+    def fails(*_):
+        raise np.linalg.LinAlgError("no convergence")
+
+    g = meshed(tmp_path, solid, worn)
+    was = g.bytes()
+    monkeypatch.setattr(likeness, "painted", fails)
+    assert "couldn't be laid on it (LinAlgError: no convergence)" in likeness.over(g, png(seen))["picture"] and g.bytes() == was
+    assert "can't be read" in likeness.over(g, b"no picture")["picture"]
+    monkeypatch.setattr(likeness, "painted", lambda: None)
+    with pytest.raises(TypeError):
+        likeness.over(g, png(seen))
