@@ -4,6 +4,7 @@
 #include "battery.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -270,6 +271,75 @@ TEST(Samplers, LevelsWrapsAndLight) {
     for (uint32_t i = 0; i < n; ++i)
         for (uint32_t c = 0; c < 4; ++c)
             ASSERT_NEAR(got[4 * i + c] * 255, want[i][c], 1.5f) << "read " << i << " of " << n << ", channel " << c;
+    f->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A pointer into scratch and one into resident memory, moved by an index of 32 bits that is wrong, either way: what is read
+// there is 0, what is written there is gone, and the device and what stands beside go on. A device that doesn't say so is not
+// asked: an NVIDIA GPU without it stands still for seconds, for every process on it, and the device is lost.
+TEST(Memory, AStrayPointerFindsNothing) {
+    PLD_GPU_OPEN(d, testkit::options());
+    const uint64_t reach = d->facts().strayReach;
+    if (!reach) GTEST_SKIP() << "strayReach is 0";
+    ASSERT_GE(reach, uint64_t(1) << 35) << "an index of 32 bits of elements of 16 bytes";
+    Kernels k(*d);
+    auto scaleAdd = k.compute(shaders::basics(), "csScaleAdd"), write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(scaleAdd && write);
+    constexpr uint32_t n = 1024;
+    auto kept = d->allocate(d->residentBudget(), n * 4, "beside");
+    ASSERT_EQ(kept->state(), RangeState::Allocated);
+    {
+        auto st = d->stage(kept);
+        for (uint32_t i = 0; i < n; ++i) reinterpret_cast<uint32_t*>(st->bytes().data())[i] = i * 5 + 1;
+        ASSERT_TRUE(st->commit());
+    }
+    const std::array<uint64_t, 4> strays{uint64_t(1) << 33, uint64_t(0) - (uint64_t(1) << 33), reach - n * 4, uint64_t(0) - reach};
+    Builder b;
+    const uint32_t A = b.scratch(n * 4), out = b.readback(n * 4 * 4 * 2), beside = b.readback(n * 4 * 2);
+    b.compute({{A, W, kStageCompute}});
+    const uint32_t away = b.compute({{A, RW, kStageCompute}});
+    const uint32_t back = b.compute({{A, R, kStageCompute}, {out, W, kStageCompute}, {beside, W, kStageCompute}});
+    const PassGraph g = b.build();
+    std::shared_ptr<Frame> f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    auto r = d->record(f, g);
+    auto captured = Captured::on(r, {out, beside});
+    const Pin pin = r->pin(kept);
+    ASSERT_TRUE(pin.ok());
+    List* l = r->list(0);
+    const auto run = [&](PassEncoder* e, Pipeline* p, uint64_t dst, uint64_t src, uint32_t scale, uint32_t salt) {
+        WritePush w;
+        w.dst = dst, w.src = src, w.n = n, w.scale = scale, w.salt = salt;
+        e->dispatch(p, &w, sizeof w, n / 64);
+    };
+    PassEncoder* e = l->compute(0);
+    ASSERT_TRUE(e);
+    run(e, write.get(), e->address(0), 0, 0, 9);
+    e->end();
+    e = l->compute(away);
+    ASSERT_TRUE(e);
+    for (uint64_t stray : strays)
+        for (uint64_t base : {e->address(0), pin.address}) run(e, write.get(), base + stray, 0, 0, 77);
+    e->end();
+    e = l->compute(back);
+    ASSERT_TRUE(e);
+    for (uint32_t i = 0; i < 4; ++i)
+        for (uint32_t j = 0; j < 2; ++j)
+            run(e, scaleAdd.get(), e->address(1) + uint64_t(2 * i + j) * n * 4, (j ? pin.address : e->address(0)) + strays[i], 3, 100 + 2 * i + j);
+    run(e, scaleAdd.get(), e->address(2), e->address(0), 1, 0), run(e, scaleAdd.get(), e->address(2) + n * 4, pin.address, 1, 0);
+    e->end();
+    ASSERT_TRUE(l->end());
+    const SegmentRef ref{r, 0};
+    d->wait(d->submit({&ref, 1}));
+    const auto got = words(captured->get()[0]), stands = words(captured->get()[1]);
+    ASSERT_EQ(got.size(), 8 * n);
+    ASSERT_EQ(stands.size(), 2 * n);
+    for (uint32_t i = 0; i < 8 * n; ++i) ASSERT_EQ(got[i], 100 + i / n) << "read " << i / n << ", word " << i % n;
+    for (uint32_t i = 0; i < n; ++i) {
+        ASSERT_EQ(stands[i], mix(i, 0, 9, i)) << "scratch, word " << i;
+        ASSERT_EQ(stands[n + i], i * 5 + 1) << "resident memory, word " << i;
+    }
     f->release();
     EXPECT_TRUE(testkit::noErrors(*d));
 }
