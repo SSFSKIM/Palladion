@@ -378,7 +378,7 @@ struct Kept {
   std::uint32_t bodies, touches, at, told, joints, ties;  // told: 1 where the last sample lies behind the rest: whether the next is the same hangs on it
   Course course;
 };
-constexpr char kMagic[16] = "pld.stiff/6";
+constexpr char kMagic[16] = "pld.stiff/7";
 
 // Where the counts are (stiff_scene.slang).
 constexpr std::size_t kPairs = 1, kHits = 2, kHard = 3, kStray = 4, kOver = 5, kDone = 6, kNow = 7, kSwing = 8, kAwake = 9, kFast = 10, kTable = 11, kWrong = 12, kDeep = 13, kNear = 14, kBent = 16, kCounts = 20;

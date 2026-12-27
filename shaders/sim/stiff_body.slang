@@ -25,13 +25,14 @@ struct Motion {
     float Q[4];     // w x y z: what takes its main axes to the scene's
     V3 u, d;        // d: the sine half of the turn since, along its own axes
     V3 v, w;        // speed; spin along its own axes
+    V3 gain, twirl;  // how fast that speed and that spin grew in its last small step
     float S;        // the sum of how fast its pushes would make it swing, squared, of the last small step
     float into;     // the same of those alone that were put into it, were each as stiff as others are
     float step;     // the seconds of its last small step
     float quiet;    // seconds that it has been slow; kRest and more: it rests, and nothing of it changes until it is stirred
 };
 struct Pose { float r[9]; float go, fast; V3 low, high; };  // the rows of what Q turns; how far it is looked for in this period; how fast its fastest place goes; the box round where that may be
-struct Touch { uint a, b, part; float s, held, was, over, back; V3 rub; };  // a's part against b's skin. s: where along the part. was: how hard it pushed when both last moved, 0: not at all. held: how long they have touched, 1: kSettle and more, -1: they don't. back: what part of what is in its spring a knock gives back; 2 more until they turn round. rub: how far a was dragged along b since it took hold, in b's axes. over: how deep they were as they began to touch, from where on they push, less and less; below 0 where they came there by themselves
+struct Touch { uint a, b, part; float s, held, was, over, back, base; V3 rub; };  // a's part against b's skin. s: where along the part. was: how hard it pushed when both last moved, 0: not at all. held: how long they have touched, 1: kSettle and more, -1: they don't. back: what part of what is in its spring a knock gives back; 2 more until they turn round. rub: how far a was dragged along b since it took hold, in b's axes. over: how deep they were as they began to touch, from where on they push, less and less; below 0 where they came there by themselves. base: of those above 0, how stiff they were
 struct Led { uint how; V3 x0, v0, x1, v1; float q0[4], r0[4], q1[4], r1[4]; V3 push, twist; };  // how: 0 loose, 1 led, 2 away
 
 // Two that hold together at `n` places, a tie each, until that takes more than `most` newtons (0: for good). b: 0xFFFFFFFF where that is a place of the run's
