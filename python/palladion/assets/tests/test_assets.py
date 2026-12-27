@@ -166,6 +166,14 @@ def test_a_file_that_the_author_has_buys_nothing(scene, home):
     assert [r["kind"] for r in scene.requests] == ["made"] and crate.request["inputs"][0]["source"]["kind"] == "blob"
 
 
+def test_what_is_drawn_first_takes_its_picture_along_and_what_somebody_made_has_none(scene, home):
+    (home / "crate.glb").write_bytes(boxes_glb([Box("crate", (0, 0, 0), (1, 1, 1))]))
+    chosen = {"kind": "asset", "id": "kettle/picture"}
+    assert {"role": "picture", "source": chosen} in scene.thing("kettle", "an enamel kettle", height=.3).request["inputs"]
+    for theirs in (dict(mesh=home / "crate.glb"), dict(library="polyhaven/ArmChair_01")):
+        assert [i["role"] for i in scene.thing(next(iter(theirs)), height=1, **theirs).request["inputs"]] == ["mesh"]
+
+
 def test_a_librarys_piece_is_taken_by_its_name_and_not_mended(scene):
     scene.thing("chair", library="polyhaven/ArmChair_01", height=1.06)
     mesh, chair = scene.requests
@@ -185,7 +193,7 @@ def bound(home, scene_requests, lock, blob, kind="asset"):
 
     r = scene_requests[-1]
     store = BlobStore(home / "blobs")
-    pins = [{"role": "mesh", "kind": kind, "id": r["inputs"][0]["source"].get("id"), "key": blob, "blob": blob}]
+    pins = [{"role": i["role"], "kind": kind, "id": i["source"].get("id"), "key": blob, "blob": blob} for i in r["inputs"]]
     entry = {"kind": "made", "recipe": r["recipe"], "form": r["form"], "inputs": pins, "key": made_key(r["recipe"], r["form"], pins), "blob": blob,
              "size": store.get(blob).stat().st_size, "media": measure(store.get(blob)), "sheet": None, "asked": r["asked"],
              "approval": {"by": "owner", "at": "2026-12-27T00:00:00Z", "blob": blob},

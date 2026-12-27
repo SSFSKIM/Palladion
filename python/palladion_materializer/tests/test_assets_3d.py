@@ -182,6 +182,24 @@ def test_a_newer_recipe_changes_nothing_until_it_is_asked_for(env, tmp_path):
     assert st.status == "STALE_CONDITIONING"
 
 
+def test_a_thing_that_was_made_before_gets_a_picture_of_its_own_by_a_renewal_that_buys_nothing(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    paid, old = len(env.calls()), read_lock(lock).assets["people/nurse"]["blob"]
+    *steps, last = chain()
+    last["inputs"] = [*last["inputs"], asset("people/nurse/picture", "picture")]
+    entry = json.loads((lock / "assets/people/nurse.json").read_text())
+    entry["recipe"]["version"] -= 1  # as an older one made it
+    entry["key"] = made_key(entry["recipe"], entry["form"], entry["inputs"])
+    (lock / "assets/people/nurse.json").write_bytes(dump_bytes(entry))
+    m.write_bytes(dump_bytes(manifest(*steps, last)))
+    assert outcomes(env.materialize(m, lock))["people/nurse"]["outcome"] == "locked"
+    assert outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))["people/nurse"]["outcome"] == "candidate"
+    assert len(env.calls()) == paid and read_lock(lock).assets["people/nurse"]["blob"] == old
+    approve(env, lock, "people/nurse")
+    assert [i["role"] for i in read_lock(lock).assets["people/nurse"]["inputs"]] == ["mesh", "picture"]
+
+
 def test_a_fresh_clone_shows_the_thing_and_can_make_it_again_without_spending(env):
     m, lock = env.checkout("a", manifest(*chain(spec={"several": True})))
     finished(env, m, lock)

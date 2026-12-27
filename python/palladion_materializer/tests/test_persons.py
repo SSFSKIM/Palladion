@@ -14,6 +14,7 @@ from test_figures_made import form, rig
 
 from palladion_materializer import bodies, recipes
 from palladion_materializer.formats.recipes import DEFAULT
+from palladion_materializer.recipes.colour import lab
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.measure import measure
 from palladion_materializer.recipes.person import detect, fit, gaze, head, marks, paint, plain, wears, whole, within
@@ -179,7 +180,7 @@ def test_a_pigtail_that_only_the_body_has_is_drawn_flat():
     uv = np.concatenate([uv[:, [0, 1, 2]], uv[:, [0, 2, 3]]])
     cut = whole.Cut(middle, np.eye(3), np.full(whole.AROUND, -.2), np.full(whole.AROUND, .5 * size))
     bare = whole.bared(made(out, colours), made(p, np.full((len(p), 3), 230)), its, cut, lambda c: np.ones(c.shape[:-1]))
-    assert (np.linalg.norm(bare.points - middle, axis=1) < .53 * size).all() and S.lab(bare.colours)[:, 0].min() > 75
+    assert (np.linalg.norm(bare.points - middle, axis=1) < .53 * size).all() and lab(bare.colours)[:, 0].min() > 75
     hair = made(out, colours)
     assert whole.bared(hair, made(p, np.full((len(p), 3), 230)), its, cut, lambda c: np.zeros(c.shape[:-1])) is hair  # long hair that both have
 

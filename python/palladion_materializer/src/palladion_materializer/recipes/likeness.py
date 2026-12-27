@@ -20,7 +20,7 @@ from .rays import CORES, Rays, across, in_parts, unit
 
 FAR = .5 / np.tan(np.radians(20))  # how far before the middle of its cube a generator has the camera (``card/models.py``: it is told 40 degrees)
 FINE = 1024  # points of a view on a unit of length: about as many as the picture has
-ALIKE, SURELY = .7, .85  # how alike picture and solid must be for the colours, and for the picture itself
+ALIKE, SURELY = .75, .85  # how alike picture and solid must be for the colours, and for the picture itself
 LOW = 6  # points round what ends before another thing in which the two never lie quite alike
 
 
@@ -145,9 +145,10 @@ def _ground(picture: np.ndarray, on: np.ndarray) -> np.ndarray:
     return a @ fit
 
 
-def placed(v: View, picture: np.ndarray, side: int = 176) -> tuple[np.ndarray, float]:
+def placed(v: View, picture: np.ndarray, side: int = 176) -> tuple[np.ndarray, float, np.ndarray]:
     """The scale and shift, (3, 2), that take points of the view to those of the picture: of all sizes and places the one where both stand out of
-    the ground alike; and how alike that is, 1 at most. The generator was given a cut of the picture, and which one it doesn't say."""
+    the ground alike; and how alike that is, 1 at most. The generator was given a cut of the picture, and which one it doesn't say. Once with the
+    colours as they are, and once more with those that the generator shifted led back, which are given, too."""
     from scipy.fft import irfft2, next_fast_len, rfft2
 
     by = side / max(picture.shape[:2])
@@ -157,21 +158,29 @@ def placed(v: View, picture: np.ndarray, side: int = 176) -> tuple[np.ndarray, f
     rim[3:-3, 3:-3] = False
     there = small - _ground(small, ~rim)
     there[np.linalg.norm(there, axis=2) < 2.5] = 0
-    mine = np.where(v.on[..., None], lab(v.colour) - np.median(small[rim], 0), 0)
-    size = next_fast_len(3 * side, True)
+    behind, size = np.median(small[rim], 0), next_fast_len(3 * side, True)
     far = rfft2(there, (size, size), (0, 1))
 
-    def tried(s: float):
+    def tried(s: float, mine: np.ndarray):
         m = _sized(mine, *(max(2, round(n * s * by)) for n in v.shape))[:2 * side, :2 * side]
         c = irfft2(far * np.conj(rfft2(m, (size, size), (0, 1))), (size, size), (0, 1)).sum(2) / (np.linalg.norm(m) * np.linalg.norm(there) + 1e-9)
         j, i = np.unravel_index(c.argmax(), c.shape)
         y, x = j - size * (j >= h), i - size * (i >= w)
         return float(c[j, i]), s, x / by, y / by
 
-    most = max(picture.shape[:2]) / FINE
-    best = max(in_parts(lambda s: tried(sizes[s.start]), len(sizes := most * np.geomspace(.3, 1.3, 36)), 1))
-    alike, s, x, y = max(best, *in_parts(lambda s: tried(sizes[s.start]), len(sizes := best[1] * np.geomspace(.97, 1.03, 7)), 1))
-    return np.array([[s, 0], [0, s], [x, y]]), alike
+    def best(sizes: np.ndarray, colour: np.ndarray):
+        mine = np.where(v.on[..., None], colour - behind, 0)
+        return max(in_parts(lambda k: tried(sizes[k.start], mine), len(sizes), 1))
+
+    def there_at(s, x, y):
+        return _taken(small, (v.xy[v.on] * s + (x, y)) * by)
+
+    its = lab(v.colour)
+    _, *found = best(max(picture.shape[:2]) / FINE * np.geomspace(.3, 1.3, 36), its)
+    led = np.zeros_like(its)
+    led[v.on] = through(_led(its[v.on], there_at(*found), np.zeros(v.on.sum()))[0], v.colour[v.on])
+    alike, s, x, y = best(found[0] * np.geomspace(.94, 1.06, 13), led)
+    return np.array([[s, 0], [0, s], [x, y]]), alike, led
 
 
 class Laid(NamedTuple):
@@ -191,15 +200,15 @@ def _standing_out(v: np.ndarray, wide: float = 5) -> np.ndarray:
     return d / np.sqrt(_soft((d * d).sum(2), wide) + 9)[..., None]
 
 
-def laid(v: View, picture: np.ndarray, to: np.ndarray, ground: np.ndarray) -> Laid:
+def laid(v: View, picture: np.ndarray, to: np.ndarray, led: np.ndarray, ground: np.ndarray) -> Laid:
     """The picture laid over the view, first the whole of it, then each part to where it goes on alike: a generator strays by some points.
-    ``ground``: that of the picture, as the view has it."""
+    ``led``: the view's colours, and ``ground``: that of the picture, as the view has it."""
     from scipy.ndimage import binary_dilation
 
     high, wide = v.shape
-    mine, about = np.where(v.on[..., None], lab(v.colour), ground), binary_dilation(v.on, iterations=max(high, wide) // 60)
+    mine, about = np.where(v.on[..., None], led, ground), binary_dilation(v.on, iterations=max(high, wide) // 60)
     off = np.zeros((high, wide, 2))
-    for part, rounds in ((8, 6), (8, 6), (4, 5), (2, 3)):
+    for part, rounds in ((8, 6), (16, 12), (8, 10), (4, 6), (2, 3)):
         h, w = high // part, wide // part
         by = np.array([w / wide, h / high])
         m, some, flow = _standing_out(_sized(mine, h, w)), _sized(about * 1.0, h, w) > .5, _sized(off, h, w) * by
@@ -207,19 +216,20 @@ def laid(v: View, picture: np.ndarray, to: np.ndarray, ground: np.ndarray) -> La
         scale = min(1.0, 1 / (part * to[0, 0]))
         small = _sized(picture, *(round(n * scale) for n in picture.shape[:2]))
         scale = np.array(small.shape[1::-1]) / picture.shape[1::-1]
-        slope = np.stack(np.gradient(m, axis=(1, 0)), -1)
+        slope, much = np.stack(np.gradient(m, axis=(1, 0)), -1), _soft((m * m).sum(2), 4)
         for _ in range(rounds):
             t = _standing_out(_taken(small, (((grid + flow) / by) @ to[:2] + to[2]) * scale))
             g, e = (slope + np.stack(np.gradient(t, axis=(1, 0)), -1)) / 2, (t - m) * some[..., None]
-            e = e / (1 + (e / .8) ** 2)
+            e, also = e / (1 + (e / 1.5) ** 2), _soft((t * t).sum(2), 4)
+            both = 2 * np.sqrt(much * also) / (much + also + .1)  # what one alone has says nothing of where the other lies
             a, b, c, x, y = np.moveaxis(_soft(np.stack([*((g[..., p] * g[..., q]).sum(2) * some for p, q in ((0, 0), (0, 1), (1, 1))), *((g[..., p] * e).sum(2) for p in (0, 1))], -1), 4), -1, 0)
             a, c = a + .004, c + .004
             det = a * c - b * b
             more = np.clip(np.stack([b * y - c * x, b * x - a * y], -1) / det[..., None], -1.5, 1.5)
-            sure = det / (a + c) * some + 1e-6
-            spread = _soft(np.concatenate([(flow + more * some[..., None]) * sure[..., None], sure[..., None]], -1), 80 / (8 + part) if part < 8 else 10)
+            sure = det / (a + c) * some * both ** 2 + 1e-6
+            spread = _soft(np.concatenate([(flow + more * some[..., None]) * sure[..., None], sure[..., None]], -1), 5 if part > 4 else 80 / (8 + part))
             flow = spread[..., :2] / spread[..., 2:]
-        if off.any() or part < 8:
+        if off.any():
             off = _sized(flow, high, wide) / by
             continue
         its = _sized(v.on * 1.0, h, w) > .5  # what all of it strays by is the whole's
@@ -230,7 +240,13 @@ def laid(v: View, picture: np.ndarray, to: np.ndarray, ground: np.ndarray) -> La
             k = 1 / (1 + np.linalg.norm((p - a) * s + b - q, axis=1) / .5)
         to = np.vstack([to[:2] * s, to[2] + ((b - s * a) / by) @ to[:2]])
         off[:] = 1e-9
-    return Laid(to, off)
+    # Only where it is the better for it.
+    h, w = high // 4, wide // 4
+    grid, by = _sized(v.xy, h, w), np.array([w / wide, h / high])
+    m, small = _standing_out(_sized(mine, h, w)), _soft(picture, 1.8 * to[0, 0])
+    apart = [_soft(((_standing_out(_taken(small, x @ to[:2] + to[2])) - m) ** 2).sum(2), 6) for x in (grid, grid + _sized(off, h, w))]
+    better = step((apart[0] - apart[1]) / (apart[0] + apart[1] + .1), 0, .12)
+    return Laid(to, off * _soft(_sized(_soft(better, 3), high, wide), 4)[..., None])
 
 
 # -- what it says of the solid ----------------------------------------------------------------------------------------------------
@@ -335,6 +351,12 @@ class Skin(NamedTuple):
     def size(self) -> float:
         return float(np.ptp(self.points, axis=0).max())
 
+    def led_along(self, values: np.ndarray, far: float) -> np.ndarray:
+        """Values of its points smoothed over the surface, about so far, as a share of its size."""
+        a, b = self.points[self.faces[:, 0]], self.points[self.faces[:, 1]]
+        long = float(np.median(np.linalg.norm(a - b, axis=1))) / self.size
+        return smoothed(values, self.around, min(round(2 * (far / max(long, 1e-6)) ** 2), 60))
+
 
 def skin_of(s: Solid, worn: np.ndarray, led: np.ndarray) -> Skin:
     points, back = np.unique(np.round(s.points, 6), axis=0, return_inverse=True)
@@ -362,21 +384,32 @@ def other_side(s: Skin) -> Other | None:
     p, n, c = ((v[s.faces[f]] * share[..., None]).sum(1) for v in (s.points, s.normal, s.colour))
     n, size, middle, tree = unit(n), s.size, (p.min(0) + p.max(0)) / 2, cKDTree(p[:20000])
 
-    def odd(k: slice):  # it stands about upright, turned nobody knows how
-        a, shift = np.radians(7.5 * (k.start // 5)), (k.start % 5 - 2) * .045 * size
-        m = np.array([np.cos(a), 0, np.sin(a)])
-        q = p[:2500] - 2 * ((p[:2500] - middle) @ m - shift)[:, None] * m
-        return np.sort(tree.query(q)[0])[:1900].mean(), k.start, np.eye(3) - 2 * np.outer(m, m), 2 * m * (middle @ m + shift)
+    def far(turn: np.ndarray, by: np.ndarray, many: int) -> tuple[np.ndarray, np.ndarray]:
+        return tree.query(p[:many] @ turn.T + by)
 
-    turn, by = min(in_parts(odd, 24 * 5, 1), key=lambda t: t[:2])[2:]
-    for _ in range(25):
-        d, i = tree.query(p[:8000] @ turn.T + by, workers=CORES)
-        k = d < np.quantile(d, .7)
-        a, b = p[:8000][k], p[i[k]]
-        u, _, v = np.linalg.svd((b - b.mean(0)).T @ (a - a.mean(0)))
-        turn = u @ np.diag([1, 1, -np.sign(np.linalg.det(u @ v))]) @ v
-        by = b.mean(0) - turn @ a.mean(0)
-    if np.median(d) > .035 * size:
+    def start(k: slice):  # it stands about upright, turned nobody knows how
+        a = np.radians(7.5 * k.start)
+        m, best = np.array([np.cos(a), 0, np.sin(a)]), []
+        for shift in np.linspace(-.09, .09, 5) * size:
+            to = np.eye(3) - 2 * np.outer(m, m), 2 * m * (middle @ m + shift)
+            best.append((np.minimum(far(*to, 2500)[0], .1 * size).mean(), k.start, *to))
+        return min(best, key=lambda t: t[:2])
+
+    def nearer(it):
+        _, name, turn, by = it
+        for _ in range(25):
+            d, i = far(turn, by, 6000)
+            k = d < np.quantile(d, .7)
+            a, b = p[:6000][k], p[i[k]]
+            u, _, v = np.linalg.svd((b - b.mean(0)).T @ (a - a.mean(0)))
+            turn = u @ np.diag([1, 1, -np.sign(np.linalg.det(u @ v))]) @ v
+            by = b.mean(0) - turn @ a.mean(0)
+        d = far(turn, by, 6000)[0]
+        return np.minimum(d, .1 * size).mean(), name, turn, by, np.median(d)
+
+    few = sorted(in_parts(start, 24, 1), key=lambda t: t[:2])[:6]
+    _, _, turn, by, apart = min(in_parts(lambda k: nearer(few[k.start]), len(few), 1), key=lambda t: t[:2])
+    if apart > .035 * size:
         return None
     # Then each part by itself: a head that is turned a little, a wing that hangs.
     few, tone, look = p[:16000], size / 400, .09 * size
@@ -403,7 +436,7 @@ def other_side(s: Skin) -> Other | None:
     i = cKDTree(s.points).query(places, workers=CORES)[1]
     places = places - ((places - s.points[i]) * s.normal[i]).sum(1, keepdims=True) * s.normal[i]
     # The two are alike, but not in each fold, and its own would bend what it is given.
-    return Other(smoothed(places, s.around, 40), unit(smoothed(s.normal[i], s.around, 20)), alike)
+    return Other(s.led_along(places, .018), unit(s.led_along(s.normal[i], .012)), alike)
 
 
 def _apart(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -431,8 +464,8 @@ def led_on(s: Skin, at: np.ndarray, was: np.ndarray, now: np.ndarray, ground: np
 
     def drawn(k: slice) -> np.ndarray:
         near, x = (1 + _apart(a[k], b)) ** -1.5, own[k]
-        for _ in range(2):
-            w = near * np.exp((1.2 * as_ground[k] - 2.5) * np.log1p(_apart(x, c) / 14 ** 2))
+        for _ in range(3):
+            w = near * np.exp((as_ground[k] - 2.2) * np.log1p(_apart(x, c) / 14 ** 2))
             x = w @ c / w.sum(1, keepdims=True)
         return x - own[k]
 
@@ -441,7 +474,7 @@ def led_on(s: Skin, at: np.ndarray, was: np.ndarray, now: np.ndarray, ground: np
     d, i = cKDTree(s.points[few]).query(s.points, k=min(48, len(few)), workers=CORES)
     w = np.exp(-(d / (.05 * size)) ** 2 / 2) * (1 - .9 * as_ground[few, 0][i]) + 1e-9
     broad = (w[..., None] * go[few][i]).sum(1) / w.sum(1)[:, None]
-    return off + smoothed(broad + (go - broad) * as_ground, s.around, 4)
+    return off + s.led_along(broad + (go - broad) * as_ground, .006)
 
 
 # -- all of it --------------------------------------------------------------------------------------------------------------------
@@ -451,13 +484,13 @@ def painted(s: Solid, worn: np.ndarray, picture: np.ndarray, matter: np.ndarray 
     from scipy.ndimage import binary_dilation
 
     v, pic = View(s, worn, matter), lab(picture / 255.0)
-    to, alike = placed(v, pic)
+    to, alike, led = placed(v, pic)
     if alike < ALIKE:
         return None, f"its colours stay: the picture doesn't lie over it (alike to {alike:.2f} of 1)"
     h, w = pic.shape[:2]
     j, i = (np.clip((np.mgrid[:h, :w][k] + .5 - to[2][1 - k]) / to[0, 0], 0, v.shape[k] - 1).astype(int) for k in (0, 1))
     behind = _ground(pic, binary_dilation(v.on, iterations=max(v.shape) // 30)[j, i])
-    lay = laid(v, pic, to, _taken(behind, v.xy @ to[:2] + to[2]))
+    lay = laid(v, pic, to, led, _taken(behind, v.xy @ to[:2] + to[2]))
     picked = Shown(v, lay, pic, _taken(behind, lay.at(v.xy)))
     if alike < SURELY:
         picked.holds[:] = 0
@@ -519,7 +552,7 @@ def _agreed(picked: Shown, skin: Skin, other: Other) -> np.ndarray:
     xy, deep = picked.v.pixels(other.places)
     i, j = np.clip(xy.astype(int), 0, np.array(picked.v.shape[::-1]) - 1).T
     seen = np.flatnonzero((np.abs(picked.v.deep[j, i] - deep) < .03) & (other.alike > 0))
-    here, there = smoothed(skin.led, skin.around, 12)[seen], _taken(_soft(picked.led_soft, 5), xy[seen])
+    here, there = skin.led_along(skin.led, .01)[seen], _taken(_soft(picked.led_soft, 5), xy[seen])
     odd = seen[np.linalg.norm((here - there) * (.8, 1, 1), axis=1) > 18]
     if not len(odd):
         return np.ones(len(skin.points))
