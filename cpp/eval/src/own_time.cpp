@@ -13,6 +13,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/ir/named.h"
 
 namespace palladion::eval {
 
@@ -291,6 +292,12 @@ bool SceneEvaluator::Impl::prepare_domains(
           under->seen_from = c, under->further_in = in;
           other->base = std::move(under);
         }
+        for (PaintPrep::CasterPrep& caster : other->casters)
+          if (caster.picture) {
+            auto by = std::make_shared<PaintPrep>(*caster.picture);
+            by->seen_from = c, by->further_in = in;
+            caster.picture = std::move(by);
+          }
         own = std::move(other);
       }
       made_of.emplace_back(use, own);
@@ -626,10 +633,7 @@ DomainState SceneEvaluator::Impl::carried(const DomainState& at, std::uint32_t f
 namespace {
 
 std::string node_name(const SceneEvaluator::Impl& e, std::uint32_t i) {
-  const S::Node& n = *e.pkg->composition()->nodes()->Get(i);
-  std::string s = n.type_name() ? n.type_name()->str() : "node";
-  if (n.key()) s += "[" + n.key()->str() + "]";
-  return s + " (node " + std::to_string(i) + ")";
+  return ir::named(*e.pkg->composition()->nodes()->Get(i), i);
 }
 
 ir::Diagnostic& refuse(const SceneEvaluator::Impl& e, ir::Diagnostics& d, const ir::DiagnosticCode& code, std::uint32_t node,
