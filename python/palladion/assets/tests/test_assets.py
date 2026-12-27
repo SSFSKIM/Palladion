@@ -327,6 +327,9 @@ def test_the_assets_script_alone_says_all_that_it_declares(home, film):
     film.write(str(home / "cast.py"), str(home / "all.json"))
     doc = load_manifest(home / "all.json")
     assert (doc["scene"], doc["declared"]["by"]) == ("cast", "cast") and [r["id"] for r in doc["requests"] if "for" not in r] == ["cup", "sky"]
+    cast(home, 'P.project.thing("cup", height=.1)')
+    with pytest.raises(SystemExit, match=r"cast.py:2: MANIFEST_INVALID: cup: say what it is"):
+        film.write(str(home / "cast.py"), str(home / "all.json"))
 
 
 def test_the_films_own_assets_reach_the_materializer_with_what_this_scene_shows(home, film):

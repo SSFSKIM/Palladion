@@ -174,10 +174,14 @@ class Project:
     # -- for the scene and the runner -----------------------------------------------------
     def write(self, script: str, to: str) -> None:
         """The manifest of all that the assets script declares, for `palladion-materializer run assets.py`, which builds no scene."""
+        from palladion_materializer.codes import MaterializerError
         from palladion_materializer.durable import write_atomic
         from palladion_materializer.formats.manifest import dump_manifest
 
-        write_atomic(Path(to), dump_manifest(self._book(script).manifest(Path(script).stem)))
+        try:
+            write_atomic(Path(to), dump_manifest(self._book(script).manifest(Path(script).stem)))
+        except (RequestRefused, MaterializerError) as e:  # it names the author's line
+            raise SystemExit(str(e)) from None
 
     def shown(self) -> list:
         """The project's assets that this script's scenes show."""
