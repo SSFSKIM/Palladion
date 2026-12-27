@@ -1385,6 +1385,22 @@ P.run(scene)
 - **A walk is added to the act,** so play both at once: `self.play(P.Walk(girl, to=table), P.Act(girl, {.3: {"gaze": table}, 1.8: {"right hand": {"at": "chin"}}}))`. Arms that hang swing, one that is somewhere stays there. Let it look at the thing before it sets out, a third of a second or more: a walk that no look has asked for is a figure being moved. Then a gaze on the way, and a face that knows why it goes. The walk takes the time of its steps; after the last one it stands for half a second until the arms are at rest, which is where the next act may already begin.
 - **It sits down and stands up:** `P.Walk(girl, to=stool, facing="away")` has it turn before the stool, look back at that over its shoulder and stand with its back to it, then `P.Act(girl, {(0, 1): {"hips": {"at": stool}}})` sits it down, bowing as it goes, and `{(0, .9): {"hips": {"at": None}}}` stands it up. Hands of which nothing is said lie on its legs then. **One movement goes into the next:** `walk.there` is the second at which its last foot is down, and `walk = P.Walk(girl, to=stool, facing="away")`, `scene.play(walk, P.Act(girl, {(walk.there, walk.there + 1): {"hips": {"at": stool}}}))` sits it down out of its turn; `rise = P.Act(girl, {(.4, 1.3): {"hips": {"at": None}}})`, `scene.play(rise, P.Walk(girl, to=door).at(rise.start + 1))` has it set out while it still comes up, in the last third of that. Give both a reason in the eyes first: a glance at the seat before it goes there, a look to where it will go before it rises. In the half second before that it breathes in, its shoulders come up and it draws a foot back under it, so leave it that time: `{.3: {"gaze": door}, (1.1, 2.0): {"hips": {"at": None}}}`. Only who stands can walk. In a timeline written as one, `scene.timeline = ...`, nothing but its walks may have moved it before a walk.
 
+### A drawing that follows the acting
+
+Give a material the same movement as the figure, even before the first act:
+
+```python
+head = P.frame_of(girl["head"])
+ink = P.ShaderMaterial("eyes.slang", "Eyes",
+                       centre=head.point((0, -.08, .03)), across=head.x, up=head.z,
+                       blink=girl.control("blink"), narrow=girl.control("left eye", "narrow"))
+```
+
+In the painted surface use `at.position` with that frame, and `at.toEye` for the direction to the eye that sees this very spot, even in a second view. A lamp's `.arrives` lets a shadow cross the drawing. With motion blur, material parameters are currently held at the opening of the shutter: check fast movement with one step too.
+
+- `P.frame_of(thing)` gives the local zero (`.origin`) and axes (`.x`, `.y`, `.z`) in the scene, including the scale and shear of its parents. `.point(xyz)` moves a place with it, `.vector(xyz)` an offset without the translation. Use a thing with its own frame, not a selection. Add the figure to the scene for its solved pose, even if hidden. A part follows its joint, not individual points of the skin.
+- `girl.control` gives a live number or one part's shape weight, not the final deformation. The common blink includes blinks the figure makes by itself and on a change of gaze. For a wink read `girl.control("eyeBlinkLeft")` separately. The same works with your own numbers, as in `crane.control("swing")`.
+
 ### The words at a glance
 
 | Of | Word | Says |
