@@ -481,7 +481,9 @@ void register_kinds(Registry& r) {
     k.reuse = Reuse::Shared;
     require(r.add_kind(std::move(k), &error), error);
   }
-  register_held(r, texel_forms());
+  std::vector<std::string> made;  // by TexelFormat: a view's map, which texel_forms has too, is no field's
+  for (std::size_t f = 0; f < kTexels; ++f) made.push_back(texel_form(f));
+  register_held(r, made);
 }
 
 void add_shaders(Registry& r, std::shared_ptr<const Package> package) {
