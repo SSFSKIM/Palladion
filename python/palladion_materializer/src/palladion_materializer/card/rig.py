@@ -27,6 +27,7 @@ from skeleton import Script, fingers_in_order, headings
 
 CHECKPOINT = "experiments/articulation_xl_quantization_256_token_4/grpo_1400.ckpt"
 BEAMS, SAMPLES = 5, 54_000
+SEEDS, BARE = 3, 0.05  # its score doesn't tell a skeleton that leaves the skin bare from a good one: such a one doesn't count, and the next seed is asked
 
 def attention(q, k, v, *_, **__):
     """What flash-attn does, by torch itself: batch, tokens, heads, width."""
@@ -131,21 +132,28 @@ def main(root: str, source: str, out: str, told: str) -> None:
     points, faces, of = welded(solid.points, solid.faces)
     person = told["body"] == "person"
     points = points @ to_z_up.T
-    best = None
-    for angle in [0.0] if person else headings(points):
-        turn = np.array([[np.cos(angle), -np.sin(angle), 0], [np.sin(angle), np.cos(angle), 0], [0, 0, 1]])
-        try:
-            names, parents, joints, weights, sure = rigged(model, points @ turn.T, faces, person=person, fingers=told["fingers"],
-                                                           hangs=told["hangs"], seed=told["seed"])
-        except (RuntimeError, ValueError) as e:  # a skeleton without an end; torch's own want of memory is a RuntimeError, too
-            print(f"turned {np.degrees(angle):.0f}: {str(e)[:200]}", flush=True)
-            why = e
-            continue
-        print(f"turned {np.degrees(angle):.0f}: {len(names)} bones, score {sure:.3f}, {time.time() - began:.0f} s", flush=True)
-        if best is None or sure > best[-1]:
-            best = names, parents, joints @ turn, weights, sure
+    best, why = None, "it said nothing"
+    for seed in range(told["seed"], told["seed"] + SEEDS):
+        for angle in [0.0] if person else headings(points):
+            turn = np.array([[np.cos(angle), -np.sin(angle), 0], [np.sin(angle), np.cos(angle), 0], [0, 0, 1]])
+            try:
+                names, parents, joints, weights, sure = rigged(model, points @ turn.T, faces, person=person, fingers=told["fingers"],
+                                                               hangs=told["hangs"], seed=seed % 2**32)
+            except (RuntimeError, ValueError) as e:  # a skeleton without an end; torch's own want of memory is a RuntimeError, too
+                print(f"turned {np.degrees(angle):.0f}, seed {seed}: {str(e)[:200]}", flush=True)
+                why = str(e)
+                continue
+            bare = float((weights.sum(1) < 0.05).mean())
+            print(f"turned {np.degrees(angle):.0f}, seed {seed}: {len(names)} bones, score {sure:.3f}, {bare:.1%} of the points without a bone, "
+                  f"{time.time() - began:.0f} s", flush=True)
+            if bare > BARE:
+                why = f"{bare:.0%} of the points go with no bone"
+            elif best is None or sure > best[-1]:
+                best = names, parents, joints @ turn, weights, sure
+        if best is not None:
+            break
     if best is None:
-        raise RuntimeError(f"the model found no skeleton: {str(why)[:300]}")
+        raise RuntimeError(f"the model found no skeleton: {why[:300]}")
     names, parents, joints, weights, sure = best
     human = {n: i for i, n in enumerate(names) if not n.startswith("hang")} if person else None
     out.write_bytes(solid.boned(names, parents, joints @ to_z_up, weights[of], human))
