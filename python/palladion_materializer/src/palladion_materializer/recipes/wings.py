@@ -11,7 +11,7 @@ drawing of a folded wing, and lies as one smooth shield on the flank. ``folded``
 
 from __future__ import annotations
 
-from typing import NamedTuple, Sequence
+from typing import NamedTuple
 
 import numpy as np
 
