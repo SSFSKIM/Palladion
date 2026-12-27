@@ -36,12 +36,13 @@ class Within:
     meshes: dict[str, Surface] = field(default_factory=dict)
 
 
-def filled_in(face: plain.Face, head: Head, picture: np.ndarray | None, log=lambda *_: None) -> Within:
-    """``picture``: that of the face from near, which shows the eyes better than any mesh of it does."""
+def filled_in(face: plain.Face, head: Head, picture: np.ndarray | None, log=lambda *_: None, fine: bool = True) -> Within:
+    """``picture``: that of the face from near, which shows the eyes better than any mesh of it does. ``fine``: for somebody seen near; one who isn't has
+    few triangles, and eyes and lashes may not take half of them."""
     out = Within(balls(face, head, picture, log))
     for side, b in zip(SIDES, out.balls):
-        out.meshes[f"{side} eye"], out.meshes[f"{side} cornea"] = eyeball(b, SIDES.index(side))
-    out.meshes["lashes"] = lashes(face, head, out.balls, log)
+        out.meshes[f"{side} eye"], out.meshes[f"{side} cornea"] = eyeball(b, SIDES.index(side), *(() if fine else (16, 2)))
+    out.meshes["lashes"] = lashes(face, head, out.balls, log, *(() if fine else (42, 20)))
     out.meshes["teeth"], out.meshes["tongue"] = mouth(face, head, log)
     return out
 
@@ -78,11 +79,11 @@ def balls(face: plain.Face, head: Head, picture: np.ndarray | None, log) -> list
     return out
 
 
-def eyeball(b: Ball, k: int, around: int = 32) -> tuple[Surface, Surface]:
-    """The ball, whose iris is a shallow dish, and its clear front that bulges before it. It looks to -y."""
+def eyeball(b: Ball, k: int, around: int = 32, each: int = 1) -> tuple[Surface, Surface]:
+    """The ball, whose iris is a shallow dish, and its clear front that bulges before it. It looks to -y. ``each``: of its rings only every so many."""
     t = np.arange(around) / around * 2 * np.pi
     a = np.concatenate([np.linspace(0, b.iris, 7), np.linspace(b.iris * 1.06, 2.0, 10)])
-    c = np.linspace(0, b.iris * 1.3, 9)
+    a, c = np.r_[a[:7:each], a[7::each], a[-1:]] if each > 1 else a, np.linspace(0, b.iris * 1.3, 8 // each + 1)
 
     def made(ahead, aside, spread):
         rows = np.stack([np.outer(aside, np.cos(t)), np.repeat(-ahead[:, None], around, 1), np.outer(aside, np.sin(t))], -1)

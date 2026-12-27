@@ -143,7 +143,7 @@ def placed(g: Glb, form: Mapping[str, Any], ask: Mapping[str, Any]) -> dict[str,
     used, faces = np.unique(faces, return_inverse=True)
     points, faces = points[used], faces.reshape(-1, 3)
     said, turned = [], float(ask["turned"])
-    back = {"none": lambda *_: np.eye(3), "rest": stand.at_rest, "flat": stand.thinnest}[ask["level"]](points, faces)
+    back = {"none": lambda *_: np.eye(3), "rest": stand.at_rest, "feet": stand.on_feet, "flat": stand.thinnest}[ask["level"]](points, faces)
     if ask["level"] != "none":
         said.append(f"leaned by {np.degrees(np.arccos(np.clip(back[1, 1], -1, 1))):.1f} degrees")
     if ask["faced"]:

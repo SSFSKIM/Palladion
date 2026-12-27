@@ -39,6 +39,7 @@ class Head:
     whole: Surface  # the generated head as it came
     at_rest: np.ndarray  # where the plain face's points lie, and how far each goes with each shape
     shapes: dict[str, np.ndarray]
+    lids: np.ndarray  # which points of ``face`` lie on the edges of its lids, one of which shuts on the other
 
 
 class Skin:
@@ -75,8 +76,11 @@ def headed(plain_face: plain.Face, h: Surface, marks: Marks, log=lambda *_: None
     # Ours ends where it dips under theirs.
     by = np.append(f.edge, np.ones(len(skin.points) - len(f.edge))) * room.size / wide
     skin = replace(skin, points=skin.points - DIP * wide * step((EDGE - by) / UNDER)[:, None] * normals(skin.points, skin.faces))
-    skin, level = sliced(skin, by - (EDGE - UNDER))[:2]
-    return Head(marks, room, skin.only(level[skin.faces].max(1) > 1e-12), left, h, at_rest, shapes)
+    lids = np.zeros(len(skin.points), bool)
+    lids[np.concatenate([e.lip(f, np.linspace(.02, .98, 49), upper)[0].ravel() for e in f.eyes for upper in (True, False)])] = True
+    skin, level, lids = sliced(skin, by - (EDGE - UNDER), lids)
+    skin, lids = skin.only(level[skin.faces].max(1) > 1e-12, lids)
+    return Head(marks, room, skin, left, h, at_rest, shapes, lids)
 
 
 def _lined(f, room, skin: Surface) -> Surface:
@@ -285,6 +289,8 @@ def _shapes(f, room, rest, at_rest) -> dict[str, np.ndarray]:
     for n in names:
         if not n.startswith("eye"):
             out[n] = gone(rest + f.shape(n))
+    # Lips turned out are those turned in the other way round: a shape of its own, since none goes below 0; at 1 it is a pout's.
+    out["mouthRollOut"] = gone(rest - .8 * f.shape("mouthRollUpper") - .96 * f.shape("mouthRollLower"))
     for e, its, side in zip(f.eyes, room.eyes, ("Left", "Right")):
         def lids(high, low, shut=0.0, e=e):
             x = rest.copy()

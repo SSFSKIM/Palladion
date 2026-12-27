@@ -8,10 +8,10 @@ from pathlib import Path
 
 import numpy as np
 
-from ..bake import _nearest_on, opened
+from ..bake import _nearest_on, covered, opened
 from ..clean import cleaned, groups, places
 from ..colour import looked_up, step
-from ..glb import Glb, textures
+from ..glb import Glb, shown, textures
 from ..over import edges, mean_of, normals, smoothed  # noqa: F401 - others here take them from this module
 from ..rays import Rays, across, dot, in_parts, unit
 
@@ -23,7 +23,7 @@ class Surface:
     points: np.ndarray  # (n, 3)
     faces: np.ndarray  # (m, 3)
     uv: np.ndarray  # (m, 3, 2) by corner, v downwards
-    pictures: dict[str, np.ndarray] = field(default_factory=dict)  # "colour" (h, w, 3), "rough" (h, w): 8 bits
+    pictures: dict[str, np.ndarray] = field(default_factory=dict)  # "colour" (h, w, 3), "rough" (h, w), "relief" (h, w, 3), normals about the skin's own: 8 bits
     bones: np.ndarray | None = None  # (n, bones)
     shapes: dict[str, np.ndarray] = field(default_factory=dict)  # (n, 3) each
 
@@ -68,17 +68,18 @@ def read(path: Path) -> Surface:
     one = places(m.points)
     _, first = np.unique(one, return_index=True)
     out = Surface(m.points[first] @ OURS.T, one[m.faces], uv)
-    pictures = {}
-    if worn is not None:
-        for name, use in textures(g.doc["materials"][worn]):
-            t = g.doc["textures"][use["index"]]
-            source = t.get("source", next((e["source"] for e in t.get("extensions", {}).values() if "source" in e), None))
-            if source is not None and name in ("baseColorTexture", "metallicRoughnessTexture"):
-                pictures[name] = opened(g.picture(source))
-    out.pictures["colour"] = pictures["baseColorTexture"][..., :3] if "baseColorTexture" in pictures else np.full((4, 4, 3), 160, "u1")
-    if "metallicRoughnessTexture" in pictures:
-        out.pictures["rough"] = pictures["metallicRoughnessTexture"][..., 1]
+    out.pictures = pictures(g, worn)
     return out.only(np.arange(len(out.faces)))
+
+
+def pictures(g: Glb, material: int | None) -> dict[str, np.ndarray]:
+    """What a material wears, as a ``Surface`` has it."""
+    means = {"baseColorTexture": ("colour", slice(3)), "metallicRoughnessTexture": ("rough", 1), "normalTexture": ("relief", slice(3))}
+    out = {"colour": np.full((4, 4, 3), 160, "u1")}
+    for name, use in textures(g.doc["materials"][material]) if material is not None else ():
+        if name in means and (source := shown(g.doc["textures"][use["index"]])) is not None:
+            out[means[name][0]] = opened(g.picture(source))[..., means[name][1]]
+    return out
 
 
 # -- over a surface ---------------------------------------------------------------------------------------------------------------
@@ -156,7 +157,7 @@ class View:
         ahead, up = np.cos(t) * ahead + -np.sin(t) * up, np.cos(t) * up + np.sin(t) * ahead
         if back:
             across_, ahead = -across_, -ahead
-        self.axes, self.middle, self.k, self.size = np.stack([across_, ahead, up]), np.asarray(middle, float), size / wide, size
+        self.axes, self.middle, self.k, self.size, self.turn = np.stack([across_, ahead, up]), np.asarray(middle, float), size / wide, size, turn
         self.surfaces, shift = surfaces, np.cumsum([0, *(len(s.points) for s in surfaces)])
         self.points = np.concatenate([s.points for s in surfaces])
         self.faces = np.concatenate([s.faces + k for s, k in zip(surfaces, shift)])
@@ -206,6 +207,16 @@ def seen(points: np.ndarray, faces: np.ndarray, rays: Rays | None = None, ways: 
         d = unit(n * 1.02 + w)
         out += rays.free(points + n * off, d)
     return out / ways
+
+
+def trued(relief: np.ndarray) -> np.ndarray:
+    """A generator's relief, flat where its bake met another skin than its own, as in the fold of a collar: there it leans as no pore and no weave does."""
+    from scipy.ndimage import gaussian_filter, maximum_filter
+
+    v, wide = relief / np.float32(127.5) - 1, len(relief) / 512
+    k = gaussian_filter(maximum_filter((np.hypot(v[..., 0], v[..., 1]) > .45).astype("f4"), 2 * round(1.5 * wide) + 1), wide / 2)[..., None]
+    v = v * (1 - k) + np.array((0, 0, 1), "f4") * k
+    return np.round(unit(v) * 127.5 + 127.5).astype("u1")
 
 
 def outside(s: Surface, *others: Surface, ways: int = 72) -> Surface:
@@ -271,18 +282,41 @@ def calmed(s: Surface, much: np.ndarray, rounds: int = 14) -> Surface:
     return replace(s, points=p)
 
 
-def painted(s: Surface, which: np.ndarray, colours: np.ndarray) -> Surface:
-    """Some of its triangles in the colours, 0 to 1, that its points are told."""
-    from ..bake import covered
+def edged(im: np.ndarray, uv: np.ndarray, which: np.ndarray, wide: int = 4) -> np.ndarray:
+    """A picture whose triangles ``which`` were painted anew, with their colours carried a little way over the ground about them, though not onto
+    other triangles: a picture is looked up between its points, and what lay there would come in along every cut of the layout."""
+    from scipy.ndimage import distance_transform_edt
 
-    im, on = s.pictures["colour"].copy(), np.flatnonzero(which)
+    h, w = im.shape[:2]
+
+    def under(uv: np.ndarray) -> np.ndarray:
+        out = np.zeros((h, w), bool)
+        for part in covered((uv * (w, h)).reshape(-1, 2), np.arange(3 * len(uv)).reshape(-1, 3), w, h):
+            x, y, *_ = part()
+            ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+            out[y[ok], x[ok]] = True
+        return out
+
+    its = under(uv[which])
+    if not its.any():
+        return im
+    far, (j, i) = distance_transform_edt(~its, return_indices=True)
+    beside = (far > 0) & (far < wide) & ~under(uv[~which])
+    out = im.copy()
+    out[beside] = im[j[beside], i[beside]]
+    return out
+
+
+def painted(s: Surface, which: np.ndarray, colours: np.ndarray, of: str = "colour") -> Surface:
+    """Some of its triangles in the colours, 0 to 1, that its points are told; ``of``: which of its pictures."""
+    im, on = s.pictures[of].copy(), np.flatnonzero(which)
     h, w = im.shape[:2]
     for part in covered((s.uv[on] * (w, h)).reshape(-1, 2), np.arange(3 * len(on)).reshape(-1, 3), w, h):
         x, y, t, b, c = part()
         ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
         share = np.stack([1 - b[ok] - c[ok], b[ok], c[ok]], 1)[..., None]
         im[y[ok], x[ok]] = np.clip((colours[s.faces[on[t[ok]]]] * share).sum(1) * 255 + .5, 0, 255).astype(np.uint8)
-    return replace(s, pictures={**s.pictures, "colour": im})
+    return replace(s, pictures={**s.pictures, of: edged(im, s.uv, which)})
 
 
 def without(s: Surface, gone: np.ndarray, of: np.ndarray, wide: float) -> Surface:

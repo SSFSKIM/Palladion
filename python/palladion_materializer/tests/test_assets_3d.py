@@ -151,6 +151,36 @@ def test_what_the_author_changed_makes_it_stale_and_renewing_goes_step_by_step(e
     assert read_lock(lock).assets["people/nurse"]["blob"] != old
 
 
+def test_nothing_is_made_of_a_picture_that_another_took_the_place_of(env):
+    m, lock = env.checkout("a", manifest(*chain(takes=2)))
+    env.materialize(m, lock)
+    one, two = candidates(env, "people/nurse/picture")
+    approve(env, lock, "people/nurse/picture", one)
+    env.materialize(m, lock, extra=("--kind", "mesh"))
+    paid = len(env.calls())
+    approve(env, lock, "people/nurse/picture", two)
+    for extra in ((), ("--kind", "made")):  # its mesh is still the first one's
+        got = outcomes(env.materialize(m, lock, extra=extra))["people/nurse"]
+        assert got["outcome"] == "waiting" and "--renew people/nurse" in got["message"] and len(env.calls()) == paid
+    env.materialize(m, lock, "people/nurse", extra=("--renew",))
+    assert len(env.calls()) == paid + 1 and len(candidates(env, "people/nurse")) == 1
+
+
+def test_what_costs_nothing_says_first_whether_an_input_can_be_used(env):
+    picture, mesh, whole = chain()
+    head = {"id": "people/nurse/head", "kind": "made", "recipe": {"name": "near", "version": DEFAULT["near"].version, "parameters": {}},
+            "inputs": [asset("people/nurse/picture", "picture")], "approve": "on-delivery", **{k: mesh[k] for k in ("for", "asked")}}
+    near = {**mesh, "id": "people/nurse/near", "conditioning": [asset("people/nurse/head", "view_front")]}
+    whole = {**whole, "recipe": {"name": "person", "version": DEFAULT["person"].version, "parameters": {}}, "form": {**FORM, "card": "person"},
+             "inputs": [*whole["inputs"], asset("people/nurse/near", "near")]}
+    m, lock = env.checkout("a", manifest(picture, head, near, mesh, whole))
+    env.materialize(m, lock)
+    approve(env, lock, "people/nurse/picture")
+    paid = len(env.calls())
+    got = outcomes(env.materialize(m, lock, extra=("--kind", "mesh")))["people/nurse/mesh"]
+    assert got["outcome"] == "waiting" and "people/nurse/head" in got["message"] and len(env.calls()) == paid
+
+
 def test_a_changed_extent_is_stale_whatever_the_words_say_and_made_again_it_buys_nothing(env):
     m, lock = env.checkout("a", manifest(*chain()))
     finished(env, m, lock)

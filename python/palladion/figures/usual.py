@@ -25,6 +25,8 @@ FOR = ("use", "carry", "give", "take")
 PLACES, ROUND, FIRST, SECOND, THIRD = 56, .55, 5000, 160, 20
 #: What counts of a hold: that the thing there is another than the usual one's; how seldom one holds things so; that fingers are bent otherwise; that one which should meets nothing; and what it was found by.
 OTHER, SELDOM, BENT, MISSED, FITS = .25, .20, .08, .12, .20
+#: And that a tool that is swung is not against the palm.
+LOOSE = 2.0
 
 
 def what(gives=False, takes=False, uses=False) -> tuple:
@@ -205,9 +207,11 @@ def fitted(task, hand, ways, turned_cost, what=None, where: bool = False) -> lis
         return []
     share = np.array([k.share @ what for k in every])
     seldom = SELDOM * np.log(share.max() / share)
+    if task.tips is not None:
+        seldom = seldom + LOOSE * grasp.swings(task) * np.array([not k.palm for k in every])
     # Every hold at every place, in every way round that is as usual.
     cost, of, at, L = [], [], [], []
-    far = np.linalg.norm(spots, axis=1) / long
+    far, swung = np.linalg.norm(spots, axis=1) / long, grasp.swings(task)  # of a tool that is swung the weight is to be far from the hand
     for n, kind in enumerate(every):
         for p, V, size, away in zip(spots, axes, sizes, far):
             other = float(((size - kind.size) ** 2).sum()) / .35 ** 2
@@ -216,7 +220,7 @@ def fitted(task, hand, ways, turned_cost, what=None, where: bool = False) -> lis
             Ls = _laid(p, V, size, kind)
             S = np.einsum("nji,j,njk->nik", (W := np.einsum("ij,nik->njk", V, Ls)), size, W)
             other = ((S - kind.shape) ** 2).sum((1, 2)) / .35 ** 2
-            cost.append(OTHER * other + seldom[n] + task.away * away)
+            cost.append(OTHER * other + seldom[n] + task.away * (1.0 - swung) * away)
             of.append(np.full(len(Ls), n))
             at.append(kind.at - p @ Ls)
             L.append(Ls)

@@ -1,4 +1,4 @@
-"""A night nurse comes into the kitchen for tea, and a heron is standing in the door. Six shots of one scene."""
+"""A night nurse comes into the kitchen for tea, and a heron is standing in the door. She has a word for it. Six shots of one scene."""
 import palladion as P
 from palladion.core import Light
 
@@ -44,13 +44,17 @@ def cut(at, shot):
 
 view.set(**WIDE)
 scene.add(floor, back, *side, board, *legs, mug, kettle, nurse, heron, *lights)
-scene.play(P.Wait(10.5),
+scene.play(P.Wait(11.8),
            P.Walk(nurse, to=(-.5, .5), facing=(-.5, -3, 0)),
            P.Act(nurse, {0: {"gaze": kettle},
                          there + .5: {"right hand": {"at": kettle, "by": (0, .03, .12), "palm": "down", "hold": .8}},
                          looks: {"gaze": {"at": heron["head"], "head": .8}},
-                         looks + .6: {"chest": {"nod": .04}},
-                         goes + .9: {"head": {"tilt": .14}}}),
+                         looks + .45: {"chest": {"nod": .04}, "eyes": {"wide": .55}, "brows": {"up": .6}, "jawOpen": .16},
+                         goes + .9: {"head": {"tilt": .14}, "eyes": {"wide": .1}, "brows": {"up": .25}, "jawOpen": 0},
+                         # "Well. You too?": the lips alone, there is no sound here
+                         9.35: {"mouthPucker": .5, "jawOpen": .08}, 9.5: {"mouthPucker": 0, "jawOpen": .22}, 9.65: {"jawOpen": .03},
+                         9.85: {"mouthPucker": .55, "jawOpen": .1}, 10.05: {"mouthPucker": .2, "jawOpen": .12}, 10.25: {"mouthPucker": .35, "jawOpen": .1},
+                         10.5: {"mouthPucker": 0, "jawOpen": 0, "mouth": {"smile": .85}, "eyes": {"smile": .45}, "brows": {"up": .2}}}, blinks=(1.6, 3.95, 9.1, 11.0)),
            P.Act(heron, {0: {"gaze": mug}, sees: {"gaze": {"at": nurse["head"], "head": .9}}, looks + 1.6: {"head": {"tilt": .3}}, goes - .3: {"head": {"tilt": 0}}}),
            P.Walk(heron, by=.75).at(goes),
            cut(there - .2, HAND), cut(looks + .1, FACE), cut(5.4, BIRD), cut(goes - .1, WIDE), cut(9.0, FACE))

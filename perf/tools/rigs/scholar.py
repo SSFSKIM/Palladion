@@ -34,7 +34,7 @@ SEES = head.pose({"turn": 3, "bLm": (0, .2), "bRm": (0, .2)})
 
 scene = P.Scene(fps=24, background="#dbb885")
 scene.add(head)
-scene.play(P.Act(head, {.75: READING, 1.3: LISTENS, 2.25: LISTENS, 2.8: SEES, 4: SEES, 5.2: READING}))
+scene.play(P.Act(head, {.75: READING, 1.3: LISTENS, 2.25: LISTENS, 2.8: SEES, 4: SEES, (4, 5.2): READING}))
 scene.wait(.7)
 
 if __name__ == "__main__":

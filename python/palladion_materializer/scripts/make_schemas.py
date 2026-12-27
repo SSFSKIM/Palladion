@@ -69,6 +69,7 @@ common["form"] = {
     "properties": {
         "extent": TRIPLE, "exact": {"enum": list(form.EXACT)}, "origin": LINE, "front": {"const": form.FRONT},
         "card": {"$ref": "#/$defs/name"}, "of": LINE,
+        "wings": {"type": "integer", "minimum": 2, "description": "How many wings a creature has that open. Its extent is from tip to tip then."},
         "parts": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["name"],
             "properties": {"name": {"type": "string", "pattern": r"^[^/#\x00-\x1f]+(?![\s\S])"}, "of": LINE,

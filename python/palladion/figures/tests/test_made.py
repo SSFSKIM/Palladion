@@ -254,11 +254,12 @@ def test_a_bone_may_be_called_keys():
 
 
 def test_a_shape_goes_round_by_its_middle():
-    f = P.Figure.made("lid", {"head": (0, 0, 0)}, parts={"head": P.Box()}, own={"shut": ["key:shut 1"]},
-                      skins=P.Skin(P.Box(1, .2, .1), along=("head",), shapes={"shut": lambda p: p + (0, 0, -1), "shut.mid": lambda p: p + (0, -.2, 0)}))
+    f = P.Figure.made("lid", {"head": (0, 0, 0)}, parts={"head": P.Box()}, own={"shut": ["key:shut 1"], "aside": ["key:shut.mid 1"]},
+                      skins=P.Skin(P.Box(1, .2, .1), along=("head",), shapes={"shut": (lambda p: p + (0, 0, -1), lambda p: p + (0, -.2, 0)), "shut.mid": lambda p: p + (.3, 0, 0)}))
     F = f.plain
-    at = lambda much: F.file.skins.points(f.meshes[0], F.rig(F.said(dict(F.pose({"shut": much}).items()), 1), 1), "end")[0].mean(0)  # noqa: E731
-    assert np.allclose([at(0), at(.5), at(1.0)], [(0, 0, 0), (0, -.2, -.5), (0, 0, -1)], atol=1e-6)
+    at = lambda **much: F.file.skins.points(f.meshes[0], F.rig(F.said(dict(F.pose(much).items()), 1), 1), "end")[0].mean(0)  # noqa: E731
+    assert np.allclose([at(), at(shut=.5), at(shut=1.0)], [(0, 0, 0), (0, -.2, -.5), (0, 0, -1)], atol=1e-6)
+    assert np.allclose(at(aside=1.0), (.3, 0, 0), atol=1e-6)  # one that is only called so goes by itself
 
 
 def test_two_look_at_each_other_who_are_told_each_other_whole(pld_ir, tmp_path):  # noqa: F811

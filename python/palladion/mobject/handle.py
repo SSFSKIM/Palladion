@@ -56,7 +56,7 @@ from . import manim_math as mm
 from . import cuts
 from .cuts import CutsMixin
 from .effects import EffectsMixin
-from .membership import follow, link, linked, reading
+from .membership import CHANGES, follow, link, linked, reading
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -417,6 +417,15 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         from .world import make_flat
 
         return make_flat(self, "unfix_from_frame")
+
+    def stand_on(self, ground, at=None, *, foot=None) -> Mobject:
+        """Says what the drawing stands on, `girl.stand_on(ground)`, a `P.Ground(...)` or a `ground.level(1.1)`: it stays where it is
+        drawn, and its shadow, and the light that falls on it, go by where that is on the ground. `foot`: what of it touches the ground,
+        a place or an object of it, `foot=shoe`, or two, `foot=(left, right)`, followed at every moment, as for one who walks up the
+        picture; its lowest places as the film begins, if not said."""
+        from palladion.ground import stand
+
+        return stand(self, ground, at, foot)
 
     def at_distance(self, distance, seen_at=None, motion_blur: bool | None = None, *, bottom=None, top=None) -> Mobject:
         """Stands the drawing in the world, `distance` units ahead of where the camera first stood: `hills.at_distance(60)`.
@@ -1042,6 +1051,8 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     if _QUIET[0]:
         return
     at_line.stop(handle)
+    for told in CHANGES:
+        told()
     held = handle.__dict__
     if "_taken_by" not in held and ((node := held.get("node")) is None or id(node) not in _MARKED_NODES):
         taken = None  # as `_marked` finds of a node that never was

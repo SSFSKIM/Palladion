@@ -14,9 +14,10 @@ from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fi
 from palladion.rig.acting import Act
 from palladion.rig.face import EXPRESSIONS
 from palladion.rig.form import Form
+from palladion.rig.head import LAGS
 from palladion.rig.light import covered
 from palladion.rig.reads import now
-from palladion.rig.turnaround import MOVED
+from palladion.rig.turnaround import OVER
 
 from .test_figure import FPS, girl, keys, place, values, watched
 from .test_head import PLACES
@@ -69,6 +70,35 @@ def test_it_is_told_once_and_every_view_does_it() -> None:
     assert h.get_pose()["mouth", ("drawing", "frown")] == 0 and g.views[0] is not h.views[0] and not np.allclose(spots(g, "mouth"), spots(h, "mouth"))
 
 
+@pytest.mark.parametrize("made", [view, lambda yaw: P.Head(view(yaw), mirrored=False)], ids=["a face", "a head"])
+@pytest.mark.parametrize("yaw", [0, .6, -.75, 1.57])
+def test_a_turn_counts_from_the_front_however_it_is_drawn(yaw, made) -> None:
+    f, names = made(yaw), ("mouth", "chin", *(["left eye", "right eye"] if abs(yaw) < 1 else []))
+    drawn = spots(f, *names)
+    assert f.get_pose()["face", ("number", "turn")] == pytest.approx(yaw)
+    assert np.allclose(spots(f.set(turn=yaw, nod=0), *names), drawn, atol=1e-6)
+    f.set(turn=.3)
+    assert np.allclose(spots(f, *names), spots(view(yaw).set(turn=.3), *names), atol=.02) and spots(f, "mouth")[0, 0] > (.1 if abs(yaw) < 1 else -9)
+    if abs(yaw) < 1:
+        assert np.allclose(spots(f.set(turn=0), "mouth", "chin")[:, 0], 0, atol=.03)
+    f.set_pose(f.rest)
+    assert np.allclose(spots(f, *names), drawn, atol=1e-6)
+
+
+@pytest.mark.parametrize("made", [lambda: view(.75), lambda: view(-.75), lambda: view(0), lambda: P.Head(view(.75)), lambda: P.Head(view(0), view(.75), mirrored=False)])
+def test_a_gaze_takes_a_head_no_farther_than_it_shows_both_its_eyes(made) -> None:
+    """A turn that somebody says goes on; one that sees a side goes to that."""
+    for way in (1, -1):
+        f = made()
+        f.look_at((40 * way, 0, 0), head=1)
+        turned = now([f._decide().turn.yaw], "turn")[0]
+        assert abs(turned) <= .95 and turned * way > -.35
+        assert np.abs(spots(f, "left eye", "right eye", "mouth")[:, 0]).max() < .95
+        assert abs(now([f.set(turn=1.3 * way)._decide().turn.yaw], "turn")[0]) == pytest.approx(1.3)
+    h = P.Head(view(0), view(.75), view(1.57)).look_at((400, 0, 0), head=1)
+    assert now([h._decide().turn.yaw], "turn")[0] > 1.5
+
+
 def test_the_nearest_view_is_seen_and_the_eyes_go_on_from_one_to_the_next(pld_ir, tmp_path) -> None:  # noqa: F811
     h, s, t = head(), P.Scene(fps=50), P.ValueTracker(-1.9)
     h.set(turn=t.value)
@@ -81,8 +111,8 @@ def test_the_nearest_view_is_seen_and_the_eyes_go_on_from_one_to_the_next(pld_ir
     sides = [side.at for side in h._sides]
     for f, turn in zip(out, np.linspace(-1.9, 1.9, len(out), endpoint=False)):
         seen = [at for at in sides if f[f"from {at:.2f}"]["properties"].get("visible", [1])[0] not in (0, False, "0x0p+0")]
-        near = sorted(abs(at - turn) for at in sides)
-        assert len(seen) == 1 and abs(seen[0] - turn) < near[0] + .05, (turn, seen)  # to a frame
+        near, change = min(abs(at - turn) for at in sides), min(abs(at - turn) for at, *_ in h._met)
+        assert len(seen) in ({1} if change > OVER + .05 else {2} if change < OVER - .05 else {1, 2}) and min(abs(at - turn) for at in seen) < near + .05, (turn, seen)  # to a frame
     for n in names:
         at = np.array([place(f, n) for f in out])
         steps = np.linalg.norm(np.diff(at, axis=0), axis=1)
@@ -161,12 +191,10 @@ def test_the_other_side_is_the_mirror_picture_and_left_stays_left() -> None:
 def test_views_drawn_anywhere_stand_on_one_neck_and_one_drawn_larger_meets_the_rest() -> None:
     there, moved = (P.Head(view(0), view(1.57).shift(by)).set(turn=1.3) for by in ((0, 0, 0), (5, 1, 0)))
     assert np.allclose(spots(there, "right eye", "mouth"), spots(moved, "right eye", "mouth"), atol=1e-9) and moved.get_center()[0] < .2
-    h = P.Head(view(0), view(.9, size=1.1))
-    a, b = (s.place("mouth", .45) + h._meets[np.argmin(abs(np.linspace(-math.pi, math.pi, 361) - .45)), i][[0, 3]].sum(0) for i, s in enumerate(h._sides[:2]))
-    assert np.allclose(a, b, atol=.01)
-    h = P.Head(view(0), view(.97, size=1.1), mirrored=False)  # nearly from the side: what is at the edge of the face stays on it
-    moved = dict(zip(MOVED, np.abs(h._meets[:, 1]).max((0, 2))))
-    assert moved["left eye"] == 0 and moved["right eye"] > .01
+    h = P.Head(view(0), view(.9, size=1.1)).set(turn=.45)
+    for part in ("right eye white", "left brow", "upper lip"):
+        a, b = (v[part].get_all_points() for v in h.views[:2])
+        assert np.allclose(a, b, atol=1e-6)
 
 
 def test_what_hangs_is_as_late_in_every_view(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -182,6 +210,20 @@ def test_what_hangs_is_as_late_in_every_view(pld_ir, tmp_path) -> None:  # noqa:
     behind = film(P.Spring(2.4, .3)) - film(P.Spring(60, 1))
     assert np.abs(behind[0]).max() > .1
     assert np.abs(behind[0] - behind[1]).max() < .25 * np.abs(behind[0]).max()
+
+
+def test_what_hangs_stays_on_a_head_that_spins(pld_ir, tmp_path) -> None:  # noqa: F811
+    """Twice round in half a second: it is behind, and no farther than hair reaches (`LAGS`)."""
+    def film(spring):
+        tuft = P.Dot(radius=.05).move_to((0, 1.75, 0))
+        h, s = P.Head(view(0).add(tuft, over=1.3, loose=spring), view(3.14), mirrored=False), P.Scene(fps=60)
+        s.add(h, P.Dot(key="tuft").move_to(tuft.live.get_center()))
+        s.play(h.animate(run_time=.5, rate_func=P.linear).set(turn=4 * math.pi))
+        return np.array([place(f, "tuft") for f in values(s, tmp_path, pld_ir)])
+
+    round_ = film(P.Spring(200, 1))
+    behind, wide = np.abs(film(P.Spring(2.4, .3)) - round_)[:, 0].max(), np.ptp(round_[:, 0]) / 2
+    assert .5 * wide * LAGS < behind < 1.3 * wide * LAGS
 
 
 def test_a_figure_poses_it_as_a_face(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -204,13 +246,13 @@ def test_a_figure_poses_it_as_a_face(pld_ir, tmp_path) -> None:  # noqa: F811
 def test_a_view_from_the_side_or_behind_takes_every_expression(yaw) -> None:
     f = view(yaw)
     for name in (*EXPRESSIONS, "amazed"):
-        f.set(name, turn=.3)
+        f.set(name, turn=yaw + .3)
     assert f.get_pose()["left eye", ("drawing", "wide")] == pytest.approx(.7)  # it says nothing of what isn't there, and keeps it
     if yaw > 3:
         assert not any(f._pieces) and "mouth" not in f._places
         return
     near, far = ("right", "left") if yaw > 0 else ("left", "right")
-    f.set("calm", turn=0)
+    f.set("calm", turn=yaw)
     shut = f["mouth inside"].height
     f.set("laughing")
     inside = f["mouth inside"]
@@ -227,14 +269,16 @@ def test_a_mouth_opens_as_high_from_every_side_and_opens_the_edge_of_a_profile()
     high = [v["mouth inside"].height for v in h.views]
     assert .7 * high[0] < high[2] < high[1] < high[0]
     front, side = h.views[0], h.views[2]
-    clip, inside = side._skin._clip, side["mouth inside"]
+    inside = side["mouth inside"]
     edge, middle = inside.get_right()[0], inside.get_center()[1]
-    ring = clip.get_all_points()[:, :2]  # its curves' own polygon, near enough
+    ring = side._skin._clip.get_all_points()[:, :2]  # its curves' own polygon, near enough
     verbs = [V.MoveTo, *[V.LineTo] * (len(ring) - 1), V.Close]
     shows = lambda x, y: covered([(verbs, ring)], (x - .01, y - .01, x + .01, y + .01), (3, 3)).mean()  # noqa: E731
-    assert front._skin._clip is None
     assert shows(edge + .05, middle) == 0 and shows(edge - .5, middle) == 1  # nothing of the skin before the open lips
     assert shows(edge + .1, middle + .7 * high[2]) == shows(edge + .1, middle - high[2]) == 1  # and all of it over them and under
+    h.set(turn=0)
+    opening = front._skin._clip.get_all_points()[16:, :2]  # after the frame of it all
+    assert opening[:, 0].min() > 1.05  # from the front it is all beside the face
 
 
 @pytest.mark.parametrize("name", ["angry", "afraid", "sad", "laughing"])
@@ -243,6 +287,19 @@ def test_nothing_of_a_profile_goes_past_its_edge(name) -> None:
     rest = max(f[n].get_right()[0] for n in ("right brow", "upper lip"))
     f.set(name)
     assert max(f[n].get_right()[0] for n in ("right brow", "upper lip", "lower lip")) < rest + .05
+
+
+@pytest.mark.parametrize("shape", ["laugh", "grin", "oh", "yawn"])
+@pytest.mark.parametrize("way", [1, -1])
+def test_a_tongue_seen_from_the_side_goes_on_to_the_front_of_the_jaw(shape, way) -> None:
+    f = view(way * 1.57)
+    f.set(mouth=shape)
+    tongue, inside = f["tongue"], f["mouth inside"]
+    front = [(h.get_right() if way > 0 else h.get_left())[0] for h in (tongue, inside)]
+    assert abs(front[0] - front[1]) < .3 * inside.width and tongue.width > .3 * inside.width, (front, tongue.width, inside.width)
+    p = tongue.get_all_points()[:, :2]
+    area = abs((p[:, 0] * np.roll(p[:, 1], 1) - p[:, 1] * np.roll(p[:, 0], 1)).sum()) / 2
+    assert area > .25 * tongue.width * tongue.height  # and doesn't cross itself
 
 
 def test_it_says_what_is_missing_or_too_much() -> None:

@@ -60,7 +60,7 @@ struct Drawer {
     std::string why;
     reg = r.freeze(&why);
     EXPECT_TRUE(reg) << why;
-    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
   }
   // The picture in light, three numbers a pixel.

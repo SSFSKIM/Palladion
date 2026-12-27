@@ -556,6 +556,7 @@ class Node:
     waits = False
     # Of a picture of another object laid beside it (`mobject/effects.py`): "shadow", "glow" or "blur".
     casts: str | None = None
+    smears = 0  # of what is drawn as an open shutter sees it, and nothing else with it: how many degrees that is open (`mobject.own_time`)
     settled = False  # whether a layout itself says where it goes when all of the layout is moved (`LabelColumn`)
     # What is stated of where its numbers or its picture are from, each with a column of a Table (`palladion/claims.py`).
     claims: tuple = ()
@@ -642,7 +643,9 @@ class Node:
                 elif named is not None and (new := made.get(id(named))) is not None:
                     setattr(c, name, new)
             if isinstance(c, FormPaint):
-                c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form)) for by in c.casters)
+                c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form), picture=made.get(id(by.picture), by.picture),
+                                                  lamp=made.get(id(by.lamp), by.lamp), stands=made.get(id(by.stands), by.stands),
+                                                  softer=tuple(made.get(id(p), p) for p in by.softer)) for by in c.casters)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
             if c.cut_by:  # by the copy of a cutter copied with it
@@ -1348,7 +1351,7 @@ class FormPiece:
         self.size, self.place, self.low, self.high = size, place, float(low), float(high)
 
 
-FORM_SHAPES = {"capsule": fb.FormShape.Capsule, "swell": fb.FormShape.Swell, "picture": fb.FormShape.Picture}
+FORM_SHAPES = {"capsule": fb.FormShape.Capsule, "swell": fb.FormShape.Swell, "picture": fb.FormShape.Picture, "plane": fb.FormShape.Plane}
 
 
 class Form(_Paint):
@@ -1384,13 +1387,25 @@ class FormLamp(_Paint):
 class FormCaster:
     """What takes the lamps from a FormPaint (package.fbs FormCaster): the capsules of `form`, in `node`'s coordinates, or without
     one those of the form that `node`'s fill is lit by; `up` is added to their heights, which are over what they lie on where
-    it `lies`. `filled`: it is there as far as its fill is."""
+    it `lies`. `filled`: it is there as far as its fill is. Or a `picture` of `node`, tinted: a flat thing that takes them by what it
+    covers, `height` over `node`'s plane, or over whatever it is moved before where it `lies`, with a shadow no longer than `far` where that
+    isn't 0, both in the units of what `node` stands in, whatever its own scale is; as an `inverse` it takes what the picture leaves. Its
+    `node` may be what is painted, or hold it. With a `lamp` it takes that one alone, and wholly unless it is a `shadow`.
+    `stands` is its sheet (a Plane), `softer` its further pictures in order of increasing blur."""
 
     node: Node
     form: Form | None = None
     up: float = 0.0
     filled: bool = False
     lies: bool = False
+    picture: SoftPicture | None = None
+    height: float = 0.0
+    far: float = 0.0
+    inverse: bool = False
+    lamp: FormLamp | None = None
+    stands: Form | None = None
+    softer: tuple[SoftPicture, ...] = ()
+    shadow: bool = False
 
 
 class FormPaint(_Paint):
@@ -1403,20 +1418,21 @@ class FormPaint(_Paint):
     what its softness gains by each unit it has gone; `ground`: a Form that a caster lies on, None for `form`."""
 
     KIND = fb.NodeKind.FormPaint
-    NAMES = ("form", "strokes", "base_paint", "ground")
+    NAMES = ("form", "strokes", "base_paint", "ground", "stands")
     fill_color = Prop(P.FillColor, 3)
     shade = Prop(P.Shade, 3)
 
     def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0,
                  base: PaintUse | None = None, shade_sheen: float = 0.0, casters: Iterable[FormCaster] = (),
-                 shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), ground: Form | None = None, torn: float = 0.0, **kw):
+                 shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), ground: Form | None = None, torn: float = 0.0,
+                 stands: Form | None = None, **kw):
         super().__init__(*children, **kw)
-        self.casters, self.shadow, self.ground = tuple(casters), shadow, ground
+        self.casters, self.shadow, self.ground, self.stands = tuple(casters), shadow, ground, stands
         self.form, self.strokes, self.reach, self.share, self.torn = form, strokes, float(reach), float(share), float(torn)
         self.base_paint, self.shade_sheen = base, float(shade_sheen)
 
     def named(self) -> list[Node]:
-        return super().named() + [n for c in self.casters for n in (c.node, c.form) if n is not None]
+        return super().named() + [n for c in self.casters for n in (c.node, c.form, c.picture, c.lamp, c.stands, *c.softer) if n is not None]
 
 
 class FormLight(Node):
@@ -2482,7 +2498,8 @@ class Surface(Node):
     something has `closed_box`, the box round the whole in its own space: the lowest corner's numbers, then the highest's.
 
     `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
-    `lights_others`: how much its emission lights other things, over what is seen of it. 0 (or False): it is only seen.
+    `lights_others`: how much its emission lights other things, over what is seen of it. 0 (or False): it is only seen. So it is
+    too in a scene whose lights all throw no shadows (GLOW_LIGHTS_NOTHING): where one of them throws some, or none is stated, it lights others.
 
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
     child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's

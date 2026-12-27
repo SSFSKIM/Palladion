@@ -13,26 +13,36 @@ from importlib.metadata import version
 import numpy as np
 
 from ... import bodies, standin_figures
+from ...formats.recipes import FACE_LEAST
 from .. import Job, NotMade, bones, figure, thing, thin
 from ..clean import places
 from ..colour import lab
 from ..glb import Glb, Unread
 from . import detect, head, marks, paint, plain, wears, whole, within
-from .surface import OURS, Surface, calmed, combed, normals, outside, read
+from .surface import OURS, Near, Surface, calmed, combed, normals, outside, pictures, read, trued
 
 #: How the triangles are shared out, in thousandths; what lies in a face is small, and its edges show.
 SHARES = {"body": 455, "head": 215, "face": 240, "teeth": 60, "tongue": 8, "glasses": 30}
+NEAR = 24_000  # triangles from which somebody is seen near enough for every lash
 CLEAR = ("left cornea", "right cornea")
 ROUGH = {"face": .52, "head": .62, "teeth": .28, "tongue": .35, "lashes": .7, "eye": .22, "cornea": .1, "glasses": .35}
 
 
 def make(job: Job) -> dict:
     ask = thing.asked(job.parameters)
+    most = job.form["limits"]["triangles"]
     if not any(r == "near" for r, _ in job.inputs):
         return _as_figure(job, "there is no picture of the face from near")
+    if most < FACE_LEAST:
+        return _as_figure(job, f"{most} triangles are too few for one, which takes {FACE_LEAST} at least")
+    if any(p.get("moves") for p in job.form["parts"]):
+        return _as_figure(job, "a part of it is to be moved by itself, and head and body are made one here")
     said: list[str] = []
     log = said.append
     try:
+        for role in ("mesh", "near"):
+            if why := _more(Glb.read(job.input(role))):
+                return _as_figure(job, f"{'its mesh' if role == 'mesh' else 'the mesh of its head'} has {why}, which one skin made of head and body doesn't carry")
         close = read(job.input("near"))
         its = marks.found(close)
         if its is None:
@@ -41,12 +51,11 @@ def make(job: Job) -> dict:
         if not g.doc.get("skins"):
             raise NotMade("the mesh has no bones: a person comes from a skeleton step")
         figure._stood(g, _alone(job.form), ask, "person")
-        origin = np.array(standin_figures.origin(job.form))
-        body, tree = _body(g, origin)
+        body, tree = _body(g)
     except Unread as e:
         raise NotMade(f"the mesh {e}") from None
     except bones.NotFound as e:
-        raise NotMade(f"its bones can't be told apart: {e}. Another seed of the skeleton may do") from None
+        raise NotMade(f"its bones can't be told apart: {e}", unfit="mesh") from None
     there = marks.found(body, _about(body, tree))
     if there is None:
         return _as_figure(job, "no face was found on the body")
@@ -65,7 +74,7 @@ def make(job: Job) -> dict:
     go = lambda x: k * x @ r.T + t  # noqa: E731
     close, its = replace(close, points=go(close.points)), its.moved(go, lambda y: (y - t) @ r / k)
 
-    h, inside, frame = faced(close, its, shown, log)
+    h, inside, frame = faced(close, its, shown, log, most >= NEAR)
     tone, at = head.Skin(h.whole, its), dict(zip(tree.names, tree.places))
     necks = lambda body, log: whole.neck(h.whole, body, its, at.get("neck", at["head"] - (0, 0, .5 * its.wide)), at["head"], tone.of, log)  # noqa: E731
     bare = whole.bared(body, h.whole, its, necks(body, lambda _: None)[0], tone.of, log)
@@ -98,16 +107,15 @@ def make(job: Job) -> dict:
                 i = tree.names.index(name)
                 wide[:, top], wide[:, i] = wide[:, top] + wide[:, i], 0
         s.bones = wide
-    # Hair that was made twice isn't as high both times; the form is right for the whole.
-    tall = [f(f(s.points[:, 2]) for s in parts.values()) for f in (max, min)]
-    k = float(job.form["extent"][2]) / (tall[0] - tall[1]) if "z" in job.form["exact"] or job.form["exact"] == "room" else 1.0
-    if abs(k - 1) < .08:
-        low = tall[1]
-        by = lambda x: (x - origin - (0, 0, low)) * k + origin  # noqa: E731
-        parts = {n: replace(s, points=by(s.points), shapes={m: d * k for m, d in s.shapes.items()}) for n, s in parts.items()}
-        tree.places, its = by(tree.places), its.moved(by, its.back)
-        inside.balls = [replace(b, middle=by(b.middle), size=b.size * k) for b in inside.balls]
-    g = _file(parts, tree, job.form, origin, log)
+    few = shared(parts, most, held(parts, its.wide, h.lids))
+    # Hair that was made twice isn't as high both times: what is left of all of it takes the room that was asked for, once, at the end.
+    k, base = fitted([s.points[few[n][0] if n in few else s.faces] for n, s in parts.items()], job.form)
+    origin = np.array(standin_figures.origin(job.form))
+    by = lambda x: (x - base) * k - origin  # noqa: E731
+    parts = {n: replace(s, points=by(s.points), shapes={m: d * k for m, d in s.shapes.items()}) for n, s in parts.items()}
+    tree.places, its = by(tree.places), its.moved(by, its.back)
+    inside.balls = [replace(b, middle=by(b.middle), size=b.size * k) for b in inside.balls]
+    g = _file(parts, {n: (faces, far * k) for n, (faces, far) in few.items()}, tree, job.form, origin, log)
     (job.out / "figure.glb").write_bytes(g.bytes())
     card = _card(h, inside, its, body, cut)
     (job.out / "card.toml").write_text(bodies.toml(card, "Measured on this person: a line in metres is where it is at rest, x to its left, y behind it, z up."))
@@ -116,7 +124,7 @@ def make(job: Job) -> dict:
             "tools": {**thing.tools(), "ai-edge-litert": version("ai-edge-litert"), "marks": "sha256:" + detect.FILES["face"].sha256, "face": "; ".join(said)}}
 
 
-def faced(close: Surface, its: marks.Marks, shown: tuple | None, log) -> tuple[head.Head, within.Within, Surface | None]:
+def faced(close: Surface, its: marks.Marks, shown: tuple | None, log, fine: bool = True) -> tuple[head.Head, within.Within, Surface | None]:
     """A generated head with a face that acts, what lies inside that, and its glasses. ``shown``: the picture that it was made from, and the marks there."""
     face, frame, picture = plain.Face(), None, None if shown is None else shown[0]
     worn = wears.glasses(close, its, head.Skin(close, its).much, log)
@@ -128,7 +136,7 @@ def faced(close: Surface, its: marks.Marks, shown: tuple | None, log) -> tuple[h
     close = close if shown is None else paint.worn(close, shown, log)
     h = head.headed(face, close, its, log, shown, frame)
     frame = None if frame is None else wears.before(frame, h.face, its)
-    return h, within.filled_in(face, h, picture, log), frame
+    return h, within.filled_in(face, h, picture, log, fine), frame
 
 
 def _dull(s: Surface, tone: head.Skin) -> Surface:
@@ -161,11 +169,19 @@ def _alone(form) -> dict:
     return {**form, "parts": parts or [{"name": "body"}], "origin": "ground" if form["origin"].startswith("part:") else form["origin"]}
 
 
-def _body(g: Glb, origin: np.ndarray) -> tuple[Surface, bones.Named]:
-    """The body as one skin on bones that have names, its hips over the origin."""
+def _more(g: Glb) -> str | None:
+    """What a mesh has that a generator's hasn't and that the join would lose."""
+    its = [p for m in g.doc["meshes"] for p in m["primitives"]]
+    if len({p.get("material") for p in its}) > 1:
+        return "several materials"
+    return "shapes of its own" if any(p.get("targets") for p in its) else None
+
+
+def _body(g: Glb) -> tuple[Surface, bones.Named]:
+    """The body as one skin on bones that have names, its hips over the middle of the ground."""
     pieces, tree, called = figure._read(g)
     its = bones.person(tree, called)
-    aside = its.places[its.names.index("hips")] * (1, 1, 0) + origin
+    aside = its.places[its.names.index("hips")] * (1, 1, 0)
     its.places = its.places - aside
     pieces = [p._replace(points=p.points - aside) for p in pieces]
     figure._tidied(its, pieces, "person")
@@ -176,23 +192,8 @@ def _body(g: Glb, origin: np.ndarray) -> tuple[Surface, bones.Named]:
     count = np.bincount(one)
     weights = np.stack([np.bincount(one, its.weights[:, k]) for k in range(its.weights.shape[1])], 1) / count[:, None]
     faces = one[faces]
-    s = Surface(points[first], faces, uv, _pictures(g, pieces[0].primitive.get("material")), weights)
+    s = Surface(points[first], faces, uv, pictures(g, pieces[0].primitive.get("material")), weights)
     return s.only((faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])), its
-
-
-def _pictures(g: Glb, material: int | None) -> dict[str, np.ndarray]:
-    from ..bake import opened
-    from ..glb import textures
-
-    out = {}
-    for name, use in textures(g.doc["materials"][material]) if material is not None else ():
-        t = g.doc["textures"][use["index"]]
-        source = t.get("source", next((e["source"] for e in t.get("extensions", {}).values() if "source" in e), None))
-        if source is not None and name in ("baseColorTexture", "metallicRoughnessTexture"):
-            p = opened(g.picture(source))
-            out["colour" if name == "baseColorTexture" else "rough"] = p[..., :3] if name == "baseColorTexture" else p[..., 1]
-    out.setdefault("colour", np.full((4, 4, 3), 160, "u1"))
-    return out
 
 
 def _about(body: Surface, tree: bones.Named) -> tuple:
@@ -204,10 +205,62 @@ def _about(body: Surface, tree: bones.Named) -> tuple:
     return (low + high) / 2, 1.5 * float((high - low)[2])
 
 
+# -- its size --------------------------------------------------------------------------------------------------------------
+def held(parts: dict[str, Surface], wide: float, lids: np.ndarray) -> dict[str, np.ndarray]:
+    """The points that stay however few triangles are left: where one skin goes on under the edge of another, or a gap opens between them; and the
+    edges of the lids (``lids``, points of the face), which shut only as they were made."""
+    skins, out = [n for n in ("body", "head", "face") if n in parts], {}
+    for n in skins:
+        s = parts[n]
+        rim = _rim(s)
+        near = [Near(o.points, o.faces) for o in (parts[m] for m in skins if m != n)]
+        far = np.min([np.linalg.norm(o.at(o.points, o(s.points[rim], among=6)) - s.points[rim], axis=1) for o in near], 0) if len(rim) and near else np.zeros(0)
+        out[n] = np.zeros(len(s.points), bool)
+        rim = rim[:len(far)][far < .015 * wide]
+        out[n][rim[np.unique(np.round(s.points[rim] / (.04 * wide)), axis=0, return_index=True)[1]]] = True  # one here and there: they lie further over one another than an edge bends between
+    out["face"] |= lids
+    return out
+
+
+def _rim(s: Surface) -> np.ndarray:
+    two, times = np.unique(np.sort(np.concatenate([s.faces[:, [i, (i + 1) % 3]] for i in range(3)]), 1), axis=0, return_counts=True)
+    return np.unique(two[times == 1])
+
+
+def shared(parts: dict[str, Surface], most: int, stays: dict[str, np.ndarray]) -> dict[str, tuple[np.ndarray, float]]:
+    """The parts of ``SHARES`` within ``most`` triangles, all of them counted: which are left of each, and how far it strays. What one can't do with less than
+    is taken from the others."""
+    left, shares = most - sum(len(s.faces) for n, s in parts.items() if n not in SHARES), {n: v for n, v in SHARES.items() if n in parts}
+    wants, out = {n: v * left // sum(shares.values()) for n, v in shares.items()}, {}
+    for _ in range(8):
+        for n, many in wants.items():
+            if n not in out or len(out[n][0]) > many:
+                s = parts[n]
+                out[n] = thinned(s, many, n in ("head", "face"), stays.get(n)) if len(s.faces) > many else (s.faces, 0.0)
+        over = sum(len(f) for f, _ in out.values()) - left
+        if not all(len(f) for f, _ in out.values()):  # so few that something went as a whole
+            break
+        if over <= 0:
+            return out
+        may = {n: shares[n] for n in out if len(out[n][0]) <= wants[n]}
+        wants = {n: min(w, len(out[n][0])) - (-(-over * may[n] // sum(may.values())) if n in may else 0) for n, w in wants.items()}
+        if not may or min(wants.values()) < 12:
+            break
+    raise NotMade(f"it can't be thinned to {most} triangles with a face that acts: ask for limits= of {max(most + over, FACE_LEAST)} or more")
+
+
+def fitted(corners: list[np.ndarray], form) -> tuple[float, np.ndarray]:
+    """How many times as large all of it is made, and the place that comes to lie where the form has its origin: under or over the hips, which stand
+    at the middle."""
+    low, high = (f([f(c.reshape(-1, 3), 0) for c in corners], 0) for f in (np.min, np.max))
+    k = min(float(form["extent"][i]) / (high - low)[i] for i in ((0, 1, 2) if form["exact"] == "room" else ("xyz".index(form["exact"]),)))
+    return k, np.array([0, 0, {"top": high[2], "middle": (low[2] + high[2]) / 2}.get(form["origin"], low[2])])
+
+
 # -- the file ---------------------------------------------------------------------------------------------------------------
-def _file(parts: dict[str, Surface], its: bones.Named, form, origin: np.ndarray, log) -> Glb:
-    """The parts as one file: each thinned to its share, laid flat anew and painted from itself as it was."""
-    most, size = form["limits"]["triangles"], form["limits"]["picture"]
+def _file(parts: dict[str, Surface], few: dict[str, tuple[np.ndarray, float]], its: bones.Named, form, origin: np.ndarray, log) -> Glb:
+    """The parts as one file, each laid flat anew over those of its triangles that are left (``few``), and painted from itself as it was."""
+    size, count = form["limits"]["picture"], 0
     nodes = [{"name": n, "translation": [round(float(v), 6) + 0.0 for v in OURS.T @ (its.places[i] - (its.places[p] if p >= 0 else 0))]} for i, (n, p) in enumerate(zip(its.names, its.parents))]
     for i, p in enumerate(its.parents):
         if p >= 0:
@@ -218,24 +271,15 @@ def _file(parts: dict[str, Surface], its: bones.Named, form, origin: np.ndarray,
     g.doc["accessors"].append({"bufferView": g.hold(back.transpose(0, 2, 1).astype("<f4").tobytes()), "componentType": 5126, "count": len(nodes), "type": "MAT4"})
     g.doc["skins"] = [{"joints": list(range(len(nodes))), "inverseBindMatrices": 0}]
     roots, before = [i for i, p in enumerate(its.parents) if p < 0], sum(len(s.faces) for s in parts.values())
-    fixed = sum(len(s.faces) for n, s in parts.items() if n not in SHARES)
-    left = max(most - fixed, 0)
-    if left < 4000:
-        raise NotMade(f"{most} triangles are too few for a person with a face that acts: {fixed + 4000} at least, or ask for limits= of 60000")
-    shares = {n: v for n, v in SHARES.items() if n in parts}
-    wants, count = {n: v * left // sum(shares.values()) for n, v in shares.items()}, 0
     for n, s in parts.items():
         first = _placed(g, n, s)
         p = next(q for q in thin.pieces(g) if q.drawn.primitive is g.doc["meshes"][-1]["primitives"][0])
-        many = wants.get(n, len(s.faces))
-        if len(s.faces) > many or n in ("body", "head", "face"):
-            got, strayed = thinned(s, many, still=n in ("head", "face"))
+        got, strayed = few.get(n, (s.faces, 0.0))
+        whole_ = n in ("body", "head", "face")
+        if len(got) < len(s.faces) or whole_:
             its_faces = np.arange(3 * len(s.faces)).reshape(-1, 3)
-            pictures = {"face": size, "body": size, "head": size}.get(n, size // 4)
-            thin.laid_anew(g, [(p, its_faces, np.zeros(len(s.faces), bool), np.zeros(len(s.faces), bool), first[got])], p.material, pictures, strayed, n in ("body", "head", "face"), np.radians(70))
-            count += len(got)
-        else:
-            count += len(s.faces)
+            thin.laid_anew(g, [(p, its_faces, np.zeros(len(s.faces), bool), np.zeros(len(s.faces), bool), first[got])], p.material, size if whole_ else max(size // 4, 4), strayed, whole_, np.radians(70))
+        count += len(got)
         roots.append(len(g.doc["nodes"]) - 1)
     g.doc["scenes"], g.doc["scene"] = [{"nodes": roots}], 0
     for p in form["parts"]:
@@ -252,17 +296,18 @@ def _file(parts: dict[str, Surface], its: bones.Named, form, origin: np.ndarray,
     return g
 
 
-def thinned(s: Surface, many: int, still: bool) -> tuple[np.ndarray, float]:
-    """Fewer triangles over the same points; where bones or shapes take two points apart the surface bends. ``still``: its edge stays, for another surface lies there."""
+def thinned(s: Surface, many: int, still: bool, stays: np.ndarray | None = None) -> tuple[np.ndarray, float]:
+    """Fewer triangles over the same points; where bones or shapes take two points apart the surface bends. ``still``: its whole edge stays, where that
+    takes few of them; ``stays``: the points that do whatever comes."""
     from .. import meshopt
 
     size = float(np.linalg.norm(np.ptp(s.points, axis=0)))
     extra = [s.bones @ (np.random.default_rng(1).normal(size=(s.bones.shape[1], 6)) / 6 ** .5) * size * .04]
     if s.shapes:
         extra.append(thin._spread_out(np.concatenate(list(s.shapes.values()), 1), 8) * .7)
-    aim = many
+    aim, still = many, still and 5 * len(_rim(s)) < many
     for _ in range(5):
-        got, strayed = meshopt.thinned(s.points, s.faces, aim, attributes=np.concatenate(extra, 1), options=meshopt.REGULARIZE_LIGHT | (meshopt.LOCK_BORDER if still else meshopt.PRUNE))
+        got, strayed = meshopt.thinned(s.points, s.faces, aim, attributes=np.concatenate(extra, 1), still=stays, options=meshopt.REGULARIZE_LIGHT | (meshopt.LOCK_BORDER if still else meshopt.PRUNE))
         if len(got) <= many:
             break
         aim, still = int(aim * .9 * many / len(got)), still and len(got) < 1.5 * many
@@ -284,7 +329,7 @@ def _placed(g: Glb, name: str, s: Surface) -> np.ndarray:
     mesh = {"name": name, "primitives": [q]}
     if s.shapes:
         q["targets"] = [{"POSITION": g.put((d @ OURS)[of].astype("<f4"))} for d in s.shapes.values()]
-        mesh["extras"] = {"targetNames": list(s.shapes)}
+        mesh["extras"] = {"targetNames": list(s.shapes), "halfway": {n: n[:-4] for n in s.shapes if n.endswith(".mid")}}
     m = {"name": name, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": next((r for k, r in ROUGH.items() if name.endswith(k)), .8)}}
     if s.pictures["colour"].shape[0] > 8:
         m["pbrMetallicRoughness"]["baseColorTexture"] = {"index": _picture_of(g, s.pictures["colour"], name)}
@@ -294,6 +339,8 @@ def _placed(g: Glb, name: str, s: Surface) -> np.ndarray:
     if "rough" in s.pictures:
         rough = s.pictures["rough"]
         m["pbrMetallicRoughness"] |= {"metallicRoughnessTexture": {"index": _picture_of(g, np.stack([rough * 0, rough, rough * 0], -1), name + " rough")}, "roughnessFactor": 1.0}
+    if "relief" in s.pictures and name in ("body", "head"):  # what a generator has beyond its own triangles: a weave; pores, by half, for the face beside them has none
+        m["normalTexture"] = {"index": _picture_of(g, trued(s.pictures["relief"]), name + " relief"), "scale": 1.0 if name == "body" else .5}
     if name == "lashes":
         m["doubleSided"] = True
     if name in CLEAR:
@@ -327,7 +374,7 @@ def _card(h: head.Head, inside: within.Within, its: marks.Marks, body: Surface, 
     size = (left.size + right.size) / 2
     middle = (left.middle + right.middle) / 2
     return {"clear": list(CLEAR), "inside": ["teeth", "tongue"], "face_middle": [round(float(v), 4) + 0.0 for v in (middle[0], middle[1] + .03 * its.wide / .16, its.at[4, 2])],
-            "eyes": {"left": eye("leftEye", left), "right": eye("rightEye", right), "reach": [28, 20, 24], "glint": ["*Eye", round(size * 1.05, 5), round(size * .10, 5)]},
+            "eyes": {"left": eye("leftEye", left), "right": eye("rightEye", right), "reach": [28, 20, 24], "moves": 1.0, "glint": ["*Eye", round(size * 1.05, 5), round(size * .10, 5)]},
             "places": {"mouth": put([13, 14], .003), "chin": put([152, 175], .003), "forehead": put([151, 9], .004), "left cheek": put([425, 411], .003), "right cheek": put([205, 187], .003)},
-            "face": {"browInnerLift": ["key:browInnerUp 1"], "mouthNarrow": ["key:mouthPucker .5"], "browIn": ["key:browDown* .4"], "mouthRollOut": ["key:mouthRollUpper -.5", "key:mouthRollLower -.6"]}}
+            "face": {"browInnerLift": ["key:browInnerUp 1"], "mouthNarrow": ["key:mouthPucker .5"], "browIn": ["key:browDown* .4"], "mouthRollOut": ["key:mouthRollOut .625"]}}
 

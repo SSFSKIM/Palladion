@@ -1031,11 +1031,7 @@ void onlyTheCellsThatChange(uint32_t bits, uint32_t width = CellsVideo::kMostWid
     double worst = 0, lowest = 100;
     for (size_t n = 0; n < std::min(got.size(), want.size()); ++n)
         for (size_t i = 0; i < got[n].size(); ++i) {
-            // The second part is of halves. What moves over the middle has nothing to be predicted from there, as at any cell's
-            // edge, and here nine new rows of a busy texture come over it with every picture. Whole pictures predict those from
-            // the finer key frame.
-            const bool over = n >= 12 && n < 24 && (i / 4 == 3 || i / 4 == 4);
-            EXPECT_GT(got[n][i], want[n][i] - (over ? 3 : 1)) << "picture " << n << ", area " << i;
+            EXPECT_GT(got[n][i], want[n][i] - 1) << "picture " << n << ", area " << i;
             worst = std::max(worst, want[n][i] - got[n][i]), lowest = std::min(lowest, got[n][i]);
         }
     auto stream = probe(file);
@@ -1242,7 +1238,7 @@ TEST_F(Encode, AnOutputsStreamsAreItsOwn) {
     EXPECT_NE(why.find("PQ"), std::string::npos) << why;
 }
 
-TEST_F(Encode, TheLoopsSinkWritesHalvesWhereNoCellsAreChosen) {
+TEST_F(Encode, TheLoopsSinkWritesWholePicturesWhereNoCellsAreChosen) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
     CellsVideo pan;
     for (uint32_t i = 0; i < 20; ++i) pan.add({pan.all()});
@@ -1251,14 +1247,13 @@ TEST_F(Encode, TheLoopsSinkWritesHalvesWhereNoCellsAreChosen) {
     EXPECT_EQ(on.stats.inCells, 0u);
     ASSERT_EQ(on.pictures.size(), 20u);
     ASSERT_EQ(off.pictures.size(), 20u);
-    EXPECT_EQ(on.stats.inHalves, kCells ? 20u : 0u);
-    EXPECT_EQ(off.stats.inHalves, 0u);
+    EXPECT_EQ(on.stats.inHalves, 0u) << "a half drifts from its frames, for a reason not found yet";
     std::vector<uint32_t> shows(20);
     std::iota(shows.begin(), shows.end(), 0u);
     const auto got = areasPsnr(g.out + "/loop-pan-cells.mp4", pan, shows), want = areasPsnr(g.out + "/loop-pan.mp4", pan, shows);
     for (size_t n = 0; n < std::min(got.size(), want.size()); ++n)
         for (size_t i = 0; i < got[n].size(); ++i) EXPECT_GT(got[n][i], want[n][i] - 1) << "picture " << n << ", area " << i;
-    // Without hashes nothing waits, and each half is coded in every picture, as here.
+    // Without hashes nothing waits, and every picture is coded, as here.
     pan.rows.clear();
     const CellsRun unknown = cellsRun(pan, CellsVideo::options(true), g.out + "/loop-pan-unknown.mp4");
     EXPECT_TRUE(unknown.pictures == on.pictures);

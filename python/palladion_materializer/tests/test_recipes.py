@@ -12,7 +12,7 @@ from PIL import Image
 from palladion_materializer import recipes
 from palladion_materializer.formats.recipes import DEFAULT
 from palladion_materializer.standins import standin
-from palladion_materializer.recipes import thing
+from palladion_materializer.recipes import matter, thing
 from palladion_materializer.recipes.bake import Worn, encoded
 from palladion_materializer.recipes.crossing import crossings
 from palladion_materializer.recipes.glb import Glb
@@ -105,6 +105,39 @@ def one(g):
 def room(points, faces):
     p = points[faces]
     return dot(p[:, 0], np.cross(p[:, 1], p[:, 2])).sum() / 6
+
+
+def _quad(folder, picture):
+    """Two triangles that wear a whole picture of roughness and metal, all of it but its corners between their points."""
+    points, uv = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]]), np.array([[0, 1], [1, 1], [1, 0], [0, 0]])
+    said = np.dstack([np.zeros(picture.shape[:2]), np.rint(picture * 255).clip(0, 255)]).astype("u1")
+    return Glb.read(file(folder / "quad.glb", {"points": points, "faces": np.array([[0, 1, 2], [0, 2, 3]]), "uv": uv, "material": 0}, pictures=[said],
+                         materials=[{"pbrMetallicRoughness": {"metallicRoughnessTexture": {"index": 0}}}]))
+
+
+@pytest.mark.parametrize("of, part, living, factor, picture", [
+    ((.6, .5), (.3, 1.), False, None, True),  # a buckle on a bag
+    ((.7, .92), (.2, 1.), True, None, True),  # what a creature wears
+    ((1., 1.), (.2, 1.), True, None, True),
+    ((.7, .92), (.7, .1), True, 0, False),  # its eyes are no metal, and none is lost with the rest
+    ((.6, 0.), (.3, 0.), False, None, True),  # a glossy part
+    ((.6, .5), None, False, 0, False),
+])
+def test_a_part_that_is_of_another_matter_keeps_it(tmp_path, of, part, living, factor, picture):
+    has = np.full((128, 128, 2), of)
+    if part:
+        has[40:60, 50:66] = part  # 2 % of it, and no corner
+    g = _quad(tmp_path, has)
+    matter.mended(g, living)
+    pbr = g.doc["materials"][0]["pbrMetallicRoughness"]
+    assert pbr.get("metallicFactor") == factor and ("metallicRoughnessTexture" in pbr) == picture
+
+
+@pytest.mark.parametrize("much", [.08, .13])  # of the second, a hundredth is over what a whole metal is
+def test_half_a_metal_with_noise_is_none(tmp_path, much):
+    noise = np.random.default_rng(1).normal(0, much, (256, 256, 2))
+    g = _quad(tmp_path, (.7, .5) + noise)
+    assert "half of one" in matter.mended(g)["of"] and g.doc["materials"][0]["pbrMetallicRoughness"]["metallicFactor"] == 0
 
 
 def limits(triangles, picture=512):

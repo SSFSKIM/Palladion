@@ -6,6 +6,8 @@ an arm keeps out of its own body and face, out of the head of who is beside it, 
 
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -14,8 +16,8 @@ import numpy as np
 ROUND_TO = np.linspace(-1.5, 1.5, 13)
 #: What counts: a wrist that bends past what is easy (to the palm or the back, to a side), by the square; a lower arm rolled past that; an elbow that goes round from its usual side; an upper arm that is raised.
 BENT, ASIDE, ROLLED, ROUND, RAISED = 1.5, 3.5, 2.2, .22, 1.3
-#: How far each of these is easy, in radians.
-EASY_BENT, EASY_ASIDE, EASY_ROLLED = .25, .15, .9
+#: How far each of these is easy, in radians: to a side, toward the thumb and toward the little finger, where a hand goes as it hits with a hammer or pours.
+EASY_BENT, EASY_ASIDE, EASY_ROLLED = .25, (.15, .40), .9
 #: That an upper arm goes further behind its shoulder than one does: by the square of what it is over a share of its length, one where it is level and as much more as it hangs, and less by how much it goes to the other side.
 BEHIND, BEHIND_TO = 6.0, (.45, .40, 1.2)
 #: What a hand's length more than the arm is long costs, one that the arm is in a body, and that it hides a face altogether.
@@ -28,6 +30,8 @@ THICK = .16
 UPPER, LOWER, HAND = (.55, .8, 1.0), (.3, .6, .9), (.5, 1.1, 1.7)
 #: How many balls and lines at most a place has.
 BALLS, LINES = 16, 3
+#: What `Places` has a row of for each.
+OF_EACH = ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back", "other")
 
 
 @dataclass
@@ -44,22 +48,23 @@ class Places:
     lines: np.ndarray  # n x LINES x 7, a face, the way from it to the camera, and how large the face is
     toward: np.ndarray  # n x 3, the way to whom it is held out there, or nothing: the hand is on the other side of it
     back: np.ndarray  # n x 3, where the chest has its back; nothing for what has none
+    other: np.ndarray  # n, for which place on the thing this is, of several that would do as well wherever it is put, as a round rim's at a mouth: one of them counts, everywhere the same; -1 where it is for all
     side: float = 1.0  # a left arm's or a right one's, -1; 0 of a limb that has no such elbow
 
     @classmethod
     def of(cls, rows, side: float) -> "Places | None":
-        """From rows `(shoulder, out, up, (upper, lower), dear, which, balls, lines, toward, back)`."""
+        """From rows `(shoulder, out, up, (upper, lower), dear, which, balls, lines, toward, back)`, and `other` where that isn't 0."""
         if not rows:
             return None
         many = lambda v, n, k: np.concatenate([np.reshape(v, (-1, k))[:n], np.zeros((max(n - len(v), 0), k))])  # noqa: E731
-        a, b, c, d, e, f, g, h, i, j = zip(*rows)
-        return cls(*(np.array(v, float) for v in (a, b, c, d, e, f)), np.array([many(v, BALLS, 4) for v in g]), np.array([many(v, LINES, 7) for v in h]), np.array(i, float), np.array(j, float), side)
+        a, b, c, d, e, f, g, h, i, j, k = zip(*(row if len(row) == 11 else (*row, 0) for row in rows))
+        return cls(*(np.array(v, float) for v in (a, b, c, d, e, f)), np.array([many(v, BALLS, 4) for v in g]), np.array([many(v, LINES, 7) for v in h]), np.array(i, float), np.array(j, float), np.array(k, int), side)
 
     def __len__(self):
         return len(self.which)
 
     def __getitem__(self, i) -> "Places":
-        return replace(self, **{k: getattr(self, k)[i] for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back")})
+        return replace(self, **{k: getattr(self, k)[i] for k in OF_EACH})
 
     def turned(self, L) -> "Places":
         """The same for a hand that is another way round, `p @ L`."""
@@ -75,10 +80,10 @@ class Places:
         return replace(self, shoulder=self.shoulder - p, balls=balls, lines=lines)
 
     def rounded(self, digits: int = 7) -> "Places":
-        return replace(self, **{k: np.round(getattr(self, k), digits) for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back")})
+        return replace(self, **{k: np.round(getattr(self, k), digits) for k in OF_EACH})
 
     def bytes(self) -> bytes:
-        return b"".join(np.ascontiguousarray(getattr(self, k)).tobytes() for k in ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back")) + str((self.balls.shape, self.side)).encode()
+        return b"".join(np.ascontiguousarray(getattr(self, k)).tobytes() for k in OF_EACH) + str((self.balls.shape, self.side)).encode()
 
 
 def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO, was: float | None = None) -> tuple:
@@ -104,13 +109,14 @@ def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO, 
     low = d[:, :, None] * near[..., None, None] - u * upper[:, None, None]
     v = low / np.maximum(np.linalg.norm(low, axis=-1), 1e-9)[..., None]
     if places.side:
-        aside = np.abs(np.arcsin(np.clip(v[..., 1], -1, 1)))
+        aside = places.side * np.arcsin(np.clip(v[..., 1], -1, 1))  # the lower arm's to the thumb's side, so the hand's to the other
+        aside = np.maximum(aside - EASY_ASIDE[1], -aside - EASY_ASIDE[0])
         bend = np.arctan2(np.abs(v[..., 2]), v[..., 0])
         h = places.side * np.cross(u, v)  # to the middle of the body: there a palm looks that is neither up nor down
         s = np.linalg.norm(h, axis=-1)
         palm = np.array([0, 0, 1.0]) - v[..., 2:] * v
         roll = np.abs(np.arctan2((np.cross(h, palm) * v).sum(-1), (h * palm).sum(-1)))
-        cost = BENT * np.maximum(bend - EASY_BENT, 0.0) ** 2 + ASIDE * np.maximum(aside - EASY_ASIDE, 0.0) ** 2 + ROLLED * np.maximum(roll - EASY_ROLLED - .8 * (1 - np.minimum(s, 1.0)), 0.0) ** 2
+        cost = BENT * np.maximum(bend - EASY_BENT, 0.0) ** 2 + ASIDE * np.maximum(aside, 0.0) ** 2 + ROLLED * np.maximum(roll - EASY_ROLLED - .8 * (1 - np.minimum(s, 1.0)), 0.0) ** 2
         behind = turn(places.back)
         across = np.cross(up, behind) * places.side  # to the other side
         level, on, over_ = BEHIND_TO
@@ -167,12 +173,22 @@ def thing_in_way(points, balls, lines, long: float) -> float:
 
 
 def cost(places: Places | None, long: float, at, L, clear: bool = True, some=ROUND_TO) -> np.ndarray:
-    """What it costs, for rows of places of a thing in the hand and turns of that, that the hand goes on having it so to all the places where it is brought. Who takes a cup to drink from it takes it as it will be held at the mouth."""
-    if places is None or not len(at):
-        return np.zeros(len(at))
-    out, step = [], max(int(40000 / max(len(places) * len(some), 1)), 1)
-    for i in range(0, len(at), step):
+    """What it costs, for rows of places of a thing in the hand and turns of that, that the hand goes on having it so to all the places where it is brought. Who takes a cup to drink from it takes it as it will be held at the mouth.
+    What a place costs however the hand has the thing isn't counted: beside it nothing else would be."""
+    return np.zeros(len(at)) if places is None or not len(at) else each_cost(places, long, at, L, clear, some).min(0)
+
+
+def each_cost(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO) -> np.ndarray:
+    """The same for each place on the thing that would do as well (`Places.other`), a row for each."""
+    step = max(int(40000 / max(len(places) * len(some), 1)), 1)
+
+    def of(i):
         c, _ = ease(places, long, at[i:i + step], L[i:i + step], clear, some)
-        each = np.stack([c[:, places.which == k].min(1) for k in np.unique(places.which)])
-        out.append(.8 * each.max(0) + .2 * each.mean(0))
-    return np.concatenate(out)
+        each = np.stack([[c[:, mine & (places.other == k) | mine & (places.other < 0)].min(1) - places.dear[mine].min() for k in range(max(int(places.other.max()), 0) + 1)] for mine in (places.which == k for k in np.unique(places.which))], 1)
+        return .8 * each.max(1) + .2 * each.mean(1)
+
+    parts = range(0, len(at), step)
+    if len(parts) < 3:
+        return np.concatenate([of(i) for i in parts], 1)
+    with ThreadPoolExecutor(min(len(parts), os.cpu_count() or 1, 12)) as pool:
+        return np.concatenate(list(pool.map(of, parts)), 1)

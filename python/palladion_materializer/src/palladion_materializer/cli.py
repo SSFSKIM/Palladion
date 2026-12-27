@@ -19,7 +19,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from .blobstore.local import BlobStore, blob_root
 from .blobstore.remote import RemoteError, hydrate, open_remote, push
@@ -205,7 +205,7 @@ _NOT_DONE = frozenset({"failed", "error", "pending-remote", "busy", "skipped", "
 
 def _outcomes(args: argparse.Namespace, outcomes: list[Outcome], walked: list[Outcome] = ()) -> int:
     lines = [f"{o.asset:32} {o.outcome:14} {o.code or '':28} {o.message}".rstrip() for o in outcomes]
-    lines += [f"(resumed) {o.asset} {o.outcome} {o.message}".rstrip() for o in walked]
+    lines += [f"(resumed) {o.of} {o.asset} {o.outcome} {o.message}".rstrip() for o in walked]
     _out(args, {"outcomes": [o.as_json() for o in outcomes], "walked": [o.as_json() for o in walked]}, "\n".join(lines))
     failed = any(o.code or o.outcome in _NOT_DONE for o in outcomes) or any(o.outcome in RETRYABLE for o in walked)
     return 1 if failed else 0
@@ -228,8 +228,9 @@ def run(argv: list[str] | None = None) -> int:
     readonly = args.cmd == "plan"
     try:
         with Materializer(home=args.home, store=store, remote=remote, readonly=readonly) as m:
+            m.command = _me(args)
             if args.cmd in ("run", "materialize"):
-                m.say = _say
+                m.say = m.say_aside = _say
             return _command(args, m)
     finally:
         if remote not in ("config", None):
@@ -269,7 +270,8 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         return 0
     if args.cmd == "materialize":
         manifest = load_manifest(args.manifest, m.capabilities)
-        m.where_to_look = _where_to_look(args, manifest["project"], Path(args.manifest).resolve().parent / "looks")
+        m.where_to_look = _where_to_look(args, Path(args.manifest).resolve().parent / "looks")
+        m.typed = lambda lock_dir: _materialize_again(args, lock_dir, Path(args.manifest))
         rep = m.materialize(manifest, _lock_dir(args, manifest),
                             ids=args.ids or None, kinds=args.kind, regenerate=args.regenerate, renew=args.renew)
         return _outcomes(args, rep.outcomes, rep.walked)
@@ -372,10 +374,21 @@ def _me(args: argparse.Namespace) -> str:
     return shlex.join(["palladion-materializer", *told])
 
 
-def _where_to_look(args: argparse.Namespace, project: str, looks: Path) -> str:
+def _python(args: argparse.Namespace) -> str:
+    """The interpreter that this command was told, for the subcommands that take one."""
+    return f" --python {shlex.quote(told)}" if (told := getattr(args, "python", None)) else ""
+
+
+def _where_to_look(args: argparse.Namespace, looks: Path) -> Callable[[str], str]:
     from .looks import shown
 
-    return f"{_me(args)} candidates --project {shlex.quote(project)} --look {shown(looks)}"
+    return lambda project: f"{_me(args)} candidates --project {shlex.quote(project)} --look {shown(looks)}{_python(args)}"
+
+
+def _materialize_again(args: argparse.Namespace, lock_dir: Path, manifest: Path) -> str:
+    from .looks import shown, where
+
+    return f"{_me(args)} materialize {where(Path(os.path.abspath(lock_dir)))} --manifest {shown(Path(os.path.abspath(manifest)))}"
 
 
 def _say_how_to_choose(args: argparse.Namespace, looks: list) -> None:
@@ -434,11 +447,10 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
 
     env = _engine_env(args, m)
     try:
-        project = project_of_directory(script.parent)
-        own = assets_script(project.root)
-        m.where_to_look = _where_to_look(args, project.id, out / "looks")
+        own = assets_script(project_of_directory(script.parent).root)
     except MaterializerError:  # the build says it, where it needs one
         own = None
+    m.where_to_look = _where_to_look(args, out / "looks")
     choose: dict[tuple, Any] = {}
 
     def look(log: RunLog, script: Path, out: Path, env: Mapping[str, str]) -> None:
@@ -448,10 +460,12 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
             seen = looks(m, [r for r in rows if (r.project, r.scene, r.asset) in whose], out / "looks", script_python(args.python), env, script.parent)
             log.look(seen)
             for x in seen:  # what the scenes of a film share waits in each of them
-                choose.setdefault((x.asset, x.blobs), x)
+                choose.setdefault((x.lock_dir, x.asset, x.blobs), x)
 
     def one(script: Path, scene: str | None, named: Path, out: Path, env: Mapping[str, str]) -> RunLog:
         builder = ScriptBuilder(script, out, script_python(args.python), env, scene=scene)
+        m.typed = lambda lock_dir: _materialize_again(  # what the project shares has a manifest of its own beside the scene's
+            args, lock_dir, out / ("requests.json" if Path(lock_dir).name == lock_dir_for(named).name else "project-requests.json"))
         log = run(builder, m, lock_dir_for(named), frames=lambda package: PackageFrames(
             palladion_cli(script, args.palladion), package, args.conditioning_preset, env))
         look(log, script, out, env)
@@ -466,9 +480,10 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
         _say_how_to_choose(args, list(choose.values()))
         its = [x.left for x in logs if x.left is not None] if all(x.package for x in logs) else []  # one that wasn't built shows who knows what
         if its and (left := set.intersection(*its)):
-            _say(f"{own.name} also declares {', '.join(sorted(left))}: not shown here, so not made; `{_me(args)} run {shown(own)}` makes all")
+            _say(f"{own.name} also declares {', '.join(sorted(left))}: not shown here, so not made; `{_me(args)} run {shown(own)}{_python(args)}` makes all")
 
     if own is not None and os.path.realpath(own) == str(script):
+        m.typed = lambda lock_dir: _materialize_again(args, lock_dir, out / "requests.json")
         try:
             log = run_assets(declared_assets(script, out, script_python(args.python), env), m, lock_dir_for(script))
         except EngineError as e:
@@ -478,7 +493,7 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
     else:
         log = one(script, args.film_scene, named, out, env)
         scenes = film_scenes(script, out) if args.film_scene is None and log.package is None and \
-            [b["status"] for b in log.builds] in ([EXIT_OK], [EXIT_UNBOUND]) else []
+            log.builds and log.builds[-1]["status"] in (EXIT_OK, EXIT_UNBOUND) else []
     if not scenes:
         keep(out, log.as_json())
         _out(args, log.as_json(), "\n".join(log.lines()))

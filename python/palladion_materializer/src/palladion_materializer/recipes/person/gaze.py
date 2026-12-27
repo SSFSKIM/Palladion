@@ -134,12 +134,14 @@ def opened(picture: np.ndarray, seen: np.ndarray) -> np.ndarray:
         top, low = np.where(its, rows, n).min(0), np.where(its, rows, -1).max(0) + 1
         back = lambda v, m: (np.asarray(v, float) - n / 2) * k + look.at[m]  # noqa: B023, E731
         first, last = (b, a) if ends[0] > ends[1] else (a, b)
+        found = []
         for line, edge in zip(LIDS[side], (top, low)):
             t = (seen[line, 0] - ends[0]) / (ends[1] - ends[0])
             at = first + (last - first) * t
-            out[line, 0], out[line, 1] = back(at + .5, 0), back(np.interp(at, columns, gaussian_filter(edge[columns].astype(float), 1.5)), 1)
-        for i in (0, -1):
-            out[LIDS[side][0][i], 1] = out[[LIDS[side][0][i], LIDS[side][1][i]], 1].mean()
+            found.append(back(np.interp(at, columns, gaussian_filter(edge[columns].astype(float), 1.5)), 1))
+            out[line, 0], out[line, 1] = back(at + .5, 0), found[-1]
+        for i in (0, -1):  # both lids end in one mark
+            out[LIDS[side][0][i], 1] = (found[0][i] + found[1][i]) / 2
         # What the detector has around the lids goes aside for them, less and less.
         ring = [*LIDS[side][0], *LIDS[side][1][-2:0:-1]]
         middle = seen[ring, :2].mean(0)

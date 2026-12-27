@@ -6,11 +6,13 @@ the scripts' interpreter); that page is kept with the candidate, goes into the l
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shlex
 import shutil
 import subprocess
 import tempfile
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping
@@ -24,6 +26,7 @@ from .formats.project import project_of_directory
 
 SOLID = ("mesh", "skeleton", "made")
 LONGEST_S = 900
+ROW, WIDEST, GAP = 4, 3200, 12  # pictures in a row of a page, and its pixels across
 
 
 @dataclass(frozen=True)
@@ -44,9 +47,7 @@ class Look:
 
     def to_choose(self, command: str) -> list[str]:
         """What is typed to choose it, whole, a line for each that lies on the page."""
-        script = self.lock_dir.with_suffix(".py")
-        where = f"--scene {shown(script)}" if script.is_file() else f"--lock-dir {shown(self.lock_dir)}"
-        lines = [f"{command} approve {shlex.quote(self.asset)} {b} {where}" for b in self.blobs]
+        lines = [f"{command} approve {shlex.quote(self.asset)} {b} {where(self.lock_dir)}" for b in self.blobs]
         page = f" ({shown(self.page)})" if self.page is not None else ""
         if len(lines) == 1:
             return [f"to take {self.asset} as it is{page}:", f"  {lines[0]}"]
@@ -59,24 +60,30 @@ def shown(path: Path) -> str:
     return shlex.quote(str(path.relative_to(here) if path.is_relative_to(here) else path))
 
 
+def where(lock_dir: Path) -> str:
+    """The option that names a lock directory: by its script, where there is one."""
+    script = lock_dir.with_suffix(".py")
+    return f"--scene {shown(script)}" if script.is_file() else f"--lock-dir {shown(lock_dir)}"
+
+
 def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: Mapping[str, str] | None = None, near: Path | None = None) -> list[Look]:
     """A page for each asset of ``rows`` (``Materializer.candidates``) that has anything to see, as files under ``out``.
     ``near``: a folder of the checkout that is worked in, whose lock an approval is for (default: here)."""
-    pictures: dict[tuple, list[L.Row]] = {}
+    rows, pictures = list(rows), {}
     made: list[L.Row] = []
     for r in rows:
         if r.kind == "image":
-            pictures.setdefault((r.project, r.scene, r.asset), []).append(r)
+            pictures.setdefault(_thing(r), []).append(r)
         elif r.kind in SOLID:
             made.append(r)
-    done = []
-    for (_, _, asset), takes in pictures.items():
-        to = _file(out, asset)
+    done, pages = [], _pages([*m.candidates(), *rows])
+    for (*_, asset), takes in pictures.items():
+        to = out / f"{pages[_thing(takes[0])]}.png"
         _side_by_side([m.store.get(r.blob) for r in takes], to)
         done.append(Look(asset, to, tuple(r.blob for r in takes), lock_dir=_lock_of(m, takes[0], near)))
-    count = {a: sum(r.asset == a for r in made) for a in {r.asset for r in made}}
+    count = Counter(map(_thing, made))
     for r in made:
-        to, why = _file(out, r.asset, r.blob[7:15] if count[r.asset] > 1 else ""), ""
+        to, why = out / (pages[_thing(r)] + (f"-{r.blob[7:15]}" if count[_thing(r)] > 1 else "") + ".png"), ""
         if (sheet := (r.extra or {}).get("sheet")) is None:
             m.say(f"{r.asset}: its page is being drawn")
             with tempfile.TemporaryDirectory(prefix="palladion-look-") as at:
@@ -101,8 +108,16 @@ def _lock_of(m: Materializer, row: L.Row, near: Path | None) -> Path:
     return here.root / known if known else Path(row.lock_dir)
 
 
-def _file(out: Path, asset: str, more: str = "") -> Path:
-    return out / (asset.replace("/", "-") + (f"-{more}" if more else "") + ".png")
+def _thing(row: L.Row) -> tuple[str, str, str]:
+    return row.project, row.scene, row.asset
+
+
+def _pages(waiting: Iterable[L.Row]) -> dict[tuple[str, str, str], str]:
+    """What the page of each thing is called: as the thing is, and where others that wait would have the same page, after its scene, too, and
+    by letters that are its own. Of all that waits, so that a page which is written later overwrites none that a choice is still made by."""
+    plain = {t: t[2].replace("/", "-") for t in map(_thing, waiting)}
+    many = Counter(plain.values())
+    return {t: name if many[name] == 1 else f"{name}-{t[1][:40]}-{hashlib.sha256('/'.join(t).encode()).hexdigest()[:8]}" for t, name in plain.items()}
 
 
 def _drawn(m: Materializer, row: L.Row, at: Path, python: str, env: Mapping[str, str] | None) -> tuple[Path | None, str]:
@@ -141,17 +156,23 @@ def _kept(m: Materializer, row: L.Row, page: Path) -> str:
 
 
 def _side_by_side(paths: list[Path], to: Path, high: int = 900) -> None:
+    """Rows of at most ``ROW``, all as high as lets the widest keep within ``WIDEST``: whoever looks sees a wider page made small."""
     from PIL import Image, ImageDraw, ImageFont
 
-    shown = []
+    pictures = []
     for p in paths:
         with Image.open(p) as im:
-            shown.append(im.convert("RGB").resize((max(1, round(im.width * high / im.height)), high), Image.Resampling.LANCZOS))
-    page = Image.new("RGB", (sum(i.width for i in shown) + 12 * (len(shown) - 1), high + 48), (38, 40, 44))
-    pen, x = ImageDraw.Draw(page), 0
-    for k, im in enumerate(shown, 1):
-        page.paste(im, (x, 48))
-        pen.text((x + 8, 6), str(k), fill=(235, 236, 238), font=ImageFont.load_default(32))
-        x += im.width + 12
+            pictures.append(im.convert("RGB"))
+    rows = [pictures[i:i + ROW] for i in range(0, len(pictures), ROW)]
+    high = min([high, *(int((WIDEST - GAP * (len(r) - 1)) / sum(i.width / i.height for i in r)) for r in rows)])
+    rows = [[i.resize((max(1, int(i.width * high / i.height)), high), Image.Resampling.LANCZOS) for i in r] for r in rows]
+    page = Image.new("RGB", (max(sum(i.width for i in r) + GAP * (len(r) - 1) for r in rows), (high + 48) * len(rows)), (38, 40, 44))
+    pen, k = ImageDraw.Draw(page), 0
+    for n, row in enumerate(rows):
+        x, y = 0, n * (high + 48)
+        for im in row:
+            page.paste(im, (x, y + 48))
+            pen.text((x + 8, y + 6), str(k := k + 1), fill=(235, 236, 238), font=ImageFont.load_default(32))
+            x += im.width + GAP
     to.parent.mkdir(parents=True, exist_ok=True)
     page.save(to)

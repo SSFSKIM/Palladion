@@ -123,7 +123,7 @@ def test_a_second_hand_goes_with_it_round_the_first(pld_ir, tmp_path) -> None:  
     s.add(g, tray)
     left, = watched(s, g[L])
     s.play(P.Act(g, {.6: {R: {"at": tray, "by": (-.5, 0), "holds": tray}, L: {"at": tray, "by": (.5, 0)}}, 1.4: {R: {"at": (.1, 2.7)}}, 2.2: {R: {"at": (0, 2.6), "turn": -.3}}}))
-    s.wait(.2)
+    s.wait(1)
     assert np.allclose(g[L].get_center()[:2], (.5 * math.cos(.3), 2.6 + .5 * math.sin(.3)), atol=1e-3)
     x = frames(s, tmp_path, pld_ir, "tray", left)
     assert np.allclose(x[-1, 0, 2], .3, atol=1e-3) and np.allclose(x[round(1.4 * FPS), 0, 2], 0, atol=1e-2)

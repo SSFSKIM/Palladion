@@ -80,7 +80,8 @@
             "type": "object"
           },
           "type": "array"
-        }
+        },
+        "wings": {"description": "How many wings a creature has that open. Its extent is from tip to tip then.", "minimum": 2, "type": "integer"}
       },
       "required": ["extent", "exact", "origin", "front", "parts", "limits"],
       "type": "object"

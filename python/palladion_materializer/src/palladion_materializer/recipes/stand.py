@@ -44,9 +44,9 @@ def spread_at(points: np.ndarray, faces: np.ndarray, count: int) -> tuple[np.nda
     return f, np.concatenate([1 - u - v, u, v], 1)
 
 
-def at_rest(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
+def at_rest(points: np.ndarray, faces: np.ndarray, lean: float = LEAN, below: float = np.inf) -> np.ndarray:
     """The turn that lays flat what it would come to rest on: of the planes that touch it from below with its middle above them,
-    the one with the widest foot, within ``LEAN`` of level."""
+    the one with the widest foot, within ``lean`` of level. Nothing touches it that is higher than ``below``, of its height."""
     from scipy.spatial import ConvexHull, QhullError
 
     try:
@@ -56,10 +56,12 @@ def at_rest(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
     middle, size = spread(points, faces, 20_000).mean(0), float(np.ptp(points[:, 1]))
     corners, best, turn, tried = points[hull.vertices], 0.0, np.eye(3), []
     for n, d in zip(hull.equations[:, :3], hull.equations[:, 3]):
-        if n[1] > -np.cos(np.radians(LEAN)) or any(n @ t > 0.9995 for t in tried):
+        if n[1] > -np.cos(np.radians(lean)) or any(n @ t > 0.9995 for t in tried):
             continue
         tried.append(n)
         on = corners[corners @ n + d > -0.012 * size]
+        if np.ptp([points[:, 1].min(), *on[:, 1]]) > below * size:
+            continue
         x = np.cross(n, (0, 0, 1.0))
         x /= np.linalg.norm(x)
         z = np.cross(n, x)
@@ -71,6 +73,12 @@ def at_rest(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
         if inside < 0.02 * size and foot.volume > best * (1 + 1e-9):
             best, turn = foot.volume, _onto_up(-n)
     return turn
+
+
+def on_feet(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """The same for what stands on its feet and has something held out that it could also lean on, a wing or its tail: it was drawn from about its
+    own height, so that there is little to put right."""
+    return at_rest(points, faces, 10.0, 0.1)
 
 
 def thinnest(points: np.ndarray, faces: np.ndarray) -> np.ndarray:

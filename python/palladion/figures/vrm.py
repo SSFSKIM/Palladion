@@ -150,7 +150,7 @@ class Source:
                     name += "." + (g["materials"][p["material"]].get("name") or str(k)) if "material" in p else f".{k}"
                 while name in self.meshes:
                     name += "'"
-                self.meshes[name] = self._part(i, n, p, names)
+                self.meshes[name] = self._part(i, n, p, names) | dict(halfway={k: of for k, of in ((m.get("extras") or {}).get("halfway") or {}).items() if of in names and k in names})
 
     def _called(self, node, mesh, count):
         """Shape keys that the file gives no names get those of the expressions that are they alone."""
@@ -251,7 +251,7 @@ class Source:
             a, meta[n] = files.mesh_data(m, self.names.__getitem__, m["material"].get("name", ""))
             A |= {f"{n}/{k}": v for k, v in a.items()}
             looks[n] = self._look(m["material"], pictures)
-        rig = files.rig_data(name, self.bones(), {n: [k for k, *_ in of["keys"]] for n, of in meta.items()}, licence=self.vrm.get("meta", {}))
+        rig = files.rig_data(name, self.bones(), {n: [k for k, *_ in of["keys"]] for n, of in meta.items()}, {n: m["halfway"] for n, m in self.meshes.items()}, licence=self.vrm.get("meta", {}))
         json.dump(rig, open(folder / f"{name}.rig.json", "w"), ensure_ascii=False)
         np.savez_compressed(folder / f"{name}.skin.npz", meta=json.dumps(meta), **A)
         np.savez_compressed(folder / f"{name}.look.npz", meta=json.dumps(looks), **pictures)

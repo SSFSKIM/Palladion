@@ -83,6 +83,20 @@ def test_a_creature_says_its_body_and_the_refusal_names_those_there_are(scene):
     assert heron.form["card"] == "bird" and heron.request["recipe"]["name"] == "figure" and "a guess" in str(heron)
 
 
+def test_wings_are_asked_for_by_their_number_and_drawn_open(scene):
+    dragon = scene.creature("dragon", "a green dragon", body="four-legged", wings=2, height=2)
+    picture, *_, thing = [s.request for s in (*dragon.steps, dragon)]
+    assert thing["recipe"]["parameters"]["wings"] == thing["form"]["wings"] == 2 and dragon.size[0] > 2 * dragon.size[2]
+    assert "wing" in picture["spec"]["prompt"] and picture["spec"]["prompt"] != scene.creature("bear", "a bear", body="four-legged", height=2).steps[0].request["spec"]["prompt"]
+    owl = scene.creature("owl", "an owl", body="songbird", height=.3)
+    assert "wings" not in owl.form and owl.form["card"] == "songbird" and owl.request["recipe"]["parameters"]["body"] == "bird"  # a build of the stand-in alone
+    young = scene.creature("young", "small and grey", based_on=dragon, height=1)
+    assert young.form["wings"] == 2
+    for body, wings in ("fish", 2), ("bird", 6):
+        with pytest.raises(RequestRefused, match="wings=2"):
+            scene.creature("odd", "an odd one", body=body, wings=wings, height=1)
+
+
 def test_the_room_alone_is_what_it_is_to_fit_into(scene):
     apple = scene.thing("apple", "an apple", size=(.08, .08, .09))
     assert apple.form["exact"] == "room" and "guess" not in str(apple)
@@ -158,6 +172,12 @@ def test_what_cannot_be_is_refused_at_the_line_and_leaves_the_scene_as_it_was(sc
         scene.thing("cup", "a cup", **more)
     assert scene.requests == []
     scene.thing("cup", "a cup", height=.1)
+
+
+def test_a_person_has_triangles_enough_for_a_face_however_far_off(scene):
+    with pytest.raises(RequestRefused, match="6000 triangles at least"):
+        scene.person("nurse", "a nurse", height=1.68, limits={"triangles": 5000})
+    assert scene.requests == [] and scene.person("nurse", "a nurse", height=1.68, near=60).limits["triangles"] == 8000
 
 
 def test_a_file_that_the_author_has_buys_nothing(scene, home):

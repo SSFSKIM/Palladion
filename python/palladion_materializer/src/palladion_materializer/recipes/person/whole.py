@@ -87,7 +87,7 @@ def neck(head: Surface, body: Surface, marks: Marks, at: np.ndarray, up: np.ndar
     for s in (head, body):
         close = np.linalg.norm(s.points - at, axis=1) < 2.4 * wide
         faces = np.flatnonzero(close[s.faces].all(1))
-        hit = Rays(s.points, s.faces[faces]).cast(at + 2.2 * wide * d, -d)
+        hit = Rays(s.points, s.faces[faces]).cast(at + 2.2 * wide * d, -d, 2.2 * wide)  # and no further: beyond it is the other side
         far = np.where(hit.face >= 0, 2.2 * wide - hit.far, np.nan)
         f, share = faces[np.maximum(hit.face, 0)], np.stack([1 - hit.second - hit.third, hit.second, hit.third], 1)
         c = lab(looked_up(s.pictures["colour"], (s.uv[f] * share[..., None]).sum(1)) / 255)
@@ -171,7 +171,7 @@ def bared(body: Surface, head: Surface, marks: Marks, cut: Cut, skin, log=lambda
     def nape(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The head's own skin, seen the same way from the neck's middle: where it is, its colour, and whether there is any."""
         way = unit(x - cut.middle)
-        hit = rays.cast(cut.middle + 3 * wide * way, -way)
+        hit = rays.cast(cut.middle + 3 * wide * way, -way, 3 * wide)
         found = np.maximum(hit.face, 0), np.stack([1 - hit.second - hit.third, hit.second, hit.third], 1)
         return near.at(head.points, found), near.at(head.colours, found), hit.face >= 0
 
@@ -189,7 +189,10 @@ def bared(body: Surface, head: Surface, marks: Marks, cut: Cut, skin, log=lambda
     there = p[gone & (np.abs(up) < .12) & (far > .10)]
     if not len(there) or gone.mean() > .2:
         return body
-    above, below = (np.median(lab(nape(cut.beside(there, by * wide))[1]), 0) for by in (.15, -.15))
+    above, below = (lab(c[ok]) for _, c, ok in (nape(cut.beside(there, by * wide)) for by in (.15, -.15)))
+    if not len(above) or not len(below):
+        return body
+    above, below = np.median(above, 0), np.median(below, 0)
     alike = lambda a, b: np.linalg.norm((a - b) * (.5, 1, 1)) < 14  # noqa: E731
     if alike(below, tone) or alike(below, above) and skin(below) < .5:  # long hair, or cloth, that the head has as well
         return body
@@ -222,7 +225,10 @@ def bared(body: Surface, head: Surface, marks: Marks, cut: Cut, skin, log=lambda
     beside = filled(np.c_[colours, np.ones(len(p))], stained, alone)
     k = (step(-up, .02, .14) * stained * (beside[:, 3] > .5))[:, None]
     flat = np.clip(filled(colours, stained, mean) * (1 - k) + beside[:, :3] * k, 0, 1)
-    return replace(painted(body, (gone | stained)[body.faces].all(1), flat), points=filled(p, under, mean)).only(keep)
+    flat = painted(body, (gone | stained)[body.faces].all(1), flat)
+    if "relief" in body.pictures:  # that of what is gone
+        flat = painted(flat, (gone | stained)[body.faces].all(1), np.tile((.5, .5, 1), (len(p), 1)), "relief")
+    return replace(flat, points=filled(p, under, mean)).only(keep)
 
 
 def joined(parts: list[Surface], body: Surface, marks: Marks, cut: Cut, far: np.ndarray, far_body: np.ndarray, head_bone: int, carried, log=lambda *_: None):

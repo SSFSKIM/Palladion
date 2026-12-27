@@ -326,6 +326,9 @@ class MockAdapter:
                 "character_end_times_seconds": [float(SECONDS_PER_CHAR * (i + 1)) for i in range(n)],
             }
             return pcm, {"alignment": alignment}
+        if "gives" in call.spec:  # blobs of the store, one for each call of its kind in turn, and the last from then on
+            mine = [c["client_request_id"] for c in self.calls() if c["kind"] == call.kind]
+            return self.store.get(call.spec["gives"][min(mine.index(call.client_request_id), len(call.spec["gives"]) - 1)]).read_bytes(), {}
         if call.kind in SOLID_KINDS:  # a box of its own for each call
             x, y, z = (1 + b / 256 for b in seed[:3])
             return boxes_glb([Box(call.spec.get("part", "mock"), (0, 0, 0), (x, y, z), tuple(b / 255 for b in seed[3:6]))]), {}

@@ -162,7 +162,7 @@ def test_an_elbow_that_went_out_by_itself_comes_home_and_one_that_was_told_stays
         s, girl = P.Scene(), P.Figure(file, alive=0)
         ball = P.Sphere(radius=.03).move_to((.25, -.3, 1.25))
         s.add(girl, ball)
-        s.play(P.Act(girl, {.8: {R: {"at": ball, "holds": ball}, **({"right elbow": "out"} if told else {})}, 1.6: {R: {"at": (.3, -.25, 1.3), "holds": None}}}))
+        s.play(P.Act(girl, {.8: {R: {"at": ball, "holds": ball}, **({"right elbow": "out"} if told else {})}, 1.6: {R: {"at": (.35, -.15, 1.35), "holds": None}}}))
         went = girl._starts([])
         s.play(P.Act(girl, {.8: {R: {"at": (-.2, -.4, 1.2)}}}))
         now = girl._starts([])
@@ -266,3 +266,45 @@ def test_a_hand_that_hits_is_there_at_that_very_second_and_fastest_then(file):
             k = round(t / D)
             last, most = pace[k - 1], pace[k - 25:k + 5].max()
             assert (last > .8 * most and pace[k + 1:k + 5].max() < .05 * most) if how else last < .5 * most, (how, t, last, most)
+
+
+def test_the_body_gives_to_a_blow_and_what_a_pose_says_of_it_goes_on(file):
+    F = P.Figure(file, alive=0).plain
+    up, down = {"at": (-.3, -.25, 1.4)}, {"at": (-.2, -.35, 1.0)}
+    chest, rest = F.card.body["chest"], None
+    looks = lambda S: S.matrix(chest)[:, :3, :3] @ np.asarray(F.rig.bones[chest]["rest"], float)[:3, :3].T @ (0, -1.0, 0)  # noqa: E731
+    for says in ({}, {"chest": {"nod": -.3}}):
+        poses = lambda hits: {.4: dict(says), .7: {R: up}, 1.0: {R: {**down, **({"hits": 1} if hits else {})}}, 1.9: {R: up}}  # noqa: B023, E731
+        with_, rest = (F.act(poses(hits), alive=0) for hits in (True, False))
+        t = np.array([.1, .76, 1.0, 1.8])
+        by = np.arcsin(looks(with_.state(t))[:, 2]) - np.arcsin(looks(rest.state(t))[:, 2])
+        assert abs(by[0]) < 1e-6 and by[1] > .02 and by[2] < -.03 and abs(by[3]) < 1e-3, by
+
+
+def test_a_wrist_gives_more_to_the_little_finger_and_what_no_hold_can_help_hides_nothing(hand):
+    side = 1.0 if hand.side == "left" else -1.0
+    long = grasp._long(hand)
+    ahead = lambda a: (np.cos(a), side * np.sin(a), 0.0)  # noqa: E731  the lower arm's way, from the hand
+    def bent(a, dear=0.0, which=0):
+        far = np.array(ahead(a)) * 2.5 * long  # an arm that is straight
+        return (-far, np.array([0.0, -side, 0.0]), np.array([0, 0, 1.0]), (1.25 * long, 1.25 * long), dear, which, [], [], np.zeros(3), np.zeros(3))
+    of = lambda *rows: float(arms.cost(arms.Places.of(rows, side), long, np.zeros((1, 3)), np.eye(3)[None])[0])  # noqa: E731
+    assert of(bent(.38)) < of(bent(-.38)) - .05  # as a hammer comes down, not as it is drawn back
+    assert of(bent(.1, 5.0, 0), bent(-.6, 0.0, 1)) == pytest.approx(of(bent(.1, 0.0, 0), bent(-.6, 0.0, 1)))
+
+
+def test_a_hand_is_drawn_back_beside_its_shoulder_for_a_blow(file):
+    """By itself, where no pose before has it back; less for a tap; and a clap comes from where the hands are."""
+    F = P.Figure(file, alive=0).plain
+    name, long = F.hand("right").bone, float(np.linalg.norm(np.subtract(*(F.rig.bones[F.card.side(F.card.body[k], "right")]["rest"][:3, 3] for k in ("hand", "arm")))))
+    shoulder = F.rig.bones[F.card.side(F.card.body["arm"], "right")]["rest"][:3, 3]
+    down = {"at": (-.2, -.35, 1.0)}
+    where = lambda act, t: act.state(np.atleast_1d(np.asarray(t, float))).matrix(name)[:, :3, 3]  # noqa: E731
+    top = lambda **how: where(F.act({1.0: {R: {**down, **how}}, 1.8: {R: {**down, **how}}}, alive=0), [.72, 1.52])  # noqa: E731
+    full, tap, none = top(hits=1), top(hits=.3), top()
+    assert (full[:, 2] > shoulder[2]).all() and (np.linalg.norm(full - shoulder, axis=1) < 1.05 * long).all() and (full[:, 0] < -.1).all()
+    assert .15 * long < tap[1, 2] - none[1, 2] < .6 * (full[1, 2] - none[1, 2])
+    own = {.7: {R: {"at": (-.3, -.3, 1.25)}}, 1.0: {R: {**down, "hits": 1}}}  # as the author has it raised
+    assert set(F._raised_for({t: F._controls.pose(p) for t, p in own.items()}, {}, F._place_now, F._to_scene)) == set(own)
+    clap = {1.0: {h: {"at": (0, -.35, 1.2), "hits": 1} for h in (R, "left hand")}}
+    assert set(F._raised_for({t: F._controls.pose(p) for t, p in clap.items()}, {}, F._place_now, F._to_scene)) == set(clap)
