@@ -23,7 +23,7 @@ from .chain import Chain
 from .bend import Bendable
 from .drawn import Drawings
 from .meets import Lies, _picture, rows
-from .parts import Bent, bend, dots, map_of, outline_of, outlines
+from .parts import Bent, NoOutline, bend, dots, map_of, outline_of, outlines
 from .places import GROUND
 from .passing import Joined, Laid, Mixture, Over, Side, _painted, as_outline, cut, going_over
 from .posed import Posed
@@ -599,10 +599,13 @@ class Stages:
             self._bend([(h, d) for h, d, _ in e.paths], e.under, put=write)
 
     def _painted_there(self, part: Mobject) -> list[Laid]:
-        """What a part shows that is put on a joint whole, where it is now."""
+        """What a part shows that is put on a joint whole, where it is now. What goes by a value of its own has no one outline that a drawing under it could end by, and is carried as it is."""
         out = []
         for h in outlines(part):
-            (verbs, points), (M, t) = outline_of(h), map_of(h, self)
+            try:
+                (verbs, points), (M, t) = outline_of(h), map_of(h, self)
+            except NoOutline:
+                continue
             points = points @ M.T + t
             out.append(Laid(h, Bendable(verbs, points, np.ones(1, np.uint32), np.zeros((len(points), 3))), (M, t)))
         return out

@@ -172,13 +172,17 @@ def outlines(part: Mobject) -> list[VMobject]:
     return [h for h in part.get_family() if h.node is not None and h._has_own_points() and not h._owns_members()]
 
 
+class NoOutline(TypeError):
+    """What has no outline that stands still on its figure, as all has that bends."""
+
+
 def outline_of(path: VMobject) -> tuple[np.ndarray, np.ndarray]:
     """A path's verbs and points, in its own coordinates."""
     if getattr(path, "_expression_path", False):
-        raise TypeError(f"{path!r} can't bend: its points go by values. Draw it from plain places, before the figure goes by a value, or put it on a "
+        raise NoOutline(f"{path!r} can't bend: its points go by values. Draw it from plain places, before the figure goes by a value, or put it on a "
                         "joint, which carries it whole")
     if type(path.node) is not Path or not isinstance(path, VMobject):
-        raise TypeError(f"{path!r} can't bend: its outline is no plain path. Put it on a joint, which carries it whole")
+        raise NoOutline(f"{path!r} can't bend: its outline is no plain path. Put it on a joint, which carries it whole")
     if isinstance(path, ImageMobject):
         path._hug()
     path._fold()
@@ -235,7 +239,7 @@ def map_of(part: Mobject, top, own: bool = True, number: Callable | None = None)
         if goes := any(np.abs(v - numbers).max() > 1e-6 * (1 + np.abs(numbers).max()) for v in others):
             numbers = given if number is None else [number(v) if isinstance(v, X.Expr) else v for v in given]
         if goes and number is None:
-            raise TypeError(f"{part!r} goes by a value of its own, and what bends lies still on its figure: put it on a joint, which carries it whole, "
+            raise NoOutline(f"{part!r} goes by a value of its own, and what bends lies still on its figure: put it on a joint, which carries it whole, "
                             "or bend it by marks that go by the value, `figure[\"hem\"].shift(...)`")
     numbers = np.array(numbers, float)
     return numbers[:4].reshape(2, 2), numbers[4:]

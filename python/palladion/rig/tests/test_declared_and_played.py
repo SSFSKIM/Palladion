@@ -317,6 +317,19 @@ def test_a_stance_is_what_was_said_when_it_was_declared() -> None:
     assert g._stances["sit"].rest["head"] == SEATED["head"] and g._declared["sit"].places["head"] == SEATED["head"]
 
 
+def test_what_follows_a_value_is_carried_and_ends_no_drawing(pld_ir, tmp_path) -> None:  # noqa: F811
+    """On the head, beside a coat of two drawings that goes up to it: a hat, and what moves on it by itself."""
+    v, g, s = P.ValueTracker(0.0), figure().drawn("sit", SEATED), P.Scene(fps=24)
+    put(g, {n: COATS[n] for n in ("stand", "sit")}, "back")
+    moves = [P.Dot((.1, 3.2 + v.value, 0), key="dot"), P.Dot(key="moved").move_to((.2, 3.2 + v.value, 0)), P.Polygon((0, 3, 0), (.2, 3, 0), (.1, 3.2 + v.value, 0), key="grows")]
+    g.add(P.VGroup(shape([(-.1, 2.9), (.3, 2.9), (.1, 3.4)], "hat"), *moves), on="head")
+    assert [[p.h.node.key for _, p in e.over] for e in g._ends.values()] == [["hat"], ["hat"]]
+    s.add(g)
+    s.play(v.animate.set_value(.3), run_time=.5)
+    first, *_, last = values(s, tmp_path, pld_ir)
+    assert place(last, "moved") - place(first, "moved") == pytest.approx((0, .3))
+
+
 def test_a_part_lies_where_it_was_given_and_is_its_chains() -> None:
     g = figure().drawn("sit", SEATED)
     under, over = shape(COATS["stand"]), P.Drawings({n: shape(COATS[n]) for n in ("stand", "sit")})
