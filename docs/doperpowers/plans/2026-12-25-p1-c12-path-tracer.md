@@ -117,7 +117,7 @@ A width of .5 took away more grain (1.71 in `classroom`) and moved places by up 
 1. *Done.* The two kinds and their kernel on Vulkan; a program that draws a package's frame (`pld-traced-frames`); `classroom` against `C9`: over 43,200 pixels, 480x270 and 16,384 samples, squares of 8x8 pixels differ by .64 codes rms, 1.96 at the 99th percentile and 2.57 at most; the mean by .54, of which `C9` states .33 as its own look's.
 2. *Done.* Each sum by itself: the same bytes in one work or in parts, at every window tried, on a poisoned store, with an edit in between, stopped and gone on from (`TracedFrames.TheSameBytesHoweverASumIsMade`; the loop's rules in `trace_test.cpp`, `*Sum*`). That holds within a process. Between processes `classroom` at 1080p, drawn 25 times on an L40S beside others, had one code of difference in 1 to 3 of its two million pixels in 11 of them, and once in ten on an L4: always the same few pixels and the same two values, and some far apart always together. So a structure for rays seems not to be built bit for bit the same twice by the driver (not proven). Asking again where a ray goes through an edge changed nothing. A part's length on an L4 below.
 3. The shutter, a camera that moves; `gearbox`, `diorama`: *drawn and looked at*; a moving label over them without blur alone (see what is refused); the pictures go to the owner through Palladion-advisor.
-4. From the command line: *pictures done*. A film next: chunks, the runner's flags, `master`. Metal after `c5/lit-metal-sky`.
+4. From the command line: *pictures and films done* (`frame`, `sheet`, `storyboard`, `keys`, `chunks`, `master`; 8 and 10 bits), a film's chunks a second long. Metal after `c5/lit-metal-sky`.
 
 **Times of the form that states its error**, 1920x1080, one still, on an L4 alone (2026-12-26; clock and power are means while the card was busy; the scene's structures and the read-back are in the time, the pipelines were made before):
 
@@ -143,6 +143,21 @@ A width of .5 took away more grain (1.71 in `classroom`) and moved places by up 
 | 64 | 13.4 s (1,563 MHz, 71.1 W) | | |
 
 A frame is 2,048 sums there, so one is 4 to 7 ms, and a part of 16 is 60 to 120 ms: that is what an edit waits for. It is what the engine takes.
+
+**A film's frames, where surfaces wear shaders** (2026-12-27, 1920x1080, one step of the shutter, 3 codes asked for; films of the wide and unseen sets that nothing here was tuned on). A frame is a chain of 40 to 160 sums, and each sum has a position of its own in the stream, so a processor described, lowered, checked, printed and hashed the whole chain again for every one of them. Three changes took that away: nodes of one shape are lowered once in a plan; a plan takes the fragments of the one before it, and a job's sources of sums share one memo with room for so many nodes, so the next frame finds each plan made; and a sum in which shaders are asked has 8 million samples, not 4.
+
+| Seconds a frame | before | nodes of one shape once | all three | samples a pixel |
+|---|---|---|---|---|
+| music, 420 to 423 | 43.6 | 9.3 | 12.4 on an L4 beside others, 6.8 on an L40S | 239 |
+| container_port, 420 to 423 | 15.7 | 9.3 | 8.4 on an L4 beside others | 156 |
+| drawn_and_strange, 240 to 243 | 29.7 | 15.0 | 12.8 on an L4 beside others | 197 |
+| music, five frames over its length | | 31.3 | 26.5 on an L4 beside others, 17.3 on an L40S | 255 to 627 |
+
+L4 at 1.3 to 1.8 GHz and 56 to 70 W, L40S at 2.4 GHz and 212 W; the same bytes on both. The time doesn't grow along the chain any more (it had: 70 ms for the 20th sum, 250 ms for the 250th). On an L4 the card is now what a frame waits for; on an L40S it still is the processor, some 100 ms from what a sum tells to the next one's work. *What would take that away:* a third sum on its way, or a description that is kept between a frame's sums.
+
+**Daylight.** Where suns stand beside an automatic fill alone, the page gives the scene an even light from far off (`3d-light-definition`, "Daylight"). With all the light it is an environment: the frame's description has it as a sky of one colour, which no camera sees and metal mirrors. Until 2026-12-27 it was left out, and steel in `plate` was black.
+
+**Seen in stills of scenes that weren't tuned on**: `plate`'s sand shows single grains, since a shader's pattern is asked at a sample's width and not at a pixel's; `music`'s strings throw their shadows on the felt and the hammers stand in the lacquer, and the teal and green that the ordinary light's stand-ins leave there are gone.
 
 ## Step two: the study's form on the same kernels
 
