@@ -148,6 +148,8 @@ class _Looking:
 _LIDS = ("gaze", "down")
 #: How long two hands both hold a thing that goes from one to the other, in seconds from when the second is there.
 BOTH_HOLD = .16
+#: How far round a tool is drawn back before it hits something, in radians.
+WINDS = 1.2
 #: The texts that what is known of a hand and of how it has a thing comes from.
 GRIPS = ("grasp", "usual", "arms", "skin", "turns", "words", "figure", "limbs", "card", "bones", "files")
 #: What it costs that the part of a thing that is left to who is given it is on the other side.
@@ -447,7 +449,7 @@ class Figure(Hands, Posable, SpaceHandle):
             p = B[c.side(c.body["arm"], side) if what == "shoulder" and "arm" in c.body else bone]["rest"][:3, 3]  # a shoulder is where the arm begins
         M = np.eye(4)
         M[:3, 3] = p
-        return bone, (np.linalg.inv(B[bone]["rest"]) @ M)[None]
+        return bone, (np.linalg.inv(B[bone]["rest"]) @ M if bone else M)[None]  # a foothold stays where it is
 
     # -- what poses say of it ----------------------------------------------------------------
     @property
@@ -925,6 +927,22 @@ class Figure(Hands, Posable, SpaceHandle):
                 tip = [c[1][1] for c in list(says) if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "tip" and says.pop(c)]
                 way = [says.pop((hand, ("aims", i))) for i in range(3) if (hand, ("aims", i)) in says]
                 self._tips[hand, t] = tip[0] if tip else None, np.array(way, float) * (1, -1, 1) if way else None
+        self._winds = {}
+        for hand, t in [(c[0], t) for t, says in plain.items() for c in says if c[1] == ("hits",)]:
+            tip, way = self._tips.get((hand, t), (None, None))
+            before = max((u for u, says in plain.items() if u < t and any(c[0] == hand for c in says)), default=None)
+            if tip is None or way is None or before is None or any(u == before and h == hand for u, h, _ in takes) or (hand, before) in self._tips and self._tips[hand, before][1] is not None:
+                continue
+            if any(c[0] == hand and (c[1] in ("turn", "nod", "tilt", ("hits",)) or isinstance(c[1], tuple) and c[1][0] in ("fingers", "palm", "gives") or c[1] == ("with", "wrist")) for c in plain[before]):
+                continue  # it says so itself
+            self._winds[hand, before] = tip, _wound_up(T.unit(way[None])[0])
+
+    def _way_there(self, hand: str, t: float) -> tuple:
+        """What of a thing is put at a place in a pose, which way that looks, by what place on it that is told, and whether it is only drawn back to hit: `(a place on it or None, a way or None, a place on it or None, whether)`."""
+        tip, way = self._tips.get((hand, t), (None, None))
+        if (wound := self._winds.get((hand, t))) is not None:
+            return tip, wound[1], wound[0], True
+        return tip, way, tip, False
 
     def _all_used(self) -> None:
         for hand, t in self._tips:
@@ -1258,16 +1276,21 @@ class Figure(Hands, Posable, SpaceHandle):
             out.append((shoulder, way, up, long, 0.0, t, balls, lines, takes, np.eye(3), np.zeros(3), behind))
         for u in sorted(u for u in plain if t < u <= until) if hand in self._controls.hands or hand in F.wrists else ():
             says = plain[u]
-            told, way = self._tips.get((hand, u), (None, None))
+            told, way, by, winds = self._way_there(hand, u)
             if (hand, u) in self._rid or any((hand, ("with", w)) in says for w in ("palm", "fingers", "pinch", "wrist")):
                 tip, aimed, round_ = np.zeros(3), *((np.eye(3), None) if (hand, u) in self._rid else (aimed, round_))
             if told is not None:
                 of = of or holding.holding(thing)
                 own = self._tip_of(of, told)
                 tip = inv @ np.array(holding.turned((by_then.get((of, hand)) or of.now())[1], tuple(own)), float)
-            if way is not None and (told is not None or np.linalg.norm(tip) > 1e-9) and np.linalg.norm(line := tip - inv @ np.array(holding.turned((by_then.get((of, hand)) or of.now())[1], tuple(self._looks_from(of, own))), float)) > 1e-6:
+            if by is not None and told is None:
+                of = of or holding.holding(thing)
+                own = self._tip_of(of, by)
+            as_held = lambda v: inv @ np.array(holding.turned((by_then.get((of, hand)) or of.now())[1], tuple(v)), float)  # noqa: B023, E731
+            if way is not None and (by is not None or np.linalg.norm(tip) > 1e-9) and np.linalg.norm(line := as_held(own) - as_held(self._looks_from(of, own))) > 1e-6:
                 aimed = _least_turn(aimed @ line, way) @ aimed
                 round_ = self._ways_round(of, own, way, False)
+                round_ = (*round_[:2], 0.0) if winds else round_
             goal = next((c[1][1] for c, v in says.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > .5), last if told is not None or way is not None else None)
             last = goal or last
             if goal is None or goal.passes or any((hand, (w, 0)) in says for w in ("fingers", "palm")):
@@ -1366,7 +1389,7 @@ class Figure(Hands, Posable, SpaceHandle):
         aimed = its is not None and use[0] > .9  # and not only carried another way round
         for t, says in sorted(plain.items(), key=lambda e: e[0]):
             on_ = [c[1][1] for c in says if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and says[c]] or on_
-            tip, way = self._tips.get((hand, t), (None, None))
+            tip, way, looks_by, winds = self._way_there(hand, t)
             if way is not None:
                 says |= {(hand, k): 0.0 for k in turns if (hand, k) not in says}
             turns = {k: says.get((hand, k), v) for k, v in turns.items()}
@@ -1382,11 +1405,12 @@ class Figure(Hands, Posable, SpaceHandle):
                 by = np.array(grip[:3], float) + np.array(holding.turned(lies[3:], tuple(self._tip_of(of, tip))), float) / size
             turn = np.array(grip[3:9], float) if its is None or (hand, t) in self._rid else its[3:]
             if way is not None:
-                own = np.array(holding.turned((lies[3], *(-v for v in lies[4:])), tuple(size * (by - grip[:3]))), float)
-                weight = np.array(holding.turned(lies[3:], tuple(self._looks_from(of, own) if tip is not None or np.any(abs(own) > 1e-9) else self._weight_of(of))), float) / size
-                turn = self._aimed(hand, shape, turn, by - grip[:3], weight, way, tip is not None)
+                own = np.array(holding.turned((lies[3], *(-v for v in lies[4:])), tuple(size * (by - grip[:3]))), float) if looks_by is None else self._tip_of(of, looks_by)
+                looks = np.array(holding.turned(lies[3:], tuple(own)), float) / size
+                weight = np.array(holding.turned(lies[3:], tuple(self._looks_from(of, own) if looks_by is not None or np.any(abs(own) > 1e-9) else self._weight_of(of))), float) / size
+                turn = self._aimed(hand, shape, turn, looks, weight, way, looks_by is not None)
                 if stands is not None:
-                    turn = self._easiest(hand, shape, turn, by, stands(t), T.unit(np.array(holding.turned(lies[3:], (0.0, 0.0, 1.0)), float)[None])[0], self._ways_round(of, own, way, was is not None), points=self._in_hand(of, grip, lies))
+                    turn = self._easiest(hand, shape, turn, by, stands(t), T.unit(np.array(holding.turned(lies[3:], (0.0, 0.0, 1.0)), float)[None])[0], (*(round_ := self._ways_round(of, own, way, was is not None))[:2], 0.0 if winds else round_[2]), points=self._in_hand(of, grip, lies))
             turn = np.array([says.get(c, v) for c, v in zip(ways, turn)], float)
             rid = (hand, t) in self._rid
             aimed = not rid and (aimed or way is not None or tip is not None)
@@ -1912,6 +1936,13 @@ def _least_turn(a, b) -> np.ndarray:
         axis = np.eye(3)[int(np.abs(a).argmin())] if c < 0 else np.array([1.0, 0, 0])
         axis = axis - axis @ a * a if c < 0 else axis
     return T.from_axis(axis[None] / np.linalg.norm(axis), np.array([math.atan2(float(np.linalg.norm(np.cross(a, b))), c)]))[0]
+
+
+def _wound_up(way) -> np.ndarray:
+    """Which way that looks before the hit which then looks a `way`, both as the figure has front and up: a hammer's face to the front where it comes down, up where it goes to a wall."""
+    back = np.array([0.0, -.7, .7])
+    back = back - back @ way * way
+    return math.cos(WINDS) * way + math.sin(WINDS) * T.unit((back if np.linalg.norm(back) > .1 else np.array([0.0, 0.0, 1.0]))[None])[0]
 
 
 class _Stands(tuple):

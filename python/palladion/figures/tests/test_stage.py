@@ -143,6 +143,24 @@ def test_a_thing_in_its_hand_goes_with_it(file):
         girl["right hoof"]
 
 
+def test_a_foothold_is_a_part_and_bears_a_hand(file):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    at = tuple(girl.plain.card.places["left foothold"][1:])
+    assert np.allclose(girl["left foothold"].get_center(), at, atol=1e-6)
+    s.play(P.Act(girl, {.5: {"chest": {"turn": .4}, "right hand": {"at": "left foothold"}}}))
+    s.to_wire()
+    assert np.allclose(girl["left foothold"].get_center(), at, atol=1e-6)
+
+
+def test_a_way_is_said_by_words_that_are_known():
+    from palladion.figures.words import _way
+
+    assert np.allclose(_way("", {"right": 1, "up": 1}, "big"), np.array((-1, 0, 1)) / 2 ** .5) and np.allclose(_way("", "in", "left"), (-1, 0, 0))
+    with pytest.raises(ValueError, match="a way is one of forward, back, up, down, left, right, .*not 'in'"):  # of what is on neither side
+        _way("trunk: bends", {"in": 1}, "trunk")
+
+
 def test_hands_take_carry_put_down_and_hand_over(file, pld_ir, tmp_path):  # noqa: F811
     s, girl, boy = P.Scene(fps=FPS), P.Figure(file), P.Figure(file)
     boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((-.2, -.88, 0))

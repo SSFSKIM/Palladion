@@ -75,8 +75,6 @@ MOUTHS: dict[str, dict] = {
 #: The numbers of a joint of the body: turned to its left, raised, tilted to its right, and out of its place to its left, forward and up.
 JOINT = ("turn", "nod", "tilt", "x", "y", "z")
 BODY = ("hips", "chest", "neck", "head")
-#: Ways that a hand's fingers and palm may point, in the body's own directions; "in" is to the middle, "out" away from it.
-WAYS = ("forward", "back", "up", "down", "in", "out")
 DOWN_FOR = {"blink": 0.0, "look x": 0.0, "look y": 0.0, "breath": 0.0}
 
 
@@ -169,13 +167,15 @@ class Goal:
 
 def _way(name: str, v, side: str | None):
     """A direction as three numbers in the body's own ways: to its left, forward, up."""
-    out = 1.0 if side == "left" else -1.0
-    named = {"forward": (0, 1, 0), "back": (0, -1, 0), "up": (0, 0, 1), "down": (0, 0, -1), "in": (-out, 0, 0), "out": (out, 0, 0)}
-    if isinstance(v, str):
-        if v not in named:
-            raise ValueError(f"{name}: a way is one of {', '.join(WAYS)}, several with how much of each, or (left, forward, up), not {v!r}")
-        return np.array(named[v], float)
-    v = sum(float(m) * np.array(named[k], float) for k, m in v.items()) if isinstance(v, Mapping) else np.array(v, float)
+    named = {"forward": (0, 1, 0), "back": (0, -1, 0), "up": (0, 0, 1), "down": (0, 0, -1), "left": (1, 0, 0), "right": (-1, 0, 0)}
+    if side in ("left", "right"):
+        named |= {"in": named["right" if side == "left" else "left"], "out": named[side]}
+    if isinstance(v, (str, Mapping)):
+        some = {v: 1.0} if isinstance(v, str) else v
+        if wrong := [k for k in some if k not in named]:
+            raise ValueError(f"{name}: a way is one of {', '.join(named)}, several with how much of each, or (left, forward, up), not {wrong[0]!r}")
+        v = sum(float(m) * np.array(named[k], float) for k, m in some.items())
+    v = np.array(v, float)
     if v.shape != (3,) or not np.linalg.norm(v) > 1e-9:
         raise ValueError(f"{name}: a way is (left, forward, up), not all of them 0")
     return v / np.linalg.norm(v)

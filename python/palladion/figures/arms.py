@@ -14,8 +14,8 @@ import numpy as np
 ROUND_TO = np.linspace(-1.5, 1.5, 13)
 #: What counts: a wrist that bends past what is easy (to the palm or the back, to a side), by the square; a lower arm rolled past that; an elbow that goes round from its usual side; an upper arm that is raised.
 BENT, ASIDE, ROLLED, ROUND, RAISED = 1.5, 3.5, 2.2, .22, 1.3
-#: How far each of these is easy, in radians.
-EASY_BENT, EASY_ASIDE, EASY_ROLLED = .25, .15, .9
+#: How far each of these is easy, in radians: to a side, toward the thumb and toward the little finger, where a hand goes as it hits with a hammer or pours.
+EASY_BENT, EASY_ASIDE, EASY_ROLLED = .25, (.15, .40), .9
 #: That an upper arm goes further behind its shoulder than one does: by the square of what it is over a share of its length, one where it is level and as much more as it hangs, and less by how much it goes to the other side.
 BEHIND, BEHIND_TO = 6.0, (.45, .40, 1.2)
 #: What a hand's length more than the arm is long costs, one that the arm is in a body, and that it hides a face altogether.
@@ -104,13 +104,14 @@ def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO, 
     low = d[:, :, None] * near[..., None, None] - u * upper[:, None, None]
     v = low / np.maximum(np.linalg.norm(low, axis=-1), 1e-9)[..., None]
     if places.side:
-        aside = np.abs(np.arcsin(np.clip(v[..., 1], -1, 1)))
+        aside = places.side * np.arcsin(np.clip(v[..., 1], -1, 1))  # the lower arm's to the thumb's side, so the hand's to the other
+        aside = np.maximum(aside - EASY_ASIDE[1], -aside - EASY_ASIDE[0])
         bend = np.arctan2(np.abs(v[..., 2]), v[..., 0])
         h = places.side * np.cross(u, v)  # to the middle of the body: there a palm looks that is neither up nor down
         s = np.linalg.norm(h, axis=-1)
         palm = np.array([0, 0, 1.0]) - v[..., 2:] * v
         roll = np.abs(np.arctan2((np.cross(h, palm) * v).sum(-1), (h * palm).sum(-1)))
-        cost = BENT * np.maximum(bend - EASY_BENT, 0.0) ** 2 + ASIDE * np.maximum(aside - EASY_ASIDE, 0.0) ** 2 + ROLLED * np.maximum(roll - EASY_ROLLED - .8 * (1 - np.minimum(s, 1.0)), 0.0) ** 2
+        cost = BENT * np.maximum(bend - EASY_BENT, 0.0) ** 2 + ASIDE * np.maximum(aside, 0.0) ** 2 + ROLLED * np.maximum(roll - EASY_ROLLED - .8 * (1 - np.minimum(s, 1.0)), 0.0) ** 2
         behind = turn(places.back)
         across = np.cross(up, behind) * places.side  # to the other side
         level, on, over_ = BEHIND_TO
@@ -167,12 +168,13 @@ def thing_in_way(points, balls, lines, long: float) -> float:
 
 
 def cost(places: Places | None, long: float, at, L, clear: bool = True, some=ROUND_TO) -> np.ndarray:
-    """What it costs, for rows of places of a thing in the hand and turns of that, that the hand goes on having it so to all the places where it is brought. Who takes a cup to drink from it takes it as it will be held at the mouth."""
+    """What it costs, for rows of places of a thing in the hand and turns of that, that the hand goes on having it so to all the places where it is brought. Who takes a cup to drink from it takes it as it will be held at the mouth.
+    What a place costs however the hand has the thing isn't counted: beside it nothing else would be."""
     if places is None or not len(at):
         return np.zeros(len(at))
     out, step = [], max(int(40000 / max(len(places) * len(some), 1)), 1)
     for i in range(0, len(at), step):
         c, _ = ease(places, long, at[i:i + step], L[i:i + step], clear, some)
-        each = np.stack([c[:, places.which == k].min(1) for k in np.unique(places.which)])
+        each = np.stack([c[:, mine].min(1) - places.dear[mine].min() for mine in (places.which == k for k in np.unique(places.which))])
         out.append(.8 * each.max(0) + .2 * each.mean(0))
     return np.concatenate(out)

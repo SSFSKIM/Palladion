@@ -329,3 +329,21 @@ def test_a_limb_sets_out_no_sooner_for_having_given_something(file):
     s.play(P.Act(it, {.8: {"claw": {"at": ball, "holds": ball}}, 1.4: {"claw": {"at": tuple(out)}}, 5.0: {"claw": {"at": (.1, -.7, 1.5)}}}, within=.5), P.Act(girl, {2.2: {R: {"at": ball, "holds": ball}}}))
     last = [w for c, w in seen[-1].items() if c[0] == "claw" and isinstance(c[1], tuple) and c[1][0] == "on" and w(5.0) > .99]
     assert last and all(w(4.4) < 1e-6 for w in last)
+
+
+def test_a_tool_is_drawn_back_by_itself_before_it_hits(file, pld_ir, tmp_path):  # noqa: F811
+    """Its face looks to the front as it is raised, for a blow that comes down, and up for one to a wall; and as it was told where a pose says it."""
+    ways = {"down": (0, 0, -1), "forward": (0, -1, 0)}
+    for k, (raised, hit, back) in enumerate(((None, "down", (0, -1, 0)), (None, "forward", (0, 0, 1)), ("down", "down", None))):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        hammer = P.Group(P.Cylinder(radius=.008, height=.16, direction=(1, 0, 0)), P.Box(.03, .03, .06, key="hammer").shift((.08, 0, 0))).move_to((-.2, -.38, 1.1))
+        face = tuple(hammer[1].get_center() + (0, 0, .03))
+        s.add(girl, hammer)
+        s.play(P.Act(girl, {.8: {R: {"at": hammer, "holds": hammer}}, 1.6: {R: {"at": (-.2, -.3, 1.3)} | ({"with": face, "aims": raised} if raised else {})},
+                            2.2: {R: {"at": (-.15, -.42, 1.2), "with": face, "aims": hit, "hits": 1}}}))
+        (tmp_path / str(k)).mkdir()
+        looks = _turns(_frames(values(s, tmp_path / str(k), pld_ir), "hammer"))[:, :, 2]  # its face, up as it lies
+        to = np.array(ways[hit], float)
+        assert np.allclose(looks[round(2.2 * FPS)], to, atol=.02)
+        want = np.cos(stage.WINDS) * to + np.sin(stage.WINDS) * np.array(back, float) if back else to
+        assert np.allclose(looks[round(1.75 * FPS)], want, atol=.06), (raised, hit, looks[round(1.75 * FPS)], want)

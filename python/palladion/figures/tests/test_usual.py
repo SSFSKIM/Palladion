@@ -266,3 +266,15 @@ def test_a_hand_that_hits_is_there_at_that_very_second_and_fastest_then(file):
             k = round(t / D)
             last, most = pace[k - 1], pace[k - 25:k + 5].max()
             assert (last > .8 * most and pace[k + 1:k + 5].max() < .05 * most) if how else last < .5 * most, (how, t, last, most)
+
+
+def test_a_wrist_gives_more_to_the_little_finger_and_what_no_hold_can_help_hides_nothing(hand):
+    side = 1.0 if hand.side == "left" else -1.0
+    long = grasp._long(hand)
+    ahead = lambda a: (np.cos(a), side * np.sin(a), 0.0)  # noqa: E731  the lower arm's way, from the hand
+    def bent(a, dear=0.0, which=0):
+        far = np.array(ahead(a)) * 2.5 * long  # an arm that is straight
+        return (-far, np.array([0.0, -side, 0.0]), np.array([0, 0, 1.0]), (1.25 * long, 1.25 * long), dear, which, [], [], np.zeros(3), np.zeros(3))
+    of = lambda *rows: float(arms.cost(arms.Places.of(rows, side), long, np.zeros((1, 3)), np.eye(3)[None])[0])  # noqa: E731
+    assert of(bent(.38)) < of(bent(-.38)) - .05  # as a hammer comes down, not as it is drawn back
+    assert of(bent(.1, 5.0, 0), bent(-.6, 0.0, 1)) == pytest.approx(of(bent(.1, 0.0, 0), bent(-.6, 0.0, 1)))

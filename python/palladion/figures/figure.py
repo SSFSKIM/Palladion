@@ -159,6 +159,8 @@ class Figure:
     def _faces(self, name, S):
         """Which way a palm looks that lies on a place of her own: into the body, away from where the place looks."""
         bone, *p = self.card.places[name]
+        if not bone:  # the floor
+            return np.tile([0.0, 0.0, -1.0], (S.n, 1))
         R = S.matrix(bone)[:, :3, :3] @ self.rig.bones[bone]["back"][:3, :3]
         inward = self.rig.bones[bone]["rest"][:3, 3] - np.array(p, float)
         return R @ T.unit(inward * (1, 1, .25))

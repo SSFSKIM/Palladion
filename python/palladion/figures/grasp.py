@@ -508,6 +508,11 @@ def _swung(task, tip) -> tuple:
     return whole, max(1 - 2 * float(np.linalg.norm(task.weight - tip)) / max(whole, 1e-9), 0.0)
 
 
+def swings(task) -> float:
+    """How much of a tool that is swung a thing is, by the places of it that are put somewhere."""
+    return 0.0 if task.tips is None else min(2 * float(np.mean([_swung(task, tip)[1] for tip in task.tips])), 1.0)
+
+
 def _dear(task, one, hand, angles: dict, idle: bool = True) -> float:
     """What a way of having a thing costs besides how it was found: its effort, bones that go through a skin, fingers that touch nothing."""
     joints = {f: places(hand, f, np.asarray(a, float)[None])[0] for f, a in angles.items()}
@@ -516,7 +521,7 @@ def _dear(task, one, hand, angles: dict, idle: bool = True) -> float:
     b = np.concatenate([roots, roots[1:], *(j[1:] for j in joints.values())])
     t = one.of_thing(np.concatenate([a, b]))[0]
     much, hangs = effort(task, one, hand, angles)
-    swung = 0.0 if task.tips is None else min(2 * float(np.mean([_swung(task, tip)[1] for tip in task.tips])), 1.0)  # its weight, far from the hand, is what one wants of it
+    swung = swings(task)  # its weight, far from the hand, is what one wants of it
     cost = 2.5 * much * (1 - LIGHT * swung) + 1.5 * float(task.field.through(t[:len(a)], t[len(a):]).sum()) + 6 * float(np.maximum(.8 * _thick(hand) - task.field(one.of_thing(roots[None])), 0.0).sum()) / _long(hand)
     for f, j in joints.items():
         spots, thick = one.of_thing(np.concatenate(_spots(j[None]), 1)), hand.flesh[f][1]
