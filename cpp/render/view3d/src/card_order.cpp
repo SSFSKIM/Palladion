@@ -7,7 +7,6 @@
 
 namespace palladion::render::view3d::card_order {
 namespace {
-using Depth = std::array<double, 3>;
 constexpr std::size_t kMostCuts = 8;  // of a piece
 double of(const Depth& d, const std::array<double, 2>& p) { return d[0] * p[0] + d[1] * p[1] + d[2]; }
 
@@ -36,8 +35,9 @@ bool shows(const Outline& o) {
   return std::fabs(area(o)) > .25 * std::max(longest, 1.);
 }
 // Whether the one is before the other somewhere, and behind it. Neither: nowhere over one another, or in one plane, which
-// `meet` tells apart. A card whose foot is hardly in the floor that it stands on is before it.
-struct Order { bool before = false, behind = false, meet = false; };
+// `meet` tells apart. A card whose foot is hardly in the floor that it stands on is before it. `lands`: in one plane at some
+// moment, where the later card is the nearer.
+struct Order { bool before = false, behind = false, meet = false, lands = false; };
 // By how much one is nearer over all of `at`, and what of that is as good as one plane.
 Order sides(const Depth& a, const Depth& b, const Outline& at) {
   Order out;
@@ -58,65 +58,102 @@ bool apart(const Outline& a, const Outline& b) {
   }
   return false;
 }
-Order order_of(const Depth& a, Outline at, const Depth& b, const Outline& other) {
+Outline overlap(Outline at, const Outline& other) {
   if (apart(at, other)) return {};
   const double turn = area(other) < 0 ? -1 : 1;
   for (std::size_t i = 0; i < other.size() && !at.empty(); ++i) {
     const auto &p = other[i], &q = other[(i + 1) % other.size()];
     at = clipped(at, [&](const auto& o) { return turn * ((q[0] - p[0]) * (o[1] - p[1]) - (q[1] - p[1]) * (o[0] - p[0])); });
   }
-  return shows(at) ? sides(a, b, at) : Order{};
+  return shows(at) ? at : Outline{};
 }
 
-// Cuts that others make needless: all that they leave lies on its side of it, in both views and by more than it goes between them.
-void prune(Piece& p, const std::array<std::optional<Lying>, 2>& lying, const Views& views) {
-  const auto at = [&](const CardPictures::Cut& c, std::size_t v, const std::array<double, 2>& o) {
-    return (c.nearer ? 1 : -1) * std::lerp(of(c.first, o), of(c.last, o), views.times[v]);
-  };
-  for (std::size_t i = 0; i < p.cuts.size();) {
-    bool needed = false;
-    for (std::size_t v = 0; v < 2 && !needed; ++v) {
-      if (!lying[v]) continue;
-      Outline rest = lying[v]->at;
-      for (std::size_t j = 0; j < p.cuts.size(); ++j)
-        if (j != i) rest = clipped(rest, [&](const auto& o) { return at(p.cuts[j], v, o); });
-      const auto& own = p.cuts[i];
-      const double sign = own.nearer ? 1 : -1;
-      for (const auto& o : rest) needed = needed || std::min(sign * of(own.first, o), sign * of(own.last, o)) < 1;
+// A moving half plane. Keep everywhere it can reach: its first line, moved out by the most that
+// any of its other places gains on it anywhere in the polygon. For a slide this is its farthest place.
+Outline kept(const Outline& at, const CardPictures::Cut& c) {
+  const double sign = c.nearer ? 1 : -1;
+  double more = 0;
+  for (const auto& p : at) {
+    const double first = of(c.first, p);
+    more = std::max(more, sign * (of(c.last, p) - first));
+    for (const Depth& d : c.moments) more = std::max(more, sign * (of(d, p) - first));
+  }
+  return clipped(at, [&](const auto& p) { return sign * of(c.first, p) + more; });
+}
+
+Depth between(const Depth& a, const Depth& b, double t) { return {std::lerp(a[0], b[0], t), std::lerp(a[1], b[1], t), std::lerp(a[2], b[2], t)}; }
+
+// Narrows a part of the way from one moment of a sweep to the next, 0 to 1, to that in which some of a piece may be there: not where one
+// of its cuts leaves nothing of it.
+void when(const Piece& p, std::size_t moment, double& from, double& to) {
+  for (const CardPictures::Cut& c : p.cuts) {
+    const auto line = [&](std::size_t v) {
+      if (v == 0) return c.first;
+      if (v == CardPictures::kMoments + 1) return c.last;
+      return c.moments.empty() ? between(c.first, c.last, (double(v) - .5) / CardPictures::kMoments) : c.moments[v - 1];
+    };
+    const Depth a = line(moment), b = line(moment + 1);
+    double lo = 1, hi = 0;
+    for (const auto& o : p.at) {
+      const double x = c.nearer ? of(a, o) : -of(a, o), y = c.nearer ? of(b, o) : -of(b, o);
+      const auto in = [&](double v) { return v > 0 || (c.nearer && v == 0); };
+      if (!in(x) && !in(y)) continue;
+      const double meets = x == y ? 0 : x / (x - y);
+      lo = std::min(lo, in(x) ? 0 : meets), hi = std::max(hi, in(y) ? 1 : meets);
     }
-    if (needed) ++i;
+    from = std::max(from, lo), to = std::min(to, hi);
+  }
+}
+
+// Only drop a cut if the others imply it throughout the shutter. Their bounds too must hold throughout.
+void prune(Piece& p, const Outline& whole) {
+  for (std::size_t i = 0; i < p.cuts.size();) {
+    Outline rest = whole;
+    for (std::size_t j = 0; j < p.cuts.size(); ++j)
+      if (j != i) rest = kept(rest, p.cuts[j]);
+    const auto& own = p.cuts[i];
+    const double sign = own.nearer ? 1 : -1;
+    const auto needs = [&](const auto& o) {
+      const auto close = [&](const Depth& d) { return sign * of(d, o) < 1; };
+      return close(own.first) || close(own.last) || std::ranges::any_of(own.moments, close);
+    };
+    if (std::ranges::any_of(rest, needs)) ++i;
     else p.cuts.erase(p.cuts.begin() + std::ptrdiff_t(i));
   }
 }
 
 struct Arranger {
-  const std::vector<std::array<std::optional<Lying>, 2>>& lying;
-  const Views& views;
-  std::size_t left;             // pieces that may come of cuts yet
+  const std::vector<Sweep>& lying;
+  U width, height;
+  std::size_t left;                // pieces that may come of cuts yet
   std::vector<std::size_t> place;  // of the upright ones, by card
   std::vector<Piece> out;
 
-  const Depth& depth(U card, std::size_t v) const { return lying[card][v]->depth; }
-  Order order(const Piece& a, const Piece& b) const {
+  // A depth difference has its extremes at the ends of the intervals that it is linear over. For a split,
+  // ask about the whole plane of the splitter, not just the part that has a drawing. Only the time counts in which both are
+  // there: what has been cut where many cards change places at once has one order on each side.
+  Order sides_of(const Piece& a, U plane, const Piece* other = nullptr) const {
     Order both;
-    if (!a.leans && !b.leans) return (place[a.card] < place[b.card] ? both.before : both.behind) = true, both;
-    if (a.card == b.card) return both;  // two of one card share no pixel at any moment
-    for (std::size_t v = 0; v < 2; ++v) {
-      if (a.at[v].empty() || b.at[v].empty()) continue;
-      const Order one = order_of(depth(a.card, v), a.at[v], depth(b.card, v), b.at[v]);
-      both.before |= one.before, both.behind |= one.behind, both.meet |= one.meet;
-    }
-    if (both.meet && !both.before && !both.behind) (a.card > b.card ? both.before : both.behind) = true;  // in one plane
-    return both;
-  }
-  // On which sides of another's plane a piece is, wherever that one's outline is.
-  Order sides_of(const Piece& a, U plane) const {
-    Order both;
-    if (a.card == plane) return both;
-    for (std::size_t v = 0; v < 2; ++v) {
-      if (a.at[v].empty() || !lying[plane][v]) continue;
-      const Order one = sides(depth(a.card, v), depth(plane, v), a.at[v]);
-      both.before |= one.before, both.behind |= one.behind;
+    if (a.card == plane || a.at.empty()) return both;
+    const Outline shared = other ? overlap(a.at, other->at) : Outline{};
+    if (other && shared.empty()) return both;
+    const auto &x = lying[a.card].depth, &y = lying[plane].depth;
+    const auto ask = [&](const Depth& d, const Depth& e, bool ties) {
+      Order one = sides(d, e, other ? shared : a.at);
+      if (ties && one.meet && !one.before && !one.behind) one.lands = (a.card > plane ? one.before : one.behind) = true;
+      both.before |= one.before, both.behind |= one.behind, both.meet |= one.meet, both.lands |= one.lands;
+    };
+    for (std::size_t v = 0; v + 1 < x.size(); ++v) {
+      if (both.before && both.behind && (other || both.lands)) break;
+      double from = 0, to = 1;
+      when(a, v, from, to);
+      if (other) when(*other, v, from, to);
+      if (from > to) continue;
+      const bool rests = x[v] == x[v + 1] && y[v] == y[v + 1];
+      if (from > 0) ask(between(x[v], x[v + 1], from), between(y[v], y[v + 1], from), false);  // there they may just change places
+      else if (!v || x[v] != x[v - 1] || y[v] != y[v - 1]) ask(x[v], y[v], true);
+      if (to < 1) ask(between(x[v], x[v + 1], to), between(y[v], y[v + 1], to), false);
+      else if (!rests) ask(x[v + 1], y[v + 1], true);
     }
     return both;
   }
@@ -135,7 +172,7 @@ struct Arranger {
       if (i && !set[i].leans) over[i - 1].push_back(i);
       if (!set[i].leans) continue;
       for (std::size_t j = 0; j < i; ++j) {
-        const Order o = order(set[i], set[j]);
+        const Order o = sides_of(set[i], set[j].card, &set[j]);
         if (o.before) over[i].push_back(j);
         if (o.behind) over[j].push_back(i);
         if (o.before && o.behind) ++through[i], ++through[j];
@@ -219,44 +256,51 @@ struct Arranger {
       if (!o.before && !o.behind) (p.card > own.card ? before : behind).push_back(std::move(p));
       else if (!o.behind) before.push_back(std::move(p));
       else if (!o.before) behind.push_back(std::move(p));
-      else cut(std::move(p), own.card, before, behind);
+      else cut(std::move(p), own.card, o.lands, before, behind);
     }
     put(std::move(before));
     out.push_back(own);
     put(std::move(behind));
   }
 
-  void cut(Piece p, U plane, std::vector<Piece>& before, std::vector<Piece>& behind) {
-    // By how much the piece is nearer than the plane, at a pixel of each view; about in pixels from the line where they meet.
-    std::array<std::optional<Depth>, 2> nearer;
-    double most = 0;
-    for (std::size_t v = 0; v < 2; ++v) {
-      if (!lying[p.card][v] || !lying[plane][v]) continue;
-      Depth d;
-      for (std::size_t k = 0; k < 3; ++k) d[k] = depth(p.card, v)[k] - depth(plane, v)[k];
-      const std::array<double, 2> middle{.5 * views.width, .5 * views.height};
-      most = std::max({most, std::hypot(d[0], d[1]), std::fabs(of(d, middle)) / (4. * (views.width + views.height))});
-      nearer[v] = d;
-    }
-    if (!nearer[0]) nearer[0] = nearer[1];
-    if (!nearer[1]) nearer[1] = nearer[0];
+  void cut(Piece p, U plane, bool lands, std::vector<Piece>& before, std::vector<Piece>& behind) {
+    // By how much the piece is nearer, in about pixels from where they meet.
     CardPictures::Cut at;
-    const double between = views.times[1] - views.times[0];
-    for (std::size_t k = 0; k < 3; ++k) {
-      const double a = (*nearer[0])[k] / most, b = (*nearer[1])[k] / most, slope = between > 0 ? (b - a) / between : 0;
-      at.first[k] = a - slope * views.times[0], at.last[k] = b + slope * (1 - views.times[1]);
+    double most = 0;
+    auto line = lying[p.card].depth;
+    for (std::size_t v = 0; v < line.size(); ++v) {
+      auto& d = line[v];
+      for (std::size_t k = 0; k < 3; ++k) d[k] -= lying[plane].depth[v][k];
+      most = std::max({most, std::hypot(d[0], d[1]), std::fabs(of(d, {.5 * width, .5 * height})) / (4. * (width + height))});
+    }
+    // The closed side owns the tie. Give it to the later card, whichever plane split the other; and where one lands on the
+    // other, all that is one in a still frame: more would move the moment at which two change places.
+    const bool later = p.card > plane;
+    if (lands)
+      for (std::size_t v = 0; v < line.size(); ++v) {
+        const std::array<double, 2> middle{.5 * width, .5 * height};
+        line[v][2] += (later ? 1 : -1) * kPlane * std::max(std::fabs(of(lying[p.card].depth[v], middle)), std::fabs(of(lying[plane].depth[v], middle)));
+      }
+    for (auto& d : line)
+      for (double& x : d) x /= later ? most : -most;
+    at.first = line.front(), at.last = line.back();
+    for (std::size_t j = 1; j + 1 < line.size(); ++j) {
+      const double t = (double(j) - .5) / CardPictures::kMoments;
+      Depth off;
+      for (std::size_t k = 0; k < 3; ++k) off[k] = line[j][k] - std::lerp(at.first[k], at.last[k], t);
+      if (std::fabs(off[0]) * width + std::fabs(off[1]) * height + std::fabs(off[2]) > 1e-4) {
+        at.moments.assign(line.begin() + 1, line.end() - 1);
+        break;
+      }
     }
     std::array<Piece, 2> halves{p, p};
     double size[2] = {};
     for (std::size_t side = 0; side < 2; ++side) {
-      const double sign = side ? -1 : 1;
-      for (std::size_t v = 0; v < 2; ++v) {
-        auto& o = halves[side].at[v];
-        o = clipped(o, [&](const auto& q) { return sign * of(*nearer[v], q); });
-        size[side] += std::fabs(area(o));
-      }
-      at.nearer = !side, halves[side].cuts.push_back(at);
-      prune(halves[side], lying[p.card], views);
+      at.nearer = later == (side == 0);
+      halves[side].at = kept(p.at, at);
+      size[side] = std::fabs(area(halves[side].at));
+      halves[side].cuts.push_back(at);
+      prune(halves[side], lying[p.card].at);
     }
     if (!left || std::max(halves[0].cuts.size(), halves[1].cuts.size()) > kMostCuts) {  // whole, with what most of it is
       (size[0] >= size[1] ? before : behind).push_back(std::move(p));
@@ -269,37 +313,36 @@ struct Arranger {
 
 }  // namespace
 
-Outline outline_of(const std::array<double, 4>& box, const coverage2d::PlaneMap& map, U width, U height) {
-  Outline at{{box[0], box[1]}, {box[2], box[1]}, {box[2], box[3]}, {box[0], box[3]}};
-  std::vector<coverage2d::PlaneMap::Row> keep = map.keep;
-  const double more = width + height;  // a card may come in within the shutter
-  for (const auto& [axis, size] : {std::pair{&map.x, double(width)}, {&map.y, double(height)}}) {
-    auto& low = keep.emplace_back();
-    for (std::size_t k = 0; k < 3; ++k) low[k] = (*axis)[k] + more * map.w[k];
-    auto& high = keep.emplace_back();
-    for (std::size_t k = 0; k < 3; ++k) high[k] = (size + more) * map.w[k] - (*axis)[k];
+void Sweep::extend() {
+  constexpr std::size_t n = CardPictures::kMoments;
+  for (std::size_t k = 0; k < 3; ++k) {
+    depth.front()[k] = 1.5 * depth[1][k] - .5 * depth[2][k];
+    depth.back()[k] = 1.5 * depth[n][k] - .5 * depth[n - 1][k];
   }
-  for (const auto& row : keep) at = clipped(at, [&](const auto& p) { return of(row, p); });
-  for (auto& p : at) {
-    const double w = of(map.w, p);
-    if (!(w > 0)) return {};
-    p = {of(map.x, p) / w, of(map.y, p) / w};
+}
+
+Outline swept(const std::array<double, 4>& box, std::span<const Back, CardPictures::kMoments> maps, U width, U height) {
+  Outline at{{0, 0}, {double(width), 0}, {double(width), double(height)}, {0, double(height)}};
+  // A side of the box gives a line at each moment, just as a cut does.
+  for (std::size_t side = 0; side < 4; ++side) {
+    Sweep edge;
+    for (std::size_t j = 0; j < maps.size(); ++j)
+      for (std::size_t k = 0; k < 3; ++k)
+        edge.depth[j + 1][k] = (side < 2 ? 1 : -1) * (maps[j][3 * k + side % 2] - box[side] * maps[j][3 * k + 2]);
+    edge.extend();
+    at = kept(at, {edge.depth.front(), edge.depth.back(), true, {edge.depth.begin() + 1, edge.depth.end() - 1}});
   }
   return at;
 }
 
-std::vector<Piece> arrange(const std::vector<std::array<std::optional<Lying>, 2>>& lying, const std::vector<U>& upright, const std::vector<U>& leaning,
-                           const Views& views, std::size_t most) {
+std::vector<Piece> arrange(const std::vector<Sweep>& lying, const std::vector<U>& upright, const std::vector<U>& leaning,
+                           U width, U height, std::size_t most) {
   const std::size_t n = upright.size() + leaning.size();
-  Arranger a{lying, views, most > n ? most - n : 0, std::vector<std::size_t>(lying.size()), {}};
+  Arranger a{lying, width, height, most > n ? most - n : 0, std::vector<std::size_t>(lying.size()), {}};
   std::vector<Piece> set;
   for (std::size_t i = 0; i < upright.size(); ++i) a.place[upright[i]] = i;
   for (const auto* those : {&upright, &leaning})
-    for (const U c : *those) {
-      Piece& p = set.emplace_back(Piece{.card = c, .leans = those == &leaning});
-      for (std::size_t v = 0; v < 2; ++v)
-        if (lying[c][v]) p.at[v] = lying[c][v]->at;
-    }
+    for (const U c : *those) set.push_back({.card = c, .leans = those == &leaning, .at = lying[c].at});
   a.put(std::move(set));
   return std::move(a.out);
 }

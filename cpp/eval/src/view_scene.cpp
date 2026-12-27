@@ -141,7 +141,7 @@ std::vector<char> seen_of(const Tree& t, std::uint32_t node) {
     if (const S::View* v = view_of(t.comp, i)) all.push_back({i, showing(t, i), seen_by_view(t, *v), i == node});
   const auto sees = [&](const Other& a, const Other& b) {
     for (std::uint32_t i = 0; i < t.count; ++i)
-      if (a.seen[i] && b.showing[i]) return true;
+      if (a.seen[i] && b.showing[i] && draws(t.node(i))) return true;  // the paint below a drawing shows nothing without it
     return false;
   };
   for (bool more = true; more;) {
@@ -823,7 +823,7 @@ static std::vector<char> bright_of(const Tree& t) {
   for (std::uint32_t i = 0; i < count; ++i) {
     const S::Node& n = t.node(i);
     domain[i] = n.domain() != S::RadiometricDomain::Inherit || n.parent() < 0 ? n.domain() : domain[std::size_t(n.parent())];
-    const bool solid = n.kind_as_Surface() || n.kind_as_Density();
+    const bool solid = n.kind_as_Surface() || n.kind_as_Density() || n.kind_as_Lines();
     bright[i] = (bright[i] || t.stands[i] || domain[i] == S::RadiometricDomain::SceneReferred || (solid && domain[i] == S::RadiometricDomain::Inherit)) && draws(n);
   }
   return bright;
