@@ -112,6 +112,8 @@ struct Eye : ISurfaceMaterial {
         const float hole = length(q * float2(1.0 / p.slit, 1.0)), r = length(q), turn = atan2(q.y, q.x + 1e-5), wide = 0.01 + max(length(at.ownX), length(at.ownY)) / max(length(at.own), 1e-6);
         const float rays = 1.0 + (0.35 * sin(43.0 * turn + 2.0 * sin(5.0 * turn)) * sin(29.0 * turn + 3.0 * r) + 0.15 * sin(90.0 * turn)) * resolved(0.07, wide);
         float3 c = p.iris * rays * lerp(1.7, 0.5, smoothstep(p.pupil, 0.95, r)) * lerp(1.0, 1.35, smoothstep(0.0, -0.9, q.y));
+        const float web = abs(hills(q * float2(7.0, 5.0) + 3.0).x) + 0.6 * abs(hills(q * 13.0 + 9.0).x);  // fine dark veins, a net in a gecko's iris, hardly seen in a round one
+        c *= 1.0 - (1.0 - p.slit) * 0.7 * (1.0 - smoothstep(0.02, 0.22, web)) * resolved(0.05, wide);
         c = lerp(float3(0.0012), c, smoothstep(p.pupil - wide / p.slit, p.pupil + wide / p.slit, hole));
         c = lerp(c, 0.10 * p.iris, smoothstep(0.88, 1.02, r));
         c *= 1.0 - 0.7 * smoothstep(0.25, 0.75, N.z);
@@ -160,7 +162,7 @@ struct Ground : IPaintedSurface {
             const float size = p.grain * (g == 0 ? 1.0 : g == 1 ? 3.1 : 11.0);
             const float3 hill = hills(at.position.xy / size + 17.0 * g);
             const float told = resolved(1.5 * size, wide);
-            slope += hill.yz * told * (g == 0 ? 0.30 : g == 1 ? 0.22 : 0.10), spots += hill.x * told * (g == 0 ? 0.10 : 0.07);
+            slope += hill.yz * told * (g == 0 ? 0.08 : g == 1 ? 0.05 : 0.03), spots += hill.x * told * (g == 0 ? 0.09 : 0.05);
         }
         const float3 rough = normalize(at.normal - float3(slope, 0.0));
         w.uv = 0.5 + at.position.xy / p.across, w.uvX = at.positionX.xy / p.across, w.uvY = at.positionY.xy / p.across;

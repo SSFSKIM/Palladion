@@ -85,8 +85,9 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
         turn = rests(form["points"][np.unique(d["faces"])])
         form["points"], form["normals"] = form["points"] @ turn.T, form["normals"] @ turn.T
     places, balls = form["points"], []
+    iris = {"colour": [int(words["iris"][k : k + 2], 16) / 255 for k in (1, 3, 5)]} if "iris" in words else {}
     for e in json.loads((folder / "eyes.json").read_text()) if (folder / "eyes.json").exists() and not inside else ():
-        places, ball = eye(places, height=height, slit=.25 if words.get("pupil") == "slit" else 1.0, **e)
+        places, ball = eye(places, height=height, slit=.25 if words.get("pupil") == "slit" else 1.0, **e | iris)
         balls.append(ball)
     skin = P.Mesh(places * height, d["faces"], normals=form["normals"], uvs=uv, **look | surface)
     down = height * float(form["points"][np.unique(d["faces"])][:, 2].min())  # it stands on its lowest point

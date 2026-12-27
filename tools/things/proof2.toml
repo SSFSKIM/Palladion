@@ -22,6 +22,7 @@ gloss = "satin"
 mesh = "bought/gecko.glb"
 picture = "bought/gecko.png"
 pupil = "slit"
+iris = "#c08a34"
 
 # The same words on a cube that is built: the open generator's had two opposite faces 21 degrees out of parallel.
 [pyrite-built]

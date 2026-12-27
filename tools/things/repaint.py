@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "gen-things")]
 import onto  # noqa: E402
 from comfy import ROOT, Comfy, Graph  # noqa: E402
-from glbs import calmed, eyes_of, normals_of, one_piece, read, sealed, smoothed  # noqa: E402
+from glbs import calmed, eyes_of, faired, normals_of, one_piece, read, sealed, smoothed  # noqa: E402
 
 EVEN = "Cross-polarised photograph: no shine, no highlights, no reflections anywhere, only the plain colours of the surface. Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."
 TENT = "Photograph of bare metal in a white light tent: an even, soft shine from all sides without one hot spot, every fine ridge, scratch and crystal line of the metal straight, crisp and sharp. Plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."  # polarised, a metal looks like leather
@@ -53,6 +53,7 @@ PARTS = "Turn this sheet of photographs into a sheet of flat colour maps, in exa
 PLAIN = {"red": (0, .7), "green": (1, .5)}  # which channel, and how pure it has to be; two at a time: of four, one or two went wrong
 SPOT = "Turn this sheet of photographs into a sheet of black pictures, in exactly the same places: everything is plain black but for the tip of the nose, beak or snout, which is a plain white spot in each view where it is seen."
 SHEET_OF = [(0, 8), (60, 8), (-60, 8), (180, 15), (120, 8), (-120, 8)]  # from which sides, degrees round it and up
+SHEET_BUILT = SIDES_BUILT = [(0, 25), (90, 25), (180, 25), (-90, 25), (0, 60), (180, 60)]  # a bare body, each time with an edge to the front as its photograph has it
 SIDES_OF = [(0, 8), (50, 8), (-50, 8), (100, 8), (-100, 8), (145, 8), (-145, 8), (180, 25), (0, 60)]
 OF_KIND = {"animal": ["the eyes"]}  # one that a thing lacks is laid on something else
 
@@ -116,6 +117,7 @@ class Thing:
         back = back.reshape(-1)
         whole = back[F]
         whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
+        self.known = known
         one = P[first] if known else smoothed(P[first], whole, smooth) if smooth else calmed(P[first], whole, 0 if gloss == "polished" else 2.5)
         self.points, self.faces, self.uv, self.normals = one[back], F, uv, normals_of(one, whole)[back]
         self.texture, self.gloss, self.relief = (texture_of(g, body, w) for w in ("baseColorTexture", "metallicRoughnessTexture", "normalTexture"))
@@ -250,11 +252,13 @@ class Painter:
         cells = [np.s_[k // across * cell : k // across * cell + cell, k % across * cell : k % across * cell + cell] for k in range(len(sides))]
         was = np.asarray(page)
 
-        def back(new, cut):
+        def back(new, cut, blank=self.thing.known):
             """Each view brought back to its place on the mesh, and how well it lies there; 0 where the model turned it round."""
             for c in cells:
-                own, there = registered(new.crop((c[1].start, c[0].start, c[1].stop, c[0].stop)), was[c], outline[c], cut[c])
-                yield own, there, agree(there, outline[c]) * (alike(np.asarray(own), was[c], outline[c]) > .75)
+                own, there = new.crop((c[1].start, c[0].start, c[1].stop, c[0].stop)), cut[c]
+                if not blank:  # on a bare form there is nothing to tell by where a line belongs
+                    own, there = registered(own, was[c], outline[c], there)
+                yield own, there, agree(there, outline[c]) * (blank or alike(np.asarray(own), was[c], outline[c]) > .75)
 
         judge = lambda new, cut: float(np.mean([held for _, _, held in back(new, cut)]))  # noqa: E731
         same, new, cut = self.best(SHEET.format(n=len(sides), what=self.what), self.put(page, "sheet"), [model], None, outline, *page.size, "sheet", good, seeds, judge)
@@ -436,6 +440,7 @@ def coloured(photo, colours, there):
     model smooths seeds and hairs away, but not where the photograph shines, or lies in a crack, and the model's does not. The fine part, the broad one, and
     the photograph's own broad one, all of 255."""
     from scipy.ndimage import gaussian_filter as g
+    from scipy.ndimage import maximum_filter
     step = lambda x, lo, hi: (t := np.clip((x - lo) / (hi - lo), 0, 1)) * t * (3 - 2 * t)  # noqa: E731
     a, b = (np.asarray(x, np.float32) for x in (photo, colours))
     on, wide, grey = there.astype(np.float32), len(a) / 45, np.array([.3, .59, .11], np.float32)
@@ -446,12 +451,19 @@ def coloured(photo, colours, there):
         more = (a - mine) @ grey / (mine @ grey + 12) - (b - low) @ grey / (low @ grey + 12)
         take = np.maximum(step(more, .12, .4), .7 * step(-more, .4, .8))
         take = np.clip(g(take, len(a) / 1000) * 1.3, 0, 1)
-    # What is left of a broad soft shine is a pale patch with a rim: there the photograph is brighter beside the model's colours than round about.
-    light = np.log((mine @ grey + 12) / (low @ grey + 12))
-    round_ = g(light * on, 4 * wide) / (g(on, 4 * wide) + 1e-4)
-    take = np.maximum(take, step(g((light - round_) * on, wide / 2), .015, .06))
+    # A skin's colour doesn't follow the light that fell on it. Light is what the photograph has beyond the model's colours; where that is more than round about,
+    # both keep a pale patch: the photograph all of it, with its rim, the model a share, which is told by how its own colours rise with the light, by channel.
+    near, far = (lambda x: g(x * on, wide / 3) / (g(on, wide / 3) + 1e-4)), (lambda x: g(x * on, 4 * wide) / (g(on, 4 * wide) + 1e-4))
+    light = near(np.log((a @ grey + 12) / (b @ grey + 12)))
+    light = np.maximum(light - far(light), 0) * on
+    take = np.maximum(take, step(maximum_filter(light, int(wide / 2)), .015, .06))
+    tone = np.stack([near(np.log(b[..., c] + 12)) - far(np.log(b[..., c] + 12)) for c in range(3)], -1)
+    lit = light > .03
+    leak = np.clip([(tone[lit][:, c] * light[lit]).sum() / max((light[lit] ** 2).sum(), 1e-6) for c in range(3)], 0, .6) if lit.sum() > 400 else np.zeros(3)
+    b = (b + 12) * np.exp(-light[..., None] * leak) - 12
+    low = broad(b, on)
     much = np.clip((low @ grey + 12) / (mine @ grey + 12), .6, 1.7)[..., None]
-    return (a - mine) * much * (1 - take[..., None]) + (b - low) * take[..., None], low, mine
+    return (a - mine) * much * (1 - take[..., None]) + (b - low) * take[..., None], low, mine, light
 
 
 def unslipped(all_, step=12, some=4000, most=16):
@@ -546,7 +558,7 @@ def bare(folder, apart, size=4096):
     points, faces, uv = d["points"], d["faces"], d["uv"]
     words = json.loads((folder / "words.json").read_text()) if (folder / "words.json").exists() else {}
     metal = words.get("metal")
-    layers, all_ = onto.Layers(points, faces, d["normals"], uv, size), []
+    layers, all_, shone = onto.Layers(points, faces, d["normals"], uv, size), [], np.zeros(len(points))
     for p in json.loads((folder / "pictures.json").read_text()):
         camera, new = camera_of(p), Image.open(folder / p["file"]).convert("RGB")
         q = onto.seen(points, *camera)
@@ -555,7 +567,14 @@ def bare(folder, apart, size=4096):
         if not kept.exists() or kept.stat().st_mtime < (folder / p["file"]).stat().st_mtime:
             apart = apart if hasattr(apart, "pipe") else apart()
             without_light(apart, new, there).save(kept)
-        all_.append((p, camera, new, there, *coloured(new, Image.open(kept).convert("RGB"), there)))
+        *parts, light = coloured(new, Image.open(kept).convert("RGB"), there)
+        all_.append((p, camera, new, there, *parts))
+        if words.get("kind") != "animal" and not metal:
+            z = onto.depths(q[:, :2] * new.width, q[:, 2], faces, new.width)
+            i, j = (np.clip(q[:, k] * new.width, 0, new.width - 1).astype(int) for k in (0, 1))
+            faces_it = d["normals"] @ camera[3] > .45
+            on = faces_it & (q[:, 2] < z[j, i] + .01 * np.ptp(points, axis=0).max())
+            shone[on] = np.maximum(shone[on], light[j[on], i[on]])
     if metal:  # it has no colour but in what it mirrors, and it was photographed in an even, white room: its colours are the photograph's, without the broad light and shade
         whole = np.median(np.concatenate([mine[there][::50] for *_, there, _, _, mine in all_]), 0)
         all_ = [(p, camera, new, there, (np.asarray(new, np.float32) - mine) * .7, mine, mine) for p, camera, new, there, _, _, mine in all_]
@@ -568,6 +587,15 @@ def bare(folder, apart, size=4096):
         layers.add(camera, colours.clip(0, 255), there, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there), over=p["over"])
     texture, sure = layers.texture(np.asarray(Image.open(folder / "first.png")).astype(np.float32))
     picture(texture).save(folder / "texture.png"), picture(sure * 255).save(folder / "sure.png"), relief(texture, points, faces, uv, gloss=words.get("gloss")).save(folder / "relief.png")
+    if (shone > .06).any():
+        _, first, back = np.unique(np.round(points * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+        back = back.reshape(-1)
+        W = back[faces]
+        W = W[(W[:, 0] != W[:, 1]) & (W[:, 1] != W[:, 2]) & (W[:, 2] != W[:, 0])]
+        one, places = faired(points[first], W, np.bincount(back, shone > .06) > 0)
+        moved = np.linalg.norm(one - points[first], axis=1).max() / np.ptp(points, axis=0).max()
+        np.savez(folder / "thing.npz", points=one[back], faces=faces, normals=normals_of(one, W)[back], uv=uv)
+        print(f"   drawn smooth under a shine: {places} places, by at most {100 * moved:.2f}% of its size", flush=True)
     eyes(folder)
     print(f"{folder.name} {time.time() - t0:4.0f} s  the light taken out", flush=True)
 

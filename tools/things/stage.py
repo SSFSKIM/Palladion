@@ -1,6 +1,8 @@
 """One made thing on a cloth by a window, as a close shot of a film through a long lens: the same stage for every subject.    N=rabbit python3 stage.py ..."""
 import json
 import os
+import struct
+import zlib
 
 import numpy as np
 
@@ -12,14 +14,14 @@ E = os.environ.get
 D = P.DEGREES
 N, H = E("N"), 1.0
 broad = float(np.linalg.norm(np.ptp(np.load(f"made/{N}/thing.npz")["points"][:, :2], axis=0)))
-wide, look = float(E("WIDE", str(max(1.9, 1.35 * broad)))), tuple(float(v) for v in E("LOOK", "0,0,.5").split(","))  # what the picture shows across, and where, in heights of the thing
+wide, look = float(E("WIDE", str(max(2.2, 1.35 * broad)))), tuple(float(v) for v in E("LOOK", "0,0,.5").split(","))  # what the picture shows across, and where, in heights of the thing
 if E("NEAR"):  # its face, or what stands highest
     d_, parts = np.load(f"made/{N}/thing.npz")["points"], json.loads(open(f"made/{N}/parts.json").read())
     look = tuple(parts.get("nose") or [0, 0, .7])
     look, wide = (look[0], look[1], look[2] + .02), float(E("NEAR")) * max(np.ptp(d_, axis=0).max(), 1)
-fov = 11 * D
+fov, UP = 11 * D, float(E("UP", "12"))
 far = wide / 2 / (np.tan(fov / 2) * 16 / 9)
-view = P.Camera(look_at=look, distance=far, azimuth=(-90 + float(E("SIDE", "20"))) * D, elevation=float(E("UP", "8")) * D, fov=fov)
+view = P.Camera(look_at=look, distance=far, azimuth=(-90 + float(E("SIDE", "20"))) * D, elevation=UP * D, fov=fov)
 scene = P.Scene(fps=24, camera=view, background="#050506", look="film")
 lie = float(E("DEEP", ".02"))  # it presses into the table by this much of its height
 s = max(wide, 1.2)
@@ -57,10 +59,13 @@ if not E("EMPTY"):
         there[many - 1 - j[on], i[on]] = 1
         shade += gaussian_filter(maximum_filter(there, 3), .8)
 shade = np.repeat((255 * (1 - shade / 96).clip(0, 1) ** 1.3)[..., None], 3, 2).astype(np.uint8)
+dark = f"made/{N}/shade{E('TURN', '')}{'-none' if E('EMPTY') else ''}.png"  # a shader takes a picture by its path
+part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))  # noqa: E731
+open(dark, "wb").write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", many, many, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(np.concatenate([np.zeros((many, 1), np.uint8), shade.reshape(many, -1)], 1).tobytes())) + part(b"IEND", b""))
 # There is no lens for solids yet: the cloth goes out of focus by its own shader. The camera looks down by more than half its lens's angle, so the cloth fills the picture and no edge shows.
 back = (float(E("SIDE", "20")) + float(E("ORBIT", "14")) / 2 * bool(E("SECONDS"))) * D
 cloth = P.ShaderMaterial("made.slang", "Ground", blots="made/wood.png", colour=tuple(float(v) for v in E("CLOTH", ".30,.27,.24").split(",")), way=(np.cos(back), np.sin(back)),
-                         room=tuple(float(v) for v in E("ROOM", ".16,.17,.2").split(",")), focus=far, tall=.5 / np.tan(fov / 2), soft=float(E("SOFT", ".5")), keeps=reach, across=5 * reach, open=P.ImagePaint(shade), grain=.0045 * wide, lamps=LAMPS)
+                         room=tuple(float(v) for v in E("ROOM", ".16,.17,.2").split(",")), focus=far, tall=.5 / np.tan(fov / 2), soft=float(E("SOFT", ".5")), keeps=reach, across=5 * reach, open=dark, grain=.004 * wide, lamps=LAMPS)
 table = P.Box(80 * s, 80 * s, .1, material=cloth).move_to((0, 0, -.05 + lie * H)).rotate(back, axis=P.OUT, about_point=P.ORIGIN)
 # What shines shows what stands round it: a softly lit dome, brighter towards the window, of which the picture sees nothing. It throws shadows, for what throws none is not mirrored either.
 v, u = np.mgrid[0:128, 0:256] / [[[128]], [[256]]]
@@ -75,7 +80,7 @@ if E("SHOTS"):  # where the film looks from, in the thing's own space: for the s
     out, a, orbit = [], -float(E("TURN", "0")) * D, float(E("ORBIT", "14")) if E("SECONDS") else 0
     back = lambda p: [float(v) for v in (np.cos(a) * p[0] - np.sin(a) * p[1], np.sin(a) * p[0] + np.cos(a) * p[1], p[2])]  # noqa: E731
     for t in (0, 1) if orbit else (0,):
-        az, el = (-90 + float(E("SIDE", "20")) + t * orbit) * D, float(E("UP", "8")) * D
+        az, el = (-90 + float(E("SIDE", "20")) + t * orbit) * D, UP * D
         eye = np.array(look) + far * np.array([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)])
         out.append(dict(eye=back(eye), to=back(look), half=float(np.tan(fov / 2) * 16 / 9)))
     known = json.loads(open(E("SHOTS")).read()) if os.path.exists(E("SHOTS")) else {}

@@ -9,6 +9,7 @@
     kind = "animal"                                 or "thing"
     gloss = "waxy"                                  or "polished", "wet", "satin"; without it dull
     form = "box 1 1 1 .05"                          a body that everybody knows is built, not guessed: width, depth, height, how round its edges are
+    iris = "#b98a3a"                                its eyes' colour; without it the photograph's
     pupil = "slit"                                  a cat's, a gecko's; without it round
     metal = true                                    it shines by what it mirrors: give the scene something bright beside it
     parts = ["the red fruit", "the green leaves"]   what of it shines or lets light through in its own way, two at most
@@ -72,13 +73,14 @@ def main():
     a = a.parse_args()
     who = {k: {"kind": "thing"} | v for k, v in tomllib.loads(a.words.read_text()).items() if "is" in v}
     names = a.names or list(who)
-    from repaint import OF_KIND, SHEET_OF, SIDES_OF, Painter, Thing, bare, eyes
+    from repaint import OF_KIND, SHEET_BUILT, SHEET_OF, SIDES_BUILT, SIDES_OF, Painter, Thing, bare, eyes
     made = lambda n: HERE / "made" / n  # noqa: E731
     asked = lambda n: who[n].get("parts", OF_KIND.get(who[n]["kind"], []) + ["the bare inside of the ears"] * ("fur" in who[n].get("coat", "")))  # noqa: E731
     painted = lambda n: not a.again and (made(n) / "pictures.json").exists()  # noqa: E731
     own = lambda n: "mesh" in who[n] and "coat" not in who[n]  # noqa: E731
-    sides = lambda n: len(SIDES_OF) if own(n) else len(json.loads((made(n) / "pictures.json").read_text()))  # noqa: E731
-    todo = [n for n in names if not painted(n) or sides(n) < len(SIDES_OF) or (asked(n) and (made(n) / "parts.json").read_text() == "{}")]  # each step keeps what it made, should the machine stop it
+    round_ = lambda n: (SHEET_BUILT, SIDES_BUILT) if "form" in who[n] else (SHEET_OF, SIDES_OF)  # noqa: E731
+    sides = lambda n: len(round_(n)[1]) if own(n) else len(json.loads((made(n) / "pictures.json").read_text()))  # noqa: E731
+    todo = [n for n in names if not painted(n) or sides(n) < len(round_(n)[1]) or (asked(n) and (made(n) / "parts.json").read_text() == "{}")]  # each step keeps what it made, should the machine stop it
     import comfy as C
     with C.Comfy(card_gb=a.card_gb) if todo else contextlib.nullcontext() as card:
         for n in todo:
@@ -96,9 +98,9 @@ def main():
             elif painted(n):
                 p.again(near=True)
             else:
-                p.sheet(SHEET_OF, f"{n}-first.png")
+                p.sheet(round_(n)[0], f"{n}-first.png")
                 p.done()
-            for k, side in enumerate(() if own(n) else SIDES_OF):
+            for k, side in enumerate(() if own(n) else round_(n)[1]):
                 if all(q["file"] != f"{k}.png" for q in p.pictures):
                     p.side(k, side)
                     p.noted()

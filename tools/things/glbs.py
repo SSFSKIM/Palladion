@@ -45,6 +45,8 @@ def exact(path, form, colour=(150, 125, 60), cells=120):
         inner = np.clip(q, r - half, half - r)
         P.append(inner + r * (q - inner) / np.linalg.norm(q - inner, axis=1, keepdims=True))
         F.append(quad + k * len(u)), uv.append(np.stack([(k % 3 + .03 + .94 * (u + 1) / 2) / 3, (k // 3 + .03 + .94 * (1 - v) / 2) / 2], 1))
+    turn = np.sqrt(.5) * np.array([[1, 0, 1], [0, np.sqrt(2), 0], [-1, 0, 1]])  # a corner to the front, as anybody photographs it
+    P = [p @ turn.T for p in P]
     P, F, uv, png = np.concatenate(P).astype("<f4"), np.concatenate(F).astype("<u4"), np.concatenate(uv).astype("<f4"), io.BytesIO()
     Image.new("RGB", (64, 64), tuple(colour)).save(png, "PNG")
     parts = [P.tobytes(), F.tobytes(), uv.tobytes(), png.getvalue()]
@@ -107,6 +109,27 @@ def calmed(P, F, much=2.5, small=.012, rounds=50):
     stays = np.clip(np.abs(d) / small - 1, 0, 1)
     usual = even(np.sqrt(np.abs(d)), plain(d)) ** 2
     return P - n * (d * (1 - np.maximum(stays, np.minimum(1, much * usual / np.maximum(np.abs(d), 1e-12)))))[:, None]
+
+
+def faired(P, F, lit, most=.02):
+    """A form without the hollows that a mesh maker builds where its photograph shone: the skin under a shine (`lit`, by corner) is drawn anew as a smooth sheet from what lies round it.
+    A place where that would move the skin by more than `most` of its size is a real fold and stays. The points anew, and how many places."""
+    from scipy.sparse import identity
+    from scipy.sparse.csgraph import connected_components
+    from scipy.sparse.linalg import splu
+    m, size, Q, places = beside(F, len(P)), np.ptp(P, axis=0).max(), P.copy(), 0
+    for _ in range(6):  # beyond the shine's own rim
+        lit = (m @ lit.astype(float) > 0) | lit
+    which = connected_components(m[lit][:, lit], directed=False)[1]
+    bend = (lambda a: a @ a)(identity(len(P), format="csr") - m)
+    for k in np.flatnonzero(np.bincount(which) > 30) if len(which) else ():
+        inside = np.flatnonzero(lit)[which == k]
+        rest = np.ones(len(P), bool)
+        rest[inside] = False
+        new = splu(bend[inside][:, inside].tocsc()).solve(-(bend[inside][:, np.flatnonzero(rest)] @ P[rest]))
+        if np.linalg.norm(new - P[inside], axis=1).max() < most * size:
+            Q[inside], places = new, places + 1
+    return Q, places
 
 
 def openness(P, F, views=96, size=1024):
@@ -271,6 +294,27 @@ def eyes_of(P, F, much, luma=None, most=.075):
         which = connected_components(coo_matrix((np.ones(len(k)), k.T), (len(one),) * 2), directed=False)[1]
         skin = np.bincount(which[on], own[on], which.max() + 1)
         return [np.flatnonzero(on & (which == i)) for i in np.argsort(-skin)[:4] if skin[i] > .25 * skin.max() and (on & (which == i)).sum() > 4]
+    joined = coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (len(one),) * 2).tocsr()
+
+    def whole(at):
+        """All of the ball that a piece of it lies on, as far as the form goes on as a ball: a map by words often ends at a painted glint."""
+        first = at
+        for _ in range(8):
+            q, w_ = one[at], own[at]
+            a = np.zeros((3 * len(at), 4))
+            a[np.arange(3 * len(at)), np.tile(np.arange(3), len(at))], a[:, 3] = 1, n[at].ravel()
+            s = np.repeat(np.sqrt(w_), 3)
+            *c, r = np.linalg.lstsq(a * s[:, None], q.ravel() * s, rcond=None)[0]
+            if not 0 < r < 2 * most * high:
+                return first
+            d = one - np.array(c)
+            far = np.linalg.norm(d, axis=1)
+            fits = (np.abs(far - r) < .25 * r) & ((d * n).sum(1) > .8 * far)  # fitted: of six settings the one that found a gecko's whole eye and left a rabbit's, a marmot's and another gecko's as they were
+            fits[first] = True
+            of = connected_components(joined[fits][:, fits], directed=False)[1]
+            on = np.flatnonzero(fits)
+            at = on[of == np.bincount(of[np.isin(on, first)]).argmax()]
+        return at if own[first].sum() < own[at].sum() < 5 * own[first].sum() else first
     for at in pieces(w > .5):
         broad = 2 * np.sqrt(own[at].sum() / np.pi)
         if broad > most * high and luma is not None:
@@ -278,6 +322,8 @@ def eyes_of(P, F, much, luma=None, most=.075):
             dark[at[l[at] < np.quantile(l[at], .02) + .25 * np.ptp(np.quantile(l[at], [.02, .98]))]] = True
             at = max(pieces(dark), key=lambda q: own[q].sum(), default=at)
             broad = 2 * np.sqrt(own[at].sum() / np.pi)
+        at = whole(at)
+        broad = 2 * np.sqrt(own[at].sum() / np.pi)
         if broad < 2 * most * high and all(np.linalg.norm(np.average(one[at], 0, own[at]) - e_["at"]) > broad + .5 * e_["broad"] for e_ in out):
             way = (n[at] * own[at][:, None]).sum(0)
             out.append(dict(at=np.average(one[at], 0, own[at]).round(5).tolist(), out=(way / np.linalg.norm(way)).round(4).tolist(), broad=round(float(broad), 5)))
