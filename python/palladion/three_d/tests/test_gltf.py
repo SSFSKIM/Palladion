@@ -150,7 +150,7 @@ def test_materials():
 
 def test_what_is_not_drawn_yet_is_said_by_name_and_left_out_when_asked():
     m = Maker()
-    shiny = m.add("materials", name="lacquer", extensions={"KHR_materials_transmission": {"transmissionFactor": 1}})
+    shiny = m.add("materials", name="lacquer", extensions={"KHR_materials_iridescence": {"iridescenceFactor": 1}})
     wood = m.add("materials", name="wood", pbrMetallicRoughness={"baseColorTexture": {"index": 0}})
     m.add("textures", extensions={"KHR_texture_basisu": {"source": 0}})
     m.add("nodes", name="lid", mesh=m.triangle(material=shiny))
@@ -161,9 +161,9 @@ def test_what_is_not_drawn_yet_is_said_by_name_and_left_out_when_asked():
     m.add("nodes", name="wire", mesh=m.triangle(mode=1), extensions={"KHR_lights_punctual": {"light": 0}})
     m.add("animations", name="open", channels=[], samplers=[])
     found = read(m)
-    assert found.lacks == {"transmission": ["lacquer"], "KTX2 textures": ["wood"], "vertex colors": ["flag"], "lines": ["wire"]}
+    assert found.lacks == {"iridescence": ["lacquer"], "KTX2 textures": ["wood"], "vertex colors": ["flag"], "lines": ["wire"]}
     assert found.left == {"cameras": ["base"], "lights": ["wire"]} and found.motions == ("open",)
-    assert not read(m, without=("transmission", "KTX2 textures", "vertex colors", "lines")).lacks
+    assert not read(m, without=("iridescence", "KTX2 textures", "vertex colors", "lines")).lacks
 
 
 def test_a_materials_images_come_with_their_places_and_the_meshs_coordinates():
