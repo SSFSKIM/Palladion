@@ -20,7 +20,7 @@ from . import at_line, plain_reads
 from . import stepping as _stepping
 from .frame import (Turned, _quaternion_of, _turn_in_space, _unit, add, affine_vector, along_axes, in_plane, is_live, less, linear_of,
                     matmul3, matrix, matrix_quaternion, mul, multiplied, quaternion_matrix, solid, turned)
-from .membership import owner_of, scene_linear
+from .membership import owner_of, scene_affine, scene_linear
 from .stepping import CALL, TRACING
 from .values import as_point, fold, is_expr
 
@@ -243,9 +243,17 @@ def _mirrored(h):
     return out
 
 
+def _stands(part, state):
+    """What stands for `part` at this line of the script: itself, where no play has changed it or what holds it."""
+    if state is None or (at := state.state(part)) is not part:
+        return part if state is None else at
+    o = owner_of(part)  # one asked for after a play, as a letter: it stands in what holds it as that does by now
+    return part if o is None or state.state(o) is o else state._temporary(part)
+
+
 def now(h, state=None) -> Way:
     """How `h` is turned at this line of the script."""
-    if state is None or (lead := _lead(h, state)) is None or (stands := state.state(lead.part)) is lead.part:
+    if state is None or (lead := _lead(h, state)) is None or (stands := _stands(lead.part, state)) is lead.part:
         return so_far(h)
     if None not in (sides := (_mirrored(stands), _mirrored(lead.part))) and sides[0] != sides[1]:
         raise NotImplementedError(f"turn_to(...) of {h!r}: a play has mirrored it since it was made, and which way round it was made is not "
@@ -337,21 +345,21 @@ def _told(h, to, edge) -> _Told | None:
     if (lead := _lead(h, state)) is None:
         return None
     part = lead.part
-    stands = part if state is None else state.state(part)
+    stands = _stands(part, state)
     if _live(lead.rest) or _live(_lies(stands)) or _live(way := now(h, state)):
         raise NotImplementedError(f"`.animate.turn_to` of {h!r}, whose turn follows a value: play what that follows "
                                   "(`tracker.animate.set_value(...)`)")
     drawn = [m for m in h._carriers() if m.node is not None]
     flat = to.q is None and way.q is None and lead.rest.q is None and not any(
         solid(m.node) or spin._deep(m) or spin.tilted(m.node) for m in drawn)
-    own = _in_part(stands.node, _middle(h, way, edge, state)) if edge is not None and owner_of(part) is None else None
-    was = linear_of(part.node), part.node.base("translation")
+    own = None if edge is None else _in_part(stands, _in_owner(stands, _middle(h, way, edge, state)))
+    was = linear_of(part.node), place_of(part)
     if not flat:
         for m in drawn:
             spin.lie_flat(m)  # a path that numbers had tilted: its node is turned then
         lead = _lead(h, state)
     if own is not None:  # in the coordinates that the part has by now
-        own = _in_part(part.node, [add(a, b) for a, b in zip(affine_vector(was[0], own, (0.0, 0.0, 0.0)), was[1])])
+        own = _in_part(part, [add(a, b) for a, b in zip(affine_vector(was[0], own, (0.0, 0.0, 0.0)), was[1])])
     return _Told(h, lead, flat, own)
 
 
@@ -420,10 +428,26 @@ def _starts(part, captured) -> Way:
     return _read(np.array([[node.read_world(4 * j + i, captured=captured) for j in range(3)] for i in range(3)], dtype=object))
 
 
-def _in_part(node, at) -> list | None:
-    """The point `at` of the scene in the coordinates of `node`, as it lies there; None where that is not known in numbers."""
-    M, place = np.asarray(linear_of(node)), node.base("translation")
-    if is_live(*at, *place, *M.reshape(-1)) or abs(np.linalg.det(M.astype(float))) < 1e-9:
+def _in_owner(h, at):
+    """The point `at` of the scene in the coordinates of what holds `h`; None where that is not known in numbers."""
+    if (held := scene_affine(h)) is None:
+        return at
+    A, b = held
+    if is_live(*at, *b, *np.asarray(A).reshape(-1)) or abs(np.linalg.det(np.asarray(A, float))) < 1e-9:
+        return None
+    return np.linalg.solve(np.asarray(A, float), np.asarray(at, float) - np.asarray(b, float))
+
+
+def place_of(h) -> tuple:
+    """Where the origin of the node of `h` is, in the coordinates that it lies in: of a letter, from where its text sets it."""
+    at = h.node.base("translation")
+    return tuple(add(a, b) for a, b in zip(at, h._set_at(), strict=True)) if hasattr(type(h), "_set_at") else at
+
+
+def _in_part(h, at) -> list | None:
+    """The point `at`, in the coordinates that the node of `h` lies in, in its own; None where that is not known in numbers."""
+    M, place = np.asarray(linear_of(h.node)), place_of(h)
+    if at is None or is_live(*at, *place, *M.reshape(-1)) or abs(np.linalg.det(M.astype(float))) < 1e-9:
         return None
     out = np.linalg.solve(M.astype(float), np.asarray(at, float) - np.asarray(tuple(place), float))
     return [0.0 if abs(v) < _TOL else float(v) for v in out]

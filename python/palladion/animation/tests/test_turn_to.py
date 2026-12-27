@@ -8,7 +8,7 @@ import pytest
 import palladion as P
 from palladion import rate as R
 from palladion.animation.tests.golden import Evaluated
-from palladion.mobject import using_measure_provider
+from palladion.mobject import at_line, turn_to as turning, using_measure_provider
 from palladion.text.tests.conftest import Letters
 from palladion.turns import turn
 
@@ -133,6 +133,21 @@ def test_four_quarters_in_a_row_bring_it_home(pld_ir, tmp_path) -> None:
         np.testing.assert_allclose(seen(ev, "a", f), corner().rotate(18 * f * D, about_point=(1, .5, 0)).get_vertices(), atol=1e-6)
 
 
+def test_a_part_of_what_holds_it_keeps_its_middle_too(pld_ir, tmp_path) -> None:
+    s = P.Scene(fps=10)
+    a = corner(key="a")
+    P.Layer(a).rotate(.4).shift(P.UP)
+    home = a.get_vertices()
+    s.add(a)
+    s.play(a.animate.turn_to(.7))
+    s.play(a.animate.turn_to(.4 - 3))
+    s.play(P.Succession(a.animate.turn_to(1), a.animate.turn_to(.4)))
+    np.testing.assert_allclose(a.get_vertices(), home, atol=1e-9)
+    s.wait(.2)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    np.testing.assert_allclose(seen(ev, "a", 40), home, atol=1e-6)
+
+
 def test_of_a_group_and_each_part_of_it_in_turn(pld_ir, tmp_path) -> None:
     def pair():
         return P.VGroup(corner(key="a"), corner(key="b").shift(3 * P.RIGHT)).rotate(1)
@@ -177,8 +192,24 @@ def _a_text_and_one_of_its_letters() -> None:
     s.play(t.animate.turn_to(0))
     np.testing.assert_allclose(t.get_center(), at, atol=1e-9)
     assert t.width == pytest.approx(wide)
+    at = t[1].get_center()
     s.play(t[1].animate.turn_to(1))
+    s.play(t[1].animate.turn_to(0))
+    np.testing.assert_allclose(t[1].get_center(), at, atol=1e-9)
     s.to_wire()
+
+
+def test_a_letter_asked_for_after_a_play_is_turned_as_its_text_is_by_then() -> None:
+    with using_measure_provider(Letters()):
+        s = P.Scene(fps=10)
+        t = P.Text("needle").rotate(1)
+        s.add(t)
+        s.play(t.animate.turn_to(.25))
+        letter = t[1]
+        letter.turn_to(.25)  # as it stands: no play of its own
+        assert len(s._plays) == 1
+        assert turning.now(letter, at_line.script()).angle == pytest.approx(.25)
+        s.to_wire()
 
 
 def test_a_copy_made_after_a_play_is_turned_as_that_left_it() -> None:

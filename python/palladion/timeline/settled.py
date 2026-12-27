@@ -31,6 +31,7 @@ from palladion.mobject.frame import Frame, add, affine_vector, inverse, leans, l
 from palladion.mobject.lowering import _chain, _owner_attr
 from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
+from palladion.mobject.turn_to import place_of
 from palladion.mobject.typeset import Typeset
 
 from .animation import TRANSFORM, Parallel
@@ -56,7 +57,7 @@ def _world(h, component):
         return (M if A is None else matmul3(A, M))[row, col]
     if isinstance(h, Typeset):
         h._typeset_frame()  # a text stands about its ink's middle from the first read of where it stands
-    t = h.node.base("translation")
+    t = place_of(h)
     above = scene_affine(h)
     if above is None:
         return t[row]
