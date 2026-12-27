@@ -11,6 +11,7 @@ from palladion.animation.attach import FIRST, from_the_start
 from palladion.mobject.membership import reachable
 
 from . import led
+from .holding import after
 from .animation import TRANSFORM
 from .lens import _operands
 from .members import each, swaps
@@ -36,11 +37,12 @@ class Along:
         self._lines = led.Lines()
         self.ever = False  # whether anything has gone along with something, so that the film has nodes of its own above what draws it
         self.goes: list[tuple] = []  # `(what goes along, with what)` at some time of the play at hand
-        self.fresh: set = set()  # the ids of what came in that play in the place of what goes along, as another did for what it goes with
+        self.fresh: dict = {}  # of what goes by itself in that play, for what it goes along with changes at once: its id -> by what items
 
     # -- a play ------------------------------------------------------------------------------------
-    def begin(self, play, leaves) -> None:
+    def begin(self, play, leaves, order) -> None:
         """Before `play` is taken: what goes along from the film's start, and what goes where updaters take it."""
+        self._leaves, self._order, self._done = leaves, order, set()
         if len(FIRST) > len(self.begun):  # of whatever film: those of this one have to do with what it plays
             state = self.state
             its = {id(x) for leaf in leaves for h in _operands(leaf.item) for x in reachable([h])}
@@ -77,20 +79,13 @@ class Along:
         state = self.state
         state._answers.clear()
         for leaf in unit if self.all else ():
-            if (whole := leaf.item._reshapes) is not None:
-                ids = {id(x) for x in reachable([state.stands(whole)])}
-                for h in self.all:
-                    if id(h.to) in ids:
-                        its = [x for x in h.its if id(x) in ids]
-                        h.turn = leaf, self._middle(its), its
+            self._change(leaf)
         for leaf in unit:
             self._lines.take(leaf.item)
             if (got := vars(leaf.item).get("_attach")) is not None:
                 self._go(*got)
             elif swaps(leaf.item):
-                for moment, change in [(m, c) for m in state.facts.members.moments for c in m.changes if c.went and c.item is leaf.item]:
-                    if self.all:
-                        self._replaced(leaf, moment, change)
+                for change in [c for m in state.facts.members.moments for c in m.changes if c.went and c.item is leaf.item]:
                     self._joins(change, leaf.item)
             for source, target in swaps(leaf.item):
                 self._comes_in(state.facts.drawn_in(source), target, leaf.item)
@@ -178,7 +173,7 @@ class Along:
         driven = self._driven(unit, unit[0].item)
         for h in self._in_turn():
             now, was = self.where(h.to), h.at
-            turned = h.turn is not None
+            turned = h.turn is not None and any(leaf is h.turn[0] for leaf in unit)
             if turned:  # it goes the way of the change, whatever that did besides to what draws it
                 (leaf, first, its), h.turn = h.turn, None
                 alone = not any(ids & self._chain(h.to) for x, ids in zip(unit, moved, strict=True) if x is not leaf)
@@ -192,7 +187,7 @@ class Along:
                 if any(id(x) in ids and chain & all_of and not (self._chain(x) - {id(x)}) & ids
                        for ids, all_of in zip(moved, took, strict=True)):
                     continue  # one change reached both
-                if turned and id(x) in self.fresh:
+                if any(leaf.item in self.fresh.get(id(x), ()) for leaf in unit):
                     continue
                 stood = now is None and was is None and not any((chain | self._chain(x)) & ids for ids in took)
                 if stood or id(x) in driven or now is not None and self._same(now, was) and self._same(up, h.up[id(x)]):
@@ -236,34 +231,67 @@ class Along:
             h.what = [x for x in h.what if id(x) not in ids]
         self.all = [h for h in self.all if h.what]
 
-    def _replaced(self, leaf, moment, change) -> None:
-        held = {id(x) for h in self.all for x in h.what}
+    def _change(self, leaf) -> None:
+        """What all that takes another's place, or another shape, with `leaf` makes of who goes along with what (`holding.after`)."""
+        state, moments = self.state, self.state.facts.members.moments
+        its = [x for x in self._leaves if x is leaf or x.item._reshapes is not None and self._together(x, leaf)]
+        shaped = [x for x in its if x.item._reshapes is not None and id(x) not in self._done]
+        items = {id(leaf.item)} if swaps(leaf.item) or leaf.item._reshapes is None else {
+            id(x.item) for x in self._leaves if swaps(x.item) and self._together(x, leaf)}
+        changes = [c for m in moments if any(c.went and id(c.item) in items for c in m.changes) for c in m.changes
+                   if c.went and id(c) not in self._done]
+        if not changes and not shaped:
+            return
+        self._done.update(map(id, (*changes, *shaped)))
+        ids = [(x.item, {id(h) for h in reachable([state.stands(x.item._reshapes)])}) for x in shaped]
+        held = [(h, x) for h in self.all for x in h.what]
+        got = after([(x, h.to, h.its) for h, x in held], changes, ids)
+        goes = {id(x) for _, x in held if any(c.instead(x) is not None for c in changes)}
+        there = {id(x) for _, x in held}
+        for (h, x), then in zip(held, got, strict=True):
+            comes = [] if then.ends else [d for d, _ in then.takes if then.both or id(d) not in there or id(d) in goes]
+            for o in self.all:  # it went along with something else until now
+                o.what = [d for d in o.what if all(d is not c for c in comes)]
+            h.what += comes
+            h.up.update((id(d), self._up(d)) for d in comes)
+            if then.ends:
+                h.what.remove(x)
+            if then.both:
+                own = [item for _, item in then.takes] or [item for item, i in ids if id(x) in i]
+                self.fresh.update((id(d), [*own, then.by_what]) for d in comes or [x])
         for h in list(self.all):
-            both = any(c.went and c.instead(h.to) is not None for c in moment.changes)
-            new = {id(x): x for own in h.what if (target := change.instead(own)) is not None and not self._one(change, own, h.to)
-                   for t in each(target) for x in self._tops(t, now=False) if id(x) not in held}
-            if new and both:  # each goes there by itself, and they go along from then on
-                self.fresh |= new.keys()
-            h.what += new.values()
-            h.up.update((i, self._up(x)) for i, x in new.items())
-        for h in self.all:
-            its = [x for t in h.its for x in (_draws(change.over[id(t)]) if id(t) in change.over else [t])]
-            if (target := change.instead(h.to)) is not None and (
-                    by := next(iter(self._tops(each(target)[0], now=False)), None)) is not None and by is not h.to:
+            if not h.what:
+                self.all.remove(h)
+                continue
+            then = next(t for (o, _), t in zip(held, got, strict=True) if o is h)
+            if then.by_what is None:
+                h.its = then.its
+                continue
+            by = next(x for x in self._leaves if x.item is then.by_what)
+            if then.now is h.to:  # another shape
+                ways = next(i for item, i in ids if item is then.by_what)
+                went = come = [x for x in h.its if id(x) in ways]
+            else:
+                change = next(c for c in changes if c.item is then.by_what and c.instead(h.to) is not None)
                 if id(h.to) in change.over:
-                    goes = [x for x in h.its if id(x) in change.over]
-                    comes = [t for x in goes for t in each(change.over[id(x)])]
+                    went = [x for x in h.its if id(x) in change.over]
+                    come = [t for x in went for t in each(change.over[id(x)])]
                 else:
-                    goes, comes = [next(s for s, t in change.went if t is target)], each(target)
-                    its = [x for t in comes for x in _draws(t)]
-                h.turn = leaf, self._middle(goes, itself=True), comes
-                h.to, h.at = by, self.where(by)
-            h.its = its
+                    target = change.instead(h.to)
+                    went, come = [next(s for s, t in change.went if t is target)], each(target)
+            h.turn = by, self._middle(went, itself=then.now is not h.to), come
+            if then.now is not h.to:
+                h.to, h.at = then.now, self.where(then.now)
+            h.its = then.its
 
-    @staticmethod
-    def _one(change, a, b) -> bool:
-        """Whether one thing takes the place of both."""
-        return any({id(a), id(b)} <= went for went, *_ in change.several)
+    def _together(self, a, b) -> bool:
+        """Whether two leaves of the play begin at one moment, and nothing puts one after the other."""
+        order, share = self._order, lambda x: x.span[0] if x.span else 0.0
+        if a.place is b.place or order is None:
+            return a.place is b.place and share(a) == share(b)
+        p, q = ((id(x.place), "start") for x in (a, b))
+        return not share(a) and not share(b) and order.listed(a.place, b.place) is None and order._least_after(p, q, 0) \
+            and order._least_after(q, p, 0)
 
     def _middle(self, handles: list, itself: bool = False):
         """The middle of the box of `handles` in the plane; None where that is not known here. `itself`: of what gives its place
@@ -335,7 +363,8 @@ class Along:
             if (got := state._frame(h)) is None:
                 return None
             A, t = got
-            return np.array([[*A[0], 0., t[0]], [*A[1], 0., t[1]], [0., 0., 1., 0.]])
+            k, d = state.depths.get(id(h), (1., 0.))
+            return np.array([[*A[0], 0., t[0]], [*A[1], 0., t[1]], [0., 0., k, d]])
         marks = [state.unknown.get(id(x)) for x in _contributors([h])]
         if any(mark is not None and (mark.fields is None or mark.fields.keys() & TRANSFORM) for mark in marks) or self._updated(h):
             return None
@@ -381,6 +410,8 @@ class Along:
             edit(shadow.node, None, None, tuple(map(float, t)))
         if (frame := state.frames.get(id(x))) is not None:
             state.frames[id(x)] = L[:2, :2] @ frame[0], L[:2, :2] @ frame[1] + t[:2]
+            k, d = state.depths.get(id(x), (1., 0.))
+            state.depths[id(x)] = L[2, 2] * k, L[2, 2] * d + t[2]
         return True
 
 

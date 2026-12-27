@@ -316,6 +316,12 @@ class Members:
         if not self.named or grown is None and all(id(m) not in self.named for m in its):
             return [Place(m) for m in its], []
         line = vars(h).get("_made_turn")
+        given = [m for m in its if names and not itself and self._went(m, line)]
+        if len(its) > 1 and any(self._after([Place(m)], when, group=False)[1] for m in given):
+            # Several of them became one together, whatever each was named: from what they were as the group was made.
+            since = max(k for k, moment in enumerate(self.moments) if any(c.line < line for c in moment.changes))
+            were = {id(m): self._after([Place(m)], when, group=False, end=since + 1)[0][0].h for m in given}
+            return self._after([Place(were.get(id(m), m)) for m in its], when, of=h if grown else None, since=since)
         return self._after([Place(self.name(m, when, itself=itself) if names else m, given=m) if self._went(m, line)
                             else Place(m) for m in its], when, of=h if grown else None)
 
@@ -381,11 +387,11 @@ class Members:
 
         return _family(h, its)
 
-    def _after(self, places: list[Place], when, *, group: bool = True, end: int | None = None, of=None
-               ) -> tuple[list[Place], list]:
-        """`places`, those of `of`, after the changes that have begun (`end`: of those before that moment), in turn: only
-        what is named by a change is looked at."""
-        lacks, k, grown, named = [], -1, self._grown.get(id(of), ()), None if group else places[0]
+    def _after(self, places: list[Place], when, *, group: bool = True, end: int | None = None, of=None,
+               since: int = -1) -> tuple[list[Place], list]:
+        """`places`, those of `of`, after the changes that have begun (`end`: of those before that moment; `since`: of those after
+        that), in turn: only what is named by a change is looked at."""
+        lacks, k, grown, named = [], since, self._grown.get(id(of), ()), None if group else places[0]
         while (k := min((n for n in (*(self._next(h, k) for p in places if p.given is None for h in p.ever()),
                                      next((n for n in grown if n > k), None)) if n is not None), default=None)) is not None:
             if end is not None and k >= end:

@@ -236,6 +236,24 @@ class Edit:
                 return False
         return True
 
+    def spans(self, nodes) -> list[float] | None:
+        """Two moments of its progress in each of the spans between which what it does to one of `nodes` goes another way: a
+        member of its group begins or ends there, or a rate says so. Within one the values are of one formula, so two maps that are
+        one at such moments, wherever things stand, are one in all of it. None where that can't be told from what it is written by."""
+        turns, seen = {0.0, 1.0}, set()
+        stack = [e for n in nodes for prop in _PLACE if (id(n), prop) in self.values for e in self.template(n, prop)]
+        while stack:
+            if id(e := stack.pop()) in seen or not e.has_param:
+                continue
+            seen.add(id(e))
+            stack += e.args
+            if e.op in _BREAKS and (found := _turns(*(e.args if len(e.args) == 2 else (e.args[0], X.const(0.0))))) is not None:
+                turns |= found
+            elif e.op in _BREAKS or e.op in _UNTOLD:
+                return None
+        ends = sorted(turns)
+        return [a + (b - a) * share for a, b in zip(ends, ends[1:]) if b - a > 1e-9 for share in (.31, .73)]
+
     def at(self, n, prop, there, p) -> np.ndarray:
         """What it makes of `n`'s `prop` at progress `p`, `there` being where all stands."""
         return _numbers(self.template(n, prop), there.leaf(n, prop, p)) if (id(n), prop) in self.values else there.prop(n, prop)[0]
@@ -309,6 +327,33 @@ class Edit:
     @property
     def instant(self) -> bool:
         return self.first == self.last
+
+
+_BREAKS = (X.Op.Min, X.Op.Max, X.Op.Abs, X.Op.Lt, X.Op.Le, X.Op.Eq)
+_UNTOLD = (X.Op.Floor, X.Op.Ceil, X.Op.Mod, X.Op.Loop, X.Op.LoopResult, X.Op.Sampled, X.Op.Column, X.Op.Field, X.Op.Random)
+
+
+def _turns(a, b) -> set | None:
+    """The progresses between 0 and 1 at which `a` is `b`; None where that hangs on more than the progress."""
+    more = []
+    X.replace_leaves((a, b), lambda e: more.append(e) if e.op != X.Op.Const and (e.op != X.Op.Param or e.index) else None)
+    if more:
+        return None
+
+    def apart(p) -> float:
+        one, other = _numbers((a, b), lambda e: p)
+        return one - other
+
+    out, steps = set(), [k / 64 for k in range(65)]
+    for low, high in zip(steps, steps[1:]):
+        first, last = apart(low), apart(high)
+        out |= {p for p, v in ((low, first), (high, last)) if v == 0.0}
+        if first * last < 0.0:
+            for _ in range(50):
+                middle = (low + high) / 2
+                low, high = (middle, high) if apart(middle) * first > 0.0 else (low, middle)
+            out.add(high)
+    return out
 
 
 def same_way(a, b) -> bool:

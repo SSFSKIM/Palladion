@@ -205,7 +205,12 @@ class Lens:
         """What draws in the place of `node` as `item` begins, for what follows it (`followers`)."""
         if (got := self.went.get(id(node))) is None:
             return [node]
-        return [x.node for x in self.members.name(got[0], self.moment(item)).get_family() if x.node is not None] or [node]
+        (h, changes), when = got, self.moment(item)
+        try:
+            now = self.members.name(h, when)
+        except WhichOne:  # with others it became one thing, by which the box of them all goes; what follows it alone is refused (`followers`)
+            now = self.members.name([t for c in changes if when.counts(c) and (t := c.instead(h)) is not None][-1], when)
+        return [x.node for x in now.get_family() if x.node is not None] or [node]
 
     def swaps(self, item) -> list:
         """`(what goes, what takes its place)` of each replacement that `item` is."""
