@@ -47,7 +47,7 @@ WINGED = {"bird": (1.9, .8, 1.0), "four-legged": (2.6, 1.4, 1.0)}
 
 
 def room(kind: str, body: str | None, wings: int = 0) -> tuple:
-    return {"person": (.55, .22, 1.0), "thing": (1.0, 1.0, 1.0)}.get(kind) or (WINGED if wings else BODIES)[body]
+    return {"person": (.55, .22, 1.0)}.get(kind) or (WINGED if wings else BODIES)[body]
 
 
 def stands(kind: str, body: str | None, wings: int = 0) -> dict:

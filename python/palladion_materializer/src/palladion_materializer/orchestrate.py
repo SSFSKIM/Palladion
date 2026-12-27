@@ -31,6 +31,7 @@ frame-source port and image and video requests are materialized.
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -38,7 +39,7 @@ from typing import Any, Callable, Protocol
 from .blobstore.remote import RemoteError
 from .codes import ASSET_SCOPE_CONFLICT, LOCK_BLOB_MISSING, PROJECT_MISMATCH, MaterializerError
 from .conditioning import FrameSource
-from .core import RETRYABLE, Materializer, Outcome, Report, bindings, depends_on
+from .core import RETRYABLE, Materializer, Outcome, Report, bindings, depends_on, long
 from .engine import EXIT_OK, EXIT_UNBOUND, Build
 from .formats.drift import SpeechDrift, speech_requests
 from .formats.lockfile import LockDirectory
@@ -63,7 +64,7 @@ class _Shared:
     scene: dict
     uses: list[str]
     lock_dir: Path
-    scene_lock: Path
+    scene_lock: Path | None  # none: no scene is built, all of them are made
     materializer: Materializer
 
     @classmethod
@@ -90,7 +91,7 @@ class _Shared:
             return {r["id"] for r in manifest["requests"]} | set(lock.asset_ids() if lock.header_path.is_file() else ())
 
         by_id = {r["id"]: r for r in self.manifest["requests"]}
-        if both := sorted(all_of(self.manifest, LockDirectory(self.lock_dir)) & all_of(self.scene, LockDirectory(self.scene_lock))):
+        if self.scene_lock is not None and (both := sorted(all_of(self.manifest, LockDirectory(self.lock_dir)) & all_of(self.scene, LockDirectory(self.scene_lock)))):
             raise MaterializerError(ASSET_SCOPE_CONFLICT, f"{', '.join(both)}: declared by {self.manifest['scene']}.py for the "
                                     f"project and by scene {self.scene['scene']}; give the scene's another id", ids=tuple(both))
         if steps := sorted(i for i in self.uses if by_id.get(i, {}).get("approve") == "on-delivery"):
@@ -118,6 +119,10 @@ class _Shared:
         """What this scene uses and all that it is made from."""
         deps = depends_on(self.manifest)
         return {x for i in self.uses for x in (i, *under(i, deps))}
+
+    def left(self) -> set[str]:
+        """The things that are declared, not there yet, and nothing to this scene."""
+        return {r["id"] for r in self.manifest["requests"] if "for" not in r} - self.needed() - bindings(self.lock_dir).keys()
 
     def speech(self) -> dict[str, str]:
         needed = self.needed()
@@ -149,6 +154,7 @@ class RunLog:
     ids: list[str] = field(default_factory=list)  # the ids that stopped it
     outcomes: list[Outcome] = field(default_factory=list)  # the outcomes that stopped it
     unused: list[dict] = field(default_factory=list)  # materialized and not used, with their cost
+    left: set[str] | None = None  # the project's things that this scene doesn't show and nobody made yet; none: it shows none of them
 
     def step(self, kind: str, **fields: Any) -> dict:
         s = {"step": kind, **fields}
@@ -205,7 +211,7 @@ class RunLog:
             elif k == "look":
                 out += s["lines"]
             elif k == "done":
-                out.append(f"done: {s['package']}")
+                out.append(f"done: {s['package']}" if s["package"] else "done")
         return out
 
 
@@ -227,20 +233,20 @@ def run(
     drift = SpeechDrift()
     bound_here: dict[str, Outcome] = {}  # ids this run's speech steps found or made bound
     blockers: list[str] = []  # the ids the last build reported unbound, which this run then bound
-    # Resume is free (C6-D9): open rows walk forward before the first build reads the lock, even
-    # when that build then needs nothing materialized.
-    walked = materializer.walk()
-    if walked.walked:
-        log.step("resume", outcomes=[o.as_json() for o in walked.walked])
-        log.retry = any(o.outcome in RETRYABLE for o in walked.walked)
+    _resumed(log, materializer)
     while True:
         lock_before = bindings(lock_dir)  # what this build's package can show
+        n, began = len(log.builds) + 1, time.monotonic()
+        materializer.say(f"build {n} begins")
         b = builder.build()
+        how = {EXIT_OK: "is there", EXIT_UNBOUND: "stopped for speech that isn't there yet,"}.get(b.status, f"failed with status {b.status}")
+        materializer.say(f"build {n} {how} after {long(time.monotonic() - began)}")
         try:
             current = speech_requests(validate_manifest(b.manifest, materializer.capabilities)) if b.manifest else {}
             shared = _Shared.of(b, materializer, lock_dir)
             if shared is not None:
                 shared.check()
+                log.left = shared.left()
                 current.update(shared.speech())
         except MaterializerError as e:  # an asset ring (CONDITIONING_CYCLE), a manifest the formats refuse
             log.code = e.code
@@ -305,11 +311,8 @@ def run(
 
     calls = [k for k in KINDS if k != "speech"]
     if shared is not None:  # the project's assets first: a scene's own may be made from them
-        rep = shared.materialize(calls)
-        log.step("generation", scope="project", outcomes=[o.as_json() for o in rep.outcomes], walked=[o.as_json() for o in rep.walked])
-        waiting = [o for o in rep.outcomes if o.code or o.outcome not in _DONE]
-        if waiting:
-            return log.stop("the project's assets are not done", [o.asset for o in waiting], waiting)
+        if not _shared_made(log, shared, calls):
+            return log
     generation = [r for r in (b.manifest or {}).get("requests", []) if r["kind"] in calls]
     if generation:
         # A frame source of this build's package alone: a new one for every run's last build.
@@ -325,8 +328,44 @@ def run(
         waiting = [o for o in rep.outcomes if o.code or o.outcome not in _DONE]
         if waiting:
             return log.stop("generation is not done", [o.asset for o in waiting], waiting)
-    # A clone builds from the lock: the remote holds what it names (C6-D7). No lock names nothing.
-    held = [d for d in (lock.path, *([shared.lock_dir] if shared is not None else [])) if LockDirectory(d).header_path.is_file()]
+    return _closed(log, materializer, [lock.path, *([shared.lock_dir] if shared is not None else [])])
+
+
+def _resumed(log: RunLog, materializer: Materializer) -> None:
+    """Resume is free (C6-D9): open rows walk forward before the first build reads the lock, even
+    when that build then needs nothing materialized."""
+    walked = materializer.walk()
+    if walked.walked:
+        log.step("resume", outcomes=[o.as_json() for o in walked.walked])
+        log.retry = any(o.outcome in RETRYABLE for o in walked.walked)
+
+
+def run_assets(manifest: dict, materializer: Materializer, lock_dir: str | os.PathLike[str]) -> RunLog:
+    """Makes all that the project's own script declares (``manifest``), with no scene and no build."""
+    log = RunLog()
+    try:
+        manifest = validate_manifest(manifest, materializer.capabilities)
+        things = [r["id"] for r in manifest["requests"] if "for" not in r]
+        shared = _Shared(manifest, {}, things, Path(lock_dir), None, materializer)
+        shared.check()
+        _resumed(log, materializer)
+        return _closed(log, materializer, [shared.lock_dir]) if _shared_made(log, shared, list(KINDS)) else log
+    except MaterializerError as e:
+        log.code = e.code
+        return log.stop(f"{e.code}: {e.message}", list(e.ids))
+
+
+def _shared_made(log: RunLog, shared: _Shared, kinds: list[str]) -> bool:
+    rep = shared.materialize(kinds)
+    log.step("generation", scope="project", outcomes=[o.as_json() for o in rep.outcomes], walked=[o.as_json() for o in rep.walked])
+    if waiting := [o for o in rep.outcomes if o.code or o.outcome not in _DONE]:
+        log.stop("the project's assets are not done", [o.asset for o in waiting], waiting)
+    return not waiting
+
+
+def _closed(log: RunLog, materializer: Materializer, locks: list[Path]) -> RunLog:
+    """A clone builds from the lock: the remote holds what it names (C6-D7). No lock names nothing."""
+    held = [d for d in locks if LockDirectory(d).header_path.is_file()]
     if materializer.remote is not None and held:
         try:
             pushed = sorted({i for d in held for i in materializer.lock_push(d)})

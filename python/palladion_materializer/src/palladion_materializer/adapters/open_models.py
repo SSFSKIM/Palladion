@@ -92,6 +92,13 @@ class Machine:
             raise Unreachable(f"an answer that is none: {reply[:200]!r}") from None
 
 
+def _where(state: Mapping[str, Any]) -> str:
+    if state["state"] == "running":
+        return "is being made"
+    how = state.get("said") or (f"{state['before']} before it" if state.get("before") else "")
+    return "waits for the card" + (f": {how}" if how else "")
+
+
 def _word(path: str) -> str:
     """A path there as one word of a shell's command line, ``~/`` being the home there."""
     return '"$HOME"/' + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
@@ -176,7 +183,7 @@ class OpenModels:
         if state["state"] == "absent":
             return Ambiguous("the machine has no such job any more")
         if state["state"] != "done":
-            return Running(ids)
+            return Running(ids, _where(state))
         ids["code"] = state["code"]
         if not state["ok"]:
             return Failed(state["reason"], ids, self._cost(state["seconds"], state["price"]))

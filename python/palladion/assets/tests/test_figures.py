@@ -22,6 +22,7 @@ from palladion_materializer.formats.files import dump_files
 from .test_assets import bound, home, scene  # noqa: F401  (fixtures)
 
 BODY = {"four-legged": dict(size=(.33, 1.4, 1.0)), "bird": dict(height=.95), "fish": dict(depth=1.0), "snake": dict(depth=1.2),
+        "upright": {},
         "bird with wings": dict(height=.95, wings=2), "four-legged with wings": dict(height=1.4, wings=2)}
 #: An act for each kind of body, in its own words and the common ones.
 ACTS = {
@@ -190,6 +191,14 @@ def test_what_the_one_that_was_made_lacks_is_said_once_where_it_is_shown(home, s
             P.Figure(it)
     ours = [w for w in told if "stand-in shows" in str(w.message)]
     assert len(ours) == 1 and ours[0].filename == __file__
+
+
+def test_a_creature_has_no_face_that_acts_from_its_stand_in_on(scene):  # noqa: F811
+    troll = P.Figure(asked(scene, "upright", height=1.9))
+    assert not {"face", "eyes", "mouth", "eyes that turn"} & {line.partition(":")[0] for line in troll.plain.words().splitlines()} and not troll.plain.card.balls
+    with pytest.warns(UserWarning, match="no face that acts, and nothing shows of 'mouth'") as told:
+        troll.act({0: {"mouth": "rest"}, 1: {"mouth": {"smile": 1}, "gaze": (0, -2, 1)}})
+    assert [w.filename for w in told] == [__file__]
 
 
 def test_a_creature_without_ears_says_so_and_keeps_the_words(home, scene):  # noqa: F811

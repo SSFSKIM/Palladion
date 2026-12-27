@@ -344,6 +344,15 @@ def _mouth(b: Body) -> None:
             b.key(key, of, {i: tuple(q - p for p, q in zip(was, now)) for r, a, c in zip(rows, grid, goes[part]) for i, was, now in zip(r, a, c)})
 
 
+def _still_face(b: Body) -> None:
+    """One whose face is drawn and doesn't act: a creature that is made has none that does, so its stand-in promises none."""
+    for side, _ in SIDES:
+        del b.bones[f"{side}Eye"]
+    for s in b.skins.values():
+        s.keys.clear()
+        s.weights[:] = [{"head" if n.endswith("Eye") else n: v for n, v in w.items()} for w in s.weights]
+
+
 def _brows(b: Body) -> None:
     keys = {"browInnerLift": lambda u: (0.0, 0.0052 * (1 - u) ** 1.5), "browOuterUp": lambda u: (0.0, 0.0050 * math.sin(math.pi * min(0.25 + 0.6 * u, 1.0))), "browDown": lambda u: (0.0, -0.0036),
             "browOuterDown": lambda u: (0.0, -0.0042 * u ** 1.4), "browIn": lambda u: (-0.0030 * (1 - 0.6 * u), -0.0012 * (1 - u))}
@@ -560,6 +569,8 @@ def _standing(form: Mapping[str, Any]) -> Body:
     wide, deep, high = x1 - x0, y1 - y0, z1 - z0
     if kind in bodies.HUMAN_BODIES:
         b = person(high, wide if kind == "person" else None, min(max(deep / high / USUAL[kind], 0.8), 1.6))
+        if kind != "person":
+            _still_face(b)
     else:
         b = CREATURES[kind](form["wings"]) if form.get("wings") else CREATURES[kind]()
     points = [p for s in b.skins.values() for p in s.points]

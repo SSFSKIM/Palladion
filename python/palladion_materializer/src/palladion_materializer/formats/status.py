@@ -123,6 +123,12 @@ def _pairs(items, pins) -> list[tuple[int, Mapping[str, Any]]]:
     return [(left[p["role"]].pop(0), p) for p in pins if left.get(p["role"])]
 
 
+def _met(form: Mapping[str, Any]) -> Any:
+    """What of its room a thing is scaled to: where one length is met exactly the others are the stand-in's, and often a guess."""
+    extent, exact = form.get("extent"), form.get("exact")
+    return extent["xyz".index(exact)] if extent and exact in ("x", "y", "z") else extent
+
+
 def _made_status(request, entry, input_fresh) -> BindingStatus:
     """A made entry stands until somebody asks for it to be made again: a newer version of its recipe is reported
     (``newer``) and changes nothing. What the author says, or an input that is another now, makes it stale. It is
@@ -139,10 +145,12 @@ def _made_status(request, entry, input_fresh) -> BindingStatus:
         return BindingStatus(rid, STALE, entry, reason)
 
     newer = now["version"] != then["version"]
-    if any(differ(form.get(k), was.get(k)) for k in ("extent", "exact", "origin", "front")):  # layout reads them
+    if any(differ(form.get(k), was.get(k)) for k in ("exact", "origin", "front")) or differ(_met(form), _met(was)):  # layout reads them
         return stale("what the thing is fitted to changed")
     if not same and (now["name"] != then["name"] or differ(now["parameters"], then["parameters"])):
         return stale("what its recipe is told changed")
+    if same:  # the other sides are the stand-in's
+        form, was = {**form, "extent": _met(form)}, {**was, "extent": _met(was)}
     if differ([now["name"], now["parameters"], form], [then["name"], then["parameters"], was]):
         if not same:
             return stale("what the author states of it changed")

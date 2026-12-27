@@ -12,11 +12,13 @@ from typing import Callable, Mapping
 from palladion.rig.face import EXPRESSIONS
 from palladion.rig.grips import CURLS, GRIPS
 from palladion.rig.grips import HANDS as DRAWN
+from palladion.expr import call_site
 from palladion.rig.pose import Controls, Pose, _number, _told
 from palladion.rig.skeleton import SIDES, _near
 
 from .tape import np
 
+_SAID: dict = {}  # what was warned of, once for each line
 #: How a hand is held (`rig.grips`), of one whose fingers go straight on from it where they are not bent (`figure._Hand`). Loose, by its side, the fingers close a little more from the first to the last, and
 #: the thumb lies beside the first; open, they are a little apart and not quite straight.
 HANDS: dict[str, dict] = {
@@ -235,7 +237,11 @@ class SolidControls(Controls):
 
     def _shows(self, name, v):
         """Warns of what this figure can't show: one script may be played by several."""
-        if name in _FACE or name in SIDED:
+        if self.has is not None and not self.has - self.words:
+            part = name.split(" ")[-1].rstrip("s") + "s"
+            if name == "face" and v or name in _FACE or name in SIDED or v != "rest" and (name == "mouth" or part in ("eyes", "brows")):
+                warnings.warn_explicit(f"this figure has no face that acts, and nothing shows of {name!r}: it speaks by its head, its body and its own words", UserWarning, *call_site(), registry=_SAID)
+        elif name in _FACE or name in SIDED:
             if self.lacks(name):
                 warnings.warn(f"this figure's face has no {name!r}, and nothing shows of it. It has {', '.join(sorted({n.removesuffix('Left').removesuffix('Right') for n in self.has if ':' not in n}))}", stacklevel=5)
         elif name.split(" ")[-1].rstrip("s") in ("eye", "brow") or name == "mouth":
@@ -252,6 +258,7 @@ class SolidControls(Controls):
                 if "gaze" not in says:
                     raise ValueError(f"blink: {v} says whether it blinks as it looks elsewhere, and this pose has no \"gaze\"; an act's `blinks=(...)` places blinks")
             elif name == "face":
+                self._shows(name, v)
                 face |= _told(v)
             elif name in known:
                 self._shows(name, v)

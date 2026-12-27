@@ -101,7 +101,7 @@ class Asset(Step):
                  "base": None if based_on is None else self._picture_of(owner, based_on)}
         stands = chains.stands(kind, body, wings) if mesh is None and library is None else dict(chains.AS_IT_IS) if library is not None else {}
         if turned is not None:
-            stands["turned"] = chains.number(turned)
+            stands = {k: v for k, v in stands.items() if k != "faced"} | {"turned": chains.number(turned)}  # told, so not sought
         said = {"kind": kind, "body": body, "words": words, "style": style, "front": front, "references": references, "seed": seed, "library": library, **given, **({"wings": wings} if wings else {})}
         whole = {**said, "room": [None if v is None else chains.number(v) for v in (width, depth, height)],
                  "size": None if size is None else [chains.number(v) for v in size],
@@ -195,10 +195,10 @@ class Asset(Step):
     def scaled(self) -> float:
         """What the file is scaled by to the size that is stated now: 1, unless that changed since the thing was made."""
         form = (self.entry.get("form") or {}) if self.bound else {}
-        if not form or (form.get("extent"), form.get("exact")) == (self.form["extent"], self.form["exact"]):
+        axes = range(3) if self.form["exact"] == "room" else ["xyz".index(self.form["exact"])]
+        if not form or form.get("exact") == self.form["exact"] and all(form["extent"][k] == self.form["extent"][k] for k in axes):
             return 1.0
         has, now = [float(v) for v in self.entry["media"]["extent"]], [float(v) for v in self.form["extent"]]
-        axes = range(3) if self.form["exact"] == "room" else ["xyz".index(self.form["exact"])]
         return min((now[k] / has[k] for k in axes if has[k] > 0), default=1.0)
 
     def _shown(self) -> tuple[bytes, dict[str, Path]]:
@@ -229,7 +229,8 @@ class Asset(Step):
             room = f"{w:.3g} wide, {d:.3g} deep, {h:.3g} high"
         else:
             w, d, h = self.size
-            guess = " (two sides are a guess until it is there: size=(width, depth, height) says the room it has)" if self.guessed else ""
+            sides = " and ".join(("width", "depth", "height")[i] for i in self.guessed)
+            guess = f" ({sides} are a guess until it is there: size=(width, depth, height) says the room it has)" if self.guessed else ""
             room = f"a stand-in {w:.3g} wide, {d:.3g} deep, {h:.3g} high{guess}"
         return "\n".join([f"{self.asset_id}, a {self.kind}: {room}", *("  " + r for r in rows)])
 
@@ -252,6 +253,8 @@ def _room(asset, kind: str, body, wings, one: dict, size) -> tuple[list[float], 
     if size is not None:
         room[axis] = long
         return room, "xyz"[axis], ()
+    if kind == "thing":  # said by its height it is mostly a tree, a lamp, a bottle, by its width a table, a boat: half as large the other ways
+        return [long if i == axis else round(long / 2, 4) for i in range(3)], "xyz"[axis], tuple(i for i in range(3) if i != axis)
     each = chains.room(kind, body, wings)
     return [long if i == axis else round(long * v / each[axis], 4) for i, v in enumerate(each)], "xyz"[axis], (
         () if kind == "person" else tuple(i for i in range(3) if i != axis))
@@ -271,6 +274,8 @@ def _limits(asset, extent, near, limits) -> dict:
     if not near > 0:
         asset._refuse(f"near={near!r}: how near a camera comes to it, in metres")
     w, d, h = extent
+    if asset.guessed and asset._told["body"] is None:  # a thing's sides that nobody said are the stand-in's; it may be as large as this
+        w = d = h = max(extent)
     seen = 2160 / (.5 * float(near))  # pixels a metre through a lens of 28 degrees
     side = seen * (1.2 * (w * d + d * h + h * w)) ** .5  # its skin is about that of its box, laid out with gaps
     picture = next((p for p in (512, 1024, 2048) if p >= side), 4096)
