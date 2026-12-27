@@ -472,10 +472,9 @@ class Cut:
             return stands(self.state.state(h).node)
 
         own, above = stand(form.node), [stand(n) for n in _chain(form.node)]
-        if form.above and (hand := hand_of(form.node)) is not None:
-            above.append(by_hand(self._lies(hand)))
-        form.general = not form.short or bool(form.own & own) or any(form.above & x for x in above)
-        form.flat = form.flat and not (own | (frozenset() if form.card else frozenset().union(*above))) & {TILTED, DEEP}
+        held = frozenset() if (hand := hand_of(form.node)) is None or not (form.above or form.flat) else by_hand(self._lies(hand))
+        form.general = not form.short or bool(form.own & own) or any(form.above & x for x in (*above, held))
+        form.flat = form.flat and not (own | held | (frozenset() if form.card else frozenset().union(*above))) & {TILTED, DEEP}
 
     def _lies(self, hand) -> list:
         """How what a hand has in its group `hand` lies as this starts, which the compile is told too."""
