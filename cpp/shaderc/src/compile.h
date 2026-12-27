@@ -6,6 +6,7 @@
 #include <slang-com-ptr.h>
 
 #include "palladion/shaderc/wire/shaderc_generated.h"
+#include "shells.h"
 
 namespace palladion::shaderc {
 
@@ -21,6 +22,7 @@ class Compiler {
  private:
   class Files;
   std::unique_ptr<Files> files_;
+  std::unique_ptr<Shells> shells_;
   Slang::ComPtr<slang::IGlobalSession> global_;
   Slang::ComPtr<slang::ISession> session_;
 };

@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
+#include <vector>
 
 #include "modules.h"
 
@@ -154,7 +155,15 @@ std::shared_ptr<Client::Link> Client::link() {
   std::string socket = "0";
   char* argv[] = {program_.data(), socket.data(), nullptr};
   pid_t pid = -1;
-  const int failed = ::posix_spawn(&pid, program_.c_str(), &actions, &attributes, argv, environ);
+  std::vector<char*> with;
+  for (char** e = environ; *e; ++e) with.push_back(*e);
+#ifdef __linux__
+  // It holds the compiler and forks itself several times for each shader: in large pages, a fork copies a table a hundredth the size.
+  std::string pages = "GLIBC_TUNABLES=glibc.malloc.hugetlb=1";
+  if (!std::getenv("GLIBC_TUNABLES")) with.push_back(pages.data());
+#endif
+  with.push_back(nullptr);
+  const int failed = ::posix_spawn(&pid, program_.c_str(), &actions, &attributes, argv, with.data());
   ::posix_spawnattr_destroy(&attributes);
   ::posix_spawn_file_actions_destroy(&actions);
   ::close(fd[1]);

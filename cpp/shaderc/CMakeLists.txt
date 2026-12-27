@@ -7,7 +7,7 @@
 find_package(flatbuffers CONFIG REQUIRED)
 find_package(slang CONFIG REQUIRED PATHS "${PALLADION_ENV_SLANG_DIR}" NO_DEFAULT_PATH)
 
-pld_library(pld_shaderc_code SOURCES src/spirv.cpp src/loops.cpp src/run.cpp src/passes.cpp)
+pld_library(pld_shaderc_code SOURCES src/spirv.cpp src/loops.cpp src/run.cpp src/passes.cpp src/splice.cpp)
 target_include_directories(pld_shaderc_code SYSTEM PRIVATE "${PALLADION_ENV_VULKAN_SDK}/include")
 
 set(_schema "${CMAKE_CURRENT_SOURCE_DIR}/schema/shaderc.fbs")
@@ -26,7 +26,7 @@ set(_modules "${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang" "${CMA
              "${CMAKE_SOURCE_DIR}/shaders/package/palladion/body.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/space_rays.slang"
              "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/tables.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/skin_depth.slang"
              "${CMAKE_BINARY_DIR}/shaders/view3d/kernels/found_points.slang")  # shaders/view3d's, bound to the records of the engine's kernels
-set(_generator src/wrapper.cpp src/compile.cpp src/spirv.cpp)
+set(_generator src/wrapper.cpp src/compile.cpp src/spirv.cpp src/splice.cpp src/trim.cpp)
 list(TRANSFORM _generator PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 add_custom_command(
   OUTPUT "${_gen}/modules.cpp"
@@ -46,7 +46,7 @@ target_include_directories(pld_shaderc_messages PRIVATE "${CMAKE_CURRENT_SOURCE_
 pld_library(pld_shaderc_answers SOURCES src/wrapper.cpp src/answers.cpp PUBLIC_DEPS pld_shaderc_code pld_shaderc_messages)
 target_include_directories(pld_shaderc_answers PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-add_executable(pld-shaderc src/main.cpp src/compile.cpp src/check.cpp)
+add_executable(pld-shaderc src/main.cpp src/compile.cpp src/check.cpp src/shells.cpp src/trim.cpp)
 target_compile_options(pld-shaderc PRIVATE -Wall -Wextra)
 target_link_libraries(pld-shaderc PRIVATE pld_shaderc_answers pld_shaderc_code pld_shaderc_messages slang::slang)
 set_target_properties(pld-shaderc PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

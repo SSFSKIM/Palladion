@@ -13,6 +13,7 @@ struct Sample {
   const char* name;
   const char* text;  // EDIT is a number
   bool wire::CompileT::* kind = nullptr;  // null: an effect's or a filter's
+  std::uint32_t next = 0, first = 0;      // the words that an edit makes, and the first of its kind with the engine's part (made(), shaderc_test)
 };
 
 inline const std::vector<Sample>& samples() {
@@ -26,7 +27,7 @@ struct E : IFrameEffect {
         return float4(lerp(c.rgb, p.ink, d * d) * (1.0 + n * p.grain), c.a);
     }
 };
-)"},
+)", nullptr, 3650, 3650},
       {"a data texel", R"(import palladion.shader;
 struct E : IDataTexel {
     typealias Texel = float4;
@@ -37,7 +38,7 @@ struct E : IDataTexel {
         return float4(hills * p.x * EDIT, frac(at), 1.0);
     }
 };
-)", &wire::CompileT::texel},
+)", &wire::CompileT::texel, 7500, 7500},
       {"a paint", R"(import palladion.shader;
 struct E : IPaint {
     struct Params { float x; [Color] float3 ink; };
@@ -49,18 +50,18 @@ struct E : IPaint {
         return float4(encoded(c), 1.0) * p.x;
     }
 };
-)", &wire::CompileT::paint},
+)", &wire::CompileT::paint, 5500, 9800},
       {"a surface material", R"(import palladion.shader;
 struct E : ISurfaceMaterial {
     struct Params { float x; [Color] float3 light, dark; };
     static const uint reads = 0;
     static Material eval(Params p, MaterialPoint at) {
-        const float veins = at.noise(3u, 6.0 * EDIT * p.x, 5);
-        const float3 c = lerp(p.dark, p.light, smoothstep(-0.2, 0.4, veins));
+        const float veins = at.noise(6.0 * EDIT * p.x, 5);
+        const float3 c = lerp(p.dark, p.light, smoothstep(0.3, 0.7, veins));
         return metalRough(c, 0.0, 0.35 + 0.3 * veins);
     }
 };
-)", &wire::CompileT::material},
+)", &wire::CompileT::material, 16600, 63000},
       {"painted marks", R"(import palladion.shader;
 struct E : ILitAtPlace {
     struct Params { float x; [Color] float3 ink, shade; };
@@ -74,7 +75,7 @@ struct E : ILitAtPlace {
         return shown(tones(s, 0.1, p.shade, p.ink, 0.8, 1.2, float4(0.1, 0.4, 0.6, 0.9), 0.5) * in_mark + light.rest * 0.1);
     }
 };
-)", &wire::CompileT::material},
+)", &wire::CompileT::material, 18300, 42100},
       {"a matter", R"(import palladion.shader;
 struct E : IMatter {
     struct Params { float x; [Color] float3 iron, rust; };
@@ -83,7 +84,7 @@ struct E : IMatter {
         return Matter(lerp(p.rust, p.iron, smoothstep(0.8 * edge, 1.2 * edge, at.depth)));
     }
 };
-)", &wire::CompileT::matter},
+)", &wire::CompileT::matter, 11900, 58200},
       {"a formula along a ray", R"(import palladion.space;
 struct E : IAlongRay {
     struct Params { float x; [Color] float3 ink; };
@@ -94,7 +95,7 @@ struct E : IAlongRay {
         return Along(p.ink * (1.0 - left), left);
     }
 };
-)", &wire::CompileT::space},
+)", &wire::CompileT::space, 7600, 53000},
       {"a march of noise", R"(import palladion.space;
 struct E : IAlongRay {
     struct Params { float x; [Color] float3 ink; };
@@ -107,7 +108,7 @@ struct E : IAlongRay {
         return m.along;
     }
 };
-)", &wire::CompileT::space},
+)", &wire::CompileT::space, 23900, 23900},
       // cpp/render/source/tests/materials_test.cpp's, by which the 53rd landing saw the compiler take twice its time.
       {"mist three ways", R"(import palladion.space;
 struct E : IAlongRay {
@@ -133,7 +134,7 @@ struct E : IAlongRay {
         return Along(p.ink * (1.0 - left), left);
     }
 };
-)", &wire::CompileT::space},
+)", &wire::CompileT::space, 23300, 23300},
   };
   return all;
 }
@@ -148,6 +149,13 @@ inline wire::RequestT edited(const Sample& s, int edit, bool metal) {
   q.compile->type_name = "E", q.compile->metal = metal, q.compile->frame_height = 8, q.compile->seed = 77;
   if (s.kind) (*q.compile).*(s.kind) = true;
   return q;
+}
+
+/// How much SPIR-V came of all the stages of a compile, in words: what the time hangs on, and the same on every machine.
+inline std::uint32_t made(const wire::CompiledT& c) {
+  std::uint32_t all = 0;
+  for (const auto& s : c.stages) all += s->words;
+  return all;
 }
 
 /// The trial of what came of it, on one moment whose numbers are all the bits of `word`.

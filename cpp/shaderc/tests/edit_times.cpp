@@ -1,12 +1,14 @@
 // Where the time of one edit of a shader goes, stage by stage: `edit-times [runs] [--metal] [--only <words of a name>] [--file <path> <type>
 // <kind>]`, where nothing else runs (`devcloud run --alone`). For each shader of edits.h, or the one file, medians in ms of runs that
 // each have another number in the text: what whoever waits sees (wall) and what the processor spent on it, and below that the stages, which
-// lie side by side where each is a process of its own. By hand, in no gate; shaderc_test's bounds stand in its place there.
+// lie side by side where each is a process of its own. `first`: the wall of a run before those, with no engine's part kept yet (shells.h), as
+// one that follows a change of what the shader reads of its point has it. By hand, in no gate; shaderc_test's bounds stand in its place there.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -52,6 +54,10 @@ int main(int argc, char** argv) {
     } else if (std::atoi(a.c_str()) > 0) runs = std::atoi(a.c_str());
     else return std::fprintf(stderr, "edit-times [runs] [--metal] [--only <words>] [--file <path> <type> effect|texel|paint|material|matter|space]\n"), 2;
   }
+  // Kept here alone, so that the first of each finds nothing.
+  char kept[] = "/tmp/edit-times.XXXXXX";
+  if (!::mkdtemp(kept)) return 1;
+  ::setenv("XDG_CACHE_HOME", kept, 1);
   Client& client = Client::shared();
   (void)client.version();
   std::printf("%-26s%9s%11s%9s%9s%11s%9s\n", "ms", "from", "wall", "", "processor", "optimiser", "words");
@@ -60,7 +66,9 @@ int main(int argc, char** argv) {
     std::vector<double> wall, processor, trial;
     std::vector<std::pair<std::string, Stage>> stages;
     std::uint64_t steps = 0;
-    for (int k = 0; k < runs; ++k) {
+    double first = 0;
+    std::uint32_t made = 0, made_first = 0;
+    for (int k = -1; k < runs; ++k) {
       auto q = edits::edited(s, k, metal);
       q.compile->type_name = type;
       const double began = now();
@@ -76,8 +84,13 @@ int main(int argc, char** argv) {
       trial.push_back(now() - done);
       if (c->checked) {
         steps = c->checked->steps;
-        if (!k)
+        if (k < 0)
           for (const auto& m : c->checked->messages) std::printf("  tried: %s:%u: %s\n", m->file.c_str(), m->line, m->text.c_str());
+      }
+      (k < 0 ? made_first : made) = edits::made(*r->compiled);
+      if (k < 0) {
+        first = done - began, trial.clear();
+        continue;
       }
       wall.push_back(done - began), processor.push_back(r->compiled->processor);
       for (const auto& x : r->compiled->stages) {
@@ -88,7 +101,7 @@ int main(int argc, char** argv) {
       }
     }
     if (wall.empty()) continue;
-    std::printf("%-26s%9s%11.1f%9s%9.1f\n", s.name, "", median(wall), "", median(processor));
+    std::printf("%-26s%9s%11.1f%9s%9.1f%20u   first %.0f, %u\n", s.name, "", median(wall), "", median(processor), made, 1000 * first, made_first);
     std::sort(stages.begin(), stages.end(), [](const auto& a, const auto& b) { return median(a.second.from) < median(b.second.from); });
     for (const auto& [name, x] : stages) {
       std::printf("  %-24s%9.1f%11.1f%9s%9.1f%11.1f", name.c_str(), median(x.from), median(x.wall), "", median(x.processor), median(x.optimiser));
@@ -98,4 +111,6 @@ int main(int argc, char** argv) {
     std::printf("  %-24s%9s%11.1f   %llu steps\n", "the trial, after", "", median(trial), static_cast<unsigned long long>(steps));
     std::fflush(stdout);
   }
+  std::error_code ec;
+  std::filesystem::remove_all(kept, ec);
 }

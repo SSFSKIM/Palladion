@@ -11,10 +11,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <thread>
 
+#include "edits.h"
 #include "palladion/shaderc/client.h"
 #include "palladion/shaderc/kernels.h"
 #include "palladion/shaderc/passes.h"
@@ -1528,6 +1530,81 @@ TEST(Shaderc, WhatAShaderDoesToTheCompilerEndsThere) {
   EXPECT_NE(own.process(), was);
   Client none("/nowhere/pld-shaderc");
   EXPECT_THROW(none.ask(compile(kLook, "Grade")), std::runtime_error);
+}
+
+/// A compiler whose kept parts of the engine's kernels lie in a folder of its own, which is empty.
+class KeptApart {
+ public:
+  KeptApart() {
+    if (const char* had = std::getenv("XDG_CACHE_HOME")) had_ = had;
+    ::setenv("XDG_CACHE_HOME", folder_.c_str(), 1);
+    (void)own.version();  // it is started with that
+    had_.empty() ? ::unsetenv("XDG_CACHE_HOME") : ::setenv("XDG_CACHE_HOME", had_.c_str(), 1);
+  }
+  ~KeptApart() { std::filesystem::remove_all(folder_); }
+  Client own;
+  const std::string folder_ = [] {
+    std::string f = (std::filesystem::temp_directory_path() / "pld-shells-XXXXXX").string();
+    return std::string(::mkdtemp(f.data()));
+  }();
+
+ private:
+  std::string had_;
+};
+
+TEST(ShadercEdits, AnEditMakesNoMoreCodeThanItDid) {
+  // The compiler's time goes by how much code it makes, and that is the same on a busy machine. What an edit makes once the engine's part of
+  // the kernel is kept, and what the first makes with that part, each with a quarter to spare: a change that doubles one says here what it costs
+  // every author. `edit-times` shows where it went; whoever makes the engine's own part larger with good reason writes the new figure.
+  KeptApart x;
+  for (const edits::Sample& s : edits::samples()) {
+    const auto first = x.own.ask(edits::edited(s, 0, false)), next = x.own.ask(edits::edited(s, 1, false));
+    ASSERT_TRUE(first->compiled && next->compiled) << s.name;
+    ASSERT_EQ(said(first->compiled->messages) + said(next->compiled->messages), "") << s.name;
+    EXPECT_LE(edits::made(*first->compiled), s.first * 5 / 4) << s.name;
+    EXPECT_LE(edits::made(*next->compiled), s.next * 5 / 4) << s.name;
+    for (const auto& stage : next->compiled->stages) EXPECT_TRUE(stage->name.find("shell ") == stage->name.npos && stage->name.find("far ") == stage->name.npos) << s.name << " is not put together from what is kept: " << stage->name;
+  }
+}
+
+TEST(ShadercEdits, WhatIsShippedDoesNotHangOnWhatWasKept) {
+  KeptApart x, y;
+  const auto codes = [](Client& c, const edits::Sample& s, int edit) {
+    const auto r = c.ask(edits::edited(s, edit, false));
+    std::vector<std::vector<std::uint8_t>> all;
+    for (const auto& k : r->compiled->codes) all.push_back(k->code);
+    for (const auto& k : r->compiled->places) all.push_back(k->code);
+    return all;
+  };
+  for (const edits::Sample& s : edits::samples()) {
+    (void)codes(x.own, s, 1);
+    const auto kept = codes(x.own, s, 2), made = codes(y.own, s, 2);
+    ASSERT_FALSE(kept.empty()) << s.name;
+    EXPECT_EQ(kept, made) << s.name;
+  }
+  // A file that was cut off, as by a full disk, is made anew.
+  for (const auto& f : std::filesystem::directory_iterator(x.folder_ + "/palladion/shells")) std::filesystem::resize_file(f.path(), std::filesystem::file_size(f.path()) / 2);
+  const edits::Sample paint = edits::samples()[2];
+  EXPECT_EQ(codes(x.own, paint, 3), codes(y.own, paint, 3));
+}
+
+TEST(ShadercEdits, AFileOfManyShadersIsCheckedWhole) {
+  // The kernels are made from what the type names, and what is wrong elsewhere is told as ever.
+  std::string others;
+  for (int k = 0; k < 60; ++k) others += "float other" + std::to_string(k) + "(float a, float b) { return lerp(a, b, 0.5) * smoothstep(0.1, 0.9, a); }\n";
+  const std::string one = "float mine(float a) { return a * 0.5; }\n", long_one = effect("return c * mine(p.x);", "float x;", others + one), short_one = effect("return c * mine(p.x);", "float x;", std::string(60, '\n') + one);
+  const auto a = client().ask(compile(long_one, "E")), b = client().ask(compile(short_one, "E"));
+  ASSERT_EQ(said(a->compiled->messages), "");
+  ASSERT_FALSE(a->compiled->codes.empty());
+  EXPECT_EQ(a->compiled->codes[0]->code, b->compiled->codes[0]->code);
+  EXPECT_EQ(a->compiled->line, b->compiled->line);
+  const std::string wrong = effect("return c * mine(p.x);", "float x;", others + "float bad(float a) { return a * q; }\n" + one);
+  EXPECT_EQ(compiled_says(wrong), "look.slang:62: undefined identifier 'q'\n");
+  // What it names by another name than a call's is there: a struct through an alias, a function through an extension.
+  EXPECT_EQ(compiled_says(effect("Two t; t.a = p.x; return c * t.sum();", "float x;", others + "struct One { float a; };\ntypealias Two = One;\nfloat twice(float a) { return a + a; }\nextension One { float sum() { return twice(a); } }\n")), "");
+  // A fault that is met as the code is read, in a function it does name.
+  const std::string deep = compiled_says(effect("return c * mine(p.x);", "float x;", others + "float mine(float a) { return a / 0.0 * float(int(a) / 0); }\n"));
+  EXPECT_NE(deep.find("look.slang:62: "), deep.npos) << deep;
 }
 
 TEST(Shaderc, RequestsAreAnsweredSideBySide) {

@@ -412,9 +412,9 @@ std::string examined_ray(const Kernel& k, const std::string& values, const std::
     f.type = kFloat, f.size = std::uint8_t(size);
     s += value(f, "pldPush.pldPoint", at) + ", ";
   }
-  return s + "1.0);\n    if (pldPush.pldPoint[" + std::to_string(std::uint32_t(kRayAsks)) + "] != 0u) {\n"
-             "        pldPush.output[t.xy] = float4(askedOnce<" + k.type_name + ">(p, ray, 0u) ? 1.0 : 0.0, 0.0, 0.0, 1.0);\n        return;\n    }\n"
-             "    const Along a = " + k.type_name + "::eval(p, ray, pldPush.pldPoint[" + std::to_string(std::uint32_t(kRaySeed)) + "]);\n"
+  return s + "1.0);\n    const bool pldAsks = pldPush.pldPoint[" + std::to_string(std::uint32_t(kRayAsks)) + "] != 0u;\n    bool pldOnce;\n"
+             "    const Along a = alongOf<" + k.type_name + ">(p, ray, pldPush.pldPoint[" + std::to_string(std::uint32_t(kRaySeed)) + "], pldAsks, pldOnce);\n"
+             "    if (pldAsks) {\n        pldPush.output[t.xy] = float4(pldOnce ? 1.0 : 0.0, 0.0, 0.0, 1.0);\n        return;\n    }\n"
              "    const float3 t3 = a.through;\n"
              "    const float share = any(t3 < -0.001) || any(t3 > 1.001) ? -1.0 : any(a.light < 0.0) ? -2.0 : dot(t3, float3(0.2126, 0.7152, 0.0722));\n"
              "    pldPush.output[t.xy] = float4(a.light, share);\n}\n";
@@ -543,13 +543,94 @@ std::string shipped_paint(const Kernel& k, const std::string& values, const std:
          "}\n";
 }
 
-std::string head(const Kernel& k) { return "import palladion.shader;\nimport palladion.graph.rounding;\nimport palladion.graph.tables;\nimport \"" + k.module_path + "\";\n" + kSetters + k.formulas; }
+/// What the type's function is called with, as its declaration has it, and what it gives.
+struct Asked {
+  const char *gives, *takes, *names, *interface, *function;
+};
+Asked asked_of(Point p, bool place) {
+  if (place) return {"LightPlace", "PlacePoint at", "at", "ILitAtPlace", "place"};
+  switch (p) {
+    case kPainted: return {"Answer", "MaterialPoint at, Arriving light", "at, light", "IPaintedSurface", "eval"};
+    case kPaint: return {"float4", "PaintPoint at, uint seed", "at, seed", "IPaint", "eval"};
+    case kAlongRay: return {"Along", "Ray ray, uint seed", "ray, seed", "IAlongRay", "eval"};
+    case kMatter: return {"Matter", "InsidePoint at, uint seed", "at, seed", "IMatter", "at"};
+    default: return {"Material", "MaterialPoint at", "at", "ISurfaceMaterial", "eval"};
+  }
+}
+constexpr const char* kStandIn = "PldAuthor";
+constexpr const char* kNoWalk = "export public static const bool kWalksHere = false;\n";  // palladion.space, walkMet
+/// The textures that are pushed beside the values' address, as what a function takes.
+std::vector<std::string> pushed_handles(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool surface) {
+  std::vector<std::string> all;
+  std::uint32_t handle = 0;
+  for (const auto& f : fields) {
+    if (numbers(f->type)) continue;
+    if (!grid_axes(f->type) && !surface && f->type != kSampler) all.push_back(std::string(handle_type(f->type)) + " pldHandle" + std::to_string(handle));
+    handle += grid_axes(f->type) ? kGridTextures : 1;
+  }
+  return all;
+}
+std::string joined(const std::vector<std::string>& all, const char* before, bool names) {
+  std::string s;
+  for (const std::string& a : all) s += before + (names ? a.substr(a.find(' ') + 1) : a);
+  return s;
+}
+/// The type that a shell is made round. What it answers lies in memory, so that nothing is known of it; and what the author's code may do beside
+/// answering, it does: a gas tells of its march (palladion.space).
+std::string stand_in(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool place) {
+  const std::vector<std::string> handles = pushed_handles(fields, on_surface(k.point) || k.point == kMatter);
+  const auto declared = [&](const Asked& a, const std::string& name, const std::string& at) {
+    return "[noinline] " + std::string(a.gives) + " " + name + "(uint* values" + joined(handles, ", ", false) + ", " + a.takes + ") {\n" + (k.point == kAlongRay ? "    toldOf(ray, values);\n" : "") +
+           "    return ((" + a.gives + "*)values)[uint(" + at + ")];\n}\n";
+  };
+  const Asked a = asked_of(k.point, false), l = asked_of(k.point, true);
+  const auto calls = [&](const Asked& x, const std::string& name) {
+    return "    static " + std::string(x.gives) + " " + x.function + "(Params p, " + x.takes + ") { return " + name + "(p.values" + joined(handles, ", p.", true) + ", " + x.names + "); }\n";
+  };
+  std::string s = declared(place ? l : a, kAsk, k.point == kAlongRay ? "ray.near" : place ? "at.value" : k.point == kPaint ? "at.along" : k.point == kMatter ? "at.width" : "at.frame") +
+                  "[noinline] uint " + kOwnWords + "(uint* values) { return values[0]; }\n"
+                  "struct " + kStandIn + " : " + (place ? l : a).interface + " {\n    struct Params { uint* values; " + joined(handles, "", false).insert(0, "") + "};\n";
+  if (!handles.empty()) {  // each a member of its own
+    const std::string together = joined(handles, "", false);
+    std::string apart;
+    for (const std::string& h : handles) apart += h + "; ";
+    s.replace(s.rfind(together), together.size(), apart);
+  }
+  if (on_surface(k.point) || k.point == kPaint) s += "    static const uint reads = " + std::to_string(k.reads & 31u) + "u;\n";
+  if (k.point == kPainted) s += "    static const uint lamps = 0u;\n";  // `told` says it
+  s += place ? calls(l, kAsk) + "    static Answer eval(Params p, MaterialPoint at, Arriving light) { return ((Answer*)p.values)[0]; }\n" : calls(a, kAsk);
+  return s + "}\n";
+}
+
+std::string head(const Kernel& k) { return "import palladion.shader;\nimport palladion.graph.rounding;\nimport palladion.graph.tables;\n" + (k.role == Role::Shell ? std::string() : "import \"" + k.module_path + "\";\n" + kSetters + k.formulas); }
 
 /// What of a block holds the values and the handles, and the statements that fill Params from it.
 struct Filling {
   std::string values, pushed, fill;
   std::map<std::string, std::string> engines;  // of kInsideFields, each one's value
 };
+/// Of a shell: where the values lie, for the stand-in; and the engine's own, which follow those of Params.
+Filling handed_on(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool surface) {
+  Filling out;
+  const std::string from = surface ? "(uint*)pldValues" : "(uint*)pldPush.pldValues";
+  out.fill = "    p.values = " + from + ";\n";
+  for (const std::string& h : pushed_handles(fields, surface)) {
+    const std::string name = h.substr(h.find(' ') + 1);
+    out.pushed += h + "; ", out.fill += "    p." + name + " = pldPush." + name + ";\n";
+  }
+  std::uint32_t at = 0;
+  for (const auto& f : fields)
+    if (engines(*f)) {
+      std::string s;
+      for (std::uint32_t e = 0; e < f->elements; ++e) {
+        std::string row = row_type(*f) + "(";
+        for (std::uint32_t c = 0; c < f->size; ++c, ++at) row += (c ? ", " : "") + ("asfloat(((uint*)pldValues)[" + std::string(kOwnWords) + "((uint*)pldValues) + " + std::to_string(at) + "u])");
+        s += (e ? ", " : "") + row + ")";
+      }
+      out.engines[f->name] = f->elements > 1 ? matrix_type(*f, f->elements) + "(" + s + ")" : s;
+    }
+  return out;
+}
 Filling filling(const Block& b, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far, bool surface) {
   const std::string from = !far ? "pldPush." : surface ? "pldValues->" : "pldPush.pldValues->";
   Numbers given(fields, tables, b.words, from, far ? Numbers::Far : b.far ? Numbers::Unlaid : Numbers::Pushed);
@@ -642,10 +723,17 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
   static const char* const texels[] = {"float", "float2", "float4", "float", "float2", "float4", "uint", "uint2", "uint4"};
   const bool surface = on_surface(k.point);
   const Block b = block_of(fields, k.repeats, k.point);
+  if (k.role == Role::Shell) {
+    Kernel of = k;
+    of.type_name = kStandIn;
+    const auto [values, pushed, fill, _] = handed_on(fields, surface);
+    const std::string all = head(k) + (surface ? "import palladion.graph.material_points;\n" + std::string(k.point == kMaterial ? "import palladion.graph.found_points;\n" : "") : b.space ? "import palladion.graph.space_rays;\n" : "") + stand_in(k, fields, false);
+    return all + (surface ? shipped_surface(of, values, fill) : b.paint ? shipped_paint(of, values, pushed, fill) : shipped_ray(of, values, pushed, fill));
+  }
   const auto [values, pushed, fill, _] = filling(b, fields, tables, far, surface);
   if (surface) return head(k) + "import palladion.graph.material_points;\n" + (far && k.point == kMaterial ? "import palladion.graph.found_points;\n" : "") + (!far ? examined_surface(k, values, fill) : shipped_surface(k, values, fill));
   if (b.paint) return head(k) + (far ? shipped_paint(k, values, pushed, fill) : examined_paint(k, values, fill));
-  if (b.space) return head(k) + "import palladion.graph.space_rays;\n" + (far ? shipped_ray(k, values, pushed, fill) : examined_ray(k, values, fill));
+  if (b.space) return head(k) + "import palladion.graph.space_rays;\n" + (far ? shipped_ray(k, values, pushed, fill) : kNoWalk + examined_ray(k, values, fill));
   const std::string texel = k.point == kDataTexel ? texels[k.format] : "float4";
   std::string s = head(k);
   if (k.repeats) s += "int2 pldExtent(uint v) { return int2(int(v & 0xffffu), int(v >> 16)); }\n";
@@ -681,8 +769,46 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
 }
 
 std::string place_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far) {
+  if (k.role == Role::Shell) {
+    Kernel of = k;
+    of.type_name = kStandIn;
+    return head(k) + "import palladion.graph.material_points;\n" + stand_in(k, fields, true) + shipped_place(of, "", handed_on(fields, true).fill);
+  }
   const auto [values, pushed, fill, _] = filling(block_of(fields, false, k.point), fields, tables, far, true);
   return head(k) + "import palladion.graph.material_points;\n" + (far ? shipped_place(k, values, fill) : examined_place(k, values, fill));
+}
+
+std::string part_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool place) {
+  const bool surface = on_surface(k.point) || k.point == kMatter;
+  auto [values, pushed, fill, _] = filling(block_of(fields, false, k.point), fields, tables, true, surface);
+  if (!surface) {  // the function's own arguments stand where the kernel's push does
+    for (std::size_t at; (at = fill.find("pldPush.pldValues->")) != fill.npos;) fill.erase(at, 8);
+    for (std::size_t at; (at = fill.find("pldPush.pldHandle")) != fill.npos;) fill.erase(at, 8);
+    for (std::size_t at; (at = fill.find("(uint*)pldPush.")) != fill.npos;) fill.erase(at + 7, 8);
+  }
+  std::uint32_t own = 0;
+  for (const auto& f : fields)
+    if (numbers(f->type) && !engines(*f)) own += std::uint32_t(f->size) * f->elements;
+  const std::vector<std::string> handles = pushed_handles(fields, surface);
+  const Asked a = asked_of(k.point, place);
+  // The entry is there so that the functions are; it is left behind (splice.h). What they are given comes out of a loop, or the compiler made
+  // of them such as take an address.
+  std::string entry, members;
+  for (std::string rest = std::string(a.takes) + ", "; !rest.empty();) {
+    const std::string one = rest.substr(0, rest.find(", ")), type = one.substr(0, one.find(' ')), name = one.substr(one.find(' ') + 1);
+    members += type + "* " + name + "; ", entry += ", pldAny(pldPush." + name + ", pldPush.many)";
+    rest.erase(0, rest.find(", ") + 2);
+  }
+  std::string own_handles;
+  for (const std::string& h : handles) own_handles += h + "; ";
+  if (k.point == kAlongRay) members += "Heard* heard; ";
+  return head(k) + (k.point == kAlongRay ? "import palladion.space;\n" + std::string(kNoWalk) : "") + "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n"
+         "[noinline] " + a.gives + " " + kAsk + "(uint* pldFrom" + joined(handles, ", ", false) + ", " + a.takes + ") {\n    PldValues* pldValues = (PldValues*)pldFrom;\n    " + k.type_name + ".Params p;\n" + k.asked + fill +
+         "    return " + k.type_name + "::" + a.function + "(p, " + (k.point == kMatter ? "at, " + std::to_string(k.seed) + "u" : std::string(a.names)) + ");\n}\n"  // its shell is one for all seeds
+         "[noinline] uint " + kOwnWords + "(uint* values) { return " + std::to_string(own) + "u; }\n"
+         "struct PldPush { uint* values; " + own_handles + members + a.gives + "* to; uint* words; uint many; };\n[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
+         "T pldAny<T>(T* from, uint many) {\n    T one = from[0];\n    for (uint k = 1u; k < many; ++k) one = from[k];\n    return one;\n}\n"
+         "[shader(\"compute\")] [numthreads(1, 1, 1)]\nvoid " + kEntry + "() {\n" + (k.point == kAlongRay ? "    hear(pldPush.heard);\n" : "") + "    pldPush.to[0] = " + kAsk + "(pldPush.values" + joined(handles, ", pldPush.", true) + entry + ");\n" + (k.point == kAlongRay ? "    heard(pldPush.heard);\n" : "") + "    pldPush.words[0] = " + kOwnWords + "(pldPush.values);\n}\n";
 }
 
 std::string matter_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables) {
@@ -708,14 +834,17 @@ std::string matter_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wi
 }
 
 std::string matter_face(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables) {
-  const auto [values, pushed, fill, told] = filling(block_of(fields, false, k.point), fields, tables, true, true);
+  const auto [values, pushed, fill, told] = k.role == Role::Shell ? handed_on(fields, true) : filling(block_of(fields, false, k.point), fields, tables, true, true);
+  const std::string type = k.role == Role::Shell ? kStandIn : k.type_name;
+  Kernel round = k;
+  round.type_name = type;
   const auto of = [&](const char* name, const char* none) { const auto at = told.find(name); return at == told.end() ? std::string(none) : at->second; };
   const bool deep = (k.reads & kReadsDepth) != 0;
-  return head(k) + "import palladion.graph.material_points;\nimport palladion.graph.found_points;\n" + (deep ? "import palladion.graph.skin_depth;\n" : "") +
-         shipped_surface(k, values, fill, "faceOf(" + k.type_name + "::at(p, insideOf(at, " + of(kRestField, "float3x4(0.0)") + ", " + of("at.seconds", "0.0") + ", " +
+  return head(k) + "import palladion.graph.material_points;\nimport palladion.graph.found_points;\n" + (deep ? "import palladion.graph.skin_depth;\n" : "") + (k.role == Role::Shell ? stand_in(k, fields, false) : std::string()) +
+         shipped_surface(round, values, fill, "faceOf(" + type + "::at(p, insideOf(at, " + of(kRestField, "float3x4(0.0)") + ", " + of("at.seconds", "0.0") + ", " +
                                               // Copies have looks of their own past the draws', and nothing cuts them.
                                               (deep ? "pldPush.view->deeps != 0u && pldLook < pldPush.view->copies ? ((SkinOf*)((uint*)pldPush.looks + pldPush.view->deeps) + pldLook)->depth(at.own) : 0.0" : "0.0") +
-                                              "), " + std::to_string(k.seed) + "u), look, " + of("inside.way", "0.0") + ", look.lit() ? pldInside : " + of("inside.light", "0.0") + ")");
+                                              "), " + (k.role == Role::Shell ? std::string("0") : std::to_string(k.seed)) + "u), look, " + of("inside.way", "0.0") + ", look.lit() ? pldInside : " + of("inside.light", "0.0") + ")");
 }
 
 std::string passes_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables) {
