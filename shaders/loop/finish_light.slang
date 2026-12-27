@@ -76,6 +76,13 @@ float2 mostOf(Places p, float4 q) {
     [ForceUnroll] for (uint j = 1; j < 4; ++j) sum += q[j] * float2(most(p.at[j].ow.xyz), most(p.at[j].s.xyz));
     return sum;
 }
+// Whether no place of a pixel shows a channel above `least`, by what each has. Then the pixel doesn't either.
+bool dimmer(Places p, float least) {
+    float drawn = most(p.at[0].ow.xyz), lit = most(sceneInSrgb(p.at[0].s.xyz));
+    if (p.apart)
+        [ForceUnroll] for (uint j = 1; j < 4; ++j) drawn = max(drawn, most(p.at[j].ow.xyz)), lit = max(lit, most(sceneInSrgb(p.at[j].s.xyz)));
+    return (max(drawn, 0.0) + lookMost(gLight.flags >> 8, least >= 1.0 && !(drawn > 0.0)) * max(lit, 0.0)) * gLight.exposure <= least;
+}
 // A pixel's light as it is, before the look, with what shows without one.
 float3 bareOf(Places p, float4 q) {
     float3 sum = p.at[0].ow.xyz + sceneInSrgb(p.at[0].s.xyz);
@@ -119,9 +126,9 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSp
             linesLaid(lines, drawn, O, W, S, C);
             places.at[j] = { float4(O, W), float4(S, C) };
         }
-    const float2 bright = mostOf(places, shares);
     // What can't glow is most of a frame.
-    if ((bright.x + LOOK_MOST * bright.y) * gLight.exposure <= least && all(ov.o == 0.0)) return to;
+    if (all(ov.o == 0.0) && dimmer(places, least)) return to;
+    const float2 bright = mostOf(places, shares);
     const Held held = { places };
     const float3 B = pixelPicture(held, shares, 1.0, places.apart ? meanOf(held, shares, 1.0) : onlyOf(places.at[0])), bare = bareOf(places, shares);
     to.plain = ov.a == 0.0 && all(ov.o == 0.0);
