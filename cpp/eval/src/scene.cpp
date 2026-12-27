@@ -1020,9 +1020,11 @@ void Preparer::layers(const S::ScenePackage& pkg) {
     take(l.node, K::Transform, {P::WorldChoice, P::Distance, P::LayerOpacity, P::PlaneTurn});
     take(l.node, K::Paint);  // with it the StrokeScale of all above
     if (std::ranges::none_of(l.entries, [](const auto& x) { return x.blurred || x.lies; })) continue;
+    if (e_.nodes[l.node].flat_copies()) take(l.node, K::Geometry);
     std::vector<std::uint32_t> below = e_.nodes[l.node].children;  // where the parts stand (FrameLayers::together)
     for (std::size_t k = 0; k < below.size(); ++k) {
       take(below[k], K::Transform), take(below[k], K::Paint);
+      if (e_.nodes[below[k]].flat_copies()) take(below[k], K::Geometry);
       below.insert(below.end(), e_.nodes[below[k]].children.begin(), e_.nodes[below[k]].children.end());
     }
   }
@@ -3297,10 +3299,8 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
       const std::uint32_t child = rows.child(r);
       if (child >= of.size() || of[child] == kNone) continue;
       const RowMap row = rows.map(r);
-      Mat4 at = kIdentity, held;
-      for (int j = 0; j < 3; ++j)
-        for (int k = 0; k < 4; ++k) at[std::size_t(4 * k + j)] = row.m[j][k];
-      at = multiply(base, at);
+      Mat4 held;
+      const Mat4 at = multiply(base, row.whole());
       std::array<double, 6> one;
       if (p.flat) {
         one = subtree_box(of[child], anchors, scene, content, path,
