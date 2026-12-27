@@ -16,7 +16,8 @@ def whole(p: Path, had: set[Path] | None = None) -> str:
     if p.suffix != ".slang":
         return text
     had = set() if had is None else had
-    dirs = [p.parent] + [d / "common" for d in p.resolve().parents if (d / "common/palladion").is_dir()]
+    # What bind.py writes lies in the build's tree, which may be anywhere.
+    dirs = [p.parent, Path(__file__).resolve().parents[2] / "shaders/common"]
 
     def included(m: re.Match) -> str:
         found = next((d / m[1] for d in dirs if (d / m[1]).exists()), None)

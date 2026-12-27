@@ -158,15 +158,17 @@ struct Things : eval::test::Rows {
     const U sheet = surface(0, u * 1.6 - 0.4, v * 0.7 - 1.9, high, 12), wavy = shader(At::SurfaceMaterial, "Placed", kLook);
     shader_value(wavy, "often", {5}), shader_value(wavy, "share", {0.7});
     wear(sheet, wavy);
-    // A box that is cut open, all of whose sides and whose cut face let something through.
+    // A box that is cut open, all of whose sides and whose cut face let something through. What the cutter takes away is among the view's
+    // fragments too, which whoever shades them leaves out, as whoever follows rays does.
     std::vector<double> corners;
     std::vector<U> sides;
     for (U k = 0; k < 8; ++k)
       for (const double x : {k & 1 ? .7 : -.7, k & 2 ? .5 : -.5, k & 4 ? .5 : -.5}) corners.push_back(x);
     for (const auto& q : {std::array<U, 4>{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}})
       for (const U k : {0, 1, 2, 0, 2, 3}) sides.push_back(q[k]);
-    const U box = mesh(0), stone = shader(At::SurfaceMaterial, "Stone", kLook);
+    const U box = mesh(0);
     resources.back() = mesh_of(corners, {}, sides);
+    const U stone = shader(At::SurfaceMaterial, "Stone", kLook);
     shader_value(stone, "base", {0.5, 0.45, 0.4});
     base(box, P::Rotation, constant({std::sin(0.2), 0.15, 0, std::cos(0.2)})), base(box, P::Translation, constant({2.4, -1.1, 0}));
     schema::NodeKindUnion k;
@@ -175,7 +177,7 @@ struct Things : eval::test::Rows {
     base(cutter, P::Rotation, constant({0.3, 0, 0, std::sqrt(1 - 0.09)})), base(cutter, P::Translation, constant({2.4, -1.1, 0.1}));
     pkg->composition->nodes[box]->cut_by = {cutter};
     wear(box, stone);
-    pkg->composition->nodes[box]->kind.AsSurface()->body = true, pkg->composition->nodes[box]->kind.AsSurface()->double_sided = false;
+    pkg->composition->nodes[box]->kind.AsSurface()->body = true;
   }
   void copies() {
     const U of = table(kRows);
@@ -229,6 +231,7 @@ struct Asking {
 constexpr char kAsk[] = "check.opacity", kRead[] = "check.opacity.read";
 enum Port_ : U { Through, Scene, Surfaces, Rows, Textures };
 enum Own : U { Camera, Words, First };
+constexpr U kWork = U(First) + U(opacity::Asked::Work), kReported = U(First) + U(opacity::Asked::Reported);
 
 void register_ask(graph::Registry& r, std::shared_ptr<const package::Package> package, std::shared_ptr<const Asking> asking) {
   using namespace graph;
@@ -274,14 +277,14 @@ void register_ask(graph::Registry& r, std::shared_ptr<const package::Package> pa
     f.passes = asked->begin(n);
     f.passes.push_back({"clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Words), gpu::Access::Write, copy}}, {}, {}});
     for (U w = 0; w < asking->waves; ++w) {
-      PassTemplate p{"rays", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::own(First + opacity::Asked::Work), gpu::Access::ReadWrite, cs}, {SlotRef::own(Camera), gpu::Access::Read, cs}, {SlotRef::own(Words), gpu::Access::Read, cs}, {SlotRef::input(Scene), gpu::Access::Read, cs}}, {}, {}};
+      PassTemplate p{"rays", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::own(kWork), gpu::Access::ReadWrite, cs}, {SlotRef::own(Camera), gpu::Access::Read, cs}, {SlotRef::own(Words), gpu::Access::Read, cs}, {SlotRef::input(Scene), gpu::Access::Read, cs}}, {}, {}};
       f.passes.push_back(std::move(p));
       f.passes.push_back(asked->groups()), f.passes.push_back(asked->answers(n, SlotRef::own(Words)));
     }
     f.passes.push_back(asked->report());
     for (U k = 0; k < 4; ++k)
       f.passes.push_back({"read", gpu::PassKind::Copy, 0, Axis::None, {{k < 3 ? SlotRef::input(Through, 0, k) : SlotRef::own(Words), gpu::Access::Read, copy}, {SlotRef::output(Port::Main, k), gpu::Access::Write, copy}}, {}, {}});
-    f.judged = {{"lists", {First + opacity::Asked::Reported}}};
+    f.judged = {{"lists", {kReported}}};
     return f;
   };
   i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{Bytes(c.width) * c.height * 4, kMostEntries * 16, kMostEntries * 16, Bytes(c.width) * c.height * 4}}; };
@@ -302,12 +305,12 @@ void register_ask(graph::Registry& r, std::shared_ptr<const package::Package> pa
     room(room_of(c.sizes))([&](opacity::Asked::Room r) { asked->put(c, r, asking->step); });
   };
   i.exec.record = [=](RecordContext& c) {
-    room(room_of(c.sizes))([&](opacity::Asked::Room r) {
+    room(room_of(c.sizes))([&](opacity::Asked::Room r) -> void {
       const std::string& name = c.tmpl.name;
-      if (name == "clear") return c.list.fill(c.pass, 0, c.sizes.slots[Words], 0);
+      if (name == "clear") return void(c.list.fill(c.pass, 0, c.sizes.slots[Words], 0));
       if (name == "read") {
         const auto bytes = [&](U use) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[use][0]].slot].bytes; };
-        return c.list.copy(c.pass, 0, 0, std::min(bytes(0), bytes(1)));
+        return void(c.list.copy(c.pass, 0, 0, std::min(bytes(0), bytes(1))));
       }
       if (name == "opacity.groups") return asked->record_groups(c, r);
       if (name == "opacity.answers") return asked->record_answers(c, r, 0);
@@ -356,7 +359,7 @@ class OpacityAlone : public ::testing::Test {
     for (const gpu::Incident& i : device->errors(errors_).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
   }
 
-  void prepare(Things things, U steps) {
+  void prepare(Things& things, U steps) {
     const auto opened = things.open();
     ASSERT_TRUE(opened);
     workers_ = std::make_shared<SceneWorkers>(opened);
@@ -458,16 +461,18 @@ class OpacityAlone : public ::testing::Test {
       double through = 1;
       U n = 0;
       bool whole = true;
+      std::string which;
       for (U at = of(0, p, U(0)); at && n < 64; ++n) {
         const Entry e = of(1, at - 1, Entry{});
         whole = whole && e.samples == 15 && e.pixel == (p % kWide | p / kWide << 16);
-        through *= 1 - of(2, at - 1, Record{}).opacity();
+        const double covers = of(2, at - 1, Record{}).opacity();
+        through *= 1 - covers, which += " " + std::to_string(e.triangle) + ": " + std::to_string(covers);
         at = e.next;
       }
       if (!whole) continue;
       const double is = lets(word(a, p)), away = std::abs(is - through);
       ++counted[n], most = std::max(most, away);
-      if (away > off && wrong++ < 6) ADD_FAILURE() << "pixel " << p % kWide << ", " << p / kWide << ": rays go through " << is << ", and its " << n << " fragments let " << through << " through";
+      if (away > off && wrong++ < 6) ADD_FAILURE() << "pixel " << p % kWide << ", " << p / kWide << ": rays go through " << is << ", and its " << n << " fragments let " << through << " through (triangle: opacity," << which << ")";
     }
     EXPECT_EQ(wrong, 0u);
     ::testing::Test::RecordProperty("most", std::to_string(most));
@@ -530,7 +535,8 @@ class OpacityAlone : public ::testing::Test {
 };
 
 TEST_F(OpacityAlone, IsWhatThePictureShows) {
-  ASSERT_NO_FATAL_FAILURE(prepare(Things{}, 1));
+  Things things;
+  ASSERT_NO_FATAL_FAILURE(prepare(things, 1));
   const auto once = std::make_shared<Asking>();
   ASSERT_NO_FATAL_FAILURE(run(once));
   const auto counted = check(*once, 3e-3);

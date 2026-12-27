@@ -33,12 +33,12 @@ struct OpacityShape {
 };
 // The copies of a draw at one of their steps (rays.h, CopiesOf).
 struct OpacityCopies {
-    float space[12], below[12];
+    float4 space[3], below[3];  // rows
     uint source, matrices;  // which of the sources has the rows' matrices, and where, in words
     uint first, rows;       // its instances
 };
 struct OpacityLook {
-    ImageHead head;
+    ImageHead head;           // the first of it: Metal takes no address of a field
     uint shapes, shapeCount;  // words: a shape for each step, or fewer: the last then stands for the rest
     uint values, valueSteps;  // words: what Params is filled from, for each step, likewise
     uint valueWords, valueRows;  // how many each has; and how many lie side by side for each step, one for each row of the copies' table, or 1
@@ -47,7 +47,7 @@ struct OpacityLook {
     float opacity;            // and its own opacity, by which the shader's is multiplied
     uint own, ownBase, ownOpacity;  // one more than which of the sources has the copies' own, and where the first row's are, in words, or ~0
     uint cut;                 // of a cut face MaterialLook.cut's, else 0
-    float inside[12];         // and three rows that lead from its corners' space to its body's own
+    float4 inside[3];         // and three rows that lead from its corners' space to its body's own
 };
 
 public struct OpacityPlace {
@@ -95,9 +95,9 @@ public OpacityPlace opacityPlace(uint* asks, uint64_t* sources, uint code, uint 
         for (uint k = 1u; k < look->copyCount && e.instance - c->first >= c->rows; ++k) c = c + 1;
         row = min(e.instance - c->first, c->rows - 1u);
         float* m = (float*)sources[c->source] + (c->matrices + 12u * row);
-        const float4 bx = rowAt(c->below, 0u), by = rowAt(c->below, 1u), bz = rowAt(c->below, 2u);
+        const float4 bx = c->below[0], by = c->below[1], bz = c->below[2];
         const float4 x = rowThrough(rowAt(m, 0u), bx, by, bz), y = rowThrough(rowAt(m, 1u), bx, by, bz), z = rowThrough(rowAt(m, 2u), bx, by, bz);
-        place = placedBy(rowThrough(rowAt(c->space, 0u), x, y, z), rowThrough(rowAt(c->space, 1u), x, y, z), rowThrough(rowAt(c->space, 2u), x, y, z));
+        place = placedBy(rowThrough(c->space[0], x, y, z), rowThrough(c->space[1], x, y, z), rowThrough(c->space[2], x, y, z));
         if (look->own != 0u) {
             uint* own = (uint*)sources[look->own - 1u];
             if (look->ownBase != ~0u) base = words3(own + look->ownBase + 3u * row);
@@ -142,12 +142,12 @@ public OpacityPlace opacityPlace(uint* asks, uint64_t* sources, uint code, uint 
     at.base = base;
     at.cut = (look->cut & 1u) != 0u, at.insideGiven = (look->cut & 2u) != 0u;
     if (at.cut) {  // it is told its body's own space, and has no images: found_point.slang
-        const float4 x = rowAt(look->inside, 0u), y = rowAt(look->inside, 1u), z = rowAt(look->inside, 2u);
+        const float4 x = look->inside[0], y = look->inside[1], z = look->inside[2];
         at.own = float3(dot(x, float4(at.own, 1.0)), dot(y, float4(at.own, 1.0)), dot(z, float4(at.own, 1.0)));
         at.ownX = float3(dot(x.xyz, at.ownX), dot(y.xyz, at.ownX), dot(z.xyz, at.ownX)), at.ownY = float3(dot(x.xyz, at.ownY), dot(y.xyz, at.ownY), dot(z.xyz, at.ownY));
         at.color = 1.0;
     } else {
-        readMesh(at, &look->head, t, place, w, wx, wy, reads);
+        readMesh(at, (ImageHead*)look, t, place, w, wx, wy, reads);
     }
     o.at = at;
     return o;

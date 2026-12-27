@@ -13,8 +13,10 @@
 #include <utility>
 
 #include "palladion/daemon/jobs/build.h"
+#include "palladion/eval/opened_package.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/eval/sent_light_kept.h"
 #include "palladion/ir/container.h"
 #include "scene_build.h"
 #include "shader_stage.h"
@@ -219,7 +221,7 @@ struct Room {
     ir::Diagnostics d;
     std::vector<std::pair<std::string, double>> took;
     jobs::BuildOptions options;
-    options.threads = threads, options.stage_seconds = &took;
+    options.threads = threads, options.stage_seconds = &took, options.kept_light = kept;
     const auto built = jobs::build_package(s.wire(), d, options);
     EXPECT_TRUE(built) << said(d);
     if (!built) return nullptr;
@@ -234,6 +236,7 @@ struct Room {
     return out;
   }
   std::vector<std::uint8_t> file;
+  ev::KeptSentLight* kept = nullptr;
 };
 
 /// What of a light, red, green and blue, comes back to the floor where `there` says so: the nearer places' most (sent_weight).
@@ -477,6 +480,63 @@ TEST(ShaderLight, WhereNothingChangesIsKeptWithTheLight) {
   ASSERT_EQ(light->rests.size(), 1u);
   EXPECT_NEAR(double(light->rests[0][0]), 60, 1);
   EXPECT_EQ(light->rests[0][1], light->frames.back());
+}
+
+TEST(ShaderLight, WhatIsKeptFromBuildToBuildIsOfTheSameShader) {
+  ev::KeptSentLight kept;
+  const auto of = [&](V3 colour, const std::string& text, bool keeps) {
+    Room worn(kGrey);
+    worn.kept = keeps ? &kept : nullptr;
+    const auto n = worn.wear(At::SurfaceMaterial, "Plain", text);
+    worn.colour(n, "colour", colour), worn.colour(n, "light", {0, 0, 0});
+    worn.s.shader_value(n, "metal", {0}), worn.s.shader_value(n, "rough", {.5});
+    const auto light = worn.light();
+    return light ? light->numbers : std::vector<Light::Place>();
+  };
+  std::string edited = kLook;
+  const auto at = edited.find("p.colour");
+  ASSERT_NE(at, edited.npos);
+  edited.replace(at, 8, "p.colour.bgr");
+  // Each build finds what one of the same shader and numbers left, and none of another's.
+  for (const auto& [colour, text] : {std::pair{kRed, kLook}, {kBlue, std::string(kLook)}, {kRed, edited}}) {
+    const auto fresh = of(colour, text, false);
+    ASSERT_FALSE(fresh.empty());
+    const auto before = kept.counts();
+    EXPECT_EQ(of(colour, text, true), fresh);
+    EXPECT_EQ(kept.counts().found, before.found) << "it is another scene's";
+    EXPECT_EQ(of(colour, text, true), fresh);
+    EXPECT_EQ(kept.counts().found, before.found + 1);
+  }
+}
+
+TEST(ShaderLight, AViewThroughAnotherCameraIsLitByWhatShadersSay) {
+  const auto of = [](bool shader) {
+    Room room(shader ? kGrey : kRed);
+    if (shader) {
+      const auto n = room.wear(At::SurfaceMaterial, "Plain");
+      room.colour(n, "colour", kRed), room.colour(n, "light", {0, 0, 0}), room.s.shader_value(n, "metal", {0}), room.s.shader_value(n, "rough", {.5});
+    }
+    const auto camera = room.s.camera(room.lit);
+    room.s.base(camera, P::Translation, et::constant({1, 1, 12}));
+    room.s.base(camera, P::ExposureEv100, et::constant({9}));
+    S::ViewT v;
+    v.camera = camera;
+    const auto view = room.s.view(std::move(v));
+    const auto card = room.s.path(0, et::unit_square());
+    room.s.paint_with(card, true, room.s.video_paint(view), S::PaintUnit::Box);
+    EXPECT_TRUE(room.light());
+    ir::Diagnostics d;
+    const auto opened = ev::OpenedPackage::open(room.file, d);
+    const auto seen = opened ? ev::OpenedPackage::view(opened, view, d) : nullptr;
+    EXPECT_TRUE(seen) << said(d);
+    const auto* given = opened ? opened->container().package()->baked()->given() : nullptr;
+    EXPECT_TRUE(given && given->size() == 1 && given->Get(0)->sent_light()) << "its light is measured by itself";
+    std::string wrong;
+    return seen ? ev::held_sent_light(seen->container(), wrong) : nullptr;
+  };
+  const auto plain = of(false), worn = of(true);
+  ASSERT_TRUE(plain && worn);
+  alike(back(*worn, Light::Of::Lamp), back(*plain, Light::Of::Lamp), .01);
 }
 
 TEST(ShaderLight, ATextureCounts) {
