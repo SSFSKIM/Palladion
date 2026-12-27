@@ -97,7 +97,11 @@ struct Drawing : eval::test::Rows {
 
 class StrandsOnTheGpu : public ::testing::Test {
  protected:
-  static void SetUpTestSuite() { device = gpu::testkit::open().release(); }
+  static void SetUpTestSuite() {
+    gpu::DeviceOptions options;
+    options.rays = true;
+    device = gpu::testkit::open(options).release();
+  }
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
     if (!device) {
@@ -221,7 +225,8 @@ TEST_F(StrandsOnTheGpu, ALampIsAsDarkBehindThemAsTheyCover) {
   std::vector<std::uint8_t> got, plain;
   ASSERT_NO_FATAL_FAILURE(draw(s, got));
   const D3 behind{0, 0, 0}, beside{3, 0, 0};
-  s.coats.clear(), s.lux *= through;
+  for (float& x : s.coats[0].places) x += 200;  // out of sight
+  s.lux *= through;
   ASSERT_NO_FATAL_FAILURE(draw(s, plain));
   EXPECT_NEAR(about(s, got, behind, 8) / about(s, plain, behind, 8), 1, .06) << "of which " << through << " is to come through";
   EXPECT_GT(about(s, got, beside, 4), about(s, plain, beside, 4));

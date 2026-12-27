@@ -6,6 +6,8 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -229,6 +231,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
   abi::StrandsDrawn d{};
   if (!words.empty() && words[0].size() >= sizeof d) std::memcpy(&d, words[0].data(), sizeof d);
+  if (std::getenv("PLD_SAY")) std::fprintf(stderr, "SAY strands: points %u room %u least %g most %g groups %u %u\n", d.points, d.room, d.least, d.most, d.point_groups[0], d.piece_groups[0]);  // TRIAL
   if (!d.room) j.exceeded("invalid report of a frame's strands", 0, 1);
   d.points > d.room ? j.overflowed(0, d.points) : j.needed(0, d.points);
   return j;
@@ -255,7 +258,7 @@ void record(RecordContext& c) {
   switch (pass) {
     case Open: case Seen: case Wanted: case Args: case First: {
       FirstPush p{head, row.address, work, lists};
-      p.smooth = smooth, p.scene = handle(SlotRef::input(Scene)), p.casts = p.scene != 0, p.to = handle(SlotRef::own(Light));
+      p.smooth = smooth, p.scene = c.names(SlotRef::input(Scene)) ? c.handle(*e, SlotRef::input(Scene), {.part = 0}) : 0, p.casts = p.scene != 0, p.to = handle(SlotRef::own(Light));
       if (pass == Args) { e->dispatch(c.pipelines[CsArgs], &p, sizeof p, bodies); break; }
       each([&](U k, const abi::StrandsBody& b) {
         p.body = k;

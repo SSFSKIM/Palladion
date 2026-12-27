@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -296,6 +298,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
   Counts n;
   if (!words.empty() && words[0].size() >= sizeof n) std::memcpy(&n, words[0].data(), sizeof n);
+  if (std::getenv("PLD_SAY")) { std::fprintf(stderr, "SAY body:"); for (std::size_t k = 0; k < sizeof n / 4; ++k) { U w; std::memcpy(&w, (const char*)&n + 4 * k, 4); std::fprintf(stderr, " %u", w); } std::fprintf(stderr, "\n"); }  // TRIAL
   if (!n.room) j.exceeded("invalid report of a body of strands", 0, 1);
   const auto say = [&](U capacity, U room, U need) { need > room ? j.overflowed(capacity, need) : j.needed(capacity, std::max(need, 1u)); };
   say(CellsRoom, n.room, n.active), say(EntriesRoom, n.entries_room, n.entries);
