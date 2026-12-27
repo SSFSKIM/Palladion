@@ -282,7 +282,7 @@ class Job {
         }
       }
       const std::string of = full_name(t);
-      constexpr const char* kinds = "a field is float, int, uint, bool, a vector or matrix of them, an array of those, a Tex2D, a Tex2DUint, a Sampler, or numbers on a grid: a Field1, Field2 or Field3";
+      constexpr const char* kinds = "a field is float, int, uint, bool, a vector or matrix of them, an array of those, a Tex2D, a Tex2DUint, a Sampler, or numbers on a grid, a Field1, Field2 or Field3, or a function of the script's: a Formula1 to Formula4";
       if (std::smatch grid; std::regex_match(of, grid, std::regex("(?:shader\\.)?Field([123])<\\s*(float|vector<float,\\s*([234])>)\\s*>"))) {
         f->type = std::uint8_t(kField1 + (grid[1].str()[0] - '1'));
         f->size = std::uint8_t(grid[3].matched ? grid[3].str()[0] - '0' : 1);
@@ -292,6 +292,28 @@ class Job {
         }
         if (v->getUserAttributeCount()) refuse("[Color] and [Range] are not for numbers on a grid: a column of colours arrives as light by itself");
         out_->fields.push_back(std::move(f)), tables_.emplace_back();
+        continue;
+      }
+      if (std::smatch rule; std::regex_match(of, rule, std::regex("(?:shader\\.)?Formula([1-4])<\\s*(float|vector<float,\\s*([234])>)\\s*>"))) {
+        const int takes = rule[1].str()[0] - '0', gives = rule[3].matched ? rule[3].str()[0] - '0' : 1;
+        if (elements > 1 || t != v->getType()) {
+          refuse("a formula is a field of its own, not an array's");
+          continue;
+        }
+        FormulaField field{f->name, "Formula" + rule[1].str() + "<float" + (gives > 1 ? std::to_string(gives) : "") + ">"};
+        for (unsigned a = 0; a < v->getUserAttributeCount(); ++a)
+          if (std::string_view(v->getUserAttributeByIndex(a)->getName()) == "Color" && gives >= 3) field.color = true;
+          else refuse("[Color] is for one that gives a float3 or a float4, and [Range] is for numbers");
+        const auto given = std::ranges::find(q_.formulas, f->name, [](const auto& x) { return x->field; });
+        if (given != q_.formulas.end()) {
+          field.which = int(given - q_.formulas.begin());
+          const auto counted = [](int n) { return std::to_string(n) + (n == 1 ? " number" : " numbers"); };
+          if ((*given)->takes != takes || (*given)->gives != gives)
+            refuse("the function that the script gives takes " + counted((*given)->takes) + " and gives " + std::to_string((*given)->gives) + ": a Formula" + std::to_string((*given)->takes) + "<float" + ((*given)->gives > 1 ? std::to_string((*given)->gives) : "") + ">");
+        } else {
+          field.which = -1 - int(std::ranges::count_if(formulas_, [](const FormulaField& x) { return x.which < 0; }));
+        }
+        formulas_.push_back(std::move(field));
         continue;
       }
       Table table;
@@ -332,6 +354,18 @@ class Job {
       }
       out_->fields.push_back(std::move(f)), tables_.push_back(table);
     }
+    for (const auto& g : q_.formulas) {
+      if (std::ranges::none_of(formulas_, [&](const FormulaField& f) { return f.name == g->field; })) {
+        const auto is = std::ranges::find(out_->fields, g->field, [](const auto& f) { return f->name; });
+        ok = say(is == out_->fields.end() ? "Params has no field \"" + g->field + "\", for which the script gives a function"
+                                          : "Params' field \"" + g->field + "\" is given a function, and is none: a Formula" + std::to_string(g->takes) + "<float" + (g->gives > 1 ? std::to_string(g->gives) : "") + "> is",
+                 main_, field_line(g->field));
+      }
+      if (!g->given) continue;
+      auto f = std::make_unique<wire::FieldT>();
+      f->name = g->field + kGivenField, f->type = kFloat, f->elements = g->given;
+      out_->fields.push_back(std::move(f)), tables_.emplace_back();
+    }
     return ok;
   }
 
@@ -343,13 +377,15 @@ class Job {
   }
 
   /// The wrapper round the type, linked. Null after its message.
-  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker };
-  ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0) {
-    const bool place = of == Of::Place || of == Of::PlaceFar, far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker, in_place = far && !in_place_.empty();
-    const Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, out_->reads | std::uint32_t(out_->lamps) << 8, q_.seed};
-    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
-    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker"};
-    const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "");
+  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker, Opacity, OpacityFar };
+  ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0, bool marked = false) {
+    const bool place = of == Of::Place || of == Of::PlaceFar, opacity = of == Of::Opacity || of == Of::OpacityFar;
+    const bool far = of == Of::Far || of == Of::PlaceFar || of == Of::Asker || of == Of::OpacityFar, in_place = far && !in_place_.empty();
+    Kernel kernel{point_, format_, in_place ? in_place_ : main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads, out_->reads | std::uint32_t(out_->lamps) << 8, {}, {}};
+    formula_code(kernel, formulas_, q_.formulas, marked);
+    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : opacity ? opacity_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker", "opacity", "opacity_far"};
+    const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "") + (marked ? "_marked" : "");
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
     take(d);
@@ -625,11 +661,16 @@ class Job {
     if (counting) counts.emplace(*this, counting, kShipped), counts_plain.emplace(*this, counting, kPlain);
     std::optional<Beside> metal;
     if (q_.metal && shipping) metal.emplace(*this, shipping, kMetal);
+    std::optional<Alone> alone;
+    std::optional<Beside> marked, marked_rule;
+    mark(marked, Of::Near);
+    if (counting) mark(marked_rule, Of::Passes);
     Beside plain(*this, pushed, kPlain);
     const std::string spirv = emit(pushed, kShipped);
     const std::vector<std::uint32_t> words = words_of(spirv);
     Fault why;
     std::optional<Module> m;
+    if (missing(marked) || missing(marked_rule)) return;
     if (!words.empty()) {
       m = parse(words, why);
       if (!m) fault(why);
@@ -643,8 +684,10 @@ class Job {
         if (!(shipping = linked_far())) return;
         if (q_.metal) metal.emplace(*this, shipping, kMetal);
       }
+      if (faults.empty() && block.surface && (out_->reads & kLetsThrough)) alone.emplace(*this);
       const auto loops = faults.empty() ? parse(words_of(plain.get()), why, true) : std::nullopt;
       if (loops) {
+        if (block.surface && draws_by_place(*loops, with)) out_->reads |= kDrawsByPlace;
         const Work all = work(*loops, with);
         for (const Fault& f : all.faults) fault(f);
         for (const Fault& f : all.advice) fault(f, false);
@@ -672,10 +715,73 @@ class Job {
     }
     if (counts) count(words_of(counts->get()), words_of(counts_plain->get()), block);
     if (placed_ && m) place();
+    if (alone) opacity(*alone, block);
     if (metal) {
       if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);
     }
+  }
+
+  /// The kernel that asks a surface's opacity alone, on its way beside the others: an edit is waited for. Only of a type that can let something
+  /// through, so that no other's costs more than without it.
+  struct Alone {
+    explicit Alone(Job& job) : shipping(job.linked(Of::OpacityFar)) {
+      if (!shipping) return;
+      spirv.emplace(job, shipping, kShipped);
+      if (job.q_.metal) metal.emplace(job, shipping, kMetal);
+      if (job.point_ != kPainted) return;
+      if ((asked = job.linked(Of::Opacity))) looks.emplace(job, asked, kShipped);
+    }
+    ComPtr<slang::IComponentType> shipping, asked;
+    std::optional<Beside> spirv, metal, looks;  // the last of a painted surface: what its opacity looks at
+  };
+  /// Its code was held to what a shader's is with the rest: this is a part of that. What is priced for that is no less than it takes.
+  void opacity(Alone& alone, const Block& block) {
+    if (!alone.shipping || (point_ == kPainted && !alone.asked)) return;  // after a message
+    if (alone.looks) {
+      Fault why;
+      if (const auto m = parse(words_of(alone.looks->get()), why)) {
+        const std::vector<bool> used = pushed_leaves_read(*m, given(block));
+        if (std::any_of(used.begin() + kPointWords, used.begin() + kPointWords + kArrivingWords, [](bool b) { return b; }))
+          say("has an opacity that hangs on the light that arrives there; the shadow that it throws can't, and is as of a place that no light reaches", {}, 0, false);
+      } else {
+        fault(why);
+      }
+    }
+    const auto push = [&](bool metal_code, std::string_view code) {
+      auto c = std::make_unique<wire::CodeT>();
+      c->metal = metal_code, c->entry = kEntry, c->code.assign(code.begin(), code.end());
+      out_->opacities.push_back(std::move(c));
+    };
+    std::string spirv = alone.spirv->get();
+    if (spirv.empty()) spirv = emit(alone.shipping, kShipped);  // which says why
+    if (auto p = parse_any(words_of(spirv))) push(false, as_bytes(shipped(*p, true)));
+    if (alone.metal) {
+      if (const std::string& text = alone.metal->get(); text.empty()) say(kNoMetal);
+      else push(true, "#pragma METAL fp contract(off)\n" + text);
+    }
+  }
+
+  /// The wrapper again with the formulas that the script doesn't give marked, where there are any (formula_code): only to be looked at, since
+  /// a constant of that kind moves what else the kernel is laid out by.
+  void mark(std::optional<Beside>& to, Of of) {
+    if (std::ranges::none_of(formulas_, [](const FormulaField& f) { return f.which < 0; })) return;
+    if (const auto program = linked(of, 0, true)) to.emplace(*this, program, kShipped);
+  }
+  /// Whether the code hangs on the answer of one of those, about which it then speaks. One that is asked behind `given` is gone from the
+  /// code: whether it is there is known as this is compiled.
+  bool missing(std::optional<Beside>& marked) {
+    if (!marked) return false;
+    const std::vector<std::uint32_t> code = words_of(marked->get());
+    bool any = false;
+    for (std::size_t at = 5; at < code.size() && code[at] >> 16; at += code[at] >> 16)
+      if ((code[at] & 0xffffu) == 71 && code[at] >> 16 == 4 && code[at + 2] == 1 && code[at + 3] > kMissing)  // OpDecorate, SpecId
+        for (const FormulaField& f : formulas_)
+          if (f.which == int(kMissing) - int(code[at + 3])) {
+            say("Params' field \"" + f.name + "\" is a " + f.type + "; the script gives no function for it; where that is meant, the shader asks `p." + f.name + ".given` first", main_, field_line(f.name));
+            any = true;
+          }
+    return any;
   }
 
   /// What a body is made of: it is asked at one place, held to what every shader is, and what it looks at is found out; then each kernel
@@ -683,9 +789,12 @@ class Job {
   void matter() {
     const auto pushed = linked(Of::Near);
     if (!pushed) return;
+    std::optional<Beside> marked;
+    mark(marked, Of::Near);
     Beside plain(*this, pushed, kPlain);
     const std::string spirv = emit(pushed, kShipped);
     Fault why;
+    if (missing(marked)) return;
     const auto m = parse(words_of(spirv), why);
     if (!m) return fault(why);
     const Given with = given(block_of(out_->fields, false, kMatter));
@@ -700,7 +809,7 @@ class Job {
     out_->operations = all.operations, out_->texture_reads = all.reads;
     if (!all.faults.empty()) return;
     const std::vector<bool> used = pushed_leaves_read(*m, with);
-    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0) | (used[kInColor] || used[kInColor + 1] || used[kInColor + 2] ? kUsesBase : 0);
+    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0) | (used[kInColor] || used[kInColor + 1] || used[kInColor + 2] ? kUsesBase : 0) | (draws_by_place(*loops, with) ? kDrawsByPlace : 0);
     if (used[kInPlace] || used[kInPlace + 1] || used[kInPlace + 2] || used[kInWidth]) {
       out_->fields.push_back(std::make_unique<wire::FieldT>()), tables_.emplace_back();
       out_->fields.back()->name = kRestField, out_->fields.back()->type = kFloat, out_->fields.back()->size = 4, out_->fields.back()->elements = 3;
@@ -737,9 +846,12 @@ class Job {
     if (!pushed || !shipping) return;
     std::optional<Beside> metal;
     if (q_.metal) metal.emplace(*this, shipping, kMetal);
+    std::optional<Beside> marked;
+    mark(marked, Of::Place);
     Beside plain(*this, pushed, kPlain);
     const std::string spirv = emit(pushed, kShipped);
     Fault why;
+    if (missing(marked)) return;
     const auto m = parse(words_of(spirv), why);
     if (!m) return fault(why);
     const Given with = given(block_of(out_->fields, false, kMaterial));  // it is told what stands there and no light
@@ -790,14 +902,15 @@ class Job {
     return o.stored && !o.fault && std::bit_cast<float>(o.bits[0]) == 1;
   }
 
-  /// What a paint says it reads of the stroke it is on: nothing yet.
+  /// What a paint says of itself: whether it is asked once a pixel, and what it reads of the stroke it is on, nothing yet.
   bool reads_stroke(const Module& m, const Given& with, const Block& block) {
     std::vector<std::uint32_t> push(block.leaves());
     push[kPaintAsks] = 1;
     const Outcome o = Runner(m, with).run(push, {0, 0, 0}, {}, 1000);
     if (!o.stored) return say("does not say whether it reads where along a stroke it is: static const uint reads = 0;");
-    if (o.bits[0] == 16) return say("has a `reads` of kReadsStroke, and a paint is not told yet where along a stroke it is; static const uint reads = 0;");
-    return !o.bits[0] || say("has a `reads` of " + std::to_string(o.bits[0]) + "; a paint's is 0");
+    if (o.bits[0] == 32) return say("has a `reads` of kReadsStroke, and a paint is not told yet where along a stroke it is; static const uint reads = 0;");
+    out_->reads = o.bits[0];
+    return !o.bits[0] || o.bits[0] == 16 || say("has a `reads` of " + std::to_string(o.bits[0]) + "; a paint's is 0 or kAskedOnce");
   }
 
   /// What a surface's shader says it reads of the mesh and how many lamps it names, and that its code reads no more: a point
@@ -811,7 +924,7 @@ class Job {
     out_->reads = o.bits[0];
     if (block.painted && o.bits[1] > kMostLamps) return say("has `lamps` of " + std::to_string(o.bits[1]) + "; a surface names 0 to " + std::to_string(kMostLamps) + ", and the light of the others is in light.together and light.rest");
     out_->lamps = std::uint8_t(o.bits[1]);
-    if (out_->reads >= 16) return say("has a `reads` of " + std::to_string(out_->reads) + "; it is made of kReadsUv, kReadsUv2, kReadsColor and kReadsValue, or 0");
+    if (out_->reads >= 32) return say("has a `reads` of " + std::to_string(out_->reads) + "; it is made of kReadsUv, kReadsUv2, kReadsColor, kReadsValue and kAskedOnce, or 0");
     const std::vector<bool> used = pushed_leaves_read(m, with);
     if (!without(used)) return false;
     if (used[kPointOne]) out_->reads |= kLetsThrough;
@@ -902,6 +1015,7 @@ class Job {
   Format format_ = kHalf4;
   bool repeats_ = false, sized_ = false, placed_ = false;
   std::vector<Table> tables_;  // by field
+  std::vector<FormulaField> formulas_;
   std::string in_place_;       // the module of in_place(), or none
   std::size_t params_from_ = 0, params_to_ = 0;  // the braces of Params in the author's text, once in_place() has looked
 };
@@ -1000,6 +1114,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   slang::IModule* engine = published ? session_->loadModule("palladion/graph/rounding", why.writeRef()) : nullptr;
   if (engine) engine = session_->loadModule("palladion/graph/material_points", why.writeRef());
   if (engine) engine = session_->loadModule("palladion/graph/found_points", why.writeRef());
+  if (engine) engine = session_->loadModule("palladion/graph/opacity_alone", why.writeRef());
   if (!engine) throw std::runtime_error("the engine's shader modules do not compile: " + blob_text(why));
   // One shader through to both targets, so that what the compiler loads when it first needs it is there for every child.
   wire::CompileT warm;

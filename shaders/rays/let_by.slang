@@ -3,16 +3,13 @@
 // For every kernel that asks rays of the scene.
 #pragma once
 import palladion.gpu.rays;
+#include "../common/palladion/taken.slang"
 #include "../view3d/cutter.slang"
 #include "../view3d/surface_image.slang"
 
-// In whole numbers, whose sum is the same in any order: half the light; and all of it, which blocks as a wall does.
-static const uint kTakes = 1u << 20, kTakesAll = 1u << 30;
-float lets(uint took) { return took == 0u ? 1.0 : exp2(-float(took) / float(kTakes)); }
-uint taking(float share) { return share > 0.998 ? kTakesAll : uint(-log2(1.0 - max(share, 0.0)) * float(kTakes) + 0.5); }  // by a thing of that opacity
 // What a copy takes where it has an opacity of its own: `less`, the word of its instance (rays/scene.slang, csCopies), is how
 // much that wants of 1, in parts of 1 << 24.
-uint thinned(uint take, uint less) { return less == 0u || take == 0u ? take : taking((1.0 - lets(take)) * (1.0 - float(less) / 16777216.0)); }
+uint thinned(uint take, uint less) { return less == 0u || take == 0u ? take : taken((1.0 - lets(take)) * (1.0 - float(less) / 16777216.0)); }
 
 // An image that lets light through its surface; view3d/abi.h's RayImage. By a Cut a place is a hole or it is none; an image
 // whose alpha counts thins it.
@@ -89,7 +86,7 @@ uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, 
         share *= h->opacity * ((m.bits & 2u) != 0u ? over.a : lerp(over.r >= m.strength ? 1.0 : 0.0, over.g, saturate(level)));
         if (h->more == 0u) break;
     }
-    return taking(share);
+    return taken(share);
 }
 
 // What a hit that is offered lets by: the one place that says it, for lamps, the sky, what surfaces send on and mirrors alike.

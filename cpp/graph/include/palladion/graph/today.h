@@ -100,6 +100,7 @@ struct TodayRoots {
   struct Placed {
     std::uint32_t how = 0, opaque = ~0u, sheer = ~0u;
     std::vector<Input> casts;
+    bool once = false;  // ask only at places not already seen by another view of this shutter
   };
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the

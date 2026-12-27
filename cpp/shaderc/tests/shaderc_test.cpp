@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <thread>
 
 #include "palladion/shaderc/client.h"
@@ -359,6 +360,10 @@ TEST(Shaderc, WhatAPixelTakesIsCounted) {
   const std::uint64_t sum = counted("float v = p.x; for (int k = 0; k < 100; ++k) v = v * v + p.x; return float4(v);")[0] - none[0];
   EXPECT_GE(sum, 200u);
   EXPECT_LE(sum, 800u);
+  // Of an author's switch all cases count: one leaves the loop, and the round before went through another.
+  const std::string dear = "for (int j = 0; j < 100; ++j) v = v * v + p.x;";
+  const auto cases = counted("float v = p.x; for (int k = 0; k < 2; ++k) { bool stop = false; switch (k) { case 0: " + dear + " break; default: " + dear + " stop = true; break; } if (stop) break; } return float4(v);")[0] - none[0];
+  EXPECT_GE(cases, 2 * sum);
 }
 
 TEST(Shaderc, AShaderIsRunBeforeAGpuSeesIt) {
@@ -418,6 +423,68 @@ TEST(Shaderc, AValueNeverSetIsRefusedWhereAnythingHangsOnIt) {
   const std::string every = says("float3 v; v.x = p.x;\n v.y = c.x;\n return all(v > p.x - 1.0) ? c : c * 0.5;");
   EXPECT_TRUE(every.starts_with("look.slang:7: " + never + " (at pixel 0, 0 of 640 x 360, on the colour (1, 1, 1, 1))")) << every;
   EXPECT_EQ(says("float3 v; const bool set = at.pixel.x < 300; if (set) v = c.rgb * p.x;\n return set && v.x > 0.5 ? c : c * 0.5;"), "");
+}
+
+TEST(Shaderc, AFormulaOfTheScriptsIsPartOfTheCode) {
+  const auto asks = [](std::string text, std::vector<std::array<std::string, 5>> of) {  // field, takes, gives, given, body
+    auto q = compile(std::move(text), "E", false, true);
+    for (const auto& [field, takes, gives, given, body] : of) {
+      auto f = std::make_unique<wire::FormulaT>();
+      f->field = field, f->takes = std::uint32_t(std::stoi(takes)), f->gives = std::uint32_t(std::stoi(gives)), f->given = std::uint32_t(std::stoi(given)), f->body = body;
+      q.compile->formulas.push_back(std::move(f));
+    }
+    return client().ask(q);
+  };
+  const std::string way = "    return float4(x.x * pldGiven[0], x.y, 0.0, 0.0);\n", asked = "return float4(c.rgb * p.way.at(at.position).x + p.x, c.a);";
+  const auto r = asks(effect(asked, "Formula2<float2> way; float x;"), {{"way", "2", "2", "1", way}});
+  ASSERT_TRUE(r->compiled);
+  EXPECT_EQ(said(r->compiled->messages), "");
+  ASSERT_EQ(r->compiled->fields.size(), 2u);  // the formula itself is no value; what it is given is one
+  EXPECT_EQ(r->compiled->fields[1]->name, "way.given");
+  EXPECT_EQ(r->compiled->codes.size(), 2u);
+  // A pixel pays for what it would if the rule were written in Slang by hand.
+  const auto by_hand = client().ask(compile(effect("return float4(c.rgb * sin(at.position.x * p.more) + p.x, c.a);", "float x, more;"), "E", false, true));
+  const auto by_it = asks(effect("return float4(c.rgb * p.way.at(at.position.x) + p.x, c.a);", "Formula1<float> way; float x;"), {{"way", "1", "1", "1", "    return float4(sin(x.x * pldGiven[0]), 0.0, 0.0, 0.0);\n"}});
+  EXPECT_LE(by_it->compiled->operations, by_hand->compiled->operations + 5);
+  // Its own loops count as often as they go round, and of several formulas a question takes what the dearest does, not what all do.
+  const std::string slow = "    float s = x.x;\n    for (uint k = 0u; k < 1000u; ++k) s = s * 0.5 + x.x;\n    return float4(s);\n";
+  const auto dear = asks(effect("return float4(c.rgb * p.way.at(at.position.x) + p.x, c.a);", "Formula1<float> way; float x;"), {{"way", "1", "1", "0", slow}});
+  const auto both = asks(effect("return float4(c.rgb * p.way.at(at.position.x) + (p.other.given ? 0.0 : p.x), c.a);", "Formula1<float> way, other; float x;"), {{"way", "1", "1", "0", slow}, {"other", "1", "1", "0", slow}});
+  EXPECT_EQ(said(both->compiled->messages), "");
+  EXPECT_GT(dear->compiled->operations, 2000u);
+  EXPECT_LT(both->compiled->operations, dear->compiled->operations + 100);
+  // The trial runs through it, and tells what comes of it at the author's line.
+  const auto tried = client().ask(check(*r->compiled, {bits(1), bits(1)}));
+  EXPECT_EQ(said(tried->checked->messages), "");
+  const auto bad = asks(effect(asked, "Formula2<float2> way; float x;"), {{"way", "2", "2", "1", "    return float4(log(-1.0 - abs(x.x)) * pldGiven[0]);\n"}});
+  const std::string fault = said(client().ask(check(*bad->compiled, {bits(1), bits(1)}))->checked->messages);
+  EXPECT_NE(fault.find("look.slang:5"), fault.npos) << fault;
+
+  struct Case {
+    std::string fields, body;
+    std::vector<std::array<std::string, 5>> of;
+    const char* says;
+  };
+  const Case cases[] = {
+      {"Formula3<float> way;", "return p.way.at(0.0);", {{"way", "2", "1", "0", "    return x;\n"}}, "takes 2 numbers and gives 1: a Formula2<float>"},
+      {"float way;", "return p.way;", {{"way", "2", "1", "0", "    return x;\n"}}, "is given a function, and is none: a Formula2<float> is"},
+      {"float x;", "return p.x;", {{"way", "2", "3", "0", "    return x;\n"}}, "Params has no field \"way\""},
+      {"Formula1<float> way[2];", "return p.way[0].at(0.0);", {}, "not an array's"},
+      {"[Color] Formula1<float> way;", "return p.way.at(0.0);", {{"way", "1", "1", "0", "    return x;\n"}}, "[Color] is for"},
+      {"Formula1<float> way;", "return p.way.at(0.0);", {}, "gives no function for it"},
+      {"Formula1<float> way;", "return p.way.given ? p.way.at(0.0) : 1.0;", {}, ""},
+      // By the code and not by its text: a word in a comment is no question, and by another name it is one.
+      {"Formula1<float> way;", "return p.way.at(0.0);  // p.way.given", {}, "\"way\" is a Formula1<float>; the script gives no function for it"},
+      {"Formula1<float> way;", "const Formula1<float> f = p.way;\n if (!f.given) return c;\n return f.at(at.position.x) * c;", {}, ""},
+      {"Formula1<float> way, more; float x;", "if (p.way.given) return c;\n return p.x > 0.0 ? p.more.at(p.x) : 1.0;", {}, "\"more\" is a Formula1<float>; the script gives no function for it"},
+      {"[Color] Formula2<float3> way; Formula1<float> tone;", "return float4(p.way.given ? p.way.at(0.0) : c.rgb, c.a) * p.tone.at(1.0);", {{"tone", "1", "1", "0", "    return x;\n"}}, ""},
+  };
+  for (const Case& c : cases) {
+    const auto got = asks(effect(c.body, c.fields), c.of);
+    const std::string all = said(got->compiled->messages);
+    if (*c.says) EXPECT_NE(all.find(c.says), all.npos) << c.fields << "\n" << all;
+    else EXPECT_EQ(all, "") << c.fields;
+  }
 }
 
 TEST(Shaderc, AFileIsToldByItsPath) {
@@ -565,6 +632,11 @@ TEST(ShadercPasses, TheAuthorsRuleSaysHowOftenAndHowLarge) {
   }
   // One that runs once has none.
   EXPECT_TRUE(client().ask(compile(effect("return c;"), "E"))->compiled->passes.empty());
+}
+
+TEST(ShadercPasses, APassesRuleMayNotHangOnAFormulaThatIsNotThere) {
+  EXPECT_NE(compiled_says(in_passes("return clamp(int(p.way.at(1.0)), 1, 4);", "return before.load(at.pixel);", "Formula1<float> way;")).find("the script gives no function for it"), std::string::npos);
+  EXPECT_EQ(compiled_says(in_passes("return p.way.given ? clamp(int(p.way.at(1.0)), 1, 4) : 2;", "return before.load(at.pixel);", "Formula1<float> way;")), "");
 }
 
 TEST(ShadercPasses, WhatIsWrongWithThemIsToldAtTheLine) {
@@ -876,7 +948,7 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   const wire::CompiledT& c = *r->compiled;
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 3);
-  EXPECT_EQ(c.reads, 3u);
+  EXPECT_EQ(c.reads, 3u | 1u << 28);  // and it draws by its place
   EXPECT_EQ(c.kernel, surface_kernel());
   ASSERT_EQ(c.codes.size(), 2u);
   EXPECT_GT(c.operations, 100u);
@@ -911,9 +983,27 @@ TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
   EXPECT_EQ(why(material("return metalRough(at.uv.xyx, 0.0, p.x);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
   EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x).withNormal(at.tangentNormal(float3(0.1, 0.0, 0.9)));")), "look.slang:2: reads the point's tangent, and its `reads` is without kReadsUv: it would be 0\n");
   EXPECT_EQ(why(material("return metalRough(at.uv2.xyx, 0.0, p.x);", "float x;", "kReadsUv")), "look.slang:2: reads the point's uv2, and its `reads` is without kReadsUv2: it would be 0\n");
-  EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x);", "float x;", "64u")), "look.slang:2: has a `reads` of 64; it is made of kReadsUv, kReadsUv2, kReadsColor and kReadsValue, or 0\n");
+  EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x);", "float x;", "64u")), "look.slang:2: has a `reads` of 64; it is made of kReadsUv, kReadsUv2, kReadsColor, kReadsValue and kAskedOnce, or 0\n");
   EXPECT_EQ(why(effect("return c;")), "look.slang:2: E is no ISurfaceMaterial and no IPaintedSurface, one of which a surface wears\n");
   EXPECT_EQ(compiled_says(material("return metalRough(0.5, 0.0, p.x);")), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
+}
+
+TEST(Shaderc, WhetherAMaterialDrawsByItsPlaceIsFoundInItsCode) {
+  const auto draws = [](const std::string& text) {
+    const auto r = surface(text);
+    EXPECT_EQ(said(r->compiled->messages), "") << text;
+    return (r->compiled->reads >> 28 & 1u) != 0u;
+  };
+  // What fades by itself draws no line, however its place is moved and scaled.
+  EXPECT_FALSE(draws(material("return metalRough(at.noise(p.x), 0.0, 0.5).withNormal(at.uneven(4.0 * p.x, 0.01));")));
+  EXPECT_FALSE(draws(material("const float3 q = p.x * at.own + 3.0;\n        return metalRough(noise(7u, q, p.x * max(length(at.ownX), length(at.ownY)), 5), 0.0, 0.5);")));
+  EXPECT_FALSE(draws(material("return metalRough(at.sample(p.t, p.s).rgb, 0.0, p.x);", "float x; Tex2D t; Sampler s;", "kReadsUv")));
+  EXPECT_FALSE(draws(material("return metalRough(p.t.SampleGrad(p.s, 3.0 * at.uv, 3.0 * at.uvX, 3.0 * at.uvY).rgb, 0.0, p.x);", "float x; Tex2D t; Sampler s;", "kReadsUv")));
+  EXPECT_FALSE(draws(material("return metalRough(step(0.5, dot(at.normal, at.toEye)), 0.0, p.x);")));
+  EXPECT_TRUE(draws(material("return metalRough(frac(at.own.x) < p.x ? 1.0 : 0.0, 0.0, 0.5);")));
+  EXPECT_TRUE(draws(material("return metalRough(step(p.x, at.value), 0.0, 0.5);", "float x;", "kReadsValue")));
+  EXPECT_TRUE(draws(material("return metalRough(ringed(at.own.xy) * p.x, 0.0, 0.5);", "float x;", "0", "float ringed(float2 at) { return frac(length(at)) < 0.1 ? 1.0 : 0.0; }\n")));
+  EXPECT_TRUE(draws(material("return metalRough(p.t.SampleLevel(p.s, at.uv, 0.0).rgb, 0.0, p.x);", "float x; Tex2D t; Sampler s;", "kReadsUv")));
 }
 
 TEST(Shaderc, AMaterialIsTriedOnPointsOfASurface) {
@@ -942,8 +1032,8 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 4);
   EXPECT_EQ(c.lamps, 1);
-  EXPECT_EQ(c.reads, kUv | kOpen | kRest | kBase);  // and what of the light it looks at, by itself, and whether at its surface's colour
-  EXPECT_EQ(c.kernel, "painted_surface.v3");
+  EXPECT_EQ(c.reads, kUv | kOpen | kRest | kBase | 1u << 28);  // and what of the light it looks at, by itself, and whether at its surface's colour
+  EXPECT_EQ(c.kernel, painted_kernel());
   EXPECT_EQ(c.codes.size(), 2u);
   EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
   EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 22);
@@ -1003,6 +1093,44 @@ TEST(Shaderc, APaintedSurfaceMaySayWhereItsLightIsAsked) {
   EXPECT_TRUE(surface(strokes(middle, "0", "IPaintedSurface"))->compiled->places.empty());  // one that only has such a function
   EXPECT_EQ(said(surface(strokes("        return { at.uv.xyx, at.normal, 0.0 };"))->compiled->messages), "look.slang:2: reads the point's uv in `place`, and its `reads` is without kReadsUv: it would be 0\n");
   EXPECT_NE(said(surface(strokes("        return { at.position, at.normal, 0.0 };"))->compiled->messages).find("look.slang:6: "), std::string::npos);
+}
+
+// What a ray asks of it: a kernel of its own, with the opacity's code and no other's, and only of a type that can let something through.
+TEST(Shaderc, AnOpacityIsAskedAloneOfWhatCanLetSomethingThrough) {
+  const auto leaf = [](const std::string& more) {
+    return "import palladion.shader;\nstruct E : ISurfaceMaterial {\n    struct Params { Tex2D image; Tex2D colours; Sampler s; float x; };\n    static const uint reads = kReadsUv;\n"
+           "    static Material eval(Params p, MaterialPoint at) {\n        const float share = at.sample(p.image, p.s).x;\n"
+           "        return metalRough(at.sample(p.colours, p.s).xyz * saturate(at.noise(float3(4.0))), 0.0, saturate(p.x))" + more + ";\n    }\n};\n";
+  };
+  const auto r = surface(leaf(".withOpacity(share)"), true);
+  ASSERT_TRUE(r->compiled);
+  const wire::CompiledT& c = *r->compiled;
+  ASSERT_EQ(said(c.messages), "");
+  ASSERT_EQ(c.opacities.size(), 2u);
+  EXPECT_FALSE(c.opacities[0]->metal);
+  EXPECT_TRUE(c.opacities[1]->metal);
+  EXPECT_TRUE(valid(c.opacities[0]->code));
+  const auto reads = [](const wire::CodeT& code) {
+    std::vector<std::uint32_t> words(code.code.size() / 4);
+    std::memcpy(words.data(), code.code.data(), words.size() * 4);
+    Fault why;
+    const auto m = parse(words, why, true);
+    EXPECT_TRUE(m) << why.what;
+    return !m ? 0 : std::ranges::count_if(m->instructions, [](const Instruction& i) { return i.op == 88; });  // OpImageSampleExplicitLod
+  };
+  EXPECT_EQ(reads(*c.opacities[0]), 1);
+  EXPECT_EQ(reads(*c.codes[0]), 2);
+  EXPECT_LT(c.opacities[0]->code.size(), c.codes[0]->code.size() / 2);
+  EXPECT_TRUE(surface(leaf(""), true)->compiled->opacities.empty());
+
+  // A painted one is asked with no light, and one whose opacity goes by it is told.
+  const auto plain = surface(painted("return shown(light.lamps[0].lit.value).withOpacity(p.x);"), true), lit = surface(painted("return shown(p.x).withOpacity(light.open.value);"), true);
+  EXPECT_EQ(said(plain->compiled->messages), "");
+  EXPECT_EQ(plain->compiled->opacities.size(), 2u);
+  EXPECT_TRUE(valid(plain->compiled->opacities.at(0)->code));
+  EXPECT_NE(said(lit->compiled->messages).find("has an opacity that hangs on the light"), std::string::npos);
+  EXPECT_FALSE(lit->compiled->messages.at(0)->error);
+  EXPECT_EQ(lit->compiled->opacities.size(), 2u);
 }
 
 TEST(Shaderc, WhereLightIsAskedIsTriedToo) {
@@ -1103,7 +1231,7 @@ std::string matter_says(const std::string& text, std::vector<std::uint32_t> word
   EXPECT_EQ(c->ended, wire::Ended::Well);
   return c->checked ? said(c->checked->messages) : "no answer";
 }
-constexpr std::uint32_t kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27;
+constexpr std::uint32_t kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;
 
 TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
   struct Case {
@@ -1116,13 +1244,13 @@ TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
       {"        return Matter(p.x * noise(seed, at.place, at.width));", 0, {"inside.rest", "inside.way", "inside.light"}},
       {"        return Matter(saturate(at.depth / p.x));", kReadsDepth, {"inside.way", "inside.light"}},
       {"        Matter m;\n        m.light = p.x * at.seconds;\n        return m;", kUsesBase, {"at.seconds", "inside.way"}},
-      {"        return Matter(p.x, 1.0 / max(at.place.x, 0.0));", kGivesWay, {"inside.rest", "inside.light"}},
+      {"        return Matter(p.x, 1.0 / max(at.place.x, 0.0));", kGivesWay | kDrawsByPlace, {"inside.rest", "inside.light"}},
       {"        return Matter(0.0, p.x, 0.0);", kGivesWay, {}},
-      {"        Matter m;\n        if (at.place.x > 0.0) m.color = p.x;\n        else m.light = p.x;\n        return m;", kUsesBase, {"inside.rest", "inside.way", "inside.light"}},
+      {"        Matter m;\n        if (at.place.x > 0.0) m.color = p.x;\n        else m.light = p.x;\n        return m;", kUsesBase | kDrawsByPlace, {"inside.rest", "inside.way", "inside.light"}},
       // It says a way at some places only, and the body's stands at the others.
       {"        Matter m = Matter(p.x);\n        if (at.depth > 0.1) m.way = 0.01;\n        return m;", kReadsDepth | kGivesWay, {"inside.way", "inside.light"}},
       // One of two whole ones, neither of which says a way or leaves its colour unsaid.
-      {"        return at.place.z < p.x ? Matter(float3(0.8, 0.2, 0.1)) : Matter(float3(0.1, 0.3, 0.8));", 0, {"inside.rest", "inside.way", "inside.light"}},
+      {"        return at.place.z < p.x ? Matter(float3(0.8, 0.2, 0.1)) : Matter(float3(0.1, 0.3, 0.8));", kDrawsByPlace, {"inside.rest", "inside.way", "inside.light"}},
       {"        Matter m;\n        if (at.depth > p.x) m = Matter(0.5); else if (at.depth > 0.0) m = Matter(0.2, p.x);\n        return m;", kReadsDepth | kUsesBase | kGivesWay, {"inside.way", "inside.light"}},
   };
   for (const Case& c : cases) {
@@ -1135,7 +1263,7 @@ TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
     for (std::size_t k = 1; k < r->compiled->fields.size(); ++k) more.push_back(r->compiled->fields[k]->name);
     EXPECT_EQ(more, c.fields) << c.body;
     ASSERT_EQ(r->compiled->codes.size(), 2u);
-    for (const auto& code : r->compiled->codes) EXPECT_TRUE(code->kernel.starts_with("matter_face.v1.")) << code->kernel;
+    for (const auto& code : r->compiled->codes) EXPECT_EQ(code->kernel, matter_kernel());
     const std::string path = ::testing::TempDir() + "pld_matter_" + std::to_string(::getpid()) + ".spv";
     std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(r->compiled->codes[0]->code.data()), std::streamsize(r->compiled->codes[0]->code.size()));
     EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0);
@@ -1167,6 +1295,51 @@ TEST(ShadercSpace, AMarchGoesAlongARayWithoutAnEnd) {  // of a thing without a s
   const std::string fog = "        March m = march(ray, 64);\n        for (int i = 0; i < 64 && m.goes; ++i) {\n            const float n = noise(seed, m.place, m.width, 5);\n"
                           "            m.add(0.2 * n, p.x * exp(-max(m.place.z, 0.0)) * saturate(3.0 * (n - 0.3)));\n        }\n        return m.along;";
   EXPECT_EQ(space_says(in_space(fog), {bits(1)}, false), "");
+}
+
+TEST(Shaderc, EveryShaderMayAskAFormula) {
+  const std::string rows = " float3 rows[200];", way = "Formula2<float> way; float x;";
+  struct Case {
+    const char* what;
+    std::string text;
+    std::function<void(wire::CompileT&)> of;
+  };
+  std::string strokes_by_it = strokes("        return { (floor(at.own / p.way.at(at.own.xy)) + 0.5) * p.x, at.normal, 0.05 };");
+  strokes_by_it.replace(strokes_by_it.find("float x;"), 8, way);
+  const auto surface_of = [](wire::CompileT& q) { q.material = true; };
+  const Case cases[] = {
+      {"with a table read in place", effect("return float4(p.rows[at.pixel.x % 200] * p.way.at(at.position), 1.0) * p.x;", way + rows), {}},
+      {"in passes", in_passes("return clamp(int(p.way.at(float2(extent))), 1, 4);", "return p.way.at(at.position) * before.load(at.pixel) * p.x;", way), {}},
+      {"a texture", "import palladion.shader;\nstruct E : IDataTexel {\n    struct Params { " + way + " };\n    typealias Texel = float2;\n    static float2 eval(Params p, uint2 xy, uint2 extent, uint seed) { return p.way.at(float2(xy)) * p.x; }\n};\n", [](wire::CompileT& q) { q.texel = true; }},
+      {"a surface", material("return metalRough(0.5, 0.0, saturate(p.way.at(at.own.xy) * p.x));", way), surface_of},
+      {"a surface with a table", material("return metalRough(p.rows[int(at.own.x) & 127], 0.0, saturate(p.way.at(at.own.xy) * p.x));", way + rows), surface_of},
+      {"a painted surface", painted("return shown(p.way.at(at.own.xy) * light.lamps[0].lit.value * p.x);", "1", way), surface_of},
+      {"marks that say their light's place", strokes_by_it, surface_of},
+      {"in space", in_space("return Along(p.way.at(ray.at(1.0).xy) * p.x, 0.5);", way), [](wire::CompileT& q) { q.space = true; }},
+      {"a body", made_of("return Matter(p.way.at(at.place.xy) * p.x);", way), [](wire::CompileT& q) { q.matter = true; }},
+  };
+  for (const Case& c : cases) {
+    auto q = compile(c.text, "E", false, true);
+    if (c.of) c.of(*q.compile);
+    q.compile->formulas.push_back(std::make_unique<wire::FormulaT>());
+    auto& f = *q.compile->formulas.back();
+    f.field = "way", f.takes = 2, f.gives = 1, f.given = 1, f.body = "    return float4(0.5 + 0.25 * sin(x.x * pldGiven[0]) * cos(x.y), 0.0, 0.0, 0.0);\n";
+    const auto r = client().ask(q);
+    ASSERT_TRUE(r->compiled) << c.what;
+    EXPECT_EQ(said(r->compiled->messages), "") << c.what;
+    ASSERT_GE(r->compiled->codes.size(), 2u) << c.what;
+    EXPECT_TRUE(std::ranges::any_of(r->compiled->fields, [](const auto& x) { return x->name == "way.given"; })) << c.what;
+    std::vector<const wire::CodeT*> all;
+    for (const auto& code : r->compiled->codes) all.push_back(code.get());
+    for (const auto& code : r->compiled->places) all.push_back(code.get());
+    for (const auto* code : all) {
+      if (code->metal) continue;
+      const std::string path = ::testing::TempDir() + "pld_formula_" + std::to_string(::getpid()) + ".spv";
+      std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(code->code.data()), std::streamsize(code->code.size()));
+      EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0) << c.what;
+      std::remove(path.c_str());
+    }
+  }
 }
 
 // ---- Tables of the two that are kernels of their own ----
@@ -1313,7 +1486,7 @@ TEST(Shaderc, APaintCompilesForBothTargets) {
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 5);
   EXPECT_EQ(c.reads, 0u);
-  EXPECT_EQ(c.kernel, "paint.v1");
+  EXPECT_EQ(c.kernel, "paint.v2");
   ASSERT_EQ(c.codes.size(), 2u);
   EXPECT_GT(c.operations, 30u);
   EXPECT_GE(c.texture_reads, 1u);
@@ -1331,7 +1504,7 @@ TEST(Shaderc, WhatIsNoPaintIsRefused) {
   EXPECT_EQ(compiled_says(paint("return p.x;")), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
   EXPECT_EQ(why(paint("return at.across * p.x;", "float x;", "kReadsStroke")),
             "look.slang:2: has a `reads` of kReadsStroke, and a paint is not told yet where along a stroke it is; static const uint reads = 0;\n");
-  EXPECT_EQ(why(paint("return p.x;", "float x;", "3")), "look.slang:2: has a `reads` of 3; a paint's is 0\n");
+  EXPECT_EQ(why(paint("return p.x;", "float x;", "3")), "look.slang:2: has a `reads` of 3; a paint's is 0 or kAskedOnce\n");
   std::string fields = "float x;", sum = "p.x * 0.0";
   for (int k = 0; k < 7; ++k) fields += " Tex2D t" + std::to_string(k) + ";", sum += " + p.t" + std::to_string(k) + ".Load(int3(0)) * 0.1";
   const std::string many = why(paint("return " + sum + ";", fields));

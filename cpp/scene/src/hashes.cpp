@@ -536,16 +536,17 @@ Hash finish_hash(const Finish& f, Bytes* preimage) {
 }
 
 Hash shader_program_hash(const Hash& source, std::string_view type_name, const Hash& module, std::string_view compiler,
-                         Bytes* preimage) {
+                         const Hash& formulas, Bytes* preimage) {
   Encoder e(kShaderProgramDomain, preimage);
   e.hash(source).count(type_name).raw(type_name.data(), type_name.size());
   e.hash(module).count(compiler).raw(compiler.data(), compiler.size());
+  if (!formulas.is_zero()) e.hash(formulas);
   return e.done();
 }
 
-std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes* preimage) {
+std::uint32_t shader_seed(std::string_view type_name, Bytes* preimage) {
   Encoder e(kShaderSeedDomain, preimage);
-  e.hash(source).count(type_name).raw(type_name.data(), type_name.size());
+  e.count(type_name).raw(type_name.data(), type_name.size());
   const Hash h = e.done();
   return std::uint32_t(h.bytes[0]) | std::uint32_t(h.bytes[1]) << 8 | std::uint32_t(h.bytes[2]) << 16 | std::uint32_t(h.bytes[3]) << 24;
 }

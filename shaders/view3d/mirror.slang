@@ -227,7 +227,7 @@ struct Asking {
     float3 at, across, down;  // where the rays begin: on the surface, off itself; and over which part of the pixel
     bool moves;       // in the shutter
 };
-Asking askingOf(uint2 p, Surface f) {
+Asking askingOfOne(uint2 p, Surface f) {
     Asking o = (Asking)0;
     if (!f.lit) return o;
     const Chunk chunk = chunkOf(SHADED, f.triangle);
@@ -280,6 +280,23 @@ Asking askingOf(uint2 p, Surface f) {
     o.at = s.position + f.flat * max(8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, f.depth)), f.lift * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     if (f.samples != 15u) o.across = o.down = 0.0;
     return o;
+}
+
+Asking askingOf(uint2 p, Surface f) {
+#ifdef VIEW_MATERIALS
+    // Of a pixel that shows two materials of its surface, the one that mirrors more.
+    Asking o = (Asking)0;
+    sPair = 0u, sTurn = 0u;
+    [loop] for (uint turn = 0u; turn < 2u; ++turn) {
+        sTurn = turn;
+        const Asking one = askingOfOne(p, f);
+        if (turn == 0u || one.weight > o.weight) o = one;
+        if (sPair == 0u) break;
+    }
+    return o;
+#else
+    return askingOfOne(p, f);
+#endif
 }
 
 // ---- the rays -----------------------------------------------------------------------------------------------------

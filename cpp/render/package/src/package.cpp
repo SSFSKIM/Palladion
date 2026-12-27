@@ -56,10 +56,10 @@ std::string_view text(const flatbuffers::String* s) { return s ? s->string_view(
 /// The kernel that holds the shader where it draws (cpp/shaderc/src/wrapper.h kernel_name).
 const char* kernel_of(S::ShaderPoint p, bool half, bool repeats) {
   if (p == S::ShaderPoint::SurfaceMaterial) return shaderc::surface_kernel();
-  if (p == S::ShaderPoint::PaintedSurface) return "painted_surface.v3";
+  if (p == S::ShaderPoint::PaintedSurface) return shaderc::painted_kernel();
   if (p == S::ShaderPoint::AlongRay) return "along_ray.v1";
-  if (p == S::ShaderPoint::Paint) return "paint.v1";
-  if (p == S::ShaderPoint::Matter) return shaderc::matter_face_kernel();
+  if (p == S::ShaderPoint::Matter) return shaderc::matter_kernel();
+  if (p == S::ShaderPoint::Paint) return "paint.v2";
   if (repeats) return p != S::ShaderPoint::DataTexel ? "frame_passes" : half ? "data_passes.half" : "data_passes";
   return p == S::ShaderPoint::FrameEffect ? "frame_effect" : p == S::ShaderPoint::FrameFilter ? "frame_filter" : half ? "data_texel.half" : "data_texel";
 }
@@ -97,12 +97,12 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container) {
   std::memcpy(generator.bytes.data(), build.generator()->bytes()->data(), 32);
   out->generators_ = {generator};
   // What its texels are stored in, by row.
-  std::map<std::pair<std::uint32_t, std::string_view>, std::set<S::TexelFormat>> stored;
+  std::map<std::tuple<std::uint32_t, std::string_view, ir::Hash>, std::set<S::TexelFormat>> stored;
   for (const S::Node* n : *comp.nodes())
-    if (const S::Shader* s = n->kind_as_Shader(); s && s->point() == S::ShaderPoint::DataTexel) stored[{s->source()->index(), text(s->type_name())}].insert(s->format());
+    if (const S::Shader* s = n->kind_as_Shader(); s && s->point() == S::ShaderPoint::DataTexel) stored[{s->source()->index(), text(s->type_name()), eval::key_of(s->formula_key())}].insert(s->format());
   for (const S::BakedShader* row : *baked->shaders()) {
     const auto own = copied(*row);
-    const auto texels = stored.find({row->source()->index(), text(row->type_name())});
+    const auto texels = stored.find({row->source()->index(), text(row->type_name()), eval::key_of(row->formula_key())});
     for (const bool of_half : {true, false}) {
       Shader x;
       x.point = row->point();
@@ -115,7 +115,7 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container) {
         continue;
       }
       x.name = text(row->type_name());
-      x.program = scene::shader_program_hash(hash_of(row->source()), x.name, hash_of(build.module_()), text(build.compiler()));
+      x.program = scene::shader_program_hash(hash_of(row->source()), x.name, hash_of(build.module_()), text(build.compiler()), eval::key_of(row->formula_key()));
       x.row = own;
       if (row->passes()) {
         const S::ShaderBinary* b = binary_of(container, *row->passes());
@@ -154,6 +154,7 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container) {
       x.module = module_of(kernel, eval::on_surface(x.point));
       if (!x.module) throw std::runtime_error("the package holds no " + kernel + " of \"" + x.name + "\"; build it again");
       if (x.point == S::ShaderPoint::PaintedSurface) x.place = module_of(eval::kPlaceKernel, true);
+      if (eval::on_surface(x.point)) x.opacity = module_of(shaderc::opacity_kernel(), true);
       out->shaders_.push_back(std::move(x));
     }
   }
