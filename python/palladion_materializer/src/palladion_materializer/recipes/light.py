@@ -13,6 +13,7 @@ from .colour import lab, linear, rgb, step, table, through, tones
 
 FINE = 4  # points: what is finer is relief that no mesh has
 SHARE = .7  # of that relief stays: a mesh has some of it
+PALE = .5  # of the white in a colour that comes back
 DARK = 20, 50  # how light what a thing mirrors no longer changes much
 VEILED = .6  # so much of what is smooth mirrors the room, and shows its own colour elsewhere
 SAME = .7  # so far they show one thing in one place (the right ones .75 to .96, one that lies 8 points beside .5 to .77, of another thing .6 at most)
@@ -48,10 +49,11 @@ def out_of(picture: np.ndarray, own: np.ndarray, its: np.ndarray, smooth: np.nda
     more = _free(seen / white)
     more = np.maximum(more - np.clip((more * left).sum(-1) / ((left * left).sum(-1) + 1e-6), 0, 2)[..., None] * left, 0)
     much = _soft(step(np.linalg.norm(more, axis=-1) / (seen.max(-1) + .01), .12, .4), 1)
-    flat = flat + _soft(more, .7) * much[..., None]
+    pale = np.maximum((seen / white).min(-1) - (_soft(flat, .7) / white).min(-1), 0)[..., None] * white  # some of the white there is its own, too
+    flat = flat + (_soft(more, .7) + PALE * pale) * much[..., None]
     # And what lies between its finest parts is dark in every light.
     off = np.log(c @ _LUMINANCE + .003) - np.log(flat @ _LUMINANCE + .003)
-    off = np.clip(SHARE * (1 - smooth) * (off - _soft(off, FINE)), -1.2, .7)
+    off = np.clip(SHARE * (off - _soft(off, FINE)), -1.2, .7 * (1 - smooth))  # of what is smooth the light lines are glints
     flat = (flat + .003) * np.exp(off)[..., None] - .003
     flat = np.clip(flat, 0, 1)
     return lab(np.where(flat <= .0031308, 12.92 * flat, 1.055 * np.maximum(flat, 1e-9) ** (1 / 2.4) - .055))
